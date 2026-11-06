@@ -1411,8 +1411,8 @@ PowerShell novo a cada rodada, mesmo build, mesmo lugar e mesma câmera:
 
 | Rodada | PowerShell | O que medir |
 | --- | --- | --- |
-| A (referência) | `.\vibeden.exe` (sem `EDEN_LIST_DIAG`) | draws/s; repita A duas vezes para o ruído |
-| B (T3a) | `$env:EDEN_LIST_DIAG="pop,blk"; .\vibeden.exe` | draws/s e o log |
+| A (referência) | `.\eden.exe` (sem `EDEN_LIST_DIAG`) | draws/s; repita A duas vezes para o ruído |
+| B (T3a) | `$env:EDEN_LIST_DIAG="pop,blk"; .\eden.exe` | draws/s e o log |
 
 Alternar A, B, A, B, **na praça** e **no palácio** do FE, GPU em Fast, o mesmo método de draws/s que você usa hoje.
 Anotar também os degraus de FPS. Fechar o jogo pelo menu (para o resumo sair no log) em cada rodada B.
