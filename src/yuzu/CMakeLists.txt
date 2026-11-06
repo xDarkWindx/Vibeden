@@ -400,9 +400,11 @@ elseif(WIN32)
     target_link_libraries(yuzu PRIVATE Qt6::EntryPointPrivate)
     if(MSVC)
         target_link_libraries(yuzu PRIVATE version.lib)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
+        # Every configuration but Debug: LINK_FLAGS_RELEASE left RelWithDebInfo as a console-subsystem exe, which opens a console
+        # window when started from Explorer.
+        target_link_options(yuzu PRIVATE "$<$<NOT:$<CONFIG:Debug>>:/SUBSYSTEM:WINDOWS>")
     elseif(MINGW)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "-Wl,--subsystem,windows")
+        target_link_options(yuzu PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-Wl,--subsystem,windows>")
         target_link_libraries(yuzu PRIVATE dwmapi)
     endif()
 endif()
