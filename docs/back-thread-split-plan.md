@@ -3,7 +3,7 @@
 Escrito em 2026-11-04 sobre o `main` em `43a7f26`, a partir do pré-plano
 (`docs/back-thread-split-preplan.md`). Foco: tempo, sincronização e locks.
 
-**Revisão 2 (2026-11-04):** incorpora a revisão adversarial estática sobre `91ee47a`. Todas as afirmações dela
+**Revisão 2 (2026-11-04):** incorpora a revisão adversarial estática sobre `91ee47a` (o mesmo commit está no `dev` como `b9d8157`; o `91ee47a` só existe no branch `ccr-574b0c71-oycj7c` do eden-fefw arquivado). Todas as afirmações dela
 foram conferidas no código. O que mudou está na seção 12; as seções 0, 1, 3, 4, 5, 7 e 11 foram corrigidas no
 lugar.
 
