@@ -1,4 +1,7 @@
 <!--
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden Emulator Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -9,28 +12,14 @@
 
 <h1 align="center">
   <br>
-  <a href="https://git.eden-emu.dev/eden-emu/eden"><img src="./dist/qt_themes/default/icons/256x256/eden.png" alt="Eden" width="200"></a>
+  <img src="https://github.com/user-attachments/assets/33a53e7c-7101-48e3-adbd-ceef48ea0fb7" alt="Vibeden" width="300">
   <br>
-  <b>Eden</b>
+  <b>Vibeden</b>
   <br>
 </h1>
 
-<h4 align="center"><b>Eden</b> is a free and open-source (FOSS) Switch 1 emulator started by developer Camille LaVey.
-<br>
-Written in C++, with builds for Windows, Linux, macOS, Android, FreeBSD and more.
+<h4 align="center"><b>Vibeden</b> is a free and open-source (FOSS) experimental emulator, derived from Eden and hundreds of forks.
 </h4>
-
-<p align="center">
-    </a>
-    <a href="https://discord.gg/HstXbPch7X">
-        <img src="https://img.shields.io/discord/1367654015269339267?color=5865F2&label=Eden&logo=discord&logoColor=white"
-            alt="Discord">
-    </a>
-    <a href="https://stt.gg/qKgFEAbH">
-        <img src="https://img.shields.io/revolt/invite/qKgFEAbH?color=d61f3a&label=Stoat"
-            alt="Stoat">
-    </a>
-</p>
 
 <p align="center">
   <a href="#compatibility">Compatibility</a> |
@@ -38,56 +27,48 @@ Written in C++, with builds for Windows, Linux, macOS, Android, FreeBSD and more
   <a href="#building">Building</a> |
   <a href="#download">Download</a> |
   <a href="#support">Support</a> |
+  <a href="#disclaimer">Disclaimer</a> |
   <a href="#license">License</a>
 </p>
 
 ## Compatibility
 
-The emulator is capable of running most commercial games at full speed, provided you meet the necessary hardware requirements.
+Works on my machine.
 
-A list of supported games will be available in future. Please be patient.
+A list of supported games will never be available in the future.
 
-Check out our [website](https://eden-emu.dev) for the latest news on exciting features, monthly progress reports, and more!
+## Development & Contributing
 
-[![Packaging status](https://repology.org/badge/vertical-allrepos/eden-emulator.svg)](https://repology.org/project/eden-emulator/versions)
+**Do not open pull requests. Do not open issues.**
 
-## Contribute
+I have no interest in dealing with human beings, code reviews. This repository is maintained exclusively by me having long, existential prompting sessions with Claude. 
 
-To contribute to Eden; be it financially, code, bug reports, or otherwise, see our [Contributing guidelines](./CONTRIBUTING.md).
-
-## Documentation
-
-We have a user manual! See our [User Handbook](./docs/user/README.md).
+If something is broken, missing, or won't run: fork the repo and ask an LLM to fix it.
 
 ## Building
 
-For this fork's experimental NS2 / Fortune's Weave build, see the
-[Linux build and AppImage guide](docs/build/Linux-NS2.md).
+Clone recursively, pray to the LLM gods, and run your build script. If it fails, do not open an issue — copy the error, paste it into Claude, and good luck.
 
-See the [General Build Guide](docs/Build.md)
+## Documentation
 
-For information on provided development tooling, see the [Tools directory](./tools)
+The documentations are the code and reddit.
 
 ## Download
 
-You can download the latest releases from [our release page](https://git.eden-emu.dev/eden-emu/eden/releases).
+You can download the latest releases [here](https://github.com/xDarkWindx/Vibeden/releases).
 
-Save us some bandwidth! We have [mirrors available](./docs/user/ThirdParty.md#mirrors) as well.
+## Support
+
+Currently not accepting any money (don't want nentendo on my shoes).
+
+## Disclaimer
+
+Vibeden contains **absolutely zero** cryptographic keys, firmware files, or game ROMs. None. Nada. 
+
+You are strictly required to dump your own keys (`prod.keys`, `title.keys`) and legally purchased games from your own physical hardware.
+
+Please don't ask for keys anywhere. Our imaginary legal department is already sweating.
 
 ## License
 
-Eden is licensed under the GPLv3 (or any later version). Refer to the [LICENSE.txt](https://git.eden-emu.dev/eden-emu/eden/src/branch/master/LICENSE.txt) file.
-
-## Special thanks
-
-Super special thanks to Cloudflare for preventing the git server from blowing up.
-
-- Yuzu
-- Ryujinx
-- Sudachi
-- Citron
-- Torzu
-- Suyu
-- Ryubing
-
-And everyone who continues or had contributed to the project! <3
+Vibeden is licensed under the GPLv3 (or any later version).
