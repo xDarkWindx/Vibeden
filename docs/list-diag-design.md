@@ -1836,3 +1836,185 @@ estoura e o segundo registra fora deles.
   comparados com e sem diagnóstico (a perturbação de 2,6 vezes precisa sumir ou ser explicada); `blk_incomplete`
   baixo nas páginas amostradas. Depois, uma rodada só com `pop` e `N=1` para o A, e sementes diferentes.
 - **Fora:** T3a.2 (`blkcmp`, só desenho depois do T3a.1 medido), T3b, taxas separadas por parte.
+
+## 12. Confiabilidade do diagnóstico: estado por sessão, configuração e testes (desenho; sem código)
+
+**Origem:** `handoff-planner.md` 7.3, achados 1 a 3 (revisão geral da faixa `3c5c04a..8bd291c`). **Estado: só desenho, para
+aprovação.** Não mexe no gerenciador nem no O1 (em revisão), não é a L4, e nada fica ligado pelo ID do jogo. Graus: **verificado** =
+lido no código (com `arquivo:linha` do `dev` em `18e1299`); **hipótese** = não conferido.
+
+### 12.1 Estado por sessão
+
+**O defeito (verificado).** `State()` (`list_diag.h:179-193`) cria um `Impl` com `new`, uma vez, num `static`, e `g_state` nunca
+volta a `nullptr`. Tudo o que o `Impl` guarda atravessa de um jogo para o seguinte: contadores, livro-razão, `GatherLotState` de cada
+núcleo (inclusive `violation_floor`), contadores do lado do escritor, o orçamento de log (`kLogFirst`/`kLogEvery`/`kLogMax` sobre
+`kind_seen_`), o anel de eventos, `p0_claimed_`/`p0_violated_`/`at_violation_`/`last_report_`, o balde e o contador do sorteio do
+`blkcmp` (`blkcmp_k_`, `bucket_*`) e a configuração copiada do ambiente. Fora do `Impl` há mais três coisas que também atravessam:
+`last_heartbeat` (um `static` dentro de `DrainLog`, `list_diag.h:329`), o pedido do `blkcmp` e o lote corrente (ambos `thread_local`
+estáticos do `Protocol`, `protocol.h:1135` e `:1381`) e a marca da thread (`thread_mark.h:15`). O revisor reproduziu: início → aviso →
+encerramento → início, e `registered` continuou em 1.
+
+**O que é de sessão e o que é de processo.**
+
+| De sessão (reiniciado) | De processo (fica) |
+| --- | --- |
+| Todo o `Impl`: contadores, livro-razão, lotes, P0, log, eventos, balde do `blkcmp`; o `last_heartbeat`; o número de série da sessão | A configuração já resolvida (12.2); o destino do log (`g_sink`); a marca de thread (cada thread nasce e morre dentro de uma sessão) |
+
+**Desenho.**
+- Um objeto de sessão dono do `Impl` e de um **número de série** (1, 2, ...). Três operações: `BeginSession(config)`,
+  `EndSession()` e `ActiveState()`. `State()` deixa de criar sob demanda: **não existe criação preguiçosa**. Sem sessão ativa, o gancho
+  não faz nada e incrementa um contador de processo (`hook_fora_de_sessao`), que a próxima linha `ligado` e o resumo imprimem; assim um
+  produtor que sobrevive à sessão não some em silêncio.
+- `BeginSession` constrói um `Impl` **novo** (não zera o antigo: um construtor é a única forma de não esquecer um campo),
+  copia a configuração, publica o ponteiro com `release`, liga `g_parts` a partir da configuração e emite a linha `ligado` (12.2).
+  `EndSession` desliga `g_parts`, emite o resumo e **aposenta** o `Impl`: ele fica vivo até o fim do processo (um por jogo; tamanho
+  do livro-razão, centenas de KiB; hipótese, a medir), em vez de `delete`. Motivo: um produtor que leu o ponteiro um instante antes
+  continua escrevendo no `Impl` **velho**, nunca no novo, e nunca num objeto liberado. Contaminação entre sessões e uso depois de
+  liberar são impossíveis por construção, mesmo que a lista de produtores do ponto abaixo esteja incompleta.
+- O pedido do `blkcmp` (`thread_local`) passa a levar o número de série da sessão que o criou; `BlkcmpPending` descarta, e conta num
+  contador de processo (`blkcmp_pedido_de_outra_sessao`), o pedido de outra sessão. O `last_heartbeat` vira campo do `Impl`.
+
+**Em que ponto do ciclo, e por quê é seguro (verificado, exceto o marcado).**
+- **Início:** a primeira linha de `System::Impl::SetupForApplicationProcess` (`core.cpp:308`), **antes** de `CreateGPU`. A sessão
+  anterior terminou em `ShutdownMainProcess` (`core.cpp:432-467`), que já completou, e a seguinte ainda não criou nenhum produtor:
+  as threads dos núcleos de convidado nascem em `cpu_manager.Initialize()` (`core.cpp:352`, depois do `SetupForApplicationProcess`),
+  as de serviço em `services.emplace` (dentro dele, depois do ponto) e a da GPU em `GPU::Start()` (chamado pela interface,
+  `gpu.cpp:258`). **Por que seguro:** nesse ponto nenhum produtor da sessão nova existe e os da velha foram juntados (abaixo).
+- **Fim:** o **fim** de `ShutdownMainProcess`, depois de `kernel.Shutdown()`. **Por que seguro:** a thread da GPU é juntada em
+  `NotifyShutdown` (`gpu_thread.cpp:185-190`) e a de trás do split em `GpuSplit::Stop` (`gpu_split.cpp:114-125`, chamado de
+  `gpu_thread.cpp:119`); as threads dos núcleos em `CpuManager::Shutdown` (`cpu_manager.cpp:36-43`, `join`); `services.reset()`
+  vem antes. Hoje o resumo sai em `GPU::NotifyShutdown` (`gpu.cpp:264`), **antes** de os núcleos serem juntados, por isso os números
+  são "lidos com a execução em andamento". Movê-lo para o fim do `EndSession` dá o resumo exato (conservação, 8.x) e sai da
+  dependência de ordem; o custo é o resumo não sair se o processo for morto, caso que o total de 30 s já cobre.
+- **Por que não ligar o estado à vida do `GPU` (construtor/destrutor):** `gpu_core.reset()` (`core.cpp:458`) vem **antes** de
+  `cpu_manager.Shutdown()` (`:461`); as threads dos núcleos ainda existem quando o `GPU` morre. Liberar ali seria o uso depois de
+  liberar que o desenho acima evita.
+- **Hipótese, a conferir no código antes de implementar:** se algum outro produtor (por exemplo, a escrita de trapaças ou do
+  congelador de memória, que escrevem na memória do convidado) pode chamar o gancho fora desse intervalo. O desenho não depende da
+  resposta: um tal produtor cai no contador `hook_fora_de_sessao` ou escreve num `Impl` aposentado.
+- **`BeginSession` com a sessão anterior ainda ativa** (um `Load` sem `ShutdownMainProcess`): é erro. Emite uma linha de erro, **não**
+  reinicia (a medição em curso continua) e devolve falha; nada de "reiniciar mesmo assim".
+
+**Teste com dois jogos seguidos (harness).** Jogo A: configuração com `pop,blk,blkcmp`; avisos, `Gather`, aplicação, um pop; uma
+violação de P0 provocada (dois `Gather` sobrepostos, com os pontos de parada); o orçamento de log gasto até passar de `kLogMax`; um
+pedido do `blkcmp` pendente na thread de teste e o balde esvaziado; `EndSession`. Jogo B: `BeginSession`. Exigências: **(a)** todos os
+contadores em zero, nenhum slot publicado, `violation_floor` e `p0_violated_` limpos, numeração de lotes recomeçando em 1, balde
+cheio, `last_report_` e `last_heartbeat` zerados; **(b)** o log das primeiras `kLogFirst` ocorrências sai de novo; **(c)** o pedido
+pendente do jogo A não é visto no B (descartado e contado no contador de processo); **(d)** o **mesmo roteiro** rodado no B produz
+exatamente o mesmo `Snapshot` que num `Impl` recém-construído (é a propriedade forte: a sessão B não carrega nada); **(e)**
+`BeginSession` com A ainda ativa: erro, A intacto; **(f)** gancho sem sessão: nada muda e `hook_fora_de_sessao` sobe. **Sensibilidade
+(regra 3):** com o singleton de hoje (um `BeginSession` que reaproveita o `Impl`), (a), (b), (c) e (d) falham.
+
+### 12.2 Configuração: ausência, valor válido e erro
+
+**Defeitos (verificados).** `ParseParts` (`list_diag.h:44-53`) ignora nomes desconhecidos: `EDEN_LIST_DIAG=blck` vira 0 e a linha
+`ligado` não sai, o que parece "desligado". `strtoull` nas sementes e nos parâmetros (`:88`, `:143`) não confere `ERANGE`:
+`18446744073709551616` vira `UINT64_MAX`. Mais: `strtoull` com base 0 aceita espaço à esquerda e `+`, e lê `010` como octal (8);
+e a configuração é lida na inicialização estática de variáveis `inline` (`:60`, `:109`, `:164`), onde o log ainda não existe.
+
+**Um resolvedor, três estados.** Cada variável do diagnóstico resolve para **ausente** (padrão), **válido** (valor e origem) ou
+**inválido** (motivo). Um único `Config` resolvido de uma vez, **no `BeginSession`** (não na inicialização estática), com a fonte
+de cada campo (`padrão` ou `EDEN_...=valor`). Os testes passam o `Config` direto e nunca tocam o ambiente.
+
+**Regras do número** (uma função só para `SAMPLE`, `SEED` e `BLKCMP_*`): decimal (`0-9`) ou `0x`/`0X` com dígitos hexadecimais, **sem**
+espaço, sinal ou base octal (`010` é dez); a **entrada inteira** é consumida (`12abc`, `5 ` e a vazia são erro); o estouro é detectado
+por conta própria (sem depender de `errno`) e dá erro `fora do intervalo de 64 bits`; depois a faixa de cada variável
+(`SAMPLE` 1..2^32, `ODDS` 1..2^32, `BUDGET` e `BURST` 1..10^6, `MAXBYTES` 64..2^24, `SEED` qualquer `u64`), e o erro diz a faixa.
+
+**Regras de `EDEN_LIST_DIAG`.**
+- ausente: desligado, **nenhuma linha** (o caso comum). `0`: desligado **explícito**, uma linha curta (`desligado: EDEN_LIST_DIAG=0`),
+  para distinguir "desligado por escolha" de "quebrado".
+- `1`: todas as partes menos `blkcmp` (como hoje). Lista: nomes **exatos** (`pop`, `blk`, `blkcmp`, `list`) separados por vírgula;
+  **erro** para nome desconhecido (`blck`), item vazio (`pop,,blk`, vírgula no fim), `0` ou `1` misturados numa lista, e a variável
+  vazia (`EDEN_LIST_DIAG=`; no Windows `set X=` apaga a variável, então o vazio só aparece no POSIX e é quase sempre engano).
+  Duplicata (`blk,blk`) é aceita, e a linha `ligado` imprime o conjunto efetivo.
+- `blkcmp` sem `blk` é **erro** (hoje a linha diz "IGNORADO" e o resto liga: ligar pela metade).
+- `list` continua aceito (reservado, T3b não existe) e a linha diz que não tem efeito.
+
+**Erro não liga nada.** Qualquer variável do diagnóstico inválida (inclusive `SAMPLE`, `SEED`, `BLKCMP_*`) **desliga o diagnóstico
+inteiro** nessa sessão: nenhuma parte liga, `g_parts` fica em 0, e **uma** linha de erro lista **todos** os problemas, cada um com o
+nome da variável, o valor recebido, o motivo e o que é aceito, terminando com "diagnóstico NÃO ligado". Isto **muda** o 3.7.1 (que
+hoje cai no padrão e avisa na linha `ligado`): numa ferramenta de medição, uma semente ou amostra trocada em silêncio estraga a
+comparação entre rodadas, e "o padrão foi usado" no meio de uma linha longa é fácil de não ver. Se o diagnóstico está desligado
+(ausente ou `0`), as variáveis `EDEN_LIST_DIAG_*` não são lidas; mas se alguma estiver definida, **uma** linha de aviso diz que ela foi
+ignorada porque o diagnóstico está desligado (um nome digitado errado, `EDEN_LIST_DIAG_SEEED`, só se acharia varrendo o ambiente
+inteiro; **fica fora**, e dito aqui).
+
+**A linha `ligado` imprime o que foi aplicado:** número de série da sessão; as partes efetivas; `sample_n` e `sample_seed` com a
+origem de cada um; os cinco parâmetros do `blkcmp` com origem; `merge_on` (o `EDEN_HELD_WRITE_MERGE` que o diagnóstico leu, que
+precisa ser o mesmo de `gpu.cpp:~160`: duas leituras do mesmo `getenv`, hoje com a mesma regra por acaso; o desenho pede uma função
+única, **ou** a linha declara que são duas e o teste compara as duas); o tamanho do livro-razão e a expiração; os três limites de
+log. Gerada por uma função pura (`config -> texto`), testada por igualdade de texto. A revisão de código (commit) e o resumo de
+configuração são da L4.
+
+**Testes (harness, puros).** Tabela por variável: ausente, válido (mínimo, máximo, `0x`, zeros à esquerda), e cada erro (vazio, `-1`,
+`+1`, espaço, `1 `, `12abc`, `1e3`, `0x`, `0xg`, `18446744073709551615` válido em `SEED` e inválido em `SAMPLE`,
+`18446744073709551616` estouro, `4294967297` fora da faixa de `SAMPLE`); lista de partes (`blck`, `pop,,blk`, `pop,`, `0,pop`, `1,pop`,
+`blkcmp` sozinho, `BLK` em maiúscula, e as válidas); erro em **qualquer** variável deixa `g_parts == 0` e **nenhum** gancho ativo
+(o diagnóstico não liga pela metade); a linha de erro lista todos os problemas de uma vez; a linha `ligado` bate com o `Config`.
+**Sensibilidade:** com o `ParseParts` e o `strtoull` de hoje, os casos `blck`, `...616`, `010`, ` 5` e `+5` falham.
+
+### 12.3 Testes
+
+**Independentes da ordem.** Hoje dependem da ordem escrita: o teste "nada alocado com o diagnóstico desligado"
+(`list_diag.cpp:1077`, `REQUIRE(g_state.load() == nullptr)`; `:1105`; o comentário em `:1122` diz "os testes rodam na ordem em que
+estão escritos") e o `[13]` (`:2356`). O desenho acima os resolve pela estrutura: nenhum teste toca `g_state`, `g_parts` nem o
+destino do log diretamente; um guarda RAII (`SessaoDeTeste`: `BeginSession` com um `Config` do teste, e no fim `EndSession` e
+restauração do destino do log) é a única porta; "nada alocado quando desligado" passa a ser `ActiveState() == nullptr` **dentro do
+próprio guarda desligado**, depois de um `EndSession` incondicional no início do fixture. **Prova da independência:** o `run.sh` roda
+também `--order rand` com duas sementes fixas (a bateria passa a rodar sob ordem aleatória no build -O2); com a ordem declarada, hoje,
+o teste `:1077` falharia se outro teste ligasse o diagnóstico antes.
+
+**O caminho real do staging não achado e não coerente (blkcmp).** O caso `blkcmp [10]` chama `BlkcmpDiscard` direto, e o `[9]` chama
+`BlkcmpCompare` direto: nenhum dos dois falha se o tratamento sair de `BufferCache::BlkcmpCapture`
+(`buffer_cache.h:2153-2220`). **Proposta:** extrair o **fluxo inteiro** do `BlkcmpCapture`, não só uma decisão isolada, para um
+`template` de cabeçalho (`list_diag/blkcmp_flow.h`, sem Vulkan nem `BufferCache`) que recebe um **ambiente** com as operações que
+tocam o mundo: `UsaMapasDeMemoria`, `AcharBuffer(addr,size)` (devolve um identificador ou nada), `PedidoPendente`/`PegarFicha` (os do
+protocolo), `BaixarStaging(total)`, `CopiarPartes`, `Finish`, `Coerencia(staging)` (`Coherent`/`NonCoherent`/`NotFound`),
+`InvalidarStaging` e `BytesMapeados(staging)`. Duas camadas:
+- uma **função pura de decisão** do pós-`Finish`: `StagingState -> {descartar(NoStaging) | comparar(invalidar?, coerente?)}`
+  (`NotFound` → descartar, **sem** ler os bytes; `NonCoherent` → invalidar e comparar com `coerente=false`; `Coherent` → comparar sem
+  invalidar). O fluxo chama essa função;
+- o **fluxo** `RodarBlkcmp(ambiente, endereço, tamanho, payload)`, com a mesma ordem de hoje (`NoMemoryMaps`, `NoSingleBuffer`, pedido
+  velho ou sem ficha: retorno silencioso já contado, cópia, `Finish`, coerência, invalidação, comparação).
+`BufferCache::BlkcmpCapture` vira um adaptador fino: monta o ambiente real (que chama `page_table`, `slot_buffers` e o `runtime`) e
+chama `RodarBlkcmp`. No harness, um ambiente falso com respostas roteirizadas e um registro das chamadas, sobre o `Protocol` real:
+`NoMemoryMaps`; buffer não achado e fora dos limites; pedido velho; sem ficha; **`NotFound`** (contador `NoStaging`, `BytesMapeados`
+**nunca** chamado, nenhuma invalidação, nenhuma comparação, conservação); **`NonCoherent`** (`InvalidarStaging` **antes** de
+`BytesMapeados`, comparação com `coerente=false`, contador `invalidado`); **`Coherent`** (sem invalidação, contador `coerente`); a
+ordem `Finish` antes de `Coerencia`. **Sensibilidade:** tirar o ramo de `NotFound` do fluxo, trocar a ordem da invalidação ou ler os
+bytes antes da checagem derruba os casos correspondentes (hoje nada derruba). **O que isto ainda não cobre (declarado):** que o
+adaptador real encaminha cada operação à chamada certa do `runtime` (por exemplo, `Coerencia` ao `StagingCoherence`); isso é conferido
+por leitura do adaptador, pelo compilador (o ambiente é um conceito) e na compilação do usuário.
+
+**O trabalho que o T4.0 eliminou, separado da preservação.** Hoje os testes do T4.0 só comparam a saída do `Gather` com o
+gerenciador antigo (**preservação**): passariam com o enfileiramento antigo de vazios, que não muda as faixas. O **trabalho
+eliminado** é observável sem mexer no gerenciador: com o contador do `guard` (`GuardTakes()`, `e58b9ff`, construído com a
+contagem ligada, que é público), a sequência *coleta em A, `Gather`, coleta em B* tomava o `guard` **uma vez** com o vazio válido
+(o primeiro `Collect` de outro endereço empilhava o vazio em `back_buffer`) e agora toma **zero**. Testes novos, em grupo próprio
+(`[t40-trabalho]`), distinto de `[t40-preservacao]` (os de hoje): **(1)** N ciclos *coleta, `Gather`, coleta em outro endereço*:
+`GuardTakes() == 0` (o enfileiramento antigo daria N); **(2)** `Gather` repetido sem coleta, depois coleta: zero; **(3)** o mesmo nos dois
+grãos; **(4)** controle: uma troca real de transformação com dados **continua** tomando o `guard` (`== 1`), para o teste não passar
+por contar nada. **Sensibilidade:** com `HasWrites` devolvendo `true` sempre (o `IsValid` antigo), (1) e (2) falham e a
+preservação continua passando (é o ponto da separação). **Limite:** a metade do trabalho que fica no `Gather`
+(`front_buffer.emplace_back` do vazio) **não** é observável hoje; ficaria a cargo de um acessor de teste declarado `friend` do
+gerenciador (custo zero), que só entra depois da revisão do O1, e a seção diz isso em vez de afirmar que está coberta.
+
+### 12.4 Ordem, riscos e o que o desenho não faz
+
+**Ordem de implementação proposta:** (1) o resolvedor de configuração e seus testes (puro, não muda comportamento além do erro);
+(2) o objeto de sessão e o teste de dois jogos; (3) a extração do fluxo do `blkcmp` e seus testes; (4) os testes do T4.0 e a
+independência de ordem (`--order rand`). Cada passo um commit, com a mutação de sensibilidade registrada.
+
+**Riscos.** O `EndSession` no fim do `ShutdownMainProcess` e o `BeginSession` no `SetupForApplicationProcess` tocam `core.cpp`, que
+a nuvem não compila (só a leitura e o harness); a verificação do ciclo é na compilação do usuário e numa sequência de dois jogos.
+O caminho `Load` com falha (`ShutdownMainProcess` chamado em `core.cpp:343` e `:359`, antes de o diagnóstico começar) deve deixar o
+`EndSession` inofensivo sem `BeginSession` (idempotente).
+
+**Decisões a aprovar.** (a) Variável vazia como **erro**; (b) erro em qualquer variável do diagnóstico **desliga o diagnóstico todo**
+(muda o 3.7.1); (c) `blkcmp` sem `blk` é erro; (d) estado aposentado até o fim do processo, em vez de liberado; (e) o resumo passa
+a sair no `EndSession`; (f) `EDEN_HELD_WRITE_MERGE`: função única ou duas leituras declaradas; (g) a linha de aviso para
+`EDEN_LIST_DIAG_*` ignorada.
+
+**Não faz:** código; o gerenciador e o O1; a L4 (o resumo de configuração e a revisão de código na linha); nada ligado pelo ID do jogo;
+os custos com tudo desligado e a consolidação dos docs (7.3, achados 4 a 6).
