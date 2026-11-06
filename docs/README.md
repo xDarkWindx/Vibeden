@@ -24,10 +24,7 @@ This contains documentation created by developers, build instructions, guideline
 
 ## Policies
 
-Policies and information on development.
-
-- **[AI and LLM Usage](./policies/AI.md)**
-- **[Coding guidelines](./policies/Coding.md)**
+Vibeden does not apply Eden's policies. The rules for agents are in [AGENTS.md](../AGENTS.md).
 
 ## Externals
 
