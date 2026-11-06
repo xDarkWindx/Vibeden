@@ -13,7 +13,8 @@ T3, é o `docs/handoff-contracts-prototype.md`; consulte-o só quando um prompt 
 
 - **Última entrega:** `e58b9ff` (contador do `guard`) e `ad7cee4` (identidade `held_write_grain`), com o revisor.
 - **Última entrega:** build do Windows como `vibeden.exe`/`vibeden-cli.exe` com `dist/vibeden.ico` (seção 6), **implementado, sem compilar** (o build do usuário é o teste). Aguarda revisão.
-- **Em curso:** desenho da camada R2 do renome (seção 7), **para revisão**; sem código até o OK.
+- **Última entrega:** renome do texto visível (seção 7, "Feito"), sem compilar. Aguarda revisão e o build do usuário.
+- **Em curso:** nada.
 - **Próximo passo provável:** o desenho da confiabilidade do diagnóstico (`docs/handoff-planner.md` 4 e 5).
 
 ## 2. Leia antes de agir
@@ -176,3 +177,21 @@ fazer, é um commit só e coerente, porque o `.desktop`, o `metainfo`, o `setDes
 
 **Decisões a aprovar:** (a) R2a agora e R2b adiada; (b) deixar as chaves persistidas 1 a 3 como estão; (c) o script de guarda;
 (d) o texto novo do produto: "Vibeden" onde hoje é "Eden" (e "Vibeden Development Build" no nome do build).
+
+### 7.1 Feito (o usuário pediu para simplificar: mudar tudo o que não é histórico nem quebra código, build ou arquivo antigo com créditos)
+
+Em vez de R2a/R2b separadas e do script de guarda, uma passada única sobre os **literais de texto** (strings, `tr()`, `.ui`,
+logs, títulos), nunca sobre identificadores nem comentários: `\bEden\b` → `Vibeden` em ~30 arquivos de `src/yuzu`, `src/qt_common`,
+`src/yuzu_cmd`, `src/dedicated_room`, `src/core` (relatório de crash, linha de versão), `src/common` (log de configuração),
+`src/video_core` (cabeçalho do log de GPU, Nsight), o nome do aplicativo para SDL e para o cubeb (o que o mixer do sistema mostra),
+`Name=` do `.desktop` e o `PRODUCT_NAME` do instalador. O texto do Sobre mantém a cadeia de créditos: "derived from Eden, which is
+based on the yuzu emulator". Nenhum `.ts` foi tocado (as traduções dessas frases voltam ao inglês).
+
+**Ficou como está, de propósito (quebraria ou é crédito/dado):** identificadores (`EdenPath`, `GetEdenPath`, `OnEdenDependencies`...),
+comentários (incluindo as referências a outros forks, como "Eden-NS2"), cabeçalhos de copyright, `metainfo.xml` (créditos e
+`developer_name`), a chave do atalho `"Exit Eden"`, o apelido padrão do multiplayer, o nome do usuário padrão e `device_name`/
+`eden_username` (dados gravados), o autor das notícias do BCAT e o texto padrão do teclado (conteúdo visto pelo jogo),
+`EDEN_DIR` e `setOrganizationName`/`setApplicationName` (R3, migração), as variáveis `EDEN_*`, `eden_log.txt`, os nomes dos
+arquivos `dev.eden_emu.*`, o executável do Linux/macOS, e as menções a serviços reais do Eden (wiki, discord, Web Service, conta).
+**Não compila na nuvem:** tudo isso (Qt, SDL, cubeb, MSVC); mudanças só em strings, 61 linhas. O build do usuário confirma: título da
+janela, Sobre, menus, caixas de mensagem; o atalho Ctrl+Q, o apelido do multiplayer e o perfil criado continuam como eram.
