@@ -407,6 +407,13 @@ set(BUILD_SHARED_LIBS OFF)
 set(BUILD_TESTING OFF)
 set(ENABLE_TESTING OFF)
 
+# Target Windows 10 for EVERYTHING below, Boost included. add_compile_definitions only reaches targets created after it, and
+# Boost's own compiled libraries (process, filesystem) are created by AddJsonPackage(boost): with the definition further down
+# (before the externals) they were built without it, and Boost.Asio warned "Please define _WIN32_WINNT" and assumed Windows 7.
+if (WIN32)
+    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
+endif()
+
 # boost
 set(BOOST_INCLUDE_LIBRARIES algorithm icl pool container heap asio headers process filesystem crc variant)
 
@@ -516,8 +523,7 @@ if (APPLE)
         list(APPEND PLATFORM_LIBRARIES ${${fw}_LIBRARY})
     endforeach()
 elseif (WIN32)
-    # Target Windows 10
-    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    # _WIN32_WINNT / WINVER (Windows 10) are defined above, before Boost
     set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} winmm iphlpapi ws2_32 wlanapi)
     if (MINGW)
         # PSAPI is the Process Status API
