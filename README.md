@@ -12,13 +12,13 @@
 
 <h1 align="center">
   <br>
-  <img src="https://github.com/user-attachments/assets/33a53e7c-7101-48e3-adbd-ceef48ea0fb7" alt="Vibeden" width="300">
+  <img src="https://github.com/user-attachments/assets/42b06a83-cd6d-401a-818c-1cea2d2eea3c" alt="Vibeden" width="300">
   <br>
   <b>Vibeden</b>
   <br>
 </h1>
 
-<h4 align="center"><b>Vibeden</b> is a free and open-source (FOSS) experimental emulator, derived from Eden and hundreds of forks.
+<h4 align="center"><b>Vibeden</b> is a vibecoded free and open-source (FOSS) experimental emulator, derived from Eden and hundreds of forks.
 </h4>
 
 <p align="center">
@@ -65,9 +65,9 @@ Currently not accepting any money (don't want nentendo on my shoes).
 
 Vibeden contains **absolutely zero** cryptographic keys, firmware files, or game ROMs. None. Nada. 
 
-You are strictly required to dump your own keys (`prod.keys`, `title.keys`) and legally purchased games from your own physical hardware.
+You are strictly required to dump your own keys and legally purchased games from your own physical hardware. We 100% believe you hand-dumped your legitimate cartridge using artisanal homebrew methods.
 
-Please don't ask for keys anywhere. Our imaginary legal department is already sweating.
+100% AI-generated. Not a single human was harmed in the development of this emulator.
 
 ## License
 
