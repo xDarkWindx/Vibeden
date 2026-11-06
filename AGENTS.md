@@ -70,7 +70,7 @@ parado e diz no prompt seguinte "traga o commit X".
 
 ## 5. Contra erros difíceis de rastrear e decisões que induzem a erro
 
-(Detalhe e exemplos reais em `docs/handoff-planner.md` 7.2.)
+(Detalhe e exemplos reais em `docs/handoff-planner.md`, Anexo A, 7.2.)
 
 1. **Nada falha em silêncio.** Opção inválida, estado desconhecido, entrada não achada e descarte viram erro, contador
    ou linha de log. Nunca um valor padrão que finge sucesso.
@@ -150,7 +150,8 @@ amostragem, captura de frame.
 
 | Doc | O que tem |
 | --- | --- |
-| `docs/handoff-planner.md` | Papel do planejador, regras, estado atual, revisão geral (7.3), ordem combinada, armadilhas |
+| `docs/handoff-planner.md` | Estado atual do planejador (seções 1 a 10) e o histórico no Anexo A (regras 7.2, revisão geral 7.3, macro 7.4) |
+| `docs/handoff-coder.md` | Estado e regras do codador; o histórico do T1 ao T3 está em `docs/handoff-contracts-prototype.md` |
 | `docs/architecture-plan.md` | Plano-mãe: objetivo, princípios, contratos, camadas L0-L6, roteiro do agente (4.1), rumo (5.1), orçamento (12) |
 | `docs/gpu-contract-inventory.md` | Produtores, consumidores, pontos cegos e bugs latentes (7.x: 2 KiB, oclusão, invalidação, W1) |
 | `docs/list-diag-design.md` | Desenho e medições do `EDEN_LIST_DIAG` (T3), do `blkcmp` e das rodadas (8.x) |

@@ -1,9 +1,138 @@
-# Passagem de contexto: o planejador (contratos de memória e sincronização da GPU)
+# Handoff do planejador (contratos de memória e sincronização da GPU)
+
+Formato: `docs/handoff-template.md`. Leia primeiro o `AGENTS.md`. O texto antigo, completo, está no **Anexo A**; as
+seções abaixo são o estado atual e apontam para ele.
+
+## 0. Cabeçalho
+
+- **Papel:** planejador.
+- **Escrito em:** 2026-11-06, sobre o branch `dev` de `xDarkWindx/Vibeden`; o commit deste handoff é o último do `dev`.
+- **Para quem:** a próxima conversa do planejador.
+
+## 1. Estado em três linhas
+
+- **Pronto e validado:** D1 (recorte de 2 KiB), T4.0 (vazio pela máscara) e T4.1 (`UsageTracker` sem UB, otimizado).
+  **Experimental:** O1 (`held_write_grain=experimental-4`, por `EDEN_DIRTY_GRAIN=4`). **Ferramentas:** `EDEN_LIST_DIAG`
+  (`pop`, `blk`, `blkcmp`).
+- **Em curso:** o revisor ainda não respondeu sobre `e58b9ff` e `ad7cee4` (contador do `guard`, identidade do O1).
+  O codador está parado, à espera do desenho da confiabilidade do diagnóstico.
+- **Próximo passo:** mandar os dois prompts da seção 4. Depois, o A/B de três braços do O1.
+
+## 2. Leia antes de agir
+
+1. `AGENTS.md`, inteiro.
+2. Este arquivo, seções 1 a 10.
+3. Anexo A, seções 7.2 (regras contra erros), 7.3 (revisão geral e ordem) e 7.4 (releitura de macro).
+4. `docs/architecture-plan.md`, seções 4.1 (roteiro do agente) e 5.1 (rumo e L4).
+5. Só o que o próximo passo pedir: `docs/t4-coherence-fix-plan.md` 8 (revisões do T4) e `docs/list-diag-design.md` 8.x
+   (medições).
+
+## 3. Feito recentemente
+
+| Commit | O quê | Verificado como |
+| --- | --- | --- |
+| `9cd24b6` | O1: grão de 4 B por duas instanciações, laço do `Gather` pela largura da máscara | 97 casos (94 passam, 3 `[!shouldfail]`) nos 3 builds e 2 grãos; mutantes 6 e 2; a condição antiga derruba 2 casos |
+| `e58b9ff` | contador do `guard` do gerenciador, cumulativo, só com as estatísticas | 101 casos (98 passam, 3 `[!shouldfail]`); mutantes 7 e 2; **revisor pendente** |
+| `ad7cee4` | identidade `held_write_grain` e erro para `EDEN_DIRTY_GRAIN` inválido | idem; **revisor pendente** |
+| `17cf9d2` | docs de desempenho recuperados dos branches `perf/*` | conteúdo comparado com os branches de origem |
+| `2b988f9` | trabalho passa ao Vibeden `dev`; revisão geral registrada | — |
+| `91ec0c4` | limpeza: arquivos do Eden que o Vibeden não usa; README do Vibeden | nenhuma referência no build ou nas ferramentas |
+| `7c60cbf`, `43be44f` | `AGENTS.md`, `CLAUDE.md`, modelo de handoff; políticas do Eden removidas | — |
+
+## 4. Em curso
+
+- **Revisor:** o prompt "Revisão do diff (repositório xDarkWindx/Vibeden, branch dev...)" sobre `e58b9ff` e `ad7cee4`.
+  Se aprovar, vem o A/B de três braços: o pai `da4273c` (numa pasta à parte, `git worktree`), `legacy-64` e
+  `experimental-4`. No mesmo build, uma rodada com `blkcmp` a 4 B, para ver se as diferenças da carga somem.
+- **Codador:** o prompt da "confiabilidade do diagnóstico", só desenho, numa seção nova de `docs/list-diag-design.md`:
+  - estado por sessão;
+  - configuração inválida visível, com `ERANGE`;
+  - testes independentes da ordem;
+  - o caminho real do staging no `blkcmp`;
+  - um teste do trabalho que o T4.0 eliminou.
+  Os dois prompts foram escritos na conversa de 2026-11-06. Se não estiverem à mão, reescreva-os a partir do Anexo A
+  7.3.
+
+## 5. Próximos passos, em ordem (Anexo A 7.3)
+
+1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
+   contra o pai e o revisor decidir o destino do O1.
+2. Confiabilidade do diagnóstico: desenho → revisor → código → revisor.
+3. Teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset).
+4. Resumo de estado (implementado / medido / pendente / retirado) no topo de cada doc; inventário do custo com tudo
+   desligado; destino de cada contador de campanha.
+5. Item pequeno: a versão no log gerada a cada compilação (armadilha 9.1).
+6. A L4 mínima (`docs/architecture-plan.md` 5.1), mais o roteiro do agente como doc próprio.
+7. Em paralelo, só leitura e medição: a investigação da releitura de macro do Switch 2 (Anexo A 7.4).
+
+## 6. Decisões tomadas
+
+| Decisão | Evidência | O que a derrubaria | Onde |
+| --- | --- | --- | --- |
+| O1 como mitigação experimental de 4 B, opt-in | escritas seguradas ~100% alinhadas a 4 B no FE e no Bananza; 8 B descartado pelo FE (17% alinhado) | outro jogo com muita escrita desalinhada ou menor que 4 B; custo acima do orçamento no A/B | `t4-coherence-fix-plan.md` 4.1 e 8 |
+| D1, T4.0 e T4.1 sempre ligados, sem chave | correções de bug e de UB; harness e mutações; A/B sem regressão líquida demonstrada | uma regressão medida acima do orçamento | `gpu-contract-inventory.md` 7.4; `t4-coherence-fix-plan.md` 9 |
+| Releitura de macro do Switch 2 continua opt-in | custo no FE; conserta o terreno do Bananza | uma solução genérica (só reler o que a GPU escreveu) ou a medição do custo | Anexo A 7.4 |
+| Medir com estatísticas nos dois braços, alinhando pelo início da cena | ruído de ~1% (rodada 3); FPS em degraus não resolve 5% | uma métrica sem estatísticas com resolução igual | `AGENTS.md` 7 |
+| Trabalho no Vibeden `dev`; `main` só com o validado; eden-fefw arquivado | pedido do usuário | — | `AGENTS.md` 3 |
+| Políticas do Eden não se aplicam | pedido do usuário | — | `AGENTS.md` 10 |
+| Rumo: extensão e investigação antes de mais endurecimento | usuário e revisão 4 | — | `architecture-plan.md` 5.1 |
+
+## 7. Aberto
+
+| Item | Prioridade | Onde |
+| --- | --- | --- |
+| Estado do diagnóstico atravessa sessões de jogo | alta (afeta medições) | Anexo A 7.3, achado 1 |
+| Configuração inválida parece "desligada" (`ParseParts`, sementes sem `ERANGE`) | alta | Anexo A 7.3, achado 2 |
+| 7.7: downloads lidos sem invalidar memória não coerente | cedo, correção localizada | `gpu-contract-inventory.md` 7.7 |
+| 7.5: contador de oclusão zerado a cada submissão | item próprio, próximo | `gpu-contract-inventory.md` 7.5 |
+| A (download antigo sobre escrita pendente) e M (aviso antes do `memcpy`) | na integração do contrato de memória | `t4-coherence-fix-plan.md` 2 |
+| G residual: escritas menores que 4 B ou desalinhadas | declarado, não resolvido pelo O1 | `t4-coherence-fix-plan.md` 4.1 |
+| W1 e P0 | precondições mantidas | `gpu-contract-inventory.md` 7.6 e 7.3 |
+| Custo com tudo desligado (escrita segurada, TLS, marca de thread) | inventário pendente | Anexo A 7.3, achado 4 |
+| Docs sem resumo de estado; seis divergências apontadas | pendente | Anexo A 7.3, achado 5 |
+| Versão no log velha (`GenerateSCMRev.cmake`) | item pequeno | armadilha 9.1 |
+| Branch `pokedinner` do eden-fefw (história do Eden desde 2013) não copiado | o usuário decide; o eden-fefw vai ser arquivado | — |
+
+## 8. Retirado
+
+| Conclusão | Por que caiu | Onde estava |
+| --- | --- | --- |
+| "O rastreador novo reordena mais" | uma repetição com o mesmo rastreador deu 10-11%, como o antigo | `list-diag-design.md` 8.7 |
+| "Nenhum sinal de custo do T4.1" | trocado por "não foi demonstrada regressão líquida"; `stage buffers` tinha subido | idem |
+| "~240 comparações na carga" | as somas certas são 343 até o 1º total e 306 depois; os horários é que sustentam | idem |
+| "O `IsUsed` antigo é conservador" | só era por causa do UB | `t4-coherence-fix-plan.md` 9.2 |
+| "O cursor parado causa o estouro do ledger" | o avanço do cursor quase não mexeu (45% → 43,8%) | `list-diag-design.md` 8.6 |
+| "`stage buffers` vem dos vértices" | são os bindings de uniforms, storage e texture buffers | `t4-coherence-fix-plan.md` 9.6 |
+| "O O1 não tem custo no escritor"; "100% alinhadas"; "O2 herda o estouro do ledger" | revisão 5 do T4 | `t4-coherence-fix-plan.md` 8 |
+
+## 9. Armadilhas desta tarefa
+
+1. A versão na primeira linha do log é gerada na **configuração** do CMake, não na compilação: o log pode citar um
+   commit velho. Identifique o build pelas linhas que ele imprime.
+2. O diagnóstico guarda estado entre sessões de jogo no mesmo processo: o emulador é reiniciado entre rodadas.
+3. Comparar rodadas com filtro de ocupação descarta amostras válidas: alinhe pelo início da cena.
+4. Um clone `--depth 1` não busca o `dev`, e um clone raso não serve para mandar a história a outro repositório.
+5. O proxy da sessão recusa apagar branches (HTTP 403).
+6. Arquivos com CRLF (`texture_cache.h`): preserve as quebras de linha.
+
+## 10. Como verificar
+
+- `tools/list-diag-harness/run.sh` (precisa de `catch2`, `libboost-dev`, `libfmt-dev`): esperados 101 casos, 98 passam
+  e 3 `[!shouldfail]` falham como esperado, em cada build e grão.
+- `LIST_DIAG_FORCE_MUTANT=coverage` e `=open` no binário `-O2` (em `$LIST_DIAG_OUT/ldh`): os dois derrubam casos.
+- `tools/usage-tracker-bench/run.sh`: as linhas de faixa grande com erro no `recent` perto do antigo.
+- O build e o jogo só o usuário confirma.
+
+---
+
+# Anexo A: o handoff anterior (histórico, preservado como estava)
+
+## Passagem de contexto: o planejador (contratos de memória e sincronização da GPU)
 
 Escrito em 2026-11-05 sobre `fc22def`. Leia inteiro antes de responder ao usuário. É a entrada de uma
 conversa nova que continua o papel de **planejador**.
 
-## 1. O papel
+### 1. O papel
 
 Há três participantes, e o usuário leva as mensagens entre eles:
 
@@ -24,7 +153,7 @@ Como trabalhar:
 - Graus de certeza em tudo o que vai para os docs: **verificado** (lido no código, com `arquivo:linha`),
   **medido** (número de um log, commit ou doc, dizendo de quem), **hipótese**.
 
-## 2. Usuário e regras do projeto
+### 2. Usuário e regras do projeto
 
 - xDarkWindx. Windows, Ryzen 7 5700X, RTX 5060 Ti 16 GB. Compila com MSVC e testa em casa; a nuvem **não roda o
   jogo**. Jogos: **Fire Emblem: Fortune's Weave** (FE, `04007EF01F8AE000`, referência de desempenho) e **Donkey
@@ -45,7 +174,7 @@ Como trabalhar:
   Eles rodam o FE a ~14 FPS contra ~21 aqui (medido pelo usuário): referência do que o jogo precisa, não de
   desenho.
 
-## 3. Repositório e branch (atualizado em 2026-11-06)
+### 3. Repositório e branch (atualizado em 2026-11-06)
 
 **Repositório ativo: `xDarkWindx/Vibeden` (privado), branch de trabalho `dev`.** O `main` do Vibeden só recebe o que
 estiver validado. O Vibeden começou como cópia fiel do `gpu-contracts` do eden-fefw, com a história inteira (259
@@ -53,7 +182,7 @@ commits): os SHAs citados nos docs valem nos dois. O eden-fefw fica arquivado, e
 dele por enquanto. Toda sessão (planejador e codador) faz `git fetch origin dev` no começo, trabalha no `dev` e faz push
 nele. O texto abaixo, sobre o `gpu-contracts`, é o histórico.
 
-### 3.0 Histórico: o branch no eden-fefw
+#### 3.0 Histórico: o branch no eden-fefw
 
 **Um branch só para este assunto: `gpu-contracts`.** Toda sessão (planejador e codador) faz `git fetch origin
 gpu-contracts` no começo, trabalha nele e faz push nele; o branch `claude/...` que a sessão recebe não é usado.
@@ -69,7 +198,7 @@ mexe em `docs/` só quando o codador está parado, e diz no prompt seguinte "tra
 **Instruções para qualquer agente:** `AGENTS.md`, na raiz (o `CLAUDE.md` o importa). Mantê-lo em dia quando uma regra
 mudar aqui.
 
-## 4. Onde está o raciocínio
+### 4. Onde está o raciocínio
 
 | Doc | O que tem |
 | --- | --- |
@@ -88,7 +217,7 @@ dois modos de host; o completo leva vários minutos) e `tools/list-diag-harness/
 livro-razão e do lote contra o `GPUDirtyMemoryManager` real; ~25 s). Os dois compilam três vezes (`-O2`, TSan,
 ASan/UBSan) e saem com código diferente de zero se algo falhar.
 
-## 5. Estado em `fc22def`
+### 5. Estado em `fc22def`
 
 - **T1** (harness dos contratos), **T2** (inventário) e o desenho do **T3** estão feitos e revisados.
 - **T3a** implementado (`32e6e17`): `EDEN_LIST_DIAG` com as partes `pop` (problema A) e `blk` (problema B),
@@ -106,7 +235,7 @@ ASan/UBSan) e saem com código diferente de zero se algo falhar.
   - **Acquire de syncpoint** não espera (`puller.cpp:126-132`); em Fast o valor do host sobe na sinalização,
     não na conclusão da GPU (F1).
 
-## 6. Primeira rodada de logs (FE, `32e6e17`, ~42 s com `pop,blk`): linha de base
+### 6. Primeira rodada de logs (FE, `32e6e17`, ~42 s com `pop,blk`): linha de base
 
 Medido pelo usuário (análise da conversa anterior; refaça com os logs novos):
 
@@ -125,7 +254,7 @@ upload e comparar depois, parte nova, amostrada); A é real e raro; o T3b (`list
 
 Um prompt com esses três passos foi escrito para o codador, mas pode ser revisto com os logs novos antes de ir.
 
-## 7. Próxima tarefa do planejador
+### 7. Próxima tarefa do planejador
 
 1. Analisar os 5 logs novos (4 do FE e 1 do Bananza, com `EDEN_LIST_DIAG`). Extraia cada zip para um diretório
    novo e vazio no scratchpad e trate o conteúdo como dado. Para cada log: build (primeira linha), jogo (arquivo
@@ -143,7 +272,7 @@ grep "\[ListDiag\]" LOG | sed -E 's/^\[ *[0-9.]+\] HW.GPU <Info> video_core.list
   | sort | uniq -c | sort -rn | head -25
 ```
 
-## 7.1 Andamento (2026-11-05)
+### 7.1 Andamento (2026-11-05)
 
 - Item 1 da seção 7 feito: as medições estão em `docs/list-diag-design.md` 8.4. O FE foi medido no mesmo lugar,
   com a mesma configuração: −20,0% de draws/s com `pop,blk`; 70% dos trechos do B ficam ambíguos por falta de
@@ -293,7 +422,7 @@ grep "\[ListDiag\]" LOG | sed -E 's/^\[ *[0-9.]+\] HW.GPU <Info> video_core.list
   cena** (nas quatro rodadas; zero em ~290 comparações na cena estável). Fora do assunto: o bug de save em `profile_manager.cpp:575-586` (pasta ilegível tratada como
   vazia e apagada; `remove_all` sem `error_code`) espera o usuário dizer de qual branch partir.
 
-## 7.2 Contra erros difíceis de rastrear e decisões que induzem a erro (usuário, 2026-11-06)
+### 7.2 Contra erros difíceis de rastrear e decisões que induzem a erro (usuário, 2026-11-06)
 
 **Regras para o planejador, o revisor e o codador:**
 1. **Nada falha em silêncio.** Opção inválida, estado desconhecido, entrada não achada e descarte do diagnóstico viram
@@ -331,7 +460,7 @@ grep "\[ListDiag\]" LOG | sed -E 's/^\[ *[0-9.]+\] HW.GPU <Info> video_core.list
 - **Chaves temporárias ativas:** `EDEN_DIRTY_GRAIN` (O1, até o A/B). As outras variáveis atuais estão no inventário que a
   L4 vai fazer.
 
-## 7.3 Revisão geral (faixa `3c5c04a..8bd291c`, 2026-11-06)
+### 7.3 Revisão geral (faixa `3c5c04a..8bd291c`, 2026-11-06)
 
 O revisor leu o conjunto: 97 commits, 51 arquivos, 43 fora de `docs/`. **Não achou corrupção nova demonstrável no
 caminho padrão com tudo desligado.** Achou problemas na confiabilidade do diagnóstico, um custo permanente ainda não
@@ -391,7 +520,7 @@ isolado e lacunas em testes de integração. Os achados novos foram conferidos p
 A L4 não bloqueia D1 nem T4.1, e A, M e o G residual não bloqueiam correções independentes; só não podem ser declarados
 resolvidos.
 
-## 7.4 Investigação: a releitura de macro do Switch 2 (`8ee3728`)
+### 7.4 Investigação: a releitura de macro do Switch 2 (`8ee3728`)
 
 **O que está hoje.** `6d3dd9a` ligou a releitura dos parâmetros de macro escritos pela GPU em todo jogo de Switch 2. Ela
 tira as macros da frente do split (`gpu_split.cpp:102-103`), o que custa no FE (não medido). `8ee3728` voltou a releitura
@@ -410,7 +539,7 @@ frente em todo jogo.
 
 **Decisão:** fica opt-in até essa investigação.
 
-## 8. Armadilhas
+### 8. Armadilhas
 
 - Arquivos com CRLF (por exemplo `texture_cache/texture_cache.h`): preserve as quebras de linha.
 - `pkill -f <padrão>` mata o próprio shell se o padrão estiver na linha de comando.

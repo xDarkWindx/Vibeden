@@ -1,3 +1,6 @@
+> **Histórico.** O handoff atual do codador é `docs/handoff-coder.md`. Este arquivo descreve o T1 ao T3 e fica como
+> consulta; as regras dele que ainda valem estão no `AGENTS.md`.
+
 # Passagem de contexto: protótipo dos contratos de memória e sincronização
 
 Leia este arquivo inteiro antes de começar. Primeira versão escrita em 2026-11-05 sobre `8361adb`; **reescrita em
