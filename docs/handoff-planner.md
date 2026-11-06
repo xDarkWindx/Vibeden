@@ -66,6 +66,9 @@ validado, ele decide se e quando vai para o `main`.
 Para não divergir: o planejador e o codador nunca trabalham ao mesmo tempo nos mesmos arquivos. O planejador
 mexe em `docs/` só quando o codador está parado, e diz no prompt seguinte "traga o commit X".
 
+**Instruções para qualquer agente:** `AGENTS.md`, na raiz (o `CLAUDE.md` o importa). Mantê-lo em dia quando uma regra
+mudar aqui.
+
 ## 4. Onde está o raciocínio
 
 | Doc | O que tem |
