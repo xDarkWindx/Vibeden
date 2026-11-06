@@ -36,6 +36,7 @@ seções abaixo são o estado atual e apontam para ele.
 | `e58b9ff` | contador do `guard` do gerenciador, cumulativo, só com as estatísticas | 101 casos (98 passam, 3 `[!shouldfail]`); mutantes 7 e 2; **aprovado pelo revisor**. Ressalvas: sem as estatísticas ainda há o teste de `count_guard` e o layout maior ("sem atualização do contador", não "sem custo"); o leitor do relatório depende de o `Report()` ser serializado |
 | `ad7cee4` | identidade `held_write_grain` e erro para `EDEN_DIRTY_GRAIN` inválido | idem; **aprovado**. O valor inválido dá `LOG_ERROR` e mantém `legacy-64`, sem parar a partida; uma rodada com esse erro não vale como braço experimental. A L4 decide a rejeição de forma uniforme |
 | `8ff08f3` | desenho da confiabilidade do diagnóstico (`list-diag-design.md` 12): sessão com número de série e `Impl` aposentado, resolvedor de configuração de três estados (erro desliga tudo), fluxo do `blkcmp` extraído para teste, testes do trabalho eliminado do T4.0, `--order rand` | o planejador conferiu o ciclo (`core.cpp:308-310`, `:317`, `:381`, `:388`, `:432-463`; `gpu_thread.cpp:185-190`); detalhe: `cpu_manager.Initialize()` está em `:388`, não em `:352`. **Com o revisor** |
+| `a24af76` | `tools/windows/vibeden.ps1`: build, deploy (como `vibeden.exe`, sem tocar no `user`), execução por perfil e logs com `.info` | só lido; sem PowerShell na nuvem, a primeira execução no Windows é o teste |
 | `52fcd03` | merge do `main` no `dev`: o README que o usuário escreveu | README do `dev` igual ao do `main` |
 | `17cf9d2` | docs de desempenho recuperados dos branches `perf/*` | conteúdo comparado com os branches de origem |
 | `2b988f9` | trabalho passa ao Vibeden `dev`; revisão geral registrada | — |
@@ -55,6 +56,14 @@ seções abaixo são o estado atual e apontam para ele.
   - um teste do trabalho que o T4.0 eliminou.
   Os dois prompts foram escritos na conversa de 2026-11-06. Se não estiverem à mão, reescreva-os a partir do Anexo A
   7.3.
+
+- **Usuário:** primeira execução do `vibeden.ps1` em casa (relatar erros); mandar a imagem do logo do Vibeden no chat
+  (o download do anexo do GitHub dá 403 na sessão).
+- **Nome do exe e ícone:** o `vibeden.ps1` já renomeia no deploy. A mudança no build (prompt do codador escrito em
+  2026-11-06): `OUTPUT_NAME` `eden`→`vibeden` e `eden-cli`→`vibeden-cli` (`src/yuzu/CMakeLists.txt:242`,
+  `src/CMakeLists.txt:281`), o `windeployqt` do POST_BUILD (`src/yuzu/CMakeLists.txt:436`), o pacote do CI e os textos
+  de `dist/`; ícone novo `dist/vibeden.ico` nos `.rc`, no `.qrc` e no `main.ui`. **Não** mudar `EDEN_DIR`
+  (`fs_paths.h:11`) nem `setOrganizationName`/`setApplicationName` (`main.cpp:111-112`): mudam onde ficam config e dados.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
