@@ -1,8 +1,8 @@
-Portable settings for Eden FE: Fortune's Weave
+Portable settings for Vibeden FE: Fortune's Weave
 =============================================
 
-The Windows ZIP puts qt-config.ini at user/config/qt-config.ini beside eden.exe.
-The user folder makes Eden store its settings and data in the extracted folder.
+The Windows ZIP puts qt-config.ini at user/config/qt-config.ini beside vibeden.exe.
+The user folder makes Vibeden store its settings and data in the extracted folder.
 The preset is written from scratch and contains no personal paths or device IDs.
 
 Preconfigured settings:

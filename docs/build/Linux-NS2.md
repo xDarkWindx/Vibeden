@@ -140,7 +140,7 @@ chmod +x "$stage_dir/quick-sharun"
 
 export APPDIR="$stage_dir/AppDir"
 export OUTPATH="$PWD/artifacts"
-export OUTNAME="eden-ns2-fe-linux-$(git rev-parse --short HEAD)-x86_64.AppImage"
+export OUTNAME="vibeden-ns2-fe-linux-$(git rev-parse --short HEAD)-x86_64.AppImage"
 export ICON="$PWD/dist/dev.eden_emu.eden.svg"
 export DESKTOP="$PWD/dist/dev.eden_emu.eden.desktop"
 export OPTIMIZE_LAUNCH=0 STRACE_MODE=0
@@ -166,8 +166,8 @@ review their options and verify the new downloads.
 Run the resulting image, including on a machine without FUSE:
 
 ```sh
-./artifacts/eden-ns2-fe-linux-*.AppImage
-./artifacts/eden-ns2-fe-linux-*.AppImage --appimage-extract-and-run
+./artifacts/vibeden-ns2-fe-linux-*.AppImage
+./artifacts/vibeden-ns2-fe-linux-*.AppImage --appimage-extract-and-run
 ```
 
 Before sharing, extract and audit the **final** AppImage for personal paths and

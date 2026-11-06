@@ -23,11 +23,11 @@ WHAT'S NEW IN THIS BUILD
 SETUP
 -----
 1. Make the AppImage executable and run it:
-       chmod +x eden-ns2-fe-linux-*.AppImage
-       ./eden-ns2-fe-linux-*.AppImage
+       chmod +x vibeden-ns2-fe-linux-*.AppImage
+       ./vibeden-ns2-fe-linux-*.AppImage
    If it does not start, your distribution may need FUSE 2 (often a package
    called fuse2 or libfuse2). The uruntime-based local AppImage also supports:
-       ./eden-ns2-fe-linux-*.AppImage --appimage-extract-and-run
+       ./vibeden-ns2-fe-linux-*.AppImage --appimage-extract-and-run
 2. Install your keys and firmware, and add your game folder, as usual.
    For an extracted game, choose File > Load Folder and select the directory
    containing main and main.npdm (usually base/exefs). This avoids file-picker

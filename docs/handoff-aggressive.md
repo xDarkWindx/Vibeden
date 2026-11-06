@@ -22,7 +22,7 @@ diretório); aqui está só o necessário para a próxima etapa. Escrito em 2026
 git fetch origin
 git checkout <branch>        # ou git pull se já estiver nele
 cmake --build build --target yuzu
-Copy-Item build\bin\eden.exe "E:\EmuRoms\Emuladores\eden-fefw-v1.05-windows-x64\eden-<nome>.exe" -Force
+Copy-Item build\bin\vibeden.exe "E:\EmuRoms\Emuladores\eden-fefw-v1.05-windows-x64\eden-<nome>.exe" -Force
 ```
 
 - Executáveis de teste com outro nome na mesma pasta (usam a mesma pasta `user`: saves e config).

@@ -18,7 +18,7 @@ Leia este arquivo inteiro antes de começar. Histórico mais longo: `docs/perf-h
 - Notas de release: a sessão escreve em `/home/user/release-notes-vX.md` (estilo das releases 1.09-1.12, em
   inglês, mesmo rodapé); ele publica. **O proxy da sessão bloqueia push de tag**: ele cria as tags.
 - Build dele: `git pull`, **`cmake -S . -B build`** (sem isso o hash no título fica velho: `scm_rev.cpp` só é
-  gerado na configuração), `cmake --build build --target yuzu`, copia `build\bin\eden.exe` com outro nome.
+  gerado na configuração), `cmake --build build --target yuzu`, copia `build\bin\vibeden.exe` com outro nome.
 - **MSVC trata como erro**: `/we5233` (captura de lambda não usada; já quebrou um build), `/we4456-4459`
   (sombreamento), `/we4242 /we4244 /we4245 /we4254` (conversão estreitante), `/we4388 /we4389` (sinal),
   `/we4505` (função local não usada), `/we4800`. Verificar com clang antes de cada commit (abaixo).

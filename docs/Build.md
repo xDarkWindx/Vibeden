@@ -190,7 +190,7 @@ cmake --build build
 
 Your compiled executable will be in:
 
-- `build/bin/eden.exe` for Windows,
+- `build/bin/vibeden.exe` for Windows,
 - `build/bin/eden.app/Contents/MacOS/eden` for macOS,
 - and `build/bin/eden` for others.
 

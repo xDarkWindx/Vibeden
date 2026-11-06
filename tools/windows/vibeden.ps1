@@ -15,7 +15,7 @@
       status     the commits of each tree, the deployed executables and the profiles
       update     git fetch + fast-forward the main tree to origin/<Branch>
       configure  load MSVC, run CMake (every time: it also refreshes the version in the log)
-      build      configure, then build eden and eden-cli
+      build      configure, then build vibeden and vibeden-cli
       deploy     copy the build into the install folder, renamed, with BUILD-INFO
       all        update, build and deploy
       run        start the deployed executable with a profile; save the log of the run when it closes

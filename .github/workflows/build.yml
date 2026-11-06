@@ -90,7 +90,7 @@ jobs:
           export OPTIMIZE_LAUNCH=1 DEPLOY_OPENGL=1 DEPLOY_VULKAN=1
           export ADD_HOOKS="wayland-is-broken.hook"
           export OUTPATH="$PWD/artifacts"
-          export OUTNAME="eden-ns2-fe-linux-${GITHUB_SHA::7}-x86_64.AppImage"
+          export OUTNAME="vibeden-ns2-fe-linux-${GITHUB_SHA::7}-x86_64.AppImage"
           curl -fL --retry 30 -o quick-sharun \
             https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/refs/heads/main/useful-tools/quick-sharun.sh
           chmod a+x quick-sharun
@@ -103,7 +103,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: eden-ns2-fe-linux-x86_64
+          name: vibeden-ns2-fe-linux-x86_64
           path: artifacts/
           retention-days: 30
 
@@ -160,26 +160,26 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $name = "eden-ns2-fe-windows-$($env:GITHUB_SHA.Substring(0, 7))"
+          $name = "vibeden-ns2-fe-windows-$($env:GITHUB_SHA.Substring(0, 7))"
           $pkg = "artifacts/$name"
           New-Item -ItemType Directory -Force $pkg, symbols | Out-Null
-          Copy-Item build/bin/eden.exe, build/bin/eden-cli.exe $pkg
-          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-compiler-runtime --no-opengl-sw --no-translations "$pkg/eden.exe"
+          Copy-Item build/bin/vibeden.exe, build/bin/vibeden-cli.exe $pkg
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-compiler-runtime --no-opengl-sw --no-translations "$pkg/vibeden.exe"
           Copy-Item "$env:VCToolsRedistDir/x64/Microsoft.VC143.CRT/*.dll" $pkg
           Copy-Item LICENSE.txt $pkg
           Copy-Item LICENSES "$pkg/LICENSES" -Recurse
           Copy-Item dist/testers/README-windows.txt "$pkg/README.txt"
-          Copy-Item build/bin/eden.pdb, build/bin/eden-cli.pdb, build/bin/eden.exe, build/bin/eden-cli.exe symbols
+          Copy-Item build/bin/vibeden.pdb, build/bin/vibeden-cli.pdb, build/bin/vibeden.exe, build/bin/vibeden-cli.exe symbols
           Get-ChildItem $pkg | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
-          name: eden-ns2-fe-windows-x64
+          name: vibeden-ns2-fe-windows-x64
           path: artifacts/
           retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
-          name: eden-ns2-fe-windows-x64-symbols
+          name: vibeden-ns2-fe-windows-x64-symbols
           path: symbols/
           retention-days: 90

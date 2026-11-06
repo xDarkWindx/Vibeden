@@ -1,7 +1,7 @@
-Eden test build: Fire Emblem: Fortune's Weave (Switch 2), 2026-10-31
+Vibeden test build: Fire Emblem: Fortune's Weave (Switch 2), 2026-10-31
 =======================================================================
 
-Unofficial test build of the Eden emulator with experimental Switch 2 support.
+Unofficial test build of the Vibeden emulator (derived from Eden) with experimental Switch 2 support.
 Windows x64 only. Expect bugs.
 
 You must provide your own game dump, keys and firmware from your own console.
@@ -13,7 +13,7 @@ WHAT'S NEW IN THIS BUILD
 - Sharper picture: the game now renders at 2560x1440 when Console Mode is
   Docked and 1920x1080 in Handheld. Before, it was stuck at 1280x720.
 - Movies (such as the opening movie) play at full speed. They were slow before.
-- Fewer slowdowns while shaders build. Eden no longer rebuilds the same shaders
+- Fewer slowdowns while shaders build. Vibeden no longer rebuilds the same shaders
   over and over, and existing shader caches load much faster.
 - Native shader capture and translation are now reused across pipelines, and
   compute shaders request a 32-wide subgroup only when they need warp operations.
@@ -28,8 +28,8 @@ WHAT'S NEW IN THIS BUILD
 
 SETUP
 -----
-1. Extract into a new folder and run eden.exe. The Visual C++ runtime is included.
-   Keep the included user folder beside eden.exe for portable mode. The settings
+1. Extract into a new folder and run vibeden.exe. The Visual C++ runtime is included.
+   Keep the included user folder beside vibeden.exe for portable mode. The settings
    below are already configured, including Bilinear scaling and SMAA.
 2. Install your keys and firmware, and add your game folder, as usual.
 3. Settings (Emulation > Configure):
@@ -46,7 +46,7 @@ SETUP
                            Enable asynchronous shader compilation = on
      General > Debug:      Enable Auto-Stub = on (required, or the game stops at boot)
 
-This portable build stores its configuration and data in user beside eden.exe.
+This portable build stores its configuration and data in user beside vibeden.exe.
 It does not automatically load your existing %APPDATA%\eden data. To retain your
 own keys, firmware and saves, close both builds and copy the keys and nand folders
 from the old data folder into the new user folder. Keep the supplied user/config

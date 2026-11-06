@@ -23,7 +23,7 @@ Documento para continuar o trabalho numa sessão nova. Escrito em 2026-11-01.
 ```powershell
 git pull
 cmake --build build --target yuzu
-Copy-Item build\bin\eden.exe, build\bin\eden.pdb "E:\EmuRoms\Emuladores\eden-fefw-v1.05-windows-x64\" -Force
+Copy-Item build\bin\vibeden.exe, build\bin\vibeden.pdb "E:\EmuRoms\Emuladores\eden-fefw-v1.05-windows-x64\" -Force
 ```
 
 - Ele roda o exe dentro da pasta do v1.05 (lá está a pasta `user`, com chaves, firmware e saves).

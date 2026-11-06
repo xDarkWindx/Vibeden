@@ -278,7 +278,12 @@ endif()
 
 if (YUZU_CMD)
     add_subdirectory(yuzu_cmd)
-    set_target_properties(yuzu-cmd PROPERTIES OUTPUT_NAME "eden-cli")
+    # vibeden-cli.exe on Windows; elsewhere the name stays eden-cli (see src/yuzu/CMakeLists.txt).
+    if (WIN32)
+        set_target_properties(yuzu-cmd PROPERTIES OUTPUT_NAME "vibeden-cli")
+    else()
+        set_target_properties(yuzu-cmd PROPERTIES OUTPUT_NAME "eden-cli")
+    endif()
 endif()
 
 if (ENABLE_QT)

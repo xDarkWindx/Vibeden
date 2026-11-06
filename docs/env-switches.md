@@ -15,7 +15,7 @@ Desde 2026-11-03 o fork não segue mais upstream, e o código de diagnóstico da
 | `EDEN_GPU_SPLIT=0/1/2` | GPU emulada em uma thread (0), métodos na thread de trás (1) ou também macros na da frente (2, padrão). |
 | `EDEN_MME_JIT=0` | Macros nativas no interpretador em vez do código compilado. |
 | `EDEN_NATIVE_FRONTEND=lower/ampere/auto/compare` | Frontend de shaders nativos (padrão `lower`). |
-| `EDEN_WINDOW_TITLE` | Título da janela no eden-cli (usado internamente pelo próprio frontend). |
+| `EDEN_WINDOW_TITLE` | Título da janela no eden-cli / vibeden-cli (usado internamente pelo próprio frontend). |
 
 Os testes em `src/tests/video_core/native_shader.cpp` ainda leem `EDEN_NATIVE_SHADER_FIXTURES` e afins (opcionais,
 só para rodar os testes com fixtures).
