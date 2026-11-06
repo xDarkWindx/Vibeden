@@ -67,3 +67,6 @@ vulkansdk*.exe
 
 # Build-time generated external sources
 externals/generated
+
+# Local settings of tools/windows/vibeden.ps1
+tools/windows/vibeden.local.psd1

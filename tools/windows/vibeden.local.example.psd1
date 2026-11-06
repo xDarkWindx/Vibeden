@@ -1,0 +1,39 @@
+# Local settings for tools/windows/vibeden.ps1. Copy to vibeden.local.psd1 (the script does it on the first run),
+# then edit. vibeden.local.psd1 is not committed.
+@{
+    # The source tree you build from (a clone of xDarkWindx/Vibeden on the dev branch).
+    Source       = 'E:\GitRepos\Vibeden'
+    # A second tree for A/B runs against an older commit (git worktree add ..\Vibeden-pai <commit>); '' if unused.
+    ParentSource = 'E:\GitRepos\Vibeden-pai'
+    # Where the emulator runs from. The portable "user" folder in it is never touched by deploy.
+    Install      = 'E:\EmuRoms\Emuladores\Vibeden'
+    # Branch that "update" fast-forwards the Source tree to.
+    Branch       = 'dev'
+
+    BuildDir     = 'build'
+    BuildType    = 'RelWithDebInfo'
+    Generator    = 'Ninja'
+    # Name of the deployed executable, without .exe (the Pai tree gets <ExeBase>-pai.exe).
+    ExeBase      = 'vibeden'
+
+    # Same choices as the Windows job of .github/workflows/build.yml, with the bundled Qt (the MSVC default).
+    CMakeArgs    = @(
+        '-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl',
+        '-DENABLE_QT=ON', '-DCPMUTIL_FORCE_BUNDLED=ON', '-DYUZU_CMD=ON', '-DYUZU_ROOM=OFF',
+        '-DBUILD_TESTING=OFF', '-DYUZU_TESTS=OFF', '-DDYNARMIC_TESTS=OFF',
+        '-DENABLE_CUBEB=OFF', '-DENABLE_RESHADE=OFF', '-DENABLE_OPENGL=OFF',
+        '-DENABLE_WEB_SERVICE=OFF', '-DENABLE_LTO=OFF', '-DYUZU_DISABLE_LLVM=ON', '-DENABLE_WERROR=OFF'
+    )
+
+    # Environment of each run. Add your own: name = @{ VARIABLE = 'value'; ... }.
+    # "run" clears every EDEN_* variable of the session first, so a run gets exactly its profile.
+    Profiles     = @{
+        play     = @{ }
+        base     = @{ EDEN_BACK_THREAD_STATS = '1' }
+        grain4   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4' }
+        diag     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk' }
+        blkcmp   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
+        blkcmp4  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
+        refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
+    }
+}

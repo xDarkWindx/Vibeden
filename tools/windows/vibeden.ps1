@@ -1,0 +1,344 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden Emulator Project
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+<#
+.SYNOPSIS
+    Configure, build, deploy and run Vibeden on Windows, and collect the logs of each run.
+
+.DESCRIPTION
+    One entry point for the local workflow. Paths, CMake options and the environment profiles of
+    the runs live in a local config file (vibeden.local.psd1, next to this script, not committed);
+    it is created from vibeden.local.example.psd1 on the first use.
+
+    Actions:
+      menu       (default) an interactive menu
+      status     the commits of each tree, the deployed executables and the profiles
+      update     git fetch + fast-forward the main tree to origin/<Branch>
+      configure  load MSVC, run CMake (every time: it also refreshes the version in the log)
+      build      configure, then build eden and eden-cli
+      deploy     copy the build into the install folder, renamed, with BUILD-INFO
+      all        update, build and deploy
+      run        start the deployed executable with a profile; save the log of the run when it closes
+      logs       list the saved logs, or pack them into a zip to send (-Pack)
+
+    -Tree Main is the source tree (Source); -Tree Pai is the second tree (ParentSource), built into the same
+    install folder as <ExeBase>-pai.exe, for A/B runs against an older commit.
+
+.EXAMPLE
+    .\vibeden.ps1 all
+    .\vibeden.ps1 build -Tree Pai
+    .\vibeden.ps1 run -Profile grain4
+    .\vibeden.ps1 run -Profile base -Tree Pai
+    .\vibeden.ps1 logs -Pack
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet('menu', 'status', 'update', 'configure', 'build', 'deploy', 'all', 'run', 'logs')]
+    [string]$Action = 'menu',
+    [ValidateSet('Main', 'Pai')]
+    [string]$Tree = 'Main',
+    [string]$Profile = '',
+    [string]$ConfigFile = '',
+    [switch]$Fresh,
+    [switch]$Pack,
+    [switch]$NoWait
+)
+
+$ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------------------------------- config
+
+function Get-Config {
+    $path = $ConfigFile
+    if (-not $path) { $path = Join-Path $PSScriptRoot 'vibeden.local.psd1' }
+    if (-not (Test-Path $path)) {
+        $example = Join-Path $PSScriptRoot 'vibeden.local.example.psd1'
+        Copy-Item $example $path
+        Write-Host "Created $path from the example. Check the paths in it, then run again." -ForegroundColor Yellow
+        exit 0
+    }
+    $cfg = Import-PowerShellDataFile $path
+    foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch', 'Profiles') {
+        if (-not $cfg.ContainsKey($key)) { throw "Config $path has no '$key'." }
+    }
+    $cfg['Path'] = $path
+    return $cfg
+}
+
+function Get-TreeDir($cfg, $tree) {
+    if ($tree -eq 'Pai') {
+        if (-not $cfg.ParentSource) { throw "Config has no ParentSource for -Tree Pai." }
+        return $cfg.ParentSource
+    }
+    return $cfg.Source
+}
+
+function Get-DeployedName($cfg, $tree) {
+    if ($tree -eq 'Pai') { return "$($cfg.ExeBase)-pai" }
+    return $cfg.ExeBase
+}
+
+function Get-GitInfo($dir) {
+    # Windows PowerShell turns a redirected stderr line of a native command into an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $info = [ordered]@{}
+    $info.Commit = (& git -C $dir rev-parse HEAD 2>$null)
+    $info.Short = (& git -C $dir rev-parse --short=10 HEAD 2>$null)
+    $info.Branch = (& git -C $dir rev-parse --abbrev-ref HEAD 2>$null)
+    $info.Subject = (& git -C $dir log -1 --format=%s 2>$null)
+    $dirty = (& git -C $dir status --porcelain --untracked-files=no 2>$null)
+    $info.Dirty = [bool]$dirty
+    return $info
+}
+
+# ---------------------------------------------------------------------------------------------- build
+
+function Enter-Msvc($dir) {
+    if ($env:VCToolsInstallDir) { return }
+    $loader = Join-Path $dir 'tools\windows\load-msvc-env.ps1'
+    if (-not (Test-Path $loader)) { throw "MSVC loader not found: $loader" }
+    & $loader
+    if (-not $env:VCToolsInstallDir) { throw "MSVC environment did not load." }
+}
+
+function Invoke-Configure($cfg, $tree) {
+    $dir = Get-TreeDir $cfg $tree
+    $build = Join-Path $dir $cfg.BuildDir
+    Enter-Msvc $dir
+    # CPM applies patches with Git's patch.exe; append it so Git's link.exe never shadows MSVC's.
+    $gitUsr = 'C:\Program Files\Git\usr\bin'
+    if ((Test-Path $gitUsr) -and ($env:PATH -notlike "*$gitUsr*")) { $env:PATH = "$env:PATH;$gitUsr" }
+    if ($Fresh -and (Test-Path (Join-Path $build 'CMakeCache.txt'))) {
+        Write-Host "Fresh: removing the CMake cache of $build" -ForegroundColor Yellow
+        Remove-Item (Join-Path $build 'CMakeCache.txt') -Force
+        if (Test-Path (Join-Path $build 'CMakeFiles')) { Remove-Item (Join-Path $build 'CMakeFiles') -Recurse -Force }
+    }
+    $cmakeArgs = @('-S', $dir, '-B', $build, '-G', $cfg.Generator, "-DCMAKE_BUILD_TYPE=$($cfg.BuildType)")
+    if ($cfg.CMakeArgs) { $cmakeArgs += $cfg.CMakeArgs }
+    Write-Host "cmake $($cmakeArgs -join ' ')" -ForegroundColor Cyan
+    & cmake @cmakeArgs
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)." }
+}
+
+function Invoke-Build($cfg, $tree) {
+    Invoke-Configure $cfg $tree
+    $dir = Get-TreeDir $cfg $tree
+    $build = Join-Path $dir $cfg.BuildDir
+    $targets = @('yuzu', 'yuzu-cmd')
+    if ($cfg.Targets) { $targets = $cfg.Targets }
+    $start = Get-Date
+    & cmake --build $build --target @targets
+    if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
+    Write-Host ("Build of {0} done in {1:n1} min" -f $tree, ((Get-Date) - $start).TotalMinutes) -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------------------------- deploy
+
+function Find-BuiltExe($bin, $names) {
+    foreach ($n in $names) {
+        $p = Join-Path $bin $n
+        if (Test-Path $p) { return $p }
+    }
+    return $null
+}
+
+function Invoke-Deploy($cfg, $tree) {
+    $dir = Get-TreeDir $cfg $tree
+    $bin = Join-Path (Join-Path $dir $cfg.BuildDir) 'bin'
+    if (-not (Test-Path $bin)) { throw "No build output at $bin; run build first." }
+    $install = $cfg.Install
+    New-Item -ItemType Directory -Force $install | Out-Null
+    $name = Get-DeployedName $cfg $tree
+
+    # The GUI and the CLI, whatever the build names them (eden.exe today, vibeden.exe once renamed).
+    $gui = Find-BuiltExe $bin @('vibeden.exe', 'eden.exe')
+    $cli = Find-BuiltExe $bin @('vibeden-cli.exe', 'eden-cli.exe')
+    if (-not $gui) { throw "No eden.exe or vibeden.exe in $bin." }
+
+    if ($tree -eq 'Main') {
+        # Runtime files (Qt DLLs and plugins, MSVC runtime) from the build, so they always match the executable.
+        # The portable user folder, symbols and link leftovers are never touched.
+        $exclude = @('*.pdb', '*.ilk', '*.lib', '*.exp', 'eden.exe', 'eden-cli.exe', 'vibeden.exe', 'vibeden-cli.exe')
+        & robocopy $bin $install /E /NFL /NDL /NJH /NJS /NP /XD (Join-Path $bin 'user') /XF @exclude | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)." }
+    }
+    Copy-Item $gui (Join-Path $install "$name.exe") -Force
+    if ($cli) { Copy-Item $cli (Join-Path $install "$name-cli.exe") -Force }
+
+    # Symbols keep their original names (the executable records the PDB name); one folder per tree.
+    $sym = Join-Path $install "symbols\$tree"
+    New-Item -ItemType Directory -Force $sym | Out-Null
+    Get-ChildItem $bin -Filter '*.pdb' | Where-Object { $_.Name -match '^(eden|vibeden)(-cli)?\.pdb$' } |
+        ForEach-Object { Copy-Item $_.FullName $sym -Force }
+
+    $git = Get-GitInfo $dir
+    $infoFile = Join-Path $install "BUILD-INFO-$name.txt"
+    @(
+        "Tree:      $tree ($dir)"
+        "Commit:    $($git.Commit)$(if ($git.Dirty) { ' (with local changes)' })"
+        "Branch:    $($git.Branch)"
+        "Subject:   $($git.Subject)"
+        "Built:     $((Get-Item $gui).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))"
+        "Deployed:  $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) as $name.exe"
+        "BuildType: $($cfg.BuildType)"
+    ) | Set-Content $infoFile -Encoding UTF8
+    Write-Host "Deployed $tree ($($git.Short)) as $install\$name.exe" -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------------------------- run
+
+function Invoke-Run($cfg, $tree, $profileName) {
+    if (-not $profileName) { throw "run needs -Profile <name>. Profiles: $($cfg.Profiles.Keys -join ', ')" }
+    if (-not $cfg.Profiles.ContainsKey($profileName)) {
+        throw "Unknown profile '$profileName'. Profiles: $($cfg.Profiles.Keys -join ', ')"
+    }
+    $vars = $cfg.Profiles[$profileName]
+    $install = $cfg.Install
+    $name = Get-DeployedName $cfg $tree
+    $exe = Join-Path $install "$name.exe"
+    if (-not (Test-Path $exe)) { throw "$exe not found; deploy first." }
+
+    $logDir = Join-Path $install 'user\log'
+    $log = Join-Path $logDir 'eden_log.txt'
+
+    # The run gets exactly the profile: every EDEN_* variable of this session is cleared first and put back after.
+    $saved = @{}
+    Get-ChildItem Env: | Where-Object { $_.Name -like 'EDEN_*' } | ForEach-Object { $saved[$_.Name] = $_.Value }
+    foreach ($k in $saved.Keys) { Remove-Item "Env:$k" }
+    foreach ($k in $vars.Keys) { Set-Item "Env:$k" ([string]$vars[$k]) }
+
+    $start = Get-Date
+    Write-Host "Running $name.exe with profile '$profileName':" -ForegroundColor Cyan
+    if ($vars.Count -eq 0) { Write-Host '  (no variables)' }
+    foreach ($k in ($vars.Keys | Sort-Object)) { Write-Host "  $k=$($vars[$k])" }
+    try {
+        if ($NoWait) {
+            Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
+        } else {
+            Start-Process -FilePath $exe -WorkingDirectory $install -Wait | Out-Null
+        }
+    } finally {
+        foreach ($k in $vars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+        foreach ($k in $saved.Keys) { Set-Item "Env:$k" $saved[$k] }
+    }
+    if ($NoWait) { Write-Host 'Started without waiting: run "logs" after closing it to save the log.'; return }
+
+    if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
+        Save-RunLog $cfg $tree $profileName $log
+    } else {
+        Write-Host "No new log at $log." -ForegroundColor Yellow
+    }
+}
+
+function Save-RunLog($cfg, $tree, $profileName, $log) {
+    $dir = Get-TreeDir $cfg $tree
+    $git = Get-GitInfo $dir
+    $out = Join-Path $cfg.Install 'logs'
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    $file = Join-Path $out "${stamp}_${tree}_${profileName}_$($git.Short).txt"
+    Copy-Item $log $file
+    # A header the planner reads first: which build and which variables this log really is.
+    $vars = $cfg.Profiles[$profileName]
+    $header = @("# Vibeden run: tree=$tree commit=$($git.Commit) profile=$profileName")
+    foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
+    $header += '#'
+    Set-Content "$file.info" ($header -join "`r`n") -Encoding UTF8
+    Write-Host "Log saved: $file" -ForegroundColor Green
+}
+
+function Invoke-Logs($cfg) {
+    $out = Join-Path $cfg.Install 'logs'
+    if (-not (Test-Path $out)) { Write-Host 'No saved logs yet.'; return }
+    $files = Get-ChildItem $out -Filter '*.txt' | Sort-Object LastWriteTime
+    if (-not $Pack) {
+        $files | ForEach-Object { '{0}  {1,8:n0} KB' -f $_.Name, ($_.Length / 1KB) }
+        return
+    }
+    $zip = Join-Path $cfg.Install ("vibeden-logs-{0}.zip" -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    $items = Get-ChildItem $out | Where-Object { $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' }
+    Compress-Archive -Path $items.FullName -DestinationPath $zip
+    Write-Host "Packed $($files.Count) logs into $zip" -ForegroundColor Green
+    $answer = Read-Host 'Move the packed logs to logs\sent? (y/N)'
+    if ($answer -eq 'y') {
+        $sent = Join-Path $out 'sent'
+        New-Item -ItemType Directory -Force $sent | Out-Null
+        $items | Move-Item -Destination $sent
+    }
+}
+
+# ---------------------------------------------------------------------------------------------- misc
+
+function Invoke-Update($cfg) {
+    $dir = $cfg.Source
+    & git -C $dir fetch origin $cfg.Branch
+    if ($LASTEXITCODE -ne 0) { throw 'git fetch failed.' }
+    & git -C $dir merge --ff-only "origin/$($cfg.Branch)"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot fast-forward $dir to origin/$($cfg.Branch) (local changes or divergence)." }
+}
+
+function Show-Status($cfg) {
+    Write-Host "Config: $($cfg.Path)"
+    foreach ($tree in 'Main', 'Pai') {
+        if ($tree -eq 'Pai' -and -not $cfg.ParentSource) { continue }
+        $dir = Get-TreeDir $cfg $tree
+        if (-not (Test-Path $dir)) { Write-Host "$tree : $dir (missing)" -ForegroundColor Yellow; continue }
+        $git = Get-GitInfo $dir
+        $exe = Join-Path $cfg.Install "$(Get-DeployedName $cfg $tree).exe"
+        $deployed = '(not deployed)'
+        if (Test-Path $exe) { $deployed = (Get-Item $exe).LastWriteTime.ToString('yyyy-MM-dd HH:mm') }
+        Write-Host ("{0,-4}: {1} {2}{3}  [{4}]  deployed {5}" -f $tree, $git.Short, $git.Branch,
+            $(if ($git.Dirty) { ' *' } else { '' }), $git.Subject, $deployed)
+    }
+    Write-Host "Install: $($cfg.Install)"
+    Write-Host 'Profiles:'
+    foreach ($p in ($cfg.Profiles.Keys | Sort-Object)) {
+        $vars = $cfg.Profiles[$p]
+        $text = ($vars.Keys | Sort-Object | ForEach-Object { "$_=$($vars[$_])" }) -join ' '
+        if (-not $text) { $text = '(no variables)' }
+        Write-Host ("  {0,-12} {1}" -f $p, $text)
+    }
+}
+
+function Show-Menu($cfg) {
+    while ($true) {
+        Write-Host ''
+        Show-Status $cfg
+        Write-Host ''
+        Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
+        Write-Host ' 4) run a profile                   5) run a profile on Pai'
+        Write-Host ' 6) list logs                       7) pack logs to send   0) exit'
+        $choice = Read-Host 'Choice'
+        try {
+            switch ($choice) {
+                '1' { Invoke-Update $cfg; Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
+                '2' { Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
+                '3' { Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
+                '4' { Invoke-Run $cfg 'Main' (Read-Host 'Profile') }
+                '5' { Invoke-Run $cfg 'Pai' (Read-Host 'Profile') }
+                '6' { $script:Pack = $false; Invoke-Logs $cfg }
+                '7' { $script:Pack = $true; Invoke-Logs $cfg }
+                '0' { return }
+                default { Write-Host 'Unknown choice.' }
+            }
+        } catch {
+            Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------- main
+
+$cfg = Get-Config
+switch ($Action) {
+    'menu' { Show-Menu $cfg }
+    'status' { Show-Status $cfg }
+    'update' { Invoke-Update $cfg }
+    'configure' { Invoke-Configure $cfg $Tree }
+    'build' { Invoke-Build $cfg $Tree }
+    'deploy' { Invoke-Deploy $cfg $Tree }
+    'all' { if ($Tree -eq 'Main') { Invoke-Update $cfg }; Invoke-Build $cfg $Tree; Invoke-Deploy $cfg $Tree }
+    'run' { Invoke-Run $cfg $Tree $Profile }
+    'logs' { Invoke-Logs $cfg }
+}

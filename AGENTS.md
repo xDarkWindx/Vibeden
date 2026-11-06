@@ -110,6 +110,8 @@ parado e diz no prompt seguinte "traga o commit X".
 - **Comparar alinhando pelo início da cena:** o primeiro relatório acima de 40 mil draws/s; descartá-lo e usar a média
   dos 5 seguintes. Não filtrar pela ocupação da thread de trás.
 - O diagnóstico ainda guarda estado entre sessões de jogo no mesmo processo: **reinicie o emulador** entre rodadas.
+- O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis de variáveis em `vibeden.local.psd1`; os logs salvos
+  em `logs\` do diretório de instalação, com um `.info` dizendo a árvore, o commit e as variáveis). Peça os logs por ali.
 - Antes de compilar, **reconfigure o CMake**: a versão no log é gerada na configuração, não na compilação
   (`CMakeModules/GenerateSCMRev.cmake`). Sem isso, o log mostra um commit velho.
 - Confira a configuração de cada log pelas linhas que ele imprime (`[ListDiag] ligado`, o grão ativo, as chaves), não
