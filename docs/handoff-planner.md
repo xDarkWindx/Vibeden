@@ -11,13 +11,14 @@ seções abaixo são o estado atual e apontam para ele.
 
 ## 1. Estado em três linhas
 
-- **Pronto e validado:** D1 (recorte de 2 KiB), T4.0 (vazio pela máscara) e T4.1 (`UsageTracker` sem UB, otimizado).
-  **Experimental:** O1 (`held_write_grain=experimental-4`, por `EDEN_DIRTY_GRAIN=4`). **Ferramentas:** `EDEN_LIST_DIAG`
-  (`pop`, `blk`, `blkcmp`).
-- **Em curso:** `e58b9ff` e `ad7cee4` **aprovados pelo revisor** (2026-11-06). O A/B de três braços do O1 está com o
-  usuário. O codador está parado, à espera do prompt do desenho da confiabilidade do diagnóstico.
-- **Próximo passo:** o revisor lê o desenho `8ff08f3` (confiabilidade do diagnóstico, `list-diag-design.md` 12),
-  entregue pelo codador e conferido pelo planejador; o usuário roda o A/B do O1 quando chegar em casa.
+- **Agora (2026-11-06, fim da conversa):** o usuário vai rodar o A/B do O1 contra o pai. Ele viu, por alto, uma
+  **regressão grande** numa build local das ~8:40 da manhã, que não sabe identificar (a versão no log era velha). Ver 4.1.
+- **Renome (5.1):** o usuário mandou **parar** o assunto ("esquece esse negócio de nomes"). O codador já tinha posto no
+  `dev`, **sem revisão**: `c8d8870` (exe/ícone, conferido pelo planejador), `df863f6` (reverte docs históricos),
+  `bd493ca`, `8e2d6f7` (textos "Eden"→"Vibeden" em 32 arquivos, inclusive linhas de log como `Vibeden Version:`),
+  `94a4773` (`_WIN32_WINNT` antes do Boost: **muda a compilação do Boost**), `adb469e` (`REPO_NAME`), `c484ddd`
+  (subsistema GUI). Nenhum foi ao revisor. Não usar o `dev` atual como braço de medição.
+- **Próximo passo:** identificar a build das 8:40 (4.1), rodar o A/B nos braços fixos de 4.1 e analisar os logs.
 
 ## 2. Leia antes de agir
 
@@ -64,6 +65,27 @@ seções abaixo são o estado atual e apontam para ele.
   `src/CMakeLists.txt:281`), o `windeployqt` do POST_BUILD (`src/yuzu/CMakeLists.txt:436`), o pacote do CI e os textos
   de `dist/`; ícone novo `dist/vibeden.ico` nos `.rc`, no `.qrc` e no `main.ui`. **Não** mudar `EDEN_DIR`
   (`fs_paths.h:11`) nem `setOrganizationName`/`setApplicationName` (`main.cpp:111-112`): mudam onde ficam config e dados.
+
+## 4.1 A/B do O1 e a build das 8:40 (2026-11-06)
+
+**Braços (verificado por `git diff --stat`):**
+- **Pai:** `da4273c`, em `E:\GitRepos\Vibeden-pai` (`vibeden.ps1 build -Tree Pai`, depois `deploy -Tree Pai`; o pai tem
+  `tools/windows/load-msvc-env.ps1`).
+- **Novo:** `fc982db`, cujo código é o de `ad7cee4` mais só o nome do exe e o ícone (`ad7cee4..fc982db` em `src/` e no
+  CMake: 7 arquivos, só `OUTPUT_NAME`, `.rc`, `.qrc`, `windeployqt`). **Não** o `dev` atual (4 commits sem revisão, um
+  muda a compilação do Boost). Em `E:\GitRepos\Vibeden`: `git checkout fc982db`, depois `vibeden.ps1 build` e
+  `deploy`. **Não usar `all`**: ele faz o fast-forward para o `dev`.
+- Perfis: `base` no pai; `base`, `grain4` e `blkcmp4` no novo. Reiniciar o emulador entre rodadas.
+
+**A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
+código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
+stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
+conserto, com a regressão dos stage buffers já conhecida e consertada. Para confirmar:
+- a hora do link no cabeçalho PE do exe;
+- as strings `EDEN_DIRTY_GRAIN` (≥ `9cd24b6`) e `legacy-64` (≥ `ad7cee4`) no binário: se nenhuma estiver lá, a build é
+  anterior ao O1;
+- o fuso do usuário.
+Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira o item 1.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
