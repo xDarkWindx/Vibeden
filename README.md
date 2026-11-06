@@ -12,7 +12,7 @@
 
 <h1 align="center">
   <br>
-  <img src="https://github.com/user-attachments/assets/33a53e7c-7101-48e3-adbd-ceef48ea0fb7" alt="Vibeden" width="300">
+  <img src="https://github.com/user-attachments/assets/42b06a83-cd6d-401a-818c-1cea2d2eea3c" alt="Vibeden" width="300">
   <br>
   <b>Vibeden</b>
   <br>
