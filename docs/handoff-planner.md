@@ -14,9 +14,9 @@ seções abaixo são o estado atual e apontam para ele.
 - **Pronto e validado:** D1 (recorte de 2 KiB), T4.0 (vazio pela máscara) e T4.1 (`UsageTracker` sem UB, otimizado).
   **Experimental:** O1 (`held_write_grain=experimental-4`, por `EDEN_DIRTY_GRAIN=4`). **Ferramentas:** `EDEN_LIST_DIAG`
   (`pop`, `blk`, `blkcmp`).
-- **Em curso:** o revisor ainda não respondeu sobre `e58b9ff` e `ad7cee4` (contador do `guard`, identidade do O1).
-  O codador está parado, à espera do desenho da confiabilidade do diagnóstico.
-- **Próximo passo:** mandar os dois prompts da seção 4. Depois, o A/B de três braços do O1.
+- **Em curso:** `e58b9ff` e `ad7cee4` **aprovados pelo revisor** (2026-11-06). O A/B de três braços do O1 está com o
+  usuário. O codador está parado, à espera do prompt do desenho da confiabilidade do diagnóstico.
+- **Próximo passo:** analisar o A/B quando os logs chegarem, e mandar o prompt do codador (seção 4).
 
 ## 2. Leia antes de agir
 
@@ -32,8 +32,8 @@ seções abaixo são o estado atual e apontam para ele.
 | Commit | O quê | Verificado como |
 | --- | --- | --- |
 | `9cd24b6` | O1: grão de 4 B por duas instanciações, laço do `Gather` pela largura da máscara | 97 casos (94 passam, 3 `[!shouldfail]`) nos 3 builds e 2 grãos; mutantes 6 e 2; a condição antiga derruba 2 casos |
-| `e58b9ff` | contador do `guard` do gerenciador, cumulativo, só com as estatísticas | 101 casos (98 passam, 3 `[!shouldfail]`); mutantes 7 e 2; **revisor pendente** |
-| `ad7cee4` | identidade `held_write_grain` e erro para `EDEN_DIRTY_GRAIN` inválido | idem; **revisor pendente** |
+| `e58b9ff` | contador do `guard` do gerenciador, cumulativo, só com as estatísticas | 101 casos (98 passam, 3 `[!shouldfail]`); mutantes 7 e 2; **aprovado pelo revisor**. Ressalvas: sem as estatísticas ainda há o teste de `count_guard` e o layout maior ("sem atualização do contador", não "sem custo"); o leitor do relatório depende de o `Report()` ser serializado |
+| `ad7cee4` | identidade `held_write_grain` e erro para `EDEN_DIRTY_GRAIN` inválido | idem; **aprovado**. O valor inválido dá `LOG_ERROR` e mantém `legacy-64`, sem parar a partida; uma rodada com esse erro não vale como braço experimental. A L4 decide a rejeição de forma uniforme |
 | `17cf9d2` | docs de desempenho recuperados dos branches `perf/*` | conteúdo comparado com os branches de origem |
 | `2b988f9` | trabalho passa ao Vibeden `dev`; revisão geral registrada | — |
 | `91ec0c4` | limpeza: arquivos do Eden que o Vibeden não usa; README do Vibeden | nenhuma referência no build ou nas ferramentas |
@@ -106,6 +106,9 @@ seções abaixo são o estado atual e apontam para ele.
 | "O O1 não tem custo no escritor"; "100% alinhadas"; "O2 herda o estouro do ledger" | revisão 5 do T4 | `t4-coherence-fix-plan.md` 8 |
 
 ## 9. Armadilhas desta tarefa
+
+0. **O revisor não acessa o Vibeden** (privado; deu 404 na sessão dele). Ele revisou os mesmos hashes pelo eden-fefw. Para
+   commits que só existem no Vibeden, mande um pacote (patches, diff, arquivos) ou dê acesso a ele.
 
 1. A versão na primeira linha do log é gerada na **configuração** do CMake, não na compilação: o log pode citar um
    commit velho. Identifique o build pelas linhas que ele imprime.
