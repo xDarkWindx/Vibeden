@@ -77,6 +77,22 @@ seções abaixo são o estado atual e apontam para ele.
 6. A L4 mínima (`docs/architecture-plan.md` 5.1), mais o roteiro do agente como doc próprio.
 7. Em paralelo, só leitura e medição: a investigação da releitura de macro do Switch 2 (Anexo A 7.4).
 
+## 5.1 Renomear o projeto para Vibeden (pedido do usuário, 2026-11-06; desenho a fazer)
+
+Passo 1 feito em `c8d8870`: exe e ícone só no Windows (conserto pendente: reverter os registros históricos). O resto
+em camadas, cada uma com desenho → revisor → código → revisor → build do usuário:
+- **R2, identidade visível:** título da janela, Sobre, textos da UI com "Eden" (82 arquivos em `src/yuzu`, contar);
+  traduções ficam como estão (mudar a fonte invalida as traduções). Linux e macOS juntos: exe, `dev.eden_emu.*`
+  (`.desktop`, `metainfo`, `svg`, `xml`), `setDesktopFileName`, AppImage, `.icns` e os ícones do tema.
+- **R3, dados (só com migração):** `EDEN_DIR` (`fs_paths.h:11`) e organização/aplicação do Qt (`main.cpp:111-112`)
+  mudam onde ficam config e dados das instalações não portáteis. O modo portátil não depende deles
+  (`PORTABLE_DIR "user"`, `path_util.cpp:116`). Se for feito, usar o migrador que já existe (`migration_worker.h:47`,
+  hoje de Yuzu e outros) com o Eden como origem.
+- **Não renomear:** as variáveis `EDEN_*` (ferramentas, logs e histórico de medição dependem delas); os
+  identificadores internos (`yuzu`, `Common::FS::EdenPath`, alvos do CMake, nomes de arquivo), porque portar de
+  outros forks do Eden ficaria muito mais difícil; os cabeçalhos de copyright existentes (arquivos novos usam
+  Vibeden); os registros históricos dos docs; `eden_log.txt` por enquanto (o `vibeden.ps1` lê esse nome).
+
 ## 6. Decisões tomadas
 
 | Decisão | Evidência | O que a derrubaria | Onde |
