@@ -45,7 +45,15 @@ Como trabalhar:
   Eles rodam o FE a ~14 FPS contra ~21 aqui (medido pelo usuário): referência do que o jogo precisa, não de
   desenho.
 
-## 3. Branch
+## 3. Repositório e branch (atualizado em 2026-11-06)
+
+**Repositório ativo: `xDarkWindx/Vibeden` (privado), branch de trabalho `dev`.** O `main` do Vibeden só recebe o que
+estiver validado. O Vibeden começou como cópia fiel do `gpu-contracts` do eden-fefw, com a história inteira (259
+commits): os SHAs citados nos docs valem nos dois. O eden-fefw fica arquivado, e o usuário continua jogando com o `main`
+dele por enquanto. Toda sessão (planejador e codador) faz `git fetch origin dev` no começo, trabalha no `dev` e faz push
+nele. O texto abaixo, sobre o `gpu-contracts`, é o histórico.
+
+### 3.0 Histórico: o branch no eden-fefw
 
 **Um branch só para este assunto: `gpu-contracts`.** Toda sessão (planejador e codador) faz `git fetch origin
 gpu-contracts` no começo, trabalha nele e faz push nele; o branch `claude/...` que a sessão recebe não é usado.
@@ -319,6 +327,85 @@ grep "\[ListDiag\]" LOG | sed -E 's/^\[ *[0-9.]+\] HW.GPU <Info> video_core.list
 - **Configuração efetiva:** vem com a L4 (o resumo).
 - **Chaves temporárias ativas:** `EDEN_DIRTY_GRAIN` (O1, até o A/B). As outras variáveis atuais estão no inventário que a
   L4 vai fazer.
+
+## 7.3 Revisão geral (faixa `3c5c04a..8bd291c`, 2026-11-06)
+
+O revisor leu o conjunto: 97 commits, 51 arquivos, 43 fora de `docs/`. **Não achou corrupção nova demonstrável no
+caminho padrão com tudo desligado.** Achou problemas na confiabilidade do diagnóstico, um custo permanente ainda não
+isolado e lacunas em testes de integração. Os achados novos foram conferidos pelo planejador.
+
+**Estado de cada pedaço:**
+
+| Pedaço | Estado | O que falta |
+| --- | --- | --- |
+| D1 + T4.0 | validado | manter W1 e P0 explícitas |
+| T4.1 + otimização | validado no harness | teste de integração `MarkUsage` → `CanReorderUpload` → submissão → `ResetUsageTracking`: upload sobre bytes usados não passa à frente, região independente continua elegível, inclusive no reset e na fronteira de submissão |
+| Diagnóstico `pop`/`blk` | ferramenta de desenvolvimento | configuração inválida visível; estado por sessão; testes que não dependem da ordem; descrição fiel do custo desligado |
+| `blkcmp` síncrono | ferramenta de desenvolvimento | teste do caminho **real** de staging não achado e não coerente (o caso `blkcmp [10]` chama `BlkcmpDiscard` direto; tirar o tratamento de `NotFound` do `BlkcmpCapture` não o derruba) |
+| O1 | experimental | o contador foi consertado (`e58b9ff`) e a identidade `held_write_grain` existe (`ad7cee4`); falta a revisão desse diff e o A/B de três braços (pai, `legacy-64`, `experimental-4`) |
+| `8ee3728` | decisão própria | ver 7.4 |
+
+**Achados novos (verificados pelo planejador):**
+1. **Estado do diagnóstico atravessa sessões.** `State()` cria um singleton permanente (`list_diag.h:179-193`). O revisor
+   reproduziu: início → aviso → encerramento → início, e `registered` continuou em 1. O ledger, os limites de log e o
+   estado de violação também passam de uma sessão para a outra. Exigência: estado por sessão, reiniciado com os
+   produtores parados, e teste com dois jogos seguidos. **Até lá, as medições reiniciam o processo e dizem isso.**
+2. **Configuração inválida parece desligada.** `ParseParts` ignora nomes desconhecidos (`list_diag.h:44-53`):
+   `EDEN_LIST_DIAG=blck` vira zero e a linha `ligado` não sai. As sementes não conferem `ERANGE` (`:88`): o revisor
+   reproduziu `18446744073709551616` virando `UINT64_MAX`, sem erro. Exigência: separar ausência, valor válido e erro,
+   conferir o consumo da entrada e o estouro, e imprimir a configuração aplicada.
+3. **Testes:**
+   - os testes do singleton dependem da ordem de declaração;
+   - equivalência não é sensibilidade: os casos do T4.0 que só comparam faixas passariam com o enfileiramento antigo de
+     vazios, e falta um teste do trabalho eliminado;
+   - os três `[!shouldfail]` ficam, identificados como defeitos conhecidos (G a 64 B e os dois residuais a 4 B).
+4. **Custo com tudo desligado** (não é zero; é preciso um inventário e tirar o que der). O ponto mais frequente é a
+   escrita segurada da CPU:
+   - na escrita segurada: a checagem das estatísticas, a carga da flag do diagnóstico, o `DirtySource` e a escolha do grão;
+   - no `InvalidateGPUCache`: um `thread_local diag_gathered` declarado fora do ramo ativo (`gpu.cpp:141`);
+   - no `CachedWriteMemory`, no `InlineMemoryImplementation` e no pop: checagens das flags;
+   - nas threads do split: a marca TLS gravada mesmo sem diagnóstico;
+   - na estrutura: o gerenciador cresceu.
+   Com as estatísticas ligadas, o contador de tamanhos acrescenta 12 incrementos atômicos por pedaço.
+5. **Docs: falta consolidar o estado atual.** Cada doc ganha no topo um resumo **implementado / medido / pendente /
+   retirado**, preservando o histórico abaixo. Divergências apontadas:
+   - `list-diag-design.md` §§ 2 e 7 prometem layout preservado e custo zero fora do diagnóstico;
+   - §§ 3.1 e 7 dizem "nenhuma espera", o que não vale para o `blkcmp` (`Finish`);
+   - § 0 diz "sem ocorrência medida";
+   - `t4-coherence-fix-plan.md` tem cabeçalho "sem código", e o corpo descreve o contador antigo do `guard`;
+   - `gpu-contract-inventory.md` 7.7 inclui o `blkcmp` entre as leituras sem invalidação;
+   - `architecture-plan.md`: o inventário de 19 variáveis é histórico, e a L4 e o `EDEN_POLICY` são desenho futuro.
+6. **Contadores de campanha** (tamanhos, cruzamentos, reordenação, `guard`): cada um com finalidade, ativação e
+   critério de remoção. As cópias congeladas (legado) não viram referência normativa onde o legado tem UB.
+
+**Ordem combinada:**
+1. Revisão do diff de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1.
+2. Confiabilidade do diagnóstico: itens 1 a 3.
+3. Teste de integração do rastreador com a reordenação.
+4. O resumo de estado nos docs e o inventário do custo desligado (itens 4 a 6).
+5. A L4.
+
+A L4 não bloqueia D1 nem T4.1, e A, M e o G residual não bloqueiam correções independentes; só não podem ser declarados
+resolvidos.
+
+## 7.4 Investigação: a releitura de macro do Switch 2 (`8ee3728`)
+
+**O que está hoje.** `6d3dd9a` ligou a releitura dos parâmetros de macro escritos pela GPU em todo jogo de Switch 2. Ela
+tira as macros da frente do split (`gpu_split.cpp:102-103`), o que custa no FE (não medido). `8ee3728` voltou a releitura
+a ser opt-in (`EDEN_NX2_MACRO_REFRESH=1`), e é ela que conserta o terreno do Bananza.
+
+**Pedido do usuário:** confirmar que opt-in é mesmo o certo, e procurar uma solução mais genérica que não custe ao FE. A
+solução genérica é a que o `docs/gpu-produced-data-plan.md` já aponta: só reler quando o parâmetro de macro foi de fato
+produzido pela GPU depois da submissão, com o produtor identificado (política `macro_params`), sem tirar as macros da
+frente em todo jogo.
+
+**Primeiros passos (só leitura e medição, sem mudar o padrão):**
+1. Ler o que `NativeMacroRefresh` relê e por que isso obriga as macros a ficarem na trás.
+2. Ver se dá para saber, por draw ou por macro, que o parâmetro veio da GPU, por exemplo pelo `gpu_modified_ranges` da
+   página do parâmetro.
+3. Medir no FE o custo de hoje com a releitura ligada, num A/B de uma rodada por braço.
+
+**Decisão:** fica opt-in até essa investigação.
 
 ## 8. Armadilhas
 
