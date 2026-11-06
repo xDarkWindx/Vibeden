@@ -16,7 +16,8 @@ seções abaixo são o estado atual e apontam para ele.
   (`pop`, `blk`, `blkcmp`).
 - **Em curso:** `e58b9ff` e `ad7cee4` **aprovados pelo revisor** (2026-11-06). O A/B de três braços do O1 está com o
   usuário. O codador está parado, à espera do prompt do desenho da confiabilidade do diagnóstico.
-- **Próximo passo:** analisar o A/B quando os logs chegarem, e mandar o prompt do codador (seção 4).
+- **Próximo passo:** o revisor lê o desenho `8ff08f3` (confiabilidade do diagnóstico, `list-diag-design.md` 12),
+  entregue pelo codador e conferido pelo planejador; o usuário roda o A/B do O1 quando chegar em casa.
 
 ## 2. Leia antes de agir
 
@@ -34,6 +35,8 @@ seções abaixo são o estado atual e apontam para ele.
 | `9cd24b6` | O1: grão de 4 B por duas instanciações, laço do `Gather` pela largura da máscara | 97 casos (94 passam, 3 `[!shouldfail]`) nos 3 builds e 2 grãos; mutantes 6 e 2; a condição antiga derruba 2 casos |
 | `e58b9ff` | contador do `guard` do gerenciador, cumulativo, só com as estatísticas | 101 casos (98 passam, 3 `[!shouldfail]`); mutantes 7 e 2; **aprovado pelo revisor**. Ressalvas: sem as estatísticas ainda há o teste de `count_guard` e o layout maior ("sem atualização do contador", não "sem custo"); o leitor do relatório depende de o `Report()` ser serializado |
 | `ad7cee4` | identidade `held_write_grain` e erro para `EDEN_DIRTY_GRAIN` inválido | idem; **aprovado**. O valor inválido dá `LOG_ERROR` e mantém `legacy-64`, sem parar a partida; uma rodada com esse erro não vale como braço experimental. A L4 decide a rejeição de forma uniforme |
+| `8ff08f3` | desenho da confiabilidade do diagnóstico (`list-diag-design.md` 12): sessão com número de série e `Impl` aposentado, resolvedor de configuração de três estados (erro desliga tudo), fluxo do `blkcmp` extraído para teste, testes do trabalho eliminado do T4.0, `--order rand` | o planejador conferiu o ciclo (`core.cpp:308-310`, `:317`, `:381`, `:388`, `:432-463`; `gpu_thread.cpp:185-190`); detalhe: `cpu_manager.Initialize()` está em `:388`, não em `:352`. **Com o revisor** |
+| `52fcd03` | merge do `main` no `dev`: o README que o usuário escreveu | README do `dev` igual ao do `main` |
 | `17cf9d2` | docs de desempenho recuperados dos branches `perf/*` | conteúdo comparado com os branches de origem |
 | `2b988f9` | trabalho passa ao Vibeden `dev`; revisão geral registrada | — |
 | `91ec0c4` | limpeza: arquivos do Eden que o Vibeden não usa; README do Vibeden | nenhuma referência no build ou nas ferramentas |
