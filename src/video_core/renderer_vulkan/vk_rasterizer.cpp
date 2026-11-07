@@ -342,6 +342,19 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         ++BackStats::draw_thread.draw_serial;
         BackStats::draw_thread.last = prepare_start;
     }
+    using WorkEvent = VideoCommon::WorkOutcomes::Event;
+    bool outcome_noted = false;
+    SCOPE_EXIT {
+        if (BackStats::Enabled() && !outcome_noted) {
+            BackStats::NoteWorkOutcome(WorkEvent::DrawException);
+        }
+    };
+    const auto note_outcome = [&](WorkEvent event) {
+        if (BackStats::Enabled()) {
+            BackStats::NoteWorkOutcome(event);
+            outcome_noted = true;
+        }
+    };
     bool locked = false; ///< Statistics: whether the span before TickWork includes releasing the locks
     SCOPE_EXIT {
         BackStats::Mark(locked ? BackStats::Unlock : BackStats::Tail);
@@ -374,9 +387,15 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     if (!pipeline) {
         // A draw withheld for an asynchronous pipeline build is not a failure of the native work.
         submitted = pipeline_cache.TakeDeferredDraw();
+        if (BackStats::Enabled()) {
+            note_outcome(!submitted ? WorkEvent::DrawNoPipeline :
+                pipeline_cache.LastDeferredDrawReason() == PipelineCache::DeferredDrawReason::Translating
+                    ? WorkEvent::DrawTranslating : WorkEvent::DrawNotBuilt);
+        }
         return;
     }
     if (!is_indexed && TryNx2IndirectReset()) {
+        note_outcome(WorkEvent::DrawReplaced);
         submitted = true;
         return;
     }
@@ -388,8 +407,12 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     // update engine as channel may be different.
     pipeline->SetEngine(maxwell3d, gpu_memory);
     try {
-        if (!pipeline->Configure(is_indexed)) return;
+        if (!pipeline->Configure(is_indexed)) {
+            note_outcome(WorkEvent::DrawConfigure);
+            return;
+        }
     } catch (const Shader::Exception& exception) {
+        note_outcome(WorkEvent::DrawException);
         LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed: {}", exception.what());
         return;
     }
@@ -402,6 +425,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
     draw_func();
+    note_outcome(WorkEvent::DrawRecorded);
     BackStats::Mark(BackStats::DrawFunc);
     submitted = true;
     buffer_cache.runtime.FlushStorageWrites();
@@ -735,6 +759,20 @@ void RasterizerVulkan::Clear(u32 layer_count) {
 }
 
 void RasterizerVulkan::DispatchCompute() {
+    namespace BackStats = VideoCommon::BackStats;
+    using WorkEvent = VideoCommon::WorkOutcomes::Event;
+    bool outcome_noted = false;
+    SCOPE_EXIT {
+        if (BackStats::Enabled() && !outcome_noted) {
+            BackStats::NoteWorkOutcome(WorkEvent::DispatchException);
+        }
+    };
+    const auto note_outcome = [&](WorkEvent event) {
+        if (BackStats::Enabled()) {
+            BackStats::NoteWorkOutcome(event);
+            outcome_noted = true;
+        }
+    };
     const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};
     if (VideoCommon::BackStats::Enabled()) {
         VideoCommon::BackStats::draw_thread.last_compute_serial = VideoCommon::BackStats::draw_thread.draw_serial;
@@ -744,6 +782,7 @@ void RasterizerVulkan::DispatchCompute() {
 
     ComputePipeline* const pipeline{pipeline_cache.CurrentComputePipeline()};
     if (!pipeline) {
+        note_outcome(WorkEvent::DispatchNoPipeline);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute pipeline unavailable");
         return;
     }
@@ -753,6 +792,7 @@ void RasterizerVulkan::DispatchCompute() {
     SCOPE_EXIT { if (dispatched) buffer_cache.runtime.FlushStorageWrites(); };
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
                              texture_cache)) {
+        note_outcome(WorkEvent::DispatchConfigure);
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute resources unavailable");
         return;
     }
@@ -773,12 +813,14 @@ void RasterizerVulkan::DispatchCompute() {
             }
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
         });
+        note_outcome(WorkEvent::DispatchRecorded);
         dispatched = true;
         return;
     }
     const std::array<u32, 3> dim{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
     const std::array<u32, 3> max_dim{device.GetMaxComputeWorkGroupCount()};
     if (dim[0] > max_dim[0] || dim[1] > max_dim[1] || dim[2] > max_dim[2]) {
+        note_outcome(WorkEvent::DispatchGridLimit);
         return;
     }
     scheduler.RequestOutsideRenderPassOperationContext();
@@ -796,6 +838,7 @@ void RasterizerVulkan::DispatchCompute() {
         }
         cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
     });
+    note_outcome(WorkEvent::DispatchRecorded);
     dispatched = true;
 
     // Log compute dispatch

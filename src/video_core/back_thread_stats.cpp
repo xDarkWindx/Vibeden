@@ -123,6 +123,7 @@ void Report() {
              d.back_loop ? fmt::format("{:.1f}%", busy > known ? pct(busy - known) : 0.0)
                          : std::string{"n/a"},
              pct(d.lock_hold));
+    LOG_INFO(Render_Vulkan, "{}", WorkOutcomes::Report(d.work_outcomes, seconds));
     LOG_INFO(Render_Vulkan, "Back thread draw spans (% of wall time): {}", spans);
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

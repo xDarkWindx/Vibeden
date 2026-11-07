@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
@@ -824,10 +825,16 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
         if (translating_graphics.contains(graphics_key)) {
             // Its translation is still running on a worker thread: the draw is dropped on
             // purpose, as for a pipeline the driver has not built yet.
+            if (VideoCommon::BackStats::Enabled()) {
+                deferred_draw_reason = DeferredDrawReason::Translating;
+            }
             draw_deferred = true;
             return nullptr;
         }
         if (!BuildNewGraphicsPipeline()) {
+            if (VideoCommon::BackStats::Enabled()) {
+                deferred_draw_reason = DeferredDrawReason::Translating;
+            }
             draw_deferred = true;
             return nullptr;
         }
@@ -856,6 +863,9 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) const
     }
     // The draw is dropped until the pipeline exists. Native draws are dropped on purpose here, so
     // the rasterizer must not report them as failed native work.
+    if (VideoCommon::BackStats::Enabled()) {
+        deferred_draw_reason = DeferredDrawReason::NotBuilt;
+    }
     draw_deferred = true;
     return nullptr;
 }

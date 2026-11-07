@@ -132,6 +132,11 @@ public:
     /// instructions, recognised by its native program key), from Eglantine.
     [[nodiscard]] bool IsIndirectResetShader() const;
 
+    enum class DeferredDrawReason { Translating, NotBuilt };
+    [[nodiscard]] DeferredDrawReason LastDeferredDrawReason() const noexcept {
+        return deferred_draw_reason;
+    }
+
     [[nodiscard]] bool TakeDeferredDraw() noexcept {
         return std::exchange(draw_deferred, false);
     }
@@ -214,6 +219,7 @@ private:
     TextureCache& texture_cache;
     VideoCore::ShaderNotify& shader_notify;
     mutable bool draw_deferred{};
+    mutable DeferredDrawReason deferred_draw_reason{};
     bool use_asynchronous_shaders{};
     bool use_vulkan_pipeline_cache{};
     bool use_async_translation{};

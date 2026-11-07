@@ -22,6 +22,7 @@
 
 #include "common/common_types.h"
 #include "video_core/held_shape.h"
+#include "video_core/work_outcomes.h"
 
 // Where the thread that prepares draws (the GPU back thread with the split, the GPU thread
 // without it) spends its time, and what it waits for (docs/back-thread-split-plan.md, phase 0).
@@ -92,6 +93,7 @@ struct DrawThread {
     u64 last{};
     std::array<u64, DrawCount> draw{};
     u64 draws{};
+    WorkOutcomes::Counters work_outcomes{};
     u64 prepare{};   ///< Whole PrepareDraw calls
     u64 lock_hold{}; ///< From acquiring the cache locks to releasing them
     u64 back_busy{}; ///< GpuSplit::BackLoop executing entries
@@ -135,6 +137,15 @@ struct DrawThread {
     u64 build_resized{};        ///< Builds with another element count (not compared)
 };
 extern DrawThread draw_thread;
+
+inline void NoteWorkOutcome(WorkOutcomes::Event event) {
+    if (Enabled()) {
+        const auto bucket = WorkOutcomes::Classify(event);
+        if (bucket != WorkOutcomes::Bucket::Count) {
+            ++draw_thread.work_outcomes[static_cast<std::size_t>(bucket)];
+        }
+    }
+}
 
 enum DescriptorPath : u32 {
     PathBuffer,

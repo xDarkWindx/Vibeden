@@ -97,6 +97,45 @@ draws do FE são pulados ou rejeitados em regime; se for relevante, entra na lei
 
 **Não fazer:** suspender canal, mudar o que é gravado, mudar `HasFailedNativeWork`, mudar a linha `Back thread:`.
 
+#### A2.2 Implementação da observação (codador, 2026-11-07; lote 3)
+
+- Classificação pura e formatação real da linha em `video_core/work_outcomes.h`; contadores da
+  thread de preparação no `DrawThread`. `Report` copia e zera esses contadores na mesma janela
+  de `draws`; a linha **`Back thread:` não foi alterada**.
+- Draws: gravado após `draw_func`; pulado por tradução em curso (inclui `BuildNewGraphicsPipeline`
+  falso após `WaitForGraphicsTranslation`); pulado pelo pipeline ainda não construído em
+  `BuiltPipeline`; substituído por `TryNx2IndirectReset`; rejeitado sem pipeline, por Configure
+  falso ou por exceção. Um guard de saída observa exceções que escapam sem alterar sua propagação.
+  O motivo extra no pipeline cache só é escrito/lido com `BackStats::Enabled()`.
+- Dispatches: gravado após enfileirar os comandos diretos/indiretos no scheduler, ou rejeitado por
+  ausência de pipeline, Configure falso, grade acima do limite ou exceção. Se ausência de pipeline
+  ou Configure falso também lançam a exceção nativa existente, conta só a causa original, uma vez.
+  **Gravado não comprova execução na GPU**: os callbacks mantêm inclusive o teste `IsBound()`
+  existente. Esta entrega observa as saídas do rasterizador, não o sucesso posterior do worker/driver.
+- **Não há reenvio de um draw pulado**: `TakeDeferredDraw()` só consome o marcador; os retornos
+  `nullptr` de `CurrentGraphicsPipelineSlowPath`/`BuiltPipeline` descartam o draw atual de propósito.
+  O balde de skipped é separado de rejected e de recorded, nunca contado duas vezes.
+- Todos os incrementos ficam atrás de `BackStats::Enabled()`. Desligado, ficam os testes da chave
+  nos pontos observados/guard de saída; não há incrementos, timestamps novos ou formatação no draw.
+  O estado local do guard não muda execução. Não foi medido custo por draw no jogo na nuvem.
+- Soma **dos contadores inteiros** dos 7 baldes de draws = tentativas de PrepareDraw no intervalo.
+  A soma das taxas impressas pode diferir alguns draws/s por arredondamento independente a zero
+  casas. Dispatches têm 5 baldes próprios. A primeira janela de aquecimento continua descartada
+  pelo `Report` existente. Não há nova política nem nova chave.
+- `HasFailedNativeWork`, limpeza das flags, logs de erro e comportamento de falha permanecem
+  intactos. Não foi adicionado o contador opcional de flags apagadas: cobrir os dois modos exigiria
+  tocar também no método que o prompt proíbe alterar. Suspensão/saúde persistente continuam pendentes.
+- **Verificado:** FrameStats `-O2`, TSan e ASan+UBSan: **33 casos / 327 asserções em cada execução**
+  (inclui os dois casos de download e os dois novos de outcomes). Mutação temporária trocando
+  `DrawTranslating` ↔ `DrawNoPipeline` no classificador: **1/2 casos falhou, 2 CHECKs**.
+  Outra mutação trocando as taxas de no-pipeline/configure no relatório: **1/2 casos falhou, 1 CHECK**.
+  Controles antes/depois: **2 casos / 26 asserções**, saída 0. Ambas compilaram, saíram 42 por
+  asserção normal do Catch2 e foram desfeitas; nenhum crash foi aceito como prova.
+- **Pendente no Windows:** primeira compilação de `vk_rasterizer.cpp`, `vk_pipeline_cache.cpp` e
+  `back_thread_stats.cpp`; log FE e Pokopia com `Work outcomes` e a soma acima; triagem com a
+  estatística desligada para custo por draw. A nuvem valida a função pura e o formatador usados
+  em produção, não a ligação com a gravação Vulkan nem o log real do emulador.
+
 ### A3 — Canais estacionados precisam de uma garantia de progresso/publicação (alta, hipótese de travamento)
 
 **Verificado:** com canal nativo pendente e fila externa vazia, a frente chama `ResumePending`, publica o split,
