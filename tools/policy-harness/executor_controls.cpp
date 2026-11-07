@@ -15,6 +15,10 @@ TEST_CASE("control false CHECK", "[ctl]") {
 TEST_CASE("control false REQUIRE", "[ctl]") {
     REQUIRE(1 == 2);
 }
+TEST_CASE("control two false CHECKs", "[ctl]") {
+    CHECK(1 == 2);
+    CHECK(2 == 3);
+}
 // No CHECK/REQUIRE at all: the executor must refuse it, never count it as a kill.
 TEST_CASE("control signal without assertion", "[ctl]") {
     std::raise(SIGSEGV);

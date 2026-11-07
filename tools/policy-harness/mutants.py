@@ -94,13 +94,13 @@ class ExecutorError(RuntimeError):
     """The executor cannot trust a result: never a kill, never a pass."""
 
 
-def classify(returncode, stdout):
+def classify(returncode, stdout, protocol):
     """Return "pass" or "kill"; anything else is an ExecutorError.
 
     Only a normal assertion failure counts as a kill. The structured XML report is what tells a
     failed CHECK/REQUIRE from a signal, an unexpected exception or FAIL(): Catch2 prints the same
     "1 failed" summary for all of them, and a signal's return code is not portable (negative on
-    POSIX, an NTSTATUS on Windows). Catch2 returns the number of failed assertions, capped at 255.
+    POSIX, an NTSTATUS on Windows). The normal exit protocol is calibrated from one and two failed assertions.
     """
     try:
         root = ET.fromstring(stdout)
@@ -122,7 +122,7 @@ def classify(returncode, stdout):
     if returncode == 0 and overall.get("success") == "true" and not failed and int(totals.get("successes")) > 0:
         return "pass"
     if (overall.get("success") == "false" and failed and int(case_totals.get("failures")) == 1
-            and returncode == min(255, int(totals.get("failures")))):
+            and returncode == (42 if protocol == "fixed42" else min(255, int(totals.get("failures"))))):
         return "kill"
     raise ExecutorError(f"unclassifiable result for {case.get('name')!r}: return code {returncode}, "
                         f"{len(failed)} failed assertions, assertions passed {totals.get('successes')}")
@@ -135,7 +135,7 @@ def run_case(binary, spec, env, log):
     except OSError as error:
         raise ExecutorError(f"cannot run {binary}: {error}") from error
     log.write_text(result.stdout + "\n--- stderr ---\n" + result.stderr)
-    return classify(result.returncode, result.stdout)
+    return classify(result.returncode, result.stdout, EXIT_PROTOCOL)
 
 
 def exercise(binary, directory):
@@ -157,12 +157,16 @@ CONTROLS = [
     ("control normal pass", "pass"),
     ("control false CHECK", "kill"),
     ("control false REQUIRE", "kill"),
+    ("control two false CHECKs", "kill"),
     ("control signal without assertion", "error"),
     ("control failed CHECK then signal", "error"),
     ("control unexpected exception", "error"),
     ("control no assertions", "error"),
     ("control matching nothing", "error"),
 ]
+
+
+EXIT_PROTOCOL = None
 
 
 def controls():
@@ -175,6 +179,39 @@ def controls():
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O1",
                         str(HERE / "executor_controls.cpp"), "-lCatch2Main", "-lCatch2", "-o", str(binary)],
                        check=True, stdout=log, stderr=subprocess.STDOUT)
+    global EXIT_PROTOCOL
+    identity = subprocess.run([str(binary), "--libidentify"], check=True, text=True,
+                              stdout=subprocess.PIPE).stdout.strip()
+    print(f"== Catch2: {identity}", flush=True)
+    samples = []
+    for name in ("control false CHECK", "control two false CHECKs"):
+        result = subprocess.run([str(binary), name, "--reporter", "xml"], env=clean_env(), text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        samples.append((result.returncode, result.stdout))
+    codes = tuple(sample[0] for sample in samples)
+    if codes == (42, 42):
+        EXIT_PROTOCOL = "fixed42"
+    elif codes == (1, 2):
+        EXIT_PROTOCOL = "count"
+    else:
+        raise ExecutorError(f"unrecognized Catch2 assertion exit protocol: {codes}")
+    # Calibration itself must be backed by complete single-case XML and false expressions.
+    for code, xml in samples:
+        if classify(code, xml, EXIT_PROTOCOL) != "kill":
+            raise ExecutorError("assertion protocol calibration failed")
+    print(f"== assertion exit protocol: {EXIT_PROTOCOL}, controls {codes}", flush=True)
+    # Exercise both supported protocols and reject a Windows fatal status even with assertion XML.
+    for protocol, codes_to_test in (("fixed42", (42, 42)), ("count", (1, 2))):
+        for code, (_, xml) in zip(codes_to_test, samples):
+            if classify(code, xml, protocol) != "kill":
+                raise ExecutorError(f"synthetic {protocol} control failed")
+        try:
+            classify(0xC0000005, samples[0][1], protocol)
+        except ExecutorError:
+            pass
+        else:
+            raise ExecutorError("Windows fatal status accepted as a kill")
+    print("== protocol controls: fixed42, count, Windows fatal status: passed", flush=True)
     for index, (name, expected) in enumerate(CONTROLS):
         try:
             got = run_case(binary, name.replace(",", r"\,"), clean_env(), directory / f"case-{index:02d}.log")
