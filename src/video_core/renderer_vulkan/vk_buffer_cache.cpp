@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 
@@ -123,8 +124,7 @@ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_,
 }
 
 void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
-    tracker.Track(offset, size);
-    last_usage_tick = scheduler->CurrentTick();
+    VideoCommon::UploadFlow::MarkUsage(tracker, last_usage_tick, scheduler->CurrentTick(), offset, size);
 }
 
 VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format) {
@@ -430,11 +430,8 @@ u32 BufferCacheRuntime::GetStorageBufferAlignment() const {
 }
 
 void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
-    for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
-        if (scheduler.IsFree(it->LastUsageTick())) {
-            it->ResetUsageTracking();
-        }
-    }
+    VideoCommon::UploadFlow::ResetFreeBuffers(slot_buffers.begin(), slot_buffers.end(),
+                                              [this](u64 tick) { return scheduler.IsFree(tick); });
 }
 
 u64 BufferCacheRuntime::CurrentTick() {
@@ -455,14 +452,8 @@ void BufferCacheRuntime::Finish() {
 
 bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
                                           std::span<const VideoCommon::BufferCopy> copies) {
-    if (Settings::values.disable_buffer_reorder) {
-        return false;
-    }
-    const bool can_use_upload_cmdbuf =
-        std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
-            return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
-        });
-    return can_use_upload_cmdbuf;
+    return VideoCommon::UploadFlow::CanReorderUpload(Settings::values.disable_buffer_reorder.GetValue(), buffer,
+                                                     copies);
 }
 
 void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
@@ -500,26 +491,66 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                                                                            : VideoCommon::BackStats::CopyPath::InOrderOther,
                                              bytes);
     }
-    if (src_buffer == staging_pool.StreamBuf() && can_reorder_upload) {
-        scheduler.RecordWithUploadBuffer([src_buffer, dst_buffer, vk_copies](
-                                             vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
-            upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-        });
-        return;
-    }
+    // The masks the harness reads are the ones recorded here: a drift is a compile error, not a silent difference.
+    namespace UF = VideoCommon::UploadFlow;
+    static_assert(UF::Stage::Transfer == VK_PIPELINE_STAGE_TRANSFER_BIT);
+    static_assert(UF::Stage::GraphicsCompute == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE);
+    static_assert(UF::Stage::GraphicsComputeTransfer == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER);
+    static_assert(UF::kBarrierA.src_stage == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER &&
+                  UF::kBarrierA.dst_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
+                  UF::kBarrierA.src_access == READ_BARRIER.srcAccessMask &&
+                  UF::kBarrierA.dst_access == READ_BARRIER.dstAccessMask);
+    static_assert(UF::kBarrierB.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
+                  UF::kBarrierB.dst_stage == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE &&
+                  UF::kBarrierB.src_access == WRITE_BARRIER.srcAccessMask &&
+                  UF::kBarrierB.dst_access == WRITE_BARRIER.dstAccessMask);
+    static_assert(UF::Access::TransferRead == VK_ACCESS_TRANSFER_READ_BIT &&
+                  UF::Access::TransferWrite == VK_ACCESS_TRANSFER_WRITE_BIT &&
+                  UF::Access::MemoryRead == VK_ACCESS_MEMORY_READ_BIT &&
+                  UF::Access::MemoryWrite == VK_ACCESS_MEMORY_WRITE_BIT);
+    // The branches and the barrier recipe are shared with the harness (buffer_cache/upload_reorder_flow.h); this adapter only
+    // forwards them to the scheduler and to the command buffer, with the same captures as before.
+    struct Recorder {
+        Scheduler& scheduler;
+        VkBuffer src_buffer;
+        VkBuffer dst_buffer;
+        const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
 
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier](vk::CommandBuffer cmdbuf) {
-        if (barrier) {
-            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
-                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
+        void RecordReordered() {
+            scheduler.RecordWithUploadBuffer([src_buffer = src_buffer, dst_buffer = dst_buffer, vk_copies = vk_copies](
+                                                 vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
+                upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+            });
         }
-        cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-        if (barrier) {
-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                   vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, WRITE_BARRIER);
+        void RequestOutsideRenderPass() {
+            scheduler.RequestOutsideRenderPassOperationContext();
         }
-    });
+        void RecordInOrder(bool barrier) {
+            scheduler.Record([src_buffer = src_buffer, dst_buffer = dst_buffer, vk_copies = vk_copies,
+                              barrier](vk::CommandBuffer cmdbuf) {
+                struct Sink {
+                    vk::CommandBuffer& cmdbuf;
+                    VkBuffer src_buffer;
+                    VkBuffer dst_buffer;
+                    const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
+                    void BarrierA() {
+                        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
+                    }
+                    void Copy() {
+                        cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+                    }
+                    void BarrierB() {
+                        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, WRITE_BARRIER);
+                    }
+                } sink{cmdbuf, src_buffer, dst_buffer, vk_copies};
+                VideoCommon::UploadFlow::EmitInOrderCopy(sink, barrier);
+            });
+        }
+    } recorder{scheduler, src_buffer, dst_buffer, vk_copies};
+    VideoCommon::UploadFlow::RecordCopyPath(recorder, src_buffer == staging_pool.StreamBuf(), can_reorder_upload,
+                                            barrier);
 }
 
 void BufferCacheRuntime::PreCopyBarrier() {
