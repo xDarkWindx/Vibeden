@@ -14,6 +14,9 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
   - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
   Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
 - **Pendente:** nada do desenho da seção 12.
+- **T4.3: desenho entregue** (classe contrato, sem código), `docs/t4-coherence-fix-plan.md` **11.5**, sobre `56f0785`: M1 (toda escrita de upload marca o destino, depois da permissão) fecha
+  H1, H3 e a lógica de H2a; M2 (barreira `TRANSFER` no começo do `upload_cmdbuf`, uma por submissão com upload reordenado) fecha H2b e H2c. Não cobre H1-b (proposta T4.3b) e não
+  resolve a corrida do `Composite`. **Próximo passo:** revisão do desenho; não implementar sem o prompt.
 - **T4.2:** produção aceita por leitura pelo revisor (10.7); o harness foi corrigido para R1–R3 (`docs/t4-coherence-fix-plan.md` **10.8**):
   - `src/tests/video_core/upload_reorder.cpp` e `tools/upload-reorder-harness/`: 65 casos, 5 `[!shouldfail]`, 21 mutações (log em `history/coder-t42-mutants.md`);
   - nada de produção, de `UsageTracker`, de receitas ou de barreiras mudou; H1/H2a/H2b/H3 seguem sem conserto.
