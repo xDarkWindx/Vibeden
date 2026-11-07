@@ -22,6 +22,7 @@
 #include "core/core_timing.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
+#include "core/gpu_dirty_memory_manager.h"
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "core/loader/loader.h"
 #include "core/perf_stats.h"
@@ -257,6 +258,16 @@ struct GPU::Impl {
     /// core timing events.
     void Start() {
         Settings::UpdateGPUAccuracy();
+        // The effective held_write_grain policy (and the error of an invalid EDEN_DIRTY_GRAIN), once per game, with or
+        // without the statistics. It lives here and not in System's constructor because the logger does not exist yet when
+        // the System is built (see core.cpp, System::Impl), and an earlier line is lost. The value itself was resolved once
+        // per process when the System was built.
+        if (const Core::HeldWriteGrain& held_write_grain = Core::SessionHeldWriteGrain();
+            Core::IsHeldWriteGrainError(held_write_grain)) {
+            LOG_ERROR(Core, "{}", Core::DescribeHeldWriteGrain(held_write_grain));
+        } else {
+            LOG_INFO(Core, "{}", Core::DescribeHeldWriteGrain(held_write_grain));
+        }
         VideoCommon::ListDiag::LogStartup();
         if (VideoCommon::BackStats::Enabled()) {
             frame_stats.Begin();

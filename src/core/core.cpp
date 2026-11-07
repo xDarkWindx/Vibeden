@@ -112,15 +112,10 @@ struct System::Impl {
     explicit Impl(System& system)
         : kernel{system}, fs_controller{system}, hid_core{kernel}, cpu_manager{system},
           reporter{system}, applet_manager{system}, frontend_applets{system}, profile_manager{} {
-        // The grain of the dirty managers, read once from EDEN_DIRTY_GRAIN and fixed for the session (core/gpu_dirty_memory_manager.h).
-        // The identity of the policy is `held_write_grain` (grain-4 default, legacy-64 explicit); an invalid alias is an ERROR line that
-        // says the value received and that the default was kept. Whether an invalid configuration stops the start is for L4.
-        const HeldWriteGrain& held_write_grain = SessionHeldWriteGrain();
-        if (IsHeldWriteGrainError(held_write_grain)) {
-            LOG_ERROR(Core, "{}", DescribeHeldWriteGrain(held_write_grain));
-        } else {
-            LOG_INFO(Core, "{}", DescribeHeldWriteGrain(held_write_grain));
-        }
+        // The grain of the dirty managers is read once from EDEN_DIRTY_GRAIN (core/gpu_dirty_memory_manager.h), by the
+        // construction of gpu_dirty_memory_managers. Its start-up line is NOT written here: both frontends build the System
+        // before they start the logger (qt_common.cpp:216 against :225; yuzu.cpp:191 against :208), and the logger drops
+        // anything written before it exists. GPU::Impl::Start writes it, once per game.
         // The statistics report (video_core/back_thread_stats.cpp) sums the guard counter of THESE managers, registered here
         // explicitly: a manager made elsewhere is never read, and there is no allocator of slots.
         dirty_guard_registration = SessionDirtyGuardRegistry().Register(gpu_dirty_memory_managers);
