@@ -5054,3 +5054,245 @@ TEST_CASE("t4.0 [trabalho 3]: control, a real change of transformation still tak
         CHECK(m.GuardTakes() == 1);
     }
 }
+
+// =============================================================================================
+// The blkcmp flow (list_diag/blkcmp_flow.h, docs/list-diag-design.md 12.3): THE flow that BufferCache::BlkcmpCapture runs, here over the
+// real Protocol and a scripted environment that records its calls. What it does NOT cover: that the real adapter (BufferCache::BlkcmpEnv)
+// forwards each operation to the right call of the runtime (Coherence to StagingCoherence, Invalidate to InvalidateStaging, ...); that is
+// read in the adapter, checked by the compiler and by the user's build.
+
+namespace {
+
+/// The protocol side over a test Protocol (the emulator's one is BlkcmpDiag over the session hooks).
+struct ProtoDiag {
+    Proto& p;
+    [[nodiscard]] const Proto::BlkcmpRequest* Pending(u64 addr, u64 size) {
+        return p.BlkcmpPending(addr, size);
+    }
+    [[nodiscard]] bool TakeToken() {
+        return p.BlkcmpTakeToken();
+    }
+    void Discard(BlkcmpReason reason) {
+        p.BlkcmpDiscard(reason);
+    }
+    void Compare(const u8* old_bytes, const std::array<u64, kBlkcmpParts>& offsets, std::span<const u8> payload, u64 finish_us,
+                 bool coherent) {
+        p.BlkcmpCompare(old_bytes, offsets, payload, finish_us, coherent);
+    }
+    static u64 Layout(const Proto::BlkcmpRequest& request, std::array<u64, kBlkcmpParts>& offsets) {
+        return Proto::BlkcmpLayout(request, offsets);
+    }
+};
+
+/// The scripted environment: answers what the test says and records every call, in order.
+struct FlowEnv {
+    static constexpr bool kUsesMemoryMaps = true;
+    struct Staging {
+        std::vector<u8>* bytes;
+    };
+    std::vector<std::string> calls;
+    bool find = true;
+    StagingState coherence = StagingState::Coherent;
+    u64 finish_us = 7;
+    u8 fill = 5;
+    u64 asked = 0;
+    std::vector<u8> mapped;
+
+    bool FindSingleBuffer(u64, u64) {
+        calls.emplace_back("Find");
+        return find;
+    }
+    Staging DownloadStaging(u64 total) {
+        calls.emplace_back("Download");
+        asked = total;
+        mapped.assign(total, fill);
+        return Staging{&mapped};
+    }
+    template <class Request>
+    void CopyParts(Staging&, const Request&, const std::array<u64, kBlkcmpParts>&) {
+        calls.emplace_back("Copy");
+    }
+    u64 Finish() {
+        calls.emplace_back("Finish");
+        return finish_us;
+    }
+    StagingState Coherence(const Staging&) {
+        calls.emplace_back("Coherence");
+        return coherence;
+    }
+    void Invalidate(const Staging&) {
+        calls.emplace_back("Invalidate");
+    }
+    const u8* Mapped(const Staging& staging) {
+        calls.emplace_back("Mapped");
+        return staging.bytes->data();
+    }
+};
+
+struct FlowEnvNoMaps : FlowEnv {
+    static constexpr bool kUsesMemoryMaps = false;
+};
+
+using Calls = std::vector<std::string>;
+
+/// A drawn, affirmed range on a fresh page with its request pending on this thread; returns the page address.
+u64 PendingRange(BlkcmpFx& b, unsigned& page) {
+    b.f.proto.blkcmp_odds = 1;
+    b.f.proto.blkcmp_burst = 100;
+    const u64 address = u64{page} << 12;
+    REQUIRE(AffirmedCycle(b.f, page++) != nullptr);
+    return address;
+}
+
+} // namespace
+
+TEST_CASE("blkcmp flow [1]: no memory maps: discarded and counted, and the environment is never asked", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB00;
+    const u64 address = PendingRange(b, page);
+    FlowEnvNoMaps env;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+    CHECK(env.calls.empty());
+    CHECK(Get(b.f.c().blkcmp_discard_no_memory_maps) == 1);
+    CHECK(b.f.proto.BlkcmpPending(address, 64) == nullptr); // the request ended
+}
+
+TEST_CASE("blkcmp flow [2]: no single buffer: discarded and counted, nothing downloaded", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB10;
+    const u64 address = PendingRange(b, page);
+    FlowEnv env;
+    env.find = false;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+    CHECK(env.calls == Calls{"Find"});
+    CHECK(Get(b.f.c().blkcmp_discard_no_single_buffer) == 1);
+    CHECK(b.f.proto.BlkcmpPending(address, 64) == nullptr);
+}
+
+TEST_CASE("blkcmp flow [3]: a request for another range is stale: silent (counted by the protocol), nothing downloaded", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB20;
+    const u64 address = PendingRange(b, page);
+    FlowEnv env;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address + 4096, 64, std::vector<u8>(64, 5)); // the capture is for a range nobody drew
+    CHECK(env.calls == Calls{"Find"});
+    CHECK(Get(b.f.c().blkcmp_discard_stale) == 1);
+    CHECK(Get(b.f.c().blkcmp_compared) == 0);
+}
+
+TEST_CASE("blkcmp flow [4]: no budget: discarded as budget, nothing downloaded", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB30;
+    b.f.proto.blkcmp_burst = 1;
+    b.f.proto.blkcmp_odds = 1;
+    FlowEnv env;
+    ProtoDiag diag{b.f.proto};
+    {
+        const u64 address = u64{page} << 12;
+        REQUIRE(AffirmedCycle(b.f, page++) != nullptr);
+        RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5)); // takes the only token
+    }
+    env.calls.clear();
+    const u64 address = u64{page} << 12;
+    REQUIRE(AffirmedCycle(b.f, page++) != nullptr);
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5)); // the clock did not move: the bucket is empty
+    CHECK(env.calls == Calls{"Find"});
+    CHECK(Get(b.f.c().blkcmp_discard_budget) == 1);
+    CHECK(Get(b.f.c().blkcmp_compared) == 1);
+}
+
+TEST_CASE("blkcmp flow [5]: the pool entry not found cancels: NoStaging, the bytes are never read, nothing is invalidated or compared",
+          "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB40;
+    const u64 address = PendingRange(b, page);
+    FlowEnv env;
+    env.coherence = StagingState::NotFound;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+    CHECK(env.calls == Calls{"Find", "Download", "Copy", "Finish", "Coherence"}); // no Mapped, no Invalidate
+    const auto& c = b.f.c();
+    CHECK(Get(c.blkcmp_discard_staging) == 1);
+    CHECK(Get(c.blkcmp_compared) == 0);
+    CHECK(Get(c.blkcmp_staging_coherent) == 0);
+    CHECK(Get(c.blkcmp_staging_invalidated) == 0);
+    // Conservation: drawn = compared + discards.
+    const u64 discards = Get(c.blkcmp_discard_ranges) + Get(c.blkcmp_discard_size) + Get(c.blkcmp_discard_no_upload) +
+                         Get(c.blkcmp_discard_no_memory_maps) + Get(c.blkcmp_discard_no_single_buffer) + Get(c.blkcmp_discard_budget) +
+                         Get(c.blkcmp_discard_stale) + Get(c.blkcmp_discard_staging);
+    CHECK(Get(c.blkcmp_drawn) == Get(c.blkcmp_compared) + discards);
+}
+
+TEST_CASE("blkcmp flow [6]: not coherent: the invalidation comes BEFORE the bytes are read, and the comparison says so",
+          "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB50;
+    const u64 address = PendingRange(b, page);
+    FlowEnv env;
+    env.coherence = StagingState::NonCoherent;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+    CHECK(env.calls == Calls{"Find", "Download", "Copy", "Finish", "Coherence", "Invalidate", "Mapped"});
+    const auto& c = b.f.c();
+    CHECK(Get(c.blkcmp_compared) == 1);
+    CHECK(Get(c.blkcmp_staging_invalidated) == 1);
+    CHECK(Get(c.blkcmp_staging_coherent) == 0);
+}
+
+TEST_CASE("blkcmp flow [7]: coherent: no invalidation, the comparison says so, the Finish time arrives", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB60;
+    const u64 address = PendingRange(b, page);
+    FlowEnv env;
+    env.coherence = StagingState::Coherent;
+    env.finish_us = 7;
+    ProtoDiag diag{b.f.proto};
+    RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+    CHECK(env.calls == Calls{"Find", "Download", "Copy", "Finish", "Coherence", "Mapped"});
+    const auto& c = b.f.c();
+    CHECK(Get(c.blkcmp_compared) == 1);
+    CHECK(Get(c.blkcmp_staging_coherent) == 1);
+    CHECK(Get(c.blkcmp_staging_invalidated) == 0);
+    CHECK(Get(c.blkcmp_finish_us_sum) == 7);
+}
+
+TEST_CASE("blkcmp flow [8]: what is compared is the mapped staging against the payload, at the layout the flow computed", "[list-diag][blkcmp][flow]") {
+    BlkcmpFx b;
+    unsigned page = 0xEB70;
+    ProtoDiag diag{b.f.proto};
+    {
+        const u64 address = PendingRange(b, page);
+        FlowEnv env;
+        env.fill = 5;
+        RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+        CHECK(Get(b.f.c().blkcmp_equal) == 1);
+        // The size asked of the pool is the sum of the parts with their alignment (the protocol's own layout).
+        CHECK(b.f.proto.BlkcmpPending(address, 64) == nullptr); // the comparison ended the request
+        CHECK(env.asked == 64);
+    }
+    {
+        const u64 address = PendingRange(b, page);
+        FlowEnv env;
+        env.fill = 6; // the GPU holds other bytes than the upload sends
+        RunBlkcmp(diag, env, address, 64, std::vector<u8>(64, 5));
+        CHECK(Get(b.f.c().blkcmp_different) == 1);
+        CHECK(Get(b.f.c().blkcmp_equal) == 1);
+    }
+}
+
+TEST_CASE("blkcmp flow [9]: the decision after the Finish is a pure function of the staging state", "[list-diag][blkcmp][flow]") {
+    const auto coherent = DecideStaging(StagingState::Coherent);
+    CHECK(coherent.action == StagingAction::Compare);
+    CHECK(!coherent.invalidate);
+    CHECK(coherent.coherent);
+    const auto non_coherent = DecideStaging(StagingState::NonCoherent);
+    CHECK(non_coherent.action == StagingAction::Compare);
+    CHECK(non_coherent.invalidate);
+    CHECK(!non_coherent.coherent);
+    const auto not_found = DecideStaging(StagingState::NotFound);
+    CHECK(not_found.action == StagingAction::Cancel);
+    CHECK(!not_found.invalidate);
+}
