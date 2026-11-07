@@ -38,9 +38,10 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    que sai com 42, antes de baseline/mutações. Suportar o protocolo real de status, mantendo a rejeição de fatal e
    exceção; repetir controles e 35 mutações, registrar versão e trazer o delta. Harness independente normal passou
    (6 × 38 casos/304 asserções, 15 processos + D2); o relato de 182 derrubadas ainda não foi confirmado pelo revisor.
-2. **Usuário:** 5.10 **validado** e A/B de triagem feito (`l4-policy-design.md` 5.17): `Main` +1,0% no tempo por draw,
-   FPS igual; repetir um par alternado (`Main` primeiro). Falta `tests.exe "[policy-pure]"` no MSVC. É o marco que libera
-   o `main`. Perfil novo do FE em `back-thread-split-plan.md` 3.23; faltam Bananza e Pokopia no mesmo build.
+2. **Usuário:** 5.10 **validado**; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%): custo pequeno e
+   consistente, dentro do orçamento, sem caminho quente alterado (`l4-policy-design.md` 5.17). Falta `tests.exe
+   "[policy-pure]"` no MSVC. É o marco que libera o `main`. Perfil novo em `back-thread-split-plan.md` 3.23 (FE e
+   Pokopia); falta o Bananza.
 3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
      valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir

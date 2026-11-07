@@ -539,6 +539,10 @@ validação da L4 (`l4-policy-design.md` 5.17). É o perfil novo do item B7 de `
   anterior em 100%); `IsRegionGpuModified` 743 mil/s, verdadeiro 1,7%, 100% numa página; tabela compacta 3.433 builds/s,
   57% dos elementos mudam.
 - **Descritores:** push 70,7 mil/s, set 6,8 mil/s, descriptor buffer 0. **Worker do Vulkan:** 21% ocupado.
+- **Pokopia, mesmo build (limitado a 60 FPS, não pela trás):** 144 mil draws/s, trás 41,4% ocupada (2,93 µs por draw),
+  lock do draw 26,6%; `OnCPUWrite` 99 mil/s esperando só 14 ms/s, com **37 mil/s não registradas** (o caso que um filtro
+  de páginas pularia, ausente no FE); a frente espera o jogo 574 ms/s e espera a trás 349 ms/s (`signal sync` 1.378/s,
+  313 ms/s; acquire 1.978/s, 35 ms/s). Só push descriptors.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

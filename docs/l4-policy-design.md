@@ -900,7 +900,20 @@ marco:** repetir um par alternado (`Main` primeiro). Se a diferença se repetir,
 **Outros:** `memory_manager.cpp:296 assert false` no encerramento, em 4 das 10 rodadas (`Main`), é o caso preexistente de
 `list-diag-design.md` 8.6; nesta janela o `Pai` não o teve, mas fechou pelo mesmo caminho. Não bloqueia.
 
-**Falta para o marco:** R1/R2 (5.16.4) e a revisão do delta; `tests.exe "[policy-pure]"` no MSVC; o par alternado acima.
+**Pokopia, ordem invertida (`Main` primeiro, depois `Pai`; mesmos builds):** cinco relatórios depois do primeiro acima de
+40 mil draws/s. `Pai` 2,889 µs por draw (2,82–2,96), `Main` 2,929 (2,85–3,01): `Main` **+1,4%**; os dois em 60 FPS
+(limitado), p99 17–20 ms. Por posição na janela: +1,6, −1,4, +4,6, +0,5, +1,7%.
+
+**Leitura do planejador:** dois jogos e duas ordens dão a mesma direção, +1,0% e +1,4%: há um custo pequeno e consistente,
+dentro do orçamento de 5% por item (`architecture-plan.md` 12.1), que entra na soma de 10%. Nenhum caminho por draw ou por
+escrita mudou: o grão é fixado na construção do gerenciador (`gpu_dirty_memory_manager.h:73`, `:82-83`, membro
+`fine_grain`), e o wrapper de junção roda por lote de `InvalidateGPUCache` (~1,1 mil/s no FE). **Hipótese** para a causa:
+layout do código no binário (1.374 linhas a mais, alinhamento de laços quentes); não verificada. Isso cumpre o critério de
+"regressão pequena e medida" do `AGENTS.md` 1. O par alternado extra no FE fica opcional; refazer só se um item seguinte
+somar custo na mesma região.
+
+**Falta para o marco:** a correção de R2 (5.18) com sua revisão, e `tests.exe "[policy-pure]"` no MSVC. O par alternado
+pedido acima e em 5.18 fica coberto pelo Pokopia em ordem invertida.
 
 ### 5.18 Revisão do delta R1/R2 (revisor, sobre `f997268`, 2026-11-07)
 
