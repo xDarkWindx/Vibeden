@@ -14,7 +14,7 @@ T3, é o `docs/handoff-contracts-prototype.md`; consulte-o só quando um prompt 
 - **Última entrega:** `e58b9ff` (contador do `guard`) e `ad7cee4` (identidade `held_write_grain`), com o revisor.
 - **Última entrega:** build do Windows como `vibeden.exe`/`vibeden-cli.exe` com `dist/vibeden.ico` (seção 6), **implementado, sem compilar** (o build do usuário é o teste). Aguarda revisão.
 - **Última entrega:** renome do texto visível (seção 7, "Feito"), sem compilar. Aguarda revisão e o build do usuário.
-- **Em curso:** nada. A seção 8 (cadência de conclusão do `Composite`) está implementada em `9554617`, com três ajustes na cola pedidos pelo revisor; aguarda o build do usuário.
+- **Em curso:** desenho do ponto de emissão da linha `held_write_grain` (seção 9), só desenho, aguarda revisão. A seção 8 (cadência de conclusão do `Composite`) está implementada em `9554617`, com três ajustes na cola pedidos pelo revisor; aguarda o build do usuário.
 - **Próximo passo provável:** o desenho da confiabilidade do diagnóstico (`docs/handoff-planner.md` 4 e 5).
 
 ## 2. Leia antes de agir
@@ -443,3 +443,67 @@ modos de fechar; `GetGameName` no fim; `_wfopen(…, L"wbx")` na CRT do build do
 `GPU::FrameStats()`, chamadas tardias contadas no `Hub` e registradas pelo destrutor do `Recorder` (8.4); (d) postos em inteiro e `n/d` para duração 0 no FPS e no 1% low (8.5); (e) cauda sem amostra separada
 (8.5); (f) CSV exclusivo (`_wfopen(…, L"wbx")` / `fopen(…, "wbx")`), sufixo só em `existe`, `csv=OK` só depois do `fclose` (8.3, 8.6); (g) primeiro bloco pré-alocado no `Begin`, os seguintes na coleta, com
 a interferência declarada (8.7); (h) o defeito possível de 8.4 fica registrado, não resolvido.
+
+## 9. A linha de início de `held_write_grain` nunca chegou a um log: onde emiti-la (desenho; sem código)
+
+Escrita sobre `0ed2a5f`. Graus: **verificado** = lido no código (`arquivo:linha` em `0ed2a5f`); **hipótese** = não conferido.
+
+### 9.1 A causa, verificada, e que ela vale para os dois frontends
+
+- **O log não guarda nada antes de existir.** `FmtLogMessageImpl` só escreve `if (logging_instance && ...)` (`common/logging.cpp:427`). `Initialize()` cria a instância
+  (`:393-405`); `Start()` é vazio (`:408-409`). Não há fila de pré-inicialização: uma mensagem anterior a `Initialize()` é **descartada, sem aviso, sem contador**.
+- **A linha é emitida cedo demais.** O construtor de `System::Impl` emite o `LOG_INFO`/`LOG_ERROR` (`core.cpp:115-122`).
+  - **Qt:** `QtCommon::Init` faz `system = std::make_unique<Core::System>()` (`qt_common.cpp:216`) e só depois `Common::Log::Initialize()` (`:225`).
+  - **yuzu-cmd (o planejador citou só o Qt):** `SDL_AppInit` faz `new SdlState()` (`yuzu.cpp:191`), cujo membro `Core::System system{}` (`:177`) é construído ali, e só depois
+    `Common::Log::Initialize()` (`:208`). **O mesmo defeito.**
+- **Por que o valor está certo e a linha não.** A leitura de `EDEN_DIRTY_GRAIN` acontece **na construção do `System`**: o membro `gpu_dirty_memory_managers` (`core.cpp:530`) constrói
+  `GPUDirtyMemoryManager()`, que chama `SessionDirtyGrain()` (`gpu_dirty_memory_manager.h`, construtor padrão). `SessionHeldWriteGrain()` é um `static const` local: resolve **uma vez por
+  processo** e depois só devolve a mesma referência. Então a política efetiva já está fixada quando o log nasce; o que se perdeu foi só a linha.
+
+### 9.2 Proposta: emitir em `GPU::Impl::Start()`, junto de `ListDiag::LogStartup()`
+
+- **Onde:** `gpu.cpp:260`, `Start()`, imediatamente **antes** de `VideoCommon::ListDiag::LogStartup()`. Seis linhas: `const HeldWriteGrain& g = Core::SessionHeldWriteGrain();`, `LOG_ERROR(Core, ...)`
+  se `IsHeldWriteGrainError(g)`, senão `LOG_INFO(Core, ...)`, com `DescribeHeldWriteGrain(g)`. O bloco sai do construtor (`core.cpp:115-122`); o registro do `dirty_guard_registration` (`:126`) fica
+  onde está. Sem chave nova, **sem depender de `EDEN_BACK_THREAD_STATS`**: sempre, uma linha por partida.
+- **A resolução continua uma só por processo.** Nada muda em `SessionHeldWriteGrain()`; só o ponto da emissão. Uma segunda partida no mesmo processo (Qt) imprime outra linha, igual à primeira, porque
+  o valor é do processo.
+- **Por que o log já está ativo ali, nos dois frontends (verificado):**
+  - **Qt:** `QtCommon::Init` é chamada no construtor da janela (`main_window.cpp:362`) e cria o log em `qt_common.cpp:225`. `GPU::Start()` é chamada em `emu_thread.cpp:40`, na thread de emulação,
+    que só existe depois de `Load` (`main_window.cpp:1809`), um método de `GMainWindow` que só roda depois de o construtor ter terminado.
+  - **yuzu-cmd:** `Log::Initialize()` em `yuzu.cpp:208`; `System::Load` em `:294`; `GPU().Start()` em `:336`; tudo dentro de `SDL_AppInit` (`:182-375`), depois de `:208`.
+  - O filtro: `Initialize()` lê `Settings::values.log_filter` (`logging.cpp:398`, padrão `*:Info`, `settings.h:924`) e o Qt o reaplica em `main_window.cpp:368-369`. `Core` em Info e em Error passa no
+    padrão; se o usuário tiver configurado um filtro mais restrito, a linha de Info pode sumir por escolha dele (o `LOG_ERROR` só some com `*:Critical`). **Hipótese** para o filtro de um usuário específico.
+- **Por que `GPU::Start` e não `System::Load`:** o `Start` roda **uma vez por `GPU`**, isto é, uma vez por jogo que de fato começou (a `GPU` nasce em `SetupForApplicationProcess`, `core.cpp:310`). `Load`
+  (`core.cpp:332`) também recebe `params.applet_type` e pode retornar erro antes da `GPU`; emitir ali pode anunciar a política de uma partida que não começou, e eu não conferi se `Load` roda mais de uma vez
+  por partida (**hipótese**). O custo: se o `Load` falhar antes da `GPU`, a linha não sai, e isso é aceitável porque nesse caso nada usou o grão.
+
+### 9.3 Outras linhas que se perdem pelo mesmo motivo (listadas; **não** consertadas aqui)
+
+A regra é geral: **toda** mensagem antes de `Common::Log::Initialize()` some (Qt: antes de `qt_common.cpp:225`; yuzu-cmd: antes de `yuzu.cpp:208`).
+- **Verificado:** o corpo do construtor de `System::Impl` só tem a linha do grão; `Impl::Initialize` (`core.cpp:136-163`) não tem `LOG_`.
+- **Não encontrado por `grep`, mas só nas primeiras linhas:** os construtores de `ProfileManager`, `KernelCore` (e `KernelCore::Impl`, `kernel.cpp:83`), `CpuManager`, `Reporter`,
+  `FileSystemController` e `AppletManager` não têm `LOG_` nas ~14 primeiras linhas. **Não auditei o corpo inteiro nem as classes que eles constroem** (**hipótese**: nenhuma outra perde).
+- **Provável, não conferido:** `Common::FS::CreateEdenPaths()` (`qt_common.cpp:219`, `path_util.cpp:92-96`) roda antes do log e chama `CreateDirs`; uma falha de criação de pasta logaria um erro que some.
+  O mesmo para o que `core_timing.Initialize`, `DeviceMemory` e `SetDefaultAppletsIfMissing` fizerem (`core.cpp:136-163`); o `grep` neles não achou `LOG_`, mas o caminho de `SetDefaultAppletsIfMissing` não foi localizado.
+- **Defeito de método (fora deste item):** o log descarta em silêncio antes de existir, contra o AGENTS 5.1. Um conserto geral seria uma fila limitada antes do `Initialize` ou, no mínimo, um contador de
+  mensagens descartadas impresso na primeira linha do log. Não proponho fazê-lo agora.
+
+### 9.4 O que muda e o que fica
+
+- `core.cpp`: o bloco sai do construtor; deixo um comentário apontando para `GPU::Start`. `gpu.cpp`: o bloco entra. `gpu_dirty_memory_manager.h`: nada.
+- **Teste na nuvem (único possível):** um caso novo no harness do list-diag: `SessionHeldWriteGrain()` chamada duas vezes devolve **o mesmo objeto** (`&a == &b`) e a mesma descrição (resolução uma vez por processo).
+  A ordem do frontend e a emissão não têm teste na nuvem.
+- **Não compila na nuvem:** `core.cpp`, `gpu.cpp`, `qt_common.cpp` (esta não muda).
+
+### 9.5 O que o build do usuário tem de mostrar (três partidas, **sem** `EDEN_BACK_THREAD_STATS`)
+
+Em cada partida, o log do jogo (depois de iniciar a emulação) contém **exatamente uma** linha `held_write_grain`, na classe `Core`, antes das linhas de `[ListDiag]` (se houver) e de `[FrameStats]`:
+1. **Sem variável:** `held_write_grain = grain-4 (origin: default, EDEN_DIRTY_GRAIN not set; grain 4 B, transformation 128 B; mitigation: G below 4 B or misaligned remains)`, nível Info.
+2. **`EDEN_DIRTY_GRAIN=64`:** `held_write_grain = legacy-64 (origin: EDEN_DIRTY_GRAIN=64; grain 64 B, transformation 2048 B)`, nível Info.
+3. **`EDEN_DIRTY_GRAIN=8`:** `EDEN_DIRTY_GRAIN='8' is not valid (accepted: 4 or 64); the default was kept: held_write_grain = grain-4 (grain 4 B, transformation 128 B; mitigation: ...)`, nível **Error**.
+Verificações adicionais: (a) duas partidas no mesmo processo (Qt) dão **duas** linhas iguais; (b) com a chave ligada, a linha periódica `held_write_grain` traz o mesmo nome e a mesma origem;
+(c) o nome do jogo e o commit do log batem com o `.info` do `vibeden.ps1`. Se qualquer das três não aparecer, o ponto proposto está errado e o desenho cai (o candidato seguinte é `System::Load`).
+
+### 9.6 Decisões a aprovar
+
+(a) emitir em `GPU::Impl::Start()` e não em `System::Load` (9.2); (b) tirar o bloco do construtor; (c) o caso novo do harness (9.4); (d) as outras perdas ficam listadas, sem conserto (9.3).
