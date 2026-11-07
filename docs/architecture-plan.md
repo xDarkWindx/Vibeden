@@ -389,6 +389,45 @@ o contrato e o teste correspondentes.
 (`env-switches.md`, `l4-policy-design.md` 5.14). No O2, o consumidor pede "preservar as escritas exatas"; o grão e a representação são decisões
 internas.
 
+### 5.2 Proposta do planejador, depois da L4 (2026-11-07; **a revisar**, nada decidido)
+
+Contexto: o FE é limitado pela CPU, na thread de trás (10,85 µs por draw, ~83% ocupada, 20,5 FPS; para 30 FPS, −28% de
+trabalho por quadro; `back-thread-split-plan.md`, resumo). O usuário propõe reescrever a pipeline que gargala,
+desacoplada do código legado depois de testada (`handoff-planner.md` 4). Esta seção junta o que viria antes e as
+ideias contra o limite de CPU, para o revisor criticar. Graus: os fatos citam a fonte; o resto é **hipótese**.
+
+**A. Núcleo antes da reescrita, agnóstico ao que vier depois**
+
+| # | Item | Por que serve a qualquer mudança futura | Classe provável |
+| --- | --- | --- | --- |
+| A1 | Fronteira de submissão neutra: 7.5 (oclusão zerada a cada submissão, `implementation-plan-audit.md` A4) e 7.7 junto | toda pipeline nova muda onde se submete; hoje isso muda o que o jogo lê, e o A/B deixa de comparar a mesma coisa | contrato |
+| A2 | Semântica de falha mínima: tentado, enviado, adiado e rejeitado contados à parte; canal suspenso persistente; bloco de saúde (2.1.12, 12.2 b/e, auditoria A2) | hoje a falha do produtor é apagada e `draws` conta tentativas; uma pipeline que pula draws por engano pareceria mais rápida | contrato |
+| A3 | Uma primitiva "executar na thread dona e publicar o resultado", com checagem de papel de thread no modo verificação | o mesmo padrão aparece na frente → trás (`Defer` com resultado, 3.3), no `Composite` do decodificador (dono em aberto), no debug server e, amanhã, na thread do rasterizador; é o encaixe que permite trocar o miolo | contrato |
+| A4 | Os fatos compartilhados (`future-optimizations-plan.md` 1) como tipos reais, entrando com um consumidor real (13.2) | L1, pacote de draw, C0 e bindless precisam deles; sem tipos comuns, cada um mistura versão, geração, época e conclusão | contrato |
+| A5 | Filtro de páginas do L1 (3.2) como primeiro consumidor de desempenho de A4 | conserta a disputa do lock: ~140 mil `OnCPUWrite`/s das threads do jogo pegam o `buffer_cache.mutex` só para perguntar (`back-thread-split-plan.md` 3.8, medido no eden-fefw); gate da auditoria A5 (todos os produtores, identidade do mapeamento) | contrato |
+| A6 | Debug server e captura de frame (`future-optimizations-plan.md` 9, Eglantine `debug-mcp.md`), por partes | oráculo diferencial entre o caminho antigo e o novo, e profiler das threads `GPU`/`GPUBack` | localizada por parte; a captura declara a interferência |
+
+Fora, por ora: L5 completa, BDA, replay, verificador por amostragem e estruturas para bindless antes dos portões.
+
+**B. Ideias contra o limite de CPU**
+
+| # | Ideia | Evidência ou motivo | Custo e risco |
+| --- | --- | --- | --- |
+| B1 | Configuração do compilador no MSVC: LTO (`ENABLE_LTO` existe e vem `OFF`, `externals/cmake-modules/UseLTO.cmake`), `/arch:AVX2` (os presets de `-march` só valem para GCC/Clang, `CMakeLists.txt:323-365`), PGO, e um braço clang-cl | verificado: nada disso está ligado no build do usuário. Ganho é **hipótese**; em código com muito despacho indireto e chamadas entre TUs, LTO e PGO costumam render | baixo: só build. Riscos: contração de FMA mudando resultados de ponto flutuante na CPU, tempo de link, e um build AVX2 não roda em CPU sem AVX2 (decisão de distribuição) |
+| B2 | Afinidade e SMT (H10 de `back-thread-split-plan.md` 7, nunca medido; Lichii `8f808165`): a trás sozinha num núcleo físico, sem irmão SMT ocupado | a trás fica ~83% ocupada; dividir o núcleo com o worker ou com uma thread do jogo custa throughput. **Hipótese** | baixo: experimento atrás de chave, A/B; não vira padrão sem medir os três jogos |
+| B3 | Estado de draw derivado na escrita do registrador, não recalculado no draw: a chave do pipeline e os estados dinâmicos mantidos por sujeira (Lichii #412 é um pedaço, ~2,5% pelo autor) | `CurrentGraphicsPipeline` e `UpdateDynamicStates` rodam a cada draw; 3.5 de `back-thread-split-plan.md` já os conta para o estudo de B | médio; é parte natural da pipeline nova |
+| B4 | Estruturas planas no caminho por draw: ids num vetor (Eglantine `863730d82`), `SlotVector` pulando palavras vazias (`00285925f`), `IsRegionGpuModified` por página | perfil do VS: `memcpy` ~4%, `Build` ~4%, `RtlReleaseSRWLockExclusive` ~4%, `IsRegionGpuModified` ~3,5%, com 850 mil chamadas/s, 13% verdadeiras e 100% dentro de uma página (`back-thread-split-plan.md` 3.13 e 3.19) | baixo a médio; localizadas e sobrevivem à reescrita |
+| B5 | HLE das macros nativas mais quentes do Switch 2, reconhecidas pelo hash, como o Eden já faz com as do Switch 1 (`macro.h`, `HLE_DrawIndexedIndirect` etc.) | ~3,6 milhões de escritas de macro/s, ~48 por draw; as escritas de macro são 80% do tempo do ring (`back-thread-split-plan.md` 3.19). **Hipótese:** as macros do driver NVN se repetem entre jogos, então isso é regra do sistema, não do jogo; conferir nos três jogos antes | médio; o princípio 6 vale: a HLE tem de ser exata, com teste diferencial contra o JIT |
+| B6 | Escritas de registrador agrupadas por draw no ring: a frente manda um bloco compacto de estado, não uma entrada por escrita | o custo por entrada do ring e a sujeira por escrita entram em todo draw; o `FrontWrite` já descarta as redundantes (`maxwell_3d.cpp:849-855`) | médio; mexe no split, então depois de A3 |
+| B7 | Perfil das threads do jogo (dynarmic) e da frente nos outros jogos | o FE é limitado pela trás, mas o Bananza e o Pokopia não foram decompostos; o `sample` de A6 responde isso | só medição |
+
+**Ordem sugerida:** B1 e B2 já, porque custam uma build e um A/B cada e não tocam lógica; A1 e A2 logo depois da L4;
+B4 em paralelo; A3, A4 e A5 em sequência; A6 antes da reescrita; B3, B5 e B6 dentro do desenho da pipeline nova.
+
+**Perguntas ao revisor:** (1) a lista A tem algo desnecessário, ou falta algo que a reescrita precise e que não dê para
+pôr depois? (2) A3 deve vir antes de A4, ou junto? (3) B1 e B2 podem correr antes de a L4 fechar, como medições que não
+mudam padrão? (4) B5 é compatível com o `AGENTS.md` 4 (identidade de programa do sistema, não do jogo)?
+
 ## 6. O que não muda
 
 - O split frente/trás e o dono do scheduler.

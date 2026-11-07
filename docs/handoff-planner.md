@@ -40,7 +40,7 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 3. **Ler a execução do CI Linux** de `12c3db1`.
 4. **Decidir com o usuário o passo seguinte do rumo** (`architecture-plan.md` 5.1): protótipo 13.2 num consumidor
    real, L5 mínima (reset indireto do Bananza, `EDEN_NX2_RESETFIX`) e a proposta do usuário de reimplementar a thread
-   de trás logo depois da arquitetura básica (seção 4).
+   de trás logo depois da arquitetura básica (seção 4). Proposta para o revisor em `architecture-plan.md` 5.2.
 5. Itens de contrato abertos (seção 6): 7.7 cedo; 7.5 (oclusão); A.
 6. Opcional: Ocarina of Time (`WaitIfEqual64`, `implementation-plan-audit.md` A1).
 
