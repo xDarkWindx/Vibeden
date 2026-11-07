@@ -57,7 +57,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Em curso: T4.3, conserto de H1/H2a/H2b/H3.** Pedido de desenho ao codador em `t4-coherence-fix-plan.md` 11.
 - **Desenho do T4.3 entregue** (`ce7277d`, `dc8e693`; 11.5): M1 (toda escrita de upload marca o destino, depois da permissão) e M2
   (barreira `TRANSFER` → `TRANSFER` no começo do `upload_cmdbuf`). Conferência do planejador e quatro pontos em 11.5.10.
-- **Próximo passo:** revisor → código → revisor → A/B no FE e no Bananza. (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Desenho do T4.3 aprovado com ajustes** (11.5.11, `2d4d7e7`): gate do worker, rearmado em `AllocateWorkerCommandBuffer`
+  (conferido: `vk_scheduler.cpp:55`, `:352-354`, `:366-381`; o tick anda antes do envio, `:388-390`); marcar também as cópias
+  reordenadas; H1-b no T4.3b; A/B de triagem e, para o aceite, repetição alternada no FE e no Bananza.
+- **Próximo passo:** código (M1 e M2 em commits separados) → revisor → MSVC/`tests` → A/B. (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
