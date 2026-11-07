@@ -20,6 +20,7 @@
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -119,6 +120,13 @@ public:
             [command = std::move(c)](vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
                 command(cmdbuf);
             });
+    }
+
+    /// T4.3 M2: true for the first reordered upload copy that the WORKER records into the current upload command buffer, false for the
+    /// rest until the next one is allocated. Call it ONLY from a command that runs on the worker (inside RecordWithUploadBuffer's
+    /// lambda); the gate has one owner and no lock (docs/t4-coherence-fix-plan.md, 11.5.11).
+    [[nodiscard]] bool ClaimUploadBegin() noexcept {
+        return upload_begin_gate.Claim();
     }
 
     /// Returns the current command buffer tick.
@@ -329,6 +337,9 @@ private:
 
     vk::CommandBuffer current_cmdbuf;
     vk::CommandBuffer current_upload_cmdbuf;
+    /// Owned by the worker thread (claimed by the commands it runs, rearmed by AllocateWorkerCommandBuffer, which it also runs; the
+    /// first call is in the constructor, before the worker exists).
+    VideoCommon::UploadFlow::UploadBeginGate upload_begin_gate;
 
     DeferredClear deferred_clear;
 

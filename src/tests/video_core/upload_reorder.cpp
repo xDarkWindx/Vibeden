@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <random>
 #include <set>
@@ -542,6 +543,14 @@ struct World {
     std::vector<bool> permissions;      // each permission asked, in order
     std::vector<std::string> paths;     // "reordered" | "in_order" per CopyBuffer call
     std::vector<Step> script;
+    /// T4.3 M2, the WORKER (MODEL of Scheduler::WorkerThread / AllocateWorkerCommandBuffer, which are READ code). The producer records commands
+    /// into `pending`; the worker runs them in order. A command records into the command buffers of `worker_sub`, the submission the worker
+    /// is filling, which can be BEHIND the producer's open one when `worker_lag` is set. The gate is the REAL class, owned by the worker.
+    std::deque<std::function<void()>> pending;
+    bool worker_lag = false;
+    size_t worker_sub = 0;
+    UF::UploadBeginGate gate;
+    int begin_barriers = 0; ///< begin barriers the worker recorded (the `upload_begin_barriers` statistic)
     std::array<int, 2> last_order{-1, -1};
     int next_op = 0;
     int cur_op = -1;
@@ -554,6 +563,34 @@ struct World {
 
     Sub& Open() {
         return q.subs.back();
+    }
+
+    // ---- the worker
+    void PushWorker(std::function<void()> command) {
+        pending.push_back(std::move(command));
+        if (!worker_lag) {
+            RunWorker();
+        }
+    }
+    /// The worker catches up: it runs every command the producer queued, in order.
+    void RunWorker() {
+        while (!pending.empty()) {
+            const std::function<void()> command = std::move(pending.front());
+            pending.pop_front();
+            command();
+        }
+    }
+    /// The end of a chunk that was NOT a submission: the worker takes the next chunk and nothing else happens (a rearm here would be wrong).
+    void Dispatch() {
+        PushWorker([this] {
+            // CHUNK-END-POINT
+        });
+    }
+    /// MODEL of Scheduler::AllocateWorkerCommandBuffer: a new upload command buffer, and the gate is rearmed HERE and nowhere else.
+    void WorkerAllocateCommandBuffer() {
+        ++worker_sub;
+        gate.Rearm();
+        // ALLOC-EXTRA-POINT
     }
 
     int AddBuffer(u64 cpu_addr, u64 size, bool born_marked) {
@@ -632,30 +669,36 @@ struct World {
 
     u64 Flush() {
         Sub& s = Open();
-        struct EndSink {
-            World& w;
-            Sub& s;
-            void UploadEndBarrier() {
-                Cmd c;
-                c.kind = Kind::Barrier;
-                c.b = UF::kBarrierUploadEnd;
-                s.cb[kUpload].push_back(c);
-                w.trace.push_back("upload_end_barrier");
-            }
-            void EndUpload() {
-                w.trace.push_back("end_upload");
-            }
-            void EndMain() {
-                w.trace.push_back("end_main");
-            }
-        } sink{*this, s};
-        UF::EmitSubmissionEnd(sink);
         s.order = UF::SubmitOrder<int>(kUpload, kMain);
         last_order = s.order;
         s.sent = true;
         const u64 tick = s.tick;
         ++current_tick;
         q.Add(current_tick);
+        // PRODUCER-POINT: the producer rearms nothing here (a rearm belongs to the worker's allocation of the next command buffer)
+        // The submit command, as the worker runs it: the end of the submission in its two command buffers, then it allocates the next ones.
+        PushWorker([this] {
+            Sub& done = q.subs[worker_sub];
+            struct EndSink {
+                World& w;
+                Sub& s;
+                void UploadEndBarrier() {
+                    Cmd c;
+                    c.kind = Kind::Barrier;
+                    c.b = UF::kBarrierUploadEnd;
+                    s.cb[kUpload].push_back(c);
+                    w.trace.push_back("upload_end_barrier");
+                }
+                void EndUpload() {
+                    w.trace.push_back("end_upload");
+                }
+                void EndMain() {
+                    w.trace.push_back("end_main");
+                }
+            } sink{*this, done};
+            UF::EmitSubmissionEnd(sink);
+            WorkerAllocateCommandBuffer();
+        });
         return tick;
     }
 
@@ -704,11 +747,33 @@ struct World {
                 return out;
             }
             void RecordReordered() {
-                w.trace.push_back("reordered_copy");
                 w.paths.push_back("reordered");
-                for (Cmd& c : Copies()) {
-                    w.Open().cb[kUpload].push_back(c);
-                }
+                // The command the producer queues; the worker runs the REAL recipe against the gate of the command buffer it is filling.
+                w.PushWorker([wp = &w, cmds = Copies()] {
+                    World& world = *wp;
+                    struct Sink {
+                        World& w;
+                        const std::vector<Cmd>& cmds;
+                        bool ClaimUploadBegin() {
+                            return w.gate.Claim();
+                        }
+                        void UploadBeginBarrier() {
+                            Cmd c;
+                            c.kind = Kind::Barrier;
+                            c.b = UF::kBarrierUploadBegin;
+                            w.q.subs[w.worker_sub].cb[kUpload].push_back(c);
+                            w.trace.push_back("upload_begin_barrier");
+                            ++w.begin_barriers;
+                        }
+                        void Copy() {
+                            for (const Cmd& c : cmds) {
+                                w.q.subs[w.worker_sub].cb[kUpload].push_back(c);
+                            }
+                            w.trace.push_back("reordered_copy");
+                        }
+                    } sink{world, cmds};
+                    UF::EmitReorderedCopy(sink);
+                });
             }
             void RequestOutsideRenderPass() {
                 w.trace.push_back("outside_render_pass");
@@ -910,10 +975,12 @@ struct World {
     }
 
     // ---- results
-    RunResult Execute() const {
+    RunResult Execute() {
+        RunWorker();
         return Run(q, buffers.size(), kBufSize);
     }
-    std::vector<Pair> Pairs() const {
+    std::vector<Pair> Pairs() {
+        RunWorker();
         return Analyze(q);
     }
     u8 ExecAt(const RunResult& r, int buf, u64 off) const {
@@ -1008,15 +1075,21 @@ TEST_CASE("upload reorder: recipe, barrier = false records the copy alone, still
     CHECK(w.q.subs[0].cb[kMain].size() == 1);
 }
 
-TEST_CASE("upload reorder: recipe, the reordered branch has no barrier and no render-pass request", "[upload-reorder][recipe]") {
+TEST_CASE("upload reorder: recipe, the reordered branch is the begin barrier then the copy, with no A, no B and no render-pass request",
+          "[upload-reorder][recipe]") {
     World w = MakeWorld();
     const Staging s = StreamFill(w, 0x40, kP1);
     const std::array copies{BufferCopy{s.offset, 0x100, 0x40}};
     w.CopyBuffer(w.buffers[0], s, copies, true, true);
-    CHECK(w.trace == Trace{"reordered_copy"});
+    CHECK(w.trace == Trace{"upload_begin_barrier", "reordered_copy"});
     CHECK(w.Open().cb[kMain].empty());
-    REQUIRE(w.Open().cb[kUpload].size() == 1);
-    CHECK(w.Open().cb[kUpload][0].kind == Kind::Copy);
+    REQUIRE(w.Open().cb[kUpload].size() == 2);
+    CHECK(w.Open().cb[kUpload][0].kind == Kind::Barrier);
+    CHECK(w.Open().cb[kUpload][0].b.src_stage == UF::Stage::Transfer);
+    CHECK(w.Open().cb[kUpload][0].b.src_access == UF::Access::TransferWrite);
+    CHECK(w.Open().cb[kUpload][0].b.dst_stage == UF::Stage::Transfer);
+    CHECK(w.Open().cb[kUpload][0].b.dst_access == (UF::Access::TransferRead | UF::Access::TransferWrite));
+    CHECK(w.Open().cb[kUpload][1].kind == Kind::Copy);
 }
 
 TEST_CASE("upload reorder: recipe, a source that is not the stream buffer goes in order even with permission", "[upload-reorder][recipe]") {
@@ -1412,7 +1485,7 @@ TEST_CASE("upload reorder: M1, regions of other blocks in the same submission ar
     CHECK(w.marks.size() == 2);
     w.Flush();
     CHECK(w.Pairs().empty());
-    CHECK(w.q.subs[0].cb[kUpload].size() == 3); // both copies and the end barrier
+    CHECK(w.q.subs[0].cb[kUpload].size() == 4); // the begin barrier, both copies and the end barrier
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -2333,8 +2406,8 @@ TEST_CASE("upload reorder: H3 sibling, one InlineMemory call: the synchronizatio
     const Ops o = BuildH3Single(w, p); // asserts: first permission true and reordered, second false and in order
     CHECK(o.expect.empty());
     CHECK(w.Pairs().empty());
-    // the two copies of the synchronization and the end barrier in the upload buffer; the payload in the main one
-    CHECK(w.q.subs[0].cb[kUpload].size() == 3);
+    // the begin barrier, the two copies of the synchronization and the end barrier in the upload buffer; the payload in the main one
+    CHECK(w.q.subs[0].cb[kUpload].size() == 4);
     CHECK(w.q.subs[0].cb[kMain].size() == 3);
     const RunResult r = w.Execute();
     CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
@@ -2353,7 +2426,7 @@ TEST_CASE("upload reorder: H3 sibling, two calls over the same bytes: the second
     const Ops o = BuildH3TwoCalls(w, p);
     CHECK(o.expect.empty());
     CHECK(Idents(w.Pairs()) == o.expect);
-    CHECK(w.q.subs[0].cb[kUpload].size() == 2); // the first upload and the end barrier
+    CHECK(w.q.subs[0].cb[kUpload].size() == 3); // the begin barrier, the first upload and the end barrier
     const RunResult r = w.Execute();
     CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }

@@ -11,8 +11,9 @@
 // What lives here:
 //   - MarkUsage, ResetFreeBuffers                      the tracker, its tick, the reset by IsFree        (BufferCache runtime)
 //   - CanReorderUpload, UsesUploadCmdbuf               the permission and the choice of path             (BufferCacheRuntime)
-//   - RecordCopyPath, EmitInOrderCopy                  the reordered branch (no barriers) and A -> copy -> B, B and A only
-//                                                      when `barrier`                                    (BufferCacheRuntime::CopyBuffer)
+//   - RecordCopyPath, EmitInOrderCopy                  the reordered branch and A -> copy -> B, B and A only when `barrier`
+//                                                                                                        (BufferCacheRuntime::CopyBuffer)
+//   - UploadBeginGate, EmitReorderedCopy               T4.3 M2: the begin barrier of an upload command buffer, once, by the worker
 //   - EmitSubmissionEnd, SubmitOrder                   the barrier before End and the order [upload, main] (Scheduler, MasterSemaphore)
 //   - RunMappedUpload, RunInlineMemory                 the sequences of MappedUploadMemory and InlineMemoryImplementation
 //   - the barrier descriptors                          the masks of those barriers, with Vulkan's numeric values; the Vulkan side
@@ -70,6 +71,12 @@ inline constexpr BarrierDesc kBarrierB{Stage::Transfer, Access::TransferWrite, S
 inline constexpr BarrierDesc kBarrierUploadEnd{Stage::Transfer, Access::TransferWrite, Stage::AllCommands,
                                                Access::MemoryRead | Access::MemoryWrite};
 
+/// T4.3 M2 (docs/t4-coherence-fix-plan.md, 11.5.3 and 11.5.11): at the start of the upload command buffer, before the first reordered
+/// copy of that command buffer. Earlier TRANSFER writes of the queue (any submission, any command buffer) before this copy's transfer
+/// read/write. The source is TRANSFER only: a source with every stage would make the upload wait for the draws of the previous frame.
+inline constexpr BarrierDesc kBarrierUploadBegin{Stage::Transfer, Access::TransferWrite, Stage::Transfer,
+                                                 Access::TransferRead | Access::TransferWrite};
+
 // ---- Tracker and tick
 
 /// Buffer::MarkUsage: the tracker, and the tick of the submission that is still open. A range of size zero marks nothing but
@@ -125,8 +132,41 @@ void EmitInOrderCopy(Sink& sink, bool barrier) {
     }
 }
 
+/// T4.3 M2: the gate of the begin barrier of one upload command buffer. It is owned by the thread that EXECUTES the commands (the
+/// scheduler's worker), the same one that allocates the command buffers: Claim() is true for the first reordered copy executed on the
+/// current upload command buffer and false for the rest; Rearm() is called ONLY when a new upload command buffer is allocated
+/// (Scheduler::AllocateWorkerCommandBuffer), never per chunk, per dispatch, per submission on the producer side or per frame. There is
+/// no lock and no atomic on purpose: one owner. A copy that never reaches the worker does not claim.
+class UploadBeginGate {
+public:
+    [[nodiscard]] bool Claim() noexcept {
+        if (claimed) {
+            return false;
+        }
+        claimed = true;
+        return true;
+    }
+    void Rearm() noexcept {
+        claimed = false;
+    }
+
+private:
+    bool claimed = false;
+};
+
+/// The reordered copy as the worker records it into the upload command buffer: the begin barrier when this is the first reordered copy of
+/// that command buffer, then the copy. The sink has ClaimUploadBegin() (the gate of the scheduler), UploadBeginBarrier(), Copy().
+template <class Sink>
+void EmitReorderedCopy(Sink& sink) {
+    if (sink.ClaimUploadBegin()) {
+        sink.UploadBeginBarrier();
+    }
+    sink.Copy();
+}
+
 /// The two branches of CopyBuffer after the handle checks and the statistics. The recorder has
-///   RecordReordered()       records the copy for the UPLOAD command buffer, with no barrier
+///   RecordReordered()       records the copy for the UPLOAD command buffer, as a command the worker runs with EmitReorderedCopy
+///                           (the begin barrier of M2 is decided there, on the worker, not here)
 ///   RequestOutsideRenderPass()
 ///   RecordInOrder(barrier)  records, for the main command buffer, EmitInOrderCopy
 /// The outside-render-pass request stays on the in-order branch only.

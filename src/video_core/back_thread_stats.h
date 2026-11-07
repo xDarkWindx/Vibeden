@@ -257,6 +257,8 @@ struct Shared {
     std::atomic<u64> copy_upload_cmdbuf_n{}, copy_upload_cmdbuf_bytes{};
     std::atomic<u64> copy_in_order_upload_n{}, copy_in_order_upload_bytes{};
     std::atomic<u64> copy_in_order_other_n{}, copy_in_order_other_bytes{};
+    /// T4.3 M2: begin barriers really recorded into an upload command buffer (counted on the worker, not at the claim of the producer).
+    std::atomic<u64> upload_begin_barriers{};
     std::atomic<u64> gpu_modified_queries{};
     std::atomic<u64> gpu_modified_true{};
     std::atomic<u64> gpu_modified_one_page{}; ///< Queries within one 4 KiB page

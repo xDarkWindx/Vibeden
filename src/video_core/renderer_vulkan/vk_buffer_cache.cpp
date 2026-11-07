@@ -474,6 +474,13 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
     };
+    // T4.3 M2: before the first reordered copy of an upload command buffer (UploadFlow::EmitReorderedCopy, decided on the worker)
+    static constexpr VkMemoryBarrier UPLOAD_BEGIN_BARRIER{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+    };
 
     // Measuring a popular game, this number never exceeds the specified size once data is warmed up
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
@@ -504,6 +511,10 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                   UF::kBarrierB.dst_stage == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE &&
                   UF::kBarrierB.src_access == WRITE_BARRIER.srcAccessMask &&
                   UF::kBarrierB.dst_access == WRITE_BARRIER.dstAccessMask);
+    static_assert(UF::kBarrierUploadBegin.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
+                  UF::kBarrierUploadBegin.dst_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
+                  UF::kBarrierUploadBegin.src_access == UPLOAD_BEGIN_BARRIER.srcAccessMask &&
+                  UF::kBarrierUploadBegin.dst_access == UPLOAD_BEGIN_BARRIER.dstAccessMask);
     static_assert(UF::Access::TransferRead == VK_ACCESS_TRANSFER_READ_BIT &&
                   UF::Access::TransferWrite == VK_ACCESS_TRANSFER_WRITE_BIT &&
                   UF::Access::MemoryRead == VK_ACCESS_MEMORY_READ_BIT &&
@@ -517,9 +528,32 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
 
         void RecordReordered() {
-            scheduler.RecordWithUploadBuffer([src_buffer = src_buffer, dst_buffer = dst_buffer, vk_copies = vk_copies](
-                                                 vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
-                upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+            // The lambda runs on the scheduler's worker. It captures the scheduler (stable; it outlives the queued commands, as the
+            // `this` of SubmitExecution does), the handles and the copies BY VALUE, and never `this` of this local Recorder nor the
+            // tick: whether this copy carries the begin barrier is decided there, by the gate of the command buffer it is recorded into.
+            scheduler.RecordWithUploadBuffer([scheduler = &scheduler, src_buffer = src_buffer, dst_buffer = dst_buffer,
+                                              vk_copies = vk_copies](vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
+                struct Sink {
+                    Scheduler& scheduler;
+                    vk::CommandBuffer& upload_cmdbuf;
+                    VkBuffer src_buffer;
+                    VkBuffer dst_buffer;
+                    const boost::container::small_vector<VkBufferCopy, 8>& vk_copies;
+                    bool ClaimUploadBegin() {
+                        return scheduler.ClaimUploadBegin();
+                    }
+                    void UploadBeginBarrier() {
+                        if (VideoCommon::BackStats::Enabled()) {
+                            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.upload_begin_barriers, 1);
+                        }
+                        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                                      UPLOAD_BEGIN_BARRIER);
+                    }
+                    void Copy() {
+                        upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
+                    }
+                } sink{*scheduler, upload_cmdbuf, src_buffer, dst_buffer, vk_copies};
+                VideoCommon::UploadFlow::EmitReorderedCopy(sink);
             });
         }
         void RequestOutsideRenderPass() {

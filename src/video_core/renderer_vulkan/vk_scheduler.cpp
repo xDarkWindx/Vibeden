@@ -379,6 +379,9 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     });
+    // A new upload command buffer: the next reordered copy recorded into it carries the begin barrier (T4.3 M2). No barrier is emitted
+    // here: a submission without a reordered upload records nothing extra.
+    upload_begin_gate.Rearm();
 }
 
 u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
