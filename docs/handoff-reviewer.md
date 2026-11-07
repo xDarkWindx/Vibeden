@@ -2,21 +2,34 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; desenho L4 e diff CI Linux revistos sobre `3431e35`,
-  parecer em `fb3182f`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; diff L4 onda 1 revisto sobre `3166661`,
+  parecer em `497b0d0`, no `dev`.
 
 ## 1. Estado
 
-- **L4 mínima aprovada com ajustes obrigatórios (`fb3182f`):** desenho `82ef726` e conferência `3431e35`;
+- **Diff L4: produção aceita por leitura; entrega completa pendente de R1/R2 (`497b0d0`):** revisados
+  `16e9b16`, `906fdcd`, `fe42285`, `2a3d17b`, `5a457cc` sobre `3166661`. Parecer em
+  `l4-policy-design.md` **5.16**, evidência em `history/reviewer-2026-11.md` **11**.
+  Camadas, tabela 5.14.3, D1/D2, wrappers e textos compatíveis conferidos. `logic_error` de metadados
+  aceito; static_assert estrutural é melhoria opcional, não gate desta onda. Configuração inválida do
+  usuário não toma o caminho de erro de metadados da tabela atual. Nenhum defeito de produção encontrado.
+  **R1:** teste D1 usa CHECK antes de indexar vetor que o mutante deixa vazio. **R2:** executor aceita
+  SIGSEGV como sensibilidade normativa. Reproduzidos dois abortos reais e um controle sem CHECK/REQUIRE
+  que `exercise()` também aceita. Exigir guarda fatal no teste e classificação que recuse fatal/sinal/
+  exceção inesperada, seleção vazia e falha de ferramenta. Não remover o caso/mutações nem mudar produção.
+  **Retorno delimitado sugerido:** Terra low/Standard; medium se classificação portátil exigir investigação.
+  Depois repetir harness/35 mutações e revisar o delta. Produção pode ser compilada/medida em paralelo.
+  Pai atual `12c3db1`; `e4b5fd4` é equivalente em produção (diff só CI). Só documentação nesta revisão.
+- **Desenho L4 aprovado com ajustes obrigatórios (`fb3182f`):** `82ef726` e conferência `3431e35`;
   contrato vigente em `l4-policy-design.md` **5.14**, evidência em `history/reviewer-2026-11.md` **9**.
-  Pode seguir para código em prompt próprio, sem nova rodada de desenho para os ajustes delimitados.
+  Incorporado pela implementação; R1/R2 de 5.16 não exigem nova rodada de desenho.
   Máquina genérica em common; tipos/analisadores na folha `core/held_write_policy.h`; entradas/snapshot
   em `core/policy_registry.h`, sem incluir seus consumidores. Um enum de grão, um snapshot por processo.
   Aceitos transação por entrada, D1 estrito, grain-4 experimental, split/High fora e textos antigos mantidos
   nos cenários compatíveis. Erro de alias separado da origem efetiva; D2 declara captura de ambas no primeiro
   acesso a qualquer política. Exigir testes de wrappers/manager reais, duas TUs, subprocessos controlados
   e mutações de migração; somente parser/formatador não provam integração. Só documentação nesta revisão.
-  **Codador sugerido:** Terra medium/Standard; alternativa Sonnet 5.5 medium. Escalar para Sol high/Standard
+  **Codador sugerido para a implementação original:** Terra medium/Standard; alternativa Sonnet 5.5 medium. Escalar para Sol high/Standard
   ou Sonnet high se persistir falha isolada sem causa; mudança de mecanismo volta ao desenho. Critérios em
   `model-selection.md`; não houve troca/delegação automática ou benchmark novo.
 - **CI Linux: diff `ce2bac0` aprovado (`fb3182f`):** instala Git antes de checkout/Trust com `pacman -Syu`;
@@ -78,8 +91,9 @@
   **R1 deixou de bloquear:** o usuário dispensou compatibilidade com instalações antigas; o aceite é instalação
   nova e modo portátil funcionando. Não reverter `PRODUCT_NAME` nem exigir migração. Validação Windows pendente.
   C1 é comentário impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado.
-- Próximo passo: implementar a L4 incorporando **5.14**, depois revisão do diff, harness/mutações, MSVC/`tests`,
-  perfis e A/B FE nos termos de 5.14.1. `.info` é auxiliar, copiar script para `vibeden-tools` ao atualizá-lo.
+- Próximo passo: corrigir **L4 R1/R2 de 5.16.4**, repetir harness/mutações e revisar o delta. Windows/`tests`,
+  perfis/log real e A/B FE seguem pendentes, podendo correr em paralelo com produção igual. `.info` é
+  auxiliar; copiar script para `vibeden-tools` ao atualizá-lo. Não liberar marco L4/main nesta revisão.
   CI precisa de execução própria, não de redesenho. Instalação nova/portátil continua o escopo do renome.
 - Auditoria código/plano para Ocarina e desempenho concluída em `docs/implementation-plan-audit.md` (A1–A7).
   Confirmadas lacunas de ABI, estado de falha, contagem de tentativas, integração dos contratos, queries e
@@ -101,11 +115,12 @@
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `l4-policy-design.md` **5.14** para o contrato da L4 (prevalece sobre 5.0–5.12),
-**5.13** para os pontos conferidos pelo planejador. `t4-coherence-fix-plan.md` **11.7** é o aceite do diff T4.3.
+`AGENTS.md`; este handoff; `l4-policy-design.md` **5.16** para o parecer do diff e correções do harness,
+**5.14** para o contrato. `t4-coherence-fix-plan.md` **11.7** é o aceite do diff T4.3.
 `model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; avaliar redução para o mais barato
 capaz em tarefas simples e elevação para as críticas/complexas, sem transformar benchmark em garantia local.
-`history/reviewer-2026-11.md` **9** registra a revisão L4, **10** o aceite do diff CI, **8** o diagnóstico;
+`history/reviewer-2026-11.md` **11** registra o diff L4 e as sondagens, **9** seu desenho,
+**10** o aceite do diff CI, **8** o diagnóstico;
 **7** a reprodução do T4.3, **5** seu desenho; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
@@ -114,6 +129,10 @@ validação independente. Um patch externo não prova por si só necessidade do 
 
 ## 3. Decisões e pendências
 
+- **L4 R1/R2 são bloqueios de validação, não de desenho ou mecanismo de produção.** As 35 mutações têm
+  falhas normais, mas duas combinações abortam; o executor não pode considerar fatal como prova normativa.
+  Corrigir e atualizar o relato. `logic_error` em erro do programa é aceito; não mascarar metadados inválidos
+  com fallback. Windows de `gpu.cpp`, `core.cpp`, `back_thread_stats.cpp`, alvo tests e A/B não rodados aqui.
 - L4: padrões preservados sob ambiente definido antes do processo; D1 altera o efeito dos aliases inválidos iniciados
   em `0`, D2 antecipa captura da junção ao primeiro acesso comum. Raw não é efetivo. Erro de entrada não
   substitui origem do modo selecionado. Sem presets/Settings/High/split/remoção do experimento nesta onda.
@@ -144,6 +163,16 @@ validação independente. Um patch externo não prova por si só necessidade do 
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
+
+**Diff L4 (`3166661`, `497b0d0`):** GCC 14.2.0/Catch2 3.8.1; seis execuções puras de 38 casos/304
+asserções, quinze processos de 15 asserções e captura D2 de 16 passam. Mutador completo: controle 0/40,
+35 compiladas, 1400 execuções; listas/182 combinações coincidem com o relato, mas 180 terminam normalmente
+e duas em SIGSEGV após asserções (ignore-alias/permissive-merge, caso D1). Controle real sem CHECK/REQUIRE
+também aceito pelo executor: prova de R2. Dez execuções list-diag: 135/132/3 em todas, sem sanitizer reports;
+tentativa inicial sem Boost descartada, dependências locais preparadas e rodada completa posterior aprovada.
+Oráculo congelado comparado por tokens com o pai; textos byte a byte na bateria. Sondagem de metadados:
+inputs ruins retornam snapshot com problemas; default 9 em cópia lança antes de retornar. Sem alteração
+de código na árvore, PowerShell, MSVC, jogo ou A/B; só docs, `git diff --check` passou. Histórico **11**.
 
 **L4 e CI (`3431e35`, `fb3182f`):** leitura do desenho/conferência, tipos e resolvedores existentes,
 consumidores, fronteiras, log/estatísticas e ferramentas. Decisões e requisitos de prova em 5.14; nenhum
