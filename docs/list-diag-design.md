@@ -1843,6 +1843,14 @@ estoura e o segundo registra fora deles.
 aprovação.** Não mexe no gerenciador nem no O1 (em revisão), não é a L4, e nada fica ligado pelo ID do jogo. Graus: **verificado** =
 lido no código (com `arquivo:linha` do `dev` em `18e1299`); **hipótese** = não conferido.
 
+**Revisão 2 (`66f1b2c`, 2026-11-07).** O revisor aprovou a direção e pediu mudanças em quatro pontos; o resto do desenho (resolvedor estrito,
+erro desliga tudo, fluxo do `blkcmp` extraído, testes do T4.0, ordem aleatória) não muda. Os pontos: **(1)** o isolamento entre sessões passa a
+vir do **vínculo de sessão desde a origem do trabalho**, e a aposentadoria do `Impl` deixa de ser vendida como isolamento (12.1); **(2)** um só
+ponto de anúncio, com a severidade transportada até o `LOG_ERROR` (12.2); **(3)** a configuração é um instantâneo por sessão e o `merge_on`
+vem de uma função só (12.2); **(4)** desligado não tem contadores, e a chamada tardia é reconhecida pelo vínculo (12.1). As referências ao grão
+padrão estão atualizadas (o padrão é 4 B desde `bb19cfd`; os casos de um grão específico fixam o grão, 12.3). Graus da revisão: **verificado** =
+lido em `66f1b2c`.
+
 ### 12.1 Estado por sessão
 
 **O defeito (verificado).** `State()` (`list_diag.h:179-193`) cria um `Impl` com `new`, uma vez, num `static`, e `g_state` nunca
@@ -1856,23 +1864,76 @@ encerramento → início, e `registered` continuou em 1.
 
 **O que é de sessão e o que é de processo.**
 
-| De sessão (reiniciado) | De processo (fica) |
+| De sessão (reiniciado, ou um instantâneo tirado no `BeginSession`) | De processo (fica) |
 | --- | --- |
-| Todo o `Impl`: contadores, livro-razão, lotes, P0, log, eventos, balde do `blkcmp`; o `last_heartbeat`; o número de série da sessão | A configuração já resolvida (12.2); o destino do log (`g_sink`); a marca de thread (cada thread nasce e morre dentro de uma sessão) |
+| Todo o `Impl`: contadores, livro-razão, lotes, P0, log, eventos, balde do `blkcmp`; o `last_heartbeat`; o número de série; **a configuração (um instantâneo por sessão, resolvido no `BeginSession`, 12.2)**; o contador de chamadas tardias e o de operações em voo; a linha de anúncio pendente | O destino do log (`g_sink`); a marca de thread (cada thread nasce e morre dentro de uma sessão); **`held_write_grain` e o `merge` efetivo** (cada um resolvido uma vez por processo e fixado quando o `System`, ou a primeira invalidação, o lê; a sessão **registra** o valor, não o relê); o contador atômico que numera `sessao N` (só rótulo); o sinalizador `g_bound_possible` (abaixo) |
 
-**Desenho.**
-- Um objeto de sessão dono do `Impl` e de um **número de série** (1, 2, ...). Três operações: `BeginSession(config)`,
-  `EndSession()` e `ActiveState()`. `State()` deixa de criar sob demanda: **não existe criação preguiçosa**. Sem sessão ativa, o gancho
-  não faz nada e incrementa um contador de processo (`hook_fora_de_sessao`), que a próxima linha `ligado` e o resumo imprimem; assim um
-  produtor que sobrevive à sessão não some em silêncio.
-- `BeginSession` constrói um `Impl` **novo** (não zera o antigo: um construtor é a única forma de não esquecer um campo),
-  copia a configuração, publica o ponteiro com `release`, liga `g_parts` a partir da configuração e emite a linha `ligado` (12.2).
-  `EndSession` desliga `g_parts`, emite o resumo e **aposenta** o `Impl`: ele fica vivo até o fim do processo (um por jogo; tamanho
-  do livro-razão, centenas de KiB; hipótese, a medir), em vez de `delete`. Motivo: um produtor que leu o ponteiro um instante antes
-  continua escrevendo no `Impl` **velho**, nunca no novo, e nunca num objeto liberado. Contaminação entre sessões e uso depois de
-  liberar são impossíveis por construção, mesmo que a lista de produtores do ponto abaixo esteja incompleta.
-- O pedido do `blkcmp` (`thread_local`) passa a levar o número de série da sessão que o criou; `BlkcmpPending` descarta, e conta num
-  contador de processo (`blkcmp_pedido_de_outra_sessao`), o pedido de outra sessão. O `last_heartbeat` vira campo do `Impl`.
+**O objeto de sessão.** Um `Session` (no heap, nunca liberado) com: número de série; `state` atômico (`Open`, `Closing`, `Closed`); `inflight`
+(operações em voo) e `late_calls` atômicos; o `Impl` (ausente quando o diagnóstico está desligado nessa sessão); o instantâneo da configuração; a
+linha de anúncio pendente. Uma **`g_active`** atômica aponta a sessão aberta (ou nada). Operações: `BeginSession(config)`, `EndSession(espera)`,
+`ActiveSession()` e **`EnterOp()`**, a única porta de um produtor. `State()` deixa de criar sob demanda: **não existe criação preguiçosa**.
+- `BeginSession` constrói um `Session` **novo** (um construtor é a única forma de não esquecer um campo), copia o instantâneo, publica `g_active`
+  com `release`, liga `g_parts` a partir do instantâneo, marca `g_bound_possible` se o diagnóstico está ligado, e **prepara** a linha de anúncio
+  (12.2) **sem emiti-la**. `EndSession` fecha a sessão (abaixo), desliga `g_parts`, emite o resumo e **aposenta** o `Session`: ele fica vivo até o
+  fim do processo (um por jogo; o livro-razão tem centenas de KiB; hipótese, a medir), em vez de `delete`.
+- **O que a aposentadoria garante e o que não garante (texto corrigido).** Garante **uso depois de liberar impossível**: ninguém libera um `Session`
+  ou um `Impl`, então um produtor que guardou o ponteiro escreve numa memória válida. **Não garante** que o trabalho de A não alcance B: um
+  produtor lento ainda poderia, depois de B começar, chamar `State()` e receber o `Impl` de B no meio de uma operação que começou em A
+  (`gpu.cpp:192-195` chama `State()` três vezes na mesma operação, para `MakeBatch`, `BeginApply` e `EndApply`; o lote e o TLS `current_batch_`
+  de A seriam aplicados no livro-razão de B). A frase anterior (“contaminação entre sessões … impossíveis por construção, mesmo que a lista de
+  produtores esteja incompleta”) **afirmava mais do que a aposentadoria demonstra e fica retirada**. O isolamento vem do vínculo, a seguir.
+- O `last_heartbeat` vira campo do `Impl`. O pedido do `blkcmp` e o lote corrente (os dois `thread_local`) passam a **carregar o dono** (a seguir).
+
+### 12.1b Isolamento entre sessões: o vínculo de sessão desde a origem (garantia escolhida: **(a)**)
+
+**Escolha e por quê.** O revisor pediu (a) vínculo desde a origem, ou (b) quiescência provada de todos os produtores antes da troca. Escolho **(a)**,
+como no `FrameStats`, e uso a ordem de junção só como defesa em profundidade, porque (b) **não é demonstrável** aqui:
+- as chamadas à invalidação (`InvalidateGPUCache`, a operação de `gpu.cpp:~134-197`) vêm de oito lugares, em threads diferentes: `gpu_thread.cpp:79`
+  (uma lambda **adiada** para a thread de trás, `split.Defer`), `gpu_thread.cpp:106`, `vk_rasterizer.cpp:1070`, `gl_rasterizer.cpp:588`,
+  `fence_manager.h:139` (qualquer thread que sinalize um ponto de sincronização), `maxwell_3d.cpp:435`, `puller.cpp:346` (`OnBack`) e `gpu.cpp:324`/`:511`;
+- a lambda adiada de `gpu_thread.cpp:79` pode estar na fila da thread de trás quando a sessão fecha; que a thread seja juntada antes (`GpuSplit::Stop`,
+  `gpu_split.cpp:114-125`) mostra que **ela não roda depois**, mas não que não rode **durante** a janela de transição de outra thread;
+- os produtores sem origem (a escrita do convidado, `core/memory.cpp:783`) rodam em threads de núcleo e de serviço cuja junção é anterior ao próximo
+  `Begin` (`cpu_manager.cpp:36-43`, `core.cpp:451` e `:461`, 12.1 abaixo), mas isso é ordem de junção, não vínculo (**hipótese** para threads de serviço que
+  escrevam na memória do convidado).
+
+**Os produtores, com a origem de cada um (verificado em `66f1b2c`).**
+
+| Produtor | Onde | Thread | Origem do vínculo |
+| --- | --- | --- | --- |
+| Gather e lote da invalidação | `gpu.cpp:143-196` | a que chamou `InvalidateGPUCache` | **uma `Op`** criada no topo (`EnterOp()` no lugar de `NoticesEnabled()`, `:143`); `GatherAll`, `MakeBatch`, `BeginApply`, `EndApply` e `DrainLog` são **métodos da mesma `Op`**: a operação não consegue misturar sessões |
+| Aplicação e `blkcmp` | `buffer_cache.h:146` (`NoteApplyHook`), `:150` (`BlkcmpScope`), `:2124` e seguintes (`BlkcmpPending/Discard/TakeToken/Compare`) | a da aplicação, dentro de `OnCachedWrites` (`gpu.cpp:194`) | o **dono do lote** (`Batch::owner`) e o **dono do pedido** (`BlkcmpRequest::owner`), lidos dos TLS; **não** a sessão ativa |
+| Retirada assíncrona | `buffer_cache.h:731` (`NotePopHook`) | GPU/trás, sob o `buffer_cache.mutex` | sem lote: `EnterOp()` por chamada (origem = entrada) |
+| Escrita do convidado | `core/memory.cpp:783` (`CollectNotice`) | núcleos e serviços | sem lote: `EnterOp()` por chamada (origem = entrada) |
+| Resumo e relatório | `gpu.cpp:286` (`LogSummary`), `back_thread_stats.cpp:448` (`ReportLines`) | emulação / relatório | `ActiveSession()` lido uma vez; `LogSummary` passa a ser o `EndSession` |
+
+**Regras.**
+- **V1, a origem decide.** Uma operação resolve a sessão **uma vez, na entrada** (`EnterOp()`), e todo passo seguinte usa essa. O lote e o pedido do
+  `blkcmp` carregam o `Session*` em que nasceram; um gancho alcançado pelo TLS usa o **dono** do lote ou do pedido, nunca `g_active`. Uma operação sem
+  lote (retirada, escrita do convidado) tem a origem na sua **entrada**: o gancho lê `g_active` uma vez e fica com o resultado.
+- **V2, a entrada é o ponto de linearização.** `EnterOp()`: `s = g_active.load(acquire)`; se for nulo, a `Op` é vazia (sem contador: não há vínculo a
+  reconhecer); senão `s->inflight.fetch_add(1)` e **confere de novo** `s->state == Open`: se não, desfaz o incremento e a entrada é uma **chamada tardia**
+  (V4). O `EndSession` põe `state = Closing` **antes** de esperar `inflight == 0` (ordem `seq_cst` dos dois lados), então, para cada operação, **ou** o
+  `End` a vê em voo e espera, **ou** a entrada vê `Closing` e é rejeitada. Uma operação aceita **termina na sua sessão**, mesmo que o `End` já tenha começado.
+- **V3, o TLS é limpo por quem o pôs.** `BeginApply` põe `current_batch_` e o pedido do `blkcmp` põe `blkcmp_request_`; a `Op` os limpa no destrutor
+  (RAII), de modo que uma saída antecipada não deixa um ponteiro para um `Batch` morto na pilha, e um TLS que sobreviveu a uma sessão não é lido como
+  se fosse da seguinte. `BlkcmpPending` descarta o pedido cujo dono não é o da chamada.
+- **V4, tardia é reconhecida pelo vínculo.** Uma chamada **vinculada** a uma sessão `Closed` (uma `Op` que foi pedida depois do `Closing`, ou um gancho
+  alcançado por um TLS de A depois do fim de A) é **rejeitada e contada em `late_calls` dessa sessão** (relaxed), e **nunca** toca outra sessão. A
+  ausência de sessão ativa **não** é, sozinha, “tardia”: sem vínculo e sem sessão aberta, o gancho não faz nada e não conta.
+- **V5, o desligado.** Com o diagnóstico **desligado em todo o processo** (nenhuma sessão com ele ligado até agora: `g_bound_possible == false`) e
+  `g_parts == 0`, o gancho faz duas leituras `relaxed` e volta: **sem contador, sem TLS, sem alocação** (hoje é uma leitura; a segunda é o custo novo,
+  declarado, AGENTS 5.10). Depois que alguma sessão ligou o diagnóstico (`g_bound_possible == true`), um gancho com `g_parts == 0` ainda lê o TLS do
+  lote e do pedido (uma leitura de TLS) para reconhecer trabalho de uma sessão passada; sem vínculo, volta sem contar.
+- **Custo ligado.** Um par `fetch_add`/`fetch_sub` por operação (uma por invalidação; uma por escrita do convidado e por retirada, que já fazem trabalho
+  maior com o diagnóstico ligado). Nada disso existe com o diagnóstico desligado (V5).
+
+**Fim da sessão e o resumo exato.** `EndSession(espera)`: (1) `state = Closing`, `g_active = nulo` e `g_parts = 0`; (2) espera `inflight == 0` por
+até `espera` (padrão 2 s, sondagem de 1 ms); (3) `state = Closed`; (4) só **agora** emite o resumo, e o chama de **exato** se `inflight` chegou a zero. Se a espera esgotou,
+o resumo sai marcado **APROXIMADO (N operações em voo)**, nunca “exato”. Em produção o `End` roda no fim de `ShutdownMainProcess` com os produtores
+juntados, então a espera costuma ser nula. Os totais de 30 s continuam “aproximados”. As chamadas tardias contadas depois do resumo ficam no `Session`
+aposentado e aparecem na linha `ligado` da sessão seguinte (“sessão anterior N: chamadas tardias X”); **limite declarado:** as da última sessão do
+processo não são impressas.
 
 **Em que ponto do ciclo, e por quê é seguro (verificado, exceto o marcado).**
 - **Início:** a primeira linha de `System::Impl::SetupForApplicationProcess` (`core.cpp:308`), **antes** de `CreateGPU`. A sessão
@@ -1884,26 +1945,36 @@ encerramento → início, e `registered` continuou em 1.
   `NotifyShutdown` (`gpu_thread.cpp:185-190`) e a de trás do split em `GpuSplit::Stop` (`gpu_split.cpp:114-125`, chamado de
   `gpu_thread.cpp:119`); as threads dos núcleos em `CpuManager::Shutdown` (`cpu_manager.cpp:36-43`, `join`); `services.reset()`
   vem antes. Hoje o resumo sai em `GPU::NotifyShutdown` (`gpu.cpp:264`), **antes** de os núcleos serem juntados, por isso os números
-  são "lidos com a execução em andamento". Movê-lo para o fim do `EndSession` dá o resumo exato (conservação, 8.x) e sai da
+  são "lidos com a execução em andamento". Movê-lo para o fim do `EndSession` o torna **exato só depois da quiescência** (`inflight == 0`, acima; conservação, 8.x) e o tira da
   dependência de ordem; o custo é o resumo não sair se o processo for morto, caso que o total de 30 s já cobre.
 - **Por que não ligar o estado à vida do `GPU` (construtor/destrutor):** `gpu_core.reset()` (`core.cpp:458`) vem **antes** de
   `cpu_manager.Shutdown()` (`:461`); as threads dos núcleos ainda existem quando o `GPU` morre. Liberar ali seria o uso depois de
   liberar que o desenho acima evita.
 - **Hipótese, a conferir no código antes de implementar:** se algum outro produtor (por exemplo, a escrita de trapaças ou do
   congelador de memória, que escrevem na memória do convidado) pode chamar o gancho fora desse intervalo. O desenho não depende da
-  resposta: um tal produtor cai no contador `hook_fora_de_sessao` ou escreve num `Impl` aposentado.
+  resposta para a **segurança de memória** (o `Session` nunca é liberado) nem para o **isolamento do trabalho vinculado** (V1 a V4); só um produtor
+  **sem vínculo** que rode durante a troca poderia atribuir uma escrita à sessão aberta no instante da entrada, e isso é a regra V2, não um vazamento.
 - **`BeginSession` com a sessão anterior ainda ativa** (um `Load` sem `ShutdownMainProcess`): é erro. Emite uma linha de erro, **não**
   reinicia (a medição em curso continua) e devolve falha; nada de "reiniciar mesmo assim".
 
-**Teste com dois jogos seguidos (harness).** Jogo A: configuração com `pop,blk,blkcmp`; avisos, `Gather`, aplicação, um pop; uma
-violação de P0 provocada (dois `Gather` sobrepostos, com os pontos de parada); o orçamento de log gasto até passar de `kLogMax`; um
-pedido do `blkcmp` pendente na thread de teste e o balde esvaziado; `EndSession`. Jogo B: `BeginSession`. Exigências: **(a)** todos os
-contadores em zero, nenhum slot publicado, `violation_floor` e `p0_violated_` limpos, numeração de lotes recomeçando em 1, balde
-cheio, `last_report_` e `last_heartbeat` zerados; **(b)** o log das primeiras `kLogFirst` ocorrências sai de novo; **(c)** o pedido
-pendente do jogo A não é visto no B (descartado e contado no contador de processo); **(d)** o **mesmo roteiro** rodado no B produz
-exatamente o mesmo `Snapshot` que num `Impl` recém-construído (é a propriedade forte: a sessão B não carrega nada); **(e)**
-`BeginSession` com A ainda ativa: erro, A intacto; **(f)** gancho sem sessão: nada muda e `hook_fora_de_sessao` sobe. **Sensibilidade
-(regra 3):** com o singleton de hoje (um `BeginSession` que reaproveita o `Impl`), (a), (b), (c) e (d) falham.
+**Testes (harness; ordem e interleavings determinísticos pelos pontos de parada do harness, `TestHooks::At`, `list_diag.cpp:113-118`).** Cada um tem
+a mutação que o derruba (regra 3); os resultados vão na entrega do código, medidos.
+
+| # | Roteiro | Exigência |
+| --- | --- | --- |
+| S1 | **Dois jogos seguidos.** A: configuração `pop,blk,blkcmp`; avisos, `Gather`, aplicação, um pop; uma violação de P0 provocada; o orçamento de log gasto além de `kLogMax`; um pedido do `blkcmp` pendente e o balde esvaziado; `EndSession`. B: `BeginSession`, **o mesmo roteiro** | o `Snapshot` de B é igual ao de um `Session` recém-construído que rodou o mesmo roteiro; contadores zerados, nenhum slot publicado, `violation_floor` e `p0_violated_` limpos, lotes recomeçando em 1, balde cheio, `last_heartbeat` zerado, o log das primeiras `kLogFirst` ocorrências sai de novo |
+| S2 | **Trabalho tardio de A depois de B começar.** Uma operação de A suspensa no ponto `a.after_astore` (dentro de `BeginApply`, com `current_batch_` de A); o `End` de A em outra thread (bloqueia esperando `inflight`); `Begin` de B; B roda um roteiro próprio; libera-se A | B **não** muda (o `Snapshot` de B é o do mesmo roteiro sem A); o resto da operação de A vai para A; o resumo de A sai **exato** e inclui a operação inteira; `late_calls` de A = 0 (a operação foi aceita na entrada, V2) |
+| S3 | **Chamada tardia vinculada.** Uma thread guarda o vínculo de A, `EndSession(A)` completa (espera 0, sem operações), `Begin` de B, e só então a thread tenta `EnterOp` / `NoteApplyHook` / `BlkcmpPending` com o vínculo de A | rejeitada; `late_calls` de A sobe em 1 por tentativa; B intacto; o TLS da thread é limpo |
+| S4 | **Operação suspensa na transição (TLS).** Como S2, mas `End` com espera 0 (esgota): A fecha com a operação em voo | o resumo de A sai **APROXIMADO (1 em voo)**, nunca “exato”; a operação, ao retomar, fica em A (aceita na entrada); B intacto; o destrutor da `Op` limpa `current_batch_` |
+| S5 | **O pedido do `blkcmp` de A visto em B.** Um pedido válido de A na thread; A termina, B começa; a thread chama `BlkcmpPending` | descartado e contado em `late_calls` de A (o dono é A); B não vê o pedido; os contadores de `blkcmp` de B em zero |
+| S6 | **`Begin` com sessão aberta** | erro, A intacto e ainda aceitando |
+| S7 | **Desligado.** Nenhuma sessão com o diagnóstico ligado no processo: ganchos chamados com `g_parts == 0` | nada alocado, **nenhum contador** existe ou sobe, `ActiveSession()` nulo; depois de uma sessão ligada e terminada, um gancho sem vínculo continua sem contar |
+| S8 | **Resumo exato só na quiescência.** `End` sem operação em voo; `End` com uma em voo e espera 0 | “exato” no primeiro, “APROXIMADO (1 em voo)” no segundo |
+
+**Sensibilidade (mutações temporárias, regra 3).** (m1) o gancho usa `g_active` em vez do dono do lote: S2 falha (B recebe o resto da operação de A). (m2) `MakeBatch`,
+`BeginApply` e `EndApply` com `State()` separados, como hoje: S2 e S4 falham. (m3) `EnterOp` sem a segunda conferência de `state`: S3 falha (a tentativa entra em A depois do `Closing`).
+(m4) `EndSession` sem esperar `inflight`: S2 falha (o resumo sai sem a operação). (m5) resumo sempre chamado “exato”: S4 e S8 falham. (m6) o destrutor da `Op` sem limpar o TLS: S4
+falha. (m7) `BlkcmpPending` ignora o dono: S5 falha. (m8) um contador de processo incrementado no gancho sem sessão: S7 falha. (m9) um `BeginSession` que reaproveita o `Session` anterior: S1 e S2 falham.
 
 ### 12.2 Configuração: ausência, valor válido e erro
 
@@ -1941,11 +2012,43 @@ ignorada porque o diagnóstico está desligado (um nome digitado errado, `EDEN_L
 inteiro; **fica fora**, e dito aqui).
 
 **A linha `ligado` imprime o que foi aplicado:** número de série da sessão; as partes efetivas; `sample_n` e `sample_seed` com a
-origem de cada um; os cinco parâmetros do `blkcmp` com origem; `merge_on` (o `EDEN_HELD_WRITE_MERGE` que o diagnóstico leu, que
-precisa ser o mesmo de `gpu.cpp:~160`: duas leituras do mesmo `getenv`, hoje com a mesma regra por acaso; o desenho pede uma função
-única, **ou** a linha declara que são duas e o teste compara as duas); o tamanho do livro-razão e a expiração; os três limites de
+origem de cada um; os cinco parâmetros do `blkcmp` com origem; `merge_on` (o valor com que o `upload` junta as faixas de verdade, ver
+“Uma função só para o `merge`” abaixo); o grão efetivo (`held_write_grain`, por processo); o tamanho do livro-razão e a expiração; os três limites de
 log. Gerada por uma função pura (`config -> texto`), testada por igualdade de texto. A revisão de código (commit) e o resumo de
 configuração são da L4.
+
+**Um instantâneo por sessão (ponto 3).** A configuração do diagnóstico é um `Config` **resolvido no `BeginSession`** e **guardado no `Session`**;
+nenhum gancho relê o ambiente nem uma variável global. Isto corrige a tabela de 12.1, que dizia “de processo”, e remove as leituras da
+inicialização estática (`g_parts{ParseParts(getenv)}`, `list_diag.h:60`; `g_sample_config`, `:116`; `g_blkcmp_config`, `:158`): `g_parts` passa a ser
+o **sinalizador de caminho quente da sessão aberta** (escrito no `Begin`, zerado no `End`). O resolvedor recebe um **leitor de ambiente injetável**
+(`std::function<const char*(const char*)>`); só o envoltório de produção, `BeginSessionFromEnvironment()`, chama `getenv`. Os testes passam um mapa e
+confirmam que **mudar o ambiente depois do `Begin` não muda o instantâneo de A** e que duas sessões com ambientes diferentes guardam cada uma o seu.
+O `held_write_grain` **continua por processo** (o `System` fixa o grão ao construir os gerenciadores, `core.cpp:530`): a sessão guarda o grão
+que o `System` usa (`SessionDirtyGrain()`) para imprimi-lo, mas não o resolve.
+
+**Uma função só para o `merge` (ponto 3).** Hoje há duas leituras do mesmo `getenv`: `gpu.cpp:166-171` (o `static const bool merge` que decide se as faixas são
+juntadas) e `list_diag.h:197-199` (o `merge_on` do diagnóstico), com a mesma regra por acaso. O desenho cria `video_core/held_write_merge.h` (só header,
+sem Vulkan): `ResolveHeldWriteMerge(const char*) -> bool` (a regra de hoje: nulo ou primeiro caractere diferente de `'0'` liga) e
+`SessionHeldWriteMerge()` (um `static const`, lido uma vez por processo). **`gpu.cpp` usa `SessionHeldWriteMerge()` para decidir a junção, e o `Begin` recebe o
+mesmo valor do chamador** (`SessionConfig::merge_on`); a leitura de `list_diag.h:197-199` some. O valor impresso é, por construção, o que o `upload` usa; não há duas leituras
+comparadas num teste. Testes: o resolvedor em tabela (ausente, `0`, `00`, `1`, vazio, `off` — a regra atual liga em qualquer valor que não comece por `0`, e **o desenho não a muda**: endurecê-la é
+outro item, AGENTS 5.1), e o `Config` carrega exatamente o valor injetado. **Não é coberto na nuvem:** que `gpu.cpp` chame mesmo `SessionHeldWriteMerge()` (o arquivo não compila aqui);
+isso se confere por leitura do diff e no build do usuário.
+
+**Um só ponto de anúncio (ponto 2).** `BeginSession` roda no `SetupForApplicationProcess` (`core.cpp:308`, antes de `CreateGPU`) e **prepara e publica o estado sem emitir**
+nenhuma linha: a configuração resolvida, o instantâneo e a **linha pendente** (texto e severidade) ficam no `Session`. A linha sai **uma vez**, em `GPU::Start()`, **depois da
+linha `held_write_grain`** (`12e25be`) e no lugar do `LogStartup` de hoje (`gpu.cpp:~271`), que passa a **emitir a pendente** e a marcá-la `announced`. Consequências:
+- **O inválido sai mesmo com `g_parts == 0`.** Hoje o `LogStartup` volta logo (`list_diag.h:288-290`) e a linha de erro de uma configuração inválida seria perdida justo no caso em que
+  `g_parts` fica 0 por causa do erro. A linha pendente existe em todo caso em que o ambiente tem algo a dizer (inválido; `EDEN_LIST_DIAG=0`; variável `EDEN_LIST_DIAG_*` ignorada; ligado) e
+  é emitida independentemente de `g_parts`. Com `EDEN_LIST_DIAG` ausente e sem variáveis `EDEN_LIST_DIAG_*`: **nenhuma** linha (o caso comum).
+- **A severidade é transportada.** O sink (`list_diag.cpp:12-13`) emite tudo em `LOG_INFO(HW_GPU, ...)`; passa a ter a forma `void(*)(Level, const std::string&)` com
+  `Level` = `Info`, `Warning`, `Error`, e `LogLine` mapeia para `LOG_INFO`, `LOG_WARNING` e `LOG_ERROR`. `Emit` ganha o nível; os usos de hoje passam `Info`; o erro de configuração
+  (“diagnóstico NÃO ligado”) sai em **`Error`**; a linha de variável `EDEN_LIST_DIAG_*` ignorada, em **`Warning`**; `ligado` e `desligado: EDEN_LIST_DIAG=0`, em `Info`. O sink de teste
+  guarda o par (nível, texto) e **confere o nível**.
+- **Se o carregamento falha antes de `GPU::Start()`** (os caminhos de `core.cpp:343` e `:359`, e qualquer falha depois do `Begin`, que chamam `ShutdownMainProcess`): a linha
+  pendente **não foi emitida**. O `EndSession` a emite então, com o mesmo nível e o prefixo “(nunca anunciada: o carregamento falhou antes de GPU::Start)”, e em seguida uma linha
+  “sessao N encerrada sem atividade”; **o resumo é dispensado** se nada rodou. Assim, um erro de configuração nunca fica sem linha, e o `EndSession` sem `BeginSession` continua inofensivo (idempotente).
+- Ordem em `GPU::Start()`: `held_write_grain`, depois a linha do diagnóstico (a pendente), depois o resto (`frame_stats.Begin`).
 
 **Testes (harness, puros).** Tabela por variável: ausente, válido (mínimo, máximo, `0x`, zeros à esquerda), e cada erro (vazio, `-1`,
 `+1`, espaço, `1 `, `12abc`, `1e3`, `0x`, `0xg`, `18446744073709551615` válido em `SEED` e inválido em `SAMPLE`,
@@ -1955,6 +2058,10 @@ configuração são da L4.
 **Sensibilidade:** com o `ParseParts` e o `strtoull` de hoje, os casos `blck`, `...616`, `010`, ` 5` e `+5` falham.
 
 ### 12.3 Testes
+
+**Grão.** O grão padrão é **4 B** (`bb19cfd`; `EDEN_DIRTY_GRAIN=64` volta ao legado). O `run.sh` roda cada build **sem a variável (4 B)** e **com `=64`**. Os testes novos desta
+seção seguem a sessão (`TestGrain()`), **exceto** os de grão específico, que **fixam o grão** como os de hoje (`k64`/`k4`, `list_diag.cpp:167-168`): o `Gather`/aplicação do roteiro S1 corre nos dois
+grãos pelo `run.sh`; os testes do trabalho do T4.0 abaixo parametrizam os dois grãos explicitamente.
 
 **Independentes da ordem.** Hoje dependem da ordem escrita: o teste "nada alocado com o diagnóstico desligado"
 (`list_diag.cpp:1077`, `REQUIRE(g_state.load() == nullptr)`; `:1105`; o comentário em `:1122` diz "os testes rodam na ordem em que
@@ -1994,7 +2101,7 @@ contagem ligada, que é público), a sequência *coleta em A, `Gather`, coleta e
 (o primeiro `Collect` de outro endereço empilhava o vazio em `back_buffer`) e agora toma **zero**. Testes novos, em grupo próprio
 (`[t40-trabalho]`), distinto de `[t40-preservacao]` (os de hoje): **(1)** N ciclos *coleta, `Gather`, coleta em outro endereço*:
 `GuardTakes() == 0` (o enfileiramento antigo daria N); **(2)** `Gather` repetido sem coleta, depois coleta: zero; **(3)** o mesmo nos dois
-grãos; **(4)** controle: uma troca real de transformação com dados **continua** tomando o `guard` (`== 1`), para o teste não passar
+grãos (fixados no teste, `k64` e `k4`, não pela sessão); **(4)** controle: uma troca real de transformação com dados **continua** tomando o `guard` (`== 1`), para o teste não passar
 por contar nada. **Sensibilidade:** com `HasWrites` devolvendo `true` sempre (o `IsValid` antigo), (1) e (2) falham e a
 preservação continua passando (é o ponto da separação). **Limite:** a metade do trabalho que fica no `Gather`
 (`front_buffer.emplace_back` do vazio) **não** é observável hoje; ficaria a cargo de um acessor de teste declarado `friend` do
@@ -2002,8 +2109,8 @@ gerenciador (custo zero), que só entra depois da revisão do O1, e a seção di
 
 ### 12.4 Ordem, riscos e o que o desenho não faz
 
-**Ordem de implementação proposta:** (1) o resolvedor de configuração e seus testes (puro, não muda comportamento além do erro);
-(2) o objeto de sessão e o teste de dois jogos; (3) a extração do fluxo do `blkcmp` e seus testes; (4) os testes do T4.0 e a
+**Ordem de implementação proposta:** (1) o resolvedor de configuração (leitor de ambiente injetável) e seus testes (puro, não muda comportamento além do erro), com a função única do `merge`
+e o sink com severidade; (2) o objeto de sessão, o vínculo (`EnterOp`, `Op`, dono do lote e do pedido) e os testes S1 a S8; (3) a extração do fluxo do `blkcmp` e seus testes; (4) os testes do T4.0 e a
 independência de ordem (`--order rand`). Cada passo um commit, com a mutação de sensibilidade registrada.
 
 **Riscos.** O `EndSession` no fim do `ShutdownMainProcess` e o `BeginSession` no `SetupForApplicationProcess` tocam `core.cpp`, que
@@ -2014,7 +2121,9 @@ O caminho `Load` com falha (`ShutdownMainProcess` chamado em `core.cpp:343` e `:
 **Decisões a aprovar.** (a) Variável vazia como **erro**; (b) erro em qualquer variável do diagnóstico **desliga o diagnóstico todo**
 (muda o 3.7.1); (c) `blkcmp` sem `blk` é erro; (d) estado aposentado até o fim do processo, em vez de liberado; (e) o resumo passa
 a sair no `EndSession`; (f) `EDEN_HELD_WRITE_MERGE`: função única ou duas leituras declaradas; (g) a linha de aviso para
-`EDEN_LIST_DIAG_*` ignorada.
+`EDEN_LIST_DIAG_*` ignorada; **(h) o vínculo de sessão desde a origem como garantia de isolamento (12.1b), a aposentadoria só como proteção de memória**; (i) um só ponto de anúncio em `GPU::Start`, a linha
+pendente emitida pelo `EndSession` se o carregamento falhar antes, e a severidade até o `LOG_ERROR` (12.2); (j) a configuração como instantâneo por sessão, com o leitor de ambiente injetável (12.2);
+(k) `video_core/held_write_merge.h`, uma função para o `merge` (12.2); (l) o custo declarado do desligado: duas leituras `relaxed` em vez de uma enquanto nenhuma sessão ligou o diagnóstico (V5).
 
 **Não faz:** código; o gerenciador e o O1; a L4 (o resumo de configuração e a revisão de código na linha); nada ligado pelo ID do jogo;
 os custos com tudo desligado e a consolidação dos docs (7.3, achados 4 a 6).
