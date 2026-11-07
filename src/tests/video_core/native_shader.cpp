@@ -9758,8 +9758,8 @@ TEST_CASE("Compute ballot reduction retains dynamic predicates and requires a 32
             }
             offset += count;
         }
-        REQUIRE(reductions == (mode == 0 ? 1 : 0));
-        REQUIRE(ballots == (mode != 0 && mode != 4 ? 1 : 0));
+        REQUIRE(reductions == (mode == 0 ? 1u : 0u));
+        REQUIRE(ballots == (mode != 0 && mode != 4 ? 1u : 0u));
         REQUIRE(arithmetic_capability == (mode == 0));
     }
 }
