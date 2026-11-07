@@ -45,7 +45,11 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 ## 3. Repositório
 
 - `xDarkWindx/Vibeden` (privado). Branch de trabalho: `dev`. Toda sessão começa com `git fetch origin dev` e faz push no
-  `dev`. O `main` só recebe o que estiver validado, e só quando o usuário pedir.
+  `dev`. Se a sessão designar outro branch, trabalhe nele e, ao fim, avance o `dev` até ele sem merge (`--ff-only`;
+  autorizado pelo usuário em 2026-11-07). Se não for avanço direto, pare e avise.
+- O `main` recebe o `dev`, sem merge, a cada **marco vencido**: um item validado no Windows e aprovado pelo
+  revisor, sem item em curso pela metade no código. Desenho e docs em andamento podem ir junto. Fora dos marcos, só
+  quando o usuário pedir.
 - Não abrir pull request sem o usuário pedir.
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
