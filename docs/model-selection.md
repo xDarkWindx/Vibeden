@@ -121,3 +121,16 @@ para manter um modelo maior. Não existe ranking único que escolha o codador de
 
 O ponto de aceite continua sendo código correto no contrato, testes sensíveis e validação aplicável.
 Nome do modelo, esforço ou resultado de benchmark não substituem nenhuma dessas verificações.
+
+## 5. Experiência local (relatos do usuário, um caso por linha)
+
+Casos isolados, não ranking: servem para a próxima sugestão pesar a dificuldade real de uma tarefa, sem virar regra.
+
+| Data | Tarefa | Modelo | O que aconteceu |
+| --- | --- | --- | --- |
+| 2026-11-07 | Lote 3 (7.7.1 e A2.1, duas entregas localizadas num prompt) | Terra | não seguiu a tarefa; a sessão registrada (`2c278f9`) parou sem código, depois de o harness não achar o Catch2 |
+| 2026-11-07 | o mesmo lote | Sol 6.1 | instalou as dependências e seguiu as duas entregas; resultado pendente da revisão |
+
+Leitura do planejador: um lote com dois itens, pontos de leitura espalhados por templates que não compilam na nuvem e um
+teste que precisa de extração não é "tarefa simples e verificável" no sentido da seção 1; a sugestão de modelo barato
+deve olhar também o ambiente (dependências ausentes, código que não compila na nuvem).
