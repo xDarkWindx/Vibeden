@@ -1109,3 +1109,101 @@ de H1/H2/H3, nenhuma alteração do contrato do `UsageTracker`. Rodar o harness 
 ordens/sementes de 10.5.8; rodar o `list-diag-harness` pelos chamadores/diagnóstico afetados. Relatar contagens reais,
 mutações que compilaram, limites só lidos e o build/A-B pendentes. Depois: revisão do diff e validação do usuário;
 se os defeitos se confirmarem, desenho de conserto próprio antes da L4.
+
+### 10.6 Implementação do T4.2 (codador, sobre `1fb1dc3`; 10.5.13 prevalece sobre 10.5)
+
+**Commits (um por assunto):** `64c6fd8` (o header `buffer_cache/upload_reorder_flow.h` e o lado `BufferCache`: `UploadEnv`),
+`f7d96de` (`BufferCacheRuntime`: `MarkUsage`, reset, permissão, caminho, receita de cópia), `56ec9e2` (a barreira antes do `End` e a
+ordem `[upload, principal]`), `d1436ab` (o harness), e os commits de documentação e de handoff que fecham a sessão. Nada de
+H1, H2a, H2b ou H3 foi consertado; o `UsageTracker` e a política de reordenação não foram tocados.
+
+**O que saiu do código de produção para o header (usado pelos dois lados):**
+- `MarkUsage` (rastreador real mais o tick), `ResetFreeBuffers` (o laço do `TickFrame` com `IsFree`);
+- `CanReorderUpload` e `UsesUploadCmdbuf` (permissão e escolha do caminho);
+- `RecordCopyPath` (os dois ramos de `CopyBuffer`) e `EmitInOrderCopy` (A → cópia → B, com A e B só se `barrier`);
+- `EmitSubmissionEnd` (a barreira do fim do `upload_cmdbuf`, depois `End` do upload e `End` do principal) e `SubmitOrder` (a ordem
+  entregue à fila, nos quatro caminhos de `MasterSemaphore`);
+- `RunMappedUpload` e `RunInlineMemory` (as sequências), com `BufferCache::UploadEnv` como adaptador fino;
+- as descrições das três barreiras (`kBarrierA`, `kBarrierB`, `kBarrierUploadEnd`), com os valores numéricos do Vulkan; o lado Vulkan
+  tem `static_assert` entre elas e as constantes `VK_*` (`vk_buffer_cache.cpp` e `vk_scheduler.cpp`), erro de compilação se divergirem.
+
+**Preservado (10.5.13, decisão 3), por leitura do diff, não por teste:** o retorno para handles nulos (antes da receita), `barrier = false`
+(A e B omitidos, o contexto fora de render pass continua pedido), o pedido de contexto fora de render pass **só no ramo em ordem**, as
+capturas por cópia (`vk_copies`, `src_buffer`, `dst_buffer`, `barrier`), o offset do staging (`copy.src_offset += offset`), as
+estatísticas (`NoteCopyPath` no `CopyBuffer`, `NoteReorderPermission` em `UploadEnv::NotePermission`, ambos sob `Enabled()`) e o gancho
+do `blkcmp` primeiro. A ordem em que a submissão grava (`Barreira`, `End` do upload, `End` do principal, `on_submit`, trava, `SubmitQueue`)
+é a de antes; `on_submit` e a trava ficam no scheduler.
+
+**Correções ao desenho que o harness impôs (verificadas nos casos; 10.5 fica como histórico):**
+1. **A lacuna de H2b só existe com submissões adjacentes.** A barreira do fim do `upload_cmdbuf` de uma submissão intermediária (mesmo vazia)
+   fica entre a escrita em ordem e o upload de duas submissões depois, e ordena os dois (origem `TRANSFER`, destino `ALL_COMMANDS`). A
+   tabela de 10.5.4 dizia "qualquer submissão posterior": retirado. Casos: `H2b, one more submission in between`, `H2a, an intervening
+   submission`, e o aleatório com `gap` 1 a 3. A lacuna de H2a (upload no quadro seguinte ao reset) continua alcançável.
+2. **H1 não é um par sem dependência, é uma ordem invertida.** A barreira A da escrita em ordem fica depois do upload (o `upload_cmdbuf`
+   executa antes) e ordena o par **na ordem da fila**; o defeito é que a ordem da fila é o inverso da do programa. O detector devolve
+   nenhum par; a identidade de H1 é `Inversions` (posição na fila contra o número da operação do programa) mais os bytes finais contra o
+   oráculo. O irmão afirma a inversão e o `[!shouldfail]` afirma só os bytes.
+3. **"Mais provável" retirado** para a ocupação do stream: H1 por tamanho (total acima do limite) é o controle que não depende de ocupação;
+   ocupação livre → ocupada fica como alternativa roteirizada, de frequência desconhecida (caso próprio, sem tag).
+4. **A variante de H2a na mesma submissão continua hipótese**, dependente da premissa de thread do `Composite` (10.5.13, decisão 1). Sem
+   caso, sem `[!shouldfail]`, sem concorrência inventada. **Item aberto próprio:** possível corrida do scheduler/`Composite` (quem satisfaz
+   as fences de um `Composite` e a exclusão com quem grava). Sem reprodução e sem conserto neste item.
+5. O passo 6 de 10.5.3 (a observação da conclusão pelo worker) é **possibilidade**: o roteiro de H2a o registra como tal.
+
+**O harness (`tools/upload-reorder-harness/`, `src/tests/video_core/upload_reorder.cpp`, README no diretório):**
+- Camadas por caso (REAL, MODELO, SÓ LIDO) no cabeçalho do arquivo e no README. Esperados dos traços das receitas são literais escritos no
+  teste, não gerados pela receita. O ambiente roteirizado entrega `Synchronize` (cópias sujas pela CPU menos as modificadas pela GPU), a
+  origem do staging (stream só se o total cabe e não está ocupado, regra do `Request` modelada) e o filtro público do `InlineMemory`
+  (modelado: a página ainda precisa de bytes modificados pela GPU). O `CreateBuffer`/`JoinOverlap`/`SynchronizeBuffer` completos
+  **não** são executados; o caso do buffer que nasce marcado é preparação modelada.
+- **Montagem alcançável do inline:** R é subfaixa da página 0 e uma faixa vizinha N, na mesma página, fica modificada pela GPU; o primeiro
+  inline subtrai só R, o segundo ainda passa pelo filtro. H3 de chamada única: os bytes sujos pela CPU de R sobrepõem o payload depois da
+  subtração, sem criação de buffer que marque o destino; payloads distintos em todos os casos que comparam bytes.
+- **Detector pela regra do Vulkan:** dependência de execução e de memória separadas (WAR só exige execução; RAW e WAW exigem as duas),
+  escopos pela posição na fila, entre command buffers e submissões; cadeias exigem uma operação no escopo de destino da barreira anterior
+  e de origem da seguinte; acessos das extremidades; faixa e recurso da barreira de buffer; barreira de imagem não disponibiliza escrita de
+  buffer; `ALL_COMMANDS`/`ALL_GRAPHICS` expandidos, estágios gráficos em ordem lógica; `MEMORY_READ` não cobre escrita. Entrada fora do
+  subconjunto (estágio ou acesso desconhecido, acesso com estágio não concreto, faixa vazia, comando em submissão não enviada) lança
+  `Unsupported`. Autotestes normativos: 14 casos `detector:`.
+- **Tempo e conclusão:** `Complete(n)` só para submissão enviada, monotônico, lança em caso contrário; o reset vem só de `ResetFreeBuffers`
+  (o `run.sh` confere que o teste só menciona `ResetUsageTracking` onde o define); antes, no limite e depois do tick (caso `10.2-3`).
+- **Tamanho zero:** `Track`/`IsUsed` com tamanho zero (T-4) e a atualização do tick ficam como estão; a permissão de uma cópia vazia é decidida
+  à parte; uma cópia vazia no modelo é **entrada inválida** (`VUID-VkBufferCopy-size-01988`), rejeitada pelo detector e pela execução,
+  sem consertar a produção.
+- **Aleatório por famílias:** nove famílias (as montagens dirigidas, com faixas, payloads, `gap` e `Flush`/conclusão/reset variados, e ruído em
+  outro buffer em faixas disjuntas). Cada família tem os **pares sem dependência** e as **inversões** esperados enumerados pelo número das
+  operações que a montagem emitiu e pela regra da família (adjacência, sem marca, mesma chamada), sem chamar `Analyze`; comparação do conjunto
+  exato (cardinalidade e identidades); bytes pelo oráculo da ordem do programa, com inversão esperada só nas famílias de H1. A execução
+  serial do modelo **não** é prova do comportamento da GPU nos cenários com corrida: ali só o detector fala.
+
+**Contagens (execuções reais, `sh tools/upload-reorder-harness/run.sh`):** 53 casos (14 `detector:`, 5 `[!shouldfail]`, 34 de fluxo, receita e
+hipóteses), por execução `53 | 48 passed | 5 failed as expected`; `-O2` e ASan+UBSan, cada um na ordem declarada (semente 1) e em ordem
+aleatória com `--rng-seed` 11 e 12 (e `UPLOAD_REORDER_SEED` igual); o caso aleatório faz 300 iterações por execução. Cada `[!shouldfail]` rodado
+sozinho termina com exatamente uma asserção falha esperada (o `run.sh` confere). `list-diag-harness`: 135 casos, 132 passed e 3 failed as
+expected em cada execução (ver a entrega).
+
+**Mutações (`mutants.sh`, saída completa em `history/coder-t42-mutants.md`; 17 mutações compilaram, nenhuma ficou de fora).** Controle do laço: 0 de 53
+casos falham sem mutação. Os alvos derrubados um a um (os `[!shouldfail]` que passam aparecem como falha):
+
+| Mutação | Casos derrubados, entre outros |
+| --- | --- |
+| remover A (`sink.BarrierA()` da receita de produção) | `recipe: in-order copy`, `10.2-1`, `10.2-3 boundary`, `H1 control`, `H2a sibling/control/intervening`, `H2b barrier A`, o aleatório |
+| remover a barreira final (`UploadEndBarrier()` da receita de produção) | `recipe: end of a submission`, `recipe: a reordered upload is ordered ... by the barrier at the end`, `H2a/H2b intervening`, `H3 sibling`, o aleatório |
+| trocar a ordem `[upload, principal]` | `recipe: end of a submission`, `recipe: reordered upload feeds a draw`, `H1` (irmão, tag e ocupação), `H2a/H2b` (irmão e tag), `H3 control`, o aleatório |
+| remover B da receita | 5 casos (a receita em ordem, o irmão de H2a/H2b e as tags) |
+| permissão sempre verdadeira / sempre falsa | 14 / 19 casos; `10.2-2` (região independente) e `10.2-3` falham na segunda |
+| `Track` sem efeito, tick sem atualizar, reset sem `IsFree` | 14, 8 e 3 casos (`H2a control`, `10.2-3`) |
+| reordenar fora do stream, ignorar `disable_buffer_reorder` | 8 e 2 casos |
+| `barrier` ignorado no ramo em ordem, render pass no ramo reordenado, diagnóstico por último, offset do staging não aplicado | 1 caso cada (o caso literal de cada receita) |
+| **modelo:** B com destino incluindo `TRANSFER` | os irmãos de H2a/H2b falham e as tags `H2a no pair` e `H2b no pair` passam (XPASS) |
+| **modelo:** barreira entre as cópias reordenadas | os irmãos de H3 falham e as duas tags `H3 no pair` passam (XPASS); não conserta H1 nem H2 |
+
+**Não compilam na nuvem (primeira compilação no build do usuário):** `buffer_cache/buffer_cache.h` (os dois métodos e `UploadEnv`, template),
+`buffer_cache/buffer_cache_base.h` (a declaração de `UploadEnv`), `renderer_vulkan/vk_buffer_cache.cpp`, `renderer_vulkan/vk_scheduler.cpp` e
+`renderer_vulkan/vk_master_semaphore.cpp`. O header novo e o teste compilam e rodam aqui. `src/tests/CMakeLists.txt` ganhou o arquivo de teste.
+
+**Só o build do usuário e o A/B confirmam:** a compilação desses cinco arquivos e os `static_assert` das máscaras; que os adaptadores
+chamam as funções com os argumentos de antes (lido); o custo, por tocar o caminho sempre ligado: A/B do pai imediato da extração (`1fb1dc3`)
+contra `56ec9e2` (ou o `dev` que o contenha), `Release`, mesma configuração e cena, `EDEN_BACK_THREAD_STATS=1` nos dois braços, janela de
+`AGENTS.md` 7, uma rodada por braço como triagem do tempo da trás por draw e repetição alternada se passar do ruído. Sem isso, a entrega é
+"harness validado; adaptador e custo pendentes". **Nada do comportamento do hardware** (H2b e H3) é confirmado aqui.

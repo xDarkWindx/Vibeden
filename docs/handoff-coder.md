@@ -14,12 +14,14 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
   - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
   Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
 - **Pendente:** nada do desenho da seção 12.
-- **T4.2: desenho revisado sobre `f2d6e11`, aprovado com ajustes obrigatórios**, em `docs/t4-coherence-fix-plan.md`
-  **10.5.13** (prevalece sobre as propostas de 10.5). Decididos os quatro pontos do planejador e as três perguntas:
-  emissão compartilhada de comandos, detector conforme o subconjunto Vulkan suportado, oráculos independentes,
-  limites de thread e montagem explícitos. 28/5 casos eram estimativa anterior; recontar após os autotestes novos.
-  Nada implementado ou executado nesta revisão. **Próximo passo:** prompt de implementação com esses ajustes,
-  depois revisão do diff, build do usuário e A/B. Não implementar sem o prompt; não consertar H1/H2/H3 no T4.2.
+- **T4.2 implementado** (classe contrato), `docs/t4-coherence-fix-plan.md` **10.6** (10.5.13 prevalece sobre 10.5):
+  - `64c6fd8` (header `buffer_cache/upload_reorder_flow.h` e `BufferCache::UploadEnv`), `f7d96de` (`BufferCacheRuntime`), `56ec9e2` (barreira final e ordem
+    `[upload, principal]`), `d1436ab` (harness `tools/upload-reorder-harness/`: 53 casos, 5 `[!shouldfail]`), mais os commits de documentação e de handoff;
+  - resultados: 10.6 e `history/coder-t42-mutants.md`. Nada de H1/H2a/H2b/H3 foi consertado.
+  - **Pendente:** revisão do diff; build do usuário (`buffer_cache.h`, `buffer_cache_base.h`, `vk_buffer_cache.cpp`, `vk_scheduler.cpp`,
+    `vk_master_semaphore.cpp` não compilam na nuvem) e o A/B do caminho sempre ligado (pai da extração `1fb1dc3` contra `56ec9e2`).
+  - **Item aberto próprio:** possível corrida do scheduler/`Composite` (premissa de thread), sem reprodução; a variante de H2a na mesma submissão é hipótese.
+  - Se H1/H2/H3 se confirmarem no hardware, o conserto é um item de contrato com desenho próprio antes da L4.
 
 ## 2. Como trabalhar
 
@@ -42,5 +44,5 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
 - Rode os harnesses como `sh tools/.../run.sh`; desde `d2026cf` eles param na primeira falha.
 - Um harness que reaproveita o binário de uma build que falhou dá resultado falso: apague o binário antes.
 - Mensagens de log emitidas antes de `Log::Initialize` se perdem (o `System` é construído antes, nos dois frontends).
-- Os casos `[!shouldfail]` documentam defeitos conhecidos: não os apague.
+- Os casos `[!shouldfail]` documentam defeitos conhecidos: não os apague. `mutants.sh` roda cada caso sozinho (vírgula no nome precisa de `\\,` no Catch2).
 - Teste de um grão específico fixa o grão; os demais usam `TestGrain()`.

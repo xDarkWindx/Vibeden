@@ -109,6 +109,7 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 | FrameStats | `sh tools/frame-stats-harness/run.sh` | três builds passam |
 | Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
 | Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
+| Reordenação de uploads (T4.2) | `sh tools/upload-reorder-harness/run.sh` (precisa de `catch2`); `sh tools/upload-reorder-harness/mutants.sh` | `-O2` e ASan+UBSan, em ordem declarada e aleatória (sementes 11 e 12); os `[!shouldfail]` de H1, H2a, H2b e H3 falham como esperado; saída 0 |
 
 - Leia a contagem de casos de cada execução, não só a linha final.
 - Os casos `[!shouldfail]` documentam defeitos conhecidos (G a 64 B, residuais a 4 B). Não os apague. Cada um tem um caso
