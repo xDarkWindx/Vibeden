@@ -2,10 +2,18 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; desenho T4.3 revisto sobre `512a9a2`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; desenho T4.3 revisto sobre `512a9a2`, com orientação de seleção
+  de codador documentada sobre `55647e4`, no `dev`.
 
 ## 1. Estado
 
+- **Orientação de modelos incorporada (`0599690`):** `model-selection.md` guarda configuração do usuário,
+  benchmarks datados/fontes e critérios. Após revisar o desenho, sugerir modelo/esforço com motivo e condição
+  de escalada; o planejador inclui no prompt. Sem troca automática nem novo gate. Exceção documental de nomes
+  autorizada pelo usuário, mantida a regra de atribuição fora de seleção operacional.
+  Padrão informado: Sonnet 5.5 medium codando, Opus 5.5 high planejando e Sol 6.1 high revisando. Para T4.3,
+  11.5.11 sugere Sonnet high temporariamente; Sol high/Standard é alternativa de cota. Não atribuir os erros
+  anteriores a medium; nenhuma comparação local provou isso e nenhuma configuração foi alterada.
 - **Desenho T4.3 aprovado com ajustes obrigatórios:** `ce7277d`, `dc8e693` e conferência do planejador 11.5.10.
   Decisão vigente em `t4-coherence-fix-plan.md` **11.5.11**; registro em `history/reviewer-2026-11.md` **5**.
   M1 marca todos os destinos depois da permissão/registro. M2 é preguiçosa, com gate **só no worker**, reclamado
@@ -57,6 +65,8 @@
 ## 2. Leitura para continuar
 
 `AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.5.11** para o T4.3 (prevalece sobre 11.5).
+`model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; manter a configuração do usuário
+quando não houver motivo concreto para mudança, sem transformar resultado externo em garantia local.
 `history/reviewer-2026-11.md` **5** registra a revisão; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
@@ -87,6 +97,10 @@ validação independente. Um patch externo não prova por si só necessidade do 
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
+
+Seleção de modelos: registro da pesquisa já consultada em 2026-11-07 e da configuração informada pelo usuário,
+checagem de consistência entre regra, template e sugestão do item. `git diff --check` passou. Só documentação;
+sem novo benchmark, harness, build, chamada de implementação a outro modelo ou mudança de configuração.
 
 T4.3: leitura do desenho, da conferência e dos caminhos reais de upload, gate/submissão, tick, clientes externos
 e estatísticas; norma Vulkan consultada pelo snapshot fixado no plano. `git diff --check` passou. Nenhum código,
