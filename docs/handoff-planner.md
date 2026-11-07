@@ -26,8 +26,12 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Desenho do codador entregue** (`a217bc8`, `dc6b607`; `t4-coherence-fix-plan.md` 10.5). O planejador conferiu os
   fatos em 10.5.12. **Revisão concluída sobre `f2d6e11`: aprovado com ajustes obrigatórios em 10.5.13**, que decide
   os quatro pontos e as três perguntas do codador. Sem código nem execução nesta revisão.
-- **Próximo passo:** prompt ao codador incluindo 10.5.13 → código → revisor → build do usuário com A/B (10.5.13,
-  decisão 2). Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
+- **T4.2 implementado** (codador; rebase do planejador sobre `351b775`, sem conflito, só docs no meio): `ca91193`,
+  `1d3f439`, `752eb30` (código), `8d8fa7e` (harness), `b50131e` (docs, 10.6). O planejador leu o diff de produção:
+  adaptadores fiéis (capturas, `Enabled()`, `FindBuffer(..., false)`, render pass só no ramo em ordem). Conferiu de
+  passagem o harness novo (53 | 48 + 5, seis execuções); não refez mutações nem o `list-diag-harness` (`AGENTS.md` 2).
+- **Próximo passo:** revisão do diff → build do usuário e A/B (`351b775` contra o `dev` com o T4.2; 10.5.13,
+  decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
 ## 2. Leitura para continuar

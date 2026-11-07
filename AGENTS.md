@@ -18,7 +18,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos; reproduz harnesses; analisa logs; escreve prompts; mantém os docs; implementa mudanças **mecânicas** | Mudanças das outras duas classes |
+| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos; reproduz um harness só com suspeita fundamentada (contagem que não bate, saída ambígua, mudança depois da execução relatada), senão confere por leitura; analisa logs; escreve prompts; mantém os docs; implementa mudanças **mecânicas** | Mudanças das outras duas classes |
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente | — |
 | Codador | Implementa e verifica mudanças localizadas e de contrato; para no fim de cada entrega | Decidir escopo; ajustes "de passagem" |
 
