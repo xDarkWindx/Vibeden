@@ -127,6 +127,8 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
   serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
+  Se o sistema for só de leitura, monte numa pasta local, como fez o lote 3 (`docs/history/coder-lot3-validation.md`:
+  Catch2 amalgamado oficial e os `.deb` do Boost e do fmt extraídos); nunca conte zero casos como rodada.
 - Leia a contagem de casos de cada execução, não só a linha final.
 - Os casos `[!shouldfail]` documentam defeitos conhecidos (G a 64 B, residuais a 4 B). Não os apague. Cada um tem um caso
   irmão, sem a tag, que confere a montagem.

@@ -46,9 +46,12 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
-3. **Lote 3, pedido ao codador** (duas entregas localizadas, commits independentes, um build): 7.7
-   (`gpu-contract-inventory.md` 7.7.1) e a observação de A2 (`implementation-plan-audit.md` A2.1). Depois: desenhar 7.5;
-   B4 e a parte local de B3 conforme o perfil. LTO e afinidade ficam para os ajustes finais (decisão do usuário).
+3. **Lote 3 entregue** (`a625ee8` 7.7, `6394ceb` A2.1, `d2920bf` registro): o planejador leu os diffs. Pontos ao
+   revisor: (a) `StagingBufferPool::Invalidate` passou de no-op a `throw` quando a entrada não é achada, na thread de
+   trás, onde nada captura exceção (`architecture-plan.md` 12.2 b); (b) com a estatística desligada continuam por draw
+   algumas leituras de `Enabled()` e um `SCOPE_EXIT`, a medir no A/B de triagem. Depois: build do usuário, logs `base`
+   no FE e no Pokopia (linhas `download staging` e `Work outcomes`), A/B de triagem no FE. Depois: desenhar 7.5; B4 e a
+   parte local de B3 conforme o perfil.
 4. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
