@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <list>
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "common/assert.h"
@@ -26,6 +27,7 @@
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "core/loader/loader.h"
 #include "core/perf_stats.h"
+#include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/cdma_pusher.h"
 #include "video_core/control/channel_state.h"
@@ -58,6 +60,31 @@ constexpr u64 GpuClockMultiplier(Settings::GpuClock clock) {
         return 512;
     default:
         return 1;
+    }
+}
+
+// Startup is the observation boundary: raw values and Settings belong to this game,
+// while the registry snapshot remains fixed for the whole process (including later games).
+void AnnouncePolicy(const Core::Policy::Snapshot& snapshot) {
+    const Core::Policy::StartSettings settings{
+        std::string{Settings::CanonicalizeEnum(Settings::values.current_gpu_accuracy)},
+        Settings::values.dma_accuracy.Canonicalize(),
+        Settings::values.disable_buffer_reorder.GetValue(),
+        Settings::values.renderer_backend.Canonicalize(),
+    };
+    const auto observed = Core::Policy::CollectObserved(Core::Policy::ReadEnvironment);
+    for (const auto& line : Core::Policy::Describe(snapshot, observed, settings)) {
+        switch (line.level) {
+        case Common::Policy::Level::Info:
+            LOG_INFO(Core, "{}", line.text);
+            break;
+        case Common::Policy::Level::Warning:
+            LOG_WARNING(Core, "{}", line.text);
+            break;
+        case Common::Policy::Level::Error:
+            LOG_ERROR(Core, "{}", line.text);
+            break;
+        }
     }
 }
 } // Anonymous namespace
@@ -259,16 +286,15 @@ struct GPU::Impl {
     /// core timing events.
     void Start() {
         Settings::UpdateGPUAccuracy();
-        // The effective held_write_grain policy (and the error of an invalid EDEN_DIRTY_GRAIN), once per game, with or
-        // without the statistics. It lives here and not in System's constructor because the logger does not exist yet when
-        // the System is built (see core.cpp, System::Impl), and an earlier line is lost. The value itself was resolved once
-        // per process when the System was built.
+        // Keep the legacy line byte for byte where compatible, then announce the same registry
+        // snapshot. System's managers can freeze it before Log::Initialize (SDL startup).
         if (const Core::HeldWriteGrain& held_write_grain = Core::SessionHeldWriteGrain();
             Core::IsHeldWriteGrainError(held_write_grain)) {
             LOG_ERROR(Core, "{}", Core::DescribeHeldWriteGrain(held_write_grain));
         } else {
             LOG_INFO(Core, "{}", Core::DescribeHeldWriteGrain(held_write_grain));
         }
+        AnnouncePolicy(Core::Policy::Session());
         VideoCommon::ListDiag::LogStartup();
         if (VideoCommon::BackStats::Enabled()) {
             frame_stats.Begin();

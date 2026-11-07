@@ -273,6 +273,15 @@ function Save-RunLog($cfg, $tree, $profileName, $log, $start) {
     if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
     else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
+    # Read the copied log, not the profile: preserve every game, error and timestamp in order.
+    # SimpleMatch is literal; bare [Policy] as a regex would match a character class.
+    $policyLines = @(Select-String -Path $file -Pattern '[Policy]' -SimpleMatch |
+        ForEach-Object { $_.Line })
+    if ($policyLines.Count -gt 0) {
+        foreach ($line in $policyLines) { $header += "# $line" }
+    } else {
+        $header += '# WARNING: no [Policy] line in this log'
+    }
     # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), next to the log.
     $csvs = @()
     if ($start) {
