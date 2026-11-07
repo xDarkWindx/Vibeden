@@ -19,12 +19,18 @@
   Confirmadas lacunas de ABI, estado de falha, contagem de tentativas, integração dos contratos, queries e
   fronteiras de política; A3 é hipótese de falta de progresso/publicação, ainda sem reprodução. Os critérios
   por tipo de mudança permitem itens locais sem esperar a correção de todos os problemas. Só documentação mudou.
+- Pesquisa no repositório solicitado `zortos293/Lichii`, cabeça `nx2` fixada em `91d1aada`, comparada com `eb6327a`:
+  `docs/ocarina-lichii-adaptation-study.md`. Sem port; leitura de diffs/hunks selecionados. Lacunas relevantes:
+  task/mesh ausente, MME precisa ampliar também código decodificado/JIT, ABI64 com validação de overflow,
+  gathers/ponteiros/bounds e publicação de queries. Partes já presentes não devem ser importadas de novo.
+  A lista histórica de fontes não comprova ganho nem integração; PRs #175/#176 estavam fechados sem merge.
 
 ## 2. Leitura para continuar
 
 `AGENTS.md`; este handoff; `history/reviewer-2026-11.md` 1 para o renome; `t4-coherence-fix-plan.md` 10.5,
 especialmente 10.5.12 e 10.5.13, para o T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
+Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
 
 ## 3. Decisões e pendências
 
@@ -44,3 +50,7 @@ NSIS. Nenhum harness de coerência rodado; as exigências para implementar o T4.
 Auditoria de arquitetura: leitura dos caminhos citados em A1–A7 e comparação com os planos; consulta dos hunks de
 arbitragem da referência externa identificada em A1. `git diff --check` passou. Nenhum jogo, build Windows ou
 reprodução de travamento executado; não interpretar as hipóteses como defeitos medidos no Ocarina. Não houve port.
+
+Pesquisa Lichii: histórico e patches selecionados por mecanismos, comparação estática e checagem documental.
+Nenhum teste do fork ou jogo executado; números de desempenho/sintomas são relatos externos. A capacidade de
+adaptação indicada não é aprovação dos diffs externos nem garantia de boot/renderização no Vibeden.
