@@ -117,3 +117,54 @@ não executados. No próximo build, conferir Release com título/Sobre/log, conf
 nova de subsistema, conferir também um build RelWithDebInfo aberto pelo Explorer e a preservação do Debug. Não
 trocar a configuração Release do A/B do T4.2 para fazer esse smoke de configuração. Nenhum harness de coerência
 foi rodado: esta revisão não alterou nem testa o contrato de memória da GPU.
+
+## 2. Segunda revisão dos documentos do revisor (2026-11-07, sobre `12bc06d`)
+
+Revisão independente dos nove commits `7dae6fd..12bc06d` (só documentação): revisão do renome,
+`implementation-plan-audit.md`, `ocarina-lichii-adaptation-study.md`, `architecture-plan.md` 2.3 e 3.1,
+`future-optimizations-plan.md` 5, 6, 7 e 9, e os handoffs. `git diff --check 1fb1dc3 12bc06d` passou.
+
+**Veredito:** aprovado como registro e como proposta. As referências de código conferidas batem. Três correções de
+texto e duas pendências de processo, nenhuma bloqueante para o T4.2 em curso.
+
+**Conferido no código (amostra dos achados de prioridade alta):**
+- A1:
+  - o enum só tem os tipos 0 a 2 (`core/hle/kernel/svc_types.h:74-78`);
+  - o validador rejeita o tipo 3 (`svc/svc_address_arbiter.cpp:30-39`) e alinha a 4 B (`:51`);
+  - o wrapper estreita X2 para `int32_t` (`svc.cpp:1643`).
+- A2:
+  - `HasFailedNativeWork` devolve `false` nos dois modos e zera as flags (`video_core/dma_pusher.cpp:60-79`);
+  - `draws` é contado no início de `PrepareDraw` (`vk_rasterizer.cpp:337-342`).
+- A4: o `CounterReset` de oclusão roda em toda submissão, por `EndPendingOperations` (`vk_scheduler.cpp:447-449`).
+- A5: a leitura síncrona faz `Finish` e lê o staging sem invalidar (`buffer_cache.h:2259-2275`).
+- A7: `SessionHeldWriteGrain` é um `static const` (`core/gpu_dirty_memory_manager.h:114-116`); `HighAccuracyPartsMask`
+  é estático (`accuracy_parts.h:23-29`).
+- K1: `IsValidVirtualAddressRange` soma sem conferir overflow (`core/memory.cpp:919-929`).
+- K2: RAM bruta de `0x3000` palavras e decodificada de `0x1000` instruções (`video_core/macro.h:261-262`).
+- G2: o `subgroup_size_ci` é construído e não entra no `pNext` (`vk_graphics_pipeline.cpp:1576-1595`).
+- Atômicos: o `EmitGlobalAtomicAddF32` lança exceção (`emit_spirv_atomic.cpp:560-561`).
+- O limite de 8 MiB está em `buffer_cache/storage_buffer_size.h:18`.
+- C1: o comentário em `CMakeLists.txt:410-412` ainda diz "only reaches targets created after it".
+
+**Correções de texto pedidas (P3):**
+1. `implementation-plan-audit.md` A6, linha 139: "A lacuna H2 do T4.2 já mostra" trata uma hipótese como
+   demonstrada (`AGENTS.md` 5.4). Trocar por "a hipótese H2 do T4.2 ilustra", ou citar só o fato verificado
+   (`last_usage_tick` só anda no `MarkUsage`, `vk_buffer_cache.cpp:125-128`).
+2. C1: o comentário de `CMakeLists.txt:410-412` continua errado no código. É mudança mecânica (texto de comentário);
+   cabe ao planejador, num lote, com a mensagem de commit corrigida para "herança dos subdiretórios".
+3. A2 limita a métrica 1 do `AGENTS.md` 7: o tempo por draw conta **tentativas**. Ela continua válida para A/B com
+   o mesmo workload, como o do T4.2. Para otimizações que pulam ou rejeitam trabalho, a ressalva precisa estar no
+   `AGENTS.md` 7, não só na auditoria.
+
+**Pendências de processo (planejador):**
+4. O `AGENTS.md` 9 não encaminha para os dois documentos novos. A rota hoje está só nos handoffs. Acrescentar linhas
+   para "kernel/Ocarina" e "adaptar mecanismo de outro fork" (`implementation-plan-audit.md`, `ocarina-lichii-
+   adaptation-study.md`, `architecture-plan.md` 2.3).
+5. A tabela "Ordem recomendada e critérios locais" da auditoria e o passo 2 novo de `future-optimizations-plan.md` 7
+   são decisões de ordem e de escopo, que pelo `AGENTS.md` 2 são do planejador. Elas valem como **proposta do revisor**
+   até o planejador ratificá-las no handoff, aceitando ou recusando cada linha. Isso evita que o mesmo papel escreva o
+   gate e depois revise a entrega contra ele.
+
+**Não muda:** o `main` continua parado até o marco do T4.2 (entrega, revisão do diff, build e A/B). O aceite do renome
+vale para instalação nova e modo portátil, com validação no Windows pendente. Os estudos não autorizam port nem mudam
+padrões.

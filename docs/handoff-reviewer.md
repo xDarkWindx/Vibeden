@@ -29,6 +29,10 @@
   A implementação pode ser inteiramente diferente; uma solução semelhante é válida quando simples ou imposta
   pela plataforma, sem diferenças artificiais. Task/mesh exige semântica equivalente, não uma API host específica.
 
+- **Segunda revisão (sobre `12bc06d`):** os documentos acima foram aprovados como registro e proposta
+  (`history/reviewer-2026-11.md` 2). Ficam três correções de texto (A6 "já mostra"; comentário C1 no código; ressalva
+  de A2 no `AGENTS.md` 7) e duas pendências do planejador (rotas no `AGENTS.md` 9; ratificar a tabela de gates).
+
 ## 2. Leitura para continuar
 
 `AGENTS.md`; este handoff; `history/reviewer-2026-11.md` 1 para o renome; `t4-coherence-fix-plan.md` 10.5,
