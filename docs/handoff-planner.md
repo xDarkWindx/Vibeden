@@ -286,6 +286,14 @@ pelos draws/s, nos mesmos relatórios alinhados.
   - a revisão de `ad7cee4` e a de `bb19cfd` supunham que essa linha aparecia. Com o codador.
 - **Retirado (hipótese da 4.2):** o `semtitulo` do FE não vem da ordem de encerramento. O próprio carregamento já falha
   em ler o título (`core.cpp:366`, `Failed to read title for ROM!` no log). O Pokopia também sai `semtitulo`.
+- **Desenho `9077c33` (`handoff-coder.md` 9):** emitir a linha em `GPU::Impl::Start()`, antes do
+  `ListDiag::LogStartup()`. O planejador conferiu:
+  - o log descarta tudo antes de existir (`logging.cpp:427`; o `Start()` é vazio, `:408-409`);
+  - o yuzu-cmd tem o mesmo defeito (`System` em `SdlState`, `yuzu.cpp:177`/`:191`, antes de `Log::Initialize`, `:208`);
+  - o `getenv` é lido pelo membro `gpu_dirty_memory_managers` (`core.cpp:530`).
+  Nota para o revisor: o teste proposto (`SessionHeldWriteGrain()` estável entre chamadas) passa com e sem o
+  conserto. Não é teste de regressão deste defeito (AGENTS 5.3); declarar assim ou não contar como cobertura. A prova é
+  o build do usuário: as três partidas sem estatísticas e uma linha por partida, inclusive o `Error` com `=8`.
 - Próximo passo, depois do ajuste: o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
   sai, entra `legacy64`), e vem a validação no Windows (sem variável, `=4`, `=64`).
 
