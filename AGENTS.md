@@ -120,6 +120,18 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 
 ## 7. Medição em casa (o usuário roda; o planejador analisa)
 
+- **Pastas na máquina do usuário:**
+
+  | Pasta | O que é |
+  | --- | --- |
+  | `E:\EmuRoms\Emuladores\Vibeden` | instalação: executáveis (`vibeden.exe`, `vibeden-pai.exe`), `user\`, `logs\` |
+  | `E:\GitRepos\Vibeden` | árvore principal (`Source`, `-Tree Main`), acompanha o `dev` |
+  | `E:\GitRepos\Vibeden-pai` | segunda árvore (`ParentSource`, `-Tree Pai`), para o braço antigo de um A/B; o commit é fixado à mão |
+  | `E:\GitRepos\vibeden-tools` | cópia do `vibeden.ps1` e do `vibeden.local.psd1`, fora das árvores para sobreviver a checkouts; **não é repositório git** |
+
+  Para fixar o braço antigo: `git -C E:\GitRepos\Vibeden-pai checkout <commit>`, depois `build -Tree Pai` e
+  `deploy -Tree Pai`. O `update`/`all` só avança a árvore principal. Um `vibeden.ps1` novo no repositório só chega ao
+  `vibeden-tools` quando o usuário o copia.
 - O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
   `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis) e o CSV de quadros. Peça o zip
   de `logs -Pack`.
