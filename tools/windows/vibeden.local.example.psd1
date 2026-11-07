@@ -49,5 +49,7 @@
         nostats   = @{ }
         nostats64 = @{ EDEN_DIRTY_GRAIN = '64' }
         invalid8  = @{ EDEN_DIRTY_GRAIN = '8' }
+        # Validation of the diagnostic's configuration: an invalid value must log an error and turn the whole diagnostic off.
+        diagbad   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,bogus' }
     }
 }

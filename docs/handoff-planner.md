@@ -471,6 +471,20 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - S7 distinguir ausência de `Impl` de metadado de anúncio.
   O vínculo começa no `EnterOp()` e não equivale ao vínculo por instância do FrameStats. Próximo passo: o codador
   implementa.
+- **Implementado (codador, `3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).** Falta a extração do fluxo do
+  `blkcmp` (`blkcmp_flow.h`, 12.3 e 12.4 passo 3), registrada em 12.5. O planejador reproduziu:
+  - harness do list-diag: 126 casos (123 passam, 3 `[!shouldfail]`) nos três builds e nos dois grãos, e mais o `-O2`
+    em ordem aleatória (sementes 11 e 12); saída 0;
+  - mutantes `coverage` (7 e 6 casos) e `open` (3 e 4);
+  - a mutação do ajuste 1, refeita de forma independente (zerar as partes depois da espera): derruba S2
+    (`g_parts == PartPop|PartBlk` deu 0).
+  O planejador leu a cola que não compila na nuvem:
+  - `gpu.cpp` com uma `Op` por operação, o `merge` da função única e sem o `LogSummary`;
+  - `core.cpp` com o `BeginSessionFromEnvironment` no `SetupForApplicationProcess` e o `EndSession` no fim do
+    `ShutdownMainProcess`;
+  - `list_diag.cpp` com o sink por nível, todos os casos do enum tratados (MSVC `/we4062`).
+  Desvios registrados em 12.5 (S4 `Closed` depois do timeout; V5 só nos ganchos alcançáveis por TLS).
+  Validação do usuário: lote 2 (abaixo).
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
