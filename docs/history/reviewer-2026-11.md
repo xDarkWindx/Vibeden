@@ -291,3 +291,82 @@ o membro para `template<class B> void ImmediateUpload(B&)`, como `19a3237`, comp
 `-std=c++20 -Wall -Wextra -Werror`; `Run` não chama o método para Vulkan e o contador de OpenGL termina em 1.
 Não é um build da árvore real nem uma medição de custo. A correção permanece necessária no braço novo do
 build/A-B; o aceite por leitura da sequência não aprova `9249c16` isolado para compilar.
+
+## 4. Correções do harness T4.2, R1–R3 (2026-11-07, árvore `e6379f9`)
+
+Revisados `514437a`, `1a5d957`, `8630d3e`, plano **10.8**, log das 21 mutações e comparação com a revisão
+anterior. **Aprovado o delta; R1–R3 resolvidos no escopo declarado.** Decisões vigentes e respostas sobre os
+dois limites em `t4-coherence-fix-plan.md` **10.9**, que supera a recusa de 10.7. Não houve mudança de produção,
+receitas, barreiras ou CMake entre as árvores revistas. Nenhum código foi alterado pelo revisor.
+
+### Verificação independente
+
+Mesmo ambiente da revisão 3: GCC 14.2.0, Catch2 3.8.1, headers e teste da árvore revista. Sem build do emulador,
+MSVC, jogo, driver ou A/B. Sondagens e logs ficaram fora da árvore versionada.
+
+| Execução | Resultado |
+| --- | --- |
+| `sh tools/upload-reorder-harness/run.sh` | `-O2` e ASan+UBSan; ordem declarada/semente 1 e aleatória/sementes 11/12; seis execuções, cada uma **65 casos / 60 passam / 5 falhas esperadas**, saída 0 |
+| Asserções por semente em cada build | **5594/5740/5607**, sempre cinco falhas esperadas; coincide com 10.8 |
+| Tags isoladas pelo script | Cinco casos, cada um com exatamente uma asserção falha esperada |
+| Três sondagens originais da revisão 3, anexadas ao fonte novo somente em cópia temporária | **3 casos / 7 asserções passam**, com os esperados originais; antes falhavam 3/3 |
+| Duas sondagens de cadeia intermediária, na mesma cópia | **2 casos / 13 asserções passam**; junto das originais, 5 casos / 20 asserções |
+| `mutants.sh detector-memory-scope-widened detector-single-barrier-range model-sync-clipped-to-request model-gpu-not-subtracted` | Controle sem mutação: **0/65**; quatro compilaram, derrubando **3/3/4/8** casos isolados |
+| `git diff --check 94b95f4 e6379f9` | Passou |
+
+O `list-diag-harness` não foi repetido: não houve mudança em seus headers, chamadores de produção ou testes.
+As outras 17 mutações do upload são o resultado do codador conferido por leitura, não execução desta rodada.
+O sucesso das sondagens sobre cópia do teste não acrescenta casos ao alvo versionado, que continua com 65.
+
+**R1:** a sondagem origem fragment/escrita vertex e a sondagem destino vertex/leitura fragment agora retornam
+o par esperado com execução `true`, memória `false`. `AccessScopeStages` em `upload_reorder.cpp:115` separa
+as regras; os casos normativos em `:1522` e `:1535` e controles de aliases/WAR conferem as duas pontas.
+O mutante que volta a usar `ExpandSrc`/`ExpandDst` na memória derruba ambos e o caso das extremidades da cadeia.
+
+**R2:** as duas barreiras com faixas `[0,32)` e `[32,64)` agora sincronizam o conflito inteiro de `[0,64)`.
+O algoritmo recorta as faixas por recurso, intersecta as extremidades de cada cadeia e une os intervalos
+(`upload_reorder.cpp:127`, `:288`, `:352`, `:359`). Casos de vão, sobreposição, somente bytes comuns e recurso
+errado conferem a fronteira. O mutante de cobertura por uma única faixa derruba três casos; um deles tem
+controle positivo de sobreposição dentro do caso cujo nome menciona vão, por isso também falha nessa mutação.
+
+**R3:** conferidos o bitmap de páginas CPU-sujas, limpeza por página, reunião de páginas contíguas e subtração
+GPU posterior (`upload_reorder.cpp:565`, `:810`). Casos em `:1190` e `:1215` afirmam limites/faixas literais;
+`BigSync` afirma três partes e total 0x1F00, H3 duas partes e sua sobreposição com o payload. Isso corresponde
+às regras lidas/sondadas na revisão 3. Os mutantes de recorte ao pedido e de ausência de subtração derrubam
+casos específicos de preparação e as famílias relevantes. Permanece modelo para buffers alinhados, não
+execução dos caches completos nem teste de concorrência/staging real.
+
+### Decisão sobre os limites
+
+**Aleatório sem leitura de payload não zero: aceitável, sem cobertura implícita adicional.** O teste agora
+compara snapshots de cada `Use` (`:2333`), e exige que o ruído emita uploads (`:2249`, `:2354`); esses uploads
+não são lidos por um consumidor posterior no aleatório. O dirigido da receita (`:1029`, `:1040`) lê 0xA1,
+enquanto o controle anterior ao upload (`:1046`) lê o valor velho. Assim a lacuna é da combinação aleatória,
+não ausência total de verificação de valores. Mantida a decisão não bloqueante C1 da revisão 3; não é preciso
+mais uma rodada de implementação para ampliar as famílias. Não usar esse aleatório como prova de leituras
+de valores recém-publicados, nem sua execução serial como prova de ausência de corrida da GPU.
+
+**Faixas apenas nas pontas: regra aceita, não uma perda de precisão para cadeias deste subconjunto.** A seção
+[Vulkan, access scopes](https://github.com/KhronosGroup/Vulkan-Docs/blob/fa30d4e312e843193601be7cb926c7e25d9ec885/chapters/synchronization.adoc#synchronization-dependencies-access-scopes)
+define o primeiro escopo de acesso da cadeia pelo primeiro comando de sincronização e o segundo pelo último.
+Os elos internos precisam estabelecer execução; suas faixas/acessos não precisam coincidir com os do recurso
+protegido nas pontas. A restrição de recursos continua aplicada onde disponibiliza e visibiliza os bytes.
+
+**Sondagem adicional, para reproduzir:** todos os comandos numa submissão enviada, cmdbuf principal; acessos
+do conflito no buffer 0, faixa `[0,64)`. Usar os helpers `Hand` da revisão 3:
+
+1. Escrita transfer (op 0) no buffer 0; barreira de buffer 0 `[0,64)`, `TRANSFER/TRANSFER_WRITE → VERTEX/0`.
+2. Leitura vertex (op 9), buffer 1 `[0,8)`; barreira **intermediária** de buffer 2 `[128,192)`,
+   `VERTEX/0 → COMPUTE/0`.
+3. Leitura compute (op 10), buffer 3 `[0,8)`; barreira de buffer 0 `[0,64)`,
+   `COMPUTE/0 → TRANSFER/TRANSFER_READ`; leitura transfer (op 1) no buffer 0 `[0,64)`.
+
+Resultado normativo e observado: nenhum conflito. As pontas não têm ligação direta: vertex e compute são
+estágios distintos, exigindo passar pela intermediária. Remover a leitura vertex **ou** a compute deixa um
+par sem execução/memória; mudar o recurso da primeira barreira **ou** a faixa da última para `[64,128)` deixa
+um par com execução e sem memória. Esses quatro controles também passaram. O teste mostra que aceitar uma
+faixa intermediária diferente não dispensa os elos de execução nem a cobertura de memória das extremidades.
+
+**Pendências preservadas:** alvo integrado MSVC `tests`, com `YUZU_TESTS=ON` e filtro `[upload-reorder]`, build
+dos adaptadores e A/B com `19a3237` no braço novo. Instalação nova/portátil seguem o escopo do renome; H1/H2/H3
+e ownership de `Composite` continuam abertos. `main` permanece parado até concluir o marco no Windows.

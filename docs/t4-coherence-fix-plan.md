@@ -1404,3 +1404,63 @@ casos; a barreira final, 8; trocar a ordem `[upload, principal]`, 11 (as listas,
 
 **Pendente (inalterado):** revisão do delta; build Windows, incluindo o alvo `tests` (`YUZU_TESTS=ON`, filtro `[upload-reorder]`, 65 casos / 5 esperados) e os cinco
 arquivos de produção; A/B do caminho sempre ligado com `19a3237` no braço novo.
+
+### 10.9 Revisão das correções R1–R3 (revisor, sobre `e6379f9`, 2026-11-07)
+
+**Veredito: R1, R2 e R3 resolvidos no escopo do T4.2; delta aprovado, sem novo bloqueio de harness.**
+Revisados `514437a` (teste/modelo), `1a5d957` (mutações), `8630d3e` (relato, 10.8 e log). A recusa da entrega
+em 10.7 fica superada por essas correções, mantendo suas decisões sobre produção, receitas, H1/H2b e os
+limites de execução real. Conferido que produção, `UsageTracker`, receitas, barreiras e CMake não mudaram
+desde a revisão anterior. A aprovação do diff não encerra o marco: build/testes MSVC e A/B continuam pendentes.
+Só documentação foi alterada pelo revisor. Evidências detalhadas em `history/reviewer-2026-11.md` **4**.
+
+| Achado de 10.7 | Conferência independente | Decisão |
+| --- | --- | --- |
+| R1, escopo de memória | `AccessScopeStages` expande aliases sem ampliação lógica (`src/tests/video_core/upload_reorder.cpp:115`); disponibilidade/visibilidade verificam estágio e acesso explícitos nas duas pontas (`:337`, `:349`). Execução mantém a ampliação lógica. Os dois contraexemplos antigos agora encontram um par com execução e sem memória | Resolvido |
+| R2, união de faixas | `barrier_span` recorta por buffer/faixa; a interseção das pontas de cada cadeia alimenta `UnionCovers` (`:127`, `:288`, `:352`, `:359`). O terceiro contraexemplo antigo, duas metades de uma faixa, agora retorna nenhum conflito. Controles de vão de um byte, sobreposição, bytes comuns e outro buffer conferidos | Resolvido |
+| R3, montagem das cópias | `MarkCpuDirty` marca páginas (`:565`); `Synchronize` reúne/limpa as páginas tocadas e depois subtrai as faixas da GPU (`:810`). Os testes conferem partes e total, inclusive 0x1F00, e `BigSync`/H3 foram ajustados (`:1190`, `:1215`, `:1769`, `:1986`) | Resolvido para a preparação modelada |
+
+O modelo de R3 continua sendo preparação roteirizada, não execução de `CreateBuffer`, `JoinOverlap`,
+`MemoryTrackerBase` ou `SynchronizeBuffer` completos. Seus buffers são alinhados à página; não estender essa
+conclusão a buffers arbitrários, concorrência ou política de staging real. A escolha stream/fallback permanece
+roteirizada. O ajuste corrige a fidelidade das faixas e dos totais exercitados, sem transformar o teste em
+validação de toda a coerência do cache.
+
+**Os três contraexemplos da revisão anterior foram rodados novamente, com os mesmos esperados:** passaram
+**3 casos / 7 asserções** contra o detector novo, numa cópia do arquivo com as mesmas sondagens de 10.7.
+A bateria oficial passou em `-O2` e ASan+UBSan, ordens/sementes 1/11/12: seis execuções, cada uma
+**65 casos, 60 passam, 5 falham como esperado**. Asserções 5594/5740/5607 em cada build. As cinco tags isoladas
+têm uma falha esperada cada. Reproduzidas as quatro mutações novas: controle 0/65; compilaram e derrubaram
+**3/3/4/8 casos**, respectivamente, restaurando escopo ampliado, cobertura por uma só faixa, recorte ao pedido
+e ausência de subtração GPU. Os resultados conferem com 10.8 e o log do codador.
+
+#### Limites declarados pelo codador
+
+1. **Aleatório sem consumidor de payload não zero: aceito como lacuna explícita, não bloqueia este item.**
+   Agora ele compara leituras por identidade com o snapshot de ordem do programa (`upload_reorder.cpp:2333`),
+   mas os consumidores gerados leem zeros. Isso não cobre aleatoriamente uma leitura de valor recém-enviado
+   nem distinguiria, sozinho, uma leitura sempre zerada. O caso dirigido `recipe, a reordered upload is
+   ordered before the draw...` (`:1029`, asserção `:1040`) exige leitura de **kP1 = 0xA1**, pela barreira final
+   da receita real. O controle de uso anterior ao upload (`:1046`) exige o valor antigo. Essa cobertura dirigida,
+   somada aos pares/inversões independentes das famílias aleatórias, atende ao escopo revisado em 10.5.13 e
+   10.7. Não é necessário ampliar as famílias para encerrar R1–R3; não anunciar cobertura aleatória de leituras
+   de payloads. O ruído agora emite uploads e exige seu retorno/contagem (`:2249`, `:2287`, `:2354`).
+2. **Faixa só nas pontas da cadeia: aceito; para essa regra não é uma aproximação.** Pela definição Vulkan
+   de dependência de memória formada por cadeia, o primeiro escopo de acesso é o da primeira sincronização,
+   e o segundo é o da última. Uma barreira intermediária contribui para a **cadeia de execução**; não precisa
+   disponibilizar/visibilizar novamente os bytes do recurso das pontas nem repetir seus acessos. O detector
+   ainda exige as ligações de execução entre os elos (`:256`) e a cobertura de estágio, acesso, recurso e faixa
+   nas extremidades. Exigir a mesma faixa em todo intermediário rejeitaria cadeias válidas.
+   A regra não dispensa uma cadeia de execução válida nem permite trocar disponibilidade por mera execução.
+
+Para conferir o segundo ponto além dos três contraexemplos, o revisor executou uma cadeia de **três** barreiras:
+primeira/última cobrem o buffer testado, a intermediária tem acessos zero e cobre outro buffer/faixa; operações
+vertex e compute independentes fazem as duas ligações. O detector aceita a cadeia. Retirar qualquer operação
+de ligação acusa falta de execução/memória; trocar o recurso da primeira ou a faixa da última mantém execução
+e acusa falta de memória. **2 casos / 13 asserções** passaram. Referência normativa e receita no histórico 4.
+
+**Próximo passo autorizado pelo parecer:** build Windows incluindo `YUZU_TESTS=ON`, alvo `tests` e execução
+`[upload-reorder]` (65/5), com `19a3237` no braço novo, depois A/B do pai `351b775` contra descendente identificado
+da extração, segundo 10.7/AGENTS 7. Preservadas as pendências do renome no escopo instalação nova/portátil.
+H1/H2a/H2b/H3 não foram consertados nem reproduzidos em hardware; possível corrida de `Composite` segue aberta.
+**Não mover `main` só por esta aprovação do harness.**
