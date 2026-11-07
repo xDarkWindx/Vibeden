@@ -41,27 +41,27 @@
     # "run" clears every EDEN_* variable of the session first, so a run gets exactly its profile.
     Profiles     = @{
         play     = @{ }
-        # The held-write grain is 4 B by default (held_write_grain = grain-4, since bb19cfd); legacy64 is the old 64 B.
         base     = @{ EDEN_BACK_THREAD_STATS = '1' }
-        grain4   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4' }
-        legacy64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64' }
+        # The held-write grain is 4 B by default (held_write_grain = grain-4); legacy64 selects the old 64 B.
+        legacy64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64' }
         diag     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk' }
         blkcmp   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
-        blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
+        blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
-        # Validation of the start-up held_write_grain line: no statistics, so only the start-up line can say the grain.
-        nostats   = @{ }
-        nostats64 = @{ EDEN_DIRTY_GRAIN = '64' }
-        invalid8  = @{ EDEN_DIRTY_GRAIN = '8' }
-        # L4 wave 1 (docs/l4-policy-design.md 5.10): check effective values and origins in [Policy].
-        'pol-default'     = @{ EDEN_BACK_THREAD_STATS = '1' }
-        'pol-alias64'     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64' }
-        'pol-policy64'    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64' }
-        'pol-merge0'      = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
-        'pol-aliasmerge0' = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_HELD_WRITE_MERGE = '0' }
-        'pol-conflict'    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_POLICY = 'held_write_grain=grain-4' }
-        'pol-bad'         = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=grain-8' }
-        # Validation of the diagnostic's configuration: an invalid value must log an error and turn the whole diagnostic off.
-        diagbad   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,bogus' }
+
+        # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
+        # commented once its run is done, so the everyday list stays short.
+        # L4 wave 1 (docs/l4-policy-design.md 5.10, validated 5.17): effective values and origins in [Policy].
+        # 'pol-alias64'     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64' }
+        # 'pol-merge0'      = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
+        # 'pol-aliasmerge0' = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_HELD_WRITE_MERGE = '0' }
+        # 'pol-conflict'    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_POLICY = 'held_write_grain=grain-4' }
+        # 'pol-bad'         = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=grain-8' }
+        # invalid8          = @{ EDEN_DIRTY_GRAIN = '8' }
+        # Start-up held_write_grain line without statistics (validated 2026-11-07).
+        # nostats           = @{ }
+        # nostats64         = @{ EDEN_DIRTY_GRAIN = '64' }
+        # Invalid diagnostic configuration: must log an error and turn the whole diagnostic off (validated, lote 2).
+        # diagbad           = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,bogus' }
     }
 }

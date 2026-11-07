@@ -20,8 +20,11 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
     A/B FE e Bananza alternado sem regressão demonstrada.
 - **L4 onda 1: marco vencido.** Produção, R1/R2/C4388 e R3 aceitos (5.16–5.20); validações Windows de 5.17
   concluídas. `2bd7419` propaga falha da ação `tests` com log/ambiente preservados e mantém o menu aberto.
-- **CI:** Windows passou em `cdbe9e5` (execução 42391891651). Linux: `ce2bac0` resolveu o Git e falhou no `xvfb-run`;
-  `12c3db1` instala o xvfb, execução 42410573825 em andamento quando este handoff foi escrito.
+- **CI:** `12c3db1` passou nos dois jobs (execução 42410573825: Windows e Linux AppImage). O CI Linux está resolvido.
+- **`main` avançado até o `dev`** no marco da L4 (sem merge).
+- **Perfis do exemplo enxugados:** as validações já feitas (`pol-*`, `invalid8`, `nostats*`, `diagbad`) ficaram comentadas;
+  `grain4` saiu (igual ao `base`); `legacy64` e `blkcmp64` usam `EDEN_POLICY`. O `vibeden.local.psd1` do usuário não muda
+  sozinho.
 
 ## 2. Leitura para continuar
 
@@ -32,12 +35,10 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **Usuário:** avançar o `main` e enxugar os perfis do exemplo, conforme informou. R3 (`2bd7419`) aprovado em
-   `l4-policy-design.md` 5.20; marco L4 vencido. A revisão só publica docs no `dev`, deixando essas ações com ele.
-2. **Usuário, feito:** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
+1. **Feito (L4):** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
    do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
    `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
-3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
+2. **Ensaios isolados, já sem o A/B da L4 no caminho** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
      valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
      `ENABLE_LTO` e `CMAKE_INTERPROCEDURAL_OPTIMIZATION` no `CMakeCache.txt` de cada `build`, sem mudar opções de
@@ -45,12 +46,11 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
-4. **Ler a execução do CI Linux** de `12c3db1`.
-5. **Entregas pequenas, separadas** (5.2.2, item 2): 7.7 (localizada se só cumprir o contrato existente) e a observação de
+3. **Entregas pequenas, separadas** (5.2.2, item 2): 7.7 (localizada se só cumprir o contrato existente) e a observação de
    A2 (tentado, enviado, adiado, rejeitado; sem mudar execução). Desenhar 7.5. B4 e a parte local de B3 conforme o perfil.
-6. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
-7. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
-8. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
+4. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
+5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
+6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
 
 ## 4. Proposta do usuário (2026-11-07): decidida, ver `architecture-plan.md` 5.2
 
