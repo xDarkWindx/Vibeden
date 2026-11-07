@@ -207,6 +207,12 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - `errno` relido depois do `strerror` (`:50-52`).
   O número perdido num `Begin` recusado não bloqueia. Com o codador. O planejador fez `7dbc535`: o `vibeden.ps1`
   copia os CSVs da rodada junto com o log.
+- **`534c146` aprovado pelo revisor para o build do usuário.** Harness reproduzido pelo planejador: 29 casos e 295
+  asserções nos três builds. Falta o build no Windows confirmar: `gpu.cpp`, `renderer_vulkan.cpp`, `localtime_s` e o
+  `_wfopen(..., L"wbx")`.
+  Rodada pedida ao usuário com esse build:
+  - `base`, `grain4`, `base`, `grain4`;
+  - um `base` do pai.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
