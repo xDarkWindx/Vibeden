@@ -634,7 +634,7 @@ antes; pode ser o custo do contador novo de tamanhos nas threads do jogo, que s�
 
 ## 10. T4.2: teste de integração do rastreador com a reordenação (pedido de desenho; sem código)
 
-**Estado: pedido do planejador ao codador, 2026-11-07, sobre `dbf5895`; ajustado pela revisão 1 (fim da seção). Classe: contrato** (o teste cobre a ordem de
+**Estado: pedido do planejador ao codador, 2026-11-07, sobre `dbf5895`; ajustado pela revisão 1. Desenho do codador em 10.5 (sem código), aguardando revisão. Classe: contrato** (o teste cobre a ordem de
 execução dos uploads; teste que mascara falha bloqueia, `AGENTS.md` 2). Origem: revisão geral 7.3
 (`history/planner-2026-11.md`), linha "T4.1 + otimização". O T4.1 está validado só por unidade (9.5); falta provar a cadeia.
 
@@ -752,3 +752,208 @@ Conferida pelo planejador no código (fatos de 10.3). Os seis pontos entraram ac
 6. mutações "nunca reordenar" e "remover dependência"; `[!shouldfail]` só na propriedade violada.
 Também: o `blkcmp` a 0 de 0 elegíveis prova compilação e conservação, não comparação nem invalidação (já registrado);
 135 é a contagem atual, não meta.
+
+### 10.5 Desenho do T4.2 (codador, sobre `2d770fe`; sem código, nada compilado nem executado)
+
+Graus como em `AGENTS.md` 5: **verificado** = lido no código (`arquivo:linha`, números de hoje; caminhos relativos a `src/video_core/`); **hipótese** = não
+demonstrado. Nada foi executado e nada foi medido. O que depende de o hardware executar fora de ordem é sempre hipótese: a especificação do Vulkan diz
+onde falta dependência, não o que o driver faz.
+
+#### 10.5.1 Vereditos (resumo)
+
+| | Veredito | Alcançável pela leitura? | Efeito |
+| --- | --- | --- | --- |
+| **H1** | **Confirmada** como possível: nada no código a exclui. Os caminhos protegidos (bind) e os desprotegidos (inline, `ObtainCPUBuffer`) estão separados abaixo | sim, por dois caminhos de escrita sem marca e por duas razões de a escrita ir em ordem | inversão **de bytes**, determinística: o upload mais novo executa antes da escrita mais velha, na mesma submissão |
+| **H2a** | **Confirmada em parte**: o reset apaga a marca com escrita pendente **só** se a escrita não passou por `MarkUsage` depois (inline, `ObtainCPUBuffer`). Por bind, **derrubada** (o `MarkUsage` posterior renova o tick) | sim, para escrita sem marca; o upload seguinte cai **sempre em submissão posterior** à da escrita (ver o passo 4) | nenhuma inversão de bytes sozinha: vira corrida só pela lacuna de H2b |
+| **H2b** | **Confirmada** como lacuna de dependência: nenhuma barreira entre uma escrita em ordem e uma cópia **reordenada** de submissão posterior. A cópia **em ordem** posterior fica coberta | sim | corrida de escrita sobre escrita entre submissões; hipótese se o hardware a mostra |
+| **H3** | **Confirmada** como possível, inclusive **dentro de uma única chamada** de `InlineMemoryImplementation` | sim | duas escritas de transferência sobrepostas, sem barreira, no mesmo `upload_cmdbuf`; hipótese se o hardware as reordena |
+
+Uma correção ao pedido (10.3, H2a): o texto admite o upload "no `upload_cmdbuf` de `t+1`". Com o reset feito pelo `TickFrame`, isso **não** acontece: o
+`TickFrame` roda depois do `Flush` do `Composite` (`renderer_vulkan.cpp:263-275`), que fecha a submissão em curso. O upload pós-reset cai numa submissão
+**posterior** à da escrita. A variante "mesma submissão" de H2a fica **retirada** (continua possível por H1, que não depende de reset).
+
+#### 10.5.2 H1: escrita em ordem sem marca, depois upload reordenável
+
+**Verificado (a cadeia):**
+1. O upload não marca o destino: `MappedUploadMemory` (`buffer_cache/buffer_cache.h:2080-2098`) e `InlineMemoryImplementation` (`:2120-2150`) não chamam
+   `MarkUsage`; `CopyBuffer` (`renderer_vulkan/vk_buffer_cache.cpp:468-523`) também não.
+2. A permissão é calculada **antes** da marca do uso que vem a seguir: nos binds, `SynchronizeBuffer` (`buffer_cache.h:894`, `:924`, `:962`, `:1053`, `:1235`, `:1267`...)
+   precede o `MarkUsage` (`:902`, `:945`, `:1073`, `:1239`...). Por isso o bind **protege** o que ele mesmo subiu: depois do upload, o `MarkUsage` cobre a faixa ligada, que contém
+   a faixa sincronizada. É o **caso de controle** (H1 não se aplica ao bind).
+3. Caminhos que sincronizam ou escrevem **sem** `MarkUsage` depois: `InlineMemoryImplementation` (`:2120-2150`, `SynchronizeBuffer` em `:2132`, o payload em `:2135-2147`) e
+   `ObtainCPUBuffer` (`:327-352`, usado por `vk_query_cache.cpp:1414`, `:1448`, `:1647`, por `vk_rasterizer.cpp:767` e, com `FullSynchronize` e a escrita da GPU na imagem, por
+   `vk_rasterizer.cpp:1392-1396`). O rastreador é **cego** ao que esses clientes leem ou escrevem na GPU.
+4. Uma escrita vai em ordem sem que o destino esteja marcado por **duas razões**, ambas em `CopyBuffer` (`vk_buffer_cache.cpp:503`: `src == StreamBuf() && can_reorder`):
+   - o staging não é o stream buffer: `StagingBufferPool::Request` (`vk_staging_buffer_pool.cpp:102-107`) usa o stream só se o **total** pedido `<= region_size`
+     (`stream_buffer_size / NUM_SYNCS`, `NUM_SYNCS = 16` em `vk_staging_buffer_pool.h:35`; 256 MiB / 16 = 16 MiB no Windows sem depurador, `:37-44`);
+     o total de `MappedUploadMemory` é a soma das cópias (`buffer_cache.h:2084`);
+   - o stream buffer está ocupado: `GetStreamBuffer` devolve `GetStagingBuffer` quando `AreRegionsActive` (`:151-154`, `:169-171`), com **qualquer** tamanho.
+     Esta é a razão mais provável de ocorrer; o caso de 16 MiB é raro.
+5. Um upload seguinte, com destino ainda sem marca e stream disponível, vai ao `upload_cmdbuf` (`vk_buffer_cache.cpp:503-508`), que na mesma submissão executa **antes**
+   do cmdbuf principal (`vk_master_semaphore.cpp:134-148`, ordem `upload, principal`; o caminho sem `Synchronization2` em `:201`).
+
+**Sequência (H1-a, inline duas vezes):** `InlineMemory` sobre `R`, stream ocupado → escrita em ordem `W1` no cmdbuf principal da submissão `s`, sem marca (permissão `true`, origem não-stream);
+outro `InlineMemory` sobre `R` na mesma `s`, stream livre → `U2` no `upload_cmdbuf` de `s`. Execução: `U2`, depois `W1`. O valor final é o de `W1` (o mais velho); o esperado é o de `U2`.
+**H1-b (cego a `ObtainCPUBuffer`):** a GPU escreve `R` por `ObtainBuffer` (`vk_rasterizer.cpp:1392-1396`, `MarkAsWritten`), sem marca; um `InlineMemory` sobre `R` (que faz
+`gpu_modified_ranges.Subtract`, `buffer_cache.h:2127-2128`, e portanto sobe por cima do que a GPU escreveu) vai ao `upload_cmdbuf` da mesma submissão e executa antes da escrita da GPU.
+
+**Alcançável:** sim, pela leitura. **Não reproduzido.** A frequência é desconhecida; o `InlineMemory` exige região registrada e modificada pela GPU (`:157`).
+
+#### 10.5.3 H2a: o reset apaga a marca enquanto há escrita posterior pendente
+
+Convenção de tick (verificado): `current_tick` começa em 1 e `NextTick()` devolve o valor **antes** de incrementar (`vk_master_semaphore.h:47-48`, `:77`; `vk_scheduler.cpp:387`).
+`CurrentTick()` é, portanto, o valor com que a submissão **ainda aberta** será sinalizada; `MarkUsage` guarda esse valor (`vk_buffer_cache.cpp:125-128`).
+`IsFree(n)` é `gpu_tick >= n`, e `gpu_tick` só avança em `Refresh()` (`vk_master_semaphore.cpp:61-77`), chamado por `Wait` e pelo `Commit` do pool de comandos
+(`vk_resource_pool.cpp:36`), isto é, também na thread worker, em `AllocateWorkerCommandBuffer` depois de cada submissão (`vk_scheduler.cpp:351-353`, `:366-374`).
+Threads: **D** = a que executa o rasterizador e segura `buffer_cache.mutex` (`vk_rasterizer.cpp:750`...); **W** = o worker do scheduler (`vk_scheduler.cpp:310-352`); **G** = a GPU.
+
+| # | Thread | Trava | Tick (atual → marca) | Command buffer | O que acontece |
+| --- | --- | --- | --- | --- | --- |
+| 1 | D | `buffer_cache.mutex` | atual `t`; `last_usage_tick(R) = t` | principal de `t` | um draw liga `R`: `MarkUsage` marca os blocos (`buffer_cache.h:902`) |
+| 2 | D | (solta) | atual `t` → `t+1` | fecha `t` | `Flush` no meio do quadro (`vk_rasterizer.cpp:1162`, `:1361`): `SubmitExecution(t)` em fila para W |
+| 3 | D | `buffer_cache.mutex` | atual `t+1`; `last_usage_tick(R)` **continua `t`** | principal de `t+1` | `InlineMemoryImplementation` sobre `R' ⊂ R`: `CanReorderUpload` = `false` (marcado) → `CopyBuffer` em ordem: barreira de leitura, `W1`, barreira de escrita. **Sem `MarkUsage`** |
+| 4 | D | (`Flush` sem trava) | atual `t+1` → `t+2` | fecha `t+1` | `Composite` termina com `scheduler.Flush` (`renderer_vulkan.cpp:263`); a submissão `t+1` (com `W1`) vai para W |
+| 5 | G | — | `gpu_tick` ainda `< t+1` | `t` termina; `t+1` pendente ou em execução | a GPU conclui `t` |
+| 6 | W | `execution_mutex` | `gpu_tick = t` | — | depois de uma submissão, `AllocateWorkerCommandBuffer` → `Commit` → `Refresh` |
+| 7 | D | `buffer_cache.mutex` (`vk_rasterizer.cpp:1195`) | `IsFree(t)` = `true` | — | `RasterizerVulkan::TickFrame` → `BufferCache::TickFrame` (`buffer_cache.h:86-91`) → `BufferCacheRuntime::TickFrame` (`vk_buffer_cache.cpp:432-437`) zera as marcas de `R`, **com `W1` ainda pendente** |
+| 8 | D | `buffer_cache.mutex` | atual `t+2` | `upload_cmdbuf` de `t+2` | outro upload sobre `R'` (inline ou `SynchronizeBuffer` sem marca): permissão `true`, stream → `U2` |
+| 9 | W | `execution_mutex`, `submit_mutex` | sinaliza `t+2` | `[upload t+2, principal t+2]` | `SubmitQueue`: nenhuma espera pelo tick `t+1` (`vk_master_semaphore.cpp:127-233`) |
+| 10 | G | — | — | — | `W1` (transferência, submissão `t+1`) e `U2` (transferência, primeiro comando de `t+2`): ver H2b |
+
+**Caso de controle (derruba H2a por bind):** no passo 3 a escrita vem de um bind. O `SynchronizeBuffer` sobe `W1` em ordem e o `MarkUsage` seguinte faz `last_usage_tick(R) = t+1`.
+O passo 7 só reinicia `R` quando `t+1` termina, isto é, depois de `W1`. **Verificado** pela ordem das linhas do item 2 de 10.5.2.
+**Conclusão de H2a:** passos 1 a 9 alcançáveis pela leitura se `W1` não passa por `MarkUsage`; o passo 10 é H2b. **Não reproduzido.**
+**Premissa de thread, não verificada:** `Composite` roda na thread de `RequestSyncOperation` (`gpu.cpp:376`) ou na que incrementa o syncpoint (`gpu.cpp:388`; a ação roda na thread
+de quem incrementa, `host1x/syncpoint_manager.cpp:76-87`). Se é a mesma D depende do split (`puller.cpp:179-180`). O desenho usa só duas propriedades: o `TickFrame` vem depois do `Flush`
+(`renderer_vulkan.cpp:275`) e toda chamada ao `BufferCache` segura `buffer_cache.mutex`. Se o `Composite` corresse em paralelo com o desenho, o `Flush` sem trava já seria um defeito próprio do scheduler, fora do T4.2.
+
+#### 10.5.4 H2b: a dependência entre a escrita em ordem e uma transferência posterior
+
+**Verificado, o que cada caminho grava (`vk_buffer_cache.cpp`):**
+- Em ordem, `barrier = true` (os dois chamadores de upload passam `true`, `buffer_cache.h:2097`, `:2147`): barreira A (`:513-515`: origem `GRAPHICS_COMPUTE_TRANSFER` com acesso `MEMORY_WRITE`, destino `TRANSFER` leitura e escrita), a cópia (`:517`),
+  barreira B (`:518-521`: origem `TRANSFER` escrita, destino `GRAPHICS_COMPUTE` leitura e escrita). Os estágios vêm de `vulkan_wrapper.h:147-151`.
+- Reordenado: **só** a cópia no `upload_cmdbuf` (`:503-508`), sem barreira. A única barreira desse cmdbuf é a do fim, `TRANSFER → ALL_COMMANDS` (`vk_scheduler.cpp:404`), antes do `End`.
+- Submissão: `[upload, principal]` na mesma submissão; sinaliza `ALL_COMMANDS`; **não espera** o tick anterior; a única espera é o semáforo externo, com máscara que **exclui `TRANSFER`** (`vk_master_semaphore.cpp:124-125`, `:155`, `:167`).
+
+**Escopos:** uma barreira de pipeline ordena comandos anteriores e posteriores **na ordem de submissão da fila**, inclusive entre command buffers e submissões. A conta por par (X antes de Y):
+
+| X (primeiro) → Y (depois) | O que ordena | Coberto? |
+| --- | --- | --- |
+| em ordem (`principal s`) → em ordem, qualquer submissão posterior | barreira A da segunda (origem inclui `TRANSFER` e `MEMORY_WRITE`, destino `TRANSFER`) | **sim** |
+| reordenada (`upload s`) → qualquer coisa depois | barreira do fim do `upload_cmdbuf` (destino `ALL_COMMANDS`), que vem antes do principal de `s` | **sim** |
+| em ordem (`principal s`) → reordenada (`upload s'`, `s' > s`) | só uma barreira com destino `TRANSFER` ou `ALL_COMMANDS` **depois** de `X` e **antes** de `Y`: a barreira A de **outra** cópia em ordem gravada depois de `X` em `s`, ou uma barreira de imagem qualquer com esse destino. A barreira B de `X` tem destino sem `TRANSFER`; a do fim do `upload_cmdbuf` de `s` vem **antes** do principal | **não, se `X` é a última transferência em ordem de `s`** |
+| em ordem (`principal s`) → reordenada, **mesma** `s` | nenhuma, e `Y` executa **antes** de `X` | inversão (H1) |
+| reordenada → reordenada, mesmo `upload_cmdbuf` | nenhuma | **não** (H3) |
+
+**Conclusão de H2b:** a lacuna existe como **lacuna de especificação**: uma escrita sobre escrita sem dependência. **Hipótese** (não testável na nuvem) se a NVIDIA a executa fora de ordem.
+É independente de H2a (precisa de uma escrita em ordem sobre bytes que ficaram sem marca, seja por reset, seja por H1) e H2a sem H2b é inofensivo. Registro: o caso "em ordem → em ordem" e o "reordenada → seguinte" são os que **protegem** hoje; o teste os põe em casos sem tag.
+
+#### 10.5.5 H3: dois uploads reordenados sobrepostos no mesmo `upload_cmdbuf`
+
+**Verificado:** dois `CopyBuffer` reordenados na mesma submissão vão ao mesmo `upload_cmdbuf` (`:503-508`) sem barreira entre eles (a do fim vem depois de todos); nenhum dos dois marca o destino, então a
+permissão do segundo não vê o primeiro.
+**Caminho dentro de uma única chamada (o mais direto):** em `InlineMemoryImplementation`, `SynchronizeBuffer(buffer, dest, copy_size)` (`:2132`) sobe os bytes **sujos da CPU** da região (a GPU-modificada foi
+subtraída em `:2127-2128`), e logo depois o payload cobre a **mesma** região (`:2135-2147`). As duas cópias passam por `CanReorderUpload` sem marca no meio: se o stream estiver livre, **ambas** vão ao `upload_cmdbuf`.
+O payload tem de vencer. Também vale para duas chamadas seguidas sobre os mesmos bytes (atualização no lugar).
+**Alcançável:** sim, pela leitura, desde que a região esteja suja na CPU **e** modificada pela GPU. **Não reproduzido.** Hipótese se o hardware reordena duas escritas de transferência sem barreira.
+
+#### 10.5.6 Quando o mecanismo surgiu, e se o T4.1 aumentou a exposição (respostas separadas)
+
+**(1) Quando surgiu.** **Verificado:** todas as peças estão no **commit raiz** deste repositório (`e574de8`, 2026-11-06, que importa a árvore inteira; `git show e574de8:...` acha `CanReorderUpload`, o `upload_cmdbuf` e a barreira do fim,
+`IsFree`/`last_usage_tick` e `AreRegionsActive`). O diff de `e574de8` até hoje nos arquivos de sincronização (`vk_buffer_cache.cpp`, `vk_staging_buffer_pool.cpp`) é **só estatística e diagnóstico**; `vk_scheduler.cpp`
+e `vk_master_semaphore.cpp` não mudaram. O histórico anterior foi apagado (eden-fefw arquivado): **não é possível datar a origem aqui**. **Hipótese:** herdado do yuzu/Eden (os arquivos trazem o cabeçalho de copyright do yuzu, 2019 e 2023); não verifiquei no upstream.
+A parte "o upload não marca o destino" e a divisão `GetStreamBuffer`/`GetStagingBuffer` vêm do mesmo commit raiz.
+
+**(2) O T4.1 aumentou a exposição?** O T4.1 **não criou** nenhum dos quatro mecanismos (cada um depende de código que não mudou). **Mudou a taxa de permissões**, nos dois sentidos, por leitura de 9.2 e do legado (`tests/video_core/usage_tracker_legacy.h`; **não executado**, é UB):
+- **Mais permissões (exposição maior)** em 9.2 casos 1, 4 e 5: o legado marcava e testava a palavra inteira de 4 KiB para `size < 64` ou faixa que termina na borda (em x86, por acaso do deslocamento), e o teste de uma página só ia desde o começo da página. Um upload vizinho de um uniform pequeno estava bloqueado "por acaso" e hoje é elegível. Isso alimenta **H1 e H3** (que precisam de permissão `true`) e a **premissa dos passos 3 e 8 de H2a**.
+- **Menos permissões (exposição menor)** em 9.2 casos 2, 3 e 6: o legado perdia o bloco parcial final e devolvia "não usado" fora da extensão; o upload passava à frente de um uso real (a violação que o T4.1 corrigiu).
+- **H2a:** a mudança do T4.1 nas marcas torna o passo 3 (escrita em ordem porque a faixa está marcada) **mais frequente** onde antes o falso negativo reordenava a escrita. Não toca `Reset` nem `last_usage_tick`.
+- **H2b:** independente do rastreador; só a frequência dos pares acompanha as permissões.
+- O grão de 4 B do O1 (`bb19cfd`) também mudou o conjunto de faixas que sobem (hipótese: mais cópias, e menores); efeito sobre as permissões **não medido**.
+- **Saldo:** não medido. Não achei nos docs a fração de permissão do rastreador antigo (a chave `EDEN_USAGE_TRACKER_OLD` foi removida em `d5e7158`). Se o revisor quiser o número, é um build de `be1bbcb^` com a linha "Upload reordering"; **não faz parte do T4.2**.
+
+#### 10.5.7 Arquitetura do teste
+
+**Extração (como o `blkcmp`, 12.5; o adaptador não muda comportamento):** um header novo `video_core/buffer_cache/upload_reorder_flow.h` com as partes que **decidem**:
+1. `MarkUsage` (rastreador real mais o tick) e `ResetFreeBuffers` (o laço de `BufferCacheRuntime::TickFrame` sobre uma lista de buffers, com `IsFree`);
+2. a permissão (`CanReorderUpload`: `disable_buffer_reorder`, ou todas as cópias com `!IsUsed`) e a escolha do caminho (`stream && permissão` → `upload_cmdbuf`; senão em ordem), sem a estatística;
+3. as sequências de `MappedUploadMemory` (da leitura ao `CopyBuffer`) e de `InlineMemoryImplementation` (da subtração GPU-modificada ao `CopyBuffer`), com um ambiente que traz `FindBuffer`, `SynchronizeBuffer` (roteirizado: devolve as cópias sujas), `Request` do staging (a origem sai do **roteiro**, e a regra `total <= region_size` é implementada **no ambiente** a partir do total, a ocupação do stream é entrada do teste), a leitura de memória e o registro de comandos;
+4. as **tabelas de barreira** (máscaras de estágio e acesso de A, B e do fim) como dados `constexpr` do header.
+O `BufferCache<P>` em si **não** é compilado no harness. No lado Vulkan o adaptador chama as funções acima e ganha `static_assert` ligando cada máscara da tabela à constante Vulkan correspondente, de modo que uma divergência entre a tabela do modelo e o que `CopyBuffer` grava é **erro de compilação no build do usuário** (opção preferida; a alternativa, fazer o adaptador ler as máscaras da tabela, muda o código que grava os comandos e não compila aqui).
+
+**Três camadas, por nome:**
+- **Fluxo real exercitado:** `UsageTracker` (o header real), a permissão, a escolha do caminho, o laço do reset, as sequências de upload e a ordem das chamadas (`Sync` antes do payload; upload sem `MarkUsage`; `CreateBuffer` com `MarkUsage(0, size)` e `JoinOverlap` com a faixa copiada, ambos reproduzidos na preparação pelas mesmas funções).
+- **Sincronização modelada:** a fila (submissões `[upload, principal]`, na ordem de submissão), os acessos e as barreiras da tabela, o semáforo externo (máscara sem `TRANSFER`), o sinal de timeline sem espera, `gpu_tick` e `IsFree` avançados **pelo roteiro** do teste (`Complete(n)`), e o detector.
+- **Adaptador só lido:** `Buffer::MarkUsage` e `ResetUsageTracking` do lado Vulkan, `CopyBuffer`, `RecordWithUploadBuffer`, `StagingBufferPool::Request`/`GetStreamBuffer` (a **decisão** stream × não-stream é roteirizada, não executada), `SubmitExecution`/`SubmitQueue`, `Refresh`, e a thread do `Composite`. O que os `static_assert` provam é só a igualdade das máscaras.
+
+**O modelo e o detector (sincronização, não serialização):** cada acesso registra submissão, cmdbuf (`upload` ou `principal`), posição na ordem de submissão, estágio, leitura ou escrita, buffer e faixa. Cada barreira registra a posição, estágios e acessos de origem e de destino.
+`Ordenado(X, Y)` (X antes de Y na ordem de submissão) vale se há barreira com `X` na origem (estágio e acesso) e `Y` no destino, ou uma **cadeia** de barreiras em posições crescentes em que o destino de uma intersecta a origem da seguinte (conservadora: pode deixar passar uma cadeia que o Vulkan não aceitaria; ver a pergunta 2). O detector devolve o **conjunto de pares sobrepostos, com ao menos uma escrita, sem `Ordenado`**; os testes comparam esse conjunto com o esperado (vazio nos casos protegidos).
+**Bytes:** reexecução em dois ciclos, a ordem do **programa** (oráculo) e a ordem de **execução** (upload antes do principal, submissões em fila); a diferença nos bytes finais e nos valores lidos por um draw é a inversão de H1. Entre submissões o modelo executa em ordem de fila, então uma corrida de H2a/H2b/H3 **não aparece nos bytes**, só no detector; isso fica dito em cada caso.
+Não modelado: visibilidade da escrita do host no stream buffer, filas diferentes, a reutilização das regiões do stream (cuidada pelo pool, `sync_ticks`).
+
+#### 10.5.8 Casos (cada um com as três camadas)
+
+`S` = o caso irmão, **sem tag**, verifica a montagem e **todas** as pré-condições (marcas antes, ticks, `IsFree`, caminho escolhido, permissões) e **não** afirma a propriedade violada. `T` = o caso com `[!shouldfail]`, mesma montagem, e a **única** afirmação que falha é a da propriedade violada.
+
+| # | Caso | Fluxo real | Sincronização modelada | Adaptador só lido | Tag |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 10.2-1: upload sobre bytes usados por um draw do mesmo cmdbuf não passa à frente | `MarkUsage`, permissão, caminho | uso (leitura) no principal, cópia em ordem com A e B; oráculo de leitura | `CopyBuffer` | — |
+| 2 | 10.2-2: região independente continua elegível (não passa com "nunca reordenar") | idem, destino em outro bloco | upload no `upload_cmdbuf`; barreira do fim | `RecordWithUploadBuffer` | — |
+| 3 | 10.2-3a: uso em `t`, upload em `t+1` (fronteira), sem reset | idem + `Flush` roteirizado | duas submissões, ticks | `SubmitExecution` | — |
+| 4 | 10.2-3b: reset **antes** de `IsFree(t)` (a marca fica) | `ResetFreeBuffers` com `IsFree` roteirizado | `Complete` não chamado | `Refresh`, `IsFree` | — |
+| 5 | 10.2-3b: reset **depois** de `IsFree(t)` (volta a ser elegível) | idem | `Complete(t)` | idem | — |
+| 6 | born-marked: `CreateBuffer` marca o buffer inteiro; `JoinOverlap` marca a faixa copiada; elegível só depois do primeiro reset | `MarkUsage(0, size)` e `MarkUsage(dst, size)` | tick de criação | `CreateBuffer` (só lido) | — |
+| 7 | H1 controle: escrita por bind, a marca vem depois, `U2` bloqueado | sequência do bind (`Sync`, depois `MarkUsage`) | cópia em ordem | `StagingBufferPool::Request` | — |
+| 8 | H1-a **S**: inline duas vezes, a primeira em ordem (stream ocupado), sem marca | `RunInline` ×2 | `W1` principal, `U2` em `upload`; pares | `GetStreamBuffer` (roteirizado) | — |
+| 9 | H1-a **T**: bytes finais = oráculo | idem | execução: `upload` antes do principal | idem | `[!shouldfail]` |
+| 10 | H2a controle: escrita por bind, o `last_usage_tick` renova, o reset espera `t+1` | `ResetFreeBuffers` | `Complete(t)`, depois `Complete(t+1)` | `Refresh` | — |
+| 11 | H2a **S**: passos 1 a 9 da tabela de 10.5.3, com thread, trava e tick **registrados no roteiro** | sequência completa, sem zerar o rastreador à mão | `W1` em `t+1`, `U2` em `t+2` | `TickFrame`, `Composite` | — |
+| 12 | H2a **T**: nenhum par sem dependência (o par `W1`/`U2`) | idem | detector | idem | `[!shouldfail]` |
+| 13 | H2b protegido: em ordem → em ordem, submissões diferentes | permissão `false` | A da segunda cobre | `CopyBuffer` | — |
+| 14 | H2b protegido: reordenada → seguinte | — | barreira do fim | `SubmitExecution` | — |
+| 15 | H2b **S**: em ordem (última transferência em ordem de `s`) → reordenada em `s'` | montagem e marcas | pares do detector, **sem asserção** sobre o par | idem | — |
+| 16 | H2b **T**: nenhum par `W1`/`U2` sem dependência | idem | detector | idem | `[!shouldfail]` |
+| 17 | H3 controle: segundo upload depois de um uso que marca, bloqueado | idem | em ordem | `CopyBuffer` | — |
+| 18 | H3 **S**: `InlineMemoryImplementation` única, sujo na CPU + modificado pela GPU, as duas cópias no `upload` | `RunInline` com `Sync` roteirizado | duas escritas no mesmo cmdbuf | `Request` | — |
+| 19 | H3 **T**: nenhum par sobreposto de transferência sem dependência no `upload_cmdbuf` | idem | detector | idem | `[!shouldfail]` |
+| 20 | H3 **S**: duas chamadas seguidas sobre os mesmos bytes | `RunInline` ×2 | idem | idem | — |
+| 21 | H3 **T**: idem 19 para as duas chamadas | idem | idem | idem | `[!shouldfail]` |
+| 22 | tamanho zero: `Track` e `IsUsed` (T-4) dentro do fluxo; a cópia de tamanho zero é elegível e não marca | rastreador real | cópia vazia | `vkCmdCopyBuffer` com região vazia (só lido) | — |
+| 23 | faixa que cruza a página de 4 KiB do rastreador | rastreador real | caminho por permissão | — | — |
+| 24 | `disable_buffer_reorder`: tudo em ordem, nenhum `upload_cmdbuf` | permissão | só A e B | `Settings` | — |
+| 25 | limite de staging pelo **total** de várias cópias (cada uma `<= region_size`, soma `>`): em ordem apesar da permissão | `RunMapped` | caminho em ordem | `Request` (regra no ambiente) | — |
+| 26 | detector, autoteste positivo: trace montado à mão com a lacuna do 10.5.4 | — | detector | — | — |
+| 27 | detector, autoteste negativo: o mesmo trace com a barreira presente | — | detector | — | — |
+| 28 | sequência aleatória (sementes 11 e 12) com `Flush`, `Complete` e `TickFrame` no meio, contra oráculo e detector; a asserção é o **conjunto** de pares sem dependência = o previsto pela regra, **mais** bytes iguais ao oráculo só onde não há H1 | tudo | tudo | — | — |
+
+**Contagem do T4.2 (estimativa de desenho, a recontar na entrega):** 28 casos, **5** `[!shouldfail]` (9, 12, 16, 19, 21) e 23 sem tag. Os 135 do harness de hoje não entram na conta.
+**Onde roda:** um harness próprio, `tools/upload-reorder-harness/run.sh`, com um arquivo Catch2 `src/tests/video_core/upload_reorder.cpp`, na forma do `list-diag-harness`: `-O2` e ASan+UBSan, cada um também em ordem aleatória (`--order rand`, sementes 11 e 12). TSan fica de fora (o modelo é de uma thread; as threads de 10.5.3 são **rótulos do roteiro**, e dizê-lo é preferível a fingir concorrência). Motivo do harness separado: contagem e tempo próprios, e o `list_diag.cpp` já é o arquivo mais longo do projeto.
+
+#### 10.5.9 Mutações (no código real; nada de gancho de mutação no header de produção)
+
+Cada mutação é um `sed` sobre uma **cópia** do header no scratchpad, compilada no lugar do original; o script confere que o `sed` mudou o arquivo (mutação que não aplicou falha o script). O resultado previsto abaixo é **previsão de leitura**, a confirmar na entrega.
+
+| Mutação | Deve derrubar |
+| --- | --- |
+| `CanReorderUpload` sempre `true` | 1, 3, 4, 7, 10, 17, 24 (e a asserção "permissão" do 6) |
+| `CanReorderUpload` sempre `false` | 2, 5 (região independente / depois do `IsFree`) e a contagem de `upload_cmdbuf` do 28 |
+| `Track` sem efeito | 1, 3, 4, 7, 10, 17 |
+| `Track` sem atualizar `last_usage_tick` | 10 (o reset passa a limpar cedo), 3 |
+| `TickFrame` sem o `IsFree` (reset sempre) | 4, 10 |
+| reordenar também fora do stream buffer | 25, e a pré-condição de 8 e 11 (caminho em ordem esperado) |
+| remover a barreira A da tabela | 13 (o par em ordem → em ordem aparece sem dependência), 27 |
+| remover a barreira do fim do `upload_cmdbuf` da tabela | 14, 27 |
+| trocar o destino da barreira B para incluir `TRANSFER` | **15 e 16 deixam de falhar**: o `[!shouldfail]` do 16 passa, e o harness acusa o caso como `shouldfail` que passou (confirma que a tag não mascara) |
+
+#### 10.5.10 Entrega: o que não compila, o que só o build do usuário confirma
+
+- Não compilam na nuvem: `renderer_vulkan/vk_buffer_cache.cpp` (chama as funções extraídas, com os `static_assert`), `buffer_cache/buffer_cache.h` (as duas sequências passam a chamar o fluxo extraído; template, só instanciado no build). O header novo e o teste compilam no harness.
+- Só o build do usuário confirma: que o adaptador chama cada função extraída com os mesmos argumentos do código de antes (lido, como no `blkcmp`); os `static_assert` das máscaras; e **nada do comportamento do hardware** (H2b e H3 seguem hipóteses de driver).
+
+#### 10.5.11 Perguntas ao revisor
+
+1. **A cadeia de barreiras do detector** (10.5.7) é conservadora em um sentido e pode ser generosa no outro. A regra da cadeia deve ser a do Vulkan (exige comando intermediário com estágio na interseção) ou a simplificada? Proponho a simplificada com os autotestes 26 e 27 e um caso extra se o revisor discordar.
+2. **Escopo de H1-b** (`ObtainCPUBuffer` cego): fica no desenho como variante de H1, com o caso 8/9 só para o inline. Quer um caso próprio do `ObtainBuffer`, que exige modelar `MarkAsWritten` e `gpu_modified_ranges` no ambiente?
+3. **Premissa de thread do `Composite`** (10.5.3): fica como premissa declarada. Se o revisor quiser a resposta, é leitura de `puller.cpp:179-180` e do split; não é parte do T4.2.
+
+**Não faz (inalterado):** consertar H1, H2a, H2b ou H3; mudar a política de reordenação; tocar o `UsageTracker` (o contrato é o de 9.1).
