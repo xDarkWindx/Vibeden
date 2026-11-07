@@ -1907,7 +1907,7 @@ para a barreira de começo, 3 de H2c (dirigido, "nenhum par", controle com a bar
 
 | Mutação | Casos que derruba (resumo; a lista completa está no log) |
 | --- | --- |
-| `mark-nothing` (M1 inteira) | H1 ×3, H2a ×3, H2b ×3, H3 ×5, os 5 de M1, `10.2-3 boundary`, H2c ×2 (**por pré-condição**: a marca de W1), aleatório; 22 |
+| `mark-nothing` (M1 inteira) | H1 ×3, H2a ×3, H2b ×3, H3 ×4, os 5 de M1, `10.2-3 boundary`, H2c ×2 (**por pré-condição**: a marca de W1), aleatório; 22 |
 | `remove-upload-begin-barrier` (M2 inteira, M1 mantido) | **H2c ×2**, aleatório, traço da receita reordenada, 6 do ciclo do gate, `M1 regions` e `H3 sibling` ×2 (contam o tamanho do upload cmdbuf); 13. Não derruba os autotestes do detector, o `H2c control` nem `H2c two submissions later` |
 | `mark-before-permission` | 26 (os de M1 por permissão, `10.2-2`, H1, H3, ...) |
 | `mark-first-copy-only` | só `M1 every copy of a batch` (1); o resto passa porque a primeira cópia já cobre R |

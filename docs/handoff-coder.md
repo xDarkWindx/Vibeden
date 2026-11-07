@@ -9,21 +9,18 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
 
 ## 1. Estado
 
-- **Última entrega:** o fluxo do `blkcmp` extraído, `docs/list-diag-design.md` 12.3, 12.4 passo 3 e 12.5:
-  - `44c85cc` (extração: `list_diag/blkcmp_flow.h`, `BufferCache::BlkcmpEnv`, `BlkcmpDiag`) e `b3e24a1` (nove casos `blkcmp flow`);
-  - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
-  Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
-- **Pendente:** nada do desenho da seção 12.
-- **T4.3: desenho entregue** (classe contrato, sem código), `docs/t4-coherence-fix-plan.md` **11.5**, sobre `56f0785`: M1 (toda escrita de upload marca o destino, depois da permissão) fecha
-  H1, H3 e a lógica de H2a; M2 (barreira `TRANSFER` no começo do `upload_cmdbuf`, uma por submissão com upload reordenado) fecha H2b e H2c. Não cobre H1-b (proposta T4.3b) e não
-  resolve a corrida do `Composite`. **Próximo passo:** revisão do desenho; não implementar sem o prompt.
-- **T4.2:** produção aceita por leitura pelo revisor (10.7); o harness foi corrigido para R1–R3 (`docs/t4-coherence-fix-plan.md` **10.8**):
-  - `src/tests/video_core/upload_reorder.cpp` e `tools/upload-reorder-harness/`: 65 casos, 5 `[!shouldfail]`, 21 mutações (log em `history/coder-t42-mutants.md`);
-  - nada de produção, de `UsageTracker`, de receitas ou de barreiras mudou; H1/H2a/H2b/H3 seguem sem conserto.
-  - **Pendente:** revisão do delta; build Windows com o alvo `tests` (`YUZU_TESTS=ON`) e os cinco arquivos de produção; A/B do caminho sempre ligado
-    (pai da extração `351b775` contra `752eb30`, com `19a3237` no braço novo).
-  - **Item aberto próprio:** possível corrida do scheduler/`Composite` (premissa de thread); a variante de H2a na mesma submissão é hipótese.
-  - Se H1/H2/H3 se confirmarem no hardware, o conserto é um item de contrato com desenho próprio antes da L4.
+- **Última entrega: T4.3 implementado** (classe contrato, desenho 11.5 + ajustes 11.5.11), `docs/t4-coherence-fix-plan.md` **11.6**, sobre `55647e4` (o braço `pai` do A/B):
+  - `0122967` **M1** (toda cópia de upload marca o destino depois da permissão e do registro) e `6c4d75a` (casos e mutações de M1);
+  - `33ccbda` **M2** (barreira `TRANSFER → TRANSFER` antes da primeira cópia reordenada de cada `upload_cmdbuf`; gate privado do `Scheduler`, reclamado na lambda do worker, rearmado só em
+    `AllocateWorkerCommandBuffer`) e `00aee78` (casos, H2c, décima família e mutações de M2);
+  - docs (11.6, `history/coder-t43-mutants.md`, README, `AGENTS.md` 6) e este handoff.
+  - Verificado aqui: `upload-reorder-harness` **87 casos**, nenhum `[!shouldfail]`, `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12; **39 mutações**, todas derrubam casos; `list-diag-harness` 135/132/3 nas 10
+    execuções (ele **não** inclui o header alterado).
+  - **Não compila na nuvem:** `vk_scheduler.h/.cpp`, `vk_buffer_cache.cpp`, `buffer_cache/buffer_cache.h` (`UploadEnv::MarkWritten`), `back_thread_stats.h/.cpp`.
+  - **Pendente:** revisão do diff; build Windows (alvo `tests` incluído); A/B `pai` (`55647e4`) / `M1 só` (`6c4d75a`) / `novo` (`00aee78`) em FE e Bananza, duas rodadas por braço antes de aceitar o custo (11.5.8, 11.5.11).
+  - **Abertos (fora do T4.3):** T4.3b/H1-b (`ObtainCPUBuffer`), o resíduo de storage (a origem de M2 é só `TRANSFER`), a corrida do `Composite`/scheduler. O ciclo do command buffer é **modelo** no harness (11.6.5, item 4).
+- **Anterior:** o fluxo do `blkcmp` extraído (`44c85cc`, `b3e24a1`) e a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`); falta o build do usuário.
+- **T4.2:** produção aceita (10.7); o harness cobre R1–R3 (10.8). Os cinco `[!shouldfail]` do T4.2 foram retirados no M1: o defeito agora é provado pelas mutações `mark-nothing` e `remove-upload-begin-barrier`.
 
 ## 2. Como trabalhar
 
@@ -46,5 +43,5 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
 - Rode os harnesses como `sh tools/.../run.sh`; desde `d2026cf` eles param na primeira falha.
 - Um harness que reaproveita o binário de uma build que falhou dá resultado falso: apague o binário antes.
 - Mensagens de log emitidas antes de `Log::Initialize` se perdem (o `System` é construído antes, nos dois frontends).
-- Os casos `[!shouldfail]` documentam defeitos conhecidos: não os apague. `mutants.sh` roda cada caso sozinho (vírgula no nome precisa de `\\,` no Catch2).
+- Um `[!shouldfail]` documenta um defeito conhecido: não o apague. O harness de uploads não tem nenhum desde o T4.3. `mutants.sh` roda cada caso sozinho (vírgula no nome precisa de `\\,` no Catch2); o `echo` do dash expande `\n`, use `printf`.
 - Teste de um grão específico fixa o grão; os demais usam `TestGrain()`.
