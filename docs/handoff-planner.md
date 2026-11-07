@@ -264,7 +264,11 @@ pelos draws/s, nos mesmos relatórios alinhados.
 - **Achado durante a mutação (corrigido pelo planejador em `tools`, commit seguinte):** chamados como `sh run.sh`, os
   quatro harnesses ignoravam o `-e` do shebang. O do list-diag imprimia "all three builds passed" e saía com 0 mesmo
   com o caso falhando. Os resultados relatados antes foram lidos da contagem de casos, não dessa linha.
-- Próximo passo: o revisor confere o diff. Depois o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
+- **Revisor:** `d2026cf` aprovado. Em `bb19cfd` pede uma mudança pontual (P2): o relatório periódico
+  (`back_thread_stats.cpp:381-382`) tem de dizer também a ressalva da mitigação (G abaixo de 4 B ou desalinhado
+  continua), como a linha de início já diz. O resto foi conferido por ele: resolvedor, 101 casos, a mutação e os
+  `[!shouldfail]` com o grão fixado. Com o codador.
+- Próximo passo, depois do ajuste: o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
   sai, entra `legacy64`), e vem a validação no Windows (sem variável, `=4`, `=64`).
 
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
