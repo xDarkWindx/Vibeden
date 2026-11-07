@@ -370,3 +370,54 @@ faixa intermediária diferente não dispensa os elos de execução nem a cobertu
 **Pendências preservadas:** alvo integrado MSVC `tests`, com `YUZU_TESTS=ON` e filtro `[upload-reorder]`, build
 dos adaptadores e A/B com `19a3237` no braço novo. Instalação nova/portátil seguem o escopo do renome; H1/H2/H3
 e ownership de `Composite` continuam abertos. `main` permanece parado até concluir o marco no Windows.
+
+## 5. Desenho do T4.3 (2026-11-07, árvore `512a9a2`)
+
+Revisados `ce7277d`, `dc8e693`, desenho **11.5** e a conferência do planejador **11.5.10**.
+**Aprovado com ajustes obrigatórios em `t4-coherence-fix-plan.md` 11.5.11.** Quatro decisões do planejador,
+três respostas ao codador, prova por caso, escopo e requisitos de validação estão nessa seção. Não houve
+implementação, execução do harness, mutação, build ou medição; só documentação mudou.
+
+**Evidência lida e implicações para o desenho:**
+
+- As duas sequências em `upload_reorder_flow.h:167`/`:189` escolhem permissão antes do registro, sem marca
+  hoje. Uma marca posterior por cópia protege os uploads seguintes (M1), mantendo a decisão da própria
+  chamada. `Buffer::MarkUsage` usa o tick aberto (`vk_buffer_cache.cpp:125`); `TickFrame` depende dele. Isso
+  fecha a condição do reset com escrita pendente sob o contrato serial, não prova segurança de concorrência.
+- O gate desenhado tem rearme no produtor; a alternativa por tick também não associa atomicamente tick e
+  comando. `NextTick` acontece antes de enfileirar o envio (`vk_scheduler.cpp:388-390`). O worker, por sua vez,
+  executa o chunk e inicia novos cmdbufs depois do chunk de submissão (`:344`, `:352-354`); a inicialização
+  ocorre antes de lançar essa thread (`:55`). **Escolhido gate só do worker**, ligado a esse ciclo real, com
+  barreira preguiçosa. Isso evita novo estado dividido entre produtores; a corrida antiga não foi resolvida.
+- H2c exige proteção depois de um reset legítimo. A barreira de começo especificada tem estágio/acesso de
+  origem e destino explícitos para a dupla de transferências; está entre o principal velho e o upload novo
+  na fila. `IsFree` observa um atômico (`vk_master_semaphore.h:37-43`); não adiciona wait da timeline à próxima
+  submissão. Mantida a necessidade de dependência explícita do modelo e do mecanismo; nenhum efeito errado
+  de hardware foi reproduzido. M1 pode mascarar o H2b original ao impedir reordenação; H2c deve isolar M2.
+- B já existe depois de cada cópia em ordem (`vk_buffer_cache.cpp:543`). Ampliar seu destino não cria outra
+  chamada por cópia. M2 permanece aceito como agrupamento da dependência na entrada do lote reordenado,
+  sem prova de que é mais barato que ampliar B. As hipóteses de custo precisam do A/B, incluindo métricas
+  de GPU/apresentação: uma origem só transfer pode herdar dependências anteriores de shaders.
+- A transferência imagem→buffer em `vk_rasterizer.cpp:1392-1410` e a cópia dos valores de query em
+  `vk_query_cache.cpp:1686-1693` não passam pelo novo gancho de marca de uploads. Os clientes também incluem
+  leituras HCR e indirect, não apenas escritas. **H1-b fica em T4.3b**, sem garantia geral neste item.
+- `EndRenderPass` pode não ter passada ativa (`vk_scheduler.cpp:471-475`). Contagens de caminhos de cópia
+  mostram deslocamento, não o número efetivo de quebras. Não foi exigido contador de quebras adicional.
+  A nova contagem de barreiras, se implementada, conta emissões reais no worker sob `Enabled()`.
+
+**Correções de promessas de teste:** a mutação de B que inclui `TRANSFER` não deve derrubar H2c já coberto por
+M2. Remover a emissão de begin não altera um teste que só lê sua descrição. O gate deve ser exercitado com
+worker atrasado, múltiplos chunks sem envio, novo cmdbuf e submissão vazia, além dos traces literais e das
+mutações de mecanismo. A lista vazia de tags precisa ser aceita sem mascarar falha da ferramenta. Recontar
+os casos; aproximadamente 75 não é contagem de aceite. As tags residuais do list-diag permanecem.
+
+**Medição decidida:** uma rodada por braço/jogo é triagem. Para o aceite de custo desta mudança de padrão,
+completar repetição alternada no FE e Bananza, com hashes/configuração efetivos, pai imediatamente anterior
+ao T4.3 e commits M1/M2 separados para atribuição. Não reutilizar `351b775` como pai de T4.3. No mínimo a
+resolução deve permitir decidir sobre 5%; nenhuma previsão de frequência/custo do desenho foi medida aqui.
+
+**Estado do marco anterior, recebido por documentação:** o planejador registrou o T4.2 vencido em `cdbe9e5`,
+com `tests.exe [upload-reorder]` do usuário (65 casos, 60+5, 5594 asserções em `29259db`), produção MSVC e A/B
+FE válido (`351b775` contra `1a71222`, −0,26% por draw, resolução declarada ~2%). Esses logs não foram
+reanalisados nesta revisão de desenho. O avanço já registrado de `main` pertence ao marco T4.2; esta sessão
+não moveu esse branch nem aprovou o marco de implementação/custo do T4.3.

@@ -1706,3 +1706,147 @@ custo só em M2 aponta a barreira de começo (alternativa: `TRANSFER` no destino
    para ver o deslocamento no A/B. Se o revisor quiser atribuir quebras de passada, é um contador a mais, sob `Enabled()`.
 4. **A/B:** o desenho propõe quatro rodadas alternadas por jogo. O `AGENTS.md` 7 trata uma por braço como triagem. Proposta:
    uma por braço, e alternar só se o resultado for inesperado ou passar do ruído, como no T4.2.
+
+#### 11.5.11 Revisão do desenho T4.3 (revisor, sobre `512a9a2`, 2026-11-07)
+
+**Veredito: desenho aprovado com os ajustes obrigatórios abaixo. Pode seguir para implementação num próximo
+prompt do usuário; esta sessão altera só documentação.** Revisados `ce7277d`, `dc8e693` e 11.5.10 contra os
+caminhos reais. Nenhum conserto, harness novo, compilação, mutação ou medição foi executado nesta revisão.
+As decisões desta seção prevalecem sobre as alternativas e as afirmações amplas de 11.5. O contrato é o de
+memória/ordem dos uploads (`architecture-plan.md` 2.2, consumidor C16 do inventário), com a sincronização da
+fila Vulkan; não é uma correção geral de todos os produtores de buffers.
+
+**Decisões dos quatro pontos do planejador (11.5.10):**
+
+1. **Retirar o rearme do produtor e manter o gate junto ao command buffer, no worker.** Aceita a preocupação;
+   não escolher nem o `Claim()` no produtor com `NextSubmission()` em `SubmitExecution`, nem a variante
+   `Claim(CurrentTick())` como garantia contra a concorrência aberta. O tick é atômico, mas não é uma reserva
+   da posição do comando: `SubmitExecution` incrementa-o **antes** de enfileirar o envio
+   (`src/video_core/renderer_vulkan/vk_scheduler.cpp:388`, `:390`). Se outro produtor intercalar nesse intervalo,
+   um comando pode reivindicar o tick novo e ainda preceder o envio velho. O tick não resolve a corrida de
+   `chunk`, e trocar só o identificador do gate não prova associação ao cmdbuf correto.
+
+   **Escolha concreta:** gate privado do `Scheduler`, reclamado **dentro da lambda executada pelo worker**
+   para a cópia reordenada, imediatamente antes da receita que emite a barreira/cópia. Rearmar somente ao
+   iniciar um novo `current_upload_cmdbuf`, em `AllocateWorkerCommandBuffer`, sem emitir barreira nesse ponto.
+   A alocação inicial acontece antes de criar o worker (`vk_scheduler.cpp:55`); as seguintes são do próprio
+   worker, depois do chunk com envio (`:344`, `:352-354`, `:367-381`). Assim claim e rearme pertencem ao mesmo
+   dono e ao cmdbuf efetivamente usado, sem ler o tick adiantado do produtor. Não rearmar em `DispatchWork`,
+   em todo chunk, em `SubmitExecution` no produtor ou em `TickFrame`.
+
+   Continua **preguiçosa**, uma barreira antes da primeira cópia reordenada de cada cmdbuf com cópias; nenhum
+   comando extra na submissão sem uploads reordenados. O teste do gate muda da thread produtora para o worker.
+   Não criar mutex/atômico novo para o gate. Capturar uma referência/ponteiro estável ao `Scheduler` ou usar
+   adaptador equivalente; **não capturar o `this` do `Recorder` local** nem consultar `CurrentTick()` na lambda
+   adiada. Preservar a captura por valor de handles e `vk_copies`. Receita e gate continuam compartilhados
+   com o harness; a ligação aos métodos Vulkan e à criação real do cmdbuf segue conferida por leitura/MSVC.
+   Essa mudança evita uma nova dependência cruzada do gate, mas **não conserta nem demonstra ausência** da
+   possível corrida de produtores/`Composite` no scheduler existente.
+2. **Aceito registrar o resíduo de storage, sem ampliar M2 neste item.** Escritas de shader de submissões
+   anteriores não entram no acesso de origem `TRANSFER/TRANSFER_WRITE`. Uma marca não é uma barreira de
+   memória. O item já consta no handoff do planejador; mantê-lo até desenho/validação próprios. A mesma cautela
+   vale para outros estágios de escrita não cobertos explicitamente ou por dependência válida já existente.
+   Não ampliar a origem para `ALL_COMMANDS` de passagem nem afirmar que M1+M2 fecham toda a coerência.
+3. **Aceito usar as estatísticas existentes, sem contador novo obrigatório de fim de render pass.** Permissão
+   e efeito em `back_thread_stats.cpp:340-356` mostram o deslocamento para `InOrderUpload`, em chamadas e bytes.
+   Elas não medem quantas passadas estavam ativas: `RequestOutsideRenderPassOperationContext` chama
+   `EndRenderPass`, que realiza clear pendente e pode sair sem encerrar passada (`vk_scheduler.cpp:243`,
+   `:471-475`). Portanto retirar a equivalência "cada cópia em ordem quebra uma passada". A/B dos commits
+   intermediários pode localizar o custo em M1/M2; não atribui sozinho a causa a uma quebra de passada.
+   O contador proposto `upload_begin_barriers` é aceito sob `Enabled()`, contando **emissões reais no worker**,
+   não claims do produtor; manter reset/consumo no mesmo ciclo das estatísticas. Se for preciso atribuir
+   quebras efetivas, acrescentar instrumentação como diagnóstico específico, sem presumir a necessidade agora.
+4. **Uma rodada por braço é aceita como triagem nos dois jogos; não substituir por ela a decisão final.**
+   A mudança altera um padrão de comportamento, o conjunto de marcas e dependências da GPU. Começar com
+   `pai/novo` no FE e Bananza; uma regressão clara já permite parar e investigar. Para concluir o aceite de
+   custo deste item, completar a repetição alternada prevista no desenho (por exemplo, `pai/novo/novo/pai`,
+   duas rodadas por braço por jogo). Repetir mais se a variação não resolver o orçamento de 5%, surgir resultado
+   inesperado ou for necessário atribuir um ganho/regressão. Isso aplica a cláusula "ou decidir algo" de
+   `AGENTS.md` 7; não é exigência de quatro rodadas para toda triagem futura. Não confundir custo do T4.3 com
+   a extração T4.2 já validada: o **pai é o anterior ao primeiro código de T4.3**, não `351b775`.
+
+**Respostas às três perguntas do codador (11.5.9):**
+
+1. **Barreira preguiçosa aceita**, com gate do worker conforme a decisão 1. Inicializar/rearmar o gate ao
+   alocar o command buffer não significa emitir uma barreira em toda submissão. A alternativa eager é válida
+   para ordem, mas cria dependência entre transferências mesmo sem upload reordenado e não é a escolhida.
+2. **H1-b fica no T4.3b**, com limite explícito no título/resultado deste item. M1 marca uploads feitos pelas
+   duas sequências; não marca automaticamente os usos dos clientes de `ObtainCPUBuffer` quando não houve
+   upload. A escrita imagem→buffer (`vk_rasterizer.cpp:1392-1410`) e a publicação por cópia de query
+   (`vk_query_cache.cpp:1647`, `:1686-1693`) seguem sem marca de uso nesse caminho. Nem todos os clientes
+   listados em 11.5.5 escrevem: HCR/indirect também leem e pedem cobertura de uso própria. O T4.3b deve mapear
+   leitores/escritores, instantes, falhas e lifetime; não autoriza agora marcar indiscriminadamente todos os
+   retornos de `ObtainCPUBuffer`. M1 pode protegê-los indiretamente quando houve upload, mas não dá garantia
+   para o caso limpo, sem upload. M2 cobre o conflito posterior apenas quando o acesso anterior é transferência
+   coberta e está **antes da barreira na fila**; não conserta uma inversão na mesma submissão.
+3. **Marcar também as cópias reordenadas: aceito e necessário para a solução M1 escolhida.** Marcar só as em
+   ordem não fecha H3. Nas sequências, calcular permissão, gravar cópias e **depois** marcar todos os destinos
+   com o tick aberto, incluindo fallback fora do stream. Nunca marcar offsets da origem/staging. A marca
+   segue os blocos de 64 B do contrato existente, não é promessa de precisão por byte nem grão segurado de
+   4 B. Não mudar `UsageTracker` ou suprimir reordenação independente. O caminho imediato do OpenGL continua
+   com seu comportamento próprio; a garantia nova aqui é a dos uploads mapeados Vulkan. Preservar a solução
+   de instanciação de `19a3237` ao acrescentar membros ao adaptador.
+
+**M1/M2 fecham o quê (prova por leitura, sob gravação serial válida e com a montagem de 10.8):**
+
+| Caso | Por que fica protegido | Limite da conclusão |
+| --- | --- | --- |
+| H1 dos uploads mapeados/inline | W1 ganha marca após a própria decisão; U2 sobreposto não é antecipado, vai ao principal, depois de W1 | M2 sozinho não corrige inversão; H1-b externo continua fora |
+| H3, uma chamada ou duas | O primeiro upload reordenado marca R; o payload/segundo upload vai ao principal, com A e a barreira final garantindo a dependência | Marcar só o ramo em ordem não basta; cópias internas de um mesmo lote de sincronização são disjuntas pela preparação |
+| H2a, escrita ainda pendente | M1 renova `last_usage_tick` com o tick da escrita; concluir só o uso velho não permite reset; U2 permanece em ordem e A cobre o conflito | Não afirmar "em qualquer intercalação": ownership do produtor, atomização da gravação/associação do tick e a corrida de `Composite` não foram provados |
+| H2b, principal anterior→upload posterior | Se a marca permanece, M1 impede reordenação; quando U2 é elegível, M2 cobre explicitamente a transferência anterior e o upload novo, na ordem da fila | A origem de M2 é só transferência; não cobre shader nem operação no principal da mesma submissão, que vem depois |
+| H2c, escrita concluída→reset legítimo→upload adjacente | Depois do reset M1 não deve bloquear U2; a barreira de começo em s+1 fica entre W1 de s e U2 e cobre `TRANSFER_WRITE → TRANSFER_READ|TRANSFER_WRITE` | O teste deve exigir reordenação após o reset e ausência de outras barreiras intervenientes; é a dependência que isola M2 |
+
+A premissa de H2c é aceita como exigência de dependência explícita do contrato modelado, não reprodução de
+GPU com bytes errados. `IsFree` é consulta de `gpu_tick` (`vk_master_semaphore.h:37-43`), atualizado por
+observação da conclusão; a submissão seguinte não espera a timeline anterior (`vk_master_semaphore.cpp:201-237`).
+Sinalizar uma timeline disponibiliza acessos para o sinal, com segundo escopo de acesso vazio; não é, sozinho,
+uma operação de visibilidade para qualquer comando futuro. A garantia de submissão host→device cobre escritas
+do host, não substitui essa dependência de memória entre escritas do device. Referência:
+[Vulkan, semaphore signaling](https://github.com/KhronosGroup/Vulkan-Docs/blob/fa30d4e312e843193601be7cb926c7e25d9ec885/chapters/synchronization.adoc#synchronization-semaphores-signaling)
+e `synchronization-submission-host-writes` no mesmo arquivo. M2 evita depender de uma inferência de visibilidade
+a partir da conclusão. Não inserir wait/`Finish` para fazer H2c passar.
+
+**Ajustes obrigatórios de justificativa e de verificação para a implementação:**
+
+- Corrigir a comparação com ampliar B: **B já é emitida em cada cópia em ordem** (`vk_buffer_cache.cpp:543`).
+  Acrescentar `TRANSFER` ao destino amplia dependências dessa barreira, não acrescenta uma nova chamada por
+  cópia. M2 permanece aceito por concentrar a dependência onde começa um lote reordenado; sua superioridade
+  de custo não foi demonstrada. Ampliar B é alternativa de menor estado/código, a considerar se M2 for caro.
+  Não alterar B junto com M2 neste item e depois atribuir o resultado a só um mecanismo.
+- Retirar "não alcança sombreadores" como garantia de ausência de custo indireto. M2 não inclui shaders
+  **diretamente** na origem, mas transferências anteriores podem depender deles; a barreira final de upload
+  tem destino `ALL_COMMANDS`. A cadeia pode transmitir espera para trabalho posterior. A barreira de memória
+  é global, sem filtro de buffer/faixa, e abrange outras transferências da fila, inclusive imagens. A/B deve
+  olhar também FPS/p99/1% low e trabalho executado; tempo da trás por draw sozinho não mede toda espera da GPU.
+- Substituir o teste do rearme no produtor por ciclo do **cmdbuf do worker**: primeira cópia leva begin→copy,
+  demais independentes não repetem begin; vários chunks/dispatches sem envio não rearmam; novo cmdbuf rearma;
+  submissão sem upload não emite begin; gravação produtora adiantada com execução worker atrasada mantém
+  uma barreira em cada cmdbuf correto. Sem concorrência artificial para fingir teste da corrida de `Composite`.
+  A sequência que reclama o gate e emite begin→copy deve vir da receita compartilhada; testes com traces
+  literais e mutações de omissão, repetição, posição e rearme no ponto errado. Não basta testar só o booleano.
+- M1: verificar todas as cópias de um lote, offsets de destino diferentes dos de staging, marca posterior à
+  permissão/registro, tick da escrita e independência entre blocos. Preservar preparação por páginas menos
+  faixas GPU e o gancho `blkcmp` primeiro. O contrato de marcas pode ser conservador; os testes não exigem
+  que `Track` deixe de arredondar para blocos de 64 B.
+- **Isolar M2 com H2c**, incluindo caso dirigido e décima família independente. H2a/H2b antigos podem passar
+  só com M1 porque U2 fica em ordem; logo não provariam a presença de M2. Remover M2 deve derrubar H2c com
+  M1 mantido e reset feito só via `ResetFreeBuffers`; remover M1 com M2 mantido deve derrubar H1/H3 ou suas
+  asserções normais de mecanismo. Manter controles negativos de máscaras e os contraexemplos de R1/R2.
+- Corrigir a previsão das mutações: B com destino incluindo `TRANSFER` **não deve derrubar H2c já protegido
+  por M2**. Pode continuar derrubando traces literais de B e os autotestes do detector que a excluem; registrar
+  também os casos que não derruba. Remover a chamada begin da receita não muda, por si só, um autoteste que
+  apenas instancie a descrição da barreira. Separar mutação de emissão, de máscara e do modelo; executar os
+  alvos isoladamente, sem contabilizar falha de compilação ou caso não selecionado como sensibilidade.
+- Retirar as cinco tags apenas quando as asserções normativas passarem e atualizar irmãos/esperados sem
+  consultar o detector. `run.sh` deve tratar **zero tags** como resultado esperado e ainda detectar erro real
+  de build/listagem/execução (a pipeline atual de `grep` sob `set -e` falharia com lista vazia). Recontar casos:
+  cerca de 75 era estimativa anterior ao ajuste do gate, não critério de aceite. Não remover as três tags
+  residuais do `list-diag-harness` nem alterar os contratos de suas 135 provas.
+
+M1 e M2 em commits separados continuam aceitos para atribuição de custo; um estado intermediário não é
+marco para `main` nem conserto completo. Enumerar na entrega arquivos que só compilam no Windows, inclusive
+`vk_scheduler.h/.cpp`, `vk_buffer_cache.cpp`, templates de `buffer_cache.h`/`buffer_cache_base.h` e os pontos de estatísticas
+efetivamente tocados. Rodar o harness próprio nas ordens/sementes previstas, mutações identificadas e o
+list-diag pelos chamadores compartilhados; depois revisão do diff, MSVC/`tests` e A/B FE+Bananza. Não foi
+exigida outra rodada de desenho para estes ajustes delimitados; mudança de mecanismo/escopo volta ao desenho.
