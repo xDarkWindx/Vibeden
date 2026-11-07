@@ -6,7 +6,7 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 ## 0. Cabeçalho
 
 - Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`, depois da revisão `637f0d8` da 5.2 e
-  da decisão do usuário. O commit deste arquivo é o último do `dev`.
+  da decisão do usuário. Ponteiros R1/R2 atualizados pelo revisor após revisar `f997268` (plano 5.18).
 - `main` em `12c3db1` (marco do T4.3 mais as duas correções do CI Linux); o `dev` está à frente só com a L4 e docs.
 
 ## 1. Estado
@@ -18,8 +18,9 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
     confirmados no modelo;
   - T4.3, conserto M1/M2 (`t4-coherence-fix-plan.md` 11): MSVC `tests.exe "[upload-reorder]"` 87 casos em `61c20f6`;
     A/B FE e Bananza alternado sem regressão demonstrada.
-- **Em curso: L4 onda 1** (`l4-policy-design.md` 5). Produção aceita por leitura (5.16); R1/R2 do harness corrigidos
-  (5.15.3), à espera da revisão do delta; Windows: 5.10 validado e A/B de triagem em 5.17.
+- **Em curso: L4 onda 1** (`l4-policy-design.md` 5). Produção aceita por leitura (5.16); **R1 aceito, R2 ainda
+  bloqueado** na revisão do delta (5.18): Catch2 3.8.1 retorna 42 e o classificador espera contagem de asserções.
+  Windows: 5.10 validado e A/B de triagem em 5.17.
 - **CI:** Windows passou em `cdbe9e5` (execução 42391891651). Linux: `ce2bac0` resolveu o Git e falhou no `xvfb-run`;
   `12c3db1` instala o xvfb, execução 42410573825 em andamento quando este handoff foi escrito.
 
@@ -32,10 +33,11 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **R1/R2 da L4 entregues** (codador: `f52a8fa`, `6a8d405`, `5277de0`; `l4-policy-design.md` 5.15.3): D1 com `REQUIRE`
-   antes de indexar; `mutants.py` classifica pelo XML do Catch2 e só conta falha normal de asserção, com oito controles.
-   Relatado: 38 casos/304 asserções nas seis execuções, 35 mutações, 182 derrubadas por asserção. O planejador leu o diff
-   (teste e classificador); não refez a rodada. **Próximo: revisão do delta.**
+1. **R1 aceito; corrigir R2** (revisão em `l4-policy-design.md` 5.18, delta `f52a8fa`/`6a8d405`): D1 termina no
+   REQUIRE sem SIGSEGV nas duas mutações. O executor recusa seus controles CHECK/REQUIRE no Catch2 oficial 3.8.1,
+   que sai com 42, antes de baseline/mutações. Suportar o protocolo real de status, mantendo a rejeição de fatal e
+   exceção; repetir controles e 35 mutações, registrar versão e trazer o delta. Harness independente normal passou
+   (6 × 38 casos/304 asserções, 15 processos + D2); o relato de 182 derrubadas ainda não foi confirmado pelo revisor.
 2. **Usuário:** 5.10 **validado** e A/B de triagem feito (`l4-policy-design.md` 5.17): `Main` +1,0% no tempo por draw,
    FPS igual; repetir um par alternado (`Main` primeiro). Falta `tests.exe "[policy-pure]"` no MSVC. É o marco que libera
    o `main`. Perfil novo do FE em `back-thread-split-plan.md` 3.23; faltam Bananza e Pokopia no mesmo build.

@@ -1025,3 +1025,24 @@ reprodução de travamento executado; não interpretar as hipóteses como defeit
 Pesquisa Lichii: histórico e patches selecionados por mecanismos, comparação estática e checagem documental.
 Nenhum teste do fork ou jogo executado; números de desempenho/sintomas são relatos externos. A capacidade de
 adaptação indicada não é aprovação dos diffs externos nem garantia de boot/renderização no Vibeden.
+
+## 13. Delta R1/R2 da L4 — R1 aceito, R2 ainda bloqueado (2026-11-07)
+
+Revisados `f52a8fa`, `6a8d405` e relato `5277de0`, na árvore `f997268`. Parecer, referências e
+reprodução em `../l4-policy-design.md` **5.18**. Só testes/executor/docs mudam; produção segue aceita.
+
+- R1: cardinalidade fatal antes de indexar; D1 nas cópias `ignore-alias`/`permissive-merge` termina
+  por REQUIRE, sem fatal/exceção; status 42, duas/três expressões falhas respectivamente.
+- R2: Catch2 oficial **v3.8.1** retorna 42 para falha normal, não a contagem. O classificador exige
+  contagem em `mutants.py:124-125`; seus controles CHECK/REQUIRE são recusados. `mutants.sh` sai 2
+  no segundo controle, antes de baseline/mutações; não há rodada válida das 35 nesta revisão.
+- Controles sondados separadamente: 7/9 classificações corretas; as duas falsas asserções normais
+  são recusadas. SIGSEGV sozinho/depois de CHECK, exceção, vazio, sem asserção e ferramenta ausente
+  continuam recusados. Essa falha fecha a execução, mas bloqueia a ferramenta numa versão suportada.
+- Harness normal: seis vezes 38 casos/304 asserções, 15 processos de 15 asserções e D2 com 16,
+  tudo passou em GCC 14.2.0/Catch2 3.8.1; ASan+UBSan incluídos. Dependência ausente no primeiro
+  comando e cmake ausente na preparação não contaram como rodada; ambos preparados localmente.
+
+Sem alteração de produção, Windows, PowerShell, jogo ou A/B. Não repetir list-diag neste delta.
+O marco mantém o teste MSVC e o par alternado de 5.17 pendentes. Corrigir protocolo/status, repetir
+controles e 35 listas, registrar versão real e trazer para revisão do delta.

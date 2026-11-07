@@ -901,3 +901,51 @@ marco:** repetir um par alternado (`Main` primeiro). Se a diferença se repetir,
 `list-diag-design.md` 8.6; nesta janela o `Pai` não o teve, mas fechou pelo mesmo caminho. Não bloqueia.
 
 **Falta para o marco:** R1/R2 (5.16.4) e a revisão do delta; `tests.exe "[policy-pure]"` no MSVC; o par alternado acima.
+
+### 5.18 Revisão do delta R1/R2 (revisor, sobre `f997268`, 2026-11-07)
+
+**Parecer: R1 aceito; R2 permanece bloqueando a validação.** Delta de código revisado: `f52a8fa` e
+`6a8d405`; relato em `5277de0`. Nenhuma mudança de produção. A revisão de produção da 5.16 continua válida;
+o marco ainda depende também de `tests.exe "[policy-pure]"` no MSVC e do par alternado da 5.17.
+
+**R1 confirmado:** o `REQUIRE` em `src/tests/common/policy.cpp:270` interrompe o caso antes do acesso
+`problems[0]`. Reproduzidas em cópias as mutações `ignore-alias` e `permissive-merge`, selecionando só D1:
+respectivamente duas e três expressões falhas, terminando em `REQUIRE`, nenhuma condição fatal/exceção.
+Ambas saem normalmente com **42** no Catch2 3.8.1. Não foi removida cobertura.
+
+**R2 — premissa incorreta sobre o status do Catch2, bloqueante:**
+`tools/policy-harness/mutants.py:103,124-125` assume que o código de saída é a contagem de asserções
+falhas, limitada a 255. No **Catch2 3.8.1 oficial**, `src/catch2/catch_session.cpp` define
+`TestFailureExitCode = 42` e retorna esse valor quando há asserções falhas. Assim, o controle
+`control false CHECK` tem XML completo com uma expressão falsa e um caso falho, mas sai com 42;
+o classificador espera 1 e o recusa. `control false REQUIRE` falha da mesma forma.
+
+Reprodução sem alterar o executor: GCC 14.2.0, Catch2 tag `v3.8.1` compilado da fonte oficial em pasta
+local; executar `sh tools/policy-harness/mutants.sh --controls` com include/lib dessa instalação.
+Resultado: controle de sucesso passa; o segundo controle dá `error`, executor sai **2**, sem conclusão
+válida. A execução completa de `mutants.sh` para no mesmo ponto, **antes do baseline e das 35 mutações**.
+O README exige Catch2 3 sem restringir versão; isso impede usar a ferramenta numa versão suportada,
+embora a falha seja fechada e não aprove crashes indevidamente.
+
+**Ajuste necessário, só no executor/controles:** reconhecer o protocolo real de saída das versões
+suportadas (por versão identificada ou calibração explícita com controles normais), mantendo XML,
+seleção de um caso, expressão falsa e rejeição de fatal/exceção/falha de ferramenta. Não aceitar
+qualquer retorno não zero nem só testar sinal negativo: preservar a recusa de status fatais Windows.
+Cobrir `CHECK` e `REQUIRE` normais com código 42, mais de uma asserção falha, e a variante de contagem
+se ela continuar suportada; testar que status fatal com XML de asserção não vira derrubada.
+Repetir controles e **35 mutações/40 alvos**, reconciliando listas/contagens de 5.15.3 e registrando a
+versão efetiva do Catch2. O relato de 182 terminações normais é do codador; não foi confirmado nesta revisão.
+
+**Verificação independente:** `run.sh` passou: seis execuções puras de **38 casos/304 asserções**
+(`-O2`, ASan+UBSan, ordens declarada e sementes 11/12), **15** cenários reais de **15** asserções e
+captura D2 de **16**. Sondados os nove controles: sucesso e as seis recusas esperadas se comportam
+corretamente; os dois controles de asserção normal são recusados (7/9 corretos no total). As recusas
+incluem SIGSEGV sem asserção e depois de CHECK (−11), exceção (42 mas XML `Exception`), seleção vazia,
+sem asserções e binário ausente. Sem rodada completa de mutações aceita. As duas sondagens D1 acima
+são independentes da classificação defeituosa e não substituem essa rodada.
+
+Os primeiros comandos não compilaram por Catch2 ausente; não contaram como rodada. Dependências
+preparadas em pasta local, sem mudança de produção. Sem MSVC, jogo ou A/B nesta revisão; não foi
+necessário repetir list-diag porque o delta só altera teste/executor. `git diff --check` limpo.
+**Implementação sugerida para o retorno delimitado:** Terra medium/Standard, pela compatibilidade
+entre protocolos; escalar se a versão/status não puder ser distinguida com controles independentes.
