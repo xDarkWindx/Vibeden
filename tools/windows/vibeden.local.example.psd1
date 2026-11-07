@@ -45,5 +45,9 @@
         blkcmp   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
+        # Validation of the start-up held_write_grain line: no statistics, so only the start-up line can say the grain.
+        nostats   = @{ }
+        nostats64 = @{ EDEN_DIRTY_GRAIN = '64' }
+        invalid8  = @{ EDEN_DIRTY_GRAIN = '8' }
     }
 }
