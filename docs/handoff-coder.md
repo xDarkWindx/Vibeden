@@ -9,16 +9,10 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
 
 ## 1. Estado
 
-- **Última entrega: T4.3 implementado** (classe contrato, desenho 11.5 + ajustes 11.5.11), `docs/t4-coherence-fix-plan.md` **11.6**, sobre `55647e4` (o braço `pai` do A/B):
-  - `0122967` **M1** (toda cópia de upload marca o destino depois da permissão e do registro) e `6c4d75a` (casos e mutações de M1);
-  - `33ccbda` **M2** (barreira `TRANSFER → TRANSFER` antes da primeira cópia reordenada de cada `upload_cmdbuf`; gate privado do `Scheduler`, reclamado na lambda do worker, rearmado só em
-    `AllocateWorkerCommandBuffer`) e `00aee78` (casos, H2c, décima família e mutações de M2);
-  - docs (11.6, `history/coder-t43-mutants.md`, README, `AGENTS.md` 6) e este handoff.
-  - Verificado aqui: `upload-reorder-harness` **87 casos**, nenhum `[!shouldfail]`, `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12; **39 mutações**, todas derrubam casos; `list-diag-harness` 135/132/3 nas 10
-    execuções (ele **não** inclui o header alterado).
-  - **Não compila na nuvem:** `vk_scheduler.h/.cpp`, `vk_buffer_cache.cpp`, `buffer_cache/buffer_cache.h` (`UploadEnv::MarkWritten`), `back_thread_stats.h/.cpp`.
-  - **Pendente:** revisão do diff; build Windows (alvo `tests` incluído); A/B `pai` (`55647e4`) / `M1 só` (`6c4d75a`) / `novo` (`00aee78`) em FE e Bananza, duas rodadas por braço antes de aceitar o custo (11.5.8, 11.5.11).
-  - **Abertos (fora do T4.3):** T4.3b/H1-b (`ObtainCPUBuffer`), o resíduo de storage (a origem de M2 é só `TRANSFER`), a corrida do `Composite`/scheduler. O ciclo do command buffer é **modelo** no harness (11.6.5, item 4).
+- **Última entrega: desenho da L4 mínima** (classe contrato, **sem código**), `docs/l4-policy-design.md` **5**, sobre `a032fba`: onda 1 = `held_write_grain` e `held_write_merge`; registro puro em `common/policy.h`,
+  precedência padrão < apelido < `EDEN_POLICY`, todo-ou-nada por entrada, único desvio D1 (apelido estrito da junção), linhas `[Policy]` no `GPU::Start`, testes e mutações, validação no Windows e destino de cada chave.
+  **Próximo passo:** revisão do desenho (perguntas em 5.12); não implementar sem o prompt.
+- **Antes dela: T4.3** implementado e validado (11.6 do plano; `docs/history/coder-t43-mutants.md`); detalhes no plano, não aqui.
 - **Anterior:** o fluxo do `blkcmp` extraído (`44c85cc`, `b3e24a1`) e a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`); falta o build do usuário.
 - **T4.2:** produção aceita (10.7); o harness cobre R1–R3 (10.8). Os cinco `[!shouldfail]` do T4.2 foram retirados no M1: o defeito agora é provado pelas mutações `mark-nothing` e `remove-upload-begin-barrier`.
 
