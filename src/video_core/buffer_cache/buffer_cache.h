@@ -2137,7 +2137,11 @@ struct BufferCache<P>::UploadEnv {
         cache.SynchronizeBuffer(buffer, dest_address, copy_size);
     }
 
-    void ImmediateUpload(Buffer& buffer, u64 offset, std::span<const u8> bytes) {
+    // A member template on purpose: the explicit instantiation of BufferCache (vk_buffer_cache_base.cpp) compiles every
+    // ordinary member of this class, and Vulkan's Buffer has no ImmediateUpload. Only the branch without memory maps for
+    // uploads calls it (OpenGL), as the discarded `if constexpr` did before the extraction.
+    template <class B>
+    void ImmediateUpload(B& buffer, u64 offset, std::span<const u8> bytes) {
         buffer.ImmediateUpload(offset, bytes);
     }
 };
