@@ -109,6 +109,36 @@ constexpr u32 kConcreteAccess = UF::Access::TransferRead | UF::Access::TransferW
 constexpr u32 kKnownAccessMask = kConcreteAccess | UF::Access::MemoryRead | UF::Access::MemoryWrite;
 constexpr u32 kWriteAccess = UF::Access::TransferWrite | Vk::AccessShaderWrite;
 
+/// The stages of the ACCESS scope (memory dependency) of a mask: only the stages named, with the aliases ALL_GRAPHICS and ALL_COMMANDS
+/// expanded. No logical widening: "access scopes do not interact with the logically earlier or later stages" (Vulkan, stage masks).
+/// The widening below is for EXECUTION scopes only.
+u32 AccessScopeStages(u32 mask) {
+    if ((mask & UF::Stage::AllCommands) != 0) {
+        return kConcreteStages;
+    }
+    u32 r = mask & kConcreteStages;
+    if ((mask & UF::Stage::AllGraphics) != 0) {
+        r |= kGraphicsMask;
+    }
+    return r;
+}
+
+/// True when the union of the intervals covers [lo, hi) (R2: several barriers can cover the bytes of one hazard between them).
+bool UnionCovers(std::vector<std::pair<u64, u64>> iv, u64 lo, u64 hi) {
+    std::sort(iv.begin(), iv.end());
+    u64 at = lo;
+    for (const auto& [a, b] : iv) {
+        if (a > at) {
+            break;
+        }
+        at = std::max(at, b);
+        if (at >= hi) {
+            return true;
+        }
+    }
+    return at >= hi;
+}
+
 /// The stages of the FIRST scope of a barrier with this source mask: the stage and the logically earlier ones.
 u32 ExpandSrc(u32 mask) {
     if ((mask & UF::Stage::AllCommands) != 0) {
@@ -164,6 +194,9 @@ void Validate(const Cmd& c) {
         }
         if ((c.b.src_access & ~kKnownAccessMask) != 0 || (c.b.dst_access & ~kKnownAccessMask) != 0) {
             throw Unsupported("barrier: an access mask the harness does not model");
+        }
+        if (c.ranged && (c.bhi <= c.blo || c.bbuffer < 0)) {
+            throw Unsupported("barrier: a buffer barrier with an empty range or no buffer");
         }
         return;
     }
@@ -250,14 +283,16 @@ std::vector<Pair> Analyze(const Queue& q) {
         }
         return seen;
     };
-    const auto mem_range_ok = [](const Cmd& bar, const Cmd& acc, u64 lo, u64 hi) {
-        if (bar.image) {
-            return false; // an image barrier does not make a buffer's writes available
+    // The bytes of [lo, hi) a barrier speaks for: an image barrier none (it makes no buffer write available), a buffer barrier its range
+    // when it names the buffer, a memory barrier all of them.
+    const auto barrier_span = [](const Cmd& bar, const Cmd& acc, u64 lo, u64 hi) {
+        if (bar.image || (bar.ranged && bar.bbuffer != acc.buffer)) {
+            return std::pair<u64, u64>{0, 0};
         }
         if (bar.ranged) {
-            return bar.bbuffer == acc.buffer && bar.blo <= lo && hi <= bar.bhi;
+            return std::pair<u64, u64>{std::max(lo, bar.blo), std::min(hi, bar.bhi)};
         }
-        return true;
+        return std::pair<u64, u64>{lo, hi};
     };
 
     std::vector<Pair> out;
@@ -278,34 +313,50 @@ std::vector<Pair> Analyze(const Queue& q) {
             }
             const bool need_mem = x.write;
             std::vector<size_t> exec_starts;
-            std::vector<size_t> mem_starts;
             for (size_t k = 0; k < nb; ++k) {
                 const Cmd& bar = *L[barriers[k]];
-                if (barriers[k] < i || (ExpandSrc(bar.b.src_stage) & x.stage) == 0) {
-                    continue;
-                }
-                exec_starts.push_back(k);
-                if (AccessCovered(bar.b.src_access, x.access, x.write) && mem_range_ok(bar, x, lo, hi)) {
-                    mem_starts.push_back(k);
+                if (barriers[k] > i && (ExpandSrc(bar.b.src_stage) & x.stage) != 0) {
+                    exec_starts.push_back(k);
                 }
             }
-            const auto ends = [&](const std::vector<bool>& seen, bool memory) {
-                for (size_t k = 0; k < nb; ++k) {
-                    if (!seen[k] || barriers[k] > j) {
+            // Execution: the stages are widened logically, and a chain goes through operations in both scopes.
+            bool exec = false;
+            {
+                const std::vector<bool> seen = reach(exec_starts);
+                for (size_t k = 0; k < nb && !exec; ++k) {
+                    exec = seen[k] && barriers[k] < j && (ExpandDst(L[barriers[k]]->b.dst_stage) & y.stage) != 0;
+                }
+            }
+            // Memory: availability from the access of x through the first barrier of a chain, visibility to the access of y through the
+            // last one, each with the EXPLICIT stage (aliases expanded, nothing widened), the access and the range. The bytes of the hazard
+            // may be covered by several chains between them.
+            std::vector<std::pair<u64, u64>> covered;
+            for (const size_t sk : exec_starts) {
+                const Cmd& bs = *L[barriers[sk]];
+                const auto sspan = barrier_span(bs, x, lo, hi);
+                if (sspan.first >= sspan.second || (AccessScopeStages(bs.b.src_stage) & x.stage) == 0 ||
+                    !AccessCovered(bs.b.src_access, x.access, x.write)) {
+                    continue;
+                }
+                const std::vector<bool> seen = reach({sk});
+                for (size_t ek = 0; ek < nb; ++ek) {
+                    if (!seen[ek] || barriers[ek] > j) {
                         continue;
                     }
-                    const Cmd& bar = *L[barriers[k]];
-                    if ((ExpandDst(bar.b.dst_stage) & y.stage) == 0) {
+                    const Cmd& be = *L[barriers[ek]];
+                    const auto espan = barrier_span(be, y, lo, hi);
+                    if (espan.first >= espan.second || (ExpandDst(be.b.dst_stage) & y.stage) == 0 ||
+                        (AccessScopeStages(be.b.dst_stage) & y.stage) == 0 || !AccessCovered(be.b.dst_access, y.access, y.write)) {
                         continue;
                     }
-                    if (!memory || (AccessCovered(bar.b.dst_access, y.access, y.write) && mem_range_ok(bar, y, lo, hi))) {
-                        return true;
+                    const u64 a = std::max(sspan.first, espan.first);
+                    const u64 b = std::min(sspan.second, espan.second);
+                    if (a < b) {
+                        covered.emplace_back(a, b);
                     }
                 }
-                return false;
-            };
-            const bool exec = ends(reach(exec_starts), false);
-            const bool mem = ends(reach(mem_starts), true);
+            }
+            const bool mem = UnionCovers(covered, lo, hi);
             if (!exec || (need_mem && !mem)) {
                 Pair p{x.op, x.part, y.op, y.part, exec, mem, need_mem};
                 if (std::tie(p.op_b, p.part_b) < std::tie(p.op_a, p.part_a)) {
@@ -465,7 +516,12 @@ struct World {
 
     std::vector<u8> guest = std::vector<u8>(kMemSize, 0);
     std::vector<bool> gpu_mod = std::vector<bool>(kMemSize, false);
-    std::vector<bool> cpu_dirty = std::vector<bool>(kMemSize, false);
+    std::vector<bool> cpu_dirty = std::vector<bool>(kMemSize >> 12, false); // PAGES of 4 KiB, as the real WordManager returns them
+    struct SyncRec {
+        std::vector<std::pair<u64, u64>> parts; // (dst offset in the buffer, size) of each copy
+        u64 total = 0;
+    };
+    std::vector<SyncRec> syncs;
     std::vector<std::vector<u8>> oracle;
 
     std::vector<u8> stream_mem = std::vector<u8>(1 << 20, 0);
@@ -505,9 +561,10 @@ struct World {
     void SetGuest(u64 addr, u64 size, u8 pattern) {
         std::memset(guest.data() + addr, pattern, size);
     }
+    /// A CPU write dirties the 4 KiB pages it touches (MemoryTrackerBase/WordManager, memory_tracker_base.h:141, word_manager.h:70).
     void MarkCpuDirty(u64 addr, u64 size) {
-        for (u64 i = 0; i < size; ++i) {
-            cpu_dirty[addr + i] = true;
+        for (u64 pg = addr >> 12; pg <= (addr + size - 1) >> 12; ++pg) {
+            cpu_dirty[pg] = true;
         }
     }
     void MarkGpuModified(u64 addr, u64 size) {
@@ -745,36 +802,64 @@ struct World {
             }
             throw Unsupported("FindBuffer: no buffer holds the address");
         }
-        /// MODEL of SynchronizeBuffer: the CPU-dirty bytes of the range that the GPU did not modify become copies, which go through
-        /// the REAL MappedUpload sequence.
+        /// MODEL of SynchronizeBuffer (buffer_cache.h:1982-2025), in its two steps:
+        ///  1. ForEachUploadRange (memory_tracker_base.h:141, word_manager.h:70, :164): the dirty PAGES of 4 KiB that the request touches,
+        ///     contiguous pages merged, whole pages even beyond the request; the pages returned are cleared;
+        ///  2. SynchronizeBuffer subtracts the GPU-modified ranges (buffer_cache.h:2006) and uploads what is left.
+        /// The copies go through the REAL MappedUpload sequence.
         void Synchronize(TBuffer& b, u64 addr, u32 size) {
-            std::vector<BufferCopy> copies;
-            u64 total = 0;
-            u64 a = addr;
-            const u64 end = addr + size;
-            while (a < end) {
-                if (!w.cpu_dirty[a] || w.gpu_mod[a]) {
-                    ++a;
+            const u64 req_lo = addr;
+            const u64 req_hi = addr + size;
+            const u64 b_end = b.cpu_addr + b.size;
+            std::vector<std::pair<u64, u64>> ranges; // step 1
+            for (u64 pg = req_lo >> 12; pg <= (req_hi - 1) >> 12; ++pg) {
+                if (!w.cpu_dirty[pg]) {
                     continue;
                 }
-                u64 e = a;
-                while (e < end && w.cpu_dirty[e] && !w.gpu_mod[e]) {
-                    ++e;
+                w.cpu_dirty[pg] = false;
+                const u64 lo = std::max<u64>(b.cpu_addr, pg << 12);
+                const u64 hi = std::min<u64>(b_end, (pg + 1) << 12);
+                if (!ranges.empty() && ranges.back().second == lo) {
+                    ranges.back().second = hi;
+                } else {
+                    ranges.emplace_back(lo, hi);
                 }
-                copies.push_back(BufferCopy{total, a - b.cpu_addr, static_cast<size_t>(e - a)});
-                total += e - a;
-                a = e;
+            }
+            const auto is_gpu = [&](u64 a) { return w.gpu_mod[a]; };
+            std::vector<BufferCopy> copies; // step 2
+            u64 total = 0;
+            const auto add = [&](u64 lo, u64 hi) {
+                if (lo >= hi) {
+                    return;
+                }
+                copies.push_back(BufferCopy{total, lo - b.cpu_addr, static_cast<size_t>(hi - lo)});
+                total += hi - lo;
+            };
+            for (const auto& [lo, hi] : ranges) {
+                u64 start = lo;
+                for (u64 a = lo; a < hi; ++a) {
+                    if (is_gpu(a)) {
+                        add(start, a);
+                        while (a < hi && is_gpu(a)) {
+                            ++a;
+                        }
+                        start = a;
+                        --a;
+                    }
+                }
+                add(start, hi);
             }
             w.trace.push_back("synchronize");
+            World::SyncRec rec;
+            for (const BufferCopy& c : copies) {
+                rec.parts.emplace_back(c.dst_offset, c.size);
+            }
+            rec.total = total;
+            w.syncs.push_back(rec);
             if (copies.empty()) {
                 return;
             }
             UF::RunMappedUpload(*this, b, total, std::span<BufferCopy>(copies));
-            for (const BufferCopy& c : copies) {
-                for (size_t i = 0; i < c.size; ++i) {
-                    w.cpu_dirty[b.cpu_addr + c.dst_offset + i] = false;
-                }
-            }
         }
     };
 
@@ -1100,35 +1185,84 @@ TEST_CASE("upload reorder: disable_buffer_reorder sends everything in order", "[
     CHECK(w.q.subs[0].cb[kUpload].size() == 1); // only the end barrier: no upload copy
 }
 
+using Parts = std::vector<std::pair<u64, u64>>;
+
 TEST_CASE("upload reorder: the staging limit is on the TOTAL of the copies, not on each", "[upload-reorder][t42]") {
-    World w = MakeWorld();
-    w.SetGuest(kBase, 0x3000, kG);
-    w.MarkCpuDirty(kBase + 0x100, 0x800); // two copies of 0x800 each, both <= region_size (0x1000), total 0x1000: fits
-    w.MarkCpuDirty(kBase + 0x1000, 0x800);
-    w.SynchronizeOnly(0, 0, 0x2000);
-    CHECK(w.permissions.back());
-    CHECK(w.paths.back() == "reordered"); // total == region_size: still the stream
-    w.MarkCpuDirty(kBase + 0x2000, 0x800);
-    w.MarkCpuDirty(kBase + 0x2900, 0x900); // 0x800 + 0x900 > region_size, each one below it
-    w.SynchronizeOnly(0, 0x2000, 0x1200);
-    CHECK(w.permissions.back());
-    CHECK(w.paths.back() == "in_order"); // permission true, source not the stream
+    {
+        World w = MakeWorld(); // one dirty page: total == region_size, still the stream
+        w.SetGuest(kBase + 0x1000, 0x1000, kG);
+        w.MarkCpuDirty(kBase + 0x1100, 0x40);
+        w.SynchronizeOnly(0, 0x1100, 0x40);
+        CHECK(w.syncs.back().parts == Parts{{0x1000, 0x1000}});
+        CHECK(w.syncs.back().total == w.region_size);
+        CHECK(w.permissions.back());
+        CHECK(w.paths.back() == "reordered");
+    }
+    {
+        World w = MakeWorld(); // two pages that are not contiguous: each copy fits the region, the total does not
+        w.SetGuest(kBase + 0x1000, 0x1000, kG);
+        w.SetGuest(kBase + 0x3000, 0x1000, kG);
+        w.MarkCpuDirty(kBase + 0x1100, 0x40);
+        w.MarkCpuDirty(kBase + 0x3100, 0x40);
+        w.SynchronizeOnly(0, 0x1000, 0x3000);
+        CHECK(w.syncs.back().parts == Parts{{0x1000, 0x1000}, {0x3000, 0x1000}});
+        CHECK(w.syncs.back().total == 2 * w.region_size);
+        CHECK(w.permissions.back()); // nothing marked
+        CHECK(w.paths.back() == "in_order"); // permission true, source not the stream
+    }
+}
+
+TEST_CASE("upload reorder: the CPU dirtiness is per 4 KiB page and the GPU ranges are subtracted afterwards (SynchronizeBuffer)",
+          "[upload-reorder][t42]") {
+    {
+        World w = MakeWorld(); // R dirty, N (GPU-modified) in the same page: the page minus N, not the bytes of R
+        w.MarkCpuDirty(kBase + kR, kRSize);
+        w.SynchronizeOnly(0, kR, kRSize);
+        CHECK(w.syncs.back().parts == Parts{{0, 0x800}, {0x900, 0x700}});
+        CHECK(w.syncs.back().total == 0xF00);
+        w.MarkGpuModified(kBase + 0x2000, 0x40); // and the clear is by page too: the page is clean now
+        w.SynchronizeOnly(0, 0x600, 0x40);
+        CHECK(w.syncs.back().parts.empty());
+    }
+    {
+        World w = MakeWorld(); // the request is a few bytes, the range returned is the whole page, beyond the request
+        w.MarkCpuDirty(kBase + 0x1100, 0x80);
+        w.SynchronizeOnly(0, 0x1100, 0x100);
+        CHECK(w.syncs.back().parts == Parts{{0x1000, 0x1000}});
+    }
+    {
+        World w = MakeWorld(); // contiguous dirty pages are one range
+        w.MarkCpuDirty(kBase + 0x1100, 0x10);
+        w.MarkCpuDirty(kBase + 0x2100, 0x10);
+        w.SynchronizeOnly(0, 0x1000, 0x2000);
+        CHECK(w.syncs.back().parts == Parts{{0x1000, 0x2000}});
+    }
+    {
+        World w = MakeWorld(); // two dirty pages, the first with N: 0x1f00 as the reviewer measured, above region_size
+        w.MarkCpuDirty(kBase + 0x100, 0x10);
+        w.MarkCpuDirty(kBase + 0x1100, 0x10);
+        w.SynchronizeOnly(0, 0, 0x2000);
+        CHECK(w.syncs.back().parts == Parts{{0, 0x800}, {0x900, 0x1700}});
+        CHECK(w.syncs.back().total == 0x1F00);
+        CHECK(w.syncs.back().total > w.region_size);
+        CHECK(w.paths.back() == "in_order");
+    }
 }
 
 TEST_CASE("upload reorder: the staging offset of a mapped upload is applied to every copy", "[upload-reorder][t42]") {
     World w = MakeWorld();
-    w.SetGuest(kBase + 0x100, 0x40, 0x21);
-    w.SetGuest(kBase + 0x400, 0x40, 0x22);
-    w.MarkCpuDirty(kBase + 0x100, 0x40);
-    w.SynchronizeOnly(0, 0x100, 0x40); // stream offset 0
-    w.MarkCpuDirty(kBase + 0x400, 0x40);
-    w.SynchronizeOnly(0, 0x400, 0x40); // stream offset > 0: the bytes come from there
+    w.SetGuest(kBase + 0x1000, 0x1000, 0x21);
+    w.SetGuest(kBase + 0x2000, 0x1000, 0x22);
+    w.MarkCpuDirty(kBase + 0x1100, 0x40);
+    w.SynchronizeOnly(0, 0x1100, 0x40); // stream offset 0
+    w.MarkCpuDirty(kBase + 0x2400, 0x40);
+    w.SynchronizeOnly(0, 0x2400, 0x40); // stream offset > 0: the bytes come from there
     REQUIRE(w.paths.size() == 2);
     w.Flush();
     const RunResult r = w.Execute();
-    CHECK(w.ExecAt(r, 0, 0x100) == 0x21);
-    CHECK(w.ExecAt(r, 0, 0x400) == 0x22);
-    CHECK(w.BytesEqualOracle(r, 0, 0, 0x800));
+    CHECK(w.ExecAt(r, 0, 0x1100) == 0x21);
+    CHECK(w.ExecAt(r, 0, 0x2400) == 0x22);
+    CHECK(w.BytesEqualOracle(r, 0, 0, 0x3000));
 }
 
 TEST_CASE("upload reorder: the order of the calls of InlineMemory is the diagnostic first, then the subtraction, then the synchronization",
@@ -1178,6 +1312,14 @@ Cmd Bar(BarrierDesc b) {
     Cmd c;
     c.kind = Kind::Barrier;
     c.b = b;
+    return c;
+}
+Cmd BufBar(BarrierDesc b, int buffer, u64 lo, u64 hi) {
+    Cmd c = Bar(b);
+    c.ranged = true;
+    c.bbuffer = buffer;
+    c.blo = lo;
+    c.bhi = hi;
     return c;
 }
 Sub& S(Queue& q) {
@@ -1374,6 +1516,192 @@ TEST_CASE("detector: logical stages, a source fragment stage covers earlier vert
     CHECK(Hand::Go(q2).size() == 1);
 }
 
+// ---- R1: the scope of MEMORY is the explicit stages (aliases expanded); only EXECUTION widens logically. Both counter-examples of the
+// review (history/reviewer-2026-11.md 3) are the first two cases; the others are positive and negative controls at both ends.
+
+TEST_CASE("detector R1: a write at the vertex stage is not made available by a barrier whose source is only the fragment stage",
+          "[upload-reorder][detector]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::VertexShader, 0, 64),
+                            Hand::Bar(BarrierDesc{UF::Stage::FragmentShader, UF::Access::MemoryWrite, UF::Stage::Transfer, UF::Access::TransferWrite}),
+                            Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+    const auto p = Hand::Go(q);
+    REQUIRE(p.size() == 1);
+    CHECK(Idents(p) == I({{0, 0, 1, 0}}));
+    CHECK(p[0].exec); // the execution scope widens to the earlier stage
+    CHECK_FALSE(p[0].mem); // the access scope does not
+}
+
+TEST_CASE("detector R1: a barrier whose destination is only the vertex stage does not make the write visible to a fragment read",
+          "[upload-reorder][detector]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64),
+                            Hand::Bar(BarrierDesc{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::VertexShader, Vk::AccessShaderRead}),
+                            Hand::Read(1, UF::Stage::FragmentShader, 0, 64)};
+    const auto p = Hand::Go(q);
+    REQUIRE(p.size() == 1);
+    CHECK(Idents(p) == I({{0, 0, 1, 0}}));
+    CHECK(p[0].exec);
+    CHECK_FALSE(p[0].mem);
+}
+
+TEST_CASE("detector R1: the same stage named explicitly at the source, or by ALL_GRAPHICS or ALL_COMMANDS, makes the write available",
+          "[upload-reorder][detector]") {
+    for (const u32 src : {UF::Stage::VertexShader, UF::Stage::AllGraphics, UF::Stage::AllCommands}) {
+        Queue q;
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::VertexShader, 0, 64),
+                                Hand::Bar(BarrierDesc{src, UF::Access::MemoryWrite, UF::Stage::Transfer, UF::Access::TransferWrite}),
+                                Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+        INFO("source stage mask " << src);
+        CHECK(Hand::Go(q).empty());
+    }
+}
+
+TEST_CASE("detector R1: the same stage named explicitly at the destination, or by ALL_GRAPHICS or ALL_COMMANDS, makes the write visible",
+          "[upload-reorder][detector]") {
+    for (const u32 dst : {UF::Stage::FragmentShader, UF::Stage::AllGraphics, UF::Stage::AllCommands}) {
+        Queue q;
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64),
+                                Hand::Bar(BarrierDesc{UF::Stage::Transfer, UF::Access::TransferWrite, dst, Vk::AccessShaderRead}),
+                                Hand::Read(1, UF::Stage::FragmentShader, 0, 64)};
+        INFO("destination stage mask " << dst);
+        CHECK(Hand::Go(q).empty());
+    }
+}
+
+TEST_CASE("detector R1: a compute stage in the source does not make a fragment write available (no alias reaches it)", "[upload-reorder][detector]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::FragmentShader, 0, 64),
+                            Hand::Bar(BarrierDesc{UF::Stage::ComputeShader, UF::Access::MemoryWrite, UF::Stage::Transfer, UF::Access::TransferWrite}),
+                            Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+    const auto p = Hand::Go(q);
+    REQUIRE(p.size() == 1);
+    CHECK_FALSE(p[0].exec); // compute is not logically earlier than fragment
+    CHECK_FALSE(p[0].mem);
+}
+
+TEST_CASE("detector R1: WAR with only the logical widening of the execution scope is accepted at both ends", "[upload-reorder][detector]") {
+    {
+        Queue q; // source: the barrier names fragment, the read happened at vertex
+        Hand::S(q).cb[kMain] = {Hand::Read(0, UF::Stage::VertexShader, 0, 64),
+                                Hand::Bar(BarrierDesc{UF::Stage::FragmentShader, 0, UF::Stage::Transfer, 0}),
+                                Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+        CHECK(Hand::Go(q).empty());
+    }
+    {
+        Queue q; // destination: the barrier names vertex, the write happens at fragment
+        Hand::S(q).cb[kMain] = {Hand::Read(0, UF::Stage::Transfer, 0, 64),
+                                Hand::Bar(BarrierDesc{UF::Stage::Transfer, 0, UF::Stage::VertexShader, 0}),
+                                Hand::Write(1, UF::Stage::FragmentShader, 0, 64)};
+        CHECK(Hand::Go(q).empty());
+    }
+}
+
+TEST_CASE("detector R1: the access and the range are checked at BOTH ends of the memory dependency", "[upload-reorder][detector]") {
+    {
+        Queue q; // the destination access does not cover a write
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64),
+                                Hand::Bar(BarrierDesc{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead}),
+                                Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+        const auto p = Hand::Go(q);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0].exec);
+        CHECK_FALSE(p[0].mem);
+    }
+    {
+        Queue q; // a chain: the first barrier covers the range of the source access, the last one does not cover the destination's
+        const BarrierDesc d1{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::ComputeShader, UF::Access::MemoryRead | UF::Access::MemoryWrite};
+        const BarrierDesc d2{UF::Stage::ComputeShader, UF::Access::MemoryWrite, UF::Stage::Transfer, UF::Access::TransferWrite};
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(d1, 0, 0, 64),
+                                Hand::Write(9, UF::Stage::ComputeShader, 0, 8, 1), Hand::BufBar(d2, 0, 64, 128),
+                                Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+        const auto p = Hand::Go(q);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0].exec);
+        CHECK_FALSE(p[0].mem);
+    }
+    {
+        Queue q; // the same chain with the end barrier on the right range: ordered
+        const BarrierDesc d1{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::ComputeShader, UF::Access::MemoryRead | UF::Access::MemoryWrite};
+        const BarrierDesc d2{UF::Stage::ComputeShader, UF::Access::MemoryWrite, UF::Stage::Transfer, UF::Access::TransferWrite};
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(d1, 0, 0, 64),
+                                Hand::Write(9, UF::Stage::ComputeShader, 0, 8, 1), Hand::BufBar(d2, 0, 0, 64),
+                                Hand::Write(1, UF::Stage::Transfer, 0, 64)};
+        CHECK(Hand::Go(q).empty());
+    }
+    {
+        Queue q; // a chain whose last barrier names the vertex stage: a fragment read is not visible through it
+        const BarrierDesc d1{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::ComputeShader, UF::Access::MemoryRead | UF::Access::MemoryWrite};
+        const BarrierDesc d2{UF::Stage::ComputeShader, UF::Access::MemoryWrite, UF::Stage::VertexShader, Vk::AccessShaderRead};
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::Bar(d1), Hand::Write(9, UF::Stage::ComputeShader, 0, 8, 1),
+                                Hand::Bar(d2), Hand::Read(1, UF::Stage::FragmentShader, 0, 64)};
+        const auto p = Hand::Go(q);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0].exec);
+        CHECK_FALSE(p[0].mem);
+    }
+}
+
+// ---- R2: the bytes of a hazard may be covered by SEVERAL barriers between them; the union of their ranges is what counts.
+
+TEST_CASE("detector R2: two buffer barriers that cover the two halves of a 64-byte hazard between them synchronize it", "[upload-reorder][detector]") {
+    const BarrierDesc b{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead};
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 0, 32), Hand::BufBar(b, 0, 32, 64),
+                            Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+    CHECK(Hand::Go(q).empty());
+}
+
+TEST_CASE("detector R2: a gap of one byte between the barriers leaves a hazard without memory dependency", "[upload-reorder][detector]") {
+    const BarrierDesc b{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead};
+    {
+        Queue q;
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 0, 32), Hand::BufBar(b, 0, 33, 64),
+                                Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+        const auto p = Hand::Go(q);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0].exec);
+        CHECK_FALSE(p[0].mem);
+    }
+    {
+        Queue q; // overlapping ranges are fine
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 0, 40), Hand::BufBar(b, 0, 24, 64),
+                                Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+        CHECK(Hand::Go(q).empty());
+    }
+}
+
+TEST_CASE("detector R2: only the bytes the two accesses share must be covered", "[upload-reorder][detector]") {
+    const BarrierDesc b{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead};
+    Queue q; // the write is [0,64), the read [32,96): the shared bytes are [32,64)
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 32, 48), Hand::BufBar(b, 0, 48, 64),
+                            Hand::Read(1, UF::Stage::Transfer, 32, 96)};
+    CHECK(Hand::Go(q).empty());
+}
+
+TEST_CASE("detector R2: a memory barrier covers all bytes, a buffer barrier of another buffer none, and an empty range is rejected", "[upload-reorder][detector]") {
+    const BarrierDesc b{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead};
+    {
+        Queue q; // half of the bytes by a buffer barrier, the rest by a global memory barrier
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 0, 16), Hand::Bar(b),
+                                Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+        CHECK(Hand::Go(q).empty());
+    }
+    {
+        Queue q; // [32,64) comes from a barrier on ANOTHER buffer
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 0, 32), Hand::BufBar(b, 1, 32, 64),
+                                Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+        const auto p = Hand::Go(q);
+        REQUIRE(p.size() == 1);
+        CHECK_FALSE(p[0].mem);
+    }
+    {
+        Queue q;
+        Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0, 64), Hand::BufBar(b, 0, 32, 32), Hand::Read(1, UF::Stage::Transfer, 0, 64)};
+        CHECK_THROWS_AS(Hand::Go(q), Unsupported);
+    }
+}
+
 TEST_CASE("detector: unsupported input is rejected, not accepted as ordered", "[upload-reorder][detector]") {
     {
         Queue q;
@@ -1439,15 +1767,21 @@ Ident Id(int a, int pa, int b, int pb) {
 /// A first synchronization whose total exceeds the staging region: [R] plus a far range D2 (a bind-less Synchronize: ObtainCPUBuffer's
 /// pattern). Source of the write: not the stream buffer, so it goes in order although nothing was marked (H1, size-driven).
 void BigSync(World& w, const Params& p) {
-    w.SetGuest(kBase + p.off, p.size, p.g);
-    w.MarkCpuDirty(kBase + p.off, p.size);
-    const u64 d2 = w.region_size - p.size + 0x80;
-    w.SetGuest(kBase + 0x2000, d2, p.g);
-    w.MarkCpuDirty(kBase + 0x2000, d2);
-    REQUIRE(p.size + d2 > w.region_size);
-    REQUIRE(p.size <= w.region_size);
-    REQUIRE(d2 <= w.region_size);
+    w.SetGuest(kBase, 0x1000, p.g);          // page 0: R, and N inside the same page
+    w.SetGuest(kBase + 0x2000, 0x1000, p.g); // page 2
+    w.MarkCpuDirty(kBase + p.off, p.size);   // the CPU dirtied R: its whole page is dirty
+    w.MarkCpuDirty(kBase + 0x2000, 0x10);    // and one far page
+    const size_t before = w.syncs.size();
     w.SynchronizeOnly(0, 0, 0x3000);
+    REQUIRE(w.syncs.size() == before + 1);
+    // pages, then N subtracted: the copy that covers R is part 0
+    REQUIRE(w.syncs.back().parts == Parts{{0, 0x800}, {0x900, 0x700}, {0x2000, 0x1000}});
+    REQUIRE(w.syncs.back().total == 0x1F00);
+    REQUIRE(w.syncs.back().total > w.region_size);
+    for (const auto& part : w.syncs.back().parts) {
+        REQUIRE(part.second <= w.region_size);
+    }
+    REQUIRE(p.off + p.size <= 0x800);
 }
 
 void RequirePrecondUnmarked(const World& w, const Params& p) {
@@ -1652,11 +1986,15 @@ Ops BuildH2bUploadToLater(World& w, const Params& p) {
 Ops BuildH3Single(World& w, const Params& p) {
     const int base = w.next_op;
     [[maybe_unused]] const size_t pb = w.permissions.size();
-    const u64 dirty = std::max<u64>(p.size / 2, 4) & ~u64{3};
-    w.SetGuest(kBase + p.off, dirty, p.g);
-    w.MarkCpuDirty(kBase + p.off, dirty);
+    w.SetGuest(kBase, 0x1000, p.g);
+    w.MarkCpuDirty(kBase + p.off, 4); // a CPU write of a few bytes dirties the page
     RequirePrecondUnmarked(w, p);
+    const size_t sb = w.syncs.size();
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
+    // the synchronization of the call uploads the page minus N, which overlaps the payload (part 0); after the subtraction of R
+    REQUIRE(w.syncs.size() == sb + 1);
+    REQUIRE(w.syncs.back().parts == Parts{{0, 0x800}, {0x900, 0x700}});
+    REQUIRE(p.off + p.size <= 0x800);
     REQUIRE(w.permissions.size() == pb + 2); // the synchronization's upload, then the payload
     REQUIRE(w.permissions[pb]);
     REQUIRE(w.permissions[pb + 1]);
@@ -1861,7 +2199,7 @@ TEST_CASE("upload reorder: H3 sibling, one InlineMemory call puts two overlappin
     REQUIRE(pairs.size() == 1);
     CHECK(Idents(pairs) == o.expect);
     CHECK_FALSE(pairs[0].exec);
-    CHECK(w.q.subs[0].cb[kUpload].size() == 3); // the two copies and the end barrier
+    CHECK(w.q.subs[0].cb[kUpload].size() == 4); // the two copies of the synchronization, the payload and the end barrier
     const RunResult r = w.Execute();
     CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size)); // serial: the payload is the last one
     CHECK(w.ExecAt(r, 0, p.off) == p.p2);
@@ -1907,18 +2245,23 @@ u64 EnvU64(const char* name, u64 fallback) {
 }
 
 /// Reads and uploads on a SECOND buffer, on fresh disjoint ranges: they add accesses and no barrier that could close a gap, and no hazard.
-void Noise(World& w, std::mt19937_64& rng, int buf, u64& next) {
+/// Returns the number of uploads it really emitted (the filter of InlineMemory needs a GPU-modified byte in the page).
+int Noise(World& w, std::mt19937_64& rng, int buf, u64& next) {
     const int kind = static_cast<int>(rng() % 3);
     const u64 len = 0x40 * (1 + rng() % 3);
     if (next + len > 0x1800) {
-        return;
+        return 0;
     }
+    int uploads = 0;
     if (kind == 0) {
         w.Use(buf, next, len);
     } else if (kind == 1) {
-        w.InlineMemory(w.buffers[static_cast<size_t>(buf)].cpu_addr + next, len, static_cast<u8>(0x10 + rng() % 0x60));
+        const bool done = w.InlineMemory(w.buffers[static_cast<size_t>(buf)].cpu_addr + next, len, static_cast<u8>(0x10 + rng() % 0x60));
+        REQUIRE(done); // a noise upload that the filter rejected would be no variation at all
+        uploads = 1;
     }
     next += len + 0x40;
+    return uploads;
 }
 
 TEST_CASE("upload reorder: random by families against the enumerated pairs and the program-order oracle", "[upload-reorder][random]") {
@@ -1926,6 +2269,7 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
     const u64 iters = EnvU64("UPLOAD_REORDER_ITERS", 300);
     std::mt19937_64 rng(seed);
     std::array<int, 9> seen{};
+    int noise_uploads = 0;
     for (u64 it = 0; it < iters; ++it) {
         INFO("seed " << seed << " iteration " << it);
         World w = MakeWorld();
@@ -1936,10 +2280,11 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
         p.p2 = static_cast<u8>(0x51 + rng() % 0x30);
         p.g = static_cast<u8>(0x91 + rng() % 0x30);
         const int other = w.AddBuffer(kBase + 0x10000, 0x2000, false);
-        w.MarkGpuModified(kBase + 0x10000 + 0x1900, 0x100);
+        w.MarkGpuModified(kBase + 0x10000 + 0x1900, 0x100); // page 1 of the noise buffer
+        w.MarkGpuModified(kBase + 0x10000 + 0x900, 0x100);  // page 0, where the noise starts
         u64 next = 0x100;
         if (rng() % 2 == 0) {
-            Noise(w, rng, other, next); // before the family: touches buffer 1 only
+            noise_uploads += Noise(w, rng, other, next); // before the family: touches buffer 1 only
         }
         const int family = static_cast<int>(rng() % 9);
         ++seen[static_cast<size_t>(family)];
@@ -1985,6 +2330,16 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
         CHECK(Idents(pairs).size() == o.expect.size());
         CHECK(Idents(pairs) == std::vector<Ident>(o.expect.begin(), o.expect.end()));
         const RunResult r = w.Execute();
+        // every draw read what the program order says it read (the snapshot taken by Use), by identity
+        for (const Sub& sub : w.q.subs) {
+            for (const auto& cbuf : sub.cb) {
+                for (const Cmd& c : cbuf) {
+                    if (c.kind == Kind::Use) {
+                        CHECK(r.reads.at(c.op) == c.payload);
+                    }
+                }
+            }
+        }
         const bool equal = w.BytesEqualOracle(r, 0, p.off, p.off + p.size);
         CHECK(equal == !inversion);
         if (rng() % 2 == 0) {
@@ -1994,6 +2349,9 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
     }
     for (int f = 0; f < 9; ++f) {
         CHECK(seen[static_cast<size_t>(f)] > 0);
+    }
+    if (iters >= 100) {
+        CHECK(noise_uploads > 0); // the noise really emitted uploads
     }
 }
 
