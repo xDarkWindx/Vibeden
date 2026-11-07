@@ -74,6 +74,15 @@ function Get-TreeDir($cfg, $tree) {
     return $cfg.Source
 }
 
+# What the build really used, read from its CMake cache (the config file may have changed since).
+function Get-CacheValue($build, $name) {
+    $cache = Join-Path $build 'CMakeCache.txt'
+    if (-not (Test-Path $cache)) { return '(no CMakeCache.txt)' }
+    $line = Select-String -Path $cache -Pattern "^$name(:[A-Z]+)?=" | Select-Object -First 1
+    if (-not $line) { return '(not set)' }
+    return ($line.Line -split '=', 2)[1]
+}
+
 function Get-DeployedName($cfg, $tree) {
     if ($tree -eq 'Pai') { return "$($cfg.ExeBase)-pai" }
     return $cfg.ExeBase
@@ -113,6 +122,13 @@ function Invoke-Configure($cfg, $tree) {
         Write-Host "Fresh: removing the CMake cache of $build" -ForegroundColor Yellow
         Remove-Item (Join-Path $build 'CMakeCache.txt') -Force
         if (Test-Path (Join-Path $build 'CMakeFiles')) { Remove-Item (Join-Path $build 'CMakeFiles') -Recurse -Force }
+    }
+    # The project sets its MSVC options only for Release (src/CMakeLists.txt): another type keeps CMake's defaults
+    # (RelWithDebInfo: /Ob1, less inlining), so its executable is slower and cannot be compared with a Release arm,
+    # even with Release's linker flags copied over. For a profiler, keep Release and add
+    # -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded (see vibeden.local.example.psd1).
+    if ($cfg.BuildType -ne 'Release') {
+        Write-Host "WARNING: BuildType is '$($cfg.BuildType)', not Release: slower code, not comparable with a Release build." -ForegroundColor Yellow
     }
     $cmakeArgs = @('-S', $dir, '-B', $build, '-G', $cfg.Generator, "-DCMAKE_BUILD_TYPE=$($cfg.BuildType)")
     if ($cfg.CMakeArgs) { $cmakeArgs += $cfg.CMakeArgs }
@@ -181,7 +197,8 @@ function Invoke-Deploy($cfg, $tree) {
         "Subject:   $($git.Subject)"
         "Built:     $((Get-Item $gui).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))"
         "Deployed:  $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) as $name.exe"
-        "BuildType: $($cfg.BuildType)"
+        "BuildType: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_BUILD_TYPE')"
+        "DebugInfo: $(Get-CacheValue (Join-Path $dir $cfg.BuildDir) 'CMAKE_MSVC_DEBUG_INFORMATION_FORMAT')"
     ) | Set-Content $infoFile -Encoding UTF8
     Write-Host "Deployed $tree ($($git.Short)) as $install\$name.exe" -ForegroundColor Green
 }
@@ -232,16 +249,29 @@ function Invoke-Run($cfg, $tree, $profileName) {
 }
 
 function Save-RunLog($cfg, $tree, $profileName, $log) {
-    $dir = Get-TreeDir $cfg $tree
-    $git = Get-GitInfo $dir
+    # The deployed build, from its BUILD-INFO: the tree may be on another commit by now.
+    $name = Get-DeployedName $cfg $tree
+    $infoFile = Join-Path $cfg.Install "BUILD-INFO-$name.txt"
+    $info = @()
+    $short = 'unknown'
+    if (Test-Path $infoFile) {
+        $info = @(Get-Content $infoFile)
+        $commitLine = $info | Where-Object { $_ -like 'Commit:*' } | Select-Object -First 1
+        if ($commitLine) {
+            $sha = (($commitLine -replace '^Commit:\s*', '') -split '\s')[0]
+            if ($sha.Length -ge 7) { $short = $sha.Substring(0, 7) }
+        }
+    }
     $out = Join-Path $cfg.Install 'logs'
     New-Item -ItemType Directory -Force $out | Out-Null
     $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
-    $file = Join-Path $out "${stamp}_${tree}_${profileName}_$($git.Short).txt"
+    $file = Join-Path $out "${stamp}_${tree}_${profileName}_${short}.txt"
     Copy-Item $log $file
     # A header the planner reads first: which build and which variables this log really is.
     $vars = $cfg.Profiles[$profileName]
-    $header = @("# Vibeden run: tree=$tree commit=$($git.Commit) profile=$profileName")
+    $header = @("# Vibeden run: tree=$tree exe=$name.exe profile=$profileName")
+    if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
+    else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
     $header += '#'
     Set-Content "$file.info" ($header -join "`r`n") -Encoding UTF8
