@@ -1,0 +1,28 @@
+# Harness da L4 (onda 1)
+
+Roda os mesmos arquivos Catch2 do alvo integrado `tests`: `common/policy.cpp` e
+`policy_session_peer.cpp`. A máquina, a folha e o registro são os headers reais.
+O oráculo `policy_legacy_l4.h` é a cópia congelada de `e4b5fd4`, só para equivalência.
+Precisa de C++20, Catch2 3 e Python 3.
+
+```sh
+sh tools/policy-harness/run.sh
+sh tools/policy-harness/mutants.sh             # todos, cada caso sozinho
+sh tools/policy-harness/mutants.sh ignore-policy
+```
+
+`POLICY_OUT` e `POLICY_MUTANTS_OUT` escolhem pastas de saída; `CXX` escolhe o compilador.
+`run.sh` apaga os binários antes de compilar `-O2` e ASan+UBSan e roda a bateria pura
+em ordem declarada e aleatória (11 e 12) nos dois builds. `scenarios.py` limpa
+`EDEN_POLICY`, ambos os aliases e todos os `POLICY_EXPECT_*` antes de cada processo;
+os cenários reais e a captura D2 nunca dividem processo. Confere seleção e contagem.
+
+O mutador exige uma alteração aplicada, compilação, seleção de um caso e falha de
+asserção. Falha de build, sobrevivência ou seleção vazia encerra com erro. O controle
+sem mutação também roda cada caso sozinho. Logs individuais e `results.json` ficam
+na pasta do mutador, com todos os casos que derrubam cada mutação.
+
+No Windows: configurar com `YUZU_TESTS=ON`, compilar o alvo `tests` e executar
+`tests.exe "[policy-pure]"`. Com Python disponível, `python tools/policy-harness/scenarios.py
+<caminho/para/tests.exe>` também executa os processos isolados com ambiente literal.
+Não rodar `[policy-capture]` junto com outra seleção que já acessou `Session()`.

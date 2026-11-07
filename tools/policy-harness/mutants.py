@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutate copies; compile each; run every target alone; reject survivors and empty selections."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from scenarios import clean_env, run
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = Path(os.environ.get("POLICY_MUTANTS_OUT", "/tmp/policy-mutants"))
+MACHINE = "common/policy.h"
+REGISTRY = "core/policy_registry.h"
+LEAF = "core/held_write_policy.h"
+
+# Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
+MUTATIONS = [
+    ("alias-over-policy", MACHINE, r"candidate\[i\]\.mode = m;", "candidate[i].mode = candidate[i].alias_valid ? result.selected[i].mode : m;"),
+    ("default-over-alias", MACHINE, r"selected\.mode = \*mode;", "selected.mode = entry.default_mode;"),
+    ("ignore-policy", MACHINE, r'result\.policy_raw = read\("EDEN_POLICY"\);', 'result.policy_raw = std::nullopt;'),
+    ("ignore-alias", MACHINE, r'selected\.alias_raw = read\(entry.alias\);', 'selected.alias_raw = read("__IGNORED_ALIAS__");'),
+    ("accept-unknown-name", MACHINE, r'errors.push_back\("unknown policy.*?\);', '(void)known;'),
+    ("accept-unknown-mode", MACHINE, r'errors.push_back\("unknown mode.*?\);', '(void)mode;'),
+    ("accept-repeated-name", MACHINE, r'errors.push_back\("repeated policy.*?\);', '(void)seen;'),
+    ("accept-empty-item", MACHINE, r'errors.emplace_back\(\s*"empty item.*?\);', '(void)item;'),
+    ("accept-trailing-comma", MACHINE, r'start <= raw.size\(\)', 'start < raw.size()'),
+    ("accept-missing-equal", MACHINE, r'errors.push_back\("item.*?lacks.*?\);', '(void)item;'),
+    ("partial-transaction", MACHINE, r'if \(!errors.empty\(\)\) \{\n        result.problems', 'if (!errors.empty()) {\n        result.selected = candidate;\n        result.problems'),
+    ("bad-alias-resets-others", MACHINE, r'if \(!mode \|\| !constraints.empty\(\)\) \{', 'if (!mode || !constraints.empty()) {\n            for (size_t j = 0; j < entries.size(); ++j) { result.selected[j].mode = entries[j].default_mode; }'),
+    ("ignore-requires", MACHINE, r'const auto constraints = ConstraintErrors\(entries, candidate\);', 'const std::vector<std::string> constraints;', 2),
+    ("eager-requires", MACHINE, r'candidate\[i\]\.origin = Origin::Policy;', 'candidate[i].origin = Origin::Policy;\n                    const auto early = ConstraintErrors(entries, candidate);\n                    errors.insert(errors.end(), early.begin(), early.end());'),
+    ("metadata-accept-invalid-defaults", MACHINE, r'errors = ConstraintErrors\(entries, defaults\);', 'errors.clear();'),
+    ("ignore-Settings-at-start", REGISTRY, r'settings.gpu_accuracy', 'std::string{"High"}'),
+    ("ignore-boundary", MACHINE, r'e.boundary != Boundary::Process', 'false'),
+    ("grain-default-64", REGISTRY, r'kGrainModes,\s*0,', 'kGrainModes,\n     1,'),
+    ("merge-default-off", REGISTRY, r'kMergeModes,\s*0,', 'kMergeModes,\n     1,'),
+    ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
+    ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
+    ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
+    ("session-private-per-TU", REGISTRY, r'\[\[nodiscard\]\] inline const Snapshot& Session\(\)', '[[nodiscard]] static const Snapshot& Session()'),
+    ("wrong-effective-origin", MACHINE, r'Origin::Policy\s*\? "EDEN_POLICY"', 'Origin::Policy ? "default"'),
+    ("wrong-classification", REGISTRY, r'"grain-4", "experimental"', '"grain-4", "compat"'),
+    ("missing-mitigation-note", REGISTRY, r'HeldWriteGrainMitigationNote\(DirtyGrain::B4\)', '""'),
+    ("error-as-info", MACHINE, r'\{Level::Error, "\[Policy\] EDEN_POLICY=', '{Level::Info, "[Policy] EDEN_POLICY='),
+    ("omit-observed-variable", REGISTRY, r'"EDEN_FLUSH_DRAWS",', '"EDEN_OMITTED_FLUSH_DRAWS",'),
+    ("change-legacy-line", LEAF, r'held_write_grain = ', 'held_write_grain: ', 4),
+    ("alias-announced-as-policy", MACHINE, r'Origin::Alias \? std::string\{entry.alias\}', 'Origin::Alias ? std::string{"EDEN_POLICY"}'),
+    ("hide-rejected-alias-error", REGISTRY, r'lines = snapshot.resolution.problems;', 'lines;'),
+]
+
+
+def compile_binary(directory):
+    binary = directory / "ph"
+    binary.unlink(missing_ok=True)
+    command = [os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1",
+               "-I", str(directory), "-I", str(ROOT / "tools/list-diag-harness/stub"), "-I", str(ROOT / "src"),
+               str(ROOT / "src/tests/common/policy.cpp"), str(ROOT / "src/tests/common/policy_session_peer.cpp"),
+               "-lCatch2Main", "-lCatch2", "-o", str(binary)]
+    with (directory / "build.log").open("w") as log:
+        subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
+    return binary
+
+
+def targets(binary):
+    listing = subprocess.run([str(binary), "[policy-pure]", "--list-tests", "--verbosity", "quiet"],
+                             check=True, text=True, stdout=subprocess.PIPE).stdout.strip().splitlines()
+    if not listing or any(not name.startswith("policy") for name in listing):
+        raise RuntimeError("invalid pure test listing")
+    result = [(name, name.replace(",", r"\,"), {}) for name in listing]
+    result += [
+        ("real Policy grain64 + merge off", "[policy-e2e]", {
+            "EDEN_POLICY": "held_write_grain=legacy-64,held_write_merge=off",
+            "POLICY_EXPECT_GRAIN": "64", "POLICY_EXPECT_MERGE": "0", "POLICY_EXPECT_ORIGIN": "3", "POLICY_EXPECT_ERRORS": "0"}),
+        ("shared capture / D2 / two TUs", "[policy-capture]", {"EDEN_DIRTY_GRAIN": "64"}),
+    ]
+    return result
+
+
+def exercise(binary, directory):
+    failed = []
+    cases = targets(binary)
+    for index, (name, spec, inputs) in enumerate(cases):
+        env = clean_env()
+        env.update(inputs)
+        result = subprocess.run([str(binary), spec, "--reporter", "compact"], env=env,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (directory / f"case-{index:02d}.log").write_text(result.stdout)
+        passed = re.search(r"All tests passed \(\d+ assertions? in 1 test case\)", result.stdout)
+        failed_one = re.search(r"test cases:\s+1\s+\|[^\n]*\b1 failed", result.stdout)
+        if result.returncode == 0 and passed:
+            continue
+        if result.returncode != 0 and failed_one:
+            failed.append(name)
+            continue
+        raise RuntimeError(f"not an assertion failure or invalid selection: {name}\n{result.stdout}")
+    return len(cases), failed
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    baseline = OUT / "baseline"
+    baseline.mkdir(exist_ok=True)
+    total, failed = exercise(compile_binary(baseline), baseline)
+    print(f"== baseline: {len(failed)}/{total} isolated cases failed", flush=True)
+    if failed:
+        raise RuntimeError(f"baseline failures: {failed}")
+    report = []
+    requested = set(sys.argv[1:])
+    names = {item[0] for item in MUTATIONS}
+    if requested - names:
+        raise RuntimeError(f"unknown mutation: {requested - names}")
+    for name, file, pattern, replacement, *expected_count in MUTATIONS:
+        if requested and name not in requested:
+            continue
+        directory = OUT / name
+        if directory.exists():
+            shutil.rmtree(directory)
+        directory.mkdir()
+        source = (ROOT / "src" / file).read_text()
+        changed, count = re.subn(pattern, lambda _: replacement, source, flags=re.S)
+        expected = expected_count[0] if expected_count else 1
+        if count != expected or source == changed:
+            raise RuntimeError(f"{name}: mutation applied {count} times, expected {expected}")
+        target = directory / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(changed)
+        # Build/listing failures propagate and never count as kills.
+        total, failed = exercise(compile_binary(directory), directory)
+        print(f"== {name}: compiled; {len(failed)}/{total} cases killed it (each alone)", flush=True)
+        for case in failed:
+            print(f"   FAIL  {case}", flush=True)
+        if not failed:
+            raise RuntimeError(f"SURVIVED: {name}")
+        report.append({"mutation": name, "cases_run": total, "killed_by": failed})
+        (OUT / "results.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"policy mutants: {len(report)} applied, compiled and killed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

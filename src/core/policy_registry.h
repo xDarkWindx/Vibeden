@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+#include <cstdlib>
+#include <stdexcept>
+#include <utility>
+
+#include "common/policy.h"
+#include "core/held_write_policy.h"
+
+namespace Core::Policy {
+
+namespace Machine = Common::Policy;
+
+// Adapters reuse the leaf parsers; they do not introduce a second lexical rule.
+inline std::optional<size_t> GrainAlias(const char* raw) {
+    const auto parsed = ResolveHeldWriteGrain(raw);
+    if (IsHeldWriteGrainError(parsed)) {
+        return std::nullopt;
+    }
+    return parsed.grain == DirtyGrain::B4 ? 0 : 1;
+}
+
+inline std::optional<size_t> MergeAlias(const char* raw) {
+    const auto parsed = ResolveHeldWriteMerge(raw);
+    if (parsed.invalid) {
+        return std::nullopt;
+    }
+    return parsed.enabled ? 0 : 1;
+}
+
+inline constexpr std::array<Machine::Mode, 2> kGrainModes{{
+    {"grain-4", "experimental", HeldWriteGrainMitigationNote(DirtyGrain::B4)},
+    {"legacy-64", "compat", "known neighbour-byte loss"},
+}};
+inline constexpr std::array<Machine::Mode, 2> kMergeModes{{
+    {"on", "compat", ""},
+    {"off", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 2> kEntries{{
+    {"held_write_grain",
+     kGrainModes,
+     0,
+     Machine::Boundary::Process,
+     "EDEN_DIRTY_GRAIN",
+     GrainAlias,
+     "4 or 64",
+     {}},
+    {"held_write_merge",
+     kMergeModes,
+     0,
+     Machine::Boundary::Process,
+     "EDEN_HELD_WRITE_MERGE",
+     MergeAlias,
+     "0 or 1",
+     {}},
+}};
+
+struct Snapshot {
+    Machine::Resolution resolution;
+    HeldWriteGrain held_write_grain;
+    bool held_write_merge;
+};
+
+template <class Reader>
+Snapshot Resolve(Reader&& reader) {
+    auto resolution = Machine::Resolve(kEntries, std::forward<Reader>(reader));
+    if (!resolution.registry_errors.empty()) {
+        throw std::logic_error(Machine::JoinErrors(resolution.registry_errors));
+    }
+    const auto& grain = resolution.selected[0];
+    HeldWriteGrain typed;
+    typed.grain = grain.mode == 0 ? DirtyGrain::B4 : DirtyGrain::B64;
+    switch (grain.origin) {
+    case Machine::Origin::Default:
+        if (grain.alias_raw) {
+            // Preserve the old error line only when the default really is the final selection.
+            typed.origin = HeldWriteGrainOrigin::InvalidAlias;
+            typed.rejected = *grain.alias_raw;
+        }
+        break;
+    case Machine::Origin::Alias:
+        typed.origin = HeldWriteGrainOrigin::Alias;
+        break;
+    case Machine::Origin::Policy:
+        typed.origin = HeldWriteGrainOrigin::Policy;
+        break;
+    }
+    const bool merge = resolution.selected[1].mode == 0;
+    return {std::move(resolution), std::move(typed), merge};
+}
+
+inline std::optional<std::string> ReadEnvironment(std::string_view name) {
+    if (const char* raw = std::getenv(std::string{name}.c_str())) {
+        return std::string{raw};
+    }
+    return std::nullopt;
+}
+
+// D2: the first access to EITHER field freezes BOTH, even before the logger exists.
+// External-linkage inline function: one immutable local static across all translation units.
+[[nodiscard]] inline const Snapshot& Session() {
+    static const Snapshot snapshot = Resolve(ReadEnvironment);
+    return snapshot;
+}
+
+inline constexpr std::array<std::string_view, 12> kObservedNames{{
+    "EDEN_GPU_SPLIT",
+    "EDEN_GPU_HIGH_PARTS",
+    "EDEN_NX2_MACRO_REFRESH",
+    "EDEN_FLUSH_DRAWS",
+    "EDEN_MME_JIT",
+    "EDEN_NATIVE_FRONTEND",
+    "EDEN_INLINE_DEFER",
+    "EDEN_NX2_RESETFIX",
+    "EDEN_NX2_VDEC_EOS_RELEASE_NOW",
+    "EDEN_NO_HEAP_REUSE",
+    "EDEN_CPU_WRITE_PAGES",
+    "EDEN_TEXTURE_TABLE_STATS",
+}};
+using Observed = std::vector<std::pair<std::string, std::string>>;
+
+// Called by the startup adapter, independently of the frozen L4 input.
+template <class Reader>
+Observed CollectObserved(Reader&& read) {
+    Observed result;
+    for (const auto name : kObservedNames) {
+        if (auto raw = read(name)) {
+            result.emplace_back(name, std::move(*raw));
+        }
+    }
+    return result;
+}
+
+struct StartSettings {
+    std::string gpu_accuracy;
+    std::string dma_accuracy;
+    bool disable_buffer_reorder;
+    std::string renderer_backend;
+};
+
+inline Machine::Message LegacyGrainLine(const Snapshot& snapshot) {
+    return {IsHeldWriteGrainError(snapshot.held_write_grain) ? Machine::Level::Error
+                                                             : Machine::Level::Info,
+            DescribeHeldWriteGrain(snapshot.held_write_grain)};
+}
+
+// Pure: the adapter supplies raw observations and the selected Settings at this game's start.
+inline std::vector<Machine::Message> Describe(const Snapshot& snapshot, const Observed& observed,
+                                              const StartSettings& settings) {
+    std::vector<Machine::Message> lines = snapshot.resolution.problems;
+    lines.push_back(Machine::Effective(kEntries, snapshot.resolution));
+    for (size_t i = 0; i < kEntries.size(); ++i) {
+        if (snapshot.resolution.selected[i].origin == Machine::Origin::Alias) {
+            lines.push_back(
+                {Machine::Level::Info,
+                 "[Policy] " + std::string{kEntries[i].alias} +
+                     " is an alias; prefer EDEN_POLICY=" + std::string{kEntries[i].name} + "=" +
+                     std::string{kEntries[i].modes[snapshot.resolution.selected[i].mode].name}});
+        }
+    }
+    if (!observed.empty()) {
+        std::string text =
+            "[Policy] observed (raw values, effect not interpreted; not owned by registry): ";
+        bool first = true;
+        for (const auto& [name, raw] : observed) {
+            if (!first) {
+                text += ", ";
+            }
+            first = false;
+            text += name + "=" + raw;
+            if (name == "EDEN_CPU_WRITE_PAGES") {
+                text += " (rejected experiment; still implemented outside registry)";
+            }
+        }
+        lines.push_back({Machine::Level::Info, std::move(text)});
+    }
+    lines.push_back({Machine::Level::Info,
+                     "[Policy] settings at start: gpu_accuracy=" + settings.gpu_accuracy +
+                         ", dma_accuracy=" + settings.dma_accuracy + ", disable_buffer_reorder=" +
+                         (settings.disable_buffer_reorder ? "true" : "false") +
+                         ", renderer_backend=" + settings.renderer_backend +
+                         "; the split and the accuracy level can change while the game runs"});
+    lines.push_back(
+        {Machine::Level::Info,
+         "[Policy] changing a policy needs a restart of the process (boundary: process)"});
+    return lines;
+}
+
+} // namespace Core::Policy

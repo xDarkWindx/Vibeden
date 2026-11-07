@@ -11,6 +11,10 @@ add_executable(tests
     common/fibers.cpp
     common/host_memory.cpp
     common/param_package.cpp
+    common/policy.cpp
+    common/policy_legacy_l4.h
+    common/policy_session_peer.cpp
+    common/policy_session_peer.h
     common/range_map.cpp
     common/ring_buffer.cpp
     common/scratch_buffer.cpp

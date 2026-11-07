@@ -1,0 +1,492 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <catch2/catch_test_macros.hpp>
+#include "common/policy.h"
+#include "core/policy_registry.h"
+#include "tests/common/policy_legacy_l4.h"
+#include "tests/common/policy_session_peer.h"
+
+namespace P = Core::Policy;
+namespace M = Common::Policy;
+
+namespace {
+using Env = std::map<std::string, std::string>;
+auto Reader(const Env& env) {
+    return [&env](std::string_view key) -> std::optional<std::string> {
+        const auto it = env.find(std::string{key});
+        return it == env.end() ? std::nullopt : std::optional{it->second};
+    };
+}
+P::Snapshot Resolve(const Env& env = {}) {
+    return P::Resolve(Reader(env));
+}
+const P::StartSettings settings{"High", "Default", false, "Vulkan"};
+const std::string effective_default =
+    "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G "
+    "below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; "
+    "compat; boundary: process)";
+const std::string settings_default =
+    "[Policy] settings at start: gpu_accuracy=High, dma_accuracy=Default, "
+    "disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can "
+    "change while the game runs";
+
+void Reject(std::string raw, std::string_view reason) {
+    const auto s = Resolve({{"EDEN_POLICY", raw}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+    CHECK(s.held_write_merge);
+    REQUIRE(s.resolution.problems.size() == 1);
+    const auto& error = s.resolution.problems.front();
+    CHECK(error.level == M::Level::Error);
+    CHECK(error.text.find("EDEN_POLICY='" + raw + "'") != std::string::npos);
+    CHECK(error.text.find(reason) != std::string::npos);
+    CHECK(error.text.find("accepted:") != std::string::npos);
+    CHECK(error.text.ends_with("EDEN_POLICY NOT applied"));
+}
+
+void SetEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    REQUIRE(_putenv_s(name, value) == 0);
+#else
+    REQUIRE(setenv(name, value, 1) == 0);
+#endif
+}
+} // namespace
+
+TEST_CASE("policy: defaults and production metadata", "[policy-pure]") {
+    const auto s = Resolve();
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Default);
+    CHECK(s.held_write_merge);
+    CHECK(s.resolution.problems.empty());
+    for (const auto& entry : P::kEntries) {
+        CHECK(entry.boundary == M::Boundary::Process);
+        CHECK(entry.requirements.empty());
+    }
+    CHECK(M::ValidateRegistry(P::kEntries).empty());
+}
+
+TEST_CASE("policy: grain aliases select both implemented modes", "[policy-pure]") {
+    for (const auto* raw : {"4", "64"}) {
+        const auto s = Resolve({{"EDEN_DIRTY_GRAIN", raw}});
+        CHECK(Core::DirtyGrainBytes(s.held_write_grain.grain) == std::stoul(raw));
+        CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
+        CHECK(s.resolution.problems.empty());
+    }
+}
+
+TEST_CASE("policy: merge aliases are exact 0 and 1", "[policy-pure]") {
+    for (const auto* raw : {"0", "1"}) {
+        const auto s = Resolve({{"EDEN_HELD_WRITE_MERGE", raw}});
+        CHECK(s.held_write_merge == (raw[0] == '1'));
+        CHECK(s.resolution.selected[1].origin == M::Origin::Alias);
+        CHECK(s.resolution.problems.empty());
+    }
+}
+
+TEST_CASE("policy: transaction selects typed grain and merge", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=legacy-64,held_write_merge=off"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
+    CHECK_FALSE(s.held_write_merge);
+    CHECK(s.resolution.selected[1].origin == M::Origin::Policy);
+    CHECK(s.resolution.problems.empty());
+}
+
+TEST_CASE("policy: conflicting alias is overridden with warning", "[policy-pure]") {
+    const auto s =
+        Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_POLICY", "held_write_grain=grain-4"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0] ==
+          M::Message{M::Level::Warning, "[Policy] EDEN_POLICY overrides EDEN_DIRTY_GRAIN=64"});
+}
+
+TEST_CASE("policy: agreeing alias remains Policy with info", "[policy-pure]") {
+    const auto s =
+        Resolve({{"EDEN_DIRTY_GRAIN", "4"}, {"EDEN_POLICY", "held_write_grain=grain-4"}});
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0] ==
+          M::Message{M::Level::Info, "[Policy] EDEN_POLICY is redundant with EDEN_DIRTY_GRAIN=4"});
+}
+
+TEST_CASE("policy grammar: empty variable", "[policy-pure]") {
+    Reject("", "empty item");
+}
+TEST_CASE("policy grammar: empty middle item", "[policy-pure]") {
+    Reject("held_write_merge=off,,held_write_grain=legacy-64", "empty item");
+}
+TEST_CASE("policy grammar: trailing comma", "[policy-pure]") {
+    Reject("held_write_merge=off,", "empty item");
+}
+TEST_CASE("policy grammar: missing equal", "[policy-pure]") {
+    Reject("held_write_merge", "lacks '='");
+}
+TEST_CASE("policy grammar: unknown name", "[policy-pure]") {
+    Reject("split=2", "unknown policy 'split'");
+}
+TEST_CASE("policy grammar: unknown mode", "[policy-pure]") {
+    Reject("held_write_grain=grain-8", "unknown mode 'grain-8'");
+}
+TEST_CASE("policy grammar: repeated name", "[policy-pure]") {
+    Reject("held_write_merge=off,held_write_merge=on", "repeated policy");
+}
+TEST_CASE("policy grammar: repeated agreeing name", "[policy-pure]") {
+    Reject("held_write_merge=off,held_write_merge=off", "repeated policy");
+}
+TEST_CASE("policy grammar: spaces are rejected", "[policy-pure]") {
+    Reject("held_write_merge= off", "unknown mode");
+}
+TEST_CASE("policy grammar: case is exact", "[policy-pure]") {
+    Reject("Held_write_merge=off", "unknown policy");
+}
+TEST_CASE("policy grammar: obsolete experimental name", "[policy-pure]") {
+    Reject("held_write_grain=experimental-4", "unknown mode");
+}
+TEST_CASE("policy grammar: extra equal", "[policy-pure]") {
+    Reject("held_write_merge=off=on", "unknown mode");
+}
+
+TEST_CASE("policy: bad transaction rolls back to aliases", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"},
+                            {"EDEN_POLICY", "held_write_grain=grain-8,held_write_merge=off"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
+    CHECK(s.held_write_merge);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0].level == M::Level::Error);
+}
+
+TEST_CASE("policy: transaction reports every rejected item", "[policy-pure]") {
+    const auto s =
+        Resolve({{"EDEN_POLICY", "split=2,held_write_merge=oops,held_write_merge=off,"}});
+    REQUIRE(s.resolution.problems.size() == 1);
+    const auto& text = s.resolution.problems[0].text;
+    for (const auto* reason : {"unknown policy", "unknown mode", "repeated policy", "empty item"}) {
+        CHECK(text.find(reason) != text.npos);
+    }
+}
+
+TEST_CASE("policy: invalid grain alias preserves valid merge alias", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+    CHECK(s.resolution.selected[0].origin == M::Origin::Default);
+    CHECK_FALSE(s.held_write_merge);
+    CHECK(s.resolution.selected[1].origin == M::Origin::Alias);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0].level == M::Level::Error);
+}
+
+TEST_CASE("policy: invalid merge alias preserves valid grain alias", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "00"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
+    CHECK(s.held_write_merge);
+    CHECK(s.resolution.selected[1].origin == M::Origin::Default);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0].level == M::Level::Error);
+}
+
+TEST_CASE("policy: invalid grain alias and valid Policy have separate provenance",
+          "[policy-pure]") {
+    const auto s =
+        Resolve({{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "held_write_grain=legacy-64"}});
+    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
+    CHECK(Core::HeldWriteGrainOriginName(s.held_write_grain.origin) == std::string{"EDEN_POLICY"});
+    CHECK_FALSE(Core::IsHeldWriteGrainError(s.held_write_grain));
+    CHECK(P::LegacyGrainLine(s) ==
+          M::Message{M::Level::Info, "held_write_grain = legacy-64 (origin: EDEN_POLICY; grain 64 "
+                                     "B, transformation 2048 B)"});
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0] ==
+          M::Message{M::Level::Error, "[Policy] EDEN_DIRTY_GRAIN='8': invalid value (accepted: 4 "
+                                      "or 64); EDEN_DIRTY_GRAIN NOT applied"});
+}
+
+TEST_CASE("policy: invalid merge alias and valid Policy have separate provenance",
+          "[policy-pure]") {
+    const auto s =
+        Resolve({{"EDEN_HELD_WRITE_MERGE", "00"}, {"EDEN_POLICY", "held_write_merge=off"}});
+    CHECK_FALSE(s.held_write_merge);
+    CHECK(s.resolution.selected[1].origin == M::Origin::Policy);
+    REQUIRE(s.resolution.problems.size() == 1);
+    CHECK(s.resolution.problems[0] ==
+          M::Message{M::Level::Error, "[Policy] EDEN_HELD_WRITE_MERGE='00': invalid value "
+                                      "(accepted: 0 or 1); EDEN_HELD_WRITE_MERGE NOT applied"});
+}
+
+TEST_CASE("policy: snapshot owns reader values and errors", "[policy-pure]") {
+    Env env{{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "held_write_merge=oops"}};
+    const auto s = Resolve(env);
+    env.clear();
+    CHECK(s.resolution.selected[0].alias_raw == "8");
+    CHECK(s.resolution.policy_raw == "held_write_merge=oops");
+    CHECK(s.held_write_grain.rejected == "8");
+    REQUIRE(s.resolution.problems.size() == 2);
+    CHECK(s.resolution.problems[1].text.find("'oops'") != std::string::npos);
+}
+
+TEST_CASE("policy legacy: grain effect and text are byte identical", "[policy-pure]") {
+    for (const char* raw :
+         {static_cast<const char*>(nullptr), "4", "64", "8", "", " 4", "04", "0x4", "64 "}) {
+        INFO((raw == nullptr ? "absent" : raw));
+        Env env;
+        if (raw) {
+            env["EDEN_DIRTY_GRAIN"] = raw;
+        }
+        const auto s = Resolve(env);
+        const auto old = PolicyLegacyL4::ResolveHeldWriteGrain(raw);
+        CHECK(Core::HeldWriteGrainName(s.held_write_grain.grain) ==
+              std::string{PolicyLegacyL4::HeldWriteGrainName(old.grain)});
+        CHECK(Core::DescribeHeldWriteGrain(s.held_write_grain) ==
+              PolicyLegacyL4::DescribeHeldWriteGrain(old));
+        CHECK(P::LegacyGrainLine(s).level ==
+              (PolicyLegacyL4::IsHeldWriteGrainError(old) ? M::Level::Error : M::Level::Info));
+    }
+}
+
+TEST_CASE("policy legacy: merge D1 class and strict diagnostics", "[policy-pure]") {
+    for (const char* raw : {static_cast<const char*>(nullptr), "0", "1", "00", "0abc", "0 ", "0x0",
+                            "00000", "off", "no", "2", "", " 0", "1x"}) {
+        INFO((raw == nullptr ? "absent" : raw));
+        Env env;
+        if (raw) {
+            env["EDEN_HELD_WRITE_MERGE"] = raw;
+        }
+        const auto s = Resolve(env);
+        const bool d1 = raw && raw[0] == '0' && std::string{raw} != "0";
+        CHECK((s.held_write_merge != PolicyLegacyL4::ResolveHeldWriteMerge(raw)) == d1);
+        const bool invalid = raw && std::string{raw} != "0" && std::string{raw} != "1";
+        CHECK(Core::ResolveHeldWriteMerge(raw).invalid == invalid);
+        CHECK(s.resolution.problems.size() == (invalid ? 1 : 0));
+        if (invalid) {
+            CHECK(s.resolution.problems[0].level == M::Level::Error);
+        }
+    }
+}
+
+namespace {
+constexpr std::array<M::Mode, 2> modes{{{"off", "compat", ""}, {"on", "compat", ""}}};
+constexpr std::array<size_t, 1> allowed{{1}};
+constexpr std::array<M::Requirement, 1> requirements{{{1, 1, allowed}}};
+constexpr std::array<M::Entry, 2> synthetic{{
+    {"a", modes, 0, M::Boundary::Process, "", nullptr, "", requirements},
+    {"b", modes, 0, M::Boundary::Process, "", nullptr, "", {}},
+}};
+} // namespace
+
+TEST_CASE("policy requires: complete candidate accepts both textual orders", "[policy-pure]") {
+    for (const auto* raw : {"a=on,b=on", "b=on,a=on"}) {
+        const Env env{{"EDEN_POLICY", raw}};
+        const auto r = M::Resolve(synthetic, Reader(env));
+        CHECK(r.registry_errors.empty());
+        CHECK(r.problems.empty());
+        REQUIRE(r.selected.size() == 2);
+        CHECK(r.selected[0].mode == 1);
+        CHECK(r.selected[1].mode == 1);
+    }
+}
+
+TEST_CASE("policy requires: violation rolls back entire transaction", "[policy-pure]") {
+    const Env env{{"EDEN_POLICY", "a=on,b=off"}};
+    const auto r = M::Resolve(synthetic, Reader(env));
+    REQUIRE(r.selected.size() == 2);
+    CHECK(r.selected[0].mode == 0);
+    CHECK(r.selected[1].mode == 0);
+    REQUIRE(r.problems.size() == 1);
+    CHECK(r.problems[0] == M::Message{M::Level::Error,
+                                      "[Policy] EDEN_POLICY='a=on,b=off': a=on requires b "
+                                      "(accepted: on); EDEN_POLICY NOT applied"});
+}
+
+TEST_CASE("policy metadata: unsupported boundary yields no snapshot", "[policy-pure]") {
+    auto entries = synthetic;
+    entries[0].boundary = M::Boundary::Game;
+    const Env env;
+    const auto r = M::Resolve(entries, Reader(env));
+    CHECK_FALSE(r.registry_errors.empty());
+    CHECK(r.selected.empty());
+    CHECK(M::Effective(entries, r).level == M::Level::Error);
+}
+
+TEST_CASE("policy metadata: invalid defaults modes and references are rejected", "[policy-pure]") {
+    for (int defect = 0; defect < 8; ++defect) {
+        auto entries = synthetic;
+        std::array<M::Requirement, 1> req = requirements;
+        std::array<size_t, 1> refs{{9}};
+        switch (defect) {
+        case 0:
+            entries[0].default_mode = 8;
+            break;
+        case 1:
+            entries[0].modes = {};
+            break;
+        case 2:
+            req[0].policy = 7;
+            entries[0].requirements = req;
+            break;
+        case 3:
+            req[0].mode = 7;
+            entries[0].requirements = req;
+            break;
+        case 4:
+            req[0].allowed = refs;
+            entries[0].requirements = req;
+            break;
+        case 5:
+            entries[0].default_mode = 1;
+            break; // defaults violate requires
+        case 6:
+            entries[1].name = "a";
+            break;
+        case 7:
+            entries[0].alias = "BAD";
+            break;
+        }
+        const Env env;
+        const auto r = M::Resolve(entries, Reader(env));
+        INFO(defect);
+        CHECK_FALSE(r.registry_errors.empty());
+        CHECK(r.selected.empty());
+    }
+}
+
+TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
+    CHECK(P::Describe(Resolve(), {}, settings) ==
+          std::vector<M::Message>{
+              {M::Level::Info, effective_default},
+              {M::Level::Info, settings_default},
+              {M::Level::Info,
+               "[Policy] changing a policy needs a restart of the process (boundary: process)"}});
+}
+
+TEST_CASE("policy messages: alias selection and preference", "[policy-pure]") {
+    const auto lines = P::Describe(
+        Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}}), {}, settings);
+    REQUIRE(lines.size() == 5);
+    CHECK(lines[0] ==
+          M::Message{M::Level::Info,
+                     "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_DIRTY_GRAIN; "
+                     "compat: known neighbour-byte loss; boundary: process), held_write_merge=off "
+                     "(origin: EDEN_HELD_WRITE_MERGE; compat; boundary: process)"});
+    CHECK(lines[1] == M::Message{M::Level::Info, "[Policy] EDEN_DIRTY_GRAIN is an alias; prefer "
+                                                 "EDEN_POLICY=held_write_grain=legacy-64"});
+    CHECK(
+        lines[2] ==
+        M::Message{
+            M::Level::Info,
+            "[Policy] EDEN_HELD_WRITE_MERGE is an alias; prefer EDEN_POLICY=held_write_merge=off"});
+}
+
+TEST_CASE("policy messages: Policy provenance and new grain text", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=grain-4,held_write_merge=off"}});
+    const auto lines = P::Describe(s, {}, settings);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] ==
+          M::Message{
+              M::Level::Info,
+              "[Policy] effective: held_write_grain=grain-4 (origin: EDEN_POLICY; experimental: "
+              "mitigation: G below 4 B or misaligned remains; boundary: process), "
+              "held_write_merge=off (origin: EDEN_POLICY; compat; boundary: process)"});
+    CHECK(P::LegacyGrainLine(s) ==
+          M::Message{M::Level::Info,
+                     "held_write_grain = grain-4 (origin: EDEN_POLICY; grain 4 B, transformation "
+                     "128 B; mitigation: G below 4 B or misaligned remains)"});
+}
+
+TEST_CASE("policy messages: rejected alias stays ERROR with a Policy override", "[policy-pure]") {
+    const auto lines = P::Describe(
+        Resolve({{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "held_write_grain=legacy-64"}}), {},
+        settings);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0].level == M::Level::Error);
+    CHECK(lines[0].text.find("EDEN_DIRTY_GRAIN='8'") != std::string::npos);
+    CHECK(lines[1].text == "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_POLICY; "
+                           "compat: known neighbour-byte loss; boundary: process), "
+                           "held_write_merge=on (origin: default; compat; boundary: process)");
+    for (const auto& line : lines) {
+        CHECK(line.text.find("default kept") == std::string::npos);
+    }
+}
+
+TEST_CASE("policy messages: observed raw includes rejected implemented experiment",
+          "[policy-pure]") {
+    const Env env{{"EDEN_GPU_SPLIT", "x"},
+                  {"EDEN_FLUSH_DRAWS", "256"},
+                  {"EDEN_CPU_WRITE_PAGES", "8"},
+                  {"EDEN_GPU_SPLITT", "2"}};
+    const auto lines = P::Describe(Resolve(), P::CollectObserved(Reader(env)), settings);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[1] ==
+          M::Message{M::Level::Info,
+                     "[Policy] observed (raw values, effect not interpreted; not owned by "
+                     "registry): EDEN_GPU_SPLIT=x, EDEN_FLUSH_DRAWS=256, EDEN_CPU_WRITE_PAGES=8 "
+                     "(rejected experiment; still implemented outside registry)"});
+}
+
+TEST_CASE("policy messages: raw empty and trailing space keep observation order", "[policy-pure]") {
+    const Env env{{"EDEN_GPU_SPLIT", ""}, {"EDEN_FLUSH_DRAWS", " "}, {"EDEN_MME_JIT", "0"}};
+    const auto lines = P::Describe(Resolve(), P::CollectObserved(Reader(env)), settings);
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[1].text == "[Policy] observed (raw values, effect not interpreted; not owned by "
+                           "registry): EDEN_GPU_SPLIT=, EDEN_FLUSH_DRAWS= , EDEN_MME_JIT=0");
+}
+
+TEST_CASE("policy messages: second game changes observations and Settings only", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=legacy-64"}});
+    const auto first = P::Describe(s, {}, settings);
+    const auto second = P::Describe(s, {{"EDEN_GPU_SPLIT", "0"}}, {"Low", "Safe", true, "Null"});
+    CHECK(first[0] == second[0]);
+    REQUIRE(second.size() == 4);
+    CHECK(second[2] ==
+          M::Message{M::Level::Info,
+                     "[Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Safe, "
+                     "disable_buffer_reorder=true, renderer_backend=Null; the split and the "
+                     "accuracy level can change while the game runs"});
+}
+
+// Each hidden case runs in its own clean process. No reset/setter exists in production.
+TEST_CASE("policy process: externally expected session values", "[.policy-process][policy-e2e]") {
+    const char* grain = std::getenv("POLICY_EXPECT_GRAIN");
+    const char* merge = std::getenv("POLICY_EXPECT_MERGE");
+    const char* origin = std::getenv("POLICY_EXPECT_ORIGIN");
+    const char* errors = std::getenv("POLICY_EXPECT_ERRORS");
+    REQUIRE(grain);
+    REQUIRE(merge);
+    REQUIRE(origin);
+    REQUIRE(errors);
+    const auto& s = P::Session();
+    CHECK(Core::DirtyGrainBytes(s.held_write_grain.grain) == std::stoul(grain));
+    CHECK(s.held_write_merge == (std::string{merge} == "1"));
+    CHECK(static_cast<int>(s.held_write_grain.origin) == std::stoi(origin));
+    size_t count = 0;
+    for (const auto& p : s.resolution.problems) {
+        if (p.level == M::Level::Error) {
+            ++count;
+        }
+    }
+    CHECK(count == std::stoul(errors));
+    CHECK(PolicySessionPeer() == &s);
+}
+
+TEST_CASE("policy process: shared capture D2 across translation units",
+          "[.policy-process][policy-capture]") {
+    const auto& s = P::Session();
+    REQUIRE(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    REQUIRE(s.held_write_merge);
+    const auto lines = P::Describe(s, {}, settings);
+    SetEnv("EDEN_DIRTY_GRAIN", "4");
+    SetEnv("EDEN_HELD_WRITE_MERGE", "0");
+    SetEnv("EDEN_POLICY", "held_write_grain=grain-4,held_write_merge=off");
+    CHECK(&P::Session() == &s);
+    CHECK(PolicySessionPeer() == &s);
+    CHECK(P::Session().held_write_grain.grain == Core::DirtyGrain::B64);
+    CHECK(PolicySessionPeer()->held_write_merge);
+    CHECK(P::Describe(P::Session(), {}, settings) == lines);
+}
