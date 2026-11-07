@@ -13,6 +13,10 @@
 # Usage: tools/list-diag-harness/run.sh [stress-notices-per-core]
 # Default: 3000 notices per core for the optimised build; the sanitizer builds use a fifth.
 
+# The shebang's -e does not apply when the script is run as "sh run.sh"; set it here so a failing build
+# or test always stops the script with a non-zero status instead of reaching the success line.
+set -e
+
 here=$(cd "$(dirname "$0")" && pwd)
 out=${LIST_DIAG_OUT:-"${TMPDIR:-/tmp}/list-diag-harness"}
 mkdir -p "$out"

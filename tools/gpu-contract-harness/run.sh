@@ -11,6 +11,10 @@
 # Defaults: 2000 random and 200 forced runs per case, rule and schedule for the
 # optimised build; the sanitizer builds use a tenth of that.
 
+# The shebang's -e does not apply when the script is run as "sh run.sh"; set it here so a failing build
+# or test always stops the script with a non-zero status instead of reaching the success line.
+set -e
+
 here=$(cd "$(dirname "$0")" && pwd)
 out=${HARNESS_OUT:-"${TMPDIR:-/tmp}/gpu-contract-harness"}
 mkdir -p "$out"

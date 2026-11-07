@@ -13,6 +13,10 @@
 # Env:   FRAME_STATS_OUT  build directory (default ${TMPDIR:-/tmp}/frame-stats-harness)
 #        FRAME_STATS_ONLY the name of one build to run: o2, tsan or asan (default: all three)
 
+# The shebang's -e does not apply when the script is run as "sh run.sh"; set it here so a failing build
+# or test always stops the script with a non-zero status instead of reaching the success line.
+set -e
+
 here=$(cd "$(dirname "$0")" && pwd)
 out=${FRAME_STATS_OUT:-"${TMPDIR:-/tmp}/frame-stats-harness"}
 only=${FRAME_STATS_ONLY:-all}
