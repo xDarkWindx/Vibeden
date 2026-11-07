@@ -522,6 +522,23 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   Leitura: o adaptador não mudou o comportamento observável do `blkcmp` a 4 B (medido, uma rodada; a 4 B o caminho de
   comparação não roda, então a partida não exercita `Coherence`/`Invalidate` do adaptador: isso continua lido).
 
+**A/B do custo da extração do T4.2 (2026-11-07 13:25, usuário; FE; `Release`; `EDEN_BACK_THREAD_STATS=1`; uma rodada por braço,
+triagem).** Conferido pela versão no log: `Pai` = `351b775` (`HEAD-351b7755dc`), `Main` = `1a71222` (`dev-1a712223a0`, com a
+extração e `19a3237`); os dois com `grain-4` padrão. A produção não mudou de `19a3237` até o `dev` atual. A tentativa 1 foi
+descartada: o `Pai` tinha rodado `da4273c`.
+
+| Braço | Início da cena | 5 relatórios seguintes (µs/draw) | Média µs/draw | Média draws/s |
+| --- | --- | --- | --- | --- |
+| `Pai` `351b775` | 30,9 s (49.319) | 10,217 / 11,438 / 11,149 / 11,223 / 10,896 | 10,985 | 75.328 |
+| `Main` `1a71222` | 32,6 s (78.473) | 10,583 / 11,481 / 11,014 / 10,932 / 10,775 | 10,957 | 75.608 |
+
+- Diferença: −0,26% em µs/draw e +0,37% em draws/s, com o `Main` à frente.
+- Ruído desta janela: os relatórios variam de 10,2 a 11,5 µs. O erro padrão da média de 5 fica em ~0,2 µs (~2%),
+  maior que os 0,3% a 0,5% citados no `AGENTS.md` 7 para médias entre rodadas.
+- **Leitura (medido, uma rodada por braço):** não foi demonstrada regressão da extração na janela; a resolução desta
+  rodada é de ~2%. Como o resultado não é inesperado e fica muito abaixo do orçamento de 5%, não há repetição alternada.
+- FPS e p99 do CSV não foram calculados.
+
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
 1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
