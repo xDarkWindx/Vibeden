@@ -152,6 +152,26 @@ menu, com o resumo no log):**
 - **Decisão do O1:** volta ao revisor com o custo de −0,3% (rodada 2) e este resultado. A regra "não mudar padrão sem
   A/B" pede também o A/B do Bananza (`base`, `grain4`, `blkcmp4`) antes de qualquer mudança de padrão.
 
+**Bananza (2026-11-07, usuário; build `90e7a60`; caverna; uma rodada por braço):**
+- As janelas depois do início da cena foram curtas (2 a 3 relatórios, 8 a 12 s): o método de 5 relatórios não cabe.
+
+  | Rodada | draws/s depois do início | FPS (CSV, mesma janela) | p99 | 1% low |
+  | --- | --- | --- | --- | --- |
+  | `base` | 186.223, 162.471 (média 174.347) | 33,8 | 33,8 ms | 28,7 |
+  | `grain4` | 158.640, 185.175, 178.257 (média 174.024) | 30,8 | 50,2 ms | 17,7 |
+  | `blkcmp4` (instrumentada) | 173.872, 166.219 | 31,1 | 50,1 ms | 19,9 |
+
+- Draws/s empatam (−0,2%). O FPS e o p99 ficaram piores nos dois braços a 4 B, mas com uma rodada só, janelas curtas e
+  de durações diferentes, numa cena que varia. Isso é **hipótese a confirmar**, não regressão medida. Pedido:
+  rodadas alternadas mais longas, ~40 s parado na caverna depois de entrar.
+- `blkcmp4`: **0 elegíveis** de 2198 faixas afirmadas. A 64 B, na rodada 4, eram 65 comparadas e 4 diferentes. Limites:
+  `notice_overflow=1670922`, `blk_incomplete=944`.
+- O título sai certo no Bananza (`update 3.0.0`, o nome do NACP da atualização) e `semtitulo` no FE.
+- **Observação do usuário (sem investigação):** com `gpu_accuracy: High`, o split desliga (`busy n/a (split off)`),
+  dá 146 mil draws/s e 23,4 FPS. Segundo o usuário, o chão sai certo, mas o jogo às vezes congela e aparecem
+  triângulos pretos flutuando. O CSV mostra travadas de 1294, 427, 383 e 367 ms. Fica registrado como entrada para o
+  roteiro de defeito visual (`architecture-plan.md` 4.1). Não é item em curso.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
