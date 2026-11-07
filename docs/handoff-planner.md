@@ -39,6 +39,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   o A/B do custo pode correr em paralelo, porque R1–R3 não tocam produção. O alvo `tests` exige `YUZU_TESTS=ON` e build explícito.
 - **R1–R3 corrigidos no harness** (codador: `514437a`, `1a5d957`, `8630d3e`; 10.8): 65 casos, 60 + 5 `[!shouldfail]`; 7 dos 11
   casos novos falham no detector anterior; 21 mutações. Sem produção tocada (conferido no diff). Lido pelo planejador, não refeito.
+- **A/B do custo, tentativa 1 (2026-11-07 13:19, usuário; FE): inválida.** O braço `Pai` rodou `da4273c` (build de 06/11 21:52),
+  120 commits antes do `351b775` e com outro grão; o `Main` rodou `1a71222` (`grain-4`). Tempo da trás por draw (5 relatórios
+  depois do início da cena): 11,024 µs contra 11,053 µs, mas a comparação mistura grão e 120 commits. Não conta. Refazer
+  com o `Pai` recompilado em `351b775` (conferir pela versão no log).
 - **Próximo passo:** revisor confere R1–R3 → `tests.exe [upload-reorder]` no Windows; em paralelo, build e A/B (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
