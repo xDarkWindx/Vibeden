@@ -922,6 +922,9 @@ pedido acima e em 5.18 fica coberto pelo Pokopia em ordem invertida.
 
 ### 5.18 Revisão do delta R1/R2 (revisor, sobre `f997268`, 2026-11-07)
 
+**Estado posterior:** o retorno `7fc2d7f` fecha R2 na revisão 5.19; o bloqueio desta seção fica
+preservado como histórico. Windows/MSVC/A/B concluídos em 5.17.
+
 **Parecer: R1 aceito; R2 permanece bloqueando a validação.** Delta de código revisado: `f52a8fa` e
 `6a8d405`; relato em `5277de0`. Nenhuma mudança de produção. A revisão de produção da 5.16 continua válida;
 o marco ainda depende também de `tests.exe "[policy-pure]"` no MSVC e do par alternado da 5.17.
@@ -967,3 +970,61 @@ preparadas em pasta local, sem mudança de produção. Sem MSVC, jogo ou A/B nes
 necessário repetir list-diag porque o delta só altera teste/executor. `git diff --check` limpo.
 **Implementação sugerida para o retorno delimitado:** Terra medium/Standard, pela compatibilidade
 entre protocolos; escalar se a versão/status não puder ser distinguida com controles independentes.
+
+### 5.19 Revisão do retorno R2, C4388 e ação Windows `tests` (revisor, 2026-11-07)
+
+Árvore `108a060`; commits pedidos: `7fc2d7f`, `9eba57a`, `dfa08ed`, `812bbe5`.
+**R2 e C4388 aceitos; `812bbe5` precisa do ajuste R3 abaixo.** A produção da L4 continua aceita
+(5.16), e as validações Windows de 5.17 e informadas pelo usuário estão concluídas: oito perfis,
+A/B FE/Pokopia dentro do orçamento, MSVC **38 casos/304 asserções**. Não pedir nova rodada de jogo
+para corrigir um executor. O pacote atual ainda não fica aprovado para promover o `dev` ao `main`
+porque contém o defeito de propagação de falha da ação nova; não é pendência do contrato de produção.
+
+**R2:** o executor calibra uma e duas expressões falsas com a mesma biblioteca dos testes, registra
+`--libidentify`, aceita `(42,42)` ou `(1,2)` e confere XML antes de usar o protocolo. As rejeições de
+fatal, exceção e seleção inválida permanecem. Controles exercitam CHECK/REQUIRE, duas falhas, ambos
+os protocolos e status Windows `0xC0000005` com XML de asserção. A premissa incorreta da 5.18 está
+retirada no código. `9eba57a` só registra a entrega, sem outra alteração de execução.
+
+**C4388:** `std::size_t{1}`/`{0}` mantém a cardinalidade e a interrupção por REQUIRE antes do índice
+(`src/tests/common/policy.cpp:270`), alinhando o tipo ao de `size()`. Sem mudança do contrato D1
+nem de produção; o usuário confirmou o alvo MSVC em 5.17.
+
+**R3 — `vibeden.ps1 tests` devolve sucesso ao processo chamador quando os testes falham (bloqueante
+para a ação nova).** Em `tools/windows/vibeden.ps1:241-245`, o ramo de falha só chama `Write-Host`.
+A função retorna normalmente e o dispatch `tests` também, ao contrário dos erros de build/configure,
+que lançam exceção. `pwsh -File vibeden.ps1 tests` termina com **0** mesmo com `tests.exe` em **42**
+ou **2**; com o teste em 0 e `scenarios.py` em **3**, também termina em 0. O console e o arquivo
+registram a falha, mas um script/CI que depende do status aceita a execução. Não é uma falha de
+asserção da L4 nem invalida o sucesso Windows 38/304; é uma nova ferramenta que mascara a falha
+para seu chamador.
+
+Reprodução independente em PowerShell **7.5.4** no Linux: script original completo via `-File`,
+config temporário em diretório próprio, `VCToolsInstallDir` de controle, `cmake` substituído por
+comando que sai 0, `tests.exe` por executável de controle, e Python de controle para `-Scenarios`.
+Sem alteração do script sob revisão, de instalação ou do build do jogo. Casos:
+
+| Saída do teste | Saída do cenário | Status do wrapper | Console |
+| --- | --- | --- | --- |
+| 0 | não solicitado | 0 | Tests passed |
+| 42 | não solicitado | **0** | Tests FAILED |
+| 2 | não solicitado | **0** | Tests FAILED |
+| 0 | 3 | **0** | Tests FAILED |
+
+O log salvo contém os status reais. É uma sondagem do controle PowerShell, não execução MSVC nem
+simulação da GPU. O fluxo foi lido para Windows PowerShell 5.1; a reprodução foi no PowerShell 7.
+
+**Correção delimitada:** depois de salvar o log e restaurar o ambiente, lançar erro terminante no
+ramo de falha (ou propagar status não zero na CLI com comportamento equivalente). O menu já captura
+exceções e pode continuar utilizável. Verificar sucesso, teste falho/seleção vazia e cenário falho;
+log e restauração devem sobreviver aos erros. Não trocar a lógica de teste, rebuildar o jogo ou
+repetir A/B por esse ajuste. O desenho restante é fechado; sugestão: Terra low/Standard para esse
+retorno mecânico, escalar se a semântica de erro 5.1/7 exigir investigação.
+
+**Execução independente em GCC 14.2.0/Catch2 oficial 3.8.1:** protocolo `fixed42`, **10/10**
+controles reais e sintéticos dos dois protocolos/status Windows passam; baseline **0/40**;
+**35/35** mutações aplicadas/compiladas/derrubadas, **1400** execuções e **182** combinações,
+as 35 listas ordenadas idênticas a `history/coder-l4-mutants.md`. `run.sh`: seis execuções
+**38/304** (`-O2`, ASan+UBSan, declarada e sementes 11/12), 15 processos de 15 asserções e
+D2 com 16, todos passam. Sem alterações de produção e sem novo MSVC/jogo/A/B nesta nuvem;
+PowerShell 5.1 foi conferido por leitura, a sondagem de status usou 7.5.4. `git diff --check` limpo.

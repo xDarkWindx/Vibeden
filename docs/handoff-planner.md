@@ -6,7 +6,7 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 ## 0. Cabeçalho
 
 - Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`, depois da revisão `637f0d8` da 5.2 e
-  da decisão do usuário. Ponteiros R1/R2 atualizados pelo revisor após revisar `f997268` (plano 5.18).
+  da decisão do usuário. Ponteiros da revisão atualizados pelo revisor sobre `108a060` (plano 5.19).
 - `main` em `12c3db1` (marco do T4.3 mais as duas correções do CI Linux); o `dev` está à frente só com a L4 e docs.
 
 ## 1. Estado
@@ -18,9 +18,9 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
     confirmados no modelo;
   - T4.3, conserto M1/M2 (`t4-coherence-fix-plan.md` 11): MSVC `tests.exe "[upload-reorder]"` 87 casos em `61c20f6`;
     A/B FE e Bananza alternado sem regressão demonstrada.
-- **Em curso: L4 onda 1** (`l4-policy-design.md` 5). Produção aceita por leitura (5.16); **R1 aceito, R2 ainda
-  bloqueado** na revisão do delta (5.18): Catch2 3.8.1 retorna 42 e o classificador espera contagem de asserções.
-  Windows: 5.10 validado e A/B de triagem em 5.17.
+- **L4 onda 1:** produção, R1/R2 e C4388 aceitos (5.16/5.19); validações Windows de 5.17 concluídas.
+  **R3 na ação `tests` bloqueia aprovar o pacote atual:** `812bbe5` devolve 0 ao chamador mesmo com teste/cenário
+  falho. Só corrigir a propagação após salvar log/restaurar ambiente; não repetir jogo/A/B por esse ajuste.
 - **CI:** Windows passou em `cdbe9e5` (execução 42391891651). Linux: `ce2bac0` resolveu o Git e falhou no `xvfb-run`;
   `12c3db1` instala o xvfb, execução 42410573825 em andamento quando este handoff foi escrito.
 
@@ -33,9 +33,10 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **Revisor: revisar a correção de R2** (`7fc2d7f`, calibração do código de saída do Catch2; relato do codador: 10/10
-   controles, 35/35 mutações, 182 derrubadas; `l4-policy-design.md` 5.18), mais `dfa08ed` (C4388 no `policy.cpp`) e
-   `812bbe5` (ação `tests` do `vibeden.ps1`). **É o último item do marco da L4.**
+1. **Corrigir R3 de `vibeden.ps1 tests`** (`l4-policy-design.md` 5.19): o ramo de falha só imprime mensagem,
+   e a CLI sai 0. Propagar falha após salvar o log/restaurar ambiente, preservando o menu; testar sucesso,
+   teste falho/seleção vazia e cenário falho. R2 e `dfa08ed` já aceitos. Após revisar esse delta, os critérios
+   Windows/produção da L4 já estão satisfeitos; não há novo A/B pendente para esse retorno.
 2. **Usuário, feito:** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
    do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
    `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
@@ -108,7 +109,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| L4 R1/R2 no harness | bloqueia a entrega da onda 1 | `l4-policy-design.md` 5.16 |
+| R3: ação `tests` retorna sucesso externo em falha | bloqueia o pacote atual; R1/R2 encerrados | `l4-policy-design.md` 5.19 |
 | 7.7: downloads lidos sem invalidar memória não coerente | localizada, cedo | `gpu-contract-inventory.md` 7.7 |
 | 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (Lichii `f06e901a`, Eglantine `fe2cd8be2`) | contrato | `t4-coherence-fix-plan.md` 2 |

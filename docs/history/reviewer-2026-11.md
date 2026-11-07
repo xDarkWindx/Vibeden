@@ -1046,3 +1046,21 @@ reprodução em `../l4-policy-design.md` **5.18**. Só testes/executor/docs muda
 Sem alteração de produção, Windows, PowerShell, jogo ou A/B. Não repetir list-diag neste delta.
 O marco mantém o teste MSVC e o par alternado de 5.17 pendentes. Corrigir protocolo/status, repetir
 controles e 35 listas, registrar versão real e trazer para revisão do delta.
+
+## 14. Retorno R2, C4388 e ação `tests` — revisão sobre `108a060` (2026-11-07)
+
+Parecer completo em `../l4-policy-design.md` **5.19**. `7fc2d7f`/`9eba57a` e `dfa08ed` aceitos;
+produção segue aceita. Perfis 5.10, A/B FE/Pokopia e MSVC 38/304 concluídos pelo usuário (5.17),
+sem nova pendência de jogo para a correção de ferramenta.
+
+`812bbe5` tem R3: ramo `Invoke-Tests` de falha só imprime mensagem (`vibeden.ps1:241-245`).
+Reprodução com script completo em PowerShell 7.5.4 Linux e comandos controlados externos: teste
+0 → wrapper 0; teste 42/2 → wrapper **0**; teste 0 e cenário 3 → wrapper **0**. Console/log
+identificam a falha, mas o processo chamador recebe sucesso. Não é execução MSVC nem GPU.
+Corrigir propagação após salvar log/restaurar ambiente, mantendo o menu. Não promover o pacote
+atual até revisar esse retorno; não reabrir a produção da L4.
+
+Execução independente: GCC 14.2.0/Catch2 oficial 3.8.1, protocolo fixed42, controles reais
+10/10 e sintéticos passam; baseline 0/40; 35/35 mutações, 1400 casos, 182 derrubadas, todas
+as listas ordenadas iguais ao histórico. Harness: 6 × 38/304, 15 processos de 15 e D2 de 16,
+tudo passa, incluindo ASan+UBSan. PowerShell 5.1 só lido; novo jogo/MSVC/A/B não executados.
