@@ -24,6 +24,10 @@
   task/mesh ausente, MME precisa ampliar também código decodificado/JIT, ABI64 com validação de overflow,
   gathers/ponteiros/bounds e publicação de queries. Partes já presentes não devem ser importadas de novo.
   A lista histórica de fontes não comprova ganho nem integração; PRs #175/#176 estavam fechados sem merge.
+- Orientação do usuário incorporada em `48675b4`: `architecture-plan.md` **2.3**, estudo Lichii e plano de
+  otimizações partem do comportamento exigido e de sua evidência, antes de escolher o mecanismo local.
+  A implementação pode ser inteiramente diferente; uma solução semelhante é válida quando simples ou imposta
+  pela plataforma, sem diferenças artificiais. Task/mesh exige semântica equivalente, não uma API host específica.
 
 ## 2. Leitura para continuar
 
@@ -31,6 +35,8 @@
 especialmente 10.5.12 e 10.5.13, para o T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
+Aplicar `architecture-plan.md` 2.3 a cada adaptação: consumidor, requisito observável, evidência, solução local e
+validação independente. Um patch externo não prova por si só necessidade do jogo, suficiência ou ganho local.
 
 ## 3. Decisões e pendências
 
