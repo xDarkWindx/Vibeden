@@ -82,6 +82,26 @@ seções abaixo são o estado atual e apontam para ele.
   medições antigas e do CI do Vibeden (`build.yml:146`, que ainda gera `RelWithDebInfo`).
 - Perfis: `base` no pai; `base`, `grain4` e `blkcmp4` no novo. Reiniciar o emulador entre rodadas.
 
+**Rodada 1 do A/B (2026-11-06, usuário, uma rodada por braço, FE no ponto de sempre, `Release` + `Embedded` nos dois
+braços, conferido pelo `.info` e pelo log):**
+- O braço novo foi o `771cec6` (o `dev` de então), **não** o `fc982db`: inclui os commits de nome sem revisão,
+  `94a4773` (Boost) entre eles.
+- Draws/s, alinhando pelo início da cena (primeiro relatório acima de 40 mil; média dos 5 seguintes):
+
+  | Braço | draws/s | contra o pai |
+  | --- | --- | --- |
+  | pai `da4273c`, `base` | 76.675 | — |
+  | novo, `base` (`legacy-64`) | 77.361 | +0,9% |
+  | novo, `grain4` (`experimental-4`) | 72.051 | −6,0% (−6,9% contra o novo `base`) |
+
+- No `grain4`, o `guard` sobe de ~12,2% para ~15,6% das peças seguradas, e o "list start (held guest writes)" do anel
+  sobe de 1,56% para 2,08% do tempo. Isso só explica ~0,5 pp. A thread de trás está ~82% ocupada nos três braços, com a
+  mesma divisão entre os spans; com menos draws, o custo por draw sobe por igual em todos os spans. **Hipótese:** o
+  custo está fora dos spans (no lado da escrita, ou é ruído da máquina). Não verificado.
+- O ruído conhecido de rodadas iguais é ~1%; −6,9% passa do orçamento de 5% por item. **É preciso confirmar** com
+  rodadas repetidas e alternadas antes de decidir o destino do O1. `blkcmp4` ainda não rodou.
+- Nenhum braço novo mostrou a regressão grande das 8:40: as builds `Release` de hoje empatam com o pai.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
