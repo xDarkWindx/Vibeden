@@ -130,6 +130,32 @@ buffers, canais estacionados), o custo quando ninguém usa, os caminhos afetados
 problema. Regras de sincronização podem afetar o desempenho global mesmo com implementação localizada; a
 declaração é o que torna esse custo visível antes de entrar.
 
+### 2.3 Adaptação guiada pelo comportamento exigido (orientação do usuário, 2026-11-07)
+
+O ponto de partida é **o que o guest precisa observar e por que precisa disso**. Implementações de outros forks
+são evidências para descobrir o requisito e maneiras possíveis de atendê-lo. O desenho no Vibeden pode ser
+inteiramente diferente, aproveitando os donos, estruturas e contratos locais.
+
+Para cada descoberta, registrar uma cadeia curta:
+
+1. **Consumidor e sintoma:** qual operação usa o resultado e onde aparece a primeira divergência.
+2. **Requisito observável:** valor, largura, ordem, visibilidade, capacidade ou efeito que precisa ser preservado;
+   separar esse requisito da API, estrutura de dados, constante ou organização escolhida pelo outro projeto.
+3. **Evidência e grau:** comportamento observado em capture/execução; exigência documentada da ISA/ABI/API; ou
+   hipótese inferida de um diff/relato externo. Ler um patch comprova o que ele faz, não por si só a necessidade
+   do jogo ou a suficiência da solução. Uma hipótese declara como será confirmada ou derrubada.
+4. **Solução local:** localizar o contrato responsável e escolher um mecanismo compatível com o código daqui,
+   declarando limites e custos. Para desempenho: qual trabalho ou espera pode sair sem mudar o comportamento
+   observável? O ganho externo não é requisito nem previsão de ganho local.
+5. **Validação independente:** um caso que distingue comportamento correto e incorreto, seguido de integração,
+   saúde/workload equivalentes e medição quando pertinente. O teste protege o requisito; formato de chamadas só
+   é obrigatório quando a ordem/API faz parte da garantia que ele verifica.
+
+Uma solução semelhante à externa é válida quando a ISA/ABI/API, o hardware ou a simplicidade a tornam adequada.
+Não inventar uma alternativa ou abstração só para parecer diferente, nem exigir análise extensa de alternativas
+sem uma escolha técnica relevante. Explicar a restrição ou vantagem e verificar o efeito é suficiente. Isso não
+dispensa revisão, testes e as regras de não portar commits em bloco e de não selecionar correções pelo título.
+
 ## 3. Camadas
 
 ### 3.1 L0 — ISA (a que mais cresce por jogo)
@@ -143,10 +169,12 @@ declaração é o que torna esse custo visível antes de entrar.
   dump → sweep → implementar a instrução → fixture → sweep sem regressão.
 - **Tensor (HMMA):** `VK_KHR_cooperative_matrix` como caminho rápido onde houver suporte. **Hipótese** de
   desempenho a medir.
-- **Task/mesh (levantamento de 2026-11-07):** a cadeia real ainda não existe nesta árvore; novos lowerings isolados
-  não bastam. Exige extensão coordenada dos estágios/IR, engine, descritores, chave/serialização do pipeline,
-  capabilities e comandos Vulkan. Escopo e critérios no estudo `ocarina-lichii-adaptation-study.md` G1; é
-  capacidade geral, sem seleção por título. Não é dependência do item isolado de kernel `WaitIfEqual64`.
+- **Task/mesh (levantamento de 2026-11-07):** falta suportar a semântica correspondente nesta árvore; novos
+  lowerings isolados não bastam. Um backend nativo exige extensão coordenada de estágios/IR, engine, descritores,
+  chave/serialização do pipeline, capabilities e comandos Vulkan. Outra tradução é admissível se preservar os
+  efeitos exigidos e tiver custo/limites verificados; `VK_EXT_mesh_shader` é uma estratégia, não requisito do
+  guest. Escopo no estudo `ocarina-lichii-adaptation-study.md` G1. É capacidade geral, sem seleção por título,
+  e não é dependência do item isolado de kernel `WaitIfEqual64`.
 
 ### 3.2 L1 — Memória: filtro de páginas + autoridade nos caches
 

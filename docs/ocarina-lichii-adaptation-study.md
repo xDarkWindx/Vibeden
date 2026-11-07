@@ -11,6 +11,26 @@ dos commits agregadores ou de todos os testes deles. Resultados de jogo e porcen
 dos respectivos autores, não medições nossas. Nenhum port, download de executável, jogo, build ou teste de driver
 foi executado. Este documento é inspiração para desenhos próprios, não autorização para cherry-pick.
 
+### Como usar este levantamento (esclarecimento do usuário, 2026-11-07)
+
+As fontes ajudam a descobrir **o que o jogo precisa e por que precisa**. Nomes de funções, tamanhos de arrays,
+APIs Vulkan e técnicas de cache citados abaixo descrevem soluções externas e o estado local; não são uma
+especificação para reproduzir a mesma forma. Cada item futuro segue `architecture-plan.md` 2.3: consumidor →
+requisito observável → evidência → solução local → teste. A implementação pode ser inteiramente diferente.
+
+| Comportamento a investigar/preservar | Por que importa | Estratégia livre no Vibeden |
+| --- | --- | --- |
+| Espera com comparação de 64 bits | Threads dependem do valor inteiro, sem truncamento | Integrar ao árbitro local mantendo a ABI e as garantias da espera |
+| Executar as macros efetivamente enviadas | Upload/entrada descartados deixam trabalho necessário sem execução | Rever capacidade e representação de código, interpretador e JIT; o array externo não é a especificação |
+| Efeitos de task/mesh e operações de warp | Geometria, atributos e trabalho dependente precisam corresponder ao programa | Backend nativo ou tradução equivalente comprovada; não exigir uma extensão host só porque outro fork a usa |
+| Resultado visível na posição do consumidor | Culling e comandos podem depender de writes/queries anteriores | Dependências/publicação no protocolo local, com conclusão suficiente para aquele consumidor |
+| Acesso aos objetos realmente apontados | Pool e ponteiro carregado podem alcançar dados além do binding escolhido | Bindings, segmentação ou outro roteamento correto, respeitando memória, aliasing e limites |
+| Ordem de clear, cópia e leitura | Uma operação adiada pode apagar o resultado posterior | Resolver no dono local da ordem, seja scheduler, cache ou representação das operações |
+
+Esses requisitos têm o grau das evidências de cada seção, não todos o grau de observação local do jogo. Distinguir
+capture/execução, contrato da ISA/ABI/API e hipótese inferida do diff. Se uma restrição ou a simplicidade levar à
+mesma técnica externa, usá-la com justificativa e validação; não há obrigação de inventar uma forma diferente.
+
 ## 1. Resultado da comparação
 
 **A arquitetura admite a maior parte dos mecanismos como extensões dos contratos existentes. A implementação
@@ -20,7 +40,8 @@ task/mesh são frentes distintas. Corrigir `WaitIfEqual64` sozinho não entrega 
 As maiores lacunas novas em relação à auditoria `implementation-plan-audit.md` são:
 
 1. capacidade da RAM MME, incluindo a representação pré-decodificada própria do Vibeden;
-2. ausência da cadeia task/mesh, que exige extensão coordenada de engine, compilador, recursos e Vulkan;
+2. ausência de suporte à semântica task/mesh; a solução nativa Vulkan exige extensão coordenada de engine,
+   compilador e recursos, e uma tradução alternativa precisa provar equivalência;
 3. ordem de clears adiados antes de cópias e publicação de queries antes de leituras MME;
 4. cobertura parcial de gathers, ponteiros e atômicos — parte do mecanismo já existe, parte ainda rejeita ou
    usa uma representação insuficiente. Só comparar nomes de commits não encontra essa diferença.
@@ -77,7 +98,7 @@ Nesses itens, os sintomas descritos pelos autores são pistas para escolher capt
 resolverá o mesmo sintoma aqui. A entrada de um novo jogo pede primeiro hashes de programas rejeitados e recursos
 observados. Nem ausência de rejeição nem SPIR-V válido, sozinhos, provam equivalência com a ISA do guest.
 
-### G1 — task/mesh é uma extensão estrutural ainda ausente
+### G1 — semântica task/mesh ausente; backend nativo é uma opção
 
 Fonte: [`02504aeb`, task/mesh Vulkan](https://github.com/zortos293/Lichii/commit/02504aeb37).
 Foram lidos os hunks de engine, shader cache, runtime/pipeline, descritores e draw. O código interpreta registradores
@@ -95,6 +116,12 @@ chave/serialização dos ambientes e draw direto/indireto. O primeiro diff exter
 isso deve ser declarado como limitação, não adotado como suporte completo. No host sem a capacidade, definir
 rejeição explícita/fallback comprovado. Enumerar as capacidades reais da RTX/driver do usuário, sem presumir que
 a extensão nominal resolve tudo. Testes das etapas tradicionais são necessários porque há arrays/índices fixos.
+
+Essa descrição é da estratégia **nativa Vulkan**. O requisito do guest é preservar geração de trabalho/geometria,
+payloads, atributos por vértice/primitiva, sincronização e efeitos de memória do programa. Uma tradução usando
+outras capacidades do host pode atender ao mesmo requisito, desde que demonstre equivalência, limites e custo;
+sua viabilidade ainda não foi demonstrada neste estudo. Não transformar a ausência de `DrawMeshTasksEXT` em
+prova de que somente essa API poderia atender ao jogo, nem prometer que uma alternativa já está disponível.
 
 ### G2 — warp de 32 é requisito de correção, não atalho de desempenho
 
@@ -175,8 +202,9 @@ em resolução forçada como evidência de que o renderizador está correto.
    assegurar que trabalho rejeitado não seja contado como sucesso. Capturas são diagnósticas e declaram o custo.
 2. **Boot/MME:** desenhar K1 com overflow desde o início e K2 com RAM bruta/decodificada/JIT consistentes. São itens
    próprios, sem dependência da implementação completa da arquitetura global.
-3. **Capacidade de renderização:** projeto task/mesh G1 e lowerings mínimos identificados pelos captures. Fixtures
-   no lowering e IR/SPIR-V, capabilities e build Windows; manter caminhos tradicionais cobertos.
+3. **Capacidade de renderização:** definir a semântica task/mesh G1 e dos programas identificados pelos captures,
+   depois escolher a tradução local. Fixtures no lowering e IR/SPIR-V, capabilities e build Windows; manter
+   caminhos tradicionais cobertos. A solução externa é referência, não um backend obrigatório.
 4. **Correção de imagem:** G3 (clear/query/publicação), ponteiros e bounds, gathers, alinhamento e subgroup segundo
    os programas realmente usados. Diagnosticar a primeira divergência, não instalar um conjunto de hacks visuais.
 5. **Desempenho local em paralelo:** misses de intervalos e medição de caches atuais; depois aposentadoria do quad

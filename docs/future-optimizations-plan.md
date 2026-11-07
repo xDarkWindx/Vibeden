@@ -122,7 +122,7 @@ memória do heap, atualizações por evento contra as por draw de hoje.
 
 ## 5. O que conferir nas interfaces atuais (passo 3 da sequência)
 
-Depois do diagnóstico e da correção dos contratos de coerência, conferir se as interfaces do
+Para o experimento escolhido, após identificar as lacunas de coerência relevantes, conferir se as interfaces do
 `tools/gpu-contract-harness/contracts.h` (e o que for para `src/video_core/` no T3) suportam os três cenários
 sem acesso indevido aos caches nem dependências implícitas:
 
@@ -141,6 +141,12 @@ implementação de uma otimização.
 
 Como no plano de arquitetura (seção 2.2): novas esperas, recursos retidos, custo quando não utilizada,
 caminhos afetados e o teste correspondente. Cada uma atrás de chave própria, com A/B no FE.
+
+Ao estudar outro fork, seguir `architecture-plan.md` 2.3: primeiro o comportamento exigido pelo consumidor e a
+evidência de sua necessidade; depois a solução no código local, que pode ser totalmente diferente. Uma técnica
+externa não vira requisito da interface. Para desempenho, identificar o trabalho/espera dispensável e provar a
+preservação dos efeitos, sem exigir a mesma forma nem uma diferença artificial quando a solução semelhante for
+a mais simples ou imposta pela plataforma.
 
 ## 7. Sequência recomendada (do revisor)
 
