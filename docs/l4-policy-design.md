@@ -676,9 +676,20 @@ TSan, ASan ou UBSan. As tags `[!shouldfail]` residuais continuam no teste; não 
 
 #### 5.15.3 Mutações
 
-**Ressalva posterior do revisor (5.16):** as listas/contagens abaixo foram reproduzidas, mas duas das
-182 combinações terminam em SIGSEGV depois de asserções falhas no caso D1. Não são 182 terminações normais
-por asserção. O executor também aceita um aborto sem asserção normativa prévia; R1/R2 precisam de correção.
+**Ressalva do revisor (5.16) e correção R1/R2 (codador, 2026-11-07):** a rodada original aceitava duas
+combinações (`ignore-alias`, `permissive-merge` no caso D1) que terminavam em SIGSEGV, e o executor aceitava
+qualquer aborto. **R1:** a cardinalidade de `problems` no D1 agora é `REQUIRE`, antes de indexar o vetor.
+**R2:** `mutants.py` usa o relatório XML do Catch2 e só conta como derrubada a falha normal de
+`CHECK`/`REQUIRE` (código de retorno = nº de asserções falhas, um caso, sem `FatalErrorCondition`,
+`Exception` ou `Failure`); sinal, exceção, seleção vazia, relatório ilegível e falha de ferramenta são
+erro do executor (saída 2, sem linha de conclusão). Oito controles rodam antes de qualquer mutação
+(`mutants.sh --controls`): passa, `CHECK` falso, `REQUIRE` falso, SIGSEGV **sem** `CHECK`/`REQUIRE`,
+`CHECK` falso seguido de SIGSEGV, exceção, caso sem asserção e seleção vazia, mais binário ausente: 9/9
+classificados como esperado. **Rodada repetida (árvore com R1/R2):** `run.sh` 6 execuções puras de
+**38 casos / 304 asserções**, 15 processos reais de 15 asserções, captura D2 16; **35 mutações**
+compiladas, 40 alvos isolados cada (1400 execuções), controle sem mutação 0/40; **182 derrubadas, todas
+por falha normal de asserção**; as 35 listas por nome coincidem com `history/coder-l4-mutants.md`.
+`ignore-alias` (15/40) e `permissive-merge` (3/40) agora derrubam o D1 por `REQUIRE`, sem SIGSEGV.
 
 `sh tools/policy-harness/mutants.sh` executou 34 mutações; a migração do wrapper de merge foi
 verificada separadamente com `sh tools/policy-harness/mutants.sh merge-wrapper-old-getenv`.

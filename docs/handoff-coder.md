@@ -9,21 +9,20 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: L4 onda 1 implementada**, sobre `e4b5fd4`, conforme `l4-policy-design.md` 5.14. Resultado,
-  contagens e limites em **5.15**; casos que derrubam cada mutação em `docs/history/coder-l4-mutants.md`.
-  - Commits no `dev`, depois do rebase do planejador sobre `12c3db1` (os hashes originais do branch `work` estão na
-    tabela de 5.15): `16e9b16` (máquina, folha, registro, testes, harness), `906fdcd` (grão), `fe42285` (junção, D1,
-    D2), `2a3d17b` (anúncio e `.info`), `5a457cc` (perfis, docs, resultado).
-  - Verificado: 38 casos / 304 asserções em cada uma das seis execuções puras; 15 processos de ambiente real; captura
-    D2 em processo próprio; 35 mutações; list-diag 135/132/3 em cada execução.
-  - **Revisão do diff (5.16): produção aceita por leitura; entrega bloqueada por R1/R2 no harness.** É a próxima
-    tarefa do codador quando o planejador mandar o prompt: guarda fatal no teste D1 antes de indexar; o executor de
-    mutações recusa sinal, exceção inesperada, seleção vazia e falha de ferramenta. Não remover o caso nem as
-    mutações; não mudar produção. Depois, repetir harness e as 35 mutações.
-  - **Contrato vigente:** D1 rejeita qualquer alias de merge diferente de `0`/`1`, inclusive vazio; D2 congela as
-    duas políticas no primeiro acesso a qualquer uma. Custo no jogo ainda não medido.
-  - **Pendente no Windows (usuário):** MSVC de `core/core.cpp`, `video_core/gpu.cpp`, `back_thread_stats.cpp` com os
-    headers novos; alvo `tests` (`[policy-pure]`); perfis de 5.10; A/B FE.
+- **Última entrega: R1/R2 da revisão 5.16.4**, sobre `89e974c` (`l4-policy-design.md` 5.15.3 e 5.16.4);
+  só teste, executor e docs, sem produção. A onda 1 de L4 (5.14/5.15) já está no `dev`.
+  - R1: o D1 usa `REQUIRE` na cardinalidade de `problems` antes de indexar. R2: `mutants.py` só conta
+    falha normal de asserção (relatório XML do Catch2); sinal, exceção, seleção vazia e falha de ferramenta
+    saem com código 2. Controles em `tools/policy-harness/executor_controls.cpp`
+    (`mutants.sh --controls`): 9/9, inclusive SIGSEGV sem `CHECK`/`REQUIRE` recusado.
+  - Verificado: `run.sh` 6 execuções puras de **38 casos / 304 asserções**, 15 processos reais (15
+    asserções cada), captura D2 16; **35 mutações**, 182 derrubadas, todas por falha normal; listas
+    idênticas a `history/coder-l4-mutants.md`; controle 0/40.
+  - **Pendente (inalterado):** revisão do delta; compilação MSVC de `core/core.cpp`, `video_core/gpu.cpp` e
+    `video_core/back_thread_stats.cpp`; alvo `tests` (`YUZU_TESTS=ON`); perfis de 5.10, log real e `.info`;
+    A/B FE (pai `12c3db1` / novo); copiar o `vibeden.ps1` novo para `E:\GitRepos\vibeden-tools`.
+  - **Contrato vigente de D1/D2 e fora do recorte:** como em 5.15.1 (D1 rejeita qualquer alias merge
+    diferente de `0`/`1`; D2 congela grão e junção no primeiro acesso; `requires` vazio em produção).
 - **Antes dela:** T4.3 implementado e validado; plano do T4 11.6/11.7 e
   `docs/history/coder-t43-mutants.md`. Nada desse marco foi alterado nesta entrega.
 

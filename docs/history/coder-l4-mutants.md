@@ -1,10 +1,11 @@
 # L4 onda 1: mutações e casos derrubados
 
-**Nota posterior do revisor (plano 5.16, árvore `3166661`):** as listas abaixo foram reproduzidas,
-mas o caso D1 termina em SIGSEGV nas mutações `ignore-alias` e `permissive-merge`, depois de asserções
-falhas. Portanto duas das 182 combinações não terminam normalmente por asserção. Todas as 35 mantêm
-sensibilidade em caso com falha normal; R1/R2 do plano especificam correções pendentes no teste e no executor.
-O registro original abaixo fica preservado como relato da entrega, não aceite final da ferramenta.
+**Nota posterior do revisor (plano 5.16, árvore `3166661`):** na rodada original o caso D1 terminava em
+SIGSEGV em `ignore-alias` e `permissive-merge`, depois de asserções falhas, e o executor aceitava aborto.
+**Corrigido (R1/R2, ver 5.15.3):** D1 usa `REQUIRE` antes de indexar; o executor só aceita falha normal de
+asserção (relatório XML). **Rodada repetida depois da correção: as mesmas 35 listas abaixo, 182 combinações,
+todas por falha normal de asserção**, controle 0/40. O texto abaixo é o relato original, com as listas
+confirmadas.
 
 Executado em 2026-11-07, sobre a implementação de `d00ff60` / `43bb89d` / `e92b467`.
 Resultado e limites em `../l4-policy-design.md` 5.15. Os fontes de produção nunca foram
