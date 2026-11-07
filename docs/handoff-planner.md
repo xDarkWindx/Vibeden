@@ -123,6 +123,27 @@ conserto, com a regressão dos stage buffers já conhecida e consertada. Para co
 - o fuso do usuário.
 Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira o item 1.
 
+## 4.2 Estatísticas de ritmo de quadros (desenho `a2783b2`, `handoff-coder.md` 8)
+
+- O codador fez o push no branch `claude/frame-rate-statistics-d5sb9q` (era o branch da sessão dele). O planejador levou o
+  commit para o `dev` por fast-forward.
+- **Retirado:** o prompt do planejador dizia que o `PerfStats` não é alimentado no FE. Errado: o `QueueNativeImage` entrega
+  o buffer ao `BufferQueue` (`graphics_supervisor.cpp:966`), o `hardware_composer.cpp:167` chama `nvdisp.Composite`, e este
+  chama `EndSystemFrame` (`nvdisp_disp0.cpp:104`). O que ele mede é o intervalo da composição do lado emulado,
+  limitador de velocidade incluído. Há um CSV dele, ligado por `record_frame_times` no ini (`perf_stats.cpp:36`, teto
+  silencioso de 216000 quadros). O desenho mede outra coisa (a apresentação do host), e é isso que interessa ao A/B.
+- **Correção para o desenho:** o `Present` com thread de apresentação só grava um comando (`vk_present_manager.cpp:189-195`,
+  `scheduler.Record`) e não bloqueia. A contrapressão está no `GetRenderFrame` (`:172-187`, espera um quadro livre e o
+  `present_done`), no começo do `Composite` (`renderer_vulkan.cpp:232`). O carimbo marca o fim da gravação do quadro,
+  não a entrega.
+- **Respostas do planejador (8.8):**
+  - (a) sim, com a correção acima;
+  - (b) contar as saídas antecipadas, com um contador só com a chave ligada (AGENTS 5.1);
+  - (c) a (f): sim;
+  - (g) não agora: o planejador calcula o 1% e o 0.1% low do CSV na janela alinhada;
+  - mais: a primeira rodada compara também com o CSV do `record_frame_times`.
+- Próximo passo: o revisor.
+
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
 1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
