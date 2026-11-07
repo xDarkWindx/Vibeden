@@ -1292,6 +1292,130 @@ TEST_CASE("upload reorder: the order of the calls of InlineMemory is the diagnos
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// T4.3 M1: every copy of an upload marks its destination, after the permission and the record (docs 11.5.2, 11.5.11)
+
+TEST_CASE("upload reorder: M1, a mapped upload marks the destination of each copy, not the staging offsets, after the permission and the record",
+          "[upload-reorder][m1]") {
+    World w = MakeWorld();
+    w.SetGuest(kBase + 0x3000, 0x1000, 0x31);
+    w.SetGuest(kBase + 0x2000, 0x1000, 0x21);
+    w.MarkCpuDirty(kBase + 0x3100, 0x40);
+    w.SynchronizeOnly(0, 0x3100, 0x40); // staging offset 0, destination page 0x3000
+    w.Flush();                          // the next marks carry tick 2
+    w.MarkCpuDirty(kBase + 0x2400, 0x40);
+    const size_t marks_before = w.marks.size();
+    w.SynchronizeOnly(0, 0x2400, 0x40); // staging offset 0x1000, destination page 0x2000
+    REQUIRE(w.syncs.back().parts == Parts{{0x2000, 0x1000}});
+    REQUIRE(w.marks.size() == marks_before + 1);
+    const World::MarkRec& m = w.marks.back();
+    CHECK(m.buffer == 0);
+    CHECK(m.offset == 0x2000);
+    CHECK(m.size == 0x1000);
+    CHECK(m.tick == 2);
+    CHECK(w.buffers[0].last_usage_tick == 2);
+    // after the permission (asked once for this upload, answered true) and after the copy was recorded (one path more)
+    CHECK(m.permissions_before == w.permissions.size());
+    CHECK(w.permissions.back());
+    CHECK(m.paths_before == w.paths.size());
+    CHECK(w.paths.back() == "reordered"); // the first copy of the batch was still eligible: the mark did not block its own upload
+    CHECK(w.buffers[0].IsRegionUsed(0x2000, 0x1000));
+    // the staging offset 0x1000 is the destination 0x1000 of nothing: it must stay unmarked
+    CHECK_FALSE(w.buffers[0].IsRegionUsed(0x1000, 0x1000));
+}
+
+TEST_CASE("upload reorder: M1, every copy of a batch marks its own destination", "[upload-reorder][m1]") {
+    World w = MakeWorld();
+    w.SetGuest(kBase, 0x1000, kG);
+    w.MarkCpuDirty(kBase + kR, kRSize); // page 0 minus N: two copies, {0, 0x800} and {0x900, 0x700}
+    const size_t marks_before = w.marks.size();
+    w.SynchronizeOnly(0, kR, kRSize);
+    REQUIRE(w.syncs.back().parts == Parts{{0, 0x800}, {0x900, 0x700}});
+    REQUIRE(w.marks.size() == marks_before + 2);
+    CHECK(w.marks[marks_before].offset == 0);
+    CHECK(w.marks[marks_before].size == 0x800);
+    CHECK(w.marks[marks_before + 1].offset == 0x900);
+    CHECK(w.marks[marks_before + 1].size == 0x700);
+    CHECK(w.buffers[0].IsRegionUsed(0, 0x800));
+    CHECK(w.buffers[0].IsRegionUsed(0x900, 0x700));
+    CHECK_FALSE(w.buffers[0].IsRegionUsed(kN, 0x100)); // the GPU-modified range was subtracted: not written, not marked
+}
+
+TEST_CASE("upload reorder: M1, InlineMemory marks the payload on the reordered branch and on the in-order ones", "[upload-reorder][m1]") {
+    {
+        World w = MakeWorld(); // reordered
+        REQUIRE(w.InlineMemory(kBase + kS, 0x100, kP1));
+        REQUIRE(w.permissions.back());
+        REQUIRE(w.paths.back() == "reordered");
+        REQUIRE(w.marks.size() == 1);
+        CHECK(w.marks[0].offset == kS);
+        CHECK(w.marks[0].size == 0x100);
+        CHECK(w.marks[0].tick == 1);
+        CHECK(w.marks[0].permissions_before == 1);
+        CHECK(w.marks[0].paths_before == 1);
+        CHECK(w.buffers[0].IsRegionUsed(kS, 0x100));
+    }
+    {
+        World w = MakeWorld(); // in order by the permission
+        w.Use(0, kR, kRSize);
+        REQUIRE(w.InlineMemory(kBase + kR, 0x100, kP1));
+        REQUIRE_FALSE(w.permissions.back());
+        REQUIRE(w.paths.back() == "in_order");
+        REQUIRE(w.marks.size() == 1);
+        CHECK(w.marks[0].offset == kR);
+        CHECK(w.marks[0].size == 0x100);
+    }
+    {
+        World w = MakeWorld(); // out of the stream although the permission is true (fallback staging)
+        w.stream_busy = true;
+        REQUIRE(w.InlineMemory(kBase + kS, 0x100, kP1));
+        REQUIRE(w.permissions.back());
+        REQUIRE(w.paths.back() == "in_order");
+        REQUIRE(w.marks.size() == 1);
+        CHECK(w.marks[0].offset == kS);
+        CHECK(w.buffers[0].IsRegionUsed(kS, 0x100));
+    }
+}
+
+TEST_CASE("upload reorder: M1, the reset waits for the pending write and the next upload goes in order (H2a, minimal)", "[upload-reorder][m1]") {
+    World w = MakeWorld();
+    w.Use(0, kR, kRSize); // tick 1
+    w.Flush();
+    REQUIRE(w.InlineMemory(kBase + kR, 0x100, kP1)); // tick 2: in order, marks
+    REQUIRE_FALSE(w.permissions.back());
+    w.Flush();
+    w.Complete(1); // the use finished; the write (submission 2) is still pending
+    w.TickFrame();
+    CHECK(w.buffers[0].resets == 0);
+    CHECK(w.buffers[0].last_usage_tick == 2);
+    CHECK(w.buffers[0].IsRegionUsed(kR, kRSize));
+    REQUIRE(w.InlineMemory(kBase + kR, 0x100, kP2));
+    CHECK_FALSE(w.permissions.back());
+    CHECK(w.paths.back() == "in_order");
+    CHECK(w.buffers[0].last_usage_tick == 3); // the second write renewed the tick
+    w.Flush();
+    w.Complete(2);
+    w.TickFrame();
+    CHECK(w.buffers[0].resets == 0); // submission 3 (the second write) is still pending
+    w.Complete(3); // both writes finished: now the reset is legitimate
+    w.TickFrame();
+    CHECK(w.buffers[0].resets == 1);
+}
+
+TEST_CASE("upload reorder: M1, regions of other blocks in the same submission are both reordered (the mark of one does not block the other)",
+          "[upload-reorder][m1]") {
+    World w = MakeWorld();
+    REQUIRE(w.InlineMemory(kBase + kS, 0x100, kP1));
+    REQUIRE(w.permissions.back());
+    REQUIRE(w.InlineMemory(kBase + 0x500, 0x100, kP2));
+    CHECK(w.permissions.back());
+    CHECK(w.paths == std::vector<std::string>{"reordered", "reordered"});
+    CHECK(w.marks.size() == 2);
+    w.Flush();
+    CHECK(w.Pairs().empty());
+    CHECK(w.q.subs[0].cb[kUpload].size() == 3); // both copies and the end barrier
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // The detector: normative self-tests (Vulkan's rules; docs 10.5.13, answer 1). Queues built by hand, with literal masks.
 
 namespace Hand {

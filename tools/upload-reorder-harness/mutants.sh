@@ -39,6 +39,12 @@ barrier-ignored-in-order|FLOW|s/^    if (barrier) {$/    if (true) {/
 model-B-dst-includes-transfer|FLOW|s/Stage::GraphicsCompute,$/Stage::GraphicsCompute | Stage::Transfer,/
 mapped-offset-not-applied|FLOW|s/^        copy.src_offset += upload_staging.offset;$/        (void)upload_staging;/
 inline-diagnostic-last|FLOW|s/^    env.BlkcmpFirst(dest_address, copy_size, inlined_buffer);$//
+mark-nothing|FLOW|/^ *MarkWrittenCopies(env, buffer, copies);$/d
+mark-before-permission|FLOW|/^ *MarkWrittenCopies(env, buffer, copies);$/d;s/^\( *\)const bool can_reorder = env.CanReorder(buffer, copies);$/\1MarkWrittenCopies(env, buffer, copies);\n&/
+mark-first-copy-only|FLOW|s/^        env.MarkWritten(buffer, copy.dst_offset, copy.size);$/&\n        break;/
+mark-src-offset|FLOW|s/env.MarkWritten(buffer, copy.dst_offset, copy.size);/env.MarkWritten(buffer, copy.src_offset, copy.size);/
+mark-only-in-order|FLOW|s/^\( *\)MarkWrittenCopies(env, buffer, copies);$/\1if (!can_reorder) { MarkWrittenCopies(env, buffer, copies); }/
+mark-only-reordered|FLOW|s/^\( *\)MarkWrittenCopies(env, buffer, copies);$/\1if (can_reorder) { MarkWrittenCopies(env, buffer, copies); }/
 model-barrier-between-reordered-copies|TEST|s/^                    w.Open().cb\[kUpload\].push_back(c);$/                    w.Open().cb[kUpload].push_back(c); { Cmd bar; bar.kind = Kind::Barrier; bar.b = UF::kBarrierUploadEnd; w.Open().cb[kUpload].push_back(bar); }/
 detector-memory-scope-widened|TEST|s/AccessScopeStages(bs.b.src_stage)/ExpandSrc(bs.b.src_stage)/;s/AccessScopeStages(be.b.dst_stage)/ExpandDst(be.b.dst_stage)/
 detector-single-barrier-range|TEST|s/const bool mem = UnionCovers(covered, lo, hi);/bool mem = false; for (const auto\& cv : covered) { if (cv.first <= lo \&\& hi <= cv.second) { mem = true; } }/
@@ -63,8 +69,8 @@ while IFS= read -r c; do
 done < "$out/baseline/cases.txt"
 echo "== baseline (no mutation): $base_failed of $(wc -l < "$out/baseline/cases.txt") cases fail alone"
 [ "$base_failed" -eq 0 ] || exit 1
-list=$(echo "$mutations" | grep '|')
-echo "$list" | while IFS='|' read -r name which expr; do
+list=$(printf '%s\n' "$mutations" | grep '|')
+printf '%s\n' "$list" | while IFS='|' read -r name which expr; do
     [ -n "$name" ] || continue
     if [ -n "$only" ] && ! echo " $only " | grep -q " $name "; then
         continue
