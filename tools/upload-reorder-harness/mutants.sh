@@ -40,6 +40,10 @@ model-B-dst-includes-transfer|FLOW|s/Stage::GraphicsCompute,$/Stage::GraphicsCom
 mapped-offset-not-applied|FLOW|s/^        copy.src_offset += upload_staging.offset;$/        (void)upload_staging;/
 inline-diagnostic-last|FLOW|s/^    env.BlkcmpFirst(dest_address, copy_size, inlined_buffer);$//
 model-barrier-between-reordered-copies|TEST|s/^                    w.Open().cb\[kUpload\].push_back(c);$/                    w.Open().cb[kUpload].push_back(c); { Cmd bar; bar.kind = Kind::Barrier; bar.b = UF::kBarrierUploadEnd; w.Open().cb[kUpload].push_back(bar); }/
+detector-memory-scope-widened|TEST|s/AccessScopeStages(bs.b.src_stage)/ExpandSrc(bs.b.src_stage)/;s/AccessScopeStages(be.b.dst_stage)/ExpandDst(be.b.dst_stage)/
+detector-single-barrier-range|TEST|s/const bool mem = UnionCovers(covered, lo, hi);/bool mem = false; for (const auto\& cv : covered) { if (cv.first <= lo \&\& hi <= cv.second) { mem = true; } }/
+model-sync-clipped-to-request|TEST|s/const u64 lo = std::max<u64>(b.cpu_addr, pg << 12);/const u64 lo = std::max<u64>(req_lo, pg << 12);/;s/const u64 hi = std::min<u64>(b_end, (pg + 1) << 12);/const u64 hi = std::min<u64>(req_hi, (pg + 1) << 12);/
+model-gpu-not-subtracted|TEST|s/const auto is_gpu = \[\&\](u64 a) { return w.gpu_mod\[a\]; };/const auto is_gpu = [\&](u64 a) { (void)a; return false; };/
 '
 
 only="$*"
