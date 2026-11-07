@@ -189,7 +189,7 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | FrameStats | `docs/frame-stats-design.md` |
 | Desempenho da thread de trás | `docs/back-thread-split-plan.md`; fontes externas em `docs/future-optimizations-plan.md` 9 |
 | Command lists produzidas pela GPU | `docs/gpu-produced-data-plan.md` |
-| Políticas e L4 | `docs/architecture-plan.md` 5.1 |
+| Políticas e L4 | `docs/architecture-plan.md` 5.1 e `docs/l4-policy-design.md` |
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
 | Histórico de uma decisão | `docs/history/` (planner, coder, coder-t1-t3), só quando a dúvida pedir |

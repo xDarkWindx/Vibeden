@@ -69,8 +69,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Marco do T4.3 vencido (2026-11-07):** `tests.exe "[upload-reorder]"` no MSVC (usuário, `61c20f6`): 87 casos, 6131 asserções,
   todos passam, igual à nuvem. Correção de compilação no MSVC: `61c20f6` (C5233 numa captura usada só por uma mutação). Revisor
   aprovou (11.7), A/B sem regressão demonstrada. O `main` avançou até o `dev`, sem merge.
-- **Próximo passo:** a escolher com o usuário. Candidatos: o CI Linux (Git antes do checkout, `history/reviewer-2026-11.md` 8;
-  localizada); o T4.3b (H1-b, `ObtainCPUBuffer`); a L4 mínima (`architecture-plan.md` 5.1).
+- **Em curso: L4 mínima** (escolha do usuário). Pedido de desenho ao codador em `docs/l4-policy-design.md`.
+- **CI Linux:** `ce2bac0` instala o Git antes do checkout (`history/reviewer-2026-11.md` 8). Falta a revisão do diff e uma execução
+  do CI (`workflow_dispatch` ou o próximo marco).
+- **Próximo passo:** desenho da L4 → revisor → código → revisor → validação no Windows.
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
