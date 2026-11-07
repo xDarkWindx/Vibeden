@@ -1,6 +1,11 @@
+> **Histórico (movido para `docs/history/` em 2026-11-07).** Escrito no eden-fefw, antes do Vibeden. Repositório,
+> branches, regras e fluxo descritos aqui **não valem mais**: valem o `AGENTS.md` e os handoffs atuais. Os números
+> são da época (release 1.10 a 1.12) e servem só como contexto; o estado atual da thread de trás está em
+> `docs/back-thread-split-plan.md` (resumo do topo).
+
 # Passagem de contexto: reaproveitamento agressivo do banco de texturas (Fortune's Weave)
 
-Leia este arquivo inteiro antes de começar. O histórico completo está em `docs/perf-handoff.md` (mesmo
+Leia este arquivo inteiro antes de começar. O histórico completo está em `docs/history/eden-fefw-perf-handoff.md` (mesmo
 diretório); aqui está só o necessário para a próxima etapa. Escrito em 2026-11-02.
 
 ## Usuário e regras

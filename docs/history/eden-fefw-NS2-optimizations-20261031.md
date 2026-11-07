@@ -1,3 +1,7 @@
+> **Histórico (movido para `docs/history/` em 2026-11-07).** Nota de mudança do eden-fefw (2026-10-31), antes do
+> Vibeden: o que veio do Eglantine na época. Não é lista de pendências; os candidatos atuais estão em
+> `docs/future-optimizations-plan.md` 9.
+
 # Validated NS2 optimizations (2026-10-31)
 
 The user tested the Windows GUI build on Fortune's Weave and confirmed that

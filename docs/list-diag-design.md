@@ -1407,8 +1407,8 @@ de mentira); o estresse usa blocos únicos por aviso (a repetição de bloco é 
 
 `tools/gpu-contract-harness/run.sh` (três builds) e `tools/list-diag-harness/run.sh` (três builds: `-O2`, TSan e
 ASan+UBSan, LeakSanitizer ativo e confirmado com um programa que vaza de propósito) e
-`g++ -std=c++20 -fsyntax-only -Wall` dos arquivos alterados (método de `docs/handoff-aggressive.md` e
-`docs/perf-handoff.md`). A cadeia completa de build do emulador não roda na nuvem.
+`g++ -std=c++20 -fsyntax-only -Wall` dos arquivos alterados (método de `docs/history/eden-fefw-handoff-aggressive.md` e
+`docs/history/eden-fefw-perf-handoff.md`). A cadeia completa de build do emulador não roda na nuvem.
 
 ### 8.3 Plano de teste no FE e no Bananza (usuário, em casa)
 

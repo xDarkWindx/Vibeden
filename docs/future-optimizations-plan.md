@@ -73,7 +73,7 @@ compensa (o plano do split estimou um teto de ×1,5, **não sustentado**, seçã
 ## 3. Descriptor sets persistentes por banco
 
 **Contexto (verificado nos docs daqui):** o reuso de bancos já existe (`texture_cache/texture_bank_reuse.h`,
-`docs/handoff-aggressive.md`, "Estado"). O banco resolvido (views e samplers) é reaproveitado entre draws
+`docs/history/eden-fefw-handoff-aggressive.md`, "Estado"). O banco resolvido (views e samplers) é reaproveitado entre draws
 quando a tabela, o snapshot e a `bank_generation` batem. Os descritores escritos são copiados em bloco
 (`AddEntries`). Mas o `VkDescriptorSet` ainda é atualizado a cada draw. Na RTX do usuário o caminho é push ou
 set, não descriptor buffer (**medido**, `docs/back-thread-split-plan.md` 3.14). Reaproveitar o próprio set
@@ -164,7 +164,7 @@ a mais simples ou imposta pela plataforma.
 
 1. Quantos draws seguidos com o mesmo banco usam layouts compatíveis no FE? (Decide se a seção 3 vale.)
 2. Quanto da thread de trás é hoje atualização de descriptor sets (no worker do Vulkan ou na própria thread)?
-   O perfil da praça mostrou `PushImageDescriptors` em ~8,5% (**medido**, `docs/handoff-aggressive.md`), que não
+   O perfil da praça mostrou `PushImageDescriptors` em ~8,5% (**medido**, `docs/history/eden-fefw-handoff-aggressive.md`), que não
    é exatamente isso.
 3. Para a separação engine/rasterizador: quais leituras do rasterizador de volta para a engine acontecem por
    draw, e quantas por segundo no FE? Cada uma vira espera.

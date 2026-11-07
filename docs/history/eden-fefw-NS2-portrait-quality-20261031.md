@@ -1,3 +1,8 @@
+> **Histórico (movido para `docs/history/` em 2026-11-07).** Nota de mudança do eden-fefw (2026-10-31), antes do
+> Vibeden. As variáveis de diagnóstico citadas aqui (`EDEN_NX2_SAMPLER_DIAGNOSTICS`, `EDEN_NX2_FORCE_FILTER`,
+> `EDEN_NATIVE_TEXTURE_REQUESTS`, `EDEN_NATIVE_DRAW_DIAGNOSTICS`, `EDEN_NATIVE_LOWER_DISABLE`) foram removidas na
+> limpeza de 2026-11-03 e não existem no código; a lista vigente está em `docs/env-switches.md`.
+
 # Portrait edge quality and diagnostics
 
 The opening dialogue portraits can show jagged edges with Nearest Neighbor output

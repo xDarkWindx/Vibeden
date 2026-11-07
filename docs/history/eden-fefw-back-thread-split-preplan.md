@@ -1,7 +1,12 @@
+> **Histórico (movido para `docs/history/` em 2026-11-07).** Escrito no eden-fefw, antes do Vibeden. Repositório,
+> branches, regras e fluxo descritos aqui **não valem mais**: valem o `AGENTS.md` e os handoffs atuais. Os números
+> são da época (release 1.10 a 1.12) e servem só como contexto; o estado atual da thread de trás está em
+> `docs/back-thread-split-plan.md` (resumo do topo).
+
 # Pré-plano: dividir o trabalho da thread de trás da GPU (Fortune's Weave)
 
-Leia este arquivo inteiro antes de começar. Histórico mais longo: `docs/perf-handoff.md` e
-`docs/handoff-aggressive.md`. Escrito em 2026-11-04, sobre o `main` em `43a7f26`.
+Leia este arquivo inteiro antes de começar. Histórico mais longo: `docs/history/eden-fefw-perf-handoff.md` e
+`docs/history/eden-fefw-handoff-aggressive.md`. Escrito em 2026-11-04, sobre o `main` em `43a7f26`.
 (Plano detalhado derivado deste: `docs/back-thread-split-plan.md`.)
 
 ## Usuário, regras e fluxo
@@ -107,7 +112,7 @@ deltas de registradores como a divisão frente/trás já faz para macros).
 ### C. Heap bindless (alternativa, não threading)
 
 Tira o `PushImageDescriptors` e parte da resolução de textura de todos os draws (o shader lê o banco como no
-hardware). ~10% estimado, semanas de trabalho no recompilador. Ver `docs/handoff-aggressive.md`.
+hardware). ~10% estimado, semanas de trabalho no recompilador. Ver `docs/history/eden-fefw-handoff-aggressive.md`.
 
 **Recomendação:** fase 0 (medir), depois A com interruptor, medir, e só então decidir B.
 

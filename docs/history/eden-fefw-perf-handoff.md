@@ -1,3 +1,8 @@
+> **Histórico (movido para `docs/history/` em 2026-11-07).** Escrito no eden-fefw, antes do Vibeden. Repositório,
+> branches, regras e fluxo descritos aqui **não valem mais**: valem o `AGENTS.md` e os handoffs atuais. Os números
+> são da época (release 1.10 a 1.12) e servem só como contexto; o estado atual da thread de trás está em
+> `docs/back-thread-split-plan.md` (resumo do topo).
+
 # Passagem de contexto: otimização do eden-fefw (Fortune's Weave)
 
 Documento para continuar o trabalho numa sessão nova. Escrito em 2026-11-01.

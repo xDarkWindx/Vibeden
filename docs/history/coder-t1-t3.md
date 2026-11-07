@@ -247,8 +247,8 @@ Não comece sem ler a seção 5 acima e `docs/gpu-produced-data-plan.md`, 4.1.2.
    seguradas. Com `EDEN_LIST_DIAG` desligado, um teste confere que **nada muda** (mesma saída, nenhum contador
    novo incrementado).
 5. **Verificação na nuvem:** `g++ -std=c++20 -fsanitize=... ` do harness (`run.sh`) e
-   `g++ -std=c++20 -fsyntax-only -Wall` dos arquivos alterados (o método está em `docs/handoff-aggressive.md`,
-   "Fluxo de build e teste dele", e em `docs/perf-handoff.md`, "Método de teste usado aqui"). Depois, o
+   `g++ -std=c++20 -fsyntax-only -Wall` dos arquivos alterados (o método está em `docs/history/eden-fefw-handoff-aggressive.md`,
+   "Fluxo de build e teste dele", e em `docs/history/eden-fefw-perf-handoff.md`, "Método de teste usado aqui"). Depois, o
    usuário roda no Bananza e no FE com o diagnóstico ligado.
 6. **Declaração da seção 2.2** para o T3: condição nova, **esperas novas (nenhuma)**, **recursos retidos**
    (buffer privado do diagnóstico e as cópias em voo, com teto), **custo sem uso** (a leitura da flag), caminhos
