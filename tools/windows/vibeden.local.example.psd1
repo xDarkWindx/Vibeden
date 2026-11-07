@@ -26,7 +26,11 @@
         '-DENABLE_QT=ON', '-DCPMUTIL_FORCE_BUNDLED=ON', '-DYUZU_CMD=ON', '-DYUZU_ROOM=OFF',
         '-DBUILD_TESTING=OFF', '-DYUZU_TESTS=OFF', '-DDYNARMIC_TESTS=OFF',
         '-DENABLE_CUBEB=OFF', '-DENABLE_RESHADE=OFF', '-DENABLE_OPENGL=OFF',
-        '-DENABLE_WEB_SERVICE=OFF', '-DENABLE_LTO=OFF', '-DYUZU_DISABLE_LLVM=ON', '-DENABLE_WERROR=OFF'
+        '-DENABLE_WEB_SERVICE=OFF', '-DENABLE_LTO=OFF', '-DYUZU_DISABLE_LLVM=ON', '-DENABLE_WERROR=OFF',
+        # Full debug info for a profiler (function, inline and line attribution) in a Release build: /Z7 in every
+        # object. The executable's code is the same (the project links with /OPT:REF,ICF explicitly); the PDB and the
+        # build time grow. Without it, the Release PDB has only public symbols: no lines, no inlined frames.
+        '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded'
     )
 
     # Environment of each run. Add your own: name = @{ VARIABLE = 'value'; ... }.
