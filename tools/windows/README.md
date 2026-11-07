@@ -31,6 +31,9 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | `vibeden.ps1 run -Profile legacy64` | Runs with exactly the variables of that profile, waits for it to close and saves the log |
 | `vibeden.ps1 run -Profile base -Tree Pai` | The same, with the second tree's executable |
 | `vibeden.ps1 logs` / `logs -Pack` | Lists the saved logs / packs them into a zip to send and moves the packed files to `logs\archived`, so the next pack only has new logs |
+| `vibeden.ps1 tests` | Configures and builds the Catch2 `tests` target in its own folder (`TestBuildDir`, default `build-tests`; the game build and the deployed executables are not touched), runs it with `TestFilter` from the config, clears every `EDEN_*` variable for the run, and saves the output to `logs\<date>_<tree>_tests_<commit>.txt` (packed by `logs -Pack`) |
+| `vibeden.ps1 tests -Filter '[upload-reorder]'` | The same with another Catch2 filter; `-Filter '~[.]'` runs every non-hidden test |
+| `vibeden.ps1 tests -Scenarios` | Also runs `tools/policy-harness/scenarios.py` on the built `tests.exe` (needs Python: `py` or `python`) |
 
 ## What deploy does
 

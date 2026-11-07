@@ -40,7 +40,8 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    (6 × 38 casos/304 asserções, 15 processos + D2); o relato de 182 derrubadas ainda não foi confirmado pelo revisor.
 2. **Usuário:** 5.10 **validado**; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%): custo pequeno e
    consistente, dentro do orçamento, sem caminho quente alterado (`l4-policy-design.md` 5.17). Falta `tests.exe
-   "[policy-pure]"` no MSVC. É o marco que libera o `main`. Perfil novo em `back-thread-split-plan.md` 3.23 (FE e
+   "[policy-pure]"` no MSVC: o primeiro build parou em `policy.cpp` (C4388, corrigido); agora é `vibeden.ps1 tests`
+   (pasta `build-tests`, filtro `TestFilter`, saída salva em `logs`; `-Scenarios` roda os processos isolados). É o marco que libera o `main`. Perfil novo em `back-thread-split-plan.md` 3.23 (FE e
    Pokopia); falta o Bananza.
 3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
@@ -146,6 +147,8 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 - O `vibeden.ps1` roda de uma cópia fora das árvores (`E:\GitRepos\vibeden-tools`), para sobreviver a um checkout.
 - Perfis novos do exemplo não chegam sozinhos ao `vibeden.local.psd1` do usuário.
 - O clone da sessão pode vir raso: `git fetch --unshallow origin dev` antes de procurar um SHA dos docs.
+- `vibeden.ps1 tests` usa `TestBuildDir`/`TestFilter` do config; um `vibeden.local.psd1` antigo não os tem e cai nos
+  padrões (`build-tests`, todos os testes): acrescentar `TestFilter`.
 - A primeira partida de uma build nova, ou num PC novo, compila shaders: compare a segunda.
 
 ## 9. Como verificar

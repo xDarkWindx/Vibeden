@@ -20,6 +20,9 @@
       all        update, build and deploy
       run        start the deployed executable with a profile; save the log of the run when it closes
       logs       list the saved logs, or pack them into a zip to send (-Pack)
+      tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
+                 with a filter (-Filter, else TestFilter of the config, else every test) and save its output
+                 as a log; -Scenarios also runs the L4 isolated-process scenarios (needs Python)
 
     -Tree Main is the source tree (Source); -Tree Pai is the second tree (ParentSource), built into the same
     install folder as <ExeBase>-pai.exe, for A/B runs against an older commit.
@@ -30,19 +33,24 @@
     .\vibeden.ps1 run -Profile grain4
     .\vibeden.ps1 run -Profile base -Tree Pai
     .\vibeden.ps1 logs -Pack
+    .\vibeden.ps1 tests
+    .\vibeden.ps1 tests -Filter '[upload-reorder]'
+    .\vibeden.ps1 tests -Scenarios
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'status', 'update', 'configure', 'build', 'deploy', 'all', 'run', 'logs')]
+    [ValidateSet('menu', 'status', 'update', 'configure', 'build', 'deploy', 'all', 'run', 'logs', 'tests')]
     [string]$Action = 'menu',
     [ValidateSet('Main', 'Pai')]
     [string]$Tree = 'Main',
     [string]$Profile = '',
     [string]$ConfigFile = '',
+    [string]$Filter = '',
     [switch]$Fresh,
     [switch]$Pack,
-    [switch]$NoWait
+    [switch]$NoWait,
+    [switch]$Scenarios
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,9 +119,10 @@ function Enter-Msvc($dir) {
     if (-not $env:VCToolsInstallDir) { throw "MSVC environment did not load." }
 }
 
-function Invoke-Configure($cfg, $tree) {
+function Invoke-Configure($cfg, $tree, $buildDir = $null, $extraArgs = @()) {
     $dir = Get-TreeDir $cfg $tree
-    $build = Join-Path $dir $cfg.BuildDir
+    if (-not $buildDir) { $buildDir = $cfg.BuildDir }
+    $build = Join-Path $dir $buildDir
     Enter-Msvc $dir
     # CPM applies patches with Git's patch.exe; append it so Git's link.exe never shadows MSVC's.
     $gitUsr = 'C:\Program Files\Git\usr\bin'
@@ -132,6 +141,8 @@ function Invoke-Configure($cfg, $tree) {
     }
     $cmakeArgs = @('-S', $dir, '-B', $build, '-G', $cfg.Generator, "-DCMAKE_BUILD_TYPE=$($cfg.BuildType)")
     if ($cfg.CMakeArgs) { $cmakeArgs += $cfg.CMakeArgs }
+    # Later -D options win in CMake, so the overrides of a special build (tests) go after the config's arguments.
+    if ($extraArgs) { $cmakeArgs += $extraArgs }
     Write-Host "cmake $($cmakeArgs -join ' ')" -ForegroundColor Cyan
     & cmake @cmakeArgs
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)." }
@@ -147,6 +158,91 @@ function Invoke-Build($cfg, $tree) {
     & cmake --build $build --target @targets
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
     Write-Host ("Build of {0} done in {1:n1} min" -f $tree, ((Get-Date) - $start).TotalMinutes) -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------------------------- tests
+
+# The Catch2 'tests' target, in its own build folder, so the game's build and its deployed executables never change.
+# Same configuration as the game build (compiler, Release, CPM), plus the tests and without the frontends.
+function Invoke-Tests($cfg, $tree, $filter) {
+    $dir = Get-TreeDir $cfg $tree
+    $buildDir = if ($cfg.TestBuildDir) { $cfg.TestBuildDir } else { 'build-tests' }
+    $build = Join-Path $dir $buildDir
+    $overrides = @('-DYUZU_TESTS=ON', '-DENABLE_QT=OFF', '-DYUZU_CMD=OFF', '-DYUZU_ROOM=OFF')
+    Invoke-Configure $cfg $tree $buildDir $overrides
+    $start = Get-Date
+    & cmake --build $build --target tests
+    if ($LASTEXITCODE -ne 0) { throw "Build of the tests failed ($LASTEXITCODE)." }
+    Write-Host ("Build of the tests of {0} done in {1:n1} min" -f $tree, ((Get-Date) - $start).TotalMinutes) -ForegroundColor Green
+
+    $exe = Join-Path $build 'bin\tests.exe'
+    if (-not (Test-Path $exe)) {
+        $found = Get-ChildItem $build -Recurse -Filter 'tests.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $found) { throw "tests.exe not found under $build." }
+        $exe = $found.FullName
+    }
+    if (-not $filter) { $filter = $cfg.TestFilter }
+    $python = $null
+    if ($Scenarios) {
+        $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $python) { throw 'No Python (py or python) for -Scenarios.' }
+    }
+
+    # The tests read EDEN_* variables (the L4 resolves the process environment): run them with none from this session.
+    $saved = @{}
+    Get-ChildItem Env: | Where-Object { $_.Name -like 'EDEN_*' } | ForEach-Object { $saved[$_.Name] = $_.Value }
+    foreach ($k in $saved.Keys) { Remove-Item "Env:$k" }
+    $git = Get-GitInfo $dir
+    $short = if ($git.Commit) { $git.Commit.Substring(0, 7) } else { 'unknown' }
+    $out = Join-Path $cfg.Install 'logs'
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    $file = Join-Path $out "${stamp}_${tree}_tests_${short}.txt"
+    $lines = @()
+    $code = 0
+    $scenarioCode = $null
+    try {
+        $testArgs = @()
+        if ($filter) { $testArgs += $filter }
+        Write-Host "tests.exe $($testArgs -join ' ')" -ForegroundColor Cyan
+        # Windows PowerShell turns a native command's stderr line into an error under 'Stop'.
+        $ErrorActionPreference = 'Continue'
+        $lines += & $exe @testArgs 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $lines | ForEach-Object { Write-Host $_ }
+        if ($Scenarios) {
+            $scenarioScript = Join-Path $dir 'tools\policy-harness\scenarios.py'
+            $pyArgs = @()
+            if ($python.Name -like 'py*.exe' -and $python.Name -notlike 'python*') { $pyArgs += '-3' }
+            $pyArgs += @('-I', $scenarioScript, $exe)
+            Write-Host "$($python.Name) $($pyArgs -join ' ')" -ForegroundColor Cyan
+            $scenarioLines = @(& $python.Source @pyArgs 2>&1 | ForEach-Object { "$_" })
+            $scenarioCode = $LASTEXITCODE
+            $scenarioLines | ForEach-Object { Write-Host $_ }
+            $lines += '# ---- scenarios.py ----'
+            $lines += $scenarioLines
+        }
+    } finally {
+        $ErrorActionPreference = 'Stop'
+        foreach ($k in $saved.Keys) { Set-Item "Env:$k" $saved[$k] }
+    }
+    $header = @(
+        "# Vibeden tests: tree=$tree build=$build"
+        "# Commit:    $($git.Commit)$(if ($git.Dirty) { ' (with local changes)' })"
+        "# Branch:    $($git.Branch)"
+        "# Subject:   $($git.Subject)"
+        "# BuildType: $(Get-CacheValue $build 'CMAKE_BUILD_TYPE')"
+        "# Filter:    $(if ($filter) { $filter } else { '(none: every test)' })"
+        "# tests.exe exit code: $code (0 = all passed; Catch2 3 returns 42 when an assertion fails)"
+    )
+    if ($null -ne $scenarioCode) { $header += "# scenarios.py exit code: $scenarioCode" }
+    Set-Content $file (($header + '#' + $lines) -join "`r`n") -Encoding UTF8
+    Write-Host "Test output saved: $file" -ForegroundColor Green
+    if ($code -ne 0 -or ($null -ne $scenarioCode -and $scenarioCode -ne 0)) {
+        Write-Host "Tests FAILED (tests.exe $code$(if ($null -ne $scenarioCode) { ", scenarios $scenarioCode" }))." -ForegroundColor Red
+    } else {
+        Write-Host 'Tests passed.' -ForegroundColor Green
+    }
 }
 
 # ---------------------------------------------------------------------------------------------- deploy
@@ -363,7 +459,8 @@ function Show-Menu($cfg) {
         Write-Host ''
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
         Write-Host ' 4) run a profile                   5) run a profile on Pai'
-        Write-Host ' 6) list logs                       7) pack logs to send   0) exit'
+        Write-Host ' 6) list logs                       7) pack logs to send'
+        Write-Host ' 8) build and run the tests (filter: Enter for the default)              0) exit'
         $choice = Read-Host 'Choice'
         try {
             switch ($choice) {
@@ -374,6 +471,7 @@ function Show-Menu($cfg) {
                 '5' { Invoke-Run $cfg 'Pai' (Read-Host 'Profile') }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
                 '7' { $script:Pack = $true; Invoke-Logs $cfg }
+                '8' { Invoke-Tests $cfg 'Main' (Read-Host 'Filter (Enter = default)') }
                 '0' { return }
                 default { Write-Host 'Unknown choice.' }
             }
@@ -396,4 +494,5 @@ switch ($Action) {
     'all' { if ($Tree -eq 'Main') { Invoke-Update $cfg }; Invoke-Build $cfg $Tree; Invoke-Deploy $cfg $Tree }
     'run' { Invoke-Run $cfg $Tree $Profile }
     'logs' { Invoke-Logs $cfg }
+    'tests' { Invoke-Tests $cfg $Tree $Filter }
 }

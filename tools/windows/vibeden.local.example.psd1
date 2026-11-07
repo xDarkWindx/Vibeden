@@ -11,6 +11,10 @@
     Branch       = 'dev'
 
     BuildDir     = 'build'
+    # The "tests" action: its own build folder (the game's build is not touched) and the default Catch2 filter
+    # ('' runs every test). -Filter on the command line wins.
+    TestBuildDir = 'build-tests'
+    TestFilter   = '[policy-pure]'
     # Release, as Eden's docs/Build.md recommends. The project sets its MSVC flags only for Release (/GS-, and links
     # with /INCREMENTAL:NO /OPT:REF,ICF in src/CMakeLists.txt); RelWithDebInfo keeps CMake's defaults (/Ob1, so less
     # inlining, and an incremental link), which make a larger and slower executable. Release still writes a PDB
