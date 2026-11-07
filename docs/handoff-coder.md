@@ -14,7 +14,7 @@ T3, é o `docs/handoff-contracts-prototype.md`; consulte-o só quando um prompt 
 - **Última entrega:** `e58b9ff` (contador do `guard`) e `ad7cee4` (identidade `held_write_grain`), com o revisor.
 - **Última entrega:** build do Windows como `vibeden.exe`/`vibeden-cli.exe` com `dist/vibeden.ico` (seção 6), **implementado, sem compilar** (o build do usuário é o teste). Aguarda revisão.
 - **Última entrega:** renome do texto visível (seção 7, "Feito"), sem compilar. Aguarda revisão e o build do usuário.
-- **Em curso:** desenho revisado (revisão 3) da cadência de conclusão do `Composite` (seção 8), só desenho, aguarda nova revisão.
+- **Em curso:** nada. A seção 8 (cadência de conclusão do `Composite`) está implementada em `9554617`, com três ajustes na cola pedidos pelo revisor; aguarda o build do usuário.
 - **Próximo passo provável:** o desenho da confiabilidade do diagnóstico (`docs/handoff-planner.md` 4 e 5).
 
 ## 2. Leia antes de agir

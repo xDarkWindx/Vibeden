@@ -8,13 +8,12 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <iomanip>
-#include <sstream>
 
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/scm_rev.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/frame_stats_session.h"
 
 namespace VideoCommon::FrameStats {
@@ -42,14 +41,16 @@ public:
 #else
         file_ = std::fopen(native.c_str(), "wbx");
 #endif
+        // errno is read once, before anything else (the string below may change it).
+        const int error = errno;
         if (file_ != nullptr) {
             r.kind = OpenResult::Kind::Opened;
             r.handle = 1;
             return r;
         }
-        r.code = errno;
-        r.text = std::strerror(errno);
-        r.kind = errno == EEXIST ? OpenResult::Kind::Exists : OpenResult::Kind::Error;
+        r.code = error;
+        r.text = std::strerror(error);
+        r.kind = error == EEXIST ? OpenResult::Kind::Exists : OpenResult::Kind::Error;
         return r;
     }
 
@@ -71,11 +72,24 @@ private:
     std::FILE* file_{};
 };
 
+/// The local date for the file name. std::localtime shares a static buffer between threads, so the
+/// reentrant variants are used; if the conversion fails the name says so instead of carrying a
+/// date that looks right.
 std::string LocalDate() {
     const std::time_t t = std::time(nullptr);
-    std::ostringstream oss;
-    oss << std::put_time(std::localtime(&t), "%Y-%m-%d-%H-%M");
-    return oss.str();
+    std::tm local{};
+#ifdef _WIN32
+    const bool converted = t != static_cast<std::time_t>(-1) && localtime_s(&local, &t) == 0;
+#else
+    const bool converted = t != static_cast<std::time_t>(-1) && localtime_r(&t, &local) != nullptr;
+#endif
+    char buffer[32];
+    if (converted && std::strftime(buffer, sizeof(buffer), "%Y-%m-%d-%H-%M", &local) != 0) {
+        return buffer;
+    }
+    LOG_WARNING(Render_Vulkan,
+                "[FrameStats] the local date is unavailable: the file name uses data-desconhecida");
+    return "data-desconhecida";
 }
 
 } // namespace
@@ -89,6 +103,10 @@ u64 SteadyClock::operator()() const {
 Recorder::Recorder() = default;
 
 Recorder::~Recorder() {
+    // With the key off nothing ran here: no mutex, no counters.
+    if (!BackStats::Enabled()) {
+        return;
+    }
     // Calls that reached this object outside the session: before Begin, or after End (the summary
     // line was already written by then). Nothing is dropped without a line.
     const HubCounters c = hub_.Counters();
