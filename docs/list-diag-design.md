@@ -2127,3 +2127,26 @@ pendente emitida pelo `EndSession` se o carregamento falhar antes, e a severidad
 
 **Não faz:** código; o gerenciador e o O1; a L4 (o resumo de configuração e a revisão de código na linha); nada ligado pelo ID do jogo;
 os custos com tudo desligado e a consolidação dos docs (7.3, achados 4 a 6).
+
+### 12.5 Implementação (commits `1fe56c2`, `af2358f`, `c38d54e`, `1f37d0c`; ajustes do revisor incluídos)
+
+**Feito:** 12.1 e 12.1b (`Session`, `EnterOp`/`EnterSession`, `Op`, dono do lote e do pedido, `EndSession`); 12.2 (resolvedor estrito `list_diag/config.h`, anúncio
+único em `GPU::Start`, severidade até o `LOG_ERROR`, instantâneo por sessão, `held_write_merge.h`); 12.3 (independência de ordem: o `run.sh` roda também `--order rand`
+com as sementes 11 e 12, nos dois grãos; os casos `[t40-trabalho]`). Ajustes do revisor: a trava de controle cobre o `Begin` e a transição inicial do `End` (capturar A, `Closing`,
+retirar, zerar as partes) e é solta antes da espera de `inflight`; o anúncio seguinte imprime os incrementos não reportados de **todas** as sessões aposentadas, cada um com o seu número
+(a frase “só a última sessão se perde” de 12.1b estava errada); depois do tempo esgotado o resumo sai só pelo caminho aproximado.
+
+**Desvios do texto acima (declarados):**
+- **S4:** depois do tempo esgotado o `End` põe a sessão em `Closed`; um gancho vinculado a ela que chegue **depois** é rejeitado e contado em `late_calls` (V4), em vez de “ficar em A”. O texto de S4 e de V2
+  dizia que a operação aceita termina na sessão; isso vale **enquanto** a sessão está `Closing`. Depois de `Closed` o resumo já saiu, e aceitar mais trabalho seria contar o que ninguém lê.
+- **V5:** os ganchos **sem** vínculo (`CollectNotice`, `NotePopHook`) mantêm **uma** leitura de `g_parts`; só os que podem ser alcançados por um TLS (`NoteApplyHook`, `Blkcmp*`) fazem as duas leituras
+  (`g_parts` e `g_bound_possible`).
+- **Pontos de parada de S2/S4:** o `Impl` da sessão usa `ProdHooks` (sem pontos de parada); os testes põem o `Gates` do harness **no código do teste, depois de `BeginApply`** (o TLS já instalado).
+  O ponto `a.after_batch` (depois de `current_batch_ = &batch`, `protocol.h`) existe para o `Protocol<TestHooks>`.
+- **Anúncio:** `Config` não carrega o anúncio; `BeginSession(config, announce = AnnounceConfig)`.
+- **Sessões sem `announce`/sem `started`:** o `EndSession` de uma sessão em que o `GPU::Start` nunca rodou emite a linha pendente com o prefixo “(nunca anunciada…)” e “encerrada antes de GPU::Start (sem
+  atividade)”, sem resumo.
+
+**Não feito neste lote (aprovado no desenho, fora dos assuntos dos commits pedidos):** a extração do fluxo do `blkcmp` para `list_diag/blkcmp_flow.h` e seus testes (12.3, primeiro bloco; 12.4, passo 3). Mexe em
+`buffer_cache.h`, que não compila na nuvem; fica para um commit próprio.
+

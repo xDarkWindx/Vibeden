@@ -14,7 +14,7 @@ T3, é o `docs/handoff-contracts-prototype.md`; consulte-o só quando um prompt 
 - **Última entrega:** `e58b9ff` (contador do `guard`) e `ad7cee4` (identidade `held_write_grain`), com o revisor.
 - **Última entrega:** build do Windows como `vibeden.exe`/`vibeden-cli.exe` com `dist/vibeden.ico` (seção 6), **implementado, sem compilar** (o build do usuário é o teste). Aguarda revisão.
 - **Última entrega:** renome do texto visível (seção 7, "Feito"), sem compilar. Aguarda revisão e o build do usuário.
-- **Em curso:** revisão 2 do desenho da confiabilidade do diagnóstico (`docs/list-diag-design.md` 12, quatro pontos do revisor), só desenho, aguarda o revisor. (O desenho do ponto de emissão da linha `held_write_grain`, seção 9, foi implementado em `12e25be`.) A seção 8 (cadência de conclusão do `Composite`) está implementada em `9554617`, com três ajustes na cola pedidos pelo revisor; aguarda o build do usuário.
+- **Em curso:** a seção 12 de `docs/list-diag-design.md` (sessão, vínculo, anúncio, configuração, testes) está implementada em `1fe56c2`..`1f37d0c` (mais o commit de docs 12.5); aguarda o revisor e o build do usuário. Falta a extração do fluxo do `blkcmp` (12.5). (O desenho do ponto de emissão da linha `held_write_grain`, seção 9, foi implementado em `12e25be`.) A seção 8 (cadência de conclusão do `Composite`) está implementada em `9554617`, com três ajustes na cola pedidos pelo revisor; aguarda o build do usuário.
 - **Próximo passo provável:** o desenho da confiabilidade do diagnóstico (`docs/handoff-planner.md` 4 e 5).
 
 ## 2. Leia antes de agir
