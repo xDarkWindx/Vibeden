@@ -9,12 +9,12 @@
 - Revisados o desenho T4.2 (`a217bc8`, `dc6b607`) e a conferência do planejador (`f2d6e11`).
 - Desenho aprovado com ajustes obrigatórios em `docs/t4-coherence-fix-plan.md` **10.5.13**; essa seção prevalece
   sobre as propostas de 10.5. Nenhuma implementação, compilação, mutação ou medição nesta revisão.
-- Revisados os quatro commits de renome: registro em `docs/history/reviewer-2026-11.md` 1. `adb469e`, `94a4773` e
-  `c484ddd` aprovados no diff, com validação Windows pendente; `8e2d6f7` parcialmente aprovado: R1 bloqueia a
-  publicação do instalador, pois o `PRODUCT_NAME` muda chaves/pasta/associações sem migração. C1 é comentário
-  impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado nesta revisão.
-- Próximo passo: corrigir/isolar R1 em entrega própria; aguardar a entrega do T4.2 para revisar seu diff. Depois
-  build e A/B. O `main` permanece parado conforme o usuário; esta revisão não fecha o marco.
+- Revisados e aprovados no diff os quatro commits de renome: registro em `docs/history/reviewer-2026-11.md` 1.
+  **R1 deixou de bloquear:** o usuário dispensou compatibilidade com instalações antigas; o aceite é instalação
+  nova e modo portátil funcionando. Não reverter `PRODUCT_NAME` nem exigir migração. Validação Windows pendente.
+  C1 é comentário impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado.
+- Próximo passo: aguardar a entrega do T4.2 para revisar seu diff. Depois build/A-B e validação Windows no escopo
+  vigente (instalação nova/portátil). O `main` permanece parado conforme o usuário; esta revisão não fecha o marco.
 
 ## 2. Leitura para continuar
 

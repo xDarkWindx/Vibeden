@@ -11,12 +11,17 @@ na seção de validação, não build do emulador. Nenhum arquivo de produção 
 
 | Commit | Decisão sobre o diff | Limite/pendência |
 | --- | --- | --- |
-| `8e2d6f7` | **Parcialmente aprovado:** textos, UI, logs e nomes de exibição aprovados; alteração NSIS com ressalva bloqueante para publicar o instalador | R1 abaixo: `PRODUCT_NAME` muda identidade persistida, não só texto |
+| `8e2d6f7` | **Aprovado no escopo esclarecido pelo usuário:** instalação nova e modo portátil; compatibilidade com instalações antigas dispensada | Validar instalação nova/portátil no Windows; R1 deixou de bloquear por decisão explícita do usuário |
 | `adb469e` | **Aprovado** | Geração stable/nightly conferida; apresentação Qt/SDL depende do Windows |
 | `94a4773` | **Aprovado como ajuste localizado de build**, não como renome mecânico | Herança CMake reproduzida; build Windows/dependências reais pendente; corrigir a explicação C1 |
 | `c484ddd` | **Aprovado como ajuste localizado de build**, não como renome mecânico | Expressões geradas para quatro configurações; link e abertura pelo Explorer dependem do Windows |
 
-### R1 — `PRODUCT_NAME` do instalador também controla identidade persistida (P2)
+### R1 — identidade do instalador (bloqueio retirado após esclarecimento do usuário)
+
+**Decisão vigente (usuário, 2026-11-07):** "nao me importo com instalação antiga. Funcionando uma nova e o modo
+portátil é o que importa". Compatibilidade, migração e coexistência com instalações antigas estão fora do aceite.
+O diff de `8e2d6f7` fica aprovado nesse escopo, com validação Windows pendente. Os fatos abaixo continuam válidos;
+a exigência de compatibilidade e sua consequência bloqueante foram retiradas.
 
 **Verificado:** `8e2d6f7` altera `dist/installer.nsi:23` de `Eden` para `Vibeden`. Essa macro alimenta:
 
@@ -35,16 +40,18 @@ antiga depois de instalar a nova, o desinstalador antigo apaga as chaves das ext
 evidência de perda dos saves por esse diff: `EDEN_DIR`, `PORTABLE_DIR` e organização/aplicação Qt continuam iguais
 (`src/common/fs/fs_paths.h:11-12`, `src/yuzu/main.cpp:111-112`). O defeito é de instalação/upgrade e associações.
 
-**Ajuste exigido antes de publicar esse instalador:** separar identidade estável e rótulos de exibição, mantendo
-compatibilidade dos caminhos/chaves/ProgID, ou desenhar e verificar uma migração/coexistência explícita. A saída
-mínima para este lote é reverter **só** a alteração de `PRODUCT_NAME` até esse desenho; não reverter os textos de
-UI aprovados. Essa decisão não autoriza executar desinstaladores nem alterar o registro do usuário nesta sessão.
-Build do exe ou A/B do FE não verifica o upgrade NSIS. Uma correção posterior requer revisão do diff e teste em
-ambiente Windows descartável: instalação anterior → nova → desinstalação, com conferência de atalhos/associações.
+**Parecer inicial retirado:** exigir identidade estável/migração ou reverter a linha de `PRODUCT_NAME`. O motivo
+da retirada é o escopo explícito do usuário, não uma mudança de comportamento ou um teste novo. Manter
+`PRODUCT_NAME "Vibeden"`; não há correção de código exigida por R1 neste lote.
 
-Bloqueia a aprovação do instalador como compatível; não impede testar o pacote portátil/T4.2. O `main` continua
-parado conforme o usuário: revisão do diff do T4.2, build/A-B e resolução ou exclusão explícita do trecho pendente
-são necessários para fechar o próximo marco. Esta revisão isolada não é um marco vencido.
+**Aceite vigente:** no Windows, compilar/empacotar o instalador e conferir instalação nova, abertura do exe,
+atalhos, associações e desinstalação dessa instalação nova. Para o portátil, conferir abertura e leitura/gravação
+de config/saves na pasta `user`, sem exigir migração de instalação anterior. Esses testes ainda não foram
+executados; build do exe e A/B do FE não substituem a verificação do pacote NSIS. Não executar registro ou
+desinstaladores na máquina do usuário como parte desta revisão documental.
+
+O `main` continua parado conforme combinado: faltam a revisão do diff do T4.2 e a validação Windows/build/A-B do
+marco. R1 não acrescenta mais uma correção/migração a esse caminho. Esta revisão isolada não é um marco vencido.
 
 ### C1 — explicação da herança CMake está imprecisa (P3, não bloqueante)
 
