@@ -5,8 +5,8 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 0. Cabeçalho
 
-- Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`; ponteiros da seção 5.2 atualizados
-  pelo revisor após revisar `12a4de5`. O handoff do revisor registra a entrega mais recente desta revisão.
+- Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`, depois da revisão `637f0d8` da 5.2 e
+  da decisão do usuário. O commit deste arquivo é o último do `dev`.
 - `main` em `12c3db1` (marco do T4.3 mais as duas correções do CI Linux); o `dev` está à frente só com a L4 e docs.
 
 ## 1. Estado
@@ -32,22 +32,30 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 3. Próximos passos, em ordem
 
-1. **Codador: R1/R2 da L4** (`l4-policy-design.md` 5.16.4): guarda fatal no teste D1; o executor recusa sinal, exceção
-   inesperada, seleção vazia e falha de ferramenta como prova. Repetir harness e as 35 mutações. Sugestão do revisor:
-   modelo barato, esforço baixo; médio se a classificação portátil pedir investigação. Depois, revisão do delta.
-2. **Usuário, em paralelo** (a produção não muda com R1/R2): build com `YUZU_TESTS=ON`, `tests.exe "[policy-pure]"`,
-   perfis de 5.10 com o log real e o `.info`, A/B FE pai `e4b5fd4` (ou `12c3db1`, igual em produção) contra o `dev`.
-   Copiar o `vibeden.ps1` novo para `E:\GitRepos\vibeden-tools`. Esse é o marco que libera o `main`.
-3. **Ler a execução do CI Linux** de `12c3db1`.
-4. **Decidir com o usuário o passo seguinte do rumo** (`architecture-plan.md` 5.1): protótipo 13.2 num consumidor
-   real, L5 mínima (reset indireto do Bananza, `EDEN_NX2_RESETFIX`) e a proposta do usuário de reimplementar a thread
-   de trás logo depois da arquitetura básica (seção 4). **Revisão de `12a4de5` concluída:** direção aceita com
-   ajustes em `architecture-plan.md` 5.2.1–5.2.2; desenhos de contrato ainda abertos. A3/A4 juntos num consumidor
-   real, pacote na mesma thread antes de concorrência; A5 e servidor completo A6 não são requisitos gerais.
-5. Itens de contrato abertos (seção 6): 7.7 cedo; 7.5 (oclusão); A.
-6. Opcional: Ocarina of Time (`WaitIfEqual64`, `implementation-plan-audit.md` A1).
+Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-## 4. Proposta do usuário em discussão (2026-11-07)
+1. **Codador: R1/R2 da L4** (`l4-policy-design.md` 5.16.4): guarda fatal no teste D1; o executor recusa sinal, exceção
+   inesperada, seleção vazia e falha de ferramenta como prova. Repetir harness e as 35 mutações. Depois, revisão do delta.
+2. **Usuário, em paralelo** (a produção não muda com R1/R2): MSVC com `YUZU_TESTS=ON`, `tests.exe "[policy-pure]"`,
+   perfis de 5.10 com o log real e o `.info`, A/B FE pai `e4b5fd4` (ou `12c3db1`, igual em produção) contra o `dev`.
+   Copiar o `vibeden.ps1` novo para `E:\GitRepos\vibeden-tools`. É o marco que libera o `main`. Os logs desse A/B, com
+   `EDEN_BACK_THREAD_STATS=1`, já são o perfil novo do FE (B7); faltam Bananza e Pokopia no mesmo build.
+3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
+   - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
+     valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
+     `ENABLE_LTO` e `CMAKE_INTERPROCEDURAL_OPTIMIZATION` no `CMakeCache.txt` de cada `build`, sem mudar opções de
+     ponto flutuante. AVX2, PGO e clang-cl só se o LTO justificar.
+   - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
+     núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
+     por thread, se valer, vira política de sessão na L4, com log da topologia.
+4. **Ler a execução do CI Linux** de `12c3db1`.
+5. **Entregas pequenas, separadas** (5.2.2, item 2): 7.7 (localizada se só cumprir o contrato existente) e a observação de
+   A2 (tentado, enviado, adiado, rejeitado; sem mudar execução). Desenhar 7.5. B4 e a parte local de B3 conforme o perfil.
+6. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
+7. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
+8. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
+
+## 4. Proposta do usuário (2026-11-07): decidida, ver `architecture-plan.md` 5.2
 
 Reimplementar a thread de trás, o gargalo do FE, logo depois da arquitetura básica funcional, incluindo os locks dos
 caches. Fatos que a decisão precisa usar (graus nos docs citados):
@@ -83,6 +91,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | D1, T4.0, T4.1 sempre ligados | correções de bug e UB; harness; A/B | regressão medida acima do orçamento | `t4-coherence-fix-plan.md` 9 |
 | Releitura de macro do Switch 2 continua opt-in | custo no FE; conserta o terreno do Bananza | solução genérica | `history/planner-2026-11.md`, Anexo A 7.4 |
 | Medir em `Release`, nos dois braços | `RelWithDebInfo` fica fora das opções do projeto (`/Ob1`, link incremental) e usa outro `sirit` | — | `src/CMakeLists.txt:139-148`, `CMakeLists.txt:235` |
+| Rumo depois da L4: base por caminho, A3/A4 juntos num consumidor real, pacote de draw na mesma thread antes de concorrência; filtro de páginas e servidor de depuração completo opcionais; HLE de macro por identidade do programa, com equivalência de efeitos | revisão `637f0d8`, premissas conferidas no código, decisão do usuário | perfil novo com o limite fora da trás; ensaio B1/B2 que mude a meta | `architecture-plan.md` 5.2 |
 | Fluxo por efeito da mudança e lotes | acordo com usuário e revisor | — | `AGENTS.md` 2 |
 
 ## 5.1 Fatos medidos que orientam o trabalho

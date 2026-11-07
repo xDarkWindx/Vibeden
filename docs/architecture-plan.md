@@ -391,6 +391,16 @@ internas.
 
 ### 5.2 Rumo depois da L4 — revisão sobre `12a4de5` (2026-11-07)
 
+**Decisão do usuário (2026-11-07):** rumo aceito como revisado em 5.2.1–5.2.2. A ordem vigente está em 5.2.2; os
+desenhos de contrato (A2 suspensão, 7.5, A3/A4, B5, B6) continuam a fazer. O planejador conferiu no código as
+premissas corrigidas pelo revisor: `OnCPUWrite` chama `WriteMemory` no caso não segurado
+(`buffer_cache.h:186-189`) e a trava de texturas mais a invalidação do pipeline depois (`vk_rasterizer.cpp:1004-1010`);
+`Defer` ordena uma função sem resultado (`gpu_split.h:93-104`); o reset de oclusão segue em `vk_scheduler.cpp:469`;
+o exemplo de perfil força `-DENABLE_LTO=OFF` (`vibeden.local.example.psd1:29`). Reforço medido no eden-fefw: na rodada
+9, `OnCPUWrite` teve 0 casos não registrados/s (`back-thread-split-plan.md` 3.13), então um filtro negativo de páginas
+quase nada pularia no FE. O que derrubaria a ordem: o perfil novo (B7) mostrar o limite fora da trás, ou um ensaio B1/B2
+com ganho que mude a meta.
+
 Contexto: o FE é limitado pela CPU, na thread de trás (10,85 µs por draw, ~83% ocupada, 20,5 FPS; para 30 FPS, −28% de
 trabalho por quadro; `back-thread-split-plan.md`, resumo). O usuário propõe reescrever a pipeline que gargala,
 desacoplada do código legado depois de testada (`handoff-planner.md` 4). **Parecer: direção aceita com os ajustes
