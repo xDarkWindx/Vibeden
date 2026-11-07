@@ -242,13 +242,13 @@ function Invoke-Run($cfg, $tree, $profileName) {
     if ($NoWait) { Write-Host 'Started without waiting: run "logs" after closing it to save the log.'; return }
 
     if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
-        Save-RunLog $cfg $tree $profileName $log
+        Save-RunLog $cfg $tree $profileName $log $start
     } else {
         Write-Host "No new log at $log." -ForegroundColor Yellow
     }
 }
 
-function Save-RunLog($cfg, $tree, $profileName, $log) {
+function Save-RunLog($cfg, $tree, $profileName, $log, $start) {
     # The deployed build, from its BUILD-INFO: the tree may be on another commit by now.
     $name = Get-DeployedName $cfg $tree
     $infoFile = Join-Path $cfg.Install "BUILD-INFO-$name.txt"
@@ -273,6 +273,22 @@ function Save-RunLog($cfg, $tree, $profileName, $log) {
     if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
     else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
+    # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), next to the log.
+    $csvs = @()
+    if ($start) {
+        $csvs = @(Get-ChildItem (Split-Path $log) -Filter 'frametimes_*.csv' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $start } | Sort-Object LastWriteTime)
+    }
+    $i = 0
+    foreach ($c in $csvs) {
+        $i++
+        $dest = "$file.frametimes$i.csv"
+        Copy-Item $c.FullName $dest
+        $header += "# frametimes CSV: $($c.Name) -> $(Split-Path $dest -Leaf)"
+    }
+    if ($vars.ContainsKey('EDEN_BACK_THREAD_STATS') -and $csvs.Count -eq 0) {
+        $header += '# WARNING: no frametimes CSV from this run (the build predates the frame statistics, the process was killed, or no game session ended)'
+    }
     $header += '#'
     Set-Content "$file.info" ($header -join "`r`n") -Encoding UTF8
     Write-Host "Log saved: $file" -ForegroundColor Green
@@ -287,7 +303,7 @@ function Invoke-Logs($cfg) {
         return
     }
     $zip = Join-Path $cfg.Install ("vibeden-logs-{0}.zip" -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
-    $items = Get-ChildItem $out | Where-Object { $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' }
+    $items = Get-ChildItem $out | Where-Object { $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' -or $_.Name -like '*.txt.frametimes*.csv' }
     Compress-Archive -Path $items.FullName -DestinationPath $zip
     Write-Host "Packed $($files.Count) logs into $zip" -ForegroundColor Green
     $answer = Read-Host 'Move the packed logs to logs\sent? (y/N)'
