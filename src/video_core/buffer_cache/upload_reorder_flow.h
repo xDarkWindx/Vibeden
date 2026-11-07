@@ -5,8 +5,8 @@
 
 // The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so
 // that the harness (tools/upload-reorder-harness) runs THE decisions and THE command recipes, not a copy of them.
-// Nothing here changes behaviour: every function is the code that used to sit at the call site, with the Vulkan calls behind
-// small callbacks (a "sink"). The production sinks forward to vk::CommandBuffer; the test sinks record the operations.
+// Every function is the code that sits at the call site, with the Vulkan calls behind small callbacks (a "sink"); the extraction
+// itself changed nothing, T4.3 (M1 and M2, docs/t4-coherence-fix-plan.md 11.5) adds the marks and the begin barrier here. The production sinks forward to vk::CommandBuffer; the test sinks record the operations.
 //
 // What lives here:
 //   - MarkUsage, ResetFreeBuffers                      the tracker, its tick, the reset by IsFree        (BufferCache runtime)
@@ -157,12 +157,25 @@ template <class T>
 
 // ---- Sequences of BufferCache
 
+/// T4.3 M1: one MarkUsage per copy, on the destination range, for every copy of the batch. Called after the permission and the record.
+template <class Env, class Buffer, class Copies>
+void MarkWrittenCopies(Env& env, Buffer& buffer, const Copies& copies) {
+    for (const auto& copy : copies) {
+        env.MarkWritten(buffer, copy.dst_offset, copy.size);
+    }
+}
+
 /// MappedUploadMemory after `if constexpr (USE_MEMORY_MAPS)`. Env:
 ///   UploadStaging(total)            -> staging with .buffer, .offset, .mapped_span
 ///   ReadGuest(buffer, copy, dst)    reads the guest bytes of the copy into the staging pointer
 ///   CanReorder(buffer, copies)      -> bool (the runtime's permission)
 ///   NotePermission(can_reorder, total)   (statistics, inside its own Enabled check)
 ///   RecordCopy(buffer, staging, copies, barrier, can_reorder)   (runtime.CopyBuffer)
+///   MarkWritten(buffer, dst_offset, size)   (T4.3 M1: buffer.MarkUsage of the DESTINATION of one copy)
+///
+/// T4.3 M1 (docs/t4-coherence-fix-plan.md, 11.5.2 and 11.5.11): every copy of the upload marks its destination, in order or reordered,
+/// AFTER the permission was computed (marking before would block the upload with its own mark) and AFTER the copies were recorded. The
+/// tick is the one of the open submission, the one the copy was recorded into. The staging offsets are never marked.
 template <class Env, class Buffer, class Copy>
 void RunMappedUpload(Env& env, Buffer& buffer, u64 total_size_bytes, std::span<Copy> copies) {
     auto upload_staging = env.UploadStaging(total_size_bytes);
@@ -176,6 +189,7 @@ void RunMappedUpload(Env& env, Buffer& buffer, u64 total_size_bytes, std::span<C
     const bool can_reorder = env.CanReorder(buffer, copies);
     env.NotePermission(can_reorder, total_size_bytes);
     env.RecordCopy(buffer, upload_staging, copies, true, can_reorder);
+    MarkWrittenCopies(env, buffer, copies);
 }
 
 /// InlineMemoryImplementation. Env, besides the members above:
@@ -207,6 +221,7 @@ void RunInlineMemory(Env& env, u64 dest_address, size_t copy_size, std::span<con
         const bool can_reorder = env.CanReorder(buffer, copies);
         env.NotePermission(can_reorder, copy_size);
         env.RecordCopy(buffer, upload_staging, copies, true, can_reorder);
+        MarkWrittenCopies(env, buffer, copies);
     } else {
         env.ImmediateUpload(buffer, buffer.Offset(dest_address), inlined_buffer.first(copy_size));
     }

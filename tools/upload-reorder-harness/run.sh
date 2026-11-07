@@ -52,10 +52,17 @@ for bin in urh urh-asan; do
 done
 
 # Each [!shouldfail] case alone: exactly ONE assertion fails (the normative one) and Catch2 counts it as failed as expected.
+# Since T4.3 (docs/t4-coherence-fix-plan.md, 11.6) the five known defects of the T4.2 are fixed and no case carries the tag: an empty
+# list is the EXPECTED result. A failing listing still stops the script (the listing is captured first, under set -e; only the grep
+# that filters it may find nothing).
 echo
 echo "== [!shouldfail] cases, each alone"
-"$out/urh" --list-tests '[!shouldfail]' --verbosity quiet | grep 'upload reorder\|detector' > "$out/tagged.txt"
+listing=$("$out/urh" --list-tests '[!shouldfail]' --verbosity quiet)
+printf '%s\n' "$listing" | grep 'upload reorder\|detector' > "$out/tagged.txt" || true
+tagged=0
 while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    tagged=$((tagged + 1))
     spec=$(printf '%s' "$c" | sed 's/,/\\,/g')
     res=$(env UPLOAD_REORDER_ITERS="$iters" "$out/urh" "$spec" 2>&1 || true)
     line=$(printf '%s\n' "$res" | grep '^assertions:')
@@ -67,7 +74,11 @@ while IFS= read -r c; do
         ;;
     esac
 done < "$out/tagged.txt"
+if [ "$tagged" -eq 0 ]; then
+    echo "   none (expected: no case carries [!shouldfail] since T4.3)"
+fi
 
 echo
-echo "== cases: $("$out/urh" --list-tests --verbosity quiet | grep -c 'upload reorder\|detector' || true) listed, of which with [!shouldfail]: $("$out/urh" --list-tests '[!shouldfail]' --verbosity quiet | grep -c 'upload reorder\|detector' || true)"
+total=$("$out/urh" --list-tests --verbosity quiet | grep -c 'upload reorder\|detector' || true)
+echo "== cases: $total listed, of which with [!shouldfail]: $tagged"
 echo "upload-reorder-harness: all runs passed"

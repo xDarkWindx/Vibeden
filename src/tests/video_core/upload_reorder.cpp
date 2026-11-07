@@ -528,6 +528,16 @@ struct World {
     u64 stream_next = 0;
     std::deque<std::vector<u8>> fallback_mem;
 
+    /// T4.3 M1: each MarkWritten the sequences issued, with how many permissions were asked and how many copy paths recorded by then.
+    struct MarkRec {
+        int buffer;
+        u64 offset;
+        u64 size;
+        u64 tick;
+        size_t permissions_before;
+        size_t paths_before;
+    };
+    std::vector<MarkRec> marks;
     std::vector<std::string> trace;     // the recipe-level trace
     std::vector<bool> permissions;      // each permission asked, in order
     std::vector<std::string> paths;     // "reordered" | "in_order" per CopyBuffer call
@@ -781,6 +791,11 @@ struct World {
         template <class Copies>
         void RecordCopy(TBuffer& b, const Staging& s, const Copies& copies, bool barrier, bool can_reorder) {
             w.CopyBuffer(b, s, std::span<const BufferCopy>(copies.data(), copies.size()), barrier, can_reorder);
+        }
+        /// T4.3 M1: BufferCache::UploadEnv::MarkWritten forwards to Buffer::MarkUsage (the tick of the open submission).
+        void MarkWritten(TBuffer& b, u64 offset, u64 size) {
+            w.marks.push_back(MarkRec{b.id, offset, size, w.CurrentTick(), w.permissions.size(), w.paths.size()});
+            w.MarkUsage(b, offset, size);
         }
         void BlkcmpFirst(u64, size_t, std::span<const u8>) {
             w.trace.push_back("blkcmp_first");
@@ -1074,7 +1089,7 @@ TEST_CASE("upload reorder: 10.2-3, the boundary of submissions: a use at t, an u
     REQUIRE(w.InlineMemory(kBase + kR, 0x100, kP2));
     CHECK_FALSE(w.permissions.back());
     CHECK(w.buffers[0].resets == 0);
-    CHECK(w.buffers[0].last_usage_tick == 1);
+    CHECK(w.buffers[0].last_usage_tick == 2); // T4.3 M1: the upload's own mark carries the tick of the submission it was recorded in
     CHECK(w.CurrentTick() == 2);
     w.Flush();
     CHECK(w.Pairs().empty());
@@ -1757,7 +1772,7 @@ struct Ops {
     std::vector<Ident> inv;    // the pairs the queue runs in the opposite order to the program's
 };
 
-Ident Id(int a, int pa, int b, int pb) {
+[[maybe_unused]] Ident Id(int a, int pa, int b, int pb) {
     if (std::tie(b, pb) < std::tie(a, pa)) {
         return {b, pb, a, pa};
     }
@@ -1789,25 +1804,29 @@ void RequirePrecondUnmarked(const World& w, const Params& p) {
     REQUIRE(w.PageHasGpuModified(kBase + p.off, p.size));
 }
 
-/// H1, size-driven: W1 (op0) in order without a mark, U2 (op1) reordered in the same submission.
+/// H1, size-driven: W1 (op0) in order (its source is not the stream) over unmarked bytes, then U2 (op1) in the same submission.
+/// T4.3 M1: W1's mark, made after its permission, blocks U2's reordering, so U2 goes in order too and the program order holds.
+/// Before M1 U2 was reordered and inverted with W1 (docs 10.5.2); that defect is proved by the mutations, not asserted here.
 Ops BuildH1Size(World& w, const Params& p) {
     const int base = w.next_op;
     [[maybe_unused]] const size_t pb = w.permissions.size();
+    RequirePrecondUnmarked(w, p);
     BigSync(w, p);
     REQUIRE(w.permissions.size() == pb + 1);
-    REQUIRE(w.permissions[pb]);                       // permission true: nothing marked
+    REQUIRE(w.permissions[pb]);                       // permission true: nothing was marked when it was computed
     REQUIRE(w.paths[pb] == "in_order");               // but the source is not the stream buffer
-    RequirePrecondUnmarked(w, p);
+    REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size)); // M1: marked after the permission
+    REQUIRE(w.buffers[0].last_usage_tick == w.CurrentTick());
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
     REQUIRE(w.permissions.size() == pb + 2);
-    REQUIRE(w.permissions[pb + 1]);
-    REQUIRE(w.paths[pb + 1] == "reordered");
+    REQUIRE_FALSE(w.permissions[pb + 1]);
+    REQUIRE(w.paths[pb + 1] == "in_order");
     REQUIRE(w.CurrentTick() == 1); // the same submission
     w.Flush();
-    return Ops{base, base + 1, 0, 0, {}, {Id(base, 0, base + 1, 0)}};
+    return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
-/// H1, alternative by occupancy (the frequency is unknown): the stream is busy for W1, free for U2.
+/// H1, alternative by occupancy (the frequency is unknown): the stream is busy for W1, free for U2. With M1, U2 goes in order.
 Ops BuildH1Occupancy(World& w, const Params& p) {
     const int base = w.next_op;
     [[maybe_unused]] const size_t pb = w.permissions.size();
@@ -1817,12 +1836,13 @@ Ops BuildH1Occupancy(World& w, const Params& p) {
     w.stream_busy = false;
     REQUIRE(w.permissions[pb]);
     REQUIRE(w.paths[pb] == "in_order");
+    REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size)); // T4.3 M1
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
-    REQUIRE(w.permissions[pb + 1]);
-    REQUIRE(w.paths[pb + 1] == "reordered");
+    REQUIRE_FALSE(w.permissions[pb + 1]);
+    REQUIRE(w.paths[pb + 1] == "in_order");
     REQUIRE(w.CurrentTick() == 1);
     w.Flush();
-    return Ops{base, base + 1, 0, 0, {}, {Id(base, 0, base + 1, 0)}};
+    return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
 /// H1 control: a bind marks the range right after its synchronization, so the next upload is blocked.
@@ -1857,16 +1877,17 @@ Ops BuildH2a(World& w, const Params& p, bool inline_write, int extra_flushes = 0
     if (inline_write) {
         REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p1));
         w1_op = base + 1;
+        REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size));
     } else {
         w.SetGuest(kBase + p.off, p.size, p.p1);
         w.MarkCpuDirty(kBase + p.off, p.size);
         w.Bind(0, p.off, p.size);
         w1_op = base + 1;
     }
-    w.Note("D", "buffer_cache.mutex", inline_write ? "inline write W1: in order, no MarkUsage" : "bind: synchronize W1, then MarkUsage");
+    w.Note("D", "buffer_cache.mutex", inline_write ? "inline write W1: in order, MarkWritten renews the tick" : "bind: synchronize W1, then MarkUsage");
     REQUIRE_FALSE(w.permissions.back()); // marked by the use at tick 1: the write goes in order
     REQUIRE(w.paths.back() == "in_order");
-    REQUIRE(w.buffers[0].last_usage_tick == (inline_write ? 1u : 2u));
+    REQUIRE(w.buffers[0].last_usage_tick == 2u); // T4.3 M1: both the bind and the inline write carry the tick of the write's submission
     w.Flush();
     w.Note("D", "", "Composite Flush closes submission 2 (W1)");
     w.Complete(1);
@@ -1874,74 +1895,65 @@ Ops BuildH2a(World& w, const Params& p, bool inline_write, int extra_flushes = 0
     w.Note("W", "execution_mutex", "Refresh may observe tick 1 (possibility, not an automatic step)");
     REQUIRE(w.gpu_tick == 1);
     w.TickFrame();
-    w.Note("D", "buffer_cache.mutex", "TickFrame: IsFree(last_usage_tick) decides the reset");
-    if (inline_write) {
-        REQUIRE(w.buffers[0].resets == 1);
-        REQUIRE_FALSE(w.buffers[0].IsRegionUsed(p.off, p.size));
-    } else {
-        REQUIRE(w.buffers[0].resets == 0);
-        REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size));
-    }
+    w.Note("D", "buffer_cache.mutex", "TickFrame: IsFree(last_usage_tick) decides the reset (it waits for submission 2)");
+    // gpu_tick 1 < last_usage_tick 2: the write is still pending, so the reset waits (the bind always did; M1 makes the inline write do it)
+    REQUIRE(w.buffers[0].resets == 0);
+    REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size));
     for (int i = 0; i < extra_flushes; ++i) {
         w.Flush();
     }
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
     const int u2_op = w1_op + 1;
     w.Note("D", "buffer_cache.mutex", "upload U2 over R");
-    if (inline_write) {
-        REQUIRE(w.permissions.back());
-        REQUIRE(w.paths.back() == "reordered");
-    } else {
-        REQUIRE_FALSE(w.permissions.back());
-        REQUIRE(w.paths.back() == "in_order");
-    }
+    REQUIRE_FALSE(w.permissions.back());
+    REQUIRE(w.paths.back() == "in_order");
     w.Flush();
     w.Note("D", "", "Flush of the submission of U2");
-    Ops o{w1_op, u2_op, 0, 0, {}, {}};
-    // The rule of the family: a gap only when W1 is in submission 2 and U2 in submission 3 (adjacent), and only when W1 wrote without a
-    // mark. An intervening submission puts its end barrier between them.
-    if (inline_write && extra_flushes == 0) {
-        o.expect.push_back(Id(w1_op, 0, u2_op, 0));
-    }
-    return o;
+    // The rule of the family: W1's mark is alive, so U2 is in order and A orders it after W1. No gap, in either variant.
+    return Ops{w1_op, u2_op, 0, 0, {}, {}};
 }
 
-/// H2b: W1 in order and unmarked (H1's size-driven assembly) in submission 1, U2 reordered in submission 1 + gap.
+/// H2b: W1 in order (H1's size-driven assembly) in submission 1, U2 in submission 1 + gap. T4.3 M1: W1's mark holds, U2 goes in order.
 Ops BuildH2b(World& w, const Params& p) {
     const int base = w.next_op;
     [[maybe_unused]] const size_t pb = w.permissions.size();
+    RequirePrecondUnmarked(w, p);
     BigSync(w, p);
     REQUIRE(w.permissions[pb]);
     REQUIRE(w.paths[pb] == "in_order");
-    RequirePrecondUnmarked(w, p);
+    REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size)); // T4.3 M1
     for (int i = 0; i < p.gap; ++i) {
         w.Flush();
     }
+    // no TickFrame, no Complete: the mark of W1 is alive, so U2 goes in order whatever the gap (the legitimate reset is H2c)
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
-    REQUIRE(w.permissions.back());
-    REQUIRE(w.paths.back() == "reordered");
+    REQUIRE_FALSE(w.permissions.back());
+    REQUIRE(w.paths.back() == "in_order");
     REQUIRE(w.CurrentTick() == static_cast<u64>(1 + p.gap));
     w.Flush();
-    Ops o{base, base + 1, 0, 0, {}, {}};
-    if (p.gap == 1) {
-        o.expect.push_back(Id(base, 0, base + 1, 0));
-    }
-    return o;
+    return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
-/// H2b, closed by an in-order copy of ANOTHER buffer after W1: its barrier A has TRANSFER on both sides.
-Ops BuildH2bInterveningA(World& w, const Params& p) {
+/// H2c with a closing barrier: the legitimate reset (see BuildH2c), but an in-order copy of ANOTHER buffer after W1 in the same submission:
+/// its barrier A (TRANSFER on both sides) lies between W1 and U2 in the queue, so the gap is closed by it and not by the begin barrier of M2.
+Ops BuildH2cInterveningA(World& w, const Params& p) {
     const int base = w.next_op;
     [[maybe_unused]] const size_t pb = w.permissions.size();
+    RequirePrecondUnmarked(w, p);
     BigSync(w, p);
+    REQUIRE(w.paths[pb] == "in_order");
     const int other = w.AddBuffer(kBase + 0x10000, 0x2000, false);
     w.MarkUsage(w.buffers[static_cast<size_t>(other)], 0x100, 0x40);
-    w.SetGuest(kBase + 0x10000 + 0x100, 0x40, w.buffers[0].id == 0 ? 0x77 : 0);
+    w.SetGuest(kBase + 0x10000 + 0x100, 0x40, 0x77);
     w.MarkCpuDirty(kBase + 0x10000 + 0x100, 0x40);
     w.SynchronizeOnly(other, 0x100, 0x40);
     REQUIRE_FALSE(w.permissions.back());
     REQUIRE(w.paths.back() == "in_order");
-    w.Flush();
+    w.Flush(); // submission 1 closes with W1 and the copy of the other buffer
+    w.Complete(1);
+    w.TickFrame();
+    REQUIRE(w.buffers[0].resets == 1);
+    REQUIRE_FALSE(w.buffers[0].IsRegionUsed(p.off, p.size));
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
     REQUIRE(w.permissions.back());
     REQUIRE(w.paths.back() == "reordered");
@@ -1997,12 +2009,13 @@ Ops BuildH3Single(World& w, const Params& p) {
     REQUIRE(p.off + p.size <= 0x800);
     REQUIRE(w.permissions.size() == pb + 2); // the synchronization's upload, then the payload
     REQUIRE(w.permissions[pb]);
-    REQUIRE(w.permissions[pb + 1]);
     REQUIRE(w.paths[pb] == "reordered");
-    REQUIRE(w.paths[pb + 1] == "reordered");
+    // T4.3 M1: the synchronization's copies mark R after the permission, so the payload (second permission) goes in order
+    REQUIRE_FALSE(w.permissions[pb + 1]);
+    REQUIRE(w.paths[pb + 1] == "in_order");
     REQUIRE(w.CurrentTick() == 1);
     w.Flush();
-    return Ops{base, base + 1, 0, 0, {Id(base, 0, base + 1, 0)}, {}};
+    return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
 /// H3, two calls over the same bytes, nothing marked in between.
@@ -2014,11 +2027,11 @@ Ops BuildH3TwoCalls(World& w, const Params& p) {
     REQUIRE(w.PageHasGpuModified(kBase + p.off, p.size)); // the public filter still passes
     REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
     REQUIRE(w.permissions[pb]);
-    REQUIRE(w.permissions[pb + 1]);
     REQUIRE(w.paths[pb] == "reordered");
-    REQUIRE(w.paths[pb + 1] == "reordered");
+    REQUIRE_FALSE(w.permissions[pb + 1]); // T4.3 M1: the first upload marked R
+    REQUIRE(w.paths[pb + 1] == "in_order");
     w.Flush();
-    return Ops{base, base + 1, 0, 0, {Id(base, 0, base + 1, 0)}, {}};
+    return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
 /// H3 control: a use marks R between the two uploads.
@@ -2037,20 +2050,21 @@ Ops BuildH3Control(World& w, const Params& p) {
 
 // ---- H1
 
-TEST_CASE("upload reorder: H1 sibling, a write in order without a mark and a reordered upload in the same submission invert", "[upload-reorder][h1]") {
+TEST_CASE("upload reorder: H1 sibling, the write in order marks its bytes and the upload of the same submission follows it in order", "[upload-reorder][h1]") {
     World w = MakeWorld();
     const Params p;
-    const Ops o = BuildH1Size(w, p);
-    CHECK(Idents(w.Pairs()).empty()); // ordered by A in queue order: the defect is the ORDER, not a missing dependency
+    const Ops o = BuildH1Size(w, p); // asserts: W1 permission true, in order, mark alive after it; U2 permission false, in order
+    CHECK(o.inv.empty());
     CHECK(Inversions(w.q) == o.inv);
+    CHECK(w.Pairs().empty());
+    // both writes sit in the main command buffer, A and B around each; nothing in the upload command buffer but the end barrier
+    CHECK(w.q.subs[0].cb[kUpload].size() == 1);
     const RunResult r = w.Execute();
-    // the older write (guest bytes) runs LAST: the final bytes are not the newer upload's
-    CHECK(w.ExecAt(r, 0, p.off) == p.g);
+    CHECK(w.ExecAt(r, 0, p.off) == p.p2);
     CHECK(w.oracle[0][p.off] == p.p2);
-    CHECK_FALSE(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }
 
-TEST_CASE("upload reorder: H1 the final bytes follow the program order", "[upload-reorder][h1][!shouldfail]") {
+TEST_CASE("upload reorder: H1 the final bytes follow the program order", "[upload-reorder][h1]") {
     World w = MakeWorld();
     const Params p;
     BuildH1Size(w, p);
@@ -2058,15 +2072,16 @@ TEST_CASE("upload reorder: H1 the final bytes follow the program order", "[uploa
     REQUIRE(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }
 
-TEST_CASE("upload reorder: H1 by occupancy of the stream (frequency unknown) inverts the same way", "[upload-reorder][h1]") {
+TEST_CASE("upload reorder: H1 by occupancy of the stream (frequency unknown) keeps the program order too", "[upload-reorder][h1]") {
     World w = MakeWorld();
     const Params p;
     const Ops o = BuildH1Occupancy(w, p);
     CHECK(Idents(w.Pairs()).empty());
     CHECK(Inversions(w.q) == o.inv);
+    CHECK(o.inv.empty());
     const RunResult r = w.Execute();
-    CHECK(w.ExecAt(r, 0, p.off) == p.p1);
-    CHECK_FALSE(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
+    CHECK(w.ExecAt(r, 0, p.off) == p.p2);
+    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }
 
 TEST_CASE("upload reorder: H1 control, a bind marks right after its synchronization and the next upload is blocked", "[upload-reorder][h1]") {
@@ -2082,7 +2097,7 @@ TEST_CASE("upload reorder: H1 control, a bind marks right after its synchronizat
 // ---- H2a (later submission; the variant in the SAME submission stays a hypothesis that depends on the thread premise of 10.5.13,
 // decision 1: no case, no [!shouldfail], no invented concurrency)
 
-TEST_CASE("upload reorder: H2a sibling, the reset clears the marks with the write still pending and U2 goes to the upload buffer of the next submission",
+TEST_CASE("upload reorder: H2a sibling, the write's mark carries its tick, the reset waits for the pending write and U2 goes in order",
           "[upload-reorder][h2a]") {
     World w = MakeWorld();
     const Params p;
@@ -2091,29 +2106,27 @@ TEST_CASE("upload reorder: H2a sibling, the reset clears the marks with the writ
     const std::vector<Step> expect{
         {"D", "buffer_cache.mutex", 1, 0, "draw binds R: MarkUsage, last_usage_tick = 1"},
         {"D", "", 2, 0, "mid-frame Flush closes submission 1"},
-        {"D", "buffer_cache.mutex", 2, 0, "inline write W1: in order, no MarkUsage"},
+        {"D", "buffer_cache.mutex", 2, 0, "inline write W1: in order, MarkWritten renews the tick"},
         {"D", "", 3, 0, "Composite Flush closes submission 2 (W1)"},
         {"G", "", 3, 1, "the GPU finishes submission 1; submission 2 is pending"},
         {"W", "execution_mutex", 3, 1, "Refresh may observe tick 1 (possibility, not an automatic step)"},
-        {"D", "buffer_cache.mutex", 3, 1, "TickFrame: IsFree(last_usage_tick) decides the reset"},
+        {"D", "buffer_cache.mutex", 3, 1, "TickFrame: IsFree(last_usage_tick) decides the reset (it waits for submission 2)"},
         {"D", "buffer_cache.mutex", 3, 1, "upload U2 over R"},
         {"D", "", 4, 1, "Flush of the submission of U2"},
     };
     CHECK(w.script == expect);
-    const auto pairs = w.Pairs();
-    REQUIRE(pairs.size() == 1);
-    CHECK(Idents(pairs) == o.expect);
-    CHECK_FALSE(pairs[0].exec); // the identity of the defect: no dependency of either kind
-    CHECK_FALSE(pairs[0].mem);
-    CHECK(pairs[0].need_mem);
-    // the older write sits in the main buffer of submission 2, the newer one in the upload buffer of submission 3
+    CHECK(o.expect.empty());
+    CHECK(w.Pairs().empty());
+    // W1 sits in the main buffer of submission 2 (A, copy, B); U2 is in order too, in the main buffer of submission 3, and the upload
+    // command buffers hold only their end barriers
     CHECK(w.q.subs[1].cb[kMain].size() == 3);
-    CHECK(w.q.subs[2].cb[kUpload].size() == 2); // the copy and the end barrier
+    CHECK(w.q.subs[2].cb[kMain].size() == 3);
+    CHECK(w.q.subs[2].cb[kUpload].size() == 1);
     const RunResult r = w.Execute();
-    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size)); // a serial run does not show the race
+    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }
 
-TEST_CASE("upload reorder: H2a no pair of accesses without a dependency", "[upload-reorder][h2a][!shouldfail]") {
+TEST_CASE("upload reorder: H2a no pair of accesses without a dependency", "[upload-reorder][h2a]") {
     World w = MakeWorld();
     const Params p;
     BuildH2a(w, p, true);
@@ -2141,26 +2154,25 @@ TEST_CASE("upload reorder: H2a, an intervening submission closes the gap (its en
 
 // ---- H2b
 
-TEST_CASE("upload reorder: H2b sibling, an in-order write unmarked and a reordered upload of the next submission have no dependency", "[upload-reorder][h2b]") {
+TEST_CASE("upload reorder: H2b sibling, an in-order write marks its bytes, so the upload of the next submission goes in order after it", "[upload-reorder][h2b]") {
     World w = MakeWorld();
     const Params p;
-    const Ops o = BuildH2b(w, p);
-    const auto pairs = w.Pairs();
-    REQUIRE(pairs.size() == 1);
-    CHECK(Idents(pairs) == o.expect);
-    CHECK_FALSE(pairs[0].exec);
-    CHECK_FALSE(pairs[0].mem);
+    const Ops o = BuildH2b(w, p); // asserts: W1 permission true and in order, mark alive; no reset; U2 permission false and in order
+    CHECK(o.expect.empty());
+    CHECK(w.Pairs().empty());
+    CHECK(w.q.subs[1].cb[kUpload].size() == 1); // only the end barrier: U2 is not in the upload command buffer
     const RunResult r = w.Execute();
-    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size)); // serial: not a proof about the GPU
+    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
+    CHECK(w.ExecAt(r, 0, p.off) == p.p2);
 }
 
-TEST_CASE("upload reorder: H2b no pair of transfer writes without a dependency", "[upload-reorder][h2b][!shouldfail]") {
+TEST_CASE("upload reorder: H2b no pair of transfer writes without a dependency", "[upload-reorder][h2b]") {
     World w = MakeWorld();
     BuildH2b(w, Params{});
     REQUIRE(w.Pairs().empty());
 }
 
-TEST_CASE("upload reorder: H2b, one more submission in between closes the gap", "[upload-reorder][h2b]") {
+TEST_CASE("upload reorder: H2b, one more submission in between keeps the mark and the order", "[upload-reorder][h2b]") {
     World w = MakeWorld();
     Params p;
     p.gap = 2;
@@ -2169,9 +2181,9 @@ TEST_CASE("upload reorder: H2b, one more submission in between closes the gap", 
     CHECK(w.Pairs().empty());
 }
 
-TEST_CASE("upload reorder: H2b, the barrier A of another in-order copy between the two closes the gap", "[upload-reorder][h2b]") {
+TEST_CASE("upload reorder: H2c control, the barrier A of another in-order copy between the two closes the gap without the begin barrier", "[upload-reorder][h2c]") {
     World w = MakeWorld();
-    BuildH2bInterveningA(w, Params{});
+    BuildH2cInterveningA(w, Params{});
     CHECK(w.Pairs().empty());
 }
 
@@ -2191,36 +2203,38 @@ TEST_CASE("upload reorder: H2b protected, a reordered upload and the next submis
 
 // ---- H3
 
-TEST_CASE("upload reorder: H3 sibling, one InlineMemory call puts two overlapping transfer writes in the upload buffer", "[upload-reorder][h3]") {
+TEST_CASE("upload reorder: H3 sibling, one InlineMemory call: the synchronization's copies mark R and the payload goes in order", "[upload-reorder][h3]") {
     World w = MakeWorld();
     const Params p;
-    const Ops o = BuildH3Single(w, p);
-    const auto pairs = w.Pairs();
-    REQUIRE(pairs.size() == 1);
-    CHECK(Idents(pairs) == o.expect);
-    CHECK_FALSE(pairs[0].exec);
-    CHECK(w.q.subs[0].cb[kUpload].size() == 4); // the two copies of the synchronization, the payload and the end barrier
+    const Ops o = BuildH3Single(w, p); // asserts: first permission true and reordered, second false and in order
+    CHECK(o.expect.empty());
+    CHECK(w.Pairs().empty());
+    // the two copies of the synchronization and the end barrier in the upload buffer; the payload in the main one
+    CHECK(w.q.subs[0].cb[kUpload].size() == 3);
+    CHECK(w.q.subs[0].cb[kMain].size() == 3);
     const RunResult r = w.Execute();
-    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size)); // serial: the payload is the last one
+    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
     CHECK(w.ExecAt(r, 0, p.off) == p.p2);
 }
 
-TEST_CASE("upload reorder: H3 no pair of overlapping transfer writes in the upload buffer, one call", "[upload-reorder][h3][!shouldfail]") {
+TEST_CASE("upload reorder: H3 no pair of overlapping transfer writes in the upload buffer, one call", "[upload-reorder][h3]") {
     World w = MakeWorld();
     BuildH3Single(w, Params{});
     REQUIRE(w.Pairs().empty());
 }
 
-TEST_CASE("upload reorder: H3 sibling, two calls over the same bytes", "[upload-reorder][h3]") {
+TEST_CASE("upload reorder: H3 sibling, two calls over the same bytes: the second goes in order", "[upload-reorder][h3]") {
     World w = MakeWorld();
     const Params p;
     const Ops o = BuildH3TwoCalls(w, p);
+    CHECK(o.expect.empty());
     CHECK(Idents(w.Pairs()) == o.expect);
+    CHECK(w.q.subs[0].cb[kUpload].size() == 2); // the first upload and the end barrier
     const RunResult r = w.Execute();
     CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
 }
 
-TEST_CASE("upload reorder: H3 no pair of overlapping transfer writes in the upload buffer, two calls", "[upload-reorder][h3][!shouldfail]") {
+TEST_CASE("upload reorder: H3 no pair of overlapping transfer writes in the upload buffer, two calls", "[upload-reorder][h3]") {
     World w = MakeWorld();
     BuildH3TwoCalls(w, Params{});
     REQUIRE(w.Pairs().empty());
@@ -2234,10 +2248,9 @@ TEST_CASE("upload reorder: H3 control, a mark between the two uploads sends the 
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The random case, by FAMILIES (docs 10.5.13, decision 4). Each iteration builds one of the directed assemblies with varied ranges,
-// payloads, gaps and noise on another buffer; the unordered pairs expected come from the RULE OF THE FAMILY written above (the ops
-// the builder issued and the rule "adjacent submissions" / "no mark" / "same call"), never from the detector. The sets are compared
-// exactly, with cardinality and identities. Bytes: the independent oracle of program order, with the inversion expected only where
-// the family is H1 (same submission).
+// payloads, gaps and noise on another buffer; the unordered pairs expected come from the RULE OF THE FAMILY written above (T4.3: the
+// mark of every upload write and the begin barrier of the upload command buffer leave NO pair and NO inversion in any family), never
+// from the detector. The sets are compared exactly, with cardinality and identities. Bytes: the independent oracle of program order.
 
 u64 EnvU64(const char* name, u64 fallback) {
     const char* v = std::getenv(name);
@@ -2289,15 +2302,12 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
         const int family = static_cast<int>(rng() % 9);
         ++seen[static_cast<size_t>(family)];
         Ops o;
-        bool inversion = false;
         switch (family) {
         case 0:
             o = BuildH1Size(w, p);
-            inversion = true;
             break;
         case 1:
             o = BuildH1Occupancy(w, p);
-            inversion = true;
             break;
         case 2:
             o = BuildH1BindControl(w, p);
@@ -2340,8 +2350,8 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
                 }
             }
         }
-        const bool equal = w.BytesEqualOracle(r, 0, p.off, p.off + p.size);
-        CHECK(equal == !inversion);
+        // T4.3: every family ends with the bytes of the program order (the H1 inversion no longer happens)
+        CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
         if (rng() % 2 == 0) {
             // noise leaves the buffer it touched equal to program order, whatever the family
             CHECK(w.BytesEqualOracle(r, other, 0, 0x1800));

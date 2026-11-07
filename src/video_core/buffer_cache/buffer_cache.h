@@ -2112,6 +2112,12 @@ struct BufferCache<P>::UploadEnv {
         cache.runtime.CopyBuffer(buffer, upload_staging.buffer, copies, barrier, can_reorder);
     }
 
+    // T4.3 M1: the destination of an upload copy is a use of the buffer in the open submission. Buffer::MarkUsage exists in every
+    // backend (a no-op in OpenGL), so this ordinary member keeps the explicit instantiation of BufferCache compiling.
+    void MarkWritten(Buffer& buffer, u64 offset, u64 size) {
+        buffer.MarkUsage(offset, size);
+    }
+
     // EDEN_LIST_DIAG (part blkcmp): FIRST, before ClearDownload, FindBuffer and SynchronizeBuffer, which can
     // overwrite the bytes to read (docs/list-diag-design.md, 3.8.1). Off: the flag, a branch.
     void BlkcmpFirst(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer) {
