@@ -64,9 +64,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   (M1), `9a78d27` (testes de M1), `482f6f6` (M2), `dd06272` (testes de M2), `7dcc7d0` (docs, 11.6), `d39cc27` (handoff). 87 casos,
   nenhum `[!shouldfail]`; 39 mutações. O planejador leu a produção: só o worker executa os chunks (`vk_scheduler.cpp:344`), o gate é
   rearmado em `AllocateWorkerCommandBuffer`, e o `MarkUsage` do OpenGL é vazio (`gl_buffer_cache.h:37`).
-- **Próximo passo:** revisor do diff; em paralelo, MSVC (`tests` com `YUZU_TESTS=ON`) e A/B `55647e4` contra o `dev` no FE e no
-  Bananza, já alternado (`pai`, `novo`, `novo`, `pai` em cada jogo; decisão do usuário: o aceite exige a repetição, e alternar
-  desde já poupa uma ida e volta). O braço intermediário de M1 é `9a78d27`. (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Revisor aprovou o diff do T4.3** (11.7). **A/B válido** (FE e Bananza, duas rodadas alternadas por braço): sem regressão demonstrada;
+  tempo da trás por draw −1,5% no FE e −2,9% no Bananza, fração reordenada menor como previsto (`history/planner-2026-11.md`, antes da seção 5).
+- **Próximo passo:** `tests.exe "[upload-reorder]"` no MSVC (87 casos, nenhum `[!shouldfail]`). Com isso o marco do T4.3 fecha e o `main`
+  avança. Aberto à parte: o CI Linux falha por falta de Git antes do checkout (`history/reviewer-2026-11.md` 8).
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 

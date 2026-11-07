@@ -539,6 +539,32 @@ descartada: o `Pai` tinha rodado `da4273c`.
   rodada é de ~2%. Como o resultado não é inesperado e fica muito abaixo do orçamento de 5%, não há repetição alternada.
 - FPS e p99 do CSV não foram calculados.
 
+**A/B do custo do T4.3 (2026-11-07 15:50–16:00, usuário; FE e Bananza; `Release`; `EDEN_BACK_THREAD_STATS=1`; duas rodadas por
+braço e jogo, alternadas).** Conferido pela versão no log: `Pai` = `55647e4` (`HEAD-55647e41a8`, mesma produção de `6cbaad3`, 11.7.1),
+`Main` = `73509d9` (`dev-73509d97ba`; produção igual à de `482f6f6`, só docs depois). Ordem no FE: `Pai`, `Main`, `Pai`, `Main`; no Bananza:
+`Pai`, `Main`, `Main`, `Pai`. Métrica 1 com 5 relatórios depois do início da cena.
+
+| Jogo | `Pai` µs/draw (2 rodadas) | `Main` µs/draw (2 rodadas) | Diferença | draws/s `Pai` → `Main` |
+| --- | --- | --- | --- | --- |
+| FE | 11,263 / 11,164 (média 11,214) | 11,069 / 11,033 (11,051) | −1,5% | 74.247 → 75.045 (+1,1%) |
+| Bananza | 3,840 / 3,795 (3,818) | 3,764 / 3,648 (3,706) | −2,9% | 167.951 → 177.820 (+5,9%) |
+
+- **Alinhamento no Bananza:** as quatro partidas têm o travamento de carga da entrada da caverna (uma janela com máximo de
+  1,26 a 1,31 s, inclusive no segundo `Pai`). Pela regra de 40 mil draws/s, as janelas `Main` começavam antes do travamento
+  e as `Pai` depois. Isso dava p99 de ~350 ms só ao `Main`, e era **artefato de alinhamento**. A tabela usa, nos dois
+  braços, os 5 relatórios logo depois do travamento. Com a mesma janela, o segundo `Pai` também mostra p99 de 357 ms.
+- **FPS e p99 em regime (janelas do FrameStats depois do travamento, 4 por rodada):** Bananza `Pai` ~31,1 FPS contra `Main`
+  ~31,8, p99 de 34 a 50 ms nos dois. FE: 20,5 a 20,6 contra 20,8 FPS, p99 de 69 a 84 ms nos dois braços.
+- **Ruído:** a variação entre as duas rodadas do mesmo braço vai de 0,3% (FE `Main`) a 3,1% (Bananza `Main`). A diferença no
+  FE (−1,5%) fica acima dessa variação; no Bananza (−2,9%), ela é da ordem da variação do braço `Main`.
+- **Efeito direto (linha `Upload reordering`):** a fração dos KiB do stream que vão ao `upload_cmdbuf` cai de 10,5% para 9,8% no
+  FE e de ~56% para ~50% no Bananza. As cópias em ordem saídas do stream sobem de ~15,2 mil/s para ~15,6 mil/s no FE e de ~16,4
+  mil/s para ~21,1 mil/s no Bananza. As barreiras de começo ficam em ~152/s (FE) e ~232/s (Bananza).
+- **Leitura (medido, duas rodadas por braço e jogo):** não foi demonstrada regressão do T4.3. O tempo da trás por draw ficou
+  menor no braço novo, nos dois jogos. Isso é **hipótese, não ganho atribuído**: o tempo da trás não mede espera da GPU, e a
+  diferença no Bananza está dentro do ruído. A fração reordenada caiu como o desenho previa, sem custo visível no tempo nem no FPS.
+- Sem braço intermediário de M1: nada passou de 5% nem precisou de atribuição.
+
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
 1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
