@@ -36,6 +36,15 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 Se o `blkcmp` passar, sai do `AGENTS.md` 7 a regra de reiniciar o emulador entre rodadas com diagnóstico.
 
+**Resultado parcial (2026-11-07, usuário; build `80a3076`; FE):**
+- `diag`: `[ListDiag] ligado: sessao=1 partes=pop,blk` em Info, logo depois da linha `held_write_grain`, e
+  `sessao 1: resumo exato (quiescente)` no fim;
+- `diagbad`: `[ListDiag] ERRO de configuracao (sessao 1): ... nome desconhecido 'bogus' ... -> diagnostico NAO ligado`
+  em Error, e nenhuma outra linha `[ListDiag]`;
+- `blkcmp`: uma sessão só, com resumo exato e conservação fechada. **O roteiro de duas partidas no mesmo processo não
+  foi feito** (há um `Load` só no log); falta repetir.
+- O título do FE saiu certo (`Loading Fire Emblem: Fortune's Weave`): o usuário passou a carregar o jogo de outro jeito.
+
 **Codador:** parado. Pendente dele, como commit próprio: a extração do fluxo do `blkcmp` (`list_diag/blkcmp_flow.h`,
 `list-diag-design.md` 12.3, 12.4 passo 3 e 12.5).
 
