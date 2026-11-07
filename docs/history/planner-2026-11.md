@@ -510,6 +510,17 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - `328f3f5`: o `HalfApply` usa `TestGrain()`.
   Harness: 126 casos (123 + 3) nos 10 `run`, saída 0. Desvios S4/V5 aceitos; a extração do `blkcmp` segue separada.
   Próximo passo: o build do usuário (lote 2).
+- **Fluxo do `blkcmp` extraído, validado no Windows (2026-11-07, usuário; build `dbf5895`, `Release`; FE; uma partida
+  `blkcmp`, fechada pelo menu).** O adaptador `BlkcmpEnv` compilou (primeira compilação dele). Conferido no log:
+  - `held_write_grain = grain-4 (origin: default ...)` e `[ListDiag] ligado ... partes=pop,blk,blkcmp`;
+  - `resumo exato (quiescente)`, as 8 identidades de conservação com resíduo 0 (4 delas do `blkcmp`);
+  - `blkcmp`: sorteadas **0 de 0 elegíveis**, todos os descartes em 0, `Finish n=0`: o esperado a 4 B;
+  - limites na mesma ordem da rodada `blkcmp4` (`90e7a60`): `blk_affirmed=15226` (antes 11514),
+    `notice_overflow=1061402` (1172579), `blk_incomplete=3859` (4160; `open=404`, `floor=3455`),
+    `notice_ambiguous=674` (857). Uma rodada; a diferença vem do tamanho da sessão;
+  - os 213 `Unmapped Device ReadBlock` são os de sempre no FE (`list-diag-design.md` 12.5).
+  Leitura: o adaptador não mudou o comportamento observável do `blkcmp` a 4 B (medido, uma rodada; a 4 B o caminho de
+  comparação não roda, então a partida não exercita `Coherence`/`Invalidate` do adaptador: isso continua lido).
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 

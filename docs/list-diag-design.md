@@ -5,7 +5,8 @@
 - uma sessão por partida, com o trabalho vinculado à sessão em que começou;
 - um anúncio só, emitido em `GPU::Start`, com nível (Error para configuração inválida, que desliga tudo);
 - a configuração como instantâneo por sessão.
-Falta o build do usuário (`handoff-planner.md` 3) e a extração do fluxo do `blkcmp` (12.5). Partes não implementadas:
+Validada no Windows (lote 2, `handoff-planner.md` 3), e o fluxo do `blkcmp` extraído (12.5) também (build `dbf5895`,
+`history/planner-2026-11.md` 4). Partes não implementadas:
 T3b (`list`) e T3c (produtores estrangeiros). Resultados das rodadas: 8.4 a 8.7; o grão de 4 B não deixou faixa em
 risco no `blkcmp` (`history/planner-2026-11.md` 4.1). As seções 1 a 11 são o desenho e a história do T3; a 12 é o
 contrato atual da sessão.
@@ -2163,5 +2164,6 @@ guarda a ordem de antes: sem mapas de memória, sem buffer único, pedido velho 
 `DecideStaging` é a parte pura. Sem mudança de comportamento (lido, não medido). Testes: `blkcmp flow [1]` a `[9]`, sobre o `Protocol` real e um ambiente roteirizado que registra as chamadas.
 **Desvio do texto de 12.3:** o ambiente devolve o tempo do `Finish` (`u64 Finish()`), em vez de o fluxo medir com um relógio, e o "ambiente" é um tipo com os membros listados no cabeçalho do arquivo (o
 `Diag` é o segundo parâmetro, porque o fluxo roda tanto sobre os ganchos da sessão quanto sobre um `Protocol` de teste). **Ainda não coberto:** que o adaptador real (`BlkcmpEnv`) encaminha cada operação à
-chamada certa do `runtime` (`Coherence` a `StagingCoherence`, `Invalidate` a `InvalidateStaging`, ...): lido no adaptador; confirmado pelo compilador e pelo build do usuário.
+chamada certa do `runtime` (`Coherence` a `StagingCoherence`, `Invalidate` a `InvalidateStaging`, ...): lido no adaptador; o build do usuário (`dbf5895`, 2026-11-07) compilou e a partida `blkcmp` no FE deu o resumo de sempre
+(0 de 0 elegíveis a 4 B, conservação com resíduo 0). A 4 B nada é comparado, então esse encaminhamento continua só lido.
 
