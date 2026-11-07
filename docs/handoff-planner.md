@@ -272,6 +272,20 @@ pelos draws/s, nos mesmos relatórios alinhados.
   (`HeldWriteGrainMitigationNote`) e um teste. O planejador reproduziu: 101 casos (98 + 3 `[!shouldfail]`) nos seis
   `run`, saída 0. O planejador atualizou o `AGENTS.md` e o exemplo de perfis (`legacy64`, `blkcmp64`; o `grain4`
   continua para a validação de `=4`). Próximo passo: o build do usuário e as três partidas de validação.
+- **Validação no Windows (2026-11-07, usuário; build `0f57da6`; FE; três partidas).** Conferido pela linha periódica
+  do relatório:
+  - sem variável: `grain-4 ... origin: default ...; mitigation: G below 4 B or misaligned remains`;
+  - `=4`: `grain-4 ... origin: EDEN_DIRTY_GRAIN ...; mitigation ...`;
+  - `=64`: `legacy-64 ... origin: EDEN_DIRTY_GRAIN`, sem a ressalva.
+  As trocas de transformação seguem o padrão já medido.
+- **Defeito achado (verificado):** a linha de início `held_write_grain = ...` **nunca saiu em nenhum log**, desde
+  `ad7cee4`. Ela é emitida no construtor de `System::Impl` (`core.cpp:115-122`), e o frontend constrói o `System`
+  (`qt_common.cpp:216`) antes de iniciar o log (`qt_common.cpp:225-226`). Consequências:
+  - sem `EDEN_BACK_THREAD_STATS`, nenhum log diz o grão ativo;
+  - um `EDEN_DIRTY_GRAIN` inválido gera um `LOG_ERROR` que se perde, o que contraria AGENTS 5.1 e 5.6;
+  - a revisão de `ad7cee4` e a de `bb19cfd` supunham que essa linha aparecia. Com o codador.
+- **Retirado (hipótese da 4.2):** o `semtitulo` do FE não vem da ordem de encerramento. O próprio carregamento já falha
+  em ler o título (`core.cpp:366`, `Failed to read title for ROM!` no log). O Pokopia também sai `semtitulo`.
 - Próximo passo, depois do ajuste: o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
   sai, entra `legacy64`), e vem a validação no Windows (sem variável, `=4`, `=64`).
 
