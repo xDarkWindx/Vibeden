@@ -37,6 +37,7 @@
 #include "common/range_sets.inc"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/held_shape.h"
+#include "video_core/held_write_merge.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/list_diag/protocol.h"
@@ -1099,9 +1100,10 @@ static void CaptureSink(Level level, const std::string& line) {
 struct SessionGuard {
     explicit SessionGuard(Config config) : saved_sink{g_sink.load()} {
         (void)EndSession(0);
+        g_sink = &CaptureSink;
+        ReportRetiredLateCalls(); // late calls that other tests left in the registry are reported (and dropped) here, not in this test's lines
         g_captured_lines.clear();
         g_captured_levels.clear();
-        g_sink = &CaptureSink;
         REQUIRE(BeginSession(std::move(config)) == BeginStatus::Ok);
         g_sink = &CaptureSink; // BeginSession installs the production sink when a part is on
     }
@@ -4340,4 +4342,704 @@ TEST_CASE("blkcmp [10]: a staging entry not found cancels the comparison (counte
     CHECK(text);
     // The state type has three values, the third being a failure and not "not coherent".
     CHECK(StagingState::NotFound != StagingState::NonCoherent);
+}
+
+// =============================================================================================
+// Sessions, announcement and configuration (docs/list-diag-design.md 12.1, 12.1b and 12.2). The producers are the production wrappers
+// (their state is the Impl of the session, with ProdHooks: no stop points), so the interleavings below are made with the Gates of the
+// harness, placed in the test code AFTER the thread-local batch is installed.
+
+namespace {
+
+using SnapshotMap = std::vector<std::pair<std::string, u64>>;
+
+SnapshotMap SnapshotOf(Impl& impl) {
+    SnapshotMap out;
+    for (const auto& value : impl.Snapshot()) {
+        // The counters of elapsed time (steady clock, microseconds) differ from one run to the next by nature; every other one is a count.
+        if (std::strstr(value.name, "_us") != nullptr) {
+            continue;
+        }
+        out.emplace_back(value.name, value.value);
+    }
+    return out;
+}
+
+std::string Diff(const SnapshotMap& left, const SnapshotMap& right) {
+    std::string out;
+    for (size_t i = 0; i < std::min(left.size(), right.size()); ++i) {
+        if (left[i] != right[i]) {
+            out += left[i].first + ":" + std::to_string(left[i].second) + "!=" + std::to_string(right[i].second) + " ";
+        }
+    }
+    return out;
+}
+
+SnapshotMap SnapshotOfActive() {
+    Op op = EnterOp();
+    REQUIRE(op);
+    return SnapshotOf(op.impl());
+}
+
+void WaitUntil(const std::function<bool()>& condition) {
+    for (int i = 0; i < 20'000'000 && !condition(); ++i) {
+        std::this_thread::yield();
+    }
+    REQUIRE(condition());
+}
+
+using Ranges = std::vector<std::pair<u64, u64>>;
+constexpr auto kReadGuest = [](u64, u8* out, size_t len) { std::memset(out, 0xEE, len); };
+
+/// The first half of an invalidation on the production wrappers: collects, one Op, the Gather and the batch published for this thread.
+/// Returns the ranges; the Op is left to the caller, who finishes (or suspends) the application.
+struct HalfApply {
+    Manager manager{k64};
+    Op op;
+    Impl::Batch batch;
+    Ranges ranges;
+    explicit HalfApply(u64 base, unsigned pages = 3) {
+        for (unsigned i = 0; i < pages; ++i) {
+            CollectNotice(manager, 0, base + i * 4096 + 8, 4);
+        }
+        op = EnterOp();
+        REQUIRE(op);
+        Impl::Gathered gathered;
+        op.GatherAll(std::span<Manager>(&manager, 1), gathered);
+        for (const auto& r : gathered.pre) {
+            ranges.emplace_back(r.addr, r.size);
+        }
+        batch = op.MakeBatch(std::move(gathered), ranges);
+        op.BeginApply(batch);
+    }
+    void ApplyRanges() {
+        Common::RangeSet<u64> gpu, cpu;
+        for (const auto& [a, s] : ranges) {
+            gpu.Add(a, s);
+        }
+        for (const auto& [a, s] : ranges) {
+            NoteApplyHook(a, s, gpu, cpu, false, kReadGuest);
+        }
+    }
+};
+
+/// One "game" on the production wrappers, on this thread, in the session that is open now.
+void PlayOnSession(u64 base) {
+    HalfApply half{base, 6};
+    half.ApplyRanges();
+    half.op.EndApply();
+    NotePopHook(base + 8, base + 12, kBytes);
+}
+
+/// Begin / End by hand, with the log captured; the destructor ends whatever is open.
+struct ManualSessions {
+    ManualSessions() : saved_sink{g_sink.load()} {
+        (void)EndSession(0);
+        g_sink = &CaptureSink;
+        ReportRetiredLateCalls();
+        g_captured_lines.clear();
+        g_captured_levels.clear();
+    }
+    ManualSessions(const ManualSessions&) = delete;
+    ManualSessions& operator=(const ManualSessions&) = delete;
+    ~ManualSessions() {
+        g_sink = &CaptureSink;
+        (void)EndSession(0);
+        g_sink = saved_sink;
+    }
+    static Session* Begin(Config config) {
+        REQUIRE(BeginSession(std::move(config)) == BeginStatus::Ok);
+        g_sink = &CaptureSink;
+        return g_active.load();
+    }
+    LogSink saved_sink;
+};
+
+bool AnyLineContains(const std::string& what) {
+    return std::any_of(g_captured_lines.begin(), g_captured_lines.end(),
+                       [&](const std::string& line) { return line.find(what) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("session S1: three games in a row leave the same state, and nothing of the one before", "[list-diag][session]") {
+    SnapshotMap first, second, third;
+    const auto game = [&](SnapshotMap& out) {
+        SessionGuard session{TestConfig(PartPop | PartBlk)};
+        PlayOnSession(0x40000);
+        out = SnapshotOfActive();
+    };
+    game(first);
+    game(second);
+    game(third);
+    CHECK(!first.empty());
+    CHECK(first == second);
+    CHECK(second == third);
+    const auto value = [&](const SnapshotMap& map, const char* name) {
+        for (const auto& [n, v] : map) {
+            if (n == name) return v;
+        }
+        return u64{~u64{0}};
+    };
+    CHECK(value(second, "notice_registered") != ~u64{0});
+}
+
+TEST_CASE("session S2: work of A, suspended with its batch installed, cannot reach B, and B's parts survive A's end", "[list-diag][session]") {
+    ManualSessions guard;
+    Session* a = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup(); // GPU::Start ran: the session has an announcement behind it and a summary ahead
+    Gates gates;
+    gates.Arm("x_in");
+    std::atomic<bool> x_ok{false};
+    std::thread x([&] {
+        HalfApply half{0x60000, 3};
+        gates.Pass("x_in"); // suspended: the batch of A is installed in this thread, the Op holds A open
+        half.ApplyRanges(); // the rest of the operation, bound to A by the batch
+        half.op.EndApply();
+        x_ok = Impl::CurrentBatchOwner() == nullptr; // the Op cleared exactly the batch it had published, though B is the active session
+    });
+    gates.WaitReached("x_in");
+    EndOutcome outcome;
+    std::thread e([&] { outcome = EndSession(20'000); });
+    WaitUntil([&] { return a->state.load() == SessionState::Closing; });
+    // A is closing: a new entry into it is a late call, counted in A.
+    {
+        Op late = EnterSession(a);
+        CHECK(!late);
+        CHECK(a->late_calls.load() == 1);
+    }
+    // B begins while A is still ending: the control lock is free (A released it before waiting) and B publishes its parts.
+    Session* b = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    CHECK(g_parts.load() == (PartPop | PartBlk));
+    PlayOnSession(0x80000);
+    const SnapshotMap b_before = SnapshotOfActive();
+    gates.Release("x_in");
+    x.join();
+    e.join();
+    CHECK(x_ok.load());
+    // A ended after B began: it did not zero B's parts, and B is still the active session.
+    CHECK(g_parts.load() == (PartPop | PartBlk));
+    CHECK(g_active.load() == b);
+    CHECK(outcome.ended);
+    CHECK(outcome.quiescent);
+    CHECK(outcome.serial == a->serial);
+    CHECK(a->state.load() == SessionState::Closed);
+    // The rest of the operation of A went into A; none of it reached B.
+    CHECK(Get(a->impl->counters.apply_ranges_seen) == 3);
+    CHECK(SnapshotOfActive() == b_before);
+    CHECK(AnyLineContains("sessao " + std::to_string(a->serial) + ": resumo exato (quiescente)"));
+    // B's state is that of a clean game: the same script in a third session gives the same numbers.
+    (void)EndSession(0);
+    SnapshotMap clean;
+    {
+        ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+        PlayOnSession(0x80000);
+        clean = SnapshotOfActive();
+    }
+    INFO(Diff(clean, b_before));
+    CHECK(clean == b_before);
+}
+
+TEST_CASE("session S3: a call bound to a session that is over is rejected and counted there", "[list-diag][session]") {
+    ManualSessions guard;
+    Session* a = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    // A thread-local batch of A that outlived its operation: published at the protocol level (no Op holds A open).
+    Impl::Gathered nothing;
+    Impl::Batch batch = a->impl->MakeBatch(std::move(nothing), Ranges{{0x50000, 64}});
+    a->impl->BeginApply(batch);
+    const EndOutcome ended = EndSession(0);
+    CHECK(ended.ended);
+    CHECK(ended.quiescent);
+    Session* b = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    Common::RangeSet<u64> gpu, cpu;
+    gpu.Add(0x50000, 64);
+    NoteApplyHook(0x50000, 64, gpu, cpu, false, kReadGuest); // bound to A by the batch
+    CHECK(a->late_calls.load() == 1);
+    CHECK(Get(b->impl->counters.apply_ranges_seen) == 0);
+    CHECK(Get(a->impl->counters.apply_ranges_seen) == 0);
+    Impl::ClearBatchIf(&batch);
+    // A producer that kept the session it entered before the end.
+    {
+        Op late = EnterSession(a);
+        CHECK(!late);
+    }
+    CHECK(a->late_calls.load() == 2);
+    CHECK(b->late_calls.load() == 0);
+}
+
+TEST_CASE("session S4: an operation still in flight at the end: approximate summary, no conservation, B untouched", "[list-diag][session]") {
+    ManualSessions guard;
+    Session* a = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup();
+    Gates gates;
+    gates.Arm("x_in");
+    std::atomic<bool> owner_cleared{false};
+    std::thread x([&] {
+        {
+            HalfApply half{0x70000, 2};
+            gates.Pass("x_in");
+            half.ApplyRanges(); // A is Closed by now: every hook is rejected and counted in A
+        } // the Op leaves: its destructor clears the thread-local batch
+        owner_cleared = Impl::CurrentBatchOwner() == nullptr;
+    });
+    gates.WaitReached("x_in");
+    const EndOutcome outcome = EndSession(0); // does not wait
+    CHECK(outcome.ended);
+    CHECK(!outcome.quiescent);
+    CHECK(outcome.in_flight == 1);
+    CHECK(AnyLineContains("resumo APROXIMADO (1 operacoes em voo; sem afirmar conservacao)"));
+    CHECK(!AnyLineContains("conservacao (so com a execucao parada)"));
+    CHECK(!AnyLineContains("resumo exato"));
+    Session* b = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    PlayOnSession(0x90000);
+    const SnapshotMap b_before = SnapshotOfActive();
+    gates.Release("x_in");
+    x.join();
+    CHECK(owner_cleared.load());
+    CHECK(a->late_calls.load() == 2); // the two ranges of the rest of the operation
+    CHECK(a->inflight.load() == 0);
+    CHECK(SnapshotOfActive() == b_before);
+    CHECK(b->late_calls.load() == 0);
+}
+
+TEST_CASE("session S5: a blkcmp request of a session that is over is dropped and counted there; another state's request is not seen",
+          "[list-diag][session]") {
+    // At the protocol level: two states on one thread. The request belongs to the one that drew it.
+    {
+        BlkcmpFx one;
+        BlkcmpFx two;
+        one.f.proto.blkcmp_odds = 1;
+        two.f.proto.blkcmp_odds = 1;
+        const u64 page = 0xE900;
+        REQUIRE(AffirmedCycle(one.f, page) != nullptr);
+        CHECK(two.f.proto.BlkcmpPending(page << 12, 64) == nullptr);     // not its request
+        CHECK(one.f.proto.BlkcmpPending(page << 12, 64) != nullptr);     // still the first's
+        CHECK(Proto::CurrentRequestOwner() == &one.f.proto);
+        CHECK(!two.f.proto.BlkcmpTakeToken());
+        one.f.proto.BlkcmpExpire();
+        CHECK(Proto::CurrentRequestOwner() == nullptr);
+    }
+    // Through the production wrappers and sessions.
+    ManualSessions guard;
+    Config config = TestConfig(PartPop | PartBlk | PartBlkcmp);
+    config.blkcmp_odds.value = 1;
+    Session* a = ManualSessions::Begin(config);
+    const u64 page = 0xEA00;
+    {
+        Manager manager{k64};
+        CollectNotice(manager, 0, page << 12, 4);
+        Op op = EnterOp();
+        REQUIRE(op);
+        Impl::Gathered gathered;
+        op.GatherAll(std::span<Manager>(&manager, 1), gathered);
+        Ranges ranges;
+        for (const auto& r : gathered.pre) {
+            ranges.emplace_back(r.addr, r.size);
+        }
+        Impl::Batch batch = op.MakeBatch(std::move(gathered), ranges);
+        op.BeginApply(batch);
+        Common::RangeSet<u64> gpu, cpu;
+        gpu.Add(page << 12, 64);
+        for (const auto& [addr, size] : ranges) {
+            NoteApplyHook(addr, size, gpu, cpu, false, kReadGuest);
+        }
+        REQUIRE(BlkcmpPending(page << 12, 64) != nullptr); // drawn by A and followed to A
+        op.EndApply();
+    } // the request outlives the Op (nobody ended it)
+    (void)EndSession(0);
+    Session* b = ManualSessions::Begin(config);
+    CHECK(BlkcmpPending(page << 12, 64) == nullptr); // the owner is A, which is over
+    CHECK(a->late_calls.load() == 1);
+    CHECK(Impl::CurrentRequestOwner() == nullptr);   // dropped
+    CHECK(Get(b->impl->counters.blkcmp_discard_stale) == 0);
+    CHECK(Get(b->impl->counters.blkcmp_eligible) == 0);
+}
+
+TEST_CASE("session S6: Begin with a session open is refused and changes nothing", "[list-diag][session]") {
+    ManualSessions guard;
+    Session* a = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    PlayOnSession(0xA0000);
+    const SnapshotMap before = SnapshotOfActive();
+    CHECK(BeginSession(TestConfig(PartPop)) == BeginStatus::AlreadyActive);
+    CHECK(g_active.load() == a);
+    CHECK(g_parts.load() == (PartPop | PartBlk));
+    CHECK(SnapshotOfActive() == before);
+    PlayOnSession(0xA8000); // and A still accepts work
+    CHECK(SnapshotOfActive() != before);
+}
+
+TEST_CASE("session S7: off keeps no state, an invalid configuration keeps only its announcement, and an unbound call outside counts nothing",
+          "[list-diag][session]") {
+    ManualSessions guard;
+    // No session: the hooks do nothing and no session counter moves.
+    std::vector<u64> late_before;
+    for (Session* s : Sessions()) {
+        late_before.push_back(s->late_calls.load());
+    }
+    Manager manager;
+    CollectNotice(manager, 0, 0x30000, 4);
+    NotePopHook(0x30000, 0x30004, kBytes);
+    Common::RangeSet<u64> gpu, cpu;
+    NoteApplyHook(0x30000, 64, gpu, cpu, false, kReadGuest);
+    CHECK(!EnterOp());
+    CHECK(ReportLines(1.0).empty());
+    std::vector<u64> late_after;
+    for (Session* s : Sessions()) {
+        late_after.push_back(s->late_calls.load());
+    }
+    CHECK(late_before == late_after);
+    // An invalid configuration: no Impl (nothing to count with), but the announcement is kept, with its severity.
+    Session* bad = ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "blck"}}), true, "grain-4"));
+    CHECK(bad->impl == nullptr);
+    CHECK(g_parts.load() == 0);
+    REQUIRE(bad->pending.size() == 1);
+    CHECK(bad->pending[0].level == Level::Error);
+    CHECK(!EnterOp());
+    (void)EndSession(0);
+    // Explicitly off: no Impl either, an Info line is pending.
+    Session* off = ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "0"}}), true, "grain-4"));
+    CHECK(off->impl == nullptr);
+    REQUIRE(off->pending.size() == 1);
+    CHECK(off->pending[0].level == Level::Info);
+    CHECK(!EnterOp());
+    // A session with the diagnostic on does have an Impl.
+    (void)EndSession(0);
+    Session* on = ManualSessions::Begin(TestConfig(PartPop));
+    CHECK(on->impl != nullptr);
+}
+
+TEST_CASE("session S8: the summary is exact only after quiescence", "[list-diag][session]") {
+    ManualSessions guard;
+    ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup();
+    PlayOnSession(0xB0000);
+    const EndOutcome quiet = EndSession(0);
+    CHECK(quiet.quiescent);
+    CHECK(AnyLineContains("resumo exato (quiescente)"));
+    CHECK(AnyLineContains("conservacao"));
+    g_captured_lines.clear();
+    Session* a = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup();
+    Gates gates;
+    gates.Arm("x_in");
+    std::thread x([&] {
+        Op op = EnterOp();
+        gates.Pass("x_in");
+    });
+    gates.WaitReached("x_in");
+    const EndOutcome busy = EndSession(0);
+    CHECK(!busy.quiescent);
+    CHECK(busy.in_flight == 1);
+    CHECK(AnyLineContains("resumo APROXIMADO"));
+    CHECK(!AnyLineContains("resumo exato"));
+    gates.Release("x_in");
+    x.join();
+    CHECK(a->inflight.load() == 0);
+}
+
+TEST_CASE("session: the batch and the request of another state are not this state's (protocol level)", "[list-diag][session]") {
+    Fx one;
+    Fx two;
+    one.Collect(0, 0xC100 << 12, 4);
+    const Proto::Batch batch = one.GatherAll();
+    one.proto.BeginApply(batch);
+    CHECK(Proto::CurrentBatchOwner() == &one.proto);
+    two.proto.EndApply(); // does not clear the batch of another state
+    CHECK(Proto::CurrentBatchOwner() == &one.proto);
+    one.proto.EndApply();
+    CHECK(Proto::CurrentBatchOwner() == nullptr);
+    // The stop point after the thread-local batch is installed (the one the session tests rely on).
+    Fx f;
+    f.Collect(0, 0xC200 << 12, 4);
+    const Proto::Batch b = f.GatherAll();
+    f.gates.Arm("a.after_batch");
+    std::thread at([&] { f.proto.BeginApply(b); f.proto.EndApply(); });
+    f.gates.WaitReached("a.after_batch");
+    f.gates.Release("a.after_batch");
+    at.join();
+}
+
+// ---- the announcement --------------------------------------------------------------------------------------
+
+TEST_CASE("announce: an invalid configuration leaves as ERROR, listing every problem, even with no part on", "[list-diag][announce]") {
+    ManualSessions guard;
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop,,blk"}, {"EDEN_LIST_DIAG_SAMPLE", "0"}, {"EDEN_LIST_DIAG_SEED", "zz"}})));
+    CHECK(g_parts.load() == 0);
+    LogStartup();
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_levels[0] == Level::Error);
+    const std::string& line = g_captured_lines[0];
+    CHECK(line.find("item vazio") != std::string::npos);
+    CHECK(line.find("EDEN_LIST_DIAG_SAMPLE='0'") != std::string::npos);
+    CHECK(line.find("EDEN_LIST_DIAG_SEED='zz'") != std::string::npos);
+    CHECK(line.find("diagnostico NAO ligado") != std::string::npos);
+    LogStartup(); // once per session
+    CHECK(g_captured_lines.size() == 1);
+}
+
+TEST_CASE("announce: off explicit, ignored variables and the usual silence", "[list-diag][announce]") {
+    ManualSessions guard;
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "0"}})));
+    LogStartup();
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_levels[0] == Level::Info);
+    CHECK(g_captured_lines[0].find("desligado: EDEN_LIST_DIAG=0") != std::string::npos);
+    (void)EndSession(0);
+    g_captured_lines.clear();
+    g_captured_levels.clear();
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG_SEED", "5"}, {"EDEN_LIST_DIAG_BLKCMP_ODDS", "2"}})));
+    LogStartup();
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_levels[0] == Level::Warning);
+    CHECK(g_captured_lines[0].find("EDEN_LIST_DIAG_SEED") != std::string::npos);
+    CHECK(g_captured_lines[0].find("EDEN_LIST_DIAG_BLKCMP_ODDS") != std::string::npos);
+    (void)EndSession(0);
+    g_captured_lines.clear();
+    ManualSessions::Begin(ResolveConfig(EnvOf({})));
+    LogStartup();
+    CHECK(g_captured_lines.empty()); // absent: no line at all
+}
+
+TEST_CASE("announce: the line on says what was applied and where each value came from", "[list-diag][announce]") {
+    ManualSessions guard;
+    ManualSessions::Begin(ResolveConfig(
+        EnvOf({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}, {"EDEN_LIST_DIAG_SAMPLE", "16"}, {"EDEN_LIST_DIAG_BLKCMP_ODDS", "2"}}), false, "grain-4"));
+    LogStartup();
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_levels[0] == Level::Info);
+    const std::string& line = g_captured_lines[0];
+    CHECK(line.find("partes=pop,blk,blkcmp") != std::string::npos);
+    CHECK(line.find("amostra=1/16 de paginas de 4 KiB (EDEN_LIST_DIAG_SAMPLE=16)") != std::string::npos);
+    CHECK(line.find("semente=0x1 (padrao)") != std::string::npos);
+    CHECK(line.find("sorteio 1/2 (EDEN_LIST_DIAG_BLKCMP_ODDS=2)") != std::string::npos);
+    CHECK(line.find("balde 5/s (padrao)") != std::string::npos);
+    CHECK(line.find("merge=0") != std::string::npos);
+    CHECK(line.find("held_write_grain=grain-4") != std::string::npos);
+    CHECK(line.find("livro-razao 1024 registros por nucleo, expiracao 5 s") != std::string::npos);
+    CHECK(line.find("os 32 primeiros de cada tipo, depois 1 em 64, no maximo 512") != std::string::npos);
+}
+
+TEST_CASE("announce: the game fails to load before GPU::Start: EndSession emits the pending lines, marked as late", "[list-diag][announce]") {
+    ManualSessions guard;
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "blck"}})));
+    const EndOutcome ended = EndSession(0);
+    CHECK(ended.ended);
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_levels[0] == Level::Error);
+    CHECK(g_captured_lines[0].find("(nunca anunciada: o carregamento falhou antes de GPU::Start)") != std::string::npos);
+    CHECK(g_captured_lines[0].find("diagnostico NAO ligado") != std::string::npos);
+    // A valid configuration that never started: the lines, marked, and "sem atividade" instead of a summary.
+    g_captured_lines.clear();
+    g_captured_levels.clear();
+    ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    (void)EndSession(0);
+    CHECK(AnyLineContains("(nunca anunciada: o carregamento falhou antes de GPU::Start) [ListDiag] ligado"));
+    CHECK(AnyLineContains("encerrada antes de GPU::Start (sem atividade)"));
+    CHECK(!AnyLineContains("resumo exato"));
+    CHECK(!AnyLineContains("resumo APROXIMADO"));
+    // EndSession without a Begin is harmless and silent.
+    g_captured_lines.clear();
+    CHECK(!EndSession(0).ended);
+    CHECK(g_captured_lines.empty());
+}
+
+TEST_CASE("announce: the next announcement reports the late calls of EVERY retired session, each with its number", "[list-diag][announce]") {
+    ManualSessions guard;
+    Session* first = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    (void)EndSession(0);
+    Session* second = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    (void)EndSession(0);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(!EnterSession(first));
+    }
+    CHECK(!EnterSession(second));
+    g_captured_lines.clear();
+    g_captured_levels.clear();
+    Session* third = ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup();
+    const std::string one = "sessao " + std::to_string(first->serial) + ": chamadas tardias ainda nao reportadas: +3 (total 3)";
+    const std::string two = "sessao " + std::to_string(second->serial) + ": chamadas tardias ainda nao reportadas: +1 (total 1)";
+    CHECK(AnyLineContains(one));
+    CHECK(AnyLineContains(two));
+    CHECK(third->late_calls.load() == 0);
+    // Only the increments not reported yet: a new late call is reported alone; nothing is repeated.
+    (void)EndSession(0);
+    CHECK(!EnterSession(first));
+    g_captured_lines.clear();
+    ManualSessions::Begin(TestConfig(PartPop | PartBlk));
+    LogStartup();
+    CHECK(AnyLineContains("sessao " + std::to_string(first->serial) + ": chamadas tardias ainda nao reportadas: +1 (total 4)"));
+    CHECK(!AnyLineContains("sessao " + std::to_string(second->serial) + ": chamadas tardias"));
+}
+
+// ---- the configuration ------------------------------------------------------------------------------------
+
+TEST_CASE("config: the number rules", "[list-diag][config]") {
+    u64 out = 0;
+    std::string why;
+    const auto ok = [&](const char* text, u64 lo, u64 hi) { return ParseNumber(text, lo, hi, out, why); };
+    CHECK(ok("0", 0, ~u64{0}));
+    CHECK(out == 0);
+    CHECK(ok("18446744073709551615", 0, ~u64{0})); // the largest u64 is a valid SEED
+    CHECK(out == ~u64{0});
+    CHECK(ok("0x10", 0, 100));
+    CHECK(out == 16);
+    CHECK(ok("0XfF", 0, 1000));
+    CHECK(out == 255);
+    CHECK(ok("007", 0, 100));
+    CHECK(out == 7);
+    CHECK(ok("010", 0, 100)); // decimal: no octal
+    CHECK(out == 10);
+    CHECK(ok("4294967296", 1, u64{1} << 32));
+    for (const char* bad : {"", "-1", "+1", " 5", "5 ", "12abc", "1e3", "0x", "0xg", "0x 1", "1_0", "٣"}) {
+        INFO("value '" << bad << "'");
+        CHECK(!ok(bad, 0, ~u64{0}));
+    }
+    CHECK(!ok("18446744073709551616", 0, ~u64{0}));
+    CHECK(why == "fora do intervalo de 64 bits");
+    CHECK(!ok("0x10000000000000000", 0, ~u64{0}));
+    CHECK(why == "fora do intervalo de 64 bits");
+    CHECK(!ok("4294967297", 1, u64{1} << 32));
+    CHECK(why.find("fora da faixa 1..4294967296") == 0);
+    CHECK(!ok("0", 1, 10));
+    CHECK(!ok(nullptr, 0, 10));
+}
+
+TEST_CASE("config: the list of parts", "[list-diag][config]") {
+    const auto parts = [](const char* v) { return ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", v}})); };
+    for (const char* bad : {"blck", "pop,,blk", "pop,", ",pop", "0,pop", "1,pop", "pop,1", "blkcmp", "BLK", "Pop", "pop blk", "", "01", "11"}) {
+        INFO("value '" << bad << "'");
+        const auto c = parts(bad);
+        CHECK(!c.Valid());
+        CHECK(c.parts == 0);
+    }
+    CHECK(parts("pop,blk,blkcmp").Valid());
+    CHECK(parts("blk,blkcmp").parts == (PartBlk | PartBlkcmp));
+    CHECK(parts("list").parts == PartList);
+    CHECK(parts("0").explicit_off);
+    CHECK(parts("0").Valid());
+    CHECK(!ResolveConfig(EnvOf({})).explicit_off);
+}
+
+TEST_CASE("config: an error in ANY variable turns everything off and the problems come together", "[list-diag][config]") {
+    const char* variables[] = {"EDEN_LIST_DIAG_SAMPLE",         "EDEN_LIST_DIAG_SEED",         "EDEN_LIST_DIAG_BLKCMP_SEED",
+                               "EDEN_LIST_DIAG_BLKCMP_ODDS",   "EDEN_LIST_DIAG_BLKCMP_BUDGET", "EDEN_LIST_DIAG_BLKCMP_BURST",
+                               "EDEN_LIST_DIAG_BLKCMP_MAXBYTES"};
+    for (const char* variable : variables) {
+        INFO(variable);
+        const auto c = ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}, {variable, "zz"}}));
+        CHECK(!c.Valid());
+        CHECK(c.parts == 0);
+        CHECK(c.errors.size() == 1);
+        CHECK(c.errors[0].find(variable) == 0);
+    }
+    const auto all = ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"},
+                                          {"EDEN_LIST_DIAG_SAMPLE", "0"},
+                                          {"EDEN_LIST_DIAG_SEED", "-1"},
+                                          {"EDEN_LIST_DIAG_BLKCMP_ODDS", "99999999999"},
+                                          {"EDEN_LIST_DIAG_BLKCMP_MAXBYTES", "63"}}));
+    CHECK(all.errors.size() == 4);
+    CHECK(all.parts == 0);
+    // Out of range values name the range that is accepted.
+    CHECK(all.errors[3].find("(aceito: 64..16777216)") != std::string::npos);
+}
+
+TEST_CASE("config: with the diagnostic off the EDEN_LIST_DIAG_* variables are not read, only listed", "[list-diag][config]") {
+    for (const char* mode : {static_cast<const char*>(nullptr), "0"}) {
+        std::map<std::string, std::string> vars{{"EDEN_LIST_DIAG_SAMPLE", "zz"}, {"EDEN_LIST_DIAG_BLKCMP_BURST", "1"}};
+        if (mode != nullptr) {
+            vars["EDEN_LIST_DIAG"] = mode;
+        }
+        const auto c = ResolveConfig(EnvOf(vars));
+        INFO((mode == nullptr ? "absent" : mode));
+        CHECK(c.Valid()); // 'zz' is not an error when nobody asked for the diagnostic
+        CHECK(c.parts == 0);
+        CHECK(c.ignored == std::vector<std::string>{"EDEN_LIST_DIAG_SAMPLE", "EDEN_LIST_DIAG_BLKCMP_BURST"});
+    }
+}
+
+TEST_CASE("config: a snapshot per session; the environment after the Begin changes nothing", "[list-diag][config]") {
+    ManualSessions guard;
+    auto env = std::make_shared<std::map<std::string, std::string>>(
+        std::map<std::string, std::string>{{"EDEN_LIST_DIAG", "pop,blk"}, {"EDEN_LIST_DIAG_SAMPLE", "4"}});
+    const EnvReader reader = [env](const char* name) -> const char* {
+        const auto it = env->find(name);
+        return it == env->end() ? nullptr : it->second.c_str();
+    };
+    Session* a = ManualSessions::Begin(ResolveConfig(reader, true));
+    (*env)["EDEN_LIST_DIAG_SAMPLE"] = "64"; // changed after the Begin
+    CHECK(a->config.sample_n.value == 4);
+    CHECK(a->impl->sample_n == 4);
+    (void)EndSession(0);
+    Session* b = ManualSessions::Begin(ResolveConfig(reader, false));
+    CHECK(b->config.sample_n.value == 64);
+    CHECK(a->config.sample_n.value == 4);
+    CHECK(b->config.merge_on == false);
+    CHECK(b->impl->merge_on == false);
+    CHECK(a->impl->merge_on == true);
+}
+
+TEST_CASE("config: held_write_merge is one function, and the session records the value it is given", "[list-diag][config]") {
+    CHECK(VideoCommon::ResolveHeldWriteMerge(nullptr));
+    CHECK(VideoCommon::ResolveHeldWriteMerge("1"));
+    CHECK(VideoCommon::ResolveHeldWriteMerge(""));
+    CHECK(VideoCommon::ResolveHeldWriteMerge("off")); // today's rule: only a value starting with '0' turns it off
+    CHECK(!VideoCommon::ResolveHeldWriteMerge("0"));
+    CHECK(!VideoCommon::ResolveHeldWriteMerge("00"));
+    CHECK(VideoCommon::SessionHeldWriteMerge() == VideoCommon::ResolveHeldWriteMerge(std::getenv("EDEN_HELD_WRITE_MERGE")));
+    // The diagnostic's merge_on is whatever the caller passes (core.cpp passes SessionHeldWriteMerge()): the line prints that value.
+    ManualSessions guard;
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop"}}), false));
+    LogStartup();
+    CHECK(AnyLineContains("merge=0"));
+}
+
+TEST_CASE("config: the constants the line prints are the ones the state uses", "[list-diag][config]") {
+    Impl impl;
+    CHECK(impl.ledger.expiry_us == kLedgerExpiryUs);
+    CHECK(ConfigSplitMix64(0x1234) == Impl::SplitMix64(0x1234));
+}
+
+// ---- T4.0: the work it eliminated, apart from the preservation --------------------------------------------
+
+TEST_CASE("t4.0 [trabalho 1]: collect in A, Gather, collect in another address: the empty one is never queued (no guard take)",
+          "[list-diag][t40-trabalho]") {
+    for (const Core::DirtyGrain grain : {k64, k4}) {
+        INFO((grain == k64 ? "64 B" : "4 B"));
+        Manager m{grain, true};
+        std::function<void(PAddr, size_t)> cb = [](PAddr, size_t) {};
+        for (u64 i = 0; i < 16; ++i) {
+            m.Collect(0x500000 + i * 8192, 4);        // address A: by CAS into the empty one
+            m.Gather(cb);                              // the empty transformation is back
+            m.Collect(0x700000 + i * 8192 + 4096, 4); // ANOTHER address: the old code queued the empty one here (a guard take)
+            m.Gather(cb);
+        }
+        CHECK(m.GuardTakes() == 0);
+    }
+}
+
+TEST_CASE("t4.0 [trabalho 2]: Gather repeated without a collect, then a collect: still no guard take", "[list-diag][t40-trabalho]") {
+    for (const Core::DirtyGrain grain : {k64, k4}) {
+        INFO((grain == k64 ? "64 B" : "4 B"));
+        Manager m{grain, true};
+        std::function<void(PAddr, size_t)> cb = [](PAddr, size_t) {};
+        m.Gather(cb);
+        m.Gather(cb);
+        m.Gather(cb);
+        m.Collect(0x510000, 4);
+        m.Gather(cb);
+        m.Gather(cb);
+        m.Collect(0x910000, 4);
+        CHECK(m.GuardTakes() == 0);
+    }
+}
+
+TEST_CASE("t4.0 [trabalho 3]: control, a real change of transformation still takes the guard", "[list-diag][t40-trabalho]") {
+    for (const Core::DirtyGrain grain : {k64, k4}) {
+        INFO((grain == k64 ? "64 B" : "4 B"));
+        Manager m{grain, true};
+        m.Collect(0x520000, 4);
+        m.Collect(0x520000 + 65536, 4); // another transformation with the first one still holding data
+        CHECK(m.GuardTakes() == 1);
+    }
 }

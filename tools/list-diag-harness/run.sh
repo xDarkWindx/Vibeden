@@ -60,5 +60,16 @@ run_both "asan+ubsan ($san_notices stress notices per core)" env LIST_DIAG_STRES
     ASAN_OPTIONS="halt_on_error=1 detect_leaks=1 ${ASAN_OPTIONS:-}" \
     UBSAN_OPTIONS="halt_on_error=1 print_stacktrace=1 ${UBSAN_OPTIONS:-}" "$out/ldh-asan"
 
+# The battery must not depend on the order in which the tests run (the diagnostic used to need "nothing allocated" to run before the
+# first test that allocated it): the -O2 build runs again in random order, with two fixed seeds, at both grains.
+for seed in 11 12; do
+    echo
+    echo "== run: -O2, random order (seed $seed), grain 4 B (default, EDEN_DIRTY_GRAIN unset)"
+    env -u EDEN_DIRTY_GRAIN LIST_DIAG_STRESS_NOTICES="$notices" "$out/ldh" --order rand --rng-seed "$seed"
+    echo
+    echo "== run: -O2, random order (seed $seed), grain 64 B (legacy-64, EDEN_DIRTY_GRAIN=64)"
+    env EDEN_DIRTY_GRAIN=64 LIST_DIAG_STRESS_NOTICES="$notices" "$out/ldh" --order rand --rng-seed "$seed"
+done
+
 echo
 echo "all three builds passed every test at both grains without sanitizer reports"

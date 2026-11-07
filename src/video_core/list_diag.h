@@ -173,15 +173,16 @@ public:
     Op& operator=(const Op&) = delete;
     Op(Op&& other) noexcept
         : session_{std::exchange(other.session_, nullptr)}, batch_{std::exchange(other.batch_, nullptr)} {}
-    Op& operator=(Op&&) = delete;
+    Op& operator=(Op&& other) noexcept {
+        if (this != &other) {
+            Release();
+            session_ = std::exchange(other.session_, nullptr);
+            batch_ = std::exchange(other.batch_, nullptr);
+        }
+        return *this;
+    }
     ~Op() {
-        if (session_ == nullptr) {
-            return;
-        }
-        if (batch_ != nullptr) {
-            Impl::ClearBatchIf(batch_);
-        }
-        session_->inflight.fetch_sub(1, std::memory_order_seq_cst);
+        Release();
     }
 
     explicit operator bool() const {
@@ -235,18 +236,26 @@ public:
     }
 
 private:
+    void Release() {
+        if (session_ == nullptr) {
+            return;
+        }
+        if (batch_ != nullptr) {
+            Impl::ClearBatchIf(batch_);
+        }
+        session_->inflight.fetch_sub(1, std::memory_order_seq_cst);
+        session_ = nullptr;
+        batch_ = nullptr;
+    }
+
     Session* session_ = nullptr;
     const Impl::Batch* batch_ = nullptr;
 };
 
-/// The one door of an operation that has no thread-local binding: resolves the active session ONCE. The entry is the point of
-/// linearisation (12.1b, V2): it either gets in before the end of the session started, or it is a late call, rejected and counted.
-/// Empty Op: no open session with the diagnostic on (an unbound call outside a session counts nothing).
-[[nodiscard]] inline Op EnterOp() {
-    if (g_parts.load(std::memory_order_relaxed) == 0) {
-        return {};
-    }
-    Session* session = g_active.load(std::memory_order_acquire);
+/// The entry of an operation into ONE session. It is the point of linearisation (12.1b, V2): it either gets in before the end of the
+/// session started, or it is a late call, rejected and counted in THAT session. (EnterOp resolves the active session and calls this;
+/// the tests call it directly with a session they kept, which is what a late producer holds.)
+[[nodiscard]] inline Op EnterSession(Session* session) {
     if (session == nullptr || !session->impl) {
         return {};
     }
@@ -257,6 +266,15 @@ private:
         return {};
     }
     return Op{session};
+}
+
+/// The one door of an operation that has no thread-local binding: resolves the active session ONCE and enters it.
+/// Empty Op: no open session with the diagnostic on (an unbound call outside a session counts nothing).
+[[nodiscard]] inline Op EnterOp() {
+    if (g_parts.load(std::memory_order_relaxed) == 0) {
+        return {};
+    }
+    return EnterSession(g_active.load(std::memory_order_acquire));
 }
 
 /// Emits the pending lines of a session, once (whoever gets there first). `marker` prefixes each line (the late announcement of EndSession).
