@@ -188,6 +188,19 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - o isolamento por instância não protege contra uso depois da destruição (o item das ações de fence segue aberto);
   - testes, build MSVC e custo real ainda por verificar.
   Próximo passo: o codador implementa.
+- **Implementado em `9554617`** (codador).
+  - Planejador reproduziu o `tools/frame-stats-harness/run.sh`: 29 casos e 295 asserções passando em `-O2`, TSan e
+    ASan+UBSan (exit 0).
+  - Mutações refeitas de forma independente:
+    - p99 com `floor` derruba 3 casos;
+    - `>=` no limite 2x derruba 2;
+    - relógio lido antes do lock derruba 2.
+    Bate com a tabela do codador. Árvore limpa depois.
+  - Ordem dos membros conferida em `gpu.cpp`: `frame_stats` declarado antes de `gpu_thread` e `renderer`.
+  - As três chamadas no `Composite` ficam todas atrás de `BackStats::Enabled()`.
+  - Notas para o revisor: `std::localtime` não é seguro entre threads (só roda no `End`); o número da sessão sobe
+    mesmo num `Begin` recusado.
+  - Próximo passo: revisor do diff; depois o build do usuário (`renderer_vulkan.cpp`, `gpu.cpp`, `"wbx"` na CRT).
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
