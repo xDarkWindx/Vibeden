@@ -4394,7 +4394,7 @@ constexpr auto kReadGuest = [](u64, u8* out, size_t len) { std::memset(out, 0xEE
 /// The first half of an invalidation on the production wrappers: collects, one Op, the Gather and the batch published for this thread.
 /// Returns the ranges; the Op is left to the caller, who finishes (or suspends) the application.
 struct HalfApply {
-    Manager manager{k64};
+    Manager manager{TestGrain()};
     Op op;
     Impl::Batch batch;
     Ranges ranges;
