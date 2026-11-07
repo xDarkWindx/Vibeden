@@ -695,3 +695,105 @@ Isso valida estrutura/ordem e sintaxe, **não executa pacman, checkout no contê
 pendente uma execução de CI contendo `ce2bac0`: conferir Git real/`.git`, versão gerada e pipeline até
 Build/Package. A execução antiga `42391891651` não contém essa correção. Nenhum workflow/job foi disparado,
 repetido ou publicado nesta revisão, e não se avançou `main` para testar. `git diff --check` passou.
+
+## 11. Diff da L4 onda 1 (2026-11-07, árvore `3166661`)
+
+Revisados `16e9b16`, `906fdcd`, `fe42285`, `2a3d17b` e docs `5a457cc` contra 5.14. Decisão vigente em
+`l4-policy-design.md` **5.16**: **produção aceita por leitura no escopo, entrega completa pendente de
+R1/R2 do harness**. Nenhum código de produção/teste/ferramenta alterado na árvore; só documentação.
+
+### Produção e metadados
+
+Camadas sem ciclo; tipo de grão único na folha. Os wrappers e gerenciador default consomem o snapshot
+único; o teste de duas TUs executa essa ligação. Matriz 5.14.3, D1/D2, erros independentes de origem,
+rollback e defaults conferidos por leitura e execução. Anúncio em `gpu.cpp:68-89` e `:287-302` encaminha
+Settings/raw e níveis no ponto previsto. `.info` usa o log copiado e busca literal, com todas as partidas;
+PowerShell não executado. `core.cpp` e `back_thread_stats.cpp` não têm diff e continuam consumindo os
+wrappers; primeira compilação desses três .cpp com os headers novos ainda depende do Windows.
+
+O oráculo congelado foi comparado ao pai real `12c3db1`: tokens idênticos em seis funções do grão
+(`HeldWriteGrainName`, `HeldWriteGrainOriginName`, `HeldWriteGrainMitigationNote`, `ResolveHeldWriteGrain`,
+`DescribeHeldWriteGrain`, `IsHeldWriteGrainError`) e no parser antigo de merge. Comentários/whitespace
+externos ignorados, **literais de string preservados** nessa comparação. A bateria compara textos antigos
+byte a byte nos cenários compatíveis; não se alegou enumeração de todas as strings. O formato periódico
+permanece no mesmo fonte, com origem Policy acrescentada no helper; emissão real não rodada na nuvem.
+
+**`logic_error` aceito, sem gate novo de compilação.** Metadados inválidos não fornecem índices;
+`Core::Policy::Resolve` verifica `registry_errors` antes da projeção e lança (`policy_registry.h:69-74`).
+Os parsers fixos só retornam índices 0/1 ou rejeição; entradas inválidas comuns vão para `problems`, sem
+invocar o erro de metadados. Checagem estrutural constexpr na tabela fixa seria melhoria, sem duplicar
+validador nem eliminar os controles de execução necessários; não é correção exigida nesta entrega.
+
+Sondagem executada, TU mínimo incluindo o registro real: default retorna snapshot 4 B/0 problemas;
+alias `8` e Policy `unknown=x` retornam snapshot 4 B/2 problemas, sem exceção. Uma cópia do registro com
+default do grão **9** compila, mas `Session()` lança `logic_error` com
+`held_write_grain: invalid default index or absent modes`; o `catch` da sondagem imprime o motivo e sai
+com código escolhido 23, sem receber snapshot. Isso distingue erro do programa de erro do usuário, não
+comprova a apresentação de uma exceção não capturada no frontend.
+
+### Reprodução independente
+
+GCC 14.2.0, Catch2 3.8.1, Debian 13; mesmo fonte de teste em duas TUs. `run.sh`: seis execuções puras
+(`-O2`/ASan+UBSan, declarada e aleatória 11/12), cada uma **38 casos/304 asserções**; quinze processos
+de ambiente literal com **15 asserções cada** e captura D2 com **16**. Todos passam. São 40 casos
+distintos/244 execuções de casos na rodada, não 244 casos distintos.
+
+Mutador completo: um controle independente **0/40**, **35 compilam**, **40 alvos isolados cada**,
+**1400** execuções mutadas. Comparação automatizada do `results.json` com todos os títulos/listas de
+`coder-l4-mutants.md`: igualdade exata, inclusive ordem dos nomes. Soma **182 combinações marcadas**.
+Inspeção dos logs detectou dois SIGSEGV; as outras 180 terminações falhas são normais. Cada uma das 35
+possui ao menos uma falha normal; o problema não apaga todas as provas de sensibilidade.
+
+List-diag: executado novamente com overrides Policy/merge herdados de propósito; o script os limpa.
+Dez execuções, ambos os grãos: `-O2`, TSan, ASan+UBSan e `-O2` aleatória 11/12. Em todas,
+**135 casos/132 aprovados/3 falhas esperadas**, sem relatório de sanitizer. Primeira tentativa não
+compilou por Boost ausente; foi descartada. Boost 1.83 e dependências foram extraídos de pacotes oficiais
+Debian numa área local, sem instalação de sistema; rodada completa posterior passou. Catch2 local via
+`CPATH`/`LIBRARY_PATH`, saídas separadas em área de trabalho. Nenhum teste novo mantido nesta revisão.
+
+### R1 — teste D1 indexa vetor vazio depois de CHECK
+
+Em `src/tests/common/policy.cpp:269`, cardinalidade é `CHECK`, que deixa o caso prosseguir; em `:271`
+acessa `problems[0]` se a entrada era inválida, mesmo que o mutante não tenha produzido problema algum.
+Reprodução com os binários mutados reais e somente
+`policy legacy: merge D1 class and strict diagnostics`, reporter compact, ambiente L4 limpo:
+
+| Mutação | Primeiro resultado | Encerramento |
+| --- | --- | --- |
+| `ignore-alias` | Falha de efeito e depois `0 == 1` na cardinalidade | SIGSEGV, retorno −11 |
+| `permissive-merge` | Falha de efeito, flag invalid e depois `0 == 1` na cardinalidade | SIGSEGV, retorno −11 |
+
+Exigir `REQUIRE`/guarda que interrompa antes do acesso; preservar o caso e os valores D1. Uma falha de
+produção deve derrubar a asserção, sem tornar o próprio teste indefinido. O fato de haver CHECKs falhos
+antes do aborto não torna seguro o acesso nem valida a classificação do executor.
+
+### R2 — executor aceita fatal sem asserção normativa
+
+`tools/policy-harness/mutants.py:98-104` classifica retorno não zero + resumo de um caso falho como
+sensibilidade. O resumo também é emitido pelo handler fatal do Catch2. Controle real, fora da árvore:
+
+```cpp
+#include <csignal>
+#include <catch2/catch_test_macros.hpp>
+TEST_CASE("policy probe: fatal without an assertion", "[policy-pure]") {
+    std::raise(SIGSEGV);
+}
+```
+
+Compilado só com Catch2Main/Catch2, sem headers de produção. Importado o `mutants.py` original por
+`importlib`, substituída **apenas** sua função de seleção `targets` para enumerar esse único caso real;
+`exercise()` ficou intacto, sem fabricar stdout/status. Resultado: **`(1, ['fatal without assertion'])`**.
+O log contém `failed: fatal error condition`, `SIGSEGV`, `test cases: 1 | 1 failed`; não havia CHECK/REQUIRE
+no TU. O Catch2 contabiliza internamente o fatal como uma asserção falha, o que não é a prova normativa
+que o contrato da ferramenta exige.
+
+O executor precisa recusar fatal/sinal/exceção inesperada, além de falha de ferramenta/seleção vazia,
+e aceitar a asserção falsa normal como sensibilidade. Levar em conta Windows; status negativo isolado
+não é critério portátil. Controles prescritos em 5.16.4. Não remover mutações ou o caso D1 para esconder
+os abortos. Corrigir teste/executor, repetir harness/35 mutações, atualizar relatório e revisar o delta.
+Produção pode ser compilada/medida em paralelo; os bloqueios não alteram o código dela.
+
+**Escopo restante:** revisão do delta R1/R2 e validação Windows/`tests`, perfis/log real, PowerShell e
+A/B FE permanecem. Não rodados os .cpp do emulador, jogo ou A/B nesta revisão. `main` não foi movido.
+Só documentação; `git diff --check` passou. Sugestão de codador para o retorno localizado em 5.16.4:
+Terra low/Standard, medium se a classificação portátil exigir investigação, sem trocar automaticamente.

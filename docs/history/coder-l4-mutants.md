@@ -1,5 +1,11 @@
 # L4 onda 1: mutações e casos derrubados
 
+**Nota posterior do revisor (plano 5.16, árvore `3166661`):** as listas abaixo foram reproduzidas,
+mas o caso D1 termina em SIGSEGV nas mutações `ignore-alias` e `permissive-merge`, depois de asserções
+falhas. Portanto duas das 182 combinações não terminam normalmente por asserção. Todas as 35 mantêm
+sensibilidade em caso com falha normal; R1/R2 do plano especificam correções pendentes no teste e no executor.
+O registro original abaixo fica preservado como relato da entrega, não aceite final da ferramenta.
+
 Executado em 2026-11-07, sobre a implementação de `d00ff60` / `43bb89d` / `e92b467`.
 Resultado e limites em `../l4-policy-design.md` 5.15. Os fontes de produção nunca foram
 mutados: só cópias em `/tmp`, precedendo `src/` no include path. Cada mutação exigiu

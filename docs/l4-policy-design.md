@@ -1,8 +1,10 @@
 # L4 mínima: registro de políticas (pedido de desenho)
 
-**Resumo normativo (2026-11-07).** Desenho do codador em 5 (`82ef726`), conferência do planejador em 5.13
-(`3431e35`), **aprovado com ajustes obrigatórios em 5.14**. Pode seguir para código em entrega própria,
-incorporando 5.14; nada implementado nesta revisão. O rumo está em `architecture-plan.md` 3.5 e 5.1 (passo 2).
+**Resumo normativo (2026-11-07).** Desenho aprovado em 5.14; onda 1 implementada, resultado em 5.15.
+**Revisão do diff em 5.16, sobre `3166661`: produção aceita por leitura no escopo; entrega completa
+pendente de R1/R2 no harness.** Depois seguem MSVC e A/B. O `logic_error` de metadados é aceito, sem exigir
+checagem em compilação nesta onda. Só documentação alterada nesta revisão.
+O rumo está em `architecture-plan.md` 3.5 e 5.1 (passo 2).
 
 **Classe: contrato.** A L4 não muda nenhum padrão, mas passa a ser a fonte de configuração dos caminhos reais, e um erro de
 resolução troca o comportamento em silêncio. Pelo `AGENTS.md` 2 (na dúvida, a classe de cima), o fluxo é: desenho revisado,
@@ -674,6 +676,10 @@ TSan, ASan ou UBSan. As tags `[!shouldfail]` residuais continuam no teste; não 
 
 #### 5.15.3 Mutações
 
+**Ressalva posterior do revisor (5.16):** as listas/contagens abaixo foram reproduzidas, mas duas das
+182 combinações terminam em SIGSEGV depois de asserções falhas no caso D1. Não são 182 terminações normais
+por asserção. O executor também aceita um aborto sem asserção normativa prévia; R1/R2 precisam de correção.
+
 `sh tools/policy-harness/mutants.sh` executou 34 mutações; a migração do wrapper de merge foi
 verificada separadamente com `sh tools/policy-harness/mutants.sh merge-wrapper-old-getenv`.
 **35 distintas: todas aplicadas, compiladas e derrubadas.** Cada uma rodou **40 casos alvo
@@ -728,3 +734,125 @@ checar a guarda do static. O gerenciador consulta o grão na construção; merge
 referência/campo por lote de invalidação, sem busca por string/mapa e sem consulta nova por
 draw. Uma instância a menos não prova uma guarda a menos nem redução de custo. Só o A/B
 permite dizer, no máximo, "não foi demonstrada regressão na janela"; nada foi medido no jogo aqui.
+
+### 5.16 Revisão independente do diff da onda 1 (revisor, sobre `3166661`, 2026-11-07)
+
+**Veredito: produção aceita por leitura no escopo de 5.14; entrega completa ainda não aprovada por R1/R2
+na validação.** Nenhum defeito de produção encontrado nesta revisão. Os dois ajustes são localizados
+no teste/executor; não reabrem o desenho nem exigem alterar o registro. O `logic_error` de metadados é
+aceitável nesta onda. Só documentação foi alterada; sondagens ficaram em cópias fora da árvore.
+Registro e reprodução em `history/reviewer-2026-11.md` **11**.
+
+#### 5.16.1 Hashes atuais e base de comparação
+
+| Citado em 5.15 antes do rebase | Revisado | Conteúdo |
+| --- | --- | --- |
+| `d00ff60` | `16e9b16` | Máquina, folha, registro, testes e ferramentas |
+| `43bb89d` | `906fdcd` | Migração do grão e gerenciador |
+| `e92b467` | `fe42285` | Migração da junção, D1/D2 |
+| `dd9c133` | `2a3d17b` | Anúncio e extração para `.info` |
+| `35156bd` | `5a457cc` | Documentação/perfis e resultado |
+
+O pai imediato do primeiro código agora é **`12c3db1`**; o `e4b5fd4` original tem a mesma produção
+(entre eles só muda o CI). Preferir o pai atual no novo roteiro, sem invalidar uma rodada no equivalente
+original, desde que o hash efetivo seja identificado. `3166661` contém a produção revisada; correções
+apenas de testes/docs não mudam o braço novo de produção para o A/B.
+
+#### 5.16.2 Fidelidade a 5.14
+
+- **Camadas/instância:** common só inclui stdlib; folha contém o único `Core::DirtyGrain`, helpers do
+  grão e parser estrito da junção. Registro inclui common + folha, nunca seus consumidores. Wrappers do
+  gerenciador (`gpu_dirty_memory_manager.h:24-29`, `:73`) e da junção (`held_write_merge.h:11-17`) usam
+  o registro, sem segundo cache/getenv. `Session` tem linkage externo inline e `static const` único
+  (`policy_registry.h:103-107`); identidade entre duas TUs e consumidores posteriores foi executada.
+- **Tabela 5.14.3:** default, aliases independentes, rollback integral da Policy inválida, conflito,
+  concordância e override de aliases inválidos conferidos nos testes puros e em processos reais.
+  O erro rejeitado persiste, mas o campo selecionado por Policy tem origem Policy; não imprime
+  "default kept: grain-4" quando o final é 64 B. Strings de ambiente/problemas são possuídas pelo snapshot.
+- **D1:** `held_write_policy.h:128-135` aceita só ausência/`0`/`1`; todo outro valor presente é inválido,
+  com fallback on sem override. O teste compara representantes da classe de diferença com o legado.
+  A regra de produção está correta; o problema R1 é a segurança do teste quando o mutante omite problemas.
+- **D2:** primeiro acesso pelo grão congela também merge; após mudar aliases/Policy, a primeira leitura
+  de merge e um gerenciador novo mantêm os valores iniciais. Processo dedicado, incluindo identidade
+  do objeto na segunda TU. Não há setter/reset de produção ou nova fronteira por partida.
+- **Textos antigos:** comparação byte a byte executada nos cenários antigos da tabela de equivalência.
+  Os seis helpers do oráculo congelado e seu parser de merge também foram comparados por tokens com
+  o pai real `12c3db1`, preservando os literais: correspondem ao legado, não à implementação nova.
+  Os três ramos antigos do descritor permanecem; o ramo Policy é novo. O formato periódico em
+  `back_thread_stats.cpp:382-391` não tem diff e chama os mesmos helpers/wrappers. Sua emissão real é
+  limite Windows, não execução comprovada pelo teste puro.
+- **Anúncio:** adaptador de `gpu.cpp:68-89` coleta Settings/raw, usa o formatador real e encaminha cada
+  nível corretamente; Start o chama depois do anúncio antigo, antes de `ListDiag::LogStartup`
+  (`:287-302`). `observed` diz raw/não interpretado e não finge desativar o experimento rejeitado.
+  Settings ficam fora do snapshot. O `.info` usa busca literal no log copiado, todas as linhas na ordem
+  (`vibeden.ps1:276-284`); PowerShell foi só lido, não executado aqui.
+
+Não há mudança em Collect/Gather, algoritmo de junção, caches, sincronização ou políticas fora da onda 1.
+`requires` continua vazio em produção; casos sintéticos não aprovam interações gerais futuras de aliases.
+
+#### 5.16.3 `logic_error` em metadados: aceito, não é erro de configuração do usuário
+
+`Common::Policy::Resolve` valida metadados antes de fornecer índices (`common/policy.h:181-188`) e
+recusa índice inválido retornado por parser (`:200-205`). O adaptador tipado verifica `registry_errors`
+**antes** de usar `selected[0/1]` (`core/policy_registry.h:69-74`) e lança `std::logic_error`. A tabela
+atual é válida; os parsers de produção só retornam 0/1 ou rejeição. Entrada inválida do usuário vai para
+`problems` com base válida e **não** dispara esse caminho de metadados.
+
+Sondagem independente: default → snapshot 4 B, sem problema; alias `8` + Policy `unknown=x` → snapshot
+4 B, dois problemas, sem exceção. Alterar **só em cópia** o índice default do grão para 9 compila, mas
+`Session` lança com `held_write_grain: invalid default index or absent modes`, antes de devolver snapshot.
+O programa da sondagem capturou a exceção; não foi necessário provocar falha no emulador.
+
+Uma checagem estrutural `constexpr`/`static_assert` na tabela fixa seria melhoria: pegaria erros de
+edição antes do primeiro uso, que pode ocorrer antes do logger. **Não é condição de aceite desta onda**:
+o comportamento atual falha fechado, tem validação de metadados e não causa um fallback enganoso. Não
+duplicar regras para acrescentá-la nem retirar a validação necessária às entradas sintéticas/retornos
+dos parsers. Erro de metadados é erro do programa, não deve ser convertido em "default kept" para seguir.
+
+#### 5.16.4 R1/R2: corrigir a validação sem tocar produção
+
+**R1 — acesso fora do vetor no teste D1.** `src/tests/common/policy.cpp:269` usa `CHECK` na cardinalidade;
+ele registra a falha e continua. Se um mutante deixa `problems` vazio, o acesso `[0]` de `:271` é inválido.
+Reproduzido em `ignore-alias` e `permissive-merge`: primeiro falham asserções normais, depois SIGSEGV,
+retorno **−11** em ambos. Exigir cardinalidade com asserção que interrompa o caso antes de indexar
+(`REQUIRE` ou guarda equivalente). Manter os representantes D1, asserções e mutações; não apagar cobertura.
+
+**R2 — o executor classifica aborto como falha normativa.** `tools/policy-harness/mutants.py:98-104`
+aceita qualquer retorno não zero com resumo `1 failed`. Catch2 emite esse resumo também para sinais.
+Controle independente: um TU Catch2 contendo apenas um caso com `std::raise(SIGSEGV)`, **sem CHECK/REQUIRE**,
+executado pelo `exercise` original, limitado àquele alvo, retorna `(1, ['fatal without assertion'])`:
+é contado como caso que derrubou o mutante. Não houve mudança no corpo de `exercise` nessa sondagem.
+
+Exigir classificação de **falha normal de asserção**, recusando sinal, condição fatal, exceção inesperada,
+falha de execução/listagem e seleção vazia como erro da rodada. Considerar também status/relatórios no
+Windows; testar só `returncode < 0` não é uma solução portátil. Pode usar relatório estruturado ou
+classificação equivalente que distinga essas causas. Acrescentar controles do executor: sucesso normal,
+asserção falsa normal, fatal/sinal, exceção inesperada e zero casos. A falha normal é sensibilidade;
+as demais falhas não viram aprovação do mutante. O mutador deve parar sem anunciar rodada completa válida.
+
+Após os ajustes, repetir o harness e as 35 mutações, registrar contagens/nomes e atualizar 5.15/histórico
+sem preservar a afirmação de 182 terminações normais. Não é preciso redesenhar ou modificar produção.
+**Sugestão operacional para esse retorno delimitado:** Terra low/Standard; medium se a distinção portátil
+de relatórios exigir investigação. Não elevar automaticamente para um modelo maior por ser validação.
+
+#### 5.16.5 Execução independente e limites
+
+Árvore `3166661`, GCC 14.2.0/Catch2 3.8.1, Linux:
+
+- Policy: **38 casos / 304 asserções** em cada uma das seis execuções puras (`-O2`, ASan+UBSan,
+  declarada e aleatória 11/12); 15 cenários reais **15 asserções cada**, captura D2 **16**. Tudo passa.
+- Mutador: controle **0/40**, 35 mutações compiladas, 40 alvos isolados por mutação (**1400** execuções).
+  As 35 listas ordenadas coincidem exatamente com `history/coder-l4-mutants.md`: 182 combinações marcadas.
+  **180 terminam com falhas normais e duas com asserções seguidas de SIGSEGV**. Todas as 35 possuem
+  pelo menos um caso com falha normal, inclusive as duas mutações com aborto em D1; não se conclui que as provas de sensibilidade
+  eram inválidas. O defeito é aceitar os dois abortos e permitir o falso positivo do controle R2.
+- List-diag: dez execuções completas, `-O2`, TSan, ASan+UBSan, dois grãos e ordens/sementes previstas,
+  **135 / 132 passam / 3 falham como esperado** em todas, sem relatório de sanitizer. Rodada iniciada com
+  overrides Policy/merge herdados de propósito; o script os limpa. A primeira tentativa não compilou
+  por Boost ausente: não contou como rodada; dependências foram preparadas em área local e a rodada completa passou.
+
+Não compilados como emulador nesta nuvem: **`video_core/gpu.cpp`, `core/core.cpp` e
+`video_core/back_thread_stats.cpp`**, pelos headers novos; o anúncio e seus consumidores reais foram
+lidos. Sem execução PowerShell, MSVC, jogo ou A/B. Depois de R1/R2: revisão do delta, Windows/`tests`
+com os filtros e cenários isolados de 5.15, perfis funcionais/log real e A/B FE conforme 5.14.
+O custo continua não medido e o marco L4 não foi concluído. `main` não foi alterado nesta revisão.
