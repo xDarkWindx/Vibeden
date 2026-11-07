@@ -9,6 +9,10 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Lote 3 ainda não implementado**, base `8d951bd`: 7.7 e A2.1 aguardam código, testes de mutação e revisão. A leitura inicial confirmou os pontos de download e os retornos de draw/compute indicados nos pedidos. Nenhuma mudança de produção foi feita nesta sessão.
+- Na nuvem, `frame-stats-harness/run.sh` parou na compilação `-O2` por falta de `catch2/catch_test_macros.hpp`; zero casos executados. É necessário providenciar Catch2 3 e executar os harnesses pertinentes depois das alterações.
+
+
 - **Última entrega: correção do executor de mutações R2**, sobre `94eef89` (revisão 5.18):
   `7fc2d7f` calibra o retorno normal do Catch2 com controles de uma e duas asserções e valida
   o XML antes de contar uma derrubada. Aceita o protocolo observado (42 fixo ou contagem),
