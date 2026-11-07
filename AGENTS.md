@@ -171,7 +171,8 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 
 ## 10. Handoff
 
-- Cada papel mantém um handoff no formato de `docs/handoff-template.md`: `docs/handoff-planner.md` e `docs/handoff-coder.md`.
+- Cada papel mantém um handoff no formato de `docs/handoff-template.md`: `docs/handoff-planner.md`, `docs/handoff-coder.md`
+  e `docs/handoff-reviewer.md`.
 - O handoff tem **só o estado atual e ponteiros**: o que está pronto, em curso e o próximo passo; decisões vigentes; itens
   abertos; o que foi retirado. Registros de rodadas e de revisões vão para `docs/history/` ou para o plano do item.
 - Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. O commit do
