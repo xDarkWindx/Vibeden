@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests of video_core/frame_stats.h (docs/handoff-coder.md, section 8.9). T1..T27 follow that
+// Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that
 // table. The clock, the mutex and the file system are injected, so every ordering and every error
 // below is deterministic; the real mutex runs only in the stress test T20 (TSan).
 

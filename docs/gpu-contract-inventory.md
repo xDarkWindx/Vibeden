@@ -1,7 +1,7 @@
 # Inventário dos contratos: consumidores, produtores, mecanismos, efeitos do High e apresentação
 
 Escrito em 2026-11-05 sobre `61d936e` (branch `claude/elegant-wozniak-c2taum`). É o T2 de
-`docs/handoff-contracts-prototype.md`: só documentação, nenhuma mudança de código. Nada foi rodado; tudo vem da
+`docs/history/coder-t1-t3.md`: só documentação, nenhuma mudança de código. Nada foi rodado; tudo vem da
 leitura do código deste fork.
 
 Graus de certeza, como nos outros planos: **verificado** (aberto e lido nesta sessão, com `arquivo:linha`),
@@ -481,7 +481,7 @@ contra o `gpu_dirty_memory_manager.h` real (stub de página do harness, `g++ -st
   (**hipótese**).
 - **O que é garantido:** o comportamento indefinido, não o resultado. A tabela acima é o que o GCC produziu e não
   vale como previsão para o MSVC (revisão).
-- **Plano:** item D1 (`docs/handoff-planner.md`, Anexo A, 7.1): contar as ocorrências no `BackStats`; recortar dentro do
+- **Plano:** item D1 (`docs/history/planner-2026-11.md`, Anexo A, 7.1): contar as ocorrências no `BackStats`; recortar dentro do
   `CollectT`, nas duas variantes, com a correção ligada por padrão; uma chave temporária só para o A/B.
 
 ### 7.4.1 D1: desenho da correção e da contagem (sem código)

@@ -1,6 +1,17 @@
 # T4: corrigir a aplicação de escritas seguradas sobre bytes da GPU (rascunho do planejador)
 
-**Estado: rascunho revisado (seção 8, revisão 1), sem código. O1 é candidata a mitigação, não correção completa de G.** Escrito em 2026-11-06 sobre `975a068`. Graus de certeza como nos
+**Resumo normativo (2026-11-07).**
+- O problema B (o upload de bloco segurado sobrescreve bytes que só a GPU escreveu) foi mitigado pelo O1: o grão
+  segurado de 4 B é o padrão desde `bb19cfd`, e `EDEN_DIRTY_GRAIN=64` volta ao legado.
+- A mitigação vale para escritas alinhadas a 4 B em endereço e tamanho; o G residual (menor que 4 B ou desalinhado)
+  continua, documentado nos casos `[!shouldfail]`.
+- T4.0 e T4.1 (`UsageTracker`) estão sempre ligados (seção 9).
+- Abertos: A (download antigo sobre escrita mais nova), M (aviso antes do `memcpy`) e o custo do escritor medido em
+  tempo.
+- As medições do O1 estão em `history/planner-2026-11.md` 4.1.
+As seções abaixo são o raciocínio e as revisões.
+
+Estado original, mantido como histórico: **Estado: rascunho revisado (seção 8, revisão 1), sem código. O1 é candidata a mitigação, não correção completa de G.** Escrito em 2026-11-06 sobre `975a068`. Graus de certeza como nos
 outros docs: **verificado** (lido no código, com `arquivo:linha`), **medido** (de quem), **hipótese**. Caminhos
 relativos a `src/`.
 

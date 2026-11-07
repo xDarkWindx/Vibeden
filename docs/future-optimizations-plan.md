@@ -208,7 +208,7 @@ relato é de um usuário, numa AMD, e não separa os commits.
   - `8f808165` (#418, experimental): fixar as threads do split em núcleos próprios.
 - **Sem efeito na máquina do usuário:** `9fa4a71f` (#232), núcleos de desempenho em CPUs híbridas Intel; o Ryzen
   5700X não é híbrido.
-- **Compatibilidade do OoT**, para quando ele entrar (`handoff-planner.md` 4.1): `79f284ea` (#149, deadlock do split),
+- **Compatibilidade do OoT**, para quando ele entrar (`history/planner-2026-11.md` 4.1): `79f284ea` (#149, deadlock do split),
   `b8d81e20` (#410), além do `c9ebb5c3` do Frizti (o `WaitIfEqual64` e os rebaixamentos de shader).
 
 **FEFW-Stable-with-60-FPS-Patch** (TheSneakyBadger, fork do release 1.12 deste projeto): a correção da pasta de save

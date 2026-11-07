@@ -3,7 +3,7 @@
 
 #pragma once
 
-// Completion cadence of RendererVulkan::Composite on the CPU (docs/handoff-coder.md, section 8).
+// Completion cadence of RendererVulkan::Composite on the CPU (docs/frame-stats-design.md).
 //
 // Pure logic, on purpose: no Vulkan, no log, no real clock, no real file system, and no global
 // state. The clock, the mutex and the file system are parameters, so the tests drive every

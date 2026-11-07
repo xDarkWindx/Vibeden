@@ -1,7 +1,7 @@
 # Modelo de handoff (troca de contexto)
 
 Copie este modelo para `docs/handoff-<papel>.md` (por exemplo `handoff-planner.md`, `handoff-coder.md`) ou para o doc
-de uma tarefa. Um handoff é o **estado** e os **ponteiros**: quem chega lê `AGENTS.md`, depois este arquivo, depois só o
+de uma tarefa. Um handoff é o **estado** e os **ponteiros** (registros de rodadas e revisões vão para `docs/history/` ou para o plano do item): quem chega lê `AGENTS.md`, depois este arquivo, depois só o
 que ele mandar ler. Não repita o conteúdo de outros docs; aponte para a seção. Toda afirmação diz o grau (verificado,
 medido ou hipótese) e o commit em que vale.
 

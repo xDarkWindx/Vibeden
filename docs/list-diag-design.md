@@ -1,7 +1,17 @@
 # T3: build de diagnóstico (`EDEN_LIST_DIAG`), desenho proposto
 
-**Estado: T3a, T3a.1, T3a.1b e T3a.2 implementados e medidos (8.4 a 8.6). O `blkcmp` achou bytes antigos da GPU diferentes do payload que os substituiu, nos dois jogos, numa execução instrumentada; próximo: a confirmação sem a interferência das queries e o desenho do T4; T3b (`list`) e T3c (produtores estrangeiros) não começaram.** Revisão 3 (seção 11, linhas 10 a 13). Escrito em 2026-11-05 sobre `740b932`;
-revisado sobre `0fc35ad` e de novo sobre `2aafcf1` (branch `claude/bold-dirac-tppzm7`), como parte de `docs/handoff-contracts-prototype.md`,
+**Resumo normativo (2026-11-07).** O diagnóstico existe com as partes `pop`, `blk` e `blkcmp`, desligado por padrão
+(`EDEN_LIST_DIAG`). A confiabilidade da seção 12 está implementada e aprovada pelo revisor:
+- uma sessão por partida, com o trabalho vinculado à sessão em que começou;
+- um anúncio só, emitido em `GPU::Start`, com nível (Error para configuração inválida, que desliga tudo);
+- a configuração como instantâneo por sessão.
+Falta o build do usuário (`handoff-planner.md` 3) e a extração do fluxo do `blkcmp` (12.5). Partes não implementadas:
+T3b (`list`) e T3c (produtores estrangeiros). Resultados das rodadas: 8.4 a 8.7; o grão de 4 B não deixou faixa em
+risco no `blkcmp` (`history/planner-2026-11.md` 4.1). As seções 1 a 11 são o desenho e a história do T3; a 12 é o
+contrato atual da sessão.
+
+Estado original, mantido como histórico: **Estado: T3a, T3a.1, T3a.1b e T3a.2 implementados e medidos (8.4 a 8.6). O `blkcmp` achou bytes antigos da GPU diferentes do payload que os substituiu, nos dois jogos, numa execução instrumentada; próximo: a confirmação sem a interferência das queries e o desenho do T4; T3b (`list`) e T3c (produtores estrangeiros) não começaram.** Revisão 3 (seção 11, linhas 10 a 13). Escrito em 2026-11-05 sobre `740b932`;
+revisado sobre `0fc35ad` e de novo sobre `2aafcf1` (branch `claude/bold-dirac-tppzm7`), como parte de `docs/history/coder-t1-t3.md`,
 T3. As revisões incorporadas estão na seção 11.
 
 Graus de certeza como nos outros docs: **verificado** (aberto e lido, com `arquivo:linha`), **medido** (de
@@ -1459,7 +1469,7 @@ Nenhuma violação de P0 nas três rodadas com diagnóstico.
 | d | `pop,blk` | 64 641 (5 amostras, 44-60 s) | 78,2% |
 
 Desligado 81 090, ligado 64 889: **−20,0%** de draws/s, com ruído de ~1% entre as rodadas iguais. A linha de
-base (seção 6 do `handoff-planner.md`, −18%) se confirma no mesmo lugar.
+base (`history/planner-2026-11.md`, Anexo A 6, −18%) se confirma no mesmo lugar.
 
 **O custo está distribuído, não só nas threads do jogo (correção da revisão 4; medido, mesmos relatórios).** A thread
 de trás fica menos ocupada (86,98% → 78,21%) porque recebe menos trabalho, mas o `other busy` sobe de 15,2% para
@@ -1839,7 +1849,7 @@ estoura e o segundo registra fora deles.
 
 ## 12. Confiabilidade do diagnóstico: estado por sessão, configuração e testes (desenho; sem código)
 
-**Origem:** `handoff-planner.md` 7.3, achados 1 a 3 (revisão geral da faixa `3c5c04a..8bd291c`). **Estado: só desenho, para
+**Origem:** `history/planner-2026-11.md`, Anexo A 7.3, achados 1 a 3 (revisão geral da faixa `3c5c04a..8bd291c`). **Estado: só desenho, para
 aprovação.** Não mexe no gerenciador nem no O1 (em revisão), não é a L4, e nada fica ligado pelo ID do jogo. Graus: **verificado** =
 lido no código (com `arquivo:linha` do `dev` em `18e1299`); **hipótese** = não conferido.
 

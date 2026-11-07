@@ -21,7 +21,7 @@ namespace Core {
 
 /// The grain of the dirty manager: the bytes one bit of a transformation's u32 mask stands for. A transformation always holds
 /// 32 grains, so B64 is the transformation of 2 KiB of always, and B4 one of 128 B (docs/t4-coherence-fix-plan.md, 3 and 8,
-/// revision 5). B4 is the DEFAULT since the reviewer's decision of 2026-11-07 (docs/handoff-planner.md 4.1). It is a MITIGATION of
+/// revision 5). B4 is the DEFAULT since the reviewer's decision of 2026-11-07 (docs/history/planner-2026-11.md 4.1). It is a MITIGATION of
 /// the neighbour-byte loss (G), not exact coherence: it removes the loss only for writes aligned to 4 B in address and size; G below
 /// 4 B or misaligned remains. B64 stays as the explicit option (EDEN_DIRTY_GRAIN=64), and keeps its known defect (the [!shouldfail]
 /// cases of the diagnostic harness).

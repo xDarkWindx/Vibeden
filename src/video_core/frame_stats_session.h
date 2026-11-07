@@ -9,7 +9,7 @@
 #include "common/common_types.h"
 #include "video_core/frame_stats.h"
 
-// Glue of the completion-cadence statistics (docs/handoff-coder.md, section 8): the real clock, the
+// Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the
 // log, the real file system. The logic is in frame_stats.h. Only EDEN_BACK_THREAD_STATS turns it
 // on: the callers guard every call with BackStats::Enabled().
 namespace VideoCommon::FrameStats {
@@ -20,7 +20,7 @@ struct SteadyClock {
 };
 
 /// The session of one Tegra::GPU instance. It is a member of GPU::Impl, so a call from the
-/// renderer of that GPU can only reach this object (docs/handoff-coder.md 8.4, C3).
+/// renderer of that GPU can only reach this object (docs/frame-stats-design.md 8.4, C3).
 class Recorder {
 public:
     Recorder();
