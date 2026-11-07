@@ -201,6 +201,12 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - Notas para o revisor: `std::localtime` não é seguro entre threads (só roda no `End`); o número da sessão sobe
     mesmo num `Begin` recusado.
   - Próximo passo: revisor do diff; depois o build do usuário (`renderer_vulkan.cpp`, `gpu.cpp`, `"wbx"` na CRT).
+- **Revisor do diff: três mudanças pequenas**, conferidas pelo planejador:
+  - o destrutor do `Recorder` toma o mutex mesmo com a chave desligada (`frame_stats_session.cpp:91-95`);
+  - `std::localtime` no `End` (`:74-78`);
+  - `errno` relido depois do `strerror` (`:50-52`).
+  O número perdido num `Begin` recusado não bloqueia. Com o codador. O planejador fez `7dbc535`: o `vibeden.ps1`
+  copia os CSVs da rodada junto com o log.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
