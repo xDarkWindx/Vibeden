@@ -957,3 +957,39 @@ Cada mutação é um `sed` sobre uma **cópia** do header no scratchpad, compila
 3. **Premissa de thread do `Composite`** (10.5.3): fica como premissa declarada. Se o revisor quiser a resposta, é leitura de `puller.cpp:179-180` e do split; não é parte do T4.2.
 
 **Não faz (inalterado):** consertar H1, H2a, H2b ou H3; mudar a política de reordenação; tocar o `UsageTracker` (o contrato é o de 9.1).
+
+#### 10.5.12 Conferência do planejador (sobre `dc6b607`, antes do revisor)
+
+**Conferido no código (bate com o desenho):**
+- o recuo do stream para outro staging quando as regiões estão ativas, com qualquer tamanho
+  (`vk_staging_buffer_pool.cpp:150-154`, `:166-171`): é a via provável de H1, mais que os 16 MiB;
+- `ObtainCPUBuffer` sincroniza e marca como escrito sem `MarkUsage` (`buffer_cache.h:327-352`);
+- `SynchronizeBuffer` → `UploadMemory` → `MappedUploadMemory` (`:1982-2025`, `:2044-2049`): no inline, as duas cópias
+  (sujas da CPU e payload) passam por `CanReorderUpload` sem marca entre elas (H3 numa chamada);
+- as barreiras A e B (`vk_buffer_cache.cpp:510-521`) e o fim do `upload_cmdbuf` (`vk_scheduler.cpp:404`);
+- os `Flush` no meio do quadro (`vk_rasterizer.cpp:1158-1163`, `:1358-1363`);
+- a barreira do fim de passada (`vk_scheduler.cpp:511-513`) vai para `GRAPHICS_COMPUTE`, sem `TRANSFER`. A de
+  transform feedback (`:521-523`) inclui `TRANSFER` como destino, mas só tem `TRANSFORM_FEEDBACK` na origem. Nenhuma
+  das duas fecha a lacuna de H2b sozinha, o que confere com a tabela de 10.5.4.
+
+**Pontos para o revisor decidir (o planejador não aceitou nem recusou):**
+1. **A retirada da variante "mesma submissão" de H2a se apoia na premissa de thread, que não foi verificada.** Isso
+   contraria `AGENTS.md` 5.4. O `Composite` roda na ação de syncpoint, na thread de quem incrementa
+   (`gpu.cpp:372-393`, `syncpoint_manager.cpp:76-87`). Entre os chamadores de `IncrementGuest` estão
+   `host1x/sync_manager.cpp:43`, `cdma_pusher.cpp:111` e `native_video_decoder.cpp:129`, `:604`, este último numa
+   thread de serviço. Se um `Composite` com fences roda fora da thread que grava, o `Flush` sem trava e o `TickFrame`
+   podem intercalar com a gravação. Proposta: a variante fica como **hipótese dependente da premissa**, não retirada, e
+   a premissa vira item aberto à parte (possível corrida do scheduler, fora do T4.2). Pergunta 3 do codador.
+2. **A extração toca o caminho comum.** O `blkcmp` era diagnóstico desligado; aqui o adaptador entra em
+   `MappedUploadMemory`, `InlineMemoryImplementation`, `CanReorderUpload`, na escolha do caminho e no `TickFrame`, sempre
+   ligados. "Sem mudança de comportamento" é lido. Proposta: build do usuário com uma rodada por braço do tempo da
+   trás por draw (`AGENTS.md` 7), `dev` antes e depois. Repetir alternando só se passar do ruído.
+3. **Os `static_assert` provam só as máscaras.** A presença e a ordem das barreiras (A, cópia, B; o fim do
+   `upload_cmdbuf` antes do `End`; `[upload, principal]` na submissão) continuam **só lidas**. As mutações da tabela de
+   barreiras exercitam o detector, não o código que grava. O desenho as lista entre as mutações "no código real"; o
+   rótulo certo é "do modelo". Alternativa que o revisor pode preferir: o fluxo extraído emite a sequência de comandos
+   e o adaptador a grava. Isso muda o código que grava, que não compila na nuvem.
+4. **Caso 28: o "conjunto previsto pela regra" não pode vir do próprio detector.** Se a previsão usar a mesma conta
+   de `Ordenado`, o caso é tautológico. Proposta: a previsão sai da classificação por padrão da tabela de 10.5.4,
+   escrita à parte. Ou o caso afirma só propriedades: nenhum par nos padrões protegidos, e os pares nos padrões
+   desprotegidos aparecem.

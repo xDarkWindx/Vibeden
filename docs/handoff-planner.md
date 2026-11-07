@@ -23,7 +23,9 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Em curso:** T4.2, o teste de integração do rastreador com a reordenação. Pedido de desenho ao codador em
   `t4-coherence-fix-plan.md` 10, ajustado pela revisão 1 do revisor: hipóteses H1, H2a, H2b e H3, modelo de
   sincronização (não de serialização) e critérios de mutação e de `[!shouldfail]`.
-- **Próximo passo:** o desenho do codador → revisor → código → revisor.
+- **Desenho do codador entregue** (`a217bc8`, `dc6b607`; `t4-coherence-fix-plan.md` 10.5). O planejador conferiu os
+  fatos e deixou quatro pontos para o revisor (10.5.12).
+- **Próximo passo:** revisão do desenho → código → revisor → build do usuário com A/B curto (10.5.12, ponto 2).
 
 ## 2. Leitura para continuar
 
@@ -78,6 +80,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| `Composite` fora da thread que grava (ação de syncpoint; `native_video_decoder.cpp:129`, `cdma_pusher.cpp:111`): `Flush` sem trava e `TickFrame` intercalando com a gravação | hipótese, a verificar por leitura | `t4-coherence-fix-plan.md` 10.5.12 |
 | H1, H2a, H2b, H3: escritas sobre os mesmos bytes sem dependência entre o `upload_cmdbuf` e o cmdbuf principal, entre submissões e entre uploads reordenados; se o T4.1 aumentou a exposição | hipóteses; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
 | 7.5: contador de oclusão zerado a cada submissão (o Frizti tem `e44ee5c7`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (o Lichii tem `f06e901a`) | contrato | `t4-coherence-fix-plan.md` 2 |
