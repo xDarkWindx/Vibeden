@@ -188,6 +188,35 @@ menu, com o resumo no log):**
   triângulos pretos flutuando. O CSV mostra travadas de 1294, 427, 383 e 367 ms. Fica registrado como entrada para o
   roteiro de defeito visual (`architecture-plan.md` 4.1). Não é item em curso.
 
+**Critérios do escritor e da invalidação (dos mesmos logs, janela alinhada; previstos em `t4-coherence-fix-plan.md` 3,
+`:105` e `:172`):**
+
+| Jogo, braço | trocas de transformação (`guard`) | por draw | faixas por lote (antes / depois da junção) | páginas por lote |
+| --- | --- | --- | --- | --- |
+| FE `legacy-64` (2 rodadas) | 122 mil/s, 12,3% das peças | 1,60 | 10,4 / 9,5 | 4,6 |
+| FE `experimental-4` (2) | 154 mil/s, 15,5% | 2,02 | 16,7 / 15,9 | 4,6 |
+| Bananza `legacy-64` (2) | 10 mil/s, 0,5% | 0,05 | 8,6 / 3,5 | 7,2 |
+| Bananza `experimental-4` (2) | 113 a 125 mil/s, 6,4% | 0,57 | 13,0 a 17,8 / 8,2 a 11,2 | 6,8 a 8,9 |
+
+- A 4 B o escritor troca mais de transformação: +26% no FE e ~11x no Bananza, que a 64 B quase não trocava.
+- Os lotes ficam com mais faixas (+60% no FE; 2 a 3x depois da junção no Bananza), nas mesmas páginas.
+- É o que o desenho previa. No total, esse custo não apareceu nos draws/s nem no FPS, na resolução de cada jogo.
+
+**Decisão do revisor (2026-11-07): promover o 4 B a padrão no `dev`**, num commit próprio e antes da L4, com
+`legacy-64` como opção explícita (`EDEN_DIRTY_GRAIN=64`).
+- **Alcance da decisão:**
+  - FE dentro do orçamento (−0,3%);
+  - no Bananza não foi demonstrada regressão, mas uma perda de até 5% não está excluída;
+  - o `blkcmp4` com zero elegíveis é compatível com a melhora, mas não prova ausência de perda (amostragem,
+    `notice_overflow`, `blk_incomplete`, G residual);
+  - o 4 B é uma mitigação, não coerência exata.
+- **Validação no Windows depois do commit:** três partidas, conferindo no log a política efetiva:
+  - sem variável (4 B);
+  - `EDEN_DIRTY_GRAIN=4` (igual);
+  - `EDEN_DIRTY_GRAIN=64` (legado).
+- **Para levar o padrão além do `dev`** com afirmação de custo no Bananza, falta uma cena ou um método repetível que
+  distinga 5%. Repetir a caverna não resolve.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
