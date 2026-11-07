@@ -14,7 +14,10 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
   - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
   Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
 - **Pendente:** nada do desenho da seção 12.
-- **Em curso:** nada. Espere o prompt.
+- **Em curso / aguardando revisão:** o desenho do T4.2 (classe contrato, sem código), em `docs/t4-coherence-fix-plan.md` 10.5, sobre `2d770fe`:
+  vereditos de H1, H2a, H2b e H3 por leitura (nada executado), a sequência de H2a passo a passo, quando o mecanismo surgiu e o efeito do T4.1
+  (respostas separadas), o teste em três camadas, 28 casos (5 `[!shouldfail]`), mutações e perguntas ao revisor. Próximo passo: a revisão; só
+  depois, o código. Não implemente a partir deste desenho sem o prompt.
 
 ## 2. Como trabalhar
 
