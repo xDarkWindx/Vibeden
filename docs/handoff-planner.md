@@ -231,6 +231,17 @@ pelos draws/s, nos mesmos relatórios alinhados.
 - Pode servir como a "cena ou método repetível" que o revisor pediu, para a parte da thread de trás. Para o escritor
   ainda falta uma medida: hoje só se contam as trocas (`guard`), não o tempo delas.
 
+**Pokopia (`0400A3A01EE4C000`; 2026-11-07, usuário; build `90e7a60`; uma rodada por braço):**
+- Os dois braços ficam em ~58,6 FPS (limite de 60) e iguais em p99 (28,6 ms) e 1% low (33,8).
+- Tempo da thread de trás por draw:
+  - `legacy-64`: 2,927 µs (2,90 a 2,99);
+  - `experimental-4`: 2,959 µs (2,93 a 3,01);
+  - diferença **+1,1%** (+1,3% sem o primeiro relatório). Uma rodada só.
+- `guard`: 0,04 → 0,60 por draw, o mesmo padrão do Bananza. Faixas por lote iguais (14,7 contra 14,8).
+- O usuário notou um carregamento longo: a cena começa em ~66 s, com centenas a poucos milhares de draws/s de 17 a
+  63 s. Não investigado, a pedido dele.
+- O título sai `semtitulo` também no Pokopia; no Bananza, que tem atualização instalada, sai certo.
+
 **Jogo pesado como bench (pergunta do usuário):**
 - O Pokopia fica sempre em 60 FPS: com limite de quadros, o FPS não mede custo, mas o tempo da thread de trás por draw
   mede.
