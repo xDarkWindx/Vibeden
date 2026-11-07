@@ -181,6 +181,13 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   (`core.cpp:452-459`), o `Increment` executando ações (`syncpoint_manager.cpp:76-90`), o `jthread` do `CDmaPusher`
   (`cdma_pusher.cpp:26`) e o `gpu` no renderer (`renderer_vulkan.h:82`). Sem objeção; o acessor `GPU::FrameStats()`
   está aprovado pelo planejador. Vai ao revisor.
+- **Revisor (3.ª revisão): desenho `7e67bec` aprovado para implementação**, com o acessor `GPU::FrameStats()`. Ressalvas
+  para conferir no diff:
+  - o `Recorder` tem de sobreviver aos membros do `GPU::Impl` que o alcançam no encerramento (membros são destruídos em
+    ordem inversa à declaração);
+  - o isolamento por instância não protege contra uso depois da destruição (o item das ações de fence segue aberto);
+  - testes, build MSVC e custo real ainda por verificar.
+  Próximo passo: o codador implementa.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
