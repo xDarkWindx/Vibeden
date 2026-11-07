@@ -164,6 +164,22 @@ menu, com o resumo no log):**
 - Draws/s empatam (−0,2%). O FPS e o p99 ficaram piores nos dois braços a 4 B, mas com uma rodada só, janelas curtas e
   de durações diferentes, numa cena que varia. Isso é **hipótese a confirmar**, não regressão medida. Pedido:
   rodadas alternadas mais longas, ~40 s parado na caverna depois de entrar.
+- **Rodadas longas alternadas (mesmo dia; `base`, `grain4`, `base`, `grain4`).** Depois do início da cena couberam 3 a 4
+  relatórios, 12 a 16 s.
+
+  | Rodada | draws/s | FPS | p99 | 1% low | > 2x mediana |
+  | --- | --- | --- | --- | --- | --- |
+  | `base` 1 | 212.175 | 36,8 | 33,7 ms | 29,6 | 0 |
+  | `grain4` 1 | 221.772 | 37,5 | 33,6 ms | 29,7 | 0 |
+  | `base` 2 | 202.513 | 35,1 | 33,6 ms | 29,6 | 0 |
+  | `grain4` 2 | 189.523 | 32,3 | 33,8 ms | 29,5 | 0 |
+
+  - Médias: draws/s 207.344 (`base`) contra 205.648 (`grain4`), **−0,8%**; FPS 35,9 contra 34,9.
+  - A variação entre rodadas do mesmo braço vai de 4,7% (`base`) a 15,7% (`grain4`), maior que a diferença entre os
+    braços. Nesta cena, o método não resolve 5%.
+  - **Retirado:** o p99 de 50 ms e o 1% low de 17,7 das rodadas curtas não se repetiram. Agora p99 e 1% low são iguais
+    nos dois braços, sem nenhum intervalo acima de 2x a mediana.
+  - Conclusão: não foi demonstrada regressão do O1 no Bananza, na resolução que esta cena permite.
 - `blkcmp4`: **0 elegíveis** de 2198 faixas afirmadas. A 64 B, na rodada 4, eram 65 comparadas e 4 diferentes. Limites:
   `notice_overflow=1670922`, `blk_incomplete=944`.
 - O título sai certo no Bananza (`update 3.0.0`, o nome do NACP da atualização) e `semtitulo` no FE.
