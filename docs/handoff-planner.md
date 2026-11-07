@@ -458,7 +458,19 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - a invalidação adiada para a thread de trás (`gpu_thread.cpp:79`);
   - o `CollectNotice` na escrita do convidado (`memory.cpp:783`);
   - o `merge` lido em `gpu.cpp:167-170` e de novo em `list_diag.h:197-198`.
-  Com o revisor.
+  **Aprovada pelo revisor para implementação (2026-11-07)**, com dois ajustes a fazer no mesmo lote do código, sem
+  outra rodada de desenho:
+  1. trava curta de controle entre o `Begin` e a transição inicial do `End` (capturar A, `Closing`, retirar, zerar
+     as partes), solta antes da espera de `inflight`, com teste da intercalação;
+  2. no anúncio seguinte, os incrementos ainda não reportados de **todas** as sessões aposentadas, cada um com o número
+     da sessão. O limite "só a última sessão" estava errado.
+  Conferir também:
+  - resumo após timeout só pelo caminho aproximado;
+  - o ponto de parada de S2 (`a.after_astore` vem antes de `current_batch_ = &batch`, `protocol.h:528-529`,
+    verificado);
+  - S7 distinguir ausência de `Impl` de metadado de anúncio.
+  O vínculo começa no `EnterOp()` e não equivale ao vínculo por instância do FrameStats. Próximo passo: o codador
+  implementa.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
