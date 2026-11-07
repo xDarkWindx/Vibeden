@@ -9,7 +9,7 @@ das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do q
   `EDEN_CPU_WRITE_PAGES` (3.19), F (3.8, pegar o lock antes do `FlushCaching`: o custo só mudou de lugar), `Build` incremental e reaproveitar descriptor
   sets (3.19). `EDEN_INLINE_DEFER` ficou desligado (3.20).
 - **Não feito:** o item L (seção 6, estreitar o lock do `PrepareDraw`) nunca foi medido contra o seu limiar.
-- **Medido no Vibeden (2026-11-06/07, `history/planner-2026-11.md` 4.1):** FE em 10,85 µs da trás por draw, 82,9%
+- **Medido no Vibeden (2026-11-06/07, `history/planner-2026-11.md` 4.1; perfil completo em 3.23):** FE em 10,85 µs da trás por draw, 82,9%
   ocupada, ~3.740 draws por quadro, 20,5 FPS; numa GPU bem mais forte, os mesmos +5% da CPU. Para 30 FPS, o trabalho
   da trás por quadro precisa cair ~28%.
 - **Próxima etapa:** as opções estruturais B, C e C0 estão em `docs/back-thread-phase3-design.md`; os requisitos de
@@ -519,6 +519,26 @@ distintas) nas escritas seguradas (~7,5%) e no `flush caching` (~8%).
   thread de trás (fim de lista 0,3%); resíduo da engine 13,1%.
 - Andando pela cidade (provavelmente a 30 FPS): início de lista 2,7%.
 - Usuário: **um trecho da praça que ficava em 24 FPS agora fica em 30.**
+
+### 3.23 Perfil do Vibeden (2026-11-07, `89e974c`, FE, ponto do `AGENTS.md` 7)
+
+Uma rodada `base` (`EDEN_BACK_THREAD_STATS=1`), último relatório em regime; o `Pai` (`e4b5fd4`) dá o mesmo quadro. Logs da
+validação da L4 (`l4-policy-design.md` 5.17). É o perfil novo do item B7 de `architecture-plan.md` 5.2; faltam Bananza e Pokopia.
+
+- **Trás:** 77,6 mil draws/s, 82,9% ocupada; `PrepareDraw` 58,3% do tempo de parede (7,52 µs por draw); "other busy" 15,3%;
+  compute 3,9%; upload inline 4,4%; o lock do draw fica seguro **41,7%** do tempo.
+- **Trechos do `PrepareDraw`:** handles 9,9%, push images 8,1%, flush caching 7,6%, stage buffers 6,6%, buffers 6,3%,
+  resolve 4,0%, **lock wait 3,2% + unlock 3,0%**, pipeline 1,7%, desc compare 1,5%, storage bind 1,4%, setup 1,3%.
+- **Ring:** escritas de macro 75,8% do tempo (3,6 milhões/s; os draws rodam dentro delas); métodos menos
+  draws/clears/compute/DMA/inline 12,9%; início de lista (escritas seguradas) 2,0%.
+- **Locks, lado do jogo:** `OnCPUWrite` 140 mil/s esperando **0,93 s/s** (quase um núcleo inteiro esperando); não
+  registradas 0/s, seguradas 115 mil/s, escritas 12 mil/s. A disputa que as rodadas 3.8 e 3.13 viram continua.
+- **Frente:** 833 drains/s de acquire de semáforo, esperando 642 ms/s; ocupada fora disso 18,4%; esperando submissões do
+  jogo 174 ms/s.
+- **Esperas e tabelas:** `Finish` 14 ms/s, todo dentro do lock do draw (tabela de handles: 62 downloads/s, bytes iguais ao
+  anterior em 100%); `IsRegionGpuModified` 743 mil/s, verdadeiro 1,7%, 100% numa página; tabela compacta 3.433 builds/s,
+  57% dos elementos mudam.
+- **Descritores:** push 70,7 mil/s, set 6,8 mil/s, descriptor buffer 0. **Worker do Vulkan:** 21% ocupado.
 
 ## 4. Fase 1a: identidade do payload, sem cópia nem comparação nos acertos
 

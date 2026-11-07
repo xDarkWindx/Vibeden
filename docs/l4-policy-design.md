@@ -867,3 +867,37 @@ Não compilados como emulador nesta nuvem: **`video_core/gpu.cpp`, `core/core.cp
 lidos. Sem execução PowerShell, MSVC, jogo ou A/B. Depois de R1/R2: revisão do delta, Windows/`tests`
 com os filtros e cenários isolados de 5.15, perfis funcionais/log real e A/B FE conforme 5.14.
 O custo continua não medido e o marco L4 não foi concluído. `main` não foi alterado nesta revisão.
+
+### 5.17 Validação no Windows e A/B (usuário, 2026-11-07; análise do planejador)
+
+Build `Release`, `Main` em `89e974c` (produção igual à de `5a457cc`), `Pai` em `e4b5fd4`; FE. Conferido pelo `.info` e pelas
+linhas do log, não pelo nome do arquivo. O `.info` já traz as linhas `[Policy]` (o `vibeden.ps1` novo foi copiado).
+
+**5.10, os oito perfis: todos como esperado.**
+- `pol-default`: `[Policy] effective: held_write_grain=grain-4 (origin: default ...), held_write_merge=on (origin: default ...)`;
+  a linha antiga `held_write_grain = grain-4 (origin: default, EDEN_DIRTY_GRAIN not set; ...)` é **idêntica** à do `Pai`.
+- `pol-alias64` e `pol-policy64`: `legacy-64`, origens `EDEN_DIRTY_GRAIN` e `EDEN_POLICY`; o relatório diz `64 B,
+  transformation 2048 B`; o alias recomenda a forma `EDEN_POLICY`.
+- `pol-merge0` e `pol-aliasmerge0`: `held_write_merge=off`; "Invalidation batches" sem junção: 149,4 e 144,0 faixas por
+  lote, contra 15,7 no `pol-default`.
+- `pol-conflict`: `WARNING ... EDEN_POLICY overrides EDEN_DIRTY_GRAIN=64`; vale `grain-4`, origem `EDEN_POLICY`.
+- `pol-bad`: `ERROR ... unknown mode 'grain-8' ... (accepted: grain-4, legacy-64); EDEN_POLICY NOT applied`; padrão mantido.
+- `invalid8`: o texto antigo de erro, igual ao de antes, mais `[Policy] EDEN_DIRTY_GRAIN='8': invalid value ... NOT applied`;
+  padrão mantido.
+
+**A/B do custo, uma rodada por braço (triagem).** Cinco relatórios depois do primeiro acima de 40 mil draws/s:
+
+| Braço | draws/s | busy | µs da trás por draw (faixa dos 5) | draw lock held | FPS em regime (FrameStats #5–#7) |
+| --- | --- | --- | --- | --- | --- |
+| `Pai` `e4b5fd4` | 75.820 | 82,6% | 10,907 (10,29–11,23) | 41,0% | 19,7 / 19,9 / 20,1 |
+| `Main` `89e974c` | 75.199 | 82,8% | 11,018 (10,69–11,42) | 41,8% | 19,7 / 19,7 / 20,0 |
+
+`Main` +1,0% no tempo por draw e −0,8% em draws/s; FPS, p99 e 1% low iguais em regime. A diferença está dentro da variação
+entre relatórios da mesma rodada (~9% de faixa; erro da média de ~1,5%), mas acima do ruído de 0,3–0,5% entre médias que o
+`AGENTS.md` 7 cita, e a L4 não toca nenhum caminho por draw. **Não foi demonstrada regressão; o resultado não basta para o
+marco:** repetir um par alternado (`Main` primeiro). Se a diferença se repetir, investigar antes de liberar o `main`.
+
+**Outros:** `memory_manager.cpp:296 assert false` no encerramento, em 4 das 10 rodadas (`Main`), é o caso preexistente de
+`list-diag-design.md` 8.6; nesta janela o `Pai` não o teve, mas fechou pelo mesmo caminho. Não bloqueia.
+
+**Falta para o marco:** R1/R2 (5.16.4) e a revisão do delta; `tests.exe "[policy-pure]"` no MSVC; o par alternado acima.

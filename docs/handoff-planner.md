@@ -36,10 +36,9 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
 
 1. **Codador: R1/R2 da L4** (`l4-policy-design.md` 5.16.4): guarda fatal no teste D1; o executor recusa sinal, exceção
    inesperada, seleção vazia e falha de ferramenta como prova. Repetir harness e as 35 mutações. Depois, revisão do delta.
-2. **Usuário, em paralelo** (a produção não muda com R1/R2): MSVC com `YUZU_TESTS=ON`, `tests.exe "[policy-pure]"`,
-   perfis de 5.10 com o log real e o `.info`, A/B FE pai `e4b5fd4` (ou `12c3db1`, igual em produção) contra o `dev`.
-   Copiar o `vibeden.ps1` novo para `E:\GitRepos\vibeden-tools`. É o marco que libera o `main`. Os logs desse A/B, com
-   `EDEN_BACK_THREAD_STATS=1`, já são o perfil novo do FE (B7); faltam Bananza e Pokopia no mesmo build.
+2. **Usuário:** 5.10 **validado** e A/B de triagem feito (`l4-policy-design.md` 5.17): `Main` +1,0% no tempo por draw,
+   FPS igual; repetir um par alternado (`Main` primeiro). Falta `tests.exe "[policy-pure]"` no MSVC. É o marco que libera
+   o `main`. Perfil novo do FE em `back-thread-split-plan.md` 3.23; faltam Bananza e Pokopia no mesmo build.
 3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
      valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
