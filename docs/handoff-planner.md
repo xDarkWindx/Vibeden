@@ -77,7 +77,11 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Desenho da L4 aprovado com ajustes** (5.14, `fb3182f`): máquina em `common/policy.h`, registro e `Session()` em
   `core/policy_registry.h`, tipos do grão numa folha `core/held_write_policy.h`; D1 aceito; D2 (captura comum) declarado; A/B de um par
   no FE. `ce2bac0` aprovado no diff; o usuário prefere não disparar o CI Linux agora (o próximo marco o roda).
-- **Próximo passo:** código da L4 (codador recomendado pelo revisor em 5.14) → revisor → MSVC e testes → validação de 5.10 → A/B.
+- **L4 onda 1 implementada** (codador, `claude/l4-wave1`; rebase do planejador sobre `12c3db1`, sem conflito): `16e9b16` (máquina,
+  folha, registro, testes), `906fdcd` (grão), `fe42285` (junção, D1, D2), `2a3d17b` (anúncio e `.info`), `5a457cc` (docs, 5.15),
+  `91c3e41` (handoff). 38 casos por execução, 35 mutações. O planejador leu os adaptadores (`gpu.cpp`, `held_write_merge.h`,
+  `vibeden.ps1`) e conferiu as APIs de `Settings` usadas. Ponto ao revisor: `Session()` lança `std::logic_error` em erro de metadados.
+- **Próximo passo:** revisor do diff; em paralelo, MSVC com `tests`, validação de 5.10 e A/B FE (`e4b5fd4` contra o `dev`).
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
