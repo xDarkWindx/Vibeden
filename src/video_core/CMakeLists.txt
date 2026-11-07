@@ -108,6 +108,7 @@ add_library(video_core STATIC
     held_shape.h
     list_diag.cpp
     list_diag.h
+    list_diag/blkcmp_flow.h
     list_diag/config.h
     list_diag/counters.h
     list_diag/hooks.h

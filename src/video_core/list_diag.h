@@ -32,6 +32,7 @@
 
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
+#include "video_core/list_diag/blkcmp_flow.h"
 #include "video_core/list_diag/config.h"
 #include "video_core/list_diag/protocol.h"
 
@@ -458,6 +459,26 @@ struct BlkcmpScope {
         if (Impl* owner = BlkcmpOwner()) {
             owner->BlkcmpExpire();
         }
+    }
+};
+
+/// The protocol side of the blkcmp flow (list_diag/blkcmp_flow.h) in the emulator: the session hooks above.
+struct BlkcmpDiag {
+    [[nodiscard]] const Impl::BlkcmpRequest* Pending(u64 addr, u64 size) {
+        return BlkcmpPending(addr, size);
+    }
+    [[nodiscard]] bool TakeToken() {
+        return BlkcmpTakeToken();
+    }
+    void Discard(BlkcmpReason reason) {
+        BlkcmpDiscard(reason);
+    }
+    void Compare(const u8* old_bytes, const std::array<u64, kBlkcmpParts>& offsets, std::span<const u8> payload, u64 finish_us,
+                 bool staging_coherent) {
+        BlkcmpCompare(old_bytes, offsets, payload, finish_us, staging_coherent);
+    }
+    static u64 Layout(const Impl::BlkcmpRequest& request, std::array<u64, kBlkcmpParts>& offsets) {
+        return Impl::BlkcmpLayout(request, offsets);
     }
 };
 

@@ -2150,58 +2150,74 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
     }
 }
 
+/// The cache and runtime side of the blkcmp flow. Every member does exactly what the same lines did inside BlkcmpCapture before the flow was
+/// extracted; the flow (video_core/list_diag/blkcmp_flow.h) keeps the order and the decisions, and the harness runs it against a scripted one.
 template <class P>
-void BufferCache<P>::BlkcmpCapture(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer) {
-    namespace Diag = VideoCommon::ListDiag;
-    if constexpr (!USE_MEMORY_MAPS) {
-        Diag::BlkcmpDiscard(Diag::BlkcmpReason::NoMemoryMaps);
-        return;
-    } else {
-        // The buffer by a pure query: the start of FindBuffer, never FindBuffer itself, which can synchronize
-        // writes (SynchronizeBufferWrites) and create a buffer. One buffer must hold the whole range.
-        const BufferId buffer_id = dest_address != 0 ? page_table[dest_address >> CACHING_PAGEBITS] : NULL_BUFFER_ID;
-        if (!buffer_id || !slot_buffers[buffer_id].IsInBounds(dest_address, static_cast<u32>(copy_size))) {
-            Diag::BlkcmpDiscard(Diag::BlkcmpReason::NoSingleBuffer);
-            return;
+struct BufferCache<P>::BlkcmpEnv {
+    static constexpr bool kUsesMemoryMaps = USE_MEMORY_MAPS;
+
+    BufferCache& cache;
+    Buffer* buffer = nullptr;
+
+    /// The buffer by a pure query: the start of FindBuffer, never FindBuffer itself, which can synchronize writes
+    /// (SynchronizeBufferWrites) and create a buffer. One buffer must hold the whole range.
+    bool FindSingleBuffer(DAddr dest_address, u64 copy_size) {
+        const BufferId buffer_id = dest_address != 0 ? cache.page_table[dest_address >> CACHING_PAGEBITS] : NULL_BUFFER_ID;
+        if (!buffer_id || !cache.slot_buffers[buffer_id].IsInBounds(dest_address, static_cast<u32>(copy_size))) {
+            return false;
         }
-        Buffer& buffer = slot_buffers[buffer_id];
-        const auto* const request = Diag::BlkcmpPending(dest_address, copy_size);
-        if (request == nullptr || !Diag::BlkcmpTakeToken()) {
-            return; // stale or without budget: already counted
-        }
-        std::array<u64, Diag::kBlkcmpParts> offsets{};
-        const u64 total = Diag::Impl::BlkcmpLayout(*request, offsets);
-        // Own staging buffer, sized by the sum of the parts with their alignment; not DownloadBufferMemory, which
-        // writes the guest and moves the tracking.
-        auto download_staging = runtime.DownloadStagingBuffer(total);
-        boost::container::small_vector<BufferCopy, Diag::kBlkcmpParts> copies;
-        for (unsigned i = 0; i < request->count; ++i) {
+        buffer = &cache.slot_buffers[buffer_id];
+        return true;
+    }
+
+    /// Own staging buffer, sized by the sum of the parts with their alignment; not DownloadBufferMemory, which writes the guest and
+    /// moves the tracking.
+    auto DownloadStaging(u64 total) {
+        return cache.runtime.DownloadStagingBuffer(total);
+    }
+
+    template <class Staging, class Request>
+    void CopyParts(Staging& download_staging, const Request& request, const std::array<u64, VideoCommon::ListDiag::kBlkcmpParts>& offsets) {
+        boost::container::small_vector<BufferCopy, VideoCommon::ListDiag::kBlkcmpParts> copies;
+        for (unsigned i = 0; i < request.count; ++i) {
             copies.push_back(BufferCopy{
-                .src_offset = buffer.Offset(request->parts[i].addr),
+                .src_offset = buffer->Offset(request.parts[i].addr),
                 .dst_offset = download_staging.offset + offsets[i],
-                .size = request->parts[i].size,
+                .size = request.parts[i].size,
             });
         }
         const std::span<BufferCopy> copies_span(copies.data(), copies.data() + copies.size());
-        runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
-        const auto start = std::chrono::steady_clock::now();
-        runtime.Finish();
-        const auto finish_us = static_cast<u64>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-        // The memory of the staging buffer is only host coherent if its type says so; when it is not, the data the GPU
-        // wrote is not visible to the CPU until it is invalidated (docs/list-diag-design.md, 3.8.10; inventory 7.7).
-        const Diag::StagingState staging_state = runtime.StagingCoherence(download_staging);
-        if (staging_state == Diag::StagingState::NotFound) {
-            // Without the pool entry nothing shows that the mapped span is valid: cancel, do not read the bytes.
-            Diag::BlkcmpDiscard(Diag::BlkcmpReason::NoStaging);
-            return;
-        }
-        if (staging_state == Diag::StagingState::NonCoherent) {
-            runtime.InvalidateStaging(download_staging);
-        }
-        Diag::BlkcmpCompare(download_staging.mapped_span.data(), offsets, inlined_buffer, finish_us,
-                            staging_state == Diag::StagingState::Coherent);
+        cache.runtime.CopyBuffer(download_staging.buffer, *buffer, copies_span, true);
     }
+
+    u64 Finish() {
+        const auto start = std::chrono::steady_clock::now();
+        cache.runtime.Finish();
+        return static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+    }
+
+    template <class Staging>
+    VideoCommon::ListDiag::StagingState Coherence(const Staging& download_staging) {
+        return cache.runtime.StagingCoherence(download_staging);
+    }
+
+    template <class Staging>
+    void Invalidate(const Staging& download_staging) {
+        cache.runtime.InvalidateStaging(download_staging);
+    }
+
+    template <class Staging>
+    const u8* Mapped(const Staging& download_staging) {
+        return download_staging.mapped_span.data();
+    }
+};
+
+template <class P>
+void BufferCache<P>::BlkcmpCapture(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer) {
+    BlkcmpEnv env{*this};
+    VideoCommon::ListDiag::BlkcmpDiag diag;
+    VideoCommon::ListDiag::RunBlkcmp(diag, env, dest_address, copy_size, inlined_buffer);
 }
 
 template <class P>

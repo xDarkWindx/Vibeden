@@ -518,6 +518,9 @@ private:
     /// before anything of InlineMemoryImplementation runs. Diagnostic only.
     void BlkcmpCapture(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
 
+    /// What BlkcmpCapture's flow (video_core/list_diag/blkcmp_flow.h) asks of this cache and its runtime; defined in buffer_cache.h.
+    struct BlkcmpEnv;
+
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 
     Common::SlotVector<Buffer> slot_buffers;
