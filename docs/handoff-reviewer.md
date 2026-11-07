@@ -14,6 +14,9 @@
   Padrão informado: Sonnet 5.5 medium codando, Opus 5.5 high planejando e Sol 6.1 high revisando. Para T4.3,
   11.5.11 sugere Sonnet high temporariamente; Sol high/Standard é alternativa de cota. Não atribuir os erros
   anteriores a medium; nenhuma comparação local provou isso e nenhuma configuração foi alterada.
+  **Esclarecimento incorporado (`a979594`):** escolher o mais barato capaz, inclusive Haiku/Terra em tarefa
+  simples sem decisões e com verificação direta; maior capacidade para tarefa crítica e complexa. Sonnet
+  medium não é piso. Recomendar redução de modelo/esforço quando couber, sem etapa nova nem troca automática.
 - **Desenho T4.3 aprovado com ajustes obrigatórios:** `ce7277d`, `dc8e693` e conferência do planejador 11.5.10.
   Decisão vigente em `t4-coherence-fix-plan.md` **11.5.11**; registro em `history/reviewer-2026-11.md` **5**.
   M1 marca todos os destinos depois da permissão/registro. M2 é preguiçosa, com gate **só no worker**, reclamado
@@ -65,8 +68,8 @@
 ## 2. Leitura para continuar
 
 `AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.5.11** para o T4.3 (prevalece sobre 11.5).
-`model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; manter a configuração do usuário
-quando não houver motivo concreto para mudança, sem transformar resultado externo em garantia local.
+`model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; avaliar redução para o mais barato
+capaz em tarefas simples e elevação para as críticas/complexas, sem transformar benchmark em garantia local.
 `history/reviewer-2026-11.md` **5** registra a revisão; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
