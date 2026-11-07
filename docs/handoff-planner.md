@@ -18,10 +18,8 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
     confirmados no modelo;
   - T4.3, conserto M1/M2 (`t4-coherence-fix-plan.md` 11): MSVC `tests.exe "[upload-reorder]"` 87 casos em `61c20f6`;
     A/B FE e Bananza alternado sem regressão demonstrada.
-- **Em curso: L4 onda 1** (`l4-policy-design.md` 5). Implementada (`16e9b16`, `906fdcd`, `fe42285`, `2a3d17b`,
-  `5a457cc`). O revisor aceitou a produção por leitura e **bloqueou a entrega por R1/R2 no harness** (5.16): o teste D1
-  usa `CHECK` antes de indexar um vetor que o mutante esvazia, e o executor de mutações aceita SIGSEGV como derrubada.
-  Nada de produção muda.
+- **Em curso: L4 onda 1** (`l4-policy-design.md` 5). Produção aceita por leitura (5.16); R1/R2 do harness corrigidos
+  (5.15.3), à espera da revisão do delta; Windows: 5.10 validado e A/B de triagem em 5.17.
 - **CI:** Windows passou em `cdbe9e5` (execução 42391891651). Linux: `ce2bac0` resolveu o Git e falhou no `xvfb-run`;
   `12c3db1` instala o xvfb, execução 42410573825 em andamento quando este handoff foi escrito.
 
@@ -34,8 +32,10 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **Codador: R1/R2 da L4** (`l4-policy-design.md` 5.16.4): guarda fatal no teste D1; o executor recusa sinal, exceção
-   inesperada, seleção vazia e falha de ferramenta como prova. Repetir harness e as 35 mutações. Depois, revisão do delta.
+1. **R1/R2 da L4 entregues** (codador: `f52a8fa`, `6a8d405`, `5277de0`; `l4-policy-design.md` 5.15.3): D1 com `REQUIRE`
+   antes de indexar; `mutants.py` classifica pelo XML do Catch2 e só conta falha normal de asserção, com oito controles.
+   Relatado: 38 casos/304 asserções nas seis execuções, 35 mutações, 182 derrubadas por asserção. O planejador leu o diff
+   (teste e classificador); não refez a rodada. **Próximo: revisão do delta.**
 2. **Usuário:** 5.10 **validado** e A/B de triagem feito (`l4-policy-design.md` 5.17): `Main` +1,0% no tempo por draw,
    FPS igual; repetir um par alternado (`Main` primeiro). Falta `tests.exe "[policy-pure]"` no MSVC. É o marco que libera
    o `main`. Perfil novo do FE em `back-thread-split-plan.md` 3.23; faltam Bananza e Pokopia no mesmo build.
