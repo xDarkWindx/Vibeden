@@ -378,9 +378,10 @@ void Report() {
         const u64 guard_takes = guard_reader.ReadDelta(Core::SessionDirtyGuardRegistry());
         const size_t grain = Core::DirtyGrainBytes(Core::SessionDirtyGrain());
         LOG_INFO(Render_Vulkan,
-                 "held_write_grain {} ({} B, transformation {} B): guard taken (transformation swaps) {:.1f}/s, {:.2f}% of the "
-                 "held pieces; Collect-side only, the Gather ranges are in \"Invalidation batches\"",
+                 "held_write_grain {} ({} B, transformation {} B, origin: {}): guard taken (transformation swaps) {:.1f}/s, "
+                 "{:.2f}% of the held pieces; Collect-side only, the Gather ranges are in \"Invalidation batches\"",
                  Core::HeldWriteGrainName(Core::SessionDirtyGrain()), grain, grain * 32,
+                 Core::HeldWriteGrainOriginName(Core::SessionHeldWriteGrain().origin),
                  per_s(guard_takes),
                  dirty_held != 0 ? static_cast<double>(guard_takes) * 100.0 / static_cast<double>(dirty_held) : 0.0);
     }

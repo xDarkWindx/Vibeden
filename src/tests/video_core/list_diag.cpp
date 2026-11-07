@@ -156,8 +156,9 @@ constexpr u8 kGuestFill = 0xEE;
 
 /// The scaffolding the emulator has around the hooks: the join of ranges before OnCachedWrites
 /// (gpu.cpp:143-161, unchanged there), the application under the cache mutex and the pop under it.
-/// The grain the tests run the manager at: the one of the session (EDEN_DIRTY_GRAIN), so that tools/list-diag-harness/run.sh can run
-/// the same battery at 64 B and at 4 B. A test whose subject is ONE grain constructs its manager with that grain explicitly.
+/// The grain the tests run the manager at: the one of the session (EDEN_DIRTY_GRAIN; unset means 4 B, the default since 2026-11-07),
+/// so that tools/list-diag-harness/run.sh can run the same battery at 4 B (unset) and at 64 B (EDEN_DIRTY_GRAIN=64). A test whose
+/// subject is ONE grain constructs its manager with that grain explicitly.
 inline Core::DirtyGrain TestGrain() {
     return Core::SessionDirtyGrain();
 }
@@ -2921,14 +2922,16 @@ void CheckPreparation4(const T4World& w, u64 offset, u64 size, bool divergent_ta
 
 } // namespace
 
-// At the 64 B grain (the default): the Gather gives [0,64) and the host loses [0,32). The reproduction of B.
+// At the 64 B grain (legacy-64, which is no longer the default): the Gather gives [0,64) and the host loses [0,32). The reproduction
+// of B. Every T4 scenario below is assembled with the 64 B grain PASSED EXPLICITLY (AssembleB(..., k64)), never through the session,
+// so the default changing to 4 B does not change what these cases assemble or document.
 TEST_CASE("t4 [a]: B, the main script: the Gather gives [0,64) and the host loses [0,32) (today)", "[list-diag][t4]") {
     const auto w = AssembleB(40, 4, false, k64);
     CheckPreparation(*w, 40, 4);
 }
 
-// Fails at the DEFAULT grain (the loss is real); the tag stays on the 64 B case, which documents the defect that the
-// default still has. O1 is opt-in (EDEN_DIRTY_GRAIN=4), so this does not go away by itself.
+// Fails at the 64 B grain (the loss is real); the tag stays on the 64 B case, which documents the known defect of legacy-64
+// (EDEN_DIRTY_GRAIN=64). The default is the 4 B grain, a mitigation: the residual cases at 4 B below stay tagged too.
 TEST_CASE("t4 [b]: B, the main script, 64 B grain: C1, the host keeps [0,32) and receives [40,44)",
           "[list-diag][t4][!shouldfail]") {
     const auto w = AssembleB(40, 4, false, k64);
@@ -3401,44 +3404,61 @@ TEST_CASE("O1: managers created and destroyed with an older one alive do not mix
 TEST_CASE("O1: held_write_grain: absent, valid and invalid EDEN_DIRTY_GRAIN, and the start-up lines", "[list-diag][o1][policy]") {
     using Origin = Core::HeldWriteGrainOrigin;
     CHECK(std::string{Core::HeldWriteGrainName(k64)} == "legacy-64");
-    CHECK(std::string{Core::HeldWriteGrainName(k4)} == "experimental-4");
-    // Absent: the default, origin default, no error.
+    CHECK(std::string{Core::HeldWriteGrainName(k4)} == "grain-4");
+    CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::Default)} == "default");
+    CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::Alias)} == "EDEN_DIRTY_GRAIN");
+    CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::InvalidAlias)} == "invalid EDEN_DIRTY_GRAIN, default kept");
+    // Absent: the default (4 B), origin default, no error.
     const auto absent = Core::ResolveHeldWriteGrain(nullptr);
-    CHECK(absent.grain == k64);
+    CHECK(absent.grain == k4);
     CHECK(absent.origin == Origin::Default);
     CHECK(!Core::IsHeldWriteGrainError(absent));
     CHECK(Core::DescribeHeldWriteGrain(absent) ==
-          "held_write_grain = legacy-64 (origin: default, EDEN_DIRTY_GRAIN not set; grain 64 B, transformation 2048 B)");
+          "held_write_grain = grain-4 (origin: default, EDEN_DIRTY_GRAIN not set; grain 4 B, transformation 128 B; mitigation: G below 4 B or "
+          "misaligned remains)");
     // Valid: "4" and "64", from the alias.
     const auto four = Core::ResolveHeldWriteGrain("4");
     CHECK(four.grain == k4);
     CHECK(four.origin == Origin::Alias);
     CHECK(!Core::IsHeldWriteGrainError(four));
     CHECK(Core::DescribeHeldWriteGrain(four) ==
-          "held_write_grain = experimental-4 (origin: EDEN_DIRTY_GRAIN=4; grain 4 B, transformation 128 B; EXPERIMENTAL)");
+          "held_write_grain = grain-4 (origin: EDEN_DIRTY_GRAIN=4; grain 4 B, transformation 128 B; mitigation: G below 4 B or misaligned "
+          "remains)");
     const auto sixty_four = Core::ResolveHeldWriteGrain("64");
     CHECK(sixty_four.grain == k64);
     CHECK(sixty_four.origin == Origin::Alias); // explicit, so it says so, and it is not an error
     CHECK(!Core::IsHeldWriteGrainError(sixty_four));
     CHECK(Core::DescribeHeldWriteGrain(sixty_four) ==
           "held_write_grain = legacy-64 (origin: EDEN_DIRTY_GRAIN=64; grain 64 B, transformation 2048 B)");
-    // Invalid: the default is kept, the value received is in the result, and the line is an error that says both. Never silent.
-    for (const char* bad : {"", "0", "8", "44", "644", "four", "4 ", " 4", "-4", "0x4", "experimental-4", "legacy-64"}) {
+    // Invalid: the default (4 B) is kept, the value received is in the result, and the line is an error that says both. Never silent.
+    // The names of the modes (the old one included) are not values.
+    for (const char* bad : {"", "0", "8", "44", "644", "four", "4 ", " 4", "-4", "0x4", "experimental-4", "grain-4", "legacy-64"}) {
         INFO("value '" << bad << "'");
         const auto result = Core::ResolveHeldWriteGrain(bad);
-        CHECK(result.grain == k64);
+        CHECK(result.grain == k4);
         CHECK(result.origin == Origin::InvalidAlias);
         CHECK(Core::IsHeldWriteGrainError(result));
         CHECK(result.rejected == bad);
         const std::string line = Core::DescribeHeldWriteGrain(result);
         CHECK(line == std::string{"EDEN_DIRTY_GRAIN='"} + bad +
-                          "' is not valid (accepted: 4 or 64); the default was kept: held_write_grain = legacy-64 (grain 64 B, "
-                          "transformation 2048 B)");
+                          "' is not valid (accepted: 4 or 64); the default was kept: held_write_grain = grain-4 (grain 4 B, "
+                          "transformation 128 B; mitigation: G below 4 B or misaligned remains)");
     }
-    // The session resolution is what a default-constructed manager follows (the variable is not set in the harness, or is the
-    // run's own choice: "4" at the second grain of run.sh).
+    // The session resolution is what a default-constructed manager follows, and it is the REAL getenv path: the harness runs the
+    // battery with the variable unset (4 B, the default) and with EDEN_DIRTY_GRAIN=64 (legacy-64, explicit).
     CHECK(Core::SessionDirtyGrain() == Core::SessionHeldWriteGrain().grain);
     CHECK(!Core::IsHeldWriteGrainError(Core::SessionHeldWriteGrain()));
+    const char* const env = std::getenv("EDEN_DIRTY_GRAIN");
+    if (env == nullptr) {
+        CHECK(Core::SessionDirtyGrain() == k4);
+        CHECK(Core::SessionHeldWriteGrain().origin == Origin::Default);
+    } else if (std::string{env} == "64") {
+        CHECK(Core::SessionDirtyGrain() == k64);
+        CHECK(Core::SessionHeldWriteGrain().origin == Origin::Alias);
+    } else if (std::string{env} == "4") {
+        CHECK(Core::SessionDirtyGrain() == k4);
+        CHECK(Core::SessionHeldWriteGrain().origin == Origin::Alias);
+    }
 }
 
 TEST_CASE("O1: the grain in bytes, the explicit grain and the layout", "[list-diag][o1]") {

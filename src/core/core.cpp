@@ -113,7 +113,7 @@ struct System::Impl {
         : kernel{system}, fs_controller{system}, hid_core{kernel}, cpu_manager{system},
           reporter{system}, applet_manager{system}, frontend_applets{system}, profile_manager{} {
         // The grain of the dirty managers, read once from EDEN_DIRTY_GRAIN and fixed for the session (core/gpu_dirty_memory_manager.h).
-        // The identity of the policy is `held_write_grain` (legacy-64 default, experimental-4); an invalid alias is an ERROR line that
+        // The identity of the policy is `held_write_grain` (grain-4 default, legacy-64 explicit); an invalid alias is an ERROR line that
         // says the value received and that the default was kept. Whether an invalid configuration stops the start is for L4.
         const HeldWriteGrain& held_write_grain = SessionHeldWriteGrain();
         if (IsHeldWriteGrainError(held_write_grain)) {

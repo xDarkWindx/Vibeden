@@ -5,7 +5,7 @@
 
 # Builds src/tests/video_core/list_diag.cpp (the same Catch2 file the emulator's test target
 # builds) three times (optimised, ThreadSanitizer, AddressSanitizer + UndefinedBehaviorSanitizer)
-# and runs each build, each at both grains of the dirty manager (64 B default, 4 B experimental).
+# and runs each build, each at both grains of the dirty manager (4 B, the default; 64 B, legacy-64, explicit).
 # It includes the REAL src/video_core/list_diag/*.h and src/core/gpu_dirty_memory_manager.h; the
 # only stand-ins are a stub of core/device_memory_manager.h (the page size) and a log sink.
 # Needs Catch2 3 (libcatch2-dev) and Boost (libboost-dev, for the real Common::RangeSet).
@@ -33,18 +33,18 @@ $CXX $common -O1 -g -fsanitize=thread $src $libs -o "$out/ldh-tsan"
 echo "== build: -fsanitize=address,undefined"
 $CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all $src $libs -o "$out/ldh-asan"
 
-# Each build runs the battery at BOTH grains of the dirty manager: the default (64 B, a transformation of 2 KiB) and the
-# experimental one (EDEN_DIRTY_GRAIN=4: 4 B, 128 B). The tests whose subject is one grain construct it explicitly; the others
+# Each build runs the battery at BOTH grains of the dirty manager: the default (4 B, a transformation of 128 B; the variable unset)
+# and legacy-64 (EDEN_DIRTY_GRAIN=64: 64 B, 2 KiB). The tests whose subject is one grain construct it explicitly; the others
 # follow the variable (docs/t4-coherence-fix-plan.md, revision 5).
 run_both() {
     label=$1
     shift
     echo
-    echo "== run: $label, grain 64 B (default)"
+    echo "== run: $label, grain 4 B (default, EDEN_DIRTY_GRAIN unset)"
     env -u EDEN_DIRTY_GRAIN "$@"
     echo
-    echo "== run: $label, grain 4 B (EDEN_DIRTY_GRAIN=4)"
-    env EDEN_DIRTY_GRAIN=4 "$@"
+    echo "== run: $label, grain 64 B (legacy-64, EDEN_DIRTY_GRAIN=64)"
+    env EDEN_DIRTY_GRAIN=64 "$@"
 }
 
 run_both "-O2 ($notices stress notices per core)" env LIST_DIAG_STRESS_NOTICES="$notices" "$out/ldh"
