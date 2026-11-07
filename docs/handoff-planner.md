@@ -217,6 +217,32 @@ menu, com o resumo no log):**
 - **Para levar o padrão além do `dev`** com afirmação de custo no Bananza, falta uma cena ou um método repetível que
   distinga 5%. Repetir a caverna não resolve.
 
+**Método novo para o Bananza (planejador, dos logs existentes): tempo da thread de trás por draw.** É o `busy` dividido
+pelos draws/s, nos mesmos relatórios alinhados.
+- Ele é muito mais estável que os draws/s quando a cena varia:
+  - Bananza `legacy-64`: 3,558 e 3,558 µs/draw (variação entre relatórios de ~0,3%);
+  - Bananza `experimental-4`: 3,620 e 3,610;
+  - diferença **+1,6%**, bem acima da variação.
+  - FE: 10,833 e 10,858 contra 10,954 e 10,774, diferença **+0,2%**, dentro da variação de ~0,5% entre rodadas.
+- **Limites (o que o número não é):**
+  - mede só a thread de trás. O custo de quem escreve (trocas de transformação nas threads da CPU emulada) fica de fora;
+  - no Bananza a thread de trás não está saturada (busy ~60 a 70%), então +1,6% nela não vira perda de FPS;
+  - o FE está perto da saturação (~82%).
+- Pode servir como a "cena ou método repetível" que o revisor pediu, para a parte da thread de trás. Para o escritor
+  ainda falta uma medida: hoje só se contam as trocas (`guard`), não o tempo delas.
+
+**Jogo pesado como bench (pergunta do usuário):**
+- O Pokopia fica sempre em 60 FPS: com limite de quadros, o FPS não mede custo, mas o tempo da thread de trás por draw
+  mede.
+- O Ocarina of Time (Switch 2, `0400486024DEC000`) não carrega no Vibeden.
+  - O Lichii o faz rodar no `c9ebb5c3` (#87: 10 partes, 34 arquivos, +1074 linhas). A primeira parte é de kernel:
+    `ArbitrationType::WaitIfEqual64` (tipo 3), portado do Eglantine PR #567. O Vibeden não a tem (`svc_types.h:74`,
+    sem `WaitIfEqual64`). O resto é rebaixamento de shader (ISETP.EX, CALL.REL, USHF, UBREV/UFLO/UPOPC etc.) e um
+    frame dump.
+  - Hipótese a conferir no log do usuário: o boot falha com `InvalidEnumValue` (0xf001) no `WaitForAddress`.
+  - Um jogo que ainda está sendo feito rodar não serve de bench de custo. Portar seria um item de compatibilidade
+    próprio, por partes, sem portar em bloco.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
