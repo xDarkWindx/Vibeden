@@ -634,7 +634,7 @@ antes; pode ser o custo do contador novo de tamanhos nas threads do jogo, que s�
 
 ## 10. T4.2: teste de integração do rastreador com a reordenação (pedido de desenho; sem código)
 
-**Estado: pedido do planejador ao codador, 2026-11-07, sobre `dbf5895`. Classe: contrato** (o teste cobre a ordem de
+**Estado: pedido do planejador ao codador, 2026-11-07, sobre `dbf5895`; ajustado pela revisão 1 (fim da seção). Classe: contrato** (o teste cobre a ordem de
 execução dos uploads; teste que mascara falha bloqueia, `AGENTS.md` 2). Origem: revisão geral 7.3
 (`history/planner-2026-11.md`), linha "T4.1 + otimização". O T4.1 está validado só por unidade (9.5); falta provar a cadeia.
 
@@ -663,33 +663,92 @@ não concluída sobre os mesmos blocos. Casos mínimos (revisão 7.3):
 2. região independente continua elegível (o teste não pode passar com "nunca reordenar");
 3. o mesmo na fronteira de submissão (uso no cmdbuf `t`, upload no `t+1`) e no reset (antes e depois de `IsFree`).
 
-### 10.3 Hipóteses a confirmar ou derrubar no desenho (não verificadas como defeito)
+### 10.3 Hipóteses a investigar (nenhuma verificada como defeito; nenhuma reproduzida)
 
-- **H1 (escrita em ordem seguida de upload reordenável).** O upload não marca o destino (`buffer_cache.h:2080-2152`):
-  só os usos marcam. Se uma escrita vai em ordem sem marca (por exemplo, um upload acima de `region_size`) e um
-  upload pequeno posterior, com permissão, cai nos mesmos bytes no mesmo cmdbuf, o `upload_cmdbuf` executa o mais
-  novo **antes** do mais velho, e o velho vence. Falta saber se a sequência acontece.
-- **H2 (reset pelo tick do último uso, não da última escrita).** `last_usage_tick` só anda no `MarkUsage`. Uma escrita
-  em ordem no cmdbuf `t+1`, motivada por um uso em `t`, não segura o reset: com `IsFree(t)`, o próximo upload aos
-  mesmos blocos pode ir para o `upload_cmdbuf` de uma submissão posterior, e a barreira depois da escrita em ordem não
-  inclui `TRANSFER` (escrita sobre escrita entre submissões sem dependência). Falta saber se o `TickFrame` pode cair
-  entre as duas na prática (outra thread gravando entre o `Flush` e o `TickFrame`, ou o reset de um quadro depois).
-- Se uma delas se confirmar, é defeito preexistente (vem do yuzu), não do T4.1. **O conserto é um item próprio**, com
-  desenho. Neste item o teste documenta com `[!shouldfail]` e caso irmão sem a tag, como os do G residual.
+Fatos verificados que entram nas hipóteses:
+- A submissão **sinaliza** o tick na timeline (`ALL_COMMANDS`), mas **não espera** o tick anterior. A única espera é o
+  semáforo externo opcional (`wait_semaphore`), com máscara de vértice, fragmento e color output
+  (`vk_master_semaphore.cpp:124-125`, `:127-233`; o caminho por fence, `:235-325`, idem). **Ordem de submissão não é
+  dependência de memória**: entre submissões, só as barreiras gravadas ordenam acessos.
+- Os uploads não marcam o destino (`buffer_cache.h:2080-2152`), mas `CreateBuffer` marca o buffer inteiro (`:1927`) e
+  `JoinOverlap` marca a faixa copiada (`:1905`). Um buffer recém-criado nasce marcado até o primeiro reset.
+- No ramo reordenado, `CopyBuffer` grava a cópia no `upload_cmdbuf` sem barreira (`vk_buffer_cache.cpp:503-508`); a
+  única barreira desse cmdbuf vem no fim, antes do `End` (`vk_scheduler.cpp:404`).
+- O stream buffer atende pelo **total** pedido ao staging (`total_size_bytes` em `MappedUploadMemory`,
+  `buffer_cache.h:2084`), que pode somar várias cópias; acima de `region_size` o staging é outro.
+
+**H1: escrita em ordem sem marca, seguida de upload reordenável sobre os mesmos bytes.** Pergunta: existe caminho real,
+com buffer já existente e marcas limpas legitimamente (por `TickFrame` com `IsFree`), em que uma escrita vai em ordem
+sem marcar (por exemplo, um `MappedUploadMemory` cujo total passa de `region_size`) e outro upload, com permissão e
+pelo stream buffer, cai nos mesmos bytes no mesmo cmdbuf, **sem uso intermediário** que marque? Se sim, o
+`upload_cmdbuf` executa o mais novo antes do mais velho.
+
+**H2a: o reset apaga a marca enquanto há uma escrita posterior pendente.** Sequência a provar ou derrubar, passo a passo,
+dizendo em cada um a thread, a trava, o tick e o command buffer:
+
+```
+uso de R em t (MarkUsage, last_usage_tick = t)
+→ escrita em ordem sobre R em t+1 (permissão negada pela marca)
+→ conclusão de t na GPU
+→ TickFrame: IsFree(t) zera a marca de R
+→ upload sobreposto a R, com permissão, no upload_cmdbuf de t+1 ou de uma submissão posterior
+```
+
+**H2b: falta dependência entre a escrita em ordem e uma transferência posterior.** A barreira depois da escrita em ordem
+vai para `GRAPHICS_COMPUTE` (`vk_buffer_cache.cpp:520`, `vulkan_wrapper.h:150-151`), sem `TRANSFER`. Uma cópia de
+uma submissão posterior sobre os mesmos bytes fica ordenada em relação a ela por qual barreira? É independente de H2a:
+uma pode cair sem derrubar a outra.
+
+**H3 (investigação): dois uploads reordenados sobrepostos no mesmo `upload_cmdbuf`.** Sem barreira entre eles, as duas
+escritas de transferência não têm dependência entre si; a barreira do fim do cmdbuf não as ordena. A permissão do
+segundo não vê o primeiro (o upload não marca). Investigar, não declarar defeito.
+
+**Regressão: quando o mecanismo surgiu e se o T4.1 aumentou a exposição.** Mesmo que o mecanismo venha do yuzu, o T4.1
+tirou os falsos positivos (9.2, casos 1, 4 e 5; 9.4) e pode permitir reordenações antes bloqueadas por acaso. O desenho
+responde as duas perguntas separadamente, por leitura do legado (`usage_tracker_legacy.h`) e do contrato 9.1, **sem
+executar o legado em UB**.
+
+Se alguma se confirmar, **o conserto é um item de contrato próprio**, com desenho, antes da L4. Neste item o teste a
+documenta com `[!shouldfail]` (critério em 10.4).
 
 ### 10.4 O que o desenho decide
 
-- **Ponto de teste:** a decisão e a ordem estão em `vk_*`, que não compila na nuvem. Proponha como o harness exercita a
-  cadeia de verdade, como foi feito no `blkcmp` (`list-diag-design.md` 12.5: fluxo num header, adaptador fino no lado
-  Vulkan, ambiente roteirizado no teste). O adaptador não pode mudar comportamento, e o desenho diz o que o harness não
-  cobre (o que fica só "lido").
-- **Modelo da fila:** ticks, `Flush`, `IsFree`, ordem de execução por submissão (`upload_cmdbuf` antes do principal) e
-  o que cada barreira ordena. O oráculo é o conteúdo final dos bytes e o valor que cada uso lê, contra a ordem do
-  programa, e não "o rastreador disse em uso".
-- **Casos:** os três de 10.2, H1 e H2, tamanho zero, faixa que cruza página do rastreador, buffer com
-  `disable_buffer_reorder`, e uma sequência aleatória contra o oráculo (com `Reset` e `Flush` no meio).
-- **Mutações (no código real, não no modelo):** `CanReorderUpload` sempre `true`; `Track` sem efeito; `TickFrame` sem o
-  `IsFree`; reordenar também fora do stream buffer. Cada uma tem de derrubar caso.
-- Onde o teste roda (o `list-diag-harness` ou um harness próprio) e a contagem de casos esperada.
+- **Três camadas, ditas por nome em cada caso:** o fluxo real exercitado (código de produção compilado no harness); a
+  sincronização **modelada** (fila, barreiras, semáforos); o adaptador Vulkan **só lido**. A entrega não chama de
+  integração completa o que depende de uma premissa não testada.
+- **Ponto de teste:** como no `blkcmp` (`list-diag-design.md` 12.5): o fluxo num header, adaptador fino no lado Vulkan,
+  ambiente roteirizado no teste. O adaptador não muda comportamento.
+- **Modelo de sincronização, não de serialização.** Não executar "submissão `t` inteira, depois `t+1`". O modelo registra
+  cada acesso (cmdbuf, submissão, estágio, leitura ou escrita, faixa) e as dependências que as barreiras e semáforos
+  de fato criam (10.3, primeiro item), e **detecta pares de acessos conflitantes sem dependência** (escrita/escrita,
+  escrita/leitura), além de comparar bytes finais e leituras com o oráculo da ordem do programa.
+- **Preparação real.** Buffer existente, criado por `CreateBuffer` (com a marca dele), limpo por `TickFrame` com
+  `IsFree`; os dois uploads produzidos pelas chamadas reais (`MappedUploadMemory`, `InlineMemoryImplementation`), sem
+  zerar o rastreador à mão. O limite de staging testado pelo total de várias cópias, não só por uma cópia grande.
+- **Casos:** os três de 10.2; H1; H2a e H2b, separados; H3; tamanho zero; faixa que cruza a página do rastreador;
+  `disable_buffer_reorder`; uma sequência aleatória contra o oráculo e o detector, com `Flush` e `TickFrame` no meio.
+- **Mutações (no código real, não no modelo).** Cada uma derruba caso, e a entrega diz qual:
+  `CanReorderUpload` sempre `true`; **sempre `false`** (tem de derrubar o controle de região independente); `Track` sem
+  efeito; `TickFrame` sem o `IsFree`; reordenar também fora do stream buffer; **remover uma dependência de sincronização
+  relevante** do modelo do que o código grava (por exemplo, a barreira de `:520` ou a do fim do `upload_cmdbuf`), que
+  tem de ser acusada pelo detector.
+- **`[!shouldfail]`:** a montagem e **todas** as pré-condições são verificadas no caso irmão, sem a tag; no caso com a
+  tag, a única asserção que falha é a da propriedade violada. Assim, um erro de montagem não fica escondido na falha
+  esperada.
+- Onde o teste roda (o `list-diag-harness` ou um harness próprio) e a contagem de casos **do T4.2**. Os 135 de hoje são a
+  contagem atual do harness, não meta.
 
-**Não faz:** consertar H1 ou H2, mudar a política de reordenação, tocar o `UsageTracker` (o contrato é o de 9.1).
+**Não faz:** consertar H1, H2a, H2b ou H3; mudar a política de reordenação; tocar o `UsageTracker` (o contrato é o de 9.1).
+
+### Revisão 1 (revisor, sobre `83ce68d`): o pedido volta com ajustes antes do desenho
+
+Conferida pelo planejador no código (fatos de 10.3). Os seis pontos entraram acima:
+1. o modelo tem de representar dependências de barreiras e semáforos e detectar conflitos sem proteção; ordem de
+   submissão não basta, e a submissão não espera o tick anterior (`vk_master_semaphore.cpp`, verificado);
+2. H2 separada em H2a (reset com escrita pendente, sequência explícita) e H2b (dependência entre transferências);
+3. H1 com as marcas reais (`CreateBuffer`, `JoinOverlap`), preparação real e limite de staging pelo total;
+4. H3, dois uploads reordenados sobrepostos, como investigação;
+5. "preexistente" não encerra: quando surgiu e se o T4.1 aumentou a exposição;
+6. mutações "nunca reordenar" e "remover dependência"; `[!shouldfail]` só na propriedade violada.
+Também: o `blkcmp` a 0 de 0 elegíveis prova compilação e conservação, não comparação nem invalidação (já registrado);
+135 é a contagem atual, não meta.

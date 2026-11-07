@@ -21,7 +21,8 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
     0 de 0 elegíveis e conservação com resíduo 0, como antes (`history/planner-2026-11.md` 4). Harness: 135 casos
     (132 + 3 `[!shouldfail]`) nos 10 `run`.
 - **Em curso:** T4.2, o teste de integração do rastreador com a reordenação. Pedido de desenho ao codador em
-  `t4-coherence-fix-plan.md` 10, com duas hipóteses de falha de ordem (H1, H2) a confirmar ou derrubar.
+  `t4-coherence-fix-plan.md` 10, ajustado pela revisão 1 do revisor: hipóteses H1, H2a, H2b e H3, modelo de
+  sincronização (não de serialização) e critérios de mutação e de `[!shouldfail]`.
 - **Próximo passo:** o desenho do codador → revisor → código → revisor.
 
 ## 2. Leitura para continuar
@@ -44,7 +45,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 ## 4. Próximos passos, em ordem
 
 1. T4.2: teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset),
-   `t4-coherence-fix-plan.md` 10. Se H1 ou H2 se confirmar, o conserto é um item de contrato próprio, antes da L4.
+   `t4-coherence-fix-plan.md` 10. Se uma hipótese se confirmar, o conserto é um item de contrato próprio, antes da L4.
 2. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
 3. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
 4. Itens de contrato abertos (seção 7): 7.5 (oclusão), A (download antigo sobre escrita mais nova), 7.7.
@@ -77,7 +78,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| H1/H2: upload reordenado à frente de uma escrita em ordem mais velha (o upload não marca o destino; o reset usa o tick do último uso) | hipótese; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
+| H1, H2a, H2b, H3: escritas sobre os mesmos bytes sem dependência entre o `upload_cmdbuf` e o cmdbuf principal, entre submissões e entre uploads reordenados; se o T4.1 aumentou a exposição | hipóteses; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
 | 7.5: contador de oclusão zerado a cada submissão (o Frizti tem `e44ee5c7`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (o Lichii tem `f06e901a`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | 7.7: downloads lidos sem invalidar memória não coerente | localizada | `gpu-contract-inventory.md` 7.7 |
