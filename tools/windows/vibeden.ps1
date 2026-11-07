@@ -302,16 +302,16 @@ function Invoke-Logs($cfg) {
         $files | ForEach-Object { '{0}  {1,8:n0} KB' -f $_.Name, ($_.Length / 1KB) }
         return
     }
+    if ($files.Count -eq 0) { Write-Host 'No logs to pack (the ones already packed are in logs\archived).'; return }
     $zip = Join-Path $cfg.Install ("vibeden-logs-{0}.zip" -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
-    $items = Get-ChildItem $out | Where-Object { $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' -or $_.Name -like '*.txt.frametimes*.csv' }
-    Compress-Archive -Path $items.FullName -DestinationPath $zip
+    $items = @(Get-ChildItem $out -File | Where-Object { $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' -or $_.Name -like '*.txt.frametimes*.csv' })
+    Compress-Archive -Path $items.FullName -DestinationPath $zip -ErrorAction Stop
     Write-Host "Packed $($files.Count) logs into $zip" -ForegroundColor Green
-    $answer = Read-Host 'Move the packed logs to logs\sent? (y/N)'
-    if ($answer -eq 'y') {
-        $sent = Join-Path $out 'sent'
-        New-Item -ItemType Directory -Force $sent | Out-Null
-        $items | Move-Item -Destination $sent
-    }
+    # Only after the zip exists: move what was packed to logs\archived, so the next pack does not include the same logs again.
+    $archived = Join-Path $out 'archived'
+    New-Item -ItemType Directory -Force $archived | Out-Null
+    $items | Move-Item -Destination $archived
+    Write-Host "Moved $($items.Count) files to $archived" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------- misc
