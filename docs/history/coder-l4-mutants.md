@@ -313,4 +313,3 @@ seleção/resumo do Catch2 também não contam como execuções aceitas.
 
 - `real Policy grain64 + merge off`
 - `shared capture / D2 / two TUs`
-
