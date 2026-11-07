@@ -616,3 +616,82 @@ usa `YUZU_TESTS=OFF` (`.github/workflows/build.yml:155`); portanto esse job não
 Só diagnóstico por leitura de fontes/logs e documentação nesta entrega; nenhum workflow foi alterado ou
 disparado, nenhum job repetido, nenhum build/jogo executado. `git diff --check` passou. A correção proposta
 é localizada no CI, com critério de verificação direto; não exige redesenhar os contratos de upload.
+
+## 9. Desenho da L4 mínima (2026-11-07, árvore `3431e35`)
+
+Revisados `82ef726` (`l4-policy-design.md` 5), conferência do planejador 5.13, requisitos de
+`architecture-plan.md` 3.5/5.1, A7 da auditoria e os caminhos existentes. **Aprovado com ajustes obrigatórios
+em `l4-policy-design.md` 5.14**, que decide os quatro pontos e as seis perguntas e passa a ser o contrato
+para implementação. Não precisa de outra rodada de desenho para esses ajustes. Nenhum código implementado;
+nenhum harness novo, build, jogo ou A/B executado nesta revisão de desenho.
+
+**Decisões:** onda 1 só grão/junção, snapshot por processo; máquina genérica em common, entradas/snapshot
+em core, tipos/analisadores numa folha sem o gerenciador. Aceitos todo-ou-nada por entrada, D1 estrito,
+`grain-4` experimental com mitigação explícita, split/High fora e manutenção transitória dos textos antigos.
+`observed` deve dizer raw/não interpretado; Settings são observação no início. Aceito um par FE com conclusão
+limitada à janela e resolução suficiente; repetir quando houver surpresa/ambiguidade/ruído relevante.
+`.info` auxilia e não condiciona a prova no log; informar cópia do script para `vibeden-tools`.
+
+**Furos de desenho encontrados e fechados documentalmente (não são defeitos novos já implementados):**
+
+- Os tipos/resolvedor estão no gerenciador (`gpu_dirty_memory_manager.h:29-110`). Um common que o inclua
+  inverte a camada, e o enum `HeldWriteGrain` proposto duplica o grão e conflita conceitualmente com o
+  **struct** de mesmo nome existente. Só mover entradas para `core/policy_registry.h` ainda permitiria
+  ciclo com os wrappers. Escolhida extração pura para `core/held_write_policy.h`; registro não inclui seus
+  consumidores nem mantém outro cache por política. Preservar `Core::DirtyGrain` e os acessores existentes.
+- Erro de alias e origem efetiva precisam coexistir: alias grão `8` + Policy `legacy-64` produz 64/Policy
+  com erro do alias, não "default kept: grain-4". O anúncio atual deriva erro/origem do mesmo objeto
+  (`gpu.cpp:266-271`), e o relatório periódico usa `HeldWriteGrainOriginName` (`back_thread_stats.cpp:390`);
+  conferir ambos, não só a linha nova. Matriz de conflitos/fallbacks obrigatória em 5.14.3.
+- D1 não é uma exceção para apenas `00`/`0abc`: é toda string iniciada em `0` diferente de `0`. O teste
+  atual (`list_diag.cpp:4993-5000`) exige a regra antiga; precisa atualização explícita de valor/erro,
+  mantendo fonte única e o oráculo antigo só no teste. As três falhas residuais permanecem.
+- Há também **D2, captura comum**: o grão já é capturado nos gerenciadores construídos em `System::Impl`
+  (`core.cpp:114-123`, `:537`, `:575`); a junção hoje tem primeiro uso próprio. Snapshot comum congela ambos
+  no primeiro acesso a qualquer um. Aceito com ambiente definido antes do processo e sem reconfiguração
+  via alteração posterior do ambiente. Testar explicitamente. `core.cpp:308` é setup da aplicação, não
+  construtor nem prova de ausência de log; a ordem real do SDL aparece em `yuzu_cmd/yuzu.cpp:178-208`.
+- Testar só `Session()` novo deixaria os wrappers antigos e o gerenciador fora da prova. Exigir e2e com
+  seus headers reais e manager default, esperados externos literais e mutações que devolvam cada wrapper
+  à fonte antiga. Mesmo processo precisa de duas TUs alcançando a mesma instância; alteração de ambiente
+  só em subprocesso dedicado. Controlar/herdar explicitamente aliases/Policy/expectativas nas ferramentas.
+- Duas partidas podem mudar Settings/raw sem mudar a L4: comparar o bloco efetivo, não o resumo inteiro.
+  Formatador puro recebe observações, não as relê escondido. `.info` deve buscar `[Policy]` literalmente
+  ou escapado, conservar todas as partidas e usar o log copiado, sem inferir modo efetivo do perfil.
+- `requires` avalia candidato completo sem depender da ordem textual e desfaz toda Policy inválida.
+  Produção sem restrições nesta onda; caso sintético não prova combinações futuras de aliases/presets.
+  Validar metadados; fronteira declarada não equivale a prova de consumo. O recorte de quatro Settings
+  não é inventário completo: `settings.h:480`, `:525`, `:596` já mostram outras escolhas fora da migração.
+
+**Recomendação operacional:** Terra medium/Standard como primeira implementação, com contrato fechado,
+dois campos fixos e testes determinísticos possíveis fora do emulador; alternativa Sonnet 5.5 medium.
+Não recomendar Haiku/low para o pacote inteiro; só edições isoladas mecânicas cabem nele. Escalar para
+Sol high/Standard ou Sonnet high se persistir divergência sem causa após isolamento; nova arquitetura
+volta ao desenho. Motivos/condições em 5.14.5 e critérios em `model-selection.md`; sem benchmark novo,
+comparação local de modelos, delegação ou troca automática de configuração.
+
+**Limites de validação:** código do registro ainda não existe. As provas de parser/projeção/wrappers e os
+processos e duas unidades de tradução são requisitos da implementação, não execuções feitas aqui. Os adaptadores de
+`core/core.cpp`, `video_core/gpu.cpp` e `video_core/back_thread_stats.cpp` dependem do build integrado.
+Depois: harness próprio, list-diag nos dois grãos, mutações identificadas, MSVC/`tests`, perfis funcionais
+e A/B FE. Novas contagens só na entrega; nenhuma estimativa vira critério. `git diff --check` passou.
+Só documentação; `main` não foi alterado.
+
+## 10. Diff do bootstrap Git do CI Linux (2026-11-07, `ce2bac0`)
+
+**Diff aprovado**, por resolver exatamente a causa observada na seção 8. A instalação
+`pacman -Syu --noconfirm --needed git` agora precede checkout e Trust
+(`.github/workflows/build.yml:32-39`); não precisa do conteúdo do repositório. Usa atualização completa
+`-Syu`, sem introduzir sincronização parcial `-Sy`. No `shell: bash` configurado, falha do comando interrompe
+o passo/job; não há fallback que finja bootstrap bem-sucedido. A instalação completa posterior mantém Git.
+
+**Conferência executada:** parse dos workflows do pai e de `ce2bac0` com PyYAML; asserções de que o primeiro
+passo novo é Install Git, seguido de checkout/Trust, todos os passos Linux anteriores ficam idênticos depois
+do novo, o job Windows e os campos globais são iguais. `bash -n` aceita o comando acrescentado.
+Leitura do diff confirma só cinco linhas novas, nenhuma mudança no código de produção. Sem novos testes
+mantidos ou alterações do workflow nesta revisão.
+
+Isso valida estrutura/ordem e sintaxe, **não executa pacman, checkout no contêiner ou o AppImage**. Continua
+pendente uma execução de CI contendo `ce2bac0`: conferir Git real/`.git`, versão gerada e pipeline até
+Build/Package. A execução antiga `42391891651` não contém essa correção. Nenhum workflow/job foi disparado,
+repetido ou publicado nesta revisão, e não se avançou `main` para testar. `git diff --check` passou.
