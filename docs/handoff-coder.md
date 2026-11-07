@@ -9,11 +9,25 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Lote 3 ainda não implementado**, base `8d951bd`: 7.7 e A2.1 aguardam código, testes de mutação e revisão. A leitura inicial confirmou os pontos de download e os retornos de draw/compute indicados nos pedidos. Nenhuma mudança de produção foi feita nesta sessão.
-- Na nuvem, `frame-stats-harness/run.sh` parou na compilação `-O2` por falta de `catch2/catch_test_macros.hpp`; zero casos executados. É necessário providenciar Catch2 3 e executar os harnesses pertinentes depois das alterações.
+- **Lote 3 implementado**, base `8d951bd`, em duas entregas independentes:
+  **`a625ee8` (7.7)** invalida staging após espera e antes da leitura em buffers, texturas e queries;
+  linha Info por sessão, contagem de invalidações não coerentes e custo da busca protegidos pela estatística.
+  **`6394ceb` (A2.1)** observa desfechos de draws/dispatches e imprime `Work outcomes`, sem mudar execução.
+  Notas e gates: inventário **7.7.2**, auditoria **A2.2**. Verificação completa, contagens por execução,
+  mutações e lista do que não compilou: `docs/history/coder-lot3-validation.md`.
+  - FrameStats após 7.7: **31 casos / 301 asserções** em cada um dos 3 builds; após A2.1: **33 / 327**.
+    Mutação da invalidação: **2/2** casos derrubados; troca de baldes e troca de taxas: **1/2** cada.
+    Controles antes/depois passam; todas desfeitas.
+  - Regressão: contratos **29 casos / 174 combinações** por build, 3 builds; diagnóstico **135 casos**
+    por execução (10 execuções; 3 falhas esperadas preservadas); uploads **87 casos**, 6 execuções.
+    Mutantes internos do diagnóstico: coverage derruba **6 casos**, open **4**, ambos por asserção.
+  - **Pendente:** revisão independente, primeiro build Windows dos arquivos de produção listados no
+    histórico, logs FE/Pokopia, custo real do pool e triagem A/B. Nenhum jogo rodou na nuvem.
+  - **Integração:** reaplicado sobre `f5af291` com autorização explícita do usuário; as mudanças
+    remotas de AGENTS/model-selection foram preservadas, e o handoff anterior de lote pendente foi
+    atualizado para a entrega concluída. Código/testes equivalentes aos commits validados antes do rebase.
 
-
-- **Última entrega: correção do executor de mutações R2**, sobre `94eef89` (revisão 5.18):
+- **Entrega anterior: correção do executor de mutações R2**, sobre `94eef89` (revisão 5.18):
   `7fc2d7f` calibra o retorno normal do Catch2 com controles de uma e duas asserções e valida
   o XML antes de contar uma derrubada. Aceita o protocolo observado (42 fixo ou contagem),
   mantendo a recusa de condição fatal, exceção, seleção vazia e falha de ferramenta.
