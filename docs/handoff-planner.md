@@ -33,10 +33,9 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **Corrigir R3 de `vibeden.ps1 tests`** (`l4-policy-design.md` 5.19): o ramo de falha só imprime mensagem,
-   e a CLI sai 0. Propagar falha após salvar o log/restaurar ambiente, preservando o menu; testar sucesso,
-   teste falho/seleção vazia e cenário falho. R2 e `dfa08ed` já aceitos. Após revisar esse delta, os critérios
-   Windows/produção da L4 já estão satisfeitos; não há novo A/B pendente para esse retorno.
+1. **Revisor: revisar a correção de R3** (`l4-policy-design.md` 5.19): o ramo de falha agora lança o erro depois de salvar
+   o log e restaurar o ambiente; a ação `tests` sai com 1 e o menu continua aberto. R2 e `dfa08ed` já aceitos; sem
+   repetir jogo nem A/B. **É o último item do marco da L4.**
 2. **Usuário, feito:** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
    do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
    `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
