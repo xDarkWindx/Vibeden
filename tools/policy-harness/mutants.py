@@ -8,7 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
-from scenarios import clean_env, run
+sys.dont_write_bytecode = True
+from scenarios import clean_env
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("POLICY_MUTANTS_OUT", "/tmp/policy-mutants"))

@@ -49,6 +49,14 @@
         nostats   = @{ }
         nostats64 = @{ EDEN_DIRTY_GRAIN = '64' }
         invalid8  = @{ EDEN_DIRTY_GRAIN = '8' }
+        # L4 wave 1 (docs/l4-policy-design.md 5.10): check effective values and origins in [Policy].
+        'pol-default'     = @{ EDEN_BACK_THREAD_STATS = '1' }
+        'pol-alias64'     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64' }
+        'pol-policy64'    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64' }
+        'pol-merge0'      = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
+        'pol-aliasmerge0' = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_HELD_WRITE_MERGE = '0' }
+        'pol-conflict'    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_POLICY = 'held_write_grain=grain-4' }
+        'pol-bad'         = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=grain-8' }
         # Validation of the diagnostic's configuration: an invalid value must log an error and turn the whole diagnostic off.
         diagbad   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,bogus' }
     }

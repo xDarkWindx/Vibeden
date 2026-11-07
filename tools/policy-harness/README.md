@@ -1,7 +1,11 @@
 # Harness da L4 (onda 1)
 
 Roda os mesmos arquivos Catch2 do alvo integrado `tests`: `common/policy.cpp` e
-`policy_session_peer.cpp`. A máquina, a folha e o registro são os headers reais.
+`policy_session_peer.cpp`. A máquina, a folha, o registro, os wrappers grain/merge e o gerenciador são os headers reais.
+O único stub é `tools/list-diag-harness/stub/core/device_memory_manager.h` (tamanho de página);
+não há cópia do gerenciador ou de seus consumidores. O vínculo de `GPU::InvalidateGPUCache`,
+o anúncio de `GPU::Start`, o diagnóstico de `core.cpp` e o relatório de `back_thread_stats.cpp`
+ainda dependem da integração Windows.
 O oráculo `policy_legacy_l4.h` é a cópia congelada de `e4b5fd4`, só para equivalência.
 Precisa de C++20, Catch2 3 e Python 3.
 

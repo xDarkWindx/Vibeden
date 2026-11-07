@@ -561,3 +561,170 @@ persistente de instanciação/lifetime ou divergência entre registro e consumid
 mudar mecanismo/escopo volta ao planejador/revisor, não se resolve só elevando esforço. É recomendação
 operacional, não garantia de capacidade ou economia de franquia; pesquisa já guardada em `model-selection.md`,
 sem novo benchmark nesta revisão. Nenhuma configuração/modelo foi trocado automaticamente.
+
+### 5.15 Resultado da onda 1 (codador, 2026-11-07)
+
+**Implementado, aguardando revisão do diff e validação Windows de 5.10.** Base/pai do A/B:
+`e4b5fd4`, imediatamente anterior ao primeiro código L4. O branch da sessão é `work`, partido
+de `origin/dev`. **Publicação bloqueada no fetch final:** `origin/dev` avançou de `e4b5fd4`
+para `12c3db1` durante a implementação e divergiu de `work`. Conforme `AGENTS.md` 3, não foi
+feito merge, rebase nem push: os commits desta entrega permanecem no branch local `work`.
+Nenhum padrão foi alterado. D1 e D2 abaixo são os desvios delimitados pela revisão 5.14.
+
+#### 5.15.1 Código e contrato
+
+- `d00ff60`: máquina pura em `src/common/policy.h`, folha `core/held_write_policy.h`, registro
+  `core/policy_registry.h`, oráculo e harness. A extração da folha antecede a troca da fonte
+  do gerenciador; só existe um enum semântico de grão em produção, `Core::DirtyGrain`.
+- `43bb89d`: migração de `SessionHeldWriteGrain` / `SessionDirtyGrain` e do construtor default
+  do gerenciador, preservando assinaturas. Consumo real em dois arquivos de teste, sem cópia
+  do gerenciador. O list-diag limpa Policy/alias merge herdados e apaga binários antes do build.
+- `e92b467`: wrapper de merge encaminha ao registro e ao analisador da folha, sem static/getenv
+  próprios; D1 e prova de captura D2 pelos consumidores reais. O teste do list-diag substitui
+  explicitamente `00 -> off` por on + erro; as três falhas residuais não são removidas.
+- `dd9c133`: adaptador do anúncio em `gpu.cpp:68`, chamado no Start (`:297`), depois da linha
+  antiga e antes do diagnóstico. O `.info` faz `Select-String -SimpleMatch` no log **copiado**,
+  preserva todas as linhas e timestamps na ordem, inclusive várias partidas e problemas.
+- O commit de docs traz os perfis de 5.10, `env-switches.md`, este resultado e o registro
+  completo das mutações em `history/coder-l4-mutants.md`. O handoff é o último commit da sessão.
+
+**Verificado por execução dos headers reais:** resolução todo-ou-nada por entrada; precedência
+padrão < alias válido < Policy válido; erro de alias separado da origem efetiva; validade do
+candidato completo com requires em ambas as ordens e rollback; metadados inválidos não geram
+índices utilizáveis. As entradas de produção têm requires vazio e fronteira process. Isso
+**não demonstra suporte geral a interações entre vários aliases/presets com restrições**;
+essa extensão continua exigindo desenho próprio, conforme 5.14.3.
+
+A prova byte a byte do grão usa o oráculo congelado de `e4b5fd4` nos cenários antigos sem
+novo override efetivo; Policy tem esperados novos próprios. `HeldWriteGrainOrigin::Policy`
+é tratado no texto, no nome da origem e na decisão do nível. O erro de um alias rejeitado
+continua ERROR quando outro input válido seleciona o campo; a linha efetiva não afirma
+"default kept" se Policy selecionou legacy-64. Classificação, nota, níveis, observed e Settings
+são comparados por texto; Settings diferentes em outra partida não alteram o bloco efetivo L4.
+
+**D1:** todo alias de merge presente diferente de exatamente `0`/`1` é erro, inclusive vazio.
+A diferença de efeito frente ao legado é a classe inteira que começa com `0` sem ser exatamente
+`0`; os testes amostram `00`, `0abc`, `0 `, `0x0` e `00000`. Sem override válido, fica on por
+fallback; outros textos inválidos já davam on, agora com ERROR. A tabela finita é amostragem,
+não prova exaustiva sobre todas as strings.
+
+**D2:** o primeiro acesso a qualquer uma das duas políticas congela ambas. A prova dedicada
+começa via `Core::SessionDirtyGrain`, muda ambos os aliases/Policy, consulta pela primeira vez
+o wrapper de merge, compara a identidade do snapshot entre duas unidades de tradução e cria
+outro gerenciador. Todos mantêm os valores originais. Não há setter/reset de produção nem
+promessa de reconfiguração por alterações programáticas do ambiente. O perfil do script já
+é aplicado antes de iniciar o processo.
+
+**Fora do recorte:** split, Settings, High, MME JIT e demais chaves não foram migrados;
+`EDEN_CPU_WRITE_PAGES` continua implementado, rejeitado e observado como raw. Não foram alterados
+Collect/Gather, caches, sincronização nem algoritmos de junção. `observed` se identifica como
+`raw values, effect not interpreted; not owned by registry`; Settings são só uma seleção no início.
+
+#### 5.15.2 Execuções na nuvem e contagens
+
+Debian 13, GCC 14.2.0, C++20, Catch2 3.7.1. Dependências instaladas localmente em `work/deps`
+(sem sudo disponível), com `CPLUS_INCLUDE_PATH` / `LIBRARY_PATH` apontando para essa árvore.
+Os comandos normais continuam os documentados em `tools/policy-harness/README.md`.
+Nenhuma falha de compilação ou seleção vazia conta como prova aprovada.
+
+`sh tools/policy-harness/run.sh`: seis processos puros por rodada, nesta ordem:
+-O2 declarada, -O2 aleatória 11, -O2 aleatória 12, ASan+UBSan declarada,
+ASan+UBSan aleatória 11, ASan+UBSan aleatória 12.
+
+| Rodada completa | Casos/asserções em **cada** uma das seis execuções puras | Processos de ambiente real (um caso cada) | Captura dedicada (um caso) |
+| --- | --- | --- | --- |
+| Estrutura inicial, antes do caso simétrico de alias inválido | 37 / 298 | 14, cada um com 9 asserções | 10 asserções |
+| Estrutura com caso simétrico | 38 / 304 | 14, cada um com 9 asserções | 10 asserções |
+| Após migração do grão | 38 / 304 | 14, cada um com 13 asserções | 14 asserções |
+| Após migração da junção (código final) | **38 / 304** | **15**, cada um com **15** asserções | **16** asserções |
+
+Todas passaram, sem relatórios de ASan/UBSan. A rodada final tem 244 execuções de casos
+(6 x 38 + 15 + 1), 40 casos distintos: 38 puros e dois casos em processos isolados.
+O caso de ambiente roda quinze vezes com esperados externos literais, não só comparações
+entre APIs da implementação. Os cenários finais são: default; alias64; Policy64; invalid8;
+alias merge off; Policy merge off; conflito; concordância; alias grain inválido independente;
+rollback da transação; override de alias grain inválido; override de alias merge inválido;
+alias merge inválido independente; D1 vazio; Policy inválida. Antes de cada processo, o harness
+limpa explicitamente os três inputs L4 e todos os `POLICY_EXPECT_*` herdados.
+
+Também compilado com `-Wshadow -Wmissing-declarations -Werror`: bateria pura **38 casos /
+304 asserções**, aprovada. Um controle negativo selecionou um nome inexistente (**zero casos**):
+o executor recusou o resultado, como exigido; zero casos não é aprovação.
+
+`sh tools/list-diag-harness/run.sh` rodou novamente depois do grão e depois da junção.
+Cada rodada usa 3000 avisos por núcleo no -O2 e 600 nos sanitizers. A segunda foi iniciada
+com `EDEN_POLICY=held_write_merge=off` e `EDEN_HELD_WRITE_MERGE=0` herdados de propósito:
+o script os limpa, preservando os cenários históricos dos dois grãos.
+
+| Execução em cada rodada | Grão | Casos / aprovados / falhas esperadas |
+| --- | --- | --- |
+| -O2, declarada | 4 B | 135 / 132 / 3 |
+| -O2, declarada | 64 B | 135 / 132 / 3 |
+| TSan, declarada | 4 B | 135 / 132 / 3 |
+| TSan, declarada | 64 B | 135 / 132 / 3 |
+| ASan+UBSan, declarada | 4 B | 135 / 132 / 3 |
+| ASan+UBSan, declarada | 64 B | 135 / 132 / 3 |
+| -O2, aleatória 11 | 4 B | 135 / 132 / 3 |
+| -O2, aleatória 11 | 64 B | 135 / 132 / 3 |
+| -O2, aleatória 12 | 4 B | 135 / 132 / 3 |
+| -O2, aleatória 12 | 64 B | 135 / 132 / 3 |
+
+**As duas rodadas completas passaram:** 20 execuções, cada uma com 135/132/3, sem relatórios de
+TSan, ASan ou UBSan. As tags `[!shouldfail]` residuais continuam no teste; não são erros de parser.
+
+#### 5.15.3 Mutações
+
+`sh tools/policy-harness/mutants.sh` executou 34 mutações; a migração do wrapper de merge foi
+verificada separadamente com `sh tools/policy-harness/mutants.sh merge-wrapper-old-getenv`.
+**35 distintas: todas aplicadas, compiladas e derrubadas.** Cada uma rodou **40 casos alvo
+um a um**, total 1400 execuções mutadas. Os dois controles sem mutação rodaram os mesmos
+40 casos cada: **0/40 falhas** em ambos. Foram observadas 182 combinações mutação/caso
+com falha de asserção. Contagens e **todos os nomes dos casos derrubados**, por mutação:
+`history/coder-l4-mutants.md`.
+
+As provas de migração são próprias: voltar `SessionHeldWriteGrain` ao getenv antigo derrubou
+1/40; voltar `SessionDirtyGrain`, 2/40; retirar o registro do construtor default, 2/40;
+voltar `SessionHeldWriteMerge` ao getenv antigo, 2/40. Todos derrubam o cenário com **apenas
+Policy** selecionando 64 B/off. Snapshot privado por TU derruba 2/40; releitura derruba 1/40.
+Os casos alvo dessas mutações incluem a identidade da referência e a captura D2; não são
+substituídos por uma mutação de índice ou parser.
+
+#### 5.15.4 O que ainda depende do usuário
+
+**Não compilados nesta nuvem:** `src/video_core/gpu.cpp` (arquivo alterado; adaptador de anúncio
+e consumidor de merge), `src/core/core.cpp` (sem diff; entrada do diagnóstico recebe os wrappers
+migrados), `src/video_core/back_thread_stats.cpp` (sem diff; lê grão/origem dos mesmos wrappers).
+Os respectivos `src/common/CMakeLists.txt`, `src/core/CMakeLists.txt` e `src/tests/CMakeLists.txt`
+foram atualizados por leitura; o alvo integrado do emulador não foi configurado/compilado aqui.
+Não há outro .cpp de produção alterado. Headers de produção, os dois .cpp de política e o
+`src/tests/video_core/list_diag.cpp` real **compilaram e rodaram** nos harnesses, com o stub
+restrito de device memory do list-diag. Não confundir isso com compilar os consumidores GPU
+inteiros. Os arquivos `.ps1`/`.psd1` foram conferidos por leitura; sem execução de PowerShell.
+
+O build MSVC é a primeira compilação desses consumidores com o novo registro e das listas
+CMake integradas. Configurar com `YUZU_TESTS=ON`, compilar o alvo **`tests`** e executar
+`tests.exe "[policy-pure]"`; os cenários de processo podem ser rodados com
+`python tools/policy-harness/scenarios.py <caminho/para/tests.exe>`. Não misturar a seleção
+de captura com outra que já inicializou o snapshot no mesmo processo.
+
+**Copiar o novo `tools/windows/vibeden.ps1` para `E:\GitRepos\vibeden-tools`** e incorporar
+os perfis novos de `vibeden.local.example.psd1` ao arquivo local. Só então o `.info` terá a
+extração nova; o log do emulador continua sendo a referência mesmo com script antigo.
+A execução real de 5.10 confirma log/níveis no lugar certo, origem correta no anúncio e no
+relatório periódico, equivalência alias64/Policy64 e merge0, erros e override, várias partidas,
+e extração de todas as linhas/timestamps pelo PowerShell 5.1/7. O encaminhamento do adaptador
+foi conferido no diff, não executado como GPU na nuvem; a prova do formatador não o substitui.
+
+**A/B pendente:** pai `e4b5fd4`, novo = HEAD final da entrega, perfil equivalente com
+`EDEN_BACK_THREAD_STATS=1` nos dois, FE parado ~25 s após carregar o save. Um par é triagem
+proporcional (5.14.1): primeiro relatório acima de 40 mil draws/s descartado, cinco seguintes;
+tempo da thread de trás por draw (ruído ~0,3–0,5%), draws/s e FPS/p99/1% low do CSV na mesma
+janela. Conferir commit/árvore no `.info` e valores nas linhas, não no nome do arquivo.
+Repetir alternando se houver surpresa, ambiguidade ou ruído que não resolva o orçamento de 5%.
+
+**Custo conhecido por leitura:** resolução, validação e strings/erros são trabalho frio no
+primeiro acesso; o anúncio formata strings por partida. Cada acesso ao snapshot ainda pode
+checar a guarda do static. O gerenciador consulta o grão na construção; merge consulta uma
+referência/campo por lote de invalidação, sem busca por string/mapa e sem consulta nova por
+draw. Uma instância a menos não prova uma guarda a menos nem redução de custo. Só o A/B
+permite dizer, no máximo, "não foi demonstrada regressão na janela"; nada foi medido no jogo aqui.
