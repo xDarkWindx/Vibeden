@@ -912,7 +912,12 @@ layout do código no binário (1.374 linhas a mais, alinhamento de laços quente
 "regressão pequena e medida" do `AGENTS.md` 1. O par alternado extra no FE fica opcional; refazer só se um item seguinte
 somar custo na mesma região.
 
-**Falta para o marco:** a correção de R2 (5.18) com sua revisão, e `tests.exe "[policy-pure]"` no MSVC. O par alternado
+**MSVC, alvo `tests` (usuário, 2026-11-07, `vibeden.ps1 tests` em `812bbe5`):** o primeiro build parou em
+`src/tests/common/policy.cpp:269` (C4388, `size()` contra `int`), corrigido em `dfa08ed` (mecânica). Depois,
+`tests.exe "[policy-pure]"`: **38 casos, 304 asserções, todos passam**, igual à nuvem. Os cenários isolados não rodaram
+no Windows.
+
+**Falta para o marco:** a revisão da correção de R2 (`7fc2d7f`, 5.18), junto com `dfa08ed` e `812bbe5`. O par alternado
 pedido acima e em 5.18 fica coberto pelo Pokopia em ordem invertida.
 
 ### 5.18 Revisão do delta R1/R2 (revisor, sobre `f997268`, 2026-11-07)

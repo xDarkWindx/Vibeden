@@ -33,16 +33,12 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
 
-1. **R1 aceito; corrigir R2** (revisão em `l4-policy-design.md` 5.18, delta `f52a8fa`/`6a8d405`): D1 termina no
-   REQUIRE sem SIGSEGV nas duas mutações. O executor recusa seus controles CHECK/REQUIRE no Catch2 oficial 3.8.1,
-   que sai com 42, antes de baseline/mutações. Suportar o protocolo real de status, mantendo a rejeição de fatal e
-   exceção; repetir controles e 35 mutações, registrar versão e trazer o delta. Harness independente normal passou
-   (6 × 38 casos/304 asserções, 15 processos + D2); o relato de 182 derrubadas ainda não foi confirmado pelo revisor.
-2. **Usuário:** 5.10 **validado**; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%): custo pequeno e
-   consistente, dentro do orçamento, sem caminho quente alterado (`l4-policy-design.md` 5.17). Falta `tests.exe
-   "[policy-pure]"` no MSVC: o primeiro build parou em `policy.cpp` (C4388, corrigido); agora é `vibeden.ps1 tests`
-   (pasta `build-tests`, filtro `TestFilter`, saída salva em `logs`; `-Scenarios` roda os processos isolados). É o marco que libera o `main`. Perfil novo em `back-thread-split-plan.md` 3.23 (FE e
-   Pokopia); falta o Bananza.
+1. **Revisor: revisar a correção de R2** (`7fc2d7f`, calibração do código de saída do Catch2; relato do codador: 10/10
+   controles, 35/35 mutações, 182 derrubadas; `l4-policy-design.md` 5.18), mais `dfa08ed` (C4388 no `policy.cpp`) e
+   `812bbe5` (ação `tests` do `vibeden.ps1`). **É o último item do marco da L4.**
+2. **Usuário, feito:** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
+   do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
+   `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
 3. **Ensaios isolados, fora do A/B da L4** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
      valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
