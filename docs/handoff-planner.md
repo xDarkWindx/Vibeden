@@ -17,8 +17,13 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   - confiabilidade do diagnóstico (`list-diag-design.md` 12: `3eee4d4`..`733ee48`, ajustes `5fa361d`, `60691bb`,
     `328f3f5`), validada no lote 2 (seção 3);
   - `tools/windows/vibeden.ps1`.
-- **Pendente:** a extração do fluxo do `blkcmp` (codador).
-- **Próximo passo:** escolher o próximo item da seção 4.
+- **Implementado, com o revisor, falta o build do usuário:** o fluxo do `blkcmp` extraído (`44c85cc`, `b3e24a1`,
+  `816c7d4`). O planejador reproduziu:
+  - harness: 135 casos (132 + 3 `[!shouldfail]`) nos 10 `run`, saída 0;
+  - o `BufferCache::BlkcmpEnv` faz o mesmo que as linhas antigas, e o `RunBlkcmp` mantém a ordem e as decisões
+    (lido);
+  - mutação independente "não invalidar o staging não coerente": derruba 1 dos 9 casos `blkcmp flow`.
+- **Próximo passo:** revisão do diff do `blkcmp`; depois, o teste de integração do rastreador com a reordenação.
 
 ## 2. Leitura para continuar
 
@@ -39,8 +44,8 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 ## 4. Próximos passos, em ordem
 
-1. Extração do fluxo do `blkcmp` (`list_diag/blkcmp_flow.h`, `list-diag-design.md` 12.3, 12.4 passo 3, 12.5), pelo
-   codador, classe localizada.
+1. Revisão do diff do `blkcmp` extraído e o build do usuário: uma partida `blkcmp` no FE, que tem de dar o mesmo
+   resumo de sempre.
 2. Teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset).
 3. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
 4. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
