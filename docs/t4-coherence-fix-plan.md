@@ -755,6 +755,9 @@ Também: o `blkcmp` a 0 de 0 elegíveis prova compilação e conservação, não
 
 ### 10.5 Desenho do T4.2 (codador, sobre `2d770fe`; sem código, nada compilado nem executado)
 
+**Revisado sobre `f2d6e11`: pode ir para código com os ajustes obrigatórios de 10.5.13.** Essa seção decide os quatro
+pontos de 10.5.12 e as três perguntas de 10.5.11; prevalece sobre as propostas e conclusões incompatíveis abaixo.
+
 Graus como em `AGENTS.md` 5: **verificado** = lido no código (`arquivo:linha`, números de hoje; caminhos relativos a `src/video_core/`); **hipótese** = não
 demonstrado. Nada foi executado e nada foi medido. O que depende de o hardware executar fora de ordem é sempre hipótese: a especificação do Vulkan diz
 onde falta dependência, não o que o driver faz.
@@ -993,3 +996,116 @@ Cada mutação é um `sed` sobre uma **cópia** do header no scratchpad, compila
    de `Ordenado`, o caso é tautológico. Proposta: a previsão sai da classificação por padrão da tabela de 10.5.4,
    escrita à parte. Ou o caso afirma só propriedades: nenhum par nos padrões protegidos, e os pares nos padrões
    desprotegidos aparecem.
+
+#### 10.5.13 Revisão 2 (revisor, sobre `f2d6e11`; decisões para implementação)
+
+**Veredito: desenho aprovado com os ajustes obrigatórios abaixo, a incorporar no código e na documentação da entrega.**
+Não precisa de outra rodada de desenho para esses ajustes; uma mudança de mecanismo ou ampliação de escopo volta ao
+desenho. A aprovação é do desenho, não da correção da GPU: nenhuma reprodução, compilação, mutação ou medição foi
+executada nesta revisão. H1/H2a/H2b/H3 não são consertadas pelo T4.2. Contratos responsáveis: memória e sincronização
+(`architecture-plan.md` 2.2; `gpu-contract-inventory.md` 2, consumidor C16).
+
+**Decisões dos quatro pontos do planejador (10.5.12):**
+
+1. **Aceita a ressalva de thread.** A retirada incondicional da variante de H2a na mesma submissão fica **retirada**.
+   No roteiro com um único produtor D, o `Flush` fecha a escrita antes do reset e o próximo upload é de submissão
+   posterior. Isso é uma conclusão **condicional**, não uma prova para todas as threads reais. Verificado:
+   `gpu.cpp:372-393` registra a ação; sem fences executa `Composite` na requisição, com fences o executa no callback;
+   `host1x/syncpoint_manager.cpp:13-24` também pode executar a ação imediatamente no registro e `:76-87` executa ações
+   na thread que incrementa. `gpu_thread.cpp:81-82` encaminha `TickWork` para a trás com split, mas não encaminha esses
+   callbacks de volta para ela. O decodificador também incrementa (`core/hle/service/am/service/native_video_decoder.cpp:129,604`).
+   Falta provar quais produtores podem satisfazer as fences de um `Composite` e a exclusão com quem grava. Registre
+   como item aberto próprio: **possível corrida do scheduler/Composite, sem reprodução e sem conserto neste item**.
+   A variante na mesma submissão permanece hipótese dependente dessa investigação; não ganha `[!shouldfail]` nem
+   roteiro de concorrência inventado no harness de uma thread. A versão posterior de H2a continua testável no modelo.
+2. **Aceito build e A/B por tocar caminho sempre ligado.** Comparar o pai imediato da extração com a extração, mesma
+   configuração e cena, `Release`, estatísticas nos dois braços e janela de `AGENTS.md` 7. Uma rodada por braço é
+   triagem do tempo da trás por draw, não prova de ausência de custo. Repetir alternando se houver resultado acima do
+   ruído, inesperado ou decisão sobre regressão; aplicar os orçamentos do projeto. Sem build do usuário e medição,
+   a entrega é "harness validado; adaptador/custo pendentes", não "sem mudança comprovada". Enumerar os arquivos
+   efetivamente tocados que não compilam na nuvem, inclusive `vk_scheduler.cpp`/`vk_master_semaphore.cpp` se afetados.
+3. **Escolhida a emissão compartilhada, não apenas tabelas duplicadas.** Extrair também a receita mínima que emite
+   A → cópia → B, condicionada a `barrier`, e o ramo reordenado sem essas barreiras, para código usado pela produção
+   e pelo sink de teste. A presença e a posição da barreira final antes do `End`, e a ordem `[upload, principal]`
+   entregue à submissão, devem igualmente sair de pequenas receitas compartilhadas com os respectivos chamadores.
+   Não é necessário extrair o scheduler nem implementar Vulkan no harness. As receitas podem ser templates com
+   callbacks finos; o teste registra as operações e as traduz para o modelo. `static_assert` continua útil para a
+   tradução de máscaras, mas não prova presença, chamada nem posição. Esperados dos traces são literais escritos
+   à parte; não são gerados pela própria receita. Remover A ou a barreira final **da receita chamada em produção**
+   deve derrubar um caso normal identificado. Alteração só de uma tabela do detector é mutação **do modelo** e
+   não satisfaz esse requisito. O encaminhamento das receitas às APIs Vulkan e o agendamento real seguem só lidos
+   e compilados pelo usuário. Preservar retornos por handles nulos, `barrier=false`, contexto fora de render pass
+   apenas no ramo original, capturas/lifetimes, offsets de staging, diagnóstico e estatísticas nos mesmos pontos;
+   não acrescentar barreiras ou corrigir os defeitos durante a extração.
+4. **Aceita a exigência de previsão independente para o caso 28, com escopo limitado.** Gerar famílias conhecidas
+   dos casos dirigidos, com faixas, payloads e pontos de `Flush`/conclusão/reset variados. Cada família tem seus
+   pares esperados enumerados por identidade de acesso, à parte do detector, sem chamar `Ordenado`, seu grafo ou
+   sua busca de caminhos. Não classificar só pelo nome da família: a montagem precisa garantir as pré-condições,
+   incluindo ausência de barreiras intervenientes. Comparar conjuntos exatos, com cardinalidade e identidades.
+   Não aprovar uma sequência arbitrária cujo esperado seja uma cópia do algoritmo sob teste. Bytes/leituras usam
+   um oráculo independente de ordem do programa; nos cenários com corrida, a execução serial do modelo não é
+   prova de comportamento da GPU. Manter a falha de H1 nos casos dirigidos, sem excluir divergências desconhecidas
+   do aleatório por uma consulta ao próprio detector.
+
+**Respostas às três perguntas do codador (10.5.11):**
+
+1. **Regra do Vulkan, não a simplificação proposta.** A interseção exigida é entre conjuntos de operações nos
+   escopos de sincronização, não apenas o `AND` dos bits de estágio. O detector deve distinguir dependência de
+   execução e de memória: WAR precisa de execução; RAW e WAW precisam também de disponibilidade/visibilidade,
+   com acessos cobertos na origem e no destino. Em cadeias, verificar os escopos das operações e os acessos das
+   extremidades; não exigir coincidência de acessos em cada elo como se fossem bits de estágio. Respeitar posição
+   na fila, expansão de `ALL_COMMANDS`/`ALL_GRAPHICS`, significado de `MEMORY_READ`/`MEMORY_WRITE` e escopo de
+   recurso/faixa das barreiras. Uma barreira de imagem não torna automaticamente disponíveis os writes de um
+   buffer. O predicado da tabela 10.5.4 é aplicável só quando esses requisitos estão satisfeitos.
+   O harness pode suportar apenas o subconjunto usado pelos casos, com entrada não suportada rejeitada
+   explicitamente; não a aceitar como "ordenada". Adicionar autotestes normativos: cadeia com interseção de
+   operações válida e inválida; mesmo estágio com acessos insuficientes (RAW/WAW continuam acusados); WAR com
+   dependência apenas de execução; recurso/faixa independente; ausência de ordenação entre dois uploads apenas
+   pela barreira posterior a ambos. Os casos 26/27 sozinhos não bastam. Fonte consultada nesta revisão:
+   [Vulkan, execution dependency chains](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/chapters/synchronization.adoc#synchronization-dependencies-chains)
+   e a seção `synchronization-dependencies-memory` no mesmo arquivo. TSan não substituiria essa verificação.
+2. **Não exigir um caso próprio de `ObtainBuffer` neste T4.2.** H1-a pelo inline já cobre o mecanismo comum de
+   inversão; H1-b fica como variante **lida, sem cobertura executada do cliente**, incluindo a chamada real de
+   DMA em `vk_rasterizer.cpp:1392-1410`. Não modelar `MarkAsWritten` nem a coerência inteira para inflar a cobertura.
+   Uma garantia futura para os clientes de `ObtainCPUBuffer` exige item e casos próprios; o T4.2 não a fornece.
+3. **A premissa de thread não autoriza retirar a variante.** Vale a decisão 1 acima: conclusão posterior apenas
+   sob produtor único, variante na mesma submissão ainda hipótese e investigação de ownership em item aberto.
+   Não precisa solucionar a corrida hipotética para implementar o harness com seu limite declarado.
+
+**Outros ajustes obrigatórios encontrados na revisão:**
+
+- **Preparação e alcance do inline.** Os casos 6/8/18/20 reproduzem partes da montagem; não executam o
+  `CreateBuffer`, `JoinOverlap`, `SynchronizeBuffer` nem o filtro público de `InlineMemory` completos. Nomear essas
+  partes como preparação/modelo, não fluxo real coberto. Verificado: o primeiro inline subtrai a faixa GPU-modificada
+  (`buffer_cache.h:2128`), mas o segundo `InlineMemory` público só entra se sua página ainda tiver bytes
+  GPU-modificados (`:2108-2111`). Para H1-a/duas chamadas, fixar R como subfaixa da página e manter uma faixa vizinha
+  GPU-modificada fora de R; registrar essas pré-condições no irmão. Em H3 de chamada única, o roteiro de `Sync`
+  precisa entregar cópias CPU-sujas que de fato sobrepõem o payload **depois** da subtração, sem uma criação/junção
+  de buffer que marque o destino. Não basta programar duas respostas `stream=true`. Usar payloads distintos quando
+  o teste compara bytes. Manter controle H1 sem depender da ocupação: total de várias cópias `> region_size`,
+  depois payload pequeno `<= region_size`, no mesmo buffer existente e sem marca entre eles. Ocupado → livre é
+  alternativa roteirizada, de frequência desconhecida; retirar "mais provável" sem medição. O limiar Windows sem
+  depurador é 16 MiB (`256 MiB / 16`), não o valor aproximado de 8 MiB do relato inicial.
+- **Conclusão e ticks.** O passo 6 de 10.5.3 é possibilidade, não ação automática: `ResourcePool::Commit` só chama
+  `Refresh` quando não encontra recurso livre (`vk_resource_pool.cpp:34-37`). O roteiro deve declarar observação
+  possível da conclusão de t, mantendo t+1 pendente, sem afirmar uma frequência. `Complete(n)` só é permitido para
+  submissão já enviada, é monotônico, e prova conclusão de seus acessos e dos anteriores; não conclui submissão
+  aberta nem cria espera pelo tick anterior. Testar antes/no limite/depois do tick e impedir reset manual oculto.
+- **Tamanho zero (caso 22).** T-4 de `UsageTracker` permanece. Remover a afirmação de que uma região de cópia vazia
+  é uma operação Vulkan válida: [VUID-VkBufferCopy-size-01988](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/chapters/commonvalidity/buffer_copy_common.adoc)
+  exige `size > 0`. Testar marca/consulta de tamanho zero e a decisão de permissão separadamente; uma tentativa de
+  cópia vazia no modelo deve ser identificada como entrada inválida, sem consertar produção neste item. Preservar
+  a semântica atual do wrapper: `MarkUsage(…, 0)` ainda atualiza `last_usage_tick` (`vk_buffer_cache.cpp:125-128`).
+- **Sensibilidade e tags.** Irmãos S afirmam também a presença e a identidade do defeito esperado (par específico
+  ou inversão), com asserts normais; T tem somente a asserção normativa que deve falhar. Nas mutações, executar e
+  relatar os casos alvo individualmente: falha global por outro `[!shouldfail]` que passou não conta. A mutação B
+  com destino incluindo `TRANSFER` deve eliminar o par de H2b e provocar o `XPASS` de 16; 15 é irmão **sem tag**,
+  não um segundo caso de falha esperada. Não prometer que ela conserta H3 ou todo o mecanismo. Recontar os casos
+  após os autotestes adicionais; 28/5 são estimativa anterior, não critério fixo de aceite.
+
+**Critério para a próxima entrega:** receitas usadas em produção e no harness, traces esperados independentes,
+detector com os autotestes acima, casos e mutações identificados, tags verificadas individualmente, nenhum conserto
+de H1/H2/H3, nenhuma alteração do contrato do `UsageTracker`. Rodar o harness próprio em `-O2` e ASan+UBSan com as
+ordens/sementes de 10.5.8; rodar o `list-diag-harness` pelos chamadores/diagnóstico afetados. Relatar contagens reais,
+mutações que compilaram, limites só lidos e o build/A-B pendentes. Depois: revisão do diff e validação do usuário;
+se os defeitos se confirmarem, desenho de conserto próprio antes da L4.
