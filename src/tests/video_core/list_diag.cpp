@@ -1061,15 +1061,29 @@ TEST_CASE("list diag: with the part blk off, the application only retires notice
 // =============================================================================================
 // Off: nothing changes. On: the production wrappers.
 
+// The environment of a test: a map, never the real one.
+inline EnvReader EnvOf(std::map<std::string, std::string> vars) {
+    auto shared = std::make_shared<std::map<std::string, std::string>>(std::move(vars));
+    return [shared](const char* name) -> const char* {
+        const auto it = shared->find(name);
+        return it == shared->end() ? nullptr : it->second.c_str();
+    };
+}
+
 TEST_CASE("list diag: the flag parser", "[list-diag]") {
-    CHECK(ParseParts(nullptr) == 0);
-    CHECK(ParseParts("") == 0);
-    CHECK(ParseParts("0") == 0);
-    CHECK(ParseParts("1") == (PartPop | PartBlk | PartList));
-    CHECK(ParseParts("pop") == PartPop);
-    CHECK(ParseParts("pop,blk") == (PartPop | PartBlk));
-    CHECK(ParseParts("blk,list") == (PartBlk | PartList));
-    CHECK(ParseParts("popular") == 0); // a prefix is not a part
+    const auto parts = [](const char* value) {
+        return value == nullptr ? ResolveConfig(EnvOf({})).parts : ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", value}})).parts;
+    };
+    CHECK(parts(nullptr) == 0);
+    CHECK(parts("0") == 0);
+    CHECK(parts("1") == (PartPop | PartBlk | PartList));
+    CHECK(parts("pop") == PartPop);
+    CHECK(parts("pop,blk") == (PartPop | PartBlk));
+    CHECK(parts("blk,list") == (PartBlk | PartList));
+    CHECK(parts("blk,blk") == PartBlk); // a duplicate is accepted
+    // A prefix is not a part, and nothing unknown is silently dropped: it is an error and turns the diagnostic off.
+    CHECK(parts("popular") == 0);
+    CHECK(!ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "popular"}})).Valid());
 }
 
 // The log the session tests capture (a plain function: the sink is a function pointer).
@@ -1102,12 +1116,9 @@ struct SessionGuard {
 };
 
 inline Config TestConfig(u32 parts, u64 sample_n = 1) {
-    Config config;
-    config.announce = &LegacyAnnounce;
+    Config config = ResolveConfig(EnvOf({}));
     config.parts = parts;
-    config.sample = ParseSampleConfig(nullptr, nullptr);
-    config.sample.n = sample_n;
-    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, nullptr, nullptr, nullptr, nullptr, nullptr);
+    config.sample_n.value = sample_n;
     config.merge_on = true;
     return config;
 }
@@ -2225,20 +2236,29 @@ TEST_CASE("T3a.1 [12]: one clock read per Register", "[list-diag][t3a1]") {
 
 TEST_CASE("T3a.1 [14]: the sample size and the seed", "[list-diag][t3a1]") {
     using namespace VideoCommon::ListDiag;
-    CHECK(ParseSampleConfig(nullptr, nullptr).n == 8);
-    CHECK(ParseSampleConfig("1", nullptr).n == 1);
-    CHECK(ParseSampleConfig("64", nullptr).n == 64);
-    CHECK(ParseSampleConfig("0x10", nullptr).n == 16);
+    const auto sample = [](const char* n, const char* seed) {
+        std::map<std::string, std::string> vars{{"EDEN_LIST_DIAG", "pop"}};
+        if (n != nullptr) vars["EDEN_LIST_DIAG_SAMPLE"] = n;
+        if (seed != nullptr) vars["EDEN_LIST_DIAG_SEED"] = seed;
+        return ResolveConfig(EnvOf(vars));
+    };
+    CHECK(sample(nullptr, nullptr).sample_n.value == 8);
+    CHECK(!sample(nullptr, nullptr).sample_n.from_env);
+    CHECK(sample("1", nullptr).sample_n.value == 1);
+    CHECK(sample("64", nullptr).sample_n.value == 64);
+    CHECK(sample("0x10", nullptr).sample_n.value == 16);
+    CHECK(sample("1", nullptr).sample_n.from_env);
+    // An invalid value is an ERROR that turns the diagnostic off; it is no longer replaced by the default in silence.
     for (const char* bad : {"0", "abc", "-3", "", "4x", "99999999999"}) {
-        const auto c = ParseSampleConfig(bad, nullptr);
+        const auto c = sample(bad, nullptr);
         INFO(bad);
-        CHECK(c.n == 8);
-        CHECK(c.n_invalid);
+        CHECK(!c.Valid());
+        CHECK(c.parts == 0);
     }
-    CHECK(ParseSampleConfig(nullptr, "42").seed == 42);
-    CHECK(ParseSampleConfig(nullptr, "0xff").seed == 255);
-    CHECK(ParseSampleConfig(nullptr, "zz").seed_invalid);
-    CHECK(ParseSampleConfig(nullptr, "zz").seed == 1);
+    CHECK(sample(nullptr, "42").sample_seed.value == 42);
+    CHECK(sample(nullptr, "0xff").sample_seed.value == 255);
+    CHECK(!sample(nullptr, "zz").Valid());
+    CHECK(sample(nullptr, "zz").parts == 0);
 }
 
 TEST_CASE("T3a.1 [15]: one predicate, over the 4 KiB page, whatever the core or the hook", "[list-diag][t3a1]") {
@@ -2728,27 +2748,40 @@ TEST_CASE("blkcmp [7]: nothing without blk or with blkcmp off, and the other cou
 
 TEST_CASE("blkcmp [8]: the part, its configuration and the thread mark", "[list-diag][blkcmp]") {
     using namespace VideoCommon::ListDiag;
-    CHECK((ParseParts("blkcmp") & PartBlkcmp) != 0);
-    CHECK((ParseParts("pop,blk,blkcmp") & (PartPop | PartBlk | PartBlkcmp)) == (PartPop | PartBlk | PartBlkcmp));
-    CHECK((ParseParts("1") & PartBlkcmp) == 0); // never in "1": it perturbs
-    const auto d = ParseBlkcmpConfig(1, nullptr, nullptr, nullptr, nullptr, nullptr);
-    CHECK(d.odds == 4);
-    CHECK(d.rate == 5);
-    CHECK(d.burst == 5);
-    CHECK(d.max_bytes == 4096);
-    CHECK(d.invalid.empty());
-    CHECK(d.seed == Proto::SplitMix64(1 ^ 0x626c6b636d70ull)); // derived from the sample seed
-    CHECK(ParseBlkcmpConfig(2, nullptr, nullptr, nullptr, nullptr, nullptr).seed != d.seed);
-    const auto over = ParseBlkcmpConfig(1, "99", "2", "10", "3", "1024");
-    CHECK(over.seed == 99);
-    CHECK(over.odds == 2);
-    CHECK(over.rate == 10);
-    CHECK(over.burst == 3);
-    CHECK(over.max_bytes == 1024);
-    const auto bad = ParseBlkcmpConfig(1, "x", "0", "-1", "", "9999999999");
-    CHECK(bad.odds == 4);
-    CHECK(bad.max_bytes == 4096);
-    CHECK(bad.invalid == "SEED,ODDS,BUDGET,BURST,MAXBYTES");
+    const auto resolve = [](std::map<std::string, std::string> vars) { return ResolveConfig(EnvOf(std::move(vars))); };
+    CHECK((resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}}).parts & PartBlkcmp) != 0);
+    CHECK((resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}}).parts & (PartPop | PartBlk | PartBlkcmp)) == (PartPop | PartBlk | PartBlkcmp));
+    CHECK((resolve({{"EDEN_LIST_DIAG", "1"}}).parts & PartBlkcmp) == 0); // never in "1": it perturbs
+    CHECK(!resolve({{"EDEN_LIST_DIAG", "blkcmp"}}).Valid());            // blkcmp without blk is an error, no longer "IGNORADO"
+    const auto d = resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}});
+    CHECK(d.blkcmp_odds.value == 4);
+    CHECK(d.blkcmp_rate.value == 5);
+    CHECK(d.blkcmp_burst.value == 5);
+    CHECK(d.blkcmp_max_bytes.value == 4096);
+    CHECK(d.Valid());
+    CHECK(d.blkcmp_seed.value == Proto::SplitMix64(1 ^ 0x626c6b636d70ull)); // derived from the sample seed
+    CHECK(ConfigSplitMix64(12345) == Proto::SplitMix64(12345));             // the resolver's copy is the protocol's function
+    CHECK(resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"}, {"EDEN_LIST_DIAG_SEED", "2"}}).blkcmp_seed.value != d.blkcmp_seed.value);
+    const auto over = resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"},
+                               {"EDEN_LIST_DIAG_BLKCMP_SEED", "99"},
+                               {"EDEN_LIST_DIAG_BLKCMP_ODDS", "2"},
+                               {"EDEN_LIST_DIAG_BLKCMP_BUDGET", "10"},
+                               {"EDEN_LIST_DIAG_BLKCMP_BURST", "3"},
+                               {"EDEN_LIST_DIAG_BLKCMP_MAXBYTES", "1024"}});
+    CHECK(over.Valid());
+    CHECK(over.blkcmp_seed.value == 99);
+    CHECK(over.blkcmp_odds.value == 2);
+    CHECK(over.blkcmp_rate.value == 10);
+    CHECK(over.blkcmp_burst.value == 3);
+    CHECK(over.blkcmp_max_bytes.value == 1024);
+    const auto bad = resolve({{"EDEN_LIST_DIAG", "pop,blk,blkcmp"},
+                              {"EDEN_LIST_DIAG_BLKCMP_SEED", "x"},
+                              {"EDEN_LIST_DIAG_BLKCMP_ODDS", "0"},
+                              {"EDEN_LIST_DIAG_BLKCMP_BUDGET", "-1"},
+                              {"EDEN_LIST_DIAG_BLKCMP_BURST", ""},
+                              {"EDEN_LIST_DIAG_BLKCMP_MAXBYTES", "9999999999"}});
+    CHECK(bad.errors.size() == 5); // all five, at once
+    CHECK(bad.parts == 0);         // and none of them is replaced by the default in silence
     // The mark: unmarked is other/unknown, never the front.
     CHECK(t_role == ThreadRole::Unknown);
     BlkcmpFx b;

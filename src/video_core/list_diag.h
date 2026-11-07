@@ -32,40 +32,12 @@
 
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
+#include "video_core/list_diag/config.h"
 #include "video_core/list_diag/protocol.h"
 
 namespace VideoCommon::ListDiag {
 
-enum Part : u32 {
-    PartPop = 1,  ///< Problem A: the pop window
-    PartBlk = 2,  ///< Problem B: 64-byte blocks
-    PartList = 4, ///< Command list entries (T3b, not implemented yet)
-    PartBlkcmp = 8, ///< T3a.2: the old bytes of the GPU against the upload payload (needs blk; never in "1")
-};
-
-/// EDEN_LIST_DIAG: absent, empty or "0": nothing. "1": every part. Otherwise a list separated by
-/// commas of `pop`, `blk` and `list`.
-inline u32 ParseParts(const char* value) {
-    if (value == nullptr || value[0] == '\0' || (value[0] == '0' && value[1] == '\0')) {
-        return 0;
-    }
-    if (value[0] == '1' && value[1] == '\0') {
-        return PartPop | PartBlk | PartList;
-    }
-    u32 parts = 0;
-    const char* p = value;
-    while (*p != '\0') {
-        const char* end = std::strchr(p, ',');
-        const size_t length = end != nullptr ? static_cast<size_t>(end - p) : std::strlen(p);
-        if (length == 3 && std::strncmp(p, "pop", 3) == 0) parts |= PartPop;
-        if (length == 3 && std::strncmp(p, "blk", 3) == 0) parts |= PartBlk;
-        if (length == 4 && std::strncmp(p, "list", 4) == 0) parts |= PartList;
-        if (length == 6 && std::strncmp(p, "blkcmp", 6) == 0) parts |= PartBlkcmp;
-        if (end == nullptr) break;
-        p = end + 1;
-    }
-    return parts;
-}
+using Impl = Protocol<Core::Hardware::NUM_CPU_CORES, ProdHooks>;
 
 /// The hot flag: the parts of the OPEN session (set by BeginSession, zeroed by the first step of EndSession). Never read from the
 /// environment here: the configuration is a snapshot per session (12.2).
@@ -83,92 +55,6 @@ inline std::atomic<bool> g_bound_possible{false};
 /// For the hooks that can be reached by a thread-local binding of a session that is over.
 [[nodiscard]] inline bool BindingPossible() {
     return g_parts.load(std::memory_order_relaxed) != 0 || g_bound_possible.load(std::memory_order_relaxed);
-}
-
-/// EDEN_LIST_DIAG_SAMPLE (one page of every N, default 8, 1 = all) and EDEN_LIST_DIAG_SEED (decimal or
-/// 0x..., default 1): read once, fixed for the session, printed in the "ligado" line and the summary
-/// (docs/list-diag-design.md, 3.7.1). An invalid value falls back to the default and the line says so.
-struct SampleConfig {
-    u64 n = 8;
-    u64 seed = 1;
-    bool n_invalid = false;
-    bool seed_invalid = false;
-    std::string n_text;
-    std::string seed_text;
-};
-
-inline SampleConfig ParseSampleConfig(const char* sample, const char* seed) {
-    SampleConfig config;
-    const auto parse = [](const char* text, u64& out) {
-        if (text == nullptr || text[0] == '\0') {
-            return false;
-        }
-        char* end = nullptr;
-        const unsigned long long value = std::strtoull(text, &end, 0);
-        if (end == text || *end != '\0' || text[0] == '-') {
-            return false;
-        }
-        out = value;
-        return true;
-    };
-    if (sample != nullptr) {
-        config.n_text = sample;
-        u64 n = 0;
-        if (parse(sample, n) && n >= 1 && n <= (u64{1} << 32)) {
-            config.n = n;
-        } else {
-            config.n_invalid = true;
-        }
-    }
-    if (seed != nullptr) {
-        config.seed_text = seed;
-        u64 value = 0;
-        if (parse(seed, value)) {
-            config.seed = value;
-        } else {
-            config.seed_invalid = true;
-        }
-    }
-    return config;
-}
-
-using Impl = Protocol<Core::Hardware::NUM_CPU_CORES, ProdHooks>;
-
-/// blkcmp (docs/list-diag-design.md, 3.8.5): EDEN_LIST_DIAG_BLKCMP_SEED (default derived from the sample seed),
-/// _ODDS (1/M, default 4), _BUDGET (sustained comparisons per second, default 5), _BURST (bucket capacity,
-/// default 5), _MAXBYTES (cap of at_risk bytes per range, default 4096). Read once; an invalid value falls back
-/// to the default and the "ligado" line says so.
-struct BlkcmpConfig {
-    u64 seed = 0;
-    u64 odds = 4;
-    u64 rate = 5;
-    u64 burst = 5;
-    u64 max_bytes = 4096;
-    std::string invalid; ///< names of the variables whose value was invalid
-};
-
-inline BlkcmpConfig ParseBlkcmpConfig(u64 sample_seed, const char* seed, const char* odds, const char* rate,
-                                      const char* burst, const char* max_bytes) {
-    BlkcmpConfig config;
-    config.seed = Impl::SplitMix64(sample_seed ^ 0x626c6b636d70ull); // "blkcmp": uncorrelated with the page predicate
-    const auto parse = [&](const char* text, const char* name, u64 lo, u64 hi, u64& out) {
-        if (text == nullptr) {
-            return;
-        }
-        char* end = nullptr;
-        const unsigned long long value = text[0] != '\0' && text[0] != '-' ? std::strtoull(text, &end, 0) : 0;
-        if (text[0] == '\0' || text[0] == '-' || *end != '\0' || value < lo || value > hi) {
-            config.invalid += std::string{config.invalid.empty() ? "" : ","} + name;
-            return;
-        }
-        out = value;
-    };
-    parse(seed, "SEED", 0, ~u64{0}, config.seed);
-    parse(odds, "ODDS", 1, u64{1} << 32, config.odds);
-    parse(rate, "BUDGET", 1, 1'000'000, config.rate);
-    parse(burst, "BURST", 1, 1'000'000, config.burst);
-    parse(max_bytes, "MAXBYTES", 64, u64{1} << 24, config.max_bytes);
-    return config;
 }
 
 /// Where the log lines go: the emulator's log (list_diag.cpp), or the standard error without it.
@@ -199,23 +85,16 @@ struct LogLine {
 using Announcement = std::vector<LogLine>;
 
 
-/// What a session runs with: a SNAPSHOT taken by BeginSession, read by nobody else afterwards (12.2).
-struct Config {
-    u32 parts = 0;
-    SampleConfig sample;
-    BlkcmpConfig blkcmp;
-    bool merge_on = true; ///< the value the upload really uses (video_core/held_write_merge.h), handed by the caller
-    /// The lines this configuration has to announce (given the number of the session), or none. Whoever builds the Config supplies it.
-    std::function<Announcement(const Config&, u32)> announce;
-};
+/// The lines a configuration has to announce, given the number of the session.
+using AnnounceFn = Announcement (*)(const Config&, u32);
 
 enum class SessionState : u8 { Open, Closing, Closed };
 
 /// One game. Heap, never freed.
 struct Session {
-    Session(u32 serial_, Config config_) : serial{serial_}, config{std::move(config_)} {
-        if (config.announce) {
-            pending = config.announce(config, serial);
+    Session(u32 serial_, Config config_, AnnounceFn announce) : serial{serial_}, config{std::move(config_)} {
+        if (announce != nullptr) {
+            pending = announce(config, serial);
         }
         if (config.parts != 0) {
             impl = std::make_unique<Impl>();
@@ -223,13 +102,13 @@ struct Session {
             impl->pop_on = (parts & PartPop) != 0;
             impl->blk_on = (parts & PartBlk) != 0;
             impl->blkcmp_on = (parts & PartBlkcmp) != 0 && (parts & PartBlk) != 0;
-            impl->blkcmp_seed = config.blkcmp.seed;
-            impl->blkcmp_odds = config.blkcmp.odds;
-            impl->blkcmp_rate = config.blkcmp.rate;
-            impl->blkcmp_burst = config.blkcmp.burst;
-            impl->blkcmp_max_bytes = config.blkcmp.max_bytes;
-            impl->sample_n = config.sample.n;
-            impl->sample_seed = config.sample.seed;
+            impl->blkcmp_seed = config.blkcmp_seed.value;
+            impl->blkcmp_odds = config.blkcmp_odds.value;
+            impl->blkcmp_rate = config.blkcmp_rate.value;
+            impl->blkcmp_burst = config.blkcmp_burst.value;
+            impl->blkcmp_max_bytes = config.blkcmp_max_bytes.value;
+            impl->sample_n = config.sample_n.value;
+            impl->sample_seed = config.sample_seed.value;
             impl->merge_on = config.merge_on;
             impl->session_tag = this;
         }
@@ -264,12 +143,16 @@ inline std::atomic<Session*> g_active{nullptr};
 enum class BeginStatus : u8 { Ok, AlreadyActive };
 
 /// Builds and publishes a new session. It does not write any log line. Refuses (and changes nothing) if a session is open.
-inline BeginStatus BeginSession(Config config) {
+inline Announcement AnnounceConfig(const Config& config, u32 serial);
+
+/// Builds and publishes a new session from an already resolved configuration. `announce` makes its announcement (the default is
+/// AnnounceConfig). It does not write any log line. Refuses (and changes nothing) if a session is open.
+inline BeginStatus BeginSession(Config config, AnnounceFn announce = &AnnounceConfig) {
     std::lock_guard lock{g_control};
     if (g_active.load(std::memory_order_acquire) != nullptr) {
         return BeginStatus::AlreadyActive;
     }
-    auto* session = new Session(static_cast<u32>(Sessions().size()) + 1, std::move(config));
+    auto* session = new Session(static_cast<u32>(Sessions().size()) + 1, std::move(config), announce);
     Sessions().push_back(session);
     InstallLogSink(); // always: an error of configuration has a line to leave in a session that has no state
     if (session->impl) {
@@ -571,59 +454,71 @@ inline std::string PartsText(u32 parts) {
     return text;
 }
 
-/// The "ligado" line of a configuration (Info), or nothing when the diagnostic is off.
-inline Announcement LegacyAnnounce(const Config& config, u32 serial) {
-    if (config.parts == 0) {
-        return {};
-    }
-    char sample[256];
-    std::snprintf(sample, sizeof(sample), "; amostra=1/%llu de paginas de 4 KiB (semente=0x%llx, hash=splitmix64)%s%s",
-                  static_cast<unsigned long long>(config.sample.n),
-                  static_cast<unsigned long long>(config.sample.seed),
-                  config.sample.n_invalid ? (" [EDEN_LIST_DIAG_SAMPLE='" + config.sample.n_text + "' invalido: padrao 8]").c_str() : "",
-                  config.sample.seed_invalid ? (" [EDEN_LIST_DIAG_SEED='" + config.sample.seed_text + "' invalido: padrao 1]").c_str() : "");
-    std::string blkcmp;
-    if ((config.parts & PartBlkcmp) != 0) {
-        if ((config.parts & PartBlk) == 0) {
-            blkcmp = "; blkcmp IGNORADO: exige blk";
-        } else {
-            blkcmp = "; blkcmp: sorteio 1/" + std::to_string(config.blkcmp.odds) + " das faixas afirmadas com at_risk>0 (semente=0x" +
-                     [&] {
-                         char b[24];
-                         std::snprintf(b, sizeof(b), "%llx", static_cast<unsigned long long>(config.blkcmp.seed));
-                         return std::string{b};
-                     }() +
-                     "), balde " + std::to_string(config.blkcmp.rate) + "/s sustentado e rajada de " +
-                     std::to_string(config.blkcmp.burst) + ", teto " + std::to_string(config.blkcmp.max_bytes) +
-                     " B at_risk por faixa; versao sincrona: um Finish por comparacao, sob o buffer_cache.mutex" +
-                     (config.blkcmp.invalid.empty() ? "" : " [invalido, padrao usado: " + config.blkcmp.invalid + "]");
+/// "default" or "EDEN_X=value" for the printed line.
+inline std::string Origin(const Field& field, const char* variable) {
+    return field.from_env ? std::string{variable} + "=" + std::to_string(field.value) : std::string{"padrao"};
+}
+inline std::string Hex(u64 value) {
+    char b[24];
+    std::snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(value));
+    return b;
+}
+
+/// What a configuration announces (12.2): the ERROR (every problem, "diagnostico NAO ligado"), the explicit off, the ignored variables,
+/// or the "ligado" line with everything that was applied and where each value came from. Nothing when the diagnostic is absent.
+inline Announcement AnnounceConfig(const Config& config, u32 serial) {
+    if (!config.errors.empty()) {
+        std::string text = "[ListDiag] ERRO de configuracao (sessao " + std::to_string(serial) + "):";
+        for (size_t i = 0; i < config.errors.size(); ++i) {
+            text += (i == 0 ? " " : "; ") + config.errors[i];
         }
+        text += " -> diagnostico NAO ligado";
+        return {{Level::Error, std::move(text)}};
     }
-    return {{Level::Info,
-             "[ListDiag] ligado: sessao=" + std::to_string(serial) + " partes=" + PartsText(config.parts) +
-                 ((config.parts & PartList) != 0 ? " (list: T3b, ainda nao implementada)" : "") + sample + blkcmp +
-                 "; merge=" + (config.merge_on ? "1" : "0") +
-                 "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)"}};
+    if (config.explicit_off) {
+        return {{Level::Info, "[ListDiag] desligado: EDEN_LIST_DIAG=0 (sessao " + std::to_string(serial) + ")"}};
+    }
+    if (config.parts == 0) {
+        if (config.ignored.empty()) {
+            return {};
+        }
+        std::string text = "[ListDiag] variaveis ignoradas porque o diagnostico esta desligado:";
+        for (const std::string& name : config.ignored) {
+            text += " " + name;
+        }
+        return {{Level::Warning, std::move(text)}};
+    }
+    std::string text = "[ListDiag] ligado: sessao=" + std::to_string(serial) + " partes=" + PartsText(config.parts);
+    if ((config.parts & PartList) != 0) {
+        text += " (list: T3b, ainda nao implementada, sem efeito)";
+    }
+    text += "; amostra=1/" + std::to_string(config.sample_n.value) + " de paginas de 4 KiB (" + Origin(config.sample_n, "EDEN_LIST_DIAG_SAMPLE") +
+            "), semente=" + Hex(config.sample_seed.value) + " (" + Origin(config.sample_seed, "EDEN_LIST_DIAG_SEED") + "), hash=splitmix64";
+    if ((config.parts & PartBlkcmp) != 0) {
+        text += "; blkcmp: sorteio 1/" + std::to_string(config.blkcmp_odds.value) + " (" + Origin(config.blkcmp_odds, "EDEN_LIST_DIAG_BLKCMP_ODDS") +
+                ") das faixas afirmadas com at_risk>0, semente=" + Hex(config.blkcmp_seed.value) + " (" +
+                (config.blkcmp_seed.from_env ? "EDEN_LIST_DIAG_BLKCMP_SEED=" + std::to_string(config.blkcmp_seed.value) : std::string{"derivada da semente da amostra"}) +
+                "), balde " + std::to_string(config.blkcmp_rate.value) + "/s (" + Origin(config.blkcmp_rate, "EDEN_LIST_DIAG_BLKCMP_BUDGET") +
+                ") e rajada de " + std::to_string(config.blkcmp_burst.value) + " (" + Origin(config.blkcmp_burst, "EDEN_LIST_DIAG_BLKCMP_BURST") +
+                "), teto " + std::to_string(config.blkcmp_max_bytes.value) + " B at_risk por faixa (" +
+                Origin(config.blkcmp_max_bytes, "EDEN_LIST_DIAG_BLKCMP_MAXBYTES") +
+                "); versao sincrona: um Finish por comparacao, sob o buffer_cache.mutex";
+    }
+    text += "; merge=" + std::string{config.merge_on ? "1" : "0"};
+    if (!config.grain.empty()) {
+        text += "; held_write_grain=" + config.grain;
+    }
+    text += "; livro-razao " + std::to_string(kLedgerSlotsPerCore) + " registros por nucleo, expiracao " +
+            std::to_string(kLedgerExpiryUs / 1'000'000) + " s; log: os " + std::to_string(kLogFirst) + " primeiros de cada tipo, depois 1 em " +
+            std::to_string(kLogEvery) + ", no maximo " + std::to_string(kLogMax) +
+            "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)";
+    return {{Level::Info, std::move(text)}};
 }
 
-/// The Config the environment gives today (the strict resolver of 12.2 replaces this).
-inline Config LegacyConfigFromEnvironment(const std::function<const char*(const char*)>& env, bool merge_on) {
-    Config config;
-    config.parts = ParseParts(env("EDEN_LIST_DIAG"));
-    config.sample = ParseSampleConfig(env("EDEN_LIST_DIAG_SAMPLE"), env("EDEN_LIST_DIAG_SEED"));
-    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, env("EDEN_LIST_DIAG_BLKCMP_SEED"), env("EDEN_LIST_DIAG_BLKCMP_ODDS"),
-                                      env("EDEN_LIST_DIAG_BLKCMP_BUDGET"), env("EDEN_LIST_DIAG_BLKCMP_BURST"),
-                                      env("EDEN_LIST_DIAG_BLKCMP_MAXBYTES"));
-    config.merge_on = merge_on;
-    config.announce = &LegacyAnnounce;
-    return config;
-}
-
-/// core.cpp: the production door of BeginSession.
-inline BeginStatus BeginSessionFromEnvironment() {
-    const char* const merge = std::getenv("EDEN_HELD_WRITE_MERGE"); // as gpu.cpp reads it (12.2: one function replaces both reads)
-    return BeginSession(LegacyConfigFromEnvironment([](const char* name) { return std::getenv(name); },
-                                                    merge == nullptr || merge[0] != '0'));
+/// core.cpp: the production door of BeginSession. `merge_on` is the value the upload uses (video_core/held_write_merge.h) and `grain` the
+/// name of the held_write_grain policy; both are per process and handed here so that the session records them and does not read them.
+inline BeginStatus BeginSessionFromEnvironment(bool merge_on, const char* grain) {
+    return BeginSession(ResolveConfig([](const char* name) { return std::getenv(name); }, merge_on, grain != nullptr ? grain : ""));
 }
 
 /// The calls that reached a session after it was closed and have not been reported yet, of EVERY retired session, each with its own

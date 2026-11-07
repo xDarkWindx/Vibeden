@@ -40,6 +40,7 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/host1x/host1x.h"
+#include "video_core/held_write_merge.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/memory_manager.h"
@@ -167,10 +168,8 @@ struct GPU::Impl {
         // the texture, buffer and shader caches on its own. Joining stays an exact union (the same
         // bytes, copied from guest memory), and within a page, so a range never spans two buffer
         // cache buffers (created on page boundaries). EDEN_HELD_WRITE_MERGE=0 turns it off.
-        static const bool merge = [] {
-            const char* const value = std::getenv("EDEN_HELD_WRITE_MERGE");
-            return value == nullptr || value[0] != '0';
-        }();
+        // One function decides it, and the diagnostic's session records the same value (video_core/held_write_merge.h).
+        const bool merge = VideoCommon::SessionHeldWriteMerge();
         if (merge && cached_writes.size() > 1) {
             std::ranges::sort(cached_writes);
             size_t out = 0;

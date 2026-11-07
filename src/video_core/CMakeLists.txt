@@ -65,6 +65,7 @@ add_library(video_core STATIC
     framebuffer_config.h
     fsr.cpp
     fsr.h
+    held_write_merge.h
     host1x/codecs/decoder.cpp
     host1x/codecs/decoder.h
     host1x/codecs/h264.cpp
@@ -107,6 +108,7 @@ add_library(video_core STATIC
     held_shape.h
     list_diag.cpp
     list_diag.h
+    list_diag/config.h
     list_diag/counters.h
     list_diag/hooks.h
     list_diag/ledger.h

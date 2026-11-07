@@ -64,6 +64,7 @@
 #include "hid_core/hid_core.h"
 #include "network/network.h"
 #include "video_core/host1x/host1x.h"
+#include "video_core/held_write_merge.h"
 #include "video_core/list_diag.h"
 #include "video_core/renderer_base.h"
 #include "video_core/video_core.h"
@@ -304,7 +305,9 @@ struct System::Impl {
     SystemResultStatus SetupForApplicationProcess(System& system, Frontend::EmuWindow& emu_window) {
         // The diagnostic session (docs/list-diag-design.md 12.1): built and published here, BEFORE any producer of this game exists
         // (the GPU, the guest cores and the services start below). It writes no log line; the announcement is GPU::Start's.
-        if (VideoCommon::ListDiag::BeginSessionFromEnvironment() == VideoCommon::ListDiag::BeginStatus::AlreadyActive) {
+        if (VideoCommon::ListDiag::BeginSessionFromEnvironment(VideoCommon::SessionHeldWriteMerge(),
+                                                               HeldWriteGrainName(SessionDirtyGrain())) ==
+            VideoCommon::ListDiag::BeginStatus::AlreadyActive) {
             LOG_ERROR(Core, "[ListDiag] a diagnostic session is already open (Load without ShutdownMainProcess): it is left as it is");
         }
         host1x_core.emplace(system);
