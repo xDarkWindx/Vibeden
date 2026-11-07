@@ -5,10 +5,17 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após aprovar `2bd7419` sobre `dfbaec8`; parecer em `9604863`.
+- Papel: revisor. Atualizado em 2026-11-07 após revisar lote 3 sobre `d64760d`; parecer em `3eb99a6`.
 
 ## 1. Estado
 
+- **Lote 3:** `a625ee8` (7.7) bloqueado: lookup no vetor do pool pela thread de fencing sem sincronização
+  comum com Request/realocação e TickFrame/erase; ref deferred e flag atômica do log não protegem esse vetor.
+  NotFound lança sem catch, não é suspensão de canal. Destino explícito sem leitura/conclusão falsa exigido;
+  inventário 7.7.3. Sem crash no jogo reproduzido. `6394ceb` (A2.1) aceito por leitura, pendente build/log/custo
+  Windows; auditoria A2.3. Checks/guard continuam desligados, sem contagem/stamps/formatação nova.
+  Reexecutado FrameStats O2: 33 casos/327 asserções; demais suítes/mutações conferidas no registro do codador.
+  Windows gates separados nos docs; nenhum jogo/MSVC/A/B nesta revisão. Histórico 16.
 - **Rumo após L4 e ideias de CPU:** revisão de `architecture-plan.md` 5.2 concluída em `637f0d8`. Direção aceita
   com ajustes, sem liberar implementação da reescrita: A3/A4 juntos num consumidor real; pacote de draw na mesma
   thread antes de concorrência; A5 e servidor completo A6 opcionais. Evidências, critérios e ordem em 5.2.1–5.2.2.
@@ -30,16 +37,18 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `l4-policy-design.md` 5.20 (R3 aprovado e marco vencido), 5.14/5.16 e 5.17 (validação Windows concluída);
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.3 e `implementation-plan-audit.md` A2.3 para lote 3.
+L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 `model-selection.md` para a sugestão de modelo/esforço.
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2 (inclui sugestão de modelo/esforço por tipo de entrega).
 
 ## 3. Próximo passo
 
-Usuário avança o `main` e enxuga os perfis do exemplo, conforme informou. Não há bloqueio restante da
-entrega L4 onda 1. O planejador segue o roteiro após L4 (5.2.2), sem reabrir R1/R2/R3 nem pedir novo
-A/B por esse ajuste de wrapper. Esta revisão não moveu o `main` nem alterou os perfis.
+Codador resolve ownership do pool e explicita falha NotFound (7.7.3), testa realocação/coleta concorrente
+e ref ausente, traz o delta de 7.7. A2.1 pode seguir separadamente para build/log/custo Windows (A2.3).
+Não promover o lote 3 inteiro com 7.7 bloqueado. Sem estatísticas, medir CSV/profiler externo nos dois
+braços; não solicitar µs/draw de BackStats desligado. L4 não é reaberta por esta revisão.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
 ## 4. Decisões que valem para as próximas revisões
