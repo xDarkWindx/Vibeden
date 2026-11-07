@@ -75,6 +75,11 @@ seções abaixo são o estado atual e apontam para ele.
   CMake: 7 arquivos, só `OUTPUT_NAME`, `.rc`, `.qrc`, `windeployqt`). **Não** o `dev` atual (4 commits sem revisão, um
   muda a compilação do Boost). Em `E:\GitRepos\Vibeden`: `git checkout fc982db`, depois `vibeden.ps1 build` e
   `deploy`. **Não usar `all`**: ele faz o fast-forward para o `dev`.
+- **Tipo de build: `Release` nos dois braços.** O exemplo do script vinha com `RelWithDebInfo` (copiado do CI do
+  fefw, `build.yml:146`), que fica fora das opções do projeto (`src/CMakeLists.txt:139-148`, só para Release) e usa os
+  padrões do CMake (`/Ob1`, link incremental): o usuário viu um exe ~30 MB maior. Corrigido em `vibeden.local.example.psd1`.
+  O usuário tem de mudar também o seu `vibeden.local.psd1` e rodar `build -Fresh`. Em aberto: o tipo de build das
+  medições antigas e do CI do Vibeden (`build.yml:146`, que ainda gera `RelWithDebInfo`).
 - Perfis: `base` no pai; `base`, `grain4` e `blkcmp4` no novo. Reiniciar o emulador entre rodadas.
 
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de

@@ -11,7 +11,11 @@
     Branch       = 'dev'
 
     BuildDir     = 'build'
-    BuildType    = 'RelWithDebInfo'
+    # Release, as Eden's docs/Build.md recommends. The project sets its MSVC flags only for Release (/GS-, and links
+    # with /INCREMENTAL:NO /OPT:REF,ICF in src/CMakeLists.txt); RelWithDebInfo keeps CMake's defaults (/Ob1, so less
+    # inlining, and an incremental link), which make a larger and slower executable. Release still writes a PDB
+    # (/DEBUG), with function names but no line numbers. Every arm of an A/B must use the same build type.
+    BuildType    = 'Release'
     Generator    = 'Ninja'
     # Name of the deployed executable, without .exe (the Pai tree gets <ExeBase>-pai.exe).
     ExeBase      = 'vibeden'
