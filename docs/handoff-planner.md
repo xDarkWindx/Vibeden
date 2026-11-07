@@ -242,6 +242,22 @@ pelos draws/s, nos mesmos relatórios alinhados.
   63 s. Não investigado, a pedido dele.
 - O título sai `semtitulo` também no Pokopia; no Bananza, que tem atualização instalada, sai certo.
 
+**Segundo PC (2026-11-07, usuário; RX 9070 XT e Ryzen 7 5800X3D; build `1c1c572`; FE, `base`, mesmo ponto):**
+
+| PC | draws/s | busy da trás | tempo por draw | FPS |
+| --- | --- | --- | --- | --- |
+| RTX 5060 Ti + 5700X (2 rodadas de ontem) | 76.464 | 82,9% | 10,85 µs | 20,46 |
+| RX 9070 XT + 5800X3D (1 rodada) | 80.373 | 83,3% | 10,36 µs | 21,49 |
+
+- Uma GPU bem mais forte rende +5%, e esses +5% batem com o tempo por draw menor da thread de trás (−4,5%, a CPU com
+  mais cache). Em regime, o quadro custa `draws por quadro × tempo por draw ÷ busy`: 3.740 × 10,36 µs ÷ 0,833 =
+  46,5 ms, ou 21,5 FPS, como medido.
+- **Leitura (medida, uma rodada no PC novo):** no FE, o limite é a thread de trás da emulação da GPU, na CPU, e não a
+  GPU. Os ~17% em que ela fica parada são espera (pela frente ou pela trava do draw; `draw lock held` ~41%), não falta de
+  trabalho.
+- Direção de desempenho: baixar o custo por draw da trás (por exemplo, Lichii #412, `future-optimizations-plan.md`
+  9) e entender a espera dos 17%. Não é item em curso.
+
 **Jogo pesado como bench (pergunta do usuário):**
 - O Pokopia fica sempre em 60 FPS: com limite de quadros, o FPS não mede custo, mas o tempo da thread de trás por draw
   mede.
