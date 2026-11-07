@@ -2,17 +2,32 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; diff do T4.3 revisto sobre `179cc38`, parecer em `cbaefbc`;
-  aviso do CI de `cdbe9e5` diagnosticado em `f708534`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; desenho L4 e diff CI Linux revistos sobre `3431e35`,
+  parecer em `fb3182f`, no `dev`.
 
 ## 1. Estado
 
-- **Aviso do CI diagnosticado (`f708534`):** execução `42391891651`, commit **`cdbe9e5` do T4.2**, não T4.3.
+- **L4 mínima aprovada com ajustes obrigatórios (`fb3182f`):** desenho `82ef726` e conferência `3431e35`;
+  contrato vigente em `l4-policy-design.md` **5.14**, evidência em `history/reviewer-2026-11.md` **9**.
+  Pode seguir para código em prompt próprio, sem nova rodada de desenho para os ajustes delimitados.
+  Máquina genérica em common; tipos/analisadores na folha `core/held_write_policy.h`; entradas/snapshot
+  em `core/policy_registry.h`, sem incluir seus consumidores. Um enum de grão, um snapshot por processo.
+  Aceitos transação por entrada, D1 estrito, grain-4 experimental, split/High fora e textos antigos mantidos
+  nos cenários compatíveis. Erro de alias separado da origem efetiva; D2 declara captura de ambas no primeiro
+  acesso a qualquer política. Exigir testes de wrappers/manager reais, duas TUs, subprocessos controlados
+  e mutações de migração; somente parser/formatador não provam integração. Só documentação nesta revisão.
+  **Codador sugerido:** Terra medium/Standard; alternativa Sonnet 5.5 medium. Escalar para Sol high/Standard
+  ou Sonnet high se persistir falha isolada sem causa; mudança de mecanismo volta ao desenho. Critérios em
+  `model-selection.md`; não houve troca/delegação automática ou benchmark novo.
+- **CI Linux: diff `ce2bac0` aprovado (`fb3182f`):** instala Git antes de checkout/Trust com `pacman -Syu`;
+  parse YAML, comparação estrutural com o pai e `bash -n` passaram. Bootstrap falha visivelmente se pacman
+  falhar. Demais passos e Windows intactos; uma execução real contendo a correção segue pendente. Evidência
+  em `history/reviewer-2026-11.md` **10**; não se alterou/disparou workflow nesta revisão.
+  Diagnóstico original (`f708534`): execução `42391891651`, commit **`cdbe9e5` do T4.2**, não T4.3.
   Linux falhou antes da compilação: `git: command not found` (127), etapa Trust anterior à instalação de Git.
-  Checkout caiu para arquivo pela API. Correção proposta: fornecer Git **antes do checkout**, depois trust/cache;
-  verificar checkout real com `.git` e execução completa. Workflow não alterado/disparado nesta revisão.
+  Checkout caiu para arquivo pela API; conferir Git/`.git`, versão gerada e Build/Package no novo CI.
   Windows compilou/empacotou com sucesso; ZIP e símbolos publicados. `YUZU_TESTS=OFF`; não é validação
-  do alvo `tests` nem do T4.3. Evidência e links em `history/reviewer-2026-11.md` **8**. Não muda o marco pendente.
+  do alvo `tests` nem do T4.3. Evidência e links da execução antiga em **8**.
 - **Diff T4.3 aprovado (`cbaefbc`), sem correção de implementação exigida:** `57dc3b1`/`482f6f6` (produção),
   `9a78d27`/`dd06272` (testes/mutações), `7dcc7d0` (docs). Parecer vigente em `t4-coherence-fix-plan.md`
   **11.7**, evidência em `history/reviewer-2026-11.md` **7**. Só documentação alterada nesta revisão.
@@ -21,7 +36,10 @@
   Harness independente: 87/87 passam, sem tags, seis execuções; todas as 39 mutações compilam e seus
   conjuntos de falhas coincidem com o relatório. Três sondagens extras separam M1 de M2 sem guardas da nova
   marca. Corrigido texto de H2c: um par sem dependência por cenário em dois casos, não dois pares por cenário.
-  **Não conclui o marco:** faltam Windows/testes e A/B FE+Bananza; `main` não foi movido.
+  **Estado posterior recebido (`ace0516`): marco T4.3 vencido**, conforme o planejador. MSVC/tests em
+  `61c20f6`: 87 casos/6131 asserções passam; ajuste de captura no teste, produção igual. A/B FE+Bananza
+  alternado recebido como válido/sem regressão demonstrada. Logs Windows/A-B não reanalisados nesta revisão;
+  registro em `history/planner-2026-11.md`. `main` já avançou naquele marco, não foi movido nesta sessão.
 - **Orientação de modelos incorporada (`0599690`):** `model-selection.md` guarda configuração do usuário,
   benchmarks datados/fontes e critérios. Após revisar o desenho, sugerir modelo/esforço com motivo e condição
   de escalada; o planejador inclui no prompt. Sem troca automática nem novo gate. Exceção documental de nomes
@@ -60,10 +78,9 @@
   **R1 deixou de bloquear:** o usuário dispensou compatibilidade com instalações antigas; o aceite é instalação
   nova e modo portátil funcionando. Não reverter `PRODUCT_NAME` nem exigir migração. Validação Windows pendente.
   C1 é comentário impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado.
-- Próximo passo: MSVC de produção e alvo `tests` (`YUZU_TESTS=ON`, filtro `[upload-reorder]`), depois A/B
-  FE+Bananza com repetição alternada antes do aceite. Pai atual `6cbaad3`; M1 só `9a78d27`; novo `179cc38`
-  ou descendente com a mesma produção. `55647e4` é pai equivalente em produção, se uma rodada já o usou:
-  registrar o hash efetivo. Mapa pós-rebase em 11.7.1. Instalação nova/portátil continua o escopo do renome.
+- Próximo passo: implementar a L4 incorporando **5.14**, depois revisão do diff, harness/mutações, MSVC/`tests`,
+  perfis e A/B FE nos termos de 5.14.1. `.info` é auxiliar, copiar script para `vibeden-tools` ao atualizá-lo.
+  CI precisa de execução própria, não de redesenho. Instalação nova/portátil continua o escopo do renome.
 - Auditoria código/plano para Ocarina e desempenho concluída em `docs/implementation-plan-audit.md` (A1–A7).
   Confirmadas lacunas de ABI, estado de falha, contagem de tentativas, integração dos contratos, queries e
   fronteiras de política; A3 é hipótese de falta de progresso/publicação, ainda sem reprodução. Os critérios
@@ -84,12 +101,12 @@
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.7** para o aceite do diff e **11.5.11** para o
-contrato vigente do T4.3 (prevalece sobre 11.5).
+`AGENTS.md`; este handoff; `l4-policy-design.md` **5.14** para o contrato da L4 (prevalece sobre 5.0–5.12),
+**5.13** para os pontos conferidos pelo planejador. `t4-coherence-fix-plan.md` **11.7** é o aceite do diff T4.3.
 `model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; avaliar redução para o mais barato
 capaz em tarefas simples e elevação para as críticas/complexas, sem transformar benchmark em garantia local.
-`history/reviewer-2026-11.md` **7** registra a reprodução do diff, **5** o desenho; 1 para o renome,
-4 e plano 10.9 para o aceite do T4.2; **8** para o diagnóstico do aviso de CI Linux/Windows.
+`history/reviewer-2026-11.md` **9** registra a revisão L4, **10** o aceite do diff CI, **8** o diagnóstico;
+**7** a reprodução do T4.3, **5** seu desenho; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
 Aplicar `architecture-plan.md` 2.3 a cada adaptação: consumidor, requisito observável, evidência, solução local e
@@ -97,9 +114,14 @@ validação independente. Um patch externo não prova por si só necessidade do 
 
 ## 3. Decisões e pendências
 
+- L4: padrões preservados sob ambiente definido antes do processo; D1 altera o efeito dos aliases inválidos iniciados
+  em `0`, D2 antecipa captura da junção ao primeiro acesso comum. Raw não é efetivo. Erro de entrada não
+  substitui origem do modo selecionado. Sem presets/Settings/High/split/remoção do experimento nesta onda.
+  Um par FE pode bastar para conclusão limitada, com equivalência e resolução; repetir por surpresa/ambiguidade.
+  Mecanismo/consumidores exigem provas próprias, não apenas nomes/índices resolvidos. Detalhes em 5.14.
 - Os quatro pontos e as três perguntas do T4.3 estão decididos em **11.5.11**: gate no worker, resíduo storage
-  aberto, sem contador obrigatório de quebras de passada e uma rodada por braço só como triagem. Completar
-  repetição alternada no FE e Bananza para o aceite de custo. H1-b fora; cópias reordenadas também marcadas.
+  aberto, sem contador obrigatório de quebras de passada e uma rodada por braço só como triagem. Repetição
+  alternada FE+Bananza recebida como concluída pelo planejador. H1-b fora; cópias reordenadas também marcadas.
 - Exigir receitas de emissão usadas na produção, não só tabelas do detector; oráculos independentes e autotestes
   de dependências de execução/memória. A gravação Vulkan real continua com limite de leitura/build declarado.
 - `Composite`/scheduler: ownership ainda aberto; H2a na mesma submissão permanece hipótese. Retirada a promessa
@@ -122,6 +144,13 @@ validação independente. Um patch externo não prova por si só necessidade do 
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
+
+**L4 e CI (`3431e35`, `fb3182f`):** leitura do desenho/conferência, tipos e resolvedores existentes,
+consumidores, fronteiras, log/estatísticas e ferramentas. Decisões e requisitos de prova em 5.14; nenhum
+registro/parser L4 implementado ou executado. CI: PyYAML confirma bootstrap antes de checkout/Trust, passos
+restantes e Windows inalterados; `bash -n` passou. Sem execução de contêiner/pacman/CI, MSVC, jogo ou A/B.
+Só documentação; `git diff --check` passou. Histórico **9/10** contém evidências e limites; registros abaixo
+são de entregas anteriores.
 
 **Aviso do CI (`f708534`):** API do GitHub consultada para execução, jobs, log Linux e artefatos. Causa
 conferida contra `.github/workflows/build.yml`; sucesso Windows pertence a `cdbe9e5`. Sem workflow/código
