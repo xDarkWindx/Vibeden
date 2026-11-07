@@ -2,11 +2,19 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; desenho T4.3 revisto sobre `512a9a2`, com orientação de seleção
-  de codador documentada sobre `55647e4`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; diff do T4.3 revisto sobre `179cc38`, parecer em `cbaefbc`, no `dev`.
 
 ## 1. Estado
 
+- **Diff T4.3 aprovado (`cbaefbc`), sem correção de implementação exigida:** `57dc3b1`/`482f6f6` (produção),
+  `9a78d27`/`dd06272` (testes/mutações), `7dcc7d0` (docs). Parecer vigente em `t4-coherence-fix-plan.md`
+  **11.7**, evidência em `history/reviewer-2026-11.md` **7**. Só documentação alterada nesta revisão.
+  Gate só do worker, único rearme em `AllocateWorkerCommandBuffer`; marcas de todos os destinos depois
+  da permissão/registro. Capturas, máscaras e contador aceitos por leitura; integração MSVC pendente.
+  Harness independente: 87/87 passam, sem tags, seis execuções; todas as 39 mutações compilam e seus
+  conjuntos de falhas coincidem com o relatório. Três sondagens extras separam M1 de M2 sem guardas da nova
+  marca. Corrigido texto de H2c: um par sem dependência por cenário em dois casos, não dois pares por cenário.
+  **Não conclui o marco:** faltam Windows/testes e A/B FE+Bananza; `main` não foi movido.
 - **Orientação de modelos incorporada (`0599690`):** `model-selection.md` guarda configuração do usuário,
   benchmarks datados/fontes e critérios. Após revisar o desenho, sugerir modelo/esforço com motivo e condição
   de escalada; o planejador inclui no prompt. Sem troca automática nem novo gate. Exceção documental de nomes
@@ -45,8 +53,10 @@
   **R1 deixou de bloquear:** o usuário dispensou compatibilidade com instalações antigas; o aceite é instalação
   nova e modo portátil funcionando. Não reverter `PRODUCT_NAME` nem exigir migração. Validação Windows pendente.
   C1 é comentário impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado.
-- Próximo passo: implementação do T4.3 mediante prompt ao codador, com 11.5.11 incorporada; depois revisão do
-  diff, MSVC/testes e A/B FE+Bananza. Instalação nova/portátil continua sendo o escopo do renome; não exigir migração.
+- Próximo passo: MSVC de produção e alvo `tests` (`YUZU_TESTS=ON`, filtro `[upload-reorder]`), depois A/B
+  FE+Bananza com repetição alternada antes do aceite. Pai atual `6cbaad3`; M1 só `9a78d27`; novo `179cc38`
+  ou descendente com a mesma produção. `55647e4` é pai equivalente em produção, se uma rodada já o usou:
+  registrar o hash efetivo. Mapa pós-rebase em 11.7.1. Instalação nova/portátil continua o escopo do renome.
 - Auditoria código/plano para Ocarina e desempenho concluída em `docs/implementation-plan-audit.md` (A1–A7).
   Confirmadas lacunas de ABI, estado de falha, contagem de tentativas, integração dos contratos, queries e
   fronteiras de política; A3 é hipótese de falta de progresso/publicação, ainda sem reprodução. Os critérios
@@ -67,10 +77,12 @@
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.5.11** para o T4.3 (prevalece sobre 11.5).
+`AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.7** para o aceite do diff e **11.5.11** para o
+contrato vigente do T4.3 (prevalece sobre 11.5).
 `model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; avaliar redução para o mais barato
 capaz em tarefas simples e elevação para as críticas/complexas, sem transformar benchmark em garantia local.
-`history/reviewer-2026-11.md` **5** registra a revisão; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
+`history/reviewer-2026-11.md` **7** registra a reprodução do diff, **5** o desenho; 1 para o renome,
+4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
 Aplicar `architecture-plan.md` 2.3 a cada adaptação: consumidor, requisito observável, evidência, solução local e
@@ -84,7 +96,8 @@ validação independente. Um patch externo não prova por si só necessidade do 
 - Exigir receitas de emissão usadas na produção, não só tabelas do detector; oráculos independentes e autotestes
   de dependências de execução/memória. A gravação Vulkan real continua com limite de leitura/build declarado.
 - `Composite`/scheduler: ownership ainda aberto; H2a na mesma submissão permanece hipótese. Retirada a promessa
-  do desenho de proteger qualquer intercalação. M1/M2 ainda não implementados; H1/H2/H3 continuam no código.
+  do desenho de proteger qualquer intercalação. M1/M2 implementados e aprovados no diff, sob gravação serial
+  válida; H1-b/T4.3b e storage de shader continuam fora do conserto. Nenhum efeito na GPU foi reproduzido aqui.
 - H2c deve isolar M2 com conclusão/reset legítimos, upload novo elegível e nenhuma barreira intermediária
   que esconda a falta de begin. Alterar B para incluir TRANSFER não deve derrubar H2c já protegido por M2.
 - B já existe: ampliar seu destino não adiciona chamada por cópia. A hipótese de M2 ser mais barata ainda
@@ -92,14 +105,28 @@ validação independente. Um patch externo não prova por si só necessidade do 
   herdar espera de shaders e afetar trabalho posterior. Conferir também FPS/p99/1% low e workload.
 - T4.3: pai = imediatamente anterior ao primeiro código do item, não `351b775`. M1/M2 em commits separados,
   nenhum intermediário como marco. Exigir MSVC com `YUZU_TESTS=ON`, alvo **`tests`**, filtro `[upload-reorder]`.
-- Contagem antes do conserto: **65 casos / 5 falhas esperadas**; cerca de 75/0 é só estimativa. Recontar após
-  testes do gate no worker; script deve aceitar zero tags sem ocultar erro. Não remover as três do list-diag.
+- Contagem vigente: **87 casos / nenhuma falha esperada**, confirmada independentemente; antes eram 65/5,
+  a previsão 75/0 não era critério de aceite. `run.sh` aceita zero tags e preserva falha de listagem. Não
+  remover as três do list-diag. Os cinco casos antigos não provam presença de M2: H2c o isola após reset
+  legítimo. As mutações do ciclo do gate executam o modelo, não o scheduler Vulkan; ligação real lida.
   O aleatório tem esperados independentes do detector,
   confere os snapshots de leitura e exige uploads reais no ruído, mas seus leitores ainda só esperam zeros.
   Não anunciar cobertura aleatória de consumo de payload recém-publicado; o dirigido cobre leitura de 0xA1.
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
+
+**Revisão do diff T4.3 (`179cc38`, `cbaefbc`):** seis execuções de `run.sh`, GCC 14.2.0/Catch2 3.8.1,
+`-O2` e ASan+UBSan, sementes 1/11/12: 87 casos passam em cada, 6131/6231/6188 asserções por build; zero tags.
+39 mutações executadas, todas compilam e derrubam casos; controle 0/87. Comparação automatizada dos nomes
+de todas as falhas coincide exatamente com `history/coder-t43-mutants.md`. Três sondagens em cópia, sem
+guardas da nova marca: controle 3 casos/30 asserções passam; sem M1, H1/H3 falham (2 casos/4 asserções);
+sem begin, só H2c falha (1 caso/1 asserção). Não confundir bytes do executor serial com dependência válida.
+Somente documentação commitada; `git diff --check` passou. Não compilados aqui `vk_scheduler.h/.cpp`,
+`vk_buffer_cache.cpp`, `buffer_cache.h`, `back_thread_stats.cpp/.h`; `buffer_cache_base.h` intocado.
+List-diag não repetido (seu harness não inclui o header mudado); rodada do codador é evidência recebida,
+não cobertura nova de M1/M2. Sem jogo, MSVC ou A/B nesta revisão; marco pendente. Registros abaixo são
+históricos, de entregas anteriores.
 
 Seleção de modelos: registro da pesquisa já consultada em 2026-11-07 e da configuração informada pelo usuário,
 checagem de consistência entre regra, template e sugestão do item. `git diff --check` passou. Só documentação;
