@@ -266,7 +266,8 @@ TEST_CASE("policy legacy: merge D1 class and strict diagnostics", "[policy-pure]
         CHECK((s.held_write_merge != PolicyLegacyL4::ResolveHeldWriteMerge(raw)) == d1);
         const bool invalid = raw && std::string{raw} != "0" && std::string{raw} != "1";
         CHECK(Core::ResolveHeldWriteMerge(raw).invalid == invalid);
-        CHECK(s.resolution.problems.size() == (invalid ? 1 : 0));
+        // Fatal on purpose: a mutant that drops the problem must fail here, not index an empty vector below.
+        REQUIRE(s.resolution.problems.size() == (invalid ? 1 : 0));
         if (invalid) {
             CHECK(s.resolution.problems[0].level == M::Level::Error);
         }
