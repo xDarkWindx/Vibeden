@@ -59,6 +59,13 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
   protótipo 13.2 começa.
 - `architecture-plan.md` 6 lista "o split frente/trás e o dono do scheduler" como o que não muda: a proposta muda isso e
   precisa ser registrada lá quando decidida.
+- **Complemento do usuário (2026-11-07):** a pipeline reescrita deve ficar desacoplada da arquitetura e do código
+  legados, depois de tudo testado. Leitura do planejador, a discutir: desacoplar do código legado, não dos contratos
+  (`architecture-plan.md` 2.2 e 2.3); o caminho novo convive com o antigo, escolhido por política da L4, e o antigo é o
+  oráculo da comparação diferencial até sair.
+- **Ferramenta candidata:** o servidor de depuração do Eglantine (`docs/nx2/debug-mcp.md` no `nx2`, porte do Lichii
+  #111/#184; `future-optimizations-plan.md` 9). A captura de frame com manifesto e o profiler por amostragem da `GPUBack`
+  serviriam de oráculo e de medida para a reescrita. O Vibeden não tem nenhuma das peças (conferido por grep).
 
 ## 5. Decisões vigentes
 

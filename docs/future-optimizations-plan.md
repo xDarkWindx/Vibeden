@@ -192,6 +192,18 @@ pelos identificadores:
 | `2cb4cc8bb` | liberar fences que carregam downloads só depois de os downloads chegarem (#72) | coerência dos downloads | contrato |
 | `b6706b0c2` | `WaitIfEqual64` | `implementation-plan-audit.md` A1 | contrato |
 
+**Ferramenta (lida em 2026-11-07, só o doc):** `docs/nx2/debug-mcp.md` do Eglantine, porte do Lichii #111 e da parte de
+depuração do #184. Servidor opt-in só em loopback (`EDEN_NX2_DEBUG_SERVER`), JSON por linha, com adaptador MCP em
+Python. Ferramentas: `status`, `screenshot`, `log_tail`/`log_filter`, `capture_frame` (alvos de cor de cada passe,
+imagens de storage, opcionalmente texturas amostradas e buffers ligados; `manifest.jsonl` com draw, hashes, formatos e
+estatísticas por canal), `reject_shaders`, `sample` (profiler por amostragem das threads `GPU` e `GPUBack`, só Windows),
+`read_memory`/`search_memory`/`write_memory` (escrita só com `EDEN_NX2_DEBUG_WRITE=1`), `read_gpu_memory` e
+injeção de entrada. O trabalho do renderer é pedido por um bloco com mutex e uma flag atômica, drenado no `TickFrame`
+da thread dona, como pede o `architecture-plan.md` 4.1. Desligado, custa um `getenv` na carga e uma leitura atômica
+relaxada por quadro e por programa. Interferências declaradas pelo autor: a captura lê de volta o quadro; a leitura da
+memória do jogo pode rasgar e, em páginas da GPU, devolve a cópia da CPU. Nenhuma das peças existe no Vibeden.
+Candidato a item próprio, por partes, antes de uma reescrita da thread de trás.
+
 **Lição, não porte:** o `23457ccf7` conserta um crash no `Scheduler::SubmitExecution` em que outra thread usava o
 scheduler enquanto a trás do split enviava. O defeito veio do flush adiado de fences e cópias de listas (#494,
 `660e5f003`, `313463cd2`), que o Vibeden não tem. Isso reforça o item aberto do dono do `Composite` e do scheduler:
