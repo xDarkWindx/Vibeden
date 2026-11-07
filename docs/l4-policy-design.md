@@ -1028,3 +1028,39 @@ as 35 listas ordenadas idênticas a `history/coder-l4-mutants.md`. `run.sh`: sei
 **38/304** (`-O2`, ASan+UBSan, declarada e sementes 11/12), 15 processos de 15 asserções e
 D2 com 16, todos passam. Sem alterações de produção e sem novo MSVC/jogo/A/B nesta nuvem;
 PowerShell 5.1 foi conferido por leitura, a sondagem de status usou 7.5.4. `git diff --check` limpo.
+
+### 5.20 R3 corrigido — marco da L4 onda 1 vencido (revisor, 2026-11-07)
+
+**Aprovado `2bd7419`**, revisado na árvore `dfbaec8`. Nenhum bloqueio restante da entrega da onda 1.
+O `throw` de `Invoke-Tests` vem depois do `finally` que restaura o ambiente e de `Set-Content` que
+salva o log. O dispatch CLI captura a exceção e faz `exit 1`; o menu usa sua captura existente e
+retorna à próxima iteração. O README acompanha o comportamento. Produção e testes da L4 não mudam.
+
+**Reprodução independente, PowerShell 7.5.4 Linux**, com o script completo via `-File` e comandos
+externos controlados, como em 5.19:
+
+| Status do teste | Status do cenário | Status CLI observado | Log salvo |
+| --- | --- | --- | --- |
+| 0 | não solicitado | 0 | sim |
+| 42 (asserção falha) | não solicitado | 1 | sim, status 42 |
+| 2 (seleção vazia) | não solicitado | 1 | sim, status 2 |
+| 0 | 3 (cenário falho) | 1 | sim, ambos os status |
+
+Também invocadas as funções originais extraídas pelo parser PowerShell num escopo vivo: em todos
+os casos, a variável `EDEN_R3_CONTROL` é ausente no filho e restaurada ao valor original quando a
+função retorna/lança; o log existe após a execução. Menu com respostas controladas `8`, Enter, `0`:
+mostra o erro, chega à segunda iteração e encerra pela opção 0, com ambiente restaurado. A primeira
+sondagem do menu rejeitou vários logs como se nenhum existisse; corrigido apenas esse critério da
+sondagem e repetida a bateria. Nenhuma alteração no script sob revisão.
+
+**Sensibilidade:** o mesmo caso de teste com status 42, usando a versão anterior do script em cópia,
+termina em 0; portanto a exigência atual de status 1 falha sem a correção. Sem mutação de produção.
+É verificação do controle do wrapper com executáveis de controle, não execução de Catch2/MSVC ou
+jogo. Windows PowerShell 5.1 conferido por leitura; execução nesta revisão em 7.5.4. Sem repetir
+harness/mutações da L4 ou A/B: não há mudança neles. `git diff --check` limpo.
+
+**Marco vencido:** produção aprovada em 5.16, R1 em 5.18, R2/C4388 em 5.19 e R3 nesta seção;
+Windows 5.10, A/B e MSVC 38/304 concluídos pelo usuário em 5.17. O custo medido pequeno permanece
+registrado no orçamento; esse aceite não muda padrões nem declara coerência exata. Não há item
+pela metade na entrega revista. O usuário informou que fará o avanço do `main` e a redução dos
+perfis do exemplo; esta revisão só publica docs no `dev` e deixa essas ações para ele.

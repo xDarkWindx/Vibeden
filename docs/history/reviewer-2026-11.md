@@ -1064,3 +1064,15 @@ Execução independente: GCC 14.2.0/Catch2 oficial 3.8.1, protocolo fixed42, con
 10/10 e sintéticos passam; baseline 0/40; 35/35 mutações, 1400 casos, 182 derrubadas, todas
 as listas ordenadas iguais ao histórico. Harness: 6 × 38/304, 15 processos de 15 e D2 de 16,
 tudo passa, incluindo ASan+UBSan. PowerShell 5.1 só lido; novo jogo/MSVC/A/B não executados.
+
+## 15. R3 aprovado; marco L4 onda 1 vencido (2026-11-07)
+
+Revisado `2bd7419` sobre `dfbaec8`; parecer em `../l4-policy-design.md` 5.20. Em PowerShell 7.5.4
+Linux, CLI original com comandos de controle: sucesso 0; teste falho (42), seleção vazia (2) e
+cenário falho (3) saem 1, logs salvos. Funções originais em escopo vivo: ambiente limpo no filho e
+restaurado no retorno/erro. Menu volta à segunda iteração depois do erro. Controle com script
+anterior retorna 0 em teste falho, distinguindo a correção. Critério da sondagem de log corrigido
+para aceitar logs de execuções anteriores; bateria repetida, sem alterar o script revisto.
+
+5.1 só lido; sem novo MSVC/jogo/A/B ou harness da L4. Os critérios anteriores permanecem satisfeitos
+(5.17–5.19). Marco vencido; usuário fará avanço do main e enxugará perfis, conforme instrução atual.
