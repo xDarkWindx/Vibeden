@@ -6,6 +6,7 @@
 - A mitigação vale para escritas alinhadas a 4 B em endereço e tamanho; o G residual (menor que 4 B ou desalinhado)
   continua, documentado nos casos `[!shouldfail]`.
 - T4.0 e T4.1 (`UsageTracker`) estão sempre ligados (seção 9).
+- T4.3 (M1/M2): diff aprovado em **11.7**, sobre `179cc38`; faltam MSVC/testes e A/B FE+Bananza para o marco.
 - Abertos: A (download antigo sobre escrita mais nova), M (aviso antes do `memcpy`) e o custo do escritor medido em
   tempo.
 - As medições do O1 estão em `history/planner-2026-11.md` 4.1.
@@ -1868,6 +1869,9 @@ efeito na GPU, que nenhum harness desta nuvem mede. A 11.5.11 prevaleceu sobre a
 
 #### 11.6.1 Commits (o pai do A/B é `55647e4`, o `dev` antes do primeiro código)
 
+**Nota do revisor após o rebase:** os hashes abaixo identificam a entrega original. O mapa para os commits
+recebidos em `179cc38` e o pai atual do A/B estão em **11.7.1**; o conteúdo de produção é o mesmo.
+
 | Hash | O quê |
 | --- | --- |
 | `0122967` | **M1** (código). `MarkWrittenCopies` em `upload_reorder_flow.h`, chamada nas duas sequências depois de `RecordCopy`; `BufferCache::UploadEnv::MarkWritten` (`buffer_cache.h`). Harness: as cinco tags `[!shouldfail]` saem; construtores e irmãos afirmam o efeito; `run.sh` aceita lista vazia |
@@ -1932,7 +1936,7 @@ Sob gravação serial válida e a montagem de 10.8 (prova por leitura e pelo mod
 | H3, uma ou duas chamadas | o payload/segundo upload vai em ordem; nenhum par |
 | H2a, escrita pendente | o reset espera o tick da escrita; U2 em ordem |
 | H2b | a marca de W1 está viva (sem reset), U2 em ordem; nenhum par |
-| H2c (reset legítimo, upload adjacente) | **só a barreira de começo** ordena W1 antes de U2 (entre eles só B, cujo destino exclui `TRANSFER`); sem ela, dois pares |
+| H2c (reset legítimo, upload adjacente) | **só a barreira de começo** ordena W1 antes de U2 (entre eles só B, cujo destino exclui `TRANSFER`); sem ela, um par sem dependência em cada um dos dois casos normativos (correção do revisor, 11.7) |
 
 **Limites, em lista:**
 
@@ -1952,5 +1956,120 @@ Sob gravação serial válida e a montagem de 10.8 (prova por leitura e pelo mod
 
 #### 11.6.7 O que só o build e o A/B confirmam
 
-Que os arquivos acima compilam (a captura da lambda por valor do ponteiro do `Scheduler` e a referência `vk::CommandBuffer&` do `Sink` sobre o parâmetro por valor seguem o padrão de `RecordInOrder`); que a barreira de começo aparece na linha `Upload reordering` com um valor plausível (dezenas por segundo);
+Que os arquivos acima compilam (a captura da lambda por valor do ponteiro do `Scheduler` e a referência `vk::CommandBuffer&` do `Sink` sobre o parâmetro por valor seguem o padrão de `RecordInOrder`); a frequência real da barreira de começo na linha `Upload reordering` (sem faixa numérica de aceite presumida; o contador é do worker, enquanto os caminhos são contados no produtor, podendo cair em janelas diferentes);
 o custo medido em M1 e em M2 separados no tempo da trás por draw, em FPS, p99 e 1% low (roteiro de 11.5.8; critério de 11.5.11: duas rodadas por braço por jogo antes de aceitar o custo); a fração `UploadCmdbuf` contra `InOrderUpload` antes e depois.
+
+### 11.7 T4.3: revisão independente do diff (revisor, sobre `179cc38`, 2026-11-07)
+
+**Veredito: diff aprovado, sem correção de implementação exigida nesta revisão.** Produção segue 11.5.11;
+o harness distingue M1 de M2 e as 39 mutações reproduzem os conjuntos de falhas relatados. Isso permite
+prosseguir com MSVC/testes e A/B; **não conclui o marco do T4.3 nem libera o `main`**. Nesta revisão só
+documentação foi alterada; as sondagens adicionais foram feitas em cópias fora da árvore. Registro de
+reprodução e limites em `history/reviewer-2026-11.md` **7**.
+
+#### 11.7.1 Commits efetivamente revisados e pai do A/B
+
+| Antes do rebase, em 11.6 | Recebido nesta revisão | Conteúdo |
+| --- | --- | --- |
+| `0122967` | `57dc3b1` | M1: marcas posteriores, todos os destinos |
+| `6c4d75a` | `9a78d27` | Testes e mutações de M1 |
+| `33ccbda` | `482f6f6` | M2: receita/barreira, gate do worker, adaptadores e estatística |
+| `00aee78` | `dd06272` | Testes e mutações de M2, H2c e décima família |
+| Entrega documental | `7dcc7d0` | 11.6 e `history/coder-t43-mutants.md` |
+
+O pai imediato de `57dc3b1` é **`6cbaad3`**. Usar esse hash como braço `pai` no novo roteiro; `M1 só` =
+**`9a78d27`** (produção igual à de `57dc3b1`); `novo` = **`179cc38`**, ou descendente identificado cujo
+código de produção seja igual ao de `482f6f6`. `55647e4`, citado originalmente em 11.6 e pelo planejador,
+tem a mesma produção do pai atual: só há documentação/`AGENTS.md` entre ele e `6cbaad3`. Não invalida uma
+rodada já feita nesse pai equivalente, desde que se registre o hash que realmente rodou. Não usar `351b775`.
+
+#### 11.7.2 Fidelidade ao contrato e adaptadores (verificada por leitura)
+
+- **M1:** `upload_reorder_flow.h:229-232` e `:261-264` calculam a permissão, registram a estatística, gravam
+  a cópia e só então chamam `MarkWrittenCopies`. O laço (`:202-205`) percorre **todas** as cópias e passa
+  apenas `dst_offset`/`size`. O adaptador (`buffer_cache.h:2117-2118`) encaminha a `buffer.MarkUsage`; no
+  Vulkan esse método usa o tick aberto (`vk_buffer_cache.cpp:126-127`). Inclui origem fora do stream e
+  cópias reordenadas, sem marcar a origem nem bloquear a própria decisão. `blkcmp` continua primeiro;
+  preparação por páginas menos faixas GPU, permissão, `UsageTracker` e reset não mudaram.
+- **Instanciação:** o novo membro ordinário é válido nos dois backends: o OpenGL tem `MarkUsage` vazio
+  (`gl_buffer_cache.h:37`). A solução de `ImmediateUpload` como template de membro continua preservada;
+  não há repetição do problema de `19a3237` identificável por leitura. Isso não substitui compilação MSVC.
+- **Gate:** privado do `Scheduler` (`vk_scheduler.h:342`); único encaminhamento de claim em `:128-129`,
+  chamado dentro da lambda executada pelo worker (`vk_buffer_cache.cpp:534-556`). O único rearme de produção
+  é `AllocateWorkerCommandBuffer` (`vk_scheduler.cpp:384`), depois de iniciar o novo upload cmdbuf. A primeira
+  alocação precede a criação da thread (`:55-56`); as outras seguem o chunk de envio no worker (`:344`,
+  `:352-354`). Nenhum rearme em produtor, chunk sem envio, dispatch ou `TickFrame`; nenhum mutex/atômico novo.
+- **Emissão e lifetime:** a lambda copia ponteiro estável do scheduler, handles e `vk_copies`; não captura
+  o `this` do `Recorder` nem lê `CurrentTick`. As referências do `Sink` valem durante sua execução. A receita
+  compartilhada (`upload_reorder_flow.h:160-164`) faz claim → begin se necessário → cópia. A barreira real
+  usa as quatro máscaras corretas, com `static_assert` (`vk_buffer_cache.cpp:514-517`, `:549-550`). Continuam
+  o retorno por handles nulos e a saída de render pass apenas no ramo em ordem; A/B/end não mudaram.
+- **Estatística:** `upload_begin_barriers` incrementa só ao emitir no worker e sob `Enabled()`
+  (`vk_buffer_cache.cpp:545-550`); é consumido com `Take` na linha existente (`back_thread_stats.cpp:354`).
+  O contador não mede quebras de passada nem comprova ausência de custo indireto.
+
+#### 11.7.3 Os cinco casos antigos e H2c separam M1 e M2?
+
+**Sim no conjunto de testes, não como seis provas individualmente independentes.** As cinco tags saíram
+mantendo bytes/ausência de conflitos como asserções normais. Os construtores também exigem marcas, ticks e
+caminhos novos; `mark-nothing` pode falhar nessas asserções antes de chegar ao oráculo final. Isso é cobertura
+de mecanismo permitida em 11.5.11, não reprodução automática de cinco erros de bytes na GPU.
+
+M1 é isolada pelos cinco casos próprios (`upload_reorder.cpp:1379-1487`), H1/H3 e suas mutações, mantendo M2.
+H2a/H2b com marca viva passam sem M2: U2 fica em ordem e A cobre o conflito. Portanto **não usar os cinco
+antigos como prova de presença de M2**. H2c exige W1 marcada, conclusão/reset por `TickFrame`, elegibilidade
+de U2 e caminho reordenado adjacente (`:2469-2496`); a única outra barreira entre W1/U2 é B, sem destino
+`TRANSFER`. Retirar begin com M1 mantida derruba os dois H2c **na verificação normativa** (`:2709-2730`) e a
+décima família. Os controles com A intermediária ou uma submissão de intervalo continuam passando.
+
+Para conferir o efeito além das guardas de mecanismo, três sondagens independentes em cópia do teste
+montaram H1 por tamanho, H3 com duas chamadas e H2c, sem exigir a nova marca antes do oráculo:
+
+| Configuração | H1: inversões/bytes finais | H3: ausência de conflito | H2c: ausência de conflito |
+| --- | --- | --- | --- |
+| M1 + M2 | passa | passa | passa |
+| Sem M1, M2 mantida | falha: uma inversão, bytes antigos vencem | falha: um par sem dependência | passa após reset |
+| M1 mantida, sem emissão de begin | passa | passa | falha: um par sem dependência |
+
+Controle: **3 casos / 30 asserções passam**. Sem M1: 2 casos/4 asserções falham; sem M2: 1 caso/1 asserção
+falha. O executor serial ainda entrega bytes finais corretos em H3/H2c sem a dependência; o detector é
+necessário para distinguir o contrato de sincronização. Corrigido o texto de 11.6.5: era "dois pares";
+observado **um par por cenário, em dois casos normativos**. Não houve mudança de código para corrigir isso.
+
+#### 11.7.4 Reprodução do harness e das mutações
+
+GCC 14.2.0/Catch2 3.8.1, Linux, árvore `179cc38`. `run.sh`: `-O2` e ASan+UBSan, cada um em ordem declarada
+com semente 1 e aleatória com sementes 11/12, 300 montagens no caso aleatório: **87 casos, todos passam**;
+6131 / 6231 / 6188 asserções em cada build; nenhuma tag `[!shouldfail]`, saída 0. Não são 300 iterações
+**de cada** família: são 300 montagens com a família sorteada, exigindo que as dez apareçam.
+
+`mutants.sh`: **39/39 compilaram e derrubaram casos**, cada caso isolado (60 montagens no aleatório);
+controle **0/87 falhas**. Comparação automatizada das listas completas com `history/coder-t43-mutants.md`,
+retirando só o prefixo de nome documentado: **todos os nomes e conjuntos coincidem**, não apenas as contagens.
+Exemplos decisivos: `mark-nothing` 22; remoção de begin 13; begin depois da cópia 13; cada máscara fraca 6;
+rearme no produtor 1, por chunk 1, omissão na alocação 4; B com destino `TRANSFER` 2, sem derrubar H2c.
+
+Limites aceitos: `mark-only-*` condiciona pela **permissão**, não pelo caminho final (um fallback pode ter
+permissão verdadeira); o relatório já declara isso. Mutações `model-gate-*` alteram o mundo do teste: provam
+que os casos distinguem esses pontos, **não executam o scheduler Vulkan real**. Remover a emissão não deve
+derrubar autotestes que só instanciam o descritor. O script de mutações imprime sobrevivência/falha de
+compilação sem convertê-las sozinho em saída não zero; o aceite aqui vem da inspeção das 39 listas completas,
+não só do exit code. Nenhuma dessas limitações escondeu uma falha nesta rodada.
+
+#### 11.7.5 Limites e próximo marco
+
+Não compilados aqui: **`vk_scheduler.h/.cpp`, `vk_buffer_cache.cpp`, `buffer_cache.h` e
+`back_thread_stats.cpp/.h`**, incluindo instanciação do adaptador e a lambda real. `buffer_cache_base.h`
+não foi tocado. O header compartilhado e `upload_reorder.cpp` compilaram no harness; o alvo integrado MSVC
+`tests`, com `YUZU_TESTS=ON` e filtro `[upload-reorder]`, continua pendente nesta revisão.
+
+O list-diag não foi repetido: a inclusão e o diff confirmam que seu harness não exercita o header novo;
+a rodada do codador é evidência recebida, não nova cobertura de M1/M2. Suas três tags residuais permanecem.
+O detector e os oráculos mantêm os limites aceitos em 10.9: o aleatório não prova leitura de payload não zero;
+o dirigido de upload→draw cobre essa leitura. As faixas da cadeia seguem verificadas nas pontas.
+
+Sem GPU/jogo/A/B nesta revisão. Permanecem fora do conserto H1-b/T4.3b, storage de shader, ownership de
+`Composite` e generalizações a qualquer intercalação. Nada aqui demonstra custo aceitável: há mais marcas
+no caminho comum e uma barreira global por upload cmdbuf usado, mesmo com diagnóstico desligado. Seguem
+MSVC/testes e A/B FE+Bananza com repetição alternada, hashes/configuração efetivos e workload equivalente,
+conforme 11.5.11. Só esse marco validado pode liberar o avanço do `main`.

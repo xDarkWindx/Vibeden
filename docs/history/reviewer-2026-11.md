@@ -447,3 +447,131 @@ decisões, incluindo Haiku/Terra; indicar maior capacidade para tarefas crítica
 é configuração informada, não piso. Critérios em `model-selection.md` e regra em `AGENTS.md` ajustados nos
 dois sentidos, sem criar etapa nova para tarefas mecânicas. A sugestão específica de high para o T4.3 permanece
 pelos riscos de integração/teste já identificados. Só documentação, checada com `git diff --check`.
+
+## 7. Diff do T4.3 (2026-11-07, árvore `179cc38`)
+
+**Aprovado no escopo de 11.5.11; sem correção de implementação exigida.** Parecer vigente e referências
+de código em `t4-coherence-fix-plan.md` **11.7**. Revisados `57dc3b1` e `482f6f6` (produção), `9a78d27` e
+`dd06272` (testes/mutações), `7dcc7d0` (docs). Nenhum código da árvore foi alterado; só documentação.
+Não houve build Windows, jogo ou A/B; o marco do T4.3 segue pendente e `main` não foi movido.
+
+### Código e contrato
+
+M1 marca todos os destinos depois da permissão, estatística e registro, em ambos os caminhos mapeados,
+sem mudar `UsageTracker`, preparação por páginas menos faixas GPU nem o gancho `blkcmp` primeiro. Adaptador
+ordinário chama `Buffer::MarkUsage`, que existe também no OpenGL; `ImmediateUpload` permanece template.
+O tick é o aberto, sob a premissa serial vigente, sem nova garantia de concorrência.
+
+M2 usa a classe/receita compartilhadas. `ClaimUploadBegin` é chamado dentro da lambda do worker; só
+`AllocateWorkerCommandBuffer` rearma o gate, depois do `Begin` real do upload cmdbuf. Inicialização antes da
+thread; demais alocações no worker depois do chunk de envio. Capturas por valor de handles/cópias e ponteiro
+do scheduler; nenhum `Recorder::this` nem tick adiantado na lambda. Barreira global com origem
+`TRANSFER/TRANSFER_WRITE` e destino `TRANSFER/TRANSFER_READ|TRANSFER_WRITE`; `static_assert` confere o
+adaptador. Contador sob `Enabled()`, no worker, consumido com `Take` no relatório existente.
+
+Busca de todos os usos do gate e leitura dos chamadores confirmam o contrato; os testes de rearme usam
+modelo do ciclo, não compilam/executam `vk_scheduler.cpp`. H1-b, storage de shader e ownership de
+`Composite` continuam abertos. Mais marcas e a barreira global existem com diagnóstico desligado; custo
+indireto e frequência não foram medidos. Mantida a exigência de A/B antes do marco.
+
+### Execução independente
+
+GCC 14.2.0 e Catch2 3.8.1 já disponíveis na área de trabalho (não é o Catch2/MSVC integrado do emulador).
+Na árvore `179cc38`, executados sem argumentos de seleção:
+
+```sh
+sh tools/upload-reorder-harness/run.sh
+sh tools/upload-reorder-harness/mutants.sh
+```
+
+`CPATH`/`LIBRARY_PATH` apontaram para os includes/libs locais do Catch2; `UPLOAD_REORDER_OUT` separou as
+saídas desta revisão. `run.sh` compila com `-Wall -Wextra -Werror`; `mutants.sh`, com `-Wall -Wextra`.
+
+| Build | Ordem / semente das montagens | Casos | Asserções | Resultado |
+| --- | --- | --- | --- | --- |
+| `-O2` | declarada / 1 | 87 | 6131 | todos passam |
+| `-O2` | aleatória / 11 | 87 | 6231 | todos passam |
+| `-O2` | aleatória / 12 | 87 | 6188 | todos passam |
+| ASan+UBSan | declarada / 1 | 87 | 6131 | todos passam |
+| ASan+UBSan | aleatória / 11 | 87 | 6231 | todos passam |
+| ASan+UBSan | aleatória / 12 | 87 | 6188 | todos passam |
+
+300 montagens sorteadas entre dez famílias por execução, exigindo presença de todas. Zero tags
+`[!shouldfail]` no upload; lista vazia aceita, saída 0. A verificação de erro de listagem foi por leitura de
+`run.sh` nesta revisão (captura sob `set -e`, apenas o filtro pode não encontrar correspondência); a
+simulação de saída 3 descrita em 11.6 é do codador, não reexecutada aqui.
+
+**Mutações: 39 compilaram, 39 derrubaram casos; controle sem mutação 0/87.** Cada caso isolado, 60 montagens
+do aleatório por execução. Um parser comparou cada lista ordenada de nomes com o bloco de saída salvo em
+`coder-t43-mutants.md`, removendo só o prefixo `upload reorder: ` que esse documento declara ter retirado.
+Igualdade exata em todas as 39, inclusive os controles que não falham; nenhuma falha de compilação contada
+como sensibilidade. Contagens verificadas:
+
+| Mutações, na ordem indicada | Casos que falham, respectivamente |
+| --- | --- |
+| `permission-always-true`, `permission-always-false`, `permission-ignores-disable` | 27 / 27 / 2 |
+| `track-no-effect`, `tick-not-refreshed`, `reset-without-isfree` | 31 / 13 / 7 |
+| `reorder-outside-stream`, `remove-barrier-A`, `remove-barrier-B-call`, `remove-upload-end-barrier` | 15 / 15 / 10 / 13 |
+| `swap-submit-order`, `outside-render-pass-on-reordered`, `barrier-ignored-in-order`, `model-B-dst-includes-transfer` | 7 / 4 / 1 / 2 |
+| `mapped-offset-not-applied`, `inline-diagnostic-last` | 1 / 1 |
+| `mark-nothing`, `mark-before-permission`, `mark-first-copy-only`, `mark-src-offset`, `mark-only-in-order`, `mark-only-reordered` | 22 / 26 / 1 / 9 / 17 / 7 |
+| `remove-upload-begin-barrier`, `begin-barrier-on-every-reordered-copy`, `begin-barrier-after-copy`, `gate-not-rearmed-in-gate` | 13 / 7 / 13 / 5 |
+| `begin-barrier-weak-source-access`, `begin-barrier-destination-read-only`, `begin-barrier-source-stage-compute`, `begin-barrier-destination-stage-compute` | 6 / 6 / 6 / 6 |
+| `model-gate-rearmed-by-the-producer`, `model-gate-rearmed-every-chunk`, `model-gate-not-rearmed-on-allocation`, `model-begin-barrier-eager-on-allocation` | 1 / 1 / 4 / 31 |
+| `model-barrier-between-reordered-copies`, `detector-memory-scope-widened`, `detector-single-barrier-range`, `model-sync-clipped-to-request`, `model-gpu-not-subtracted` | 7 / 3 / 3 / 7 / 12 |
+
+`mark-only-*` usa a permissão, não o caminho efetivo; o fallback de H1 explica a diferença e o relatório
+é explícito. As mutações do modelo só provam sua sensibilidade aos pontos de rearme. A remoção de begin
+não muda os autotestes que instanciam só o descritor; B com destino `TRANSFER` não derruba H2c já protegido.
+O mutador não torna saída não zero obrigatória para sobrevivência/erro de compilação; não inferir aceite
+do exit code sozinho. Nesta rodada todas as listas foram examinadas, e não há sobrevivente.
+
+### Separação funcional além das guardas de montagem
+
+As cinco antigas falhas esperadas agora são asserções normais de resultado e de mecanismo. Não são cinco
+provas isoladas de M2: com marcas vivas, U2 vai em ordem, protegida por A. H2c é a prova necessária de M2,
+mantendo M1 e permitindo reordenação após reset legítimo; o próprio relatório distingue falha de pré-condição
+de H2c sob `mark-nothing` de falha normativa sob remoção de begin.
+
+Para eliminar dúvida sobre uma falha causada só por guarda, foi copiado `upload_reorder.cpp` para a área
+temporária e acrescentados **três casos** ao mesmo TU, sem mudar os casos existentes. Montagem para reproduzir:
+cada caso começa com `World w = MakeWorld(); const Params p; RequirePrecondUnmarked(w, p);`.
+
+1. **H1:** `BigSync(w,p)`, `InlineMemory(kBase+p.off,p.size,p.p2)`, `Flush`. Verificar zero inversões,
+   `BytesEqualOracle(Execute(),...)` e byte final `p.p2`. Não chamar `BuildH1Size`, que exige a nova marca.
+2. **H3, duas chamadas:** `InlineMemory(...,p.p1)`, `InlineMemory(...,p.p2)`, `Flush`. Verificar zero pares
+   e bytes iguais ao oráculo, sem exigir novo caminho/permissão antes do resultado.
+3. **H2c:** `stream_busy=true`, `InlineMemory(...,p.p1)`, `stream_busy=false`, `Flush`, `Complete(1)`,
+   `TickFrame`; exigir um reset e R desmarcada. `InlineMemory(...,p.p2)`, exigir permissão verdadeira e
+   caminho reordenado; `Flush`; verificar zero pares e bytes do oráculo. Não exigir a marca de W1 neste
+   caso extra: ela foi concluída antes do reset, mesmo na variante sem M1.
+
+`InlineMemory` deve retornar verdadeiro em cada chamada; esses requisitos e os do layout são mantidos em
+todas as variantes. Compilação `-std=c++20 -Wall -Wextra -pthread -O1`, mesmo Catch2. Para a cópia sem M1,
+priorizar no include path o header temporário produzido por `mark-nothing`; para a sem M2, o produzido por
+`remove-upload-begin-barrier`; controle usa o header original. Selecionar só os três casos extras.
+
+- Controle: **3 casos / 30 asserções passam**.
+- Sem M1, M2 mantida: **2 casos / 4 asserções falham**. H1 tem uma inversão, bytes finais incorretos
+  (vence `p.g`, não `p.p2`); H3 tem um par sem dependência. H2c passa.
+- M1 mantida, sem emissão de begin: **1 caso / 1 asserção falha**. Só H2c tem um par sem dependência;
+  H1/H3 passam. Os bytes de H3/H2c podem estar corretos no executor serial mesmo sem dependência válida.
+
+Isso confirma a separação dos mecanismos e corrige a frase de 11.6.5: **um par por cenário, em dois casos
+normativos**, não dois pares em cada cenário. As sondagens ficaram fora da árvore; não constituem novo
+teste mantido nem implementação. O conjunto entregue já satisfaz o contrato de teste de 11.5.11.
+
+### Pendências e documentação ajustada
+
+Mapeamento pós-rebase registrado em 11.7.1. Pai imediato atual **`6cbaad3`**, M1 só **`9a78d27`**, novo
+**`179cc38`** (produção de `482f6f6`). `55647e4` é pai equivalente em produção: o diff até `6cbaad3` contém
+só docs/`AGENTS.md`; uma rodada existente nele pode contar, identificando o hash efetivo. Corrigida também
+a expectativa não medida de "dezenas por segundo" para o contador: observar a frequência, sem impor faixa;
+produtor/worker podem ser contados em janelas diferentes. Nenhuma correção muda a decisão de mecanismo.
+
+Primeira compilação real pendente nesta revisão: `vk_scheduler.h/.cpp`, `vk_buffer_cache.cpp`,
+`buffer_cache.h` e `back_thread_stats.cpp/.h`; `buffer_cache_base.h` intocado. Fazer build MSVC de produção
+e alvo `tests` com `YUZU_TESTS=ON`, filtro `[upload-reorder]`, depois A/B FE+Bananza nos termos de 11.5.11.
+Não reexecutado list-diag: não inclui o header mudado, sua rodada recebida não prova M1/M2; três tags
+residuais preservadas. Leitores não zero do aleatório e faixas intermediárias mantêm a decisão de 10.9.
+`git diff --check` passou. Nenhum ganho de jogo, ausência de corrida ou custo aceitável foi medido aqui.
