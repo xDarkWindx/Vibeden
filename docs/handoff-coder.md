@@ -9,7 +9,20 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: R1/R2 da revisão 5.16.4**, sobre `89e974c` (`l4-policy-design.md` 5.15.3 e 5.16.4);
+- **Última entrega: correção do executor de mutações R2**, sobre `94eef89` (revisão 5.18):
+  `7fc2d7f` calibra o retorno normal do Catch2 com controles de uma e duas asserções e valida
+  o XML antes de contar uma derrubada. Aceita o protocolo observado (42 fixo ou contagem),
+  mantendo a recusa de condição fatal, exceção, seleção vazia e falha de ferramenta.
+  Sem mudança de produção ou do teste D1.
+  - Catch2 **3.7.1**, GCC 14.2.0: protocolo observado **42/42**; **10/10 controles reais**
+    classificados, incluindo CHECK, REQUIRE e dois CHECKs falsos. Controles sintéticos também
+    exercitaram os dois protocolos e recusaram status fatal Windows com XML de asserção.
+  - `mutants.sh`: controle sem mutação **0/40**; **35/35 mutações** aplicadas, compiladas e
+    derrubadas, cada uma com **40 casos isolados** (1400 execuções); **182 derrubadas**.
+    Listas e contagens idênticas a `docs/history/coder-l4-mutants.md`.
+  - Pendente: revisão deste delta; validação MSVC e as medições indicadas em 5.18.
+
+- **Entrega anterior: R1/R2 da revisão 5.16.4**, sobre `89e974c` (`l4-policy-design.md` 5.15.3 e 5.16.4);
   só teste, executor e docs, sem produção. A onda 1 de L4 (5.14/5.15) já está no `dev`.
   - R1: o D1 usa `REQUIRE` na cardinalidade de `problems` antes de indexar. R2: `mutants.py` só conta
     falha normal de asserção (relatório XML do Catch2); sinal, exceção, seleção vazia e falha de ferramenta
