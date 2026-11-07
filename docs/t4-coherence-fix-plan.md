@@ -1860,3 +1860,97 @@ marco para `main` nem conserto completo. Enumerar na entrega arquivos que só co
 efetivamente tocados. Rodar o harness próprio nas ordens/sementes previstas, mutações identificadas e o
 list-diag pelos chamadores compartilhados; depois revisão do diff, MSVC/`tests` e A/B FE+Bananza. Não foi
 exigida outra rodada de desenho para estes ajustes delimitados; mudança de mecanismo/escopo volta ao desenho.
+
+### 11.6 T4.3: resultado da implementação (codador, sobre `55647e4`, 2026-11-07)
+
+Graus como em `AGENTS.md` 5. **Verificado** = lido no código ou rodado aqui (harness em `g++`, Linux); **não compilado** = depende do build do Windows; **hipótese** =
+efeito na GPU, que nenhum harness desta nuvem mede. A 11.5.11 prevaleceu sobre a 11.5 onde divergem; nada do desenho mudou de mecanismo nem de escopo.
+
+#### 11.6.1 Commits (o pai do A/B é `55647e4`, o `dev` antes do primeiro código)
+
+| Hash | O quê |
+| --- | --- |
+| `0122967` | **M1** (código). `MarkWrittenCopies` em `upload_reorder_flow.h`, chamada nas duas sequências depois de `RecordCopy`; `BufferCache::UploadEnv::MarkWritten` (`buffer_cache.h`). Harness: as cinco tags `[!shouldfail]` saem; construtores e irmãos afirmam o efeito; `run.sh` aceita lista vazia |
+| `6c4d75a` | M1, testes novos (5 casos) e 6 mutações |
+| `33ccbda` | **M2** (código). `kBarrierUploadBegin`, `UploadBeginGate`, `EmitReorderedCopy` (header); gate privado do `Scheduler`, `ClaimUploadBegin()`, rearme em `AllocateWorkerCommandBuffer`; lambda do worker em `Recorder::RecordReordered` (`vk_buffer_cache.cpp`); contador `upload_begin_barriers`. Harness: o mundo ganha o worker |
+| `00aee78` | M2, testes novos (17 casos, a décima família) e 12 mutações |
+| (docs) | este texto, o log `history/coder-t43-mutants.md`, README e `AGENTS.md` 6; o handoff do codador é o último commit |
+
+Para atribuir custo no A/B: `pai` = `55647e4`; `M1 só` = `6c4d75a` (ou `0122967`, o mesmo código de produção); `novo` = `00aee78` ou o último commit (a produção não muda depois de `33ccbda`).
+
+#### 11.6.2 O que o código faz
+
+- **M1.** Em `RunMappedUpload` e `RunInlineMemory` (ramo com memory maps), depois de `CanReorder`, `NotePermission` e `RecordCopy`, `MarkWrittenCopies` chama `env.MarkWritten(buffer, copy.dst_offset, copy.size)` para **todas** as cópias do lote, em
+  ordem ou reordenadas, inclusive o fallback fora do stream. Nunca o offset de staging. `MarkWritten` é `buffer.MarkUsage(offset, size)`: o tick é o da submissão aberta, o
+  `UsageTracker` e as 18 chamadas existentes não mudam. O ramo sem memory maps (`ImmediateUpload`, OpenGL) não muda. `MarkWritten` é membro comum do `UploadEnv` (`Buffer::MarkUsage` existe nos dois backends, no OpenGL vazio), então a
+  instanciação explícita de `19a3237` (o `ImmediateUpload` como template de membro) fica como estava.
+- **M2.** `RecordReordered` grava uma lambda que o **worker** executa; ela captura por valor o ponteiro do `Scheduler`, os handles e `vk_copies`, e não captura o `this` do `Recorder` local nem consulta `CurrentTick()`. Dentro dela,
+  `UF::EmitReorderedCopy(sink)`: `if (sink.ClaimUploadBegin()) sink.UploadBeginBarrier(); sink.Copy();`. `ClaimUploadBegin()` chama o `upload_begin_gate` privado do `Scheduler`; ele só é rearmado em
+  `AllocateWorkerCommandBuffer` (sem emitir nada ali: o construtor a chama antes de o worker existir e depois cada submissão a chama no worker). Sem mutex nem atômico para o gate. Não rearma em `DispatchWork`, nos chunks,
+  no `SubmitExecution` do produtor nem no `TickFrame`. A barreira é `TRANSFER/TRANSFER_WRITE → TRANSFER/TRANSFER_READ|TRANSFER_WRITE`, com `static_assert` contra o `VkMemoryBarrier` (`vk_buffer_cache.cpp`). O contador
+  `upload_begin_barriers` fica sob `BackStats::Enabled()` no `Sink::UploadBeginBarrier`, isto é, conta as emissões reais **no worker**, e é impresso na linha `Upload reordering`.
+- B, A, `kBarrierUploadEnd`, o `UsageTracker`, o `TickFrame`, `CanReorderUpload` e `UsesUploadCmdbuf` não mudaram.
+
+#### 11.6.3 Verificação (rodada aqui; tudo `g++`, Linux)
+
+| Ferramenta | Resultado |
+| --- | --- |
+| `sh tools/upload-reorder-harness/run.sh` | `-O2` e ASan+UBSan, cada um em ordem declarada (semente 1), aleatória com 11 e 12: **87 casos**, 6131 / 6231 / 6188 asserções, todos passam; `[!shouldfail]`: **nenhum** (o script diz `none`); saída 0 |
+| `sh tools/list-diag-harness/run.sh` | 10 execuções (`-O2`, TSan, ASan+UBSan × grão 4 B e 64 B, mais `-O2` em ordem aleatória 11 e 12 × os dois grãos): 135 casos, 132 passam, 3 `[!shouldfail]` falham como esperado, em todas. **Limite:** o `list_diag.cpp` não inclui `upload_reorder_flow.h` (conferido por busca), então esta rodada não exercita a mudança; foi feita porque o prompt pediu |
+| `sh tools/upload-reorder-harness/mutants.sh` | 39 mutações, todas compilam, **todas derrubam pelo menos um caso**; controle sem mutação: 0 de 87. Log: `history/coder-t43-mutants.md` |
+| `run.sh` com listagem falha / vazia | conferido num diretório de saída falso: listagem que sai com 3 → o script sai com 3; listagem vazia → sai com 0 e imprime `none`. Erro de build para pelo `set -e`, como antes |
+
+Casos: 65 → **87** (+22): 5 de M1, 8 do ciclo do gate e da receita (descritor, unidade do gate, begin→copy, sem repetição, chunks sem rearme, novo cmdbuf rearma, submissão sem upload, worker atrasado, worker no meio de um cmdbuf), 6 autotestes do detector
+para a barreira de começo, 3 de H2c (dirigido, "nenhum par", controle com a barreira A de outra cópia); mais a décima família aleatória (dentro do caso aleatório).
+
+#### 11.6.4 Casos novos que falham sem o conserto (mutações que os derrubam, um a um)
+
+| Mutação | Casos que derruba (resumo; a lista completa está no log) |
+| --- | --- |
+| `mark-nothing` (M1 inteira) | H1 ×3, H2a ×3, H2b ×3, H3 ×5, os 5 de M1, `10.2-3 boundary`, H2c ×2 (**por pré-condição**: a marca de W1), aleatório; 22 |
+| `remove-upload-begin-barrier` (M2 inteira, M1 mantido) | **H2c ×2**, aleatório, traço da receita reordenada, 6 do ciclo do gate, `M1 regions` e `H3 sibling` ×2 (contam o tamanho do upload cmdbuf); 13. Não derruba os autotestes do detector, o `H2c control` nem `H2c two submissions later` |
+| `mark-before-permission` | 26 (os de M1 por permissão, `10.2-2`, H1, H3, ...) |
+| `mark-first-copy-only` | só `M1 every copy of a batch` (1); o resto passa porque a primeira cópia já cobre R |
+| `mark-src-offset` | 9, entre eles `M1 mapped upload marks the destination` |
+| `mark-only-in-order` / `mark-only-reordered` (por permissão) | 17 / 7; o segundo **não** derruba H1/H3 (a escrita de H1 tem permissão verdadeira e vai em ordem pela origem) |
+| `begin-barrier-on-every-reordered-copy` | 7: unidade do gate, begin→copy, chunks, novo cmdbuf, atrasado, `M1 regions` |
+| `begin-barrier-after-copy` | 13, inclusive H2c ×2 |
+| máscara (4 mutações: origem de acesso fraca, destino só leitura, estágio de origem, estágio de destino) | 6 cada: descritor, traço da receita, autoteste do detector, H2c ×2, aleatório |
+| modelo: `rearmed-by-the-producer` / `every-chunk` / `not-rearmed-on-allocation` / `eager-on-allocation` | 1 (worker no meio do cmdbuf) / 1 (chunks) / 4 / 31 |
+| `model-B-dst-includes-transfer` | 2 (o traço de A/cópia/B e o autoteste do detector de B). **Não derruba H2c**, como a 11.5.11 previu |
+
+`model-gate-rearmed-by-the-producer` sobreviveu à primeira versão (0 casos): a ordem "produtor adiantado, worker atrasado" não o separa, porque o rearme da alocação cobre o do produtor. O caso "o produtor fecha a
+submissão com o worker no meio do command buffer" foi acrescentado e o derruba.
+
+#### 11.6.5 O que M1+M2 garantem e o que não
+
+Sob gravação serial válida e a montagem de 10.8 (prova por leitura e pelo modelo, **não** reprodução de GPU):
+
+| Caso | Resultado no harness |
+| --- | --- |
+| H1 (mapeado/inline) | U2 vai em ordem; nenhuma inversão; bytes finais do programa |
+| H3, uma ou duas chamadas | o payload/segundo upload vai em ordem; nenhum par |
+| H2a, escrita pendente | o reset espera o tick da escrita; U2 em ordem |
+| H2b | a marca de W1 está viva (sem reset), U2 em ordem; nenhum par |
+| H2c (reset legítimo, upload adjacente) | **só a barreira de começo** ordena W1 antes de U2 (entre eles só B, cujo destino exclui `TRANSFER`); sem ela, dois pares |
+
+**Limites, em lista:**
+
+1. **H1-b** (`ObtainCPUBuffer`, escrita de imagem/query que não passa pelo `UploadEnv`): continua aberto, T4.3b. M2 só cobre a variante de transferência de submissão anterior.
+2. **Resíduo de storage:** escritas de shader de submissões anteriores não entram na origem de M2 (provado no autoteste do detector: um `FragmentShader` write não é ordenado). Item aberto do planejador.
+3. **Corrida do `Composite`/scheduler** (outras threads chamando `Flush`) não foi tocada nem demonstrada ausente. O gate no worker evita uma dependência cruzada nova; não conserta a corrida existente. Nenhum caso a exercita.
+4. **O ciclo do command buffer é modelo.** `AllocateWorkerCommandBuffer` real, o `ClaimUploadBegin` real e a lambda do worker só foram **lidos**: o harness roda a receita real (`EmitReorderedCopy`) e a classe real (`UploadBeginGate`) contra um mundo que reproduz onde o `Scheduler` rearma. As mutações do modelo provam que os casos
+   distinguem esses pontos, não que o `vk_scheduler.cpp` os respeita.
+5. **Não se afirma "em qualquer intercalação"** (11.5.11): a propriedade de H2a depende de propriedade do produtor e de a gravação/associação do tick ser atômica, o que não foi provado.
+6. A marca segue os blocos de 64 B do `UsageTracker`; as cópias do `SynchronizeBuffer` são páginas de 4 KiB menos as faixas da GPU (10.8), então um upload vizinho dentro dessas páginas, na mesma submissão, passa a ir em ordem. É o efeito de segunda ordem a medir (11.5.7, 11.5.8).
+7. A barreira de começo é global (sem faixa de buffer) e cobre todas as transferências da fila, imagens inclusive; a barreira final tem destino `ALL_COMMANDS`, então uma espera pode se propagar. Olhar FPS, p99 e 1% low além do tempo da trás por draw (11.5.11).
+
+#### 11.6.6 O que não compila aqui (primeira compilação: o build do usuário)
+
+`vk_scheduler.h`/`.cpp` (o gate, `ClaimUploadBegin`, o rearme), `vk_buffer_cache.cpp` (a lambda do worker, o `static_assert` de `UPLOAD_BEGIN_BARRIER`, o `Sink`), `buffer_cache/buffer_cache.h` (`UploadEnv::MarkWritten`, instanciado por `vk_buffer_cache_base.cpp`),
+`back_thread_stats.h`/`.cpp` (o contador e a linha `Upload reordering`). `buffer_cache_base.h` **não foi tocado**. O `upload_reorder_flow.h` e o arquivo de teste compilam e rodam aqui; o alvo `tests` (`YUZU_TESTS=ON`) do Windows compila o mesmo arquivo de teste.
+
+#### 11.6.7 O que só o build e o A/B confirmam
+
+Que os arquivos acima compilam (a captura da lambda por valor do ponteiro do `Scheduler` e a referência `vk::CommandBuffer&` do `Sink` sobre o parâmetro por valor seguem o padrão de `RecordInOrder`); que a barreira de começo aparece na linha `Upload reordering` com um valor plausível (dezenas por segundo);
+o custo medido em M1 e em M2 separados no tempo da trás por draw, em FPS, p99 e 1% low (roteiro de 11.5.8; critério de 11.5.11: duas rodadas por braço por jogo antes de aceitar o custo); a fração `UploadCmdbuf` contra `InOrderUpload` antes e depois.
