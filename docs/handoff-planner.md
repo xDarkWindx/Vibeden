@@ -448,6 +448,17 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   4. diagnóstico desligado sem contadores, chamada tardia identificada pelo vínculo, e o TLS `current_batch_` protegido.
 - Aprovados: resolvedor estrito; erro desliga tudo; fluxo do `blkcmp` extraído; testes do T4.0; ordem aleatória.
 - Próximo passo: o codador revê a seção 12 (só esses quatro pontos) e para; o revisor confere; depois, o código.
+- **Revisão 2 do desenho, `ff4d039` (codador).**
+  - Escolheu o vínculo desde a origem: uma `Op` resolve a sessão na entrada, e as etapas são métodos dela. O lote e o
+    pedido do `blkcmp` levam o dono. O `EndSession` espera `inflight == 0` (2 s) antes do resumo exato.
+  - O anúncio sai no `GPU::Start`, com o nível transportado pelo sink.
+  - A configuração vira um instantâneo por sessão, e o `merge` sai de uma função só (`held_write_merge.h`).
+  - Desligado: duas leituras relaxed no gancho; uma delas é custo novo, declarado.
+  O planejador conferiu as citações novas:
+  - a invalidação adiada para a thread de trás (`gpu_thread.cpp:79`);
+  - o `CollectNotice` na escrita do convidado (`memory.cpp:783`);
+  - o `merge` lido em `gpu.cpp:167-170` e de novo em `list_diag.h:197-198`.
+  Com o revisor.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
