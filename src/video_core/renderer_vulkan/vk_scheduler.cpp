@@ -14,6 +14,7 @@
 
 #include <fmt/format.h>
 
+#include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
 #include "common/settings.h"
@@ -401,9 +402,27 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
         };
-        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
-        upload_cmdbuf.End();
-        cmdbuf.End();
+        // The barrier before End and the End of both are a recipe shared with the harness (buffer_cache/upload_reorder_flow.h).
+        namespace UF = VideoCommon::UploadFlow;
+        static_assert(UF::kBarrierUploadEnd.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT &&
+                      UF::kBarrierUploadEnd.dst_stage == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT &&
+                      UF::kBarrierUploadEnd.src_access == WRITE_BARRIER.srcAccessMask &&
+                      UF::kBarrierUploadEnd.dst_access == WRITE_BARRIER.dstAccessMask);
+        struct EndSink {
+            vk::CommandBuffer& upload_cmdbuf;
+            vk::CommandBuffer& cmdbuf;
+            void UploadEndBarrier() {
+                upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                                              WRITE_BARRIER);
+            }
+            void EndUpload() {
+                upload_cmdbuf.End();
+            }
+            void EndMain() {
+                cmdbuf.End();
+            }
+        } end_sink{upload_cmdbuf, cmdbuf};
+        UF::EmitSubmissionEnd(end_sink);
 
         if (on_submit) {
             on_submit();
