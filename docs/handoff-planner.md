@@ -38,7 +38,7 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
 1. **Feito (L4):** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
    do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
    `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
-2. **Ensaios isolados, já sem o A/B da L4 no caminho** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
+2. **Adiado pelo usuário para os ajustes finais: ensaios isolados** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
    - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
      valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
      `ENABLE_LTO` e `CMAKE_INTERPROCEDURAL_OPTIMIZATION` no `CMakeCache.txt` de cada `build`, sem mudar opções de
@@ -46,8 +46,9 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
-3. **Entregas pequenas, separadas** (5.2.2, item 2): 7.7 (localizada se só cumprir o contrato existente) e a observação de
-   A2 (tentado, enviado, adiado, rejeitado; sem mudar execução). Desenhar 7.5. B4 e a parte local de B3 conforme o perfil.
+3. **Lote 3, pedido ao codador** (duas entregas localizadas, commits independentes, um build): 7.7
+   (`gpu-contract-inventory.md` 7.7.1) e a observação de A2 (`implementation-plan-audit.md` A2.1). Depois: desenhar 7.5;
+   B4 e a parte local de B3 conforme o perfil. LTO e afinidade ficam para os ajustes finais (decisão do usuário).
 4. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).

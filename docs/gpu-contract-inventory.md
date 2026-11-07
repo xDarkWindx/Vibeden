@@ -716,6 +716,48 @@ desempenho no A/B seria custo de invalidações antes perdidas: investigar, não
 - **Contrato:** é o contrato de memória (GPU → CPU) do `architecture-plan.md` 2.2. É candidato a item próprio (invalidar
   no pool depois da conclusão, em todos os downloads), com A/B, separado do T4.
 
+#### 7.7.1 Pedido ao codador (planejador, 2026-11-07; classe localizada, lote 3)
+
+**Regra a cumprir (contrato de memória GPU → CPU, `architecture-plan.md` 2.2):** toda leitura pela CPU de um staging de
+download acontece **depois** da conclusão na GPU **e** depois de invalidar o mapeamento. Não muda nenhum padrão: em
+memória coerente a invalidação já não faz nada (`vulkan_wrapper.cpp:534-538`); em memória não coerente ela é o que falta.
+
+**Pontos de leitura conferidos pelo planejador (Vulkan):**
+
+| Onde | Staging | Leitura | Invalida hoje? |
+| --- | --- | --- | --- |
+| `buffer_cache.h:682` → `PopAsyncBuffers` (`:713-737`) | buffer, adiado | `mapped_span` depois da fence | não |
+| `buffer_cache.h:2297` (`DownloadBufferMemory`, `:2297-2311`) | buffer, síncrono | depois do `runtime.Finish()` | não |
+| `buffer_cache.h:2213` (`BlkcmpEnv`) | buffer | diagnóstico | **sim** (`:2243-2244`) |
+| `texture_cache.h:146`, `:652`, `:918` (adiado), `:986`, `:1124` (adiado) | textura | depois da espera de cada caminho | não |
+| `vk_query_cache.cpp:856` | queries de transform feedback, adiado | depois da fence | conferir |
+| `renderer_vulkan.cpp:309`, `:354`; `present/frame_gen.cpp:316` | apresentação/captura | — | sim |
+
+**O que fazer:**
+- Uma função só, no runtime de cada cache (o buffer já tem `BufferCacheRuntime::InvalidateStaging`,
+  `vk_buffer_cache.cpp:404`; o de textura e o do query cache ganham o equivalente; no OpenGL fica vazio, como
+  `gl_buffer_cache.h:81`), chamada em cada ponto acima **depois** da espera e **antes** da primeira leitura do
+  `mapped_span`. Se der para pôr a regra num ponto só (por exemplo, um helper "ler download concluído" que invalida e
+  devolve o span), melhor; não criar interface nova além disso.
+- Uma linha `Info` por sessão, na primeira invalidação de download: `download staging: host-coherent=<sim/não>
+  (memory type <n>)`, para o log dizer o que a máquina do usuário recebe (`AGENTS.md` 5.6). Com memória não coerente
+  num download, contar as invalidações na estatística (`BackStats::Enabled()`), sem custo novo com ela desligada.
+- `StagingBufferPool::Invalidate` faz uma busca linear pelas entradas (`vk_staging_buffer_pool.cpp:133-140`): dizer o
+  custo por chamada e por segundo no FE (62 downloads/s da tabela de handles mais os adiados, `back-thread-split-plan.md`
+  3.23); se precisar, guardar o `vk::Buffer*` no `StagingBufferRef` em vez de procurar.
+
+**Teste (precisa falhar sem a correção, `AGENTS.md` 5.3):** a gravação Vulkan não roda na nuvem. Extrair a ordem
+"esperar → invalidar → ler" para um ponto testável com um runtime falso que registra a sequência, como o
+`upload-reorder-harness` faz com as receitas, e provar com uma mutação que tirar a invalidação derruba casos. Os
+templates de `buffer_cache.h`/`texture_cache.h` não compilam aqui: listar na entrega.
+
+**Validação:** o build do usuário compila; a linha `download staging` aparece no log do FE e do Pokopia; A/B de triagem
+no FE com `base` (o esperado na RTX é memória coerente e custo dentro do ruído). Se a RTX der memória não coerente, isso
+muda a prioridade e vira achado próprio.
+
+**Não fazer:** mexer nas preferências de alocação (`vulkan_memory_allocator.cpp:96-99`, `:289-293`), na ordem dos
+downloads ou no problema A (download antigo sobre escrita nova), que é contrato à parte.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

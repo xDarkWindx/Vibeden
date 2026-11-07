@@ -59,6 +59,44 @@ sinal de conclusão, nos dois modos de split. Uma decisão nova entre suspender 
 a compatibilidade atual deve ser identificada, não silenciosamente anunciada como execução estrita. A revisão
 não autoriza mudar esse padrão por passagem nem requer rastrear todo buffer para iniciar o item de kernel.
 
+#### A2.1 Pedido ao codador: observar o desfecho do trabalho (planejador, 2026-11-07; localizada, lote 3)
+
+Só a primeira das duas entregas de A2 (`architecture-plan.md` 5.2.1, item 4): **tornar visível**, sem mudar a execução.
+A suspensão persistente de canal é contrato e fica para um desenho próprio.
+
+**Desfechos que o código já distingue (conferido pelo planejador):**
+
+| Desfecho | Onde | Hoje |
+| --- | --- | --- |
+| draw gravado | `vk_rasterizer.cpp:400-402` (`submitted = true` depois de `draw_func`) | contado em `draws` junto com os outros |
+| pulado: pipeline em compilação assíncrona | `:373-377`, `TakeDeferredDraw()`; causas em `vk_pipeline_cache.cpp:822-833` (tradução em curso, `BuildNewGraphicsPipeline` falso) e `:847-860` (`CanSkipDraw`) | invisível |
+| substituído pelo handler do reset indireto | `:378-381` (`TryNx2IndirectReset`) | invisível |
+| rejeitado: sem pipeline | `:373-377`, sem `draw_deferred` | só o `LOG_ERROR` limitado em canal nativo (`:355-365`) |
+| rejeitado: `Configure` falso ou exceção de shader | `:388-393` | idem, ou o `LOG_ERROR` da exceção |
+| compute: despachado, sem pipeline, `Configure` falso, grade acima do limite | `DispatchCompute`, `:737-790` | invisível no Switch 1; exceção no nativo |
+
+**O que fazer:**
+- Contadores por desfecho (draws e dispatches), atrás de `BackStats::Enabled()`, numa linha nova do relatório
+  (`Work outcomes: draws recorded N/s, skipped (async build: translating/not built) N/s, replaced N/s, rejected (no
+  pipeline/configure/exception) N/s; dispatches ...`). A linha `Back thread:` continua igual, para não quebrar as
+  comparações antigas; a nova diz quantos dos `draws/s` foram de fato gravados.
+- Sem estatística, nada novo no caminho do draw. Os `LOG_ERROR` atuais ficam como estão.
+- Separar adiamento de rejeição e não contar duas vezes: um draw pulado por compilação **não** é refeito depois (o
+  comentário em `vk_pipeline_cache.cpp:857-858` diz que é descartado de propósito); conferir isso e escrever no doc.
+- `HasFailedNativeWork` e o apagamento das flags (`dma_pusher.cpp:60-79`, `gpu_split.cpp:336-352`) **não mudam**:
+  só contar quantas vezes a flag foi apagada sem consumidor, se der para fazer sem tocar na execução.
+
+**Teste (falha sem a correção):** a classificação dos desfechos numa função pura (entrada: o que aconteceu; saída: o
+balde), testada na nuvem, com mutação que troca dois baldes; o relatório testado como os outros do `back_thread_stats`
+(`frame-stats-harness` ou o harness que já cobre o relatório). `vk_rasterizer.cpp` e `back_thread_stats.cpp` não
+compilam aqui: listar.
+
+**Validação:** um log `base` do FE e um do Pokopia com a linha nova; a soma dos baldes bate com `draws/s` da linha
+`Back thread:`. Com a chave desligada, tempo por draw igual dentro do ruído (triagem). O número que interessa: quantos
+draws do FE são pulados ou rejeitados em regime; se for relevante, entra na leitura do tempo por draw dos A/B.
+
+**Não fazer:** suspender canal, mudar o que é gravado, mudar `HasFailedNativeWork`, mudar a linha `Back thread:`.
+
 ### A3 — Canais estacionados precisam de uma garantia de progresso/publicação (alta, hipótese de travamento)
 
 **Verificado:** com canal nativo pendente e fila externa vazia, a frente chama `ResumePending`, publica o split,
