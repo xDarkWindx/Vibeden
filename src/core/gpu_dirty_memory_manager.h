@@ -16,14 +16,13 @@
 #include <vector>
 
 #include "core/device_memory_manager.h"
-#include "core/held_write_policy.h"
+#include "core/policy_registry.h"
 
 namespace Core {
 
-/// Read once, at the first use, and fixed for the session: every manager made without an explicit grain gets this one.
+/// Both held-write policies freeze together on their first access (D2); every default manager uses this grain.
 [[nodiscard]] inline const HeldWriteGrain& SessionHeldWriteGrain() {
-    static const HeldWriteGrain resolved = ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN"));
-    return resolved;
+    return Policy::Session().held_write_grain;
 }
 
 [[nodiscard]] inline DirtyGrain SessionDirtyGrain() {
@@ -70,7 +69,7 @@ static_assert(sizeof(GatherLotState) == 64);
 
 class GPUDirtyMemoryManager {
 public:
-    /// The grain of the session (EDEN_DIRTY_GRAIN, read once) and the statistics of the session.
+    /// The registry grain (fixed per process) and the statistics of the session.
     GPUDirtyMemoryManager() : GPUDirtyMemoryManager{SessionDirtyGrain(), SessionDirtyStats()} {}
 
     /// An explicit grain. The manager is no template (the arrays of managers, the statistics and the diagnostic keep one

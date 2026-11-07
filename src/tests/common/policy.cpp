@@ -6,6 +6,7 @@
 #include <string>
 #include <catch2/catch_test_macros.hpp>
 #include "common/policy.h"
+#include "core/gpu_dirty_memory_manager.h"
 #include "core/policy_registry.h"
 #include "tests/common/policy_legacy_l4.h"
 #include "tests/common/policy_session_peer.h"
@@ -473,10 +474,17 @@ TEST_CASE("policy process: externally expected session values", "[.policy-proces
     }
     CHECK(count == std::stoul(errors));
     CHECK(PolicySessionPeer() == &s);
+    CHECK(&Core::SessionHeldWriteGrain() == &s.held_write_grain);
+    CHECK(Core::DirtyGrainBytes(Core::SessionDirtyGrain()) == std::stoul(grain));
+    Core::GPUDirtyMemoryManager manager;
+    CHECK(Core::DirtyGrainBytes(manager.Grain()) == std::stoul(grain));
+    CHECK(PolicyPeerGrainBytes() == std::stoul(grain));
 }
 
 TEST_CASE("policy process: shared capture D2 across translation units",
           "[.policy-process][policy-capture]") {
+    REQUIRE(Core::SessionDirtyGrain() ==
+            Core::DirtyGrain::B64); // first access via the real grain wrapper
     const auto& s = P::Session();
     REQUIRE(s.held_write_grain.grain == Core::DirtyGrain::B64);
     REQUIRE(s.held_write_merge);
@@ -489,4 +497,8 @@ TEST_CASE("policy process: shared capture D2 across translation units",
     CHECK(P::Session().held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(PolicySessionPeer()->held_write_merge);
     CHECK(P::Describe(P::Session(), {}, settings) == lines);
+    CHECK(Core::SessionDirtyGrain() == Core::DirtyGrain::B64);
+    CHECK(PolicyPeerGrainBytes() == 64);
+    Core::GPUDirtyMemoryManager later;
+    CHECK(later.Grain() == Core::DirtyGrain::B64);
 }

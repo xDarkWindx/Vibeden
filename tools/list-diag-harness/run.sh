@@ -17,6 +17,9 @@
 # or test always stops the script with a non-zero status instead of reaching the success line.
 set -e
 
+# Historical grain runs must not inherit a registry override or a merge alias.
+unset EDEN_POLICY EDEN_HELD_WRITE_MERGE
+
 here=$(cd "$(dirname "$0")" && pwd)
 out=${LIST_DIAG_OUT:-"${TMPDIR:-/tmp}/list-diag-harness"}
 mkdir -p "$out"
@@ -30,6 +33,7 @@ common="-std=c++20 -Wall -Wextra -Werror -pthread -I $here/stub -I $here/../../s
 src="$here/../../src/tests/video_core/list_diag.cpp $here/sink_stub.cpp"
 libs="-lCatch2Main -lCatch2"
 
+rm -f "$out/ldh" "$out/ldh-tsan" "$out/ldh-asan"
 echo "== build: -O2"
 $CXX $common -O2 $src $libs -o "$out/ldh"
 echo "== build: -fsanitize=thread"

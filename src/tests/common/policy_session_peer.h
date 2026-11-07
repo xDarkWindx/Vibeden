@@ -3,7 +3,11 @@
 
 #pragma once
 
+#include <cstddef>
+
 namespace Core::Policy {
 struct Snapshot;
 }
 const Core::Policy::Snapshot* PolicySessionPeer();
+
+std::size_t PolicyPeerGrainBytes();

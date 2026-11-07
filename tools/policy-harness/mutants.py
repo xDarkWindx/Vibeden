@@ -49,6 +49,10 @@ MUTATIONS = [
     ("change-legacy-line", LEAF, r'held_write_grain = ', 'held_write_grain: ', 4),
     ("alias-announced-as-policy", MACHINE, r'Origin::Alias \? std::string\{entry.alias\}', 'Origin::Alias ? std::string{"EDEN_POLICY"}'),
     ("hide-rejected-alias-error", REGISTRY, r'lines = snapshot.resolution.problems;', 'lines;'),
+    ("grain-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return Policy::Session\(\).held_write_grain;', 'static const HeldWriteGrain old = ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")); return old;'),
+    ("grain-value-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return SessionHeldWriteGrain\(\).grain;', 'return ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")).grain;'),
+    ("default-manager-bypasses-registry", "core/gpu_dirty_memory_manager.h", r'GPUDirtyMemoryManager\{SessionDirtyGrain\(\), SessionDirtyStats\(\)\}', 'GPUDirtyMemoryManager{DirtyGrain::B4, SessionDirtyStats()}'),
+
 ]
 
 
