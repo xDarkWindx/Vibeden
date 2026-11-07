@@ -113,6 +113,30 @@ braços, conferido pelo `.info` e pelo log):**
   (mínimo e média) da janela.
 - Nenhum braço novo mostrou a regressão grande das 8:40: as builds `Release` de hoje empatam com o pai.
 
+**Rodada 2 do A/B (2026-11-07, usuário; build `90e7a60` = código `534c146`, `Release` + `Embedded`; alternadas
+base, grain4, base, grain4, e um pai; conferido pelo `.info` e pelo log). Draws/s alinhados como na rodada 1. FPS e
+lows tirados do CSV, na mesma janela de tempo (~20 s, ~410 quadros: o 0.1% low é o pior quadro, k=1):**
+
+| Rodada | draws/s | FPS | frametime médio | p99 | 1% low (k=5) |
+| --- | --- | --- | --- | --- | --- |
+| novo `base` 1 | 76.500 | 20,54 | 48,7 ms | 57,4 ms | 12,3 |
+| novo `grain4` 1 | 75.878 | 20,25 | 49,4 ms | 65,4 ms | 13,4 |
+| novo `base` 2 | 76.427 | 20,38 | 49,1 ms | 56,2 ms | 13,9 |
+| novo `grain4` 2 | 76.629 | 20,75 | 48,2 ms | 57,3 ms | 13,8 |
+| pai `base` | 76.165 | ~20,63 (contagem do log) | — | — | — |
+
+- `grain4` contra `base`: 76.254 contra 76.464, **−0,3%**, dentro do ruído. **Retirado:** o −6,9% da rodada 1 não se
+  repetiu; foi variação daquela rodada. O destino do O1 volta ao revisor. Falta o `blkcmp4`.
+- Novo contra o pai: +0,4%. Não foi demonstrada regressão líquida, inclusive com o FrameStats ligado no novo.
+- **FrameStats validado no Windows:** `csv=OK` nas quatro rodadas, `"wbx"` funcionou, 0 descartados e 0 carimbos
+  regressivos. O FPS do CSV bate com a contagem de `queued for display` do log com diferença de até 0,01 FPS
+  (20,54/20,53; 20,25/20,25; 20,38/20,38; 20,75/20,74).
+- **Defeito menor:** o título sai `semtitulo`, porque o `GetGameName` falha no `NotifyShutdown`. A causa é hipótese:
+  o loader do FE pode não implementar o `ReadTitle`, ou a ordem de encerramento. O id `04007EF01F8AE000` identifica o
+  jogo. O caminho no log mistura `\` e `/`.
+- Tempo até a cena (primeiro relatório acima de 40 mil): 34 a 38 s em todas as rodadas; o atraso de 30 s da rodada 1
+  não se repetiu.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
