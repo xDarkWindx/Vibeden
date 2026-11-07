@@ -177,6 +177,10 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   (`core.cpp:310`) e destruída depois do encerramento (`core.cpp:458`). Uma chamada do renderer de A só alcança o
   objeto de A, então a identidade vem da construção, sem token. Uma chamada depois do `EndSession` de A é rejeitada e
   contada.
+- **Desenho revisto `7e67bec`:** o planejador conferiu o `Hub` como membro do `GPU::Impl`, a ordem de destruição
+  (`core.cpp:452-459`), o `Increment` executando ações (`syncpoint_manager.cpp:76-90`), o `jthread` do `CDmaPusher`
+  (`cdma_pusher.cpp:26`) e o `gpu` no renderer (`renderer_vulkan.h:82`). Sem objeção; o acessor `GPU::FrameStats()`
+  está aprovado pelo planejador. Vai ao revisor.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
@@ -225,6 +229,7 @@ em camadas, cada uma com desenho → revisor → código → revisor → build d
 | Estado do diagnóstico atravessa sessões de jogo | alta (afeta medições) | Anexo A 7.3, achado 1 |
 | Configuração inválida parece "desligada" (`ParseParts`, sementes sem `ERANGE`) | alta | Anexo A 7.3, achado 2 |
 | 7.7: downloads lidos sem invalidar memória não coerente | cedo, correção localizada | `gpu-contract-inventory.md` 7.7 |
+| Ações registradas no `SyncpointManager` capturam o `this` do `GPU::Impl` (`gpu.cpp:357-369`); a GPU morre antes do `Host1x` (`core.cpp:458-459`); um `Increment` (`syncpoint_manager.cpp:76-90`) nessa janela usaria um objeto destruído. Os `CDmaPusher` provavelmente já pararam antes, com `service_manager.reset()` em `core.cpp:452`: **hipótese**, não conferida | latente, achado no desenho `7e67bec`; conferir antes de mexer no ciclo de vida | `handoff-coder.md` 8 |
 | 7.5: contador de oclusão zerado a cada submissão | item próprio, próximo | `gpu-contract-inventory.md` 7.5 |
 | A (download antigo sobre escrita pendente) e M (aviso antes do `memcpy`) | na integração do contrato de memória | `t4-coherence-fix-plan.md` 2 |
 | G residual: escritas menores que 4 B ou desalinhadas | declarado, não resolvido pelo O1 | `t4-coherence-fix-plan.md` 4.1 |
