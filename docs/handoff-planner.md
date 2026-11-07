@@ -100,6 +100,17 @@ braços, conferido pelo `.info` e pelo log):**
   custo está fora dos spans (no lado da escrita, ou é ruído da máquina). Não verificado.
 - O ruído conhecido de rodadas iguais é ~1%; −6,9% passa do orçamento de 5% por item. **É preciso confirmar** com
   rodadas repetidas e alternadas antes de decidir o destino do O1. `blkcmp4` ainda não rodou.
+- **Limite do método (o usuário notou):** a média de draws/s alinhada pela cena não vê o carregamento nem o FPS mínimo.
+  Na primeira rodada (`Main base`), o usuário sentiu os NPCs aparecerem mais tarde e um FPS mínimo de ~17. Medido no
+  log, contando os `queued for display` por segundo:
+  - entre o save carregado e a entrada no mapa, o `Main base` levou ~30 s, contra ~10 s nos outros dois. No log, a segunda
+    rajada de `LowerNativeCode`/`HW.Memory` vem em ~60 s, contra ~30 s, e o `OpenSaveDataFileSystem` aparece 12 vezes,
+    contra 7;
+  - na cena, os três ficam entre 18 e 22 imagens/s, com mínimo de 18 (`Main base`), 17 (`grain4`) e 18 (pai).
+  Causa do atraso **não verificada**. Hipóteses: a primeira execução depois do build, com os arquivos do jogo fora do
+  cache de disco do Windows, ou um caminho diferente no menu. As rodadas alternadas dizem se o atraso acompanha a
+  configuração ou a primeira execução. A partir daqui, a análise também reporta o tempo até a cena e as imagens/s
+  (mínimo e média) da janela.
 - Nenhum braço novo mostrou a regressão grande das 8:40: as builds `Release` de hoje empatam com o pai.
 
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
