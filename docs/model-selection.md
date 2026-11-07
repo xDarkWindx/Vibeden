@@ -17,6 +17,9 @@ Configuração que informou usar desde o começo:
 É relato do usuário, não reconstrução medida por commit. Essa é a base para sugerir mudanças pontuais, não
 uma decisão de elevar todas as tarefas. O usuário escolhe o modelo; nenhum agente troca configurações ou
 chama outro modelo automaticamente por causa deste documento.
+**Esclarecimento do usuário:** essa base também não é um piso de capacidade/preço. Quando a tarefa é simples,
+sem decisões e verificável, recomendar o codador mais barato capaz, inclusive **Haiku ou Terra**. Para tarefa
+crítica e complexa, recomendar modelo mais forte. O critério é adequação à tarefa, não preservar Sonnet por hábito.
 
 ## 2. Sugestão depois da revisão
 
@@ -28,6 +31,8 @@ Ao aprovar um desenho (inclusive com ajustes delimitados), o revisor inclui uma 
 O planejador copia a indicação no próximo prompt. A sugestão não exige aprovação adicional para continuar
 o fluxo já autorizado, não é requisito para aceitar um diff correto e não muda classe, escopo ou testes.
 Se o desenho continua aberto, resolver primeiro as decisões técnicas; um modelo maior não substitui isso.
+Para tarefa simples sem desenho formal, fazer a mesma avaliação na especificação/prompt, sem inventar uma
+rodada de desenho só para selecionar modelo. A recomendação pode reduzir modelo **e** esforço, não apenas elevar.
 
 Avaliar principalmente:
 
@@ -39,12 +44,17 @@ Avaliar principalmente:
 
 | Situação depois da revisão | Ponto de partida sugerido | Quando escalar |
 | --- | --- | --- |
-| Mecânica ou implementação localizada com comportamento fechado e verificação direta | Manter Sonnet 5.5 medium | Divergência inexplicada, falha que exija nova decisão técnica ou dificuldade de verificar o resultado |
+| Mecânica, repetitiva, sem decisões e com verificação direta: renome, comentário, literal, edição prescrita | Priorizar Claude Haiku 5.5; considerar GPT-6.1 Terra ou outro menor disponível se oferecer melhor custo total na conta; esforço baixo quando configurável e suficiente | O trabalho deixa de ser mecânico, aparece ambiguidade ou a verificação não distingue resultado correto e incorreto |
+| Implementação simples e bem especificada, com poucos efeitos e teste independente | Considerar GPT-6.1 Terra com esforço baixo/medium; Haiku se a mudança for determinística e estiver ao alcance; Sonnet medium se o contexto/risco justificar | Divergência inexplicada, falha que exija nova decisão técnica ou dificuldade de verificar o resultado |
 | Contrato bem delimitado com várias garantias interdependentes, lifetime ou teste que pode mascarar falha | Sonnet 5.5 high; GPT-6.1 Sol high/Standard como alternativa de cota | Bloqueio técnico concreto ou inconsistência persistente entre desenho, código e oráculo |
+| Implementação crítica e complexa, com alto risco residual ou decisões entre várias camadas | Considerar Opus 5.5 high ou Sol 6.1 high; aumentar capacidade/esforço por motivo explícito, não insistir no mais barato | Nova decisão de arquitetura volta ao planejador/revisor; mais capacidade não autoriza ampliar escopo |
 | Investigação sem causa conhecida ou desenho que precisa mudar | Voltar ao planejamento/revisão; considerar Opus 5.5 high para a investigação | Não insistir só aumentando esforço diante de falta de evidência ou decisão de escopo |
 
 Essa tabela é **heurística**, não resultado experimental no Vibeden. Nem toda mudança de contrato precisa
-de high: um conserto cujo raciocínio e testes já estão fechados pode continuar em medium. Não atribuir R1–R3,
+de high ou de um modelo grande: um conserto cujo raciocínio e testes já estão fechados pode caber num menor.
+Haiku e Terra não são ordenados por uma economia fixa entre assinaturas: verificar disponibilidade, cota,
+esforço necessário e risco de retrabalho. Não tratar o menor preço por token como menor custo por entrega.
+Não atribuir R1–R3,
 falhas de compilação ou revisões anteriores ao nível de esforço sem comparação controlada; high não garante
 correção. Não pedir o mesmo trabalho a vários modelos só para ranqueá-los, nem criar subagentes por padrão.
 
@@ -90,7 +100,9 @@ xhigh não medem a configuração atual do usuário.
 para implementar um desenho fechado no fluxo existente; Opus fica como possibilidade de investigação mais
 difícil. A recomendação anterior de Sol high não foi uma medição de que ele supera Sonnet medium no T4.3.
 Com o padrão explicitado pelo usuário, preservar o fluxo e elevar esforço só onde há motivo é também um
-critério de custo-benefício. Não existe ranking único que escolha o codador de todo item.
+critério de custo-benefício, mas não dispensa **reduzir** para Haiku/Terra quando a tarefa permitir. A economia
+provável deve incluir o custo real de mudar de ambiente/contexto, sem usá-lo como justificativa automática
+para manter um modelo maior. Não existe ranking único que escolha o codador de todo item.
 
 ## 4. Assinaturas e atualização
 

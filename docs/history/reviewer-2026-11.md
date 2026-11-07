@@ -441,3 +441,9 @@ informado para trabalhos mais diretos; nenhuma configuração foi alterada.
 
 Só documentação; `git diff --check` passou. Pesquisa externa guardada como snapshot de 2026-11-07, sem executar
 benchmark próprio, harness, build ou código do projeto nesta entrega. `main` não foi movido.
+
+**Esclarecimento subsequente do usuário:** indicar o codador mais barato capaz para tarefas simples, sem
+decisões, incluindo Haiku/Terra; indicar maior capacidade para tarefas críticas e complexas. Sonnet medium
+é configuração informada, não piso. Critérios em `model-selection.md` e regra em `AGENTS.md` ajustados nos
+dois sentidos, sem criar etapa nova para tarefas mecânicas. A sugestão específica de high para o T4.3 permanece
+pelos riscos de integração/teste já identificados. Só documentação, checada com `git diff --check`.

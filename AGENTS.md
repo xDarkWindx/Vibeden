@@ -30,6 +30,10 @@ do usuário, com motivo concreto e condição para escalar. O planejador leva es
 É recomendação, sem troca automática, novo gate ou alteração das exigências de revisão/teste. Configuração informada
 pelo usuário, benchmarks datados e critérios em `docs/model-selection.md`; avaliar a dificuldade que resta depois
 do desenho, não só a classe ou o tamanho do diff.
+O objetivo é indicar **o modelo mais barato capaz de concluir com segurança**: tarefa simples, sem decisões
+pendentes e verificável deve considerar modelos menores; o padrão informado pelo usuário não é um piso.
+Tarefa crítica e complexa deve receber indicação de maior capacidade/esforço conforme o risco residual.
+Não criar desenho ou nova etapa só para escolher modelo de uma tarefa simples já especificada.
 
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
 falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima.
