@@ -74,7 +74,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   do CI (`workflow_dispatch` ou o próximo marco).
 - **Desenho da L4 entregue** (`82ef726`, `l4-policy-design.md` 5): onda 1 com `held_write_grain` e `held_write_merge`. Conferência do
   planejador e quatro pontos em 5.13 (o principal é a camada: o tipo e o resolvedor do grão estão no `core`).
-- **Próximo passo:** revisor (desenho da L4 e o diff do `ce2bac0`) → código → revisor → validação no Windows.
+- **Desenho da L4 aprovado com ajustes** (5.14, `fb3182f`): máquina em `common/policy.h`, registro e `Session()` em
+  `core/policy_registry.h`, tipos do grão numa folha `core/held_write_policy.h`; D1 aceito; D2 (captura comum) declarado; A/B de um par
+  no FE. `ce2bac0` aprovado no diff; o usuário prefere não disparar o CI Linux agora (o próximo marco o roda).
+- **Próximo passo:** código da L4 (codador recomendado pelo revisor em 5.14) → revisor → MSVC e testes → validação de 5.10 → A/B.
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
