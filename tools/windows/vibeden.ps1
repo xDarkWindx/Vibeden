@@ -239,10 +239,11 @@ function Invoke-Tests($cfg, $tree, $filter) {
     Set-Content $file (($header + '#' + $lines) -join "`r`n") -Encoding UTF8
     Write-Host "Test output saved: $file" -ForegroundColor Green
     if ($code -ne 0 -or ($null -ne $scenarioCode -and $scenarioCode -ne 0)) {
-        Write-Host "Tests FAILED (tests.exe $code$(if ($null -ne $scenarioCode) { ", scenarios $scenarioCode" }))." -ForegroundColor Red
-    } else {
-        Write-Host 'Tests passed.' -ForegroundColor Green
+        # A failure must fail the action, not only print: thrown after the log is saved and the environment restored.
+        # The menu catches it and stays open; the tests action turns it into exit code 1 (see the main switch).
+        throw "Tests FAILED (tests.exe $code$(if ($null -ne $scenarioCode) { ", scenarios $scenarioCode" }))."
     }
+    Write-Host 'Tests passed.' -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------- deploy
@@ -494,5 +495,9 @@ switch ($Action) {
     'all' { if ($Tree -eq 'Main') { Invoke-Update $cfg }; Invoke-Build $cfg $Tree; Invoke-Deploy $cfg $Tree }
     'run' { Invoke-Run $cfg $Tree $Profile }
     'logs' { Invoke-Logs $cfg }
-    'tests' { Invoke-Tests $cfg $Tree $Filter }
+    'tests' {
+        # An explicit exit code, whatever the host does with an uncaught error: 1 when the tests (or their build) fail.
+        try { Invoke-Tests $cfg $Tree $Filter }
+        catch { Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+    }
 }
