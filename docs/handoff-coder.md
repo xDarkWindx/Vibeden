@@ -14,7 +14,7 @@ T3, é o `docs/handoff-contracts-prototype.md`; consulte-o só quando um prompt 
 - **Última entrega:** `e58b9ff` (contador do `guard`) e `ad7cee4` (identidade `held_write_grain`), com o revisor.
 - **Última entrega:** build do Windows como `vibeden.exe`/`vibeden-cli.exe` com `dist/vibeden.ico` (seção 6), **implementado, sem compilar** (o build do usuário é o teste). Aguarda revisão.
 - **Última entrega:** renome do texto visível (seção 7, "Feito"), sem compilar. Aguarda revisão e o build do usuário.
-- **Em curso:** desenho revisado (revisão 2) da cadência de conclusão do `Composite` (seção 8), só desenho, aguarda nova revisão.
+- **Em curso:** desenho revisado (revisão 3) da cadência de conclusão do `Composite` (seção 8), só desenho, aguarda nova revisão.
 - **Próximo passo provável:** o desenho da confiabilidade do diagnóstico (`docs/handoff-planner.md` 4 e 5).
 
 ## 2. Leia antes de agir
@@ -196,9 +196,10 @@ arquivos `dev.eden_emu.*`, o executável do Linux/macOS, e as menções a servi�
 **Não compila na nuvem:** tudo isso (Qt, SDL, cubeb, MSVC); mudanças só em strings, 61 linhas. O build do usuário confirma: título da
 janela, Sobre, menus, caixas de mensagem; o atalho Ctrl+Q, o apelido do multiplayer e o perfil criado continuam como eram.
 
-## 8. Cadência de conclusão do Composite no log, para o A/B (desenho, revisão 2; sem código)
+## 8. Cadência de conclusão do Composite no log, para o A/B (desenho, revisão 3; sem código)
 
-Primeira versão: `a2783b2`. Esta é a revisão 2, sobre `55b5046`, com os dez pedidos do revisor (`handoff-planner.md` 4.2). Graus:
+Primeira versão: `a2783b2`; revisão 2: `107c8bb`. Esta é a revisão 3, sobre `46fd45b`, com os seis pedidos da segunda revisão do revisor e a proposta do
+planejador para o C3 (`handoff-planner.md` 4.2): **a sessão pertence à instância de `Tegra::GPU`**, não é global. Graus:
 **verificado** = lido no código (`arquivo:linha` em `55b5046`); **hipótese** = não medido nem conferido. **Todo custo e todo tempo
 citados abaixo são hipótese até a primeira medição.** Nenhum código até o OK. Fora do escopo, por pedido: resumo da sessão inteira, thread
 de gravação, cobertura de crash (o processo morto perde o CSV e a janela parcial; a falta da linha `sessao N` no log é o sinal).
@@ -235,45 +236,64 @@ medidas são de pontos diferentes; a primeira rodada as põe lado a lado e a **d
 `Composite` sai sem apresentar em dois lugares (**verificado**): swapchain sem formato (`:217-223`, a linha de aviso é única por processo) e janela
 não visível (`:227-229`). O notify também não é chamado nelas. Cada saída ganha um gancho `FrameStats::OnCompositeSkipped(motivo)`, inline,
 `if (BackStats::Enabled())`. A sessão guarda **dois contadores separados**, `sem_formato` e `janela_oculta`, sob a mesma exclusão das amostras (8.4); fora de
-sessão sobe um contador de processo por motivo. Os dois aparecem na linha `sessao N` e no comentário final do CSV. O período em que a janela ficou oculta
+sessão (antes do `Start` ou depois do fim) sobem os contadores equivalentes **do mesmo `Hub`** (8.4), não um contador de processo. Os dois aparecem na linha `sessao N` e no comentário final do CSV. O período em que a janela ficou oculta
 aparece como **um intervalo longo** nos dados (não some), e os contadores dizem quantas chamadas foram puladas.
 
 ### 8.3 Estrutura: lógica pura, cola fina
 
 | Arquivo (novo) | Conteúdo | Compila na nuvem |
 | --- | --- | --- |
-| `src/video_core/frame_stats.h` (só header; sem Vulkan, sem log, sem E/S real) | `Summarize` (postos em inteiro), `WindowAccumulator`, `FrameLog` (blocos e teto), `Session`, `Hub<Clock>` (a exclusão, 8.4), `FormatWindowLine`, `FormatCsv`, `CsvBaseName`, `WriteCsvExclusive<Fs>` (o sistema de arquivos é um parâmetro) | **sim** (g++ + Catch2) |
-| `src/video_core/frame_stats_session.h/.cpp` (cola) | `inline OnHostPresent()` e `OnCompositeSkipped()` com o desvio de `BackStats::Enabled()`; `steady_clock` como o `Clock` do `Hub`; log; `Fs` real | só checagem de sintaxe (conflito do `fmt`, seção 5) |
+| `src/video_core/frame_stats.h` (só header; sem Vulkan, sem log, sem E/S real) | `Summarize` (postos em inteiro), `WindowAccumulator`, `FrameLog` (blocos e teto), `Session`, `Hub<Clock, Mutex>` (a exclusão e o ciclo de vida, 8.4; **sem nenhum estado global**), `FormatWindowLine`, `FormatCsv`, `CsvBaseName`, `WriteCsvExclusive<Fs>` (o sistema de arquivos é um parâmetro) | **sim** (g++ + Catch2) |
+| `src/video_core/frame_stats_session.h/.cpp` (cola) | a classe `Recorder` (dona de um `Hub<SteadyClock, std::mutex>`; `Begin`, `End`, `OnPresent`, `OnSkipped`, e o destrutor que registra chamadas fora de sessão); log; `Fs` real; o único contador atômico do processo, só para numerar `sessao N` no log e no nome do arquivo (nenhuma produtora o toca) | só checagem de sintaxe (conflito do `fmt`, seção 5) |
 | `src/tests/video_core/frame_stats.cpp` + linha em `src/tests/CMakeLists.txt` | 8.7 | **sim** |
 | `tools/frame-stats-harness/run.sh` | `-O2`, ASan+UBSan e TSan contra o header **real** | **sim** |
 
-Em `renderer_vulkan.cpp`: três linhas de chamada (a do fim e as duas saídas antecipadas) e o `#include`. Em `gpu.cpp`: duas chamadas (8.5).
+Em `renderer_vulkan.cpp`: três linhas de chamada, cada uma `if (BackStats::Enabled()) gpu.FrameStats().…` (a do fim e as duas saídas antecipadas), e o `#include`; o renderer chama a
+sessão **da sua própria GPU** (`RendererVulkan::gpu`, `renderer_vulkan.h:82`, **verificado**). Em `gpu.h`/`gpu.cpp`: a declaração adiantada de `Recorder`, o acessor
+`GPU::FrameStats()`, o membro do `Impl` e as duas chamadas de 8.5.
 Não mudo `PerfStats`, a barra de status nem o pacing; nada é ligado por jogo. A chave é a `EDEN_BACK_THREAD_STATS` (`BackStats::mode`,
 `back_thread_stats.cpp:19-24`); não é chave nova e herda o destino dela (AGENTS 5.7). Se a estatística virar permanente, ganha política própria na L4.
 
-**Arquivo exclusivo:** `Common::FS::IOFile` em modo `Write` **apaga** o conteúdo de um arquivo existente (`fs_types.h:22-27`, **verificado**) e não
-tem modo exclusivo. A cola abre o CSV com `fopen`/`_wfopen` em `"wbx"` (criação exclusiva, falha se existir), atrás da interface `Fs` da lógica pura; a
-`IOFile` não é usada para isso. Que o MSVC aceite `"x"` em `_wfopen` é **hipótese** (conferir na hora de codar).
+**Arquivo exclusivo:** `Common::FS::IOFile` em modo `Write` **apaga** o conteúdo de um arquivo existente (`fs_types.h:22-27`, **verificado**) e não tem modo exclusivo. A cola abre o
+CSV atrás da interface `Fs` da lógica pura: no Windows, `_wfopen(caminho_largo, L"wbx")` (aprovado pelo revisor; documentado pela Microsoft); nos outros, `fopen(caminho, "wbx")`. A
+interface devolve `aberto`, `existe` (`errno == EEXIST`) ou `erro{código, texto}`. **Só `existe` autoriza o sufixo** (`-2`, `-3`, …); qualquer outro erro é reportado na hora, com o caminho,
+sem tentar outro nome. Se a CRT do MSVC não devolver `EEXIST` em `"x"` (hipótese; o teste na CRT do build do usuário continua pendente), a falha é segura: cai em "outro erro" e vira
+`csv=ERRO`, sem truncar nada. Plano B, só se esse teste mostrar o problema: `_wsopen_s` com `_O_CREAT|_O_EXCL`.
 
-### 8.4 Concorrência: contratos explícitos
+### 8.4 Dono da sessão, concorrência e contratos
 
-Quem chama `Composite` é a thread da GPU com `num_fences == 0` (`gpu.cpp:343-345`, **verificado**); com fences o `executer` roda onde o ponto de
-sincronização é incrementado (`gpu.cpp:369`, **hipótese** que seja a mesma). Por isso o desenho não depende de um escritor só.
+**Dono: a instância de `Tegra::GPU` (revisão 3).** O `Hub` deixa de ser global: é membro de `GPU::Impl` (dentro do `Recorder`). `GPU` é criada por jogo (`VideoCore::CreateGPU`,
+`core.cpp:310`) e destruída em `gpu_core.reset()` (`core.cpp:458`, depois do encerramento). O renderer guarda `Tegra::GPU& gpu` (`renderer_vulkan.h:82`) e chama `gpu.FrameStats()`; uma chamada
+de A só alcança o `Hub` de A. **A identidade da sessão vem da construção, sem token e sem estado estático.** A lógica pura não tem nenhuma variável global.
 
-O `Hub<Clock>` é o único dono do estado. **Um `std::mutex` `m` protege: o ponteiro da sessão ativa, a sessão, o contador de série e os contadores de processo.**
+**Ciclo de vida do `Hub`:** `Ocioso` → `Ativo` → `Fechado`, nunca de volta. `Begin` só vale em `Ocioso` (em `Ativo` ou `Fechado` é **erro**, sem reiniciar). Uma `GPU` serve a um jogo, então
+uma sessão por `Hub` basta; a segunda sessão do processo é outro `Hub` (outra `GPU`).
 
-- **C1, relógio e inserção na mesma exclusão.** `Push()` faz: `lock(m)`; `t = clock()`; se não há sessão ativa → conta `chamada_tardia` (processo) e rejeita;
-  se `t < último` → conta `carimbo_regressivo` (sessão) e rejeita; senão acrescenta `t`. O relógio **é lido dentro** da seção crítica. Consequência: a ordem dos
-  carimbos na sessão é a ordem de inserção e é não decrescente; dois `Push` nunca se cruzam (carimbo tirado antes, inserido depois).
-- **C2, mesma proteção para `Push`, `Skip`, `BeginSession` e `EndSession`.** Todos tomam `m`. Nenhum ponteiro da sessão sai da seção crítica: o `EndSession` **move** a
-  sessão para fora (`unique_ptr`) ainda sob `m`, e só então o CSV é escrito, fora da exclusão. (Não há "sessão aposentada" viva, ao contrário do ListDiag
-  `list-diag-design.md` 12.1: aqui nenhuma produtora guarda ponteiro, então não há o que proteger com vida longa.)
-- **C3, linearização.** A ordem de aquisição de `m` decide: uma chamada que adquire `m` **antes** do `EndSession` de A entra em A; uma que adquire **depois** é
-  rejeitada e contada (`chamada_tardia`) até o `BeginSession` de B; uma que adquire depois do `BeginSession` de B entra em B, com carimbo lido **depois** dele.
-  Uma chamada da sessão A nunca é inserida em B com carimbo antigo (C1 impede o carimbo adiantado).
-- **C4, `EndSession` lê o relógio sob `m`** (para o fim da sessão, 8.5), com o mesmo argumento de C1.
-- **C5, a formatação e o log ficam fora de `m`:** `Push` devolve o `WindowResult` por valor quando uma janela fecha, e a cola formata e loga depois de soltar `m`.
-  A ordenação dos ~300 valores da janela é feita dentro de `m` (hipótese: dezenas de µs; só a thread do `Composite` e o `EndSession` disputam).
+**Mutex:** `Hub<Clock, Mutex>`, com `Mutex` injetável (o teste usa um instrumentado, T16). **Um `m` por `Hub` protege: o estado do ciclo de vida, a sessão ativa e os contadores do `Hub`.**
+
+- **C1, relógio e inserção na mesma exclusão.** `Push()`: `lock(m)`; `t = clock()`; `Ocioso` → conta `antes_do_inicio` e rejeita; `Fechado` → conta `chamada_tardia` e rejeita; `Ativo` com
+  `t < último` → conta `carimbo_regressivo` e rejeita; senão acrescenta `t`. O relógio é lido **dentro** da seção crítica: a ordem dos carimbos é a de inserção e não decresce.
+- **C2, mesma proteção para `Push`, `Skip`, `Begin` e `End`.** Todos tomam `m`. O `End` **move** a sessão para fora (`unique_ptr`) ainda sob `m`, passa o `Hub` a `Fechado`, e só então o CSV
+  é escrito, fora da exclusão. Nenhum ponteiro da sessão sai da seção crítica.
+- **C3, origem da chamada (nova).** Uma chamada tardia de A só alcança o objeto de A; depois do `End` de A ela é **rejeitada e contada** (`chamada_tardia`, no `Hub` de A) e nunca toca B. Esses
+  contadores vivem no `Hub`, não no processo. Como o `End` já emitiu a linha `sessao N`, o destrutor do `Recorder` (na destruição da `GPU`) loga, se algum for diferente de zero:
+  `[FrameStats] sessao N: apos o fim: chamadas_tardias=X, saidas_antecipadas=Y` (nada some em silêncio, AGENTS 5.1).
+- **C4, `End` lê o relógio sob `m`** (para a cauda, 8.5), com o mesmo argumento de C1.
+- **C5, formatação e log fora de `m`:** `Push` devolve o `WindowResult` por valor quando uma janela fecha. A ordenação de ~300 valores é feita dentro de `m` (hipótese: dezenas de µs).
+
+**Quem pode chamar `Composite`, e depois da destruição da `GPU`? (verificado, com um ponto em aberto).**
+- `gpu.cpp:354` (`num_fences == 0`): roda dentro de uma operação de `sync_requests` executada por `TickWork` na thread da GPU (`gpu.cpp:231-236`). `sync_requests` é membro do `Impl` e morre com
+  ele; as operações pendentes não são executadas na destruição. **Seguro.**
+- `gpu.cpp:357-369` (com fences): o `executer` captura `this` (o `GPU::Impl`) e é entregue a `SyncpointManager::RegisterGuestAction` (`gpu.cpp:369`). O armazenamento das ações é do
+  **`Host1x`** (`syncpoint_manager.h:86`, `guest_action_storage`), que é destruído em `host1x_core.reset()` (`core.cpp:459`), **uma instrução depois** de `gpu_core.reset()` (`core.cpp:458`).
+  `SyncpointManager::Increment` executa `it->action()` (`syncpoint_manager.cpp:76-90`); `RegisterAction` também executa na hora se o valor já passou (`:13-17,22-26`).
+  Os que chamam `IncrementGuest/IncrementHost`: a fence do rasterizador (`fence_manager.h:143-144`, thread da GPU, já juntada em `core.cpp:443`), `host1x/sync_manager.cpp:43-44`,
+  `cdma_pusher.cpp:111-112` (a `CDmaPusher` tem `std::jthread` próprio, `cdma_pusher.cpp:26`, `cdma_pusher.h:135`) e `native_video_decoder.cpp:129-130,604-605` (serviço; `services.reset()` em `core.cpp:451`).
+- **Conclusão:** o caminho existe: uma ação registrada com `this` de um `GPU::Impl` destruído pode ficar no `Host1x` por uma instrução (`core.cpp:458` → `:459`), e entre `core.cpp:443`
+  (thread da GPU juntada) e `:458` um `Increment` de outra thread executaria `renderer->Composite` no encerramento. Que alguma thread viva dispare um `Increment` nessa janela é **hipótese não
+  conferida** (depende de quem é dono da `CDmaPusher` e de quando ela é juntada). **É um defeito possível que já existe, a registrar no planejador; este desenho não o resolve nem o agrava:**
+  o gancho novo só usa `gpu.FrameStats()`, que está no mesmo objeto cuja destruição já invalidaria o `renderer` dessa chamada. Antes da destruição (entre `:443` e `:458`) a chamada cai em `Fechado` e é
+  contada como `chamada_tardia`.
 
 ### 8.5 Janela, números e sessão
 
@@ -295,12 +315,12 @@ Conferência: `n = 101` → rank 100, k = 2; `n = 300` → rank 297, k = 3; `n =
 
 **Linha de log** (uma por janela, `LOG_INFO(Render_Vulkan, ...)`; sem 0.1% low, que o planejador tira do CSV):
 `[FrameStats] #3 5.000 s: 300 intervalos, 59.9 FPS, medio 16.7 ms, mediana 16.7 ms, p99 18.9 ms, max 31.2 ms, 1% low 52.1 FPS (media dos 3 piores), 4 intervalos > 2x mediana (33.4 ms)`.
-Duração zero (todos os carimbos iguais): `FPS n/d (duracao 0)`, sem `inf`/`NaN`. Janela parcial no fim: o mesmo texto com `parcial` depois do número.
+Duração zero (todos os intervalos iguais a 0): **`FPS n/d` e `1% low n/d`** (`duracao 0`), os demais valores saem 0.0, sem `inf`/`NaN`; a condição é `maior_intervalo == 0` (equivale a duração 0, porque `soma(d) == duração`). Janela parcial no fim: o mesmo texto com `parcial` depois do número.
 
 **Sessão: início e fim.**
 - `GPU::Impl::Start()` (`gpu.cpp:256`) chama `BeginSession` se `BackStats::Enabled()`. `gpu.Start()` vem antes da liberação da CPU do jogo (`emu_thread.cpp:40`, confirmado pelo
-  planejador). Constrói um `Session` novo (nunca zerado; construtor é a única forma de não esquecer um campo), número de série do processo +1, e loga `ligado` com a
-  configuração efetiva (janela, teto, pasta). `BeginSession` com sessão ativa: **erro**, não reinicia, a sessão ativa continua intacta.
+  planejador). Constrói o `Session` do `Hub` **desta GPU** (construtor, nunca zerado à mão), recebe da cola o número `sessao N` (contador atômico do processo, só rótulo), **pré-aloca o primeiro bloco do `FrameLog`** (8.7) e loga
+  `ligado` com a configuração efetiva (janela, teto, pasta). `Begin` fora de `Ocioso`: **erro**, não reinicia, a sessão ativa (ou o `Hub` fechado) continua como está. A origem do tempo continua sendo a 1ª amostra.
 - `GPU::Impl::NotifyShutdown()` (`gpu.cpp:262`) chama `EndSession` **depois** de `gpu_thread.NotifyShutdown()` (`join` da thread da GPU, `gpu_thread.cpp:185-190`) e antes de o
   `app_loader` morrer (`core.cpp:443` vs `:455`), para ler o título (`GetGameName`, `core.cpp:486-488`; id em `:787`). Sem título: nome `semtitulo`, com o motivo na linha.
 - **Fim sem inventar intervalo:** o `EndSession` **não** cria um intervalo até o seu próprio instante. Fecha a janela parcial com os intervalos **já existentes** (duração = último
@@ -311,13 +331,13 @@ Duração zero (todos os carimbos iguais): `FPS n/d (duracao 0)`, sem `inf`/`NaN
 
 ### 8.6 CSV
 
-- **Nome:** `frametimes_<AAAA-MM-DD-HH-MM>_<título saneado>_<id 16 hex>_s<série>.csv` em `EdenPath::LogDir`. Título: `\ / : * ? " < > |` e controles viram `_`; no máximo 48 bytes, sem cortar no meio
-  de uma sequência UTF-8. **Colisão:** a abertura é exclusiva (`"wbx"`, 8.3); se o nome existe, tenta `-2`, `-3`, … até `-99` e então **falha com erro e o caminho base**. Nunca
+- **Nome:** `frametimes_<AAAA-MM-DD-HH-MM>_<título saneado>_<id 16 hex>_s<N>.csv` (N = o `sessao N` do log) em `EdenPath::LogDir`. Título: `\ / : * ? " < > |` e controles viram `_`; no máximo 48 bytes, sem cortar no meio
+  de uma sequência UTF-8. **Colisão:** a abertura é exclusiva (`"wbx"`, 8.3); só quando a abertura devolve `existe` tenta `-2`, `-3`, … até `-99` e então **falha com erro e o caminho base**; qualquer outro erro de abertura é reportado na hora (8.3). Nunca
   trunca nem sobrescreve.
 - **Conteúdo:** comentário inicial `# ...` (commit, chave, janela, teto, série), cabeçalho `t_ms,frametime_ms`, uma linha por amostra (`t_ms` desde a 1ª amostra; a 1ª linha tem
-  `frametime_ms` vazio), 3 casas decimais exatas (µs). Última linha `# fim linhas=N descartados=M cauda_sem_amostra_ms=… sem_formato=… janela_oculta=…`; **a ausência do `# fim` é o sinal de arquivo incompleto.**
+  `frametime_ms` vazio), 3 casas decimais exatas (µs). Última linha `# fim linhas=N descartados=M cauda_sem_amostra_ms=… sem_formato=… janela_oculta=…`; **a ausência do `# fim` indica arquivo incompleto; a presença dele NÃO prova sucesso** (o `fclose` ainda pode falhar). Só a linha `sessao N … csv=OK`, emitida **depois** de um `fclose` bem-sucedido, confirma o arquivo.
 - **Erros com caminho:** falha ao abrir (nenhum nome livre, permissão, pasta inexistente), escrita curta (menos bytes que o pedido) e falha no `fclose`/descarga viram `LOG_ERROR`
-  com o caminho, o motivo e os bytes escritos/esperados, e `csv=ERRO` na linha `sessao N`. O arquivo parcial **não** é apagado (fica sem `# fim`).
+  com o caminho, o motivo e os bytes escritos/esperados, e `csv=ERRO` na linha `sessao N`. O arquivo **não** é apagado nem reescrito, e o rodapé `# fim`, se já foi escrito, **fica** (um `fclose` que falha depois de todos os bytes dá `csv=ERRO` com o rodapé presente).
 - **Teto:** 2^22 amostras (32 MiB). Passando, o `FrameLog` conta `descartados` e registra o primeiro `t` descartado; as janelas **continuam** calculando sobre todas as amostras; o CSV
   ganha `# descartados=N a_partir_de_t_ms=…`. Blocos de 65 536 amostras (512 KiB): sem realocação de vetor grande.
 
@@ -325,10 +345,10 @@ Duração zero (todos os carimbos iguais): `FPS n/d (duracao 0)`, sem `inf`/`NaN
 
 - **Ligado, por quadro:** um `steady_clock::now()`, um `lock/unlock` sem contenção, uma gravação de 8 bytes, algumas somas; todos dentro da exclusão (C1). Não afirmo
   magnitude. **Uma vez por janela:** ordenação de ~300 valores e, fora da exclusão, formatação e uma linha de log, na thread do `Composite`, depois do carimbo: alonga o
-  intervalo **seguinte**. **Alocação:** o primeiro bloco de 512 KiB é alocado **na coleta** (na primeira amostra, na thread do `Composite`, sob a exclusão) e um novo a cada 65 536 amostras.
+  intervalo **seguinte**. **Alocação:** o primeiro bloco de 512 KiB é **pré-alocado no `BeginSession`** (só com a chave ligada; thread do `Start`, fora do caminho do quadro). Os blocos seguintes são alocados **na coleta**: um a cada 65 536 amostras, na thread do `Composite`, dentro da exclusão; é interferência declarada (cada alocação alonga um intervalo; o tamanho é hipótese).
 - **Escrita do CSV** no fechamento, na thread que chama `NotifyShutdown`: formatação e E/S de uma sessão inteira. Não afirmo o tempo; o tamanho cresce com as amostras.
 - **Desligado (AGENTS 5.10):** na apresentação, um carregamento de `BackStats::mode` e um desvio; em cada uma das **duas saídas antecipadas**, quando tomada, um carregamento e um
-  desvio a mais; um desvio em `Start` e outro em `NotifyShutdown`. Sem relógio, mutex nem alocação. O código novo está no binário, mas não é alcançado.
+  desvio a mais; um desvio em `Start` e outro em `NotifyShutdown`. Sem relógio, mutex nem alocação. O código novo está no binário, mas não é alcançado. O `Recorder` existe dentro de `GPU::Impl` mesmo desligado (um mutex, contadores e ponteiros nulos, sem alocação, nunca tocado).
 - **Interferência declarada (AGENTS 5.9):** não muda comandos, fences, pacing nem o `PerfStats`; roda depois do trabalho de Vulkan do quadro. O custo acima entra no intervalo seguinte
   e na cadência. Ligar a chave liga as outras sondas da `BackStats`; o A/B já as tem nos dois braços.
 - **Como se mede o custo do próprio FrameStats:** a **mesma configuração com `EDEN_BACK_THREAD_STATS=1`**, em dois builds: o pai (antes do FrameStats) e o commit com FrameStats, pelo
@@ -357,21 +377,21 @@ Relógio injetado (`Clock` é um funtor que devolve valores programados), `Fs` f
 | T10 conservação e igualdade | 1000 carimbos de uma LCG fixa | Σ n(janelas)+parcial = 999; Σ duração = t_último − t_primeiro; as janelas recalculadas **das linhas do CSV** são idênticas às do log |
 | T11 buraco | 0, 16 667, 12 016 667 | uma janela n=2, duração 12 016 667, FPS = 2e6/12 016 667 (não sobre 5 s) |
 | T12 acima de 32 bits | 0, 16 667, 5 000 016 667 | intervalo 5 000 000 000 > 4 294 967 296; máx e CSV mostram 5000000.000 ms; `t_ms` = 5000016.667 |
-| T13 carimbos iguais | 100, 100, 100; fim em 100 | intervalos 0, 0; janela parcial n=2 duração 0 → `FPS n/d`; mediana 0; 0 intervalos > 2x (0 > 0 falso); cauda 0 |
+| T13 carimbos iguais | 100, 100, 100; fim em 100 | intervalos 0, 0; janela parcial n=2, duração 0: **todos** os derivados: média 0, mediana 0, p99 0, máx 0, `FPS n/d`, `1% low n/d`, 0 intervalos > 2x (0 > 0 falso), cauda 0; o texto da linha não contém `inf` nem `nan` (sem diferenciar maiúsculas) |
 | T14 relógio regride | 100, depois 50 | 2ª chamada rejeitada, `carimbo_regressivo`=1, sem amostra, último carimbo continua 100 |
 | T15 fim sem inventar | 0, 1e6, 2e6; `EndSession` com relógio 2 700 000 | parcial n=2 duração 2e6; cauda 700 000 em separado; total de intervalos 2 |
-| T16 exclusão (determinístico) | o relógio falso chama `m.try_lock()` numa **outra** thread e guarda o resultado | durante o relógio de `Push` e o de `EndSession` o `try_lock` de outra thread **falha** (o mutex está preso) → a leitura é sob `m` (C1, C4) |
-| T17 chamada tardia | Begin A; 3 `Push`; End A; `Push`; Begin B; `Push` | o `Push` entre A e B: rejeitado, `chamada_tardia`=1, A final com 3 amostras; o depois de B: B com 1 amostra, carimbo = valor do relógio dessa chamada |
-| T18 sessões em sequência | roteiro S em A (teto estourado, parcial, saídas antecipadas), End, o mesmo S em B | o instantâneo de B é igual ao do mesmo roteiro num `Session` recém-construído; série +1 |
-| T19 Begin com sessão ativa | Begin A; Begin B | erro; A continua ativa e aceitando `Push`, com o conteúdo de antes |
-| T20 estresse (TSan, invariantes) | 4 threads × 10 000 `Push`, relógio = contador atômico lido sob `m`; End e Begin no meio | aceitas(A)+aceitas(B)+tardias = chamadas; carimbos de A estritamente crescentes; máx(A) < mín(B); sem corrida. As invariantes não dependem do agendamento |
+| T16 exclusão (determinístico) | `Hub<Clock, OwnerMutex>`: o mutex de teste guarda a thread que o possui (`lock` grava o id, `unlock` apaga) e conta aquisições; o relógio falso confere `mutex.OwnedByCaller()` e guarda o resultado | durante o relógio de `Push` e o de `End`, `OwnedByCaller()` é verdadeiro; `Push`, `Skip`, `Begin` e `End` adquirem **exatamente uma vez** cada (contagem de aquisições +1 por chamada). Sem tentativas repetidas nem espera: o resultado não depende de agendamento |
+| T17 chamada tardia e isolamento | Hub A: Begin; 3 `Push`; End; `Push`. Hub B (outra instância): Begin; 1 `Push`; instantâneo S_B; depois **mais um `Push` em A** | o `Push` de A depois do End: rejeitado, `chamada_tardia` de A = 1, A final com 3 amostras. O `Push` de A depois do início de B: `chamada_tardia` de A = 2 e o instantâneo de B é **idêntico** a S_B (amostras, contadores, janela); `chamada_tardia` de B = 0 |
+| T18 duas instâncias, mesmo roteiro | o roteiro S (teto estourado, parcial, saídas antecipadas) no Hub A e, depois, no Hub B | os instantâneos são iguais (nada de A vaza para B); a numeração `sessao N` vem do chamador, não do `Hub` |
+| T19 ciclo de vida | `Push` antes do `Begin`; `Begin` em `Ativo`; `Begin` em `Fechado` | 1º: rejeitado, `antes_do_inicio` = 1; 2º e 3º: erro, a sessão ativa continua aceitando `Push` com o conteúdo de antes / o `Hub` fechado continua fechado |
+| T20 estresse (TSan, invariantes; mutex real) | Hub A: 4 threads × 10 000 `Push`, relógio = contador atômico lido sob `m`, e um `End` de A no meio; Hub B: 2 threads × 10 000 `Push` ao mesmo tempo | A: aceitas + `chamada_tardia` + `antes_do_inicio` = 40 000; carimbos aceitos estritamente crescentes; o carimbo do `End` ≥ todos. B: aceitas = 20 000, `chamada_tardia` = 0. As invariantes não dependem do agendamento; sem corrida sob TSan |
 | T21 teto | teto de teste 100, 250 amostras | 100 linhas, `descartados` 150, linha `# descartados=150 a_partir_de_t_ms=…`; as janelas são **idênticas** às de uma execução sem teto |
-| T22 blocos | bloco de teste 4; e o real (65 536) com 70 000 amostras | ordem e contagem preservadas no limite do bloco |
+| T22 blocos e pré-alocação | bloco de teste 4; depois o real (65 536) com 70 000 amostras | logo após o `Begin`: `AllocatedBlocks() == 1`, 0 amostras, origem do tempo ainda não definida; o 1º `Push` **não** aloca; a 5ª amostra (bloco de teste 4) aloca o 2º bloco; ordem e contagem preservadas na fronteira |
 | T23 nome | títulos com `/ : * ? " < > |`, controles, UTF-8 cortável no byte 48, vazio, longo | nome válido, determinístico, ≤ 48 bytes de título sem partir uma sequência, `semtitulo` e motivo quando vazio |
-| T24 colisão | `Fs` falso já tem o nome base com bytes sentinela; depois também `-2`; depois `-2` a `-99` | usa `-2`, depois `-3`; sentinelas intactos; com todos ocupados: erro com o caminho base |
-| T25 falha de abertura | `Fs` recusa tudo (`permissão negada`) | erro contém o caminho e o motivo; `csv=ERRO` |
-| T26 escrita incompleta | o `Fs` aceita só 1000 bytes e devolve contagem curta; outro caso: o `close` falha | erro com caminho e bytes escritos/esperados; sem `# fim` no arquivo falso |
-| T27 saídas antecipadas | 3 × sem_formato, 5 × janela_oculta dentro da sessão; 2 de cada fora | sessão: 3 e 5, separados; processo: 2 e 2 |
+| T24 colisão | `Fs` falso devolve `existe` para o nome base (com bytes sentinela); depois também para `-2`; depois para `-2` a `-99` | usa `-2`, depois `-3`; sentinelas intactos; com todos ocupados: erro com o caminho base e 99 tentativas, nenhuma truncada |
+| T25 outro erro de abertura | `Fs` devolve `erro` (permissão negada) | **uma única** tentativa (nenhum sufixo é tentado); erro contém o caminho e o motivo; `csv=ERRO` |
+| T26 escrita e fechamento | (a) o `Fs` aceita só 1000 bytes e devolve contagem curta; (b) **todos os bytes escritos, rodapé `# fim` incluído, e o `fclose` falha**; (c) tudo certo | (a) erro com caminho e bytes escritos/esperados, sem `# fim`; (b) `csv=ERRO` com caminho, o rodapé **continua** no arquivo falso e o arquivo não é apagado; (c) `csv=OK` só é emitido **depois** do `fclose` com sucesso (o `Fs` falso registra a ordem dos eventos: `fclose` antes da linha de resumo) |
+| T27 saídas antecipadas | 3 × sem_formato, 5 × janela_oculta dentro da sessão; 2 de cada antes do `Begin` e 2 de cada depois do `End` | sessão: 3 e 5, separados; do `Hub`: `antes_do_inicio` e `tardias` com 2 e 2 cada (por motivo), fora da sessão; nada em contador de processo |
 
 ### 8.10 Mutações temporárias: o caso que derruba cada uma, e por quê
 
@@ -382,32 +402,44 @@ Relógio injetado (`Clock` é um funtor que devolve valores programados), `Fs` f
 | p99 com `floor`: `rank = 99·n/100` | T2, T3 | n=101: rank 99 → 99 000 em vez de 100 000; n=301: 297 → 297 000 em vez de 298 000. **T4 não vê** (n=300: 297 nos dois) |
 | p99 sem o `−1` do índice | T2, T3 | rank 100 lido em `ordenado[100]` = 101 000 em vez de 100 000 |
 | `k = n/100` (floor, sem piso de 1) | T2, T3, T5 | n=101: k=1 → 101 000 vs 100 500; n=301: k=3 → 900 000/3 = 300 000 vs 299 500; n=50: k=0 (sem piores para somar) |
-| `>=` nas intervalos > 2x | T6 | 20 000 ≥ 20 000 conta 1 em vez de 0 |
+| `>=` nos intervalos > 2x | T6 | 20 000 ≥ 20 000 conta 1 em vez de 0 |
 | limite `2·mediana + 1` | T7 | 20 001 > 20 001 falso → 0 em vez de 1 |
 | mediana inferior | T8 | idx (n−1)/2 = 1 → 10 000, limite 20 000, os dois de 30 000 contam → 2 em vez de 0 |
 | fronteira `>` no lugar de `≥` | T9 | o carimbo 5e6 não fecha; fecha em 6e6: n=6 duração 6 000 000 em vez de n=5 duração 5 000 000 |
-| intervalo de fechamento na janela seguinte | T9, T10 | J1 com n=4 duração 4e6; Σ n ainda fecha, mas as durações e o recálculo pelo CSV deixam de bater com as janelas |
+| intervalo de fechamento na janela seguinte | T9, T10 | J1 com n=4 duração 4e6; as durações e o recálculo pelo CSV deixam de bater com as janelas |
 | intervalo em `u32` | T12 | 5 000 000 000 mod 2^32 = 705 032 704 µs → máx e CSV errados |
-| `EndSession` inventa o último intervalo | T15 | n=3 em vez de 2 e a cauda some |
-| sem guarda de duração 0 | T13 | FPS `inf`/`NaN` no texto em vez de `n/d` |
-| relógio fora da exclusão | T16 | o `try_lock` de outra thread passa a **ter sucesso** durante o relógio |
-| `EndSession` não solta a sessão | T17 | o `Push` tardio entra em A (A com 4 amostras, `chamada_tardia`=0) |
-| `BeginSession` reaproveita o `Session` | T17, T18, T19 | B começa com as 3 amostras de A; o instantâneo difere do recém-construído |
-| tirar o mutex | T20 (TSan) | corrida nos acessos à sessão; as invariantes de contagem deixam de valer. Resultado: só ao executar |
+| `End` inventa o último intervalo | T15 | n=3 em vez de 2 e a cauda some |
+| sem guarda de duração 0 no FPS | T13 | FPS `inf`/`NaN` no texto em vez de `n/d` |
+| sem guarda de duração 0 **no 1% low** | T13 | `1e6·k / 0` → `inf` no texto em vez de `1% low n/d` |
+| relógio lido antes do `lock` | T16 | `OwnedByCaller()` é falso durante o relógio de `Push` / `End` |
+| `Skip` (ou `Begin`) sem o mutex | T16 | contagem de aquisições +0 em vez de +1 |
+| `End` não fecha o `Hub` (continua aceitando) | T17, T19 | o `Push` tardio entra em A (4 amostras, `chamada_tardia` = 0) |
+| estado da sessão compartilhado entre instâncias (um `static` no lugar do membro) | T17, T18 | o `Push` de A depois do início de B muda o instantâneo de B; os dois roteiros de T18 se somam |
+| `Begin` reaproveita o `Session` anterior / aceita em `Fechado` | T19 | `Begin` em `Fechado` devolve sucesso e a sessão volta com as amostras antigas |
+| tirar o mutex real | T20 (TSan) | corrida nos acessos à sessão; as invariantes de contagem deixam de valer. Resultado: só ao executar |
 | teto corta em silêncio | T21 | `descartados` = 0 e sem a linha `# descartados`; ou as janelas passam a ver só 100 amostras |
+| sem pré-alocação no `Begin` | T22 | `AllocatedBlocks()` = 0 depois do `Begin`; o 1º `Push` aloca |
 | CSV abre com truncamento | T24 | os bytes sentinela do arquivo existente somem |
+| sufixo tentado em qualquer erro de abertura | T25 | 2 ou mais tentativas em vez de 1 |
 | erro de abertura engolido | T25 | `csv=ERRO` ausente e sem caminho no texto |
-| escrita curta ignorada | T26 | nenhum erro e arquivo falso curto sem `# fim` |
-| as duas saídas antecipadas num contador só | T27 | 8 e 4 em vez de 3 e 5 / 2 e 2 |
+| escrita curta ignorada | T26a | nenhum erro e arquivo falso curto sem `# fim` |
+| retorno do `fclose` ignorado / `csv=OK` antes do `fclose` | T26b, T26c | com a falha de `fclose`, sai `csv=OK` em vez de `csv=ERRO`; a ordem dos eventos mostra o resumo antes do `fclose` |
+| rodapé apagado ou o arquivo removido quando o `fclose` falha | T26b | o arquivo falso perde o `# fim` ou some |
+| as duas saídas antecipadas num contador só | T27 | 8 em vez de 3 e 5 |
 
 ### 8.11 Compilação, e o que só o build do usuário confirma
 
 **Compila e roda na nuvem:** `frame_stats.h` e `tests/video_core/frame_stats.cpp`, pelo harness novo (`-O2`, ASan+UBSan, TSan). **Não compila na nuvem:** `renderer_vulkan.cpp`
-(as três chamadas), `gpu.cpp` (as duas), `frame_stats_session.cpp` (só sintaxe) e o MSVC. **Só o build do usuário confirma:** `Start`/`NotifyShutdown` uma vez por jogo nos dois
-modos de fechar; `GetGameName` no fim; o `"wbx"` no MSVC; o custo real do relógio, do mutex e do FrameStats em si (8.7); o que a diferença entre as três cadências (8.8) significa.
+(as três chamadas), `gpu.h`/`gpu.cpp` (acessor, membro, duas chamadas), `frame_stats_session.cpp` (só sintaxe) e o MSVC. **Só o build do usuário confirma:** `Start`/`NotifyShutdown` uma vez por jogo nos dois
+modos de fechar; `GetGameName` no fim; `_wfopen(…, L"wbx")` na CRT do build do usuário (inclusive que a falha de existência seja `EEXIST`); o custo real do relógio, do mutex e do FrameStats em si
+(8.7); o que a diferença entre as três cadências (8.8) significa.
+
+**Defeito possível já existente, a registrar no handoff do planejador (não resolvido aqui):** ação de `RegisterGuestAction` com `this` de um `GPU::Impl` destruído, no `Host1x` entre
+`core.cpp:458` e `:459` (8.4). Hipótese a conferir: quem é dono da `CDmaPusher` e quando a thread dela é juntada.
 
 ### 8.12 Decisões a aprovar
 
-(a) o nome e a definição de 8.1; (b) dois contadores de saída antecipada, por sessão, sob `m` (8.2); (c) `Hub<Clock>` com o relógio sob a exclusão e a sessão movida para fora no fim (8.4);
-(d) postos em inteiro e `n/d` para duração 0 (8.5); (e) cauda sem amostra separada, sem último intervalo inventado (8.5); (f) CSV exclusivo `"wbx"` com sufixo `-2…-99` e `# fim` como marca de arquivo
-completo (8.6); (g) primeiro bloco alocado na coleta, sem pré-alocar no `BeginSession` (8.7). Se preferir pré-alocar no `Begin`, é uma linha a mais e tira a alocação do primeiro quadro.
+(a) o nome e a definição de 8.1; (b) dois contadores de saída antecipada, por `Hub`, sob `m` (8.2); (c) `Hub<Clock, Mutex>` **membro de `GPU::Impl`**, ciclo `Ocioso → Ativo → Fechado`, `Recorder` com acessor
+`GPU::FrameStats()`, chamadas tardias contadas no `Hub` e registradas pelo destrutor do `Recorder` (8.4); (d) postos em inteiro e `n/d` para duração 0 no FPS e no 1% low (8.5); (e) cauda sem amostra separada
+(8.5); (f) CSV exclusivo (`_wfopen(…, L"wbx")` / `fopen(…, "wbx")`), sufixo só em `existe`, `csv=OK` só depois do `fclose` (8.3, 8.6); (g) primeiro bloco pré-alocado no `Begin`, os seguintes na coleta, com
+a interferência declarada (8.7); (h) o defeito possível de 8.4 fica registrado, não resolvido.
