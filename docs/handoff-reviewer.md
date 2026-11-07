@@ -5,7 +5,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após revisar o retorno sobre `108a060`; parecer em `c1ad725`.
+- Papel: revisor. Atualizado em 2026-11-07 após aprovar `2bd7419` sobre `dfbaec8`; parecer em `9604863`.
 
 ## 1. Estado
 
@@ -16,10 +16,11 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 - **L4 onda 1:** produção, R1/R2 e C4388 aceitos (5.16/5.19). `7fc2d7f` calibra o protocolo corretamente;
   reproduzidos 10/10 controles, baseline 0/40, 35/35 mutações/182 derrubadas com listas idênticas, e harness
   6 × 38/304 + 15 processos + D2. Windows: perfis, A/B e MSVC concluídos pelo usuário (5.17).
-- **R3 bloqueia a aprovação do pacote atual:** `812bbe5`, ação `tests` do PowerShell, imprime/salva a falha mas
-  retorna 0 ao processo chamador. Reproduzido com testes em 42/2 e cenário em 3 no PowerShell 7.5.4 Linux,
-  script completo e comandos externos de controle; 5.1 só lido. Corrigir propagação depois do log/restauração
-  (5.19; histórico 14). Sem nova rodada de jogo/A/B nem reabertura da produção por esse retorno.
+- **R3 aprovado; marco L4 onda 1 vencido** (`l4-policy-design.md` 5.20; histórico 15). `2bd7419`:
+  sucesso CLI 0; teste falho (42), seleção vazia (2) e cenário falho (3) saem 1. Log salvo,
+  ambiente restaurado e menu chega à segunda iteração após falha, verificados em PowerShell 7.5.4 Linux
+  com comandos de controle. 5.1 só lido; nenhum jogo/A/B repetido. Controle com script anterior falha
+  na exigência de status 1. Usuário fará avanço do `main` e redução dos perfis; esta revisão só publica docs.
 - **Desenho da L4** aprovado com ajustes (`fb3182f`, contrato em 5.14).
 - **CI Linux:** `ce2bac0` aprovado no diff (histórico 10); falta ler a execução real (`12c3db1` acrescentou o xvfb).
 - **Pareceres vigentes de itens fechados:** T4.3 `t4-coherence-fix-plan.md` 11.7 (desenho 11.5.11); T4.2 10.7 e 10.9
@@ -29,24 +30,22 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `l4-policy-design.md` 5.19 (R3), 5.14/5.16 e 5.17 (validação Windows concluída);
+`AGENTS.md`; este handoff; `l4-policy-design.md` 5.20 (R3 aprovado e marco vencido), 5.14/5.16 e 5.17 (validação Windows concluída);
 `model-selection.md` para a sugestão de modelo/esforço.
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2 (inclui sugestão de modelo/esforço por tipo de entrega).
 
 ## 3. Próximo passo
 
-Corrigir R3 de `Invoke-Tests` (5.19): salvar log/restaurar ambiente e propagar falha ao chamador, preservando
-o menu. Conferir sucesso, teste falho/seleção vazia e cenário falho; trazer o delta para revisão. Não repetir
-as 35 mutações nem o jogo por esse ajuste no wrapper. R1/R2 encerrados, validações Windows concluídas.
-Não promover o pacote atual ao `main` enquanto a ferramenta retorna sucesso externo em falha.
-O planejador pode especificar os ensaios isolados de LTO/afinidade e o novo perfil sem esperar esse marco; preservar
-o A/B próprio da L4. Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
+Usuário avança o `main` e enxuga os perfis do exemplo, conforme informou. Não há bloqueio restante da
+entrega L4 onda 1. O planejador segue o roteiro após L4 (5.2.2), sem reabrir R1/R2/R3 nem pedir novo
+A/B por esse ajuste de wrapper. Esta revisão não moveu o `main` nem alterou os perfis.
+Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
 ## 4. Decisões que valem para as próximas revisões
 
-- R1/R2 da L4 encerrados. O bloqueio atual R3 é propagação de falha da ação nova; não invalida o sucesso
-  Windows 38/304 nem exige novo A/B. O `main` fica parado até aprovar esse delta delimitado.
+- R1/R2/R3 encerrados; marco L4 onda 1 vencido (5.20). Validações Windows concluídas em 5.17 e
+  mantidas; limites de coerência e orçamento medido continuam declarados.
 - `Composite`/scheduler: ownership aberto; H2a na mesma submissão continua hipótese. Qualquer mudança no dono do
   scheduler passa por esse item antes.
 - Exigir receitas de emissão usadas na produção, oráculos independentes e autotestes das dependências; a gravação
