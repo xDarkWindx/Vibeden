@@ -631,3 +631,65 @@ antes; pode ser o custo do contador novo de tamanhos nas threads do jogo, que s�
 - **O apelido `EDEN_DIRTY_GRAIN`** hoje aceita valor inválido em silêncio como 64 B (`:27-29`). Ele passa a separar ausência,
   valor válido e erro de configuração (regra 1 da 7.2 do handoff).
 
+
+## 10. T4.2: teste de integração do rastreador com a reordenação (pedido de desenho; sem código)
+
+**Estado: pedido do planejador ao codador, 2026-11-07, sobre `dbf5895`. Classe: contrato** (o teste cobre a ordem de
+execução dos uploads; teste que mascara falha bloqueia, `AGENTS.md` 2). Origem: revisão geral 7.3
+(`history/planner-2026-11.md`), linha "T4.1 + otimização". O T4.1 está validado só por unidade (9.5); falta provar a cadeia.
+
+### 10.1 A cadeia (verificado)
+
+- `Buffer::MarkUsage` → `tracker.Track` e `last_usage_tick = scheduler->CurrentTick()` (`vk_buffer_cache.cpp:125-128`).
+- `CanReorderUpload`: `true` se nenhuma cópia toca bloco marcado (`vk_buffer_cache.cpp:456-465`); chamado por
+  `MappedUploadMemory` (`buffer_cache.h:2093`) e `InlineMemoryImplementation` (`:2143`).
+- `CopyBuffer`: vai para o `upload_cmdbuf` só com origem no stream buffer **e** permissão (`vk_buffer_cache.cpp:503`);
+  senão, em ordem no cmdbuf principal, com barreira de escrita para `GRAPHICS_COMPUTE` (`:520`, sem `TRANSFER`,
+  `vulkan_wrapper.h:150-151`).
+- Submissão: o `upload_cmdbuf` termina com barreira `TRANSFER → ALL_COMMANDS` e vai na mesma submissão, antes do cmdbuf
+  principal (`vk_scheduler.cpp:383-414`).
+- Reset: `BufferCacheRuntime::TickFrame` zera o rastreador de cada buffer com `IsFree(LastUsageTick())`
+  (`vk_buffer_cache.cpp:432-437`), chamado depois do `Flush` do `Composite` (`renderer_vulkan.cpp:263-275`,
+  `vk_rasterizer.cpp:1182-1197`, sob o `buffer_cache.mutex`).
+- O stream buffer só atende upload de até `region_size` (`stream_buffer_size / NUM_SYNCS`); acima disso o staging é
+  outro (`vk_staging_buffer_pool.cpp:71-72`, `:103-108`), e a cópia vai em ordem mesmo com permissão.
+
+### 10.2 O invariante que o teste tem de provar
+
+Para os bytes de um buffer, a ordem em que a GPU executa as escritas e leituras é a ordem do programa (a ordem em que o
+`BufferCache` as gravou), com reordenação só de upload que não cruza nenhum uso **nem nenhuma escrita** anterior ainda
+não concluída sobre os mesmos blocos. Casos mínimos (revisão 7.3):
+1. upload sobre bytes usados por um draw do mesmo cmdbuf não passa à frente;
+2. região independente continua elegível (o teste não pode passar com "nunca reordenar");
+3. o mesmo na fronteira de submissão (uso no cmdbuf `t`, upload no `t+1`) e no reset (antes e depois de `IsFree`).
+
+### 10.3 Hipóteses a confirmar ou derrubar no desenho (não verificadas como defeito)
+
+- **H1 (escrita em ordem seguida de upload reordenável).** O upload não marca o destino (`buffer_cache.h:2080-2152`):
+  só os usos marcam. Se uma escrita vai em ordem sem marca (por exemplo, um upload acima de `region_size`) e um
+  upload pequeno posterior, com permissão, cai nos mesmos bytes no mesmo cmdbuf, o `upload_cmdbuf` executa o mais
+  novo **antes** do mais velho, e o velho vence. Falta saber se a sequência acontece.
+- **H2 (reset pelo tick do último uso, não da última escrita).** `last_usage_tick` só anda no `MarkUsage`. Uma escrita
+  em ordem no cmdbuf `t+1`, motivada por um uso em `t`, não segura o reset: com `IsFree(t)`, o próximo upload aos
+  mesmos blocos pode ir para o `upload_cmdbuf` de uma submissão posterior, e a barreira depois da escrita em ordem não
+  inclui `TRANSFER` (escrita sobre escrita entre submissões sem dependência). Falta saber se o `TickFrame` pode cair
+  entre as duas na prática (outra thread gravando entre o `Flush` e o `TickFrame`, ou o reset de um quadro depois).
+- Se uma delas se confirmar, é defeito preexistente (vem do yuzu), não do T4.1. **O conserto é um item próprio**, com
+  desenho. Neste item o teste documenta com `[!shouldfail]` e caso irmão sem a tag, como os do G residual.
+
+### 10.4 O que o desenho decide
+
+- **Ponto de teste:** a decisão e a ordem estão em `vk_*`, que não compila na nuvem. Proponha como o harness exercita a
+  cadeia de verdade, como foi feito no `blkcmp` (`list-diag-design.md` 12.5: fluxo num header, adaptador fino no lado
+  Vulkan, ambiente roteirizado no teste). O adaptador não pode mudar comportamento, e o desenho diz o que o harness não
+  cobre (o que fica só "lido").
+- **Modelo da fila:** ticks, `Flush`, `IsFree`, ordem de execução por submissão (`upload_cmdbuf` antes do principal) e
+  o que cada barreira ordena. O oráculo é o conteúdo final dos bytes e o valor que cada uso lê, contra a ordem do
+  programa, e não "o rastreador disse em uso".
+- **Casos:** os três de 10.2, H1 e H2, tamanho zero, faixa que cruza página do rastreador, buffer com
+  `disable_buffer_reorder`, e uma sequência aleatória contra o oráculo (com `Reset` e `Flush` no meio).
+- **Mutações (no código real, não no modelo):** `CanReorderUpload` sempre `true`; `Track` sem efeito; `TickFrame` sem o
+  `IsFree`; reordenar também fora do stream buffer. Cada uma tem de derrubar caso.
+- Onde o teste roda (o `list-diag-harness` ou um harness próprio) e a contagem de casos esperada.
+
+**Não faz:** consertar H1 ou H2, mudar a política de reordenação, tocar o `UsageTracker` (o contrato é o de 9.1).

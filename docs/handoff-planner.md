@@ -16,14 +16,13 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   - FrameStats (`9554617`, `534c146`);
   - confiabilidade do diagnóstico (`list-diag-design.md` 12: `3eee4d4`..`733ee48`, ajustes `5fa361d`, `60691bb`,
     `328f3f5`), validada no lote 2 (seção 3);
-  - `tools/windows/vibeden.ps1`.
-- **Implementado, com o revisor, falta o build do usuário:** o fluxo do `blkcmp` extraído (`44c85cc`, `b3e24a1`,
-  `816c7d4`). O planejador reproduziu:
-  - harness: 135 casos (132 + 3 `[!shouldfail]`) nos 10 `run`, saída 0;
-  - o `BufferCache::BlkcmpEnv` faz o mesmo que as linhas antigas, e o `RunBlkcmp` mantém a ordem e as decisões
-    (lido);
-  - mutação independente "não invalidar o staging não coerente": derruba 1 dos 9 casos `blkcmp flow`.
-- **Próximo passo:** revisão do diff do `blkcmp`; depois, o teste de integração do rastreador com a reordenação.
+  - `tools/windows/vibeden.ps1`;
+  - o fluxo do `blkcmp` extraído (`44c85cc`, `b3e24a1`, `816c7d4`): aprovado pelo revisor; build `dbf5895` no FE,
+    0 de 0 elegíveis e conservação com resíduo 0, como antes (`history/planner-2026-11.md` 4). Harness: 135 casos
+    (132 + 3 `[!shouldfail]`) nos 10 `run`.
+- **Em curso:** T4.2, o teste de integração do rastreador com a reordenação. Pedido de desenho ao codador em
+  `t4-coherence-fix-plan.md` 10, com duas hipóteses de falha de ordem (H1, H2) a confirmar ou derrubar.
+- **Próximo passo:** o desenho do codador → revisor → código → revisor.
 
 ## 2. Leitura para continuar
 
@@ -44,13 +43,12 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 ## 4. Próximos passos, em ordem
 
-1. Revisão do diff do `blkcmp` extraído e o build do usuário: uma partida `blkcmp` no FE, que tem de dar o mesmo
-   resumo de sempre.
-2. Teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset).
-3. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
-4. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
-5. Itens de contrato abertos (seção 7): 7.5 (oclusão), A (download antigo sobre escrita mais nova), 7.7.
-6. Opcional, a pedido do usuário: Ocarina of Time (`WaitIfEqual64`, classe de contrato).
+1. T4.2: teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset),
+   `t4-coherence-fix-plan.md` 10. Se H1 ou H2 se confirmar, o conserto é um item de contrato próprio, antes da L4.
+2. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
+3. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
+4. Itens de contrato abertos (seção 7): 7.5 (oclusão), A (download antigo sobre escrita mais nova), 7.7.
+5. Opcional, a pedido do usuário: Ocarina of Time (`WaitIfEqual64`, classe de contrato).
 
 ## 5. Decisões vigentes
 
@@ -79,6 +77,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| H1/H2: upload reordenado à frente de uma escrita em ordem mais velha (o upload não marca o destino; o reset usa o tick do último uso) | hipótese; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
 | 7.5: contador de oclusão zerado a cada submissão (o Frizti tem `e44ee5c7`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (o Lichii tem `f06e901a`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | 7.7: downloads lidos sem invalidar memória não coerente | localizada | `gpu-contract-inventory.md` 7.7 |
@@ -111,4 +110,4 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 ## 10. Como verificar
 
-`AGENTS.md` 6. Esperado hoje no harness do list-diag: 126 casos, 123 passam e 3 `[!shouldfail]`, em cada um dos 10 `run`.
+`AGENTS.md` 6. Esperado hoje no harness do list-diag: 135 casos, 132 passam e 3 `[!shouldfail]`, em cada um dos 10 `run`.
