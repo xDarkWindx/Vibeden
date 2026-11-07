@@ -125,6 +125,8 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 | Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0 |
 | Reordenação de uploads (T4.2, T4.3) | `sh tools/upload-reorder-harness/run.sh` (precisa de `catch2`); `sh tools/upload-reorder-harness/mutants.sh` | `-O2` e ASan+UBSan, em ordem declarada e aleatória (sementes 11 e 12); nenhum caso tem `[!shouldfail]` desde o T4.3 (o `run.sh` diz "none"); `mutants.sh`: cada mutação derruba casos, o controle sem mutação não derruba nenhum; saída 0 |
 
+- Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
+  serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
 - Leia a contagem de casos de cada execução, não só a linha final.
 - Os casos `[!shouldfail]` documentam defeitos conhecidos (G a 64 B, residuais a 4 B). Não os apague. Cada um tem um caso
   irmão, sem a tag, que confere a montagem.
