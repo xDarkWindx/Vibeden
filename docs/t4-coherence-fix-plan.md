@@ -1530,3 +1530,156 @@ entre acessos conflitantes (10.2). Concretamente, sobre o modelo do T4.2:
 
 **Não faz:** mudar o contrato do `UsageTracker` (9.1); resolver a corrida de `Composite`/scheduler; consertar 7.5, A ou M;
 desligar a reordenação como solução.
+
+### 11.5 Desenho do T4.3 (codador, sobre `56f0785`; sem código, nada compilado nem executado)
+
+Graus como em `AGENTS.md` 5: **verificado** = lido no código ou no modelo do T4.2 (`arquivo:linha`, caminhos relativos a `src/video_core/`, números de hoje);
+**hipótese** = não demonstrado. O efeito no hardware (H2b e H3) segue hipótese; o que se prova aqui é o modelo e o detector do T4.2 (10.9), que não tratam a
+observação de `IsFree` no host como dependência (11.1).
+
+#### 11.5.1 A escolha, em uma tabela
+
+Dois mecanismos, em dois commits independentes (cada um mensurável sozinho no A/B):
+
+- **M1: toda escrita de upload marca o destino**, depois de a permissão ser calculada. Nas duas sequências, depois de `RecordCopy`, uma chamada
+  `MarkUsage(dst_offset, size)` por cópia, com o tick da submissão aberta. Fecha H1 e H3 pela permissão e H2a porque o reset passa a esperar a escrita.
+- **M2: uma barreira `TRANSFER/TRANSFER_WRITE → TRANSFER` no começo do `upload_cmdbuf`, uma vez por submissão que tem upload reordenado**
+  (a primeira cópia reordenada da submissão a leva junto). Fecha H2b, e H2a depois da conclusão.
+
+| Hipótese | Mecanismo que a fecha | Por que as alternativas de 11.3 não bastam |
+| --- | --- | --- |
+| **H1** (inversão na mesma submissão) | **M1** | Nenhuma barreira ordena `U2` depois de `W1`: `U2` fica no `upload_cmdbuf`, que na fila vem **antes** do principal onde está `W1`. Barreira no começo do `upload_cmdbuf` e `TRANSFER` no destino de B só olham para trás ou para depois de `W1`. A única saída é `U2` não ser reordenado: a marca (ou um registro próprio das escritas da submissão, que seria um segundo rastreador do mesmo contrato) |
+| **H3** (duas escritas sobrepostas no `upload_cmdbuf`) | **M1** | A marca da primeira faz o segundo upload sobreposto ir em ordem, onde a barreira A (origem `GRAPHICS_COMPUTE_TRANSFER`, destino `TRANSFER`) o ordena depois da primeira. A alternativa "barreira entre uploads sobrepostos" mantém os dois reordenados, mas exige saber o que já está gravado no `upload_cmdbuf` aberto, isto é, o mesmo registro por bloco que o rastreador já é, mais a barreira. **Fica como plano B** se o A/B mostrar custo no pedido de contexto fora de render pass (11.5.7) |
+| **H2a** (reset com escrita pendente) | **M1** (a condição some) e **M2** (a ordem passa a ter dependência) | Só M2 deixa o reset acontecer cedo, o que é inofensivo para a ordem mas deixa a marca ausente em H1 por um instante; só M1 não cria dependência de memória depois que o host vê a conclusão (11.1), então o caso "concluído, resetado, upload na submissão seguinte" (11.5.6, H2c) continua com par sem dependência. Os dois juntos cobrem as duas leituras |
+| **H2b** (lacuna entre `principal s` e `upload s+1`) | **M2** | `TRANSFER` no destino de B custa uma barreira **por cópia em ordem** (centenas a milhares por segundo) e altera a receita de B, que o T4.2 só fixou. Esperar o tick anterior na submissão (semáforo) serializa quadros inteiros e mata a sobreposição. A barreira final do `upload_cmdbuf` de `s` vem antes do principal. Uma barreira de começo é uma por submissão **com upload reordenado**. Barreira na própria `kBarrierA` (origem com todos os estágios) faria o upload esperar o desenho do quadro anterior: descartada |
+
+**Por que M2 tem a origem só em `TRANSFER`.** O upload reordenado existe para rodar sem esperar o resto do quadro. Uma origem `GRAPHICS_COMPUTE_TRANSFER` (a de A) o faria
+esperar os draws da submissão anterior (dependência de execução). Com origem `TRANSFER`, só as transferências anteriores precedem as deste upload.
+**Resíduo declarado, fora das quatro hipóteses:** escritas de sombreador (storage) de submissões anteriores continuam protegidas só pela marca e pelo `IsFree`,
+que garante a execução concluída e, pela premissa de 11.1, não uma dependência de memória. Não é ampliado aqui.
+
+#### 11.5.2 M1 em detalhe
+
+- **Onde.** Em `buffer_cache/upload_reorder_flow.h`: `RunMappedUpload` (`:167`) e `RunInlineMemory` (`:189`) ganham, **depois** de `env.RecordCopy(...)`, um laço
+  `for (copy : copies) env.MarkWritten(buffer, copy.dst_offset, copy.size)`. Em `buffer/buffer_cache.h`, `UploadEnv` (`:2084`) ganha `MarkWritten`, que chama
+  `buffer.MarkUsage(offset, size)` (`vk_buffer_cache.cpp:126`, que já usa `UF::MarkUsage` com `scheduler->CurrentTick()`). O `UsageTracker` e o contrato de 9.1
+  não mudam: é mais um chamador de `Track`.
+- **Ordem.** A permissão é calculada **antes** da marca (`CanReorder`, `:173`/`:204`); marcar antes bloquearia todo upload com a própria marca e acabaria com a
+  reordenação. Isso é um invariante testado (a região independente continua elegível) e uma mutação (marcar antes).
+- **Tick.** `CurrentTick()` é o da submissão aberta, a mesma em que a cópia foi gravada (em ordem ou no `upload_cmdbuf`). `last_usage_tick` passa a ser o tick
+  da escrita, de modo que o `TickFrame` (`vk_buffer_cache.cpp:432`) só zera a marca quando a submissão da escrita termina. `ResetFreeBuffers` não muda.
+- **As 18 chamadas de `MarkUsage` (9.4) não mudam.** O bind continua sincronizando e **depois** marcando (`buffer_cache.h:894` e `:902`, `:924`/`:945`, `:1053`/`:1073`, ...);
+  a marca extra do upload é anterior e menor ou igual, e o `Track` repetido é barato (`recent`). Os caminhos que **não** marcavam e passam a marcar são os de
+  `InlineMemoryImplementation` (`:2178`) e `SynchronizeBuffer` sem bind (`ObtainCPUBuffer`, `:328`, e `DMA`).
+- **Pegada maior que o byte escrito.** As cópias do `SynchronizeBuffer` são **páginas de 4 KiB sujas menos as faixas da GPU** (10.8, R3), e a marca cobre as cópias.
+  Um upload vizinho dentro dessas páginas, na mesma submissão, passa a ir em ordem. É correto (os bytes foram escritos) e é o efeito a medir (11.5.8).
+
+#### 11.5.3 M2 em detalhe
+
+- **Descrição e receita.** `kBarrierUploadBegin{Transfer, TransferWrite, Transfer, TransferRead | TransferWrite}` em `upload_reorder_flow.h`, ao lado de `kBarrierUploadEnd`
+  (`:70`), com `static_assert` contra o `VkMemoryBarrier` correspondente em `vk_buffer_cache.cpp` (junto dos de `:499`/`:503`). Nova receita
+  `EmitReorderedCopy(sink, first)`: se `first`, `sink.UploadBeginBarrier()`; depois `sink.Copy()`. `RecordCopyPath` (`:134`) continua igual; a receita é chamada
+  de dentro de `Recorder::RecordReordered` (`vk_buffer_cache.cpp:519`).
+- **Quem decide `first`.** Um pequeno `UploadBeginGate` no header (`Claim()` devolve verdadeiro uma vez; `NextSubmission()` rearma), membro do `Scheduler` e do mundo
+  do teste. O `Recorder` chama `scheduler.ClaimUploadBegin()` na thread que grava (a mesma que chama `RecordWithUploadBuffer`) e captura o resultado na lambda; o
+  `Scheduler::SubmitExecution` (`vk_scheduler.cpp:384`) chama `NextSubmission()` depois de gravar a lambda de envio. Nada novo na thread worker, nenhuma trava, nenhum estado
+  compartilhado (a premissa de thread do `Composite` é a mesma de todo o scheduler e não é resolvida aqui).
+- **Por que preguiçosa e não em `AllocateWorkerCommandBuffer` (`vk_scheduler.cpp:367`).** A barreira no começo de **toda** submissão imporia ordem a todas as
+  transferências (cópias de imagem incluídas) entre quadros, mesmo sem upload reordenado. A preguiçosa só custa onde há upload reordenado.
+- **Escopo (verificado em 10.5.4/10.7).** Uma barreira cobre os comandos da **fila** em ordem de submissão, entre command buffers e submissões; a primeira cópia
+  do `upload_cmdbuf` de `s+1` fica no segundo escopo, e `W1` (transferência em `principal s`, `TRANSFER_WRITE`) no primeiro, com estágio e acesso explícitos.
+  Cobre qualquer submissão anterior, adjacente ou não, e a lacuna que 10.6 item 1 limitou à adjacência deixa de existir para escritas de transferência.
+
+#### 11.5.4 Caminhos afetados (`AGENTS.md` 4)
+
+| Caminho | Muda? |
+| --- | --- |
+| `MappedUploadMemory` / `InlineMemoryImplementation` (`buffer_cache.h:2150`, `:2178`) | sim, via o fluxo: uma marca por cópia, depois da permissão |
+| `SynchronizeBuffer` e seus chamadores (binds, `ObtainCPUBuffer`, DMA) | indiretamente: o upload deles passa a marcar |
+| As 18 chamadas de `MarkUsage` (9.4) | não |
+| `CanReorderUpload` / `UsesUploadCmdbuf` | não |
+| `BufferCacheRuntime::CopyBuffer` (`vk_buffer_cache.cpp:462`) | só o ramo reordenado: a barreira de começo na primeira cópia da submissão |
+| `Scheduler::SubmitExecution` (`vk_scheduler.cpp:384`) | uma linha: rearmar o `UploadBeginGate` |
+| `BufferCacheRuntime::TickFrame` | o código não muda; o reset passa a esperar a escrita |
+| `UsageTracker` (9.1) | não |
+| `kBarrierA`, `kBarrierB`, `kBarrierUploadEnd` | não |
+
+#### 11.5.5 Cobertura fora do modelo (não prometer o que não cobre)
+
+- **H1-b (`ObtainCPUBuffer`, `buffer_cache.h:328`; clientes `vk_query_cache.cpp:1414`, `:1448`, `:1647`, `vk_rasterizer.cpp:767`, `:1392-1396`): M1 NÃO a cobre.** A escrita da
+  GPU feita por esses clientes (cópia de imagem para buffer, resolução de query) não passa por `UploadEnv`; continua sem marca, e um upload reordenado na mesma
+  submissão sobre os mesmos bytes ainda a inverte. **M2 cobre só** a variante em que essa escrita é uma transferência de uma submissão anterior. Fechar H1-b exige
+  marcar nesses clientes (um `MarkUsage` em `ObtainCPUBuffer` depois da sincronização) e casos próprios que modelem o cliente, o que 10.5.13 (resposta 2)
+  deixou para um item com desenho próprio. **Proposta: item T4.3b**, fora deste.
+- **Variante de H2a na mesma submissão (premissa de thread do `Composite`): a LÓGICA da sequência deixa de existir com M1**, porque a marca da escrita carrega o tick da
+  submissão **aberta**, e `IsFree` desse tick é falso até a submissão terminar: nenhum `TickFrame` pode zerá-la, em qualquer intercalação. M1 **não** resolve a corrida de
+  dados (um `Reset` do rastreador, que não é atômico, concorrente com `Track`, nem o `Flush` sem trava); essa corrida é outro item e nenhum caso novo a exercita.
+  Continua sem caso e sem `[!shouldfail]`.
+
+#### 11.5.6 Testes, mutações e contagem (estimativas a recontar na entrega)
+
+**Casos que mudam.** Os cinco `[!shouldfail]` (`H1 the final bytes follow the program order`, `H2a no pair...`, `H2b no pair...`, `H3 no pair... one call`, `...two calls`)
+**perdem a tag e passam**. Os irmãos (`H1 sibling`, `H1 by occupancy`, `H2a sibling`, `H2b sibling`, `H3 sibling` ×2) continuam conferindo a montagem **até o ponto em que o
+conserto age** (permissão do `W1` verdadeira, origem fora do stream, bytes e páginas da preparação de 10.8) e passam a afirmar o efeito do conserto: a marca depois da
+escrita, a permissão falsa e o caminho em ordem do segundo upload, nenhuma inversão e nenhum par. A afirmação "o defeito existe" sai dos irmãos e fica **provada pelas mutações**,
+que restauram o comportamento antigo no header e derrubam exatamente esses casos (AGENTS 5.3). Os esperados das famílias aleatórias (`Ops.expect` e `Ops.inv`) passam a vazios por regra
+(marca + barreira de começo), escritos à parte do detector como em 10.5.13.
+**Casos novos (cada um falha sem o conserto):**
+1. M1, `MappedUploadMemory`: cada cópia marca exatamente `[dst_offset, dst_offset+size)` e `last_usage_tick` vira o tick aberto; a permissão da própria chamada continua
+   a calculada antes (a primeira cópia ainda é reordenada);
+2. M1, `InlineMemoryImplementation`: idem, para o ramo em ordem e para o reordenado; o payload é marcado;
+3. M1 e o reset (H2a): com a escrita pendente, o `TickFrame` depois de `Complete` do tick **anterior** não zera a marca, e o segundo upload vai em ordem;
+4. regiões independentes na mesma submissão continuam as duas reordenadas (a marca de uma não bloqueia a outra);
+5. M2, receita, traços literais: primeira cópia reordenada da submissão leva a barreira de começo antes da cópia; a segunda não; a submissão seguinte leva de novo; uma submissão só com
+   cópia em ordem não leva (dois casos);
+6. `UploadBeginGate` (unidade): `Claim` uma vez, `NextSubmission` rearma;
+7. **H2c** (a sequência que sobra depois de M1): escrita em ordem na submissão `s`, `Complete(s)`, `TickFrame` zera a marca (legítimo: a escrita terminou), upload reordenado em
+   `s+1` adjacente; o detector não acha par. Sem M2 acha (o modelo não conta a observação no host). É o caso que prende M2;
+8. detector: a descrição `kBarrierUploadBegin` ordena `TRANSFER_WRITE` de `principal s` antes de `TRANSFER` de `upload s+1`, e uma de origem fraca (`TRANSFER_READ`) não;
+9. aleatório: décima família (H2c), com a expectativa vazia por regra.
+**Mutações (na receita ou no fluxo usados pela produção; cada uma com os casos alvo derrubados um a um):**
+`mark-nothing` (M1 inteira: H1, H2a, H3 ×2 e os casos 1 a 3), `mark-before-permission` (caso 4 e a região independente de 10.2), `mark-first-copy-only` e `mark-src-offset` (caso 1),
+`mark-only-in-order` (H3), `mark-only-reordered` (H1), `remove-upload-begin-barrier` (casos 5, 7 e 8, o aleatório), `begin-barrier-on-every-reordered-copy` (caso 5),
+`begin-barrier-in-every-submission` (caso 5: submissão sem upload), `gate-not-rearmed` (casos 5 e 6), `begin-barrier-weak-source` (caso 8 e H2c), `begin-barrier-after-copy` (caso 5).
+As 21 mutações atuais continuam (as de B, A e final, de ordem, de permissão, de reset); as que dependiam da lacuna de H2b (`model-B-dst-includes-transfer`) passam a ser o controle do **modelo**
+e derrubam o caso H2c e o dos irmãos que ainda verificam a barreira B.
+**Contagem esperada:** 65 casos hoje, **cerca de 75** (10 novos entre os itens 1 a 8 e a unidade do 6) e **zero `[!shouldfail]`**; o `run.sh` e a linha de `AGENTS.md` 6 deixam de citar os cinco
+casos esperados (a verificação "cada tag sozinha" fica vazia e não deve falhar por isso). `list-diag-harness` inalterado em 135/132/3, rodado de novo.
+
+#### 11.5.7 O que passa a rodar no caminho comum (`AGENTS.md` 5.10)
+
+- **Por cópia de upload** (centenas a milhares por segundo, 9.6 e o relatório de `Upload reordering`, não por draw): um `Track` do rastreador por cópia e a escrita de `last_usage_tick`. Medir.
+- **Por cópia reordenada:** um teste do `UploadBeginGate` na thread que grava (um `bool`).
+- **Por submissão com upload reordenado** (dezenas por segundo): um comando `vkCmdPipelineBarrier` no `upload_cmdbuf`, executado na thread worker, e uma dependência de execução de
+  transferência a transferência entre submissões (não alcança sombreadores).
+- **Efeito de segunda ordem, o principal risco medido:** uma cópia que antes ia ao `upload_cmdbuf` e agora vai em ordem custa `RequestOutsideRenderPassOperationContext`, isto é, **quebra a
+  passada de renderização** (`vk_scheduler.cpp:243`, `EndRenderPass`). Só acontece quando uma escrita anterior da mesma submissão toca o mesmo bloco de 64 B sem uso no meio, o padrão exato de H1/H3.
+  **Hipótese:** raro, porque o bind (em `MarkUsage`) já bloqueava esse caso. A pegada de página (11.5.2) pode aumentá-lo.
+- Contador novo, só sob `BackStats::Enabled()`: `upload_begin_barriers`, na linha `Upload reordering` (`back_thread_stats.cpp:343`), para atribuir custo à barreira. Com a estatística desligada,
+  nada além do que está acima.
+
+#### 11.5.8 Roteiro do A/B (FE e Bananza)
+
+**Braços.** `pai` = o `dev` imediatamente antes do primeiro commit do T4.3; `novo` = o commit final (M1 + M2). Se o resultado passar do ruído, atribuir com o braço intermediário: o commit de M1
+sozinho (por isso os dois mecanismos são commits independentes). Registrar os hashes **efetivamente compilados**.
+**Passos (na máquina do usuário, `AGENTS.md` 7):**
+1. `git -C E:\GitRepos\Vibeden-pai checkout <pai>`; `vibeden.ps1 build -Tree Pai` e `deploy -Tree Pai`. `vibeden.ps1 all` na árvore principal (`novo`). Conferir no `.info` de cada log o commit e a árvore.
+2. `EDEN_BACK_THREAD_STATS=1` nos dois braços. Perfil `Release`.
+3. **FE:** carregar o save, esperar ~25 s parado, fechar pelo menu. **Bananza:** ~40 s parado na caverna, fechar pelo menu. Ordem alternada (`pai`, `novo`, `novo`, `pai`) em cada jogo.
+4. `vibeden.ps1 logs -Pack`. O primeiro relatório acima de 40 mil draws/s é o início da cena: descartar e usar os 5 seguintes.
+**Métricas, nesta ordem (`AGENTS.md` 7):** (1) tempo da trás por draw (`busy` ÷ draws/s; ruído 0,3 a 0,5%); (2) draws/s (ruído ~1% no FE, até 16% no Bananza); (3) FPS, p99 e 1% low do CSV. **Efeito direto:**
+da linha `Upload reordering`, a fração de **permissão** (pode/não pode, em bytes e em chamadas) e de **efeito** (`UploadCmdbuf` contra `InOrderUpload` e `InOrderOther`), mais `upload_begin_barriers` por segundo.
+**Critério.** Orçamento de **5% por item** no tempo da trás por draw, em cada jogo. A queda da fração reordenada é o efeito esperado e só é problema se vier com custo de tempo. Se passar de 5% ou se os bytes
+`InOrderUpload` subirem muito, atribuir pelo braço de M1: custo em M1 aponta o pedido de contexto fora de render pass (plano B de H3: barreira entre uploads sobrepostos, em vez da marca nos reordenados);
+custo só em M2 aponta a barreira de começo (alternativa: `TRANSFER` no destino de B). Uma rodada por braço é triagem; repetir alternando se for inesperado ou decidir algo. **Não** dizer "sem custo".
+
+#### 11.5.9 Chave temporária, premissas e perguntas ao revisor
+
+- **Nenhuma chave temporária.** O A/B compara árvores (`pai` contra `novo`), como o do T4.2.
+- **Premissas que derrubam a escolha:** (a) se a observação de `IsFree` já fosse uma dependência de memória para submissões posteriores, M2 só cobriria o que a marca não cobre (H2c deixaria de ser
+  defeito); o desenho segue 11.1; (b) se o A/B mostrar que M1 empurra muitos uploads para fora de ordem, o plano B de H3 e uma marca só nas escritas em ordem para H1 ficam em aberto.
+- **Perguntas:** 1. A barreira de começo preguiçosa (uma por submissão com upload reordenado) é aceita, ou o revisor prefere a eager em `AllocateWorkerCommandBuffer`? Escolhi preguiçosa pelo custo de ordem entre transferências sem
+  upload. 2. `ObtainCPUBuffer` (H1-b) entra neste item como um `MarkUsage` a mais, ou fica como T4.3b? Proposta: T4.3b. 3. Marcar também as cópias **reordenadas** (necessário para H3) é aceito, sabendo que amplia o conjunto de blocos
+  marcados no quadro?
+
+**Não faz (inalterado):** mudar o contrato do `UsageTracker` (9.1); desligar a reordenação; consertar a corrida de `Composite`/scheduler, 7.5, A ou M.
