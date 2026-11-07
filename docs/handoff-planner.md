@@ -254,6 +254,19 @@ pelos draws/s, nos mesmos relatórios alinhados.
   - Um jogo que ainda está sendo feito rodar não serve de bench de custo. Portar seria um item de compatibilidade
     próprio, por partes, sem portar em bloco.
 
+**Promoção do 4 B a padrão: `bb19cfd` (codador).**
+- O planejador reproduziu o harness do list-diag: 101 casos (98 passam, 3 `[!shouldfail]`) nos três builds e nos dois
+  grãos (sem a variável = 4 B; `EDEN_DIRTY_GRAIN=64`).
+- Mutação do padrão de volta a B64: derruba 1 caso (o do resolvedor: `absent.grain == k4`, a descrição e o padrão
+  mantido no valor inválido) nas seis execuções.
+- O nome do modo agora é `grain-4`. A linha do relatório ganhou `origin: ...` dentro dos parênteses; os scripts do
+  planejador continuam lendo o `guard taken`.
+- **Achado durante a mutação (corrigido pelo planejador em `tools`, commit seguinte):** chamados como `sh run.sh`, os
+  quatro harnesses ignoravam o `-e` do shebang. O do list-diag imprimia "all three builds passed" e saía com 0 mesmo
+  com o caso falhando. Os resultados relatados antes foram lidos da contagem de casos, não dessa linha.
+- Próximo passo: o revisor confere o diff. Depois o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
+  sai, entra `legacy64`), e vem a validação no Windows (sem variável, `=4`, `=64`).
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
