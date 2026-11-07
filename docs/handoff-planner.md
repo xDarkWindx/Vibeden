@@ -33,7 +33,11 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Primeiro build do usuário:** falhou em `vk_buffer_cache_base.cpp`: a instanciação explícita do `BufferCache` compila todo
   membro comum do `UploadEnv`, e o `Buffer` do Vulkan não tem `ImmediateUpload`. O planejador fez dele um template de membro
   (mecânica: só para compilar; caso mínimo reproduzido e corrigido com g++). Falta o build seguinte.
-- **Próximo passo:** revisão do diff → build do usuário e A/B (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Revisão do diff (`4184d0e`, 10.7): não aprovada por R1–R3, todos no harness**. R1: escopo de memória ampliado como o de
+  execução. R2: cobertura de faixa por várias barreiras. R3: sujeira da CPU por byte, a produção usa páginas de 4 KiB. Conferidos
+  pelo planejador (`upload_reorder.cpp:251-258`, `:284`, `:298`, `:508`; `word_manager.h:164-166`). Adaptadores e receitas aceitos;
+  o A/B do custo pode correr em paralelo, porque R1–R3 não tocam produção. O alvo `tests` exige `YUZU_TESTS=ON` e build explícito.
+- **Próximo passo:** codador corrige R1–R3 → revisor → `tests.exe [upload-reorder]` no Windows; em paralelo, build e A/B (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
