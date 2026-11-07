@@ -591,6 +591,9 @@ struct World {
     /// The end of a chunk that was NOT a submission: the worker takes the next chunk and nothing else happens (a rearm here would be wrong).
     void Dispatch() {
         PushWorker([this] {
+            // The capture is for the mutation model-gate-rearmed-every-chunk (mutants.sh puts `gate.Rearm();` on the next line); this use
+            // keeps MSVC's C5233 (unused explicit capture of `this`, an error with the project's /we5233) quiet in the unmutated build.
+            static_cast<void>(this);
             // CHUNK-END-POINT
         });
     }
