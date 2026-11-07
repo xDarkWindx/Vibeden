@@ -180,6 +180,37 @@ of Time numa RTX 4080; o build depende do split):
   `EDEN_NX2_PENDING_WRITE_TRACE`, `EDEN_NX2_TABLE_POINTER_TRACE`.
 - **Cuidados:** o próprio Frizti deixou de fora o zortos293#161 (geometria errada) e tem um bug aberto de superexposição.
 
+**Lichii do zortos293, builds 88 a 95 (registrado em 2026-11-07).** O planejador leu só as mensagens e os tamanhos
+dos commits; nada foi lido no código, portado ou medido. Origem: um post do r/SwitchPirates2 sobre o "build 95", em
+que o Ocarina of Time numa RX 7800 XT foi de 12-25 para 50-60 fps. Quais commits explicam o ganho é **hipótese**: o
+relato é de um usuário, numa AMD, e não separa os commits.
+- **O que provavelmente explica o ganho na AMD** (pouco efeito esperado na RTX do usuário):
+  - `68caa6c7` (#273, build 93): tipos de shader, novas tentativas de atomics e travadas do compilador na AMD (13
+    arquivos);
+  - `7223507e` (#329): o tamanho de subgrupo exigido era montado e não encadeado, então o driver escolhia o seu e
+    quebrava o warp de 32 do convidado. A mensagem cita o Intel e a vegetação de mesh do OoT.
+- **Ligados a contratos e itens abertos deste projeto** (ler primeiro; classe de contrato pelo `AGENTS.md` 2):
+  - `f06e901a` (#397, do Eglantine-ducky): não baixar dado da GPU por cima de escrita mais nova da CPU, nas retiradas
+    assíncronas e na aplicação das escritas seguradas. É o problema A do `t4-coherence-fix-plan.md` 2;
+  - `6bb54dd8` (#425): o `UsageTracker` com shift de 64 para máscara vazia e o arredondamento de faixas parciais por
+    bloco de 64 B. Comparar com o T4.1 deste projeto (`5aab322`), que já tratou UB e máscaras parciais;
+  - Frizti `e44ee5c7` e `87203d59` (branch `oot-gather-fix`): o contador de oclusão pausado, não zerado, a cada
+    submissão, e a query limitada entre submissões. É o item 7.5 do `gpu-contract-inventory.md`;
+  - `7ae3e740` (#215): esperar os resultados pendentes de query antes das leituras de DMA de macro (flashes brancos
+    do OoT);
+  - `d1de145b` (#438): devolver os macros às engines quando o split para.
+- **Desempenho na thread de trás e na frente** (o FE é limitado pela trás):
+  - `079941fc` (#412): procurar o pipeline do draw uma vez só (~2,5% da trás no OoT, pelo autor) e pular subtrações
+    e apagamentos que não tocam nada;
+  - `2b70fc5e` (#413): responder `MustFlushRegion` sem a trava do buffer cache para páginas nunca escritas pela GPU
+    (~8% da frente no OoT, pelo autor). Mexe em trava e coerência: classe de contrato;
+  - `0a619eaa` (#414): não esperar a GPU para crescer o buffer de índices de quad;
+  - `8f808165` (#418, experimental): fixar as threads do split em núcleos próprios.
+- **Sem efeito na máquina do usuário:** `9fa4a71f` (#232), núcleos de desempenho em CPUs híbridas Intel; o Ryzen
+  5700X não é híbrido.
+- **Compatibilidade do OoT**, para quando ele entrar (`handoff-planner.md` 4.1): `79f284ea` (#149, deadlock do split),
+  `b8d81e20` (#410), além do `c9ebb5c3` do Frizti (o `WaitIfEqual64` e os rebaixamentos de shader).
+
 **FEFW-Stable-with-60-FPS-Patch** (TheSneakyBadger, fork do release 1.12 deste projeto): a correção da pasta de save
 (`profile_manager.cpp:575-586`, assunto à parte) e a correção da AMD para registros de shader lidos antes de escritos
 (vinda do Eglantine).
