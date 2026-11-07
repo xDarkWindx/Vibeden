@@ -412,6 +412,24 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   pelo menu. Cada log tem de ter exatamente uma linha `held_write_grain` da classe `Core`: `grain-4 (origin: default`
   em Info; `legacy-64 (origin: EDEN_DIRTY_GRAIN=64` em Info; `EDEN_DIRTY_GRAIN='8' is not valid` em Error.
 - **Revisão agrupada:** os três commits acima, de uma vez.
+- **Validado no Windows (2026-11-07, usuário; build `1c1c572`):** exatamente uma linha `held_write_grain` por partida,
+  da classe `Core`, em `gpu.cpp`:
+  - `nostats` em Info, `grain-4 (origin: default ...; mitigation ...)`;
+  - `nostats64` em Info, `legacy-64 (origin: EDEN_DIRTY_GRAIN=64 ...)`;
+  - `invalid8` em Error, `EDEN_DIRTY_GRAIN='8' is not valid (accepted: 4 or 64); the default was kept ...`.
+  O defeito da linha de início está fechado.
+- **`51dbf40` (codador, localizada): o CI do Windows passa a `Release` com `Embedded`.** O planejador conferiu o efeito
+  colateral que o codador apontou:
+  - o `sirit` pré-compilado é ligado para todo tipo de build cujo nome não contém "Deb" (`CMakeLists.txt:235`). Com
+    `RelWithDebInfo` o CI compilava o `sirit` `v1.0.5` do código-fonte; com `Release` usa o pré-compilado `v1.0.7`
+    (`cpmfile.json:267-282`);
+  - os builds locais em `Release` (desde a troca do tipo de build no `vibeden.ps1`) já usavam o `v1.0.7`. Todos os
+    braços de A/B de hoje foram `Release`, então a comparação entre eles vale;
+  - comparações com builds antigos em `RelWithDebInfo` misturam também a versão do `sirit`, o compilador de SPIR-V dos
+    shaders.
+  O CI só roda em push no `main` ou por `workflow_dispatch` (`build.yml:7-10`), então o `dev` nunca disparou. As duas
+  últimas execuções no `main` (README, 2026-11-06) falharam, causa não olhada. Para validar o `51dbf40`, é preciso
+  disparar o workflow no `dev`; fica com o usuário decidir.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
