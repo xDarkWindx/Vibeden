@@ -14,10 +14,12 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
   - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
   Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
 - **Pendente:** nada do desenho da seção 12.
-- **Em curso / aguardando revisão:** o desenho do T4.2 (classe contrato, sem código), em `docs/t4-coherence-fix-plan.md` 10.5, sobre `2d770fe`:
-  vereditos de H1, H2a, H2b e H3 por leitura (nada executado), a sequência de H2a passo a passo, quando o mecanismo surgiu e o efeito do T4.1
-  (respostas separadas), o teste em três camadas, 28 casos (5 `[!shouldfail]`), mutações e perguntas ao revisor. Próximo passo: a revisão; só
-  depois, o código. Não implemente a partir deste desenho sem o prompt.
+- **T4.2: desenho revisado sobre `f2d6e11`, aprovado com ajustes obrigatórios**, em `docs/t4-coherence-fix-plan.md`
+  **10.5.13** (prevalece sobre as propostas de 10.5). Decididos os quatro pontos do planejador e as três perguntas:
+  emissão compartilhada de comandos, detector conforme o subconjunto Vulkan suportado, oráculos independentes,
+  limites de thread e montagem explícitos. 28/5 casos eram estimativa anterior; recontar após os autotestes novos.
+  Nada implementado ou executado nesta revisão. **Próximo passo:** prompt de implementação com esses ajustes,
+  depois revisão do diff, build do usuário e A/B. Não implementar sem o prompt; não consertar H1/H2/H3 no T4.2.
 
 ## 2. Como trabalhar
 

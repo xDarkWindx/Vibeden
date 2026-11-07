@@ -24,8 +24,11 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   `t4-coherence-fix-plan.md` 10, ajustado pela revisão 1 do revisor: hipóteses H1, H2a, H2b e H3, modelo de
   sincronização (não de serialização) e critérios de mutação e de `[!shouldfail]`.
 - **Desenho do codador entregue** (`a217bc8`, `dc6b607`; `t4-coherence-fix-plan.md` 10.5). O planejador conferiu os
-  fatos e deixou quatro pontos para o revisor (10.5.12).
-- **Próximo passo:** revisão do desenho → código → revisor → build do usuário com A/B curto (10.5.12, ponto 2).
+  fatos em 10.5.12. **Revisão concluída sobre `f2d6e11`: aprovado com ajustes obrigatórios em 10.5.13**, que decide
+  os quatro pontos e as três perguntas do codador. Sem código nem execução nesta revisão.
+- **Próximo passo:** prompt ao codador incluindo 10.5.13 → código → revisor → build do usuário com A/B (10.5.13,
+  decisão 2). Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
+  hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
 ## 2. Leitura para continuar
 
