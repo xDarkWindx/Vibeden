@@ -521,6 +521,9 @@ private:
     /// What BlkcmpCapture's flow (video_core/list_diag/blkcmp_flow.h) asks of this cache and its runtime; defined in buffer_cache.h.
     struct BlkcmpEnv;
 
+    /// What the upload sequences (video_core/buffer_cache/upload_reorder_flow.h) ask of this cache and its runtime; defined in buffer_cache.h.
+    struct UploadEnv;
+
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 
     Common::SlotVector<Buffer> slot_buffers;

@@ -23,6 +23,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
+#include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/texture_cache/util.h"
@@ -2076,25 +2077,78 @@ void BufferCache<P>::ImmediateUploadMemory([[maybe_unused]] Buffer& buffer,
     }
 }
 
+/// The cache and runtime side of the upload sequences (MappedUploadMemory, InlineMemoryImplementation). Every member does exactly
+/// what the same lines did before the extraction; the sequences (video_core/buffer_cache/upload_reorder_flow.h) keep the order of
+/// the calls, and the harness runs them against a scripted environment.
+template <class P>
+struct BufferCache<P>::UploadEnv {
+    static constexpr bool kUploadsUseMemoryMaps = USE_MEMORY_MAPS_FOR_UPLOADS;
+    using Copy = BufferCopy;
+
+    BufferCache& cache;
+
+    auto UploadStaging(u64 total_size_bytes) {
+        return cache.runtime.UploadStagingBuffer(total_size_bytes);
+    }
+
+    void ReadGuest(Buffer& buffer, const BufferCopy& copy, u8* dst) {
+        const DAddr device_addr = buffer.CpuAddr() + copy.dst_offset;
+        cache.device_memory.ReadBlockUnsafe(device_addr, dst, copy.size);
+    }
+
+    template <class Copies>
+    bool CanReorder(Buffer& buffer, const Copies& copies) {
+        return cache.runtime.CanReorderUpload(buffer, copies);
+    }
+
+    void NotePermission(bool can_reorder, u64 bytes) {
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::NoteReorderPermission(can_reorder, bytes);
+        }
+    }
+
+    template <class Staging, class Copies>
+    void RecordCopy(Buffer& buffer, const Staging& upload_staging, const Copies& copies, bool barrier, bool can_reorder) {
+        cache.runtime.CopyBuffer(buffer, upload_staging.buffer, copies, barrier, can_reorder);
+    }
+
+    // EDEN_LIST_DIAG (part blkcmp): FIRST, before ClearDownload, FindBuffer and SynchronizeBuffer, which can
+    // overwrite the bytes to read (docs/list-diag-design.md, 3.8.1). Off: the flag, a branch.
+    void BlkcmpFirst(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer) {
+        if (VideoCommon::ListDiag::BlkcmpPending(dest_address, copy_size) != nullptr) {
+            cache.BlkcmpCapture(dest_address, copy_size, inlined_buffer);
+        }
+    }
+
+    void ClearDownload(DAddr dest_address, size_t copy_size) {
+        cache.ClearDownload(dest_address, copy_size);
+    }
+
+    void SubtractGpuModified(DAddr dest_address, size_t copy_size) {
+        cache.gpu_modified_ranges.Subtract(dest_address, copy_size);
+    }
+
+    Buffer& FindBuffer(DAddr dest_address, u32 copy_size) {
+        const BufferId buffer_id = cache.FindBuffer(dest_address, copy_size, false);
+        return cache.slot_buffers[buffer_id];
+    }
+
+    void Synchronize(Buffer& buffer, DAddr dest_address, u32 copy_size) {
+        cache.SynchronizeBuffer(buffer, dest_address, copy_size);
+    }
+
+    void ImmediateUpload(Buffer& buffer, u64 offset, std::span<const u8> bytes) {
+        buffer.ImmediateUpload(offset, bytes);
+    }
+};
+
 template <class P>
 void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
                                         [[maybe_unused]] u64 total_size_bytes,
                                         [[maybe_unused]] std::span<BufferCopy> copies) {
     if constexpr (USE_MEMORY_MAPS) {
-        auto upload_staging = runtime.UploadStagingBuffer(total_size_bytes);
-        const std::span<u8> staging_pointer = upload_staging.mapped_span;
-        for (BufferCopy& copy : copies) {
-            u8* const src_pointer = staging_pointer.data() + copy.src_offset;
-            const DAddr device_addr = buffer.CpuAddr() + copy.dst_offset;
-            device_memory.ReadBlockUnsafe(device_addr, src_pointer, copy.size);
-            // Apply the staging offset
-            copy.src_offset += upload_staging.offset;
-        }
-        const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
-        if (VideoCommon::BackStats::Enabled()) {
-            VideoCommon::BackStats::NoteReorderPermission(can_reorder, total_size_bytes);
-        }
-        runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+        UploadEnv env{*this};
+        VideoCommon::UploadFlow::RunMappedUpload(env, buffer, total_size_bytes, copies);
     }
 }
 
@@ -2119,35 +2173,8 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
 template <class P>
 void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                                 std::span<const u8> inlined_buffer) {
-    // EDEN_LIST_DIAG (part blkcmp): FIRST, before ClearDownload, FindBuffer and SynchronizeBuffer, which can
-    // overwrite the bytes to read (docs/list-diag-design.md, 3.8.1). Off: the flag, a branch.
-    if (VideoCommon::ListDiag::BlkcmpPending(dest_address, copy_size) != nullptr) {
-        BlkcmpCapture(dest_address, copy_size, inlined_buffer);
-    }
-    ClearDownload(dest_address, copy_size);
-    gpu_modified_ranges.Subtract(dest_address, copy_size);
-
-    BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size), false);
-    auto& buffer = slot_buffers[buffer_id];
-    SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
-
-    if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-        auto upload_staging = runtime.UploadStagingBuffer(copy_size);
-        std::array copies{BufferCopy{
-            .src_offset = upload_staging.offset,
-            .dst_offset = buffer.Offset(dest_address),
-            .size = copy_size,
-        }};
-        u8* const src_pointer = upload_staging.mapped_span.data();
-        std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
-        const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
-        if (VideoCommon::BackStats::Enabled()) {
-            VideoCommon::BackStats::NoteReorderPermission(can_reorder, copy_size);
-        }
-        runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
-    } else {
-        buffer.ImmediateUpload(buffer.Offset(dest_address), inlined_buffer.first(copy_size));
-    }
+    UploadEnv env{*this};
+    VideoCommon::UploadFlow::RunInlineMemory(env, dest_address, copy_size, inlined_buffer);
 }
 
 /// The cache and runtime side of the blkcmp flow. Every member does exactly what the same lines did inside BlkcmpCapture before the flow was
