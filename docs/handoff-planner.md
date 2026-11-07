@@ -398,6 +398,21 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - `base`, `grain4`, `base`, `grain4`;
   - um `base` do pai.
 
+## 4.3 Lote 1 (2026-11-07; fluxo novo do `AGENTS.md` 2)
+
+| Commit | Classe | O quê | Verificado |
+| --- | --- | --- | --- |
+| `12e25be` | mecânica (planejador) | a linha de início `held_write_grain` (e o erro de valor inválido) passa ao `GPU::Impl::Start` | lido; não compila na nuvem (`core.cpp`, `gpu.cpp`); falta o build |
+| `21bd26e` | regra (acordada com usuário e revisor) | `AGENTS.md` 2: fluxo pelo efeito, lotes, planejador implementa o mecânico | — |
+| `eacd54f` | mecânica | perfis `nostats`, `nostats64`, `invalid8` | — |
+
+- **Fora do lote, com o codador:** o CI do Windows de `RelWithDebInfo` para `Release` (classe localizada; validar o
+  artefato gerado). O `WaitIfEqual64` fica para depois, como classe de contrato: desenho revisado antes.
+- **Validação do usuário:** um build; partidas `nostats`, `nostats64` e `invalid8`, só até o jogo carregar, fechando
+  pelo menu. Cada log tem de ter exatamente uma linha `held_write_grain` da classe `Core`: `grain-4 (origin: default`
+  em Info; `legacy-64 (origin: EDEN_DIRTY_GRAIN=64` em Info; `EDEN_DIRTY_GRAIN='8' is not valid` em Error.
+- **Revisão agrupada:** os três commits acima, de uma vez.
+
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
 1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
