@@ -9,7 +9,7 @@
 namespace VideoCommon::ListDiag {
 
 namespace {
-void LogLine(Level level, const std::string& line) {
+void WriteSinkLine(Level level, const std::string& line) {
     switch (level) {
     case Level::Info:
         LOG_INFO(HW_GPU, "{}", line);
@@ -25,7 +25,7 @@ void LogLine(Level level, const std::string& line) {
 } // namespace
 
 void InstallLogSink() {
-    g_sink.store(&LogLine, std::memory_order_release);
+    g_sink.store(&WriteSinkLine, std::memory_order_release);
 }
 
 } // namespace VideoCommon::ListDiag
