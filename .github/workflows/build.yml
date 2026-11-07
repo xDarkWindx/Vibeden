@@ -140,10 +140,15 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
+          # Release, not RelWithDebInfo: the project defines its MSVC compile and link options only for Release (src/CMakeLists.txt),
+          # so RelWithDebInfo built slower code (/Ob1, incremental link) that no local Release build could be compared with. Embedded
+          # (/Z7) keeps the symbols package as complete as RelWithDebInfo's /Zi did (lines, types); the link still passes /DEBUG, so
+          # vibeden.pdb and vibeden-cli.pdb are produced next to the executables.
           # CPM applies patches with Git's patch.exe; append so Git's link.exe never shadows MSVC's.
           $env:PATH = "$env:PATH;C:\Program Files\Git\usr\bin"
           cmake -S . -B build -G Ninja `
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
             -DENABLE_QT=ON -DYUZU_USE_BUNDLED_QT=OFF "-DQt6_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt6" `
             -DCPMUTIL_FORCE_BUNDLED=ON -DYUZU_CMD=ON -DYUZU_ROOM=OFF `
