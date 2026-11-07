@@ -2138,7 +2138,7 @@ pendente emitida pelo `EndSession` se o carregamento falhar antes, e a severidad
 **Não faz:** código; o gerenciador e o O1; a L4 (o resumo de configuração e a revisão de código na linha); nada ligado pelo ID do jogo;
 os custos com tudo desligado e a consolidação dos docs (7.3, achados 4 a 6).
 
-### 12.5 Implementação (commits `1fe56c2`, `af2358f`, `c38d54e`, `1f37d0c`; ajustes do revisor incluídos)
+### 12.5 Implementação (ver os commits abaixo; ajustes do revisor incluídos)
 
 **Feito:** 12.1 e 12.1b (`Session`, `EnterOp`/`EnterSession`, `Op`, dono do lote e do pedido, `EndSession`); 12.2 (resolvedor estrito `list_diag/config.h`, anúncio
 único em `GPU::Start`, severidade até o `LOG_ERROR`, instantâneo por sessão, `held_write_merge.h`); 12.3 (independência de ordem: o `run.sh` roda também `--order rand`
@@ -2157,6 +2157,11 @@ retirar, zerar as partes) e é solta antes da espera de `inflight`; o anúncio s
 - **Sessões sem `announce`/sem `started`:** o `EndSession` de uma sessão em que o `GPU::Start` nunca rodou emite a linha pendente com o prefixo “(nunca anunciada…)” e “encerrada antes de GPU::Start (sem
   atividade)”, sem resumo.
 
-**Não feito neste lote (aprovado no desenho, fora dos assuntos dos commits pedidos):** a extração do fluxo do `blkcmp` para `list_diag/blkcmp_flow.h` e seus testes (12.3, primeiro bloco; 12.4, passo 3). Mexe em
-`buffer_cache.h`, que não compila na nuvem; fica para um commit próprio.
+**Fluxo do `blkcmp` extraído (`44c85cc` extração, `b3e24a1` testes; 12.3, 12.4 passo 3).** `BufferCache::BlkcmpCapture` é um adaptador: `BufferCache<P>::BlkcmpEnv` (`buffer_cache.h`; página,
+`slot_buffers` e `runtime`, cada membro fazendo o que as mesmas linhas faziam) e `ListDiag::BlkcmpDiag` (os ganchos da sessão, `list_diag.h`) vão para `RunBlkcmp` (`list_diag/blkcmp_flow.h`), que
+guarda a ordem de antes: sem mapas de memória, sem buffer único, pedido velho ou sem orçamento (silencioso, já contado), cópias, `Finish`, coerência, invalidação, comparação.
+`DecideStaging` é a parte pura. Sem mudança de comportamento (lido, não medido). Testes: `blkcmp flow [1]` a `[9]`, sobre o `Protocol` real e um ambiente roteirizado que registra as chamadas.
+**Desvio do texto de 12.3:** o ambiente devolve o tempo do `Finish` (`u64 Finish()`), em vez de o fluxo medir com um relógio, e o "ambiente" é um tipo com os membros listados no cabeçalho do arquivo (o
+`Diag` é o segundo parâmetro, porque o fluxo roda tanto sobre os ganchos da sessão quanto sobre um `Protocol` de teste). **Ainda não coberto:** que o adaptador real (`BlkcmpEnv`) encaminha cada operação à
+chamada certa do `runtime` (`Coherence` a `StagingCoherence`, `Invalidate` a `InvalidateStaging`, ...): lido no adaptador; confirmado pelo compilador e pelo build do usuário.
 

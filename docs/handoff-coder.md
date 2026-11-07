@@ -9,12 +9,11 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
 
 ## 1. Estado
 
-- **Última entrega:** confiabilidade do diagnóstico, `docs/list-diag-design.md` 12:
-  - commits `3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`;
-  - os três ajustes do revisor foram feitos pelo planejador: `5fa361d`, `60691bb`, `328f3f5`.
-  Falta o build do usuário.
-- **Pendente:** a extração do fluxo do `blkcmp` (`list_diag/blkcmp_flow.h`, 12.3, 12.4 passo 3, registrada em 12.5),
-  como commit próprio.
+- **Última entrega:** o fluxo do `blkcmp` extraído, `docs/list-diag-design.md` 12.3, 12.4 passo 3 e 12.5:
+  - `44c85cc` (extração: `list_diag/blkcmp_flow.h`, `BufferCache::BlkcmpEnv`, `BlkcmpDiag`) e `b3e24a1` (nove casos `blkcmp flow`);
+  - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
+  Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
+- **Pendente:** nada do desenho da seção 12.
 - **Em curso:** nada. Espere o prompt.
 
 ## 2. Como trabalhar
