@@ -9,8 +9,18 @@
 namespace VideoCommon::ListDiag {
 
 namespace {
-void LogLine(const std::string& line) {
-    LOG_INFO(HW_GPU, "{}", line);
+void LogLine(Level level, const std::string& line) {
+    switch (level) {
+    case Level::Info:
+        LOG_INFO(HW_GPU, "{}", line);
+        break;
+    case Level::Warning:
+        LOG_WARNING(HW_GPU, "{}", line);
+        break;
+    case Level::Error:
+        LOG_ERROR(HW_GPU, "{}", line);
+        break;
+    }
 }
 } // namespace
 

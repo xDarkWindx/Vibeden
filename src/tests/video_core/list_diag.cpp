@@ -1074,7 +1074,9 @@ TEST_CASE("list diag: the flag parser", "[list-diag]") {
 
 // The log the session tests capture (a plain function: the sink is a function pointer).
 static std::vector<std::string> g_captured_lines;
-static void CaptureSink(const std::string& line) {
+static std::vector<Level> g_captured_levels;
+static void CaptureSink(Level level, const std::string& line) {
+    g_captured_levels.push_back(level);
     g_captured_lines.push_back(line);
 }
 
@@ -1084,6 +1086,7 @@ struct SessionGuard {
     explicit SessionGuard(Config config) : saved_sink{g_sink.load()} {
         (void)EndSession(0);
         g_captured_lines.clear();
+        g_captured_levels.clear();
         g_sink = &CaptureSink;
         REQUIRE(BeginSession(std::move(config)) == BeginStatus::Ok);
         g_sink = &CaptureSink; // BeginSession installs the production sink when a part is on
@@ -1100,6 +1103,7 @@ struct SessionGuard {
 
 inline Config TestConfig(u32 parts, u64 sample_n = 1) {
     Config config;
+    config.announce = &LegacyAnnounce;
     config.parts = parts;
     config.sample = ParseSampleConfig(nullptr, nullptr);
     config.sample.n = sample_n;

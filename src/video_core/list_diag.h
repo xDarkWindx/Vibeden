@@ -172,17 +172,31 @@ inline BlkcmpConfig ParseBlkcmpConfig(u64 sample_seed, const char* seed, const c
 }
 
 /// Where the log lines go: the emulator's log (list_diag.cpp), or the standard error without it.
-using LogSink = void (*)(const std::string&);
+/// The severity travels to the log: an error of configuration has to leave as LOG_ERROR, not as an Info line among the others.
+enum class Level : u8 { Info, Warning, Error };
+using LogSink = void (*)(Level, const std::string&);
 inline std::atomic<LogSink> g_sink{nullptr};
 void InstallLogSink(); ///< list_diag.cpp (the tests of the harness define their own)
 
-inline void Emit(const std::string& line) {
+inline void Emit(Level level, const std::string& line) {
     if (const LogSink sink = g_sink.load(std::memory_order_acquire)) {
-        sink(line);
+        sink(level, line);
     } else {
         std::fprintf(stderr, "%s\n", line.c_str());
     }
 }
+/// For the places that take a plain function (the drains of the protocol): Info.
+inline void EmitInfo(const std::string& line) {
+    Emit(Level::Info, line);
+}
+
+/// What a session has to say about its configuration, with the severity of each line. Prepared by BeginSession (which writes nothing)
+/// and emitted ONCE, by LogStartup (GPU::Start) or, if the game never got there, by EndSession (12.2).
+struct LogLine {
+    Level level = Level::Info;
+    std::string text;
+};
+using Announcement = std::vector<LogLine>;
 
 
 /// What a session runs with: a SNAPSHOT taken by BeginSession, read by nobody else afterwards (12.2).
@@ -191,6 +205,8 @@ struct Config {
     SampleConfig sample;
     BlkcmpConfig blkcmp;
     bool merge_on = true; ///< the value the upload really uses (video_core/held_write_merge.h), handed by the caller
+    /// The lines this configuration has to announce (given the number of the session), or none. Whoever builds the Config supplies it.
+    std::function<Announcement(const Config&, u32)> announce;
 };
 
 enum class SessionState : u8 { Open, Closing, Closed };
@@ -198,6 +214,9 @@ enum class SessionState : u8 { Open, Closing, Closed };
 /// One game. Heap, never freed.
 struct Session {
     Session(u32 serial_, Config config_) : serial{serial_}, config{std::move(config_)} {
+        if (config.announce) {
+            pending = config.announce(config, serial);
+        }
         if (config.parts != 0) {
             impl = std::make_unique<Impl>();
             const u32 parts = config.parts;
@@ -217,6 +236,9 @@ struct Session {
     }
     const u32 serial;
     const Config config;
+    Announcement pending;               ///< prepared at Begin, emitted once
+    std::atomic<bool> announced{false}; ///< the pending lines left (LogStartup, or EndSession if the game never started)
+    std::atomic<bool> started{false};   ///< GPU::Start reached LogStartup
     std::atomic<SessionState> state{SessionState::Open};
     std::atomic<u64> inflight{0};    ///< operations that entered and have not left
     std::atomic<u64> late_calls{0};  ///< calls bound to this session after it closed: rejected and counted here, never in another session
@@ -249,8 +271,8 @@ inline BeginStatus BeginSession(Config config) {
     }
     auto* session = new Session(static_cast<u32>(Sessions().size()) + 1, std::move(config));
     Sessions().push_back(session);
+    InstallLogSink(); // always: an error of configuration has a line to leave in a session that has no state
     if (session->impl) {
-        InstallLogSink();
         g_bound_possible.store(true, std::memory_order_relaxed);
     }
     g_active.store(session, std::memory_order_release);
@@ -314,7 +336,7 @@ public:
     /// totals, so that the log holds data even if the game is killed instead of closed from the menu.
     void DrainLog() {
         Impl& state = impl();
-        state.MaybeDrain(Emit);
+        state.MaybeDrain(EmitInfo);
         const u64 now = ProdHooks::NowUs();
         u64 last = session_->last_heartbeat.load(std::memory_order_relaxed);
         if (last == 0) {
@@ -324,7 +346,7 @@ public:
         if (now - last >= 30'000'000 &&
             session_->last_heartbeat.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
             for (const std::string& line : state.SummaryLines("total")) {
-                Emit(line);
+                EmitInfo(line);
             }
         }
     }
@@ -352,6 +374,16 @@ private:
         return {};
     }
     return Op{session};
+}
+
+/// Emits the pending lines of a session, once (whoever gets there first). `marker` prefixes each line (the late announcement of EndSession).
+inline void EmitAnnouncement(Session& session, const char* marker = nullptr) {
+    if (session.announced.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    for (const LogLine& line : session.pending) {
+        Emit(line.level, marker != nullptr ? marker + line.text : line.text);
+    }
 }
 
 struct EndOutcome {
@@ -386,17 +418,26 @@ inline EndOutcome EndSession(u64 wait_ms = 2000) {
     outcome.in_flight = a->inflight.load(std::memory_order_seq_cst);
     outcome.quiescent = outcome.in_flight == 0;
     a->state.store(SessionState::Closed, std::memory_order_seq_cst);
+    // A game that never reached GPU::Start (the load failed after the Begin) never announced: say it now, with the same severity, and say
+    // why it is late. Nothing ran, so there is no summary to write.
+    if (!a->started.load(std::memory_order_acquire)) {
+        EmitAnnouncement(*a, "(nunca anunciada: o carregamento falhou antes de GPU::Start) ");
+        if (a->impl) {
+            Emit(Level::Info, "[ListDiag] sessao " + std::to_string(a->serial) + " encerrada antes de GPU::Start (sem atividade)");
+        }
+        return outcome;
+    }
     if (a->impl) {
         Impl& state = *a->impl;
-        state.Drain(Emit);
+        state.Drain(EmitInfo);
         // Exact only after quiescence. After a timeout the summary goes through the approximate path (no conservation claim).
         const std::string head = outcome.quiescent
                                      ? "[ListDiag] sessao " + std::to_string(a->serial) + ": resumo exato (quiescente)"
                                      : "[ListDiag] sessao " + std::to_string(a->serial) + ": resumo APROXIMADO (" +
                                            std::to_string(outcome.in_flight) + " operacoes em voo; sem afirmar conservacao)";
-        Emit(head);
+        Emit(Level::Info, head);
         for (const std::string& line : state.SummaryLines(outcome.quiescent ? "summary" : "aprox")) {
-            Emit(line);
+            EmitInfo(line);
         }
     }
     return outcome;
@@ -530,33 +571,11 @@ inline std::string PartsText(u32 parts) {
     return text;
 }
 
-/// The Config the environment gives today (the strict resolver of 12.2 replaces this).
-inline Config LegacyConfigFromEnvironment(const std::function<const char*(const char*)>& env, bool merge_on) {
-    Config config;
-    config.parts = ParseParts(env("EDEN_LIST_DIAG"));
-    config.sample = ParseSampleConfig(env("EDEN_LIST_DIAG_SAMPLE"), env("EDEN_LIST_DIAG_SEED"));
-    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, env("EDEN_LIST_DIAG_BLKCMP_SEED"), env("EDEN_LIST_DIAG_BLKCMP_ODDS"),
-                                      env("EDEN_LIST_DIAG_BLKCMP_BUDGET"), env("EDEN_LIST_DIAG_BLKCMP_BURST"),
-                                      env("EDEN_LIST_DIAG_BLKCMP_MAXBYTES"));
-    config.merge_on = merge_on;
-    return config;
-}
-
-/// core.cpp: the production door of BeginSession.
-inline BeginStatus BeginSessionFromEnvironment() {
-    const char* const merge = std::getenv("EDEN_HELD_WRITE_MERGE"); // as gpu.cpp reads it (12.2: one function replaces both reads)
-    return BeginSession(LegacyConfigFromEnvironment([](const char* name) { return std::getenv(name); },
-                                                    merge == nullptr || merge[0] != '0'));
-}
-
-/// gpu.cpp, when the GPU starts: ONE line that says the diagnostic is on and which parts (nothing
-/// at all when it is off). Without it a log with no [ListDiag] line cannot tell "off" from "broken".
-inline void LogStartup() {
-    Session* session = g_active.load(std::memory_order_acquire);
-    if (session == nullptr || session->config.parts == 0) {
-        return;
+/// The "ligado" line of a configuration (Info), or nothing when the diagnostic is off.
+inline Announcement LegacyAnnounce(const Config& config, u32 serial) {
+    if (config.parts == 0) {
+        return {};
     }
-    const Config& config = session->config;
     char sample[256];
     std::snprintf(sample, sizeof(sample), "; amostra=1/%llu de paginas de 4 KiB (semente=0x%llx, hash=splitmix64)%s%s",
                   static_cast<unsigned long long>(config.sample.n),
@@ -580,10 +599,64 @@ inline void LogStartup() {
                      (config.blkcmp.invalid.empty() ? "" : " [invalido, padrao usado: " + config.blkcmp.invalid + "]");
         }
     }
-    Emit("[ListDiag] ligado: sessao=" + std::to_string(session->serial) + " partes=" + PartsText(config.parts) +
-         ((config.parts & PartList) != 0 ? " (list: T3b, ainda nao implementada)" : "") + sample + blkcmp +
-         "; merge=" + (config.merge_on ? "1" : "0") +
-         "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)");
+    return {{Level::Info,
+             "[ListDiag] ligado: sessao=" + std::to_string(serial) + " partes=" + PartsText(config.parts) +
+                 ((config.parts & PartList) != 0 ? " (list: T3b, ainda nao implementada)" : "") + sample + blkcmp +
+                 "; merge=" + (config.merge_on ? "1" : "0") +
+                 "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)"}};
+}
+
+/// The Config the environment gives today (the strict resolver of 12.2 replaces this).
+inline Config LegacyConfigFromEnvironment(const std::function<const char*(const char*)>& env, bool merge_on) {
+    Config config;
+    config.parts = ParseParts(env("EDEN_LIST_DIAG"));
+    config.sample = ParseSampleConfig(env("EDEN_LIST_DIAG_SAMPLE"), env("EDEN_LIST_DIAG_SEED"));
+    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, env("EDEN_LIST_DIAG_BLKCMP_SEED"), env("EDEN_LIST_DIAG_BLKCMP_ODDS"),
+                                      env("EDEN_LIST_DIAG_BLKCMP_BUDGET"), env("EDEN_LIST_DIAG_BLKCMP_BURST"),
+                                      env("EDEN_LIST_DIAG_BLKCMP_MAXBYTES"));
+    config.merge_on = merge_on;
+    config.announce = &LegacyAnnounce;
+    return config;
+}
+
+/// core.cpp: the production door of BeginSession.
+inline BeginStatus BeginSessionFromEnvironment() {
+    const char* const merge = std::getenv("EDEN_HELD_WRITE_MERGE"); // as gpu.cpp reads it (12.2: one function replaces both reads)
+    return BeginSession(LegacyConfigFromEnvironment([](const char* name) { return std::getenv(name); },
+                                                    merge == nullptr || merge[0] != '0'));
+}
+
+/// The calls that reached a session after it was closed and have not been reported yet, of EVERY retired session, each with its own
+/// number. Outside the hot path (it takes the control lock to copy the registry, never to emit).
+inline void ReportRetiredLateCalls() {
+    std::vector<Session*> all;
+    {
+        std::lock_guard lock{g_control};
+        all = Sessions();
+    }
+    for (Session* session : all) {
+        if (session->state.load(std::memory_order_acquire) != SessionState::Closed) {
+            continue;
+        }
+        const u64 total = session->late_calls.load(std::memory_order_relaxed);
+        const u64 before = session->late_reported.exchange(total, std::memory_order_relaxed);
+        if (total > before) {
+            Emit(Level::Warning, "[ListDiag] sessao " + std::to_string(session->serial) + ": chamadas tardias ainda nao reportadas: +" +
+                                     std::to_string(total - before) + " (total " + std::to_string(total) + ")");
+        }
+    }
+}
+
+/// gpu.cpp, GPU::Start, after the held_write_grain line: the ONE announcement of the session (nothing when there is nothing to say).
+/// Without it a log with no [ListDiag] line cannot tell "off" from "broken". It also reports the late calls of the retired sessions.
+inline void LogStartup() {
+    ReportRetiredLateCalls();
+    Session* session = g_active.load(std::memory_order_acquire);
+    if (session == nullptr) {
+        return;
+    }
+    session->started.store(true, std::memory_order_release);
+    EmitAnnouncement(*session);
 }
 
 /// back_thread_stats.cpp Report(): the lines of the periodic block, if the diagnostic is on.
