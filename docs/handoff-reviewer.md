@@ -2,10 +2,18 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; correções do harness T4.2 revistas sobre `e6379f9`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; desenho T4.3 revisto sobre `512a9a2`, no `dev`.
 
 ## 1. Estado
 
+- **Desenho T4.3 aprovado com ajustes obrigatórios:** `ce7277d`, `dc8e693` e conferência do planejador 11.5.10.
+  Decisão vigente em `t4-coherence-fix-plan.md` **11.5.11**; registro em `history/reviewer-2026-11.md` **5**.
+  M1 marca todos os destinos depois da permissão/registro. M2 é preguiçosa, com gate **só no worker**, reclamado
+  ao executar a cópia e rearmado no novo cmdbuf real; não usar rearme no produtor nem tick como reserva de posição.
+  H1-b fica em T4.3b; storage e corrida de `Composite` continuam fora. Sem implementação nesta revisão.
+- **Marco T4.2 vencido conforme o planejador (`cdbe9e5`):** produção MSVC, filtro do usuário em `29259db`
+  (65 casos, 60+5, 5594 asserções) e A/B FE válido registrados no handoff/histórico do planejador. Logs não
+  reanalisados aqui. O `main` já avançou naquele marco; não foi movido nesta sessão. T4.3 tem marco próprio.
 - Revisados o desenho T4.2 (`a217bc8`, `dc6b607`) e a conferência do planejador (`f2d6e11`).
 - Desenho aprovado com ajustes obrigatórios em `docs/t4-coherence-fix-plan.md` **10.5.13**; essa seção prevalece
   sobre as propostas de 10.5. A revisão original do desenho não executou implementação, compilação ou medição.
@@ -26,8 +34,8 @@
   **R1 deixou de bloquear:** o usuário dispensou compatibilidade com instalações antigas; o aceite é instalação
   nova e modo portátil funcionando. Não reverter `PRODUCT_NAME` nem exigir migração. Validação Windows pendente.
   C1 é comentário impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado.
-- Próximo passo: build/testes MSVC e A/B, mais validação Windows no escopo
-  vigente (instalação nova/portátil). O `main` permanece parado conforme o usuário; esta revisão não fecha o marco.
+- Próximo passo: implementação do T4.3 mediante prompt ao codador, com 11.5.11 incorporada; depois revisão do
+  diff, MSVC/testes e A/B FE+Bananza. Instalação nova/portátil continua sendo o escopo do renome; não exigir migração.
 - Auditoria código/plano para Ocarina e desempenho concluída em `docs/implementation-plan-audit.md` (A1–A7).
   Confirmadas lacunas de ABI, estado de falha, contagem de tentativas, integração dos contratos, queries e
   fronteiras de política; A3 é hipótese de falta de progresso/publicação, ainda sem reprodução. Os critérios
@@ -48,8 +56,8 @@
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `history/reviewer-2026-11.md` 1 para o renome; `t4-coherence-fix-plan.md` **10.9** e
-`history/reviewer-2026-11.md` **4** para o aceite do delta T4.2, mantendo 10.5.13/10.7 como decisões anteriores.
+`AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` **11.5.11** para o T4.3 (prevalece sobre 11.5).
+`history/reviewer-2026-11.md` **5** registra a revisão; 1 para o renome, 4 e plano 10.9 para o aceite do T4.2.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
 Aplicar `architecture-plan.md` 2.3 a cada adaptação: consumidor, requisito observável, evidência, solução local e
@@ -57,31 +65,42 @@ validação independente. Um patch externo não prova por si só necessidade do 
 
 ## 3. Decisões e pendências
 
-- Os quatro pontos do planejador e as três perguntas do codador estão decididos em 10.5.13.
+- Os quatro pontos e as três perguntas do T4.3 estão decididos em **11.5.11**: gate no worker, resíduo storage
+  aberto, sem contador obrigatório de quebras de passada e uma rodada por braço só como triagem. Completar
+  repetição alternada no FE e Bananza para o aceite de custo. H1-b fora; cópias reordenadas também marcadas.
 - Exigir receitas de emissão usadas na produção, não só tabelas do detector; oráculos independentes e autotestes
   de dependências de execução/memória. A gravação Vulkan real continua com limite de leitura/build declarado.
-- `Composite`/scheduler: ownership ainda aberto; H2a na mesma submissão permanece hipótese. H1/H2/H3 não corrigidos.
-- Build Windows e A/B da extração pendentes. O pai imediato após o rebase é `351b775` (`ca91193^`), contra
-  `752eb30` ou descendente identificado. Exigir `YUZU_TESTS=ON`, compilar **`tests`** e executar `[upload-reorder]`:
-  o script Windows, por padrão, só seleciona `yuzu`/`yuzu-cmd`. MSVC do arquivo de teste ainda pendente.
-- O planejador registrou em `e4f039d` que a primeira tentativa de A/B é inválida: o braço Pai era `da4273c`,
-  não `351b775`, e usava outro grão. Registro recebido durante esta revisão; logs não reanalisados aqui.
-  Manter a medição pendente e conferir a versão/configuração efetivas dos dois braços na rodada válida.
-- Contagem vigente: **65 casos / 5 falhas esperadas**. O aleatório tem esperados independentes do detector,
+- `Composite`/scheduler: ownership ainda aberto; H2a na mesma submissão permanece hipótese. Retirada a promessa
+  do desenho de proteger qualquer intercalação. M1/M2 ainda não implementados; H1/H2/H3 continuam no código.
+- H2c deve isolar M2 com conclusão/reset legítimos, upload novo elegível e nenhuma barreira intermediária
+  que esconda a falta de begin. Alterar B para incluir TRANSFER não deve derrubar H2c já protegido por M2.
+- B já existe: ampliar seu destino não adiciona chamada por cópia. A hipótese de M2 ser mais barata ainda
+  precisa de medição. Caminho em ordem não equivale a passada efetivamente quebrada; transferências podem
+  herdar espera de shaders e afetar trabalho posterior. Conferir também FPS/p99/1% low e workload.
+- T4.3: pai = imediatamente anterior ao primeiro código do item, não `351b775`. M1/M2 em commits separados,
+  nenhum intermediário como marco. Exigir MSVC com `YUZU_TESTS=ON`, alvo **`tests`**, filtro `[upload-reorder]`.
+- Contagem antes do conserto: **65 casos / 5 falhas esperadas**; cerca de 75/0 é só estimativa. Recontar após
+  testes do gate no worker; script deve aceitar zero tags sem ocultar erro. Não remover as três do list-diag.
+  O aleatório tem esperados independentes do detector,
   confere os snapshots de leitura e exige uploads reais no ruído, mas seus leitores ainda só esperam zeros.
   Não anunciar cobertura aleatória de consumo de payload recém-publicado; o dirigido cobre leitura de 0xA1.
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
 
-T4.2 corrigido: seis execuções do harness (GCC 14.2.0/Catch2 3.8.1), `-O2` e ASan+UBSan, sementes 1/11/12:
+T4.3: leitura do desenho, da conferência e dos caminhos reais de upload, gate/submissão, tick, clientes externos
+e estatísticas; norma Vulkan consultada pelo snapshot fixado no plano. `git diff --check` passou. Nenhum código,
+build, harness, mutante, jogo ou A/B executado nesta revisão de desenho. Só documentação mudou.
+
+Revisão anterior do T4.2 corrigido: seis execuções do harness (GCC 14.2.0/Catch2 3.8.1), `-O2` e ASan+UBSan, sementes 1/11/12:
 65 casos, 60 passam e 5 falham como esperado em cada execução. Tags isoladas: uma falha esperada cada.
 Três contraexemplos originais repetidos em cópia do teste: **3 casos / 7 asserções passam**. Duas sondagens
 extras de cadeia intermediária: **2 casos / 13 asserções passam**, incluindo retirada dos elos e ponta incorreta.
 Quatro mutações novas compilam e derrubam 3/3/4/8 casos isolados; controle 0/65. As outras 17 mutações são
 resultados do codador conferidos por leitura nesta rodada; list-diag não repetido (produção não mudou).
 Resultados anteriores e reprodução mínima de `19a3237` no histórico 3. Não compilados os cinco arquivos de
-produção nem o alvo integrado MSVC nesta nuvem. Sem jogo, driver ou A/B. Só documentação mudou; `main` parado.
+produção nem o alvo integrado MSVC nesta nuvem. Execuções Windows e conclusão do marco recebidas depois por
+documentação do planejador; não interpretar a verificação histórica como nova execução nesta sessão.
 
 Renome: leitura independente, guarda lexical de 21 C++/headers e estrutural de oito `.ui`; dois projetos mínimos
 de herança CMake, oito combinações de geração de opção GUI, dois modos do gerador SCM e expansão textual NSIS.
