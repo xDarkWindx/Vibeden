@@ -92,6 +92,9 @@ public:
         std::vector<Range> pre;
         std::vector<Range> merged; ///< The ranges OnCachedWrites receives, with the union of cores
         std::array<u64, N> lots{};
+        /// The state that made the batch (docs/list-diag-design.md 12.1b, V1). The application hooks of a thread follow THIS, never
+        /// "the active session": an operation that began in a session ends in it, whatever starts after.
+        Protocol* owner = nullptr;
     };
 
     explicit Protocol(unsigned slots_per_core = 1024) : ledger{N, slots_per_core, counters} {}
@@ -135,6 +138,7 @@ public:
         std::array<BlkcmpPart, kBlkcmpParts> parts{};
         unsigned count = 0;
         u64 total = 0; ///< at_risk bytes
+        Protocol* owner = nullptr; ///< The state that drew it (V1): another state's request is never seen by this one
     };
 
     static constexpr u64 AlignUp(u64 value) {
@@ -154,7 +158,7 @@ public:
     /// (counted, dropped). Null when there is none.
     const BlkcmpRequest* BlkcmpPending(u64 addr, u64 size) {
         BlkcmpRequest& request = blkcmp_request_;
-        if (!request.valid) {
+        if (!request.valid || request.owner != this) {
             return nullptr;
         }
         if (request.addr != addr || request.size != size) {
@@ -168,7 +172,7 @@ public:
     /// The pending request ends without a comparison.
     void BlkcmpDiscard(BlkcmpReason reason) {
         BlkcmpRequest& request = blkcmp_request_;
-        if (!request.valid) {
+        if (!request.valid || request.owner != this) {
             return;
         }
         switch (reason) {
@@ -185,6 +189,9 @@ public:
     /// None: the request is discarded as budget. The token is taken at the consumption, not at the draw.
     bool BlkcmpTakeToken() {
         BlkcmpRequest& request = blkcmp_request_;
+        if (request.valid && request.owner != this) {
+            return false; // another state's request: not ours to pay for
+        }
         const u64 now = Hooks::NowUs();
         constexpr u64 kToken = 1'000'000; // micro-tokens
         if (!bucket_started_) {
@@ -211,7 +218,7 @@ public:
     bool BlkcmpCompare(const u8* old_bytes, const std::array<u64, kBlkcmpParts>& offsets,
                        std::span<const u8> payload, u64 finish_us, bool staging_coherent) {
         BlkcmpRequest& request = blkcmp_request_;
-        if (!request.valid || payload.size() < request.size) {
+        if (!request.valid || request.owner != this || payload.size() < request.size) {
             BlkcmpDiscard(BlkcmpReason::Stale);
             return false;
         }
@@ -285,6 +292,31 @@ public:
     void BlkcmpExpire() {
         BlkcmpDiscard(BlkcmpReason::NoUpload);
     }
+
+    /// Who owns the pending request / the batch published by this thread (null: none). The hook wrappers of list_diag.h route a hook to
+    /// THIS state, not to the active session (docs/list-diag-design.md 12.1b, V1).
+    static Protocol* CurrentRequestOwner() {
+        return blkcmp_request_.valid ? blkcmp_request_.owner : nullptr;
+    }
+    static Protocol* CurrentBatchOwner() {
+        return current_batch_ != nullptr ? current_batch_->owner : nullptr;
+    }
+    /// Ends the request of this thread whatever state drew it, without counting in any state (a request of a session that is over).
+    static void DropForeignRequest() {
+        blkcmp_request_.valid = false;
+    }
+    static void DropForeignBatch() {
+        current_batch_ = nullptr;
+    }
+    /// Clears the thread's batch if it is exactly `batch`. By address only: the batch may already be gone (an operation left early).
+    static void ClearBatchIf(const Batch* batch) {
+        if (current_batch_ == batch) {
+            current_batch_ = nullptr;
+        }
+    }
+
+    /// Opaque, for the owner of this state (list_diag.h keeps its Session here).
+    void* session_tag = nullptr;
 
     static constexpr u64 SplitMix64(u64 x) {
         x += 0x9e3779b97f4a7c15ull;
@@ -489,6 +521,7 @@ public:
     /// union of the cores of the delivered ranges inside it.
     Batch MakeBatch(Gathered&& gathered, const std::vector<std::pair<u64, u64>>& final_ranges) {
         Batch batch;
+        batch.owner = this;
         batch.lots = gathered.lots;
         for (const auto& [address, size] : final_ranges) {
             Range merged{address, size, 0};
@@ -527,11 +560,15 @@ public:
         }
         Hooks::At("a.after_astore");
         current_batch_ = &batch;
+        Hooks::At("a.after_batch"); // the thread-local batch is installed here (the stop point of docs/list-diag-design.md 12.3, S2)
         CheckViolation();
     }
 
     void EndApply() {
-        current_batch_ = nullptr;
+        // Only the batch this state made: a thread that moved on to another session's batch keeps it.
+        if (current_batch_ != nullptr && current_batch_->owner == this) {
+            current_batch_ = nullptr;
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -549,6 +586,9 @@ public:
         }
         Inc(counters.apply_ranges_selected);
         const Batch* batch = current_batch_;
+        if (batch != nullptr && batch->owner != this) {
+            batch = nullptr; // another state's batch (V1): this state has no link for the range
+        }
         const u64 end = addr + size;
         u32 mask = 0;
         bool linked = false;
@@ -1113,9 +1153,10 @@ private:
             return;
         }
         BlkcmpRequest& request = blkcmp_request_;
-        if (request.valid) {
+        if (request.valid && request.owner == this) {
             Inc(counters.blkcmp_discard_stale); // an older request that nobody ended
         }
+        request.owner = this;
         request.valid = true;
         request.addr = addr;
         request.size = size;

@@ -1072,10 +1072,46 @@ TEST_CASE("list diag: the flag parser", "[list-diag]") {
     CHECK(ParseParts("popular") == 0); // a prefix is not a part
 }
 
+// The log the session tests capture (a plain function: the sink is a function pointer).
+static std::vector<std::string> g_captured_lines;
+static void CaptureSink(const std::string& line) {
+    g_captured_lines.push_back(line);
+}
+
+/// A diagnostic session for one test: closes whatever was open (so no test depends on the order of the others), begins a new one with
+/// `config`, captures the log, and on the way out ends the session and restores the sink.
+struct SessionGuard {
+    explicit SessionGuard(Config config) : saved_sink{g_sink.load()} {
+        (void)EndSession(0);
+        g_captured_lines.clear();
+        g_sink = &CaptureSink;
+        REQUIRE(BeginSession(std::move(config)) == BeginStatus::Ok);
+        g_sink = &CaptureSink; // BeginSession installs the production sink when a part is on
+    }
+    SessionGuard(const SessionGuard&) = delete;
+    SessionGuard& operator=(const SessionGuard&) = delete;
+    ~SessionGuard() {
+        g_sink = &CaptureSink;
+        (void)EndSession(0);
+        g_sink = saved_sink;
+    }
+    LogSink saved_sink;
+};
+
+inline Config TestConfig(u32 parts, u64 sample_n = 1) {
+    Config config;
+    config.parts = parts;
+    config.sample = ParseSampleConfig(nullptr, nullptr);
+    config.sample.n = sample_n;
+    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, nullptr, nullptr, nullptr, nullptr, nullptr);
+    config.merge_on = true;
+    return config;
+}
+
 TEST_CASE("list diag: off, nothing changes; on, the production hooks work", "[list-diag]") {
-    const u32 saved = g_parts.load();
-    g_parts = 0;
-    REQUIRE(g_state.load() == nullptr);
+    (void)EndSession(0);
+    REQUIRE(g_active.load() == nullptr);
+    REQUIRE(g_parts.load() == 0);
     // The same script through the production wrapper and through the plain manager.
     Manager wrapped, plain;
     std::mt19937 rng{77};
@@ -1101,47 +1137,41 @@ TEST_CASE("list diag: off, nothing changes; on, the production hooks work", "[li
     gpu.Add(0x30000, 64);
     NoteApplyHook(0x30000, 64, gpu, cpu, false, [](u64, u8*, size_t) {});
     NotePopHook(0x30000, 0x30004, kBytes);
-    DrainLog();
     CHECK(ReportLines(1.0).empty());
-    CHECK(g_state.load() == nullptr);
+    CHECK(g_active.load() == nullptr); // nothing allocated: there is no session, and the check does not depend on the other tests
 
-    // On (pop and blk): the production protocol, with the steady clock.
-    g_parts = PartPop | PartBlk;
+    // On (pop and blk): the production protocol, with the steady clock. One page: the production default is 1/8 of the pages.
+    SessionGuard session{TestConfig(PartPop | PartBlk)};
     Manager manager;
-    Impl& state = State();
-    state.sample_n = 1; // the test uses one page; the production default is 1/8 of the pages
+    Op op = EnterOp();
+    REQUIRE(op);
+    Impl& state = op.impl();
     CollectNotice(manager, 0, 0x31008, 4);
-    REQUIRE(g_state.load() != nullptr);
     CHECK(state.Sums().registered == 1);
     NotePopHook(0x31008, 0x3100c, kBytes);
     CHECK(Get(state.counters.pop_over_notice) == 1);
     CHECK(!ReportLines(1.0).empty());
-    g_parts = saved;
 }
 
-// This test creates the state of the diagnostic: it must come after the one that checks that nothing
-// is allocated while the diagnostic is off (the tests run in the order they are written).
 TEST_CASE("list diag: a line says the diagnostic is on, and the totals line carries a tag", "[list-diag]") {
-    const u32 saved = g_parts.load();
-    g_parts = PartPop | PartBlk;
-    State(); // created (and its log sink installed) before the capture below
-    static std::vector<std::string> captured;
-    captured.clear();
-    const LogSink saved_sink = g_sink.load();
-    g_sink = [](const std::string& line) { captured.push_back(line); };
+    SessionGuard session{TestConfig(PartPop | PartBlk)};
     LogStartup();
-    REQUIRE(captured.size() == 1);
-    CHECK(captured[0].find("[ListDiag] ligado: partes=pop,blk") == 0);
-    CHECK(captured[0].find("list: T3b") == std::string::npos);
-    const auto totals = State().SummaryLines("total");
+    REQUIRE(g_captured_lines.size() == 1);
+    CHECK(g_captured_lines[0].find("[ListDiag] ligado: sessao=") == 0);
+    CHECK(g_captured_lines[0].find("partes=pop,blk") != std::string::npos);
+    CHECK(g_captured_lines[0].find("list: T3b") == std::string::npos);
+    Op op = EnterOp();
+    REQUIRE(op);
+    const auto totals = op.impl().SummaryLines("total");
     CHECK(!totals.empty());
     CHECK(totals[0].find("[ListDiag][total]") == 0);
-    g_parts = 0;
-    captured.clear();
-    LogStartup(); // off: silence
-    CHECK(captured.empty());
-    g_sink = saved_sink;
-    g_parts = saved;
+}
+
+TEST_CASE("list diag: with the diagnostic off the start-up line is silent", "[list-diag]") {
+    SessionGuard session{TestConfig(0)};
+    g_captured_lines.clear();
+    LogStartup();
+    CHECK(g_captured_lines.empty());
 }
 
 // =============================================================================================
@@ -2352,14 +2382,11 @@ TEST_CASE("T3a.1 [18]: an old ClearLive does not hide a new record", "[list-diag
 }
 
 TEST_CASE("T3a.1 [13]: diagnostic off, the writer counters do not move and nothing is allocated", "[list-diag][t3a1]") {
-    const u32 saved = g_parts.load();
-    g_parts = 0;
-    const u64 before = g_state.load() != nullptr ? State().Sums().seen : 0;
+    (void)EndSession(0);
     Manager manager;
     CollectNotice(manager, 0, 0x30000, 4); // CollectT<false>: the flag is read and nothing else
-    const u64 after = g_state.load() != nullptr ? State().Sums().seen : 0;
-    CHECK(after == before);
-    g_parts = saved;
+    CHECK(g_active.load() == nullptr); // no session, so no state to move
+    CHECK(g_parts.load() == 0);
 }
 
 TEST_CASE("T3a.1b: after an overflow the cursor skips the slots examined, so the next notice registers", "[list-diag][t3a1b]") {

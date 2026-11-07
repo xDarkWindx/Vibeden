@@ -7,16 +7,27 @@
 // is only recognised here.
 //
 // Every wrapper starts with the read of the flag and a branch. With the diagnostic off nothing else
-// runs, nothing is allocated (the state is created the first time a part is on) and no counter moves.
+// runs, nothing is allocated (a session builds its state only when a part is on) and no counter moves.
+//
+// The state belongs to a SESSION (docs/list-diag-design.md, 12.1): one per game, made by BeginSession, closed by
+// EndSession, never freed (a producer that kept a pointer writes into valid memory). Work is bound to the session it began
+// in (12.1b): an operation resolves the session ONCE (EnterOp) and every step is a method of that Op; the batch and the blkcmp
+// request carry their owner, and the hooks that reach them through the thread-local follow the OWNER, not the active session.
 #pragma once
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -56,14 +67,22 @@ inline u32 ParseParts(const char* value) {
     return parts;
 }
 
-/// Read once at the start. Not changed during a session (only the tests change it, with the system stopped).
-inline std::atomic<u32> g_parts{ParseParts(std::getenv("EDEN_LIST_DIAG"))};
+/// The hot flag: the parts of the OPEN session (set by BeginSession, zeroed by the first step of EndSession). Never read from the
+/// environment here: the configuration is a snapshot per session (12.2).
+inline std::atomic<u32> g_parts{0};
+/// True once a session with the diagnostic on has existed in this process (never cleared). While it is false and g_parts is 0, the hooks
+/// that follow a thread-local binding return after two relaxed loads, with no counter and no thread-local read (V5).
+inline std::atomic<bool> g_bound_possible{false};
 
 [[nodiscard]] inline bool Enabled(u32 part) {
     return (g_parts.load(std::memory_order_relaxed) & part) != 0;
 }
 [[nodiscard]] inline bool NoticesEnabled() {
     return (g_parts.load(std::memory_order_relaxed) & (PartPop | PartBlk)) != 0;
+}
+/// For the hooks that can be reached by a thread-local binding of a session that is over.
+[[nodiscard]] inline bool BindingPossible() {
+    return g_parts.load(std::memory_order_relaxed) != 0 || g_bound_possible.load(std::memory_order_relaxed);
 }
 
 /// EDEN_LIST_DIAG_SAMPLE (one page of every N, default 8, 1 = all) and EDEN_LIST_DIAG_SEED (decimal or
@@ -113,9 +132,6 @@ inline SampleConfig ParseSampleConfig(const char* sample, const char* seed) {
     return config;
 }
 
-inline const SampleConfig g_sample_config =
-    ParseSampleConfig(std::getenv("EDEN_LIST_DIAG_SAMPLE"), std::getenv("EDEN_LIST_DIAG_SEED"));
-
 using Impl = Protocol<Core::Hardware::NUM_CPU_CORES, ProdHooks>;
 
 /// blkcmp (docs/list-diag-design.md, 3.8.5): EDEN_LIST_DIAG_BLKCMP_SEED (default derived from the sample seed),
@@ -155,11 +171,6 @@ inline BlkcmpConfig ParseBlkcmpConfig(u64 sample_seed, const char* seed, const c
     return config;
 }
 
-inline const BlkcmpConfig g_blkcmp_config = ParseBlkcmpConfig(
-    g_sample_config.seed, std::getenv("EDEN_LIST_DIAG_BLKCMP_SEED"), std::getenv("EDEN_LIST_DIAG_BLKCMP_ODDS"),
-    std::getenv("EDEN_LIST_DIAG_BLKCMP_BUDGET"), std::getenv("EDEN_LIST_DIAG_BLKCMP_BURST"),
-    std::getenv("EDEN_LIST_DIAG_BLKCMP_MAXBYTES"));
-
 /// Where the log lines go: the emulator's log (list_diag.cpp), or the standard error without it.
 using LogSink = void (*)(const std::string&);
 inline std::atomic<LogSink> g_sink{nullptr};
@@ -173,65 +184,279 @@ inline void Emit(const std::string& line) {
     }
 }
 
-inline std::atomic<Impl*> g_state{nullptr};
 
-/// Allocated the first time a part is on, never otherwise.
-inline Impl& State() {
-    Impl* state = g_state.load(std::memory_order_acquire);
-    if (state != nullptr) {
-        return *state;
+/// What a session runs with: a SNAPSHOT taken by BeginSession, read by nobody else afterwards (12.2).
+struct Config {
+    u32 parts = 0;
+    SampleConfig sample;
+    BlkcmpConfig blkcmp;
+    bool merge_on = true; ///< the value the upload really uses (video_core/held_write_merge.h), handed by the caller
+};
+
+enum class SessionState : u8 { Open, Closing, Closed };
+
+/// One game. Heap, never freed.
+struct Session {
+    Session(u32 serial_, Config config_) : serial{serial_}, config{std::move(config_)} {
+        if (config.parts != 0) {
+            impl = std::make_unique<Impl>();
+            const u32 parts = config.parts;
+            impl->pop_on = (parts & PartPop) != 0;
+            impl->blk_on = (parts & PartBlk) != 0;
+            impl->blkcmp_on = (parts & PartBlkcmp) != 0 && (parts & PartBlk) != 0;
+            impl->blkcmp_seed = config.blkcmp.seed;
+            impl->blkcmp_odds = config.blkcmp.odds;
+            impl->blkcmp_rate = config.blkcmp.rate;
+            impl->blkcmp_burst = config.blkcmp.burst;
+            impl->blkcmp_max_bytes = config.blkcmp.max_bytes;
+            impl->sample_n = config.sample.n;
+            impl->sample_seed = config.sample.seed;
+            impl->merge_on = config.merge_on;
+            impl->session_tag = this;
+        }
     }
-    static Impl* const created = [] {
+    const u32 serial;
+    const Config config;
+    std::atomic<SessionState> state{SessionState::Open};
+    std::atomic<u64> inflight{0};    ///< operations that entered and have not left
+    std::atomic<u64> late_calls{0};  ///< calls bound to this session after it closed: rejected and counted here, never in another session
+    std::atomic<u64> late_reported{0};
+    std::atomic<u64> last_heartbeat{0};
+    std::unique_ptr<Impl> impl;      ///< null when the diagnostic is off in this session
+};
+
+/// Registry, under the control lock. Sessions are never removed.
+inline std::mutex g_control;
+/// Heap-allocated and never destroyed: the sessions stay reachable from this static pointer until the process ends (a leak checker
+/// then reports nothing, which is the point of "retired, not freed").
+inline std::vector<Session*>& Sessions() {
+    static auto* const sessions = new std::vector<Session*>();
+    return *sessions;
+}
+inline std::atomic<Session*> g_active{nullptr};
+
+[[nodiscard]] inline Session* SessionOf(Impl* impl) {
+    return static_cast<Session*>(impl->session_tag);
+}
+
+enum class BeginStatus : u8 { Ok, AlreadyActive };
+
+/// Builds and publishes a new session. It does not write any log line. Refuses (and changes nothing) if a session is open.
+inline BeginStatus BeginSession(Config config) {
+    std::lock_guard lock{g_control};
+    if (g_active.load(std::memory_order_acquire) != nullptr) {
+        return BeginStatus::AlreadyActive;
+    }
+    auto* session = new Session(static_cast<u32>(Sessions().size()) + 1, std::move(config));
+    Sessions().push_back(session);
+    if (session->impl) {
         InstallLogSink();
-        auto* impl = new Impl();
-        const u32 parts = g_parts.load(std::memory_order_relaxed);
-        impl->pop_on = (parts & PartPop) != 0;
-        impl->blk_on = (parts & PartBlk) != 0;
-        impl->blkcmp_on = (parts & PartBlkcmp) != 0 && (parts & PartBlk) != 0;
-        impl->blkcmp_seed = g_blkcmp_config.seed;
-        impl->blkcmp_odds = g_blkcmp_config.odds;
-        impl->blkcmp_rate = g_blkcmp_config.rate;
-        impl->blkcmp_burst = g_blkcmp_config.burst;
-        impl->blkcmp_max_bytes = g_blkcmp_config.max_bytes;
-        impl->sample_n = g_sample_config.n;
-        impl->sample_seed = g_sample_config.seed;
-        const char* const merge = std::getenv("EDEN_HELD_WRITE_MERGE"); // as gpu.cpp reads it
-        impl->merge_on = merge == nullptr || merge[0] != '0';
-        g_state.store(impl, std::memory_order_release);
-        return impl;
-    }();
-    return *created;
+        g_bound_possible.store(true, std::memory_order_relaxed);
+    }
+    g_active.store(session, std::memory_order_release);
+    g_parts.store(session->config.parts, std::memory_order_release); // the hot flag last: whoever sees it finds the session
+    return BeginStatus::Ok;
+}
+
+/// An operation in one session. Made only by EnterOp. Every step of an operation is a method of THIS object, so it cannot mix sessions
+/// (gpu.cpp used to call State() three times in one operation). Leaving it clears the thread-local batch it published.
+class Op {
+public:
+    Op() = default;
+    explicit Op(Session* session) : session_{session} {}
+    Op(const Op&) = delete;
+    Op& operator=(const Op&) = delete;
+    Op(Op&& other) noexcept
+        : session_{std::exchange(other.session_, nullptr)}, batch_{std::exchange(other.batch_, nullptr)} {}
+    Op& operator=(Op&&) = delete;
+    ~Op() {
+        if (session_ == nullptr) {
+            return;
+        }
+        if (batch_ != nullptr) {
+            Impl::ClearBatchIf(batch_);
+        }
+        session_->inflight.fetch_sub(1, std::memory_order_seq_cst);
+    }
+
+    explicit operator bool() const {
+        return session_ != nullptr;
+    }
+    [[nodiscard]] Session& session() const {
+        return *session_;
+    }
+    [[nodiscard]] Impl& impl() const {
+        return *session_->impl;
+    }
+    /// The parts pop or blk are on in this session.
+    [[nodiscard]] bool Notices() const {
+        return session_ != nullptr && (session_->config.parts & (PartPop | PartBlk)) != 0;
+    }
+
+    template <class Managers>
+    void GatherAll(Managers&& managers, Impl::Gathered& out) {
+        impl().GatherAll(std::forward<Managers>(managers), out);
+    }
+    Impl::Batch MakeBatch(Impl::Gathered&& gathered, const std::vector<std::pair<u64, u64>>& final_ranges) {
+        return impl().MakeBatch(std::move(gathered), final_ranges);
+    }
+    void BeginApply(const Impl::Batch& batch) {
+        impl().BeginApply(batch);
+        batch_ = &batch;
+    }
+    void EndApply() {
+        if (batch_ != nullptr) {
+            Impl::ClearBatchIf(batch_);
+            batch_ = nullptr;
+        }
+    }
+    /// gpu.cpp, after an application: the log, at most once per second, outside every cache lock; and every 30 seconds a line of
+    /// totals, so that the log holds data even if the game is killed instead of closed from the menu.
+    void DrainLog() {
+        Impl& state = impl();
+        state.MaybeDrain(Emit);
+        const u64 now = ProdHooks::NowUs();
+        u64 last = session_->last_heartbeat.load(std::memory_order_relaxed);
+        if (last == 0) {
+            session_->last_heartbeat.compare_exchange_strong(last, now, std::memory_order_relaxed);
+            return;
+        }
+        if (now - last >= 30'000'000 &&
+            session_->last_heartbeat.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
+            for (const std::string& line : state.SummaryLines("total")) {
+                Emit(line);
+            }
+        }
+    }
+
+private:
+    Session* session_ = nullptr;
+    const Impl::Batch* batch_ = nullptr;
+};
+
+/// The one door of an operation that has no thread-local binding: resolves the active session ONCE. The entry is the point of
+/// linearisation (12.1b, V2): it either gets in before the end of the session started, or it is a late call, rejected and counted.
+/// Empty Op: no open session with the diagnostic on (an unbound call outside a session counts nothing).
+[[nodiscard]] inline Op EnterOp() {
+    if (g_parts.load(std::memory_order_relaxed) == 0) {
+        return {};
+    }
+    Session* session = g_active.load(std::memory_order_acquire);
+    if (session == nullptr || !session->impl) {
+        return {};
+    }
+    session->inflight.fetch_add(1, std::memory_order_seq_cst);
+    if (session->state.load(std::memory_order_seq_cst) != SessionState::Open) {
+        session->inflight.fetch_sub(1, std::memory_order_seq_cst);
+        session->late_calls.fetch_add(1, std::memory_order_relaxed);
+        return {};
+    }
+    return Op{session};
+}
+
+struct EndOutcome {
+    bool ended = false;     ///< false: there was no open session
+    bool quiescent = false; ///< no operation in flight when the session closed
+    u64 in_flight = 0;      ///< operations still in flight when the wait gave up
+    u32 serial = 0;
+};
+
+/// Ends the open session. Step 1, under the control lock and released BEFORE the wait: take A, mark it Closing, retire it, zero the parts
+/// (so a Begin of B right after publishes its own parts and A, finishing later, never zeroes them). Step 2: wait for the operations in
+/// flight (up to `wait_ms`). Step 3, on A directly, never through g_active: close it and write the summary: exact only if it was quiescent.
+inline EndOutcome EndSession(u64 wait_ms = 2000) {
+    Session* a = nullptr;
+    {
+        std::lock_guard lock{g_control};
+        a = g_active.load(std::memory_order_acquire);
+        if (a == nullptr) {
+            return {};
+        }
+        a->state.store(SessionState::Closing, std::memory_order_seq_cst);
+        g_active.store(nullptr, std::memory_order_release);
+        g_parts.store(0, std::memory_order_release);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+    while (a->inflight.load(std::memory_order_seq_cst) != 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EndOutcome outcome;
+    outcome.ended = true;
+    outcome.serial = a->serial;
+    outcome.in_flight = a->inflight.load(std::memory_order_seq_cst);
+    outcome.quiescent = outcome.in_flight == 0;
+    a->state.store(SessionState::Closed, std::memory_order_seq_cst);
+    if (a->impl) {
+        Impl& state = *a->impl;
+        state.Drain(Emit);
+        // Exact only after quiescence. After a timeout the summary goes through the approximate path (no conservation claim).
+        const std::string head = outcome.quiescent
+                                     ? "[ListDiag] sessao " + std::to_string(a->serial) + ": resumo exato (quiescente)"
+                                     : "[ListDiag] sessao " + std::to_string(a->serial) + ": resumo APROXIMADO (" +
+                                           std::to_string(outcome.in_flight) + " operacoes em voo; sem afirmar conservacao)";
+        Emit(head);
+        for (const std::string& line : state.SummaryLines(outcome.quiescent ? "summary" : "aprox")) {
+            Emit(line);
+        }
+    }
+    return outcome;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hook sites.
+// Hook sites. Each routes to the state that OWNS the work: the owner of the thread's batch or request, else (no binding) the session
+// it enters now. A hook bound to a closed session is rejected and counted in THAT session.
 
-/// core/memory.cpp, where the guest CPU holds a write: the Collect, observed when on.
+/// core/memory.cpp, where the guest CPU holds a write: the Collect, observed when on. No binding: the origin is the entry.
 template <class Manager>
 inline void CollectNotice(Manager& manager, unsigned core, u64 address, size_t size) {
     if (!NoticesEnabled()) {
         manager.Collect(address, size);
         return;
     }
-    State().CollectObserved(manager, core, address, static_cast<u32>(size));
+    Op op = EnterOp();
+    if (!op || !op.Notices()) {
+        manager.Collect(address, size);
+        return;
+    }
+    op.impl().CollectObserved(manager, core, address, static_cast<u32>(size));
 }
 
 /// buffer_cache.h, top of CachedWriteMemory.
 template <class RangeSet, class ReadGuest>
 inline void NoteApplyHook(u64 addr, u64 size, const RangeSet& gpu_modified, const RangeSet& cpu_read,
                           bool track_cpu_reads, ReadGuest&& read_guest) {
+    if (!BindingPossible()) {
+        return;
+    }
+    if (Impl* owner = Impl::CurrentBatchOwner()) {
+        Session* session = SessionOf(owner);
+        if (session->state.load(std::memory_order_acquire) == SessionState::Closed) {
+            session->late_calls.fetch_add(1, std::memory_order_relaxed); // the batch of a session that is over
+            return;
+        }
+        owner->NoteApply(addr, size, gpu_modified, cpu_read, track_cpu_reads, read_guest);
+        return;
+    }
     if (!NoticesEnabled()) {
         return;
     }
-    State().NoteApply(addr, size, gpu_modified, cpu_read, track_cpu_reads, read_guest);
+    Op op = EnterOp();
+    if (!op || !op.Notices()) {
+        return;
+    }
+    op.impl().NoteApply(addr, size, gpu_modified, cpu_read, track_cpu_reads, read_guest);
 }
 
-/// buffer_cache.h, inside the loop of PopAsyncBuffers, before the bytes are written.
+/// buffer_cache.h, inside the loop of PopAsyncBuffers, before the bytes are written. No binding: the origin is the entry.
 inline void NotePopHook(u64 start, u64 end, const u8* bytes) {
     if (!Enabled(PartPop)) {
         return;
     }
-    State().NotePop(start, end, bytes);
+    Op op = EnterOp();
+    if (!op) {
+        return;
+    }
+    op.impl().NotePop(start, end, bytes);
 }
 
 // blkcmp hook sites. Off (the part not selected, or blk missing): the flag and nothing else.
@@ -240,22 +465,45 @@ inline void NotePopHook(u64 start, u64 end, const u8* bytes) {
     return (parts & PartBlkcmp) != 0 && (parts & PartBlk) != 0;
 }
 
+/// The state that owns this thread's blkcmp request, or null (none, or its session is over: the stale request is dropped and counted
+/// in THAT session). `late` is set when the drop happened.
+[[nodiscard]] inline Impl* BlkcmpOwner() {
+    if (!BindingPossible()) {
+        return nullptr;
+    }
+    Impl* owner = Impl::CurrentRequestOwner();
+    if (owner == nullptr) {
+        return nullptr;
+    }
+    Session* session = SessionOf(owner);
+    if (session->state.load(std::memory_order_acquire) == SessionState::Closed) {
+        session->late_calls.fetch_add(1, std::memory_order_relaxed);
+        Impl::DropForeignRequest();
+        return nullptr;
+    }
+    return owner;
+}
+
 /// buffer_cache.h, first line of InlineMemoryImplementation: the request of this thread, if it is for this range.
 [[nodiscard]] inline const Impl::BlkcmpRequest* BlkcmpPending(u64 addr, u64 size) {
-    return BlkcmpEnabled() ? State().BlkcmpPending(addr, size) : nullptr;
+    Impl* owner = BlkcmpOwner();
+    return owner != nullptr ? owner->BlkcmpPending(addr, size) : nullptr;
 }
 inline void BlkcmpDiscard(BlkcmpReason reason) {
-    if (BlkcmpEnabled()) {
-        State().BlkcmpDiscard(reason);
+    if (Impl* owner = BlkcmpOwner()) {
+        owner->BlkcmpDiscard(reason);
     }
 }
 [[nodiscard]] inline bool BlkcmpTakeToken() {
-    return State().BlkcmpTakeToken();
+    Impl* owner = BlkcmpOwner();
+    return owner != nullptr && owner->BlkcmpTakeToken();
 }
 /// The comparison (3.8.2, steps 7): ends the request.
 inline void BlkcmpCompare(const u8* old_bytes, const std::array<u64, kBlkcmpParts>& offsets, std::span<const u8> payload,
                           u64 finish_us, bool staging_coherent) {
-    State().BlkcmpCompare(old_bytes, offsets, payload, finish_us, staging_coherent);
+    if (Impl* owner = BlkcmpOwner()) {
+        owner->BlkcmpCompare(old_bytes, offsets, payload, finish_us, staging_coherent);
+    }
 }
 
 /// buffer_cache.h, CachedWriteMemory, right after the NoteApplyHook: whatever request is still pending when the
@@ -265,14 +513,13 @@ struct BlkcmpScope {
     BlkcmpScope(const BlkcmpScope&) = delete;
     BlkcmpScope& operator=(const BlkcmpScope&) = delete;
     ~BlkcmpScope() {
-        if (BlkcmpEnabled()) {
-            State().BlkcmpExpire();
+        if (Impl* owner = BlkcmpOwner()) {
+            owner->BlkcmpExpire();
         }
     }
 };
 
-inline std::string PartsText() {
-    const u32 parts = g_parts.load(std::memory_order_relaxed);
+inline std::string PartsText(u32 parts) {
     std::string text;
     for (const auto& [bit, name] :
          {std::pair<u32, const char*>{PartPop, "pop"}, {PartBlk, "blk"}, {PartList, "list"}, {PartBlkcmp, "blkcmp"}}) {
@@ -283,81 +530,69 @@ inline std::string PartsText() {
     return text;
 }
 
+/// The Config the environment gives today (the strict resolver of 12.2 replaces this).
+inline Config LegacyConfigFromEnvironment(const std::function<const char*(const char*)>& env, bool merge_on) {
+    Config config;
+    config.parts = ParseParts(env("EDEN_LIST_DIAG"));
+    config.sample = ParseSampleConfig(env("EDEN_LIST_DIAG_SAMPLE"), env("EDEN_LIST_DIAG_SEED"));
+    config.blkcmp = ParseBlkcmpConfig(config.sample.seed, env("EDEN_LIST_DIAG_BLKCMP_SEED"), env("EDEN_LIST_DIAG_BLKCMP_ODDS"),
+                                      env("EDEN_LIST_DIAG_BLKCMP_BUDGET"), env("EDEN_LIST_DIAG_BLKCMP_BURST"),
+                                      env("EDEN_LIST_DIAG_BLKCMP_MAXBYTES"));
+    config.merge_on = merge_on;
+    return config;
+}
+
+/// core.cpp: the production door of BeginSession.
+inline BeginStatus BeginSessionFromEnvironment() {
+    const char* const merge = std::getenv("EDEN_HELD_WRITE_MERGE"); // as gpu.cpp reads it (12.2: one function replaces both reads)
+    return BeginSession(LegacyConfigFromEnvironment([](const char* name) { return std::getenv(name); },
+                                                    merge == nullptr || merge[0] != '0'));
+}
+
 /// gpu.cpp, when the GPU starts: ONE line that says the diagnostic is on and which parts (nothing
 /// at all when it is off). Without it a log with no [ListDiag] line cannot tell "off" from "broken".
 inline void LogStartup() {
-    if (g_parts.load(std::memory_order_relaxed) == 0) {
+    Session* session = g_active.load(std::memory_order_acquire);
+    if (session == nullptr || session->config.parts == 0) {
         return;
     }
-    State(); // creates the state and installs the log sink
+    const Config& config = session->config;
     char sample[256];
     std::snprintf(sample, sizeof(sample), "; amostra=1/%llu de paginas de 4 KiB (semente=0x%llx, hash=splitmix64)%s%s",
-                  static_cast<unsigned long long>(g_sample_config.n),
-                  static_cast<unsigned long long>(g_sample_config.seed),
-                  g_sample_config.n_invalid ? (" [EDEN_LIST_DIAG_SAMPLE='" + g_sample_config.n_text + "' invalido: padrao 8]").c_str() : "",
-                  g_sample_config.seed_invalid ? (" [EDEN_LIST_DIAG_SEED='" + g_sample_config.seed_text + "' invalido: padrao 1]").c_str() : "");
+                  static_cast<unsigned long long>(config.sample.n),
+                  static_cast<unsigned long long>(config.sample.seed),
+                  config.sample.n_invalid ? (" [EDEN_LIST_DIAG_SAMPLE='" + config.sample.n_text + "' invalido: padrao 8]").c_str() : "",
+                  config.sample.seed_invalid ? (" [EDEN_LIST_DIAG_SEED='" + config.sample.seed_text + "' invalido: padrao 1]").c_str() : "");
     std::string blkcmp;
-    if (Enabled(PartBlkcmp)) {
-        if (!Enabled(PartBlk)) {
+    if ((config.parts & PartBlkcmp) != 0) {
+        if ((config.parts & PartBlk) == 0) {
             blkcmp = "; blkcmp IGNORADO: exige blk";
         } else {
-            blkcmp = "; blkcmp: sorteio 1/" + std::to_string(g_blkcmp_config.odds) + " das faixas afirmadas com at_risk>0 (semente=0x" +
+            blkcmp = "; blkcmp: sorteio 1/" + std::to_string(config.blkcmp.odds) + " das faixas afirmadas com at_risk>0 (semente=0x" +
                      [&] {
                          char b[24];
-                         std::snprintf(b, sizeof(b), "%llx", static_cast<unsigned long long>(g_blkcmp_config.seed));
+                         std::snprintf(b, sizeof(b), "%llx", static_cast<unsigned long long>(config.blkcmp.seed));
                          return std::string{b};
                      }() +
-                     "), balde " + std::to_string(g_blkcmp_config.rate) + "/s sustentado e rajada de " +
-                     std::to_string(g_blkcmp_config.burst) + ", teto " + std::to_string(g_blkcmp_config.max_bytes) +
+                     "), balde " + std::to_string(config.blkcmp.rate) + "/s sustentado e rajada de " +
+                     std::to_string(config.blkcmp.burst) + ", teto " + std::to_string(config.blkcmp.max_bytes) +
                      " B at_risk por faixa; versao sincrona: um Finish por comparacao, sob o buffer_cache.mutex" +
-                     (g_blkcmp_config.invalid.empty() ? "" : " [invalido, padrao usado: " + g_blkcmp_config.invalid + "]");
+                     (config.blkcmp.invalid.empty() ? "" : " [invalido, padrao usado: " + config.blkcmp.invalid + "]");
         }
     }
-    Emit("[ListDiag] ligado: partes=" + PartsText() + (Enabled(PartList) ? " (list: T3b, ainda nao implementada)" : "") +
-         sample + blkcmp + "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)");
-}
-
-/// gpu.cpp, after an application: the log, at most once per second, outside every cache lock; and
-/// every 30 seconds a line of totals, so that the log holds data even if the game is killed
-/// instead of closed from the menu (the summary is written at shutdown only).
-inline void DrainLog() {
-    if (g_state.load(std::memory_order_acquire) == nullptr) {
-        return;
-    }
-    Impl& state = State();
-    state.MaybeDrain(Emit);
-    static std::atomic<u64> last_heartbeat{0};
-    const u64 now = ProdHooks::NowUs();
-    u64 last = last_heartbeat.load(std::memory_order_relaxed);
-    if (last == 0) {
-        last_heartbeat.compare_exchange_strong(last, now, std::memory_order_relaxed);
-        return;
-    }
-    if (now - last >= 30'000'000 && last_heartbeat.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
-        for (const std::string& line : state.SummaryLines("total")) {
-            Emit(line);
-        }
-    }
+    Emit("[ListDiag] ligado: sessao=" + std::to_string(session->serial) + " partes=" + PartsText(config.parts) +
+         ((config.parts & PartList) != 0 ? " (list: T3b, ainda nao implementada)" : "") + sample + blkcmp +
+         "; merge=" + (config.merge_on ? "1" : "0") +
+         "; resumo ao fechar o jogo e totais a cada 30 s (aproximados: lidos com a execucao em andamento)");
 }
 
 /// back_thread_stats.cpp Report(): the lines of the periodic block, if the diagnostic is on.
 inline std::vector<std::string> ReportLines(double elapsed_seconds) {
-    if (g_state.load(std::memory_order_acquire) == nullptr) {
+    Op op = EnterOp();
+    if (!op) {
         return {};
     }
-    return State().ReportLines(elapsed_seconds);
-}
-
-/// At the end of the session: the summary (repeats the P0 notice if it applies).
-inline void LogSummary() {
-    if (g_state.load(std::memory_order_acquire) == nullptr) {
-        return;
-    }
-    Impl& state = State();
-    state.Drain(Emit);
-    for (const std::string& line : state.SummaryLines()) {
-        Emit(line);
-    }
+    return op.impl().ReportLines(elapsed_seconds);
 }
 
 } // namespace VideoCommon::ListDiag

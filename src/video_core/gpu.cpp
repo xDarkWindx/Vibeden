@@ -140,10 +140,13 @@ struct GPU::Impl {
         });
         // EDEN_LIST_DIAG (parts pop, blk): the same Gather of every manager, in the variant that also
         // takes the lot of each (docs/list-diag-design.md, 3.3); what is applied below is unchanged.
-        const bool diag = VideoCommon::ListDiag::NoticesEnabled();
+        // The session of this operation is resolved ONCE, here, and every step below is a method of this Op: the operation
+        // cannot reach another session if one begins meanwhile (docs/list-diag-design.md 12.1b).
+        auto diag_op = VideoCommon::ListDiag::EnterOp();
+        const bool diag = diag_op.Notices();
         static thread_local VideoCommon::ListDiag::Impl::Gathered diag_gathered;
         if (diag) {
-            VideoCommon::ListDiag::State().GatherAll(system.GetGPUDirtyMemoryManager(), diag_gathered);
+            diag_op.GatherAll(system.GetGPUDirtyMemoryManager(), diag_gathered);
             for (const auto& range : diag_gathered.pre) {
                 cached_writes.emplace_back(static_cast<DAddr>(range.addr), static_cast<u64>(range.size));
             }
@@ -155,7 +158,7 @@ struct GPU::Impl {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_empty, 1);
             }
             if (diag) {
-                VideoCommon::ListDiag::DrainLog();
+                diag_op.DrainLog();
             }
             return;
         }
@@ -188,12 +191,11 @@ struct GPU::Impl {
         }
         if (diag) {
             const std::vector<std::pair<u64, u64>> final_ranges{cached_writes.begin(), cached_writes.end()};
-            const auto batch =
-                VideoCommon::ListDiag::State().MakeBatch(std::move(diag_gathered), final_ranges);
-            VideoCommon::ListDiag::State().BeginApply(batch);
+            const auto batch = diag_op.MakeBatch(std::move(diag_gathered), final_ranges);
+            diag_op.BeginApply(batch);
             renderer->ReadRasterizer()->OnCachedWrites(cached_writes);
-            VideoCommon::ListDiag::State().EndApply();
-            VideoCommon::ListDiag::DrainLog();
+            diag_op.EndApply();
+            diag_op.DrainLog();
             return;
         }
         renderer->ReadRasterizer()->OnCachedWrites(cached_writes);
@@ -283,7 +285,6 @@ struct GPU::Impl {
             const bool title_known = system.GetGameName(title) == Loader::ResultStatus::Success;
             frame_stats.End(system.GetApplicationProcessProgramID(), title, title_known);
         }
-        VideoCommon::ListDiag::LogSummary();
         std::unique_lock lk{sync_mutex};
         shutting_down.store(true, std::memory_order::relaxed);
         sync_cv.notify_all();
