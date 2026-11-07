@@ -54,7 +54,8 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Marco do T4.2 vencido (2026-11-07):** `tests.exe "[upload-reorder]"` no MSVC (usuário, `29259db`): 65 casos, 60 + 5 esperados,
   5594 asserções, igual à nuvem na ordem declarada. Revisor aprovou (10.7, 10.9), A/B sem regressão demonstrada, produção
   compilada no MSVC. O `main` avançou até o `dev`, sem merge.
-- **Próximo passo:** o conserto de H1/H2/H3, com desenho próprio, antes da L4 (classe contrato). (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Em curso: T4.3, conserto de H1/H2a/H2b/H3.** Pedido de desenho ao codador em `t4-coherence-fix-plan.md` 11.
+- **Próximo passo:** desenho do codador → revisor → código → revisor → A/B no FE e no Bananza. (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 

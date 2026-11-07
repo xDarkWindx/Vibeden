@@ -1464,3 +1464,69 @@ e acusa falta de memória. **2 casos / 13 asserções** passaram. Referência no
 da extração, segundo 10.7/AGENTS 7. Preservadas as pendências do renome no escopo instalação nova/portátil.
 H1/H2a/H2b/H3 não foram consertados nem reproduzidos em hardware; possível corrida de `Composite` segue aberta.
 **Não mover `main` só por esta aprovação do harness.**
+
+## 11. T4.3: conserto de H1, H2a, H2b e H3 (pedido de desenho; sem código)
+
+**Estado: pedido do planejador ao codador, 2026-11-07, sobre `cdbe9e5` (marco do T4.2 vencido, `main` = `dev`). Classe:
+contrato** (ordem de execução e sincronização de uploads; muda o caminho sempre ligado e pode mudar a fração reordenada, um
+padrão de comportamento: `AGENTS.md` 4 exige A/B). O T4.2 documentou as quatro hipóteses como `[!shouldfail]` sobre um modelo
+revisado (10.6 a 10.9). Este item as conserta na produção e faz esses casos passarem sem a tag.
+
+### 11.1 O que está estabelecido (não refazer)
+
+- **H1 (10.5.2, 10.6 item 2):** uma escrita vai em ordem **sem marca** (o upload não marca o destino; staging fora do stream
+  por total acima de `region_size` ou por stream ocupado). Um upload posterior aos mesmos bytes, com permissão, vai para o
+  `upload_cmdbuf` da **mesma** submissão e executa antes. A barreira A ordena o par **na ordem da fila**, que é o inverso da do
+  programa: os bytes finais são os da escrita mais velha. Casos: `H1 ... program order` (tag) e irmãos.
+- **H2a (10.5.3, 10.6 item 4):** o reset do `TickFrame` segue `last_usage_tick`, que só anda no `MarkUsage`. Com uma escrita em
+  ordem sem marca pendente em `t+1`, `IsFree(t)` zera a marca, e um upload sobreposto vai ao `upload_cmdbuf` da submissão
+  seguinte. A variante na **mesma** submissão continua hipótese presa à premissa de thread do `Composite` (fora deste item).
+- **H2b (10.5.4, 10.6 item 1):** entre `principal s` e `upload s+1` **adjacentes** não há barreira com destino `TRANSFER`
+  depois da escrita em ordem: B vai para `GRAPHICS_COMPUTE`, e a barreira final do `upload_cmdbuf` de `s` vem antes do
+  principal. Uma submissão intermediária fecha a lacuna. A submissão não espera o tick anterior
+  (`vk_master_semaphore.cpp`), e observar `IsFree` no host **não** cria dependência de memória para comandos posteriores.
+- **H3 (10.5.5):** dois uploads reordenados sobrepostos no mesmo `upload_cmdbuf`, sem barreira entre eles. Isso inclui uma
+  única chamada de `InlineMemoryImplementation` (bytes sujos da CPU e depois o payload).
+- **Receitas e harness (10.6, 10.8):** `upload_reorder_flow.h` é usado pela produção e pelo teste. O detector segue a regra do
+  Vulkan (10.9). As mutações da receita real derrubam casos identificados.
+
+### 11.2 O que o conserto tem de garantir
+
+Para os bytes de um buffer, a GPU executa escritas e leituras na ordem do programa, com dependência de execução e de memória
+entre acessos conflitantes (10.2). Concretamente, sobre o modelo do T4.2:
+1. os cinco `[!shouldfail]` (H1, H2a, H2b, H3 ×2) passam **sem a tag**. A tag sai só quando o caso passa, e o irmão continua
+   conferindo a montagem;
+2. os controles de 10.2 continuam: região independente **continua elegível** (uma solução "nunca reordenar" não é aceita);
+3. nenhum par novo sem dependência e nenhuma inversão nas famílias do aleatório; os esperados das famílias são atualizados
+   à parte do detector, como em 10.5.13.
+
+### 11.3 Direções a avaliar (o desenho escolhe, com evidência; nenhuma é decisão do planejador)
+
+- **Marcar o destino de toda escrita de upload** (as duas sequências e as escritas em ordem que hoje não marcam), com o tick da
+  submissão aberta. Fecha H1 e H3 pela permissão, e H2a porque o reset passa a esperar a escrita. Custo: menos reordenação
+  quando um mesmo bloco recebe vários uploads no quadro.
+- **Barreira entre uploads reordenados sobrepostos** no `upload_cmdbuf`, ou junção deles. É alternativa para H3 sem perder a
+  reordenação. Exige saber o que já foi gravado no `upload_cmdbuf` aberto.
+- **Uma barreira no início de cada `upload_cmdbuf`**, origem `TRANSFER`/`TRANSFER_WRITE` e destino `TRANSFER`. Pelo escopo da
+  fila, cobre as escritas em ordem de submissões anteriores (H2b), mesmo depois de `IsFree`. Custo: uma barreira por submissão.
+  Comparar com incluir `TRANSFER` no destino de B, que custa uma por cópia em ordem.
+- Combinações. Diga para cada hipótese qual mecanismo a fecha e por que os outros não bastam.
+
+### 11.4 O que o desenho decide e entrega
+
+- **Mecanismo por hipótese**, com `arquivo:linha` de onde muda. Diga quais caminhos a mudança afeta (`AGENTS.md` 4): as 18
+  chamadas de `MarkUsage` (9.4), as duas sequências, `CopyBuffer`, `SubmitExecution` e o `TickFrame`.
+- **Cobertura fora do modelo:** diga se o mecanismo também cobre a variante H1-b (`ObtainCPUBuffer`, 10.5.13 resposta 2) e a
+  variante de H2a na mesma submissão. Não precisa cobri-las, mas a entrega não pode prometer o que não cobre.
+- **Testes:** quais casos mudam; casos novos, cada um falhando sem o conserto (`AGENTS.md` 5.3); mutações que desfazem cada
+  parte do conserto **na receita usada pela produção**; contagem esperada.
+- **Custo e medição:** o que passa a rodar no caminho comum (`AGENTS.md` 5.10). A/B no FE **e** no Bananza, `dev` antes contra
+  depois, `Release`, `EDEN_BACK_THREAD_STATS=1`, janela do `AGENTS.md` 7, com:
+  - o tempo da trás por draw;
+  - a fração reordenada da linha `Upload reordering` (permissão e efeito), que é o efeito direto esperado.
+
+  Orçamento de 5% por item.
+- **Se exigir chave temporária** (por exemplo, para o A/B), declare o nome e o destino (`AGENTS.md` 5.7).
+
+**Não faz:** mudar o contrato do `UsageTracker` (9.1); resolver a corrida de `Composite`/scheduler; consertar 7.5, A ou M;
+desligar a reordenação como solução.
