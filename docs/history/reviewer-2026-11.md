@@ -1076,3 +1076,22 @@ para aceitar logs de execuções anteriores; bateria repetida, sem alterar o scr
 
 5.1 só lido; sem novo MSVC/jogo/A/B ou harness da L4. Os critérios anteriores permanecem satisfeitos
 (5.17–5.19). Marco vencido; usuário fará avanço do main e enxugará perfis, conforme instrução atual.
+
+## 16. Lote 3, entregas separadas (2026-11-07, `d64760d`)
+
+`a625ee8` (7.7): bloqueado por acesso ao vetor do pool no fencing em paralelo com Request/erase.
+Detalhes/donos/caminhos em `gpu-contract-inventory.md` 7.7.3. A flag atômica só protege o log;
+ref deferred não fixa elementos de vector. Destino de NotFound precisa ser explícito: o novo throw
+sem catch termina o processo; não voltar a ler bytes inválidos nem fingir conclusão. Sem crash
+real reproduzido; a ausência de sincronização foi conferida por leitura. Modelo da receita não
+instancia o pool. Corrigir/testar propriedade antes de usar o build Windows como prova de aceite.
+
+`6394ceb` (A2.1): aceito por leitura, pendente build/log/custo Windows, independente de 7.7.
+`implementation-plan-audit.md` A2.3: checks/guard permanecem desligados, embora não conte/não
+formate/não adicione stamps. A/B desligado precisa de CSV/profiler externo; BackStats desligado
+não fornece µs/draw. Logs ligados devem conservar baldes/janelas, tolerando arredondamento.
+
+Reexecução independente só FrameStats O2 (GCC 14.2.0/Catch2 oficial 3.8.1): 33 casos/327 asserções,
+passa. Registro das suítes e mutações do codador conferido, sem repetir; helpers não compilam
+os adaptadores Vulkan nem detectam a corrida do pool. Sem MSVC/jogo/medição; diff check limpo.
+Nenhuma alteração de produção nesta revisão. Os dois itens têm critérios Windows próprios nos docs.

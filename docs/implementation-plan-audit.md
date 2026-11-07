@@ -136,6 +136,50 @@ draws do FE são pulados ou rejeitados em regime; se for relevante, entra na lei
   estatística desligada para custo por draw. A nuvem valida a função pura e o formatador usados
   em produção, não a ligação com a gravação Vulkan nem o log real do emulador.
 
+#### A2.3 Revisão independente de `6394ceb` (2026-11-07, árvore `d64760d`)
+
+**Aceito por leitura, condicionado ao build e medição Windows.** Sem bloqueio de código encontrado
+nesta entrega; ela pode ser validada separadamente de 7.7 bloqueado (inventário 7.7.3).
+
+Conferidos PrepareDraw, DispatchCompute, os três pontos que marcam skip, `TakeDeferredDraw`,
+Report/cópia/reset e o formato real. Os retornos, flags de falha e caminhos de execução existentes
+foram preservados; recorded significa comandos gravados/enfileirados, não sucesso posterior da
+GPU. O guard observa saída não classificada; causa já anotada não é contada de novo quando o
+compute nativo lança. Um draw descartado por compilação não é reexecutado por esse mecanismo.
+A janela é iniciada por MaybeReport antes de contar a tentativa; os contadores de desfecho são
+copiados/zerados junto com draws. A linha antiga Back thread permanece idêntica. Testes puros
+exercitam classificação/formatador reais, mas não a ligação de cada saída do rasterizador.
+
+**Chave desligada não é custo zero.** `vk_rasterizer.cpp:345-358,762-775` acrescenta estado local,
+guard e testes de Enabled; há verificação no anotador, no helper NoteWorkOutcome e na saída.
+`Enabled()` consulta `extern const int mode` (`back_thread_stats.h:38-42`), fixo por processo:
+sem getenv/mapa/alocação, timestamps ou incrementos novos no draw com mode=0. Otimizador pode fundir
+checks e eliminar parte do estado; não foi inspecionado assembly MSVC nem medido custo no jogo.
+A formulação literal de A2.1 “nada novo” não foi atingida; o limite observável é ausência de
+contagem/formatação/stamps desligados e custo residual declarado, a medir. Isso não é bloqueio de
+correção por si só; regressão medida acima do orçamento impede ativar/promover sem decisão.
+
+**O build Windows precisa mostrar:** compilar `vk_rasterizer.cpp`, `vk_pipeline_cache.cpp` e
+`back_thread_stats.cpp`; testes `[work-outcomes]` (2 casos/26 asserções). FE/Pokopia com stats ligados:
+linha Work outcomes em mesma janela da Back thread; sete baldes de draws cobrem tentativas uma vez,
+sem confundir skip/handler/rejeição com recorded, e cinco baldes de dispatch próprios. As taxas são
+arredondadas individualmente: diferença de até ~4 draws/s na soma impressa é compatível com isso;
+não exigir igualdade textual de taxas. Validar aquecimento/compilação e regime; todos os zeros num
+jogo não provam os caminhos de rejeição. Emitir log real, configuração e commit.
+
+A/B isolado pai `6394ceb^` versus A2.1 (mesmo 7.7 nos dois, só depois de corrigido, ou portar A2.1
+isolado à base aprovada). Com stats ligados, medir µs/draw e workload/saúde equivalentes. Com stats
+**desligados nos dois braços**, usar CSV de frames/pacing numa cena fixa e/ou profiler externo:
+µs/draw derivado de BackStats não existe nessa execução. Ligar stats só no novo não mede o custo
+desligado. O Pokopia limitado a 60 FPS pode esconder custo; usar FE e repetir alternando se a
+triagem decidir o aceite. Não é necessário repetir jogo por um mero ajuste documental.
+
+**Verificação nesta revisão:** FrameStats O2 **33 casos/327 asserções**, incluindo os dois casos
+outcomes e os dois download, passa. Relato de TSan/ASan/mutações conferido no histórico do lote,
+sem repetir as suítes gerais: não houve alteração posterior dos helpers nem suspeita nas contagens.
+Sem compilação dos adaptadores Vulkan, MSVC, logs reais ou A/B. O build do usuário é a primeira
+compilação desses arquivos nesta entrega. Aceite estático não conclui o marco de desempenho.
+
 ### A3 — Canais estacionados precisam de uma garantia de progresso/publicação (alta, hipótese de travamento)
 
 **Verificado:** com canal nativo pendente e fila externa vazia, a frente chama `ResumePending`, publica o split,

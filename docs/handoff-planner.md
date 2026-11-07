@@ -46,12 +46,11 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
-3. **Lote 3 entregue** (`a625ee8` 7.7, `6394ceb` A2.1, `d2920bf` registro): o planejador leu os diffs. Pontos ao
-   revisor: (a) `StagingBufferPool::Invalidate` passou de no-op a `throw` quando a entrada não é achada, na thread de
-   trás, onde nada captura exceção (`architecture-plan.md` 12.2 b); (b) com a estatística desligada continuam por draw
-   algumas leituras de `Enabled()` e um `SCOPE_EXIT`, a medir no A/B de triagem. Depois: build do usuário, logs `base`
-   no FE e no Pokopia (linhas `download staging` e `Work outcomes`), A/B de triagem no FE. Depois: desenhar 7.5; B4 e a
-   parte local de B3 conforme o perfil.
+3. **Lote 3 revisto separadamente:** `a625ee8` (7.7) bloqueado: lookup do pool na thread de fencing
+   concorre com realocação/coleta; destino do novo throw NotFound precisa ficar explícito (inventário 7.7.3).
+   Corrigir/testar propriedade antes do aceite. `6394ceb` (A2.1) aceito por leitura (auditoria A2.3), pendente
+   build/log/custo Windows. Há checks/guard desligados, sem contagem/stamps/formatação nova. Validar os itens
+   separadamente; A/B com stats desligados usa CSV/profiler, não a métrica BackStats ausente. Critérios nos docs.
 4. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).

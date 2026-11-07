@@ -789,6 +789,58 @@ downloads ou no problema A (download antigo sobre escrita nova), que é contrato
   alterados, `gl_texture_cache.h` e `back_thread_stats.cpp` no build do usuário; log FE/Pokopia com
   tipo de memória, custo real do pool e A/B de triagem FE. A nuvem não roda os jogos.
 
+#### 7.7.3 Revisão independente de `a625ee8` (2026-11-07, árvore `d64760d`)
+
+**Bloqueado no código por R7.7-1; R7.7-2 precisa de destino explícito.** A regra esperar → invalidar
+→ ler e os pontos de integração são adequados por leitura; o teste da receita não prova a segurança
+do acesso ao pool nas threads reais. Sem alteração de produção nesta revisão.
+
+**R7.7-1 — nova leitura concorrente do vetor do pool (alta, bloqueante).** Referências em `src/`:
+`vk_query_cache.cpp:891-903` retira a ref sob `flush_guard`, solta a trava e chama `ReadDownload`,
+que agora percorre `GetCache(...).entries` (`vk_staging_buffer_pool.cpp:139-163`). O fence manager
+chama o pop de queries **fora** das travas dos caches (`fence_manager.h:286-292`); Vulkan usa
+`HAS_ASYNC_CHECK=true` e uma `jthread` própria de fencing. Enquanto ela procura o índice/usa o
+iterador, a thread de preparação pode fazer `Request`/`CreateStagingBuffer` e realocar o mesmo vetor
+(`vk_staging_buffer_pool.cpp:254-292`; TFB também pede Download em `vk_query_cache.cpp:856`).
+Além disso, `RasterizerVulkan::TickFrame` chama `staging_pool.TickFrame()` fora das travas dos caches
+(`vk_rasterizer.cpp:1225-1239`), e `ReleaseLevel` usa erase/remove nesse vetor. Isso também importa
+para os novos lookups dos pops de buffers/texturas, mesmo que esses pops tomem as travas dos caches.
+
+A ref deferred protege a alocação de reciclagem, **não o vetor de alterações em outros elementos**.
+A guarda atômica de `download_coherence_logged` só protege a emissão do log. Há acesso não
+sincronizado identificável por leitura; não foi reproduzido crash/TSan do emulador ou efeito no jogo.
+Corrigir a propriedade/acesso da alocação antes de aceitar: identidade estável com lifetime retido,
+ou sincronização comum aos leitores e a todos os mutadores relevantes. Não guardar ponteiro para
+um elemento do vetor; não segurar uma trava durante espera de GPU que dependa dela. Testar o caminho
+real de acesso com inserção/realocação e coleta concorrentes e uma ref deferred válida, inclusive TFB;
+o teste atual de `ReadDownload` não cobre isso.
+
+**R7.7-2 — `NotFound` não é erro recuperado.** `ASSERT_MSG` é soft quando `use_debug_asserts` está
+desligado (`common/assert.h:31-40`, `common/assert.cpp:17-31`). Portanto o novo runtime_error em
+`vk_staging_buffer_pool.cpp:148-150` pode escapar de `ReleaseThreadFunc` (`fence_manager.h:241-275`),
+sem catch, e levar a terminate; também não há contenção geral da thread de trás. É uma nova saída
+fatal, não a suspensão de canal de arquitetura 12.2 b. Não há prova de que uma ref válida desapareça
+sem outro defeito, mas R7.7-1 impede presumir isso seguro nesta entrega.
+O conserto não pode voltar ao antigo no-op e ler bytes inválidos, nem capturar e anunciar download
+bem-sucedido. Definir/registrar a falha fechada: fatal explícito com diagnóstico preservado se for
+invariante interna, ou erro propagado a uma fronteira que consiga parar consistentemente. Recuperação/
+suspensão nova é contrato separado. Exercitar ref ausente sem leitura/cópia nem conclusão falsa.
+
+**Windows, após corrigir:** compilar os templates de buffers/texturas, `vk_staging_buffer_pool.cpp`,
+`vk_texture_cache.cpp`, `vk_query_cache.cpp`, `gl_texture_cache.h` e `back_thread_stats.cpp`.
+Logs FE/Pokopia: primeira linha Info de coerência/tipo de memória por sessão, `Download staging`
+com stats ligados (chamadas/s, probes/chamada e tempo), incluindo pops adiados. Não coerente não é
+falha: exige confirmar invalidação após conclusão; a RTX coerente não prova o caminho não coerente.
+A/B FE por item com mesma configuração: pai `a625ee8^` versus correção de 7.7 isolada; relatar custo
+real da busca/invalidação e imagem/pacing. Não atribuir a 7.7 resolução de A, G ou queries de oclusão.
+Um build/jogo sem crash não substitui a correção da corrida nem o teste do caminho NotFound.
+
+**Verificação:** leitura do diff e dos donos, receita/testes e relato de
+`history/coder-lot3-validation.md`. Reexecutado apenas FrameStats O2 no estado do lote: **33 casos /
+327 asserções**, saída 0, Catch2 oficial 3.8.1/GCC 14.2.0 local. Sanitizers/mutações do codador
+conferidos por leitura do registro, sem repetição; não compilam o pool Vulkan nem exercitam essa
+concorrência. `git diff --check` limpo; sem MSVC/jogo nesta revisão.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
