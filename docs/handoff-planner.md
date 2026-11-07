@@ -64,8 +64,9 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   (M1), `9a78d27` (testes de M1), `482f6f6` (M2), `dd06272` (testes de M2), `7dcc7d0` (docs, 11.6), `d39cc27` (handoff). 87 casos,
   nenhum `[!shouldfail]`; 39 mutações. O planejador leu a produção: só o worker executa os chunks (`vk_scheduler.cpp:344`), o gate é
   rearmado em `AllocateWorkerCommandBuffer`, e o `MarkUsage` do OpenGL é vazio (`gl_buffer_cache.h:37`).
-- **Próximo passo:** revisor do diff; em paralelo, MSVC (`tests` com `YUZU_TESTS=ON`) e A/B de triagem `55647e4` contra o `dev` no
-  FE e no Bananza. O braço intermediário de M1 é `9a78d27`. (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Próximo passo:** revisor do diff; em paralelo, MSVC (`tests` com `YUZU_TESTS=ON`) e A/B `55647e4` contra o `dev` no FE e no
+  Bananza, já alternado (`pai`, `novo`, `novo`, `pai` em cada jogo; decisão do usuário: o aceite exige a repetição, e alternar
+  desde já poupa uma ida e volta). O braço intermediário de M1 é `9a78d27`. (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
