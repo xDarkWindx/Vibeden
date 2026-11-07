@@ -165,6 +165,11 @@ caminhos afetados e o teste correspondente. Cada uma atrás de chave própria, c
 
 ## 9. Fontes externas a estudar (registrado em 2026-11-06)
 
+**Atualização de pesquisa (2026-11-07):** comparação de mecanismos e hunks selecionados com o código real em
+`docs/ocarina-lichii-adaptation-study.md`, sobre `eb6327a` e Lichii `91d1aada`. As listas históricas abaixo não são
+status de implementação nem atribuição de ganho. O estudo identifica partes já presentes, fontes não integradas
+(PRs #175/#176 estavam fechados sem merge), lacunas task/mesh/MME e requisitos para adaptação própria.
+
 Só leitura; nada entra em bloco. Cada item é lido no código, portado como mudança própria e medido com A/B. Os
 números são dos autores, em outro jogo e em outro hardware.
 

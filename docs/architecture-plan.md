@@ -143,6 +143,10 @@ declaração é o que torna esse custo visível antes de entrar.
   dump → sweep → implementar a instrução → fixture → sweep sem regressão.
 - **Tensor (HMMA):** `VK_KHR_cooperative_matrix` como caminho rápido onde houver suporte. **Hipótese** de
   desempenho a medir.
+- **Task/mesh (levantamento de 2026-11-07):** a cadeia real ainda não existe nesta árvore; novos lowerings isolados
+  não bastam. Exige extensão coordenada dos estágios/IR, engine, descritores, chave/serialização do pipeline,
+  capabilities e comandos Vulkan. Escopo e critérios no estudo `ocarina-lichii-adaptation-study.md` G1; é
+  capacidade geral, sem seleção por título. Não é dependência do item isolado de kernel `WaitIfEqual64`.
 
 ### 3.2 L1 — Memória: filtro de páginas + autoridade nos caches
 
