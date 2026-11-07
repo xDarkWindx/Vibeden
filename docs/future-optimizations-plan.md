@@ -171,6 +171,40 @@ a mais simples ou imposta pela plataforma.
 
 ## 9. Fontes externas a estudar (registrado em 2026-11-06)
 
+**Eglantine `nx2` até `ae9d3eb8d` (#755, 2026-11-07), triagem do planejador.** 710 commits sem merge desde
+`01effa81a` (2026-11-01). A árvore do Vibeden veio inteira no commit raiz, então comparar assuntos não serve. O
+método foi este: para cada commit que toca `src/`, medir que fração das linhas adicionadas já existe no mesmo arquivo
+do Vibeden, e conferir à mão os candidatos por identificadores do diff. A nota baixa **não prova** ausência: o
+`226162edf`, portado reescrito como `EDEN_FLUSH_DRAWS`, dá 0,11. O `a667551cd` (leitura de descritor numa página e
+logs `TRACE`, 8% da trás no FE pelo autor) **já está** no Vibeden (`descriptor_table.h:44-48`). Ausentes, conferidos
+pelos identificadores:
+
+| Commit | O quê | Por que importa | Classe provável |
+| --- | --- | --- | --- |
+| `863730d82` | ids de view e sampler num vetor do `DescriptorTable` em vez de `unordered_map` (`texture_cache_base.h:94-95`) | por textura e sampler de cada draw; o FE é limitado pela trás | localizada, com teste da invalidação dos ids |
+| `00285925f` | percorrer o `SlotVector` pulando palavras vazias do bitmap (`slot_vector.h`) | varreduras de caches e scheduler | localizada |
+| `665938d0b` | parâmetros de macro nativa sem uma segunda cópia para a FIFO, com teste de JIT | macros por draw no Switch 2 | localizada |
+| `202c6b035` | reaproveitar uniform buffers pequenos e iguais dentro do command buffer | uploads por draw; mexe no caminho do T4.3 | contrato |
+| `56881674f` | compilar primeiro o pipeline que um draw está esperando | travadas de compilação | localizada |
+| `226f92afd` | pausar, sem zerar, o contador de oclusão a cada submissão | é o item 7.5 (`gpu-contract-inventory.md`); o Frizti tem `e44ee5c7` | contrato |
+| `fe2cd8be2` | não baixar dado da GPU sobre escrita mais nova da CPU | é o problema A (`f06e901a`, já listado) | contrato |
+| `77bec7684` | ordenar escritas de compute antes de draws, leituras indiretas e esperas | sincronização; compute antes de geometria | contrato |
+| `2cb4cc8bb` | liberar fences que carregam downloads só depois de os downloads chegarem (#72) | coerência dos downloads | contrato |
+| `b6706b0c2` | `WaitIfEqual64` | `implementation-plan-audit.md` A1 | contrato |
+
+**Lição, não porte:** o `23457ccf7` conserta um crash no `Scheduler::SubmitExecution` em que outra thread usava o
+scheduler enquanto a trás do split enviava. O defeito veio do flush adiado de fences e cópias de listas (#494,
+`660e5f003`, `313463cd2`), que o Vibeden não tem. Isso reforça o item aberto do dono do `Composite` e do scheduler:
+não portar o #494 sem resolver esse dono antes.
+
+**Fora:**
+- o `EDEN_NX2_FRAMES_AHEAD` do `747e30011` (+50% pelo autor) hoje só aparece comentado em `dist/nx2_switches.txt`,
+  e nenhum código o lê;
+- os substitutos por título (FSR 3.1 no lugar do DLSS do FE em `11cebf560`, `d125cfb41`; tensor do Bananza em
+  `fef7d2fc6`; espera de quadro do Ocarina em `a23be213d`) ferem o `AGENTS.md` 4. O substituto do DLSS do FE só
+  entraria como handler da L5, por identidade do programa, e com medida própria. O Vibeden não tem nenhum hoje;
+- específicos de AMD, MoltenVK, Mesa e GPU em tiles.
+
 **Atualização de pesquisa (2026-11-07):** comparação de mecanismos e hunks selecionados com o código real em
 `docs/ocarina-lichii-adaptation-study.md`, sobre `eb6327a` e Lichii `91d1aada`. As listas históricas abaixo não são
 status de implementação nem atribuição de ganho. O estudo identifica partes já presentes, fontes não integradas
