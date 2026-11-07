@@ -24,18 +24,35 @@ incorreta ou não verificada, não.
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| **Planejador** | Decide o que fazer e em que ordem; confere no código cada afirmação (sua, do revisor e do codador); roda os harnesses e reproduz os resultados; analisa os logs do usuário; escreve os prompts do codador; mantém os docs coerentes | Não escreve código do emulador (só docs, análises e, se preciso, um teste pequeno para confirmar algo) |
-| **Revisor** | Critica planos, desenhos e diffs | — |
-| **Codador** | Implementa uma tarefa por vez e **para** no fim de cada uma | Não decide escopo nem faz ajuste "de passagem" |
+| **Planejador** | Decide o que fazer e em que ordem; confere no código cada afirmação (sua, do revisor e do codador); roda os harnesses e reproduz os resultados; analisa os logs do usuário; escreve os prompts do codador; mantém os docs coerentes; **implementa mudanças mecânicas** (tabela abaixo) | Não implementa mudanças das outras duas classes |
+| **Revisor** | Revisa a entrega completa (desenho, quando houver, e diff) de forma independente | — |
+| **Codador** | Implementa e verifica as mudanças localizadas e as que alteram contratos; para no fim de cada entrega | Não decide escopo nem faz ajuste "de passagem" |
 
-O usuário leva as mensagens entre os três.
+O usuário leva as mensagens entre os três. **O maior custo é a passagem entre agentes:** quem implementa também verifica,
+o revisor recebe a entrega completa, e o planejador entra quando há uma decisão a tomar, sem intermediar cada correção.
 
-**Ciclo de cada item, inclusive os pequenos:** desenho → revisor → código → revisor → medição. O desenho para antes do
-código e espera aprovação; o diff passa pelo revisor antes de o usuário compilar. Ninguém dispensa o revisor por achar
-que a mudança é "exatamente o que foi pedido".
+**O fluxo depende do efeito da mudança, não do tamanho nem do arquivo.** Scripts de validação, testes e diagnósticos
+podem alterar comportamento ou esconder falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida,
+a classe de cima.
 
-Planejador e codador nunca mexem nos mesmos arquivos ao mesmo tempo. O planejador só edita `docs/` com o codador
-parado e diz no prompt seguinte "traga o commit X".
+| Mudança | Fluxo |
+| --- | --- |
+| **Mecânica:** o comportamento esperado já está definido (por exemplo, mover uma linha de log para depois de o log existir, um perfil, um texto) | Implementar e verificar direto; a revisão vem agrupada, por lote |
+| **Localizada, com decisão técnica simples** (por exemplo, o tipo de build do CI, que muda o artefato e as comparações) | Explicação curta junto do código; uma revisão do diff; validação do que ela afeta |
+| **Altera contrato, sincronização, coerência, semântica do kernel ou um padrão** (por exemplo, `WaitIfEqual64`, o grão segurado) | Desenho revisado antes; depois revisão do diff e A/B ou validação medida |
+
+**Lotes.** Um lote tem vários commits pequenos e independentes, com um build só: o usuário compila uma vez, e um item
+problemático sai do lote sem prender os outros. Cada entrega diz o que mudou, o que foi verificado e o que depende do
+Windows.
+
+**Ressalvas do revisor** não viram pendências opcionais pelo rótulo (P2, P3): o critério é a consequência. Um texto pode
+esperar o próximo lote; um teste que mascara falha ou um comportamento incorreto bloqueia.
+
+As regras do projeto (seção 4) e as contra erros (seção 5) valem para todas as classes: o fluxo encurta as passagens,
+não as verificações.
+
+Planejador e codador nunca mexem nos mesmos arquivos ao mesmo tempo. Quem editar com o outro parado diz, no prompt ou na
+entrega seguinte, "traga o commit X".
 
 ## 3. Repositório, branches e commits
 
