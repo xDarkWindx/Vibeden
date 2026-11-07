@@ -2,10 +2,17 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07; diff do T4.3 revisto sobre `179cc38`, parecer em `cbaefbc`, no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07; diff do T4.3 revisto sobre `179cc38`, parecer em `cbaefbc`;
+  aviso do CI de `cdbe9e5` diagnosticado em `f708534`, no `dev`.
 
 ## 1. Estado
 
+- **Aviso do CI diagnosticado (`f708534`):** execução `42391891651`, commit **`cdbe9e5` do T4.2**, não T4.3.
+  Linux falhou antes da compilação: `git: command not found` (127), etapa Trust anterior à instalação de Git.
+  Checkout caiu para arquivo pela API. Correção proposta: fornecer Git **antes do checkout**, depois trust/cache;
+  verificar checkout real com `.git` e execução completa. Workflow não alterado/disparado nesta revisão.
+  Windows compilou/empacotou com sucesso; ZIP e símbolos publicados. `YUZU_TESTS=OFF`; não é validação
+  do alvo `tests` nem do T4.3. Evidência e links em `history/reviewer-2026-11.md` **8**. Não muda o marco pendente.
 - **Diff T4.3 aprovado (`cbaefbc`), sem correção de implementação exigida:** `57dc3b1`/`482f6f6` (produção),
   `9a78d27`/`dd06272` (testes/mutações), `7dcc7d0` (docs). Parecer vigente em `t4-coherence-fix-plan.md`
   **11.7**, evidência em `history/reviewer-2026-11.md` **7**. Só documentação alterada nesta revisão.
@@ -82,7 +89,7 @@ contrato vigente do T4.3 (prevalece sobre 11.5).
 `model-selection.md` para a sugestão de codador/esforço, a levar ao prompt; avaliar redução para o mais barato
 capaz em tarefas simples e elevação para as críticas/complexas, sem transformar benchmark em garantia local.
 `history/reviewer-2026-11.md` **7** registra a reprodução do diff, **5** o desenho; 1 para o renome,
-4 e plano 10.9 para o aceite do T4.2.
+4 e plano 10.9 para o aceite do T4.2; **8** para o diagnóstico do aviso de CI Linux/Windows.
 Para kernel/Ocarina ou otimização nova, ler `implementation-plan-audit.md`, especialmente a tabela de critérios.
 Para inspiração no Lichii, ler `ocarina-lichii-adaptation-study.md` (K1/K2, G1–G3, matriz de desempenho e sequência).
 Aplicar `architecture-plan.md` 2.3 a cada adaptação: consumidor, requisito observável, evidência, solução local e
@@ -115,6 +122,10 @@ validação independente. Um patch externo não prova por si só necessidade do 
   A composição de faixas foi implementada por união, não reduzida a entrada não suportada.
 
 ## 4. Verificação desta entrega
+
+**Aviso do CI (`f708534`):** API do GitHub consultada para execução, jobs, log Linux e artefatos. Causa
+conferida contra `.github/workflows/build.yml`; sucesso Windows pertence a `cdbe9e5`. Sem workflow/código
+alterado, disparo, repetição de job ou build local. Só documentação; `git diff --check` passou.
 
 **Revisão do diff T4.3 (`179cc38`, `cbaefbc`):** seis execuções de `run.sh`, GCC 14.2.0/Catch2 3.8.1,
 `-O2` e ASan+UBSan, sementes 1/11/12: 87 casos passam em cada, 6131/6231/6188 asserções por build; zero tags.
