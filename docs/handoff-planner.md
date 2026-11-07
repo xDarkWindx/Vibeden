@@ -72,7 +72,9 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **Em curso: L4 mínima** (escolha do usuário). Pedido de desenho ao codador em `docs/l4-policy-design.md`.
 - **CI Linux:** `ce2bac0` instala o Git antes do checkout (`history/reviewer-2026-11.md` 8). Falta a revisão do diff e uma execução
   do CI (`workflow_dispatch` ou o próximo marco).
-- **Próximo passo:** desenho da L4 → revisor → código → revisor → validação no Windows.
+- **Desenho da L4 entregue** (`82ef726`, `l4-policy-design.md` 5): onda 1 com `held_write_grain` e `held_write_merge`. Conferência do
+  planejador e quatro pontos em 5.13 (o principal é a camada: o tipo e o resolvedor do grão estão no `core`).
+- **Próximo passo:** revisor (desenho da L4 e o diff do `ce2bac0`) → código → revisor → validação no Windows.
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 

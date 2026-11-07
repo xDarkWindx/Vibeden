@@ -331,3 +331,29 @@ se algo for inesperado (não "sem custo": o consumo troca de fonte, mas nenhum c
 4. Classificar `grain-4` como `experimental` (é uma mitigação, sem garantia validada) está certo, apesar de ser o padrão?
 5. Deixar o `split` fora da onda 1, mesmo sendo o modo fixo por processo? A onda 1 não o migra porque o estado efetivo muda (5.3).
 6. Manter as linhas antigas junto do `[Policy]` por ora, ou cortar já?
+
+### 5.13 Conferência do planejador (sobre `82ef726`, antes do revisor)
+
+**Conferido no código (bate com o desenho):**
+- a regra de hoje de `EDEN_HELD_WRITE_MERGE`, pelo primeiro caractere (`video_core/held_write_merge.h:16-18`);
+- o `EDEN_GPU_SPLIT`, que só testa o primeiro caractere, e o `MaybeStart`, que trata outro valor como desligado
+  (`gpu_split.cpp:40-46`, `:70-73`);
+- o uso dos dois valores no `core.cpp:308-309`, antes de o log existir, e o anúncio no `GPU::Start` (`gpu.cpp:262-271`);
+- as duas leituras do `EDEN_MME_JIT` (`gpu_split.cpp:100`, `macro_turing_jit.h:23-27`);
+- nenhum perfil do exemplo usa um valor de `EDEN_HELD_WRITE_MERGE` que o D1 mudaria (`vibeden.local.example.psd1`).
+
+**Pontos para o revisor decidir:**
+1. **Camadas.** `HeldWriteGrain`, `HeldWriteGrainOrigin` e `ResolveHeldWriteGrain` ficam em `core/gpu_dirty_memory_manager.h`
+   (`:39`, `:60`, `:69`). Pelo desenho, o registro em `common/policy.h` usa esse resolvedor como analisador do apelido, e o
+   instantâneo tem um `enum class HeldWriteGrain` próprio. São duas coisas a evitar: o `common` incluir o `core`, e dois tipos
+   para o mesmo grão. Uma divisão possível é a máquina genérica (gramática, três estados, precedência, `requires`, fronteira,
+   texto) em `common/policy.h`, sem nenhuma política. As entradas de produção, o instantâneo tipado e o `Session()` ficariam
+   num header que já pode ver o `core` e o `video_core`, por exemplo `core/policy_registry.h`. A pergunta 3 de 5.12 fica
+   dentro desta.
+2. **A linha `observed`** relê o ambiente das variáveis que a L4 não possui. O valor bruto pode contradizer o efeito, como
+   em `EDEN_GPU_SPLIT=x`, que desliga o split em silêncio. O desenho já não afirma efeito. Proposta: deixar isso escrito na
+   própria linha (por exemplo, `raw values, effect not interpreted`), para ninguém ler `EDEN_GPU_SPLIT=x` como "split x".
+3. **A/B.** O consumo troca de fonte, mas nada por draw muda (5.6). Uma rodada por braço no FE como triagem, sem repetição
+   alternada se não houver surpresa: é proporcional ao risco, diferente do T4.3, que mudava sincronização.
+4. **`vibeden.ps1`:** a mudança do `.info` (5.7) só chega ao usuário quando ele copiar o script para `vibeden-tools`
+   (`AGENTS.md` 7). A entrega precisa dizer isso, e a validação de 5.10 não depende dela, porque as linhas estão no log.
