@@ -575,3 +575,44 @@ e alvo `tests` com `YUZU_TESTS=ON`, filtro `[upload-reorder]`, depois A/B FE+Ban
 Não reexecutado list-diag: não inclui o header mudado, sua rodada recebida não prova M1/M2; três tags
 residuais preservadas. Leitores não zero do aleatório e faixas intermediárias mantêm a decisão de 10.9.
 `git diff --check` passou. Nenhum ganho de jogo, ausência de corrida ou custo aceitável foi medido aqui.
+
+## 8. Aviso de falha do CI: Linux sem Git no bootstrap (2026-11-07)
+
+O usuário enviou uma captura do aviso "Build: Some jobs were not successful", Linux AppImage falhando
+em 28 s e Windows passando em 1 h 20 min 59 s. Conferidos diretamente pela API os jobs, log Linux e
+artefatos da [execução 42391891651](https://github.com/xDarkWindx/Vibeden/actions/runs/42391891651).
+Commit efetivo **`cdbe9e553f3a6d195dbb9938680535a45cf84a45`**, branch `main`, push do marco **T4.2**.
+Não é execução de `179cc38`/T4.3. Consulta feita com o `dev` em `f556a9f`; apenas documentação alterada.
+
+**Verificado no log do job Linux `128461003139`:**
+
+- A imagem `ghcr.io/pkgforge-dev/archlinux:latest` iniciou; checkout terminou com sucesso, mas por
+  **download de arquivo pela API**, pois não encontrou Git. O próprio checkout recomenda Git 2.18+ no PATH
+  para criar um repositório local.
+- Às 16:33:56 UTC, a etapa **Trust the checkout** executou `git config --global --add safe.directory '*'`.
+  Erro literal: `line 1: git: command not found`; saída **127**.
+- Instalação das dependências, configuração, compilação e empacotamento foram **pulados**. Não há erro de
+  C++/Vulkan nem falha de compilação demonstrada nessa execução Linux.
+
+**Causa no workflow** (`.github/workflows/build.yml:30-47`): o primeiro comando que exige Git (`:34`) vem
+antes da etapa que instala o pacote `git` (`:43`). Além de impedir esse comando, instalar Git apenas depois
+do checkout manteria o fallback por arquivo sem `.git`, indesejado para revisão/versão gerada pelo build.
+
+**Correção delimitada para o responsável pelo CI, ainda não implementada:** instalar Git com sucesso no
+contêiner **antes de `actions/checkout`** (por bootstrap pequeno ou instalação antecipada); manter trust e
+configuração de cache depois do checkout real. A instalação deve falhar de forma visível se não conseguir
+fornecer Git. Verificar no novo log que checkout usa Git, há repositório local e o job chega a Configure/Build;
+só uma execução completa pode validar o AppImage. Não basta repetir o mesmo job sem corrigir a ordem.
+Os nomes Linux `eden`/`eden-cli` do empacotamento não são, por si, um resíduo errado do renome Windows:
+o nome da GUI continua `eden` fora de Windows (`src/yuzu/CMakeLists.txt:242-247`).
+
+**Windows confirmado no job `128461003322`:** Configure, Build, Package e os dois uploads terminaram com
+sucesso. Artefatos disponíveis e não expirados na consulta: `vibeden-ns2-fe-windows-x64`
+(`13584412848`, 49.880.941 B) e `vibeden-ns2-fe-windows-x64-symbols` (`13584482778`, 197.606.223 B).
+É evidência do build/ZIP do commit T4.2, não de execução dos jogos, instalador ou modo portátil. O workflow
+usa `YUZU_TESTS=OFF` (`.github/workflows/build.yml:155`); portanto esse job não rodou o filtro do harness.
+**T4.3 continua precisando de MSVC/testes e A/B próprios**, conforme 11.7; não avançar `main` por esse aviso.
+
+Só diagnóstico por leitura de fontes/logs e documentação nesta entrega; nenhum workflow foi alterado ou
+disparado, nenhum job repetido, nenhum build/jogo executado. `git diff --check` passou. A correção proposta
+é localizada no CI, com critério de verificação direto; não exige redesenhar os contratos de upload.
