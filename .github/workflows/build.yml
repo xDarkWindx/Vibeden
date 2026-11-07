@@ -49,7 +49,7 @@ jobs:
                 nlohmann-json patchelf pulseaudio pulseaudio-alsa python-requests qt6-base \
                 qt6-charts qt6-tools qt6-wayland spirv-headers spirv-tools unzip \
                 vulkan-headers vulkan-mesa-layers vulkan-utility-libraries wget xcb-util-cursor \
-                xcb-util-image xcb-util-renderutil xcb-util-wm zip; then break; fi
+                xcb-util-image xcb-util-renderutil xcb-util-wm xorg-server-xvfb zip; then break; fi
           done
           wget -q --retry-connrefused --tries=30 \
             https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/refs/heads/main/useful-tools/get-debloated-pkgs.sh
