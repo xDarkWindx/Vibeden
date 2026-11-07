@@ -14,13 +14,12 @@ e, do T1 ao T3, em `docs/history/coder-t1-t3.md`; consulte só quando o prompt p
   - anterior: a confiabilidade do diagnóstico (`3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`).
   Falta o build do usuário (o `buffer_cache.h` e os `vk_*` não compilam na nuvem).
 - **Pendente:** nada do desenho da seção 12.
-- **T4.2 implementado** (classe contrato), `docs/t4-coherence-fix-plan.md` **10.6** (10.5.13 prevalece sobre 10.5):
-  - `64c6fd8` (header `buffer_cache/upload_reorder_flow.h` e `BufferCache::UploadEnv`), `f7d96de` (`BufferCacheRuntime`), `56ec9e2` (barreira final e ordem
-    `[upload, principal]`), `d1436ab` (harness `tools/upload-reorder-harness/`: 53 casos, 5 `[!shouldfail]`), mais os commits de documentação e de handoff;
-  - resultados: 10.6 e `history/coder-t42-mutants.md`. Nada de H1/H2a/H2b/H3 foi consertado.
-  - **Pendente:** revisão do diff; build do usuário (`buffer_cache.h`, `buffer_cache_base.h`, `vk_buffer_cache.cpp`, `vk_scheduler.cpp`,
-    `vk_master_semaphore.cpp` não compilam na nuvem) e o A/B do caminho sempre ligado (pai da extração `1fb1dc3` contra `56ec9e2`).
-  - **Item aberto próprio:** possível corrida do scheduler/`Composite` (premissa de thread), sem reprodução; a variante de H2a na mesma submissão é hipótese.
+- **T4.2:** produção aceita por leitura pelo revisor (10.7); o harness foi corrigido para R1–R3 (`docs/t4-coherence-fix-plan.md` **10.8**):
+  - `src/tests/video_core/upload_reorder.cpp` e `tools/upload-reorder-harness/`: 65 casos, 5 `[!shouldfail]`, 21 mutações (log em `history/coder-t42-mutants.md`);
+  - nada de produção, de `UsageTracker`, de receitas ou de barreiras mudou; H1/H2a/H2b/H3 seguem sem conserto.
+  - **Pendente:** revisão do delta; build Windows com o alvo `tests` (`YUZU_TESTS=ON`) e os cinco arquivos de produção; A/B do caminho sempre ligado
+    (pai da extração `351b775` contra `752eb30`, com `19a3237` no braço novo).
+  - **Item aberto próprio:** possível corrida do scheduler/`Composite` (premissa de thread); a variante de H2a na mesma submissão é hipótese.
   - Se H1/H2/H3 se confirmarem no hardware, o conserto é um item de contrato com desenho próprio antes da L4.
 
 ## 2. Como trabalhar

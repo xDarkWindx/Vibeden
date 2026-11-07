@@ -1347,3 +1347,60 @@ harness em `-O2` e ASan+UBSan nas ordens/sementes previstas e confirmar os casos
 precisa redesenhar os adaptadores aceitos nem consertar H1/H2/H3. Depois da revisão das correções, faltam build
 Windows (incluindo o alvo de testes e os cinco arquivos de produção que não compilaram na nuvem), validação
 de instalação nova/portátil no escopo do renome e A/B do caminho sempre ligado. **`main` continua parado.**
+
+### 10.8 Correção do harness após a revisão do diff (R1–R3; codador, sobre `1a71222`)
+
+Só o harness mudou (`src/tests/video_core/upload_reorder.cpp`, `tools/upload-reorder-harness/mutants.sh`, o log das mutações e docs). Nenhum arquivo de
+produção, nem o `UsageTracker`, as receitas ou as barreiras, foi tocado; H1, H2a, H2b e H3 seguem sem conserto. As contagens e os limites
+desta seção **substituem** os de 10.6 (que ficam como histórico dos hashes antigos; os hashes após o rebase são os de 10.7).
+
+**R1, escopo de memória.** `AccessScopeStages` expande só `ALL_GRAPHICS` e `ALL_COMMANDS` e os estágios nomeados; a ampliação lógica
+(`ExpandSrc`/`ExpandDst`) ficou só para a dependência de **execução** e para a existência de cadeia. A memória confere, nas duas pontas, estágio
+**explícito**, acesso e recurso/faixa. Os dois contraexemplos do revisor são os dois primeiros casos `detector R1:` (origem fragment com escrita
+no vertex; destino vertex com leitura no fragment): execução sim, memória não. Controles positivos (estágio nomeado, `ALL_GRAPHICS`,
+`ALL_COMMANDS`, na origem e no destino), negativo (compute não alcança fragment), WAR aceito só com a ampliação lógica nas duas pontas, e acesso/faixa
+das duas pontas de uma cadeia.
+
+**R2, composição de faixas: calculada, não rejeitada.** A cobertura de memória é a **união** das faixas das cadeias válidas (a interseção da faixa do
+primeiro e do último elo, com a do buffer nomeado), contra os bytes **compartilhados** pelos dois acessos. Fronteira testada: `[0,32)+[32,64)`
+cobre `[0,64)`; um byte de vão (`[0,32)+[33,64)`) deixa uma lacuna; faixas sobrepostas cobrem; só os bytes comuns exigem cobertura; barreira de memória
+global mais barreira de buffer; barreira de outro buffer não cobre; faixa vazia numa barreira de buffer é `Unsupported`. Os intermediários da cadeia
+não têm a faixa conferida (só as extremidades, como 10.5.13 aceitou).
+
+**R3, sujeira da CPU por página.** `MarkCpuDirty` suja as páginas de 4 KiB tocadas; `Synchronize` devolve as páginas sujas que o pedido toca (páginas
+contíguas viram uma faixa, inteiras, mesmo além do pedido, limitadas ao buffer) e as limpa por página; **depois** subtrai as faixas modificadas pela GPU
+(`buffer_cache.h:2006`) e passa as cópias à sequência real. Contado de novo: o `BigSync` de H1/H2b dá as partes `(0,0x800)`, `(0x900,0x700)`,
+`(0x2000,0x1000)`, total **0x1F00** acima de `region_size` (0x1000), cada parte abaixo dele; H3 de chamada única dá `(0,0x800)` e `(0x900,0x700)` (a
+parte 0 sobrepõe o payload, a parte 1 não) e o `upload_cmdbuf` guarda quatro comandos (duas cópias, o payload e a barreira final); o limite do staging
+tem agora um caso de uma página (total igual ao limite, stream), de duas páginas separadas (cada cópia cabe, o total não, em ordem) e o de duas
+páginas contíguas com N (0x1F00). Preservados: a vizinha N na mesma página, o buffer existente sem marca, o controle por total acima do limite e os
+payloads distintos. Os offsets do staging têm caso próprio. O teste da receita com cópias arbitrárias continua sendo teste da receita, não do cliente
+`SynchronizeBuffer`.
+
+**Também (C1, P3):** o ruído do aleatório agora emite uploads de verdade (o buffer extra ganhou uma vizinha modificada pela GPU na página 0; o retorno de
+`InlineMemory` é exigido e o total de uploads de ruído tem de ser maior que zero), e o caso aleatório compara `RunResult::reads` com o snapshot de
+cada `Use`, por identidade. Continua fora: um consumidor que leia payload não zero no aleatório (só os dirigidos leem payloads). Dois nomes de caso com
+`[` quebravam a seleção por nome do `mutants.sh`; renomeados.
+**C2 (texto de 10.6):** a variante de ocupação de H1 é **ocupado → livre**; na mutação "remover B da receita" caem cinco casos, sem XPASS de tag; o XPASS
+de H2a/H2b é da mutação **do modelo** de B com destino incluindo `TRANSFER`.
+
+**Contagens (execuções reais):** `sh tools/upload-reorder-harness/run.sh` dá, nas seis execuções (`-O2` e ASan+UBSan, ordem declarada com semente 1 e
+aleatória com `--rng-seed` 11 e 12, 300 iterações do caso aleatório), `65 casos | 60 passed | 5 failed as expected`; as asserções foram 5594, 5740 e
+5607 em cada build. 65 = 25 `detector:` (14 anteriores e 11 de R1/R2), 5 `[!shouldfail]` e 35 de fluxo, receita e hipóteses. Cada `[!shouldfail]` sozinho
+termina com uma asserção falha esperada. O `list-diag-harness` não foi repetido: não há mudança de produção nem de header nesta entrega.
+
+**Os casos novos falham sem a correção (AGENTS 5.3):**
+- R1 e R2 contra o detector **anterior** (o arquivo de `1a71222` com os 11 casos novos inseridos): falham 7 — os dois contraexemplos de R1, `the access and
+  the range are checked at BOTH ends`, e os quatro `detector R2`; os quatro controles de R1 (nomeado/alias na origem e no destino, compute, WAR) passam nos
+  dois detectores, como devem (não podem regredir).
+- Pelas mutações do `mutants.sh`, que desfazem a correção em cópia do teste: `detector-memory-scope-widened` (a memória volta a usar a ampliação lógica)
+  derruba os dois contraexemplos de R1 e o caso das duas pontas; `detector-single-barrier-range` (uma barreira tem de cobrir tudo) derruba três casos de R2;
+  `model-sync-clipped-to-request` (a sujeira volta a ser só do pedido) derruba o limite do staging, o caso da página, o irmão de H3 e o aleatório;
+  `model-gpu-not-subtracted` derruba o caso da página, os irmãos de H1/H2b/H3, os controles de H2b e o aleatório.
+
+**Mutações:** as 21 compilaram; controle sem mutação 0 de 65. A saída completa está em `history/coder-t42-mutants.md`. Remover A da receita de produção derruba 11
+casos; a barreira final, 8; trocar a ordem `[upload, principal]`, 11 (as listas, na mesma ordem de 10.6, estão no log). `reorder-outside-stream` passou de 8 a
+9 casos por causa do caso novo do limite do staging.
+
+**Pendente (inalterado):** revisão do delta; build Windows, incluindo o alvo `tests` (`YUZU_TESTS=ON`, filtro `[upload-reorder]`, 65 casos / 5 esperados) e os cinco
+arquivos de produção; A/B do caminho sempre ligado com `19a3237` no braço novo.
