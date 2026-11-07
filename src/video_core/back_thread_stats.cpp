@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -377,13 +378,17 @@ void Report() {
         static Core::DirtyGuardReader guard_reader;
         const u64 guard_takes = guard_reader.ReadDelta(Core::SessionDirtyGuardRegistry());
         const size_t grain = Core::DirtyGrainBytes(Core::SessionDirtyGrain());
+        // The caveat of grain-4 at the end of the line (the same text as the start-up line); nothing for legacy-64. The beginning of the
+        // line and the "guard taken ... of the held pieces" part keep their format: the planner's scripts read them.
+        const std::string_view note = Core::HeldWriteGrainMitigationNote(Core::SessionDirtyGrain());
         LOG_INFO(Render_Vulkan,
                  "held_write_grain {} ({} B, transformation {} B, origin: {}): guard taken (transformation swaps) {:.1f}/s, "
-                 "{:.2f}% of the held pieces; Collect-side only, the Gather ranges are in \"Invalidation batches\"",
+                 "{:.2f}% of the held pieces; Collect-side only, the Gather ranges are in \"Invalidation batches\"{}{}",
                  Core::HeldWriteGrainName(Core::SessionDirtyGrain()), grain, grain * 32,
                  Core::HeldWriteGrainOriginName(Core::SessionHeldWriteGrain().origin),
                  per_s(guard_takes),
-                 dirty_held != 0 ? static_cast<double>(guard_takes) * 100.0 / static_cast<double>(dirty_held) : 0.0);
+                 dirty_held != 0 ? static_cast<double>(guard_takes) * 100.0 / static_cast<double>(dirty_held) : 0.0,
+                 note.empty() ? "" : "; ", note);
     }
     {
         // Size and alignment of the held pieces (docs/t4-coherence-fix-plan.md, 4). Compare the loading window with the

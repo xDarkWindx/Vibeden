@@ -51,6 +51,12 @@ enum class HeldWriteGrainOrigin : u8 { Default, Alias, InvalidAlias };
     return "invalid EDEN_DIRTY_GRAIN, default kept";
 }
 
+/// The caveat of the decision, for the modes that carry one (the start-up line and the periodic report print the same text): the 4 B
+/// grain is a mitigation, not exact coherence. Empty for legacy-64.
+[[nodiscard]] constexpr const char* HeldWriteGrainMitigationNote(DirtyGrain grain) {
+    return grain == DirtyGrain::B4 ? "mitigation: G below 4 B or misaligned remains" : "";
+}
+
 struct HeldWriteGrain {
     DirtyGrain grain = DirtyGrain::B4; ///< the default is the 4 B grain
     HeldWriteGrainOrigin origin = HeldWriteGrainOrigin::Default;
@@ -84,9 +90,8 @@ struct HeldWriteGrain {
     const char* const name = HeldWriteGrainName(resolved.grain);
     const size_t bytes = resolved.grain == DirtyGrain::B4 ? 4 : 64;
     std::string detail = std::string{"grain "} + std::to_string(bytes) + " B, transformation " + std::to_string(bytes * 32) + " B";
-    if (resolved.grain == DirtyGrain::B4) {
-        // The scope of the decision: a mitigation, not exact coherence.
-        detail += "; mitigation: G below 4 B or misaligned remains";
+    if (const std::string note = HeldWriteGrainMitigationNote(resolved.grain); !note.empty()) {
+        detail += "; " + note; // the scope of the decision: a mitigation, not exact coherence
     }
     switch (resolved.origin) {
     case HeldWriteGrainOrigin::Default:

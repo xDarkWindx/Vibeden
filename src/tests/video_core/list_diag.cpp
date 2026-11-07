@@ -3405,6 +3405,12 @@ TEST_CASE("O1: held_write_grain: absent, valid and invalid EDEN_DIRTY_GRAIN, and
     using Origin = Core::HeldWriteGrainOrigin;
     CHECK(std::string{Core::HeldWriteGrainName(k64)} == "legacy-64");
     CHECK(std::string{Core::HeldWriteGrainName(k4)} == "grain-4");
+    // The caveat has one source: the periodic report and the start-up lines print the same text, and legacy-64 has none.
+    CHECK(std::string{Core::HeldWriteGrainMitigationNote(k4)} == "mitigation: G below 4 B or misaligned remains");
+    CHECK(std::string{Core::HeldWriteGrainMitigationNote(k64)}.empty());
+    CHECK(Core::DescribeHeldWriteGrain(Core::ResolveHeldWriteGrain(nullptr)).find(Core::HeldWriteGrainMitigationNote(k4)) !=
+          std::string::npos);
+    CHECK(Core::DescribeHeldWriteGrain(Core::ResolveHeldWriteGrain("64")).find("mitigation") == std::string::npos);
     CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::Default)} == "default");
     CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::Alias)} == "EDEN_DIRTY_GRAIN");
     CHECK(std::string{Core::HeldWriteGrainOriginName(Origin::InvalidAlias)} == "invalid EDEN_DIRTY_GRAIN, default kept");
