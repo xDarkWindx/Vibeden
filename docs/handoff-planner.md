@@ -66,8 +66,11 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   rearmado em `AllocateWorkerCommandBuffer`, e o `MarkUsage` do OpenGL é vazio (`gl_buffer_cache.h:37`).
 - **Revisor aprovou o diff do T4.3** (11.7). **A/B válido** (FE e Bananza, duas rodadas alternadas por braço): sem regressão demonstrada;
   tempo da trás por draw −1,5% no FE e −2,9% no Bananza, fração reordenada menor como previsto (`history/planner-2026-11.md`, antes da seção 5).
-- **Próximo passo:** `tests.exe "[upload-reorder]"` no MSVC (87 casos, nenhum `[!shouldfail]`). Com isso o marco do T4.3 fecha e o `main`
-  avança. Aberto à parte: o CI Linux falha por falta de Git antes do checkout (`history/reviewer-2026-11.md` 8).
+- **Marco do T4.3 vencido (2026-11-07):** `tests.exe "[upload-reorder]"` no MSVC (usuário, `61c20f6`): 87 casos, 6131 asserções,
+  todos passam, igual à nuvem. Correção de compilação no MSVC: `61c20f6` (C5233 numa captura usada só por uma mutação). Revisor
+  aprovou (11.7), A/B sem regressão demonstrada. O `main` avançou até o `dev`, sem merge.
+- **Próximo passo:** a escolher com o usuário. Candidatos: o CI Linux (Git antes do checkout, `history/reviewer-2026-11.md` 8;
+  localizada); o T4.3b (H1-b, `ObtainCPUBuffer`); a L4 mínima (`architecture-plan.md` 5.1).
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
