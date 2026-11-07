@@ -159,6 +159,13 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - custos como hipóteses;
   - sem 0.1% low na linha.
   Prompt do desenho revisto: na conversa de 2026-11-07.
+- **Desenho revisto `107c8bb`:** o planejador conferiu os postos em inteiro (n=101: 100 e k=2; n=301: 298 e k=4; n=300: 297
+  e k=3), as contas das mutações de p99, de k e da mediana (T2, T3, T6, T8), o `IOFile` `Write` truncar
+  (`fs_types.h:22-27`) e o `Present` síncrono (`vk_present_manager.cpp:196-199`). Notas para o revisor:
+  - o `std::mutex::try_lock` pode falhar espuriamente, então o T16 pode deixar passar o mutante "relógio fora da
+    exclusão". Tentar várias vezes e falhar o teste se uma der certo;
+  - `"wbx"` no MSVC é hipótese. A alternativa certa é `_wsopen_s` com `_O_CREAT|_O_EXCL`; decidir antes do código;
+  - (g): o planejador prefere pré-alocar o primeiro bloco no `BeginSession`.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
