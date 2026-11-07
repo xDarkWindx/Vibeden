@@ -2,18 +2,24 @@
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Escrito em 2026-11-07 sobre `f2d6e11` de `xDarkWindx/Vibeden`; revisão só documental no `dev`.
+- Papel: revisor. Atualizado em 2026-11-07 sobre `1fb1dc3` de `xDarkWindx/Vibeden`; revisão no `dev`.
 
 ## 1. Estado
 
 - Revisados o desenho T4.2 (`a217bc8`, `dc6b607`) e a conferência do planejador (`f2d6e11`).
 - Desenho aprovado com ajustes obrigatórios em `docs/t4-coherence-fix-plan.md` **10.5.13**; essa seção prevalece
   sobre as propostas de 10.5. Nenhuma implementação, compilação, mutação ou medição nesta revisão.
-- Próximo passo: prompt de implementação incorporando 10.5.13, depois revisão do diff e validação do usuário.
+- Revisados os quatro commits de renome: registro em `docs/history/reviewer-2026-11.md` 1. `adb469e`, `94a4773` e
+  `c484ddd` aprovados no diff, com validação Windows pendente; `8e2d6f7` parcialmente aprovado: R1 bloqueia a
+  publicação do instalador, pois o `PRODUCT_NAME` muda chaves/pasta/associações sem migração. C1 é comentário
+  impreciso sobre herança CMake, não bloqueante. Nenhum código de produção foi alterado nesta revisão.
+- Próximo passo: corrigir/isolar R1 em entrega própria; aguardar a entrega do T4.2 para revisar seu diff. Depois
+  build e A/B. O `main` permanece parado conforme o usuário; esta revisão não fecha o marco.
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `t4-coherence-fix-plan.md` 10.5, especialmente 10.5.12 e 10.5.13.
+`AGENTS.md`; este handoff; `history/reviewer-2026-11.md` 1 para o renome; `t4-coherence-fix-plan.md` 10.5,
+especialmente 10.5.12 e 10.5.13, para o T4.2.
 
 ## 3. Decisões e pendências
 
@@ -25,6 +31,7 @@
 
 ## 4. Verificação desta entrega
 
-Leitura independente dos caminhos citados em 10.5.13 e das regras de sincronização/validade do Vulkan vinculadas
-ali; `git diff --check`. Nenhum harness rodado: somente documentação foi alterada. Para a implementação, os
-harnesses, mutações, contagens e limites exigidos estão no critério de entrega de 10.5.13.
+Renome: leitura independente, guarda lexical de 21 C++/headers e estrutural de oito `.ui`; dois projetos mínimos
+de herança CMake, oito combinações de geração de opção GUI, dois modos do gerador SCM e expansão textual NSIS.
+Resultados e limites em `history/reviewer-2026-11.md` 1. `git diff --check` passou. Sem build Windows ou execução
+NSIS. Nenhum harness de coerência rodado; as exigências para implementar o T4.2 continuam em 10.5.13.

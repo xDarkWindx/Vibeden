@@ -93,7 +93,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 | Custo do escritor a 4 B: as trocas de transformação são contadas (`guard`), não medidas em tempo | medição | `history/planner-2026-11.md` 4.1 |
 | G residual: escritas menores que 4 B ou desalinhadas | declarado | `t4-coherence-fix-plan.md` 4.1 |
 | Pasta de save `0000000000000000` modificada em 07/11 00:41: um jogo pode ter gravado com ID zero | hipótese, olhar se repetir | — |
-| Commits de renome visível (`8e2d6f7`, `adb469e`, `94a4773`, `c484ddd`) entraram sem revisão; `94a4773` muda a compilação do Boost | revisar no próximo lote ou reverter | `history/planner-2026-11.md` 1 |
+| Renome revisado: `adb469e`, `94a4773`, `c484ddd` aprovados no diff; `8e2d6f7` parcial. R1: `PRODUCT_NAME` NSIS muda identidade de instalação sem migração; C1: explicação da herança CMake imprecisa | corrigir/isolar R1 antes de publicar o instalador; build Windows pendente; main segue parado até o marco do T4.2 e resolução/exclusão do trecho pendente | `history/reviewer-2026-11.md` 1 |
 | CI em `Release` (`51dbf40`) não rodou: só roda em `main` ou por `workflow_dispatch` | validar quando houver publicação | `history/planner-2026-11.md` 4.3 |
 | Carregamento longo do Pokopia (~66 s até a cena) | não investigado, a pedido do usuário | `history/planner-2026-11.md` 4.1 |
 | `gpu_accuracy: High` no Bananza: split desligado, travadas de até 1,3 s, triângulos pretos | observação, sem investigação | idem |
