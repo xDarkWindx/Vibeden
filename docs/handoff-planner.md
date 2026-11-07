@@ -267,7 +267,11 @@ pelos draws/s, nos mesmos relatórios alinhados.
 - **Revisor:** `d2026cf` aprovado. Em `bb19cfd` pede uma mudança pontual (P2): o relatório periódico
   (`back_thread_stats.cpp:381-382`) tem de dizer também a ressalva da mitigação (G abaixo de 4 B ou desalinhado
   continua), como a linha de início já diz. O resto foi conferido por ele: resolvedor, 101 casos, a mutação e os
-  `[!shouldfail]` com o grão fixado. Com o codador.
+  `[!shouldfail]` com o grão fixado.
+- **`e35e4b6` (codador): a linha periódica traz a ressalva**, com o texto num lugar só
+  (`HeldWriteGrainMitigationNote`) e um teste. O planejador reproduziu: 101 casos (98 + 3 `[!shouldfail]`) nos seis
+  `run`, saída 0. O planejador atualizou o `AGENTS.md` e o exemplo de perfis (`legacy64`, `blkcmp64`; o `grain4`
+  continua para a validação de `=4`). Próximo passo: o build do usuário e as três partidas de validação.
 - Próximo passo, depois do ajuste: o planejador atualiza o `AGENTS.md` e o exemplo de perfis (`grain4`
   sai, entra `legacy64`), e vem a validação no Windows (sem variável, `=4`, `=64`).
 

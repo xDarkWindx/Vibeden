@@ -37,11 +37,13 @@
     # "run" clears every EDEN_* variable of the session first, so a run gets exactly its profile.
     Profiles     = @{
         play     = @{ }
+        # The held-write grain is 4 B by default (held_write_grain = grain-4, since bb19cfd); legacy64 is the old 64 B.
         base     = @{ EDEN_BACK_THREAD_STATS = '1' }
         grain4   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4' }
+        legacy64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64' }
         diag     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk' }
         blkcmp   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
-        blkcmp4  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
+        blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
     }
 }

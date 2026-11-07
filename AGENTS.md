@@ -133,7 +133,7 @@ Imagem borrada começa por resolução, mip/LOD, sampler e passes temporais; obj
 shader e oclusão.
 
 Ferramentas que existem hoje: `EDEN_BACK_THREAD_STATS=1`; `EDEN_LIST_DIAG=pop,blk[,blkcmp]` (coerência das escritas
-seguradas; `docs/list-diag-design.md`); `EDEN_DIRTY_GRAIN=4` (O1 experimental); `EDEN_NX2_MACRO_REFRESH=1` (releitura de
+seguradas; `docs/list-diag-design.md`); `EDEN_DIRTY_GRAIN=64` (volta ao grão de 64 B; o padrão é 4 B desde `bb19cfd`, uma mitigação: G abaixo de 4 B ou desalinhado continua); `EDEN_NX2_MACRO_REFRESH=1` (releitura de
 macro do Switch 2, opt-in). Lacunas, ainda não feitas: a tabela de políticas (L4), relatório de saúde, verificador por
 amostragem, captura de frame.
 
