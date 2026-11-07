@@ -4,6 +4,11 @@ Escrito em 2026-11-05 sobre `3c5c04a`. Documento para revisão crítica; as perg
 Graus de certeza como em `docs/gpu-produced-data-plan.md`: **verificado** (lido no código daqui),
 **medido** (número de um commit ou doc, daqui ou dos forks), **hipótese**.
 
+**Auditoria de implementação (2026-11-07, sobre `4e7a436`):** estado real, lacunas para Ocarina e critérios por
+otimização em `docs/implementation-plan-audit.md`. As interfaces de transferência/dependência do protótipo ainda
+não são APIs integradas dos caches. O roteiro permite itens locais em paralelo; não exige resolver todos os
+problemas de coerência antes de um item de kernel, L4 mínima ou otimização que preserve ordem e efeitos.
+
 **Revisão 1 (2026-11-05):** incorpora a revisão estática sobre `af61d42`, conferida no código. O que mudou
 está na seção 10. As mudanças centrais: a tabela de páginas deixou de ser autoridade de coerência e virou
 filtro; o modo "aprendido" não vale para comandos; nenhuma consulta a caches sai da thread de trás; e a

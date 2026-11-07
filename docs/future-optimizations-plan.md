@@ -145,8 +145,11 @@ caminhos afetados e o teste correspondente. Cada uma atrás de chave própria, c
 ## 7. Sequência recomendada (do revisor)
 
 1. Acrescentar estes requisitos e cenários ao plano (este documento).
-2. Concluir o diagnóstico e a correção dos contratos de coerência atuais (T3 e T4).
-3. Conferir se as interfaces suportam os três cenários (seção 5).
+2. Conferir o estado de T3/T4 e resolver as lacunas relevantes ao experimento escolhido, com escopo explícito.
+   Não exigir o fechamento de todos os problemas de coerência para qualquer otimização local: a auditoria
+   `docs/implementation-plan-audit.md` lista os critérios por tipo de mudança e distingue código de produção do modelo.
+3. Conferir se as interfaces suportam os três cenários (seção 5), **no consumidor real**. Hoje `Transfer`,
+   `Dependency` e `valid_until` do harness não são APIs integradas dos caches; o modelo não satisfaz esse passo.
 4. Escolher o primeiro protótipo pelos contadores. Os descriptor sets persistentes são um candidato,
    condicionados à reutilização entre layouts compatíveis (seção 3).
 5. Avaliar a separação engine/rasterizador e o heap bindless em experimentos independentes.

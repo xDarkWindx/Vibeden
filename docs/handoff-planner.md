@@ -83,6 +83,7 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| Auditoria código/plano para Ocarina e desempenho: ABI de `WaitIfEqual64`, falhas apagadas/métricas de tentativas, progresso dos canais estacionados, queries, coerência, lifetime de descritores e fronteiras L4 | critérios locais antes dos respectivos itens; o travamento de publicação é hipótese sem reprodução. Não ampliar o marco atual nem bloquear otimizações locais por todos os problemas | `implementation-plan-audit.md` A1–A7 e tabela de sequência |
 | `Composite` fora da thread que grava (ação de syncpoint; `native_video_decoder.cpp:129`, `cdma_pusher.cpp:111`): `Flush` sem trava e `TickFrame` intercalando com a gravação | hipótese, a verificar por leitura | `t4-coherence-fix-plan.md` 10.5.12 |
 | H1, H2a, H2b, H3: escritas sobre os mesmos bytes sem dependência entre o `upload_cmdbuf` e o cmdbuf principal, entre submissões e entre uploads reordenados; se o T4.1 aumentou a exposição | hipóteses; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
 | 7.5: contador de oclusão zerado a cada submissão (o Frizti tem `e44ee5c7`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |

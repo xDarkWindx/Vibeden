@@ -1,0 +1,192 @@
+# Consistência entre implementação e plano: Ocarina e desempenho
+
+Revisor, 2026-11-07, árvore `4e7a436`. Escopo: kernel de arbitragem, fluxo GPU/split, queries, políticas e contratos
+necessários às otimizações de `future-optimizations-plan.md`. Referências de código relativas a `src/`, salvo dito.
+**Verificado** = leitura nesta revisão; **hipótese** = sequência/efeito ainda sem reprodução. Não houve port,
+alteração de código, build Windows, execução de jogo ou medição. T4.2 segue aguardando sua entrega; não foi revisto
+um diff de implementação dele. A revisão do renome continua válida para instalação nova e modo portátil.
+
+**Conclusão:** o trabalho implementado melhora mecanismos existentes; ainda não entrega as interfaces gerais dos
+três contratos. Isso é compatível com a evolução incremental de `architecture-plan.md` 5.1, desde que não se usem
+os modelos/testes locais como garantia de integração. Há lacunas concretas que precisam virar critérios de entrega
+antes de certos próximos passos, sem bloquear todas as otimizações por todos os problemas abertos.
+
+## Achados prioritários
+
+### A1 — Ocarina: `WaitIfEqual64` precisa de uma cadeia de ABI, não só enum (alta)
+
+**Verificado:** `core/hle/kernel/svc_types.h:74-78` só define tipos 0, 1 e 2; o validador de
+`svc/svc_address_arbiter.cpp:30-39` rejeita 3 com `ResultInvalidEnumValue`. Além disso, o wrapper AArch64 já converte
+X2 para `int32_t` (`svc.cpp:1640-1645`); a assinatura SVC, `KProcess::WaitAddressArbiter` (`k_process.h:493-494`) e
+`KAddressArbiter::WaitForAddress` (`k_address_arbiter.h:44-52`) continuam `s32`. A leitura/igualdade atual também é
+de 32 bits (`k_address_arbiter.cpp:306-331`), e a validação alinha só a quatro bytes (`svc_address_arbiter.cpp:51`).
+
+O plano cita o item, mas ainda não define esse contrato de ponta a ponta. Acrescentar só enum/case faria o tipo
+ser aceito com valor truncado ou leitura estreita. O sufixo `WaitForAddress64` já existente indica o wrapper de
+ABI; não comprova uma comparação de memória de 64 bits. Na
+[referência Frizti `c9ebb5c3`](https://github.com/Frizti/Lichii/commit/c9ebb5c3af672a0472ca0811392f04fab10203ab),
+foram lidos os hunks de arbitragem: eles também ampliam X2/signaturas, diferenciam leitura e alinhamento. A mensagem
+atribui o bloqueio de boot ao tipo 3; não foi reproduzido com Ocarina aqui. Os demais ports de shader desse commit
+não foram revisados/aprovados por esta leitura e não devem entrar junto em bloco.
+
+**Antes de implementar:** desenho próprio do ABI, alinhamento de oito bytes, leitura guest validada, largura e
+sinal por tipo, atomicidade do teste/enfileiramento sob a trava do scheduler, timeout, cancelamento e sinalização.
+Testes: mesmos 32 bits baixos com altos diferentes; bits altos não nulos; desalinhamento; faixa inválida/cruzando
+página; timeout zero/positivo/infinito; wake/terminação; regressão dos tipos 0/1/2 e definição explícita do ABI de
+32 bits. Não estreitar `SignalToAddress` nem ampliar seus efeitos por associação de nome. Esse item de kernel não
+precisa esperar L4, heap de descritores ou solução completa de coerência GPU.
+
+### A2 — Falha de produtor é apagada; métricas podem contar trabalho que não foi enviado (alta)
+
+**Verificado:** `DmaPusher::HasFailedNativeWork` retorna `false` com split, e sem split registra que continuará,
+zera as duas flags e também retorna `false` (`video_core/dma_pusher.cpp:60-79`). A trás limpa flags depois de métodos
+e multi-métodos (`gpu_split.cpp:61-66,336-352`). A operação de acquire não suportada só registra erro e marca uma
+dessas flags (`engines/puller.cpp:241-249`). Isso não é o estado persistente de canal suspenso proposto pelo plano.
+
+Há uma contradição observável por leitura: `vk_rasterizer.cpp:354-365` diz "refusing submission completion", mas a
+flag assim criada é apagada pelos caminhos acima. Não há aqui prova de que um consumidor posterior de um compute
+rejeitado será impedido de usar seus resultados ausentes. O dano concreto num jogo ainda depende do programa.
+É a situação que `architecture-plan.md` 2.1.12/12.2 b pretende tratar, não uma garantia já implementada.
+
+Também `PrepareDraw` incrementa `draws` antes de procurar/configurar o pipeline (`vk_rasterizer.cpp:335-343`,
+`:372-394`): há retornos de draw rejeitado ou adiado depois da contagem. Portanto draws/s e tempo por draw medem
+tentativas nesse caminho, não provam que o mesmo trabalho útil foi renderizado. Não é erro aritmético da métrica;
+é um limite que fica crítico em novos lowerings/shaders e otimizações que pulam trabalho.
+
+**Critério antes de aceitar esses ganhos:** manter identificáveis tentativas, envios, adiamentos e rejeições,
+com saúde da sessão e configuração efetiva no A/B. Teste dirigido: produtor rejeitado → consumidor dependente →
+sinal de conclusão, nos dois modos de split. Uma decisão nova entre suspender e continuar precisa de desenho;
+a compatibilidade atual deve ser identificada, não silenciosamente anunciada como execução estrita. A revisão
+não autoriza mudar esse padrão por passagem nem requer rastrear todo buffer para iniciar o item de kernel.
+
+### A3 — Canais estacionados precisam de uma garantia de progresso/publicação (alta, hipótese de travamento)
+
+**Verificado:** com canal nativo pendente e fila externa vazia, a frente chama `ResumePending`, publica o split,
+dorme 1 ms e repete (`gpu_thread.cpp:47-55`). O ramo que chama `OnGpuThreadIdle` é o alternativo (`:56-61`). A
+checagem de retomada drena e relê a palavra (`engines/puller.cpp:152-160`), mas não força uma nova fence. A tentativa
+inicial do acquire havia chamado `ReleaseFences(true)` (`:229-233`); isso não cobre um produtor que só chega depois.
+
+Um release `Payload` sem `IsAFence`, com `QueryOrdering` ligado, é guardado em `SyncOperation`
+(`query_cache/query_cache.h:295-311`). `FenceManager::SyncOperation` só o põe em `uncommitted_operations`
+(`fence_manager.h:73-75`); `SignalFence` move essa lista para publicação (`:118-133`). O fim de lista chama
+`ReleaseFences(false)` (`gpu.cpp:203-206`), que não cria fence se não há sinal coalescido (`fence_manager.h:148-161`).
+`QueryOrdering` pode ser ligado isoladamente em Fast (`accuracy_parts.h:20,23-33`).
+
+**Sequência a reproduzir:** A estaciona; B chega depois e grava um payload ordenado que satisfaria A; B termina
+sem uma fence posterior; não chegam mais comandos; o payload continua apenas na lista não commitada e A só
+relê seu valor velho. Os callbacks/readbacks/fences efetivos do jogo podem impedir essa sequência; não foi
+reproduzida aqui, nem foi determinado se Ocarina usa essa combinação. Isso é lacuna de prova de progresso para
+uma combinação existente, não afirmação de deadlock no Fast padrão (payload sem ordenação pode ser imediato).
+
+**Antes de mexer em batching, tirar drains ou liberar presets L4:** teste integrado do producer/publicador real,
+sem mais entradas do guest, com split on/off, payload imediato/ordenado e fence antecipada/adiada. O requisito é
+permitir progresso do produtor e publicação na espera, preservando a ordem; polling, timeout ou mais threads por
+si só não criam a fence ausente. Não "consertar" seguindo com dependência falsa. Os testes de predicado e
+`ResumeReadyNativeChannels` (`tests/video_core/native_semaphore.cpp`) não exercitam essa cadeia de publicação.
+O acquire de syncpoint ainda só chama `ReleaseFences`, sem esperar a condição (`engines/puller.cpp:133-139`);
+continua pendência distinta já documentada, não resolvida pelo scheduler de semáforos.
+
+### A4 — Fronteiras de submissão e tempo do jogo ainda afetam semântica (alta para batching/Ocarina)
+
+**Verificado, pendência conhecida ainda presente:** toda submissão chama `CounterReset` de oclusão
+(`vk_scheduler.cpp:447-449`), e `ResetCounter` abandona a query e agenda zerar a acumulação
+(`vk_query_cache.cpp:197-208`). Assim, variar `Flush`/`Finish` não está demonstrado como neutro para o resultado
+que o guest observa. O T4.2 investiga uploads; não corrige esse contrato de query. O próprio `CloseCounter` já
+existe (`:212-214`), mas trocar uma chamada sem revisar retomada/acumulação/limites não constitui correção completa.
+
+Há ainda duas fontes reais de tempo: `GPU::GetTicks` usa `CoreTiming::GetGPUTicks` e o multiplicador de clock
+(`gpu.cpp:248-250`; `core_timing.cpp:240-244`), enquanto `GetGpuTime` retorna tempo global em nanossegundos
+(`nvhost_ctrl_gpu.cpp:421-424`). Queries podem amostrar `GetTicks` no callback de publicação
+(`query_cache.h:283-301`). `FrameStats` mede conclusão do `Composite` na CPU; não altera essas respostas ao guest.
+O consumidor de tempo que governa a resolução dinâmica de Ocarina continua não localizado por execução.
+
+**Critério:** testar reset guest → draws → submissão intermediária → draws → report, com resultado independente
+da partição e com query longa. Antes de atribuir ganho a batching ou de corrigir resolução dinâmica, identificar
+qual fonte o jogo lê, unidade e momento da amostra; conferir workload/resolução efetivos no A/B. Não trocar ticks
+do guest por FPS/FrameStats nem forçar resolução/tempo por nome de jogo. Esse requisito é localizado: não impede
+uma otimização que preserve exatamente as fronteiras e os valores observados.
+
+### A5 — Granularidade corrigida e diagnóstico não equivalem a coerência geral (alta para reduzir esperas)
+
+**Verificado, pendências conhecidas:** a aplicação/pop continua escrevendo downloads no guest
+(`buffer_cache.h:724-737`), e a leitura síncrona faz `Finish` seguido de leitura do staging sem `InvalidateStaging`
+(`:2259-2275`). O pop também lê o mapeamento sem invalidar (`:720-728`). A invalidação nova em `BlkcmpEnv`
+(`:2207`) só cobre o diagnóstico. Logo, 7.7 não foi resolvido para o caminho de produção. O inventário antigo que
+diz que o `blkcmp` também não invalida precisa ser lido como histórico, não estado atual.
+
+O1 é mitigação de grão; A (download antigo sobre escrita nova), M (aviso antes da conclusão da escrita), G
+residual e H1/H2/H3 continuam itens separados. Não atribuir sua resolução ao T4.1/T4.2 nem a "0 elegíveis" no
+diagnóstico. As estruturas `Transfer`/`Dependency`/`valid_until` do protótipo continuam em
+`tools/gpu-contract-harness/contracts.h:68-131`; não são uma API integrada dos caches de produção.
+
+**Antes de reduzir sincronização:** demonstrar a versão dos bytes no consumidor real, conclusão, invalidação
+necessária e publicação, incluindo CPU write pendente e remapeamento. Um bitmap lock-free "nunca escrito pela
+GPU" precisa cobrir todos os produtores relevantes e identidade de mapeamento, não só `MarkWrittenBuffer`.
+Isso é gate para #413/leituras exatas; não é motivo para bloquear o kernel, L4 descritiva ou otimização local de
+busca do pipeline. O item de integração de um consumidor real de `architecture-plan.md` 5.1 permanece necessário.
+
+### A6 — Reuso de views/descritivos ainda não autoriza pular preparação nem persistir recursos (alta para heap/sets)
+
+**Verificado:** o reuso de views valida canal, endereço/limite da tabela, geração e snapshot, ainda toca o LRU e
+prepara aliases (`texture_cache.h:2653-2699`). `PrepareImage` atualiza conteúdo/aliases e marca modificação
+(`:2580-2596`); até render targets sem mudança de binding são preparados (`:482-491`). O pipeline continua
+fazendo bindings, barreira pós-upload, preparação de RT e feedback loop (`vk_graphics_pipeline.cpp:988-1035`).
+Portanto "mesmo banco/TIC" não prova conteúdo pronto, nem que essas operações possam ser omitidas.
+
+O descriptor buffer atual já tem geração e `TouchFrame` para o uso da GPU: a alocação espera o tick do frame
+antes de reciclar (`vk_descriptor_buffer.cpp:82-108`), e o pipeline consulta a geração/toca o frame mesmo em
+reuso (`vk_graphics_pipeline.cpp:1058-1071`). Esse mecanismo não deve ser substituído por `frame_tick`, pelo
+snapshot de bytes ou pelo `LastUsageTick` de um buffer como se fossem o mesmo fato. A lacuna H2 do T4.2 já mostra
+por que "último uso" local não é automaticamente uma versão completa de todas as escritas.
+
+**Gate para sets persistentes/heap:** separar geração do objeto, versão/conteúdo, época de mapeamento e fence do
+último consumidor; manter recursos antigos vivos e fazer copy-on-write quando necessário. Casos: draw A em voo,
+slot/view/buffer substituído para B, alias escrito entre reusos, rescale, remap e layout/pipeline incompatível.
+Medir qual backend a máquina efetivamente usa (descriptor buffer, push ou set): otimizar só sets pode não atingir
+o gargalo da RTX. O plano já exige esses conceitos; falta o critério no consumidor real, não falta autorização
+para implementar um heap global antes de medi-lo.
+
+### A7 — L4 precisa respeitar fronteiras reais e o roteiro precisa de gates locais (média)
+
+**Verificado:** `SessionHeldWriteGrain` guarda um `static const` na primeira chamada
+(`core/gpu_dirty_memory_manager.h:114-116`); `SessionHeldWriteMerge` também é fixo por processo. `HighAccuracyPartsMask`
+é estático, enquanto o nível High é consultado dinamicamente (`accuracy_parts.h:23-33`). `GpuSplit::MaybeStart`
+checa o nível e pode parar/reiniciar (`gpu_split.cpp:69-104`); a devolução das macros já está implementada em
+`Stop(false)` e nos dois `LeaveFront` (`:114-151`; `maxwell_3d.cpp:820-832`; `kepler_compute.cpp:379-391`).
+
+Ler tudo "uma vez por partida" não preserva automaticamente essas duas fronteiras diferentes. Na L4, cada campo
+precisa declarar quando pode mudar, quais donos o recebem e se exige reiniciar processo, partida ou fronteira
+quiescente. Testar duas partidas no mesmo processo com configurações diferentes e a parada/retomada do split;
+não atualizar só a linha de log. Usar o estado atual `grain-4` padrão, não o antigo `experimental-4` opt-in, ao
+montar a identidade efetiva (o histórico de T4 descreve ambos os estados). A lista de referências a estudar
+inclui a devolução de macros (#438); comparar com a implementação já presente antes de portar de novo.
+
+**Furo de roteiro:** `future-optimizations-plan.md` 7 manda concluir "a correção dos contratos de coerência atuais"
+antes dos protótipos, sem limite explícito. A/M, 7.7, syncpoint, remap e apresentação abertos tornam isso uma
+dependência indefinida, enquanto `architecture-plan.md` 5.1 permite extensão e correções localizadas sem resolver
+tudo. Substituir essa leitura global pelos gates da tabela abaixo. Não afirmar que uma dependência foi satisfeita
+apenas porque os testes do modelo passaram; eles não instanciam o `DmaPusher`, os caches e o driver reais.
+
+## Ordem recomendada e critérios locais
+
+| Trabalho | Pode progredir com o estado atual? | Gate antes de aceitar/ativar |
+| --- | --- | --- |
+| Desenho/implementação isolada do kernel `WaitIfEqual64` | Sim, item de contrato próprio | A1, testes de ABI/espera e validação de boot; sem ports de shader em bloco |
+| Busca de pipeline uma vez, evitar operações sobre intervalos vazios | Sim, se o diff não mudar ordem/efeitos | Equivalência dos caminhos, saúde/workload do A/B (A2); medir o ganho local |
+| L4 mínima, preservando comportamento | Sim, sem anunciar garantias inexistentes | A3/A7: combinações suportadas e fronteiras reais; valor efetivo consumido pelo código |
+| Batching, menos submits/Finish, buffer de índices sem espera | Desenho e ensaio isolado | Progresso/publicação e queries (A3/A4), lifetime e H1/H2/H3 relevantes; A/B saudável |
+| Consulta de sujeira sem lock, fetch exato, reduzir drains | Desenho condicionado | Dono/resultado publicado, produtores/remap e versão real (A3/A5); não ler cache da frente após espera parcial |
+| Sets persistentes, heap bindless | Medição e protótipo limitado | A6 por backend, geração/lifetime/aliases e workload estável; não precisa resolver todo kernel |
+| Mais uma thread entre engine/rasterizador | Primeiro pacote na mesma thread, como já prevê o plano | Snapshot de registradores **e** memória por draw/dispatch; A2/A3/A5/A6 e ownership do `Composite` |
+
+Os problemas conhecidos mantêm seus itens próprios: o T4.2 não deve absorver este levantamento. Não ampliar o
+marco atual do `main` para toda a tabela. O `main` continua parado como combinado, aguardando a entrega/revisão
+do T4.2 e a validação Windows/build/A-B; esta auditoria documental não o libera nem altera padrões.
+
+## Validação e limites
+
+Leitura de código e comparação com `architecture-plan.md` 2/3/5.1/9/12, `gpu-contract-inventory.md` 2/7,
+`future-optimizations-plan.md` 1/5/7/9 e a revisão do T4.2. Foi consultada só a parte de arbitragem do diff externo
+referenciado em A1. Nenhum teste de runtime novo: não há correção implementada para verificar nesta entrega.
+A1/A2 e os mecanismos citados são verificáveis por leitura; os travamentos/efeitos em Ocarina permanecem hipóteses
+até os casos integrados e a execução do jogo. `git diff --check` é a checagem documental, não prova dos contratos.
