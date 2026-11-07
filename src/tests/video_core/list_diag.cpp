@@ -4798,6 +4798,17 @@ TEST_CASE("announce: off explicit, ignored variables and the usual silence", "[l
     ManualSessions::Begin(ResolveConfig(EnvOf({})));
     LogStartup();
     CHECK(g_captured_lines.empty()); // absent: no line at all
+    (void)EndSession(0);
+    g_captured_lines.clear();
+    g_captured_levels.clear();
+    // Explicitly off AND an auxiliary variable set: the off line and the warning, each at its own level.
+    ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "0"}, {"EDEN_LIST_DIAG_SAMPLE", "16"}})));
+    LogStartup();
+    REQUIRE(g_captured_lines.size() == 2);
+    CHECK(g_captured_levels[0] == Level::Info);
+    CHECK(g_captured_lines[0].find("desligado: EDEN_LIST_DIAG=0") != std::string::npos);
+    CHECK(g_captured_levels[1] == Level::Warning);
+    CHECK(g_captured_lines[1].find("EDEN_LIST_DIAG_SAMPLE") != std::string::npos);
 }
 
 TEST_CASE("announce: the line on says what was applied and where each value came from", "[list-diag][announce]") {

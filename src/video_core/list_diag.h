@@ -493,18 +493,21 @@ inline Announcement AnnounceConfig(const Config& config, u32 serial) {
         text += " -> diagnostico NAO ligado";
         return {{Level::Error, std::move(text)}};
     }
-    if (config.explicit_off) {
-        return {{Level::Info, "[ListDiag] desligado: EDEN_LIST_DIAG=0 (sessao " + std::to_string(serial) + ")"}};
-    }
     if (config.parts == 0) {
-        if (config.ignored.empty()) {
-            return {};
+        // Off, explicitly (=0) or by absence. The ignored auxiliary variables are warned about in both cases: an explicit off does
+        // not make a set EDEN_LIST_DIAG_* any less ignored.
+        Announcement out;
+        if (config.explicit_off) {
+            out.push_back({Level::Info, "[ListDiag] desligado: EDEN_LIST_DIAG=0 (sessao " + std::to_string(serial) + ")"});
         }
-        std::string text = "[ListDiag] variaveis ignoradas porque o diagnostico esta desligado:";
-        for (const std::string& name : config.ignored) {
-            text += " " + name;
+        if (!config.ignored.empty()) {
+            std::string text = "[ListDiag] variaveis ignoradas porque o diagnostico esta desligado:";
+            for (const std::string& name : config.ignored) {
+                text += " " + name;
+            }
+            out.push_back({Level::Warning, std::move(text)});
         }
-        return {{Level::Warning, std::move(text)}};
+        return out;
     }
     std::string text = "[ListDiag] ligado: sessao=" + std::to_string(serial) + " partes=" + PartsText(config.parts);
     if ((config.parts & PartList) != 0) {
