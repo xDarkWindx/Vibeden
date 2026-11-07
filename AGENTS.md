@@ -126,7 +126,8 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
   2. draws/s: ruído de ~1% no FE, até 16% no Bananza;
   3. FPS, p99 e 1% low, do CSV de quadros na mesma janela.
 - Uma rodada por configuração é triagem. Repita, alternando os braços, quando o resultado for inesperado ou decidir algo.
-- Até a validação da sessão por partida do diagnóstico, **reinicie o emulador entre rodadas com diagnóstico**.
+- O diagnóstico tem uma sessão por partida (validado em 2026-11-07): parar a emulação e carregar outra partida no mesmo
+  processo começa uma sessão nova, sem estado da anterior.
 - Confira a configuração de cada rodada pelas linhas que o log imprime (`held_write_grain = ...`, `[ListDiag] ligado`),
   não pelo nome do arquivo.
 

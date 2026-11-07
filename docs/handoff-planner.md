@@ -10,53 +10,42 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 ## 1. Estado
 
 - **Pronto e validado no Windows:**
-  - D1 (recorte de 2 KiB), T4.0, T4.1;
-  - grão segurado de 4 B como padrão (`bb19cfd`, `e35e4b6`), com `EDEN_DIRTY_GRAIN=64` para o legado;
-  - linha de início `held_write_grain` em `GPU::Start` (`12e25be`);
+  - D1, T4.0 e T4.1;
+  - grão segurado de 4 B como padrão (`bb19cfd`, `e35e4b6`), `EDEN_DIRTY_GRAIN=64` para o legado;
+  - linha de início `held_write_grain` (`12e25be`);
   - FrameStats (`9554617`, `534c146`);
+  - confiabilidade do diagnóstico (`list-diag-design.md` 12: `3eee4d4`..`733ee48`, ajustes `5fa361d`, `60691bb`,
+    `328f3f5`), validada no lote 2 (seção 3);
   - `tools/windows/vibeden.ps1`.
-- **Implementado, falta o build do usuário (lote 2):** confiabilidade do diagnóstico, `list-diag-design.md` 12:
-  - commits `3eee4d4`, `6bd0165`, `a771d25`, `dfa119b`, `733ee48`;
-  - ajustes do revisor em `5fa361d`, `60691bb`, `328f3f5`.
-  Harness: 126 casos (123 passam, 3 `[!shouldfail]`) nos 10 `run`, reproduzido pelo planejador. Revisor: aprovado
-  depois dos três ajustes.
-- **Próximo passo:** o usuário roda o lote 2 (seção 3) e o planejador analisa.
+- **Pendente:** a extração do fluxo do `blkcmp` (codador).
+- **Próximo passo:** escolher o próximo item da seção 4.
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este arquivo; para o lote 2, `docs/list-diag-design.md` 12.5 (o que foi implementado e os desvios S4/V5).
+`AGENTS.md`; este arquivo; a linha da tarefa em `AGENTS.md` 9.
 
-## 3. Em curso
+## 3. Lote 2: validado (2026-11-07, usuário; build `80a3076`; FE)
 
-**Lote 2 (usuário):** build do `dev`; partidas no FE, fechando pelo menu:
-- `diag`: uma linha `[ListDiag] ligado` em Info e, no fim, `resumo exato (quiescente)`;
-- `diagbad` (`EDEN_LIST_DIAG=pop,bogus`): uma linha de erro em Error e o diagnóstico inteiro desligado;
-- `blkcmp`: carregar o FE, fechar só o jogo, carregar de novo e fechar tudo. Esperado: sessões 1 e 2, cada uma com o
-  próprio resumo.
-
-Se o `blkcmp` passar, sai do `AGENTS.md` 7 a regra de reiniciar o emulador entre rodadas com diagnóstico.
-
-**Resultado parcial (2026-11-07, usuário; build `80a3076`; FE):**
-- `diag`: `[ListDiag] ligado: sessao=1 partes=pop,blk` em Info, logo depois da linha `held_write_grain`, e
-  `sessao 1: resumo exato (quiescente)` no fim;
-- `diagbad`: `[ListDiag] ERRO de configuracao (sessao 1): ... nome desconhecido 'bogus' ... -> diagnostico NAO ligado`
-  em Error, e nenhuma outra linha `[ListDiag]`;
-- `blkcmp`: uma sessão só, com resumo exato e conservação fechada. **O roteiro de duas partidas no mesmo processo não
-  foi feito** (há um `Load` só no log); falta repetir.
-- O título do FE saiu certo (`Loading Fire Emblem: Fortune's Weave`): o usuário passou a carregar o jogo de outro jeito.
-
-**Codador:** parado. Pendente dele, como commit próprio: a extração do fluxo do `blkcmp` (`list_diag/blkcmp_flow.h`,
-`list-diag-design.md` 12.3, 12.4 passo 3 e 12.5).
+- `diag`: `[ListDiag] ligado: sessao=1 partes=pop,blk` em Info, depois da linha `held_write_grain`; no fim,
+  `sessao 1: resumo exato (quiescente)`.
+- `diagbad`: `[ListDiag] ERRO de configuracao (sessao 1): ... nome desconhecido 'bogus' ... -> diagnostico NAO ligado` em
+  Error; nenhuma outra linha `[ListDiag]`.
+- `blkcmp` em duas partidas no mesmo processo:
+  - sessões 1 e 2, cada uma com a própria linha `ligado`, o próprio CSV de quadros (`_s1`, `_s2`) e
+    `resumo exato (quiescente)`;
+  - conservação com resíduo 0 nas duas;
+  - a sessão 2 começa com os contadores do zero (`notice_applied=695` no primeiro relatório), sem herdar os da 1.
+- Consequência: saiu do `AGENTS.md` 7 a regra de reiniciar o emulador entre rodadas com diagnóstico.
 
 ## 4. Próximos passos, em ordem
 
-1. Analisar o lote 2. Pronto quando os três roteiros mostrarem o esperado.
-2. Extração do fluxo do `blkcmp` (codador, classe localizada).
-3. Teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset).
-4. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
-5. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
-6. Itens de contrato abertos (seção 7): 7.5 (oclusão), A (download antigo sobre escrita mais nova), 7.7.
-7. Opcional, a pedido do usuário: Ocarina of Time (`WaitIfEqual64`, classe de contrato).
+1. Extração do fluxo do `blkcmp` (`list_diag/blkcmp_flow.h`, `list-diag-design.md` 12.3, 12.4 passo 3, 12.5), pelo
+   codador, classe localizada.
+2. Teste de integração do rastreador com a reordenação (`MarkUsage` → `CanReorderUpload` → submissão → reset).
+3. L4 mínima (`architecture-plan.md` 5.1), começando por `held_write_grain`.
+4. Desempenho do FE: o limite é a thread de trás (seção 6). Candidatos em `future-optimizations-plan.md` 9 (Lichii #412).
+5. Itens de contrato abertos (seção 7): 7.5 (oclusão), A (download antigo sobre escrita mais nova), 7.7.
+6. Opcional, a pedido do usuário: Ocarina of Time (`WaitIfEqual64`, classe de contrato).
 
 ## 5. Decisões vigentes
 
