@@ -1683,3 +1683,26 @@ custo só em M2 aponta a barreira de começo (alternativa: `TRANSFER` no destino
   marcados no quadro?
 
 **Não faz (inalterado):** mudar o contrato do `UsageTracker` (9.1); desligar a reordenação; consertar a corrida de `Composite`/scheduler, 7.5, A ou M.
+
+#### 11.5.10 Conferência do planejador (sobre `dc8e693`, antes do revisor)
+
+**Conferido no código (bate com o desenho):**
+- só dois chamadores gravam no `upload_cmdbuf`: o ramo reordenado de `CopyBuffer` (`vk_buffer_cache.cpp:520`) e o próprio
+  `SubmitExecution` (`vk_scheduler.cpp:390`). A barreira levada pela primeira cópia reordenada fica, portanto, no começo dele;
+- o `SubmitExecution` vem dos dois `Flush` (`vk_scheduler.cpp:63`, `:73`), que também são chamados pelo `Composite`;
+- M1 entra depois do `RecordCopy` nas duas sequências do header. A permissão (`CanReorder`) continua calculada antes.
+
+**Pontos para o revisor decidir:**
+1. **O `UploadBeginGate` depende de uma só thread gravando.** `Claim` roda na thread que grava, e `NextSubmission` no
+   `SubmitExecution`, que pode vir do `Flush` do `Composite`, cuja thread é a premissa aberta (10.5.13, decisão 1). Se as
+   duas intercalarem, a barreira de começo pode faltar **em silêncio** numa submissão, contra `AGENTS.md` 5.1.
+   Alternativa mais robusta, sem rearme cruzado: o gate guarda o tick da última submissão que recebeu a barreira, e
+   `Claim(CurrentTick())` devolve verdadeiro quando o tick mudou. O `CurrentTick()` já é lido pela thread que grava (o
+   `MarkUsage` o usa). Com isso, `NextSubmission` sai e a mutação `gate-not-rearmed` deixa de fazer sentido.
+2. **O resíduo de 11.5.1** (escritas de sombreador de submissões anteriores protegidas só pela marca e pelo `IsFree`) vira item
+   aberto no handoff do planejador. Ele não é coberto por M2, porque a origem da barreira é só `TRANSFER`.
+3. **O risco principal de M1 não tem contador próprio:** a cópia que deixa o `upload_cmdbuf` e quebra a passada de renderização.
+   A linha `Upload reordering` já separa o efeito (`UploadCmdbuf` contra `InOrderUpload`, chamadas e bytes), e isso basta
+   para ver o deslocamento no A/B. Se o revisor quiser atribuir quebras de passada, é um contador a mais, sob `Enabled()`.
+4. **A/B:** o desenho propõe quatro rodadas alternadas por jogo. O `AGENTS.md` 7 trata uma por braço como triagem. Proposta:
+   uma por braço, e alternar só se o resultado for inesperado ou passar do ruído, como no T4.2.

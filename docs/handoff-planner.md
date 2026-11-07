@@ -55,7 +55,9 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
   5594 asserções, igual à nuvem na ordem declarada. Revisor aprovou (10.7, 10.9), A/B sem regressão demonstrada, produção
   compilada no MSVC. O `main` avançou até o `dev`, sem merge.
 - **Em curso: T4.3, conserto de H1/H2a/H2b/H3.** Pedido de desenho ao codador em `t4-coherence-fix-plan.md` 11.
-- **Próximo passo:** desenho do codador → revisor → código → revisor → A/B no FE e no Bananza. (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Desenho do T4.3 entregue** (`ce7277d`, `dc8e693`; 11.5): M1 (toda escrita de upload marca o destino, depois da permissão) e M2
+  (barreira `TRANSFER` → `TRANSFER` no começo do `upload_cmdbuf`). Conferência do planejador e quatro pontos em 11.5.10.
+- **Próximo passo:** revisor → código → revisor → A/B no FE e no Bananza. (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
@@ -115,6 +117,8 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 | Estudo Lichii/Ocarina: mecanismos de boot, MME, task/mesh, gráficos e desempenho comparados com código local; sem port | kernel/MME em itens próprios; task/mesh precisa de desenho estrutural; otimizações conforme critérios locais. Não importar agregadores nem ganhos relatados | `ocarina-lichii-adaptation-study.md` |
 | Auditoria código/plano para Ocarina e desempenho: ABI de `WaitIfEqual64`, falhas apagadas/métricas de tentativas, progresso dos canais estacionados, queries, coerência, lifetime de descritores e fronteiras L4 | critérios locais antes dos respectivos itens; o travamento de publicação é hipótese sem reprodução. Não ampliar o marco atual nem bloquear otimizações locais por todos os problemas | `implementation-plan-audit.md` A1–A7 e tabela de sequência |
 | `Composite` fora da thread que grava (ação de syncpoint; `native_video_decoder.cpp:129`, `cdma_pusher.cpp:111`): `Flush` sem trava e `TickFrame` intercalando com a gravação | hipótese, a verificar por leitura | `t4-coherence-fix-plan.md` 10.5.12 |
+| Resíduo do T4.3: escritas de sombreador (storage) de submissões anteriores protegidas só pela marca e pelo `IsFree`, sem dependência de memória | hipótese declarada; fora de M1/M2 | `t4-coherence-fix-plan.md` 11.5.1 |
+| H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
 | H1, H2a, H2b, H3: escritas sobre os mesmos bytes sem dependência entre o `upload_cmdbuf` e o cmdbuf principal, entre submissões e entre uploads reordenados; se o T4.1 aumentou a exposição | hipóteses; o T4.2 decide | `t4-coherence-fix-plan.md` 10.3 |
 | 7.5: contador de oclusão zerado a cada submissão (o Frizti tem `e44ee5c7`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (o Lichii tem `f06e901a`) | contrato | `t4-coherence-fix-plan.md` 2 |
