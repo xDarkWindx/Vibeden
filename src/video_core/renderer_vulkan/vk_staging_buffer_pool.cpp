@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <utility>
+#include <stdexcept>
 #include <vector>
 
 #include <fmt/ranges.h>
@@ -15,6 +16,8 @@
 #include "common/bit_util.h"
 #include "common/common_types.h"
 #include "common/literals.h"
+#include "common/logging.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -131,12 +134,33 @@ VideoCommon::ListDiag::StagingState StagingBufferPool::Coherence(const StagingBu
 }
 
 void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
+    namespace Stats = VideoCommon::BackStats;
+    const u64 search_start = Stats::Enabled() ? Stats::Stamp() : 0;
     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
     const auto it = std::find_if(entries.begin(), entries.end(),
                                  [&ref](const StagingBuffer& entry) { return entry.index == ref.index; });
-    if (it != entries.end()) {
-        it->buffer.Invalidate(); // does nothing for coherent memory
+    if (search_start != 0) {
+        Stats::Add(Stats::shared.download_search_ticks, Stats::Stamp() - search_start);
+        Stats::Add(Stats::shared.download_search_calls, 1);
+        Stats::Add(Stats::shared.download_search_probes,
+                   static_cast<u64>(std::distance(entries.begin(), it)) + (it != entries.end()));
     }
+    ASSERT_MSG(it != entries.end(), "Download staging allocation not found");
+    if (it == entries.end()) {
+        throw std::runtime_error("Download staging allocation not found");
+    }
+    if (ref.usage == MemoryUsage::Download) {
+        const bool coherent = it->buffer.IsHostCoherent();
+        if (!download_coherence_logged.load(std::memory_order_relaxed) &&
+            !download_coherence_logged.exchange(true, std::memory_order_relaxed)) {
+            LOG_INFO(Render_Vulkan, "download staging: host-coherent={} (memory type {})",
+                     coherent ? "sim" : "não", it->buffer.Location().memory_type);
+        }
+        if (!coherent && VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_invalidations, 1);
+        }
+    }
+    it->buffer.Invalidate(); // does nothing for coherent memory
 }
 
 void StagingBufferPool::TickFrame() {

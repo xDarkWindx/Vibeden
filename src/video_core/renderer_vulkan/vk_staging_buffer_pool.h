@@ -7,6 +7,7 @@
 #pragma once
 
 #include <climits>
+#include <atomic>
 #include <vector>
 
 #include "common/common_types.h"
@@ -46,7 +47,8 @@ public:
     /// Three states (VideoCommon::ListDiag::StagingState): coherent, not coherent (the caller then invalidates), or NotFound
     /// (no entry for the ref: nothing shows that the mapped span is valid, so the caller must not read it).
     [[nodiscard]] VideoCommon::ListDiag::StagingState Coherence(const StagingBufferRef& ref);
-    void Invalidate(const StagingBufferRef& ref); // only meaningful after Coherence() == NonCoherent
+    // Requires GPU completion; coherent allocations are a no-op.
+    void Invalidate(const StagingBufferRef& ref);
 
     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
         return *stream_buffer;
@@ -134,6 +136,7 @@ private:
     size_t current_delete_level = 0;
     u64 buffer_index = 0;
     u64 unique_ids{};
+    std::atomic<bool> download_coherence_logged{}; // Pool lifetime is one emulation session.
 };
 
 } // namespace Vulkan

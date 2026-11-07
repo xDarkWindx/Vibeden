@@ -81,6 +81,8 @@ public:
 
     StagingBufferMap DownloadStagingBuffer(size_t size, bool deferred = false);
 
+    void InvalidateStaging(const StagingBufferMap&) {}
+
     void FreeDeferredStagingBuffer(StagingBufferMap& buffer);
 
     u64 GetDeviceLocalMemory() const {

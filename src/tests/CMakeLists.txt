@@ -41,6 +41,7 @@ add_executable(tests
     video_core/pending_download.cpp
     video_core/memory_tracker.cpp
     video_core/list_diag.cpp
+    video_core/download_staging.cpp
     video_core/frame_stats.cpp
     video_core/upload_reorder.cpp
     input_common/calibration_configuration_job.cpp

@@ -19,6 +19,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/query_cache/query_cache.h"
+#include "video_core/download_staging.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -883,6 +884,10 @@ public:
         pending_flush_sets.emplace_back(std::move(pending_flush_queries));
     }
 
+    void InvalidateStaging(const StagingBufferRef& ref) {
+        staging_pool.Invalidate(ref);
+    }
+
     void PopUnsyncedQueries() override {
         StagingBufferRef staging_ref;
         std::vector<size_t> flushed_queries;
@@ -894,11 +899,13 @@ public:
             pending_flush_sets.pop_front();
         }
 
+        // Pop is invoked after the query fence completes.
+        const auto download_span = VideoCommon::ReadDownload(*this, staging_ref, [] {});
         size_t offset_base = staging_ref.offset;
         for (auto q : flushed_queries) {
             auto* query = GetQuery(q);
             u32 result = 0;
-            std::memcpy(&result, staging_ref.mapped_span.data() + offset_base, sizeof(u32));
+            std::memcpy(&result, download_span.data() + offset_base, sizeof(u32));
             query->value = static_cast<u64>(result);
             query->flags |= VideoCommon::QueryFlagBits::IsFinalValueSynced;
             offset_base += TFBQueryBank::QUERY_SIZE;

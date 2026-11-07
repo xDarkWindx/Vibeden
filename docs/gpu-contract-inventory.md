@@ -758,6 +758,37 @@ muda a prioridade e vira achado próprio.
 **Não fazer:** mexer nas preferências de alocação (`vulkan_memory_allocator.cpp:96-99`, `:289-293`), na ordem dos
 downloads ou no problema A (download antigo sobre escrita nova), que é contrato à parte.
 
+#### 7.7.2 Implementação do lote 3 (codador, 2026-11-07)
+
+- `ReadDownload` (`video_core/download_staging.h`) executa esperar → invalidar → devolver span.
+  Buffers síncronos e três caminhos síncronos de textura usam a espera `Finish` existente.
+  Pops de buffers, texturas (inclusive `DownloadImageIntoBuffer`) e queries TFB invalidam após a fence
+  externa (`fence_manager.h`, `TryReleasePendingFences`/`FenceReleaseThread`). Texturas invalidam uma
+  vez por staging, antes de qualquer swizzle/escrita no guest. O `blkcmp` já invalidava; apresentação,
+  captura e frame generation mantêm suas invalidações existentes. OpenGL usa operação vazia.
+- O pool, pertencente ao rasterizador de uma sessão, registra a primeira invalidação de download em
+  nível Info, com coerência e `Location().memory_type`. A guarda atômica evita corrida entre pops e
+  downloads síncronos. Ref ausente não pode continuar com bytes sem validade: assert/erro explícito.
+- Busca mantida: linear **na classe de tamanho e uso**, até achar o índice (1..N comparações por chamada).
+  Com estatística ligada, `Download staging:` mede chamadas/s, sondagens/chamada, µs/chamada e µs/s,
+  além das invalidações não coerentes/s. O tempo mede só a busca (inclui dois stamps, exclui VMA/log).
+  Desligada: ficam a busca, teste de coerência, leitura da guarda da linha Info e `Invalidate` (vazio
+  se coerente); sem stamps ou incrementos de contadores. Não se afirma custo zero.
+- **Medido só na nuvem, sintético:** GCC 14.2 `-O2`, `find_if` sobre entradas de 88 B, acerto na última,
+  3 rodadas de 1 milhão: N=1, 1,47–1,98 ns; N=16, 5,87–7,47 ns; N=64, 20,60–37,26 ns;
+  N=256, 117,24–119,55 ns/chamada. Variação entre min/max, sem subtrair overhead do loop.
+  Projetando **somente** os 62 downloads/s de handles do FE: respectivamente 0,091–0,123;
+  0,364–0,463; 1,277–2,310; 7,269–7,412 µs/s. Não é medição do FE, nem do tamanho real do pool;
+  faltam os downloads adiados. O log do Windows deve fornecer esses valores reais antes de decidir
+  trocar a busca por outra estrutura; nenhum ponteiro para elemento de vetor foi retido.
+- **Verificado:** FrameStats `-O2`, TSan, ASan+UBSan: **31 casos / 301 asserções em cada execução**
+  (29 anteriores + 2 de download). Mutação temporária removendo `InvalidateStaging` do helper:
+  **2/2 casos derrubados por REQUIRE**, 2 asserções falhas; controles antes/depois: **2 casos / 6
+  asserções**, saída 0. Mutação desfeita. O runtime falso cobre a receita real, não a gravação Vulkan.
+- **Pendente:** primeira compilação dos templates `buffer_cache.h`, `texture_cache.h`, dos `vk_*`
+  alterados, `gl_texture_cache.h` e `back_thread_stats.cpp` no build do usuário; log FE/Pokopia com
+  tipo de memória, custo real do pool e A/B de triagem FE. A nuvem não roda os jogos.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

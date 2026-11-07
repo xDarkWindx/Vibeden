@@ -170,6 +170,8 @@ struct InvalidationCounters {
 
 /// Written by other threads (worker, guest CPU threads, the split's front).
 struct Shared {
+    std::atomic<u64> download_search_calls{}, download_search_probes{}, download_search_ticks{};
+    std::atomic<u64> download_invalidations{}; ///< Non-coherent completed staging reads.
     std::atomic<u64> frame{}; ///< TickFrame count of the draw thread
     std::atomic<u64> composite{}; ///< RendererVulkan::Composite (may run on a syncpoint action)
     std::atomic<u64> clear{};

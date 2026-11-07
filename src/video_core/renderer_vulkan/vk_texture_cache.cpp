@@ -989,6 +989,10 @@ StagingBufferRef TextureCacheRuntime::DownloadStagingBuffer(size_t size, bool de
     return staging_buffer_pool.Request(size, MemoryUsage::Download, deferred);
 }
 
+void TextureCacheRuntime::InvalidateStaging(const StagingBufferRef& ref) {
+    staging_buffer_pool.Invalidate(ref);
+}
+
 void TextureCacheRuntime::FreeDeferredStagingBuffer(StagingBufferRef& ref) {
     staging_buffer_pool.FreeDeferred(ref);
 }

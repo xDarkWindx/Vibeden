@@ -19,6 +19,7 @@
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/download_staging.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -146,8 +147,8 @@ void TextureCache<P>::RunGarbageCollector() {
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             const auto copies = FullDownloadCopies(image.info);
             image.DownloadMemory(map, copies);
-            runtime.Finish();
-            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span, swizzle_data_buffer);
+            const auto download_span = ReadDownload(runtime, map, [&] { runtime.Finish(); });
+            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
         }
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
@@ -652,8 +653,8 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
         const auto copies = FullDownloadCopies(image.info);
         image.DownloadMemory(map, copies);
-        runtime.Finish();
-        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+        const auto download_span = ReadDownload(runtime, map, [&] { runtime.Finish(); });
+        SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
                      swizzle_data_buffer);
     }
 }
@@ -947,6 +948,10 @@ void TextureCache<P>::PopAsyncFlushes() {
             return;
         }
         auto download_map = std::move(async_buffers.front());
+        // The fence has completed; invalidate once per staging, including buffer downloads.
+        for (auto& download_buffer : download_map) {
+            ReadDownload(runtime, download_buffer, [] {});
+        }
         for (size_t i = download_ids.size(); i > 0; i--) {
             auto& download_info = download_ids[i - 1];
             auto& download_buffer = download_map[download_info.async_buffer_id];
@@ -995,9 +1000,9 @@ void TextureCache<P>::PopAsyncFlushes() {
             download_map.offset += image.unswizzled_size_bytes;
         }
         // Wait for downloads to finish
-        runtime.Finish();
+        std::span<u8> download_span = ReadDownload(
+            runtime, download_map, [&] { runtime.Finish(); });
         download_map.offset = original_offset;
-        std::span<u8> download_span = download_map.mapped_span;
         for (const PendingDownload& download_info : download_ids) {
             if (!download_info.is_swizzle) {
                 continue;

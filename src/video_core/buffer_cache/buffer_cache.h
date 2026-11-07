@@ -21,6 +21,7 @@
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/upload_reorder_flow.h"
@@ -720,7 +721,8 @@ void BufferCache<P>::PopAsyncBuffers() {
     }
     auto& downloads = pending_downloads.front();
     auto& async_buffer = async_buffers.front();
-    u8* base = async_buffer->mapped_span.data();
+    // The fence manager calls PopAsyncBuffers only after completion.
+    u8* base = VideoCommon::ReadDownload(runtime, *async_buffer, [] {}).data();
     const size_t base_offset = async_buffer->offset;
     for (const auto& copy : downloads) {
         const DAddr device_addr = static_cast<DAddr>(copy.src_offset);
@@ -2295,7 +2297,6 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
 
     if constexpr (USE_MEMORY_MAPS) {
         auto download_staging = runtime.DownloadStagingBuffer(total_size_bytes);
-        const u8* const mapped_memory = download_staging.mapped_span.data();
         const std::span<BufferCopy> copies_span(copies.data(), copies.data() + copies.size());
         for (BufferCopy& copy : copies) {
             // Modify copies to have the staging offset in mind
@@ -2303,7 +2304,8 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
             buffer.MarkUsage(copy.src_offset, copy.size);
         }
         runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
-        runtime.Finish();
+        const u8* const mapped_memory = VideoCommon::ReadDownload(
+            runtime, download_staging, [&] { runtime.Finish(); }).data();
         for (const BufferCopy& copy : copies) {
             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
             // Undo the modified offset

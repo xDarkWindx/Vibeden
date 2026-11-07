@@ -24,7 +24,7 @@ mkdir -p "$out"
 
 CXX=${CXX:-g++}
 common="-std=c++20 -Wall -Wextra -Werror -pthread -I $here/../../src"
-src="$here/../../src/tests/video_core/frame_stats.cpp"
+src="$here/../../src/tests/video_core/frame_stats.cpp $here/../../src/tests/video_core/download_staging.cpp"
 libs="-lCatch2Main -lCatch2"
 
 build_run() {
