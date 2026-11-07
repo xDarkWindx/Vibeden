@@ -421,3 +421,23 @@ com `tests.exe [upload-reorder]` do usuário (65 casos, 60+5, 5594 asserções e
 FE válido (`351b775` contra `1a71222`, −0,26% por draw, resolução declarada ~2%). Esses logs não foram
 reanalisados nesta revisão de desenho. O avanço já registrado de `main` pertence ao marco T4.2; esta sessão
 não moveu esse branch nem aprovou o marco de implementação/custo do T4.3.
+
+## 6. Sugestão de codador depois da revisão (2026-11-07)
+
+O usuário pediu guardar a pesquisa de benchmarks e sugerir modelo/esforço de implementação conforme a
+dificuldade que resta no desenho revisado. Configuração informada: Sonnet 5.5 medium para codar, Opus 5.5
+high para planejar, Sol 6.1 high para revisar; usa assinaturas. É relato operacional, não atribuição de autoria
+nem evidência medida por commit. O usuário autorizou a exceção documental à regra de nomes de modelos.
+
+Registro datado, fontes, limites e critérios em `docs/model-selection.md`; `AGENTS.md` 2/9 e o template de
+handoff encaminham para ele. O revisor inclui a indicação ao aprovar o desenho; o planejador a leva ao prompt.
+Sem troca automática, nova aprovação, mudança dos critérios de qualidade ou delegação entre modelos.
+
+Para T4.3, acrescentada a sugestão em 11.5.11: Sonnet 5.5 high temporariamente, preservando o fluxo existente,
+por integração do gate no worker, lifetime e sensibilidade dos testes; Sol high/Standard como alternativa
+de cota. A recomendação anterior de Sol foi contextualizada, não apresentada como medição local. Não foi
+demonstrado que medium causou as correções anteriores, nem que high as evitaria. Medium continua o padrão
+informado para trabalhos mais diretos; nenhuma configuração foi alterada.
+
+Só documentação; `git diff --check` passou. Pesquisa externa guardada como snapshot de 2026-11-07, sem executar
+benchmark próprio, harness, build ou código do projeto nesta entrega. `main` não foi movido.

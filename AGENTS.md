@@ -25,6 +25,12 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 O usuário leva as mensagens. A passagem entre agentes é o maior custo: quem implementa também verifica, e o revisor recebe
 a entrega completa.
 
+Ao concluir a revisão de um desenho, o revisor recomenda **modelo e esforço para implementar**, ou manter o padrão
+do usuário, com motivo concreto e condição para escalar. O planejador leva essa indicação ao prompt do codador.
+É recomendação, sem troca automática, novo gate ou alteração das exigências de revisão/teste. Configuração informada
+pelo usuário, benchmarks datados e critérios em `docs/model-selection.md`; avaliar a dificuldade que resta depois
+do desenho, não só a classe ou o tamanho do diff.
+
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
 falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima.
 
@@ -53,7 +59,9 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 - Não abrir pull request sem o usuário pedir.
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
-- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código.
+- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código,
+  salvo na documentação de **escolha de modelo/esforço**, autorizada pelo usuário em 2026-11-07; essa referência
+  operacional não é atribuição de autoria. Fora desse contexto, a regra permanece.
 - Preservar CRLF nos arquivos que o usam (por exemplo `src/video_core/texture_cache/texture_cache.h`).
 - O histórico veio do eden-fefw (arquivado): os SHAs citados nos docs existem aqui.
 
@@ -181,6 +189,7 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
 | Histórico de uma decisão | `docs/history/` (planner, coder, coder-t1-t3), só quando a dúvida pedir |
+| Escolher modelo/esforço para implementar um desenho revisto | `docs/model-selection.md` e a recomendação na revisão do item |
 
 ## 10. Handoff
 

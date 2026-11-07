@@ -37,6 +37,9 @@ passo. Nada além do necessário.
 O que foi pedido a quem (codador, revisor, usuário), em que estado está e o que se espera de volta. Inclua o prompt
 mandado, ou aponte para ele.
 
+Se o desenho já foi revisado, apontar a **sugestão de modelo/esforço para implementação**, com motivo e condição
+para escalar (`model-selection.md`); o planejador a inclui no prompt. Não é novo gate nem troca automática.
+
 ## 5. Próximos passos, em ordem
 
 1. Passo, quem faz, critério de pronto.

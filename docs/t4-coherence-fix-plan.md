@@ -1716,6 +1716,16 @@ As decisões desta seção prevalecem sobre as alternativas e as afirmações am
 memória/ordem dos uploads (`architecture-plan.md` 2.2, consumidor C16 do inventário), com a sincronização da
 fila Vulkan; não é uma correção geral de todos os produtores de buffers.
 
+**Sugestão de codador (acréscimo autorizado pelo usuário, 2026-11-07):** manter o fluxo Claude Code e subir
+temporariamente de **Sonnet 5.5 medium para high** nesta implementação. O desenho já decide M1/M2, mas ainda
+há integração do gate com o cmdbuf real do worker, capturas/lifetime, associação de tick e testes/mutações que
+precisam distinguir mecanismos independentes. São riscos concretos de erro silencioso; a sugestão não decorre
+apenas da classe "contrato". **Alternativa de cota:** GPT-6.1 Sol high em velocidade Standard, conforme a pesquisa
+guardada em `model-selection.md`. **Escalar:** se uma contradição exigir alterar o desenho ou persistir falha
+sem causa, voltar ao planejador/revisor; Opus 5.5 high pode apoiar essa investigação. Isso não atribui os erros
+anteriores a medium, não impõe troca e não altera o aceite; o usuário continua escolhendo. Sonnet medium
+permanece como seu padrão para outras implementações mais diretas.
+
 **Decisões dos quatro pontos do planejador (11.5.10):**
 
 1. **Retirar o rearme do produtor e manter o gate junto ao command buffer, no worker.** Aceita a preocupação;
