@@ -27,6 +27,11 @@ jobs:
     env:
       CCACHE_MAXSIZE: 2G
     steps:
+      # The Arch container image ships without git; actions/checkout then falls back to a REST tarball with no .git, which breaks the
+      # steps below that run git. Install it first (the later full pacman -Syu step keeps it, `git` is in its list).
+      - name: Install Git
+        run: pacman -Syu --noconfirm --needed git
+
       - uses: actions/checkout@v4
 
       - name: Trust the checkout
