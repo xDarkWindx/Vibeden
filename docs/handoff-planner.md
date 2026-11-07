@@ -46,7 +46,10 @@ Estado atual e ponteiros. O histórico completo (rodadas, revisões, prompts, An
 - **A/B do custo, tentativa 2: válida** (`351b775` contra `1a71222`, FE, uma rodada por braço): 10,985 contra 10,957 µs/draw
   (−0,26%), draws/s +0,37%. Não foi demonstrada regressão na janela, com resolução de ~2% (`history/planner-2026-11.md`, antes da
   seção 5).
-- **Próximo passo:** revisor confere R1–R3 → `tests.exe [upload-reorder]` no Windows; em paralelo, build e A/B (`351b775` contra o `dev` com o T4.2; 10.5.13,
+- **Revisor aprovou R1–R3** (10.9, `afeca6e`). Os cinco arquivos de produção já compilaram no MSVC: o `Main` do A/B (`1a71222`)
+  foi compilado e rodou o FE.
+- **Próximo passo:** `tests.exe "[upload-reorder]"` no Windows (65 casos, 5 falhas esperadas). Com isso o marco do T4.2 fecha e o
+  `main` avança até o `dev`. Depois: o conserto de H1/H2/H3 (desenho próprio, antes da L4). (`351b775` contra o `dev` com o T4.2; 10.5.13,
   decisão 2). Esse é o marco que libera o `main`. Investigar à parte o ownership de `Composite`/scheduler; a variante de H2a na mesma submissão continua
   hipótese, não retirada nem reproduzida. O T4.2 não resolve essa possível corrida nem H1/H2/H3.
 
