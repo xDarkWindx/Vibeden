@@ -166,6 +166,17 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
     exclusão". Tentar várias vezes e falhar o teste se uma der certo;
   - `"wbx"` no MSVC é hipótese. A alternativa certa é `_wsopen_s` com `_O_CREAT|_O_EXCL`; decidir antes do código;
   - (g): o planejador prefere pré-alocar o primeiro bloco no `BeginSession`.
+- **Revisor (2.ª revisão): mudanças pontuais.**
+  - C3 não impede que uma chamada atrasada de A entre em B;
+  - presença de `# fim` não prova fechamento bem-sucedido: só `csv=OK` depois do `fclose`;
+  - duração zero também no 1% low;
+  - T16 com mutex instrumentado em vez de `try_lock` repetido;
+  - `_wfopen(..., L"wbx")` aprovado (documentado pela Microsoft);
+  - pré-alocar o primeiro bloco no `BeginSession` aprovado.
+  **Proposta do planejador para C3:** a sessão pertence à instância de `Tegra::GPU`, que é criada por jogo
+  (`core.cpp:310`) e destruída depois do encerramento (`core.cpp:458`). Uma chamada do renderer de A só alcança o
+  objeto de A, então a identidade vem da construção, sem token. Uma chamada depois do `EndSession` de A é rejeitada e
+  contada.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
