@@ -1,5 +1,11 @@
 # Desenho da etapa 3: B-split redesenhado contra heap bindless (Fortune's Weave)
 
+**Estado (2026-11-07, planejador).** Desenho do eden-fefw (release 1.12), revisado duas vezes e parado: nenhum
+portão da seção 7 rodou, o desenho do allocator de C0 não foi escrito e nada foi implementado. Os números são de antes
+do Vibeden; o ponto de medida atual é o do `AGENTS.md` 7 (FE parado ~25 s depois do save). Antes de retomar: refazer
+G1-G4 com `EDEN_BACK_THREAD_STATS=1` na árvore atual e conferir as condições de `docs/future-optimizations-plan.md`
+5-7 e a tabela de critérios de `docs/implementation-plan-audit.md`.
+
 Escrito em 2026-11-04 sobre o `main` em `740b932003` (release 1.12). Para revisão antes de qualquer código.
 **Revisão 2:** incorpora a revisão adversarial (seção 10); as seções 2-8 foram corrigidas no lugar. Números
 das rodadas 1-14 de `docs/back-thread-split-plan.md` (seções 3.7-3.22), na praça da cidade, RTX 5060 Ti, 1x.

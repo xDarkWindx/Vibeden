@@ -338,6 +338,10 @@ da seção 0 sempre para depois.
 **O marco:** um agente consegue reproduzir o defeito, consultar as políticas efetivas, fazer uma investigação curta e
 localizar a mudança num contrato ou num handler, sem precisar conhecer todos os caches.
 
+**Estado (2026-11-07):** passo 1 concluído (grão de 4 B padrão); passo 2 com a onda 1 implementada, em validação
+(`l4-policy-design.md` 5.16); passos 3 e 4 não começaram. O roteiro do agente (4.1) ainda não é doc próprio: o
+`AGENTS.md` 8 traz a versão curta.
+
 **Ordem:**
 1. Concluir o O1 experimental (`held_write_grain`), sem fazer dele requisito para declarar a memória correta.
 2. **L4 mínima**, mais o roteiro do agente e um resumo das configurações efetivas. As escolhas existentes são migradas
@@ -379,9 +383,10 @@ Uma política **seleciona** um comportamento; não substitui o conserto do mecan
 conserto precisa passar antes pelas interfaces novas: uma correção pequena e comprovada no cache pode entrar direto, com
 o contrato e o teste correspondentes.
 
-**O1 como política:** `held_write_grain`, com os modos `legacy-64` e `experimental-4`, nenhum chamado de "exato".
-A interface é `EDEN_POLICY=held_write_grain=experimental-4`, e `EDEN_DIRTY_GRAIN` fica como apelido temporário, com
-precedência definida. No O2, o consumidor pede "preservar as escritas exatas"; o grão e a representação são decisões
+**O1 como política:** `held_write_grain`, com os modos `legacy-64` e `grain-4` (padrão desde `bb19cfd`; o nome
+`experimental-4` desta revisão não foi o implementado e hoje é rejeitado), nenhum chamado de "exato". A interface é
+`EDEN_POLICY=held_write_grain=...`, e `EDEN_DIRTY_GRAIN` fica como apelido temporário, com precedência definida
+(`env-switches.md`, `l4-policy-design.md` 5.14). No O2, o consumidor pede "preservar as escritas exatas"; o grão e a representação são decisões
 internas.
 
 ## 6. O que não muda
@@ -502,7 +507,7 @@ aparecer como a perda de um degrau em parte dos frames; o número observado tamb
 | d | Verificador por amostragem | detectar | Não existe | Em builds normais, 1 de cada N consumidores candidatos (listas, macros, argumentos indiretos) é comparado com a versão coerente, por cópia assíncrona da GPU para um buffer privado. É **diagnóstico**: uma diferença gera log com os detalhes, marca a sessão como **possivelmente comprometida** no relatório e escala aquele consumidor para o modo exato até o fim da sessão (princípio 10). Isso protege as leituras seguintes, mas **não desfaz** as anteriores; o relatório recomenda reabrir o jogo, e a política escalada pode ser gravada na configuração do jogo só com o consentimento do usuário |
 | e | Relatório de saúde | detectar | `EDEN_BACK_THREAD_STATS` mede tempo, não saúde | Um bloco curto no log a cada 60 s e no fim da sessão: escaladas, rejeições por estágio, draws pulados por motivo, escritas perdidas, esperas estouradas, políticas em vigor. O usuário manda esse bloco em vez do log inteiro |
 | f | Fuzz da entrada de comandos | prevenir | Não existe | No harness dos casos dirigidos: listas mutadas e aleatórias contra `DmaPusher` e puller reais; critério: sem crash, sem travar, sem estado corrompido depois de uma lista inválida |
-| g | Modo verificação | detectar | Havia verificação das cópias de registradores do split (`EDEN_GPU_SPLIT_VERIFY` no `docs/perf-handoff.md`), removida na limpeza | `EDEN_VERIFY=1`: invariantes dos caches (faixas da GPU contra o rastreio), cópias de registradores da frente, versões das transferências; caro, só para investigação |
+| g | Modo verificação | detectar | Havia verificação das cópias de registradores do split (`EDEN_GPU_SPLIT_VERIFY` no `docs/history/eden-fefw-perf-handoff.md`), removida na limpeza | `EDEN_VERIFY=1`: invariantes dos caches (faixas da GPU contra o rastreio), cópias de registradores da frente, versões das transferências; caro, só para investigação |
 | h | Corpus, casos dirigidos e (depois) replay | prevenir | Testes de shader existem | Rodam na nuvem a cada mudança de núcleo, antes de chegar ao usuário |
 
 ### 12.3 O que muda nos padrões

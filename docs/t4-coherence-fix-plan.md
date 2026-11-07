@@ -6,7 +6,9 @@
 - A mitigação vale para escritas alinhadas a 4 B em endereço e tamanho; o G residual (menor que 4 B ou desalinhado)
   continua, documentado nos casos `[!shouldfail]`.
 - T4.0 e T4.1 (`UsageTracker`) estão sempre ligados (seção 9).
-- T4.3 (M1/M2): diff aprovado em **11.7**, sobre `179cc38`; faltam MSVC/testes e A/B FE+Bananza para o marco.
+- T4.2 (teste de integração, seção 10) e T4.3 (conserto M1/M2, seção 11): marcos vencidos em 2026-11-07, com MSVC
+  `tests.exe "[upload-reorder]"` (87 casos em `61c20f6`) e A/B FE+Bananza sem regressão demonstrada. Pareceres em
+  10.9 e 11.7. Abertos do T4.3: H1-b (T4.3b, 11.5.5) e o resíduo de storage (11.5.1).
 - Abertos: A (download antigo sobre escrita mais nova), M (aviso antes do `memcpy`) e o custo do escritor medido em
   tempo.
 - As medições do O1 estão em `history/planner-2026-11.md` 4.1.

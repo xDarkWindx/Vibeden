@@ -180,8 +180,8 @@ apenas porque os testes do modelo passaram; eles não instanciam o `DmaPusher`, 
 | Mais uma thread entre engine/rasterizador | Primeiro pacote na mesma thread, como já prevê o plano | Snapshot de registradores **e** memória por draw/dispatch; A2/A3/A5/A6 e ownership do `Composite` |
 
 Os problemas conhecidos mantêm seus itens próprios: o T4.2 não deve absorver este levantamento. Não ampliar o
-marco atual do `main` para toda a tabela. O `main` continua parado como combinado, aguardando a entrega/revisão
-do T4.2 e a validação Windows/build/A-B; esta auditoria documental não o libera nem altera padrões.
+marco atual do `main` para toda a tabela. Esta auditoria documental não libera o `main` nem altera padrões.
+(Na data da auditoria o `main` esperava o T4.2; os marcos do T4.2 e do T4.3 venceram depois, no mesmo dia.)
 
 ## Validação e limites
 

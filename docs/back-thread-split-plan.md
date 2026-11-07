@@ -1,7 +1,23 @@
 # Plano: tirar trabalho da thread de trás da GPU (Fortune's Weave)
 
+**Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
+das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
+- **Feito e padrão:** a fase 0 (`EDEN_BACK_THREAD_STATS`, `back_thread_stats.*`), o envio a cada 128 draws nos títulos
+  do Switch 2 (`EDEN_FLUSH_DRAWS`), a junção das escritas seguradas por página (3.21) e a invalidação do shader cache em
+  lote (3.16).
+- **Rejeitado com dados:** 1a e 1b (a RTX não usa descriptor buffer, 3.14), D (3.10), giro maior (3.11),
+  `EDEN_CPU_WRITE_PAGES` (3.19), F (3.8, pegar o lock antes do `FlushCaching`: o custo só mudou de lugar), `Build` incremental e reaproveitar descriptor
+  sets (3.19). `EDEN_INLINE_DEFER` ficou desligado (3.20).
+- **Não feito:** o item L (seção 6, estreitar o lock do `PrepareDraw`) nunca foi medido contra o seu limiar.
+- **Medido no Vibeden (2026-11-06/07, `history/planner-2026-11.md` 4.1):** FE em 10,85 µs da trás por draw, 82,9%
+  ocupada, ~3.740 draws por quadro, 20,5 FPS; numa GPU bem mais forte, os mesmos +5% da CPU. Para 30 FPS, o trabalho
+  da trás por quadro precisa cair ~28%.
+- **Próxima etapa:** as opções estruturais B, C e C0 estão em `docs/back-thread-phase3-design.md`; os requisitos de
+  contrato delas em `docs/future-optimizations-plan.md` e os critérios em `docs/implementation-plan-audit.md`.
+  As seções 3.7 a 3.22 são o registro das rodadas e não são refeitas.
+
 Escrito em 2026-11-04 sobre o `main` em `43a7f26`, a partir do pré-plano
-(`docs/back-thread-split-preplan.md`). Foco: tempo, sincronização e locks.
+(`docs/history/eden-fefw-back-thread-split-preplan.md`). Foco: tempo, sincronização e locks.
 
 **Revisão 2 (2026-11-04):** incorpora a revisão adversarial estática sobre `91ee47a` (o mesmo commit está no `dev` como `b9d8157`; o `91ee47a` só existe no branch `ccr-574b0c71-oycj7c` do eden-fefw arquivado). Todas as afirmações dela
 foram conferidas no código. O que mudou está na seção 12; as seções 0, 1, 3, 4, 5, 7 e 11 foram corrigidas no
@@ -49,7 +65,7 @@ texturas no caminho de descriptor buffer. É a parte segura. O salto para 30 FPS
 | O lambda de draw tem `return` antecipado (`if (!pipeline) return;`) | `vk_graphics_pipeline.cpp:1076` | Em 1b, a escrita do descriptor buffer tem de ser a **primeira** coisa do lambda, antes de qualquer retorno. Senão a thread de trás publica uma alocação como reaproveitável que nunca foi escrita. |
 | Esperas dentro dos locks dos caches: `DownloadMemory` → `runtime.Finish()` | `buffer_cache.h:2154`, chamado no `ConfigureImpl` | Com o lock dos dois caches seguro, a thread de trás pode esperar o worker e a GPU, e as threads do jogo esperam junto. Mais trabalho no worker prolonga essa espera (H8). `DescriptorBufferRing::Allocate` também espera sob o lock. |
 | Os dois mutexes dos caches são `std::recursive_mutex`; o query cache pega `buffer_cache.mutex` por dentro | `texture_cache_base.h:297`, `buffer_cache_base.h:365`, `vk_query_cache.cpp:1410` etc. | Estreitar o lock de `PrepareDraw` (item L) exige conferir cada chamada que hoje está dentro dele. |
-| `Finish` por frame no `DownloadMemory` da tabela de handles | `vk_graphics_pipeline.cpp:~501`, perf-handoff | É um ponto serial: a thread de trás espera o worker e a GPU. Tudo que for para o worker volta para o caminho crítico nesse ponto, na medida da fila do worker. Ver H8. |
+| `Finish` por frame no `DownloadMemory` da tabela de handles | `vk_graphics_pipeline.cpp:~501`, `docs/history/eden-fefw-perf-handoff.md` | É um ponto serial: a thread de trás espera o worker e a GPU. Tudo que for para o worker volta para o caminho crítico nesse ponto, na medida da fila do worker. Ver H8. |
 
 Por que não começar pela "thread de emissão dona do scheduler": um proxy ingênuo (`Record` na thread de trás vira
 um item de fila que a thread de emissão passa para o chunk) faz o que o chunk já faz, com um salto a mais. Uma
@@ -792,7 +808,7 @@ balanço. Se B não fechar no papel, C (heap bindless) volta a ser a alternativa
   ≤ 50%. Abaixo disso o código fica atrás do interruptor, desligado.
 - Branch: `perf/back-thread-split` a partir do `main`. Commits (em inglês, explicando o porquê):
   1. `video_core: time the GPU back thread by stage (EDEN_BACK_THREAD_STATS)`: fase 0.
-  2. Rodada do usuário; a tabela da seção 3.5 entra no `docs/perf-handoff.md`.
+  2. Rodada do usuário; a tabela da seção 3.5 entra no `docs/history/eden-fefw-perf-handoff.md`.
   3. `vk_graphics_pipeline: reuse descriptor buffer allocations by content id` (1a) + verify.
   4. `vk_graphics_pipeline: write descriptor buffer entries on the Vulkan worker` (1b) + verify.
   5. Condicionais: L, 1c, 5.3.
