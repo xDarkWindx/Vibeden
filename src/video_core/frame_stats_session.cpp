@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
+
+#include "common/fs/fs_util.h"
+#include "common/fs/path_util.h"
+#include "common/logging.h"
+#include "common/scm_rev.h"
+#include "video_core/frame_stats_session.h"
+
+namespace VideoCommon::FrameStats {
+
+namespace {
+
+/// Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature,
+/// and no producer touches it.
+std::atomic<u32> g_session_counter{0};
+
+std::filesystem::path PathFromUtf8(const std::string& text) {
+    return std::filesystem::path{
+        std::u8string{reinterpret_cast<const char8_t*>(text.data()), text.size()}};
+}
+
+/// fopen "wbx" (_wfopen with a wide path on Windows): exclusive creation, so an existing file is
+/// never truncated. EEXIST is the only open error that makes the writer try another name.
+class RealFs {
+public:
+    OpenResult OpenExclusive(const std::string& path) {
+        OpenResult r;
+        const std::filesystem::path native = PathFromUtf8(path);
+#ifdef _WIN32
+        file_ = _wfopen(native.c_str(), L"wbx");
+#else
+        file_ = std::fopen(native.c_str(), "wbx");
+#endif
+        if (file_ != nullptr) {
+            r.kind = OpenResult::Kind::Opened;
+            r.handle = 1;
+            return r;
+        }
+        r.code = errno;
+        r.text = std::strerror(errno);
+        r.kind = errno == EEXIST ? OpenResult::Kind::Exists : OpenResult::Kind::Error;
+        return r;
+    }
+
+    std::size_t Write(int, const char* data, std::size_t size) {
+        return std::fwrite(data, 1, size, file_);
+    }
+
+    bool Close(int, std::string& error) {
+        const int rc = std::fclose(file_);
+        file_ = nullptr;
+        if (rc != 0) {
+            error = std::strerror(errno);
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::FILE* file_{};
+};
+
+std::string LocalDate() {
+    const std::time_t t = std::time(nullptr);
+    std::ostringstream oss;
+    oss << std::put_time(std::localtime(&t), "%Y-%m-%d-%H-%M");
+    return oss.str();
+}
+
+} // namespace
+
+u64 SteadyClock::operator()() const {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
+}
+
+Recorder::Recorder() = default;
+
+Recorder::~Recorder() {
+    // Calls that reached this object outside the session: before Begin, or after End (the summary
+    // line was already written by then). Nothing is dropped without a line.
+    const HubCounters c = hub_.Counters();
+    if (c.Any()) {
+        LOG_WARNING(Render_Vulkan,
+                    "[FrameStats] sessao {}: fora da sessao: antes_do_inicio={} chamadas_tardias={} "
+                    "saidas_antecipadas_antes sem_formato={} janela_oculta={} depois sem_formato={} "
+                    "janela_oculta={}",
+                    number_, c.before_start, c.late_calls, c.skipped_before_start[0],
+                    c.skipped_before_start[1], c.skipped_late[0], c.skipped_late[1]);
+    }
+}
+
+void Recorder::Begin() {
+    const u32 number = ++g_session_counter;
+    const BeginStatus status = hub_.Begin(SessionConfig{number});
+    if (status != BeginStatus::Ok) {
+        LOG_ERROR(Render_Vulkan,
+                  "[FrameStats] Begin refused ({}): the existing session is left as it is",
+                  status == BeginStatus::AlreadyActive ? "already active" : "already closed");
+        return;
+    }
+    number_ = number;
+    LOG_INFO(Render_Vulkan,
+             "[FrameStats] ligado: sessao {}, cadencia de conclusao do Composite na CPU (nao e "
+             "tempo de GPU, nem entrega a fila de apresentacao, nem exibicao); janela {} s, teto "
+             "{} amostras, csv em {}",
+             number, kWindowUs / 1'000'000, kMaxSamples,
+             Common::FS::PathToUTF8String(Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir)));
+}
+
+void Recorder::End(u64 title_id, const std::string& title, bool title_known) {
+    EndResult end = hub_.End();
+    if (!end.ok) {
+        LOG_WARNING(Render_Vulkan, "[FrameStats] End without an active session");
+        return;
+    }
+    if (end.partial) {
+        LOG_INFO(Render_Vulkan, "{}", FormatWindowLine(*end.partial));
+    }
+    const Session& session = *end.session;
+
+    const std::filesystem::path dir = Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    CsvResult csv;
+    if (ec) {
+        csv.error = Format("could not create the directory %s: %s",
+                           Common::FS::PathToUTF8String(dir).c_str(), ec.message().c_str());
+    } else {
+        if (!title_known) {
+            LOG_WARNING(Render_Vulkan, "[FrameStats] title unavailable: the file name uses semtitulo");
+        }
+        CsvMeta meta;
+        meta.header = Format("# frametimes: commit=%s key=EDEN_BACK_THREAD_STATS window_us=%llu "
+                             "max_samples=%llu sessao=%u",
+                             Common::g_scm_rev, static_cast<unsigned long long>(kWindowUs),
+                             static_cast<unsigned long long>(kMaxSamples), session.Number());
+        meta.tail_us = end.tail_us;
+        RealFs fs;
+        csv = WriteCsvExclusive(fs, Common::FS::PathToUTF8String(dir),
+                                CsvBaseName(LocalDate(), title_known ? title : std::string{},
+                                            title_id, session.Number()),
+                                session, meta);
+    }
+    const std::string line = FormatSessionLine(session, session.Windows().size(), end.tail_us, csv);
+    if (csv.ok) {
+        LOG_INFO(Render_Vulkan, "{}", line);
+    } else {
+        LOG_ERROR(Render_Vulkan, "{}", line);
+    }
+}
+
+void Recorder::OnPresent() {
+    const PushResult result = hub_.Push();
+    if (result.window) {
+        LOG_INFO(Render_Vulkan, "{}", FormatWindowLine(*result.window));
+    }
+}
+
+void Recorder::OnSkipped(SkipReason reason) {
+    hub_.Skip(reason);
+}
+
+} // namespace VideoCommon::FrameStats

@@ -23,6 +23,7 @@
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/hle/service/nvdrv/nvdata.h"
+#include "core/loader/loader.h"
 #include "core/perf_stats.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/cdma_pusher.h"
@@ -34,6 +35,7 @@
 #include "video_core/engines/kepler_memory.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
+#include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/host1x/host1x.h"
@@ -256,11 +258,20 @@ struct GPU::Impl {
     void Start() {
         Settings::UpdateGPUAccuracy();
         VideoCommon::ListDiag::LogStartup();
+        if (VideoCommon::BackStats::Enabled()) {
+            frame_stats.Begin();
+        }
         gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
     }
 
     void NotifyShutdown() {
         gpu_thread.NotifyShutdown();
+        if (VideoCommon::BackStats::Enabled()) {
+            // The GPU thread is joined; the application process and its loader are still alive here.
+            std::string title;
+            const bool title_known = system.GetGameName(title) == Loader::ResultStatus::Success;
+            frame_stats.End(system.GetApplicationProcessProgramID(), title, title_known);
+        }
         VideoCommon::ListDiag::LogSummary();
         std::unique_lock lk{sync_mutex};
         shutting_down.store(true, std::memory_order::relaxed);
@@ -397,6 +408,12 @@ struct GPU::Impl {
     }
 
     Core::System& system;
+
+    // Declared before gpu_thread and renderer on purpose: members are destroyed in reverse order of
+    // declaration, so this outlives both. The renderer (which calls it from Composite) and the GPU
+    // thread can still reach it while they are torn down. This is the order inside one Impl; it does
+    // not protect a call that arrives after the whole GPU was destroyed.
+    VideoCommon::FrameStats::Recorder frame_stats;
 
     // Destruction of thread must be done before all (non trivial)
     // previous members has been destroyed
@@ -553,6 +570,10 @@ VideoCore::ShaderNotify& GPU::ShaderNotify() {
 
 const VideoCore::ShaderNotify& GPU::ShaderNotify() const {
     return impl->shader_notify;
+}
+
+VideoCommon::FrameStats::Recorder& GPU::FrameStats() {
+    return impl->frame_stats;
 }
 
 void GPU::RequestComposite(std::vector<Tegra::FramebufferConfig>&& layers,

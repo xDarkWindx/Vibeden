@@ -23,6 +23,7 @@
 #include "core/frontend/graphics_context.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/capture.h"
+#include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/util.h"
@@ -219,12 +220,18 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         if (!std::exchange(logged, true)) {
             LOG_WARNING(Render_Vulkan, "Skipping composite while the swapchain has no format");
         }
+        if (VideoCommon::BackStats::Enabled()) {
+            gpu.FrameStats().OnSkipped(VideoCommon::FrameStats::SkipReason::NoSwapchainFormat);
+        }
         return;
     }
 
     RenderAppletCaptureLayer(framebuffers);
 
     if (!render_window.IsShown()) {
+        if (VideoCommon::BackStats::Enabled()) {
+            gpu.FrameStats().OnSkipped(VideoCommon::FrameStats::SkipReason::WindowHidden);
+        }
         return;
     }
 
@@ -260,6 +267,10 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     scheduler.DispatchWork();
 #endif
 
+    // End of Composite: one real host frame completed (the generated frames above do not count).
+    if (VideoCommon::BackStats::Enabled()) {
+        gpu.FrameStats().OnPresent();
+    }
     gpu.RendererFrameEndNotify();
     rasterizer.TickFrame();
 }

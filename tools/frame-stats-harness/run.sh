@@ -1,0 +1,40 @@
+#!/bin/sh -e
+
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds src/tests/video_core/frame_stats.cpp (the same Catch2 file the emulator's test target
+# builds) against the REAL src/video_core/frame_stats.h three times (optimised, ThreadSanitizer,
+# AddressSanitizer + UndefinedBehaviorSanitizer) and runs each build. The header has no Vulkan, no
+# log and no real clock or file system, so there are no stand-ins.
+# Needs Catch2 3 (catch2 / libcatch2-dev).
+#
+# Usage: tools/frame-stats-harness/run.sh
+# Env:   FRAME_STATS_OUT  build directory (default ${TMPDIR:-/tmp}/frame-stats-harness)
+#        FRAME_STATS_ONLY the name of one build to run: o2, tsan or asan (default: all three)
+
+here=$(cd "$(dirname "$0")" && pwd)
+out=${FRAME_STATS_OUT:-"${TMPDIR:-/tmp}/frame-stats-harness"}
+only=${FRAME_STATS_ONLY:-all}
+mkdir -p "$out"
+
+CXX=${CXX:-g++}
+common="-std=c++20 -Wall -Wextra -Werror -pthread -I $here/../../src"
+src="$here/../../src/tests/video_core/frame_stats.cpp"
+libs="-lCatch2Main -lCatch2"
+
+build_run() {
+    name=$1
+    shift
+    if [ "$only" != all ] && [ "$only" != "$name" ]; then
+        return 0
+    fi
+    echo "== build: $name"
+    $CXX $common "$@" $src $libs -o "$out/fsh-$name"
+    echo "== run: $name"
+    "$out/fsh-$name"
+}
+
+build_run o2 -O2
+build_run tsan -O1 -g -fsanitize=thread
+build_run asan -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all

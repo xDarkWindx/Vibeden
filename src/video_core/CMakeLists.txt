@@ -101,6 +101,9 @@ add_library(video_core STATIC
     native_semaphore.h
     back_thread_stats.cpp
     back_thread_stats.h
+    frame_stats.h
+    frame_stats_session.cpp
+    frame_stats_session.h
     held_shape.h
     list_diag.cpp
     list_diag.h

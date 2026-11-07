@@ -24,6 +24,10 @@ class RendererBase;
 class ShaderNotify;
 } // namespace VideoCore
 
+namespace VideoCommon::FrameStats {
+class Recorder;
+} // namespace VideoCommon::FrameStats
+
 namespace Tegra {
 class DmaPusher;
 struct CommandList;
@@ -211,6 +215,11 @@ public:
 
     /// Returns a const reference to the shader notifier.
     [[nodiscard]] const VideoCore::ShaderNotify& ShaderNotify() const;
+
+    /// The completion-cadence statistics of this GPU instance (EDEN_BACK_THREAD_STATS only; callers
+    /// guard with BackStats::Enabled()). One per GPU, so a call from this GPU's renderer can only
+    /// reach this GPU's session.
+    [[nodiscard]] VideoCommon::FrameStats::Recorder& FrameStats();
 
     [[nodiscard]] u64 GetTicks() const;
 
