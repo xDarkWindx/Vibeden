@@ -45,7 +45,19 @@ mark-first-copy-only|FLOW|s/^        env.MarkWritten(buffer, copy.dst_offset, co
 mark-src-offset|FLOW|s/env.MarkWritten(buffer, copy.dst_offset, copy.size);/env.MarkWritten(buffer, copy.src_offset, copy.size);/
 mark-only-in-order|FLOW|s/^\( *\)MarkWrittenCopies(env, buffer, copies);$/\1if (!can_reorder) { MarkWrittenCopies(env, buffer, copies); }/
 mark-only-reordered|FLOW|s/^\( *\)MarkWrittenCopies(env, buffer, copies);$/\1if (can_reorder) { MarkWrittenCopies(env, buffer, copies); }/
-model-barrier-between-reordered-copies|TEST|s/^                    w.Open().cb\[kUpload\].push_back(c);$/                    w.Open().cb[kUpload].push_back(c); { Cmd bar; bar.kind = Kind::Barrier; bar.b = UF::kBarrierUploadEnd; w.Open().cb[kUpload].push_back(bar); }/
+remove-upload-begin-barrier|FLOW|s/^        sink.UploadBeginBarrier();$/        (void)sink;/
+begin-barrier-on-every-reordered-copy|FLOW|s/^        if (claimed) {$/        if (false) {/
+begin-barrier-after-copy|FLOW|/EmitReorderedCopy(Sink& sink)/,/^}/{s/^    sink.Copy();$/    (void)sink;/;s/^    if (sink.ClaimUploadBegin()) {$/    sink.Copy();\n    if (sink.ClaimUploadBegin()) {/}
+gate-not-rearmed-in-gate|FLOW|s/^        claimed = false;$/        (void)claimed;/
+begin-barrier-weak-source-access|FLOW|s/kBarrierUploadBegin{Stage::Transfer, Access::TransferWrite, Stage::Transfer,/kBarrierUploadBegin{Stage::Transfer, Access::TransferRead, Stage::Transfer,/
+begin-barrier-destination-read-only|FLOW|/kBarrierUploadBegin{/{n;s/Access::TransferRead | Access::TransferWrite/Access::TransferRead/}
+begin-barrier-source-stage-compute|FLOW|s/kBarrierUploadBegin{Stage::Transfer, /kBarrierUploadBegin{Stage::ComputeShader, /
+begin-barrier-destination-stage-compute|FLOW|s/Access::TransferWrite, Stage::Transfer,$/Access::TransferWrite, Stage::ComputeShader,/
+model-gate-rearmed-by-the-producer|TEST|s/^        \/\/ PRODUCER-POINT:.*$/        gate.Rearm();/
+model-gate-rearmed-every-chunk|TEST|s/^            \/\/ CHUNK-END-POINT$/            gate.Rearm();/
+model-gate-not-rearmed-on-allocation|TEST|s/^        gate.Rearm();$/        (void)gate;/
+model-begin-barrier-eager-on-allocation|TEST|s/^        \/\/ ALLOC-EXTRA-POINT$/        { Cmd c; c.kind = Kind::Barrier; c.b = UF::kBarrierUploadBegin; q.subs[worker_sub].cb[kUpload].push_back(c); }/
+model-barrier-between-reordered-copies|TEST|s/^\( \{32\}\)\(w.q.subs\[w.worker_sub\].cb\[kUpload\].push_back(c);\)$/\1\2 { Cmd bar; bar.kind = Kind::Barrier; bar.b = UF::kBarrierUploadEnd; w.q.subs[w.worker_sub].cb[kUpload].push_back(bar); }/
 detector-memory-scope-widened|TEST|s/AccessScopeStages(bs.b.src_stage)/ExpandSrc(bs.b.src_stage)/;s/AccessScopeStages(be.b.dst_stage)/ExpandDst(be.b.dst_stage)/
 detector-single-barrier-range|TEST|s/const bool mem = UnionCovers(covered, lo, hi);/bool mem = false; for (const auto\& cv : covered) { if (cv.first <= lo \&\& hi <= cv.second) { mem = true; } }/
 model-sync-clipped-to-request|TEST|s/const u64 lo = std::max<u64>(b.cpu_addr, pg << 12);/const u64 lo = std::max<u64>(req_lo, pg << 12);/;s/const u64 hi = std::min<u64>(b_end, (pg + 1) << 12);/const u64 hi = std::min<u64>(req_hi, (pg + 1) << 12);/

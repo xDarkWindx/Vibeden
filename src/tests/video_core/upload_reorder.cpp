@@ -580,6 +580,14 @@ struct World {
             command();
         }
     }
+    /// The worker runs only the next `n` queued commands (it is in the MIDDLE of a command buffer when it stops).
+    void RunWorkerSome(size_t n) {
+        for (; n > 0 && !pending.empty(); --n) {
+            const std::function<void()> command = std::move(pending.front());
+            pending.pop_front();
+            command();
+        }
+    }
     /// The end of a chunk that was NOT a submission: the worker takes the next chunk and nothing else happens (a rearm here would be wrong).
     void Dispatch() {
         PushWorker([this] {
@@ -1489,6 +1497,179 @@ TEST_CASE("upload reorder: M1, regions of other blocks in the same submission ar
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// T4.3 M2: the begin barrier of the upload command buffer, claimed on the worker and rearmed only by a new command buffer (docs 11.5.11).
+// The traces are literals; the sequence claim -> barrier -> copy is the REAL recipe EmitReorderedCopy, the cycle of the command buffers
+// (the worker's allocation) is the MODEL of the READ code Scheduler::AllocateWorkerCommandBuffer.
+
+/// A reordered copy of one 64-byte block at `dst`, straight through CopyBuffer (the permission is given by the caller of the case).
+void ReorderedCopy(World& w, u64 dst, u8 pattern) {
+    const Staging st = StreamFill(w, 0x40, pattern);
+    const std::array copies{BufferCopy{st.offset, dst, 0x40}};
+    w.CopyBuffer(w.buffers[0], st, copies, true, true);
+}
+
+/// An in-order copy (barrier A, copy, barrier B) of one 64-byte block.
+void InOrderCopy(World& w, u64 dst, u8 pattern) {
+    const Staging st = StreamFill(w, 0x40, pattern);
+    const std::array copies{BufferCopy{st.offset, dst, 0x40}};
+    w.CopyBuffer(w.buffers[0], st, copies, true, false);
+}
+
+/// The number of begin barriers in a command buffer, and whether each is immediately followed by a copy.
+size_t BeginBarriersIn(const std::vector<Cmd>& cb) {
+    size_t n = 0;
+    for (size_t i = 0; i < cb.size(); ++i) {
+        const Cmd& c = cb[i];
+        if (c.kind == Kind::Barrier && c.b.src_stage == UF::kBarrierUploadBegin.src_stage &&
+            c.b.src_access == UF::kBarrierUploadBegin.src_access && c.b.dst_stage == UF::kBarrierUploadBegin.dst_stage &&
+            c.b.dst_access == UF::kBarrierUploadBegin.dst_access) {
+            ++n;
+            REQUIRE(i + 1 < cb.size());
+            REQUIRE(cb[i + 1].kind == Kind::Copy); // begin -> copy, with nothing in between
+        }
+    }
+    return n;
+}
+
+TEST_CASE("upload reorder: begin barrier, the descriptor has the masks of the design with Vulkan's numeric values", "[upload-reorder][begin]") {
+    CHECK(UF::kBarrierUploadBegin.src_stage == 0x00001000);  // VK_PIPELINE_STAGE_TRANSFER_BIT
+    CHECK(UF::kBarrierUploadBegin.src_access == 0x00001000); // VK_ACCESS_TRANSFER_WRITE_BIT
+    CHECK(UF::kBarrierUploadBegin.dst_stage == 0x00001000);
+    CHECK(UF::kBarrierUploadBegin.dst_access == 0x00001800); // TRANSFER_READ | TRANSFER_WRITE
+}
+
+TEST_CASE("upload reorder: begin barrier, the gate claims once and is rearmed only by Rearm", "[upload-reorder][begin]") {
+    UF::UploadBeginGate g;
+    CHECK(g.Claim());
+    CHECK_FALSE(g.Claim());
+    CHECK_FALSE(g.Claim());
+    g.Rearm();
+    CHECK(g.Claim());
+    CHECK_FALSE(g.Claim());
+    g.Rearm();
+    g.Rearm(); // idempotent
+    CHECK(g.Claim());
+    CHECK_FALSE(g.Claim());
+}
+
+TEST_CASE("upload reorder: begin barrier, the first reordered copy of a command buffer is begin then copy and the rest do not repeat it",
+          "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    ReorderedCopy(w, 0x100, kP1);
+    CHECK(w.trace == Trace{"upload_begin_barrier", "reordered_copy"});
+    ReorderedCopy(w, 0x300, kP2);
+    ReorderedCopy(w, 0x500, kP1);
+    CHECK(w.trace == Trace{"upload_begin_barrier", "reordered_copy", "reordered_copy", "reordered_copy"});
+    CHECK(w.begin_barriers == 1);
+    REQUIRE(w.Open().cb[kUpload].size() == 4);
+    CHECK(w.Open().cb[kUpload][0].kind == Kind::Barrier);
+    CHECK(w.Open().cb[kUpload][1].kind == Kind::Copy);
+    CHECK(w.Open().cb[kUpload][2].kind == Kind::Copy);
+    CHECK(w.Open().cb[kUpload][3].kind == Kind::Copy);
+}
+
+TEST_CASE("upload reorder: begin barrier, chunks and dispatches without a submission do not rearm it", "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    ReorderedCopy(w, 0x100, kP1);
+    w.Dispatch();
+    w.Dispatch();
+    ReorderedCopy(w, 0x300, kP2);
+    w.Dispatch();
+    ReorderedCopy(w, 0x500, kP1);
+    CHECK(w.trace == Trace{"upload_begin_barrier", "reordered_copy", "reordered_copy", "reordered_copy"});
+    CHECK(w.begin_barriers == 1);
+    CHECK(w.worker_sub == 0);
+}
+
+TEST_CASE("upload reorder: begin barrier, a new command buffer after a submission carries it again, one per command buffer",
+          "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    ReorderedCopy(w, 0x100, kP1);
+    ReorderedCopy(w, 0x300, kP2);
+    w.Flush();
+    CHECK(w.worker_sub == 1);
+    ReorderedCopy(w, 0x500, kP1);
+    ReorderedCopy(w, 0x700, kP2);
+    w.Flush();
+    ReorderedCopy(w, 0x900, kP1);
+    CHECK(w.trace == Trace{"upload_begin_barrier", "reordered_copy", "reordered_copy", "upload_end_barrier", "end_upload", "end_main",
+                           "upload_begin_barrier", "reordered_copy", "reordered_copy", "upload_end_barrier", "end_upload", "end_main",
+                           "upload_begin_barrier", "reordered_copy"});
+    CHECK(w.begin_barriers == 3);
+    CHECK(BeginBarriersIn(w.q.subs[0].cb[kUpload]) == 1);
+    CHECK(BeginBarriersIn(w.q.subs[1].cb[kUpload]) == 1);
+    CHECK(BeginBarriersIn(w.q.subs[2].cb[kUpload]) == 1);
+}
+
+TEST_CASE("upload reorder: begin barrier, a submission without a reordered upload records none, neither the in-order one nor the empty one",
+          "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    w.Flush(); // empty submission
+    InOrderCopy(w, 0x100, kP1);
+    w.Flush(); // only an in-order copy
+    CHECK(w.begin_barriers == 0);
+    CHECK(w.trace == Trace{"upload_end_barrier", "end_upload", "end_main", "outside_render_pass", "A", "copy", "B", "upload_end_barrier",
+                           "end_upload", "end_main"});
+    CHECK(w.q.subs[0].cb[kUpload].size() == 1); // the end barrier only
+    CHECK(w.q.subs[1].cb[kUpload].size() == 1);
+    // and the first reordered copy afterwards still gets it: an earlier submission without upload did not consume the gate
+    ReorderedCopy(w, 0x300, kP2);
+    CHECK(w.begin_barriers == 1);
+    CHECK(Tail(w.trace, 2) == Trace{"upload_begin_barrier", "reordered_copy"});
+}
+
+TEST_CASE("upload reorder: begin barrier, the producer closes the submission while the worker is in the middle of its command buffer: no second barrier",
+          "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    w.worker_lag = true;
+    ReorderedCopy(w, 0x100, kP1);
+    w.RunWorkerSome(1); // the worker recorded the first copy (barrier + copy) and stops there
+    CHECK(w.begin_barriers == 1);
+    ReorderedCopy(w, 0x300, kP2); // same submission, still queued
+    w.Flush();                    // the producer submits: nothing about the worker's gate may change here
+    w.RunWorkerSome(1);           // the worker records the second copy into the SAME command buffer
+    CHECK(w.begin_barriers == 1);
+    CHECK(BeginBarriersIn(w.q.subs[0].cb[kUpload]) == 1);
+    w.RunWorker(); // the submit command: End, then the allocation that rearms
+    ReorderedCopy(w, 0x500, kP1);
+    w.RunWorker();
+    CHECK(w.begin_barriers == 2);
+    CHECK(BeginBarriersIn(w.q.subs[1].cb[kUpload]) == 1);
+    w.Flush();
+    CHECK(w.Pairs().empty());
+}
+
+TEST_CASE("upload reorder: begin barrier, a producer that records ahead of a lagging worker still gets one barrier in each right command buffer",
+          "[upload-reorder][begin]") {
+    World w = MakeWorld();
+    w.worker_lag = true;
+    ReorderedCopy(w, 0x100, kP1);
+    ReorderedCopy(w, 0x300, kP2);
+    w.Flush(); // the producer is in submission 2 while the worker has not run anything
+    ReorderedCopy(w, 0x500, kP1);
+    w.Flush();
+    ReorderedCopy(w, 0x700, kP2);
+    w.Flush();
+    InOrderCopy(w, 0x900, kP1); // submission 4: only an in-order copy
+    w.Flush();
+    // the producer is four submissions ahead: nothing has been recorded into any upload command buffer, no barrier claimed
+    CHECK(w.begin_barriers == 0);
+    CHECK(w.worker_sub == 0);
+    CHECK(w.q.subs[0].cb[kUpload].empty());
+    CHECK(w.q.subs[1].cb[kUpload].empty());
+    w.RunWorker(); // the worker catches up
+    CHECK(w.worker_sub == 4);
+    CHECK(w.begin_barriers == 3);
+    CHECK(BeginBarriersIn(w.q.subs[0].cb[kUpload]) == 1); // copies 1 and 2: one barrier
+    CHECK(BeginBarriersIn(w.q.subs[1].cb[kUpload]) == 1);
+    CHECK(BeginBarriersIn(w.q.subs[2].cb[kUpload]) == 1);
+    CHECK(BeginBarriersIn(w.q.subs[3].cb[kUpload]) == 0); // the in-order submission has none
+    CHECK(w.q.subs[0].cb[kUpload].size() == 4);           // barrier, two copies, end barrier
+    CHECK(w.q.subs[3].cb[kUpload].size() == 1);
+    CHECK(w.Pairs().empty());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // The detector: normative self-tests (Vulkan's rules; docs 10.5.13, answer 1). Queues built by hand, with literal masks.
 
 namespace Hand {
@@ -1946,6 +2127,69 @@ TEST_CASE("detector: unsupported input is rejected, not accepted as ordered", "[
 }
 
 
+// ---- T4.3 M2: what the begin barrier orders in the detector (queues built by hand with literal descriptors)
+
+TEST_CASE("detector: the begin barrier orders a TRANSFER write of the previous submission before the first transfer of the next upload buffer",
+          "[upload-reorder][detector][begin]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0x100, 0x200)}; // submission 1, main
+    Sub& s2 = Hand::S(q);
+    s2.cb[kUpload] = {Hand::Bar(UF::kBarrierUploadBegin), Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200)};
+    CHECK(Hand::Go(q).empty());
+}
+
+TEST_CASE("detector: without the begin barrier the same two transfer writes are unordered (the model counts no dependency from the host)",
+          "[upload-reorder][detector][begin]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0x100, 0x200)};
+    Hand::S(q).cb[kUpload] = {Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200)};
+    const auto pairs = Hand::Go(q);
+    REQUIRE(pairs.size() == 1);
+    CHECK_FALSE(pairs[0].exec);
+    CHECK_FALSE(pairs[0].mem);
+}
+
+TEST_CASE("detector: a begin barrier whose source access is only TRANSFER_READ does not make the write available", "[upload-reorder][detector][begin]") {
+    const BarrierDesc weak{UF::Stage::Transfer, UF::Access::TransferRead, UF::Stage::Transfer,
+                           UF::Access::TransferRead | UF::Access::TransferWrite};
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0x100, 0x200)};
+    Hand::S(q).cb[kUpload] = {Hand::Bar(weak), Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200)};
+    const auto pairs = Hand::Go(q);
+    REQUIRE(pairs.size() == 1);
+    CHECK(pairs[0].exec);
+    CHECK_FALSE(pairs[0].mem);
+}
+
+TEST_CASE("detector: a begin barrier whose destination access is only TRANSFER_READ does not make a transfer WRITE visible",
+          "[upload-reorder][detector][begin]") {
+    const BarrierDesc weak{UF::Stage::Transfer, UF::Access::TransferWrite, UF::Stage::Transfer, UF::Access::TransferRead};
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0x100, 0x200)};
+    Hand::S(q).cb[kUpload] = {Hand::Bar(weak), Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200)};
+    const auto pairs = Hand::Go(q);
+    REQUIRE(pairs.size() == 1);
+    CHECK(pairs[0].exec);
+    CHECK_FALSE(pairs[0].mem);
+}
+
+TEST_CASE("detector: the begin barrier does not cover a SHADER write of the previous submission (declared residue, docs 11.5.1)",
+          "[upload-reorder][detector][begin]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::FragmentShader, 0x100, 0x200)};
+    Hand::S(q).cb[kUpload] = {Hand::Bar(UF::kBarrierUploadBegin), Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200)};
+    const auto pairs = Hand::Go(q);
+    REQUIRE(pairs.size() == 1);
+    CHECK_FALSE(pairs[0].exec);
+}
+
+TEST_CASE("detector: the begin barrier is placed before the copy, not after it", "[upload-reorder][detector][begin]") {
+    Queue q;
+    Hand::S(q).cb[kMain] = {Hand::Write(0, UF::Stage::Transfer, 0x100, 0x200)};
+    Hand::S(q).cb[kUpload] = {Hand::Write(1, UF::Stage::Transfer, 0x100, 0x200), Hand::Bar(UF::kBarrierUploadBegin)};
+    CHECK(Hand::Go(q).size() == 1);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The directed scenarios of H1, H2a, H2b and H3 (docs 10.5.2 to 10.5.5, with the assembly of 10.5.13). Each builder issues the program
 // in order, asserts its own PRE-CONDITIONS with normal REQUIREs (so that an error of assembly cannot hide in the expected failure) and
@@ -2190,6 +2434,68 @@ Ops BuildH2bUploadToLater(World& w, const Params& p) {
     return Ops{base, base + 1, 0, 0, {}, {}};
 }
 
+/// The barriers between two copies in the order the queue runs them, as descriptors, except the begin barrier of M2.
+std::vector<BarrierDesc> BarriersBetween(const Queue& q, int op_from, int op_to) {
+    std::vector<BarrierDesc> out;
+    bool inside = false;
+    for (const Sub& sub : q.subs) {
+        if (!sub.sent) {
+            continue;
+        }
+        for (int cb : sub.order) {
+            for (const Cmd& c : sub.cb[static_cast<size_t>(cb)]) {
+                if (c.kind == Kind::Copy && c.op == op_to) {
+                    return out;
+                }
+                if (inside && c.kind == Kind::Barrier) {
+                    const BarrierDesc& d = UF::kBarrierUploadBegin;
+                    if (!(c.b.src_stage == d.src_stage && c.b.src_access == d.src_access && c.b.dst_stage == d.dst_stage &&
+                          c.b.dst_access == d.dst_access)) {
+                        out.push_back(c.b);
+                    }
+                }
+                if (c.kind == Kind::Copy && c.op == op_from) {
+                    inside = true;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+/// H2c (docs 11.5.6 and 11.5.11): W1 in order at submission s, the GPU finishes s, the legitimate reset clears the mark (TickFrame by
+/// IsFree only), and U2 is reordered into the upload buffer of s+1, adjacent. The only dependency the model can count between them is the
+/// begin barrier of M2: B (after W1) has no TRANSFER at the destination. The builder asserts that nothing else lies between W1 and U2.
+Ops BuildH2c(World& w, const Params& p) {
+    const int base = w.next_op;
+    [[maybe_unused]] const size_t pb = w.permissions.size();
+    RequirePrecondUnmarked(w, p);
+    w.stream_busy = true; // W1's source is not the stream buffer: in order although the permission is true
+    REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p1));
+    w.stream_busy = false;
+    REQUIRE(w.permissions[pb]);
+    REQUIRE(w.paths[pb] == "in_order");
+    REQUIRE(w.buffers[0].IsRegionUsed(p.off, p.size)); // M1: marked by the write
+    REQUIRE(w.CurrentTick() == 1);
+    w.Flush();     // submission s = 1 holds W1
+    w.Complete(1); // the GPU finished it
+    w.TickFrame(); // the reset is legitimate: the write is done
+    REQUIRE(w.buffers[0].resets == 1);
+    REQUIRE_FALSE(w.buffers[0].IsRegionUsed(p.off, p.size));
+    REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
+    REQUIRE(w.permissions.back()); // U2 is eligible after the reset...
+    REQUIRE(w.paths.back() == "reordered"); // ...and goes to the upload buffer of submission 2, adjacent
+    REQUIRE(w.CurrentTick() == 2);
+    w.Flush();
+    // nothing orders W1 before U2 except the barrier B after W1 (whose destination excludes TRANSFER) and, with M2, the begin barrier
+    const std::vector<BarrierDesc> between = BarriersBetween(w.q, base, base + 1);
+    REQUIRE(between.size() == 1);
+    REQUIRE(between[0].src_stage == UF::kBarrierB.src_stage);
+    REQUIRE(between[0].dst_stage == UF::kBarrierB.dst_stage);
+    REQUIRE(between[0].dst_access == UF::kBarrierB.dst_access);
+    return Ops{base, base + 1, 0, 0, {}, {}};
+}
+
 /// H3, one call: the synchronization of InlineMemoryImplementation uploads the CPU-dirty bytes of R after the subtraction of the
 /// GPU-modified ones, and the payload covers the same bytes.
 Ops BuildH3Single(World& w, const Params& p) {
@@ -2398,6 +2704,51 @@ TEST_CASE("upload reorder: H2b protected, a reordered upload and the next submis
     CHECK(w.Pairs().empty());
 }
 
+// ---- H2c (the case that isolates M2: the mark was reset legitimately, so only the explicit dependency orders W1 before U2)
+
+TEST_CASE("upload reorder: H2c, a completed in-order write, the legitimate reset and a reordered upload in the next submission are ordered by the begin barrier",
+          "[upload-reorder][h2c]") {
+    World w = MakeWorld();
+    const Params p;
+    const Ops o = BuildH2c(w, p);
+    CHECK(o.expect.empty());
+    CHECK(Inversions(w.q) == o.inv);
+    CHECK(w.Pairs().empty());
+    // U2 is the first copy of the upload command buffer of submission 2 and the begin barrier is right before it
+    REQUIRE(w.q.subs[1].cb[kUpload].size() == 3); // begin barrier, U2, end barrier
+    CHECK(w.q.subs[1].cb[kUpload][0].kind == Kind::Barrier);
+    CHECK(w.q.subs[1].cb[kUpload][1].kind == Kind::Copy);
+    CHECK(w.begin_barriers == 1);
+    const RunResult r = w.Execute();
+    CHECK(w.BytesEqualOracle(r, 0, p.off, p.off + p.size));
+    CHECK(w.ExecAt(r, 0, p.off) == p.p2);
+}
+
+TEST_CASE("upload reorder: H2c no pair of transfer writes without a dependency", "[upload-reorder][h2c]") {
+    World w = MakeWorld();
+    BuildH2c(w, Params{});
+    REQUIRE(w.Pairs().empty());
+}
+
+TEST_CASE("upload reorder: H2c, two submissions later the end barrier of the intervening one closes the gap with or without the begin barrier",
+          "[upload-reorder][h2c]") {
+    World w = MakeWorld();
+    const Params p;
+    RequirePrecondUnmarked(w, p);
+    w.stream_busy = true;
+    REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p1));
+    w.stream_busy = false;
+    w.Flush();
+    w.Complete(1);
+    w.TickFrame();
+    REQUIRE(w.buffers[0].resets == 1);
+    w.Flush(); // an empty submission in between: its end barrier is in ITS upload buffer, which runs before its (empty) main one
+    REQUIRE(w.InlineMemory(kBase + p.off, p.size, p.p2));
+    REQUIRE(w.paths.back() == "reordered");
+    w.Flush();
+    CHECK(w.Pairs().empty());
+}
+
 // ---- H3
 
 TEST_CASE("upload reorder: H3 sibling, one InlineMemory call: the synchronization's copies mark R and the payload goes in order", "[upload-reorder][h3]") {
@@ -2478,7 +2829,7 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
     const u64 seed = EnvU64("UPLOAD_REORDER_SEED", 1);
     const u64 iters = EnvU64("UPLOAD_REORDER_ITERS", 300);
     std::mt19937_64 rng(seed);
-    std::array<int, 9> seen{};
+    std::array<int, 10> seen{};
     int noise_uploads = 0;
     for (u64 it = 0; it < iters; ++it) {
         INFO("seed " << seed << " iteration " << it);
@@ -2496,7 +2847,7 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
         if (rng() % 2 == 0) {
             noise_uploads += Noise(w, rng, other, next); // before the family: touches buffer 1 only
         }
-        const int family = static_cast<int>(rng() % 9);
+        const int family = static_cast<int>(rng() % 10);
         ++seen[static_cast<size_t>(family)];
         Ops o;
         switch (family) {
@@ -2525,8 +2876,11 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
         case 7:
             o = BuildH3TwoCalls(w, p);
             break;
-        default:
+        case 8:
             o = (rng() % 2 == 0) ? BuildH3Control(w, p) : BuildH2bUploadToLater(w, p);
+            break;
+        default: // 9: H2c, the family that needs the begin barrier (the expectation is empty by rule: the barrier orders W1 before U2)
+            o = BuildH2c(w, p);
             break;
         }
         // The identities come from the ops the builder issued (numbered from the start of the program, noise included), with the rule of
@@ -2554,7 +2908,7 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
             CHECK(w.BytesEqualOracle(r, other, 0, 0x1800));
         }
     }
-    for (int f = 0; f < 9; ++f) {
+    for (int f = 0; f < 10; ++f) {
         CHECK(seen[static_cast<size_t>(f)] > 0);
     }
     if (iters >= 100) {
