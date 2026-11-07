@@ -501,6 +501,15 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - `list_diag.cpp` com o sink por nível, todos os casos do enum tratados (MSVC `/we4062`).
   Desvios registrados em 12.5 (S4 `Closed` depois do timeout; V5 só nos ganchos alcançáveis por TLS).
   Validação do usuário: lote 2 (abaixo).
+- **Revisor do diff: três mudanças antes do build**, feitas pelo planejador como mecânicas (comportamento definido pelo
+  revisor):
+  - `5fa361d`: a função do sink renomeada; o `&LogLine` era ambíguo com o `struct LogLine` (erro reproduzido com
+    `-fsyntax-only` antes; some depois);
+  - `60691bb`: `EDEN_LIST_DIAG=0` também avisa as variáveis auxiliares ignoradas, com caso novo. Com o retorno cedo
+    de volta, `[announce]` derruba 1 caso;
+  - `328f3f5`: o `HalfApply` usa `TestGrain()`.
+  Harness: 126 casos (123 + 3) nos 10 `run`, saída 0. Desvios S4/V5 aceitos; a extração do `blkcmp` segue separada.
+  Próximo passo: o build do usuário (lote 2).
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
