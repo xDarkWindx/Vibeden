@@ -5,7 +5,8 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 0. Cabeçalho
 
-- Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`. O commit deste arquivo é o último do `dev`.
+- Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`; ponteiros da seção 5.2 atualizados
+  pelo revisor após revisar `12a4de5`. O handoff do revisor registra a entrega mais recente desta revisão.
 - `main` em `12c3db1` (marco do T4.3 mais as duas correções do CI Linux); o `dev` está à frente só com a L4 e docs.
 
 ## 1. Estado
@@ -40,7 +41,9 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 3. **Ler a execução do CI Linux** de `12c3db1`.
 4. **Decidir com o usuário o passo seguinte do rumo** (`architecture-plan.md` 5.1): protótipo 13.2 num consumidor
    real, L5 mínima (reset indireto do Bananza, `EDEN_NX2_RESETFIX`) e a proposta do usuário de reimplementar a thread
-   de trás logo depois da arquitetura básica (seção 4). Proposta para o revisor em `architecture-plan.md` 5.2.
+   de trás logo depois da arquitetura básica (seção 4). **Revisão de `12a4de5` concluída:** direção aceita com
+   ajustes em `architecture-plan.md` 5.2.1–5.2.2; desenhos de contrato ainda abertos. A3/A4 juntos num consumidor
+   real, pacote na mesma thread antes de concorrência; A5 e servidor completo A6 não são requisitos gerais.
 5. Itens de contrato abertos (seção 6): 7.7 cedo; 7.5 (oclusão); A.
 6. Opcional: Ocarina of Time (`WaitIfEqual64`, `implementation-plan-audit.md` A1).
 
@@ -52,20 +55,23 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
   de trabalho por quadro (medido, seção 5 abaixo e `back-thread-split-plan.md`, resumo).
 - Locks (medido no eden-fefw, 1.12, `back-thread-split-plan.md` 3.8 e 3.13): o lock do draw fica seguro 44-47% do
   tempo; esperar e soltar custam ~7% da trás; ~135-140 mil `OnCPUWrite`/s das threads do jogo pegam o
-  `buffer_cache.mutex` só para consultar a região. Pegar o lock antes (F) só mudou o custo de lugar. O item L nunca foi
-  medido. Os números são de antes do Vibeden: refazer com `EDEN_BACK_THREAD_STATS=1`.
+  `buffer_cache.mutex`. A revisão 5.2 corrigiu "só para consultar": há também alteração de rastreio e invalidações.
+  Pegar o lock antes (F) só mudou o custo de lugar. O item L nunca foi medido. Os números são de antes do Vibeden:
+  refazer com `EDEN_BACK_THREAD_STATS=1`.
 - Nenhuma opção estrutural sozinha leva o pior ponto a 30 (`back-thread-phase3-design.md` 5); B exige o pacote de draw
   com registradores **e** memória por posição do consumidor (`future-optimizations-plan.md` 2), que é o contrato que o
   protótipo 13.2 começa.
-- `architecture-plan.md` 6 lista "o split frente/trás e o dono do scheduler" como o que não muda: a proposta muda isso e
-  precisa ser registrada lá quando decidida.
+- `architecture-plan.md` 6 agora preserva split/dono nas primeiras fatias e remete à 5.2 para a substituição gradual,
+  condicionada aos contratos; o desenho da troca de dono continua aberto.
 - **Complemento do usuário (2026-11-07):** a pipeline reescrita deve ficar desacoplada da arquitetura e do código
   legados, depois de tudo testado. Leitura do planejador, a discutir: desacoplar do código legado, não dos contratos
-  (`architecture-plan.md` 2.2 e 2.3); o caminho novo convive com o antigo, escolhido por política da L4, e o antigo é o
-  oráculo da comparação diferencial até sair.
+  (`architecture-plan.md` 2.2 e 2.3); o caminho novo convive com o antigo, escolhido por política da L4. A revisão
+  5.2 aceita o legado como referência diferencial, com testes independentes para os defeitos conhecidos; ele não
+  é prova de correção. Critérios para retirar cada fatia em 5.2.2.
 - **Ferramenta candidata:** o servidor de depuração do Eglantine (`docs/nx2/debug-mcp.md` no `nx2`, porte do Lichii
   #111/#184; `future-optimizations-plan.md` 9). A captura de frame com manifesto e o profiler por amostragem da `GPUBack`
-  serviriam de oráculo e de medida para a reescrita. O Vibeden não tem nenhuma das peças (conferido por grep).
+  serviriam de evidência diferencial e medida para a reescrita. O Vibeden não tem nenhuma das peças (conferido por
+  grep). Perfil pode começar com ferramentas existentes; captura que altera sincronização é item de contrato.
 
 ## 5. Decisões vigentes
 

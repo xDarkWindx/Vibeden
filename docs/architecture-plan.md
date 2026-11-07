@@ -389,23 +389,29 @@ o contrato e o teste correspondentes.
 (`env-switches.md`, `l4-policy-design.md` 5.14). No O2, o consumidor pede "preservar as escritas exatas"; o grão e a representação são decisões
 internas.
 
-### 5.2 Proposta do planejador, depois da L4 (2026-11-07; **a revisar**, nada decidido)
+### 5.2 Rumo depois da L4 — revisão sobre `12a4de5` (2026-11-07)
 
 Contexto: o FE é limitado pela CPU, na thread de trás (10,85 µs por draw, ~83% ocupada, 20,5 FPS; para 30 FPS, −28% de
 trabalho por quadro; `back-thread-split-plan.md`, resumo). O usuário propõe reescrever a pipeline que gargala,
-desacoplada do código legado depois de testada (`handoff-planner.md` 4). Esta seção junta o que viria antes e as
-ideias contra o limite de CPU, para o revisor criticar. Graus: os fatos citam a fonte; o resto é **hipótese**.
+desacoplada do código legado depois de testada (`handoff-planner.md` 4). **Parecer: direção aceita com os ajustes
+abaixo; ainda não é desenho aprovado para implementar a reescrita.** A meta de desempenho é uma estimativa dos
+docs, não uma previsão de ganho. Graus: leitura local conferida nesta revisão; números antigos atribuídos aos
+docs e aos autores; ganhos novos são **hipóteses**. Não houve execução de jogo nem releitura dos patches externos.
 
-**A. Núcleo antes da reescrita, agnóstico ao que vier depois**
+**A. Base e dependências locais da reescrita**
+
+Não é preciso concluir toda a lista para começar. A primeira fatia é um pacote consumido **na mesma thread**,
+preservando ordem e fronteiras; a lista indica o que cada mudança posterior exige. A5 é otimização opcional e o
+servidor completo de A6 não é pré-requisito. A L5 mínima da 5.1 continua independente.
 
 | # | Item | Por que serve a qualquer mudança futura | Classe provável |
 | --- | --- | --- | --- |
-| A1 | Fronteira de submissão neutra: 7.5 (oclusão zerada a cada submissão, `implementation-plan-audit.md` A4) e 7.7 junto | toda pipeline nova muda onde se submete; hoje isso muda o que o jogo lê, e o A/B deixa de comparar a mesma coisa | contrato |
-| A2 | Semântica de falha mínima: tentado, enviado, adiado e rejeitado contados à parte; canal suspenso persistente; bloco de saúde (2.1.12, 12.2 b/e, auditoria A2) | hoje a falha do produtor é apagada e `draws` conta tentativas; uma pipeline que pula draws por engano pareceria mais rápida | contrato |
-| A3 | Uma primitiva "executar na thread dona e publicar o resultado", com checagem de papel de thread no modo verificação | o mesmo padrão aparece na frente → trás (`Defer` com resultado, 3.3), no `Composite` do decodificador (dono em aberto), no debug server e, amanhã, na thread do rasterizador; é o encaixe que permite trocar o miolo | contrato |
-| A4 | Os fatos compartilhados (`future-optimizations-plan.md` 1) como tipos reais, entrando com um consumidor real (13.2) | L1, pacote de draw, C0 e bindless precisam deles; sem tipos comuns, cada um mistura versão, geração, época e conclusão | contrato |
-| A5 | Filtro de páginas do L1 (3.2) como primeiro consumidor de desempenho de A4 | conserta a disputa do lock: ~140 mil `OnCPUWrite`/s das threads do jogo pegam o `buffer_cache.mutex` só para perguntar (`back-thread-split-plan.md` 3.8, medido no eden-fefw); gate da auditoria A5 (todos os produtores, identidade do mapeamento) | contrato |
-| A6 | Debug server e captura de frame (`future-optimizations-plan.md` 9, Eglantine `debug-mcp.md`), por partes | oráculo diferencial entre o caminho antigo e o novo, e profiler das threads `GPU`/`GPUBack` | localizada por parte; a captura declara a interferência |
+| A1 | Separar 7.7 (invalidação de downloads) de 7.5 (oclusão preservada entre submissões) | 7.7 cedo, antes de usar esses downloads como referência; 7.5 antes de variar submissões ou confiar numa captura que as varie. A primeira fatia pode preservar as fronteiras atuais | 7.7 localizada se só cumprir o contrato existente; 7.5 contrato |
+| A2 | Separar observação de trabalho útil da nova semântica de falha | tentado/enviado/adiado/rejeitado e saúde antes de aceitar ganho; suspensão persistente é mudança de comportamento própria, incluindo consumidores e sinais de conclusão | instrumentação localizada se não alterar execução; suspensão é contrato |
+| A3 | Execução no dono, ordenada na posição do consumidor, com resultado e término explícitos | adaptar o caminho existente para o primeiro consumidor de A4; inventariar também callbacks de `Composite`, modo sem split e encerramento. Não criar um executor genérico antes desse uso | contrato |
+| A4 | Tipos de identidade, versão, dependência, conclusão e validade, apenas os usados pelo consumidor real de 13.2 | começar com command list em diagnóstico; o pacote de draw exige depois registradores e memória por posição. Não criar de uma vez os tipos futuros de C0/bindless | contrato |
+| A5 | Filtro conservador de páginas, como experimento independente de desempenho | pode evitar consultas negativas; não substitui o rastreio nem retira por si só o lock de `OnCPUWrite`. Medir candidatos, acertos negativos e custo de manter/publicar o filtro | contrato; opcional antes da reescrita |
+| A6 | Medição, captura mínima e só depois transporte de depuração, por partes | perfil pode começar com ferramentas existentes; a captura fornece evidência diferencial, com limites de validade. Não exigir o servidor completo para medir nem tratar o legado como prova de correção | leitura de status pode ser localizada; readback, sincronização e lifetime são contrato |
 
 Fora, por ora: L5 completa, BDA, replay, verificador por amostragem e estruturas para bindless antes dos portões.
 
@@ -413,24 +419,126 @@ Fora, por ora: L5 completa, BDA, replay, verificador por amostragem e estruturas
 
 | # | Ideia | Evidência ou motivo | Custo e risco |
 | --- | --- | --- | --- |
-| B1 | Configuração do compilador no MSVC: LTO (`ENABLE_LTO` existe e vem `OFF`, `externals/cmake-modules/UseLTO.cmake`), `/arch:AVX2` (os presets de `-march` só valem para GCC/Clang, `CMakeLists.txt:323-365`), PGO, e um braço clang-cl | verificado: nada disso está ligado no build do usuário. Ganho é **hipótese**; em código com muito despacho indireto e chamadas entre TUs, LTO e PGO costumam render | baixo: só build. Riscos: contração de FMA mudando resultados de ponto flutuante na CPU, tempo de link, e um build AVX2 não roda em CPU sem AVX2 (decisão de distribuição) |
-| B2 | Afinidade e SMT (H10 de `back-thread-split-plan.md` 7, nunca medido; Lichii `8f808165`): a trás sozinha num núcleo físico, sem irmão SMT ocupado | a trás fica ~83% ocupada; dividir o núcleo com o worker ou com uma thread do jogo custa throughput. **Hipótese** | baixo: experimento atrás de chave, A/B; não vira padrão sem medir os três jogos |
-| B3 | Estado de draw derivado na escrita do registrador, não recalculado no draw: a chave do pipeline e os estados dinâmicos mantidos por sujeira (Lichii #412 é um pedaço, ~2,5% pelo autor) | `CurrentGraphicsPipeline` e `UpdateDynamicStates` rodam a cada draw; 3.5 de `back-thread-split-plan.md` já os conta para o estudo de B | médio; é parte natural da pipeline nova |
-| B4 | Estruturas planas no caminho por draw: ids num vetor (Eglantine `863730d82`), `SlotVector` pulando palavras vazias (`00285925f`), `IsRegionGpuModified` por página | perfil do VS: `memcpy` ~4%, `Build` ~4%, `RtlReleaseSRWLockExclusive` ~4%, `IsRegionGpuModified` ~3,5%, com 850 mil chamadas/s, 13% verdadeiras e 100% dentro de uma página (`back-thread-split-plan.md` 3.13 e 3.19) | baixo a médio; localizadas e sobrevivem à reescrita |
-| B5 | HLE das macros nativas mais quentes do Switch 2, reconhecidas pelo hash, como o Eden já faz com as do Switch 1 (`macro.h`, `HLE_DrawIndexedIndirect` etc.) | ~3,6 milhões de escritas de macro/s, ~48 por draw; as escritas de macro são 80% do tempo do ring (`back-thread-split-plan.md` 3.19). **Hipótese:** as macros do driver NVN se repetem entre jogos, então isso é regra do sistema, não do jogo; conferir nos três jogos antes | médio; o princípio 6 vale: a HLE tem de ser exata, com teste diferencial contra o JIT |
-| B6 | Escritas de registrador agrupadas por draw no ring: a frente manda um bloco compacto de estado, não uma entrada por escrita | o custo por entrada do ring e a sujeira por escrita entram em todo draw; o `FrontWrite` já descarta as redundantes (`maxwell_3d.cpp:849-855`) | médio; mexe no split, então depois de A3 |
-| B7 | Perfil das threads do jogo (dynarmic) e da frente nos outros jogos | o FE é limitado pela trás, mas o Bananza e o Pokopia não foram decompostos; o `sample` de A6 responde isso | só medição |
+| B1 | Ensaios separados: LTO primeiro; depois AVX2, PGO e clang-cl, se justificados | `ENABLE_LTO` é OFF por padrão e no perfil de exemplo (`UseLTO.cmake:9`, `vibeden.local.example.psd1:29`). O build efetivo do usuário exige cache e comandos reais; ganho é hipótese | localizada por ensaio; compilação global pode expor UB e diferenças numéricas/ABI. PGO exige instrumentar, treinar e recompilar; clang-cl exige validar a toolchain |
+| B2 | Afinidade por thread/topologia, separada de desligar SMT | a disputa de núcleo físico é hipótese; ~83% ocupada não prova disputa com o irmão SMT | experimento localizado e opt-in; identificar núcleos/irmãos reais, migrações, clocks e afinidades efetivas; fixar só a trás não reserva o irmão |
+| B3 | Medir cálculo repetido da chave/estado; eliminar duplicação local antes de mover trabalho para a escrita | o código já usa sujeira em partes da chave e dos estados dinâmicos; chamar por draw não prova recalcular tudo. Ganho externo de #412 não mede a proposta inteira | localizada se preservar efeitos; nova propriedade/consumo de sujeira é contrato, com invalidação por canal, pipeline e command buffer |
+| B4 | Vetores de ids e iteração de slots como itens separados; filtro por página sob A5 | números antigos do VS e das rodadas 3.13/3.19 orientam novo perfil; não são ganho atual nem somáveis | localizadas se preservarem identidade, ordem e invalidação; consulta conservadora não substitui resposta exata de `IsRegionGpuModified` |
+| B5 | Perfilar macros nativas e avaliar HLE por identidade completa do programa | ~3,6 milhões de escritas/s é volume antigo; os 80% do ring **incluem draws executados dentro dos métodos**, não são custo exclusivo do JIT/MME | contrato; equivalência de efeitos e entradas, fallback antes de efeitos e teste diferencial; não depende da reescrita inteira |
+| B6 | Primeiro agrupar uma sequência ordenada de métodos; avaliar compactação de estado separadamente | reduzir entradas pode ajudar, mas métodos têm efeitos, draws adiados e leitores intermediários | contrato; preservar barreiras, leituras, canal, publicação e progresso; A3 sozinha não satisfaz esses requisitos |
+| B7 | Perfilar frente, trás, worker e threads do jogo, nos três jogos | medir onde está o limite atual; ferramenta existente serve, sem esperar o `sample` de A6 | medição; triagem no FE e confirmação nos demais antes de mudar padrão |
 
-**Ordem sugerida:** B1 e B2 já, porque custam uma build e um A/B cada e não tocam lógica; A1 e A2 logo depois da L4;
-B4 em paralelo; A3, A4 e A5 em sequência; A6 antes da reescrita; B3, B5 e B6 dentro do desenho da pipeline nova.
+#### 5.2.1 Evidências e condições que faltavam
 
-**Perguntas ao revisor:** (1) a lista A tem algo desnecessário, ou falta algo que a reescrita precise e que não dê para
-pôr depois? (2) A3 deve vir antes de A4, ou junto? (3) B1 e B2 podem correr antes de a L4 fechar, como medições que não
-mudam padrão? (4) B5 é compatível com o `AGENTS.md` 4 (identidade de programa do sistema, não do jogo)?
+Referências abaixo relativas a `src/`, conferidas em `12a4de5`.
+
+1. **A5 não conserta sozinho a disputa.** `RasterizerVulkan::OnCPUWrite` toma a trava do buffer, pode tomar a de
+   textura e invalida pipeline (`renderer_vulkan/vk_rasterizer.cpp:994-1011`). `BufferCache::OnCPUWrite` consulta
+   registro/sujeira **e chama `WriteMemory`** (`buffer_cache/buffer_cache.h:170-190`). Os 111–124 mil casos held/s
+   das rodadas antigas (`back-thread-split-plan.md` 3.13) eram majoritariamente positivos; um filtro negativo pode
+   ajudar pouco. O bitmap exige publicação sem janela de falso negativo entre consultar, gravar e consumir,
+   identidade de mapeamento, cobertura dos produtores e protocolo para limpar bits. W1/P0 continuam valendo.
+   `IsRegionGpuModified` consulta faixas exatas (`buffer_cache.h:759-774`): página positiva exige o caminho exato;
+   aproximar o retorno por página pode mudar uploads/downloads. Testar escrita concorrente, remap, página parcial
+   e cruzamento de páginas antes de retirar qualquer lock.
+2. **A3 e A4 precisam nascer juntos num caso real.** `GpuSplit` é SPSC (`gpu_split.h:27-32`); `Defer` ordena uma
+   função, sem retorno ou protocolo geral de cancelamento (`:93-104`). Não enviar diretamente ao ring de uma
+   segunda thread. `Drain` espera consumo na CPU (`gpu_split.cpp:244-256`), não conclusão Vulkan/publicação de bytes.
+   Definir quem pode pedir, ordem por canal/consumidor, publicação do resultado, fila cheia, falha, cancelamento,
+   stop/restart e lifetime. Não esperar segurando recurso exigido pelo produtor. Incluir progresso sem novas
+   entradas do guest (auditoria A3), além de teste de resultado; timeout não satisfaz dependência.
+3. **Ownership não se resolve com uma função de encaminhamento.** `GPU::RequestComposite` registra callbacks que
+   chamam `renderer->Composite` (`gpu.cpp:398-419`); o `SyncpointManager` executa ações no chamador de registro ou
+   incremento, inclusive sob seu guard (`host1x/syncpoint_manager.cpp:10-33,73-90`). `Composite` usa scheduler
+   (`renderer_vulkan/renderer_vulkan.cpp:242-265`). Conferir caminhos de callback, fences e destruição antes de mudar
+   o dono; nunca esperar pelo dono sob o guard. O caminho existe; uma corrida concreta continua hipótese. As
+   referências antigas ao decodificador são pistas históricas, não prova de que ele chama `Composite` diretamente.
+4. **A2 contém duas entregas.** A contagem de draws antecede pipeline/retornos (`vk_rasterizer.cpp:335-395`), e a
+   falha é apagada (`dma_pusher.cpp:60-79`, `gpu_split.cpp:336-352`). Primeiro tornar resultados observáveis sem
+   mudar execução, distinguindo adiamento de rejeição e sem contar duas vezes uma tentativa retomada. Suspensão
+   persistente pede desenho do canal e seus dependentes, sinais/fences, teardown e modo sem split; não basta reter
+   a flag. Não mudar o padrão no lote de métricas. Testar produtor rejeitado → consumidor → conclusão e produtor
+   independente capaz de avançar. Contadores de desempenho ficam atrás da chave; falhas mantêm diagnóstico explícito.
+5. **A6 não fornece um oráculo absoluto.** O legado contém defeitos conhecidos. Comparar estado/recursos e resultados
+   guest na mesma posição, com casos independentes do contrato; igualdade entre duas execuções erradas não basta.
+   Não executar dois caminhos com efeitos no mesmo guest. Readback precisa de conclusão, invalidação, lifetime e
+   estado inicial coerente; declarar passes omitidos, custo, submits e alterações em queries. 7.5 segue presente em
+   `vk_scheduler.cpp:469-471`; 7.7 segue nos downloads de produção (`buffer_cache.h:714-746,2296-2312`), embora o
+   `blkcmp` já invalide (`:2244`). O servidor externo só foi descrito nos docs: seu diff ainda precisa de revisão.
+   Status/profiler podem vir cedo; captura que muda sincronização é contrato e só vale nos caminhos validados.
+6. **B3/B5 precisam de perfil exclusivo.** `FixedPipelineState::Refresh` já consulta sujeira
+   (`renderer_vulkan/fixed_pipeline_state.cpp:190,230,249`); viewport também (`vk_rasterizer.cpp:1540`). Estado Vulkan
+   é invalidado ao trocar contexto (`vk_scheduler.cpp:461-466`), sem escrita guest. Derivar na escrita não elimina
+   essa obrigação e pode recalcular várias vezes antes de um draw. Para B5, separar interpretação/JIT, emissão no
+   ring e execução dos métodos: os 80% antigos incluem rasterização (`back-thread-split-plan.md` 3.19).
+7. **B5 é compatível com a regra contra hacks por jogo, com condições.** Identificar programa completo (ISA,
+   ponto de entrada, código e geração; hash como índice com verificação de identidade), sem nome/ID do título.
+   Declarar entradas e efeitos: parâmetros consumidos, registradores, memória, ordem de métodos, falhas e estado
+   persistente da MME. A implementação nativa usa `interpreter.dram` e callbacks de leitura/emissão
+   (`macro.cpp:1343-1372`); comparar só a imagem ou os parâmetros finais é insuficiente. Testar HLE contra
+   interpretador/JIT e casos com resultado esperado independente, incluindo recarga de código e pré-condição falsa.
+   Fallback deve ocorrer antes de efeitos, sem executar metade em HLE e repetir no JIT. Aparecer em três jogos é
+   evidência de uso/ganho, não prova nem requisito de generalidade; uma macro de um só jogo também pode ser válida.
+8. **B6 não pode compactar qualquer sequência para seu último estado.** O primeiro desenho deve preservar métodos
+   e ordem, inclusive draw adiado antes da escrita, dispatch, clear, leitura de macro, query, fence, troca de canal
+   e ponto de publicação. Ver `back-thread-phase3-design.md` 2.2. Não esperar um draw para publicar trabalho de um
+   produtor de que outro canal já depende. Testar sequência sem draw, fila cheia, espera e encerramento. Só eliminar
+   escritas com prova de ausência de efeitos e leitores intermediários; isso é separado de agrupar transporte.
+
+#### 5.2.2 Ordem revisada e respostas ao planejador
+
+1. **Manter o marco da L4:** R1/R2 e validação Windows continuam próprios. Em paralelo, B7 e ensaios isolados B1/B2
+   podem começar antes de fechar a L4, com mesmo commit e configurações de execução nos dois braços. Não misturar
+   troca de compilador/afinidade com o A/B da L4. Começar por LTO isolado, preservando opções de ponto flutuante;
+   registrar flags de compilação/link efetivas e se o IPO atingiu os alvos relevantes. PGO exige treino separado da
+   avaliação; AVX2 é build experimental compatível com a máquina, sem redefinir distribuição. Afinidade não exige
+   rebuild se aplicada por ferramenta externa; se implementada, usar escolha de sessão na L4 e log da topologia.
+   Uma rodada é triagem; aceite usa rodadas alternadas, saúde/workload/resolução iguais e métricas do `AGENTS.md` 7.
+2. **Entregas pequenas próximas:** 7.7 e observação de A2, separadas. Desenhar 7.5 com os testes de query longa,
+   reset guest e partições diferentes do mesmo trabalho (`gpu-contract-inventory.md` 7.5). B4 e a parte local de B3
+   podem avançar conforme o novo perfil, preservando efeitos. Não juntar esses itens para um único aceite.
+3. **A3 + A4, uma fatia:** integrar o consumidor de command list da 13.2 em diagnóstico, com tipos mínimos e
+   adaptador do dono atual. Provar produtores/versão, conclusão, invalidação e publicação no caminho real; A/M/G e
+   remap que afetem esse caminho são corrigidos ou limitam explicitamente a garantia. Os testes do modelo não
+   liberam a integração por si. A5 entra só se a medição justificar, sem bloquear a fatia seguinte.
+4. **Primeira fatia da pipeline:** pacote de draw na mesma thread (`future-optimizations-plan.md` 2), preservando
+   submissões, com registradores e memória da posição certa. Caso obrigatório: A enfileirado → mudar registradores,
+   CB/argumentos/handles para B → consumir A atrasado → A usa sua versão, B usa a sua. Incluir aliases, remap,
+   recursos substituídos/em voo e caminhos de falha. Instrumentar só a evidência necessária; captura mínima de A6
+   é complementar. Medir montagem, bytes retidos, custo desligado e latência, antes de adicionar outra thread.
+5. **Concorrência e substituição do legado:** só após ownership, progresso/publicação, lifetime/apresentação e
+   resultados de falha estarem cobertos para os caminhos migrados. Se mudar submits, exige 7.5; se ler downloads,
+   exige 7.7 nesses caminhos. Seleção antigo/novo por política de sessão, sem alternar no meio de trabalho em voo.
+   Migrar por consumidores, com adaptadores finos; comportamento desconhecido usa fallback declarado antes de
+   efeitos. Retirar o caminho antigo por fatia após testes independentes, comparação diferencial e A/B nos três
+   jogos, sem regressão de saúde/imagem/pacing e com inventário dos caminhos suportados. Não prometer 30 FPS.
+
+**Respostas às quatro perguntas:** (1) A5 e servidor completo A6 não são base obrigatória; faltavam progresso,
+encerramento, lifetime/apresentação e a fatia do pacote na mesma thread. (2) A3/A4 juntos, guiados pelo consumidor;
+sem framework genérico primeiro. (3) B1/B2 podem correr como ensaios isolados, com os limites acima; não custam
+necessariamente uma build e um A/B cada. (4) B5 pode ser geral por identidade/semântica do programa, sem seleção por
+título; recorrência entre jogos não substitui prova.
+
+**Implementação sugerida:** este roteiro não fecha os desenhos de contrato. Para LTO isolado, após especificar os
+alvos e verificações, considerar Terra com esforço médio; escalar se aparecer incompatibilidade de toolchain ou
+diferença numérica. Para instrumentação localizada com critérios fechados, manter Sonnet medium. Para A3/A4,
+suspensão, HLE e batching, primeiro fechar o desenho; pela concorrência/lifetime e limites do teste fora do Vulkan,
+a previsão é Sonnet high, com Sol high como alternativa. Nova decisão de arquitetura volta ao planejador/revisor
+(`model-selection.md`); capacidade maior não substitui evidência.
+
+**Retirado desta proposta:** "o lock só consulta" (também altera rastreio); "filtro conserta a disputa" (ganho
+depende da carga e do protocolo); "80% do ring é custo da macro" (inclui draws); "estados sempre recalculados"
+(já há sujeira); "nada disso está ligado no build do usuário" (só defaults/exemplo conferidos); "captura localizada
+e legado como oráculo" (interferência e defeitos conhecidos); "A1–A6 precisam terminar antes de começar" (gates
+por caminho). São correções de premissas, sem mudança de produção.
+
+**Validação desta revisão:** leitura do código e dos contratos citados, conferência do diff e `git diff --check`.
+Nenhum harness, build MSVC, jogo ou A/B executado; não há alteração de produção a validar nesta entrega. O parecer
+não fecha R1/R2 da L4 nem libera o `main`.
 
 ## 6. O que não muda
 
-- O split frente/trás e o dono do scheduler.
+- O split frente/trás e o dono do scheduler permanecem durante as primeiras fatias. A seção 5.2 permite desenhar
+  sua substituição gradual, condicionada aos contratos e testes; não autoriza trocar o dono antes deles.
 - As otimizações do FE (memos, bancos, tabelas compactas, escritas seguradas, `EDEN_FLUSH_DRAWS`), até que
   algo as torne desnecessárias com A/B.
 - O formato dos commits e dos docs.
