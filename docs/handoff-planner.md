@@ -137,6 +137,21 @@ lows tirados do CSV, na mesma janela de tempo (~20 s, ~410 quadros: o 0.1% low �
 - Tempo até a cena (primeiro relatório acima de 40 mil): 34 a 38 s em todas as rodadas; o atraso de 30 s da rodada 1
   não se repetiu.
 
+**Rodada `blkcmp4` (2026-11-07, usuário; build `90e7a60`; `EDEN_DIRTY_GRAIN=4`, `pop,blk,blkcmp`; FE; fechada pelo
+menu, com o resumo no log):**
+- `blkcmp`: **0 elegíveis**. Nenhuma faixa afirmada tinha `at_risk>0` (`blk_affirmed=11514`), então nada foi sorteado
+  nem comparado.
+- Referência a 64 B (`list-diag-design.md` 8.7, rodada 5c): 203 comparadas, 6 diferentes.
+- Leitura: a 4 B, o upload segurado cobre só as palavras que a CPU escreveu e não leva bytes da GPU junto, que é o que o
+  O1 promete.
+- **Limites (medido):** o resultado vale só para as páginas amostradas (1/8) e cobertas.
+  - `notice_overflow=1172579`, `blk_incomplete=4160` (`open=560`, `floor=3600`), `notice_ambiguous=857`;
+  - o G residual (menor que 4 B ou desalinhado) não aparece como elegível, mas a cobertura não prova a ausência dele.
+- As identidades de conservação fecharam (resíduo 0).
+- O FPS da rodada não conta: é instrumentada, e o `Finish` do `blkcmp` perturba.
+- **Decisão do O1:** volta ao revisor com o custo de −0,3% (rodada 2) e este resultado. A regra "não mudar padrão sem
+  A/B" pede também o A/B do Bananza (`base`, `grain4`, `blkcmp4`) antes de qualquer mudança de padrão.
+
 **A build das 8:40 (hipótese, não verificada):** se o fuso do usuário for UTC-3, 8:40 = 11:40 UTC. Os commits de
 código perto disso são `d5e7158` (11:23), `1b0d10d` (11:28), `ccd9e9a` (11:31) e `5aab322` (11:43, o conserto dos
 stage buffers, 9.6 do `t4-coherence-fix-plan.md`). Uma build entre 11:23 e 11:43 UTC tem o rastreador antes do
