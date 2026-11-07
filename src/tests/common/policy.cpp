@@ -10,6 +10,7 @@
 #include "core/policy_registry.h"
 #include "tests/common/policy_legacy_l4.h"
 #include "tests/common/policy_session_peer.h"
+#include "video_core/held_write_merge.h"
 
 namespace P = Core::Policy;
 namespace M = Common::Policy;
@@ -465,6 +466,8 @@ TEST_CASE("policy process: externally expected session values", "[.policy-proces
     const auto& s = P::Session();
     CHECK(Core::DirtyGrainBytes(s.held_write_grain.grain) == std::stoul(grain));
     CHECK(s.held_write_merge == (std::string{merge} == "1"));
+    CHECK(VideoCommon::SessionHeldWriteMerge() == (std::string{merge} == "1"));
+    CHECK(PolicyPeerMerge() == (std::string{merge} == "1"));
     CHECK(static_cast<int>(s.held_write_grain.origin) == std::stoi(origin));
     size_t count = 0;
     for (const auto& p : s.resolution.problems) {
@@ -496,6 +499,9 @@ TEST_CASE("policy process: shared capture D2 across translation units",
     CHECK(PolicySessionPeer() == &s);
     CHECK(P::Session().held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(PolicySessionPeer()->held_write_merge);
+    CHECK(
+        VideoCommon::SessionHeldWriteMerge()); // first merge consumer after the environment changed
+    CHECK(PolicyPeerMerge());
     CHECK(P::Describe(P::Session(), {}, settings) == lines);
     CHECK(Core::SessionDirtyGrain() == Core::DirtyGrain::B64);
     CHECK(PolicyPeerGrainBytes() == 64);

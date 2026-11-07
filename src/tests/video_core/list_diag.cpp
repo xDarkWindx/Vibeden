@@ -4994,12 +4994,20 @@ TEST_CASE("config: held_write_merge is one function, and the session records the
     CHECK(VideoCommon::ResolveHeldWriteMerge(nullptr));
     CHECK(VideoCommon::ResolveHeldWriteMerge("1"));
     CHECK(VideoCommon::ResolveHeldWriteMerge(""));
-    CHECK(VideoCommon::ResolveHeldWriteMerge("off")); // today's rule: only a value starting with '0' turns it off
+    CHECK(VideoCommon::ResolveHeldWriteMerge("off")); // invalid alias: on fallback, now with an error
     CHECK(!VideoCommon::ResolveHeldWriteMerge("0"));
-    CHECK(!VideoCommon::ResolveHeldWriteMerge("00"));
-    CHECK(VideoCommon::SessionHeldWriteMerge() == VideoCommon::ResolveHeldWriteMerge(std::getenv("EDEN_HELD_WRITE_MERGE")));
-    // The diagnostic's merge_on is whatever the caller passes (core.cpp passes SessionHeldWriteMerge()): the line prints that value.
+    CHECK(VideoCommon::ResolveHeldWriteMerge("00")); // D1: strict alias, on fallback
+    CHECK(Core::ResolveHeldWriteMerge("00").invalid);
+    CHECK(Core::ResolveHeldWriteMerge("").invalid);
+    CHECK(Core::ResolveHeldWriteMerge("off").invalid);
+    CHECK(!Core::ResolveHeldWriteMerge("0").invalid);
+    CHECK(VideoCommon::SessionHeldWriteMerge() == Core::Policy::Session().held_write_merge);
+    // The diagnostic receives the production wrapper's selected value, without re-reading either input.
     ManualSessions guard;
+    Session* selected = ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop"}}), VideoCommon::SessionHeldWriteMerge()));
+    CHECK(selected->config.merge_on == VideoCommon::SessionHeldWriteMerge());
+    (void)EndSession(0);
+    // The diagnostic's merge_on is whatever the caller passes: the line prints that value.
     ManualSessions::Begin(ResolveConfig(EnvOf({{"EDEN_LIST_DIAG", "pop"}}), false));
     LogStartup();
     CHECK(AnyLineContains("merge=0"));

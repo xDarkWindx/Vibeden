@@ -23,8 +23,8 @@ enum class DirtyGrain : u8 { B64, B4 };
 /// The identity of the policy that picks the grain: `held_write_grain`, with the modes `grain-4`
 /// (the default: 4 B, a transformation of 128 B; a mitigation) and `legacy-64` (64 B, 2 KiB;
 /// explicit, EDEN_DIRTY_GRAIN=64). The mode `grain-4` was called `experimental-4` until the default
-/// changed; the old name is no longer printed or accepted anywhere. Its only input today is the
-/// alias EDEN_DIRTY_GRAIN; the general EDEN_POLICY is resolved by the single resolver of L4, not by
+/// changed; the old name is no longer printed or accepted anywhere. This leaf parses the alias
+/// EDEN_DIRTY_GRAIN; the general EDEN_POLICY is resolved by the single resolver of L4, not by
 /// a parser here (docs/t4-coherence-fix-plan.md, revision 6).
 [[nodiscard]] constexpr const char* HeldWriteGrainName(DirtyGrain grain) {
     return grain == DirtyGrain::B4 ? "grain-4" : "legacy-64";

@@ -39,6 +39,7 @@ SCENARIOS = [
     ("transaction rollback", {"EDEN_DIRTY_GRAIN": "64", "EDEN_POLICY": "held_write_grain=grain-8,held_write_merge=off"}, 64, 1, 1, 1),
     ("bad alias grain override", {"EDEN_DIRTY_GRAIN": "8", "EDEN_POLICY": "held_write_grain=legacy-64"}, 64, 1, 3, 1),
     ("bad alias merge override", {"EDEN_HELD_WRITE_MERGE": "00", "EDEN_POLICY": "held_write_merge=off"}, 4, 0, 0, 1),
+    ("invalid merge independent", {"EDEN_DIRTY_GRAIN": "64", "EDEN_HELD_WRITE_MERGE": "00"}, 64, 1, 1, 1),
     ("D1 empty", {"EDEN_HELD_WRITE_MERGE": ""}, 4, 1, 0, 1),
     ("invalid Policy", {"EDEN_POLICY": "held_write_grain=grain-8"}, 4, 1, 0, 1),
 ]

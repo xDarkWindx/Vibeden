@@ -53,6 +53,8 @@ MUTATIONS = [
     ("grain-value-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return SessionHeldWriteGrain\(\).grain;', 'return ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")).grain;'),
     ("default-manager-bypasses-registry", "core/gpu_dirty_memory_manager.h", r'GPUDirtyMemoryManager\{SessionDirtyGrain\(\), SessionDirtyStats\(\)\}', 'GPUDirtyMemoryManager{DirtyGrain::B4, SessionDirtyStats()}'),
 
+    ("merge-wrapper-old-getenv", "video_core/held_write_merge.h", r'return Core::Policy::Session\(\).held_write_merge;', 'static const bool old = std::getenv("EDEN_HELD_WRITE_MERGE") == nullptr || std::getenv("EDEN_HELD_WRITE_MERGE")[0] != \'0\'; return old;'),
+
 ]
 
 
