@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutate copies; compile each; run every target alone; reject survivors and empty selections."""
+"""Mutate copies; compile each; run every target alone; count only normal assertion failures as kills.
+
+Signals, unexpected exceptions, empty selections and tool failures are executor errors (exit 2)."""
 import json
 import os
 from pathlib import Path
@@ -8,10 +10,12 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 from scenarios import clean_env
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 OUT = Path(os.environ.get("POLICY_MUTANTS_OUT", "/tmp/policy-mutants"))
 MACHINE = "common/policy.h"
 REGISTRY = "core/policy_registry.h"
@@ -86,28 +90,113 @@ def targets(binary):
     return result
 
 
+class ExecutorError(RuntimeError):
+    """The executor cannot trust a result: never a kill, never a pass."""
+
+
+def classify(returncode, stdout):
+    """Return "pass" or "kill"; anything else is an ExecutorError.
+
+    Only a normal assertion failure counts as a kill. The structured XML report is what tells a
+    failed CHECK/REQUIRE from a signal, an unexpected exception or FAIL(): Catch2 prints the same
+    "1 failed" summary for all of them, and a signal's return code is not portable (negative on
+    POSIX, an NTSTATUS on Windows). Catch2 returns the number of failed assertions, capped at 255.
+    """
+    try:
+        root = ET.fromstring(stdout)
+    except ET.ParseError as error:
+        raise ExecutorError(f"unparseable report ({error}); return code {returncode}") from error
+    cases = root.findall("TestCase")
+    if len(cases) != 1:
+        raise ExecutorError(f"selection ran {len(cases)} test cases, expected 1 (return code {returncode})")
+    case = cases[0]
+    for tag in ("FatalErrorCondition", "Exception", "Failure"):
+        if case.find(f".//{tag}") is not None:
+            raise ExecutorError(f"{tag} in {case.get('name')!r} (return code {returncode}): not an assertion failure")
+    overall = case.find("OverallResult")
+    totals = root.find("OverallResults")
+    case_totals = root.find("OverallResultsCases")
+    if overall is None or totals is None or case_totals is None:
+        raise ExecutorError(f"incomplete report for {case.get('name')!r} (return code {returncode})")
+    failed = [e for e in case.iter("Expression") if e.get("success") == "false"]
+    if returncode == 0 and overall.get("success") == "true" and not failed and int(totals.get("successes")) > 0:
+        return "pass"
+    if (overall.get("success") == "false" and failed and int(case_totals.get("failures")) == 1
+            and returncode == min(255, int(totals.get("failures")))):
+        return "kill"
+    raise ExecutorError(f"unclassifiable result for {case.get('name')!r}: return code {returncode}, "
+                        f"{len(failed)} failed assertions, assertions passed {totals.get('successes')}")
+
+
+def run_case(binary, spec, env, log):
+    try:
+        result = subprocess.run([str(binary), spec, "--reporter", "xml"], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise ExecutorError(f"cannot run {binary}: {error}") from error
+    log.write_text(result.stdout + "\n--- stderr ---\n" + result.stderr)
+    return classify(result.returncode, result.stdout)
+
+
 def exercise(binary, directory):
     failed = []
     cases = targets(binary)
     for index, (name, spec, inputs) in enumerate(cases):
         env = clean_env()
         env.update(inputs)
-        result = subprocess.run([str(binary), spec, "--reporter", "compact"], env=env,
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (directory / f"case-{index:02d}.log").write_text(result.stdout)
-        passed = re.search(r"All tests passed \(\d+ assertions? in 1 test case\)", result.stdout)
-        failed_one = re.search(r"test cases:\s+1\s+\|[^\n]*\b1 failed", result.stdout)
-        if result.returncode == 0 and passed:
-            continue
-        if result.returncode != 0 and failed_one:
+        try:
+            outcome = run_case(binary, spec, env, directory / f"case-{index:02d}.log")
+        except ExecutorError as error:
+            raise ExecutorError(f"{name}: {error}") from error
+        if outcome == "kill":
             failed.append(name)
-            continue
-        raise RuntimeError(f"not an assertion failure or invalid selection: {name}\n{result.stdout}")
     return len(cases), failed
+
+
+CONTROLS = [
+    ("control normal pass", "pass"),
+    ("control false CHECK", "kill"),
+    ("control false REQUIRE", "kill"),
+    ("control signal without assertion", "error"),
+    ("control failed CHECK then signal", "error"),
+    ("control unexpected exception", "error"),
+    ("control no assertions", "error"),
+    ("control matching nothing", "error"),
+]
+
+
+def controls():
+    """The executor must classify known endings correctly before any mutation result is trusted."""
+    directory = OUT / "controls"
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "ctl"
+    binary.unlink(missing_ok=True)
+    with (directory / "build.log").open("w") as log:
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-O1",
+                        str(HERE / "executor_controls.cpp"), "-lCatch2Main", "-lCatch2", "-o", str(binary)],
+                       check=True, stdout=log, stderr=subprocess.STDOUT)
+    for index, (name, expected) in enumerate(CONTROLS):
+        try:
+            got = run_case(binary, name.replace(",", r"\,"), clean_env(), directory / f"case-{index:02d}.log")
+        except ExecutorError:
+            got = "error"
+        print(f"== control {name!r}: {got}", flush=True)
+        if got != expected:
+            raise ExecutorError(f"executor control failed: {name!r} classified {got}, expected {expected}")
+    try:
+        run_case(directory / "missing-binary", "x", clean_env(), directory / "missing.log")
+    except ExecutorError:
+        print("== control 'tool failure (binary missing)': error", flush=True)
+    else:
+        raise ExecutorError("executor control failed: a missing binary was accepted")
+    print(f"executor controls: {len(CONTROLS) + 1} classified correctly", flush=True)
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    controls()
+    if sys.argv[1:] == ["--controls"]:
+        return
     baseline = OUT / "baseline"
     baseline.mkdir(exist_ok=True)
     total, failed = exercise(compile_binary(baseline), baseline)
@@ -147,4 +236,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ExecutorError, subprocess.CalledProcessError, RuntimeError) as error:
+        # No completion line is printed: an executor error is never a valid round.
+        print(f"EXECUTOR ERROR: {error}", file=sys.stderr, flush=True)
+        sys.exit(2)
