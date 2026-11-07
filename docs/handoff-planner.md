@@ -142,7 +142,23 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   - (c) a (f): sim;
   - (g) não agora: o planejador calcula o 1% e o 0.1% low do CSV na janela alinhada;
   - mais: a primeira rodada compara também com o CSV do `record_frame_times`.
-- Próximo passo: o revisor.
+- **Revisor (2026-11-07): pede mudanças antes do código.** O planejador conferiu e confirmou:
+  - `gpu.Start()` vem antes da liberação da CPU (`emu_thread.cpp:40-42`);
+  - fechar pela janela espera a thread (`main_window.cpp:2128-2133`, `emu_thread->wait()`);
+  - os postos do teste 2 com n=300 são iguais com `ceil` e com `floor` (p99 no 297º, k=3), então as mutações (a), (b) e
+    (g) não o derrubam;
+  - `u32` em µs estoura em 71,6 min.
+  Pedidos:
+  - nome "cadência de conclusão do `Composite` na CPU";
+  - relógio e inserção sob a mesma exclusão;
+  - sessão aposentada protegida contra chamadas tardias;
+  - nome de CSV único, sem truncar;
+  - intervalos em `u64`;
+  - "intervalos > 2x mediana" em vez de "travadas";
+  - testes com postos sensíveis (n=101/301), ordem e fechamento determinísticos, E/S;
+  - custos como hipóteses;
+  - sem 0.1% low na linha.
+  Prompt do desenho revisto: na conversa de 2026-11-07.
 
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
