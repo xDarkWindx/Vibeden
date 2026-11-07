@@ -431,6 +431,24 @@ Se a regressão aparecer em `fc982db` contra `da4273c`, é um achado novo e vira
   últimas execuções no `main` (README, 2026-11-06) falharam, causa não olhada. Para validar o `51dbf40`, é preciso
   disparar o workflow no `dev`; fica com o usuário decidir.
 
+## 4.4 Confiabilidade do diagnóstico (desenho `8ff08f3`, `list-diag-design.md` 12)
+
+- **Revisor (2026-11-07): direção aprovada, mudanças pontuais antes do código.** O planejador conferiu as citações:
+  - `gpu.cpp:192-195` chama `State()` três vezes na mesma operação (`MakeBatch`, `BeginApply`, `EndApply`);
+  - o `LogStartup` volta logo quando `g_parts == 0` (`list_diag.h:288-290`);
+  - o sink do diagnóstico emite tudo em `LOG_INFO` (`list_diag.cpp:12-13`);
+  - 12.1 diz que a contaminação é "impossível por construção" (`list-diag-design.md:1871-1873`).
+- Pedidos:
+  1. vínculo de sessão desde a origem do trabalho, ou quiescência provada dos produtores antes da troca; teste com
+     trabalho tardio de A depois de B e uma operação suspensa na transição;
+  2. um só ponto de anúncio (configuração em `GPU::Start`, depois do `held_write_grain`), tratando o inválido com
+     `g_parts == 0`, com a severidade transportada até o `LOG_ERROR`, e definindo o que acontece se o carregamento falhar
+     antes;
+  3. a configuração como instantâneo por sessão, e uma função só para o `merge_on` efetivo;
+  4. diagnóstico desligado sem contadores, chamada tardia identificada pelo vínculo, e o TLS `current_batch_` protegido.
+- Aprovados: resolvedor estrito; erro desliga tudo; fluxo do `blkcmp` extraído; testes do T4.0; ordem aleatória.
+- Próximo passo: o codador revê a seção 12 (só esses quatro pontos) e para; o revisor confere; depois, o código.
+
 ## 5. Próximos passos, em ordem (Anexo A 7.3)
 
 1. Revisão de `e58b9ff` e `ad7cee4`, e o A/B de três braços do O1. Pronto quando o custo de 64 B e de 4 B estiver medido
