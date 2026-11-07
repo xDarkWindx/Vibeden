@@ -168,3 +168,126 @@ texto e duas pendências de processo, nenhuma bloqueante para o T4.2 em curso.
 **Não muda:** o `main` continua parado até o marco do T4.2 (entrega, revisão do diff, build e A/B). O aceite do renome
 vale para instalação nova e modo portátil, com validação no Windows pendente. Os estudos não autorizam port nem mudam
 padrões.
+
+## 3. Diff do T4.2 (2026-11-07, árvore `9249c16`)
+
+Revisados `ca91193`, `1d3f439`, `752eb30` (produção), `8d8fa7e` (harness), `b50131e` (relato), o desenho
+10.5.13 e os resultados de `coder-t42-mutants.md`. Decisões e ajustes normativos em
+`t4-coherence-fix-plan.md` **10.7**. **Entrega recusada até R1–R3; extração de produção aceita por leitura.**
+Os três bloqueios abertos são do detector e da montagem do teste. A revisão inicial da sequência em execução
+não detectou um bloqueio de compilação da extração, posteriormente corrigido em `19a3237`; ver o adendo abaixo.
+H1 como inversão e H2b restrito a submissões adjacentes foram aceitos pelas razões registradas no plano.
+
+### Validação independente executada
+
+GCC **14.2.0**, Catch2 **3.8.1** compilado em diretório temporário, compatível com o mínimo 3.0.1 do
+`cpmfile.json:25`. O pacote bundled do projeto é 3.13.0: esta execução não é o build desse pacote nem do
+alvo integrado. O teste e os headers são os da árvore revista, sem alteração. Dependências, cópias de sondagem
+e logs ficaram fora da árvore versionada. Nenhum arquivo de produção ou de testes foi editado pelo revisor.
+
+| Execução | Resultado |
+| --- | --- |
+| `sh tools/upload-reorder-harness/run.sh` (300 iterações) | `-O2` e ASan+UBSan; ordem declarada/semente 1 e aleatória/sementes 11/12: seis execuções, cada uma `53 | 48 passed | 5 failed as expected`, saída 0 |
+| Cada `[!shouldfail]` sozinho, pelo mesmo script | Cinco casos, cada um exatamente uma asserção falha esperada |
+| `mutants.sh remove-barrier-A remove-upload-end-barrier swap-submit-order` | Controle sem mutação: 0/53 casos falham isoladamente. Três mutações compilaram; 11, 8 e 11 casos falham, respectivamente |
+| Três contraexemplos normativos em cópia do teste | Compilaram com `-O2 -Wall -Wextra -Werror`; os três falharam como falhas **normais**, confirmando R1 e R2 |
+| `WordManager` real, com sink de contagem de páginas e constantes de página substituídas pelas mesmas da produção | Retornou uma página inteira para marca/consulta parciais, confirmando R3; não foi executado `SynchronizeBuffer` nem `MemoryTrackerBase` completo |
+| Reprodução mínima de instanciação explícita, antes/depois de `19a3237` | Membro ordinário falha por ausência de `ImmediateUpload` no buffer Vulkan; membro template compila e executa uma chamada no buffer OpenGL |
+| `git diff --check ca91193^ 9249c16` | Passou |
+
+Asserções nas seis execuções: **4793/4860/4751**, respectivamente, em cada um dos dois builds, sempre cinco
+falhas esperadas. Não repetido o `list-diag-harness`; os **135 casos** da entrega são resultado relatado pelo
+codador, conferido por leitura, não execução desta revisão. Não repetidas as outras 14 mutações; seus resultados
+permanecem os do registro do codador. Não houve build Windows, driver, jogo, A/B ou teste NSIS.
+
+Os testes normativos de sondagem foram acrescentados **somente a uma cópia** do arquivo para acessar os helpers
+`Hand::S`, `Write`, `Read`, `Bar`, `Go`. Não houve implementação de correção, nem um teste novo versionado que
+faça a bateria falhar de propósito. Receitas para reproduzi-los na próxima entrega:
+
+| Sondagem | Conteúdo de `Hand::S(q).cb[kMain]`, na ordem indicada | Esperado normativo / observado |
+| --- | --- | --- |
+| R1, origem | `Write(0, VertexShader, 0, 64)`; `Bar({FragmentShader, MemoryWrite, Transfer, TransferWrite})`; `Write(1, Transfer, 0, 64)` | Um par `{0,0,1,0}`, execução **sim**, memória **não** / detector retorna zero pares |
+| R1, destino | `Write(0, Transfer, 0, 64)`; `Bar({Transfer, TransferWrite, VertexShader, ShaderRead})`; `Read(1, FragmentShader, 0, 64)` | Mesmo par, execução **sim**, memória **não** / detector retorna zero pares |
+| R2, composição de faixa | `Write(0, Transfer, 0, 64)`; duas `Bar({Transfer, TransferWrite, Transfer, TransferRead})`, ambas `ranged=true`, `bbuffer=0`, faixas `[0,32)` e `[32,64)`; `Read(1, Transfer, 0, 64)` | Nenhum conflito, cada byte tem dependência / detector retorna um par sem memória |
+
+Todos os acessos acima usam buffer 0; cada identidade tem `part=0`. Os nomes de máscaras representam os valores
+de `UF::Stage`, `UF::Access` e `Vk::AccessShaderRead` do teste. `Hand::S` marca a submissão como enviada.
+As asserções normativas falharam em `p.size()==1` (R1, duas vezes: observado 0) e `Hand::Go(q).empty()`
+(R2: observado `false`). Se a composição parcial for declarada não suportada, R2 deve virar teste de rejeição
+explícita; isso é uma redução honesta do subconjunto, admitida pelo desenho.
+
+**Referência normativa consultada:** [Vulkan, stage masks](https://github.com/KhronosGroup/Vulkan-Docs/blob/fa30d4e312e843193601be7cb926c7e25d9ec885/chapters/synchronization.adoc#synchronization-pipeline-stages-masks),
+e seções `synchronization-dependencies-chains`, `synchronization-dependencies-access-scopes` e
+`synchronization-buffer-memory-barriers` no mesmo arquivo. Revisão externa fixada em
+`fa30d4e312e843193601be7cb926c7e25d9ec885`. A regra é explícita: "access scopes do not interact with the
+logically earlier or later stages [...] only the stages the application specifies". Não atribuir a expansão
+lógica da execução à disponibilidade/visibilidade. As barreiras das duas metades em R2 cobrem todos os bytes;
+não há acesso conflitante entre elas que anule o resultado. Esses achados não dependem de medir reordenação
+numa GPU NVIDIA.
+
+**Receita da sondagem de R3:** instanciar
+`VideoCommon::WordManager<Tracker,1,0x4000> wm(0x100000, tracker)` do header real. Limpar `Type::CPU` em
+`[0x100000,0x104000)`, marcar `Type::CPU` em `[0x100100,0x100180)` por `ChangeRegionState`, chamar
+`ForEachModifiedRange(Type::CPU,true,0x100100,0x100,callback)`. O callback observado imprime:
+
+```text
+upload range: [0x100000, 0x101000), size=0x1000
+```
+
+O sink fornece `UpdatePagesCachedCount` e `UpdatePagesCachedBatch` vazios; o stub do include de device memory
+fornece `DEVICE_PAGEBITS=12`, `DEVICE_PAGESIZE=4096` e a declaração de `DeviceMemoryManager`. O algoritmo de
+seleção/emissão de faixas é o `word_manager.h` real. A ligação desse resultado ao upload foi conferida em
+`memory_tracker_base.h:141` e `buffer_cache.h:2006`. O teste integrado já existente
+`src/tests/video_core/memory_tracker.cpp:177` também espera páginas inteiras para uma consulta de um ou dois
+bytes; foi apenas lido, não executado nesta revisão.
+
+### Limites e correções de relato
+
+**C1 — cobertura aleatória menor que a sugerida pelos comentários (P3, não é motivo adicional de recusa).**
+A independência dos esperados em relação ao detector está aceita. Porém:
+
+- O snapshot do valor esperado em `Use` (`upload_reorder.cpp:555`) não é conferido pelo caso aleatório
+  (`:1987`); somente os casos dirigidos conferem leituras. Na próxima edição, comparar `RunResult::reads`
+  por identidade com os snapshots e incluir um consumidor que deva ler payload não zero, ou manter explícito
+  que a verificação aleatória cobre bytes finais/pares/inversões. Um resultado intermediário errado pode
+  terminar com bytes finais certos.
+- `Noise` ignora o retorno de `InlineMemory` (`:1919`). Sua única chamada começa em offset `0x100`, página 0,
+  mas o buffer extra só tem GPU-modificado em `0x1900`, página 1 (`:1939`). Logo o suposto upload de ruído
+  retorna `false` no filtro e **nenhum upload é emitido**. Não contar isso como variação exercitada. Ajustar a
+  montagem e conferir o retorno/quantidade de operações, ou corrigir o comentário para ruído apenas de usos.
+  O trecho não introduz barreira intermediária hoje; corrigir o ruído exige conservar essa pré-condição.
+
+**C2 — imprecisões em 10.6 (texto, não bloqueiam separadamente).** A variante de ocupação de H1 é
+**ocupado → livre**, como `BuildH1Occupancy` (`:1481`), não "livre → ocupada" como o item 3 escreveu.
+A linha da tabela "remover B da receita" também exagera: o log de `coder-t42-mutants.md` lista **cinco casos**,
+incluindo o irmão de **H2a**, mas nenhum irmão/tag de H2b e nenhum XPASS nessa mutação. O XPASS de H2a/H2b é
+da outra mutação, **do modelo**, que inclui `TRANSFER` no destino de B. Preservar essa distinção ao atualizar
+o relato; os números não provam que remover B conserta os defeitos.
+
+**MSVC/CMake:** inclusão no alvo e definições herdadas conferidas; não encontrado bloqueio concreto por leitura.
+Compilar/rodar o alvo **`tests` com `YUZU_TESTS=ON`** precisa constar no build Windows. O script do usuário
+seleciona por padrão `yuzu` e `yuzu-cmd` (`tools/windows/vibeden.ps1:144`), portanto um build normal desses
+dois alvos não comprova a compilação de `upload_reorder.cpp`. Rodar o filtro `[upload-reorder]` no executável
+integrado e conferir a nova contagem após as correções. Os cinco arquivos de produção listados em 10.6 e seus
+`static_assert` continuam sem compilação nesta nuvem.
+
+**Estado ao entregar:** só documentação mudou. O próximo passo é corrigir o harness, revisar o delta e então
+concluir build/A-B/validação Windows. O `main` não foi movido. A aceitação da produção por leitura não é
+aprovação do marco enquanto o teste aceita uma dependência de memória inexistente.
+
+### Adendo: correção de compilação recebida enquanto esta revisão estava em curso
+
+O novo `dev` em `19a3237` contém, após o acréscimo documental `1fd6d30`, a correção de
+`UploadEnv::ImmediateUpload` (`buffer_cache.h:2140`). A mensagem do commit relata falha real no MSVC do usuário;
+não foi fornecido/executado um build Windows nesta revisão. A compilação original deixou de ser só uma
+pendência genérica: a extração moveu a chamada do ramo descartado para um membro ordinário de uma classe
+aninhada, alcançado pela instanciação explícita da classe externa. `Vulkan::Buffer` não oferece esse método.
+
+**Aceito o diff corretivo por leitura e caso mínimo:** classe externa `Cache<Buffer,mapped>` com `Env` aninhado,
+`void Env::ImmediateUpload(Buffer&)` chamando o mesmo nome em `Buffer`, e `Run` chamando o membro somente em
+`if constexpr (!mapped)`. Instanciar explicitamente `Cache<VkBuffer,true>` e `Cache<GlBuffer,false>`, com o
+método apenas em `GlBuffer`. O GCC 14.2.0 falha na versão original, mesmo para o ramo descartado. Trocar somente
+o membro para `template<class B> void ImmediateUpload(B&)`, como `19a3237`, compila com
+`-std=c++20 -Wall -Wextra -Werror`; `Run` não chama o método para Vulkan e o contador de OpenGL termina em 1.
+Não é um build da árvore real nem uma medição de custo. A correção permanece necessária no braço novo do
+build/A-B; o aceite por leitura da sequência não aprova `9249c16` isolado para compilar.

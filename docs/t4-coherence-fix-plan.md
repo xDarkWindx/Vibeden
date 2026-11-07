@@ -1207,3 +1207,143 @@ chamam as funções com os argumentos de antes (lido); o custo, por tocar o cami
 contra `56ec9e2` (ou o `dev` que o contenha), `Release`, mesma configuração e cena, `EDEN_BACK_THREAD_STATS=1` nos dois braços, janela de
 `AGENTS.md` 7, uma rodada por braço como triagem do tempo da trás por draw e repetição alternada se passar do ruído. Sem isso, a entrega é
 "harness validado; adaptador e custo pendentes". **Nada do comportamento do hardware** (H2b e H3) é confirmado aqui.
+
+### 10.7 Revisão do diff do T4.2 (revisor, sobre `9249c16`, 2026-11-07)
+
+**Veredito: entrega ainda não aprovada; corrigir R1–R3 no harness antes de encerrar a revisão.** A extração de
+produção está **aceita quanto à sequência em execução por leitura**, condicionada também à correção de
+compilação `19a3237` descrita no adendo abaixo. As receitas compartilhadas
+atendem à decisão 3 de 10.5.13. A recusa é da confiabilidade e da fidelidade do teste, não um pedido de consertar
+H1/H2/H3 neste item. Nenhum código foi alterado pelo revisor. Validações e receitas dos contraexemplos estão em
+`history/reviewer-2026-11.md` **3**; essa seção e esta revisão limitam as afirmações de 10.6.
+
+**Hashes após o rebase:** `64c6fd8` → `ca91193`; `f7d96de` → `1d3f439`; `56ec9e2` → `752eb30`;
+`d1436ab` → `8d8fa7e`; documentação da entrega → `b50131e`. As referências antigas em 10.6 e no handoff do
+codador são históricas. Na árvore revista, o pai imediato da extração é **`351b775`** (`ca91193^`); usar esse pai
+contra `752eb30` ou o descendente identificado no A/B, e registrar o hash efetivamente compilado.
+
+#### Respostas ao pedido de revisão
+
+1. **Adaptadores preservam a sequência em execução, por leitura; a extração original tinha um bloqueio de
+   compilação (adendo `19a3237`).** Conferidos retorno por handle nulo, `barrier=false`,
+   pedido de contexto fora de render pass só no ramo em ordem, capturas por valor das cópias/handles nas lambdas
+   adiadas, offsets do staging, flags de compilação dos caminhos mapeados, estatísticas e diagnóstico primeiro.
+   `UploadEnv` encaminha os mesmos argumentos e mantém os casts para `u32`; a declaração aninhada não altera o
+   layout de `BufferCache`. `CanReorderUpload` mantém curto-circuito e a configuração efetiva (`GetValue` e a
+   conversão anterior consultam o mesmo valor). `TickFrame` conserva o laço e a condição. Os quatro caminhos de
+   `MasterSemaphore` conservam `[upload, principal]`, máscaras, waits/signals e lifetimes locais. Referências:
+   `src/video_core/buffer_cache/buffer_cache.h:2084`, `:2158`, `:2174`;
+   `src/video_core/renderer_vulkan/vk_buffer_cache.cpp:125`, `:432`, `:453`, `:462`, `:519`;
+   `src/video_core/renderer_vulkan/vk_scheduler.cpp:384`;
+   `src/video_core/renderer_vulkan/vk_master_semaphore.cpp:125`, `:149`, `:205`, `:245`, `:301`.
+   Isso não substitui compilação MSVC, execução Vulkan ou A/B, nem resolve a premissa de thread de `Composite`.
+2. **Presença e ordem cobertas, não só máscaras.** `RecordCopyPath`, `EmitInOrderCopy`, `EmitSubmissionEnd` e
+   `SubmitOrder` saem do header chamado pela produção e pelo teste
+   (`src/video_core/buffer_cache/upload_reorder_flow.h:118`, `:134`, `:146`, `:154`). Os casos de receita em
+   `src/tests/video_core/upload_reorder.cpp:884`, `:901`, `:911`, `:922`, `:934`, `:944` comparam traces escritos
+   à parte. Reproduzidas as mutações das chamadas reais de A e da barreira final e da ordem de submissão:
+   derrubam, respectivamente, **11, 8 e 11 casos**, rodados individualmente, incluindo casos normais de receita.
+   O forwarding Vulkan do sink continua só lido; o harness não o executa.
+3. **Detector ainda não segue integralmente a regra declarada: R1 e R2 abaixo.** A separação WAR versus RAW/WAW,
+   os acessos das extremidades das cadeias e a rejeição de máscaras desconhecidas estão presentes. Porém há
+   falsos negativos de memória e um caso válido de faixas aceito e classificado errado. Os 14 autotestes atuais
+   e as seis execuções verdes não bastam para aprovar o detector.
+4. **Esperados aleatórios independentes do detector, aceitos nesse aspecto.** `BuildH*` emite as identidades e
+   aplica regras da família sem chamar `Analyze`, `reach` ou seus escopos; o teste compara conjuntos exatos de
+   pares e inversões (`src/tests/video_core/upload_reorder.cpp:1467`, `:1567`, `:1587`, `:1665`, `:1982`).
+   O oráculo escreve em ordem de chamada antes da receita escolher a fila (`:677`), sem consultar o detector.
+   Isso prova independência da **ordem**, não valida a montagem de staging/Synchronize (R3) nem todos os efeitos
+   de uma GPU. O caso aleatório compara bytes finais, mas não compara `RunResult::reads` com os snapshots
+   feitos por `Use` (`:555`, `:1987`); as leituras têm controles dirigidos em `:944` e `:961`. Não anunciar
+   cobertura aleatória completa das leituras. Ver também C1 no histórico.
+
+#### Bloqueios e ajustes necessários
+
+**R1 — escopo de memória ampliado indevidamente (P1, bloqueia).**
+`src/tests/video_core/upload_reorder.cpp:284`, `:288`, `:298`, `:301` reutilizam `ExpandSrc`/`ExpandDst` tanto
+para execução quanto para memória. O Vulkan amplia o escopo de **execução** para estágios logicamente
+anteriores/posteriores; o escopo de **acesso à memória** só inclui estágios explicitamente especificados, com
+expansão dos aliases `ALL_GRAPHICS`/`ALL_COMMANDS`. Uma escrita de vertex shader seguida de barreira cuja origem
+é apenas fragment shader e de uma escrita transfer tem dependência de execução, mas aquela barreira não
+disponibiliza a escrita de vertex. O detector retorna nenhum conflito. O erro simétrico ocorre no destino.
+Dois contraexemplos normativos independentes compilaram e falharam contra o detector atual.
+
+**Ajuste:** separar expansão de aliases para acesso da ampliação lógica para execução; checar estágio explícito,
+acesso e recurso/faixa nas duas extremidades da dependência de memória. Acrescentar controles positivos e
+negativos na origem e no destino (RAW/WAW continuam acusados; WAR com execução apenas continua aceito).
+Os novos testes devem falhar antes da correção. Não alterar barreiras de produção para fazer o teste passar.
+
+**R2 — composição de cobertura parcial de faixa classificada errada (P2, bloqueia ou restringir explicitamente).**
+`src/tests/video_core/upload_reorder.cpp:251` exige que **uma** barreira cubra toda a interseção dos dois acessos.
+Uma escrita transfer de `[0,64)`, duas barreiras de buffer entre ela e a leitura transfer, cobrindo `[0,32)` e
+`[32,64)`, ambas no mesmo buffer com estágios/acessos adequados, sincronizam todos os bytes. O detector aceita
+a entrada, mas acusa um par sem memória. O contraexemplo compilou e falhou.
+
+**Ajuste permitido por 10.5.13:** calcular a cobertura das subfaixas ou declarar essa composição fora do
+subconjunto, rejeitando-a com `Unsupported` antes da classificação. Não é necessário construir um validador
+Vulkan completo. Manter a distinção entre dependência de execução e cobertura de memória e testar a fronteira
+escolhida; nunca classificar silenciosamente uma entrada válida não suportada como defeito da aplicação.
+
+**R3 — modelo de sujeira da CPU muda faixas e total do staging (P2, bloqueia a alegação de montagem alcançável).**
+`MarkCpuDirty` marca bytes (`src/tests/video_core/upload_reorder.cpp:508`) e `Env::Synchronize` limita as cópias
+aos bytes sujos dentro do pedido (`:750`). Na produção, `MemoryTrackerBase::ForEachUploadRange`
+(`src/video_core/buffer_cache/memory_tracker_base.h:141`) chama `WordManager::ForEachModifiedRange`, que retorna
+**páginas de 4 KiB**, inclusive além do pedido (`word_manager.h:70`, `:164`). Só depois `SynchronizeBuffer`
+subtrai os intervalos GPU-modificados (`buffer_cache.h:2006`). O clear da sujeira também é por página.
+
+**Verificado por execução do `WordManager` real:** após limpar seu estado inicial e sujar apenas
+`[base+0x100,base+0x180)`, consultar `[base+0x100,base+0x200)` entrega `[base,base+0x1000)`.
+Em H3, com N modificado pela GPU, a produção pode gerar `[0,0x800)` e `[0x900,0x1000)`, não só os bytes de R.
+O caso do total no limite (`upload_reorder.cpp:1103`) também muda: a primeira montagem corresponde a duas
+páginas sujas menos N, **0x1f00**, acima do limite modelado 0x1000, em vez do total 0x1000 que o teste afirma.
+
+**Ajuste:** representar páginas CPU-sujas e subtrair as faixas da GPU depois, ou fornecer receitas de preparação
+com faixas/total comprovadamente produzidos pelo caminho real. Pode continuar roteirizado, sem extrair os caches
+inteiros. Recontar partes, pares, offsets e decisões de stream; preservar a vizinha N, buffer existente sem marca,
+o controle por total acima de `region_size` e os payloads distintos. Um teste direto da receita com cópias
+arbitrárias pode continuar como unidade, identificado como tal; não comprova o cliente `SynchronizeBuffer`.
+Isso **não derruba o mecanismo** de H1/H2/H3, mas os irmãos atuais não provam todos os detalhes de montagem
+declarados em 10.6. Não consertar produção nem mudar `UsageTracker` nesta revisão.
+
+#### Decisão sobre as duas correções do codador ao desenho
+
+- **10.6 item 1, aceita com a condição explícita:** para a dupla `principal s` → `upload s'`, neste scheduler,
+  uma submissão efetivamente enviada entre ambas emite sua barreira final depois da escrita velha e antes do
+  upload novo, inclusive se não contém cópias. `TRANSFER/MEMORY_WRITE → ALL_COMMANDS/MEMORY_READ|MEMORY_WRITE`
+  cobre a dupla. `Scheduler::Flush` não suprime essa submissão (`vk_scheduler.cpp:61`, `:384`, `:425`). Logo a
+  lacuna descrita exige **submissões adjacentes**; adjacência não basta se outra barreira adequada ou uma espera
+  já a fechou. A conclusão não depende da ampliação lógica incorreta de R1: os estágios das duas transferências
+  são explicitamente cobertos. A tabela antiga de 10.5.4 não deve voltar a dizer "qualquer posterior".
+- **10.6 item 2, aceita:** em H1 o upload novo vem primeiro na fila e a barreira A do principal cobre
+  explicitamente as transferências. Há dependência, mas na ordem oposta à do programa. `Inversions` e bytes
+  contra o oráculo são a classificação correta; não exigir que `Analyze` invente um par sem dependência.
+  R3 exige ajustar a preparação e as identidades se necessário, não reverter essa conclusão.
+
+#### Compilação MSVC e próximo passo
+
+`src/tests/CMakeLists.txt:41` inclui o arquivo uma vez no alvo `tests`, já ligado a `Catch2::Catch2WithMain`
+(`:48`); o fonte não introduz outro `main` nem dependência Vulkan no harness. A leitura não encontrou uma
+incompatibilidade MSVC concreta. C++20 está configurado; `NOMINMAX` e a supressão das depreciações CRT são
+herdados de `src/CMakeLists.txt:64`/`:67`. Isso não é uma compilação Windows.
+
+**Atenção ao comando real do build:** `tools/windows/vibeden.ps1:144` seleciona por padrão só `yuzu` e
+`yuzu-cmd`; não compila o alvo `tests` só porque ele consta no CMake. Na validação, configurar **`YUZU_TESTS=ON`**,
+incluir **`tests`** nos `Targets` do perfil ou compilá-lo explicitamente, e executar o filtro `[upload-reorder]`
+do `tests.exe`. Com a entrega atual são 53 casos/5 falhas esperadas; usar a contagem da entrega corrigida.
+
+**Adendo recebido durante a revisão:** o `dev` avançou para `19a3237` (depois de `1fd6d30`, documentação das
+pastas do usuário). A leitura inicial não detectou que o `UploadEnv::ImmediateUpload` ordinário de `ca91193`
+é instanciado pela instanciação explícita de `BufferCache<Vulkan::BufferCacheParams>` em
+`src/video_core/renderer_vulkan/vk_buffer_cache_base.cpp:8`, embora seu uso no fluxo esteja num `if constexpr`
+descartado. `Vulkan::Buffer` não tem esse método. Portanto **`9249c16` isolado não é uma extração compilável**.
+O commit concorrente relata a falha MSVC do usuário e torna somente esse membro um template, instanciado
+quando chamado. **Correção aceita por leitura e reprodução mínima independente:** o caso anterior falha no
+GCC pela mesma ausência; o corrigido compila, mantém Vulkan sem a chamada e executa uma chamada no caminho
+OpenGL. Não foi compilado o emulador nem repetido MSVC; o relato da falha Windows é do autor do commit.
+Incluir `19a3237` no braço novo do build/A-B. Essa correção não altera as receitas nem resolve R1–R3.
+
+Próxima entrega: corrigir R1–R3 no teste/modelo, atualizar limites/contagens e o relato das mutações, rodar o
+harness em `-O2` e ASan+UBSan nas ordens/sementes previstas e confirmar os casos novos sem a correção. Não
+precisa redesenhar os adaptadores aceitos nem consertar H1/H2/H3. Depois da revisão das correções, faltam build
+Windows (incluindo o alvo de testes e os cinco arquivos de produção que não compilaram na nuvem), validação
+de instalação nova/portátil no escopo do renome e A/B do caminho sempre ligado. **`main` continua parado.**
