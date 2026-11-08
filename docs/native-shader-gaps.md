@@ -352,9 +352,9 @@ todo shader uniforme. A origem está citada nos dois commits.
   traduz com `allow_register_spills`, a reserva é arredondada para múltiplo de 4 para baixo (testado nos dois modos).
 - *Rede de segurança:* a marcação do banco é uma lista por opcode, logo um uso que ela deixe passar cairia abaixo da nova
   fronteira e alias um registrador nativo. A tradução anota esse uso (`LoweredProgram::uniform_floor_needed`) e
-  `LowerToMaxwell` roda de novo com a fronteira baixada até ele (sempre decrescente, no máximo 48 passadas). **Verificado:**
-  uma sonda sobre todos os opcodes e campos não achou nenhuma lacuna na marcação atual (e achou a lacuna quando tirei o
-  `0x4a4` de uma cópia); nenhuma passada de nenhum dos 297 casos precisou de segunda rodada.
+  `LowerToMaxwell` roda de novo com a fronteira baixada até ele (sempre decrescente, no máximo 48 passadas). **Retirado em S5.2:**
+  a sonda anterior não cobriu combinações de fontes estendidas: o curto-circuito pula `c` quando `a` é estendido.
+  A afirmação de marcação completa não se sustenta; os 297 casos antigos não exerciam esse caminho.
 
 **Passo 3, testes e mutações (nuvem):**
 - Palavras do log provadas no IR: as três `0x4a4` (`040e74a4`/`040474a4`, 3 formas × 36 pares de valores, `UR_d = UR_a * UR_c + imm`
@@ -371,7 +371,7 @@ todo shader uniforme. A origem está citada nos dois commits.
   ignorada; 1 da reserva: R168 fixo, derrubada por 3 casos), controle 0/18. Uma mutação da reserva ("um registrador alto
   demais") **sobrevive porque a nova passada a corrige**; foi tirada do executor e substituída por uma mutação dupla
   feita à mão (reserva alta demais **e** nova passada desligada), derrubada pelo caso de reserva e pelo de gather. A
-  nova passada, sozinha, não tem teste de repositório (a marcação atual é completa); isso fica declarado.
+  nova passada, sozinha, não tinha teste de repositório nessa entrega; corrigido em S5.2.
 
 **Passo 4:** nada mais entrou. Fora do que coube: as outras formas uniformes do Eglantine (`0x896`/`0x816`, guardas por
 código próprio, `ULOP3` com saída de predicado) e o layout de uniformes dele.
@@ -411,3 +411,30 @@ rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as 
 - **Windows:** o Ocarina sem `native register shadowing mode` no log; **a metade de cima do vídeo** é o efeito esperado. Se
   ela continuar preta com a rejeição sumida, é shader traduzido errado (não rejeição): parar e reportar com os endereços
   dos shaders que rodam no log.
+
+### S5.2 Delta do B2: reserva e valores (codador, 2026-11-08)
+
+Base `56eb2f5` (inclui o pedido `6d2711f`); teste/mutações `ce076b7`. Revisar só o B2 da seção 3 da fila e este delta.
+**Investigação antes da cobertura:** o `||` em `LowerToMaxwellPass` pula `c`; com UR16/UR48, a primeira reserva é R200,
+mas `uniform_register(48)` anota R168 em `uniform_floor_needed`. O fim da instrução recusa e limpa a tradução parcial;
+o wrapper refaz o código original com floor R168, inclusive `PrepareRegisterPressure` e suas cópias. Não encontrei
+tradução final errada causada pelo curto-circuito/segunda passada: para `UR4 = UR16*7+UR48`, UR16=3 e UR48=5, sai **26**,
+e não um valor do registrador geral que compartilha o número R168. Nenhuma mudança de produção foi necessária.
+Mantido o caminho real de retry; não se elimina a lacuna do scan escondendo a necessidade da segunda passada.
+A afirmação anterior de scan completo foi retirada acima. O0.11 já registra que o braço sem a reserva também ficou preto;
+este teste não é diagnóstico visual dos shaders reais do jogo.
+
+**Versionado:** `Native extended uniform reserve retries skipped sources and preserves shadow values`, no arquivo
+`src/tests/video_core/native_shader.cpp`, passa por lowering/decoder/tradutor reais e executa o IR. Fontes UR16/UR32,
+UR16/UR48 e UR32/UR48, com e sem spills; confere a recusa da primeira passada, resultado 26 antes/depois de acesso
+nativo junto à fronteira, fontes intactas, resultado nativo independente na sombra e restauração dos quartets emprestados.
+
+**Nuvem:** `ir_suite.sh 'Native extended uniform reserve*'`: **3 casos/1062 asserções**;
+regressão `Native uniform*,Native scalar*,Native extended uniform reserve*,Native partial gathers*`: **53/19830**;
+`native-shader-harness/run.sh`: **3/61**. IR em `-O0`, puro em `-O1`; Catch2 3.7.1/GCC 14, dependências locais fora do git,
+link local `-no-pie` para o harness de símbolos omitidos. `ir_mutants.py reserve-no-retry reserve-shadow-not-restored`:
+**2/2** compilados e derrubados por CHECK/REQUIRE, cada um só pelo caso novo; controle **0/19**, executor **10/10**.
+Não se contou falha de build ou de loader como kill.
+
+**Limites:** sem sanitizer novo, suíte inteira, MSVC, emulador, jogo ou A/B (delta só de cobertura; regressão adjacente
+executada). O build e os gates Windows anteriores do S5 permanecem; nenhuma confirmação visual alegada. `tempo` intocado.
