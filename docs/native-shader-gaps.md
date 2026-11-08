@@ -140,3 +140,14 @@ exposição automática como causa provada. Sem A/B exclusivo: tradução uma ve
 Verificação desta revisão: fontes externas, diff, caminho downstream e a sondagem descrita. Sem
 harness completo/mutantes/sanitizers repetidos (relato coerente; dúvida isolada em INC/DEC), sem
 MSVC/jogo/A/B. `git diff --check` limpo. Nenhum fonte de produção/teste alterado nesta revisão.
+
+### S1.4 Correção do B1 de S1.3 (planejador, 2026-11-08; classe mecânica: comportamento definido pelo revisor)
+
+`29f34a6`: a guarda do `RED` (`lower_to_maxwell.h`, caso `0x98e`) aceita só U32 (qualquer operação, como antes), S32 sem
+`INC`/`DEC` e F32 com ADD; S32 `INC`/`DEC` voltam à rejeição explícita "native global reduction mode", com comentário
+apontando para S2. Caso novo no teste de rejeição (`[red-type]`, S32 operações 3 e 4 no caminho de registrador) e
+mutante `s32-inc-dec-accepted`. `sh tools/native-shader-harness/run.sh`: **3 casos / 61 asserções** (eram 59).
+`mutants.sh`: controles do executor passam, controle sem mutação 0/3, **6 mutações derrubadas** por asserção
+(ignore-type 2/3; accept-any-type, f32-any-operation, s32-inc-dec-accepted, uniform-path-unmasked, register-path-unmasked
+1/3 cada). Os padrões de `accept-any-type` e `f32-any-operation` mudaram para a guarda nova, com o mesmo efeito.
+Fica para o Windows o mesmo de S1.1. Revisão: só o delta (AGENTS 2).
