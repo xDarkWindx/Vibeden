@@ -5,10 +5,15 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após revisar lote 3 sobre `d64760d`; parecer em `3eb99a6`.
+- Papel: revisor. Atualizado em 2026-11-07 após revisar desenho 7.7.4 sobre `dcbb939`; parecer em `5498f3a`.
 
 ## 1. Estado
 
+- **Desenho 7.7.4 aprovado com ajustes** (7.7.5, histórico 17): descritor por valor, sem lookup/VMA no fencing.
+  VMA v3.3.0 e spec conferidas. Ajustes obrigatórios: limites de bloco/mapeamento/átomos (inclui dedicado),
+  erro VkResult fatal explícito com log preservado, lifetime síncronos/blkcmp/deferred e testes do helper real.
+  Modelo/esforço e condição de escalar em 7.7.5; planejador copia no prompt. Só docs/leitura nesta revisão;
+  implementação anterior de 7.7 continua bloqueada até o retorno, sem reabrir A2.1.
 - **Lote 3:** `a625ee8` (7.7) bloqueado: lookup no vetor do pool pela thread de fencing sem sincronização
   comum com Request/realocação e TickFrame/erase; ref deferred e flag atômica do log não protegem esse vetor.
   NotFound lança sem catch, não é suspensão de canal. Destino explícito sem leitura/conclusão falsa exigido;
@@ -37,7 +42,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.3 e `implementation-plan-audit.md` A2.3 para lote 3.
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.4–7.7.5 e `implementation-plan-audit.md` A2.3 para lote 3.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 `model-selection.md` para a sugestão de modelo/esforço.
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
@@ -45,8 +50,8 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2 (inclui sugestão 
 
 ## 3. Próximo passo
 
-Codador resolve ownership do pool e explicita falha NotFound (7.7.3), testa realocação/coleta concorrente
-e ref ausente, traz o delta de 7.7. A2.1 pode seguir separadamente para build/log/custo Windows (A2.3).
+Planejador prepara o prompt do codador com 7.7.4 e ajustes obrigatórios de 7.7.5; implementar descritor/range
+e falha explícita, testar o mecanismo real e trazer delta. A2.1 segue separado para build/log/custo Windows (A2.3).
 Não promover o lote 3 inteiro com 7.7 bloqueado. Sem estatísticas, medir CSV/profiler externo nos dois
 braços; não solicitar µs/draw de BackStats desligado. L4 não é reaberta por esta revisão.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
