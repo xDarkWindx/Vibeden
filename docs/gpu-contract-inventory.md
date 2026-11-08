@@ -1390,6 +1390,65 @@ Build `738c32d`, `Release`, estatística ligada; zip `vibeden-logs-20261107-2353
 - A compilação de `gpu.cpp`/`back_thread_stats.cpp` passou; a ligação (captura das fences, `~Impl`) não foi exercitada
   na divergência porque ela não ocorreu.
 
+#### 7.8.4 Revisão localizada do diff (revisor, 2026-11-08)
+
+**Aprovados `16681b8`, `54dc270` e `ebbc726` por leitura; nenhum [B] encontrado.** Comparação
+com o pedido 7.8 e a conferência 7.8.2, na árvore `738c32d`. A revisão não altera dono, contratos
+ou o aceite de 7.7. Antes de publicar foram preservados `aa9b2ad` e `501be05`, apenas
+documentação posterior: não mudam nenhum fonte/teste/runner revisto. O registro Windows 7.8.3 foi
+lido como relato do planejador, sem reanalisar o zip.
+
+**[D1] Ligação e fim da sessão, `16681b8`.** O wrapper está nas duas chamadas; o decremento da
+contagem de fences e a ordem de Composite foram preservados (`gpu.cpp:415-437`). A ação captura
+`composite_fences` **por valor**, inclusive para callbacks tardios: não há referência ao vetor
+movido da função externa. O vetor const da lambda pode converter para span<const NvFence> de
+extensão dinâmica; o span só vive na chamada síncrona do wrapper (`:444-466`). Os elementos s32/u32
+são formatados individualmente, sem exigir formatador de NvFence. Sem suspeita concreta que exija
+um harness substituto de gpu.cpp, que continua sem compilação nesta nuvem.
+
+O Tracker pertence a Impl e sobrevive aos demais membros; seu total não é zerado pelo Report.
+No encerramento normal, NotifyShutdown une a thread GPU (`gpu.cpp:322-325`,
+`gpu_thread.cpp:185-190`), serviços são fechados antes de gpu_core.reset (`core.cpp:447-462`), e
+não há parada/destruição normal do logger nesse intervalo. O resumo só sai para total não zero
+(`gpu.cpp:108-115`), conforme pedido. A compilação real foi registrada em 7.8.3; o log de Warning
+com fences e o ramo não zero do resumo ainda não foram observados ali porque não houve divergência.
+Isso é limite declarado, não bloqueio ou obrigação de provocar uma corrida no jogo.
+
+**[D2] Falso positivo e alcance do diagnóstico.** Concordo com a deixa de 7.8.2: o dono significa
+“última thread que entrou em TickWork”, não prova de exclusão mútua nem identidade permanente do
+rasterizador. Handoff após drain e troca de split podem produzir aviso sem corrida; uma chamada
+posterior de TickWork também pode atualizar a referência antes de Check. Portanto warning
+syncpoint action não identifica sozinho decodificador/VIC nem confirma defeito de memória; zero
+não prova ausência em outros caminhos/cenas. A hipótese sobre quais operações a frente executa
+nessa janela continua hipótese. Se aparecer warning, correlacionar tokens/caminho/fences e o
+contexto do split; a identificação adicional da thread fica na etapa proposta em 7.8.2, sem mudar
+agora o mecanismo aprovado.
+
+**[D3] Corrigir a declaração de custo.** Embora a comparação de Composite e a cópia das fences
+sejam por quadro/ação, RecordOwner roda também no fim de draws/DrawTexture: `gpu.cpp:277-280`,
+`vk_rasterizer.cpp:361,529` e pontos OpenGL citados em 7.8.2. O token TLS e o store release são,
+portanto, trabalho novo que pode ocorrer **por draw**, mesmo sem estatística. Não declarar tudo
+“fora do caminho de draw” ou custo zero. O store não é um fetch_add por draw (o contador global
+só cria o token uma vez por thread), mas o custo não foi medido. Incorporar essa ressalva na
+próxima medição conjunta já prevista, sem exigir um A/B exclusivo para esta revisão ou repetir
+as cenas só por doc. A linha do registro Windows anterior fica intacta (append-only); sua
+justificativa de custo fora do draw é qualificada por esta nota posterior.
+
+**[D4] Runner/testes, `54dc270`.** Tabela das sete mutações do staging idêntica por AST; `exercise`
+idêntico após substituir a constante [invalidate] pelo parâmetro tag. Conferidos build, include
+path da cópia, unlink do binário, baseline, controle de sobrevivência, seleção de mutações e
+propagação de erro: extração para header_mutants preserva o fluxo; só generaliza parâmetros e
+renomeia o binário temporário. `catch2_executor.py` não mudou. Nenhuma mudança de semântica do
+staging identificada. Os cinco mutantes do Composite cobrem comparação, primeiro aviso, ausência,
+troca de dono e contagem; REQUIREs ficam na thread do teste. O relato `ebbc726` declara a tentativa
+fatal anterior e a correção antes da rodada final; contagens 45+6=51 e 4429 coerentes com os casos.
+
+**Validação:** leitura e comparação estrutural AST, sem executar harness, sanitizer ou mutantes.
+Pela regra Quando testar, não há suspeita concreta que justifique repetir as execuções relatadas
+em 7.8.1 (51/4429 em três builds; mutantes Composite 0/6 e cinco kills, staging 0/12 e sete kills).
+Nenhum jogo/MSVC/A/B ou sondagem executável nesta revisão. `git diff --check` limpo. Limites e
+registro das execuções ficam em `history/validation-log.md`; não há gate adicional de Windows.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
