@@ -1364,21 +1364,30 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
                 (u64{1} << 29) | (u64{shuffle_mode} << 30) | (u64{insn.Bits(40, 13)} << 34) | (u64{insn.Bits(81, 3)} << 48));
             break;
         }
-        case 0x98e: { // RED.E.ADD/MAX.STRONG.GPU U32; uniform pointers support ADD.
+        case 0x98e: { // RED.E.<op>.<type>.STRONG.GPU; uniform pointers support ADD.
+            // Bits 73-75 are the atomic type, numbered like the Maxwell RED size field (bits 20-22): 0 U32,
+            // 1 S32, 2 U64, 3 F32.FTZ.RN, 4 F16x2, 5 S64, 6 F64 (Mesa NAK sm70_encode.rs set_atom_type, SM70-SM89
+            // path; kuterd nv_isa_solver SM89 RED "Modifier Group 1"). Only U32, S32 and F32 (ADD, the only
+            // operation Maxwell has for it) are translated; the rest keeps the explicit rejection.
+            const u32 red_type = insn.Bits(73, 3);
+            const u32 red_operation = insn.Bits(87, 3);
+            if (red_type != 0 && red_type != 1 && !(red_type == 3 && red_operation == 0))
+                return fail(index, "native global reduction mode");
+            const u32 red_flags = insn.words[2] & ~0x0e00U; // everything but the type
             u32 address = insn.Bits(24, 8);
-            if ((insn.words[2] & ~0xffU) == 0x0c10e100 && address == 255 &&
+            if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255 &&
                 insn.Bits(40, 24) == 0 && insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
                 const u32 uniform = uniform_register(insn.Bits(64, 8));
                 for (u32 word = 0; word < 2; ++word)
                     emit(0x5c98000000000000ULL | predicate | (250 + word) |
                          (u64{uniform + word} << 20) | (u64{15} << 39));
                 address = 250;
-            } else if ((insn.words[2] & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
+            } else if ((red_flags & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
                        insn.Bits(40, 24) || (address & 1)) {
                 return fail(index, "native global reduction mode");
             }
             emit(0xebf8000000000000ULL | predicate | insn.Bits(32, 8) |
-                (u64{address} << 8) | (u64{insn.Bits(87, 3)} << 23) | (u64{1} << 48));
+                (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) | (u64{1} << 48));
             break;
         }
         case 0x2bd: // UFLO.U32, optionally returning the normalization shift.
