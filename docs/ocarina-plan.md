@@ -801,7 +801,7 @@ para `0x296ca…` entre sessões; os offsets são os mesmos.
 
 - **Verificado:** o `dev` atual aceita os três inteiros (`tools/native-lowering-diff/drv.cpp` só com o nosso header).
 - **A `0x4a4` é a mesma nos três:** `UIMAD UR14 = UR4 * UR14 + 0x3c00` em `bd700` (`040e74a4 00003c00 0f8e020e`); em
-  `c2f00`/`dda00`, `UR4 = UR4 * UR4 + 0x3c00` (`040474a4 00003c00 0f8e0208/0f8e0206`). Pela ISA (forma `0x4` = imediato no
+  `c2f00`/`dda00`, ~~`UR4 = UR4 * UR4 + 0x3c00`~~ (**retirado**: é `UR4 * UR8` e `UR4 * UR6`, S7.1) (`040474a4 00003c00 0f8e0208/0f8e0206`). Pela ISA (forma `0x4` = imediato no
   somando, como em `0x423`/`0x623`) e pelo Eglantine `78743f3`, que mapeia para `0x424` com o **mesmo** caminho
   `multiply_low` e a **mesma** reescrita uniforme (comparado linha a linha: `lower_to_maxwell.h:335-349` e `:1017-1032` daqui
   contra `:325-361` e `:883-898` de lá), a tradução atual coincide com a referência. **O `0x4a4` provavelmente não é a causa**
@@ -870,3 +870,40 @@ Efeito no trabalho (relatório `Work outcomes`, fim da rodada): **draws gravados
 (um terço dos draws cai) e **dispatches recusados por exceção ~860/s** (contra ~3 mil/s gravados; 57.344 pulados até 144 s). A cena
 preta é coerente com isso. **Ordem para a cena do jogo:** S6 (`0x810`, já pedido), IPA, `0x81a`, `0xb07`, amostragem com handle
 uniforme; cada família medida contra esta lista (contagem por motivo no log da rodada seguinte).
+
+### O0.13.5 Resultado do S7.1 e decisão (planejador, 2026-11-08)
+
+S7.1 (`native-shader-gaps.md`, `615b5cc`, ferramenta `tools/native-s7-probe`): **nenhuma divergência achada** no trecho pedido.
+`bd700` é o único que lê o vídeo (19 `TLD` numa textura, índice 0x16) e grava 60 × 15 tiles de 32 × 72 px (1920 × 1080); `c2f00` e
+`dda00` só usam `LDG`/`STG` e parecem uma rede pequena (HMMA, bias, ReLU; hipótese do codador). O fim do `c2f00` bate 128/128 com
+uma referência independente; `bd700`/`dda00` sem oráculo no fim. E3 sem evidência contra; E1 não decidível pelos programas; E2 aberta.
+
+**Leitura do planejador (hipótese):** com os três pulados a imagem fica certa, e a rede tem cara de pós-processamento do vídeo
+(realce ou escala sobre o quadro base). Se o resultado for somado ou composto sobre o quadro, um dado errado na entrada (pesos ou
+ativações por `LDG`, quadro por `TLD`) ou na saída apaga a região. A borda (~51%, y ≈ 540–560) cai **dentro** da linha 7 de tiles
+do `bd700` (y 504–576), não numa fronteira: argumento contra dispatch parcial do `bd700`, não contra os outros dois, cujo recorte
+não conhecemos.
+
+**Decisão:** antes de qualquer contrato (E2), um diagnóstico que diga **qual dos três escreve a faixa**: pedido O1h.
+
+## O1h. Pedido: pular programas nativos por hash, como diagnóstico (planejador, 2026-11-08; classe localizada)
+
+**Por que localizada:** desligado por padrão, usa o caminho de recusa que já existe ("native shader dispatch skipped",
+`kepler_compute.cpp:194-200`), não muda tradução nem padrão; serve para localizar a primeira divergência (AGENTS 8, passo 4:
+desligar um passe). Não é conserto nem escolha de comportamento, por isso fica fora da L4, como as outras chaves de diagnóstico
+(`EDEN_LIST_DIAG`). Identifica o programa pelo **conteúdo**, nunca pelo jogo (AGENTS 4).
+
+1. **Chave** `EDEN_NATIVE_SKIP_HASH=<hex>[,<hex>...]`: `CityHash64` dos bytes do programa nativo (os mesmos que o dump grava,
+   `shader_environment.cpp:617`), **sem** o `NATIVE_TRANSLATOR_SALT` (`:200-202`), para não mudar com a versão do tradutor. Lida uma
+   vez; valor inválido vira erro no log e a chave fica desligada (AGENTS 5.1).
+2. **Efeito:** programa com hash na lista é tratado como recusado (mesmo caminho e mesma contagem de dispatches pulados), com uma
+   linha de log **por programa**, uma vez: hash, base, "skipped by EDEN_NATIVE_SKIP_HASH". No caminho quente, nada além do que a
+   recusa já faz; a comparação acontece na tradução, uma vez por programa.
+3. **Hashes dos três** calculados dos `.bin` e escritos no relato, prontos para o usuário colar.
+4. **Registro** em `docs/env-switches.md` no mesmo commit, com destino: **apagar quando o S7 fechar**.
+5. **Teste** do que for puro (parse da lista: um, vários, inválido); mutação no parse derruba o teste (AGENTS 5.3).
+6. **Não fazer:** tradutor, serviço de vídeo, coerência; nada ligado por padrão.
+
+**Windows (usuário):** tela de título do Ocarina, cinco rodadas, uma captura cada: sem a chave; só `bd700`; só `c2f00`; só `dda00`;
+os três (controle: deve igualar o `85d624a`). Conferir no log a linha de skip. Leitura: a rodada isolada que devolve a imagem inteira
+aponta o programa que escreve a faixa; se só os três juntos devolvem, é a cadeia (a entrada de um vem da saída de outro).

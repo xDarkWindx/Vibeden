@@ -67,6 +67,10 @@ selecionado. Prompt ao codador enviado; retorno ao revisor só desses dois delta
 vai ao codador (prompt com `f5cb965`) depois dos deltas S9-B1/O1g-B1, partindo do que os programas leem e escrevem (E1 layout, E2
 coerência, E3 tradução).
 
+**S7 (2026-11-08):** S7.1 sem divergência (`615b5cc`); decisão em `ocarina-plan.md` O0.13.5: pedido **O1h** (pular programa nativo
+por hash, diagnóstico) para saber qual dos três escreve a faixa, antes de qualquer contrato de coerência (E2). Ordem do codador:
+deltas S9-B1/O1g-B1 (se ainda abertos), O1h, S6, IPA, `0x81a`, `0xb07` (O0.13.4).
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
