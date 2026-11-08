@@ -584,3 +584,17 @@ fonte `c` não é marcada (`lower_to_maxwell.h:86-87`, `||` em curto-circuito), 
 **Braço de teste:** branch `tempo` em `ccbfeed` = `dev` (com `26fa6b2`) **sem** `17f8e3f` (revertido; harness nativo puro
 3/61 passa). Só para o A/B, não entra no `dev`. Leitura: tela de título inteira em `ccbfeed` põe a culpa na reserva (H2);
 metade preta também lá põe no código novo depois do `0x4a4` (H1).
+
+## O0.11 Resultado do braço `ccbfeed` (usuário, 2026-11-08)
+
+Tela de título em `ccbfeed` (dev com `26fa6b2`, **sem** a reserva `17f8e3f`): a metade de cima continua sem o fundo
+(captura do usuário). **A reserva não é a causa** da metade preta (H2 de O0.8 retirada como causa; o B2 do revisor
+continua valendo como falta de cobertura). Fica **H1**: os três shaders que eram rejeitados no `0x4a4` em `9657d6d`
+(`…bd700`@0x4330, `…c2f00`@0x2830, `…dda00`@0x3ec0) agora são traduzidos e rodam, e algo neles sai errado: o próprio
+`0x4a4` corrigido ou instruções depois dele, que nunca tinham rodado num jogo.
+
+**Evidência disponível:** com `dump_guest_shaders` ligado (está ligado na configuração do usuário), cada programa nativo
+rejeitado foi gravado inteiro em `user/dump/<titleid>_native_<base>_rejected_at_<offset>.bin`
+(`shader_environment.cpp:600-620`). As rodadas de `7c6b6b5` e `9657d6d` gravaram os três shaders. Com esses arquivos, o
+codador roda o `LowerToMaxwell` na nuvem sobre o código real, lista as instruções traduzidas depois do ponto antigo de
+rejeição e as executa no IR, procurando a primeira divergência (AGENTS 8).
