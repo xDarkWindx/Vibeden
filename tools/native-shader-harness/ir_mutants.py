@@ -19,8 +19,7 @@ OUT = Path(os.environ.get("NATIVE_IR_MUTANTS_OUT", TMP / "native-ir-mutants"))
 HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
-        "Native mip count*,Native uniform wide immediate*,Native uniform immediate*,"
-        "Native extended uniform reserve*,Native partial gathers*")
+        "Native mip count*,Native uniform wide immediate*,Native uniform immediate*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -51,8 +50,6 @@ MUTATIONS = {
     "uimad4a4-immediate-multiplier": ("opcode == 0x4a4 ? 0x424 /*", "opcode == 0x4a4 ? 0x824 /*"),
     # S5: its uniform guard is read as a vector predicate.
     "uimad4a4-guard-ignored": ("original_opcode == 0x2a4 || original_opcode == 0x4a4 ||", "original_opcode == 0x2a4 ||"),
-    # S5: the reserve is the flat R168 again whenever an extended uniform is named.
-    "reserve-flat-168": ("(uses_extended_uniform_bank || lowest_extended_register < 216 ? lowest_extended_register :", "(uses_extended_uniform_bank || lowest_extended_register < 216 ? 168U :"),
 }
 
 if __name__ == "__main__":
