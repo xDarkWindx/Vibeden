@@ -2959,6 +2959,43 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x20b: case 0x80b: case 0xa0b: case 0xc0b: // FSETP
         case 0x20c: case 0x80c: case 0xa0c: case 0xc0c: { // ISETP
             const bool floating = (opcode & 0x1ff) == 0xb;
+            if (!floating && insn.Bits(72, 1) &&
+                (insn.Bits(74, 2) || insn.Bits(84, 3) != 7 || insn.Bits(87, 4) != 7)) {
+                // S9 family 1 (from Fritchii c9ebb5c3, adapted): ISETP.EX with a second destination, a combine
+                // operation or an accumulate predicate (Ocarina: ISETP.NE.U32.EX P0, PT, Ra, Rb, P0, P1). The
+                // extended compare goes to a temporary predicate, saved and restored around the sequence, and a
+                // PSETP then folds it into Pd/Pd2 as ISETP does: Pd = ext <op> Pc, Pd2 = !ext <op> Pc.
+                const u32 compare = insn.Bits(76, 3), destination = insn.Bits(81, 3), destination_b = insn.Bits(84, 3);
+                const u32 low = insn.Bits(68, 4), accumulate = insn.Bits(87, 4), combine = insn.Bits(74, 2);
+                if (compare == 0 || compare == 7 || combine == 3)
+                    return fail(index, "native extended integer comparison mode");
+                const u32 a = operand(0, false), b = operand(1, false);
+                u32 temporary = 0;
+                while (temporary == destination || temporary == destination_b || temporary == (low & 7) ||
+                       temporary == (accumulate & 7) || temporary == insn.Bits(12, 3))
+                    ++temporary;
+                const u32 mask = 1U << temporary;
+                emit(0x38e8000000070000ULL | 253 | (u64{255} << 8) | (u64{mask} << 20));
+                const auto isetp = [&](u32 op, u32 input, u32 operation) {
+                    return 0x5b60000000000000ULL | predicate | 7 | (u64{temporary} << 3) | (u64{a} << 8) |
+                           (u64{b} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |
+                           (u64{operation} << 45) | (u64{insn.Bits(73, 1)} << 48) | (u64{op} << 49);
+                };
+                constexpr u32 And = 0, Or = 1, Lt = 1, Eq = 2, Gt = 4, Ne = 5;
+                if (compare == Eq) {
+                    emit(isetp(Eq, low, And));
+                } else if (compare == Ne) {
+                    emit(isetp(Ne, low, Or));
+                } else {
+                    emit(isetp(Eq, low, And));
+                    emit(isetp(compare <= 3 ? Lt : Gt, temporary, Or));
+                }
+                emit(0x5090000000000000ULL | predicate | destination_b | (u64{destination} << 3) |
+                     (u64{temporary} << 12) | (u64{7} << 29) | (u64{accumulate & 7} << 39) |
+                     (u64{accumulate >> 3} << 42) | (u64{combine} << 45));
+                emit(0x38f0000000070000ULL | (u64{253} << 8) | (u64{mask} << 20));
+                break;
+            }
             if (!floating && insn.Bits(72, 1)) {
                 const u32 comparison = insn.Bits(76, 3);
                 if (insn.Bits(74, 2) || insn.Bits(84, 3) != 7 || insn.Bits(87, 4) != 7)

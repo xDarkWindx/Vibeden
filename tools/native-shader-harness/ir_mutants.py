@@ -20,7 +20,7 @@ HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
         "Native mip count*,Native uniform wide immediate*,Native uniform immediate*,"
-        "Native extended uniform reserve*,Native partial gathers*")
+        "Native extended uniform reserve*,Native partial gathers*,Native extended integer comparison accumulates*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -57,6 +57,14 @@ MUTATIONS = {
     "uimad4a4-guard-ignored": ("original_opcode == 0x2a4 || original_opcode == 0x4a4 ||", "original_opcode == 0x2a4 ||"),
     # S5: the reserve is the flat R168 again whenever an extended uniform is named.
     "reserve-flat-168": ("(uses_extended_uniform_bank || lowest_extended_register < 216 ? lowest_extended_register :", "(uses_extended_uniform_bank || lowest_extended_register < 216 ? 168U :"),
+    # S9.1 family 1 (ISETP.EX accumulation): the PSETP drops its combine operation.
+    "isetp-ex-combine-dropped": ("(u64{accumulate >> 3} << 42) | (u64{combine} << 45));", "(u64{accumulate >> 3} << 42));"),
+    # S9.1 family 1: the accumulator's negation is dropped.
+    "isetp-ex-accumulate-negation-dropped": ("(u64{accumulate & 7} << 39) |\n                     (u64{accumulate >> 3} << 42) |", "(u64{accumulate & 7} << 39) |"),
+    # S9.1 family 1: the high-word operands are swapped.
+    "isetp-ex-operands-swapped": ("(u64{a} << 8) | (u64{b} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |", "(u64{b} << 8) | (u64{a} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |"),
+    # S9.1 family 1: the second destination is not written.
+    "isetp-ex-second-destination-dropped": ("predicate | destination_b | (u64{destination} << 3) |", "predicate | 7 | (u64{destination} << 3) |"),
 }
 
 if __name__ == "__main__":

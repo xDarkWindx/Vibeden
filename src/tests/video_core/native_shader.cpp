@@ -516,6 +516,9 @@ struct ScalarNativeMachine {
             case IR::Opcode::SMax32: result = static_cast<u32>(std::max(static_cast<s32>(arg(0)), static_cast<s32>(arg(1)))); break;
             case IR::Opcode::SLessThan: result = static_cast<s32>(arg(0)) < static_cast<s32>(arg(1)); break;
             case IR::Opcode::ULessThan: result = arg(0) < arg(1); break;
+            case IR::Opcode::SLessThanEqual: result = static_cast<s32>(arg(0)) <= static_cast<s32>(arg(1)); break;
+            case IR::Opcode::SGreaterThan: result = static_cast<s32>(arg(0)) > static_cast<s32>(arg(1)); break;
+            case IR::Opcode::SGreaterThanEqual: result = static_cast<s32>(arg(0)) >= static_cast<s32>(arg(1)); break;
             case IR::Opcode::ULessThanEqual: result = arg(0) <= arg(1); break;
             case IR::Opcode::UGreaterThan: result = arg(0) > arg(1); break;
             case IR::Opcode::UGreaterThanEqual: result = arg(0) >= arg(1); break;
@@ -10479,4 +10482,67 @@ TEST_CASE("Native uniform low-word register shifts wrap and preserve aliases", "
         machine.Execute(block);
         REQUIRE(machine.regs[216 + destination] == (value << (shift & 31)));
     }
+}
+
+
+// S9 family 1 (Fritchii c9ebb5c3 shape, own test): ISETP.EX with accumulation. The word 0x08f05100 is the one the Ocarina
+// dump carries 23 times (ISETP.NE.U32.EX P0, PT, RZ, UR7, P0, P1, opcode 0xc0c); the other forms come from the same
+// field layout. The values distinguish the two operands, the low predicate, the accumulator and the second destination.
+TEST_CASE("Native extended integer comparison accumulates into its destinations", "[native-shader]") {
+    const u32 compare = GENERATE(1U, 2U, 3U, 4U, 5U, 6U);
+    const u32 combine = GENERATE(0U, 1U, 2U);
+    const bool is_signed = GENERATE(false, true);
+    const u32 accumulate = GENERATE(1U, 9U, 7U, 15U); // P1, !P1, PT, !PT
+    const bool second = GENERATE(false, true);
+    const u32 low = GENERATE(0U, 8U); // P0, !P0
+    if (combine == 0 && accumulate == 7 && !second) return; // the older plain path, covered by its own cases
+    const bool real = compare == 5 && combine == 0 && !is_signed && accumulate == 1 && !second && low == 0;
+    // Register form (0x20c): Ra = R1, Rb = R2; the real word's uniform form (0xc0c): Ra = RZ, Rb = UR7 (R223).
+    Native word{{0xff007c0c, 7, 0x08f05100, 0}};
+    if (!real) {
+        word = Native{{0x0100720cU, 2,
+                       0x100U | (low << 4) | (compare << 12) | (combine << 10) | (is_signed ? 0x200U : 0U) |
+                           ((second ? 2U : 7U) << 20) | (accumulate << 23), 0}};
+    }
+    const std::array<Native, 2> input{{word, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u32 destination = 0; // Pd is P0 in both forms
+    const u32 destination_b = second ? 2U : 7U;
+    const u32 b_register = real ? 223U : 2U;
+    const auto values = std::to_array<u32>({0U, 1U, 5U, 0x7fffffffU, 0x80000000U, 0xffffffffU});
+    for (u32 hi_a : values)
+        for (u32 hi_b : values)
+            for (u32 mask = 0; mask < 128; ++mask) {
+                ScalarNativeMachine machine;
+                machine.regs[1] = real ? 0 : hi_a;
+                machine.regs[b_register] = hi_b;
+                for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (mask >> p) & 1;
+                const auto before = machine.predicates;
+                const auto before_regs = machine.regs;
+                const bool lo = low & 8 ? !before[0] : before[0];
+                const u32 a = real ? 0 : hi_a;
+                const bool less = is_signed ? static_cast<s32>(a) < static_cast<s32>(hi_b) : a < hi_b;
+                const bool greater = is_signed ? static_cast<s32>(a) > static_cast<s32>(hi_b) : a > hi_b;
+                const bool equal = a == hi_b;
+                bool extended{};
+                switch (compare) {
+                case 1: case 3: extended = less || (equal && lo); break;
+                case 2: extended = equal && lo; break;
+                case 4: case 6: extended = greater || (equal && lo); break;
+                default: extended = !equal || lo; break;
+                }
+                const bool pc = (accumulate & 8) ? !(accumulate == 15 ? true : before[accumulate & 7]) :
+                                (accumulate == 7 ? true : before[accumulate & 7]);
+                const auto fold = [&](bool x) { return combine == 0 ? (x && pc) : combine == 1 ? (x || pc) : (x != pc); };
+                auto expected = before;
+                expected[destination] = fold(extended);
+                if (destination_b != 7) expected[destination_b] = fold(!extended);
+                machine.Execute(block);
+                INFO("compare=" << compare << " combine=" << combine << " signed=" << is_signed << " acc=" << accumulate
+                     << " second=" << second << " low=" << low << " a=" << a << " b=" << hi_b << " preds=" << mask);
+                REQUIRE(machine.predicates == expected);
+                for (u32 reg : {0U, 1U, 2U, 3U, 223U, 249U}) REQUIRE(machine.regs[reg] == before_regs[reg]);
+            }
 }
