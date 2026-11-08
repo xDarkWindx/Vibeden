@@ -400,3 +400,20 @@ quadro máximo de 66–170 ms e 1% low de 6–15 FPS em todas as janelas depois 
 - O `Userspace PANIC` do fim é do encerramento (`ForceStop` aos 73,52 s), como nos outros jogos.
 - O filtro `Kernel_SVC:Trace` continua no `log_filter` e é recusado: tirar, ou trocar por `Kernel.SVC:Trace`.
 - Nada sobre os serviços de áudio novos com comando desconhecido; **o áudio toca** (confirmado pelo usuário).
+
+## O0.4 Quarta rodada, com S3/S4: tela preta (usuário roda, planejador analisa; 2026-11-08)
+
+Build `9657d6d` (S3 `f58d273`, S4 `4b3aba0`); log avulso **que termina aos 20,67 s sem encerramento** (sem `ForceStop`,
+imagens ainda sendo enfileiradas): ou foi copiado com o jogo aberto, ou o processo travou. Não dá para concluir com ele.
+
+- **S3 fez efeito:** nenhum `0x8a5`; os mesmos shaders agora param mais adiante, em `0x4a4` (forma uniforme com
+  imediato, offsets 0x2830, 0x3ec0, 0x4330) e em `native register shadowing mode` (`0x296cac7500`, offset 0x60). Três
+  shaders que antes eram rejeitados (offsets 0x410, 0x5a0, 0xa00) **agora rodam**. O memo de S4 registra 4 rejeições.
+- **Suspeita principal para a tela preta (hipótese):** um dos shaders que passou a rodar com S3 é traduzido errado (por
+  exemplo o banco uniforme estendido, UR16+, que S3.1 declarou não coberto pelo teste). Antes, pulado, o efeito sumia;
+  agora, rodando errado, pode estragar a imagem inteira.
+- O vídeo de abertura começa a ser inicializado aos 19,21 s (na rodada anterior, os quadros de vídeo só saíram 9 s
+  depois da inicialização); o log acaba antes disso, então a tela preta pode também ser só esse intervalo.
+
+**Para separar:** uma rodada completa (fechar pelo menu, zip do `logs -Pack`) e, se ficar preta, o mesmo trecho no braço
+`Pai` em `fec2741` (mesma produção da rodada O0.3, que mostrava imagem). Imagem no Pai e preta no Main aponta para S3.
