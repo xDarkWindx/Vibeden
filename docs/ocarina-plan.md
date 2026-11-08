@@ -66,3 +66,41 @@ aborta antes de desenhar.
 `LOG_TRACE` de `WaitForAddress` está abaixo do nível). Junto com o relato externo, o K1 é a causa mais provável.
 **O que derrubaria:** com o K1 implementado, o mesmo `0xf001` no mesmo ponto. Para separar antes, uma rodada com
 `Kernel_SVC:Trace` no `log_filter` mostraria a última SVC que falhou (opcional; o K1 é pequeno e vale de qualquer jeito).
+
+
+## O1.1 Revisão do rascunho K1 (revisor, 2026-11-08, árvore `eb36db3`)
+
+**Veredito: direção aceita, sem [B] no rascunho; fechar as ressalvas abaixo antes de implementar.**
+A cadeia inteira precisa preservar X2 e a comparação de 64 bits; enum isolado não basta. O1 cobre alinhamento,
+erro de leitura, teste/enfileiramento sob a trava do scheduler, timeout, término, sinalização e regressão dos tipos
+antigos. Não há port nem implementação liberada por este parecer; o planejador ainda escreve o desenho fechado.
+Referências abaixo relativas à raiz do repositório. Verificado significa leitura nesta árvore, sem execução.
+
+**Bloqueantes desta parte:** nenhum. A confirmação do ABI já é uma condição explícita de O1; ela não pode ser
+tratada como uma decisão local de implementação. Contradição volta como delta conforme o próprio rascunho.
+
+- **[D] ABI e fonte geradora.** O tipo 3 no ABI de 32 bits continua hipótese, não fato provado pelo wrapper local.
+  Obter a fonte verificável prevista em O1 antes de fechar/liberar a execução; investigação do codador pode fornecer
+  essa evidência. Conferir também a largura e disposição dos argumentos nessa fonte, sem deduzi-las do nome
+  `WaitForAddress64`. Hoje `WaitForAddress64From32` e `WaitForAddress64` convergem na mesma função s32
+  (`src/core/hle/kernel/svc/svc_address_arbiter.cpp:89-101`). `svc.cpp` e `svc.h` são gerados; a definição s32 está
+  em `tools/svc_generator.py:63`. O fechamento deve abranger a fonte de geração e o resultado, mantendo o ABI de
+  32 bits e a interpretação **s32 dos bits baixos** nos tipos 0/1/2; ampliar a comparação signed deles para s64
+  mudaria, por exemplo, o teste de valores negativos em WaitIfLessThan.
+- **[D] Leitura validada e testes ligados à produção.** O helper atual `ReadFromUser` sempre devolve true depois de
+  `Read32` (`src/core/hle/kernel/k_address_arbiter.cpp:29-32`); não é evidência de erro validado para a nova leitura.
+  Exigir o caminho de validação/leitura de O1 e um teste que alcance o wrapper efetivo para a mutação de truncamento,
+  além da contabilidade pura. Uma leitura de oito bytes alinhada a oito não cruza uma página de 4 KiB: separar esse
+  caso dos testes de faixas multipágina do helper, sem fabricar uma leitura aceita que viole o próprio alinhamento.
+  Preservar o comportamento vigente de faixa vazia ao acrescentar a recusa de overflow
+  (`src/core/memory.cpp:919-929`); não ampliar o escopo para consertar os árbitros antigos nesta entrega.
+- **[D] Grau da evidência O0.1.** O log avulso foi analisado pelo planejador, não está disponível nesta árvore e não
+  foi reanalisado aqui. `ResultInvalidEnumValue` é compatível com o validador de WaitForAddress
+  (`src/core/hle/kernel/svc/svc_address_arbiter.cpp:30-39,52`), mas não identifica a SVC. Manter K1 como hipótese
+  forte da causa do boot, e a feature ausente como fato independente. Trace pode separar a causa; não é um novo
+  portão para desenhar o contrato geral. Boot avançar depois da correção apoia a hipótese; persistência do mesmo
+  erro pede identificar a SVC, não concluir automaticamente que a comparação de 64 bits falhou.
+
+**Verificação:** só leitura de O1/O0.1, A1/critérios da auditoria, K1 do estudo, arquitetura 2.3 e cadeia local de
+SVC/árbitro/memória/gerador. Nenhum build, harness, sonda, mutante, sanitizer, consulta externa, MSVC, jogo ou A/B;
+pedido de revisão só por leitura. Gates Windows de O1 mantidos, sem promessa de renderização correta do Ocarina.

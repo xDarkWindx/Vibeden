@@ -1118,6 +1118,64 @@ FE. O diagnóstico de 7.5.4 vira parte da validação (contar e conferir valores
 **Pergunta ao revisor (só o delta):** o mecanismo de 7.5.3 com as escolhas 1–5 cumpre 7.5.1 e as exigências de 7.5.2?
 Algum [B] na redução serial, nos limites com aposentadoria, no caminho CPU dos três drivers ou na delimitação da fence
 relaxada?
+#### 7.5.6 Revisão do delta 7.5.3/7.5.5 (revisor, 2026-11-08, árvore `eb36db3`)
+
+**Veredito: mecanismo aceito para o fechamento, sem [B] novo no delta.** O planejador pode consolidar 7.5.3
+itens 1–6 com as escolhas de 7.5.5. Isso resolve **no desenho** os requisitos B1/B2 de 7.5.2; não declara o
+bug corrigido nem autoriza implementar pelo rascunho antigo. Não é nova revisão geral de 7.5 ou do A3/A4.
+Referências de código abaixo relativas a `src/video_core/`. Argumento verificado por leitura, sem resultado GPU.
+
+**Bloqueantes desta parte:** nenhum. Os B1/B2 históricos ficam preservados em 7.5.2 como motivo da substituição
+do mecanismo, não como pendências adicionais a esse desenho. A implementação ainda precisa demonstrá-lo.
+
+**Por que o delta atende:**
+
+- Segmentos limitados e spans com ordem lógica/geração substituem a concatenação física e o endpoint antigo
+  (`renderer_vulkan/vk_query_cache.cpp:256-312,411-447`). Cursor consome cada fatia uma vez; checkpoints por pressão
+  também sem report e 256/8 com aposentadoria resolvem retenção sem reset por limite. Cap inclui épocas antigas,
+  pacotes aguardando CPU e snapshots de reports sem trabalho novo, como exige 7.5.3 item 4.
+- T(e,k) absoluto imutável por checkpoint separa report, cauda, WFI e reset. Uma fatia passa pelo carry; reports
+  repetidos reaproveitam valor, e reset não muda reports antigos. Elimina as duas falhas de B2 sem somar reports
+  cumulativos como deltas. Final só depois do absoluto atende callback e SemiFlush, sem amend global posterior.
+- Redução serial por segmento dispensa prefixos intermediários porque cada report delimita seu checkpoint.
+  Retirar ambos os scans do caminho de amostras evita depender de sua ordenação/padding/partições antigas;
+  não obriga consertá-los para consumidores fora deste recorte. CPU e pedidos GPU saem dos mesmos spans/cursor,
+  com a mesma soma u64, não de um modelo paralelo.
+- Nos três drivers especiais, 7.5.3 item 6 **inteiro** integra a escolha: checkpoint CPU, submissão/conclusão,
+  upload do absoluto antes do consumidor GPU e condicional realmente sincronizado. Apenas remover o early return
+  de Presync (`vk_query_cache.cpp:238-244`) não implementaria a escolha; publicação CPU eventual não a substitui.
+  Fence relaxada está explicitamente fora da promessa universal de valor publicado, mantendo a concessão existente.
+
+**[D] para o fechamento e revisão do diff:**
+
+- **Drivers e condicional:** escrever o requisito de 7.5.3 item 6 por inteiro no fechamento. O bypass de dois valores
+  (`vk_query_cache.cpp:1529-1531`) devolve execute-on, e o de um valor usa buffer cache (`:1475-1481`); conferir ambos,
+  sem liberar o primeiro como se fosse fallback exato. Não há evidência de hardware Qualcomm/ARM/Turnip nesta rodada;
+  Windows/NVIDIA não o valida. A escolha CPU é mecanismo conservador a verificar, não uma prova de driver.
+- **Fence relaxada:** delimitar exatamente reports IsAFence e configuração que pode publicar cedo, conforme
+  `query_cache/query_cache.h:252-264,273-279` e `fence_manager.h:81-94,113-129`. Não transformar a concessão em nova
+  falha silenciosa nem usar flag final falsa como absoluto. Ela não relaxa lifetime/caps nem a obrigação de conclusão
+  antes do consumidor GPU sincronizado. Distinguir nos logs os casos excluídos da invariante e os valores verificados.
+- **Espera/aposentadoria:** o protocolo atual faz Pop antes dos callbacks (`fence_manager.h:260-265`), mas Flush/tick
+  sozinho não executa Pop. A pressão sem report precisa fazer progresso de CPU **e** GPU sem esperar callback ainda
+  não enfileirado, sem segurar cache/guard necessário ao fencing e sem Flush recursivo em SubmitExecution. Isso já é
+  requisito de 7.5.3 itens 4–5: conferir a sequência concreta no diff e testar 9º pacote/épocas e ausência de reports.
+  Não trocar essa exigência por aumentar o limite ou por tratar conclusão GPU como liberação CPU.
+- **Redutor e custo:** ordenar query-copy → redução → consumidor e reuso de carry/snapshots, incluindo dependências
+  de escrita além das de leitura. Soma é u64 com overflow modular; flag de precisão continua a vigente, sem prometer
+  contagem exata em níveis não precisos. 256/8 são caps de fatias/pacotes, não bytes totais medidos dos bancos,
+  buffers/metadata e cache de endereços. Declarar retenção física e waits; A/B decide o custo dos dispatches por report.
+- **Validação:** contabilidade realmente usada pelo streamer e mutações de 7.5.3, valores CPU/GPU confrontados com
+  oráculo independente, partições iguais/diferentes, cauda, reciclagem e conclusão atrasada. Se scans saem de amostras,
+  não cobrar teste de ambos como mecanismo novo desse caminho. MSVC e A/B FE/Bananza contra pai da futura mudança;
+  Ocarina quando bootar. Instrumentação de valores pode alterar submits/waits: custo normal medido sem ela.
+
+**Verificação:** só leitura de 7.5.1–7.5.3/7.5.5 e das fronteiras relevantes de scheduler, streamer, cache e fencing,
+com arquitetura 2.2. Nenhuma compilação, harness, sonda aritmética, mutante, sanitizer, consulta externa, Vulkan,
+MSVC, jogo ou A/B; não repeti a investigação do codador sem suspeita nova que exigisse execução. As sondas de 7.5.3
+continuam atribuídas àquela entrega. Próximo passo é o desenho fechado consolidado; retorno só pelo delta que
+mudar mecanismo/contrato/dono/thread/escopo ou pelo futuro diff, conforme AGENTS 2.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

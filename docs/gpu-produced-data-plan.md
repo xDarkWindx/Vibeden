@@ -1214,3 +1214,78 @@ fetch/receita, produtor, início/desfecho de trabalho, bind, o ponteiro da guard
 `DeleteBuffer`, além de campos novos e parâmetros extras no NI. Vários estão no caminho quente (receita por palavra,
 desfecho por draw). Pelo AGENTS 5.10, isso pede **A/B com `cmd` desligado** contra o pai (`489357f`), FE no ponto de
 medida, além da rodada funcional com `EDEN_LIST_DIAG=cmd` no Bananza. O LSan não validado fica registrado como limite.
+
+
+### 13.18 Revisão do diff A3/A4 `0bd820e` (revisor, 2026-11-08, árvore `eb36db3`)
+
+**Veredito: ajustar; dois [B], juntos abaixo.** Comparação com o fechamento 13.13/13.15, incluindo requisitos
+herdados de 13.1–13.10, relato 13.16 e conferência 13.17. Não reabro a escolha de captura síncrona histórica,
+a lista positiva de NI nem o ownership condicional de Composite. Referências de código relativas à raiz.
+Todos os contraexemplos desta revisão são deduções por leitura, não falhas reproduzidas em Vulkan/jogo.
+
+**Todos os bloqueantes desta parte:**
+
+- **[B] B1 — faltam os testes exigidos das rotas reais de macros da frente.** 13.13 exige Maxwell/Kepler reais,
+  macro que termina no lote e parâmetros atravessando entradas; 13.12 também exige a mudança do span entre os
+  consumidores. `tools/command-list-harness/integration.cpp:112-119` passa NI de método **0x80** em um único span
+  para engines falsas. Seus `FrontRunsMacros` só devolvem um bool, e `FrontCallMultiMethod` tem corpo vazio
+  (`tools/command-list-harness/fakes/video_core/engines/maxwell_3d.h:9-13` e `kepler_compute.h:9-13`). Isso verifica
+  a classificação no despacho real de DmaPusher, mas não alcança acumulação/execução de macro nem dois consumidores
+  reais dos parâmetros (`src/video_core/engines/maxwell_3d.cpp:925-937,955-972`;
+  `src/video_core/engines/kepler_compute.cpp:469-480`). O teste direto de NI ainda muda o span só **depois** do parse
+  (`integration.cpp:103-110`), não entre consumidores. O limite está honestamente declarado em 13.16, mas é
+  cobertura exigida pelo fechamento, não substituível por agendar um jogo no Windows.
+  **Para encerrar:** acrescentar os casos integrados exigidos no alvo em que as rotas reais possam rodar; se não
+  couberem no harness Linux, declarar e executar o teste no alvo adequado. Manter fake para hardware quando preciso,
+  sem substituir os corpos cujo consumo se quer conferir. Verificar por asserção a indisponibilidade e a execução
+  preservada nos casos de macro/continuação; a promoção indevida a observado deve derrubá-los. Não basta renomear
+  o caso existente ou contar o mutante de despacho como cobertura desses corpos.
+
+- **[B] B2 — Ready ainda pode ser publicado após os 250 ms.** O prazo do pedido inteiro/publicação é requisito
+  de 13.13 item 6, inclusive sem split. A última conferência de prazo em `src/video_core/list_diag/cmd.h:284`
+  ocorre **antes** de `Invalidate` e `Read`; depois há publicação Ready incondicional em `:290-294`.
+  `Request::Terminal` só testa Pending (`:85-92`), não o prazo. Contraexemplo: tick termina antes do limite;
+  invalidação/alocação/cópia CPU cruza o limite; ao retornar, o pedido ainda Pending vira Ready atrasado.
+  Sem split, `src/video_core/dma_pusher.cpp:205-206` executa o callback em linha antes de Wait: não existe outro
+  waiter que publique Timeout durante Read. Com split, depender de a frente ser escalonada para vencer essa
+  disputa também não é garantia. O teste posterior de Expired desabilita novas admissões, mas não retira Ready
+  desta observação (`dma_pusher.cpp:207-210`; `cmd.h:338-345`). O adaptador invalida e constrói um vetor nesse intervalo
+  (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:340-343`).
+  **Para encerrar:** ao voltar dessas operações, recusar Ready vencido na transição terminal, inclusive na corrida
+  com cancelamento/timeout, conservando o tratamento de recursos conforme conclusão GPU. Acrescentar caso da receita
+  usada pela produção em que o prazo vence durante a preparação final dos bytes, incluindo chamada em linha, e
+  mutação que retire essa proteção. Não se exige preempção de mutex/API Vulkan: a chamada pode demorar; o erro é
+  anunciar sucesso vencido depois que ela retorna, em vez de aplicar o limite cooperativo de publicação.
+
+**Conferido no restante do recorte, sem outro [B] encontrado:** lista positiva em DmaPusher e observação da cópia
+já existente antes de Commit; fonte executada C1/C2/C3 preservada, sufixo com nova tentativa depois de acquire;
+TryCommandCapture inclui Wrap e publica imediatamente; captura não consulta cache na frente nem usa ConsumeSink
+para materializar a referência. Guarda por MemoryManager, ordem mapa → cache e soltura antes de submit/poll;
+identidade na submissão e invalidação também durante/finalizando a comparação. Staging deferred, pin por VkBuffer,
+fonte removida retorna à aposentadoria normal, quarentena conta no slot e tick desconhecido fica até teardown.
+Cancelamento antes do join, Calls não iniciados limpos depois dele; GPUThread une o split antes de AfterJoin.
+Não constatei UAF no caminho investigado de timeout; isso não é prova de execução Vulkan/lifetime global.
+
+**[D] que permanecem para a entrega/validação:**
+
+- **Custo desligado:** concordo com 13.17. Há hooks e campos novos no caminho comum; a especialização dos dois loops
+  não mede o resto. A/B FE com cmd desligado contra `489357f`, método/ruído de AGENTS 7, além de Bananza opt-in para
+  cobertura/interferência. Não declarar custo zero nem usar o custo do opt-in como medida do desligado.
+- **Relato e cobertura:** contagens coerentes por leitura: 18 casos puros + 10 integração = 28; 29 entradas de
+  mutação distintas. 0/27 é o controle anterior ao caso desligado, 0/28 o final. Os fakes verificam a receita,
+  transporte/parser e contratos dos colaboradores, não gravação/barreiras Vulkan, fonte removida por GC real,
+  memória não coerente, driver sem timeline nem macros reais (B1). LSan desligado segue limite explícito.
+- **Prazo e métricas:** `wait_us` mede o trecho submit/poll do dono, não o tempo total bloqueado da frente nem toda
+  a preparação do pedido (`cmd.h:270,282`; `vk_rasterizer.cpp:335-338`). O rótulo `cpu-wait-us` não deve ser usado
+  sozinho para comprovar os 250 ms. Conservar a distinção entre terminal CPU e liberação GPU depois de B2.
+- **Época e evidência:** o ledger de produtores conserva épocas antigas até o teto; o log individual mostra a época,
+  mas a seleção por interseção não a filtra (`vk_rasterizer.cpp:310-318`). Tratar o histórico antigo como histórico,
+  não como produtor provado do prefixo da época nova após stop/restart. Overflow limita a evidência da sessão;
+  não prova ausência de produtores. Mantidas as qualificações AMG/dependência/queries e revogação por Composite.
+
+**Verificação e motivo do aprofundamento:** exclusivamente leitura. A suspeita dos stubs vazios e de parâmetros
+não exercitados motivou seguir os consumidores reais (B1); a frente poder sair por timeout enquanto o callback
+continua motivou seguir terminal, retenção/join e o final da receita (B2). Não executei harness, compilação,
+sonda, mutações, sanitizers, MSVC, Vulkan, jogo ou A/B, nem reconsultei fork externo. Resultados de 13.16 são do
+codador, não reproduções desta revisão. `git diff --check` é só conferência documental. Retorno: delta de B1/B2
+e do que sua correção tocar; os gates Windows/hardware continuam separados do aceite estático do diff.
