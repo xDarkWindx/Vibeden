@@ -48,7 +48,10 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
      por thread, se valer, vira política de sessão na L4, com log da topologia.
 3. **Lote 3 revisto separadamente:** `a625ee8` (7.7) bloqueado: lookup do pool na thread de fencing
    concorre com realocação/coleta; destino do novo throw NotFound precisa ficar explícito (inventário 7.7.3).
-   Corrigir/testar propriedade antes do aceite. `6394ceb` (A2.1) aceito por leitura (auditoria A2.3), pendente
+   Corrigir/testar propriedade antes do aceite. **Planejador conferiu (7.7.4)** e achou um ponto a mais: o VMA é
+   `EXTERNALLY_SYNCHRONIZED` (`vulkan_device.cpp:744`), então invalidar pela VMA na fencing também é proibido. Desenho
+   em 7.7.4 (descritor de invalidação imutável na ref, `vkInvalidateMappedMemoryRanges` direto, sem busca nem throw);
+   aguarda revisão do desenho e recomendação de modelo; depois, prompt ao codador. `6394ceb` (A2.1) aceito por leitura (auditoria A2.3), pendente
    build/log/custo Windows. Há checks/guard desligados, sem contagem/stamps/formatação nova. Validar os itens
    separadamente; A/B com stats desligados usa CSV/profiler, não a métrica BackStats ausente. Critérios nos docs.
 4. **A3 + A4 numa fatia:** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.

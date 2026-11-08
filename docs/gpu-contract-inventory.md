@@ -841,6 +841,56 @@ Um build/jogo sem crash não substitui a correção da corrida nem o teste do ca
 conferidos por leitura do registro, sem repetição; não compilam o pool Vulkan nem exercitam essa
 concorrência. `git diff --check` limpo; sem MSVC/jogo nesta revisão.
 
+#### 7.7.4 Conferência do planejador e desenho do conserto (2026-11-08, árvore `ef087b9`)
+
+**R7.7-1 e R7.7-2 conferidos por leitura.** Antes de `a625ee8`, o vetor do pool só era tocado pela thread de
+preparação: `FreeDeferred` (TFB, sob `flush_guard`, `vk_query_cache.cpp:878-881`; buffers e texturas pelo
+`async_buffers_death_ring` no `TickFrame`, `buffer_cache.h:121-124`, `texture_cache.h:193-196`). `a625ee8` acrescentou a
+busca na thread de fencing (`vk_staging_buffer_pool.cpp:139-142`), que concorre com `CreateStagingBuffer`
+(`emplace_back`, `:284`) e com `ReleaseLevel` (`erase/remove`, `:310`), este chamado pelo `TickFrame` sem trava de cache
+(`vk_rasterizer.cpp:1231`). A trava de cache que os pops de buffers e texturas tomam não cobre o TFB nem o `TickFrame`.
+
+**Ponto novo (verificado):** o alocador VMA é criado com `VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT`
+(`vulkan_device.cpp:744`), e `Buffer::Invalidate` chama `vmaInvalidateAllocation` (`vulkan_wrapper.cpp:534-537`). Mesmo
+sem a busca, invalidar pela VMA na thread de fencing viola o contrato declarado do alocador enquanto a preparação cria
+ou destrói buffers. Que a implementação atual da VMA não trave nada nesse caminho é hipótese (a VMA não está no
+repositório) e não basta (`AGENTS.md` 5.2). O conserto sugerido em 7.7.3 ("identidade estável com lifetime retido")
+precisa, portanto, também tirar a VMA da thread de fencing.
+
+**Lifetime (verificado):** uma ref deferred tem `tick = max` e `deferred = true`; `ReleaseLevel` só apaga entradas com
+`IsFree(tick)`, e `TryGetReservedBuffer` só reusa `!deferred`. A ref só volta ao pool por `FreeDeferred`, chamado depois
+do pop: o pop a põe no `async_buffers_death_ring` (`buffer_cache.h:742`, `texture_cache.h:975`) ou no `free_queue` (TFB).
+A alocação (`VkDeviceMemory` e faixa) é estável enquanto isso; só o elemento do vetor se move.
+
+**Desenho proposto (classe contrato: sincronização entre threads):**
+1. Na criação (`CreateStagingBuffer`, thread de preparação), o pool registra na entrada, e `Ref()` copia para o
+   `StagingBufferRef`, um descritor de invalidação imutável: `coherent`, o tipo de memória (para o log) e, se não
+   coerente, `VkDeviceMemory`, deslocamento e tamanho já alinhados a `nonCoherentAtomSize` dentro da alocação, obtidos
+   de `vmaGetAllocationInfo` na mesma thread que cria. O codador confirma, com `arquivo:linha` no código da VMA buscado
+   pelo CMake, que a faixa alinhada não alcança outra alocação do mesmo bloco (a VMA alinha tipos não coerentes ao átomo;
+   hipótese até conferir). Se não puder garantir, usar alocação dedicada para `Download` não coerente e dizer o custo.
+2. `Invalidate(ref)` não busca nem toca a VMA: se `coherent`, nada; senão `vkInvalidateMappedMemoryRanges` com a faixa
+   da ref (sem sincronização externa exigida pelo Vulkan para essa chamada; o codador cita a especificação). `Coherence`
+   (blkcmp) lê o campo da ref. Some `NotFound` desse caminho, e com ele o `throw` (R7.7-2 resolvido por construção, não
+   por captura).
+3. Ref sem descritor (por exemplo, a do stream buffer, que tem `usage{}`/`index{}`) chegando a `Invalidate`: falha
+   fechada, `ASSERT_MSG` mais `std::abort` com log `Critical` (invariante interna; nunca ler nem anunciar download).
+   Não há recuperação nova (`architecture-plan.md` 12.2 b continua separado).
+4. Os contadores `download_search_*` deixam de existir; ficam a linha de coerência/tipo de memória por sessão e
+   `download_invalidations`. A linha `Download staging` do BackStats muda de forma: o codador ajusta
+   `back_thread_stats.cpp:89-96` e o FrameStats/harness que dependerem dela.
+5. Testes: um caso que falha no código atual. Opção barata: um modelo do pool no harness (vetor real de entradas,
+   `Ref()` real) com uma thread que cria/coleta e outra que invalida uma ref deferred válida, sob TSan; com a busca
+   antiga, TSan acusa; com o descritor, não. Mais o caso da ref sem descritor (morte esperada, sem leitura). Mutações:
+   voltar a buscar no vetor; invalidar faixa sem alinhar; tratar "sem descritor" como coerente.
+
+**Alternativas recusadas:** trava no pool (não cobre a VMA nem o `vmaCreateBuffer` de outros caches no mesmo alocador);
+tirar `EXTERNALLY_SYNCHRONIZED` (muda padrão global, exige A/B e não resolve a busca); mover a invalidação para a
+preparação (obrigaria a esperar a fence lá).
+
+**O que derrubaria o desenho:** a VMA não alinhar tipos não coerentes ao átomo e a alocação dedicada custar acima do
+orçamento; ou existir outro chamador de `Invalidate` com ref não deferred cujo lifetime não seja retido.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
