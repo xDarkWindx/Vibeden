@@ -1201,6 +1201,71 @@ requisitos, sem mudar o mecanismo:
    instrumentação de valores), Ocarina quando bootar.
 
 Ordem do codador: depois do K1 e dos dois [B] do A3/A4 (13.18).
+#### 7.5.8 Execução interrompida: lifetime dos reports de fence relaxada (codador, 2026-11-08)
+
+**Base `ddd4713`. 7.5 NÃO implementado/entregue.** Interrompido pela regra do usuário e do AGENTS 2:
+lacuna de contrato de lifetime/escopo, não escolha de nome ou de helper. K1 e o delta B1/B2 de A3/A4
+foram entregues antes, separadamente. Nenhuma exploração incompleta do 7.5 foi deixada no dev.
+
+**Achado verificado por leitura, referências da base acima:**
+- `src/video_core/engines/maxwell_3d.cpp:567-583`: Release curto marca `IsAFence` e encaminha o
+  `query_type` do registro, sem limitá-lo a Payload. Assim o caminho abaixo também pode receber amostras.
+- `src/video_core/query_cache/query_cache.h:250-264`: o streamer cria o report **antes** de receber
+  o flag IsFence; `is_synced` é a concessão de fence, não prova de valor final. Condição exata:
+  `(Default ? !High : !Balanced && !Accurate) && IsAFence`.
+- `src/video_core/fence_manager.h:81-95`: nessa configuração SignalFenceCoalesced executa o callback
+  imediatamente; não passa por Commit/Pop primeiro. O callback recusa valor sem IsFinalValueSynced
+  (`query_cache.h:273-279`), como deve: não se pode publicar o zero inicial como absoluto.
+- **Depois disso**, `query_cache.h:313-317` chama `streamer->Free(new_query_id)` e retorna **antes**
+  de registrar o report em cached_queries. No SamplesStreamer existente, `vk_query_cache.cpp:367-368`
+  já colocou esse ID em pending_sync e pending_flush_queries; `:500-506` solta as refs do snapshot e
+  chama ReleaseQuery. `query_stream.h:126-141` devolve esse ID ao pool e reconstrói o objeto por
+  placement-new no próximo BuildQuery que o retirar da fila.
+- O rastreamento de invalidação/reescrita depende de cached_queries
+  (`query_cache/query_cache_base.h:60`, `query_cache.h:317-329,545-550`). Só guardar um snapshot puro
+  fora do slot não inclui o report cedo nesse protocolo de invalidação de endereço.
+
+**Contraexemplo deduzido, NÃO reproduzido em GPU/harness:**
+`draw A → report de amostras R1/Release curto em fence relaxada → draw B → report R2 → WFI/Pop`.
+Escolha uma fila de slots livres inicialmente vazia. R1 entra nas filas de sync/flush, o callback cedo
+recusa o valor não final e Free torna seu ID reutilizável. R2 pode receber o mesmo ID. As filas antigas
+passam a encontrar o objeto de R2, não o snapshot de R1. Reter apenas os bancos/pacotes não conserva a
+identidade do report. Se o guest sobrescrever/inutilizar o endereço após a liberação cedo, R1 também
+não está no mapa que levaria a invalidação ao objeto retido. Não afirmo UAF de banco reproduzido nem
+que esse fluxo ocorreu nos jogos; a perda de identidade/lifetime segue das operações acima.
+
+**O ponto a fechar.** 7.5.5 item 4 mantém a concessão sem esperas novas; 7.5.7 item 2 afirma que ela
+não relaxa lifetime, limites nem conclusão antes do consumidor GPU sincronizado. Isso deixa por
+especificar o dono/identidade e a aposentadoria desses reports depois do Free cedo, incluindo quem
+recebe invalidação/reescrita e quem remove o registro. Não posso substituir isso por flag final falsa,
+ignorar a fence, aumentar o cap ou excluir o caminho da prova de lifetime.
+
+Adiar a reutilização do slot no streamer resolve só uma parte: o retorno antes de cached_queries
+continua sem encaminhar invalidações de endereço ao report. Registrar esses reports e retirá-los após
+Pop, ou criar uma identidade independente com invalidação e aposentadoria próprias, muda o protocolo
+entre QueryCacheBase, streamer e fencing; essa escolha de contrato não foi fechada como mecanismo em
+7.5.3/7.5.5. Precisa do fechamento do planejador e, se introduzir mecanismo/dono/lifetime não visto,
+do delta ao revisor, conforme AGENTS 2. A decisão deve dizer também o que acontece com a sobrescrita
+CPU depois de Release cedo e antes da materialização GPU, sem transformar a concessão de leitura em
+permissão de reutilizar dados ainda consumidos.
+
+**Para retomar:** fechar esse ciclo no desenho e acrescentar o contraexemplo acima aos testes/mutantes:
+slot reutilizado antes de Pop; endereço reescrito/invalidação após fence cedo; consumidores CPU e GPU;
+nenhuma publicação de absoluto sem final. Os casos/mutantes e os limites 256/8 de 7.5.3 continuam
+obrigatórios; não foram substituídos por esse achado. Não se reabriu a escolha de redução serial.
+
+**Trabalho e validação desta tentativa.** Foi esboçada uma extração de contabilidade e uma adaptação
+Vulkan, ainda sem compilação/testes, antes de perceber a interação de Free cedo com as filas/mapa.
+Ao identificar o contrato, parei. Todo esse rascunho foi retirado da árvore e preservado somente como
+scratch fora do repositório (`/workspace/work/7.5-exploration`), sem push de código parcial nem promessa
+sobre sua correção. O dev de produção permanece no estado validado da entrega anterior.
+
+Somente leitura da cadeia, confronto com 7.5.3/7.5.5/7.5.7 e `git diff --exit-code` após retirar o
+rascunho (árvore limpa antes deste relato). **Zero casos do 7.5 executados**, nenhum mutante, sanitizer,
+checagem de sintaxe Vulkan, shader, MSVC, tests.exe, jogo ou A/B. Não se compilou nenhum vk_* nem
+kernel/core/gpu/buffer-cache vedado pelo AGENTS 6. Não há validação de vazamento deste item. O novo
+harness e a validação real permanecem pendentes junto com a implementação, até fechar o contrato.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
