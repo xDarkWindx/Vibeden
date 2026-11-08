@@ -1360,6 +1360,22 @@ fim da sessão e os tipos do `fmt::format` com `NvFence` (`s32`/`u32`).
 Não prova ausência. Nada de nome ou ID de jogo. **Validação no Windows:** como em 7.8 (FE, Bananza com vídeo se houver,
 Pokopia; estatística ligada; procurar o aviso `Composite ran off the TickWork thread` e a linha `Composite off-owner`).
 
+#### 7.8.2 Conferência do planejador (2026-11-08, árvore `ebbc726`, só leitura)
+
+Fiel ao pedido: `RecordOwner` no início do `TickWork` (`gpu.cpp`), um envoltório nas duas chamadas de `Composite`, ordem
+do decremento de `request_swap_counters` preservada; token por thread em vez de `std::thread::id` (decisão local,
+registrada); contagem e aviso fora do caminho de draw. Não repeti os harnesses (contagens coerentes: 45 + 6 = 51).
+
+**[D] Outra fonte de falso positivo, além da troca de split:** o `TickWork` também roda no fim de cada draw e de
+`DrawTexture` (`vk_rasterizer.cpp:361,529`; OpenGL `gl_rasterizer.cpp:227,236,353`). Se a frente usar o rasterizador
+depois de um `DrainBack` completo (exceção de AGENTS 4) e passar por esses pontos, o dono muda para a frente sem
+corrida. Hipótese: a frente usa o rasterizador nesse intervalo para acquires/queries, não para draw. Leitura do
+resultado no Windows: um aviso com caminho `syncpoint action` aponta para o decodificador/VIC ou a frente; para
+separar, a próxima etapa (se houver aviso) acrescenta o nome da thread ao aviso.
+
+**Faltou** a linha em `history/validation-log.md` (a regra entrou em `60c74db`, depois da base `cf8d62c` da entrega);
+acrescentada pelo planejador.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

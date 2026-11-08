@@ -117,7 +117,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| Dono do `Composite`: ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | **em curso**: passo 1 (diagnóstico, localizada) pedido ao codador; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
+| Dono do `Composite`: ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | **em curso**: passo 1 entregue (`16681b8`, 7.8.1), conferido (7.8.2); falta revisão do diff e a rodada no Windows; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
 | 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (Lichii `f06e901a`, Eglantine `fe2cd8be2`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
