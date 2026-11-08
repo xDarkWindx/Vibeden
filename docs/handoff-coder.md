@@ -9,6 +9,10 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Investigação Ocarina (S7): bloqueada, nada alterado.** O zip `dump_zelda_ocarina` não contém os programas `…bd700`,
+  `…c2f00`, `…dda00` (só 135 recusados de outro build, nenhum com `0x4a4` nos offsets antigos); detalhe e opções em
+  `native-shader-gaps.md` **S7**. Planejador/usuário: enviar o dump de `7c6b6b5`/`9657d6d` ou decidir uma chave para gravar
+  programas traduzidos. Os quatro deltas dos bloqueantes já estavam entregues (abaixo); nada novo neles.
 - **Entrega atual: quatro deltas, na ordem pedida, aguardando revisão independente de cada delta**
   (`history/review-queue-2026-11-08.md` 3/B2, 2/B1, 1/B1 e 1/B2). Estes registros prevalecem sobre os relatos anteriores
   dos mesmos itens conservados abaixo; nenhum bloqueante foi autoaprovado pelo codador.

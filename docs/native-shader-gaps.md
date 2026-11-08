@@ -461,3 +461,25 @@ As mutações restauram separadamente a leitura de R183 como metade alta e a esc
 
 **Limites:** sem novo sanitizer, suíte inteira, MSVC, jogo ou A/B; custo no tradutor fora da execução por draw.
 Build Windows e `tests.exe "[native-shader]"` pendentes; gates visuais anteriores preservados, sem alegar cura do Ocarina.
+
+## S7. Os três programas de O0.11 (`…bd700`, `…c2f00`, `…dda00`): investigação bloqueada, o zip não os contém (codador, 2026-11-08)
+
+Pedido: rodar o `LowerToMaxwell` sobre os programas gravados, listar as instruções traduzidas a partir de 0x4330, 0x2830 e
+0x3ec0, executá-las no IR com valores conhecidos e comparar com o Eglantine `78743f3`. **Nada disso foi feito: a entrada não
+existe.** Nenhum código de produção, teste ou tradutor foi alterado.
+
+- **Verificado (leitura do zip `dump_zelda_ocarina.zip`, 1564 arquivos, `dump/`):** 135 programas `…_native_<base>_rejected_at_<off>.bin`;
+  bases `0x1147cda600`…`0x11f3705e00` (uma execução) e uma única `0x296c8c7500` (o S6, `rejected_at_60`). Não há arquivo com
+  base `0x296c4bd700`, `0x296c4c2f00` ou `0x296c4dda00` nem com `rejected_at_4330`/`2830`/`3ec0`. Varredura por conteúdo: nenhum
+  dos 135 tem, nos offsets 0x4330, 0x2830 ou 0x3ec0, uma palavra com opcode (12 bits baixos) `0x4a4`. O maior `.bin` tem 46 944 bytes
+  (`296c8c7500`), então o conteúdo não pode estar sob outro nome sem ter o `0x4a4` na posição.
+- **Causa provável da ausência (hipótese):** o dump grava só programas **recusados**; com o `0x4a4` corrigido (`26fa6b2`) os três
+  deixaram de ser recusados e, portanto, deixaram de ser gravados. As rodadas de `7c6b6b5` e `9657d6d` (O0.11) os teriam; este zip é
+  de um build posterior.
+- **O que destrava (escolher um):**
+  1. o `user/dump` das rodadas `7c6b6b5` ou `9657d6d` (`…_native_296c4bd700_rejected_at_*.bin` e os outros dois), que o usuário
+     pode ainda ter; ou
+  2. um pedido de diagnóstico, **fora do que foi autorizado aqui**: gravar o programa nativo também quando é traduzido (chave
+     temporária, desligada por padrão, com destino no doc do item; AGENTS 4 e 5.7), para rodar a rodada atual.
+- **Não concluído, sem grau:** não há causa para a metade preta; H1 de O0.11 segue hipótese. Os 135 programas do zip só
+  alimentariam esta investigação se um deles fosse um dos três, o que a varredura exclui.
