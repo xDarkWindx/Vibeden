@@ -5,9 +5,33 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisão tripla sobre `cd25fdd`; pareceres em `144a4b8`.
+- Papel: revisor. Atualizado em 2026-11-08 após os três lotes sobre `9d03166`; parecer em
+  `history/review-queue-2026-11-08.md` **6**. Código de produção não alterado.
 
 ## 1. Estado
+
+- **Revisão dos três lotes sobre `9d03166`: dois [B] juntos na fila 6.**
+  **Lote 1 aprovado:** `ce076b7`/`d951724` (S5 B2), `f9c8d98`/`337eca9` (S3 B1),
+  `120cd5f`/`0f074c7` (O1c B1) e `6f6c25b`/`e7d3710` (O1c B2). Esses quatro bloqueantes
+  estão encerrados por leitura; integração Windows anterior permanece. Sem nova bateria desses itens.
+- **S9 famílias 1/2 aprovadas por leitura; família 3 ajustar [B] S9-B1.** ALD multicomponente pode
+  atravessar quartets remapeados separadamente: reserva R200, ALD R207:R208 com vértice R196 vira
+  ALD R195:R196, perde R208 e corrompe R196. Sonda dirigida GCC 14.2/O2 confirmou aceitação/emissão
+  e efeito das cópias, com controle R244:R245 correto; pai de `7c0f97d` recusa ambos. Não é execução
+  IR/GPU. Teste entregue não cobre essa borda. Exigir valor/preservação ou recusa explícita das faixas
+  sem suporte, incluindo 3/4 componentes e sensibilidade ao erro. Formas antes aceitas não tiveram
+  mudança identificada; combine=3 está nos negativos, outras recusas/limites descritos na fila.
+- **O1g pacote/backend aprovados por leitura, testes ajustar [B] O1g-B1.** Padrão gav1/threads=4,
+  fallback só na abertura, frames/stamps próprios e reset após quiesce/join conferidos. Testes globais
+  exigem dav1d e hardware mesmo nos builds preservados sem essas capacidades; configure externo só
+  habilita h264/vp8/vp9. Vincular garantias do teste ao pacote/configuração prometida, sem mascarar
+  ausência indevida no Takoroka por skip. Pacote AV1/GPU não demonstrado; fallback não mede GPU.
+  Pendem MSVC/link, testes, IPC/timer/sink, vídeos e A/B definido em O1g.1; padrão não muda.
+- **Verificação desta rodada:** leitura de diffs/relatos e adjacente; única sonda por suspeita declarada
+  de perda de continuidade ALD, dois builds O2 (atual/pai), sem alterações de produção. Sem repetir
+  harnesses completos/mutantes/sanitizers/diferencial/pacotes, sem MSVC/Vulkan/jogo/A-B. Evidências
+  recebidas não são reexecuções. Fila 6 e linha append-only no validation-log; diff check limpo.
+  Retorno somente S9-B1/O1g-B1 e o que os deltas tocarem. 7.5.11 continua fila própria.
 
 - **K1/O1: diff aprovado por leitura, sem [B].** Parecer `ocarina-plan.md` **O1.4**, fechamento **O1.2**,
   relato **O1.3**; commits `a140e7d`/`029ca23`/`e99ae16`. Conferidos transporte s64 nos dois ABIs, low s32
@@ -109,6 +133,10 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
+Pedido atual: `history/review-queue-2026-11-08.md` **6**, `native-shader-gaps.md` **S5.2/S3.2/S9.1**,
+`ocarina-plan.md` **O1c.2/O1c.3/O1g.0/O1g.1**, relatos `history/coder-o1c-b2-mutants.md` e
+`history/coder-o1g-validation.md`. Não repetir a revisão inteira para os dois deltas.
+
 `AGENTS.md`; este handoff; `ocarina-plan.md` **O1.4/O1.3/O1.2** para os gates do K1;
 `gpu-produced-data-plan.md` **13.20/13.19**, deixas de **13.18** e fechamento **13.13/13.15** para A3/A4;
 `gpu-contract-inventory.md` **7.5.10**, proposta **7.5.9**, lacuna **7.5.8** e fechamento **7.5.7** para o delta.
@@ -117,6 +145,12 @@ O mecanismo 7.5.3 itens 1–6/7.5.5 só precisa ser relido se a correção tocar
 quando voltarem a ser tarefa; não reler/reabrir os marcos encerrados por hábito.
 
 ## 3. Próximo passo
+
+Pedido atual: devolver S9-B1 (continuidade/preservação ALD) e O1g-B1 (escopo das capacidades exigidas
+pelos testes), com testes sensíveis e relatos. Não reabrir os quatro deltas encerrados nem S9 famílias
+1/2 sem gatilho. Consolidar gates Windows da fila 6 depois dos ajustes; manter gav1 até A/B.
+
+Fila anterior, independente desses lotes:
 
 Planejador: conferir os dois [B] de 7.5.10 e fechar o delta de ordem/publicação e progresso; devolver só esse
 delta e o que tocar ao revisor antes de implementar. Não executar 7.5 pelo fechamento incompleto nem declarar
