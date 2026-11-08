@@ -63,3 +63,63 @@ novo). Uma mutação de sinal trocado não entra: faz o dublê lançar "negative
 (`std::terminate`), que o executor recusa como não sendo falha de asserção.
 Fica para o `tests.exe`: o caso `DeviceMemoryManager` (o SIGSEGV) e a suíte completa.
 
+### G2 `native_shader.cpp` (entrega G2; produção não mudou)
+
+Reproduzido na nuvem com o IR e o frontend Maxwell **reais**: `sh tools/native-shader-harness/ir_suite.sh` compila o
+`native_shader.cpp` inteiro contra os objetos do `shader_recompiler` (fmt 10 e SPIRV-Headers baixados; o link ignora
+símbolos do backend SPIR-V, de `Settings` e do logger, então um caso que os alcançasse cairia com SIGSEGV, não
+passaria). Antes: as 9 falhas do log (`full warp` 3 gerações, `scalar attribute` 1, `predicated loop exits` 2,
+`unsigned global maximum` 1, `mip count` 2) reproduzidas com a mesma linha. **Causa de todas: teste velho**, não
+tradução errada: cada `REQUIRE_FALSE` apontava para uma entrada que um merge `[merge-*]` do `0b1ba0d` (2026-10-31, "NS2
+support and Fire Emblem: Fortune's Weave fixes") passou a aceitar de propósito (a história do repositório é esse commit
+e o import; o clone foi desraso). Nenhum `REQUIRE_FALSE` foi só afrouxado: cada um virou uma prova no IR/CFG da entrada
+agora aceita, mais uma rejeição que continua valendo.
+
+| Caso | Entrada que o teste esperava rejeitada | Por que é aceita | Prova que a tradução é correta (execução na nuvem) |
+| --- | --- | --- | --- |
+| `scalar attribute stores` :1658 | `AST` com bit 74 (2 componentes) de `RZ` | `[merge-ast-rz]` (`lower_to_maxwell.h:2700`): um `AST` vetorial de `RZ` vira lojas escalares (o Maxwell incrementaria o registrador-fonte e daria a volta no RZ) | 2 e 4 componentes: exatamente 2 e 4 `AST` traduzidos e, no IR, 2 e 4 `SetAttribute` consecutivos de `PositionX` em diante, cada um lendo `RZ` (`GetRegister R255`, nunca um vizinho). Continua rejeitado: bit 76 (acesso indexado) |
+| `full warp synchronization` :2031 (3) | `BSSY` com alvo movido para depois do `WARPSYNC` | `[merge-warpsync-bare]` (`:3576-3600`): um `WARPSYNC` de máscara cheia que nenhum desvio alcança não tem o que juntar; vira `NOP` | lowering = `SSY, SYNC, NOP, EXIT` (o `SYNC` pula o `WARPSYNC`); o `NOP` não gera instrução de IR (nenhuma barreira). Continua rejeitado: `WARPSYNC` alcançado por um `BRA` |
+| `unsigned global maximum` :8937 | `RED` U32 **MIN** (`0x0090e100`) | `[merge-red-ops]` (bits 87–89 escolhem ADD/MIN/MAX/INC/DEC/AND/OR/XOR) | caso novo `unsigned global minimum`: `GlobalAtomicUMin32` no IR, 25 pares (atual × operando) conferem `min`, ponteiro de 64 bits e todos os registradores/predicados preservados (a máquina de teste ganhou `GlobalAtomicUMin32`). Rejeições restantes do caso (`0x07..`, bit 0) mantidas |
+| `mip count queries` :9530 (2) | `TXQ` com segundo destino real (bits 64–71 = R0) e máscara de 1 componente | o segundo destino só carrega o 3º/4º componentes; com 1 componente o resultado vai para o primeiro destino via scratch R250 e uma cópia | IR: 1 `BoundImageQueryDimensions` sobre o mesmo registrador, `SetRegister R250 ← CompositeExtractU32x4[3]` e `SetRegister Rd ← GetRegister R250`, **nenhuma** escrita no segundo destino; `Rd ≥ 248` continua rejeitado; bits acima da máscara também |
+| `predicated loop exits` :3254 (2) | (a) laço com retorno ao próprio `SSY` (`-0x40`); (b) `MOV` de registrador trocado pela forma imediata (`0x202→0x802`) | (a) é um `BRA` incondicional comum; o `Flow::CFG` indexa blocos por endereço e mantém a pilha da primeira visita (`control_flow.cpp:535-554`), então reentrar no `SSY` refaz o mesmo alvo, como o `BSSY` nativo reescreve seu registrador de barreira; (b) é outra instrução válida | (a) caso novo `predicated loop may re-enter...`: CFG finito (5 blocos), `SYNC` fecha o escopo uma vez, o abridor é visitado 1+n vezes para n = 0, 1, 3 voltas, a pilha na junção tem o `SSY` e a saída não; (b) `MOV32I R5` com o imediato da palavra 1 e uma escrita de R5 no IR; na geração aritmética continua rejeitado. Alvo antes do início do programa também continua rejeitado ("destination alignment") |
+
+Nuvem: `ir_suite.sh` (casos `Native full warp*`, `scalar attribute*`, `predicated loop*`, `unsigned global*`, `mip count*`,
+`Native global reduction*`): **12 casos / 729 asserções**, passam. Mutantes dos lowerings (`ir_mutants.sh`, executor
+comum, 7 casos-alvo + 2 do RED, controle 0/9): `bare-warpsync-barrier` 1, `reached-warpsync-accepted` 1,
+`ast-rz-one-component` 1, `ast-rz-same-address` 1, `red-op-dropped` 2, `txq-copy-wrong-scratch` 1,
+`backward-branch-late` 1, todas por asserção. Tentativas que o executor **recusou** (e saíram da lista): deslocamento
+de desvio errado (o `Flow` lê fora do código e cai com SIGSEGV) e "laço incondicional" (o laço-de-volta já é
+incondicional por desenho; a guarda fica no `BREAK`, `e24000000088000f`). O `native-shader-harness/mutants.sh` (RED) e os
+demais executores comuns foram repetidos depois de mudar `header_mutants.py` (staging 0/12 e 7, composite 0/6 e 5,
+RED 0/3 e 6, tracker 0/31 e 2): sem regressão. Fica para o `tests.exe`: o arquivo completo e a suíte.
+
+### G3 QMD nativo
+
+| Falha | Causa | Evidência |
+| --- | --- | --- |
+| `native_gpu_characteristics.cpp:474` | **teste velho** (corrigido) | o arquivo ainda fixava `EDEN_NATIVE_STRICT=1` ("these tests cover the strict (stalling) behavior"); `38b464b` (2026-11-03, "remove the remaining diagnostics and experiment switches") apagou o modo `strict` de `native_qmd.h` mantendo o padrão ("default behavior kept"): um despacho que o backend não roda é pulado, o QMD **completa** e os releases acontecem (`native_qmd.h:97-100,122-127`; `kepler_compute.cpp:187-197`). Nada mais lê a variável. O caso passou a esperar `"native shader dispatch skipped"`, `order == {1, 2}` (despacho, release) e QMD `loaded|scheduled|completed`; o ramo de sucesso e o `RejectShaderDispatch` ("required") seguem cobertos. Passa na nuvem (`native_gpu_characteristics.cpp` compilado e rodado: o caso, 11 asserções) |
+| `native_semaphore.cpp:128` | **PRODUÇÃO ou contrato: parado, vira desenho (AGENTS 4.3 / pedido, passo 3)** | `native_qmd.h:48-54` apaga os estados **completos** quando o mapa chega a 4096 entradas ("history, Eglantine 6e7edd7"). O caso (`Shared native QMD history survives long streams without losing dependencies`) exige que a história sobreviva. Reproduzido na nuvem (o cabeçalho é puro; `native_semaphore.cpp` compila sozinho: 7 casos, 1 falha, a asserção de `:128`): depois de 8192 QMDs, `Inspect(completed).flags == 0` (esperado 7) e, pior, **um novo `Signal(completed, 2, ...)` num QMD já completo e despejado executa de novo**: `releases` sobe de 8192 para 8193 (sonda: `/tmp/qmdprobe`; uma segunda release/despacho do mesmo QMD). A entrada que tem dependência diferida (`deferred != 0`) sobrevive, como a poda pretende. Os dois lados vêm do `0b1ba0d` juntos, então o teste nunca passou. |
+
+**Decisão pedida (G3 `native_semaphore.cpp`):** não alterei o teste (mudá-lo para `flags == 0` e `releases == 8193`
+codificaria uma dupla execução) nem a produção. Opções para o desenho: (1) manter a poda e aceitar a reexecução de um
+QMD já completo cujo estado foi despejado (o guest normalmente não ressinaliza um QMD terminado; o teste passa a
+documentar o limite); (2) podar só estados completos **sem** uma geração/identidade que impeça reexecução (por exemplo,
+guardar só o endereço e um contador, ou podar por idade); (3) subir o limite e declarar o custo de memória. A escolha
+mexe em quando uma dependência de QMD libera ou executa de novo, então é contrato.
+
+### G4 `calibration_configuration_job.cpp:129`
+
+A lógica **passa** na nuvem: o caso, o `udp_client.cpp` e o `udp_protocol.cpp` reais, o servidor falso e o boost.asio
+compilados e rodados no Linux (6 asserções), com a UDP de loopback. O job só depende do soquete (nenhum `Settings`); no
+Windows o `status` fica no valor inicial (a callback nunca roda: nenhum datagrama chegou em 10 s). **Classificação:
+ambiente, hipótese forte e ainda não confirmada no Windows** (firewall/pilha UDP de loopback). O caso ficou com as tags
+`[.][udp-local]` (fora de `~[.]`, com o motivo escrito no arquivo); para confirmar: `tests.exe "[udp-local]"` com o
+prompt do firewall permitido. Se passar, a causa é o firewall e basta documentar; se continuar falhando, é defeito do
+Windows no job e a tag sai.
+
+### Fechamento do T1 pelo codador
+
+G1 (menos o SIGSEGV, só por leitura) e G2 estão resolvidos por teste velho; G3 tem um item aberto que é contrato
+(`native_semaphore.cpp:128`, acima); G4 está escondido com motivo. `tests.exe "~[.]"` deve falhar **só** nos três
+`[!shouldfail]` e, até a decisão do G3, em `native_semaphore.cpp:128`. Observação fora do pedido, sem mudança: nenhuma.
+

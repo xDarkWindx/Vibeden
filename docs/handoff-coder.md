@@ -9,13 +9,17 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: S1 de `native-shader-gaps.md`** (`RED` 0x98e com tipo S32/F32), sobre `aa9b2ad`, classe localizada;
-  relato em **S1.1**. Codificação confirmada por Mesa NAK `sm70_encode.rs` e pela spec SM89 do nv_isa_solver (bits
-  73–75: 0 U32, 1 S32, 3 F32.FTZ.RN; mesma numeração do campo 20–22 do `RED` Maxwell). Traduz U32, S32 e F32 com ADD nos
-  dois caminhos; o resto continua rejeitado. Só `lower_to_maxwell.h` (caso `0x98e`) e testes.
-  - Verificado: `tools/native-shader-harness/run.sh` 3 casos / 59 asserções; mutantes (executor comum) 5/5 derrubados;
-    controles 10/10. O arquivo `native_shader.cpp` inteiro não compila na nuvem: `tests.exe` `[red-type]` e FE.
-  - **Pendente:** revisão do diff; `tests.exe`; FE passando pela cena dos ~70 s.
+- **Última entrega: T1 (saúde da suíte), por grupo**, sobre `71875a5`; relato e causas em `test-suite-health.md` T1.1.
+  - **G1** `0353c3f`: dublê do rasterizador sem o lote (teste velho) + casos do cached write reescritos; o SIGSEGV é
+    `registered_processes` vazio (por leitura, não reproduzido). Harness `tools/memory-tracker-harness` (31/211).
+  - **G2** `14bb338`: cinco `REQUIRE_FALSE` de merges `[merge-*]` viraram provas no IR/CFG; `ir_suite.sh` roda o
+    `native_shader.cpp` inteiro contra o frontend real na nuvem.
+  - **G3** `a6356c6`: `native_gpu_characteristics.cpp:474` corrigido (modo strict removido em `38b464b`).
+    **`native_semaphore.cpp:128` NÃO tocado: a poda de QMDs completos (`native_qmd.h:48-54`) faz um QMD reexecutar
+    (`releases` 8192→8193); é contrato, precisa de desenho.**
+  - **G4** `f7aa855`: caso de UDP de loopback escondido com `[.][udp-local]`; passa no Linux; confirmar no Windows.
+  - **Pendente:** decisão do G3; revisão; `tests.exe "~[.]"` (deve falhar só nos 3 `[!shouldfail]` + `native_semaphore.cpp:128`
+    até a decisão); `tests.exe "[udp-local]"`.
 - **Antes dela: B2 do 7.7 e descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
 
 - **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,
