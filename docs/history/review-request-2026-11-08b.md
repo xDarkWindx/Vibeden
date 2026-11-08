@@ -1,6 +1,6 @@
 # Pedido ao revisor: entregas desde `56eb2f5` (planejador, 2026-11-08)
 
-Traga o `dev` em `49d9df4` (`git fetch --unshallow origin dev` se o clone for raso). Leia `AGENTS.md`, `docs/handoff-reviewer.md`
+Traga o `dev` em `c0b9144` (`git fetch --unshallow origin dev` se o clone for raso). Leia `AGENTS.md`, `docs/handoff-reviewer.md`
 (seções 1 a 3) e o item de cada entrega abaixo. Revise o diff completo de cada lote, de forma independente, e rotule [B]/[D].
 Classe por efeito: o tradutor de shader é compartilhado por todos os jogos (FE, Bananza, Pokopia); trate como localizada com
 validação ampla, e como contrato onde o item disser.
@@ -17,9 +17,9 @@ validação ampla, e como contrato onde o item disser.
 
 Ainda sem parecer: 7.5.11 (`gpu-contract-inventory.md`), que continua fila própria.
 
-## Lote 2: S9, famílias 1 a 3 (sem relato de entrega ainda; peço que o revisor leia o diff e o teste)
+## Lote 2: S9, famílias 1 a 3 (relato do codador em `native-shader-gaps.md` S9.1)
 
-Pedido: `native-shader-gaps.md` S9 (critérios 1 a 3: mudança localizada, efeito pelo `tools/native-lowering-diff`, teste no IR com
+Pedido: `native-shader-gaps.md` S9, relato S9.1 (critérios 1 a 3: mudança localizada, efeito pelo `tools/native-lowering-diff`, teste no IR com
 valores que distingam operandos). Origem: Fritchii `c9ebb5c3`.
 
 - Família 1, ISETP.EX com acumulação/segundo destino/combine: `9b00ca8`, mutante `3195874`, negativos `37381db`.
