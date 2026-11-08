@@ -47,8 +47,8 @@ MUTATIONS = {
     "uimad-imm-guard-accepted": ("            if (opcode == 0x8a5 && insn.Bits(12, 4) != 7) return fail(index, \"native uniform wide multiply mode\");\n", ""),
     # S5: UIMAD with an immediate (0x4a4) is no longer rewritten.
     "uimad4a4-not-lowered": ("opcode == 0x291 || opcode == 0x2a4 || opcode == 0x4a4 || opcode == 0x8a4 || opcode == 0x891", "opcode == 0x291 || opcode == 0x2a4 || opcode == 0x8a4 || opcode == 0x891"),
-    # S5: it goes to the generic 0x424 path, which reads the addend as an immediate.
-    "uimad4a4-generic-imad": ("opcode == 0x4a4 ? 0x824 /*", "opcode == 0x4a4 ? 0x424 /*"),
+    # S5: it goes to the 0x824 path, which takes the immediate as the multiplier (the 0x8 form), not as the addend.
+    "uimad4a4-immediate-multiplier": ("opcode == 0x4a4 ? 0x424 /*", "opcode == 0x4a4 ? 0x824 /*"),
     # S5: its uniform guard is read as a vector predicate.
     "uimad4a4-guard-ignored": ("original_opcode == 0x2a4 || original_opcode == 0x4a4 ||", "original_opcode == 0x2a4 ||"),
     # S5: the reserve is the flat R168 again whenever an extended uniform is named.

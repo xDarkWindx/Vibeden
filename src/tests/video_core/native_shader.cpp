@@ -7281,10 +7281,13 @@ TEST_CASE("Native uniform wide immediate multiply refuses a guard", "[native-sha
     REQUIRE(std::string(lowered.error).find("native uniform wide multiply mode") != std::string::npos);
 }
 
-TEST_CASE("Native uniform immediate multiply-add of the Ocarina words keeps the 32-bit wraparound", "[native-shader]") {
-    // UIMAD UR14 = UR4 * 0x3c00 + UR14, UR4 = UR4 * 0x3c00 + UR8 and UR4 = UR4 * 0x3c00 + UR6 (opcode 0x4a4, S5; the three
-    // words from the Ocarina log). URn is R(216 + n) below UR16, so UR4 = R220, UR6 = R222, UR8 = R224, UR14 = R230.
-    struct Form { u32 word0, word2, dest, addend; };
+TEST_CASE("Native uniform immediate multiply-add of the Ocarina words puts the immediate in the addend", "[native-shader]") {
+    // UIMAD UR14 = UR4 * UR14 + 0x3c00, UR4 = UR4 * UR8 + 0x3c00 and UR4 = UR4 * UR6 + 0x3c00 (opcode 0x4a4, S5; the three
+    // words from the Ocarina log). Like the vector 0x424, the 0x4 form multiplies Ra by the register in bits 64-71 and adds the
+    // immediate in words[1]; the 0x8 form (0x8a4) is the other way round. A first version of S5 read it as UR4 * 0x3c00 + URc,
+    // which compiled and passed its own test but computed other uniforms (purple output in the Ocarina intro, O0.7).
+    // URn is R(216 + n) below UR16, so UR4 = R220, UR6 = R222, UR8 = R224, UR14 = R230.
+    struct Form { u32 word0, word2, dest, multiplier; };
     const std::array<Form, 3> forms{{{0x040e74a4, 0x0f8e020e, 230, 230}, {0x040474a4, 0x0f8e0208, 220, 224},
                                      {0x040474a4, 0x0f8e0206, 220, 222}}};
     const std::array<u32, 6> values{{0, 1, 0xffffU, 0x10000U, 0x80000000U, 0xffffffffU}};
@@ -7293,14 +7296,14 @@ TEST_CASE("Native uniform immediate multiply-add of the Ocarina words keeps the 
         Shader::ObjectPool<IR::Inst> pool;
         IR::Block block{pool};
         TranslateScalarNative(input, block);
-        for (const u32 a : values) for (const u32 addend : values) {
+        for (const u32 a : values) for (const u32 m : values) {
             ScalarNativeMachine machine;
             machine.regs[220] = a;
-            machine.regs[form.addend] = addend;
+            machine.regs[form.multiplier] = m;
             machine.Execute(block);
-            // The product and the sum wrap at 32 bits; when the destination is the multiplier or the addend it is read first.
-            const u32 expected = a * 0x3c00U + addend;
-            INFO("word0=" << std::hex << form.word0 << " a=" << a << " addend=" << addend);
+            // The product and the sum wrap at 32 bits; when the destination is the multiplicand or the multiplier it is read first.
+            const u32 expected = a * m + 0x3c00U;
+            INFO("word0=" << std::hex << form.word0 << " a=" << a << " multiplier=" << m);
             REQUIRE(machine.regs[form.dest] == expected);
         }
     }

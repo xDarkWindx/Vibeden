@@ -346,7 +346,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 if (b == ~0U) return fail(index, "native uniform arithmetic second register");
                 insn.words[1] = (insn.words[1] & ~0xffU) | b;
             }
-            opcode = opcode == 0x291 ? 0x211 : opcode == 0x2a4 ? 0x224 : opcode == 0x4a4 ? 0x824 /* imm in words[1], like 0x8a4; the generic 0x424 path reads Rc as an immediate */ : opcode == 0x8a4 ? 0x824 : opcode == 0x891 ? 0x811 : opcode == 0x892 ? 0x812 : opcode == 0x890 ? 0x810 : opcode == 0x292 ? 0x212 : opcode == 0x8a5 ? 0x825 : 0x210;
+            opcode = opcode == 0x291 ? 0x211 : opcode == 0x2a4 ? 0x224 : opcode == 0x4a4 ? 0x424 /* IMAD Rd = Ra * R@64 + imm: the 0x4 form puts the immediate in the addend, the 0x8 form in the multiplier */ : opcode == 0x8a4 ? 0x824 : opcode == 0x891 ? 0x811 : opcode == 0x892 ? 0x812 : opcode == 0x890 ? 0x810 : opcode == 0x292 ? 0x212 : opcode == 0x8a5 ? 0x825 : 0x210;
         }
         const bool uniform_predicate_bank = original_opcode == 0x290 || original_opcode == 0x890 || original_opcode == 0x892;
         if (uniform_predicate_bank) {
