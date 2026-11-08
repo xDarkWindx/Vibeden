@@ -834,3 +834,13 @@ Também verificado: a gravação NV12 chama `InvalidateRegion` **antes** do `Wri
 - **E3 tradução** (O0.13.1): o laço com `STG` e a saída por `CALL.REL.NOINC`.
 O ponto de partida do S7 passa a ser **o que esses programas leem e escrevem** (endereços de LDG/TLD/STG em função dos uniformes e
 do descritor), não só as instruções depois do ponto antigo.
+
+### O0.13.3 Rodada em `f5cb965` (usuário, 2026-11-08; capturas)
+
+- **Menu "Load" com o vídeo ao fundo:** a faixa preta cobre a **metade de cima, ~51% da altura** do vídeo (medido na captura:
+  borda em ~331 de 653 px da área do vídeo; ±1%). A borda é reta e fica no mesmo lugar: aponta para cálculo de endereço ou de
+  divisão do trabalho (E1/E3 de O0.13.2) mais que para coerência (E2), que tende a variar de quadro para quadro (hipótese).
+  A miniatura do save também é preta (é captura da cena do jogo, preta abaixo).
+- **No jogo (Kokiri Forest):** cena 3D toda preta, só a interface (corações, "Move"/"Change View"), 30 FPS, com S9 famílias 1-3.
+  Coerente com S8 (o tradutor recusava 135 programas gráficos; o S9 cobre só parte do PR #87, e IPA/comparação estendida/`0x81a`
+  não estão nele). Falta o log desta rodada para contar as recusas restantes por motivo.
