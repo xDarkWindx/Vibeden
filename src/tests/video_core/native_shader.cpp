@@ -8939,6 +8939,75 @@ TEST_CASE("Native unsigned global maximum preserves full pointers and all regist
 }
 
 
+// BEGIN pure-lowering: only LowerToMaxwell output words (tools/native-shader-harness extracts this region).
+// RED type field: Ampere bits 73-75 and Maxwell bits 20-22 share the numbering 0 U32, 1 S32, 3 F32 (S1 in
+// docs/native-shader-gaps.md; Mesa NAK sm70_encode.rs set_atom_type, kuterd nv_isa_solver SM89 RED).
+namespace {
+constexpr u64 kMaxwellRed = 0xebf;
+std::vector<u64> LowerReduction(const Native& red) {
+    const std::array<Native, 2> input{{red, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    INFO("offset=" << lowered.error_offset << " error=" << lowered.error);
+    REQUIRE(lowered);
+    std::vector<u64> words;
+    for (const u64 word : lowered.instructions)
+        if ((word >> 52) == kMaxwellRed) words.push_back(word);
+    return words;
+}
+} // namespace
+
+TEST_CASE("Native global reduction translates the F32 type from the logged uniform-pointer word", "[native-shader][red-type]") {
+    // FE log: ff00798e 00000001 0c10e704 000fe200 = RED.E.ADD.F32.FTZ.RN.STRONG.GPU [UR4], R1.
+    const auto words = LowerReduction(Native{{0xff00798e, 0x00000001, 0x0c10e704, 0x000fe200}});
+    REQUIRE(words.size() == 1);
+    const u64 word = words[0];
+    REQUIRE(((word >> 16) & 0xf) == 7);    // @PT
+    REQUIRE((word & 0xff) == 1);           // value register R1
+    REQUIRE(((word >> 8) & 0xff) == 250);  // the pointer pair copied from UR4/UR5 into scratch R250/R251
+    REQUIRE(((word >> 20) & 7) == 3);      // Maxwell size F32
+    REQUIRE(((word >> 23) & 7) == 0);      // ADD
+    REQUIRE(((word >> 48) & 1) == 1);      // .E
+}
+
+TEST_CASE("Native global reduction keeps U32 and carries S32 through the register-pointer path", "[native-shader][red-type]") {
+    const u32 types[] = {0, 1, 3};
+    for (const u32 type : types) {
+        const auto words = LowerReduction(Native{{0x0000798e, 3, 0x0010e100 | (type << 9), 0}});
+        REQUIRE(words.size() == 1);
+        REQUIRE(((words[0] >> 20) & 7) == type);
+        REQUIRE((words[0] & 0xff) == 3);
+        REQUIRE(((words[0] >> 8) & 0xff) == 0);
+        REQUIRE(((words[0] >> 23) & 7) == 0);
+    }
+    // U32 keeps the exact word the lowering produced before the type was read (type bits zero).
+    const auto u32_word = LowerReduction(Native{{0x0000798e, 3, 0x0110e100, 0}});
+    REQUIRE(u32_word.size() == 1);
+    REQUIRE(u32_word[0] == (0xebf8000000070000ULL | 3 | (u64{2} << 23) | (u64{1} << 48)));
+    const auto s32_max = LowerReduction(Native{{0x0000798e, 3, 0x0110e300, 0}});
+    REQUIRE(s32_max.size() == 1);
+    REQUIRE(((s32_max[0] >> 20) & 7) == 1);
+    REQUIRE(((s32_max[0] >> 23) & 7) == 2);
+}
+
+TEST_CASE("Native global reduction still rejects types and combinations Maxwell cannot express", "[native-shader][red-type]") {
+    const auto rejected = [](u32 word0, u32 word2) {
+        const std::array<Native, 2> input{{Native{{word0, 3, word2, 0}}, VertexTransform.back()}};
+        return !Shader::Ampere::LowerToMaxwell(input);
+    };
+    constexpr u32 kRegister = 0x0000798e, kUniform = 0xff00798e; // register pointer / UR pointer
+    for (const u32 type : {2U, 4U, 5U, 6U, 7U}) { // U64, F16x2, S64, F64, invalid
+        REQUIRE(rejected(kRegister, 0x0010e100U | (type << 9)));
+        REQUIRE(rejected(kUniform, 0x0c10e100U | (type << 9)));
+    }
+    for (const u32 operation : {1U, 2U, 3U, 4U, 5U, 6U, 7U}) { // F32 has only ADD on Maxwell
+        REQUIRE(rejected(kRegister, 0x0010e700U | (operation << 23)));
+        REQUIRE(rejected(kUniform, 0x0c10e700U | (operation << 23)));
+    }
+    REQUIRE(rejected(kRegister, 0x0010e700U | (8U << 23))); // EXCH (bit 90 is part of the uniform-form flags)
+    REQUIRE(rejected(kRegister, 0x0010f700)); // bit 76 (next to the type) is not accepted
+}
+// END pure-lowering
+
 TEST_CASE("Merged uniform forms reserve high banks before preserving guest aliases", "[native-shader]") {
     const Native operation = GENERATE(
         Native{{0x001172be, 4, 0x08000000, 0}},
