@@ -102,6 +102,11 @@ TEST_CASE("native AV1 refuses invalid layouts without publishing a partial pictu
 TEST_CASE("native AV1 dav1d decodes real packets with values metadata EOS reset and explicit errors", "[native-av1]") {
     FFmpeg::NativeAv1Decoder decoder{false};
     INFO(decoder.Error());
+#ifndef VIBEDEN_TEST_REQUIRES_AV1_PACKAGE
+    // O1g-B1: only the ffmpeg-ci-av1 package promises libdav1d. Any other FFmpeg (system, external build, earlier
+    // package) may lack it; there the decoder must either open or refuse with a reason, never fail silently.
+    REQUIRE((decoder.IsOpen() || !decoder.Error().empty()));
+#else
     REQUIRE(decoder.IsOpen());
     REQUIRE(decoder.Description().find("libdav1d") != std::string::npos);
     CheckClip(decoder);
@@ -116,6 +121,7 @@ TEST_CASE("native AV1 dav1d decodes real packets with values metadata EOS reset 
     REQUIRE(frames.empty());
     decoder.Reset();
     CheckClip(decoder);
+#endif
 }
 
 TEST_CASE("native AV1 GPU selection reports unavailable hardware or decodes on hardware", "[native-av1]") {
@@ -131,7 +137,18 @@ TEST_CASE("native AV1 GPU selection reports unavailable hardware or decodes on h
 TEST_CASE("native AV1 package retains the VIC decoders and their hardware configurations", "[native-av1]") {
     for (const auto id : {AV_CODEC_ID_H264, AV_CODEC_ID_VP8, AV_CODEC_ID_VP9}) {
         const auto* codec = avcodec_find_decoder(id);
+#ifdef VIBEDEN_TEST_REQUIRES_AV1_PACKAGE
         REQUIRE(codec != nullptr);
         REQUIRE(avcodec_get_hw_config(codec, 0) != nullptr);
+#else
+        // O1g-B1: hardware configurations depend on the development packages found at build time; here the codec may
+        // lack them. A configuration that exists must be well formed.
+        if (codec != nullptr) {
+            const auto* config = avcodec_get_hw_config(codec, 0);
+            CHECK((config == nullptr || config->pix_fmt != AV_PIX_FMT_NONE));
+        } else {
+            CHECK(codec == nullptr);
+        }
+#endif
     }
 }

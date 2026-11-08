@@ -183,8 +183,11 @@ if (YUZU_USE_BUNDLED_FFMPEG)
     # Other targets retain the existing package (including MinGW).
     if ((MSVC OR LINUX) AND CPMUTIL_AMD64)
         AddJsonPackage(ffmpeg-ci-av1)
+        # O1g-B1: only this package promises libdav1d and the VIC hardware configurations; the tests read this.
+        set(FFmpeg_CI_AV1_PACKAGE ON PARENT_SCOPE)
     else()
         AddJsonPackage(ffmpeg-ci)
+        set(FFmpeg_CI_AV1_PACKAGE OFF PARENT_SCOPE)
     endif()
 
     set(FFmpeg_INCLUDE_DIR
