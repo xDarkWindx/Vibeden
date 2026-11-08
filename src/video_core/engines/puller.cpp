@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
 #include <cstdlib>
 
 #include "common/assert.h"
@@ -163,9 +164,16 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher) const {
 bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
     if (!native_acquire) return true;
     if (!CanResumeNativeAcquire(dma_pusher)) return false;
-    LOG_WARNING(HW_GPU, "Native channel resumed after semaphore: channel={}, address={:#x}, current={}, required={}",
-                dma_pusher.channel_state.bind_id, native_acquire->address,
-                dma_pusher.memory_manager.Read<u32>(native_acquire->address), native_acquire->value);
+    // Suspending a native channel on a semaphore and resuming it is the normal flow (Bananza: ~40/s each). Log the
+    // first ones and then a running total, instead of a warning per event; the statistics count them all.
+    static std::atomic<u64> resumes{};
+    if (const u64 count = ++resumes; count <= 16 || count % 4096 == 0) {
+        LOG_WARNING(HW_GPU,
+                    "Native channel resumed after semaphore: channel={}, address={:#x}, current={}, required={} "
+                    "(resumes so far: {})",
+                    dma_pusher.channel_state.bind_id, native_acquire->address,
+                    dma_pusher.memory_manager.Read<u32>(native_acquire->address), native_acquire->value, count);
+    }
     native_acquire.reset();
     return true;
 }
@@ -244,8 +252,11 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         LOG_ERROR(HW_GPU, "Unsupported native semaphore operation {}", static_cast<u32>(op));
                     } else {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
-                        LOG_WARNING(HW_GPU, "Native channel suspended for semaphore: channel={}, address={:#x}, current={}, required={}",
-                                    dma_pusher.channel_state.bind_id, native_acquire->address, word, native_acquire->value);
+                        static std::atomic<u64> suspensions{}; // rate-limited like the resume above
+                        if (const u64 count = ++suspensions; count <= 16 || count % 4096 == 0) {
+                            LOG_WARNING(HW_GPU, "Native channel suspended for semaphore: channel={}, address={:#x}, current={}, required={} (suspensions so far: {})",
+                                        dma_pusher.channel_state.bind_id, native_acquire->address, word, native_acquire->value, count);
+                        }
                     }
                 }
                 break;
