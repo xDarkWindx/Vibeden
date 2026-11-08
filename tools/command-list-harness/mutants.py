@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Copied sources only; assertion-only classification is the shared production executor."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode=True
+ROOT=Path(__file__).resolve().parents[2]
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT/'tools/common'))
+from catch2_executor import ExecutorError,run_controls,list_cases,run_case,case_spec
+OUT=Path(os.environ.get('CMD_DIAG_MUTANTS_OUT','/tmp/command-list-mutants'))
+CXX=os.environ.get('CXX','g++')
+# Compiler dependency flags can be supplied through CXX (the ordinary project runner convention).
+MUTANTS={
+ 'no-copy':('list_diag/cmd.h','        env.Copy(r);','        (void)0;'),
+ 'wrong-tick':('list_diag/cmd.h','r.tick = env.Submit();','r.tick = env.Submit()+1;'),
+ 'no-completion':('list_diag/cmd.h','while (!env.Complete(r.tick))','while (false && !env.Complete(r.tick))'),
+ 'no-invalidate':('list_diag/cmd.h','            env.Invalidate();','            (void)0;'),
+ 'no-map-validation':('list_diag/cmd.h','else if (!env.Validate(r))','else if (false && !env.Validate(r))'),
+ 'ready-after-cancel':('list_diag/cmd.h','if (state != State::Pending) return false;','if (false && state != State::Pending) return false;'),
+ 'free-incomplete':('list_diag/cmd.h','env.Quarantine(r.tick);\n                return;','env.ReleaseCompleted();\n                return;'),
+ 'stale-unprepared-final':('list_diag/cmd.h','request->state == State::Ready && generation()','generation()'),
+ 'stale-unprepared-word':('list_diag/cmd.h','if (r.state != State::Ready) { ++unavailable; return; }','(void)0;'),
+ 'capture-disabled':('dma_pusher.cpp','if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {\n            try {','if (true) {\n            try {'),
+ 'no-word-generation':('list_diag/cmd.h','if (generation() != r.generation)','if (false && generation() != r.generation)'),
+ 'no-slot-limit':('list_diag/cmd.h','if (slot) { ++busy; return {}; }','if (false && slot) { ++busy; return {}; }'),
+ 'no-size-limit':('list_diag/cmd.h','id.bytes > MaxBytes','false'),
+ 'no-ledger-limit':('list_diag/cmd.h','ledger.size() + dependencies.size() == MaxEvidence','false'),
+ 'no-contamination':('list_diag/cmd.h','|| session->contaminated ||','|| false ||'),
+ 'cross-owner-origin':('list_diag/cmd.h','it->epoch == dependency.epoch && ',' '),
+ 'no-normal-retirement':('list_diag/cmd.h','if (retired) retire(std::move(*retired));','(void)retire;'),
+ 'no-allocation-pin':('list_diag/cmd.h','retired.emplace(std::move(allocation));','return false;'),
+ 'no-AMG-qualification':('list_diag/cmd.h','AMG-not-proven;limited-dependency','limited-dependency'),
+ 'promote-rejected-prefix':('list_diag/cmd.h',' && !e.qualified',''),
+ 'reset-detail-budget':('list_diag/cmd.h','session->logged_differences.fetch_add(1, std::memory_order_relaxed) < 16','first_differences.size() < 16'),
+ 'no-unknown-count':('list_diag/cmd.h','session->unknown_words += unavailable;','(void)0;'),
+ 'no-class-count':('list_diag/cmd.h','++classes[static_cast<size_t>(kind)];','(void)0;'),
+ 'implicit-alias-cmd':('list_diag/config.h','parts = PartPop | PartBlk | PartList;','parts = PartPop | PartBlk | PartList | PartCmd;'),
+ 'puller-as-observed':('dma_pusher.cpp','''        if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
+        puller.CallMultiMethod''','''        if constexpr (Observe) if (command_observation) command_observation->Ring({base_start,num_methods}, dma_state.dma_word_offset / 4);
+        puller.CallMultiMethod'''),
+ 'front-as-observed':('dma_pusher.cpp','''if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
+                        maxwell3d->FrontCallMultiMethod''','''if constexpr (Observe) if (command_observation) command_observation->Ring({base_start,num_methods}, dma_state.dma_word_offset / 4);
+                        maxwell3d->FrontCallMultiMethod'''),
+ 'no-ring-observation':('gpu_split.cpp','if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);','(void)observation;'),
+ 'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
+ 'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
+}
+def build(directory,mutation=None):
+    directory.mkdir(parents=True,exist_ok=True)
+    target=None
+    if mutation:
+        rel,old,new=mutation
+        source=ROOT/'src/video_core'/rel
+        text=source.read_text()
+        if text.count(old)!=1: raise ExecutorError(f'{rel}: pattern count {text.count(old)}')
+        target=directory/'video_core'/rel
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.write_text(text.replace(old,new))
+    binary=directory/'tests'
+    binary.unlink(missing_ok=True)
+    source=lambda rel: str(target if target and target.name==Path(rel).name and target.suffix=='.cpp' else ROOT/rel)
+    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections','-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(OUT/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
+    with (directory/'build.log').open('w') as log: subprocess.run(args,check=True,stdout=log,stderr=subprocess.STDOUT)
+    return binary
+
+def exercise(binary,directory,protocol):
+    cases=list_cases(binary,'[cmd-diag],[cmd-integration]',dict(os.environ))
+    killed=[]
+    for i,name in enumerate(cases):
+        outcome=run_case(binary,case_spec(name),dict(os.environ),directory/f'{i}.xml',protocol)
+        if outcome=='kill': killed.append(name)
+    return cases,killed
+
+def main():
+    OUT.mkdir(parents=True,exist_ok=True)
+    protocol=run_controls(OUT/'controls',dict(os.environ))
+    subprocess.run([sys.executable,str(HERE/'extract.py'),str(OUT/'puller.cpp')],check=True)
+    requested=sys.argv[1:]
+    if requested and set(requested)-set(MUTANTS): raise ExecutorError('unknown mutant')
+    names,killed=exercise(build(OUT/'control'),OUT/'control',protocol)
+    print(f'control: {len(killed)}/{len(names)}',flush=True)
+    if killed: raise ExecutorError(str(killed))
+    for name,mutation in MUTANTS.items():
+        if requested and name not in requested: continue
+        directory=OUT/name
+        names,killed=exercise(build(directory,mutation),directory,protocol)
+        print(f'{name}: {len(killed)}/{len(names)} '+str(killed),flush=True)
+        if not killed: return 1
+    return 0
+if __name__=='__main__':
+    try: sys.exit(main())
+    except (ExecutorError,subprocess.CalledProcessError) as error:
+        print(f'EXECUTOR ERROR: {error}',file=sys.stderr); sys.exit(2)

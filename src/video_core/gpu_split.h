@@ -22,6 +22,7 @@ class EngineInterface;
 }
 
 namespace VideoCommon {
+namespace CmdDiag { struct Observation; }
 
 // Splits the GPU thread in two (ported from Eglantine's gpu_split, NX2_GPU_THREAD_SPLIT.md).
 // The GPU thread (the front) takes the CPU's commands, parses command lists and runs the puller;
@@ -36,6 +37,7 @@ namespace VideoCommon {
 // writes they make. EDEN_GPU_SPLIT=1 keeps the macros on the back; EDEN_GPU_SPLIT=0 runs
 // everything on one thread. Only for Switch 2 channels, Vulkan and a non-accurate GPU.
 class GpuSplit {
+    friend struct CommandListDiagnosticHarness;
 public:
     static GpuSplit& Get() {
         return instance;
@@ -80,7 +82,8 @@ public:
         Commit(words);
     }
     void MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
-                     u32 amount, u32 methods_pending, const GPUVAddr* segment);
+                     u32 amount, u32 methods_pending, const GPUVAddr* segment,
+                     CmdDiag::Observation* observation = nullptr, size_t word_offset = 0);
     /// A write made by a macro: CallMethod without the method sink, as the engines' macros do.
     void MacroWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument) {
         SelectEngine(engine);
@@ -102,6 +105,8 @@ public:
         Commit(2 + payload);
     }
     void DeferFunction(std::function<void()>&& func);
+    bool TryCommandCapture(void (*execute)(void*), void* context);
+
 
     /// On one GPU thread DmaPusher clears the channel's native failure flags after each method
     /// (HasFailedNativeWork): a failure only skips the draws of the method that failed. The back
@@ -109,6 +114,7 @@ public:
     static void ClearNativeFailures(Tegra::Engines::EngineInterface* engine);
 
     /// Makes what was sent visible to the back.
+    u64 CommandCapturePosition() const { return write_position; }
     void Publish();
     /// Waits until the back executed everything sent so far. `site`: the caller, for statistics
     /// (VideoCommon::BackStats::DrainSite).
@@ -170,6 +176,7 @@ private:
     void SwitchEngine(Tegra::Engines::EngineInterface* engine);
 
     void BackLoop(std::stop_token stop_token);
+    template<bool Diagnostic> void BackLoopImpl(std::stop_token stop_token);
     size_t Execute(const u64* entry);
 
     Core::System* system{};

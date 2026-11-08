@@ -22,6 +22,7 @@
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu.h"
+#include "video_core/list_diag/cmd.h"
 #include "video_core/memory_manager.h"
 #include "video_core/host1x/host1x.h"
 
@@ -393,6 +394,12 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
     // memory it has already submitted, so executing from memory later can run the next frame's
     // words. Keep the words as submitted (from Eglantine PR #28).
     if (UsesNativeAbi() && channel_state->memory_manager) {
+        const bool command_diagnostic = VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed);
+        std::shared_lock<std::shared_mutex> command_map_lock;
+        if (command_diagnostic) {
+            entries.diagnostic_submission = ++channel_state->diagnostic_submissions;
+            if (auto* mutex = channel_state->memory_manager->CommandMapMutex()) command_map_lock = std::shared_lock{*mutex};
+        }
         size_t words = 0;
         for (const auto& entry : entries.command_lists) {
             words += entry.size;
@@ -402,6 +409,8 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
         size_t offset = 0;
         for (const auto& entry : entries.command_lists) {
             entries.submitted_offsets.push_back(static_cast<u32>(offset));
+            if (command_diagnostic) entries.submitted_generations.push_back(command_map_lock.owns_lock() ?
+                channel_state->memory_manager->CommandMapGeneration() : 0);
             channel_state->memory_manager->ReadBlockUnsafe(
                 entry.addr, entries.submitted_words.data() + offset, entry.size * sizeof(u32));
             offset += entry.size;

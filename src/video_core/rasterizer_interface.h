@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <memory>
 
 #include <functional>
 #include <optional>
@@ -28,6 +29,9 @@ namespace Control {
 struct ChannelState;
 }
 } // namespace Tegra
+
+namespace VideoCommon::CmdDiag { struct Request; struct Session; }
+namespace Tegra { class MemoryManager; }
 
 namespace VideoCore {
 
@@ -202,6 +206,10 @@ public:
     virtual void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                                    const DiskResourceLoadCallback& callback) {}
 
+    virtual bool SupportsCommandCapture() const { return false; }
+    virtual void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
+        const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
+        const std::shared_ptr<Tegra::MemoryManager>& memory) {}
     virtual void InitializeChannel(Tegra::Control::ChannelState& channel) {}
 
     virtual void BindChannel(Tegra::Control::ChannelState& channel) {}

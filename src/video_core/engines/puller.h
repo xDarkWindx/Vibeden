@@ -23,6 +23,7 @@ class System;
 namespace Tegra {
 class MemoryManager;
 class DmaPusher;
+struct CommandListDiagnosticHarness;
 
 enum class EngineID {
     AMPERE_B = 0xc797,
@@ -48,6 +49,7 @@ class RasterizerInterface;
 namespace Tegra::Engines {
 
 class Puller final {
+    friend struct Tegra::CommandListDiagnosticHarness;
 public:
     struct MethodCall {
         u32 method{};

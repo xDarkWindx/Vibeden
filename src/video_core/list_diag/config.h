@@ -19,6 +19,7 @@
 namespace VideoCommon::ListDiag {
 
 enum Part : u32 {
+    PartCmd = 16, ///< Explicit historical command-list reference; never part of aliases.
     PartPop = 1,    ///< Problem A: the pop window
     PartBlk = 2,    ///< Problem B: 64-byte blocks
     PartList = 4,   ///< Command list entries (T3b, not implemented yet)
@@ -128,7 +129,7 @@ inline constexpr const char* kDiagVariables[] = {"EDEN_LIST_DIAG_SAMPLE",       
     if (diag == nullptr) {
         // absent: off, no line (the usual case)
     } else if (diag[0] == '\0') {
-        c.errors.push_back("EDEN_LIST_DIAG='' vazia (use 0 para desligar; aceito: 0, 1 ou nomes pop, blk, blkcmp, list separados por virgula)");
+        c.errors.push_back("EDEN_LIST_DIAG='' vazia (use 0 para desligar; aceito: 0, 1 ou nomes pop, blk, blkcmp, list, cmd separados por virgula)");
     } else if (std::strcmp(diag, "0") == 0) {
         c.explicit_off = true;
     } else if (std::strcmp(diag, "1") == 0) {
@@ -148,13 +149,15 @@ inline constexpr const char* kDiagVariables[] = {"EDEN_LIST_DIAG_SAMPLE",       
                 parts |= PartBlk;
             } else if (item == "blkcmp") {
                 parts |= PartBlkcmp;
+            } else if (item == "cmd") {
+                parts |= PartCmd;
             } else if (item == "list") {
                 parts |= PartList;
             } else if (item == "0" || item == "1") {
                 c.errors.push_back("EDEN_LIST_DIAG='" + std::string{diag} + "': 0 e 1 nao se misturam com nomes");
                 bad = true;
             } else {
-                c.errors.push_back("EDEN_LIST_DIAG='" + std::string{diag} + "': nome desconhecido '" + item + "' (aceito: pop, blk, blkcmp, list)");
+                c.errors.push_back("EDEN_LIST_DIAG='" + std::string{diag} + "': nome desconhecido '" + item + "' (aceito: pop, blk, blkcmp, list, cmd)");
                 bad = true;
             }
             if (end == nullptr) {

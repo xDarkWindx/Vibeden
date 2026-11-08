@@ -8,6 +8,8 @@
 
 #include <array>
 #include <atomic>
+#include <shared_mutex>
+#include <memory>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -178,7 +180,11 @@ public:
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
 
+public:
+    std::shared_mutex* CommandMapMutex() const { return command_map_mutex.get(); }
+    u64 CommandMapGeneration() const { return mapping_generation.load(std::memory_order_acquire); }
 private:
+    std::unique_ptr<std::shared_mutex> command_map_mutex;
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, bool is_big_page, FuncMapped&& func_mapped, FuncReserved&& func_reserved, FuncUnmapped&& func_unmapped) const;
 

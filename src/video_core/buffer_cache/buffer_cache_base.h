@@ -40,6 +40,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
 #include "video_core/surface.h"
+#include "video_core/list_diag/cmd.h"
 #include "video_core/texture_cache/types.h"
 
 namespace VideoCommon {
@@ -232,6 +233,23 @@ public:
     ~BufferCache();
 
     void TickFrame();
+    // Once the diagnostic copy completes, preserve the ordinary retirement of later users.
+    void ReleaseCommandReference() {
+        std::scoped_lock lock{mutex};
+        if constexpr (requires { runtime.command_pin; }) {
+            runtime.command_pin.Release([this](Buffer&& allocation) {
+                delayed_destruction_ring.Push(std::move(allocation));
+            });
+        }
+    }
+    // Pure lookup, called under mutex. Never creates/uploads a buffer or changes tracking.
+    Buffer* CommandReference(DAddr address, u64 size) {
+        if (!size || address >= (u64{1} << 34) || size > (u64{1} << 34) - address) return nullptr;
+        const auto id = address ? page_table[address >> CACHING_PAGEBITS] : NULL_BUFFER_ID;
+        if (!id || !slot_buffers[id].IsInBounds(address, static_cast<u32>(size))) return nullptr;
+        return &slot_buffers[id];
+    }
+
 
     bool BindMultiRangeStorage(const Binding& binding, bool is_written,
                                std::span<const MultiRangeSegment> pool);

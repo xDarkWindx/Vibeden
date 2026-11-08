@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$here/../.." && pwd)
+out=${CMD_DIAG_OUT:-/tmp/command-list-harness}
+only=${CMD_DIAG_ONLY:-all}
+mkdir -p "$out"
+CXX=${CXX:-g++}
+# System installations work by default. Local official Catch2 amalgamation is supported for
+# restricted cloud images: CMD_DIAG_CATCH_DIR (contains catch2/catch_test_macros.hpp + .cpp).
+includes="${CMD_DIAG_INCLUDES:-}"
+catch_dir=${CMD_DIAG_CATCH_DIR:-}
+libs="-lCatch2Main -lCatch2"
+if [ -n "$catch_dir" ]; then
+    includes="$includes -I $catch_dir"
+    libs="$out/catch.o"
+    if [ ! -f "$out/catch.o" ]; then
+        $CXX -std=c++20 -O2 -pthread -I "$catch_dir/catch2" -c "$catch_dir/catch_amalgamated.cpp" -o "$out/catch.o"
+    fi
+fi
+common="-std=c++20 -pthread -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -DFMT_HEADER_ONLY -ffunction-sections -fdata-sections $includes"
+python3 "$here/extract.py" "$out/puller.cpp"
+for build in o2 tsan asan; do
+    if [ "$only" != all ] && [ "$only" != "$build" ]; then continue; fi
+    case "$build" in
+        o2) flags="-O2";;
+        tsan) flags="-O1 -g -fsanitize=thread";;
+        asan) flags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all";;
+    esac
+    echo "== build $build (recipe + actual pusher/puller/ring)"
+    rm -f "$out/cmd-$build" "$out/integration-$build"
+    $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" $libs -o "$out/cmd-$build"
+    $CXX $common $flags -I "$here/fakes" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
+    echo "== run $build"
+    for binary in "$out/cmd-$build" "$out/integration-$build"; do
+        "$binary" --order lex
+        "$binary" --order rand --rng-seed 11
+        "$binary" --order rand --rng-seed 12
+    done
+done

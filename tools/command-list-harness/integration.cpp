@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Real DmaPusher translation unit and real ring. Engine/backend/memory collaborators are fakes.
+#include <catch2/catch_test_macros.hpp>
+#include "core/core.h"
+#include "common/settings.h"
+#include "video_core/rasterizer_interface.h"
+#include "common/logging.h"
+#include "common/thread.h"
+#include "video_core/back_thread_stats.h"
+#include "video_core/control/channel_state.h"
+#include "video_core/dma_pusher.h"
+#include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/kepler_compute.h"
+#include "video_core/gpu.h"
+#include "video_core/gpu_split.h"
+using namespace VideoCommon::CmdDiag;
+namespace Common { void SetCurrentThreadName(const char*) {} void SetCurrentThreadPriority(ThreadPriority) {} void SetCurrentThreadToPerformanceCores() {} }
+namespace Core { Tegra::GPU& System::GPU() { static Tegra::GPU gpu; return gpu; } }
+namespace Common::Log { void FmtLogMessageImpl(Class,Level,const char*,unsigned,const char*,fmt::string_view,const fmt::format_args&) {} }
+void AssertFailSoftImpl() { throw std::runtime_error("unexpected production assertion"); }
+[[noreturn]] void AssertFatalImpl() { throw std::runtime_error("unexpected production fatal"); }
+namespace VideoCommon::BackStats { const int mode=0; Shared shared; DrawThread draw_thread; }
+namespace Tegra::Engines {
+// Hardware branches not exercised by this fixture must fail loudly, never fake success.
+void Puller::ProcessBindMethod(DmaPusher&,const MethodCall&) { throw std::runtime_error("hardware bind"); }
+void Puller::ProcessFenceActionMethod(DmaPusher&) { throw std::runtime_error("hardware fence"); }
+void Puller::ProcessSemaphoreAcquire(DmaPusher&) { throw std::runtime_error("hardware acquire"); }
+void Puller::ProcessSemaphoreRelease(DmaPusher&) { throw std::runtime_error("hardware release"); }
+void Puller::ProcessSemaphoreTriggerMethod(DmaPusher&) { throw std::runtime_error("hardware trigger"); }
+void Puller::CallEngineMultiMethod(DmaPusher&,u32,u32,const u32*,u32,u32) { throw std::runtime_error("hardware engine route"); }
+}
+namespace Tegra {
+struct CommandListDiagnosticHarness {
+    static bool Step(DmaPusher& p) { return p.Step(); }
+    static void Acquire(DmaPusher& p,u64 address,u32 value) {
+        p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
+    }
+    static size_t ResumeOffset(DmaPusher& p) { return p.command_resume_offset; }
+    static u32 Payload(DmaPusher& p) { return p.puller.regs.semaphore_sequence; }
+    static size_t Parse(DmaPusher& p,std::span<const CommandHeader> w,size_t offset=0) { return p.ProcessCommands(w,offset); }
+    static void Observe(DmaPusher& p,std::span<const u32> words,size_t resume=0) {
+        auto s=std::make_shared<Session>(123); Identity id{}; id.bytes=words.size_bytes(); id.resume=resume;
+        auto r=s->Admit(id); r->generation=1;
+        std::vector<u8> bytes(words.size_bytes()); std::memcpy(bytes.data(),words.data(),words.size_bytes());
+        r->Terminal(State::Ready,"AMG-not-proven",std::move(bytes));
+        p.command_observation=std::make_unique<Observation>();
+        p.command_observation->session=s; p.command_observation->request=r; p.command_observation->generation=[] { return 1; };
+    }
+    static Observation& O(DmaPusher& p) { return *p.command_observation; }
+};
+}
+namespace VideoCommon {
+struct CommandListDiagnosticHarness {
+    static void Init(GpuSplit& s,Core::System& sys,bool front=false) {
+        s.active=true; s.front_macros=front; s.system=&sys; s.ring=std::make_unique<u64[]>(s.RingWords);
+        s.write_position=s.published_local=s.consumed_cache=0;
+        s.consumed=0; s.published=0; s.front_engine=s.back_engine=nullptr;
+    }
+    static void Start(GpuSplit& s) { s.back_thread=std::jthread([&s](std::stop_token token) { s.BackLoop(token); }); }
+    static void End(GpuSplit& s) { if (s.back_thread.joinable()) { s.Stop(false); return; } s.active=false; s.ring.reset(); s.front_engine=s.back_engine=nullptr; }
+    static void Full(GpuSplit& s) { s.write_position=s.RingWords; s.consumed=0; }
+    static void NearWrap(GpuSplit& s) { s.write_position=s.RingWords-1; s.consumed=s.RingWords-1; }
+    static u64 Published(GpuSplit& s) { return s.published.load(); }
+    static void ConsumeCall(GpuSplit& s) {
+        const auto pos=s.published.load()-4;
+        s.Execute(s.ring.get()+(pos & s.RingMask));
+    }
+};
+}
+namespace {
+struct Engine : Tegra::Engines::EngineInterface {
+    std::vector<u32> consumed;
+    std::function<void()> on_word;
+    void CallMethod(Core::System&,u32,u32 value,bool) override { consumed.push_back(value); if (on_word) on_word(); }
+    void CallMultiMethod(Core::System&,u32,const u32* w,u32 n,u32) override { consumed.insert(consumed.end(),w,w+n); }
+};
+struct Fixture {
+    Core::System system;
+    std::shared_ptr<Tegra::Control::ChannelState> channel=std::make_shared<Tegra::Control::ChannelState>();
+    Tegra::DmaPusher p{system,*channel->memory_manager_owner,*channel};
+    VideoCommon::GpuSplit& split=VideoCommon::GpuSplit::Get();
+    Fixture() { Begin(123,true); VideoCommon::CommandListDiagnosticHarness::Init(split,system); }
+    ~Fixture() { VideoCommon::CommandListDiagnosticHarness::End(split); Cancel(true); Settings::safe_dma=false; }
+};
+std::vector<Tegra::CommandHeader> NI(u32 method,std::initializer_list<u32> values) {
+    std::vector<Tegra::CommandHeader> w;
+    w.push_back(Tegra::BuildCommandHeader(static_cast<Tegra::BufferMethods>(method),values.size(),Tegra::SubmissionMode::NonIncreasing));
+    for (auto value:values) { Tegra::CommandHeader h{}; h.argument=value; w.push_back(h); }
+    return w;
+}
+void Observe(Tegra::DmaPusher& p,const std::vector<Tegra::CommandHeader>& words) {
+    Tegra::CommandListDiagnosticHarness::Observe(p,{reinterpret_cast<const u32*>(words.data()),words.size()});
+}
+}
+TEST_CASE("cmd real puller NI is front consumed even with active split", "[cmd-integration]") {
+    Fixture f; auto words=NI(6,{17,23}); Observe(f.p,words);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Parse(f.p,words)==3);
+    auto& o=Tegra::CommandListDiagnosticHarness::O(f.p);
+    REQUIRE(o.comparable==1); REQUIRE(o.unavailable==2); REQUIRE(o.session->front_consumed==2);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Payload(f.p)==23);
+}
+TEST_CASE("cmd real direct NI observes only the existing ring copy", "[cmd-integration]") {
+    Fixture f; Engine engine; f.p.BindSubchannel(&engine,0,Tegra::Engines::EngineTypes::Fermi2D);
+    auto words=NI(0x80,{17,23}); Observe(f.p,words);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Parse(f.p,words)==3);
+    auto& o=Tegra::CommandListDiagnosticHarness::O(f.p);
+    REQUIRE(o.comparable==3); REQUIRE(o.unavailable==0); REQUIRE(o.differences==0);
+    words[1].argument=999; // Already copied; mutation cannot change historical ring observation.
+    REQUIRE(o.differences==0);
+}
+TEST_CASE("cmd real parser excludes front macro dispatch and no split", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::Init(f.split,f.system,true);
+    auto words=NI(0x80,{17,23});
+    SECTION("Maxwell") { Tegra::Engines::Maxwell3D e; f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Maxwell3D); Observe(f.p,words); Tegra::CommandListDiagnosticHarness::Parse(f.p,words); }
+    SECTION("Kepler") { Tegra::Engines::KeplerCompute e; f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::KeplerCompute); Observe(f.p,words); Tegra::CommandListDiagnosticHarness::Parse(f.p,words); }
+    SECTION("single thread") { VideoCommon::CommandListDiagnosticHarness::End(f.split); Engine e; f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D); Observe(f.p,words); Tegra::CommandListDiagnosticHarness::Parse(f.p,words); REQUIRE(e.consumed==std::vector<u32>{17,23}); }
+    auto& o=Tegra::CommandListDiagnosticHarness::O(f.p);
+    REQUIRE(o.comparable==1); REQUIRE(o.unavailable==2);
+}
+TEST_CASE("cmd real ring publishes tiny Call immediately and checks wrap capacity", "[cmd-integration]") {
+    Fixture f; int calls=0;
+    auto callback=+[](void* pointer) { ++*static_cast<int*>(pointer); };
+    REQUIRE(f.split.TryCommandCapture(callback,&calls));
+    REQUIRE(VideoCommon::CommandListDiagnosticHarness::Published(f.split)==4);
+    VideoCommon::CommandListDiagnosticHarness::ConsumeCall(f.split); REQUIRE(calls==1);
+    VideoCommon::CommandListDiagnosticHarness::Full(f.split);
+    REQUIRE_FALSE(f.split.TryCommandCapture(callback,&calls)); REQUIRE(calls==1);
+    VideoCommon::CommandListDiagnosticHarness::NearWrap(f.split);
+    REQUIRE(f.split.TryCommandCapture(callback,&calls));
+    REQUIRE(VideoCommon::CommandListDiagnosticHarness::Published(f.split)==(u64{1}<<20)+4);
+    VideoCommon::CommandListDiagnosticHarness::ConsumeCall(f.split); REQUIRE(calls==2);
+}
+namespace {
+struct ReferenceBackend : VideoCore::RasterizerInterface {
+    std::vector<Identity> cuts;
+    bool SupportsCommandCapture() const override { return true; }
+    void CaptureCommandList(const std::shared_ptr<Session>& session,const std::shared_ptr<Request>& request,
+        const std::shared_ptr<Tegra::MemoryManager>& memory) override {
+        cuts.push_back(request->id);
+        struct Env {
+            std::shared_ptr<Session> session; std::shared_ptr<Request> request; std::shared_ptr<Tegra::MemoryManager> memory;
+            bool Prepare(Request& r) { r.generation=memory->generation; return true; }
+            std::string Reason() { return ""; }
+            void Copy(Request&) {} void Unlock() {} u64 Submit() { return 7; }
+            bool Complete(u64 tick) { return tick==7; } void Poll() { throw std::runtime_error("fake tick stalled"); }
+            bool Validate(Request&) { return true; } void Invalidate() {}
+            std::vector<u8> Read() { return {memory->data.begin()+request->id.address,memory->data.begin()+request->id.address+request->id.bytes}; }
+            void ReleaseCompleted() { session->Retire(request); } void ReleaseUnrecorded() { session->Retire(request); }
+            void Quarantine(u64) {}
+        } env{session,request,memory};
+        Capture(*session,request,env);
+    }
+};
+std::vector<Tegra::CommandHeader> Increasing() {
+    auto words=NI(0x80,{17,23,31}); words[0].mode.Assign(Tegra::SubmissionMode::Increasing); return words;
+}
+void Push(Fixture& f,const std::vector<Tegra::CommandHeader>& words,bool submitted) {
+    Tegra::CommandList list(1); list.command_lists[0].raw=0;
+    list.command_lists[0].addr.Assign(4092); list.command_lists[0].size.Assign(words.size());
+    if (submitted) { list.submitted_words=words; list.submitted_offsets={0}; list.submitted_generations={1}; list.diagnostic_submission=19; }
+    std::memcpy(f.channel->memory_manager_owner->data.data()+4092,words.data(),words.size()*4);
+    f.p.Push(std::move(list));
+}
+}
+TEST_CASE("cmd real Step preserves C1 and both guest sources across a page", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split); Engine e; e.execution_mask.set();
+    f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D);
+    ReferenceBackend backend; f.p.BindRasterizer(&backend);
+    auto words=Increasing();
+    bool submitted=false;
+    SECTION("C1 snapshot") { submitted=true; }
+    SECTION("C2 safe") { Settings::safe_dma=true; }
+    SECTION("C3 unsafe") {}
+    Push(f,words,submitted);
+    const u32 newer=99; std::memcpy(f.channel->memory_manager_owner->data.data()+4096,&newer,4);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(backend.cuts.size()==1); REQUIRE(backend.cuts[0].address==4092); REQUIRE(backend.cuts[0].bytes==16);
+    REQUIRE(e.consumed==std::vector<u32>{submitted ? 17u : 99u,23,31});
+    if (submitted) REQUIRE(active.load()->different==1);
+    else REQUIRE(active.load()->different==0);
+}
+TEST_CASE("cmd real acquire resumes with new cut only on suffix", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split); Engine e; e.execution_mask.set();
+    f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D);
+    ReferenceBackend backend; f.p.BindRasterizer(&backend);
+    auto words=Increasing(); Push(f,words,true);
+    e.on_word=[&] { if (e.consumed.size()==1) Tegra::CommandListDiagnosticHarness::Acquire(f.p,8192,7); };
+    REQUIRE_FALSE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(Tegra::CommandListDiagnosticHarness::ResumeOffset(f.p)==2);
+    REQUIRE_FALSE(Tegra::CommandListDiagnosticHarness::Step(f.p)); // unsatisfied: no new cut
+    REQUIRE(backend.cuts.size()==1);
+    const u32 value=7,newer=99; auto& data=f.channel->memory_manager_owner->data;
+    std::memcpy(data.data()+8192,&value,4); std::memcpy(data.data()+4100,&newer,4);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(backend.cuts.size()==2); REQUIRE(backend.cuts[1].resume==2); REQUIRE(backend.cuts[1].address==4100);
+    REQUIRE(backend.cuts[1].bytes==8); REQUIRE(backend.cuts[1].attempt!=backend.cuts[0].attempt);
+    REQUIRE(e.consumed==std::vector<u32>{17,99,31});
+}
+TEST_CASE("cmd real prefetch and empty list never capture", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    ReferenceBackend backend; f.p.BindRasterizer(&backend);
+    f.p.Push(Tegra::CommandList{}); REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    boost::container::small_vector<Tegra::CommandHeader,512> words;
+    words.push_back(Tegra::BuildCommandHeader(Tegra::BufferMethods::Nop,0,Tegra::SubmissionMode::Increasing));
+    f.p.Push(Tegra::CommandList{std::move(words)}); REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(backend.cuts.empty()); REQUIRE(active.load()->host_prefetch==1); REQUIRE(active.load()->empty==1);
+}
+TEST_CASE("cmd real owner loop sees first queued writer before fetch and excludes future writer", "[cmd-integration]") {
+    Fixture f; Engine e; e.execution_mask.set();
+    f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D);
+    ReferenceBackend backend; f.p.BindRasterizer(&backend);
+    auto words=Increasing(); Push(f,words,true);
+    VideoCommon::CommandListDiagnosticHarness::Start(f.split);
+    auto* memory=f.channel->memory_manager_owner.get();
+    f.split.Defer([memory] { const u32 value=99; std::memcpy(memory->data.data()+4096,&value,4); });
+    // Neither Defer nor a previous guest packet needs to reach PublishEvery: capture publishes now.
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(backend.cuts.size()==1); REQUIRE(active.load()->different==1);
+    f.split.Defer([memory] { const u32 value=111; std::memcpy(memory->data.data()+4096,&value,4); });
+    f.split.Drain();
+    REQUIRE(e.consumed==std::vector<u32>{17,23,31});
+    REQUIRE(active.load()->different==1);
+}
+TEST_CASE("cmd callback allocation failure is terminal and preserves legacy execution", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split); Engine e; e.execution_mask.set();
+    f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D);
+    struct FailingBackend : ReferenceBackend {
+        void CaptureCommandList(const std::shared_ptr<Session>&,const std::shared_ptr<Request>&,
+            const std::shared_ptr<Tegra::MemoryManager>&) override { throw std::bad_alloc{}; }
+    } backend;
+    f.p.BindRasterizer(&backend); Push(f,Increasing(),true);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(active.load()->disabled.load()); REQUIRE(active.load()->slot->state==State::Failed); REQUIRE(active.load()->stale==0);
+    REQUIRE(e.consumed==std::vector<u32>{17,23,31});
+}
+
+TEST_CASE("cmd disabled real Step performs no capture actions", "[cmd-integration]") {
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split); Engine e; e.execution_mask.set();
+    f.p.BindSubchannel(&e,0,Tegra::Engines::EngineTypes::Fermi2D);
+    ReferenceBackend backend; f.p.BindRasterizer(&backend); Push(f,Increasing(),true);
+    enabled=false;
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Step(f.p));
+    REQUIRE(backend.cuts.empty()); REQUIRE(active.load()->eligible==0); REQUIRE(active.load()->submits==0);
+    REQUIRE(e.consumed==std::vector<u32>{17,23,31});
+}

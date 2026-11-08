@@ -157,8 +157,16 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher) const {
     // The release may still be queued for the split GPU thread's back half (and the caches
     // ReadNativeSemaphoreWord asks are its state).
     DrainBack(VideoCommon::BackStats::DrainNativeAcquire);
-    return native_acquire && !dma_pusher.memory_manager.IsShuttingDown() &&
-           native_acquire->Matches(ReadNativeSemaphoreWord(dma_pusher, native_acquire->address));
+    if (!native_acquire || dma_pusher.memory_manager.IsShuttingDown()) return false;
+    const u32 observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
+    const bool matched = native_acquire->Matches(observed);
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+        auto& split = VideoCommon::GpuSplit::Get();
+        VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
+            dma_pusher.memory_manager.GetID(), split.Active() ? split.CommandCapturePosition() : VideoCommon::CmdDiag::owner_position,
+            native_acquire->address, observed, native_acquire->value, matched, false});
+    }
+    return matched;
 }
 
 bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
@@ -187,7 +195,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         const auto properties = dma_pusher.channel_state.native_abi && (regs.semaphore_trigger & (1U << 24))
             ? VideoCommon::QueryPropertiesFlags::IsAFence : VideoCommon::QueryPropertiesFlags::HasTimeout;
         OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, properties, payload] {
-            VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
+            VideoCommon::CmdDiag::NoteDependency({VideoCommon::CmdDiag::owner_channel, VideoCommon::CmdDiag::owner_address_space,
+            VideoCommon::CmdDiag::owner_position, sequence_address, payload, payload, false, true});
+        VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
             rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload, properties, payload, 0);
         });
     } else {
@@ -293,6 +303,8 @@ void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
     const GPUVAddr sequence_address{regs.semaphore_address.SemaphoreAddress()};
     const u32 payload = regs.semaphore_release;
     OnBack([rasterizer = dma_pusher.rasterizer, sequence_address, payload] {
+        VideoCommon::CmdDiag::NoteDependency({VideoCommon::CmdDiag::owner_channel, VideoCommon::CmdDiag::owner_address_space,
+            VideoCommon::CmdDiag::owner_position, sequence_address, payload, payload, false, true});
         VideoCommon::BackStats::NoteRelease(sequence_address, VideoCommon::BackStats::ReleasePuller);
         rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload,
                           VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);

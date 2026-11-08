@@ -32,6 +32,7 @@ add_executable(tests
     core/graphics_supervisor.cpp
     core/internal_network/network.cpp
     video_core/native_semaphore.cpp
+    video_core/command_list_diag.cpp
     video_core/native_shader.cpp
     video_core/native_swizzle.cpp
     video_core/nvn_storage_descriptor.cpp

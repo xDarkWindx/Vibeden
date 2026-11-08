@@ -17,6 +17,7 @@
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/gpu_split.h"
+#include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 
 namespace VideoCommon {
@@ -81,6 +82,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                          Settings::values.renderer_backend.GetValue() ==
                              Settings::RendererBackend::Vulkan;
     if (active && !allowed) {
+        if (CmdDiag::enabled.load(std::memory_order_relaxed)) CmdDiag::Cancel(false);
         Drain();
         Stop(false);
         LOG_INFO(HW_GPU, "GPU thread split: stopped, the accuracy settings need one thread");
@@ -112,6 +114,7 @@ void GpuSplit::OnStop(std::function<void()>&& leave) {
 }
 
 void GpuSplit::Stop(bool session_end) {
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) VideoCommon::CmdDiag::Cancel(session_end);
     if (!back_thread.joinable()) {
         if (session_end) {
             on_stop.clear();
@@ -123,6 +126,7 @@ void GpuSplit::Stop(bool session_end) {
     wake.fetch_add(1, std::memory_order_seq_cst);
     wake.notify_one();
     back_thread.join();
+    CmdDiag::AfterSplitJoin();
     active = false;
     // Engines that ran their macros on the front take them back (one thread from here on).
     // At the end of a session they may be gone already: nothing runs on them again anyway.
@@ -278,7 +282,8 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
 }
 
 void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
-                           u32 amount, u32 methods_pending, const GPUVAddr* segment) {
+                           u32 amount, u32 methods_pending, const GPUVAddr* segment,
+                           CmdDiag::Observation* observation, size_t word_offset) {
     SelectEngine(engine);
     // Runs too long for a quarter of the ring go in pieces, as when a method's data continues
     // in the next GPFIFO entry (see MaxMultiWords).
@@ -295,11 +300,32 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
         }
         entry[size - 1] = 0;
         std::memcpy(entry + head, words, size_t{piece} * sizeof(u32));
+        if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);
+        word_offset += piece;
         Commit(size);
         words += piece;
         amount -= piece;
         methods_pending -= piece;
     }
+}
+
+bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {
+    struct Call { void (*execute)(void*); void* context; void operator()() const { execute(context); } };
+    constexpr size_t payload = (sizeof(Call) + 7) / 8;
+    constexpr size_t words = 2 + payload;
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    const size_t index = write_position & RingMask;
+    const size_t padding = index + words > RingWords ? RingWords - index : 0;
+    if (write_position + padding + words - consumed_cache > RingWords) return false;
+    if (padding) { ring[index] = static_cast<u64>(Kind::Wrap); write_position += padding; }
+    auto* entry = &ring[write_position & RingMask];
+    entry[0] = static_cast<u64>(Kind::Call) | (u64{payload} << 8);
+    entry[1] = reinterpret_cast<u64>(&CallThunk<Call>);
+    const Call call{execute, context};
+    std::memcpy(entry + 2, &call, sizeof(call));
+    Commit(words);
+    Publish();
+    return true;
 }
 
 void GpuSplit::DeferFunction(std::function<void()>&& func) {
@@ -362,6 +388,11 @@ size_t GpuSplit::Execute(const u64* entry) {
 }
 
 void GpuSplit::BackLoop(std::stop_token stop_token) {
+    if (CmdDiag::enabled.load(std::memory_order_relaxed)) BackLoopImpl<true>(stop_token);
+    else BackLoopImpl<false>(stop_token);
+}
+template<bool Diagnostic>
+void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     Common::SetCurrentThreadName("GPUBack");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
@@ -369,6 +400,9 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     // EDEN_LIST_DIAG: this thread uses the rasterizer as the back (3.8.6).
     VideoCommon::ListDiag::MarkThread(VideoCommon::ListDiag::ThreadRole::Back);
     namespace BackStats = VideoCommon::BackStats;
+    if constexpr (Diagnostic) {
+        if (auto s = CmdDiag::active.load()) CmdDiag::owner_epoch = s->epoch;
+    }
     u64 read_position = 0;
     u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     while (!stop_token.stop_requested()) {
@@ -420,6 +454,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                                 : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;
+            if constexpr (Diagnostic) CmdDiag::owner_position = read_position;
             const size_t size = Execute(&ring[index]);
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();

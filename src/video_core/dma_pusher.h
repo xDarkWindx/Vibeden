@@ -18,6 +18,7 @@
 #include "common/scratch_buffer.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/puller.h"
+#include "video_core/list_diag/cmd.h"
 
 namespace Core {
 class System;
@@ -116,6 +117,8 @@ struct CommandList final {
     boost::container::small_vector<CommandHeader, 512> prefetch_command_list;
     /// The entries' words when they were submitted (native ABI), entry i at submitted_offsets[i]:
     /// executed instead of the memory, which the game may already be refilling for a later frame.
+    u64 diagnostic_submission{};
+    std::vector<u64> submitted_generations;
     std::vector<CommandHeader> submitted_words;
     std::vector<u32> submitted_offsets;
 };
@@ -126,6 +129,7 @@ struct CommandList final {
 /// See https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html#fifo-dma-pusher for
 /// details on this implementation.
 class DmaPusher final {
+    friend struct CommandListDiagnosticHarness;
 public:
     explicit DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Control::ChannelState& channel_state_);
     ~DmaPusher();
@@ -151,12 +155,16 @@ private:
     bool HasFailedNativeWork() const;
     bool Step();
     size_t ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset = 0);
+    template <bool Observe> size_t ProcessCommandsImpl(std::span<const CommandHeader> commands, size_t word_offset);
+    std::unique_ptr<VideoCommon::CmdDiag::Observation> command_observation;
+    u64 command_submission{};
+
     size_t command_resume_offset{};
 
     void SetState(const CommandHeader& command_header);
 
     void CallMethod(u32 argument);
-    void CallMultiMethod(const u32* base_start, u32 num_methods);
+    template<bool Observe> void CallMultiMethod(const u32* base_start, u32 num_methods);
     [[nodiscard]] bool WantsSegment() const;
 
 public:

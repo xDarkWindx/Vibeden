@@ -7,6 +7,7 @@
 #pragma once
 
 #include <limits>
+#include <optional>
 
 #include <boost/container/small_vector.hpp>
 
@@ -113,6 +114,9 @@ public:
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
     u64 CurrentTick();
+    bool RetainCommandBuffer(Buffer& buffer) { return command_pin.Retain(buffer); }
+    VideoCommon::CmdDiag::AllocationPin<Buffer, VkBuffer> command_pin;
+
 
     bool IsFree(u64 tick);
 

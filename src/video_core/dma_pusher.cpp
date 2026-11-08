@@ -80,6 +80,7 @@ bool DmaPusher::HasFailedNativeWork() const {
 }
 
 bool DmaPusher::Step() {
+    command_observation.reset();
     if (HasFailedNativeWork()) return false;
     if (!ib_enable || dma_pushbuffer.empty()) {
         return false;
@@ -92,6 +93,12 @@ bool DmaPusher::Step() {
     const size_t prefetch_size = command_list.prefetch_command_list.size();
     const size_t command_list_size = command_list.command_lists.size();
 
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+        if (auto s = VideoCommon::CmdDiag::active.load()) {
+            if (prefetch_size) ++s->host_prefetch;
+            if (!prefetch_size && !command_list_size) ++s->empty;
+        }
+    }
     if (prefetch_size == 0 && command_list_size == 0) {
         dma_pushbuffer.pop();
         dma_pushbuffer_subindex = 0;
@@ -110,6 +117,8 @@ bool DmaPusher::Step() {
     auto& current_command = command_list.command_lists[dma_pushbuffer_subindex];
     const CommandListHeader& header = current_command;
     dma_state.dma_get = header.addr;
+    if (!header.size && VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed))
+        if (auto s = VideoCommon::CmdDiag::active.load()) ++s->empty;
 
     if (signal_sync && !synced) {
         std::unique_lock lk(sync_mutex);
@@ -147,6 +156,90 @@ bool DmaPusher::Step() {
                                dma_pushbuffer_subindex < command_list.submitted_offsets.size() &&
                                !(use_safe && memory_manager.IsMemoryDirty(dma_state.dma_get,
                                                                           header.size * sizeof(u32)));
+        if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+            try {
+            using namespace VideoCommon::CmdDiag;
+            auto session = active.load();
+            if (session && channel_state.native_abi && channel_state.memory_manager_owner && rasterizer->SupportsCommandCapture()) {
+                auto& split = VideoCommon::GpuSplit::Get();
+                Identity id{};
+                id.source = submitted ? 0 : use_safe ? 1 : 2;
+                id.channel = reinterpret_cast<u64>(&channel_state);
+                id.address_space = memory_manager.GetID();
+                id.submission = command_list.diagnostic_submission;
+                id.entry = dma_pushbuffer_subindex;
+                id.resume = command_resume_offset;
+                id.generation = memory_manager.CommandMapGeneration();
+                id.submission_generation = submitted && dma_pushbuffer_subindex < command_list.submitted_generations.size() ?
+                    command_list.submitted_generations[dma_pushbuffer_subindex] : 0;
+                if (submitted && !id.submission_generation) id.generation = 0;
+                id.position = split.Active() ? split.CommandCapturePosition() : ++owner_position;
+                id.address = dma_state.dma_get + command_resume_offset * 4;
+                id.bytes = (header.size - command_resume_offset) * 4;
+                if (auto request = session->Admit(id)) {
+                    const auto channel = channel_state.shared_from_this();
+                    const std::weak_ptr<Session> weak_session = session;
+                    const std::weak_ptr<Request> weak_request = request;
+                    request->execute = [weak_session, weak_request, channel, r = rasterizer] {
+                        auto session = weak_session.lock();
+                        auto request = weak_request.lock();
+                        if (!session || !request) return;
+                        request->started = true;
+                        if (!request->Pending()) { session->Retire(request); return; }
+                        try {
+                            r->CaptureCommandList(session, request, channel->memory_manager_owner);
+                        } catch (const std::exception& error) {
+                            session->disabled = true;
+                            request->Terminal(State::Failed, error.what());
+                        } catch (...) {
+                            session->disabled = true;
+                            request->Terminal(State::Failed, "unknown capture callback failure");
+                        }
+                    };
+                    if (split.Active()) {
+                        if (!split.TryCommandCapture([](void* raw) { static_cast<Request*>(raw)->execute(); }, request.get())) {
+                            ++session->queue_full;
+                            request->Terminal(State::Unavailable, "queue-full");
+                            session->Retire(request);
+                        }
+                    } else request->execute();
+                    request->Wait();
+                    if (!request->Pending() && request->Expired()) session->disabled = true;
+                    command_observation = std::make_unique<Observation>();
+                    command_observation->session = session;
+                    command_observation->request = request;
+                    command_observation->generation = [memory = channel->memory_manager_owner] { return memory->CommandMapGeneration(); };
+                    LOG_INFO(HW_GPU, "[CmdDiag] session={} attempt={} epoch={} channel={} AS={} submission={} entry={} resume={} cut={} source={} terminal={} reason={} tick={} pin-bytes={} queue-us={} cpu-wait-us={} owner-us={} AMG-not-proven limited-dependency pending-engine-work={} evidence-overflow={} occlusion-queries-perturbed",
+                        request->id.session, request->id.attempt, request->id.epoch, id.channel, id.address_space,
+                        id.submission, id.entry, id.resume, id.position, submitted ? "C1" : use_safe ? "C2" : "C3",
+                        static_cast<int>(request->state), request->reason, request->tick.load(), request->pin_bytes.load(), request->queue_us.load(), request->wait_us.load(), request->owner_us.load(),
+                        request->pending_engine.load(), request->evidence_overflow.load());
+                    if (request->state == State::Ready) {
+                        LOG_INFO(HW_GPU, "[CmdDiag] attempt={} generation={} gpu-address={:#x} device-address={:#x} bytes={} producer-evidence-count={} producer-coverage=limited",
+                            request->id.attempt, request->generation.load(), request->id.address,
+                            request->device_address.load(), request->id.bytes, request->evidence.size());
+                        for (const auto& e : request->evidence)
+                            LOG_INFO(HW_GPU, "[CmdDiag] attempt={} producer epoch={} channel={} position={} kind={} address={:#x} size={} recorded={} (footprint only)",
+                                request->id.attempt, e.epoch, e.channel, e.position, e.kind, e.address, e.size, e.recorded);
+                        for (const auto& d : request->dependencies)
+                            LOG_INFO(HW_GPU, "[CmdDiag] attempt={} dependency epoch={} channel={} AS={} position={} address={:#x} observed={} required={} matched={} scheduled-release={} origin-known={} release-channel={} release-position={} (scheduled footprint, limited-dependency)",
+                                request->id.attempt,d.epoch,d.channel,d.address_space,d.position,d.address,d.observed,d.required,d.matched,d.release,d.known_origin,d.release_channel,d.release_position);
+                    }
+                }
+            } else if (session && session->unavailable++ < 16) {
+                LOG_INFO(HW_GPU, "[CmdDiag] unsupported-backend/abi/channel-lifetime");
+            }
+            } catch (const std::exception& error) {
+                if (auto session = VideoCommon::CmdDiag::active.load()) {
+                    session->disabled = true;
+                    std::shared_ptr<VideoCommon::CmdDiag::Request> request;
+                    { std::lock_guard lock{session->mutex}; request = session->slot; }
+                    if (request) request->Terminal(VideoCommon::CmdDiag::State::Failed, "front capture failure");
+                }
+                command_observation.reset();
+                LOG_ERROR(HW_GPU, "[CmdDiag] front capture failed; continuing legacy source: {}", error.what());
+            }
+        }
         if (submitted) {
             const std::span<const CommandHeader> commands{
                 command_list.submitted_words.data() +
@@ -164,6 +257,18 @@ bool DmaPusher::Step() {
         }
     }
 
+    if (command_observation) {
+        auto& o = *command_observation;
+        o.Finalize();
+        o.session->observed += o.comparable;
+        o.session->different += o.differences;
+        LOG_INFO(HW_GPU, "[CmdDiag] attempt={} consumed-to={} compared={} differences={} unavailable={} full-equality=false AMG-not-proven limited-dependency",
+            o.request->id.attempt, command_resume_offset, o.comparable, o.differences, o.unavailable);
+        for (const auto& difference : o.first_differences)
+            LOG_INFO(HW_GPU, "[CmdDiag] word={} class={} executed={} reference={}", difference.offset,
+                static_cast<int>(difference.kind), difference.executed, difference.reference);
+        command_observation.reset();
+    }
     if (puller.HasPendingNativeAcquire() || HasFailedNativeWork()) return false;
     command_resume_offset = 0;
     if (++dma_pushbuffer_subindex >= command_list_size) {
@@ -186,14 +291,26 @@ bool DmaPusher::Step() {
 }
 
 size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset) {
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) return ProcessCommandsImpl<true>(commands, word_offset);
+    return ProcessCommandsImpl<false>(commands, word_offset);
+}
+
+template <bool Observe>
+size_t DmaPusher::ProcessCommandsImpl(std::span<const CommandHeader> commands, size_t word_offset) {
     for (size_t index = 0; index < commands.size();) {
+        if constexpr (Observe) {
+            if (!VideoCommon::GpuSplit::Get().Active()) {
+                ++VideoCommon::CmdDiag::owner_position;
+                if (auto s = VideoCommon::CmdDiag::active.load()) VideoCommon::CmdDiag::owner_epoch = s->epoch;
+            }
+        }
         // Data word of methods command
         if (dma_state.method_count && dma_state.non_incrementing) {
             auto const& command_header = commands[index]; //must ref (MUltiMethod re)
             dma_state.dma_word_offset = u64((word_offset + index) * sizeof(u32));
             u32 max_write = u32(std::min<std::size_t>(index + dma_state.method_count, commands.size()) - index);
             if (channel_state.native_abi && dma_state.method < non_puller_methods) max_write = 1;
-            CallMultiMethod(&command_header.argument, max_write);
+            CallMultiMethod<Observe>(&command_header.argument, max_write);
             dma_state.method_count -= max_write;
             dma_state.is_last_call = true;
             index += max_write;
@@ -201,6 +318,8 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             auto const command_header = commands[index]; //can copy
             dma_state.dma_word_offset = u64((word_offset + index) * sizeof(u32));
             dma_state.is_last_call = dma_state.method_count <= 1;
+            if constexpr (Observe) if (command_observation) command_observation->Scalar(command_header.argument, word_offset + index,
+                dma_state.method >= MacroRegistersStart ? VideoCommon::CmdDiag::Word::Macro : VideoCommon::CmdDiag::Word::Argument);
             CallMethod(command_header.argument);
             dma_state.method += !dma_state.non_incrementing ? 1 : 0;
             dma_state.non_incrementing |= dma_increment_once;
@@ -208,6 +327,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             index++;
         } else {
             auto const command_header = commands[index]; //can copy
+            if constexpr (Observe) if (command_observation) command_observation->Scalar(command_header.argument, word_offset + index, VideoCommon::CmdDiag::Word::Header);
             // No command active - this is the first word of a new one
             switch (command_header.mode) {
             case SubmissionMode::Increasing:
@@ -301,8 +421,10 @@ void DmaPusher::CallMethod(u32 argument) {
     }
 }
 
+template<bool Observe>
 void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
     if (dma_state.method < non_puller_methods) {
+        if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
         puller.CallMultiMethod(*this, dma_state.method, dma_state.subchannel, base_start, num_methods, dma_state.method_count);
     } else {
         auto subchannel = subchannels[dma_state.subchannel];
@@ -313,6 +435,7 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
                 if (type == Engines::EngineTypes::Maxwell3D) {
                     auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
                     if (maxwell3d->FrontRunsMacros()) {
+                        if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
                         maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
                                                         num_methods, dma_state.method_count);
                         return;
@@ -320,16 +443,25 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
                 } else if (type == Engines::EngineTypes::KeplerCompute) {
                     auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
                     if (compute->FrontRunsMacros()) {
+                        if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
                         compute->FrontCallMultiMethod(system, split, dma_state.method, base_start,
                                                       num_methods, dma_state.method_count, &segment);
                         return;
                     }
                 }
             }
-            split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
-                              dma_state.method_count, WantsSegment() ? &segment : nullptr);
+            if constexpr (Observe) {
+                if (command_observation) command_observation->ni_kind = dma_state.method >= MacroRegistersStart ? VideoCommon::CmdDiag::Word::Macro : VideoCommon::CmdDiag::Word::NI;
+                split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
+                    dma_state.method_count, WantsSegment() ? &segment : nullptr,
+                    command_observation.get(), dma_state.dma_word_offset / 4);
+            } else {
+                split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
+                    dma_state.method_count, WantsSegment() ? &segment : nullptr);
+            }
             return;
         }
+        if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::NoSplit, num_methods);
         subchannel->ConsumeSink(system);
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
         subchannel->CallMultiMethod(system, dma_state.method, base_start, num_methods, dma_state.method_count);

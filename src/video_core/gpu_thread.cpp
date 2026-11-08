@@ -183,10 +183,12 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block, bool is_a
 }
 
 void ThreadManager::NotifyShutdown() {
+    VideoCommon::CmdDiag::Cancel(true);
     if (thread.joinable()) {
         thread.request_stop();
         thread.join();
     }
+    VideoCommon::CmdDiag::AfterJoin();
 }
 
 } // namespace VideoCommon::GPUThread

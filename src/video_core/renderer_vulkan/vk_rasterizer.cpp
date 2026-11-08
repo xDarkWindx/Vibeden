@@ -215,6 +215,13 @@ bool IsPrimitiveRestartSupported(const Device& device, VkPrimitiveTopology topol
 }
 } // Anonymous namespace
 
+struct RasterizerVulkan::CommandCapture {
+    std::shared_ptr<VideoCommon::CmdDiag::Session> session;
+    std::shared_ptr<VideoCommon::CmdDiag::Request> request;
+    std::optional<StagingBufferRef> staging;
+    u64 tick{};
+};
+
 RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                                    Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                    const Device& device_, MemoryAllocator& memory_allocator_,
@@ -246,9 +253,128 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     scheduler.SetQueryCache(query_cache);
 }
 
+void RasterizerVulkan::CollectCommandCapture() {
+    if (!command_capture || !command_capture->tick) return;
+    scheduler.RefreshCommandCapture();
+    if (!scheduler.IsFree(command_capture->tick)) return;
+    if (command_capture->staging) buffer_cache_runtime.FreeDeferredStagingBuffer(*command_capture->staging);
+    buffer_cache.ReleaseCommandReference();
+    auto retired = std::move(command_capture);
+    retired->session->Retire(retired->request);
+}
+
+void RasterizerVulkan::CaptureCommandList(
+    const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
+    const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
+    const std::shared_ptr<Tegra::MemoryManager>& memory) {
+    using namespace VideoCommon::CmdDiag;
+    if (command_capture) { request->Terminal(State::Unavailable, "quarantine busy"); return; }
+    command_capture = std::make_unique<CommandCapture>();
+    command_capture->session = session;
+    command_capture->request = request;
+    struct Env {
+        RasterizerVulkan& r;
+        std::shared_ptr<Tegra::MemoryManager> memory;
+        std::shared_lock<std::shared_mutex> map;
+        std::unique_lock<std::recursive_mutex> cache;
+        Buffer* source{};
+        DAddr address{};
+        std::string reason;
+        bool recorded{};
+        bool Prepare(Request& q) {
+            if (!memory->CommandMapMutex()) { reason = "unsupported-map-lifetime"; return false; }
+            map = std::shared_lock{*memory->CommandMapMutex(), std::try_to_lock};
+            if (!map.owns_lock()) { reason = "map-busy"; return false; }
+            q.generation = memory->CommandMapGeneration();
+            if (q.id.generation != q.generation || (q.id.submission_generation &&
+                q.id.submission_generation != q.generation)) { reason = "stale-map"; return false; }
+            const auto base = memory->GpuToCpuAddress(q.id.address);
+            if (!base) { reason = "unmapped"; return false; }
+            address = *base;
+            q.device_address = address;
+            for (u64 offset = 0; offset < q.id.bytes;) {
+                auto next = memory->GpuToCpuAddress(q.id.address + offset);
+                if (!next || *next != address + offset) { reason = "unsupported-buffer-layout"; return false; }
+                offset += std::min<u64>(4096 - ((q.id.address + offset) & 4095), q.id.bytes - offset);
+            }
+            cache = std::unique_lock{r.buffer_cache.mutex};
+            source = r.buffer_cache.CommandReference(address, q.id.bytes);
+            if (!source) { reason = "unsupported-buffer-layout"; return false; }
+            r.buffer_cache_runtime.command_pin.handle = source->Handle();
+            q.pin_bytes = source->SizeBytes();
+            auto peak = r.command_capture->session->pin_bytes.load();
+            while (peak < q.pin_bytes && !r.command_capture->session->pin_bytes.compare_exchange_weak(peak, q.pin_bytes.load())) {}
+            r.command_capture->staging = r.buffer_cache_runtime.DownloadStagingBuffer(q.id.bytes, true);
+            q.evidence_overflow = r.command_capture->session->overflow != 0;
+            bool pending = r.command_capture->session->channel_overflow;
+            for (const auto& check : r.command_capture->session->pending_checks) pending |= check();
+            q.pending_engine = pending;
+            if (pending) ++r.command_capture->session->pending_engine;
+            {
+                std::lock_guard lock{r.command_capture->session->mutex};
+                q.dependencies = r.command_capture->session->dependencies;
+                for (const auto& e : r.command_capture->session->ledger) {
+                    if (e.address < address + q.id.bytes && address < e.address + e.size) q.evidence.push_back(e);
+                }
+            }
+            return true;
+        }
+        std::string Reason() const { return reason; }
+        void Copy(Request& q) {
+            const auto& staging = *r.command_capture->staging;
+            const std::array copies{VideoCommon::BufferCopy{source->Offset(address), staging.offset, q.id.bytes}};
+            // Set before recording: an exception may have left commands referencing these resources.
+            recorded = true;
+            r.buffer_cache_runtime.CopyBuffer(staging.buffer, source->Handle(), copies, true, false);
+            r.scheduler.Record([](vk::CommandBuffer cmdbuf) {
+                const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, barrier);
+            });
+        }
+        void Unlock() { if (cache.owns_lock()) cache.unlock(); if (map.owns_lock()) map.unlock(); }
+        u64 Submit() { return r.command_capture->tick = r.scheduler.Flush(); }
+        bool Complete(u64 tick) { return r.scheduler.IsFree(tick); }
+        void Poll() { r.scheduler.RefreshCommandCapture(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        bool Validate(Request& q) { return q.generation == memory->CommandMapGeneration(); }
+        void Invalidate() { r.buffer_cache_runtime.InvalidateStaging(*r.command_capture->staging); }
+        std::vector<u8> Read() {
+            const auto& st = *r.command_capture->staging;
+            return {st.mapped_span.begin(), st.mapped_span.begin() + r.command_capture->request->id.bytes};
+        }
+        void ReleaseCompleted() {
+            Unlock();
+            if (r.command_capture->staging) r.buffer_cache_runtime.FreeDeferredStagingBuffer(*r.command_capture->staging);
+            r.buffer_cache.ReleaseCommandReference();
+            auto c = std::move(r.command_capture);
+            c->session->Retire(c->request);
+        }
+        void ReleaseUnrecorded() { ReleaseCompleted(); }
+        void Quarantine(u64) { Unlock(); if (!recorded) ReleaseCompleted(); }
+        void Failure(std::exception_ptr exception) {
+            try { std::rethrow_exception(exception); }
+            catch (const vk::Exception& error) {
+                LOG_ERROR(HW_GPU, "[CmdDiag] Vulkan capture failed: result={}, recorded={}", static_cast<int>(error.GetResult()), recorded);
+                if (error.GetResult() == VK_ERROR_DEVICE_LOST) { r.device.ReportLoss(); std::terminate(); }
+            } catch (const std::exception& error) {
+                LOG_ERROR(HW_GPU, "[CmdDiag] capture failed: {} (recorded={})", error.what(), recorded);
+            } catch (...) {
+                LOG_ERROR(HW_GPU, "[CmdDiag] capture failed: unknown exception (recorded={})", recorded);
+            }
+        }
+    } env{*this, memory};
+    Capture(*session, request, env);
+}
+
 RasterizerVulkan::~RasterizerVulkan() {
     scheduler.WaitWorker();
     scheduler.Finish();
+    if (command_capture) {
+        if (command_capture->staging) buffer_cache_runtime.FreeDeferredStagingBuffer(*command_capture->staging);
+        buffer_cache.ReleaseCommandReference();
+        command_capture->session->Retire(command_capture->request);
+        command_capture.reset();
+    }
 }
 
 // Donkey Kong Bananza draws its destructible terrain indirectly, and before that a vertex
@@ -349,7 +475,13 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
             BackStats::NoteWorkOutcome(WorkEvent::DrawException);
         }
     };
+    const auto command_work_begin = VideoCommon::CmdDiag::BeginWork();
+    SCOPE_EXIT {
+        if (command_work_begin != VideoCommon::CmdDiag::MaxEvidence)
+            VideoCommon::CmdDiag::Outcome(false, command_work_begin);
+    };
     const auto note_outcome = [&](WorkEvent event) {
+        VideoCommon::CmdDiag::Outcome(event == WorkEvent::DrawRecorded || event == WorkEvent::DispatchRecorded, command_work_begin);
         if (BackStats::Enabled()) {
             BackStats::NoteWorkOutcome(event);
             outcome_noted = true;
@@ -767,7 +899,13 @@ void RasterizerVulkan::DispatchCompute() {
             BackStats::NoteWorkOutcome(WorkEvent::DispatchException);
         }
     };
+    const auto command_work_begin = VideoCommon::CmdDiag::BeginWork();
+    SCOPE_EXIT {
+        if (command_work_begin != VideoCommon::CmdDiag::MaxEvidence)
+            VideoCommon::CmdDiag::Outcome(false, command_work_begin);
+    };
     const auto note_outcome = [&](WorkEvent event) {
+        VideoCommon::CmdDiag::Outcome(event == WorkEvent::DrawRecorded || event == WorkEvent::DispatchRecorded, command_work_begin);
         if (BackStats::Enabled()) {
             BackStats::NoteWorkOutcome(event);
             outcome_noted = true;
@@ -1206,11 +1344,13 @@ void RasterizerVulkan::FlushCommands() {
 }
 
 void RasterizerVulkan::OnGpuThreadIdle() {
+    CollectCommandCapture();
     fence_manager.FlushCoalesced();
     FlushCommands();
 }
 
 void RasterizerVulkan::FlushCommandsBatched() {
+    CollectCommandCapture();
     // Hold back small batches: draw_counter counts draws and dispatches since the last submit.
     // Anything that needs the work on the GPU (fences, sync points, presents, readbacks) submits itself.
     static constexpr u32 MAX_HELD_OPS = 192;
@@ -2367,6 +2507,33 @@ void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) 
 }
 
 void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+        using namespace VideoCommon::CmdDiag;
+        owner_channel = reinterpret_cast<u64>(&channel);
+        owner_address_space = channel.memory_manager->GetID();
+        if (auto session = active.load()) {
+            try {
+            if (std::find(session->channels.begin(), session->channels.end(), owner_channel) == session->channels.end()) {
+                if (session->channels.size() == MaxChannels) session->channel_overflow = true;
+                else {
+                    session->channels.push_back(owner_channel);
+                    const auto held = channel.shared_from_this();
+                    session->pending_checks.push_back([held] {
+                        if (!held->payload) return true;
+                        auto& p = *held->payload;
+                        return !p.maxwell_3d.method_sink.empty() || p.maxwell_3d.draw_manager.HasDeferredDraw() ||
+                            !p.kepler_compute.method_sink.empty() || !p.maxwell_dma.method_sink.empty() ||
+                            !p.fermi_2d.method_sink.empty() || !p.kepler_memory.method_sink.empty() || !p.nv01_timer.method_sink.empty();
+                    });
+                }
+            }
+            } catch (const std::bad_alloc&) {
+                session->channel_overflow = true;
+                session->disabled = true;
+                LOG_ERROR(HW_GPU, "[CmdDiag] failed phase=channel-metadata: captures disabled");
+            }
+        }
+    }
     const s32 channel_id = channel.bind_id;
     BindToChannel(channel_id);
     {

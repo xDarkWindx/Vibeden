@@ -54,3 +54,7 @@ UBSAN_OPTIONS="halt_on_error=1 print_stacktrace=1 ${UBSAN_OPTIONS:-}" \
 
 echo
 echo "all three builds met every expectation without sanitizer reports"
+
+# A3/A4 extends the contract suite with the production owner recipe, pusher/puller and SPSC ring.
+# Unlike the historical model above this also needs Catch2, Boost and fmt headers.
+sh "$here/../command-list-harness/run.sh"

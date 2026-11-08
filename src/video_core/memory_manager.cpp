@@ -17,6 +17,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/memory_manager.h"
+#include "video_core/list_diag/cmd.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
 #include "video_core/texture_cache/util.h"
@@ -39,6 +40,8 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     , kind_map{PTEKind::INVALID}, unique_identifier{unique_identifier_generator.fetch_add(1, std::memory_order_acq_rel)}
     , accumulator{}
 {
+    if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed))
+        command_map_mutex = std::make_unique<std::shared_mutex>();
     address_space_size = 1ULL << address_space_bits;
     page_size = 1ULL << page_bits;
     page_mask = page_size - 1ULL;
@@ -216,6 +219,8 @@ void MemoryManager::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) 
 }
 
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {
+    std::unique_lock<std::shared_mutex> command_lock;
+    if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     ++mapping_generation;
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, dev_addr, size, kind, EntryType::Mapped);
@@ -223,6 +228,8 @@ GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
 }
 
 GPUVAddr MemoryManager::MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
+    std::unique_lock<std::shared_mutex> command_lock;
+    if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     ++mapping_generation;
     if (is_big_pages)
         return BigPageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Reserved);
@@ -233,6 +240,8 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     if (size == 0) {
         return;
     }
+    std::unique_lock<std::shared_mutex> command_lock;
+    if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     ++mapping_generation;
     // Local scratch (not the shared member): Unmap runs on service threads while the GPU thread flushes
     // the invalidation accumulator, and a shared small_vector corrupted under that overlap (host access

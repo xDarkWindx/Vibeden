@@ -4,6 +4,7 @@
 #include <string>
 
 #include "common/logging.h"
+#include "common/scm_rev.h"
 #include "video_core/list_diag.h"
 
 namespace VideoCommon::ListDiag {
@@ -12,7 +13,9 @@ namespace {
 void WriteSinkLine(Level level, const std::string& line) {
     switch (level) {
     case Level::Info:
-        LOG_INFO(HW_GPU, "{}", line);
+        if (line.find("cmd: historical reference") != std::string::npos)
+            LOG_INFO(HW_GPU, "{} (commit {})", line, Common::g_scm_rev);
+        else LOG_INFO(HW_GPU, "{}", line);
         break;
     case Level::Warning:
         LOG_WARNING(HW_GPU, "{}", line);

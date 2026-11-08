@@ -446,6 +446,11 @@ struct GPU::Impl {
         using VideoCommon::CompositeOwner::Verdict;
         const auto obs = composite_owner.Check();
         if (obs.verdict != Verdict::Owner) {
+            if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+                VideoCommon::CmdDiag::Contaminate();
+                if (auto s = VideoCommon::CmdDiag::active.load())
+                    LOG_WARNING(HW_GPU, "[CmdDiag] session={} owner-unproven: revoking ALL previous historical comparisons", s->serial);
+            }
             const bool off = obs.verdict == Verdict::OffOwner;
             VideoCommon::BackStats::Add(off ? VideoCommon::BackStats::shared.composite_off_owner
                                             : VideoCommon::BackStats::shared.composite_no_owner,

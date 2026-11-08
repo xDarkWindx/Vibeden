@@ -143,6 +143,10 @@ public:
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback) override;
 
+    bool SupportsCommandCapture() const override { return true; }
+    void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
+        const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
+        const std::shared_ptr<Tegra::MemoryManager>& memory) override;
     void InitializeChannel(Tegra::Control::ChannelState& channel) override;
 
     void BindChannel(Tegra::Control::ChannelState& channel) override;
@@ -234,6 +238,9 @@ private:
     AccelerateDMA accelerate_dma;
     FenceManager fence_manager;
 
+    void CollectCommandCapture();
+    struct CommandCapture;
+    std::unique_ptr<CommandCapture> command_capture;
     vk::Event wfi_event;
 
     boost::container::static_vector<u32, MAX_IMAGE_VIEWS> image_view_indices;

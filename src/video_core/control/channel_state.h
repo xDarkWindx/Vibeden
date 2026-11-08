@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <atomic>
 
 #include "common/common_types.h"
 #include "video_core/engines/fermi_2d.h"
@@ -32,7 +33,7 @@ class MemoryManager;
 
 namespace Control {
 
-struct ChannelState {
+struct ChannelState : std::enable_shared_from_this<ChannelState> {
     explicit ChannelState(s32 bind_id);
 
     void Init(Core::System& system, u64 program_id);
@@ -65,6 +66,7 @@ struct ChannelState {
     u64 program_id = 0;
     bool initialized = false;
     bool native_abi = false;
+    std::atomic<u64> diagnostic_submissions{};
 };
 
 } // namespace Control

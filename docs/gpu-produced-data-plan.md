@@ -1093,3 +1093,111 @@ não, sem cópia do payload para o ring.
 
 É a mesma saída que o revisor aceitou em 13.12 (marcar indisponível), aplicada como regra geral; não há mecanismo,
 dono ou thread novo, então não volta ao revisor antes de codar. O resto de 13.13 vale como está.
+
+### 13.16 Entrega A3/A4 (codador, 2026-11-08; base `489357f`)
+
+**Implementado pelo fechamento 13.13/13.15; não libera a correção da 4.2.** O token explícito
+`EDEN_LIST_DIAG=cmd` ativa uma referência histórica privada de command list Vulkan/nativa; `=1` e `list`
+continuam sem ativá-la. A fonte executada permanece C1/SafeRead/UnsafeRead. Nenhuma troca do reset de 7.5,
+política de precisão/fence ou código do K1 foi implementada nesta entrega.
+
+**Ligação verificada por leitura e pelos testes descritos abaixo** (caminhos relativos a `src/video_core/`):
+
+- `list_diag/cmd.h`: identidade de sessão/época/canal/AS/submissão/entrada/retomada, admissão limitada,
+  terminal único sob mutex/CV, receita `Capture` compartilhada com a produção e observação por palavra.
+  Limites: 64 KiB, uma captura incluindo quarentena, 1/s com burst 2, 250 ms cooperativos,
+  1024 evidências/dependências combinadas e 128 canais. Evidências são reservadas na inicialização;
+  detalhes de diferenças usam array fixo, com teto de 16 por sessão. Erro de inicialização é anunciado.
+- `dma_pusher.cpp`: captura antes de construir SafeRead, comparação dos valores escalares já carregados,
+  fechamento somente do prefixo consumido e nova tentativa no sufixo após acquire. Cabeçalho, argumento,
+  parâmetro de macro e NI têm classes distintas. Prefetch HLE e entradas vazias não capturam.
+  Falha recuperável do diagnóstico termina/desabilita a captura e conserva a execução legada.
+- `gpu_split.cpp:284`: NI direto observa a cópia existente do ring antes de Commit. Maxwell/Kepler via
+  FrontCallMultiMethod e NI do puller são `front-consumed`; NI sem split é `no-split`.
+  **Nenhuma rota adicional fora dessas foi encontrada nesta execução.** `unclassified` existe como motivo
+  indisponível e tem caso negativo; não houve rota promovida a observada sem prova.
+- `gpu_split.cpp`: `TryCommandCapture` verifica capacidade incluindo Wrap sem espera por espaço e publica
+  imediatamente o Call. O loop instrumentado registra posição antes de Execute; o loop desligado é outra
+  especialização. Stop fecha/cancela pedidos antes do drain/join; Calls descartados perdem suas referências
+  depois do join. `gpu_thread.cpp:186` cancela antes de unir a GPU e solta referências CPU depois.
+- `memory_manager.cpp:43,223,232,244` e `memory_manager.h:184`: guarda instalada somente na criação do AS
+  com cmd ligado; Map/MapSparse/Unmap têm exclusividade integral. A captura tenta guarda compartilhada,
+  depois cache, e solta ambas antes de submit/poll. Geração é conferida após tick e durante/finalizando
+  o parser. `nvhost_gpu.cpp` registra geração da submissão sob a mesma guarda; AS sem guarda é indisponível.
+- `renderer_vulkan/vk_rasterizer.cpp:256,266`: consulta somente buffer registrado contendo a faixa
+  traduzida contígua, staging deferred privado, CopyBuffer em ordem, barreira transfer-write → host-read,
+  tick devolvido por Flush, polling de IsFree/Refresh, invalidação e vetor CPU próprio antes de Ready.
+  O WaitThread existente também pode atualizar IsFree; Refresh não é tratado como conclusão por si.
+- `buffer_cache/buffer_cache_base.h:237,246`, `buffer_cache.h:2384` e `vk_buffer_cache.h`:
+  retenção pela identidade VkBuffer da alocação, sem ponteiro a slot. DeleteBuffer move uma fonte pinada
+  para a retenção privada. Após a cópia, uma fonte removida volta ao **anel normal de aposentadoria**,
+  preservando consumidores posteriores; não é destruída só porque o tick da captura terminou.
+  Cancelamento/timeout não libera staging/fonte em voo. Coleta no dono em idle/fim de lote; tick desconhecido
+  fica até Finish no destrutor, com cache/pool/device vivos. Bytes pinados são medidos separadamente de 64 KiB.
+- Produtores: cópia/clear e MarkWrittenBuffer (`buffer_cache.h:280,314,1752`), com qualificação nos
+  desfechos reais de draw/dispatch, independente de BackStats. A primeira qualificação é imutável:
+  tentativa rejeitada, inclusive trabalho aninhado, não herda um sucesso posterior. Sinks/draws adiados
+  dos canais conhecidos limitam a referência, sem ConsumeSink/DrawDeferred adicional.
+- `engines/puller.cpp` registra o valor usado no predicado nativo e releases agendados no prefixo.
+  Origem coincidente é identificada por AS/época/endereço/valor/posição; isso identifica um release
+  **agendado**, sem provar causalidade ou conclusão GPU. `limited-dependency` permanece.
+- `gpu.cpp:450`: divergência do Composite contamina a sessão, cancela capturas e emite revogação de todas
+  as comparações anteriores. Mantém a restrição condicional de 7.8; não corrige nem previne aquela corrida.
+
+**Relato e limites:** startup com commit, configuração e tetos; resumo com admissões/omissões, motivos NI,
+classes/fontes, palavras indisponíveis admitidas, diferenças, bytes copiados/pinados, espera CPU e submits
+extras. Resultados carregam `AMG-not-proven`, `limited-dependency`, cobertura de produtores limitada e
+`occlusion-queries-perturbed`. Ausência de evidência não significa nenhum produtor. Igualdade completa
+não é afirmada; referências nunca alimentam o parser. O timeout é cooperativo: não preempta mutex/API Vulkan.
+Device lost conserva ReportLoss e tratamento fatal; não se promete recuperar o dispositivo.
+
+**Verificado na nuvem, versão final:**
+
+| Execução | Resultado |
+| --- | --- |
+| `tools/command-list-harness/run.sh` | **18 casos / 228 asserções** da receita e **10 / 74** da integração, em cada O2, TSan e ASan+UBSan, ordem fixa e sementes 11/12 |
+| Integração | DmaPusher e GpuSplit reais; funções completas do puller extraídas sem alterar corpos. Memória, settings, engines e backend são colaboradores falsos. Step C1/C2/C3 cruza 4 KiB; acquire pausa/retoma sufixo; loop real inclui P1 antes do fetch e exclui P3; NI do puller/front/no-split; capacidade/Wrap/publicação; desligado sem captura; falha do callback preserva legado |
+| Modelo anterior, entrada `gpu-contract-harness/run.sh 20 2` | **29 cenários**, três builds atendem às expectativas; sanitizers usam 2 aleatórios/1 forçado. Entrada agora chama também o novo harness (O2 nessa conferência da ligação) |
+| `list-diag-harness/run.sh` | **135 casos**, 132 passam e 3 falham como esperado, nos três builds e dois grãos; O2 também sementes 11/12. Contagem usual 816390 asserções; ASan variou com instrumentação dos testes concorrentes |
+| Mutações, executor comum | **29 mutantes distintos derrubados por asserção**; controles do executor **10/10**, controles sem mutação **0/27** nas primeiras rodadas e **0/28** após o caso desligado. Nenhum crash/exceção/build quebrado contado como kill |
+| Compilação | GCC 14, Catch2 3.7.1; sintaxe das unidades reais listadas abaixo conferida com headers oficiais extraídos em /tmp; nenhum erro. Warning preexistente de nodiscard em método void de macro.h |
+
+Mutações (número de casos que derrubaram): no-copy 1; wrong-tick 4; no-completion 3; no-invalidate 1;
+no-map-validation 2; ready-after-cancel 3; free-incomplete 2; no-word-generation 1; no-slot-limit 2;
+no-size-limit 1; no-ledger-limit 1; no-contamination 1; cross-owner-origin 1; no-allocation-pin 1;
+no-normal-retirement 1; no-AMG-qualification 1; promote-rejected-prefix 1; no-class-count 1;
+implicit-alias-cmd 1; puller-as-observed 1; front-as-observed 1; no-ring-observation 1;
+no-immediate-publish 2; no-suffix-resume 1; reset-detail-budget 1; no-unknown-count 1;
+stale-unprepared-final 2; stale-unprepared-word 1; capture-disabled 1. As deltas de aposentadoria,
+qualificação aninhada, orçamento de detalhes e indisponibilidade foram repetidas após seus ajustes.
+
+**Tentativas anteriores, não confundidas com o resultado final:** faltavam dependências e sudo; foram usados
+Catch2/Boost/fmt e headers Vulkan/VMA/FFmpeg/X11 oficiais em /tmp, sem incorporá-los ao repositório.
+A primeira conferência encontrou tipo errado do mutex do cache (recursive_mutex), corrigido antes do aceite.
+Uma rodada de mutações misturou cópia anterior do header com teste posterior e foi recusada por build/exceção;
+a rodada estável substituiu-a. LSan falha sob ptrace neste executor: ASan+UBSan finais usam
+`detect_leaks=0`; **detecção de leaks não foi validada**. Nenhuma outra modalidade sanitizer foi desligada.
+
+**Custo desligado (verificado por código/objeto; não medido em jogo):** há testes do bit por fetch/receita,
+produtor, início/desfecho de trabalho e bind; ponteiro da guarda nos mutadores; teste do pin em DeleteBuffer
+e do contexto de coleta por lote/idle. Há campos novos em canal/submissão/runtime e parâmetros extras no NI.
+Não há lookup/refcount de pin, lock de mapa, staging ou readback com cmd desligado. Objeto O2 real:
+`ProcessCommandsImpl<false>` e `BackLoopImpl<false>` sem referências a CmdDiag; não há serial diagnóstico
+por palavra/entrada nesses loops. Isso não mede o custo dos demais hooks, layout ou branches. Ligado,
+instrumenta o parser e produtores mesmo quando o orçamento omite a captura; cada captura acrescenta
+submit/barreiras/cópia/espera, e pode acrescentar retenção de uma alocação inteira, maior que a cópia.
+
+**Não executado / gates de Windows:** sem build completo/ligação do emulador, MSVC, Vulkan real, jogo ou A/B.
+A conferência `-fsyntax-only` abrangeu `dma_pusher.cpp`, `engines/puller.cpp`, `gpu_split.cpp`,
+`gpu_thread.cpp`, `gpu.cpp`, `memory_manager.cpp`, `list_diag.cpp`, `nvhost_gpu.cpp` e
+`vk_rasterizer.cpp` (incluindo os templates de buffer cache). Isso não substitui o build do usuário.
+`tests.exe "[cmd-diag]"` deve exercitar os 18 casos puros; a integração com colaboradores falsos é do
+runner Linux, não um teste Vulkan do alvo Windows. Permanecem sem execução real: remap/GC/JoinOverlap
+com cópia pendente, falhas parciais de gravação/submit, caminho sem timeline, memória não coerente,
+front macros Maxwell/Kepler reais e a interferência das queries. Não atribuir essa cobertura aos fakes.
+
+Próximo passo: revisão do diff pelo fechamento; build MSVC; Bananza com command list comprovada nos
+contadores, desligado/ligado no mesmo save/câmera, logs -Pack/.info, retomada se ocorrer, parar/carregar
+outra partida e split 0/1/2. Cena sem referência comparável é cobertura ausente. FE mede custo desligado
+na próxima rodada conjunta; Bananza mede cobertura/interferência opt-in separadamente, método/ruído de
+AGENTS 7. Não exigir os três jogos por hábito. 7.5 e a liberação da 4.2 continuam pendentes.

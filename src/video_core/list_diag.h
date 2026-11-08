@@ -34,6 +34,7 @@
 #include "core/hardware_properties.h"
 #include "video_core/list_diag/blkcmp_flow.h"
 #include "video_core/list_diag/config.h"
+#include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/protocol.h"
 
 namespace VideoCommon::ListDiag {
@@ -159,6 +160,8 @@ inline BeginStatus BeginSession(Config config, AnnounceFn announce = &AnnounceCo
     if (session->impl) {
         g_bound_possible.store(true, std::memory_order_relaxed);
     }
+    if (!CmdDiag::Begin(session->serial, (session->config.parts & PartCmd) != 0))
+        session->pending.push_back({Level::Error, "[CmdDiag] failed phase=session-init: captures disabled (allocation failure)"});
     g_active.store(session, std::memory_order_release);
     g_parts.store(session->config.parts, std::memory_order_release); // the hot flag last: whoever sees it finds the session
     return BeginStatus::Ok;
@@ -309,6 +312,27 @@ inline EndOutcome EndSession(u64 wait_ms = 2000) {
         a->state.store(SessionState::Closing, std::memory_order_seq_cst);
         g_active.store(nullptr, std::memory_order_release);
         g_parts.store(0, std::memory_order_release);
+    }
+    if (auto s = CmdDiag::active.load()) {
+        CmdDiag::Cancel(true);
+        Emit(Level::Info, "[CmdDiag] summary session=" + std::to_string(s->serial) +
+            " revoked=" + std::to_string(s->contaminated.load()) +
+            " owner-unproven=" + std::to_string(s->contaminated.load()) +
+            " eligible=" + std::to_string(s->eligible.load()) + " admitted=" + std::to_string(s->admitted.load()) +
+            " skipped-budget=" + std::to_string(s->budget.load()) + " busy/quarantine=" + std::to_string(s->busy.load()) +
+            " skipped-size=" + std::to_string(s->oversized.load()) + " queue-full=" + std::to_string(s->queue_full.load()) +
+            " observed-words=" + std::to_string(s->observed.load()) + " differences=" + std::to_string(s->different.load()) +
+            " front-consumed=" + std::to_string(s->front_consumed.load()) + " no-split=" + std::to_string(s->no_split.load()) +
+            " unclassified=" + std::to_string(s->unclassified.load()) + " stale-map=" + std::to_string(s->stale.load()) +
+            " unavailable=" + std::to_string(s->unavailable.load()) + " unavailable-words(admitted)=" + std::to_string(s->unknown_words.load()) + " host-prefetch=" + std::to_string(s->host_prefetch.load()) +
+            " empty=" + std::to_string(s->empty.load()) + " evidence-overflow=" + std::to_string(s->overflow.load()) +
+            " extra-submits=" + std::to_string(s->submits.load()) + " pending-engine-work=" + std::to_string(s->pending_engine.load()) +
+            " copied-bytes=" + std::to_string(s->copied_bytes.load()) + " max-pinned-bytes=" + std::to_string(s->pin_bytes.load()) + " cpu-wait-us=" + std::to_string(s->wait_us.load()) +
+            " AMG-not-proven limited-dependency producer-coverage=limited occlusion-queries-perturbed full-equality=false");
+        for (size_t i=0;i<s->observed_classes.size();++i)
+            Emit(Level::Info, "[CmdDiag] class=" + std::to_string(i) + " compared=" + std::to_string(s->observed_classes[i].load()) + " differences=" + std::to_string(s->difference_classes[i].load()));
+        for (size_t i=0;i<s->observed_sources.size();++i)
+            Emit(Level::Info, "[CmdDiag] source=C" + std::to_string(i+1) + " compared=" + std::to_string(s->observed_sources[i].load()) + " differences=" + std::to_string(s->difference_sources[i].load()));
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
     while (a->inflight.load(std::memory_order_seq_cst) != 0 && std::chrono::steady_clock::now() < deadline) {
@@ -485,7 +509,7 @@ struct BlkcmpDiag {
 inline std::string PartsText(u32 parts) {
     std::string text;
     for (const auto& [bit, name] :
-         {std::pair<u32, const char*>{PartPop, "pop"}, {PartBlk, "blk"}, {PartList, "list"}, {PartBlkcmp, "blkcmp"}}) {
+         {std::pair<u32, const char*>{PartPop, "pop"}, {PartBlk, "blk"}, {PartList, "list"}, {PartBlkcmp, "blkcmp"}, {PartCmd, "cmd"}}) {
         if ((parts & bit) != 0) {
             text += text.empty() ? name : std::string{","} + name;
         }
@@ -531,6 +555,9 @@ inline Announcement AnnounceConfig(const Config& config, u32 serial) {
         return out;
     }
     std::string text = "[ListDiag] ligado: sessao=" + std::to_string(serial) + " partes=" + PartsText(config.parts);
+    if ((config.parts & PartCmd) != 0) {
+        text += "; cmd: historical reference, NOT execution; 64 KiB, 1/s burst 2, 1 in flight including quarantine, 250 ms cooperative deadline; evidence 1024, channels 128; first 16 differences/session; AMG-not-proven limited-dependency occlusion-queries-perturbed";
+    }
     if ((config.parts & PartList) != 0) {
         text += " (list: T3b, ainda nao implementada, sem efeito)";
     }
