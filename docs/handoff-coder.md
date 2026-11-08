@@ -9,7 +9,19 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: delta B1/B2 de A3/A4**, após o K1, base `6c0af7f`.
+- **7.5 interrompido por lacuna de lifetime/escopo**, relato `2c2472b` em `gpu-contract-inventory.md` 7.5.8;
+  linha acrescentada no validation-log. **Nenhum código do 7.5 entregue.** Rascunho não compilado/testado foi
+  retirado da árvore e preservado só em `/workspace/work/7.5-exploration`, fora do repositório.
+  - `query_cache.h:313-317` Free + retorno antes do cache para IsAFence relaxado; o streamer já guardou o ID
+    para sync/Pop (`vk_query_cache.cpp:367-368`), e ReleaseQuery permite reuso (`query_stream.h:126-141`).
+  - Falta fechar identidade/aposentadoria e invalidação/reescrita dos reports cedo sem mudar silenciosamente a
+    concessão de 7.5.5/7.5.7. O relato traz cadeia e contraexemplo deduzido, não reproduzido.
+  - Próximo passo do planejador: fechar esse ciclo; delta ao revisor se introduzir mecanismo/dono/lifetime novo.
+    Só então retomar a extração compartilhada, integração e casos/mutantes de 7.5.3.
+  - Zero casos/mutantes/sintaxe Vulkan do 7.5. K1 e o delta A3/A4 abaixo permanecem disponíveis para Windows.
+
+
+- **Última entrega de código: delta B1/B2 de A3/A4**, após o K1, base `6c0af7f`.
   Produção `b1b304d`; testes/harness `83b4aad`; relato em `gpu-produced-data-plan.md` 13.19 e validation-log.
   - B1: corpos reais de acumulação/execução Maxwell/Kepler + interpretador real; macro termina em lote,
     parâmetros atravessam entradas e span muda entre classificação e consumo. Hardware/JIT não cobertos.
@@ -17,7 +29,7 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
   - Harness O2/TSan/ASan+UBSan, lex/sementes 11/12: 19/237 + 12/98 em cada rodada. Mutantes 35/35,
     52 combinações por CHECK/REQUIRE, baseline 0/31 e controles 10/10. Vazamento não validado.
   - Pendente: revisão independente do delta; build MSVC, `tests.exe "[cmd-diag]"` e gates reais anteriores de A3/A4.
-- **Próximo, já autorizado:** 7.5 por `gpu-contract-inventory.md` 7.5.7/7.5.3/7.5.5; relato 7.5.8.
+- O 7.5 autorizado foi iniciado e interrompido pelo contrato acima; base de código preservada `ddd4713`.
 
 
 - **Entrega K1** sobre `0e1980b`: produção `a140e7d`, testes `029ca23`, relato `772f58a` em
