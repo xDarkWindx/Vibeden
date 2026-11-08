@@ -456,3 +456,12 @@ os pedisse. `git diff --check` limpo. Sem build MSVC, jogo ou A/B na nuvem.
 incluindo antigo SIGSEGV e história longa de QMD; `[udp-local]` explícito, mantendo a hipótese ambiental em aberto.
 A/B G3 contra **`21c1f7b`**, FE no ponto de medida com estatística ligada, resultado funcional e ausência de
 `QMD history limit` nos logs; pode entrar na próxima medição conjunta. Só depois dessas validações se decide o marco.
+
+## T1.7 G4: causa no teste, não no firewall (planejador, 2026-11-08)
+
+`tests.exe "[udp-local]"` no Windows (build `fe77932`) continuou falhando: status 0, 1 de 2 asserções. **Retirada** a
+hipótese do firewall (T1.1): o servidor falso abria o socket no endereço curinga (`udp::endpoint(udp::v4(), 0)`) e
+`GetHost()` entregava `0.0.0.0` ao job, que mandava os pedidos para lá. O Linux entrega um datagrama para `0.0.0.0` a um
+socket local; o Windows não. Verificado por leitura do teste; o comportamento das pilhas é conhecimento geral, não
+medido aqui. `bbe242c`: o servidor abre em `address_v4::loopback()`. Classe mecânica (o comportamento esperado do teste não
+muda). O caso continua com `[.]` até passar no Windows; aí a tag `[.]` sai e ele volta à suíte padrão.
