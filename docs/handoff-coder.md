@@ -9,6 +9,17 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Última entrega: delta B1/B2 de A3/A4**, após o K1, base `6c0af7f`.
+  Produção `b1b304d`; testes/harness `83b4aad`; relato em `gpu-produced-data-plan.md` 13.19 e validation-log.
+  - B1: corpos reais de acumulação/execução Maxwell/Kepler + interpretador real; macro termina em lote,
+    parâmetros atravessam entradas e span muda entre classificação e consumo. Hardware/JIT não cobertos.
+  - B2: Ready vencido vira Timeout sob o mutex terminal; caso em linha expira em Read, sem waiter.
+  - Harness O2/TSan/ASan+UBSan, lex/sementes 11/12: 19/237 + 12/98 em cada rodada. Mutantes 35/35,
+    52 combinações por CHECK/REQUIRE, baseline 0/31 e controles 10/10. Vazamento não validado.
+  - Pendente: revisão independente do delta; build MSVC, `tests.exe "[cmd-diag]"` e gates reais anteriores de A3/A4.
+- **Próximo, já autorizado:** 7.5 por `gpu-contract-inventory.md` 7.5.7/7.5.3/7.5.5; relato 7.5.8.
+
+
 - **Entrega K1** sobre `0e1980b`: produção `a140e7d`, testes `029ca23`, relato `772f58a` em
   `ocarina-plan.md` O1.3 e linha acrescentada no validation-log. Pronto para build, sem alegar validação Windows.
   - ABI Atmosphère confirmado: tipo 3 e s64 nos dois ABIs, ilp32 valor R2/R3 e timeout R4/R5.
