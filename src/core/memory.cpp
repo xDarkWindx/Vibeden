@@ -31,6 +31,7 @@
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
+#include "core/virtual_address_range.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
 #include "video_core/gpu.h"
@@ -917,16 +918,8 @@ bool Memory::IsValidVirtualAddress(const Common::ProcessAddress vaddr) const {
 }
 
 bool Memory::IsValidVirtualAddressRange(Common::ProcessAddress base, u64 size) const {
-    Common::ProcessAddress end = base + size;
-    Common::ProcessAddress page = Common::AlignDown(GetInteger(base), YUZU_PAGESIZE);
-
-    for (; page < end; page += YUZU_PAGESIZE) {
-        if (!IsValidVirtualAddress(page)) {
-            return false;
-        }
-    }
-
-    return true;
+    return IsValidAddressRange(GetInteger(base), size, YUZU_PAGESIZE,
+                               [this](u64 page) { return IsValidVirtualAddress(page); });
 }
 
 u8* Memory::GetPointer(Common::ProcessAddress vaddr) {

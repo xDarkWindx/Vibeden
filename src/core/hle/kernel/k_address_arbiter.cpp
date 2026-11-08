@@ -7,6 +7,7 @@
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_address_arbiter.h"
+#include "core/hle/kernel/address_arbiter_contract.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_scoped_scheduler_lock_and_sleep.h"
@@ -31,7 +32,15 @@ bool ReadFromUser(KernelCore& kernel, s32* out, KProcessAddress address) {
     return true;
 }
 
-bool DecrementIfLessThan(KernelCore& kernel, s32* out, KProcessAddress address, s32 value) {
+bool ReadFromUser64(KernelCore& kernel, s64* out, KProcessAddress address) {
+    auto& memory = GetCurrentMemory(kernel);
+    return AddressArbiterContract::Read64(
+        GetInteger(address), out,
+        [&](u64 base, u64 size) { return memory.IsValidVirtualAddressRange(base, size); },
+        [&](u64 base) { return memory.Read64(base); });
+}
+
+bool DecrementIfLessThan(KernelCore& kernel, s32* out, KProcessAddress address, s64 value) {
     auto& monitor = GetCurrentProcess(kernel).GetExclusiveMonitor();
     const auto current_core = kernel.CurrentPhysicalCoreIndex();
 
@@ -48,7 +57,7 @@ bool DecrementIfLessThan(KernelCore& kernel, s32* out, KProcessAddress address, 
             static_cast<s32>(monitor.ExclusiveRead32(current_core, GetInteger(address)));
 
         // Compare it to the desired one.
-        if (current_value < value) {
+        if (AddressArbiterContract::Less32(current_value, value)) {
             // If less than, we want to try to decrement.
             const s32 decrement_value = current_value - 1;
 
@@ -248,7 +257,7 @@ Result KAddressArbiter::SignalAndModifyByWaitingCountIfEqual(uint64_t addr, s32 
     R_SUCCEED();
 }
 
-Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement, s64 timeout) {
+Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s64 value, bool decrement, s64 timeout) {
     // Prepare to wait.
     KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
     KHardwareTimer* timer{};
@@ -278,7 +287,7 @@ Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement,
         }
 
         // Check that the value is less than the specified one.
-        if (user_value >= value) {
+        if (!AddressArbiterContract::Less32(user_value, value)) {
             slp.CancelSleep();
             R_THROW(ResultInvalidState);
         }
@@ -303,7 +312,7 @@ Result KAddressArbiter::WaitIfLessThan(uint64_t addr, s32 value, bool decrement,
     return cur_thread->GetWaitResult();
 }
 
-Result KAddressArbiter::WaitIfEqual(uint64_t addr, s32 value, s64 timeout) {
+Result KAddressArbiter::WaitIfEqual(uint64_t addr, s64 value, s64 timeout) {
     // Prepare to wait.
     KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
     KHardwareTimer* timer{};
@@ -326,7 +335,55 @@ Result KAddressArbiter::WaitIfEqual(uint64_t addr, s32 value, s64 timeout) {
         }
 
         // Check that the value is equal.
-        if (value != user_value) {
+        if (!AddressArbiterContract::Equal32(user_value, value)) {
+            slp.CancelSleep();
+            R_THROW(ResultInvalidState);
+        }
+
+        // Check that the timeout is non-zero.
+        if (timeout == 0) {
+            slp.CancelSleep();
+            R_THROW(ResultTimedOut);
+        }
+
+        // Set the arbiter.
+        cur_thread->SetAddressArbiter(std::addressof(m_tree), addr);
+        m_tree.insert(*cur_thread);
+
+        // Wait for the thread to finish.
+        wait_queue.SetHardwareTimer(timer);
+        cur_thread->BeginWait(system.Kernel(), std::addressof(wait_queue));
+        cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Arbitration);
+    }
+
+    // Get the result.
+    return cur_thread->GetWaitResult();
+}
+
+Result KAddressArbiter::WaitIfEqual64(uint64_t addr, s64 value, s64 timeout) {
+    // Prepare to wait.
+    KThread* cur_thread = GetCurrentThreadPointer(system.Kernel());
+    KHardwareTimer* timer{};
+    ThreadQueueImplForKAddressArbiter wait_queue(system.Kernel(), std::addressof(m_tree));
+
+    {
+        KScopedSchedulerLockAndSleep slp{system.Kernel(), std::addressof(timer), cur_thread, timeout};
+
+        // Check that the thread isn't terminating.
+        if (cur_thread->IsTerminationRequested()) {
+            slp.CancelSleep();
+            R_THROW(ResultTerminationRequested);
+        }
+
+        // Read the value from userspace.
+        s64 user_value{};
+        if (!ReadFromUser64(system.Kernel(), std::addressof(user_value), addr)) {
+            slp.CancelSleep();
+            R_THROW(ResultInvalidCurrentMemory);
+        }
+
+        // Check that the value is equal.
+        if (!AddressArbiterContract::Equal64(user_value, value)) {
             slp.CancelSleep();
             R_THROW(ResultInvalidState);
         }

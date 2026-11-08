@@ -60,7 +60,7 @@ SVCS = [
      [0x31, "Result GetResourceLimitCurrentValue(int64_t* out_current_value, Handle resource_limit_handle, LimitableResource which);"],
      [0x32, "Result SetThreadActivity(Handle thread_handle, ThreadActivity thread_activity);"],
      [0x33, "Result GetThreadContext3(Address out_context, Handle thread_handle);"],
-     [0x34, "Result WaitForAddress(Address address, ArbitrationType arb_type, int32_t value, int64_t timeout_ns);"],
+     [0x34, "Result WaitForAddress(Address address, ArbitrationType arb_type, int64_t value, int64_t timeout_ns);"],
      [0x35, "Result SignalToAddress(Address address, SignalType signal_type, int32_t value, int32_t count);"],
      [0x36, "void SynchronizePreemptionState();"],
      [0x37, "Result GetResourceLimitPeakValue(int64_t* out_peak_value, Handle resource_limit_handle, LimitableResource which);"],
