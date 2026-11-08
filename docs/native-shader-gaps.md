@@ -174,3 +174,12 @@ mutantes/sanitizers ou rodadas, pois não surgiu suspeita concreta. `git diff --
 **[D]** Permanecem os limites Windows originais de S1.1: arquivo completo em tests.exe e FE na
 cena da rejeição F32. Nenhum jogo/MSVC/A/B nesta revisão; não há novo pedido de jogo por esse delta
 isolado nem requisito de concluir S2 para aceitar a guarda.
+
+### S1.5 Validação no Windows (usuário roda, planejador analisa; 2026-11-08)
+
+Build `9ca9341` (inclui `29f34a6`); zip `vibeden-logs-20261108-003452`. MSVC `tests.exe "[red-type]"`: 3 casos / 61
+asserções passam. FE, 200 s andando a partir do save, estatística ligada: **0** `native global reduction mode`,
+**0** `Native compute shader rejected`/`Native QMD failed`, 0 linhas Critical; dispatches com 0 rejeitados em todos os
+relatórios de `Work outcomes`. **Limite:** o log não identifica o shader `0x19a2865000` traduzido; é ausência da
+rejeição na sessão (que passou do ponto dos ~69 s da rodada anterior), não confirmação de que esse shader rodou nem
+de que o efeito ficou correto. Efeito visual não comparado.
