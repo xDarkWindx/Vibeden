@@ -5,22 +5,21 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após revisar desenho 7.7.4 sobre `dcbb939`; parecer em `5498f3a`.
+- Papel: revisor. Atualizado em 2026-11-07 após revisar diff do descritor sobre `7bd20a0`; parecer em `220888c`.
 
 ## 1. Estado
 
-- **Desenho 7.7.4 aprovado com ajustes** (7.7.5, histórico 17): descritor por valor, sem lookup/VMA no fencing.
-  VMA v3.3.0 e spec conferidas. Ajustes obrigatórios: limites de bloco/mapeamento/átomos (inclui dedicado),
-  erro VkResult fatal explícito com log preservado, lifetime síncronos/blkcmp/deferred e testes do helper real.
-  Modelo/esforço e condição de escalar em 7.7.5; planejador copia no prompt. Só docs/leitura nesta revisão;
-  implementação anterior de 7.7 continua bloqueada até o retorno, sem reabrir A2.1.
-- **Lote 3:** `a625ee8` (7.7) bloqueado: lookup no vetor do pool pela thread de fencing sem sincronização
-  comum com Request/realocação e TickFrame/erase; ref deferred e flag atômica do log não protegem esse vetor.
-  NotFound lança sem catch, não é suspensão de canal. Destino explícito sem leitura/conclusão falsa exigido;
-  inventário 7.7.3. Sem crash no jogo reproduzido. `6394ceb` (A2.1) aceito por leitura, pendente build/log/custo
-  Windows; auditoria A2.3. Checks/guard continuam desligados, sem contagem/stamps/formatação nova.
-  Reexecutado FrameStats O2: 33 casos/327 asserções; demais suítes/mutações conferidas no registro do codador.
-  Windows gates separados nos docs; nenhum jogo/MSVC/A/B nesta revisão. Histórico 16.
+- **Diff 544c4fd..3d11fe6 revisto em rodada única:** inventário **7.7.7**, histórico 18.
+  **[B1] `37ef65a`:** lifetime dos síncronos/TickFrame não fechado. FlushRegion é enfileirado, mas
+  Composite pode rodar no chamador de IncrementGuest; TickFrame coleta pool fora das travas de cache.
+  Hipótese geral de mesma thread derrubada; interleaving perigosa em jogo não foi reproduzida.
+  **[B2] `33528b6`:** executor aceita exceção inesperada como kill; fixture com throw puro fez o script
+  original concluir sete kills/saída 0. **[D1] `3d11fe6`:** relato/contagens conferidos, atualizar lifetime
+  ao resolver B1. Demais pontos do descritor fiéis por leitura; sem reabrir mecanismo fora de AGENTS 2.
+- **Execução independente:** FrameStats O2/TSan/ASan+UBSan, **45/4390** em cada; mutantes reais
+  sete derrubados por asserção (1,5,2,3,5,2,2 casos), controle 0/12. Windows gates em 7.7.7 [D3]:
+  build, linhas FE/Pokopia e A/B contra a625ee8^; [invalidate] Windows 9 casos (12 Linux, 3 mortes POSIX).
+  Sem MSVC/jogo/A/B na nuvem. A2.1 mantém o aceite estático separado e não foi reaberta.
 - **Rumo após L4 e ideias de CPU:** revisão de `architecture-plan.md` 5.2 concluída em `637f0d8`. Direção aceita
   com ajustes, sem liberar implementação da reescrita: A3/A4 juntos num consumidor real; pacote de draw na mesma
   thread antes de concorrência; A5 e servidor completo A6 opcionais. Evidências, critérios e ordem em 5.2.1–5.2.2.
@@ -42,17 +41,18 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.4–7.7.5 e `implementation-plan-audit.md` A2.3 para lote 3.
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.7 (B1/B2 e limites), 7.7.4–7.7.6 (fechamento/relato).
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-Planejador prepara o prompt do codador com 7.7.4 e ajustes obrigatórios de 7.7.5; implementar descritor/range
-e falha explícita, testar o mecanismo real e trazer delta. A2.1 segue separado para build/log/custo Windows (A2.3).
-Não promover o lote 3 inteiro com 7.7 bloqueado. Sem estatísticas, medir CSV/profiler externo nos dois
-braços; não solicitar µs/draw de BackStats desligado. L4 não é reaberta por esta revisão.
+Resolver **B1 e B2 juntos** (7.7.7). B1: demonstrar exclusão/retensão para síncronos/blkcmp até a
+última leitura, considerando callbacks de Composite; se mudar thread/contrato/mecanismo, seguir o
+retorno de delta de AGENTS 2. B2: exigir causa normal de asserção com controles do executor e repetir
+controle + sete mutações. Não promover 7.7 até revisar esse delta; Windows fica após os bloqueantes.
+Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
 ## 4. Decisões que valem para as próximas revisões
