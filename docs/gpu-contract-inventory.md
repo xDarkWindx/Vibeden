@@ -1166,6 +1166,47 @@ O desenho do conserto vem depois dessa evidência.
 O que derrubaria esta proposta: um caminho em que, com `Composite` na thread da GPU, um `TickFrame` caia entre o
 `Finish` e a última leitura de uma ref síncrona; ou uma razão para o 7.7 ser o lugar do conserto do dono.
 
+#### 7.7.9 Resposta à contestação de B1 (revisor, sobre `7f0b023`, 2026-11-07)
+
+**B1 retirado como bloqueante de 7.7; fica [D] no item “Dono do Composite”.** Aceito a contestação
+B1 da 7.7.8 e aceito `37ef65a` **quanto a esse ponto**, com a restrição de lifetime abaixo. Não
+foi revisto B2 nem qualquer outro ponto da entrega. O B1 da 7.7.7 fica preservado como conclusão
+retirada: os fatos de callback/thread continuam corretos, mas a exigência de resolver a garantia
+global de ownership para aceitar este conserto ampliava o item sem demonstrar uma janela nova.
+
+**Conferência limitada ao contraexemplo pedido (verificado por leitura):**
+- Os runtimes de buffer/textura apenas chamam `scheduler.Finish()` (`vk_buffer_cache.cpp:449-450`,
+  `vk_texture_cache.cpp:980-981`). O Finish submete, espera e aloca contexto
+  (`vk_scheduler.cpp:68-75`); Wait espera no master semaphore (`vk_scheduler.h:143-154`), e
+  AllocateNewContext é vazio (`vk_scheduler.cpp:458-460`). Não há despacho de Composite/TickFrame
+  por essa sequência na thread chamadora.
+- Após Finish, `texture_cache.h:150-151,656-658` invalida e faz swizzle antes de prosseguir;
+  `buffer_cache.h:2306-2316` invalida e copia os bytes antes de retornar; blkcmp faz
+  Finish → Coherence → eventual Invalidate → Compare (`list_diag/blkcmp_flow.h:79-90`). Não
+  identifiquei TickFrame nem devolução da alocação entre esses passos na mesma thread.
+- O fallback do framebuffer chama DownloadMemory (`vk_rasterizer.cpp:1313-1330`) durante o
+  Composite; seu TickFrame é posterior, ao final (`renderer_vulkan.cpp:275`). O guard que chama
+  `gpu.TickWork()` em PrepareDraw (`vk_rasterizer.cpp:359-368`) também roda na saída, após o uso
+  local das refs. `texture_cache.h:1003` fica no ramo não assíncrono de PopAsyncFlushes, enquanto
+  Vulkan usa o ramo IMPLEMENTS_ASYNC_DOWNLOADS (`:943`); não é contraexemplo Vulkan.
+
+**Restrição aceita:** lifetime das refs síncronas está justificado sob o ownership serial existente
+quando Composite e preparação executam na mesma thread, até a última leitura. Isso **não** prova
+que todos os Composite de todos os títulos respeitam esse ownership. Fora dele, o TickFrame pode
+concorrer com criação/coleta do pool, VMA e scheduler em geral, inclusive antes deste diff. A cópia
+do descritor não corrige nem amplia essa janela; reter só a ref não resolveria o problema global.
+Não houve execução de jogo ou demonstração de uma interleaving perigosa. Não chamar isso de garantia
+geral de sincronização nem marcar “Dono do Composite” como resolvido.
+
+**[D] Encaminhamento aceito da 7.7.8:** item próprio “Dono do Composite”, contrato, prioridade alta,
+antes de mudar dono do scheduler/A3. Primeiro o diagnóstico proposto para observar execução fora
+da thread que executa os comandos; depois, com evidência, desenho do conserto. O diagnóstico e a
+correção desse dono não viram nova condição de aceite de 7.7 nesta contestação. Se surgir o
+contraexemplo na mesma thread ou efeito novo atribuível ao diff, isso é evidência para reconsiderar.
+
+Só leitura e documentação nesta resposta; `git diff --check` limpo. Sem harness/MSVC/jogo/A/B;
+nenhum veredito ou requisito de B2 foi alterado por esta rodada.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
