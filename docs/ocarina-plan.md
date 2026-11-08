@@ -417,3 +417,9 @@ imagens ainda sendo enfileiradas): ou foi copiado com o jogo aberto, ou o proces
 
 **Para separar:** uma rodada completa (fechar pelo menu, zip do `logs -Pack`) e, se ficar preta, o mesmo trecho no braço
 `Pai` em `fec2741` (mesma produção da rodada O0.3, que mostrava imagem). Imagem no Pai e preta no Main aponta para S3.
+
+## O0.5 Quinta rodada (usuário, 2026-11-08)
+
+Mesmo build `9657d6d`, rodada completa: **abriu com imagem** (a tela preta de O0.4 foi intermitente, sem causa
+identificada; fica anotada). As congeladas continuam (S5). O revisor está sem cota por ~2 h; as revisões de O1c, S3/S4
+e 7.5.11 ficam para depois, juntas.

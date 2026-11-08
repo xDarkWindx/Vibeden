@@ -284,3 +284,35 @@ contadores novos ficam (só caminho lento). Não vale rodar o pai do S3 só para
 S3 e decide pelo efeito. Se as congeladas sumirem e não houver rejeição, S4 fecha como já atendido. Se continuarem com
 S3, o suspeito passa a ser outro (o `FlushWork`/`FlushCaching` por dispatch rejeitado de S4.1 só vale se ainda houver
 rejeição), e investiga-se a partir do log novo.
+
+## S5. Paridade das formas uniformes e da reserva de registradores com o Eglantine (pedido ao codador)
+
+**Evidência (Ocarina, build `9657d6d`, log avulso com encerramento, 2026-11-08):** depois do S3, 4 shaders ainda rejeitados,
+**21.504 dispatches pulados** em ~60 s e as mesmas congeladas (máximo de 83–100 ms, 1% low 11–14 FPS):
+- `0x4a4` (forma uniforme com imediato) em 3 shaders: `040e74a4 00003c00 0f8e020e 000fc400` (offset 0x4330),
+  `040474a4 00003c00 0f8e0208 000fe200` (0x2830), `040474a4 00003c00 0f8e0206 000fc600` (0x3ec0);
+- `native register shadowing mode` em `98ce7810 00000020 07ffe0ff 044fe200` (0x60): destino R152, acima da reserva local.
+- O memo de rejeição (S4) funciona: 4 lembradas, só apagadas por escrita no encerramento (75,8 s). As congeladas ficam
+  enquanto houver dispatch pulado; o custo exato por dispatch rejeitado não foi medido (S4.1 aponta `FlushWork` e
+  `FlushCaching` antes da busca).
+
+**Decisão (usuário, 2026-11-08):** implementar de uma vez o que for parecido com o `0x8a5`, em vez de um opcode por
+rodada. Base: Eglantine `78743f3` (`lower_to_maxwell.h`), lido como referência; pode ser porte em bloco das partes do
+bloco de reescrita uniforme e da reserva de registradores, citando a origem (é a mesma função, não um arquivo novo: o
+codador decide entre adaptar e portar, e diz qual).
+
+**Pedido (classe localizada; validação ampla porque o tradutor é compartilhado):**
+1. **Formas uniformes:** igualar a lista do bloco de reescrita uniforme (`lower_to_maxwell.h:305-317` aqui; Eglantine
+   `:325-363`) e a marcação de uso do banco uniforme (aqui `:134`; lá `:229`), incluindo `0x4a4 → 0x424`, `0x896 → 0x816`
+   e as variantes com guarda (`guarded_lea`, `guarded_add`, `guarded_add_no_carry`, saída de predicado do `ULOP3`).
+2. **Reserva de registradores:** a fronteira das cópias de sombra. Aqui `reserved_register` vem de `register_limit`
+   (`:158`), e R152 já cai nela; no Eglantine é `(uses_uniform_bank ? high_uniform_base : 246) & ~3` (`:255`) e a falha
+   de `PrepareRegisterPressure` vira "scratch registers" (`:290-292`). Entender por que a local é mais baixa antes de
+   mudar; se a mudança mexer na alocação de registros de todos os shaders, dizer o efeito.
+3. **Testes:** as quatro palavras do log provadas no IR (como S3), mais as rejeições que continuarem valendo; os testes
+   nativos existentes passando (`ir_suite.sh` inteiro e o `native-shader-harness`); mutações nas formas novas.
+4. Se aparecer outra família no meio, pode incluir com o mesmo critério; o que não couber fica listado.
+
+**Windows:** `tests.exe "[native-shader]"`; Ocarina (as rejeições devem sumir e, com elas, as congeladas, se a hipótese
+estiver certa); FE, Bananza e Pokopia **abrindo e uns segundos jogando**, porque o tradutor é compartilhado; sem A/B (a
+tradução acontece uma vez por shader).
