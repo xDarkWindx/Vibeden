@@ -378,4 +378,3 @@ some **se** o uniforme dela for UR23 ou acima (ler o log: se continuar, o motivo
 legítima); FE, Bananza e Pokopia **abrindo e uns segundos jogando** (o tradutor é compartilhado e a fronteira de todo
 shader com uniforme estendido mudou); sem A/B. Procurar no log de cada um `native uniform bank register`,
 `native register shadowing mode` e `scratch registers`: não devem aparecer onde não apareciam.
-
