@@ -174,3 +174,126 @@ a poda vira irrelevante), ou um jogo com mais de 65536 QMDs distintos completos 
 
 **Perguntas ao revisor:** (a) a semântica de referência é aceitável como hipótese declarada? (b) o esvaziamento total
 no limite é preferível a uma poda por idade (FIFO), que manteria os recentes ao custo de uma fila?
+
+## T1.3 Revisão do diff T1 e do rascunho G3 (2026-11-08, árvore `f80cc4e`)
+
+Rodada única, conforme AGENTS 2. Partes independentes: o diff localizado não implementa o contrato G3.
+**Veredito T1:** `0353c3f`, `a6356c6` e `f7aa855` aprovados com as deixas abaixo;
+`14bb338` tem os testes aceitos por leitura, mas a entrega fica **[B] pelo harness** (T1-B1).
+**Veredito G3:** **ajustar antes do fechamento**, bloqueantes G3-B1–B3 juntos abaixo.
+Não houve mudança de produção nesta revisão.
+
+### Todos os bloqueantes
+
+- **[B] T1-B1 — o harness pode validar objetos antigos depois de mudança ou erro.**
+  `tools/native-shader-harness/ir_suite.sh:35-38` só compara o `.cpp` com o `.o`: mudar um cabeçalho do IR/frontend
+  não recompila seus consumidores. Além disso, `g++ ... || echo "FAILED ..."` transforma erro de compilação em
+  sucesso do subprocesso/xargs. Com um objeto anterior ainda presente, o link de `:41` e os testes podem passar
+  usando código anterior. `ir_mutants.py:42-51` também reutiliza esses objetos, sem verificar a árvore/dependências.
+  É falha de validação, não só desempenho do build: viola a exigência de testar a correção presente (AGENTS 5.3).
+  **Sonda dirigida**, motivada por essa leitura: TU mínimo com a mesma condição de rebuild, um objeto válido e um
+  consumidor que exige o valor antigo. Depois de alterar apenas o cabeçalho, consumidor sai **0**; depois de trocar
+  o `.cpp` por código que não compila, aparece `FAILED`, o laço sai **0** e o consumidor ainda sai **0** com o objeto
+  antigo (GCC 14.2.0). Não é execução do harness completo nem prova de que o relato usou objetos velhos.
+  Para encerrar: o harness e o runner de mutantes precisam garantir objetos da árvore/dependências atuais e recusar
+  qualquer compilação necessária que falhe, sem reutilizar restos. Conferir os dois cenários, sem exigir uma nova
+  rodada de todas as suítes por hábito.
+
+- **[B] G3-B1 — retirar o estado completo em 7/12 muda a referência escolhida.**
+  O passo 1 do rascunho (`T1.2:153-156`) diz que 7/12 passam a um estado **não carregado** “como hoje”. Hoje,
+  `src/video_core/native_qmd.h:71-73` só acumula `deferred`, preservando `loaded/scheduled/completed`; uma ação 2
+  posterior não relê (`:57`) nem executa (`:80`). Se o estado virar não carregado, a mesma ação 2 relê, incorpora
+  o deferred (`:65-68`) e pode passar a esperar ou retornar underflow, em vez de permanecer completo. `Inspect`
+  também deixa de devolver flags 7 imediatamente após 7/12. A equivalência pontual de somar em `deferred` não
+  estabelece equivalência das próximas ações.
+  **Sonda dirigida no cabeçalho atual**, motivada por essa contradição: `3→7→2` e `3→12→2`, mesmo endereço,
+  descriptor sem dependências e com um release. Cada sequência termina sem erro, com **2 leituras, 1 release,
+  flags 7→7**, deferred respectivamente **-1→-1 / +1→+1**. É referência de software, não medição de hardware.
+  Fechar a tabela de transições preservando esse comportamento e os sinais anteriores à primeira carga; os testes
+  precisam cobrir as sequências, `Inspect` intermediário e a próxima ação 3. Incluir a falha de releitura da ação 3:
+  hoje ela retorna em `:58` antes de apagar o estado completo; remover a identidade antes da leitura também mudaria
+  uma ação 2 seguinte. Não se escolhe aqui a representação que atende ao contrato.
+
+- **[B] G3-B2 — Warning não torna exata a perda de identidade no limite.**
+  O passo 3 (`T1.2:159-161`) repõe em 65536 o mecanismo que motivou o item em 4096: após o esvaziamento, ação 2
+  encontra entrada nova e pode despachar/publicar releases/encadear novamente (`native_qmd.h:55-68,80-119`).
+  Releases de soma são efeitos acumulativos reais (`src/video_core/engines/kepler_compute.cpp:169-174`).
+  Isso viola a própria referência e AGENTS 4 (comandos em modo exato); contar/avisar resolve visibilidade, não
+  execução duplicada. FIFO também esquece identidades e não resolve essa invariante sem evidência de aposentadoria.
+  O fechamento precisa definir o comportamento no limite sem executar novamente trabalho já completo por perda de
+  histórico, ou um erro explícito antes dessa perda/efeito. Testar antes/no/depois do limite, inclusive ação 2 sobre
+  um endereço antigo com release de soma e dependente, não só a emissão do aviso.
+
+- **[B] G3-B3 — falta a validação exigida para mudança de padrão.**
+  `T1.2:169-170` dispensa A/B só por ser compute, não draw. O caminho é chamado por PCAS
+  (`src/video_core/engines/kepler_compute.cpp:153-159`) e despacha trabalho (`native_qmd.h:99`); não há medida de sua
+  frequência que prove que está fora do caminho quente. Além disso, o G3 muda o padrão do scheduler, sujeito a
+  AGENTS 4 e ao fluxo de contrato de AGENTS 2. Registrar no fechamento build/testes Windows e A/B contra o pai da
+  futura mudança em uma cena que exercite QMD nativo, com configuração e resultado funcional; pode ser na próxima
+  medição conjunta, sem três jogos por hábito. Esta exigência é do G3 de produção, não do diff T1 de testes.
+
+### T1: evidências de aceite e deixas
+
+- **[D] `0353c3f`: aprovado, SIGSEGV ainda só por leitura.** O dublê agora aplica as faixas e conta uma chamada de
+  lote; corresponde ao chamador real `word_manager.h:277-297`. O caso reescrito exige as três baixas imediatas,
+  páginas corretas e ausência de nova publicação no flush, coerente com `:120-143,239-259`; não se afrouxaram os
+  outros sete contadores. O caso novo confere três faixas disjuntas em um lote. A extração contém **31 casos** e o
+  stub só fornece os tamanhos de página; este harness **não** usa `--unresolved-symbols=ignore-all`.
+  `RegisterProcess(nullptr)` elimina o acesso ao deque vazio por leitura (`core/device_memory_manager.inc:545-555,
+  575-587,599-601`), mas não reproduzi o crash nem compilei esse caso. O comentário que diz “crashed this case” não
+  transforma essa causa em diagnóstico medido: o relato corretamente a qualifica como hipótese.
+- **[D] `14bb338`: provas das antigas rejeições aceitas, separadas do T1-B1.** AST de RZ com 2/4 componentes exige
+  endereços consecutivos e `GetRegister RZ` no IR (`native_shader.cpp:1657-1695`); WARPSYNC bare exige SSY/SYNC/NOP
+  e IR vazio para o NOP, mantendo rejeição do alcançado por BRA (`:2065-2099`); MOV imediato exige uma escrita do
+  valor correto em R5 (`:3321-3346`); retorno ao abridor exige CFG finito e percursos 0/1/3 com pilha na junção e
+  saída corretas (`:9616-9681`); U32 MIN exige `GlobalAtomicUMin32`, 25 pares, ponteiro completo e preservação de
+  registradores/predicados (`:9103-9130`); TXQ exige a consulta e extração do componente 3 em R250, cópia correta e
+  nenhuma escrita no segundo destino (`:9720-9766`). Nenhum `REQUIRE_FALSE` removido ficou apenas como aceite.
+  Os sete padrões de mutante têm casamento único no cabeçalho atual, assim como os dois do tracker.
+- **[D] ligação parcial do IR:** `ir_suite.sh:7-9,41` e `ir_mutants.py:51` ignoram símbolos ausentes, incluindo
+  backend SPIR-V, Settings e logger. Aceitável como harness **parcial** dos casos selecionados, não build do
+  recompiler/emulador nem validação de todos os casos do arquivo. Alcançar um símbolo omitido é falha de execução
+  (não necessariamente SIGSEGV em toda configuração); o executor comum não conta crash/throw como kill.
+  `header_mutants.py` preservou `exercise` por AST e os defaults de compilação anteriores; só acrescentou argumentos
+  opcionais de includes/compile/link. O relato das repetições dos outros runners é coerente; não os repeti.
+- **[D] `a6356c6`: aprovado.** O teste agora exige despacho tentado antes do release, flags completas e resultado
+  “skipped”, coerente com `native_qmd.h:99-123` e remoção da variável em `38b464b`. Sucesso e RejectShaderDispatch
+  continuam separados; isso não resolve nem aprova a poda do outro G3.
+- **[D] `f7aa855`: aprovado como exclusão provisória, não diagnóstico de firewall.** `[.][udp-local]` mantém o caso
+  executável explicitamente e registra a dependência de ambiente. Linux passar não prova a causa Windows.
+  `tests.exe "[udp-local]"` ainda precisa confirmar; T1.1:117 (“se passar, a causa é o firewall”) é forte demais:
+  uma passagem isolada só confirma aquela execução, sem isolar a causa. Se persistir a falha com rede permitida,
+  investigar o job no Windows e rever a exclusão, conforme já previsto.
+
+### G3: respostas (a)/(b) e deixas para o fechamento
+
+- **[D] (a): sim**, a semântica sem poda pode ser a referência provisória de compatibilidade, explicitamente
+  **hipótese de hardware**. Não basta o legado para declarar exatidão do hardware; a evidência que a derrubaria
+  permanece a indicada em T1.2. Corrigir “ação 3 sempre executa”: ela reinicializa pela leitura e só executa se as
+  dependências permitirem (`native_qmd.h:57-81`). A separação do descritor é viável, condicionada às transições/erros
+  preservados em G3-B1.
+- **[D] (b): não prefiro esvaziamento total nem FIFO com os fatos atuais**, por G3-B2. Não há prova de que o QMD
+  esquecido não possa voltar numa ação 2. A decisão de representação/política que cumpra a invariante cabe ao
+  fechamento, sem criar outra rodada de desenho fora dos gatilhos de AGENTS 2.
+- **[D] memória e diagnóstico:** 65536 endereços somam 512 KiB só de payload, antes de buckets/nós/alocador de um
+  `unordered_set`; “algumas centenas de KB” não é estimativa do consumo real. O mapa com pendências também não
+  fica limitado por esse teto. Fechar escopo e lifetime de contador/Warning: há scheduler por address space no
+  NativeMacroContext (`macro.h:270-275`) e fallback por engine (`kepler_compute.h:257`); isso não define sozinho
+  “uma vez por sessão”. Preservar a posse existente e publicar estatísticas pelo contrato do BackStats, com guarda
+  ligada, sem introduzir leitura concorrente direta do conjunto/mapa. Nenhuma corrida nova foi demonstrada aqui.
+
+### Verificação e o que fica para Windows
+
+Leitura independente do diff, T1.1/T1.2 e caminhos citados; conferência das contagens do relato (tracker **31/211**,
+IR **12/729**, controles **0/31 e 0/9**, kills **1/9** e **1/1/1/1/2/1/1**, respectivamente); padrões únicos e
+`exercise` comum inalterado por AST. As duas sondagens dirigidas acima respondem a suspeitas concretas, não repetem
+as suítes. Tentativa de O2 do tracker **parou na compilação** por ausência de
+`boost/unordered/unordered_flat_map.hpp` nesta sessão; **nenhum caso executado nessa tentativa**, sem crédito de
+passagem. Sanitizers/mutantes e IR completo não repetidos (relato coerente; suspeita isolada no build e na transição,
+respondida pelas sondagens). `git diff --check` limpo.
+
+Windows T1: build e `tests.exe "~[.]"`, incluindo o antigo SIGSEGV, arquivo nativo completo e caso ajustado de QMD;
+antes do conserto G3, continua esperada a falha de `native_semaphore.cpp:128` além dos três `[!shouldfail]`.
+Rodar `[udp-local]` separadamente e registrar o resultado/ambiente. Não se pede jogo/A/B para esses testes e ferramentas.
+G3 de produção ainda não está autorizado por este rascunho; fechamento deve incorporar os bloqueantes e os gates de
+G3-B3. Sem MSVC, jogo ou A/B nesta revisão.
