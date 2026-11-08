@@ -146,3 +146,90 @@ harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta exte
 Diff check documental limpo. Build Windows, testes e Ocarina/FE/Bananza descritos no relato
 continuam pendentes; não houve medição de custo ou confirmação de congeladas resolvidas.
 Retorno só do delta de B1 e seus efeitos; S4 não pede novo mecanismo de memo nesta rodada.
+
+## 3. S5
+
+**Veredito: ajustar; dois [B], juntos abaixo.** Revisão localizada de `1ea4676` e
+`17f8e3f`, na worktree `/tmp/rev-s5`, HEAD fixo `b9c92f7`. Especificação S5 em
+`85d624a`; relato S5.1 em `b9c92f7`. Dev atual usado só para acrescentar esta seção
+à fila e a linha de validação; nenhum documento posterior usado como evidência.
+Referências de código relativas à raiz e válidas na base fixa. Verificado = leitura.
+
+**Todos os bloqueantes desta parte:**
+
+- **[B] B1 — 0x4a4 troca o imediato somando por multiplicador, e o teste adota essa troca.**
+  S5 pede 0x4a4 → 0x424; o diff escolhe 0x824 em
+  `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h:335-349`. A tabela distingue
+  as formas 0x4a4/0x8a4 e 0x424/0x824 (`ampere_isa_table.h:146,181,305,346`), embora
+  ambas sejam IMad e tenham máscaras de campos semelhantes: a máscara sozinha não prova
+  a posição do imediato. A forma 0x424, via operand(1)/operand(2), usa o registrador do
+  campo 64 como segundo multiplicador e words[1] como somando (form=2 em `:450-470`,
+  `:1010-1027`); a 0x824 usa words[1] como multiplicador e o campo 64 como somando
+  (`:1040-1073`). O relato chama o resultado do caminho 0x424 de erro porque, com
+  multiplicadores zerados, ele devolve 0x3c00: esse é precisamente o resultado de somar
+  o imediato, não evidência de defeito nessa forma. O teste novo exige `a*0x3c00+c`
+  (`src/tests/video_core/native_shader.cpp:7284-7306`) em vez de `a*c+0x3c00`;
+  com a=0,c=0 ele aprova zero e reprova o resultado 0x3c00 requerido pela forma indicada
+  na especificação. Provar a fórmula no IR não a torna um oráculo independente da ISA.
+  **Para encerrar:** conferir a posição de cada fonte na definição da forma uniforme e
+  preservar sua semântica na tradução, com evidência para qualquer divergência de S5.
+  Corrigir o oráculo para distinguir multiplicador e somando (zeros e valores distintos),
+  incluindo alias do destino, e mutação que troque as formas 0x424/0x824. Não ampliar a
+  aceitação de outras formas como consequência. Contraexemplo deduzido, não executado.
+
+- **[B] B2 — a nova segunda passada tem caminho real sem teste sensível no repositório.**
+  S5.1 declara que a marcação está completa e nenhum caso precisou da segunda passada.
+  Porém `lower_to_maxwell.h:86-87` chama
+  `extended_uniform(a) || extended_uniform(c)`: se a é estendido, c não é visitado.
+  Exemplo: UIMAD com destino UR4, fonte a=UR16 e fonte c=UR48. A varredura registra
+  R200 para a e pula R168 de c; uniform_register(c) detecta R168 abaixo da reserva
+  (`:319-329`), e o wrapper precisa refazer o programa (`:3974-3985`). Isso desmente
+  a generalização da sonda relatada; a segunda passada é necessária, não apenas defesa
+  contra futura lacuna. Os novos testes de reserva usam destino estendido com fonte
+  UR4 e c=URZ (`native_shader.cpp:7332-7370`), e o gather usa só UR62 (`:9446`): não
+  protegem esse caso. A mutação dupla manual relatada não substitui um teste versionado
+  do comportamento novo que falhe sem a correção (AGENTS 5.3).
+  **Para encerrar:** acrescentar cobertura do caminho que realmente baixa a fronteira,
+  com fontes estendidas em bancos diferentes e valores observáveis no IR, registradores
+  gerais ao redor da nova fronteira e modo com spills. Retirar a segunda passada deve
+  fazer esse teste falhar, com controle passando. Cobrir também UR16/UR32/UR48 usados
+  como fontes e o estado preservado pelas cópias de sombra; aceitar/rejeitar apenas a
+  palavra R206 não comprova a independência dos valores. Corrigir/qualificar o relato
+  da sonda. Não se exige repetir toda a suíte profunda por rotina; executar a cobertura
+  nova e a regressão apropriada ao delta.
+
+**Deixas e conferências adjacentes:**
+
+- **[D] Efeito da reserva conferido.** O mapa UR→R não mudou. A fronteira passa do R168
+  fixo ao menor R estendido descoberto; sem estendidos a expressão anterior permanece;
+  com spills arredonda para baixo a múltiplo de quatro (`lower_to_maxwell.h:64-74,160-168`).
+  A mudança afeta todos os shaders nativos que usam esse banco, não apenas Ocarina:
+  comparações de faixas, aceitação direta e grupos emprestados por PrepareRegisterPressure.
+  Este salva/restaura quartets e reescreve operandos nas mesmas posições, mas agora pode
+  emprestar outros quartets (`register_pressure.h:20-104`; `lower_to_maxwell.h:298-312`).
+  A passagem refeita reconstrói instruções/relocações do código original; o floor só
+  decresce em domínio finito. Não vi loop infinito nem alteração de dono/thread aqui.
+  Isso não substitui a cobertura de valores de B2.
+- **[D] Guardas e escopo.** 0x4a4 entrou em uses_uniform_bank e uniform_predication;
+  a troca UPn→P6 e sua restauração usam o mecanismo existente. O teste verifica estrutura
+  para sete guardas e negação, declarando que o avaliador ignora predicação. A adaptação
+  não importou 0x896: seu caso próprio continua em `lower_to_maxwell.h:2648`; as outras
+  variantes pedidas foram justificadas pelo codador como já cobertas pelos caminhos
+  locais. Não apareceu outra implementação nova que dispensasse revisão de semântica.
+- **[D] Relato e limites.** Quatro casos novos e a alteração consciente do gather foram
+  lidos. 297 casos/293 antigos, seis status não zero iguais ao baseline, 12/729 no filtro
+  padrão, 3/61 no harness e 14 kills/controle 0/18 são resultados do codador, não
+  reproduções desta revisão. Comparação de status preserva regressão do recorte, mas
+  os seis casos com backend não ligado não são seis testes aprovados. Mutações de S5
+  usam o executor comum, porém o mutante que força 0x424 está calibrado contra o oráculo
+  contestado em B1. A suíte ampla não confirma uma semântica que os casos não exigem.
+  Mantidos build/tests.exe [native-shader], Ocarina e FE/Bananza/Pokopia brevemente em
+  jogo, conforme S5; rejeição R206 depende dos uniformes do programa completo, ainda
+  desconhecidos. Sem alegar congeladas resolvidas ou custo medido.
+
+**Verificação:** somente leitura dos commits, S5/S5.1 fixos, tabela, formas vetoriais,
+avaliador/testes de IR, marcação do banco e PrepareRegisterPressure. As suspeitas da
+posição do imediato e do curto-circuito na varredura motivaram o aprofundamento acima.
+Nenhum build, harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta
+externa executado. Diff check documental limpo. Retorno só do delta dos dois [B] e seus
+efeitos no tradutor compartilhado; não reabre outros itens desta fila.
