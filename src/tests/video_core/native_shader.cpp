@@ -7272,6 +7272,37 @@ TEST_CASE("Native uniform wide immediate multiply keeps the 64-bit product and t
     }
 }
 
+TEST_CASE("Native uniform wide immediate pairs map UR63 to zero independently of R183", "[native-shader]") {
+    const u32 destination = GENERATE(4U, 62U);
+    const u32 addend = GENERATE(8U, 62U);
+    const bool spills = GENERATE(false, true);
+    const std::array<Native, 2> input{{
+        {{(6U << 24) | (destination << 16) | 0x78a5U, 0x88888889, 0x0f8e0000U | addend, 0}},
+        VertexTransform.back(),
+    }};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, spills);
+    for (u32 a : {0U, 1U, 0xffffffffU}) for (u32 low : {0U, 0xffffffffU, 0x12345678U}) {
+        ScalarNativeMachine machine;
+        machine.regs[222] = a;
+        machine.regs[183] = 0xdeadbeef; // neither UR63 nor its destination, even with spills
+        machine.regs[255] = 0xcafebabe; // RZ is still zero; writes to it must be discarded
+        const u32 c = addend == 62 ? 182 : 224;
+        machine.regs[c] = low;
+        machine.regs[225] = 7;
+        const u64 expected = u64{a} * 0x88888889U + low + (addend == 62 ? 0 : u64{7} << 32);
+        machine.Execute(block);
+        const u32 d = destination == 62 ? 182 : 220;
+        REQUIRE(machine.regs[d] == static_cast<u32>(expected));
+        if (destination != 62) REQUIRE(machine.regs[d + 1] == static_cast<u32>(expected >> 32));
+        REQUIRE(machine.regs[183] == 0xdeadbeef);
+        REQUIRE(machine.regs[255] == 0xcafebabe);
+        REQUIRE(machine.regs[222] == a);
+        if (destination != addend) REQUIRE(machine.regs[c] == low);
+    }
+}
+
 TEST_CASE("Native uniform wide immediate multiply refuses a guard", "[native-shader]") {
     // The same word with a P0 guard (bits 12-15 = 0 instead of 7): the guard would be read as a vector predicate by the
     // wide multiply, so it stays rejected with a message, like the register form (0x2a5).

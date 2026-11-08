@@ -24,6 +24,8 @@ SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Nati
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    "uniform-wide-source-high-consecutive": ("move(254, c_high);", "move(254, c == 255 ? 255 : c + 1);"),
+    "uniform-wide-dest-high-consecutive": ("uniform_register(code[index].Bits(16, 8) + 1) : target + 1;", "target + 1 : target + 1;"),
     "reserve-no-retry": ("if (result.uniform_floor_needed >= floor) return result;", "return result;"),
     "reserve-shadow-not-restored": ("result.instructions.insert(result.instructions.end(), pressure.suffix.begin(), pressure.suffix.end());", "/* mutation: drop shadow restoration */"),
     # A bare WARPSYNC keeps a memory barrier instead of the NOP.

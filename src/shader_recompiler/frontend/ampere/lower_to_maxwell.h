@@ -943,7 +943,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 emit(0x4c98000000000000ULL | predicate | 254 | (u64{15} << 39) | (cbuf() + (u64{1} << 20)));
             } else {
                 move(253, c);
-                move(254, c == 255 ? 255 : c + 1);
+                // UR62 maps to R182 but UR63 maps to RZ, not R183. Map both halves
+                // from the original uniform pair instead of assuming vector consecutiveness.
+                const u32 c_high = c == 255 ? 255 : original_opcode == 0x8a5 ?
+                    uniform_register(code[index].Bits(64, 8) + 1) : c + 1;
+                move(254, c_high);
             }
             multiply_high(a, b, immediate, 252);
             const u32 signed_b = immediate ? 242U : b;
@@ -959,7 +963,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 target = dest == 255 ? 250U : static_cast<u32>(dest);
             multiply_low(a, b, 255, immediate, 250);
             const u32 low_target = wide ? target : 250;
-            const u32 high_target = wide ? target + 1 : target;
+            const u32 mapped_high = original_opcode == 0x8a5 ?
+                uniform_register(code[index].Bits(16, 8) + 1) : target + 1;
+            // Compute a discarded UR63 result in scratch so carry output still sees the sum.
+            const u32 high_target = wide ? (mapped_high == 255 ? 240U : mapped_high) : target;
             add(low_target, 250, 253);
             carry_mask(251, low_target, 253);
             emit(0x3828000000000000ULL | predicate | 251 | (u64{251} << 8) | (u64{31} << 20));
