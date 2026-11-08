@@ -671,4 +671,36 @@ tradução deles desses três shaders serve de referência direta.
 Classe localizada, com A/B de "decode ms" e do FrameStats no vídeo de abertura do Ocarina, mais o Bananza (que também
 toca vídeo). Partes: pacote FFmpeg com AV1 (porte do bloco de build do Eglantine: pacote independente, só o decodificador
 de vídeo o usa, cabe na exceção de porte em bloco do AGENTS 4), e o decodificador AV1 do serviço nativo usando o FFmpeg em
-vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. Aguarda decisão do usuário.
+vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. **Aprovado pelo usuário
+(2026-11-08), para um segundo codador em paralelo com o S9.**
+
+### O1f.0 Pedido (planejador, 2026-11-08; classe localizada, com A/B)
+
+**Fatos (verificado):** o AV1 do serviço nativo decodifica com libgav1 no worker (`native_video_decoder.cpp:339-391`,
+`DecodeAv1`/`DecodeWorker`, `settings.threads = 4` em `:998-999,1136-1137`); o FFmpeg local só tem h264/vp8/vp9
+(`externals/ffmpeg/CMakeLists.txt:268-270`) e o pacote `ffmpeg-ci` (`:181`). Os invólucros do FFmpeg já existem
+(`video_core/host1x/ffmpeg.h`: `Decoder`, `DecoderContext`, `HardwareContext`). Referência: Eglantine `78743f3`
+(`video_core/host1x/nx2_video_decoder.cpp`, `externals/ffmpeg/CMakeLists.txt:181-188`, `cpmfile.json` `ffmpeg-ci-av1` e
+`ffmpeg-ci-av1-mingw`).
+
+1. **Pacote FFmpeg com AV1:** porte em bloco do trecho de build do Eglantine (pacote `Takoroka/ffmpeg-av1` `9.0.2-av1-1`,
+   escolhido para MSVC/Linux amd64; os outros alvos ficam no `ffmpeg-ci`), citando a origem. Conferir que h264/vp8/vp9 e o
+   `HardwareContext` continuam disponíveis no pacote novo (o FE e o Bananza usam o caminho h264/VIC).
+2. **Decodificador AV1 pelo FFmpeg** no serviço nativo, adaptando o `nx2_video_decoder.cpp` de referência à nossa
+   interface (`DecodeAv1` devolve um `DecodedFrame` para o conversor existente): software (dav1d) por padrão desse
+   caminho, hardware quando `nvdec_emulation = Gpu` (como nos forks). Atenção ao comentário de lá sobre o `swscale` do FFmpeg
+   6.1 zerar a crominância numa cópia NV12→NV12.
+3. **Chave temporária** `EDEN_NX2_AV1_DECODER=gav1|ffmpeg` (AGENTS 4/5.7), lida na abertura do decodificador, escrita no
+   log na mesma linha de abertura, registrada em `docs/env-switches.md` com destino (apagar depois do A/B). **Padrão
+   inalterado (`gav1`)** até o A/B; o A/B decide se o padrão vira `ffmpeg`.
+4. **Nada falha em silêncio:** decodificador ausente no pacote, falha de abertura ou de hardware vira linha de log e cai
+   no libgav1 de forma visível, nunca tela preta silenciosa.
+5. **Nuvem:** o que der para compilar (o pacote é baixado no build; se a rede da sessão não deixar, declarar). Testes do
+   que for puro (conversão de formato, se houver lógica nova).
+6. **Não fazer:** mexer no tradutor de shaders, no `aud:u`, no caminho h264/VP9 do VIC, ou no `MaximumDecodedAhead`; editar
+   `native-shader-gaps.md` (o outro codador está nele). Relato em O1f.1 neste arquivo; linha no `validation-log.md` com
+   `git pull --rebase` antes do push (dois codadores no `dev`).
+
+**Validação no Windows:** build; vídeo de abertura do Ocarina e o vídeo do Bananza com estatística ligada, em três
+configurações alternadas: `gav1`, `ffmpeg` com `nvdec_emulation = Cpu`, `ffmpeg` com `Gpu`. Comparar o "decode ms" por
+janela de 60 quadros, o FrameStats (p99, 1% low) e a imagem do vídeo (cores e crominância).
