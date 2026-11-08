@@ -23,6 +23,9 @@ add_executable(tests
     core/core_timing.cpp
     core/audio_revision.cpp
     core/vfs_file_limit.cpp
+    core/address_arbiter_kernel.cpp
+    core/address_arbiter_contract.cpp
+    core/address_arbiter_wrappers.cpp
     core/address_space.cpp
     core/builtin_font.cpp
     core/applet_id.cpp
