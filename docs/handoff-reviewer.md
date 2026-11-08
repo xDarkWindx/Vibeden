@@ -5,9 +5,20 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após aprovar só o delta B2 sobre `3165974`; parecer em `197f981`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisar 7.8 sobre `738c32d`; parecer em `6ea7da5`.
 
 ## 1. Estado
+
+- **7.8 diagnóstico aprovado por leitura, sem [B]** (`16681b8`, `54dc270`, `ebbc726`): inventário 7.8.4,
+  registro append-only em `history/validation-log.md`. Captura das fences por valor/span e log no ~Impl
+  conferidos; encerramento normal une GPU e fecha serviços antes do reset. Windows 7.8.3 já registra build
+  e zeros nas cenas, mas não exercitou warning/resumo de divergência; zip não reanalisado nesta revisão.
+  **[D]** tokens/caminho não provam corrida: troca do split/handoff podem dar falso positivo.
+  **[D]** RecordOwner também ocorre por draw: corrigir “fora do caminho de draw” e observar custo na próxima
+  medição conjunta, sem rodada exclusiva nova. **[D]** runner staging preservado na extração para header_mutants:
+  tabela/exercise conferidos por AST, classificador intacto. Não repetidos harnesses por ausência de suspeita
+  concreta, conforme Quando testar; relato 51/4429 e mutações conferido por leitura. Sem sondagem executável.
+  Docs posteriores aa9b2ad/501be05 preservados; S1 não foi revisto.
 
 - **Diff 544c4fd..3d11fe6 revisto em rodada única:** inventário **7.7.7**, histórico 18.
   **B1 retirado como bloqueante** na contestação (7.7.9, `5fcd9bc`): `37ef65a` aceito quanto a B1,
@@ -45,16 +56,18 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.10 (B2 encerrado), 7.7.9 (restrição aceita), 7.7.7 [D3] (Windows).
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.8.4 (revisão) e 7.8.3 (registro Windows);
+`history/validation-log.md` para execuções e omissões. 7.7: B2 encerrado em 7.7.10, restrição aceita em 7.7.9.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-B1 deixou de bloquear 7.7 (7.7.9). “Dono do Composite” segue item próprio, diagnóstico antes do conserto;
-sem implementar ou revisar esse diagnóstico nesta rodada. B2 encerrado em 7.7.10; próximo é a validação
-Windows já prevista em 7.7.7 [D3]. Nenhum gate novo; a revisão de B2 não reexaminou o resto da entrega.
+7.8 passo 1 aprovado, sem alteração de dono/sincronização. Se surgir warning, interpretar tokens/fences e
+contexto de split antes de concluir corrida ou decidir contrato. Não exigir novo jogo por esta revisão;
+registrar custo do store de TickWork por draw na próxima medição conjunta que já acontecer. Nenhum harness
+novo é necessário só para repetir contagens relatadas. S1 segue fora do escopo desta revisão.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
