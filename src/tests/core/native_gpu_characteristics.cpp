@@ -18,18 +18,6 @@
 #include "core/hle/service/nvdrv/devices/native_gpu_characteristics.h"
 #include "core/hle/service/nvdrv/devices/gpu_address_space_layout.h"
 
-namespace {
-// Skip-and-complete is the default; these tests cover the strict (stalling) behavior.
-const int native_strict_env = [] {
-#ifdef _WIN32
-    _putenv_s("EDEN_NATIVE_STRICT", "1");
-#else
-    setenv("EDEN_NATIVE_STRICT", "1", 1);
-#endif
-    return 0;
-}();
-} // namespace
-
 TEST_CASE("Native GPU characteristics replace topology with ioctl interface levels",
           "[native-gpu]") {
     std::array<u8, 0xa0> legacy;
@@ -453,7 +441,11 @@ TEST_CASE("Native MME taken back edges suppress fallthrough termination", "[nati
     }
 }
 
-TEST_CASE("Native compute QMD releases follow successful dispatch and retain reduction flags", "[native-gpu]") {
+// A dispatch the backend cannot run is skipped but the QMD still completes: its releases happen and its dependents are
+// not left waiting (native_qmd.h:122-127). The file used to set EDEN_NATIVE_STRICT=1 to get the stalling behavior this
+// case expected ("native shader dispatch required", no release); the switch was removed with "default behavior kept"
+// (38b464b) and nothing reads it any more, so the case now covers the one remaining behavior.
+TEST_CASE("Native compute QMD releases follow the dispatch attempt and retain reduction flags", "[native-gpu]") {
     Tegra::NativeQmdScheduler scheduler;
     Tegra::NativeQmdScheduler::Descriptor descriptor{};
     descriptor[18] = 0x30;
@@ -471,8 +463,9 @@ TEST_CASE("Native compute QMD releases follow successful dispatch and retain red
         return true;
     };
     REQUIRE(scheduler.Signal(0x20000, 3, read, release,
-        [&](const auto&) { order.push_back(1); return false; }) == "native shader dispatch required");
-    REQUIRE(order == std::vector<int>{1});
+        [&](const auto&) { order.push_back(1); return false; }) == "native shader dispatch skipped");
+    REQUIRE(order == std::vector<int>{1, 2}); // skipped dispatch, then the release with its reduction flags
+    REQUIRE(scheduler.Inspect(0x20000).flags == 7); // loaded, scheduled and completed: nothing is left waiting
     order.clear();
     REQUIRE(scheduler.Signal(0x20000, 3, read, release,
         [&](const auto&) { order.push_back(1); return true; }).empty());
