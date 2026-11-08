@@ -316,3 +316,66 @@ codador decide entre adaptar e portar, e diz qual).
 **Windows:** `tests.exe "[native-shader]"`; Ocarina (as rejeições devem sumir e, com elas, as congeladas, se a hipótese
 estiver certa); FE, Bananza e Pokopia **abrindo e uns segundos jogando**, porque o tradutor é compartilhado; sem A/B (a
 tradução acontece uma vez por shader).
+
+### S5.1 Entrega (codador, 2026-11-08; base `85d624a`; commits `1ea4676`, `17f8e3f`)
+
+**Forma:** adaptação própria; **não** foi porte em bloco. O Eglantine `78743f3` (`lower_to_maxwell.h`) foi lido: o layout
+de registradores uniformes dele é outro (UR0–UR21 em R216–R237, altos com base calculada e nova passada), e os testes
+existentes daqui fixam o nosso (UR16–UR31 em R200–R215 etc.), então copiar o bloco mudaria o número de registrador de
+todo shader uniforme. A origem está citada nos dois commits.
+
+**Passo 1, formas uniformes (`1ea4676`):**
+- `0x4a4` (UIMAD com imediato) entra no bloco de reescrita, na marcação do banco uniforme e na lista de guardas (UPn
+  trocado para P6 como nas outras). A referência o mapeia para `0x424`; **aqui isso dá resultado errado**: o caminho
+  genérico do `0x424` lê o somando por `operand()`, que o trata como imediato (o teste deu `0x3c00` para `0*0x3c00+0`).
+  Foi para o `0x824`, o mesmo caminho do `0x8a4` (imediato em `words[1]`, somando em registrador).
+- **Não importado, com motivo:** `0x896 → 0x816` (aqui o `0x896` tem caso nativo próprio, `lower_to_maxwell.h:2626`);
+  `guarded_lea`/`guarded_add`/`guarded_add_no_carry` e a saída de predicado do `ULOP3` (a troca UPn→P6 e o
+  `uniform_predicate_bank` daqui já cobrem essas formas pelo mecanismo próprio; o código do Eglantine usa outro esquema
+  de guarda, e nenhuma das quatro palavras do log precisa deles). Nenhuma outra família apareceu no meio.
+
+**Passo 2, reserva de registradores (`17f8e3f`), entendido antes de mudar:**
+- *Por que a local era mais baixa:* `register_limit` valia **R168 fixo** assim que qualquer UR16–UR62 aparecia, porque o
+  mapa coloca UR48–62 em R168–R183, mesmo quando só UR16–31 (R200–R215) eram usados. O Eglantine calcula a base conforme
+  os uniformes altos usados; aqui o mapa é fixo, então o ajuste equivalente é a **fronteira = o menor registrador que um
+  uniforme estendido nomeado mapeia** (UR62 sozinho: R182; UR48: R168 como antes; UR28: R212).
+- *Palavra do log `98ce7810 00000020 07ffe0ff 044fe200`:* é `IADD3 R206 = R152 + 0x20` (destino R206, **não** R152; o
+  pedido dizia R152). R206 é UR22. Com a reserva em R168 ela exigia cópia de sombra, que essa forma não tem
+  (`native register shadowing mode`); agora passa se o programa não nomeia UR22 ou abaixo. **Não sei qual uniforme o
+  shader do log usa** (só tenho a palavra): se for UR22 ou menor, a rejeição continua, e correta. O Windows diz.
+- *Efeito na alocação de todos os shaders (dito, não escondido):* só mudam programas que nomeiam um uniforme estendido, e
+  só para cima (um registrador entre R168 e a nova fronteira passa a ser usado direto, sem cópia de sombra nem recusa);
+  nenhum registrador de uniforme muda de número. Programas sem uniformes estendidos mantêm a reserva. Como o emulador
+  traduz com `allow_register_spills`, a reserva é arredondada para múltiplo de 4 para baixo (testado nos dois modos).
+- *Rede de segurança:* a marcação do banco é uma lista por opcode, logo um uso que ela deixe passar cairia abaixo da nova
+  fronteira e alias um registrador nativo. A tradução anota esse uso (`LoweredProgram::uniform_floor_needed`) e
+  `LowerToMaxwell` roda de novo com a fronteira baixada até ele (sempre decrescente, no máximo 48 passadas). **Verificado:**
+  uma sonda sobre todos os opcodes e campos não achou nenhuma lacuna na marcação atual (e achou a lacuna quando tirei o
+  `0x4a4` de uma cópia); nenhuma passada de nenhum dos 297 casos precisou de segunda rodada.
+
+**Passo 3, testes e mutações (nuvem):**
+- Palavras do log provadas no IR: as três `0x4a4` (`040e74a4`/`040474a4`, 3 formas × 36 pares de valores, produto e soma
+  com volta de 32 bits, destino = somando incluído) e a `98ce7810` (R206 = R152 + 0x20 ao lado de UR28 = UR4*5). Guarda de
+  `0x4a4` para os 7 UPn e a negação (estrutural: o avaliador escalar ignora predicados, como nos outros testes de guarda
+  uniforme). Fronteira da reserva por uniforme estendido (UR16, 21, 22, 23, 24, 28, 31, 32, 48) com e sem spills. O teste
+  `Native partial gathers respect the extended uniform shadow boundary` fixava R168 para um programa que só nomeia UR62;
+  agora fixa R182 e confere que R168 é aceito (mudança de teste consciente, não adaptação para passar).
+- `ir_suite.sh` inteiro: **297 casos** rodados um a um contra o baseline (`85d624a`, binário próprio): resultados
+  idênticos nos 293 casos antigos (os mesmos 6 saem com código não zero nos dois, por tocarem o backend não ligado na
+  nuvem); os 4 novos passam. Spec padrão do `ir_suite.sh`: 12 casos/729 asserções. `native-shader-harness/run.sh`: 3
+  casos/61.
+- `ir_mutants.sh`: **14 mutações derrubadas** (7 antigas, 3 do S3, 3 de `0x4a4`: sem reescrita, `0x424` genérico, guarda
+  ignorada; 1 da reserva: R168 fixo, derrubada por 3 casos), controle 0/18. Uma mutação da reserva ("um registrador alto
+  demais") **sobrevive porque a nova passada a corrige**; foi tirada do executor e substituída por uma mutação dupla
+  feita à mão (reserva alta demais **e** nova passada desligada), derrubada pelo caso de reserva e pelo de gather. A
+  nova passada, sozinha, não tem teste de repositório (a marcação atual é completa); isso fica declarado.
+
+**Passo 4:** nada mais entrou. Fora do que coube: as outras formas uniformes do Eglantine (`0x896`/`0x816`, guardas por
+código próprio, `ULOP3` com saída de predicado) e o layout de uniformes dele.
+
+**Windows:** build; `tests.exe "[native-shader]"`; Ocarina: as três rejeições `0x4a4` devem sumir; a `98ce7810`
+some **se** o uniforme dela for UR23 ou acima (ler o log: se continuar, o motivo está no texto, e a rejeição é então
+legítima); FE, Bananza e Pokopia **abrindo e uns segundos jogando** (o tradutor é compartilhado e a fronteira de todo
+shader com uniforme estendido mudou); sem A/B. Procurar no log de cada um `native uniform bank register`,
+`native register shadowing mode` e `scratch registers`: não devem aparecer onde não apareciam.
+

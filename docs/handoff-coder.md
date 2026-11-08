@@ -5,9 +5,21 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08; entrega S3/S4 `f58d273`/`4b3aba0`; antes O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
+- Papel: codador. Atualizado em 2026-11-08; entrega S5 `1ea4676`/`17f8e3f`; antes S3/S4 `f58d273`/`4b3aba0`; antes O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
 
 ## 1. Estado
+
+- **Última entrega (S5):** base `85d624a`. `1ea4676` `0x4a4` (UIMAD imediato) → `0x824` (a referência manda para `0x424`,
+  que aqui dá resultado errado); `17f8e3f` fronteira da reserva do banco uniforme estendido = menor registrador que um
+  uniforme nomeado mapeia (era R168 fixo), com nova passada se a marcação por opcode deixar um uso passar. **Adaptação
+  própria, não porte em bloco** (o layout de uniformes do Eglantine difere e os testes daqui fixam o nosso). Detalhes,
+  o que não foi importado e o que o Windows precisa mostrar em `native-shader-gaps.md` **S5.1**; linha no validation-log.
+  - Nuvem: `ir_suite.sh` inteiro 297 casos um a um idênticos ao baseline + 4 novos; 14 mutações derrubadas, controle 0/18.
+  - **Atenção:** a palavra `98ce7810` é `IADD3 R206 = R152 + 0x20` (destino R206, não R152) e só deixa de ser rejeitada se o
+    shader do Ocarina não nomear UR22 ou menor; não tenho o shader. Mudei um teste existente (gather, R168→R182) por ser
+    o que fixava a fronteira antiga; está dito em S5.1.
+  - **Pendente:** revisão (localizada); Windows (S5.1, última seção).
+- Antes: S3/S4 (`f58d273`/`4b3aba0`).
 
 - **Última entrega (S3, S4):** base `fec2741`. **S3** `f58d273`: `0x8a5` → `0x825` no lowering uniforme, guarda recusado
   com mensagem, 3 casos/2939 asserções, 10/10 mutações (3 novas), regressões do `ir_suite` limpas. **S4** `4b3aba0`:
