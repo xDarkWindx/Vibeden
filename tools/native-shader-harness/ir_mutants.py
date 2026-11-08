@@ -20,7 +20,7 @@ HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
         "Native mip count*,Native uniform wide immediate*,Native uniform immediate*,"
-        "Native extended uniform reserve*,Native partial gathers*,Native extended integer comparison accumulates*")
+        "Native extended uniform reserve*,Native partial gathers*,Native extended integer comparison accumulates*,Native float to integer conversion applies*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -65,6 +65,12 @@ MUTATIONS = {
     "isetp-ex-operands-swapped": ("(u64{temporary} << 3) | (u64{a} << 8) |\n                           (u64{b} << 20) | (u64{input & 7} << 39)", "(u64{temporary} << 3) | (u64{b} << 8) |\n                           (u64{a} << 20) | (u64{input & 7} << 39)"),
     # S9.1 family 1: the second destination is not written.
     "isetp-ex-second-destination-dropped": ("predicate | destination_b | (u64{destination} << 3) |", "predicate | 7 | (u64{destination} << 3) |"),
+    # S9.1 family 2 (F2I negated source): the negation is dropped.
+    "f2i-negate-ignored": ("materialize(0, source, 252, absolute, negate);", "materialize(0, source, 252, absolute, false);"),
+    # S9.1 family 2: absolute and negate swapped (|x| instead of -x on the plain negated form).
+    "f2i-negate-swapped": ("materialize(0, source, 252, absolute, negate);", "materialize(0, source, 252, negate, absolute);"),
+    # S9.1 family 2: any source-word bit is accepted.
+    "f2i-modifier-mask-open": ("0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))", "0x0U"),
 }
 
 if __name__ == "__main__":

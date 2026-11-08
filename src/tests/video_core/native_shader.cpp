@@ -10546,3 +10546,29 @@ TEST_CASE("Native extended integer comparison accumulates into its destinations"
                 for (u32 reg : {0U, 1U, 2U, 3U, 223U, 249U}) REQUIRE(machine.regs[reg] == before_regs[reg]);
             }
 }
+
+
+// S9 family 2 (Fritchii c9ebb5c3 shape, own test): F2I with a negated source. The word 00037305 80000013 0021f100 is the
+// one the Ocarina dump rejects (F2I.S32 R3 = -R19); with bit 62 as well it is -|R19|. Integral inputs keep the
+// rounding mode out of the check, and the sign cases tell -x, -|x| and |x| apart.
+TEST_CASE("Native float to integer conversion applies a negated source", "[native-shader]") {
+    const bool absolute = GENERATE(false, true);
+    const std::array<Native, 2> input{{{{0x00037305, 0x80000013U | (absolute ? 0x40000000U : 0U), 0x0021f100, 0}},
+                                       VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const float value : {-7.0f, -3.0f, 0.0f, 2.0f, 5.0f}) {
+        ScalarNativeMachine machine;
+        machine.regs[19] = std::bit_cast<u32>(value);
+        machine.regs[3] = 0xdeadbeef;
+        machine.Execute(block);
+        const float source = absolute ? -std::fabs(value) : -value;
+        INFO("value=" << value << " absolute=" << absolute);
+        REQUIRE(machine.regs[3] == static_cast<u32>(static_cast<s32>(source)));
+        REQUIRE(machine.regs[19] == std::bit_cast<u32>(value));
+    }
+    auto unsupported = input;
+    unsupported[0].words[1] |= 0x20000000U; // a bit no form uses
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(unsupported));
+}

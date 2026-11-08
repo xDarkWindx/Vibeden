@@ -1944,9 +1944,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const bool short_trunc = opcode == 0x305 && (mode & ~0x100U) == 0x0021e800;
             // Bit 62: |Rs| on the register form (F2I.FTZ.U16.NTZ R26, |R42|).
             const bool absolute = opcode == 0x305 && !half && insn.Bits(62, 1);
+            // Bit 63: -Rs (S9 family 2, Fritchii c9ebb5c3 shape: Ocarina F2I.S32 R3 = -R19, word 00037305 80000013).
+            const bool negate = opcode == 0x305 && !half && insn.Bits(63, 1);
             if ((!half && !small && !floor && !nearest && !round_up && !signed_byte && !short_trunc &&
                  (mode & ~0x10100U) != 0x0020f000) ||
-                (opcode != 0xb05 && (insn.words[1] & (half ? 0xefffff00U : absolute ? 0xbfffff00U : 0xffffff00U))) ||
+                (opcode != 0xb05 && (insn.words[1] & (half ? 0xefffff00U : 0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))))) ||
                 (opcode == 0xd05 && uniform_register(insn.Bits(32, 8)) == ~0U)) {
                 return fail(index, "native float-to-integer conversion mode");
             }
@@ -1959,7 +1961,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             // R252 rather than Eglantine's R249: programs here may use registers up to R249.
             // The unsigned path below reads it into R250 before reusing R252.
-            if (absolute) source = materialize(0, source, 252, true, false);
+            if (absolute || negate) source = materialize(0, source, 252, absolute, negate);
             if (!is_signed) {
                 // Clear NaNs without consuming a guest predicate. Clamp the
                 // conversion below 2^32, retaining an overflow mask for saturation.
