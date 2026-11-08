@@ -276,4 +276,3 @@ por shader).
   sendo apagado (olhar `dropped by write`). Derrubaria a conclusão: um log com `remembered` na casa de milhares.
 - **Não compila na nuvem como unidade:** `shader_cache.cpp` só tem sintaxe verificada (`fmt` 9 acusa só `logging.h:92`);
   `kepler_compute.cpp`, `vk_*` não foram tocados.
-
