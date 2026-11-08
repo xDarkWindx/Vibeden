@@ -9003,6 +9003,9 @@ TEST_CASE("Native global reduction still rejects types and combinations Maxwell 
         REQUIRE(rejected(kRegister, 0x0010e700U | (operation << 23)));
         REQUIRE(rejected(kUniform, 0x0c10e700U | (operation << 23)));
     }
+    for (const u32 operation : {3U, 4U}) { // S32 INC/DEC: the Maxwell recompiler would drop the atomic (S1.3)
+        REQUIRE(rejected(kRegister, 0x0010e300U | (operation << 23)));
+    }
     REQUIRE(rejected(kRegister, 0x0010e700U | (8U << 23))); // EXCH (bit 90 is part of the uniform-form flags)
     REQUIRE(rejected(kRegister, 0x0010f700)); // bit 76 (next to the type) is not accepted
 }

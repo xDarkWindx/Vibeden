@@ -1371,7 +1371,12 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
             // operation Maxwell has for it) are translated; the rest keeps the explicit rejection.
             const u32 red_type = insn.Bits(73, 3);
             const u32 red_operation = insn.Bits(87, 3);
-            if (red_type != 0 && red_type != 1 && !(red_type == 3 && red_operation == 0))
+            // S32 INC/DEC stay rejected: the Maxwell recompiler turns them into a plain load, without the atomic
+            // update (AtomOpNotApplicable; docs/native-shader-gaps.md S1.3/S2). U32 INC/DEC predate this check.
+            const bool red_supported = red_type == 0 ||
+                                       (red_type == 1 && red_operation != 3 && red_operation != 4) ||
+                                       (red_type == 3 && red_operation == 0);
+            if (!red_supported)
                 return fail(index, "native global reduction mode");
             const u32 red_flags = insn.words[2] & ~0x0e00U; // everything but the type
             u32 address = insn.Bits(24, 8);

@@ -23,9 +23,11 @@ MUTATIONS = {
     # The type is read and checked but not placed in the Maxwell word (F32/S32 become U32).
     "ignore-type": ("(u64{red_type} << 20) | ", ""),
     # Any type passes the check (U64, F16x2, ... are translated as if supported).
-    "accept-any-type": ("if (red_type != 0 && red_type != 1 && !(red_type == 3 && red_operation == 0))", "if (false)"),
+    "accept-any-type": ("if (!red_supported)", "if (false)"),
     # F32 accepts every operation, not only ADD.
-    "f32-any-operation": ("!(red_type == 3 && red_operation == 0))", "red_type != 3)"),
+    "f32-any-operation": ("(red_type == 3 && red_operation == 0);", "red_type == 3;"),
+    # S32 INC/DEC accepted again (the S1.3 blocker).
+    "s32-inc-dec-accepted": ("(red_type == 1 && red_operation != 3 && red_operation != 4)", "red_type == 1"),
     # The uniform-pointer path looks at the unmasked word, so the logged F32 instruction is rejected.
     "uniform-path-unmasked": ("if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255", "if ((insn.words[2] & ~0xffU) == 0x0c10e100 && address == 255"),
     # The register-pointer path looks at the unmasked word, so S32/F32 are rejected there.
