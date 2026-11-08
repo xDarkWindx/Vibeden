@@ -19,7 +19,10 @@
 // - Every access to a stream, its events and its sink stream is under list.mutex. The timer callback takes the same
 //   mutex, so the stream session destructor unlists the stream and closes its events under the lock; the drain can
 //   never see a closed event.
-// - The timer runs on the core timing thread. It is unscheduled (and waited for) in the user session destructor.
+// - Each child IPC stream retains the user session, so closing only the parent handle does not stop progress.
+//   The list owns stream state, never child IPC objects: no ownership cycle. The final child unlists/closes under
+//   the list lock, releases that lock, then releases the parent. The timer runs on the core timing thread and is
+//   unscheduled (and waited for) in the retained user session destructor.
 // - The game's memory is touched only inside [buffer, buffer + size), which CreateStream checked is mapped and does not
 //   wrap, and OpenStream checked holds the whole ring.
 // - A command we do not know has no handler: it goes to ReportUnimplementedFunction, with the command number.
@@ -242,9 +245,10 @@ private:
 class INx2SysmixStreamSession final : public ServiceFramework<INx2SysmixStreamSession> {
 public:
     explicit INx2SysmixStreamSession(Core::System& system_, std::shared_ptr<Nx2SysmixStreams> streams_,
-                                     std::shared_ptr<Nx2SysmixStream> stream_)
+                                     std::shared_ptr<Nx2SysmixStream> stream_,
+                                     std::shared_ptr<SessionRequestHandler> user_session_)
         : ServiceFramework{system_, "audsmx:u:stream"}, service_context{system_, "audsmx:u:stream"},
-          streams{std::move(streams_)}, stream{std::move(stream_)} {
+          streams{std::move(streams_)}, stream{std::move(stream_)}, user_session{std::move(user_session_)} {
         // clang-format off
         static const FunctionInfo functions[] = {
             {0, &INx2SysmixStreamSession::OpenStream, "OpenStream"},
@@ -415,6 +419,8 @@ private:
     KernelHelpers::ServiceContext service_context;
     std::shared_ptr<Nx2SysmixStreams> streams;
     std::shared_ptr<Nx2SysmixStream> stream;
+    // Released after the destructor body has unlocked the list, before the timer waits for an active callback.
+    std::shared_ptr<SessionRequestHandler> user_session;
 };
 
 // The session audsmx:u command 0 returns. Commands:
@@ -555,7 +561,7 @@ private:
         IPC::ResponseBuilder rb{ctx, 3, 0, 1};
         rb.Push(ResultSuccess);
         rb.Push(stream->id);
-        rb.PushIpcInterface<INx2SysmixStreamSession>(ctx, system, streams, stream);
+        rb.PushIpcInterface<INx2SysmixStreamSession>(ctx, system, streams, stream, shared_from_this());
     }
 
     void SetEngaged(HLERequestContext& ctx, bool engaged) {

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # O1c: builds src/tests/core/nx2_sysmix_ring.cpp (the Catch2 file the emulator's test target also builds) against the real
 # src/core/hle/service/audio/nx2_sysmix_ring.h, with -O2 and ASan+UBSan, declared order and random order (seeds 11 and 12).
-# Needs Catch2 3 (libcatch2-dev). The service objects (nx2_audio_services.h) do not compile here.
+# Needs Catch2 3. lifecycle.sh also exercises the real service header with deterministic collaborators.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 out=${NX2_AUDIO_OUT:-/tmp/nx2-audio-harness}
@@ -22,4 +22,5 @@ for build in o2 asan; do
         "$out/$build" '[nx2-audio]' --order rand --rng-seed "$seed"
     done
 done
+sh "$root/tools/nx2-audio-harness/lifecycle.sh"
 echo "nx2-audio-harness: all runs passed"
