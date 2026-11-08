@@ -233,3 +233,66 @@ posição do imediato e do curto-circuito na varredura motivaram o aprofundament
 Nenhum build, harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta
 externa executado. Diff check documental limpo. Retorno só do delta dos dois [B] e seus
 efeitos no tradutor compartilhado; não reabre outros itens desta fila.
+
+## 4. Correção do S5
+
+**Veredito: `26fa6b2` aprovado por leitura quanto a B1 da seção 3; B1 encerrado.
+O S5 completo continua pendente de B2 da reserva; nenhum [B] novo neste delta.**
+Revisão na worktree fixa `/tmp/rev-s5fix`, HEAD `26fa6b2`; relato S5/S5.1 lido em
+`10133f1`, além da mensagem do commit. Dev atual usado só para publicar os registros.
+Não usei alterações posteriores de código como evidência. Referências na base fixa.
+
+**Todos os bloqueantes remanescentes deste recorte:**
+
+- **[B] B2 da seção 3 permanece, sem ampliação de escopo.** `17f8e3f` não recebeu
+  correção nem cobertura nova neste delta. O scan ainda usa
+  `extended_uniform(a) || extended_uniform(c)` em
+  `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h:86-87`; fonte UR16 pode
+  pular a visita de fonte UR48, exigindo a segunda passada para baixar R200 a R168.
+  A troca 0x824→0x424 não muda os dois campos uniformes nem o problema de cobertura.
+  Os testes de reserva continuam usando destino estendido com fonte UR4/c=URZ
+  (`src/tests/video_core/native_shader.cpp:7335-7373`). O relato ainda afirma marcação
+  completa e ausência de teste versionado da nova passada. Mantida a exigência da
+  seção 3: valores independentes de uniformes estendidos e GPRs, com spills, caso
+  que falhe retirando a segunda passada e controle que passe. Não declarar o
+  `17f8e3f` integralmente validado por causa do encerramento de B1.
+
+**Deixas e conferências do delta:**
+
+- **[D] B1 atendido na implementação.** O mapeamento agora é 0x4a4→0x424
+  (`lower_to_maxwell.h:349`), coerente com a forma especificada e com a distinção
+  0x424/0x824 da tabela (`ampere_isa_table.h:146,181,305,346`). Words[1] permanece
+  intacto e os dois registradores uniformes são mapeados antes de trocar o opcode.
+  Para form=2, operand(1) lê o campo 64 e operand(2) materializa words[1] como
+  somando; o caso 0x424 chama multiply_low com esses operandos
+  (`lower_to_maxwell.h:450-471,1010-1027`). O imediato usa scratch R252; multiply_low
+  calcula em R250/R251 e só escreve o destino ao final (`:502-507`), preservando
+  multiplicadores que sejam também destino. Guarda e banco não foram alterados.
+- **[D] Oráculo e mutação agora distinguem os operandos.** O caso renomeado exige
+  `a*m+0x3c00` módulo 2^32 para as três palavras, com 36 pares por palavra e alias
+  em ambas as posições de multiplicador (`native_shader.cpp:7284-7309`). Ele traduz
+  e executa o IR pelo mecanismo real já conferido na seção 3, não apenas compara
+  bits emitidos. Com a=m=0, espera 0x3c00; a regressão para 0x824 produz zero.
+  O mutante `uimad4a4-immediate-multiplier` troca exatamente 0x424 por 0x824 e
+  pertence à seleção que inclui o teste corrigido
+  (`tools/native-shader-harness/ir_mutants.py:19-23,49-52`). Portanto a asserção é
+  sensível à troca, por dedução direta do caso. A mensagem do commit relata o kill;
+  não executei nem reproduzi a mutação nesta revisão. Os totais de 14 mutantes no
+  relato S5.1 ainda citam o nome/expectativa antigos e não são uma rodada nova
+  independente comprovada pela leitura desta correção.
+- **[D] A reserva é independente do erro aritmético.** Comparando a produção de
+  `17f8e3f` com `26fa6b2`, só mudou o destino do lowering de 0x4a4. Não mudaram
+  PrepareRegisterPressure, os quartets de sombra, uses_uniform_bank, register_limit,
+  arredondamento de spills nem o wrapper de retry. A reserva continua coerente por
+  leitura sob as condições já descritas na seção 3, sem outro defeito demonstrado
+  neste delta; B2 é a pendência concreta de cobertura, não consequência da fórmula
+  errada. A ausência de suporte de shadow para 0x810 continua uma recusa explícita
+  preexistente, não fica corrigida pela mudança do imediato ou da fronteira.
+
+**Verificação:** somente leitura da correção, relato fixo, tabela, forma vetorial,
+IR/teste/mutante e comparação da reserva adjacente. A suspeita de scratch/alias ao
+materializar o imediato e a possibilidade de a correção ocultar alteração na reserva
+motivaram conferir multiply_low e os campos preservados; sem novo [B]. Nenhum build,
+harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta externa.
+Diff check documental limpo. Sem confirmação visual do conserto ou nova validação
+ampla; gates Windows do S5 e B2 continuam. Retorno só dos deltas ainda pendentes.
