@@ -399,4 +399,4 @@ quadro máximo de 66–170 ms e 1% low de 6–15 FPS em todas as janelas depois 
 - `IGeneralService` (nifm) comando 101 sem handler aos 10,25 s (`service.cpp:102`); o jogo seguiu. Fica anotado.
 - O `Userspace PANIC` do fim é do encerramento (`ForceStop` aos 73,52 s), como nos outros jogos.
 - O filtro `Kernel_SVC:Trace` continua no `log_filter` e é recusado: tirar, ou trocar por `Kernel.SVC:Trace`.
-- Nada sobre os serviços de áudio novos com comando desconhecido; se o áudio tocou, o usuário confirma.
+- Nada sobre os serviços de áudio novos com comando desconhecido; **o áudio toca** (confirmado pelo usuário).

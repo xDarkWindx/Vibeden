@@ -276,3 +276,11 @@ por shader).
   sendo apagado (olhar `dropped by write`). Derrubaria a conclusão: um log com `remembered` na casa de milhares.
 - **Não compila na nuvem como unidade:** `shader_cache.cpp` só tem sintaxe verificada (`fmt` 9 acusa só `logging.h:92`);
   `kepler_compute.cpp`, `vk_*` não foram tocados.
+
+### S4.2 Decisão do planejador (2026-11-08)
+
+Aceito o achado de S4.1: a rejeição já é guardada (`ThrowIfRejected`), então S4 como pedido não tem o que fazer; os
+contadores novos ficam (só caminho lento). Não vale rodar o pai do S3 só para ver `remembered`: o próximo build traz
+S3 e decide pelo efeito. Se as congeladas sumirem e não houver rejeição, S4 fecha como já atendido. Se continuarem com
+S3, o suspeito passa a ser outro (o `FlushWork`/`FlushCaching` por dispatch rejeitado de S4.1 só vale se ainda houver
+rejeição), e investiga-se a partir do log novo.
