@@ -9,7 +9,26 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: rascunho A3+A4**, `44b3cf7`, base pedida `38bc4f2`; durante a redação,
+- **Última entrega: investigação 7.5 anterior ao fechamento**, `d5fa82f`, base investigada `f4672da`;
+  antes de publicar, preservado o avanço remoto até `7f0ea51` por rebase dos dois commits locais. **Só documentação, classe contrato; não é desenho fechado.**
+  `gpu-contract-inventory.md` **7.5.3** responde Q1–Q4/B1/B2 com arquivo:linha, fronteiras,
+  transições/consumidores e graus de evidência; propõe segmentos/checkpoints por época com cap e
+  contrapressão, alternativas/custos e extração pura usada pela produção.
+  - **Verificado por leitura:** multibanco não garante ordem física; cauda e carry CPU/GPU divergem
+    na troca isolada por pausa; caminho especial não faz resolução GPU normal. Sondas aritméticas
+    temporárias confirmam offset reciclado fora da faixa copiada e defeito de índices de N em 2048.
+    Não são execução Vulkan nem teste de produção. `git diff --check` limpo; linha append-only no
+    `history/validation-log.md`. Nenhum harness, mutação, sanitizer, MSVC, shader, jogo ou A/B rodado.
+  - **Próximo passo: planejador** confere 7.5.3, escolhe mecanismo/caps/esperas e alcance dos drivers
+    e fences, e fecha o desenho; delta ao revisor pelos gatilhos de AGENTS 2 antes de implementar.
+    B1/B2 não declarados encerrados. Viabilidade da extração é proposta, sem diff implementado.
+  - **Limites:** nenhum fonte/teste/ferramenta alterado; não implementada a troca de reset;
+    A3/A4 preservados e seguem no estado abaixo. Sem validação de Qualcomm/ARM/Turnip; Vulkan só
+    lido. Teste puro compartilhado, validação real de valores/lifetime e A/B ficam para execução
+    após fechamento. Não codar pelo rascunho 7.5.1 nem pela proposta 7.5.3.
+
+
+- **Entrega anterior: rascunho A3+A4**, `44b3cf7`, base pedida `38bc4f2`; durante a redação,
   preservado por fast-forward o dev até `cf79fcb`. **Só desenho**, classe contrato, passo 1 de AGENTS 2.
   Nova seção **13 de `gpu-produced-data-plan.md`**: leitor real Step/ProcessCommands, tipos mínimos,
   pedido específico no dono atual, resultado/conclusão/lifecycle, remap e limites A/M/G/Composite;
