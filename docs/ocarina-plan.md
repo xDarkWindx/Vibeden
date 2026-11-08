@@ -388,6 +388,39 @@ caso), controle sem mutação 0 casos. Vazamento não medido.
 aparecem como `Unknown / unimplemented ... port='auddmg:u'` ou `'audsmx:u'`; com áudio se tocar; FE e Bananza
 abrindo (o `aud:u` deles não muda). Se o jogo parar no `auddmg:u` de novo, o log diz o comando.
 
+### O1c.2 Delta do B1: pai IPC fechado, filhos vivos (codador, 2026-11-08)
+
+Base `337eca9`, correção/testes `120cd5f`; revisar só B1 da seção 1 da fila e este delta de lifetime.
+**Escolha:** conservar o dreno enquanto os filhos são utilizáveis. Cada `INx2SysmixStreamSession` retém um
+`shared_ptr<SessionRequestHandler>` da sessão de usuário, obtido pelo `shared_from_this()` já disponível na base
+(`hle_ipc.h`, `SessionRequestHandler`). Fechar o handle pai não destrói a sessão/timer; abrir ou anexar o filho depois
+continua progredindo. A lista retém só `Nx2SysmixStream`, nunca o objeto IPC filho: não se forma ciclo. No último
+filho, o corpo do destrutor retira da lista e fecha output/eventos sob o mutex; depois de liberar essa trava, a
+retenção do pai é solta. O pai usa o `UnscheduleEvent` existente com espera. Não há novo timer/thread, mudança de
+intervalo ou de `aud:u`, kernel ou FE/Bananza. Se o pai continua aberto, destruir o último filho não encerra o timer.
+
+**Teste versionado:** `tools/nx2-audio-harness/lifecycle.cpp` inclui **o header completo de produção**, sem extração
+ou cópia de seus métodos. Os colaboradores em `fakes/` substituem IPC, timing, memória, eventos e sink; a construção,
+CreateStream, OpenStream, Attach/Detach, Drain e os destrutores são reais. Cobertos filhos abertos e ainda criados ao
+fechar o pai, abrir/attach posterior pelo outro serviço, estado, evento de estado, evento de dados continuando a
+sinalizar, read index avançando de 0 para 4, output alimentado, último de dois filhos, liberação de eventos/output/
+timer/lista e teardown seguido de segunda emulação vazia. O caso de shutdown reproduz a ordem de teardown de serviços
+antes da limpeza de timing/AudioCore, sem executar `ShutdownMainProcess` real. O fake não modela concorrência de timer,
+handles do kernel, IPC do servidor ou sink host: não é validação dessas integrações.
+
+**Nuvem:** `ASAN_OPTIONS=detect_leaks=0 sh tools/nx2-audio-harness/run.sh`: ring **13 casos/56 asserções** por rodada,
+6 rodadas (`-O2`, ASan+UBSan, declarada/seeds 11/12); lifecycle **2/106** por rodada, 6 rodadas (`-O2`, ASan+UBSan,
+seeds 1/11/12). A primeira tentativa detectou no fake uma leitura vazia via memcpy com destino nulo; ajustado para
+no-op, como `Memory::WalkBlock`, e repetidas as rodadas finais. `lifecycle_mutants.py`: **3/3** por CHECK/REQUIRE,
+controle **0/2**, executor **10/10**. Cada um derrubado pelos dois casos: `child-does-not-retain-parent`,
+`timer-not-unscheduled`, `child-not-unlisted`. A versão sem retenção também falhou antes da correção, por asserção
+`owner.expired()` depois de fechar o pai. Sem falha de ferramenta contada como kill; vazamento não medido.
+
+**Windows pendente:** `nx2_audio_services.h` com tipos reais e `audio.cpp`/MSVC (nuvem compilou o header com fakes,
+não o emulador), `tests.exe "[nx2-audio]"`, Ocarina com Service_Audio, FE/Bananza abrindo. Repetir fechar pai/filhos e
+encerrar emulação com IPC/timer/sink reais; não alegada segurança de teardown concorrente pela simulação. Sem jogo/A-B
+na nuvem; gates anteriores mantidos. B2 do runner tratado separadamente abaixo.
+
 ## O0.3 Terceira rodada, com o O1c (usuário roda, planejador analisa; 2026-11-08)
 
 Build `7c6b6b5` (O1c); log avulso. **O Ocarina roda**: depois do carregamento (o primeiro relatório tem uma espera de
