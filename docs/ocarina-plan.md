@@ -144,3 +144,91 @@ gatilho do passo 0.
 
 **Validação no Windows:** build, `tests.exe`, Ocarina até onde chegar (log com estatística), uma abertura do FE e do
 Bananza (sem A/B: não é caminho quente).
+
+## O1.3 Entrega K1 (codador, 2026-11-08; base `0e1980b`)
+
+Produção `a140e7d`; testes/harness `029ca23`. Implementação disponível para o build do usuário,
+com os gates Windows abaixo ainda **não executados**. K1 continua hipótese forte do bloqueio do Ocarina;
+não se declarou boot corrigido nem validação do scheduler com o harness puro.
+
+**Passo 0, antes de editar código: ABI confirmado por fonte externa acessível.** Atmosphère, revisão
+[`6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138`](https://github.com/Atmosphere-NX/Atmosphere/tree/6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138):
+- [`svc_types_common.hpp:276`](https://github.com/Atmosphere-NX/Atmosphere/blob/6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138/libraries/libvapours/include/vapours/svc/svc_types_common.hpp#L276):
+  `ArbitrationType_WaitIfEqual64 = 3`.
+- [`svc_definition_macro.hpp:70`](https://github.com/Atmosphere-NX/Atmosphere/blob/6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138/libraries/libvapours/include/vapours/svc/svc_definition_macro.hpp#L70):
+  `HANDLER(0x34, Result, WaitForAddress, ... INPUT(int64_t, value), INPUT(int64_t, timeout_ns))`.
+- [`kern_svc_address_arbiter.cpp:95-106`](https://github.com/Atmosphere-NX/Atmosphere/blob/6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138/libraries/libmesosphere/source/svc/kern_svc_address_arbiter.cpp#L95):
+  **ambos** `WaitForAddress64` e `WaitForAddress64From32` recebem `int64_t value` e encaminham
+  `WaitForAddress(address, arb_type, value, timeout_ns)` sem recusa do tipo 3 no segundo.
+- [`svc_codegen_impl_layout.hpp`](https://github.com/Atmosphere-NX/Atmosphere/blob/6bfe5b8b26dd3fa1b5d739fda75cd501bfd23138/libraries/libvapours/include/vapours/svc/codegen/impl/svc_codegen_impl_layout.hpp):
+  `ProcedureLayout::ProcessArgument` alinha o inteiro de 8 bytes ao par, e `SvcInvocationLayout` conserva
+  os argumentos em registradores e aloca os da pilha nos primeiros registradores livres. Para esta assinatura:
+  lp64 X0 endereço, W1 tipo, X2 valor, X3 timeout; ilp32 R0 endereço, R1 tipo, R2/R3 valor baixo/alto,
+  R4/R5 timeout baixo/alto. Ambos são inteiros com sinal de 64 bits. Isso ativa a ampliação dos dois wrappers
+  já autorizada em O1.2 passo 0, sem contradizer o fechamento.
+- Corroboração independente: [libnx `svc.h`](https://github.com/switchbrew/libnx/blob/master/nx/include/switch/kernel/svc.h),
+  consultado nesta sessão: `ArbitrationType_WaitIfEqual64 = 3` com comentário
+  `Wait if the 64-bit value is equal to argument`, e
+  `Result svcWaitForAddress(void *address, u32 arb_type, s64 value, s64 timeout);`.
+
+**Mudança e escolhas locais.** Enum/validador/cadeia SVC/processo/árbitro ampliados. Helpers puros em
+`address_arbiter_contract.h` são usados pela produção para alinhamento, comparação e leitura validada;
+0/1/2 continuam usando o low word interpretado como s32, inclusive no decremento. Tipo 3 lê 8 bytes
+validados sob a trava e conserva o mesmo protocolo de espera do tipo 2. SignalToAddress não mudou.
+`virtual_address_range.h` é o laço usado por Memory, recusa volta antes de consultar páginas e evita
+incremento com volta na última página. Preserva inclusive o comportamento antigo de tamanho zero:
+base alinhada não consulta página; base desalinhada consulta a página da base. Não se fabricou leitura
+alinhada de 8 bytes cruzando página; o caso multipágina pertence ao helper de faixa.
+
+Não se executou o gerador sobre a árvore. Só definição e wrappers/protótipos correspondentes foram editados.
+Conferência por importação isolada da definição (sem chamar main): linhas pretendidas dos dois wrappers
+coincidem com as versionadas. O bug existente de `emit_lines` stringificar uma lista impediu uma comparação
+literal inicial; a conferência comparou os elementos dessa lista, sem alterar o gerador fora da assinatura.
+A dessincronia geral permanece aberta.
+
+**Ambiente.** `dev` atualizado em `0e1980b`; clone não raso. Apt recusado por falta de permissão, sem
+escalada: dependências oficiais em `/tmp/vibeden-deps` conforme lote 3: Catch2 3.7.1 amalgamado,
+Boost 1.83 (inclui unordered_flat_map), fmt 10.1.1 dos .deb Debian extraídos; Python 3 existente.
+Biblioteca Catch2 compilada O2, sem instrumentação; helpers e testes instrumentados nos builds sanitizer.
+Todos os scripts Python invocados com `python3 -I`; executor comum inalterado.
+
+**Executado na nuvem, saída 0, contagens lidas.**
+- `sh tools/address-arbiter-harness/run.sh`: O2 e ASan+UBSan, sementes 1/11/12 por build.
+  Cada rodada: **5 casos / 44 asserções** dos helpers + **2 casos / 20 asserções** dos wrappers.
+  A extração dos wrappers compila exatamente GetArg/SetArg/Convert e os dois corpos reais, com interceptação
+  apenas da chamada SVC seguinte; não compila svc.cpp inteiro nem testa scheduler/leitura real do kernel.
+- `python3 -I tools/address-arbiter-harness/mutants.py`, `range`, `wrappers`:
+  controles comuns **10/10** em cada comando, protocolo Catch2 fixed42; baseline **0/5**, **0/5**, **0/2**.
+  **8/8 mutações compiladas e derrubadas por CHECK/REQUIRE**, uma combinação por mutante:
+
+| Mutação | Caso que derrubou |
+| --- | --- |
+| Comparar low32 no tipo 3 | K1 equality includes both halves and the sign bit |
+| Alinhar tipo 3 a 4 | K1 alignment is eight bytes only for type three |
+| Legado igualdade em 64 | K1 legacy types compare signed low words |
+| Legado menor-que em 64 | K1 legacy types compare signed low words |
+| Ler faixa inválida | K1 invalid user range never reads memory |
+| Aceitar faixa com volta | K1 virtual range checks every page and rejects wrap |
+| Truncar X2 no corpo real | K1 real lp64 wrapper preserves X2 and timeout |
+| Apagar metade R3 no corpo real | K1 real ilp32 wrapper gathers value r2 r3 and timeout r4 r5 |
+
+Mutações em cópias/extratos; fonte restaurada por construção, não se reutilizou binário de compilação falha.
+Uma tentativa inicial de ligar Catch2 duplicou main (0 casos); corrigido o empacotamento em /tmp e repetida
+inteiramente a rodada. O primeiro build dos mutantes de wrapper recusou warnings preexistentes de parâmetros
+não usados em result.h; o runner usa a mesma supressão da suíte para esse teste e a rodada completa passou.
+ASan com `ASAN_OPTIONS=detect_leaks=0`; **vazamento não validado**. TSan não executado: os testes Linux deste
+item são puros e não exercitam o scheduler.
+
+**Só Windows, sem alegar execução.** `tests.exe "[k1],[k1-wrapper],[k1-kernel]"`: os dois casos de wrapper
+compilam o corpo real de svc.cpp e interceptam só o destino SVC; o caso opt-in de kernel inicializa System,
+usa os host processes/threads existentes e uma página de teste, e verifica high bits diferentes, timeout zero,
+positivo, infinito/sinal, término, alinhamento, faixa inválida e regressão do tipo 2. Esse caso ainda não foi
+compilado/executado nem teve sua sensibilidade a mutantes confirmada no Windows; não conta na cobertura medida.
+As contagens 5+2 acima não incluem esse caso. Repetir os mutantes no alvo reconstruído confirma a integração
+além do extrato. Nenhuma nova propriedade de dono/thread foi introduzida na produção.
+
+Não se compilou na nuvem: `core/memory.cpp`, `core/hle/kernel/svc.cpp`,
+`svc/svc_address_arbiter.cpp`, `k_address_arbiter.cpp`, nem os consumidores do `k_process.h` e o teste de kernel.
+Também não se compilou o resto do emulador listado no AGENTS 6. Primeira compilação completa é MSVC.
+Após build/testes: Ocarina com log/estatística, uma abertura de FE e Bananza; sem A/B por não ser caminho quente.
+Se persistir 0xF001, identificar a SVC com Kernel_SVC:Trace. Nenhum jogo rodou na nuvem.
