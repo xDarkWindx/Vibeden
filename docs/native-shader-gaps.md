@@ -183,3 +183,16 @@ asserções passam. FE, 200 s andando a partir do save, estatística ligada: **0
 relatórios de `Work outcomes`. **Limite:** o log não identifica o shader `0x19a2865000` traduzido; é ausência da
 rejeição na sessão (que passou do ponto dos ~69 s da rodada anterior), não confirmação de que esse shader rodou nem
 de que o efeito ficou correto. Efeito visual não comparado.
+
+### S2.1 Leitura para a decisão (planejador, 2026-11-08, só leitura)
+
+O backend SPIR-V **tem** incremento e decremento atômicos globais de 32 bits: `EmitGlobalAtomicInc32/Dec32`
+(`emit_spirv_atomic.cpp:448-454`) e laços CAS próprios para a semântica com volta (`spirv_emit_context.cpp:700-704`,
+`:1386-1390`). Logo o `AtomOpNotApplicable` que troca `INC`/`DEC` U32 por leitura (`atomic_operations_global_memory.cpp:115-121`)
+não é falta de suporte no backend. **Candidato** ao conserto: deixar `INC`/`DEC` U32 passarem a `ApplyIntegerAtomOp`
+(que já chama `GlobalAtomicInc/Dec`, `:44-47`), mantendo S32 rejeitado no tradutor nativo e S64/F32 como hoje.
+A conferir antes de pedir: (a) que o índice 9/10 de `GlobalAtomic32` cai nesses laços CAS e que a volta (`old >= op ? 0 :
+old + 1`; `old == 0 || old > op ? op : old - 1`) é a do Maxwell; (b) os outros backends (GLSL/GLASM) ou a recusa explícita
+neles; (c) teste no `ir_suite` (IR com `GlobalAtomicInc32`) e um caso de semântica com volta numa máquina de teste.
+Continua prioridade baixa: é uma correção geral do recompilador sem jogo que mostre o efeito; fica pronta para
+virar pedido localizado quando houver espaço.

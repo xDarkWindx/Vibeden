@@ -112,7 +112,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | T1: **fechado** (T1.9: suíte completa 772/769 + 3 `[!shouldfail]`, 0 falhas); marco vencido, `main` avançado | — | `test-suite-health.md` T1.9 |
 | G4 `[udp-local]`: servidor falso em loopback (`bbe242c`), sem confirmação no Windows | **baixa** (decisão do usuário: fora do trabalho de GPU) | `test-suite-health.md` T1.7–T1.8 |
 | Riscos sem defeito observado: `UpdatePagesCachedBatch` funde faixas sobrepostas; `registered_processes` vazio sem guarda | baixa | `test-suite-health.md` T1.1 |
-| S2: `INC`/`DEC` inteiros de `RED`/`ATOM` viram leitura no recompilador Maxwell (silencioso) | baixa até haver evidência de uso; decisão do mecanismo pendente | `native-shader-gaps.md` S2 |
+| S2: `INC`/`DEC` inteiros de `RED`/`ATOM` viram leitura no recompilador Maxwell (silencioso) | baixa; o backend SPIR-V já tem `GlobalAtomicInc/Dec32` com laço CAS: candidato e conferências em S2.1, pronto para virar pedido localizado | `native-shader-gaps.md` S2.1 |
 | Leituras de memória de dispositivo não mapeada (`device_memory_manager.inc:514`, faixas de 17 páginas parcialmente mapeadas) durante o jogo, FE e Bananza, nos dois braços do 7.7 | investigar depois; preexistente | zips `...232922`, `...235302` |
 | Bananza: depois do vídeo, o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (`native_video_decoder.cpp:728-741`, 1,36 milhão em 33 s), cada uma chama `PumpOutput`: CPU gasta numa thread de serviço, custo não medido | investigar depois (desempenho) | zip `...235302` |
 | Bananza: avisos `Native channel suspended/resumed` | **feito** em `87a0289` (16 primeiros e 1 a cada 4096, com total); só compila no Windows | zip `...235302` |
@@ -121,7 +121,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
 | Resíduo do T4.3: escritas de storage de submissões anteriores protegidas só pela marca e pelo `IsFree` | hipótese declarada | `t4-coherence-fix-plan.md` 11.5.1 |
 | `Composite` fora da thread que grava (`native_video_decoder.cpp:129`, `cdma_pusher.cpp:111`): `Flush` sem trava e `TickFrame` intercalando com a gravação. O Eglantine `23457ccf7` consertou um crash da mesma família | hipótese, a verificar por leitura; precondição de qualquer mudança no dono do scheduler | `t4-coherence-fix-plan.md` 10.5.12, `future-optimizations-plan.md` 9 |
-| Ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl` (`gpu.cpp:357-369`); a GPU é destruída antes do `Host1x` (`core.cpp:458-459`) | latente, hipótese | `frame-stats-design.md` 8.4 |
+| Ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl` (o `Composite` registrado em `gpu.cpp:435` descarta o handle); a GPU é destruída antes do `Host1x` (`core.cpp:462-463`). Leitura de 2026-11-08: serviços e núcleos param antes (`core.cpp:452-456`), então a janela parece fechada; conserto natural seria o `~Impl` desregistrar as ações | latente, hipótese | `frame-stats-design.md` 8.4 |
 | O log descarta em silêncio o que chega antes de `Log::Initialize` (`logging.cpp:427`) | localizada | `history/coder-2026-11.md` 9.3 |
 | Custo do escritor a 4 B: trocas de transformação contadas (`guard`), não medidas em tempo | medição | `history/planner-2026-11.md` 4.1 |
 | G residual: escritas menores que 4 B ou desalinhadas | declarado | `t4-coherence-fix-plan.md` 4.1 |
