@@ -405,3 +405,54 @@ deve passar); A/B contra o pai (`21c1f7b`) na próxima medição conjunta, FE co
 conferindo que não aparece "QMD history limit" no log; custo esperado desprezível (o mapa só cresce com QMDs distintos e
 o estado é 23 vezes menor; a leitura do descritor continua nos mesmos dois pontos).
 
+
+## T1.6 Revisão dos deltas T1-B1 e G3 (2026-11-08, árvore `18849a3`)
+
+**Veredito: diffs aprovados, sem [B] novo.** `cae1b51` encerra T1-B1; `99cfb8e` e `b194d47` cumprem o
+fechamento T1.4 (`21c1f7b`). `18849a3` tem relato e contagens coerentes, com as qualificações [D] abaixo.
+G3-B1/B2 foram resolvidos no código; G3-B3 foi incorporado ao plano de validação, mas **Windows/A/B ainda pendem**.
+Não é marco vencido nem liberação do `main`. Não se reabriu o restante do T1.
+
+- **[D] `cae1b51`: aprovado quanto a T1-B1.** `ir_suite.sh:37-59` gera dependências `-MMD`, inclui os `.d`, remove
+  objetos sem rastreio/fora da lista e apaga objeto/dep antes de compilar. Erro do make agora interrompe o script;
+  o runner chama esse build antes de recolher objetos (`ir_mutants.py:43-50`). Os dois cenários reais relatados em
+  T1.5 atendem aos contraexemplos de T1.3; não repeti o build completo nem os mutantes sem outra suspeita de validade.
+  A ligação continua parcial, conforme a ressalva de T1.3.
+- **[D] saída do erro preliminar no runner.** O ramo novo `ir_mutants.py:48-49` usa `sys.exit(string)`, portanto sai
+  **1**, enquanto seu docstring declara erros como **2** e o executor comum usa 2. Sondagem dirigida motivada por
+  essa leitura: executar o script via runpy com só o subprocesso inicial substituído por retorno 2 imprime
+  `EXECUTOR ERROR: the IR objects do not build; no mutation result is valid` e o processo sai **1**. Não simula a
+  compilação nem repete a sonda real do codador; confere a tradução do status pelo wrapper. Uniformizar para 2 e
+  atualizar o comentário antigo “Run ir_suite.sh once first”. **Não reabre T1-B1:** a rodada é recusada, não emite
+  conclusão válida, não liga objetos e não conta erro como kill/pass. A diferença aqui é a categoria do status
+  não zero, sem falso sucesso observado.
+- **[D] `99cfb8e`: aprovado por leitura e O2 do cabeçalho.** `native_qmd.h:55-63` recusa endereço novo no limite
+  antes do `operator[]`/leitura; conhecido segue acessível. Descriptor local nos mesmos dois pontos de leitura
+  (`:63,89`), campos e ordem das transições mantidos; sem poda e sem acesso concorrente novo. Em particular, 7/12
+  preservam loaded/completed e deferred (`:76-85`), e falha de releitura retorna antes de reinicializar o completo.
+  `kepler_compute.cpp:187-214` mantém flag de falha, texto efetivo do skipped, limites de taxa e evita dumps do
+  erro novo, como T1.4; **esse .cpp não compilou na nuvem**.
+- **[D] `b194d47`: aprovado.** O caso antigo de história longa manteve suas asserções; os cinco novos cobrem as
+  transições após completo, sinais antes da carga, releitura falha, fronteira do limite e cadeia parcial. Os quatro
+  padrões de mutante têm casamento único e correspondem às falhas previstas no fechamento. Controle 0/12 e kills
+  **3/4/1/4** do relato conferidos por leitura, não repetidos.
+- **[D] escopo do limite:** a recusa é por **requisição da cadeia**, não transação de toda a chamada Signal.
+  Um QMD anterior já pode ter despachado/liberado quando o próximo endereço é recusado. O teste com limite 1 e a
+  qualificação em T1.5 tornam isso explícito; não é perda de identidade nem mudança das transições da referência.
+  Ler comentários “before any read/state/release”, inclusive em `kepler_compute.cpp:207-208`, nesse escopo.
+- **[D] memória e evidência:** 262144 é teto de **entradas** por scheduler; 32 MiB no MSVC continua estimativa
+  conservadora, não pior caso de bytes medido/garantido pelo código. Os 59 B/entrada são medidos pelo codador na
+  libstdc++; alocador, buckets e rehash podem mudar o pico. A sonda diferencial 800000/0 é evidência relatada do
+  codador, não reproduzida nesta revisão e sem artefato versionado. Os testes persistentes continuam sendo a
+  cobertura reproduzível das invariantes. Nenhuma dessas qualificações muda o teto nem exige outro mecanismo.
+
+**Verificação independente superficial:** compilação `g++ -std=c++20 -Wall -Wextra -O2 -I src` do arquivo puro
+`src/tests/video_core/native_semaphore.cpp`, GCC 14.2.0/Catch2 3.8.1: **12 casos / 8865 asserções**, passam, sem avisos.
+Leitura de T1.4/T1.5, diff e registro; quatro padrões únicos; sonda isolada do status preliminar descrita acima.
+Não repetidos IR completo, mutantes, sanitizers ou sonda diferencial: contagens coerentes, sem suspeita concreta que
+os pedisse. `git diff --check` limpo. Sem build MSVC, jogo ou A/B na nuvem.
+
+**Windows pendente, conforme T1.4/T1.5:** build e `tests.exe "~[.]"` sem falhas além dos três `[!shouldfail]`,
+incluindo antigo SIGSEGV e história longa de QMD; `[udp-local]` explícito, mantendo a hipótese ambiental em aberto.
+A/B G3 contra **`21c1f7b`**, FE no ponto de medida com estatística ligada, resultado funcional e ausência de
+`QMD history limit` nos logs; pode entrar na próxima medição conjunta. Só depois dessas validações se decide o marco.
