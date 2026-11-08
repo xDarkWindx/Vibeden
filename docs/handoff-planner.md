@@ -33,6 +33,31 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
   `grain4` saiu (igual ao `base`); `legacy64` e `blkcmp64` usam `EDEN_POLICY`. O `vibeden.local.psd1` do usuário não muda
   sozinho.
 
+### 1.1 Plano consolidado do que falta (planejador, 2026-11-08, `dev` em `6090990`)
+
+Conferido no código: **S6 não feito** (`0x810` fora de `register_pressure.h`); **S9 só tem as famílias 1–3** (`9b00ca8`,
+`3195874`, `37381db`; `852f0f9`; `7c0f97d`) sem relato de entrega nem revisão; **O1g entregue** (`5849f24`, `1f9ee8c`,
+`c364262`), padrão `gav1`, Windows pendente; S7 bloqueado (faltam os dumps de `9657d6d`).
+
+| Ordem | Dono | Item | Critério de saída |
+| --- | --- | --- | --- |
+| 1 | usuário | Build Windows do `dev` atual: `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"`, Ocarina até o título | MSVC compila o que a nuvem não compila (O1c, O1g, K1, A3/A4); contagens batem |
+| 2 | usuário | A/B O1g (A gav1, B ffmpeg/Cpu, C ffmpeg/Gpu, `O1g.1`) no vídeo do Ocarina e do Bananza; guardar `logs -Pack` | decode ms/janela, p99, imagem; C deve cair em gav1 com o pacote atual |
+| 3 | usuário | Rodar o vídeo do Ocarina com `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` no Bananza (mesmo laço de imagem ociosa) | decide se a chave pode virar política (mudança de padrão, AGENTS 4) |
+| 4 | codador A | **S6** (`0x810`/`0x210` em `register_pressure.h`, teste no IR com a palavra do log, mutação) | log do Ocarina sem `native register shadowing mode` |
+| 5 | codador A | **S9 famílias restantes**, uma por commit, cada uma com `native-lowering-diff` antes/depois: RED F32 global + shift com sinal, UMax32 global, mínimos de warp com sinal, F2IP U8, shifts de 64 bits, CALL.REL.NOINC, USEL/UPn, UBREV/UFLO/UPOPC; relato S9.1 com os números dos 135 | N de 135 aceitos sobe; FE/Bananza/Pokopia abrem |
+| 6 | codador A | Famílias que o S8 lista fora do PR #87: IPA (50), comparação inteira estendida (23), `0x81a` (21), swizzled add (5) | vêm do Eglantine por família, mesmo critério do 5 |
+| 7 | revisor | Fila junta: O1c, S3/S4/S5 (deltas), S6, S9 (1–3 e o que vier), 7.5.11, K1/A3/A4 no build, O1g | pareceres no `review-queue` |
+| 8 | codador B | 7.5 pesado (7.5.7 + 7.5.9) só depois do revisor aceitar 7.5.11 | — |
+| 9 | planejador | **S7/metade preta:** assim que o S6 e o S9 entrarem, nova rodada; se ainda preta, pedir chave temporária que grave também programa traduzido (S7, opção 2) e o dump de `9657d6d`; ou o vídeo no build do Fritchii/Eglantine como referência (O0.12) | primeira divergência (AGENTS 8) |
+| 10 | planejador | Depois que o jogo passar do título: O2 (K2, macros >0x1000), O4 (G1 task/mesh só se o corpus mostrar; G2 warp 32; G3 clear/query) | decide pelo log, não por antecipação |
+
+**Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
+arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
+**Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
+família 4; (b) aceitar ≠ traduzir certo (lição do `0x4a4`): teste com valores que distingam operandos; (c) a metade
+preta pode ser shader traduzido errado e não rejeição: o item 9 é o que a mostra.
+
 ## 2. Leitura para continuar
 
 `AGENTS.md`; este arquivo; a linha da tarefa em `AGENTS.md` 9. Para a L4: `l4-policy-design.md` 5.14 (contrato), 5.15
