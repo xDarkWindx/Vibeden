@@ -310,7 +310,7 @@ cache de pipelines está em `Vibeden\user`: conferir se é intencional.
 **Prazo e exceção (usuário, 2026-11-08):** uma ou duas passadas, não horas. Se a adaptação própria não sair nesse prazo,
 **portar a implementação de referência integralmente** (Eglantine `78743f3`, `nx2_audio_device_manager.h` e o registro
 em `audio.cpp`), ajustando só o necessário para compilar e encaixar no `aud:u` local, com a origem citada no commit e
-no cabeçalho do arquivo. É exceção declarada à regra de não portar em bloco (AGENTS 4), só para este item; o que o
+no cabeçalho do arquivo. Cabe na exceção de porte em bloco do AGENTS 4 (serviço que não existe aqui, independente, sem tocar contrato existente); o que o
 port trouxer de suposição fica marcado no relato. A seção O1c.1 abaixo vira notas curtas no relato, não um desenho
 prévio.
 

@@ -112,7 +112,12 @@ padrão (4).
 - Comandos só em modo exato (command lists, parâmetros de macro, argumentos indiretos). Modo relaxado só para dado lido
   pela CPU do jogo, como concessão declarada.
 - Uma política seleciona um comportamento que funciona; não substitui o conserto do mecanismo.
-- Não portar commits de outros forks em bloco: cada item é lido no código, portado como mudança própria e medido. Forks
+- Por padrão, não portar commits de outros forks em bloco: cada item é lido no código, portado como mudança própria e
+  medido. **Exceção (usuário, 2026-11-08):** o porte em bloco é permitido quando as três condições valem juntas:
+  (1) portar do nosso jeito não é prioridade; (2) o bloco se acopla sem interferir na arquitetura (não muda contrato,
+  dono, thread ou padrão de nenhum caminho existente); (3) o bloco é praticamente independente (por exemplo, um serviço
+  que não existe aqui). O commit e o arquivo citam a origem (repositório e SHA), o relato diz que foi porte em bloco e
+  o que ficou como suposição da referência, e a validação de sempre vale (testes do que for puro, Windows). Forks
   de referência, só leitura: `zortos293/lichii`, `Frizti/Lichii`, `Frizti/Fritchii`, `Djihads80/eglantine`,
   `Eglantine-Community/Eglantine` (os dois últimos acrescentados em 2026-11-08: primeira consulta para serviço, SVC ou
   comportamento do Switch 2 que falte aqui)
