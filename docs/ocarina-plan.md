@@ -307,16 +307,23 @@ cache de pipelines está em `Vibeden\user`: conferir se é intencional.
   stream para o sink de saída normal. Streams são criados no `audsmx:u` e iniciados/parados pelo `auddmg:u`, com lista
   compartilhada.
 
+**Prazo e exceção (usuário, 2026-11-08):** uma ou duas passadas, não horas. Se a adaptação própria não sair nesse prazo,
+**portar a implementação de referência integralmente** (Eglantine `78743f3`, `nx2_audio_device_manager.h` e o registro
+em `audio.cpp`), ajustando só o necessário para compilar e encaixar no `aud:u` local, com a origem citada no commit e
+no cabeçalho do arquivo. É exceção declarada à regra de não portar em bloco (AGENTS 4), só para este item; o que o
+port trouxer de suposição fica marcado no relato. A seção O1c.1 abaixo vira notas curtas no relato, não um desenho
+prévio.
+
 **Pedido (codador; classe contrato: serviço visível ao jogo com eventos, timer e memória do jogo):**
-1. Ler a implementação de referência e o `aud:u` local (`INativeAudioManager`), e escrever, antes do código, uma
-   seção O1c.1 com a semântica que vai implementar (comando por comando, com o que é conhecido e o que é suposição da
-   referência, marcada como tal) e os pontos de contrato: dono e thread do timer, travas, lifetime dos streams e
-   eventos no encerramento, acesso à memória do jogo (validação de faixa, sem ler fora do anel).
+1. Ler a implementação de referência e o `aud:u` local (`INativeAudioManager`). No relato (O1c.1), notas curtas:
+   comandos implementados, o que é suposição da referência, e os pontos de contrato (thread do timer, travas,
+   lifetime de streams e eventos no encerramento, faixa da memória do jogo validada).
 2. Implementar como mudança nossa (não copiar o arquivo inteiro), substituindo o serviço vazio de `dca637e`. Comando
    não entendido fica sem handler e cai em `ReportUnimplementedFunction` (registrado com o número), nunca resposta
    inventada; suposições da referência ficam comentadas como tal.
 3. Testes do que for puro (aritmética do anel, bloco de propriedades); o resto declarado para o Windows.
-4. Se a semântica de algum comando exigir decisão de contrato que a referência não responde, parar e reportar.
+4. Parar e reportar só se o encaixe exigir mudar o `aud:u` local, o kernel ou o áudio do FE/Bananza; dúvida de
+   semântica de comando segue a referência, marcada como suposição.
 
 **Validação no Windows:** Ocarina até onde chegar (os comandos chamados aparecem no log), com áudio se tocar; FE e
 Bananza abrindo (o `aud:u` deles não pode mudar).
