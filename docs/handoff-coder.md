@@ -9,15 +9,13 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: 7.8 passo 1 (diagnóstico do dono do `Composite`)**, sobre `cf8d62c`, classe localizada;
-  relato em `gpu-contract-inventory.md` **7.8.1**. `composite_owner.h` (puro) + `gpu.cpp` (`TickWork` grava o dono,
-  `CompositeObserved` nas duas chamadas, aviso uma vez, resumo no `~Impl`) + contadores e linha no BackStats. Nada de
-  dono, ordem ou sincronização mudou.
-  - Verificado: FrameStats `-O2`/TSan/ASan+UBSan **51 casos / 4429 asserções** cada; mutantes pelo executor comum
-    (`composite-owner-mutants.sh`): controles 10/10, controle 0/6, cinco mutações derrubadas (3/3/1/1/3);
-    staging-invalidate repetido (0/12 e 1/5/2/3/5/2/2) depois de extrair `tools/common/header_mutants.py`.
-  - **Não compila na nuvem:** `gpu.cpp`, `back_thread_stats.cpp`/`.h`. Detalhes do que só o build confirma em 7.8.1.
-  - **Pendente:** revisão do diff; build Windows; cenas FE/Bananza/Pokopia com estatística ligada.
+- **Última entrega: S1 de `native-shader-gaps.md`** (`RED` 0x98e com tipo S32/F32), sobre `aa9b2ad`, classe localizada;
+  relato em **S1.1**. Codificação confirmada por Mesa NAK `sm70_encode.rs` e pela spec SM89 do nv_isa_solver (bits
+  73–75: 0 U32, 1 S32, 3 F32.FTZ.RN; mesma numeração do campo 20–22 do `RED` Maxwell). Traduz U32, S32 e F32 com ADD nos
+  dois caminhos; o resto continua rejeitado. Só `lower_to_maxwell.h` (caso `0x98e`) e testes.
+  - Verificado: `tools/native-shader-harness/run.sh` 3 casos / 59 asserções; mutantes (executor comum) 5/5 derrubados;
+    controles 10/10. O arquivo `native_shader.cpp` inteiro não compila na nuvem: `tests.exe` `[red-type]` e FE.
+  - **Pendente:** revisão do diff; `tests.exe`; FE passando pela cena dos ~70 s.
 - **Antes dela: B2 do 7.7 e descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
 
 - **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,

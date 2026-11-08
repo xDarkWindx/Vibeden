@@ -5,7 +5,7 @@ Uma rejeição de compute pula o dispatch inteiro (`kepler_compute.cpp:192,320`)
 imagem. Entra aqui cada padrão novo achado no log, com jogo, cena aproximada, palavras da instrução e contagem.
 Correção sempre como regra geral da codificação, com caso em `src/tests/video_core/native_shader.cpp`, nunca por jogo.
 
-## S1. `RED` (0x98e) com ponteiro uniforme e tipo diferente de U32 (aberto, pedido ao codador)
+## S1. `RED` (0x98e) com ponteiro uniforme e tipo diferente de U32 (implementado em `4eb543a`; falta `tests.exe` e o FE)
 
 - **Achado (verificado no log, 2026-11-08):** FE, build `738c32d`, zip `vibeden-logs-20261107-235302`, aos 68,9–70,0 s:
   `Native compute shader rejected: Native shader at 0x19a2865000, instruction 0x80: native global reduction mode
@@ -29,3 +29,42 @@ Correção sempre como regra geral da codificação, com caso em `src/tests/vide
 - **Validação no Windows:** `tests.exe` com o seletor dos casos novos; uma sessão do FE passando pela mesma cena (o
   usuário andou ~70 s depois de carregar) e conferir que a rejeição sumiu e não surgiu outra. Sem A/B (fora do caminho
   quente: tradução uma vez por shader).
+
+### S1.1 Implementação (codador, 2026-11-08; base `aa9b2ad`)
+
+- **Codificação confirmada, com duas fontes verificáveis (passo 1).**
+  - **Mesa NAK** `src/nouveau/compiler/nak/sm70_encode.rs` (`set_atom_type`, ramo SM70–SM89; é a mesma referência que
+    `lower_to_maxwell.h` cita): RED = opcode `0x98e`, tipo nos bits **73..76** (campo de 3 bits para esse ramo, 73–75):
+    U32 0, I32 1, U64 2, **F32 3**, F16v2 4, I64 5, F64 6; operação nos bits 87..90 (ADD 0, MIN 1, MAX 2, ...). O ramo
+    SM90+ (`73..77`, F32 = 9) é outro e não vale para o Switch 2 (Ampere).
+  - **kuterd/nv_isa_solver, spec SM89** (gerada fuzzando o `nvdisasm`; é SM89, não SM86/87): RED `modi 1` = bits 73–76
+    ("Modifier Group 1": `0000` U32, `0001` S32, `0010` 64, `0011` **F32.FTZ.RN**, `0100` F16x2.RN, `0101` S64, `0110` F64.RN),
+    `modi 2` = bits 77–80 (`0111` STRONG.GPU), `E` = bit 72, operação = bits 87–89.
+  - **Decodificação da palavra do log** `ff00798e 00000001 0c10e704 000fe200`: palavra 2 = `0c10e704`: bit 72 (E) = 1;
+    bits 73–76 = `0011` = **F32.FTZ.RN**; bits 77–80 = `0111` = STRONG.GPU; bits 87–89 = 0 = ADD; bit 91 = 1 (ponteiro
+    uniforme), `UR4`. Isto é, `RED.E.ADD.F32.FTZ.RN.STRONG.GPU [UR4], R1`. A mesma decodificação reproduz o `U32`
+    existente (`0c10e100`: tipo 0, STRONG.GPU, E). **Limite:** a spec é SM89; o Switch 2 é Ampere (SM87). A
+    equivalência é a do ramo SM70–SM89 do NAK e da palavra real do log, não uma medida no chip.
+  - **Maxwell:** o campo de tamanho do `RED` são os bits 20–22 (`atomic_operations_global_memory.cpp:204-213`), com
+    `AtomSize` U32 0, S32 1, U64 2, **F32 3**, F16x2 4, S64 5; F32 só faz sentido com ADD (`AtomOpNotApplicable`,
+    mesmo arquivo) e usa `FTZ`/`RN` (`f32_control`). Os números 0, 1 e 3 coincidem com os do Ampere.
+- **Mudança (`lower_to_maxwell.h`, caso `0x98e`):** lê o tipo (bits 73–75), traduz **U32, S32 e F32 com ADD** nos dois
+  caminhos (uniforme e registrador) passando o tipo ao campo 20–22 do emissor; U64, F16x2, S64, F64, o valor 7 e F32 com
+  qualquer operação que não seja ADD continuam com a rejeição explícita "native global reduction mode". O restante da
+  máscara de bits da instrução não mudou (a máscara só ignora os bits 73–75, que agora são lidos). Outros opcodes
+  não foram tocados.
+- **Casos novos** (`native_shader.cpp`, região `pure-lowering`, tag `[red-type]`): (1) a palavra do log traduzida
+  (valor R1, ponteiro copiado para R250/R251, tamanho F32, ADD, `.E`); (2) tipos 0, 1 e 3 no caminho de registrador e a
+  palavra U32 inalterada bit a bit; MAX com S32; (3) tipos 2, 4, 5, 6, 7, F32 com as operações 1–7 e EXCH, e o bit 76
+  ficam rejeitados nos dois caminhos. Os testes antigos de U32 (`:4190`, `:5361`, `:8911`, `:8954`) não foram alterados.
+- **Cloud:** `sh tools/native-shader-harness/run.sh` extrai a região para um TU próprio e compila contra o
+  `lower_to_maxwell.h` real: **3 casos / 59 asserções**, passa; contra o cabeçalho **anterior** (`HEAD` antes da
+  mudança): 2 dos 3 falham (o terceiro, de rejeição, passa nos dois, por desenho: é a regressão de segurança).
+  `sh tools/native-shader-harness/mutants.sh` (executor comum): controles do executor 10/10, controle sem mutação
+  0/3; **ignore-type 2/3, accept-any-type 1/3, f32-any-operation 1/3, uniform-path-unmasked 1/3,
+  register-path-unmasked 1/3**, todas por asserção. Compilou com `-Wall`; o cabeçalho de produção não é limpo em
+  `-Wextra -Werror` no GCC (avisos antigos, fora do escopo).
+- **Fica para o Windows:** `tests.exe` com `[red-type]` (compila o arquivo inteiro `native_shader.cpp` e roda o resto
+  dos casos nativos, que não rodam na nuvem) e uma sessão do FE pela mesma cena (~70 s depois de carregar o save):
+  a rejeição `native global reduction mode` e os `Native QMD failed` devem sumir e nenhuma outra rejeição surgir.
+  Se a imagem/efeito (provavelmente exposição automática) mudar, é efeito esperado, não medido.
