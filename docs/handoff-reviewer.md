@@ -5,31 +5,34 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisão tripla sobre `eb36db3`; pareceres em `2335f0c`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisão tripla sobre `cd25fdd`; pareceres em `144a4b8`.
 
 ## 1. Estado
 
-- **K1/O1: rascunho aceito sem [B], ainda precisa fechar.** Parecer `ocarina-plan.md` **O1.1**.
-  **[D]** confirmar fonte/ABI de 32 bits antes de fechar; incluir fonte geradora e teste do wrapper real,
-  preservar s32 nos tipos 0/1/2 e validar a leitura nova. O0.1 comprova o aborto segundo análise do planejador,
-  não a SVC causadora; log avulso não reanalisado nesta revisão. K1 continua hipótese forte para o boot.
-- **Diff A3/A4 `0bd820e`: ajustar, dois [B] juntos em `gpu-produced-data-plan.md` 13.18.**
-  **B1:** teste de despacho com engines falsas vazias não entrega os casos exigidos de macros reais Maxwell/Kepler,
-  término no lote, parâmetros entre entradas e span mutável entre consumidores. **B2:** depois da última checagem
-  de prazo, Invalidate/Read pode ultrapassar o limite e publicar Ready; sem split Wait só ocorre depois do callback.
-  Corrigir transição terminal vencida e acrescentar cobertura da receita. Retorno só desses deltas e do que tocarem.
-  **[D]** A/B FE com cmd desligado contra `489357f`, cobertura/interferência Bananza separada, época no ledger,
-  métricas de espera e limites de fakes/LSan. Sem aceite do diff ou liberação da 4.2 nesta rodada.
-- **7.5: mecanismo do delta aceito para fechamento, sem [B] novo.** Parecer inventário **7.5.6**, escolhas 7.5.5
-  sobre investigação 7.5.3. B1/B2 de 7.5.2 atendidos **no desenho** por segmentos/cursor/épocas, snapshots absolutos,
-  redução serial, cap 256/8 com aposentadoria e caminho CPU especial completo. Falta desenho fechado consolidado e
-  implementação/validação; reset da submissão continua defeito no código. **[D]** delimitação precisa da fence
-  relaxada, dois condicionais nos drivers especiais, progresso CPU/GPU sem reports, barreiras/reuso e custo físico.
-- **Verificação desta entrega:** somente leitura; suspeitas dos stubs de macros e callback após timeout motivaram
-  aprofundar consumidores reais e terminal/lifetime/join. Não constatei UAF no caminho lido; não é prova Vulkan.
-  Contagens do relato conferidas (18+10=28 casos, 29 mutantes), sem reproduzir. Nenhum build/harness/sonda/mutante/
-  sanitizer/MSVC/jogo/A/B/consulta externa. Diff check limpo; linha append-only no validation-log. Evidências completas
-  nos três pareceres, sem alterar produção, testes ou ferramentas. Pareceres prévios 13.12/7.5.2 preservados nos planos.
+- **K1/O1: diff aprovado por leitura, sem [B].** Parecer `ocarina-plan.md` **O1.4**, fechamento **O1.2**,
+  relato **O1.3**; commits `a140e7d`/`029ca23`/`e99ae16`. Conferidos transporte s64 nos dois ABIs, low s32
+  legado, leitura validada, espera/fila e faixa sem volta. **[D]** kernel fixture ainda não compilado/executado;
+  timeout positivo sozinho não prova enfileiramento. Pendem build/tests.exe e gates de boot de O1.3.
+  K1 continua hipótese forte da causa do boot, não confirmação da SVC nem de renderização correta.
+- **A3/A4: B1/B2 de 13.18 encerrados; delta aprovado por leitura, sem [B] novo.** Parecer
+  `gpu-produced-data-plan.md` **13.20**, relato **13.19**, commits `b1b304d`/`83b4aad`.
+  Corpos reais Maxwell/Kepler agora exercitam macro/continuação/span mutável; terminal recusa Ready vencido
+  sob o mutex sem mudar retenção GPU. **[D]** limites de hardware/JIT/native_context/LSan, época do ledger,
+  alcance das métricas e custo desligado continuam. Pendem build MSVC/Vulkan, tests.exe, A/B FE cmd desligado
+  contra `489357f` e Bananza opt-in para cobertura/interferência. Não libera o conserto geral da 4.2.
+- **7.5.9: ajustar antes de implementar; dois [B] juntos em `gpu-contract-inventory.md` 7.5.10.**
+  **B1:** amostra adiada pode sobrescrever Payload final posterior no mesmo endereço, que publica cedo e
+  retorna antes de marcar reescrita no mapa. **B2:** SyncOperation apenas enfileira; sem outra fence/coalescência,
+  fim de lista/idle não garantem Commit/Pop/publicação/retirada. Fechar ordem entre os caminhos e gatilho de
+  progresso independente de comando futuro. 7.5.7 + 7.5.9 ainda não liberado; nenhum código 7.5 entregue.
+  Redução serial, 256/8 e caminho CPU especial não reabertos. Identidade das amostras retidas é atendida
+  condicionalmente a B1/B2; flag final CPU não prova aposentadoria global dos streamers.
+- **Verificação desta entrega:** somente leitura dos diffs, relatos e arquitetura/código adjacente. No 7.5,
+  suspeitas de mistura cedo/adiado e de enfileiramento sem gatilho motivaram seguir callbacks, invalidação,
+  fim de lista/idle e fencing; contraexemplos deduzidos, não reproduzidos. Contagens relatadas conferidas,
+  sem executar. Nenhum build/harness/sonda executável/mutante/sanitizer/MSVC/Vulkan/jogo/A/B/consulta externa.
+  Diff check limpo; linha append-only no validation-log. Só docs mudados. Pareceres anteriores preservados
+  nos planos; estado de fechamento anterior de K1/A3/A4/7.5 acima substituído pelos pareceres novos.
 
 - **Deltas T1-B1/G3 aprovados, sem [B] novo:** `cae1b51`, `99cfb8e`, `b194d47`, relato `18849a3`.
   Parecer `test-suite-health.md` **T1.6**, `e574c9e`; fechamento **T1.4** (`21c1f7b`).
@@ -106,20 +109,21 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `ocarina-plan.md` **O1/O0.1/O1.1** para fechar K1;
-`gpu-produced-data-plan.md` **13.18**, fechamento **13.13/13.15**, relato/conferência **13.16/13.17** para o delta do diff;
-`gpu-contract-inventory.md` **7.5.6**, escolhas **7.5.5** e mecanismo **7.5.3 itens 1–6** para consolidar o fechamento.
+`AGENTS.md`; este handoff; `ocarina-plan.md` **O1.4/O1.3/O1.2** para os gates do K1;
+`gpu-produced-data-plan.md` **13.20/13.19**, deixas de **13.18** e fechamento **13.13/13.15** para A3/A4;
+`gpu-contract-inventory.md` **7.5.10**, proposta **7.5.9**, lacuna **7.5.8** e fechamento **7.5.7** para o delta.
+O mecanismo 7.5.3 itens 1–6/7.5.5 só precisa ser relido se a correção tocar nele.
 `history/validation-log.md` registra execuções e omissões. Demais itens: usar só os ponteiros do estado acima
 quando voltarem a ser tarefa; não reler/reabrir os marcos encerrados por hábito.
 
 ## 3. Próximo passo
 
-Planejador: fechar K1 após confirmar ABI/fonte verificável e tratar cada [D] de O1.1; consolidar o mecanismo
-7.5.3/7.5.5 com os limites e [D] de 7.5.6. Não implementar pelo rascunho antigo nem declarar 7.5 corrigido.
-Codador/planejador: tratar B1/B2 de 13.18; próxima revisão A3/A4 só o delta das correções e seus efeitos.
-Windows: build e cobertura real continuam pendentes; A/B FE cmd desligado contra 489357f e Bananza opt-in
-medem coisas distintas. Não pedir jogo/teste profundo só por rotina; não liberar a correção da 4.2.
-Retorno de desenho antes de codar só pelos gatilhos de AGENTS 2; 7.5 não depende de encerrar A3/A4.
+Planejador: conferir os dois [B] de 7.5.10 e fechar o delta de ordem/publicação e progresso; devolver só esse
+delta e o que tocar ao revisor antes de implementar. Não executar 7.5 pelo fechamento incompleto nem declarar
+o contador corrigido. Código K1 e delta B1/B2 A3/A4 já têm aceite estático.
+Windows: consolidar build/testes e gates descritos em O1.3/O1.4 e 13.18/13.20; A/B FE cmd desligado contra
+489357f e Bananza opt-in medem coisas distintas. Não reexecutar teste profundo por rotina. Não liberar a 4.2
+nem tratar boot do Ocarina como já demonstrado. Retorno A3/A4 só por delta novo ou evidência dos gates.
 
 ## 4. Decisões que valem para as próximas revisões
 
