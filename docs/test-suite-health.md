@@ -342,3 +342,66 @@ mudança na próxima medição conjunta, FE com estatística ligada no ponto de 
 `native-shader-gaps.md` S1), conferindo também que nenhum "QMD history limit" aparece no log.
 
 **O que derrubaria:** evidência de hardware de que a ação 2 reexecuta um QMD completo; um jogo que alcance o limite.
+
+## T1.5 Resultado do codador: T1-B1 e G3 (2026-11-08, base `21c1f7b`)
+
+### T1-B1 (`cae1b51`, localizada)
+
+`ir_suite.sh` agora gera um Makefile com `-MMD` (um cabeçalho alterado recompila seus consumidores), cada receita apaga o
+objeto antes de compilar, qualquer compilação que falha derruba o script (`make` sem `|| echo`), objetos fora da lista
+ou sem arquivo `.d` (anteriores ao rastreio) são apagados, e o `ir_mutants.py` primeiro constrói os objetos
+(`NATIVE_IR_BUILD_ONLY=1`) e se recusa a rodar se isso falhar. O link mostra o erro em vez de descartá-lo.
+**Os dois cenários da sonda do revisor, sobre a árvore real (não a sonda mínima):**
+(1) acrescentar uma linha em `frontend/ir/reg.h` → saída 0 e o consumidor `ir_emitter.cpp.o` **foi recompilado** (mtime
+mais novo); (2) acrescentar código inválido em `frontend/ir/condition.cpp` → `make` falha, saída **2**, o objeto antigo
+**foi removido** (não sobra nada para ligar), o `ir_suite.sh` completo também sai 2 e o `ir_mutants.py` termina com
+`EXECUTOR ERROR: the IR objects do not build`. Depois de restaurar os arquivos: `ir_suite.sh` 12 casos / 729
+asserções passam. Não repeti as mutações do G2 (as regras dos mutantes não mudaram; só a origem dos objetos).
+
+### G3 (`99cfb8e`, `b194d47`; contrato, desenho T1.4)
+
+**Mecanismo, como fechado:** o `descriptor` saiu de `State` (local da iteração, lido nos mesmos dois pontos e com as
+mesmas falhas); a poda foi removida; limite rígido `kMaxQmdStates` como parâmetro do construtor
+(`NativeQmdScheduler(std::size_t max_states = kDefaultMaxStates)`); endereço **novo** com o mapa cheio devolve
+`"QMD history limit"` **antes** de criar estado, ler ou liberar. `kepler_compute.cpp` registra o erro com o mesmo limite de
+log do "dispatch skipped" (32 primeiros, depois 1 a cada 1024; o texto do "skipped" ficou idêntico) e sem os dumps.
+Sem contador no BackStats; a posse dos schedulers não mudou (`macro.h:270-275`, `kepler_compute.h:257`).
+**Todas as transições ficaram idênticas** às de antes da mudança: sonda diferencial com o cabeçalho anterior como
+oráculo, 20 000 sequências de 40 chamadas aleatórias (ações 0, 1, 2, 3, 5, 7, 12, descritores com 0–2 dependências,
+dispatch, releases de soma, QMD encadeado, falhas de leitura/dispatch), 8 endereços: **800 000 chamadas, 0 diferenças**
+(retorno, leituras, despachos, releases e `Inspect` de todos os endereços após cada chamada); a mesma sonda com o
+`deferred` descartado ao receber sinal em estado completo acusa 709 419 diferenças, então ela enxerga a diferença. Foi
+uma sonda de scratch (`/tmp`), não entra no repositório.
+Nenhuma transição precisou mudar; nada a reportar com arquivo:linha.
+
+**Limite (padrão escolhido e conta).** `sizeof(State)` = **12 B** (antes, com o `descriptor` de 64 palavras, 268 B +
+chave 8 B = 276 B por entrada); `sizeof(std::pair<const u64, State>)` = **24 B**; `sizeof(NativeQmdScheduler)` = 64 B
+(libstdc++, GCC 14.2, x86-64). Medido: 262 144 entradas ocupam **14,7 MiB = 59 B por entrada** (nó de 32 B mais malloc e
+baldes). Padrão **2^18 = 262 144 endereços** por scheduler; com uma estimativa conservadora de 128 B por entrada (o nó de
+lista do MSVC é maior) são **32 MiB no pior caso por address space**. Há um scheduler por address space
+(`macro.h:272`), então o total é esse valor vezes os address spaces ativos. É um limite, não uma estimativa de uso: o
+FE usa um número muito menor de QMDs; se algum jogo chegar a ele, o log mostra "QMD history limit" (a validação abaixo
+confere que não aparece).
+
+**Testes** (`native_semaphore.cpp`, puro, roda na nuvem): o caso `Shared native QMD history survives long streams...`
+passa **sem mudar as asserções**. Novos (5): sinais 7/12 em QMD completo (`3→7→2` e `3→12→2`: 2 leituras, 1 release,
+flags 7 antes e depois, `deferred` −1/+1, `Inspect` no meio; depois uma ação 3 relê, incorpora o `deferred` e dá
+"underflow" ou espera); sinais antes da primeira carga (12, 12, depois 3 e 7 com contagem); falha de releitura na ação 3
+de um completo ("unmapped QMD", estado completo preservado, ação 2 seguinte não executa); limite com 2 entradas
+(antes e no limite: A com **release de soma** encadeia B; endereço novo recusado sem leitura/estado/release, duas vezes;
+depois: ação 2 em A não reexecuta nem soma de novo nem reencadeia; sinais e uma ação 3 deliberada em endereços
+conhecidos seguem); limite 1 (o QMD encadeado novo é recusado **depois** dos efeitos do primeiro: o aviso do desenho
+vale só para o endereço da requisição, não para a cadeia). Total do arquivo: **12 casos / 8865 asserções**, passam
+(`-O2`, `-Wall -Wextra` sem avisos). Também compilado e passando o caso de `native_gpu_characteristics.cpp`
+(`Native compute QMD*`, 11 asserções) com o construtor novo.
+**Mutantes** (`tools/qmd-harness/mutants.sh`, executor comum; controles 10/10, controle sem mutação 0/12): poda de volta
+**3/12**, ação 2 como 3 **4/12**, erro do limite depois de criar o estado **1/12**, sinal em estado completo descartado
+(o "deferred zerado" do desenho, implementado onde a mutação muda o resultado) **4/12**; todas por asserção.
+
+**Não compila na nuvem:** `kepler_compute.cpp` (o trecho de log do erro novo; a compilação do `native_qmd.h` pelo
+`macro.h` foi checada com um holder mínimo, o `std::unordered_map<u64, NativeQmdScheduler>` default-constrói).
+**Windows (G3-B3):** build MSVC e `tests.exe "~[.]"` sem falhas além dos três `[!shouldfail]` (o `native_semaphore.cpp:128`
+deve passar); A/B contra o pai (`21c1f7b`) na próxima medição conjunta, FE com estatística ligada no ponto de medida,
+conferindo que não aparece "QMD history limit" no log; custo esperado desprezível (o mapa só cresce com QMDs distintos e
+o estado é 23 vezes menor; a leitura do descritor continua nos mesmos dois pontos).
+

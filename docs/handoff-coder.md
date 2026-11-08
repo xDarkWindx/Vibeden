@@ -9,17 +9,14 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: T1 (saúde da suíte), por grupo**, sobre `71875a5`; relato e causas em `test-suite-health.md` T1.1.
-  - **G1** `0353c3f`: dublê do rasterizador sem o lote (teste velho) + casos do cached write reescritos; o SIGSEGV é
-    `registered_processes` vazio (por leitura, não reproduzido). Harness `tools/memory-tracker-harness` (31/211).
-  - **G2** `14bb338`: cinco `REQUIRE_FALSE` de merges `[merge-*]` viraram provas no IR/CFG; `ir_suite.sh` roda o
-    `native_shader.cpp` inteiro contra o frontend real na nuvem.
-  - **G3** `a6356c6`: `native_gpu_characteristics.cpp:474` corrigido (modo strict removido em `38b464b`).
-    **`native_semaphore.cpp:128` NÃO tocado: a poda de QMDs completos (`native_qmd.h:48-54`) faz um QMD reexecutar
-    (`releases` 8192→8193); é contrato, precisa de desenho.**
-  - **G4** `f7aa855`: caso de UDP de loopback escondido com `[.][udp-local]`; passa no Linux; confirmar no Windows.
-  - **Pendente:** decisão do G3; revisão; `tests.exe "~[.]"` (deve falhar só nos 3 `[!shouldfail]` + `native_semaphore.cpp:128`
-    até a decisão); `tests.exe "[udp-local]"`.
+- **Última entrega: T1-B1 e G3**, sobre `21c1f7b`; relato em `test-suite-health.md` T1.5.
+  - **T1-B1** `cae1b51`: `ir_suite.sh` com Makefile e `-MMD`, falha em compilação quebrada, `ir_mutants.py` constrói antes;
+    os dois cenários da sonda recusados/tratados.
+  - **G3** `99cfb8e` `b194d47`: `native_qmd.h` sem poda, descritor fora do estado, limite 2^18 com `"QMD history
+    limit"`; `kepler_compute.cpp` loga com limite de taxa. Todas as transições idênticas (800 000 chamadas, 0 diferenças).
+    `sizeof(State)` 12 B, 59 B/entrada medidos. `native_semaphore.cpp` 12 casos/8865; mutantes 4/4.
+  - **Não compila na nuvem:** `kepler_compute.cpp`. **Pendente:** revisão do delta; `tests.exe "~[.]"`; A/B FE contra
+    `21c1f7b` (sem "QMD history limit" no log); `tests.exe "[udp-local]"` (G4, anterior).
 - **Antes dela: B2 do 7.7 e descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
 
 - **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,
