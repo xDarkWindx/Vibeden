@@ -233,6 +233,8 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
+| Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
+| Tradução de shaders nativos | `docs/native-shader-gaps.md` |
 | Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
 
 ## 10. Handoff
