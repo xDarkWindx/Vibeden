@@ -47,7 +47,7 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
 3. **Feito (2026-11-08):** 7.7 (descritor de invalidação), 7.8 passo 1 (dono do `Composite`), S1 (`RED` F32) e T1 (suíte completa verde), todos validados e no `main` (`8c35f3f`). Pendências deles na seção 6.
-4. **A3 + A4 numa fatia (em curso desde 2026-11-08: rascunho do desenho pedido ao codador):** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
+4. **A3 + A4 numa fatia (rascunho do codador pronto em `gpu-produced-data-plan.md` 13, `44b3cf7`; próximo: revisão em rodada única, depois fechamento):** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
 
@@ -116,7 +116,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | Leituras de memória de dispositivo não mapeada (`device_memory_manager.inc:514`, faixas de 17 páginas parcialmente mapeadas) durante o jogo, FE e Bananza, nos dois braços do 7.7 | investigar depois; preexistente | zips `...232922`, `...235302` |
 | Bananza: depois do vídeo, o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (`native_video_decoder.cpp:728-741`, 1,36 milhão em 33 s), cada uma chama `PumpOutput`: CPU gasta numa thread de serviço, custo não medido | investigar depois (desempenho) | zip `...235302` |
 | Bananza: avisos `Native channel suspended/resumed` | **feito** em `87a0289` (16 primeiros e 1 a cada 4096, com total); só compila no Windows | zip `...235302` |
-| 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato; **rascunho do planejador em 7.5.1** (submissão fecha em vez de zerar, sem o reset por limite do Lichii; Q1–Q4 para o codador), para o revisor | `gpu-contract-inventory.md` 7.5–7.5.1 |
+| 7.5: contador de oclusão zerado a cada submissão | contrato; rascunho 7.5.1 revisto em 7.5.2 (B1 soma multibanco/reciclagem e limites 256/2048; B2 checkpoint CPU/GPU entre reports e WFI; Q1–Q4 podem mudar o mecanismo). **Investigação pedida ao codador antes do fechamento**, sem implementar | `gpu-contract-inventory.md` 7.5.1–7.5.2 |
 | A: download antigo sobre escrita pendente (Lichii `f06e901a`, Eglantine `fe2cd8be2`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
 | Resíduo do T4.3: escritas de storage de submissões anteriores protegidas só pela marca e pelo `IsFree` | hipótese declarada | `t4-coherence-fix-plan.md` 11.5.1 |
