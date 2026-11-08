@@ -438,3 +438,26 @@ Não se contou falha de build ou de loader como kill.
 
 **Limites:** sem sanitizer novo, suíte inteira, MSVC, emulador, jogo ou A/B (delta só de cobertura; regressão adjacente
 executada). O build e os gates Windows anteriores do S5 permanecem; nenhuma confirmação visual alegada. `tempo` intocado.
+
+### S3.2 Delta do B1: par UR62:UR63 (codador, 2026-11-08)
+
+Base `d951724`; revisar só o B1 da seção 2 da fila e o que este delta toca. O somando e o destino do `0x8a5`
+passam a mapear ambas as metades a partir do par uniforme original: UR62 é R182, UR63 é RZ. A metade alta do somando
+lê zero; a metade alta do destino é calculada em scratch R240 e descartada (mantendo o cálculo de carry, quando
+pedido). As formas vetoriais conservam o mapeamento consecutivo. Não se ampliou a aceitação de outra forma.
+
+**Valor errado anterior:** `a=0`, UR62=0, R183=`0xdeadbeef`, somando UR62:UR63 e destino UR4:UR5 produziam
+`0xdeadbeef00000000`, em vez de zero. Como destino UR62:UR63, o resultado alto sobrescrevia R183 indevidamente.
+O teste versionado `Native uniform wide immediate pairs map UR63 to zero independently of R183` executa o IR real:
+fontes UR8:UR9/UR62:UR63, destinos UR4:UR5/UR62:UR63, alias, zeros/valores distintos/overflow, R183 contaminado e
+RZ contaminado no avaliador; com e sem spills. Confere valor de ambas as saídas observáveis e fontes preservadas.
+
+**Nuvem:** `ir_suite.sh 'Native uniform wide*'`: **4 casos/3325 asserções**; regressão adjacente uniforme/escalar/
+reserva/gather: **54/20216**; `Native wide*,Native immediate wide*,Native integer multiply*`: **6/549064**;
+puro `native-shader-harness/run.sh`: **3/61**. IR `-O0`, puro `-O1`, mesma configuração local de S5.2.
+Correção/teste `f9c8d98`. `ir_mutants.py uniform-wide-source-high-consecutive uniform-wide-dest-high-consecutive`:
+**2/2** compiladas e derrubadas por asserção, cada uma só pelo caso novo; controle **0/20**, executor **10/10**.
+As mutações restauram separadamente a leitura de R183 como metade alta e a escrita consecutiva no destino.
+
+**Limites:** sem novo sanitizer, suíte inteira, MSVC, jogo ou A/B; custo no tradutor fora da execução por draw.
+Build Windows e `tests.exe "[native-shader]"` pendentes; gates visuais anteriores preservados, sem alegar cura do Ocarina.
