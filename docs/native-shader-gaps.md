@@ -87,3 +87,56 @@ embora o IR tenha `GlobalAtomicInc/Dec` (`ir_emitter.h:281-282`). O tradutor nat
 - **Decisão pendente (planejador, antes de pedir):** implementar `INC`/`DEC` com o IR existente, conferindo a semântica
   de volta ao zero do hardware contra o backend SPIR-V; ou rejeitar de forma explícita no tradutor nativo e contar
   no recompilador. Até lá, prioridade baixa: sem evidência de uso.
+
+### S1.3 Revisão localizada (revisor, 2026-11-08, árvore `c21c7bb`)
+
+**[B1] `4eb543a`: o novo aceite de S32.INC/DEC bloqueia o diff como entregue.** A guarda de
+`lower_to_maxwell.h:1372-1389` aceita tipo 1 com operações 3/4 no caminho de registrador e emite
+RED.S32.INC/DEC Maxwell. O recompilador lê exatamente tipo/op nesses campos
+(`atomic_operations_global_memory.cpp:204-213`), mas `AtomOpNotApplicable(:115-121)` retorna true
+para S32 INC/DEC; `GlobalAtomic(:183-188)` então faz LoadGlobal, sem atualizar a memória.
+Antes deste diff o tipo S32 era rejeitado. Não é suficiente alegar falta de evidência de uso:
+o diff amplia o aceite para uma combinação sem semântica atômica preservada/comprovada na cadeia.
+
+Sondagem dirigida ao ponto concreto: TU temporário gerado pelo extrator existente, mais um único
+caso selecionado `[s1-probe]` com palavras S32 de registrador e operações 3/4. Compilado contra o
+header real, GCC 14.2.0/Catch2 3.8.1: **1 caso/8 asserções**, passa e confirma que ambas traduzem
+com tipo 1 e operação 3/4. A eliminação do efeito na etapa Maxwell foi verificada por leitura,
+não execução de GPU. Não foi demonstrado qual efeito uma combinação S32.INC/DEC tem no SM87:
+as fontes abaixo são de codificação, não prova de todos os pares tipo/op em hardware.
+
+Requisito para fechar B1: não anunciar suporte novo a essas combinações sem demonstrar equivalência
+observável. Pode manter o novo subconjunto sem equivalente rejeitado ou demonstrar/corrigir a
+semântica necessária, com teste sensível. Não exige resolver todo S2 nem alterar por passagem os
+INC/DEC U32 já aceitos. O S2 legado fica **[D]** como item próprio; sua parcela nova em S32 não é
+só deixa. A ausência de shader em logs não transforma uma tradução potencialmente sem efeito em
+tradução correta. F32.ADD e os demais pares comprovados não são a causa do bloqueio.
+
+**[D1] Decodificação conferida contra as duas fontes citadas:** Mesa NAK `sm70_encode.rs`,
+`set_atom_type` ramo anterior a SM90 (`73..76`, U32=0/I32=1/F32=3), `set_atom_op` (3=Inc/4=Dec),
+OpAtom global sem destino (`0x98e`, operação `87..90`); e
+[spec RED SM89](https://kuterdinel.com/nv_isa_sm89/RED.html), Modifier Group 1 (4 bits 73–76,
+0011=F32.FTZ.RN), grupo 2 STRONG.GPU=0111, operação ADD=000. O quarto bit de tipo continua
+rejeitado pela máscara, não é confundido com um tipo de três bits. Na palavra `0c10e704`, tipo=3,
+E=1, ordem STRONG.GPU e ADD=0. Maxwell tem tamanho em 20–22 e F32 ADD com FTZ/RN
+(`atomic_operations_global_memory.cpp:26-33,68-76,204-213`). Fonte NAK consultada:
+[sm70_encode.rs](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/nouveau/compiler/nak/sm70_encode.rs).
+Mantido o limite SM89 versus SM87: não houve teste no chip nem execução do shader do log.
+
+**[D2] `27b11a5`: testes/runner aceitos por leitura no escopo coberto**, pendente adaptar a cobertura
+ao B1. O harness extrai o texto da região pura e usa o header real; não copia o lowering. Os três
+casos/59 asserções e cinco mutações relatados são coerentes, mas só conferem palavras emitidas,
+não cobrem o efeito final de S32 INC/DEC. A nova opção warnings do runner comum mantém por default
+Wall/Wextra/Werror para os outros consumidores; a lista Wall é explícita só neste harness. Build,
+classificação e seleção permanecem; `catch2_executor.py` não mudou. Sem suspeita concreta para
+repetir staging/L4 ou os harnesses relatados, conforme Quando testar.
+
+**[D3] `501be05`: relato conferido, sem outro bloqueante.** O tratamento de S2 como prioridade baixa
+não vale para a parcela nova apontada por B1. Após fechar B1, Windows: compilar arquivo completo
+`native_shader.cpp` no tests.exe, executar `[red-type]` e a seleção nativa restante prevista; FE
+na cena do log (~70 s), conferir rejeição F32 e QMD skipped e novas rejeições/imagem. Não afirmar
+exposição automática como causa provada. Sem A/B exclusivo: tradução uma vez por shader.
+
+Verificação desta revisão: fontes externas, diff, caminho downstream e a sondagem descrita. Sem
+harness completo/mutantes/sanitizers repetidos (relato coerente; dúvida isolada em INC/DEC), sem
+MSVC/jogo/A/B. `git diff --check` limpo. Nenhum fonte de produção/teste alterado nesta revisão.
