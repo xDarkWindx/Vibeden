@@ -61,6 +61,10 @@ em qualquer pacote; `externals/ffmpeg/CMakeLists.txt:184-188,269-276` só promet
 (aceitação contígua fica para depois); O1g-B1 vincula a exigência a uma definição do CMake posta só quando o pacote AV1 é
 selecionado. Prompt ao codador enviado; retorno ao revisor só desses dois deltas. Windows consolidado continua como na lista acima.
 
+**Metade preta (O0.13, 2026-11-08):** bisseção exata pelo usuário, `85d624a` inteira, `1ea4676` preta; o único efeito é aceitar o
+`0x4a4`, então os três programas do S7 rodando causam a faixa. Pedido ao usuário: os `.bin` de `user\dump` gravados pelo `85d624a`
+(nomes em O0.13). Com eles, S7 vai ao codador antes da família 4 do S9.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da

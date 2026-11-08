@@ -14,7 +14,7 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | **implementado** `3798531` `d4798f2`; notas em O1c.1; Windows pendente |
 | O1d | Congeladas periódicas: shader de compute rejeitado ~500 vezes/s | O0.3 | localizada | `native-shader-gaps.md` S3 e S4, pedidos; **hipótese derrubada em O0.6** (S4 retirada) |
 | O1e | Congeladas e decodificação AV1 do vídeo de abertura (15–26 ms/quadro com orçamento de 16,7) | O0.6 | localizada com A/B | pedido em O1e abaixo |
-| O1f | Metade de cima do vídeo preta: shader de compute ainda rejeitado (`IADD3` imediato com registrador alto) | O0.6 | localizada | `native-shader-gaps.md` S6, pedido |
+| O1f | Metade de cima do vídeo preta: shader de compute ainda rejeitado (`IADD3` imediato com registrador alto) | O0.6 | localizada | `native-shader-gaps.md` S6, pedido; **causa da metade preta isolada em O0.13** (os três programas do `0x4a4`), não o S6 |
 | O1g | Vídeo AV1 pelo FFmpeg com dav1d ou hardware, como os forks (stuttering do vídeo) | O0.12 | localizada com A/B | pedido em O1g.0 (segundo codador) |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
@@ -770,3 +770,25 @@ LSan desligado. Não se afirma ganho de tempo, nem correção da metade preta (a
    repetições; melhora da média sem cauda/imagem correta não decide padrão.
 4. Conferir cores, crominância, imagem inteira, fim/reinício do vídeo, Flush/Stop e fechamento da emulação. Preservar
    `.info`, logs e CSV em `logs -Pack`, com configuração efetiva e hash. O A/B decide o padrão; até lá permanece gav1.
+
+## O0.13 Bisseção exata da tela de título (usuário, 2026-11-08) e o que destrava o S7
+
+Capturas do usuário, mesma cena, mesma configuração (Vulkan, Fast, docked, 1x): **`85d624a` mostra a tela inteira**;
+**`1ea4676` tem a metade de cima preta**. São commits consecutivos (`git log 85d624a..1ea4676` = só `1ea4676`), e o único
+efeito de produção de `1ea4676` é **aceitar o `0x4a4`** (UIMAD uniforme com imediato `0x3c00`) em `lower_to_maxwell.h`
+(verificado no diff). Somado a O0.11 (`ccbfeed`, sem a reserva, também preto) e a `26fa6b2` (`0x4a4` → `0x424`, também
+preto): **a metade preta aparece quando os três programas `…bd700`, `…c2f00`, `…dda00` passam a rodar**, com qualquer das
+duas traduções do `0x4a4` (verificado por bisseção visual; uma rodada por braço).
+
+**Leitura (hipótese):** com os três recusados (dispatch pulado) a imagem fica certa; logo a saída deles não é necessária
+para a imagem visível e, rodando, eles **escrevem algo errado por cima** (endereço ou valor). O imediato `0x3c00` = 15.360
+tem cara de passo de linha (3840 × 4 B ou 1920 × 8 B); um passo/endereço de linha errado num passe que escreve em parte da
+imagem explicaria a faixa preta. Também possível: o `0x4a4` está certo e o erro está numa instrução depois dele, que nunca
+tinha rodado (H1 de O0.8/O0.11). Nada disso foi testado.
+
+**O que destrava o S7 (opção 1 de S7, agora disponível):** o `85d624a` recusa os três programas **no `0x4a4`** e o dump
+(`shader_environment.cpp:600-620`) grava o programa nativo inteiro. Com `dump_guest_shaders` ligado, a rodada do usuário
+nesse braço deve ter deixado em `user\dump` os arquivos `<titleid>_native_296c4bd700_rejected_at_4330.bin`,
+`..._296c4c2f00_rejected_at_2830.bin` e `..._296c4dda00_rejected_at_3ec0.bin` (bases e offsets de O0.8; confirmar pelos nomes).
+Com eles, o codador faz o S7 como pedido: tradução atual, instruções depois do ponto antigo, execução no IR com valores
+conhecidos, e comparação do `0x4a4` em `0x424`/`0x824` e com o Eglantine `78743f3` pelo `tools/native-lowering-diff`.
