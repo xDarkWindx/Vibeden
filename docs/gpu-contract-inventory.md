@@ -1121,6 +1121,51 @@ sem pool search, com stats ligados. RTX coerente não valida o ramo não coerent
 repetir alternando se necessário. Manter A2.1 constante nos braços para isolar este item; ela não
 é reaberta aqui. Não foi rodado jogo/MSVC, nem medido custo. `git diff --check` limpo.
 
+#### 7.7.8 Conferência do planejador sobre 7.7.7 (2026-11-08, árvore `7b9e5e2`)
+
+**B2: aceito, sem contestação; fechado para o codador.** Requisito em 7.7.7 B2. Mecanismo: reusar o classificador
+do executor da L4 (`tools/policy-harness/mutants.py:100-121`, relatório XML do Catch2: só `Expression success="false"`
+sem `Exception`/`FatalErrorCondition` conta como derrubada; calibração e controles em `:163-206`), extraído para um
+módulo comum ou importado, sem uma segunda implementação. Controles exigidos: o de 7.7.7 (fixture com `throw` puro
+classificada como erro do executor, saída 2), seleção vazia, sinal e status inválido; depois controle sem mutação e as
+sete mutações. As três mortes esperadas continuam conferidas pelo teste pai por asserção normal. Produção e casos não
+mudam. Classe contrato (ferramenta que pode mascarar falha).
+
+**B1: base factual confirmada; contestado como bloqueante do 7.7** (AGENTS 2: o revisor responde só este ponto;
+persistindo a divergência, o usuário decide).
+
+Confirmado por leitura: `GPU::RequestComposite` registra `Composite` como ação de syncpoint (`gpu.cpp:398-418`); a
+ação roda no registrador ou em quem incrementa, sob o guard (`host1x/syncpoint_manager.cpp:10-33,73-90`). No caso
+comum, o incremento das fences da GPU é síncrono na thread que executa o comando (`fence_manager.h:142-146`), então o
+`Composite` roda na thread da GPU. Há incrementos de guest fora dela: `cdma_pusher.cpp:111`,
+`host1x/sync_manager.cpp:43`, `native_video_decoder.cpp:129,604`.
+
+Por que não é bloqueante do 7.7:
+1. **Quando o `Composite` roda fora da thread da GPU, o pool inteiro corre, não só as refs síncronas.** O
+   `StagingBufferPool` não tem trava (nenhum mutex em `vk_staging_buffer_pool.{h,cpp}`): `TickFrame` apaga entradas e
+   libera VMA (`ReleaseLevel`) enquanto a thread da GPU faz `emplace_back` e aloca (`CreateStagingBuffer`). O mesmo
+   vale para scheduler, anéis de descritores e present (`vk_rasterizer.cpp:1225-1243`). Reter as refs síncronas
+   (deferred + `FreeDeferred`) não fecharia isso; demonstrar exclusão "em todos os chamadores" equivale a resolver o
+   dono do `Composite`.
+2. **Na mesma thread não há janela:** entre o `Finish` e a última leitura de uma ref síncrona não há `TickFrame`
+   (ele fica no fim do `Composite`, `renderer_vulkan.cpp:275`; o fallback do framebuffer, `vk_rasterizer.cpp:1313-1330`,
+   lê antes dele). `texture_cache.h:1003` é o ramo sem downloads assíncronos (OpenGL), não o do Vulkan.
+3. **É um item aberto já registrado:** `architecture-plan.md` 5.2.2, item 3 ("o caminho existe; uma corrida concreta
+   continua hipótese"), ligado ao A3, e o handoff do revisor ("`Composite`/scheduler: ownership aberto"). O 7.7 não o
+   alargou: o descritor é cópia por valor e a janela é a mesma do `mapped_span`.
+4. A própria 7.7.7 não exige reescrita do scheduler; 7.7.5 item 4 manda inventariar e diz que correção mais ampla volta
+   ao desenho.
+
+**Proposta:** aceitar `37ef65a` sem B1, com a restrição registrada na tabela de 7.7.6 (D1): lifetime das refs
+síncronas garantido só quando o `Composite` roda na thread da GPU; fora dela vale o item aberto abaixo. Abrir o item
+**Dono do `Composite`** (contrato, prioridade alta, antes de qualquer mudança de dono do scheduler e do A3): primeiro
+passo, um diagnóstico barato, uma linha Warning por sessão e um contador quando `Composite` roda numa thread diferente
+da que executa os comandos da GPU, para saber se FE, Bananza ou Pokopia passam pelo caminho (vídeo/VIC é o candidato).
+O desenho do conserto vem depois dessa evidência.
+
+O que derrubaria esta proposta: um caminho em que, com `Composite` na thread da GPU, um `TickFrame` caia entre o
+`Finish` e a última leitura de uma ref síncrona; ou uma razão para o 7.7 ser o lugar do conserto do dono.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
