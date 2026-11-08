@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "common/common_types.h"
@@ -139,6 +143,174 @@ TEST_CASE("Shared native QMD history survives long streams without losing depend
     REQUIRE(releases == 8193);
     REQUIRE(scheduler.Signal(completed, 7, read, release).empty());
     REQUIRE(releases == 8194);
+}
+
+// docs/test-suite-health.md T1.4. The scheduler keeps every QMD identity it has seen (no pruning); the descriptor is read
+// where it is used and never kept in the state; and a NEW address with the identity map full is refused before any state,
+// read or release.
+namespace {
+using QmdScheduler = Tegra::NativeQmdScheduler;
+
+struct QmdWorld {
+    std::map<QmdScheduler::Address, QmdScheduler::Descriptor> descriptors;
+    std::set<QmdScheduler::Address> unmapped;
+    std::uint32_t reads{};
+    std::vector<std::pair<QmdScheduler::Address, QmdScheduler::Word>> releases; // address, value
+    std::vector<QmdScheduler::Word> flags;                                       // the flags of each release
+
+    auto Read() {
+        return [this](QmdScheduler::Address address, auto& out) {
+            ++reads;
+            if (unmapped.contains(address)) return false;
+            out = descriptors.at(address);
+            return true;
+        };
+    }
+    auto Release() {
+        return [this](QmdScheduler::Address address, QmdScheduler::Word value, QmdScheduler::Word release_flags) {
+            releases.emplace_back(address, value);
+            flags.push_back(release_flags);
+            return true;
+        };
+    }
+    /// A QMD 3.0 with no dependencies and one release at `target` (summing when `add`).
+    static QmdScheduler::Descriptor Plain(QmdScheduler::Word target, QmdScheduler::Word payload, bool add = false) {
+        QmdScheduler::Descriptor descriptor{};
+        descriptor[18] = 0x30;
+        descriptor[24] = target;
+        descriptor[25] = 0x40800000 | (add ? 0x04000000U : 0U);
+        descriptor[26] = payload;
+        return descriptor;
+    }
+};
+
+constexpr QmdScheduler::Word Count(QmdScheduler::Word action, QmdScheduler::Word count = 1) {
+    return action | ((count - 1) << 14);
+}
+} // namespace
+
+TEST_CASE("Native QMD dependency signals on a completed QMD only move its deferred count", "[native-gpu]") {
+    for (const QmdScheduler::Word signal : {7U, 12U}) {
+        INFO("signal action " << signal);
+        QmdWorld world;
+        world.descriptors[0x10000] = QmdWorld::Plain(0x1000, 5);
+        QmdScheduler scheduler;
+        REQUIRE(scheduler.Signal(0x10000, 3, world.Read(), world.Release()).empty());
+        REQUIRE(world.reads == 2); // load, then the fetch at execution
+        REQUIRE(world.releases.size() == 1);
+        REQUIRE(scheduler.Inspect(0x10000).flags == 7);
+        // 7 subtracts and 12 adds a dependency; on a completed state both only accumulate in `deferred`.
+        REQUIRE(scheduler.Signal(0x10000, signal, world.Read(), world.Release()).empty());
+        const std::int32_t expected = signal == 7 ? -1 : 1;
+        REQUIRE(scheduler.Inspect(0x10000).deferred == expected);
+        REQUIRE(scheduler.Inspect(0x10000).flags == 7); // still loaded, scheduled and completed
+        // Action 2 neither rereads nor executes a state that is already loaded.
+        REQUIRE(scheduler.Signal(0x10000, 2, world.Read(), world.Release()).empty());
+        REQUIRE(world.reads == 2);
+        REQUIRE(world.releases.size() == 1);
+        REQUIRE(scheduler.Inspect(0x10000).deferred == expected);
+        REQUIRE(scheduler.Inspect(0x10000).flags == 7);
+        // Action 3 rereads and folds the deferred count into the dependencies.
+        const auto result = scheduler.Signal(0x10000, 3, world.Read(), world.Release());
+        REQUIRE(world.reads == 3);
+        REQUIRE(scheduler.Inspect(0x10000).deferred == 0);
+        REQUIRE(scheduler.Inspect(0x10000).dependencies == expected);
+        REQUIRE(scheduler.Inspect(0x10000).flags == 3); // loaded and scheduled, not completed
+        REQUIRE(world.releases.size() == 1);
+        if (signal == 7) {
+            REQUIRE(result == "QMD dependency underflow");
+        } else {
+            REQUIRE(result.empty()); // one dependency outstanding: it waits
+        }
+    }
+}
+
+TEST_CASE("Native QMD signals before the first load wait in deferred and fold in at the first action 3", "[native-gpu]") {
+    QmdWorld world;
+    world.descriptors[0x20000] = QmdWorld::Plain(0x1000, 5);
+    QmdScheduler scheduler;
+    REQUIRE(scheduler.Signal(0x20000, 12, world.Read(), world.Release()).empty());
+    REQUIRE(scheduler.Signal(0x20000, 12, world.Read(), world.Release()).empty());
+    REQUIRE(world.reads == 0);
+    REQUIRE(scheduler.Inspect(0x20000).deferred == 2);
+    REQUIRE(scheduler.Inspect(0x20000).flags == 0);
+    REQUIRE(scheduler.Signal(0x20000, 3, world.Read(), world.Release()).empty());
+    REQUIRE(scheduler.Inspect(0x20000).dependencies == 2);
+    REQUIRE(world.releases.empty());
+    REQUIRE(scheduler.Signal(0x20000, Count(7, 2), world.Read(), world.Release()).empty());
+    REQUIRE(world.releases.size() == 1);
+    REQUIRE(scheduler.Inspect(0x20000).flags == 7);
+}
+
+TEST_CASE("Native QMD action 3 that cannot reread a completed QMD fails and keeps it completed", "[native-gpu]") {
+    QmdWorld world;
+    world.descriptors[0x30000] = QmdWorld::Plain(0x1000, 5);
+    QmdScheduler scheduler;
+    REQUIRE(scheduler.Signal(0x30000, 3, world.Read(), world.Release()).empty());
+    REQUIRE(world.releases.size() == 1);
+    world.unmapped.insert(0x30000);
+    REQUIRE(scheduler.Signal(0x30000, 3, world.Read(), world.Release()) == "unmapped QMD");
+    REQUIRE(scheduler.Inspect(0x30000).flags == 7); // the identity survives the failed reread
+    world.unmapped.clear();
+    const std::uint32_t reads = world.reads;
+    REQUIRE(scheduler.Signal(0x30000, 2, world.Read(), world.Release()).empty());
+    REQUIRE(world.reads == reads);
+    REQUIRE(world.releases.size() == 1); // action 2 after the failure does not run it again
+}
+
+TEST_CASE("Native QMD history limit refuses new addresses before any effect and never reruns known ones", "[native-gpu]") {
+    constexpr QmdScheduler::Address a = 0x40000, b = 0x50000, c = 0x60000, d = 0x70000;
+    QmdWorld world;
+    // A releases by SUMMING and chains B (action 3 on B); the sum is an accumulating effect.
+    world.descriptors[a] = QmdWorld::Plain(0x2000, 7, true);
+    world.descriptors[a][15] = static_cast<QmdScheduler::Word>(b >> 8);
+    world.descriptors[a][16] = 1 | (3U << 1);
+    world.descriptors[b] = QmdWorld::Plain(0x3000, 9);
+    world.descriptors[c] = QmdWorld::Plain(0x4000, 11);
+    world.descriptors[d] = QmdWorld::Plain(0x5000, 13);
+    QmdScheduler scheduler(2);
+    // Before the limit: A is accepted (1 identity) and its chained B too (2 identities = the limit).
+    REQUIRE(scheduler.Signal(a, 3, world.Read(), world.Release()).empty());
+    REQUIRE(world.releases.size() == 2);
+    REQUIRE(world.flags[0] & (1U << 26)); // A's release is a sum
+    REQUIRE(scheduler.Inspect(a).flags == 7);
+    REQUIRE(scheduler.Inspect(b).flags == 7);
+    // At the limit: a NEW address is refused with nothing read, created or released ...
+    const std::uint32_t reads = world.reads;
+    REQUIRE(scheduler.Signal(c, 3, world.Read(), world.Release()) == "QMD history limit");
+    REQUIRE(world.reads == reads);
+    REQUIRE(world.releases.size() == 2);
+    REQUIRE(scheduler.Inspect(c).flags == 0);
+    // ... and again: the refusal must not have created the identity.
+    REQUIRE(scheduler.Signal(c, 3, world.Read(), world.Release()) == "QMD history limit");
+    REQUIRE(scheduler.Signal(d, 12, world.Read(), world.Release()) == "QMD history limit");
+    REQUIRE(scheduler.Inspect(d).deferred == 0);
+    // After the limit: known addresses keep their identity: action 2 does not rerun A (no second sum, no second chain).
+    REQUIRE(scheduler.Signal(a, 2, world.Read(), world.Release()).empty());
+    REQUIRE(world.reads == reads);
+    REQUIRE(world.releases.size() == 2);
+    // They still take dependency signals and a deliberate action 3.
+    REQUIRE(scheduler.Signal(a, 12, world.Read(), world.Release()).empty());
+    REQUIRE(scheduler.Inspect(a).deferred == 1);
+    // A deliberate action 3 on a known address still reloads and runs it again (that is the instruction, not history loss).
+    REQUIRE(scheduler.Signal(b, 3, world.Read(), world.Release()).empty());
+    REQUIRE(world.releases.size() == 3);
+    REQUIRE(world.releases.back().second == 9);
+}
+
+TEST_CASE("Native QMD history limit refuses a chained new QMD after the first one's effects", "[native-gpu]") {
+    constexpr QmdScheduler::Address a = 0x40000, b = 0x50000;
+    QmdWorld world;
+    world.descriptors[a] = QmdWorld::Plain(0x2000, 7);
+    world.descriptors[a][15] = static_cast<QmdScheduler::Word>(b >> 8);
+    world.descriptors[a][16] = 1 | (3U << 1);
+    world.descriptors[b] = QmdWorld::Plain(0x3000, 9);
+    QmdScheduler scheduler(1);
+    // A fits; its chained B is new with the map full: A's own release already happened, B's did not.
+    REQUIRE(scheduler.Signal(a, 3, world.Read(), world.Release()) == "QMD history limit");
+    REQUIRE(world.releases.size() == 1);
+    REQUIRE(world.releases[0].first == (QmdScheduler::Address{0x2000}));
+    REQUIRE(scheduler.Inspect(b).flags == 0);
 }
 
 TEST_CASE("Native VPRS gating checks every table without interpreting reserved control bits", "[native-gpu]") {
