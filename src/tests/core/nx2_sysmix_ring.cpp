@@ -128,7 +128,9 @@ TEST_CASE("nx2 sysmix: float is clamped, non finite is silence", "[nx2-audio]") 
 }
 
 TEST_CASE("nx2 sysmix: mono plays on both sides", "[nx2-audio]") {
-    const std::array<s16, 2> in{7, -9};
+    // The third sample is a guard: a mutant using channel 1 for mono reads it instead
+    // of walking past the input. Only the first two frames are requested below.
+    const std::array<s16, 3> in{7, -9, 1234};
     std::vector<u8> bytes(sizeof(in));
     std::memcpy(bytes.data(), in.data(), sizeof(in));
     std::vector<s16> out;
@@ -164,6 +166,7 @@ TEST_CASE("nx2 sysmix: the device property block carries what the sdk reads", "[
 TEST_CASE("nx2 sysmix: a name longer than the field keeps its terminator", "[nx2-audio]") {
     const std::vector<u8> name(0x180, 'x');
     std::array<u8, N::PropertyBlockSize> block;
+    block.fill(0xAA); // Removing the builder's clear must expose known bytes, never indeterminate data.
     N::BuildDeviceProperties(Bytes(name), block);
     REQUIRE(block[N::NameSize - 1] == 0);
     REQUIRE(block[N::NameSize - 2] == 'x');
