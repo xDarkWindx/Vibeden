@@ -5,7 +5,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após responder só à contestação B1 sobre `7f0b023`; parecer em `5fcd9bc`.
+- Papel: revisor. Atualizado em 2026-11-07 após aprovar só o delta B2 sobre `3165974`; parecer em `197f981`.
 
 ## 1. Estado
 
@@ -15,8 +15,11 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
   Não achei janela TickFrame entre Finish e última leitura nessa condição. Os callbacks fora dela
   continuam [D] no item “Dono do Composite”, diagnóstico primeiro, conforme 7.7.8; risco preexistente,
   sem ampliação pelo descritor. Não é garantia global nem conserto do dono; B1 original preservado como retirado.
-  **[B2] `33528b6`:** executor aceita exceção inesperada como kill; fixture com throw puro fez o script
-  original concluir sete kills/saída 0. **[D1] `3d11fe6`:** relato/contagens conferidos; restrição de lifetime resolvida documentalmente em 7.7.9. Demais pontos do descritor fiéis por leitura; sem reabrir mecanismo fora de AGENTS 2.
+  **[B2] Encerrado** no delta `03a8162`/`d61c333` (7.7.10, `197f981`): classificador comum idêntico
+  por AST ao da L4; throw puro recusado com saída 2. Controles 10/10; L4 baseline 0/40, 35/35 mutações,
+  182 combinações e listas ordenadas idênticas ao histórico; staging controle 0/12, sete mutações por
+  asserção (1,5,2,3,5,2,2 casos). GCC 14.2.0/Catch2 3.8.1 fixed42. Sem revisão do resto de 7.7 ou B1.
+  **[D1] `3d11fe6`:** relato/contagens conferidos; restrição de lifetime resolvida documentalmente em 7.7.9. Demais pontos do descritor fiéis por leitura; sem reabrir mecanismo fora de AGENTS 2.
 - **Execução independente:** FrameStats O2/TSan/ASan+UBSan, **45/4390** em cada; mutantes reais
   sete derrubados por asserção (1,5,2,3,5,2,2 casos), controle 0/12. Windows gates em 7.7.7 [D3]:
   build, linhas FE/Pokopia e A/B contra a625ee8^; [invalidate] Windows 9 casos (12 Linux, 3 mortes POSIX).
@@ -42,7 +45,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.9 (retirada de B1), 7.7.7 (B2), 7.7.8 (encaminhamentos).
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.10 (B2 encerrado), 7.7.9 (restrição aceita), 7.7.7 [D3] (Windows).
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
@@ -50,8 +53,8 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 ## 3. Próximo passo
 
 B1 deixou de bloquear 7.7 (7.7.9). “Dono do Composite” segue item próprio, diagnóstico antes do conserto;
-sem implementar ou revisar esse diagnóstico nesta rodada. B2 mantém exatamente o veredito da 7.7.7:
-esta resposta não o examinou nem alterou. A próxima revisão respeita o escopo do delta que for entregue.
+sem implementar ou revisar esse diagnóstico nesta rodada. B2 encerrado em 7.7.10; próximo é a validação
+Windows já prevista em 7.7.7 [D3]. Nenhum gate novo; a revisão de B2 não reexaminou o resto da entrega.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
