@@ -5,7 +5,7 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 0. Cabeçalho
 
-- Papel: planejador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`, depois da revisão `637f0d8` da 5.2 e
+- Papel: planejador. Seção 2 do `AGENTS.md` revista em 2026-11-08 (rodada única; sem recomendação de modelo). Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`, depois da revisão `637f0d8` da 5.2 e
   da decisão do usuário. Ponteiros atualizados pelo revisor sobre `dfbaec8` (plano 5.20, marco L4 vencido).
 - `main` em `12c3db1` (marco do T4.3 mais as duas correções do CI Linux); o `dev` está à frente só com a L4 e docs.
 
@@ -52,7 +52,7 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    `EXTERNALLY_SYNCHRONIZED` (`vulkan_device.cpp:744`), então invalidar pela VMA na fencing também é proibido. Desenho
    em 7.7.4 (descritor de invalidação imutável na ref, `vkInvalidateMappedMemoryRanges` direto, sem busca nem throw);
    desenho aprovado com ajustes obrigatórios em **7.7.5** (revisor, sobre `dcbb939`). **Prompt ao codador enviado
-   (2026-11-08)** sobre `ba45a17`: implementar 7.7.4 com os ajustes 1–5 de 7.7.5; Sonnet 5.5, esforço high. Planejador
+   (2026-11-08)** sobre `ba45a17`: implementar 7.7.4 com os ajustes 1–5 de 7.7.5. Planejador
    conferiu a ordem de destruição (`vk_rasterizer.h`: `staging_pool` antes de `fence_manager`), a VMA v3.3.0 do
    `cpmfile.json` e `UNREACHABLE_MSG` (`common/assert.h:36`). Próximo: revisão do diff, depois build/logs/A-B Windows. `6394ceb` (A2.1) aceito por leitura (auditoria A2.3), pendente
    build/log/custo Windows. Há checks/guard desligados, sem contagem/stamps/formatação nova. Validar os itens
@@ -99,6 +99,7 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | Medir em `Release`, nos dois braços | `RelWithDebInfo` fica fora das opções do projeto (`/Ob1`, link incremental) e usa outro `sirit` | — | `src/CMakeLists.txt:139-148`, `CMakeLists.txt:235` |
 | Rumo depois da L4: base por caminho, A3/A4 juntos num consumidor real, pacote de draw na mesma thread antes de concorrência; filtro de páginas e servidor de depuração completo opcionais; HLE de macro por identidade do programa, com equivalência de efeitos | revisão `637f0d8`, premissas conferidas no código, decisão do usuário | perfil novo com o limite fora da trás; ensaio B1/B2 que mude a meta | `architecture-plan.md` 5.2 |
 | Fluxo por efeito da mudança e lotes | acordo com usuário e revisor | — | `AGENTS.md` 2 |
+| Desenho de contrato em rodada única: revisor rotula [B]/[D]; planejador fecha no doc; volta ao revisor só o delta (contestação de [B] ou mecanismo/dono/contrato/escopo novo); prompt aponta para o commit do fechamento sem repetir o doc; sem recomendação de modelo/esforço | decisão do usuário (2026-11-08); histórico: a revisão de desenho já era de uma rodada (10.5.13, 11.5.11, 5.14, 7.7.5); as passagens a mais vieram da revisão do pedido (T4.2), da conferência separada, da classe errada (7.7.1) e das rodadas de diff (L4 R1–R3) | um erro de desenho que só apareça no diff e custe mais que a rodada economizada, de forma repetida | `AGENTS.md` 2 e 10 |
 
 ## 5.1 Fatos medidos que orientam o trabalho
 

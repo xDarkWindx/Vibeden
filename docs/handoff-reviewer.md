@@ -44,9 +44,8 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 `AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.4–7.7.5 e `implementation-plan-audit.md` A2.3 para lote 3.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
-`model-selection.md` para a sugestão de modelo/esforço.
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
-Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2 (inclui sugestão de modelo/esforço por tipo de entrega).
+Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
@@ -57,6 +56,9 @@ braços; não solicitar µs/draw de BackStats desligado. L4 não é reaberta por
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
 ## 4. Decisões que valem para as próximas revisões
+
+- Desde 2026-11-08 (`AGENTS.md` 2): desenho de contrato em rodada única, achados rotulados [B]/[D], todos os
+  bloqueantes juntos; volta só o delta nos gatilhos; sem recomendação de modelo/esforço (`model-selection.md` retirado).
 
 - R1/R2/R3 encerrados; marco L4 onda 1 vencido (5.20). Validações Windows concluídas em 5.17 e
   mantidas; limites de coerência e orçamento medido continuam declarados.
