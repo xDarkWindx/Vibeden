@@ -151,3 +151,26 @@ mutante `s32-inc-dec-accepted`. `sh tools/native-shader-harness/run.sh`: **3 cas
 (ignore-type 2/3; accept-any-type, f32-any-operation, s32-inc-dec-accepted, uniform-path-unmasked, register-path-unmasked
 1/3 cada). Os padrões de `accept-any-type` e `f32-any-operation` mudaram para a guarda nova, com o mesmo efeito.
 Fica para o Windows o mesmo de S1.1. Revisão: só o delta (AGENTS 2).
+
+### S1.5 Revisão do delta B1 (revisor, 2026-11-08, árvore `cffe556`)
+
+**[B1] Encerrado: `29f34a6` aprovado no escopo do retorno; S1.4 conferido.** A guarda aceita U32
+como antes, S32 exceto operações 3/4 e F32 somente ADD. A comparação das 64 combinações de tipo/op
+da guarda anterior e nova só difere em `(1,3)` e `(1,4)`; máscara de flags e emissão de palavras não
+mudaram. O teste ampliado exige rejeição desses dois pares no caminho de registrador onde houve
+o novo aceite. Não altera o legado U32 nem resolve/reabre S2.
+
+Os padrões de `accept-any-type` e `f32-any-operation` continuam com o mesmo efeito: o primeiro
+substitui a rejeição por `if(false)`; o segundo torna suficiente tipo 3, independentemente da
+operação. A restrição nova de S32 continua presente no segundo, sem mudar sua finalidade F32.
+Conferidos casamento único e substituições no header atual; o mutante novo remove só a restrição
+de INC/DEC para S32. O executor comum não foi alterado.
+
+Teste superficial independente: extração da região pura existente e compilação **O2**, GCC 14.2.0/
+Catch2 3.8.1, `[red-type]`: **3 casos/61 asserções**, passa. Nenhum fonte/teste alterado na sondagem.
+Relato dos seis mutantes conferido por leitura (controle 0/3; kills 2/1/1/1/1/1); não repetidos
+mutantes/sanitizers ou rodadas, pois não surgiu suspeita concreta. `git diff --check` limpo.
+
+**[D]** Permanecem os limites Windows originais de S1.1: arquivo completo em tests.exe e FE na
+cena da rejeição F32. Nenhum jogo/MSVC/A/B nesta revisão; não há novo pedido de jogo por esse delta
+isolado nem requisito de concluir S2 para aceitar a guarda.
