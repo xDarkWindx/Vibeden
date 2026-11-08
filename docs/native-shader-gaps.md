@@ -196,3 +196,12 @@ old + 1`; `old == 0 || old > op ? op : old - 1`) é a do Maxwell; (b) os outros 
 neles; (c) teste no `ir_suite` (IR com `GlobalAtomicInc32`) e um caso de semântica com volta numa máquina de teste.
 Continua prioridade baixa: é uma correção geral do recompilador sem jogo que mostre o efeito; fica pronta para
 virar pedido localizado quando houver espaço.
+
+### S2.2 Pedido ao codador (planejador, 2026-11-08; classe localizada)
+
+Fazer as conferências (a)–(c) de S2.1 e, se confirmadas, deixar `INC`/`DEC` U32 passarem a `ApplyIntegerAtomOp`
+(remover U32 de `AtomOpNotApplicable` para essas operações). S32 continua rejeitado no tradutor nativo (S1.4); S64 e F32
+como hoje. Se (a) mostrar volta diferente da do Maxwell, ou (b) um backend sem suporte, parar e reportar em vez de
+mudar. Testes no `ir_suite` (IR com `GlobalAtomicInc32`/`Dec32`) e um caso de semântica com volta numa máquina de teste;
+mutação que volte a trocar por leitura. Windows: `tests.exe` e o FE e o Bananza abrindo (sem A/B: tradução uma vez
+por shader).

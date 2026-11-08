@@ -1266,6 +1266,33 @@ checagem de sintaxe Vulkan, shader, MSVC, tests.exe, jogo ou A/B. Não se compil
 kernel/core/gpu/buffer-cache vedado pelo AGENTS 6. Não há validação de vazamento deste item. O novo
 harness e a validação real permanecem pendentes junto com a implementação, até fechar o contrato.
 
+#### 7.5.9 Decisão sobre a lacuna de 7.5.8 (planejador, 2026-11-08, árvore `88f10c1`; delta ao revisor)
+
+**Conferido:** como em 7.5.8. A concessão `is_synced` (`query_cache.h:263`) vale na **configuração padrão** do usuário
+(`gpu_accuracy=Low`, comportamento de fence padrão: `!IsGPULevelHigh()`), para todo report com `IsAFence`. Nela o
+callback roda cedo pela fence coalescida (`fence_manager.h:81-95`), recusa o valor não final (`query_cache.h:273-279`)
+e o ID é liberado na hora (`:313-317`), embora o `SamplesStreamer` ainda o guarde em `pending_sync` e
+`pending_flush_queries` (`vk_query_cache.cpp:367-368`). Para amostras, isso já é hoje uma publicação perdida (o
+callback só registra o erro "not synchronized") mais um ID reutilizável ainda referenciado.
+
+**Decisão (mecanismo):** a concessão de liberação cedo vale **só para reports cujo valor é final na criação** (o
+streamer o marca `IsFinalValueSynced` no `WriteCounter`, como o Payload e o Stub). Um report de amostras (ou de outro
+contador acumulado) com `IsAFence` segue o caminho normal mesmo com fence relaxada: entra em `cached_queries` (recebe
+invalidação e reescrita), sua operação vai por `SyncOperation` (depois do Pop, na ordem do fencing) em vez da fence
+coalescida, e é desregistrado e liberado pelo `pending_unregister` como os demais. Sem flag final falsa, sem espera
+nova no produtor (a operação só roda quando o fencing chega nela), sem aumentar limites.
+
+**Efeito declarado:** muda o padrão para reports de amostras com `IsAFence` em fence relaxada: passam a ser publicados
+com o valor final, mais tarde (na ordem do fencing), em vez de não publicados. Entra no A/B do 7.5 (custo e imagem).
+Payload e demais reports finais na criação não mudam.
+
+**Testes acrescentados (7.5.8):** slot reutilizado antes do Pop (o contraexemplo `A → R1 fence → B → R2 → WFI`);
+endereço reescrito e invalidado depois da fence cedo; consumidores CPU e GPU; nenhuma publicação de absoluto sem final;
+Payload com fence relaxada continua com liberação cedo.
+
+**Pergunta ao revisor (só este delta):** restringir a concessão aos reports finais na criação, com as amostras pelo
+caminho normal, fecha a identidade, a invalidação e a aposentadoria pedidas em 7.5.8, sem [B] novo? Se sim, 7.5.7 +
+7.5.9 é o desenho fechado.
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

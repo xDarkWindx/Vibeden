@@ -36,9 +36,10 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o conserto pesado (7.5) e rodar o Ocarina
 (com o FE, os jogos que o usuário quer jogar). Concluídos antes: 7.7, 7.8 passo 1, S1, T1 (no `main`).
 
-1. **Codador, nesta ordem:** K1 (`ocarina-plan.md` O1.2, fechado); os dois [B] do A3/A4 (13.18: macros reais da
-   frente no teste; `Ready` vencido recusado); o 7.5 pesado (`gpu-contract-inventory.md` 7.5.7, fechado).
-2. **Revisor:** respondeu K1 (O1.1), A3/A4 (13.18) e 7.5 (7.5.6). Próximo: diffs do K1 e da correção do A3/A4.
+1. **Entregues (2026-11-08):** K1 (`a140e7d`, O1.3) e a correção B1/B2 do A3/A4 (`b1b304d`, 13.19). Pendentes: revisão dos
+   dois diffs e o build Windows (testes, Ocarina, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
+2. **7.5:** parado em 7.5.8 (liberação cedo de reports com fence relaxada); decisão em 7.5.9, delta ao revisor. O codador
+   retoma 7.5.7 + 7.5.9 quando o revisor aceitar. Enquanto isso, o codador faz o S2 (`native-shader-gaps.md` S2.2).
 3. **Usuário, sem esperar nada:** rodada O0 do Ocarina no build atual (zip de logs).
 4. **Codador:** K1 assim que o revisor responder e o desenho fechar (O0.1: o Ocarina aborta com `ResultInvalidEnumValue`,
    o erro do tipo 3), interrompendo o A3/A4 num ponto de commit; depois volta ao A3/A4 e então o 7.5 pesado.
