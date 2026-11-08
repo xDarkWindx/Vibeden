@@ -53,6 +53,9 @@ aprovado. Falta o delta do 7.5 (7.5.11 → 7.5.12).
 agora passam do `0x4a4`. O codador recebeu antes os bloqueantes (S5 B2 primeiro); a investigação com os programas
 gravados em `user/dump` (O0.11) vai para ele quando o usuário enviar o zip.
 
+**Ocarina, cena do jogo:** S8 (diferencial: nosso tradutor aceita 0 de 135, Eglantine 93, Fritchii 91); S9 pedido
+(pacote do PR #87 do Fritchii `c9ebb5c3`, por família). Depois, IPA e o resto do Eglantine.
+
 **Depois da fila:** S6 e O1e (codador), o 7.5 pesado quando o revisor aceitar 7.5.11, e a rodada Windows pendente do
 K1/A3/A4 (`tests ~[.]`, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
 

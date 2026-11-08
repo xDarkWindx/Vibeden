@@ -540,3 +540,34 @@ no buffer cache, além de ferramentas de captura. É o pacote focado no Ocarina,
 **Proposta revista:** começar a paridade pelo pacote do PR #87 (partes de shader, `register_pressure.h` e backend
 SPIR-V; o kernel já está feito), por ser limitado e feito para o Ocarina, medindo com a ferramenta quantos dos 135 passam
 a ser aceitos. Depois, o que ainda faltar (IPA é o maior bloco e não está no PR #87) vem do Eglantine por família.
+
+## S9. Pedido: pacote do Ocarina do PR #87 (Fritchii `c9ebb5c3`) no tradutor nativo (planejador, 2026-11-08)
+
+**Encaixe na meta 0 (`architecture-plan.md` 0):** cada forma de instrução é uma regra geral da ISA, no contrato
+responsável (o tradutor nativo), com teste próprio e efeito conhecido, e vale para todo jogo que usa a forma, nunca
+pelo nome do jogo. Para o efeito ficar conhecido e o resto protegido, cada família entra assim:
+1. **Mudança localizada:** só o caso da forma no tradutor (`lower_to_maxwell.h`, `register_pressure.h`, `program_capture.h`)
+   e, se a forma precisar, a emissão no backend SPIR-V. Nada de reestruturar o arquivo.
+2. **Efeito conhecido:** `tools/native-lowering-diff` antes e depois, no dump do Ocarina (S8), diz quantos dos 135
+   programas passam a ser aceitos e por qual motivo deixam de ser recusados; o número vai no relato. Aceitar não é
+   traduzir certo, então:
+3. **Testes que protejam o resto:** para cada família, um caso em `native_shader.cpp` com uma palavra real do dump,
+   provado no IR (valor, não só codificação) e **com valores que distinguam operandos** (lição do `0x4a4`); a rejeição que
+   continuar valendo; mutação que troque operandos ou retire o caso. `ir_suite.sh` inteiro e `native-shader-harness`
+   passando.
+
+**Escopo (do PR #87, lido no Fritchii `c9ebb5c3`):** ISETP.EX com acumulação sem estragar predicados de entrada;
+sombra de registradores altos em ALD/FADD/FMUL/FFMA; RED F32 global e deslocamento com sinal; UMax32 global; IMAD
+uniforme com imediato no somando (conferir contra o nosso `26fa6b2`); mínimos de warp com sinal; F2I negado (`-|x|`);
+F2IP U8; shifts de 64 bits (USHF/SHF.R.U64); CALL.REL.NOINC na captura; USEL com guarda UPn; UBREV/UFLO/UPOPC com todos
+os registradores uniformes. Porte das partes que faltam aqui; o que já existir fica e é citado.
+**Fora:** o kernel (`WaitIfEqual64`, já temos), as ferramentas de captura (`vk_frame_dump`, `tools/nx2`), e o ajuste no
+buffer cache (`buffer_cache.h`, contrato de memória): ler e reportar o que faz; se um shader do pacote depender dele, parar
+e reportar.
+
+**Classe:** localizada por família (o tradutor é compartilhado; a validação ampla abaixo cobre isso). Porte em bloco
+**não** se aplica (o tradutor é caminho existente de todos os jogos, AGENTS 4 condição 2): adaptar caso a caso, citando
+a origem (`c9ebb5c3`) em cada commit.
+
+**Windows:** `tests.exe "[native-shader]"`; Ocarina (título e um trecho de jogo com a chave EOS): comparar contagem de
+shaders recusados no log; FE, Bananza e Pokopia abrindo e uns segundos jogando (sem A/B: tradução uma vez por shader).
