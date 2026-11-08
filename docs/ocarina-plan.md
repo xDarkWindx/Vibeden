@@ -12,6 +12,7 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
 | O1b | Serviço `auddmg:u` vazio | o jogo para esperando `auddmg:u` (O0.2) | mecânica | `dca637e`; **substituído pelo O1c** (`d4798f2`) |
 | O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | **implementado** `3798531` `d4798f2`; notas em O1c.1; Windows pendente |
+| O1d | Congeladas periódicas: shader de compute rejeitado ~500 vezes/s | O0.3 | localizada | `native-shader-gaps.md` S3 e S4, pedidos |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -384,3 +385,18 @@ caso), controle sem mutação 0 casos. Vazamento não medido.
 (`stream N ... open`, `attach stream`, `output active`, `ListVirtualOutputDevices`) e os comandos desconhecidos, que
 aparecem como `Unknown / unimplemented ... port='auddmg:u'` ou `'audsmx:u'`; com áudio se tocar; FE e Bananza
 abrindo (o `aud:u` deles não muda). Se o jogo parar no `auddmg:u` de novo, o log diz o comando.
+
+## O0.3 Terceira rodada, com o O1c (usuário roda, planejador analisa; 2026-11-08)
+
+Build `7c6b6b5` (O1c); log avulso. **O Ocarina roda**: depois do carregamento (o primeiro relatório tem uma espera de
+7,7 s), 55–60 FPS com mediana de 16,7 ms, mas o usuário vê pequenas congeladas a cada segundo, e o FrameStats confirma:
+quadro máximo de 66–170 ms e 1% low de 6–15 FPS em todas as janelas depois de 37 s.
+
+**Achados:**
+- **Shader de compute rejeitado ~500 vezes por segundo:** `0x8a5` não traduzido, 26.624 rejeições e dispatches pulados
+  (`native-shader-gaps.md` S3). A repetição por dispatch é a hipótese forte para as congeladas (S4). Um efeito também
+  some (o dispatch é pulado).
+- `IGeneralService` (nifm) comando 101 sem handler aos 10,25 s (`service.cpp:102`); o jogo seguiu. Fica anotado.
+- O `Userspace PANIC` do fim é do encerramento (`ForceStop` aos 73,52 s), como nos outros jogos.
+- O filtro `Kernel_SVC:Trace` continua no `log_filter` e é recusado: tirar, ou trocar por `Kernel.SVC:Trace`.
+- Nada sobre os serviços de áudio novos com comando desconhecido; se o áudio tocou, o usuário confirma.

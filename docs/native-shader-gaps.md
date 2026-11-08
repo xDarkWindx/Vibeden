@@ -205,3 +205,32 @@ como hoje. Se (a) mostrar volta diferente da do Maxwell, ou (b) um backend sem s
 mudar. Testes no `ir_suite` (IR com `GlobalAtomicInc32`/`Dec32`) e um caso de semântica com volta numa máquina de teste;
 mutação que volte a trocar por leitura. Windows: `tests.exe` e o FE e o Bananza abrindo (sem A/B: tradução uma vez
 por shader).
+
+## S3. Forma uniforme `0x8a5` (`UIMAD.WIDE.U32` com imediato) rejeitada (aberto, pedido ao codador)
+
+- **Achado (verificado no log, 2026-11-08):** Ocarina, build `7c6b6b5`, log `eden_log.txt` avulso: `unsupported native
+  opcode`, sempre `0x8a5` com o imediato `0x88888889` (constante mágica de divisão por 15), em 7 shaders de compute
+  (`0x296c4bd700`, `...c2f00`, `...c7500`, `...d2d00`, `...dda00`, `...e2400`, `...f3200`); **26.624 rejeições** entre 14,7
+  e 73 s (o log só mostra as 32 primeiras e depois 1 a cada 1024), e o mesmo número de dispatches pulados.
+- **Onde (verificado):** a tabela conhece `0x8a5` (`ampere_isa_table.h:347`), mas o bloco que reescreve aritmética uniforme
+  como a forma vetorial (`lower_to_maxwell.h:305-317`) cobre `0x2a4`, `0x8a4`, `0x291`, `0x891`, `0x290`, `0x890`, `0x292`,
+  `0x892`, e não `0x8a5`. A forma vetorial `0x825` já é traduzida (`:883`).
+- **Referência (lida):** Eglantine `78743f3` e Fritchii `f66ea63` incluem `0x8a5` no mesmo bloco, mapeado para `0x825`
+  (Eglantine `lower_to_maxwell.h:325-363`), e na lista de uso do banco uniforme (`:229`). Eles também cobrem `0x896` e
+  `0x4a4` e variantes com guarda; fora do escopo deste item.
+- **Pedido (classe localizada):** acrescentar `0x8a5 → 0x825` ao bloco e à lista de uso do banco uniforme, conferindo que o
+  par de destino `URd:URd+1` mapeia para registradores consecutivos (`uniform_register`) e que o imediato vai intacto.
+  Teste em `native_shader.cpp` com a palavra do log (`060478a5 88888889 0f8e003f 002fc600`), provado no IR (o par alto e
+  baixo do produto mais o somando), mais a rejeição que continuar valendo; mutação que troque o mapeamento. Harness:
+  `ir_suite.sh` e os mutantes de IR.
+
+## S4. Rejeição de shader nativo repetida a cada dispatch (aberto, pedido ao codador)
+
+- **Achado:** as 26.624 rejeições de S3 são ~500 por segundo do **mesmo** punhado de shaders. Cada uma passa por
+  `rasterizer->DispatchCompute()` até o `Shader::Exception` (`kepler_compute.cpp:319-330`). Hipótese forte para as
+  congeladas periódicas do Ocarina (O0.3): o trabalho de traduzir e rejeitar o shader é refeito a cada dispatch.
+- **Pedido (classe localizada):** confirmar no código onde a exceção nasce (o `compute_cache` em
+  `vk_pipeline_cache.cpp:630-636` guarda a chave antes de criar o pipeline, então a repetição deve vir de antes, por
+  exemplo da montagem do `ShaderInfo`/tradução nativa) e guardar a rejeição por identidade do programa, para que um
+  shader rejeitado não seja traduzido de novo; o dispatch continua pulado e contado (nada em silêncio). Teste do que for
+  puro; Windows: o Ocarina sem S3 aplicado mostraria a diferença, mas basta conferir que as congeladas somem com S3+S4.

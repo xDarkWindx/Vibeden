@@ -42,7 +42,8 @@ Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o cons
    revisor. K1 (O1.4) e A3/A4 (13.20) aprovados no diff. O codador
    retoma 7.5.7 + 7.5.9 quando o revisor aceitar. Enquanto isso, o codador faz o S2 (`native-shader-gaps.md` S2.2).
 3. **Ocarina:** K1 validado em jogo (O0.2: passou do aborto); agora espera `auddmg:u`, registrado vazio em `dca637e`. O1c entregue
-   (`3798531`, `d4798f2`: `auddmg:u` e `audsmx:u` por adaptação própria, O1c.1); falta revisão do diff e o Ocarina no Windows.
+   (`3798531`, `d4798f2`: `auddmg:u` e `audsmx:u` por adaptação própria, O1c.1); **o Ocarina roda** (O0.3); congeladas
+   periódicas por shader rejeitado ~500 vezes/s: S3 (`0x8a5`) e S4 (não retraduzir rejeitado) pedidos ao codador.
 4. **Codador:** K1 assim que o revisor responder e o desenho fechar (O0.1: o Ocarina aborta com `ResultInvalidEnumValue`,
    o erro do tipo 3), interrompendo o A3/A4 num ponto de commit; depois volta ao A3/A4 e então o 7.5 pesado.
 5. Ocarina O2/O4 conforme o O0; depois a primeira fatia da pipeline (`architecture-plan.md` 5.2.2, item 4).
