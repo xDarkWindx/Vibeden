@@ -297,3 +297,48 @@ antes do conserto G3, continua esperada a falha de `native_semaphore.cpp:128` al
 Rodar `[udp-local]` separadamente e registrar o resultado/ambiente. Não se pede jogo/A/B para esses testes e ferramentas.
 G3 de produção ainda não está autorizado por este rascunho; fechamento deve incorporar os bloqueantes e os gates de
 G3-B3. Sem MSVC, jogo ou A/B nesta revisão.
+
+## T1.4 Desenho fechado do G3 (planejador, 2026-11-08, árvore `d3b6069`)
+
+Substitui o rascunho de T1.2 e incorpora G3-B1–B3 e as deixas de T1.3. A representação ficou para o fechamento (T1.3,
+resposta (b)); não volta ao revisor antes de codar. Classe contrato.
+
+**Fato que decide (verificado):** o `descriptor` guardado em `State` (`native_qmd.h:127`) nunca é usado entre chamadas:
+na carga ele é lido e usado na mesma iteração (`:58-68`) e na execução é relido antes de usar (`:84-85`). `Inspect` não o
+expõe. Sem ele, o estado é `dependencies`, `deferred` e três `bool`.
+
+**Referência (hipótese de hardware, provisória, T1.3 (a)):** a semântica sem poda. Correção do rascunho: a ação 3 relê
+e reinicializa o estado; executa só se as dependências permitirem (`:57-81`).
+
+**Mecanismo:**
+1. `descriptor` sai de `State` e vira variável local da iteração, lida nos mesmos dois pontos e com as mesmas falhas
+   ("unmapped QMD" antes de tocar o estado). **Todas as transições ficam idênticas às de hoje sem poda**: mesmo mapa,
+   mesmos campos, mesma ordem; 7/12 continuam somando em `deferred` num estado completo sem mudar `loaded/scheduled/
+   completed` (G3-B1).
+2. A poda de `:48-54` é removida. Nenhuma identidade de QMD é esquecida.
+3. Limite rígido do mapa (`kMaxQmdStates`, parâmetro do construtor com padrão fixo; o codador mede `sizeof` do nó e
+   escolhe o padrão para no máximo ~32 MiB no pior caso, e registra a conta). Um endereço **novo** com o mapa cheio faz
+   `Signal` devolver `"QMD history limit"` **antes** de criar estado, ler ou liberar qualquer coisa: erro explícito
+   antes da perda, nunca reexecução (G3-B2). Endereços já presentes seguem funcionando.
+4. Em `kepler_compute.cpp`, esse erro entra no mesmo tratamento limitado de log do "dispatch skipped" (as primeiras 32
+   e depois 1 a cada 1024) e não gera os dumps de QMD/macro por chamada. Nada de contador novo no BackStats nem leitura
+   concorrente do mapa: a posse continua a de hoje (um scheduler por address space em `macro.h:270-275`, fallback por
+   engine em `kepler_compute.h:257`).
+
+**Testes (`native_semaphore.cpp`, arquivo puro, roda na nuvem):**
+- o caso `:110-128` passa **sem mudar as asserções**;
+- transições: `3→7→2` e `3→12→2` no mesmo endereço, sem dependências e com um release: 2 leituras, 1 release, flags 7
+  antes e depois, `deferred` −1 e +1 (os valores da sonda de T1.3), `Inspect` conferido no meio; depois uma ação 3:
+  relê, incorpora o `deferred` e executa ou espera conforme as dependências;
+- sinais antes da primeira carga (7/12 e depois 3), como hoje;
+- falha de releitura na ação 3 de um completo: devolve "unmapped QMD" e o estado completo continua (uma ação 2 seguinte
+  não executa);
+- limite (construtor com limite pequeno): antes, no e depois do limite; endereço novo devolve "QMD history limit" sem
+  leitura nem release; endereço antigo completo com release **de soma** e QMD dependente, ação 2: não reexecuta;
+- mutações: poda de volta; ação 2 tratada como 3; erro do limite depois de criar o estado; `deferred` zerado ao completar.
+
+**Validação (G3-B3):** build MSVC e `tests.exe "~[.]"` sem falhas além dos três `[!shouldfail]`; A/B contra o pai da
+mudança na próxima medição conjunta, FE com estatística ligada no ponto de medida (FE usa compute nativo, ver
+`native-shader-gaps.md` S1), conferindo também que nenhum "QMD history limit" aparece no log.
+
+**O que derrubaria:** evidência de hardware de que a ação 2 reexecuta um QMD completo; um jogo que alcance o limite.
