@@ -41,6 +41,12 @@ MUTATIONS = {
 }
 
 if __name__ == "__main__":
+    # Bring the objects up to date with the current tree first (header dependencies tracked, a failing compile stops
+    # here); never link whatever happens to be on disk.
+    import subprocess
+    build = subprocess.run(["sh", str(HERE / "ir_suite.sh")], env={**os.environ, "NATIVE_IR_BUILD_ONLY": "1"})
+    if build.returncode != 0:
+        sys.exit("EXECUTOR ERROR: the IR objects do not build; no mutation result is valid")
     objects = sorted(str(p) for p in (IR / "obj").glob("*.o"))
     if not objects:
         sys.exit("no objects: run tools/native-shader-harness/ir_suite.sh first")
