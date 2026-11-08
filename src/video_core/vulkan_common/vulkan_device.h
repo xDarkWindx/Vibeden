@@ -341,6 +341,11 @@ public:
         return properties.properties.limits.minUniformBufferOffsetAlignment;
     }
 
+    /// Returns VkPhysicalDeviceLimits::nonCoherentAtomSize.
+    VkDeviceSize GetNonCoherentAtomSize() const {
+        return properties.properties.limits.nonCoherentAtomSize;
+    }
+
     /// Returns storage alignment requirement.
     VkDeviceSize GetStorageBufferAlignment() const {
         return properties.properties.limits.minStorageBufferOffsetAlignment;

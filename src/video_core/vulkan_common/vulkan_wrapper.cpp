@@ -229,6 +229,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkGetPipelineExecutablePropertiesKHR);
     X(vkGetPipelineExecutableStatisticsKHR);
     X(vkGetSemaphoreCounterValue);
+    X(vkInvalidateMappedMemoryRanges);
     X(vkMapMemory);
     X(vkQueueBindSparse);
     X(vkQueueSubmit);
@@ -535,6 +536,21 @@ void Buffer::Invalidate() const {
     if (!is_coherent) {
         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
     }
+}
+
+VideoCommon::AllocationFacts<VkDeviceMemory> Buffer::QueryAllocationFacts() const {
+    VmaAllocationInfo2 info{};
+    vmaGetAllocationInfo2(allocator, allocation, &info);
+    return {
+        .memory = info.allocationInfo.deviceMemory,
+        .offset = info.allocationInfo.offset,
+        .size = info.allocationInfo.size,
+        .block_size = info.blockSize,
+        .memory_type = info.allocationInfo.memoryType,
+        .dedicated = info.dedicatedMemory != VK_FALSE,
+        .host_visible = !mapped.empty(),
+        .coherent = is_coherent,
+    };
 }
 
 void Buffer::SetObjectNameEXT(const char* name) const {

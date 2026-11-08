@@ -86,14 +86,8 @@ void Report() {
         return count != 0 ? static_cast<double>(sum) / static_cast<double>(count) : 0.0;
     };
 
-    const u64 download_search_calls = Take(shared.download_search_calls);
-    const u64 download_search_ticks = Take(shared.download_search_ticks);
-    LOG_INFO(Render_Vulkan, "Download staging: {:.0f} non-coherent invalidations/s; pool search "
-             "{:.0f}/s, {:.1f} probes/call, {:.3f} us/call, {:.3f} us/s",
-             per_s(Take(shared.download_invalidations)), per_s(download_search_calls),
-             avg(Take(shared.download_search_probes), download_search_calls),
-             avg(download_search_ticks, download_search_calls) / ticks_per_us,
-             us_per_s(download_search_ticks));
+    LOG_INFO(Render_Vulkan, "Download staging: {:.0f} non-coherent invalidations/s",
+             per_s(Take(shared.download_invalidations)));
 
     u64 marked{};
     std::string spans;

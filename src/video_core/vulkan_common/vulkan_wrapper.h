@@ -19,6 +19,7 @@
 #include <string>
 
 #include "common/common_types.h"
+#include "video_core/staging_invalidate.h"
 #include "video_core/vulkan_common/vulkan.h"
 
 #ifdef _MSC_VER
@@ -345,6 +346,7 @@ struct DeviceDispatch : InstanceDispatch {
     PFN_vkGetPipelineExecutableStatisticsKHR vkGetPipelineExecutableStatisticsKHR{};
     PFN_vkGetQueryPoolResults vkGetQueryPoolResults{};
     PFN_vkGetSemaphoreCounterValue vkGetSemaphoreCounterValue{};
+    PFN_vkInvalidateMappedMemoryRanges vkInvalidateMappedMemoryRanges{};
     PFN_vkMapMemory vkMapMemory{};
     PFN_vkQueueBindSparse vkQueueBindSparse{};
     PFN_vkQueueSubmit vkQueueSubmit{};
@@ -824,6 +826,10 @@ public:
     MemoryLocation Location() const noexcept {
         return location;
     }
+
+    /// Allocator facts (vmaGetAllocationInfo2) for an immutable invalidation descriptor. Calls the allocator,
+    /// which is externally synchronized: only the thread that creates the buffer may call it.
+    [[nodiscard]] VideoCommon::AllocationFacts<VkDeviceMemory> QueryAllocationFacts() const;
 
 private:
     void Release() const noexcept;

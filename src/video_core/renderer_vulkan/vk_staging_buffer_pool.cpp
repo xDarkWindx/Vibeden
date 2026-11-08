@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <utility>
-#include <stdexcept>
 #include <vector>
 
 #include <fmt/ranges.h>
@@ -123,44 +122,57 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
 }
 
 VideoCommon::ListDiag::StagingState StagingBufferPool::Coherence(const StagingBufferRef& ref) {
+    using State = VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State;
     using VideoCommon::ListDiag::StagingState;
-    auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
-    const auto it = std::find_if(entries.begin(), entries.end(),
-                                 [&ref](const StagingBuffer& entry) { return entry.index == ref.index; });
-    if (it == entries.end()) {
-        return StagingState::NotFound; // not "not coherent": the caller cancels instead of reading
+    switch (ref.invalidate.state) {
+    case State::Coherent:
+        return StagingState::Coherent;
+    case State::NonCoherent:
+        return StagingState::NonCoherent;
+    case State::Absent:
+        break;
     }
-    return it->buffer.IsHostCoherent() ? StagingState::Coherent : StagingState::NonCoherent;
+    return StagingState::NotFound; // not "not coherent": the caller cancels instead of reading
 }
 
+namespace {
+/// The Vulkan side of VideoCommon::InvalidateForRead. Holds a device reference only: no pool, no allocator.
+struct InvalidateApi {
+    const Device& device;
+
+    std::int64_t InvalidateRange(VkDeviceMemory memory, u64 offset, u64 size) const {
+        const VkMappedMemoryRange range{
+            .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+            .pNext = nullptr,
+            .memory = memory,
+            .offset = offset,
+            .size = size,
+        };
+        return device.GetDispatchLoader().vkInvalidateMappedMemoryRanges(*device.GetLogical(), 1, &range);
+    }
+
+    [[noreturn]] void Fatal(const char* what, std::int64_t code) const {
+        UNREACHABLE_MSG("{} (VkResult {})", what, code);
+    }
+};
+} // namespace
+
 void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
-    namespace Stats = VideoCommon::BackStats;
-    const u64 search_start = Stats::Enabled() ? Stats::Stamp() : 0;
-    auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
-    const auto it = std::find_if(entries.begin(), entries.end(),
-                                 [&ref](const StagingBuffer& entry) { return entry.index == ref.index; });
-    if (search_start != 0) {
-        Stats::Add(Stats::shared.download_search_ticks, Stats::Stamp() - search_start);
-        Stats::Add(Stats::shared.download_search_calls, 1);
-        Stats::Add(Stats::shared.download_search_probes,
-                   static_cast<u64>(std::distance(entries.begin(), it)) + (it != entries.end()));
+    if (ref.usage == MemoryUsage::Download &&
+        !download_coherence_logged.load(std::memory_order_relaxed) &&
+        !download_coherence_logged.exchange(true, std::memory_order_relaxed)) {
+        LOG_INFO(Render_Vulkan, "download staging: host-coherent={} (memory type {})",
+                 ref.invalidate.state == VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State::Coherent
+                     ? "sim"
+                     : "não",
+                 ref.invalidate.memory_type);
     }
-    ASSERT_MSG(it != entries.end(), "Download staging allocation not found");
-    if (it == entries.end()) {
-        throw std::runtime_error("Download staging allocation not found");
+    if (ref.invalidate.state == VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State::NonCoherent &&
+        VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_invalidations, 1);
     }
-    if (ref.usage == MemoryUsage::Download) {
-        const bool coherent = it->buffer.IsHostCoherent();
-        if (!download_coherence_logged.load(std::memory_order_relaxed) &&
-            !download_coherence_logged.exchange(true, std::memory_order_relaxed)) {
-            LOG_INFO(Render_Vulkan, "download staging: host-coherent={} (memory type {})",
-                     coherent ? "sim" : "não", it->buffer.Location().memory_type);
-        }
-        if (!coherent && VideoCommon::BackStats::Enabled()) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_invalidations, 1);
-        }
-    }
-    it->buffer.Invalidate(); // does nothing for coherent memory
+    InvalidateApi api{device};
+    VideoCommon::InvalidateForRead(ref.invalidate, api);
 }
 
 void StagingBufferPool::TickFrame() {
@@ -205,6 +217,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
         .usage{},
         .log2_level{},
         .index{},
+        .invalidate{},
     };
 }
 
@@ -276,6 +289,15 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         device.IsBufferDeviceAddressSupported()
             ? device.GetLogical().GetBufferDeviceAddress(*buffer)
             : VkDeviceAddress{};
+    // Built here, on the thread that owns the allocator, so readers on other threads never call it.
+    VideoCommon::InvalidateDescriptor<VkDeviceMemory> invalidate{};
+    if (usage == MemoryUsage::Download) {
+        invalidate = VideoCommon::MakeInvalidateDescriptor(buffer.QueryAllocationFacts(),
+                                                           device.GetNonCoherentAtomSize());
+        if (invalidate.state == VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State::Absent) {
+            UNREACHABLE_MSG("download staging allocation is not host visible or has inconsistent allocator facts");
+        }
+    }
     StagingBuffer& entry = GetCache(usage)[log2_size].entries.emplace_back(StagingBuffer{
         .buffer = std::move(buffer),
         .device_address = buffer_address,
@@ -285,6 +307,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         .index = unique_ids++,
         .tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick(),
         .deferred = deferred,
+        .invalidate = invalidate,
     });
     return entry.Ref();
 }

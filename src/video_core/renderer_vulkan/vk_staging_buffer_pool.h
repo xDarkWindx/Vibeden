@@ -13,6 +13,7 @@
 #include "common/common_types.h"
 
 #include "video_core/list_diag/counters.h"
+#include "video_core/staging_invalidate.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -29,6 +30,9 @@ struct StagingBufferRef {
     MemoryUsage usage;
     u32 log2_level;
     u64 index;
+    /// Immutable copy made when the buffer was created (docs/gpu-contract-inventory.md 7.7.4). Invalidating a
+    /// download reads only this, never the pool; Absent for the stream buffer and non-download refs.
+    VideoCommon::InvalidateDescriptor<VkDeviceMemory> invalidate{};
 };
 
 class StagingBufferPool {
@@ -44,10 +48,13 @@ public:
 
     /// EDEN_LIST_DIAG blkcmp (docs/list-diag-design.md, 3.8.10): whether the memory behind a staging buffer is
     /// host coherent, and the invalidation that reading it after the GPU wrote it needs when it is not.
-    /// Three states (VideoCommon::ListDiag::StagingState): coherent, not coherent (the caller then invalidates), or NotFound
-    /// (no entry for the ref: nothing shows that the mapped span is valid, so the caller must not read it).
-    [[nodiscard]] VideoCommon::ListDiag::StagingState Coherence(const StagingBufferRef& ref);
-    // Requires GPU completion; coherent allocations are a no-op.
+    /// Reads the ref's descriptor, not the pool. Three states (VideoCommon::ListDiag::StagingState): coherent, not
+    /// coherent (the caller then invalidates), or NotFound (descriptor absent: nothing shows that the mapped span is
+    /// valid, so the caller must not read it).
+    [[nodiscard]] static VideoCommon::ListDiag::StagingState Coherence(const StagingBufferRef& ref);
+    /// Requires GPU completion. Thread-safe by construction: touches no pool or allocator state except the
+    /// one-shot log flag. Coherent: nothing; not coherent: vkInvalidateMappedMemoryRanges on the descriptor's range.
+    /// An absent descriptor or a failing API call is fatal (declared invariant, no recovery).
     void Invalidate(const StagingBufferRef& ref);
 
     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
@@ -71,6 +78,7 @@ private:
         u64 index;
         u64 tick = 0;
         bool deferred{};
+        VideoCommon::InvalidateDescriptor<VkDeviceMemory> invalidate{};
 
         StagingBufferRef Ref() const noexcept {
             return {
@@ -81,6 +89,7 @@ private:
                 .usage = usage,
                 .log2_level = log2_level,
                 .index = index,
+                .invalidate = invalidate,
             };
         }
     };
