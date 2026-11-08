@@ -15,6 +15,7 @@
 #include "core/hle/service/audio/final_output_recorder_manager.h"
 #include "core/hle/service/audio/final_output_recorder_manager_for_applet.h"
 #include "core/hle/service/audio/hardware_opus_decoder_manager.h"
+#include "core/hle/service/audio/nx2_audio_services.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 
@@ -104,15 +105,6 @@ public:
         // clang-format on
         RegisterHandlers(functions);
     }
-};
-
-// "auddmg:u": an audio service that Switch 2 programs open during boot (seen in the Ocarina boot log, which waited for
-// it forever because no server was registered). Its interface is not known yet, so no command is implemented: every
-// call goes through ReportUnimplementedFunction, which logs the command id. That keeps the boot from blocking on the
-// port while making each call the program actually makes visible instead of answering it with a guessed result.
-class IAudioDmgManager final : public ServiceFramework<IAudioDmgManager> {
-public:
-    explicit IAudioDmgManager(Core::System& system_) : ServiceFramework{system_, "auddmg:u"} {}
 };
 
 class IAudioInManagerForApplet final : public ServiceFramework<IAudioInManagerForApplet> {
@@ -262,7 +254,6 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("audout:u", audio_output, 30);
     server_manager->RegisterNamedService("audout:a", std::make_shared<IAudioOutManagerForApplet>(system), 30);
     server_manager->RegisterNamedService("auddev", std::make_shared<IAudioSnoopManager>(system), 30);
-    server_manager->RegisterNamedService("auddmg:u", std::make_shared<IAudioDmgManager>(system), 30);
     // Depends on audout:u and audin:u on ctor!
     server_manager->RegisterNamedService("audctl", std::make_shared<IAudioController>(system), 30);
     server_manager->RegisterNamedService("audrec:a", std::make_shared<IFinalOutputRecorderManagerForApplet>(system), 30);
@@ -273,6 +264,11 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("hwopus", std::make_shared<IHardwareOpusDecoderManager>(system), 25);
     server_manager->RegisterNamedService("aud:u",
         std::make_shared<INativeAudioManager>(system, audio_input, audio_output, audio_renderer), 30);
+    // Switch 2 sound mixer (O1c, docs/ocarina-plan.md): audsmx:u creates streams, auddmg:u starts and stops them, so
+    // both share one list that belongs to this server run.
+    auto sysmix_streams = std::make_shared<Nx2SysmixStreams>();
+    server_manager->RegisterNamedService("auddmg:u", std::make_shared<INx2AudioDeviceManagerService>(system, sysmix_streams), 30);
+    server_manager->RegisterNamedService("audsmx:u", std::make_shared<INx2AudioSoundMixerService>(system, sysmix_streams), 30);
     ServerManager::RunServer(std::move(server_manager));
 }
 

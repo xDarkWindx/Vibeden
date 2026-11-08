@@ -550,6 +550,8 @@ add_library(core STATIC
     hle/service/audio/audio.cpp
     hle/service/audio/audio.h
     hle/service/audio/errors.h
+    hle/service/audio/nx2_audio_services.h
+    hle/service/audio/nx2_sysmix_ring.h
     hle/service/audio/final_output_recorder_manager_for_applet.cpp
     hle/service/audio/final_output_recorder_manager_for_applet.h
     hle/service/audio/final_output_recorder_manager.cpp
