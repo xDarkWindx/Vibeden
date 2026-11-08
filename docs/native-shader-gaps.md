@@ -483,3 +483,37 @@ existe.** Nenhum código de produção, teste ou tradutor foi alterado.
      temporária, desligada por padrão, com destino no doc do item; AGENTS 4 e 5.7), para rodar a rodada atual.
 - **Não concluído, sem grau:** não há causa para a metade preta; H1 de O0.11 segue hipótese. Os 135 programas do zip só
   alimentariam esta investigação se um deles fosse um dos três, o que a varredura exclui.
+
+## S8. Paridade do tradutor nativo com o Eglantine no Ocarina (planejador, 2026-11-08; medido na nuvem)
+
+**Evidência:** zip `dump_zelda_ocarina.zip` do usuário (build atual, `user/dump` do Ocarina): 135 programas nativos
+recusados, quase todos gráficos (bases `0x1147…`–`0x11f3…`), mais o `0x296c8c7500` do S6. Os três shaders de vídeo do S7
+não estão nele (o dump só grava o que é recusado, e no build atual eles passam): para eles, ver S7.
+
+**Ferramenta nova:** `tools/native-lowering-diff/run.sh <dump> <src de referência>` compila o nosso
+`lower_to_maxwell.h` e o de um fork e roda os dois sobre cada programa recusado. Diz quem aceita e por que recusa;
+**aceitar não é traduzir certo** (AGENTS 8). Referência usada: Eglantine `78743f3`.
+
+**Resultado (medido, uma rodada, determinístico):** o nosso aceita **0 de 135**; o Eglantine aceita **93**. Os outros 42 o
+Eglantine recusa só com "native program has no unconditional EXIT" (provável efeito de o dump gravar uma janela do
+programa, não falta real; a conferir). Os 93 que só o Eglantine aceita, pelo nosso motivo de recusa:
+
+| Nosso motivo | Programas |
+| --- | --- |
+| `native IPA interpolation mode` | 25 (50 no total, contando os 42) |
+| `native extended integer comparison` | 23 |
+| `unsupported native opcode` (`0x81a` em 23, `0xb07` em 6, no total) | 21 |
+| `native register shadowing mode` (inclui o S6) | 8 |
+| `native swizzled add mode` | 5 |
+| texture gather, geometry ISBERD (2 cada); uniform shift, texture mode, texel fetch, shared increment, packed half predicate, global store width, float-to-integer (1 cada) | 11 |
+
+**Leitura:** o jogo do Ocarina (depois do título) depende de shaders gráficos que o nosso tradutor recusa em massa; a
+tela preta com só a legenda (O0.9) é coerente com isso. O tradutor do Eglantine é bem mais completo para esses programas,
+mas não é um bloco independente: os dois arquivos divergem muito, e o deles emite formas que o frontend Maxwell deles
+lê de um jeito próprio (comentário em `lower_to_maxwell.h:57` de lá). Trocar o arquivo inteiro mexe na tradução de todos
+os jogos e não cabe na exceção de porte em bloco (AGENTS 4, condição 2).
+
+**Proposta (para o usuário decidir):** portar por família, na ordem da tabela, usando a ferramenta como portão: cada
+família entra quando o diff mostra que o nosso passa a aceitar os mesmos programas que o Eglantine, com teste no IR da
+palavra real de um deles, e o FE, o Bananza e o Pokopia abrindo sem regressão (o tradutor é compartilhado). Começar por
+IPA (50 programas), comparação inteira estendida (23) e `0x81a`.
