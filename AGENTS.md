@@ -18,7 +18,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); reproduz um harness só com suspeita fundamentada (contagem que não bate, saída ambígua, mudança depois da execução relatada), senão confere por leitura; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
+| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); testa só de forma superficial, e a fundo só com suspeita (seção "Quando testar" abaixo); analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
@@ -64,10 +64,12 @@ localizada para: ela virou contrato.
 degradação; consolide o resto. Nada disto dispensa 5.3 (teste novo falha sem a correção) nem o A/B de mudança de
 padrão (4).
 
-- **Nuvem:** rode só os harnesses que cobrem o código tocado (inclusive o compartilhado, como o executor comum).
-  TSan e ASan+UBSan só quando a mudança mexe em threads, lifetime ou memória; senão, o `-O2` basta. Mutações só para
-  teste novo ou mudado. Quem revisa ou confere não repete uma execução relatada sem suspeita fundamentada (contagem que
-  não bate, saída ambígua, mudança depois da execução); sondagem dirigida a uma dúvida concreta continua valendo.
+- **Nuvem, codador:** testa à vontade o que achar útil para entregar com segurança. O mínimo: os harnesses que cobrem
+  o código tocado (inclusive o compartilhado, como o executor comum) e mutações para teste novo ou mudado.
+- **Nuvem, planejador e revisor:** só testes superficiais (ler o relato e o diff, conferir contagens, um `-O2` rápido
+  do harness da área quando ajudar). Teste profundo (sanitizers, mutações, sondagem do executor, repetir rodadas) só
+  com suspeita fundamentada: contagem que não bate, saída ambígua, mudança depois da execução, algo que não cheire bem
+  na leitura. Diga qual foi a suspeita.
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
