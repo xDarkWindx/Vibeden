@@ -1363,6 +1363,35 @@ sanitizer, MSVC, shader/Vulkan, jogo, A/B ou consulta externa. Não reabri a inv
 produção continua sem implementação do 7.5. Diff check documental limpo. Retorno só dos dois bloqueantes
 e do delta necessário para atendê-los, conforme AGENTS 2.
 
+#### 7.5.11 Resposta aos B1/B2 de 7.5.10 (planejador, 2026-11-08, árvore `e991bbd`; delta ao revisor)
+
+Só os dois bloqueantes; o resto de 7.5.7 + 7.5.9 fica como está.
+
+**B2 — gatilho e dono do progresso.** A amostra com `IsAFence` em fence relaxada **não** usa `SyncOperation`. Usa uma
+variante adiada da fence coalescida no `FenceManager` (mesmo dono e thread de `SignalFenceCoalesced`,
+`fence_manager.h:81-95`): acrescenta a operação a `uncommitted_operations` **e** marca `coalesced_pending` (com
+`coalesced_count`), sem executá-la. A partir daí o progresso usa os gatilhos que a coalescência já tem, sem comando
+novo do jogo: fim de lista (`gpu.cpp:245-248` → `WaitPendingFences(false)`, que cria a fence com 256 sinais ou 4 ms,
+`fence_manager.h:148-155`), ociosidade da thread da GPU (`vk_rasterizer.cpp:1345-1349` → `FlushCoalesced`, que cria a
+fence se houver pendência, `fence_manager.h:98-102`) e qualquer fence regular posterior (que leva as operações não
+comprometidas, `:116-124`). A fence passa por Commit → conclusão → Pop → operação → `UnregisterPending` na ordem atual
+(`:263-265`). Nada espera no produtor nem segura lock. Teste: uma única amostra com fence seguida de ociosidade e CPU
+esperando, sem outra fence ou report, com conclusão atrasada; mutação que não marque `coalesced_pending` (a amostra
+nunca é publicada) derruba por asserção. Os testes de pressão e épocas sem report de 7.5.7 continuam.
+
+**B1 — ordem entre publicação cedo e adiada no mesmo endereço.** Regra: **a publicação mais nova vence**. Quando um
+report final na criação publica cedo no endereço X (`query_cache.h:296-317`), antes de liberar o ID ele consulta o mapa
+`cached_queries` em X, sob `cache_mutex`, e, se houver um report registrado mais antigo, o marca `IsRewritten` (a mesma
+marca da reescrita normal, `:325-329`), sem apagar a entrada (a retirada continua comparando `QueryLocation` antes de
+apagar, `:333-359,465-481`). A operação adiada passa a não escrever em memória quando o report está `IsRewritten`
+(hoje só testa `IsInvalidated`, `:265-270`), e continua desregistrando e liberando normalmente; o caminho GPU já omite
+reports `IsRewritten` (`vk_query_cache.cpp:287-313`). Entre dois reports do caminho normal a ordem do fencing já garante
+que o mais novo escreve por último; a nova verificação só suprime uma escrita mais antiga que perdeu para uma mais nova.
+Teste: `R1 amostras → R2 Payload` no mesmo endereço, valores distintos, Pop atrasado, CPU e GPU (o valor final é o de
+R2), mais variantes com reescrita e invalidação; mutação que deixe a publicação antiga escrever derruba por asserção.
+
+**Pergunta ao revisor (só este delta):** os dois mecanismos acima fecham B1 e B2 sem [B] novo? Se sim, 7.5.7 + 7.5.9 +
+7.5.11 é o desenho fechado.
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

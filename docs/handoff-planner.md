@@ -38,7 +38,8 @@ Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o cons
 
 1. **Entregues (2026-11-08):** K1 (`a140e7d`, O1.3) e a correção B1/B2 do A3/A4 (`b1b304d`, 13.19). Pendentes: revisão dos
    dois diffs e o build Windows (testes, Ocarina, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
-2. **7.5:** parado em 7.5.8 (liberação cedo de reports com fence relaxada); decisão em 7.5.9, delta ao revisor. O codador
+2. **7.5:** 7.5.9 revisto em 7.5.10 (B1 ordem com publicação cedo; B2 gatilho do progresso); resposta em 7.5.11, delta ao
+   revisor. K1 (O1.4) e A3/A4 (13.20) aprovados no diff. O codador
    retoma 7.5.7 + 7.5.9 quando o revisor aceitar. Enquanto isso, o codador faz o S2 (`native-shader-gaps.md` S2.2).
 3. **Usuário, sem esperar nada:** rodada O0 do Ocarina no build atual (zip de logs).
 4. **Codador:** K1 assim que o revisor responder e o desenho fechar (O0.1: o Ocarina aborta com `ResultInvalidEnumValue`,
