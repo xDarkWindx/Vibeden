@@ -7234,6 +7234,53 @@ TEST_CASE("Native uniform wide multiply-add keeps the 64-bit sum with an aliased
     }
 }
 
+TEST_CASE("Native uniform wide immediate multiply keeps the 64-bit product and the addend pair", "[native-shader]") {
+    // UIMAD.WIDE.U32 UR4 = UR6 * 0x88888889 + URZ (the Ocarina compute shaders' divide-by-15 constant, O0.3/S3), and the
+    // same with the addend pair UR8:UR9. UR4..UR9 live in R220..R225: URn is R(216 + n) below UR16.
+    const std::array<u32, 6> values{{0, 1, 0xffffU, 0x10000U, 0x80000000U, 0xffffffffU}};
+    {
+        const std::array<Native, 2> input{{{{0x060478a5, 0x88888889, 0x0f8e003f, 0x002fc600}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 a : values) {
+            ScalarNativeMachine machine;
+            machine.regs[222] = a;
+            machine.Execute(block);
+            const u64 expected = u64{a} * 0x88888889U;
+            REQUIRE(machine.regs[220] == static_cast<u32>(expected));
+            REQUIRE(machine.regs[221] == static_cast<u32>(expected >> 32));
+            REQUIRE(machine.regs[222] == a);
+        }
+    }
+    {
+        const std::array<Native, 2> input{{{{0x060478a5, 0x88888889, 0x0f8e0008, 0x002fc600}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 a : values) for (const u32 low : values) for (const u32 high : {0U, 7U, 0xffffffffU}) {
+            ScalarNativeMachine machine;
+            machine.regs[222] = a;
+            machine.regs[224] = low;
+            machine.regs[225] = high;
+            machine.Execute(block);
+            const u64 expected = u64{a} * 0x88888889U + ((u64{high} << 32) | low);
+            REQUIRE(machine.regs[220] == static_cast<u32>(expected));
+            REQUIRE(machine.regs[221] == static_cast<u32>(expected >> 32));
+            REQUIRE(machine.regs[222] == a);
+        }
+    }
+}
+
+TEST_CASE("Native uniform wide immediate multiply refuses a guard", "[native-shader]") {
+    // The same word with a P0 guard (bits 12-15 = 0 instead of 7): the guard would be read as a vector predicate by the
+    // wide multiply, so it stays rejected with a message, like the register form (0x2a5).
+    const std::array<Native, 2> guarded{{{{0x060408a5, 0x88888889, 0x0f8e003f, 0x002fc600}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(guarded);
+    REQUIRE_FALSE(lowered);
+    REQUIRE(std::string(lowered.error).find("native uniform wide multiply mode") != std::string::npos);
+}
+
 TEST_CASE("Native floating min/max reads a uniform register source", "[native-shader]") {
     // FMNMX.FTZ R34 = min(R34, UR6) (Donkey Kong Bananza graphics). UR6 lives in R222.
     const std::array<Native, 2> input{{{{0x22227c09, 0x00000006, 0x0b810000, 0x000fe200}},

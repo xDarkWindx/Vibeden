@@ -19,7 +19,7 @@ OUT = Path(os.environ.get("NATIVE_IR_MUTANTS_OUT", TMP / "native-ir-mutants"))
 HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
-        "Native mip count*")
+        "Native mip count*,Native uniform wide immediate*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -38,6 +38,12 @@ MUTATIONS = {
     # A backward branch lands one instruction late, so the loop that re-enters its reconvergence opener enters the
     # instruction after it instead (the loop-back branch itself is unconditional by design: its guard moved to the BREAK).
     "backward-branch-late": ("relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});\n            emit(opcode == 0x947 ?", "relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16 + (target < s64{index} * 16 ? 1 : 0)});\n            emit(opcode == 0x947 ?"),
+    # S3: UIMAD.WIDE.U32 with an immediate (0x8a5) is no longer rewritten to the vector form.
+    "uimad-imm-not-lowered": ("opcode == 0x290 || opcode == 0x292 || opcode == 0x8a5) {\n            const u32 dst", "opcode == 0x290 || opcode == 0x292) {\n            const u32 dst"),
+    # S3: it is rewritten to the register form (0x225) instead of the immediate form (0x825).
+    "uimad-imm-register-form": ("opcode == 0x8a5 ? 0x825 : 0x210;", "opcode == 0x8a5 ? 0x225 : 0x210;"),
+    # S3: a guarded 0x8a5 is accepted and the guard is read as a vector predicate.
+    "uimad-imm-guard-accepted": ("            if (opcode == 0x8a5 && insn.Bits(12, 4) != 7) return fail(index, \"native uniform wide multiply mode\");\n", ""),
 }
 
 if __name__ == "__main__":
