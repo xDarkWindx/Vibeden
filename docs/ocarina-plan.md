@@ -488,3 +488,67 @@ reserva (`17f8e3f`): o bisect é testar `1ea4676` (só o `0x4a4`) contra `17f8e3
 
 **S6 (sombra do `IADD3` imediato) continua válido e independente:** a rejeição de `0x810` aparece também em `91e913a`; ela
 pode explicar parte da metade preta (um passe do vídeo pulado), por isso a rodada seguinte deve separar os dois efeitos.
+
+## O0.8 Metade de cima do vídeo preta depois da correção do `0x4a4`: hipóteses para o revisor (planejador, 2026-11-08; sem correção)
+
+O usuário relata que, com a correção `26fa6b2`, a metade de cima do vídeo **continua preta** (o commit exato do build testado vem
+no `.info` do próximo log; **a confirmar**), que o jogo rodava bem logo depois do áudio (`7c6b6b5`) e que a mudança veio com as
+instruções de compute implementadas de uma vez (S3, S5). **Este bloco só formula hipóteses; nada foi alterado.**
+
+### Fatos do log (verificados em `7c6b6b5`, `9657d6d`, `91e913a`; mesmos 7 shaders de compute, endereços `0x296c4b…4f`)
+
+| Build | O que o Ocarina mostrou | Shaders de compute rejeitados (offset da primeira instrução recusada) |
+| --- | --- | --- |
+| `7c6b6b5` (áudio) | imagem normal | **os 7**: `4bd700`@0x50, `4c2f00`@0x50, `4c7500`@0x40, `4d2d00`@0x5a0, `4dda00`@0xa0, `4e2400`@0xa00, `4f3200`@0x410 (todos `0x8a5`) |
+| `9657d6d` (S3) | imagem normal (O0.5; a preta de O0.4 foi intermitente) | **4**: `4bd700`@0x4330, `4c2f00`@0x2830, `4dda00`@0x3ec0 (`0x4a4`) e `4c7500`@0x60 (sombra). `4d2d00`, `4e2400`, `4f3200` **rodam** |
+| `91e913a` (S5) | metade de cima preta, roxo (este, pelo `0x4a4` errado, já corrigido) | **1**: `…c7500`@0x60 (sombra). Os outros 6 rodam |
+
+Duas conclusões que **corrigem** o que escrevi em O0.6: (1) o shader `c7500` (`IADD3` imediato, S6) já era rejeitado, no mesmo
+offset, no build que abria normal; ele **não** é o que mudou, então S6 sozinho é improvável como causa da metade preta (era só
+a hipótese mais à mão). (2) Entre o último build bom (`9657d6d`) e o atual mudaram duas coisas, e só duas: o **trecho depois do
+`0x4a4`** em `bd700`, `c2f00` e `dda00` passou a ser traduzido e executado, e a **fronteira da reserva** (`17f8e3f`).
+Excluído pelo log de `91e913a`: nenhuma linha `native uniform bank register` (a nova passada nunca foi necessária), nenhuma
+rejeição de shader gráfico, nenhum `scratch registers`; o decodificador de vídeo tem os mesmos tempos nos três builds.
+
+### Hipóteses (da mais provável para a menos), cada uma com o que a derrubaria
+
+- **H1, instruções nunca executadas antes (hipótese principal).** A tradução para na primeira instrução recusada; tudo que vem
+  depois nunca foi traduzido num jogo real. Em `bd700` (depois de 0x4330), `c2f00` (depois de 0x2830) e `dda00` (depois de 0x3ec0)
+  há instruções (de tamanho desconhecido) que só passaram por testes sintéticos. O erro do `0x4a4` foi desta classe (teste com a
+  fórmula errada). Pode ser outra forma uniforme, um modo de `IMAD`/`IADD3`/`LEA`/atômico mal decodificado, ou a mesma confusão
+  de forma `0x4`/`0x8` (imediato no somando contra no multiplicador) em outro opcode. *Derruba:* se os três shaders, executados
+  sozinhos (um de cada vez recusado), não mudarem a imagem. *Como separar:* diagnóstico por endereço de shader (pular um
+  shader específico) ou histograma de opcodes traduzidos por shader no log (revisor decide se vale o custo).
+- **H2, a fronteira da reserva (`17f8e3f`) mudou a alocação.** Só afeta programas que nomeiam um uniforme estendido, mas esses
+  incluem os shaders do vídeo. Pontos a ler: `PrepareRegisterPressure` (`register_pressure.h`) pega o quarteto livre mais alto
+  **abaixo** de `reserved`, que agora é mais alto (R200–R212 em vez de R164); a validade do conjunto `used`, as cópias de ida e
+  volta (`NativeRegisterCopy`) e a ordem com a marcação do banco (`uses_uniform_bank`) assumem alguma coisa sobre a posição do
+  banco que o teste de gather mudado (R168→R182) já mostrou ser diferente. *Derruba:* a mesma cena com o commit do S5 sem
+  `17f8e3f` (só o `0x4a4` correto) continuar com a metade preta.
+- **H3, cadeia de passes parcialmente executada.** Os 7 shaders são uma família (endereços vizinhos, `0x8a5`/`0x4a4` com a
+  mesma constante `0x88888889` e `0x3c00`; 1920x1080 é múltiplo de 15 nos dois eixos, o que torna plausível uma divisão por 15
+  de coordenadas de bloco). Com todos pulados a imagem era a normal (o resultado deles não aparecia); com 3 de 7 também; com 6
+  de 7, não. Pode ser que um passe que roda agora leia um buffer que um passe ainda pulado (`c7500`) devia ter escrito (lixo
+  ou zero). Contra: `9657d6d` também rodava só 3 de 7 e estava normal. *Derruba:* a imagem normal com `c7500` rodando (precisa
+  do S6) e ainda assim a metade preta.
+- **H4, coerência compute→gráfico.** Mais dispatches agora escrevem imagem ou armazenamento que o desenho do vídeo amostra; uma
+  barreira, invalidação ou marcação de modificação (`BeginStorageBatch`/`FlushStorageWrites` em `vk_rasterizer.cpp`, cache de
+  texturas) que nunca foi exercida por esses passes pode deixar a metade antiga. O formato "metade de cima" é compatível com
+  linhas de um dispatch que não chegam. *Derruba:* o mesmo padrão com um deles rejeitado de propósito se a imagem mudar
+  de forma incompatível com coerência (por exemplo, a metade preta mudar de posição).
+- **H5, o `0x8a5` (S3) a rodar certo só nos testes.** Rodava em `9657d6d` (os shaders `4d2d00`, `4e2400`, `4f3200`) com abertura
+  normal, mas "normal" não prova o valor do produto alto; só o teste aritmético o cobre, com a convenção de bit 73 e imediato
+  sem sinal por inferência. Baixa. *Derruba:* qualquer evidência de hardware (outro jogo com o mesmo opcode) ou o braço `Pai`.
+- **H6, controle: o decodificador de vídeo.** Escreve a imagem em memória do convidado (`convert+swizzle 0.0`, `write 0.0`).
+  Não mudou nos três builds, mas uma altura de piscina (`pool_height`) ou o caminho em faixas
+  (`ConversionThreads`, `native_video_decoder.cpp`) poderia mostrar metade se o jogo mudou a configuração. Muito baixa.
+
+### O que o revisor pode pedir sem codar
+1. **Do usuário (barato):** o `.info` do log do build testado; os builds `9657d6d` (bom, já visto) e `26fa6b2` lado a lado com a
+   mesma cena; o arquivo de cache de shaders do jogo (`user\cache\shader\0400486024dec000\vulkan.bin`), que serializa o código dos
+   shaders e permite listar os opcodes depois do ponto de recusa antigo; dois `logs -Pack` com `EDEN_BACK_THREAD_STATS=1`.
+2. **Por leitura:** para H2, o fluxo de `PrepareRegisterPressure` com `reserved` alto; para H1, as formas `0x4` de todos os
+   opcodes uniformes que o bloco de reescrita já aceita (a confusão forma `0x4`/`0x8` pode estar em mais de um deles, porque
+   a mesma pista vale para `0x2a5`, `0x825`, `0x2a4`/`0x8a4`).
+3. **Diagnóstico (decisão do revisor, não pedido):** pular um shader por endereço e um histograma de opcodes por shader. Se aceitos,
+   viram pedido ao codador com chave temporária e destino.
