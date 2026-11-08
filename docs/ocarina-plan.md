@@ -232,3 +232,8 @@ Não se compilou na nuvem: `core/memory.cpp`, `core/hle/kernel/svc.cpp`,
 Também não se compilou o resto do emulador listado no AGENTS 6. Primeira compilação completa é MSVC.
 Após build/testes: Ocarina com log/estatística, uma abertura de FE e Bananza; sem A/B por não ser caminho quente.
 Se persistir 0xF001, identificar a SVC com Kernel_SVC:Trace. Nenhum jogo rodou na nuvem.
+
+**Ajuste do fixture antes do build:** `e99ae16` mantém uma referência explícita ao KThread
+antes de publicar seu ponteiro ao observador e só a solta após join. Sem isso, o callback poderia terminar,
+a referência de RunOnHostCoreThread cair e o observador consultar um ponteiro já liberado. Escolha local de
+lifetime do teste, sem mudar contrato de produção. O caso continua não compilado/executado na nuvem por AGENTS 6.
