@@ -1289,3 +1289,93 @@ continua motivou seguir terminal, retenção/join e o final da receita (B2). Nã
 sonda, mutações, sanitizers, MSVC, Vulkan, jogo ou A/B, nem reconsultei fork externo. Resultados de 13.16 são do
 codador, não reproduções desta revisão. `git diff --check` é só conferência documental. Retorno: delta de B1/B2
 e do que sua correção tocar; os gates Windows/hardware continuam separados do aceite estático do diff.
+
+### 13.19 Entrega do delta B1/B2 de 13.18 (codador, 2026-11-08)
+
+Base do delta `6c0af7f` (K1 já entregue separadamente); produção B2 `b1b304d`, testes/harness B1+B2
+`83b4aad`. Só o delta da revisão 13.18: nenhum mecanismo novo de captura, fonte C1/C2/C3 ou propriedade
+de coerência geral foi introduzido. A revisão independente do delta e os gates Windows continuam pendentes.
+
+**B1, verificado por execução.** O harness agora extrai **inteiros e sem reescrever** os corpos de
+`FrontCallMethod`, `FrontCallMultiMethod`, `FrontRunMacro` e `FrontRunsMacros` de Maxwell3D e KeplerCompute.
+O interpretador Turing é o cabeçalho de produção. Os casos novos usam uma macro que emite os três parâmetros:
+dois chegam na primeira entrada; a segunda, sem outro header, termina o lote. Antes do consumidor real da
+frente, depois da classificação diagnóstica, um hook muda o span vivo de 31 para 41. Ambos os runners reais
+emitem **17,23,41**, limpam o FIFO e só executam após o último parâmetro. O diagnóstico conserva 1 header
+comparável, 3 parâmetros indisponíveis, 0 diferenças e 3 unknown, sem promover leitura histórica a execução.
+
+Colaboradores simulados, explicitamente fora da prova: inicialização/armazenamento do FrontState, layout de
+registradores, posições/armazenamento das macros, sink das escritas de hardware, uploads, DMA e draw deferido.
+O layout Regs sintético só permite compilar os ramos completos; não se afirma validação desses ramos de hardware.
+Upload/FIFO DMA inesperado falha explicitamente. O caminho JIT e a seleção do macro engine por native_context
+não foram exercitados. Os corpos que acumulam/consomem parâmetros **não** foram substituídos por fake.
+Assim os casos exigidos couberam no Linux; não se adiou B1 para um jogo nem para um teste Windows não executado.
+Detalhe do limite em `tools/command-list-harness/README.md`.
+
+**B2, verificado por execução.** `Request::Terminal` verifica o prazo sob o mesmo mutex que protege a disputa
+Pending→terminal. Ready vencido vira Timeout, com motivo e sem bytes. Cancelamento/timeout que já venceu mantém
+a precedência. O caso novo chama Capture **em linha**, expira dentro de Read e só chama Wait depois de Capture
+retornar: não há waiter que possa corrigir a publicação pelo proprietário. Confere estado, bytes vazios, motivo,
+recusa da nova tentativa e liberação pelo caminho GPU concluído, sem quarentena indevida. O prazo continua
+cooperativo; não preempta mutex nem API Vulkan. Não se alterou o tratamento de trabalho GPU incompleto.
+
+**Harness executado, saída 0:** `sh tools/command-list-harness/run.sh`, O2, TSan e ASan+UBSan,
+ordem lexicográfica e sementes 11/12 em cada build. **Cada uma das nove rodadas pareadas**:
+- receita: **19 casos / 237 asserções**;
+- integração (DmaPusher/ring/Puller e os corpos de macro reais): **12 casos / 98 asserções**.
+Nenhum relatório de sanitizer. ASan com `ASAN_OPTIONS=detect_leaks=0`: **vazamento não validado**.
+Python invocado com `python3 -I`, inclusive pelo run.sh e pelas extrações por mutante.
+Catch2 oficial 3.7.1 / Boost 1.83 / fmt 10.1.1 extraídos em /tmp, como em O1.3; biblioteca Catch2 O2 sem sanitizer.
+A primeira compilação da expansão recusou um alias ausente de DrawManager no fake (0 casos daquela tentativa);
+corrigido o colaborador e rodada inteira repetida. O aviso de dram não usado é do ramo interpretador extraído,
+pois ARCHITECTURE_x86_64/JIT não está habilitado neste harness; não foi ocultado nem contado como falha de teste.
+
+**Limite de compilação.** Linux compilou os TUs reais `dma_pusher.cpp`/`gpu_split.cpp` e os extratos completos
+citados, além da receita. Não compilou os TUs inteiros de Maxwell/Kepler/Puller, o adaptador
+`renderer_vulkan/vk_rasterizer.cpp`, `video_core/gpu.cpp`, `vk_*`, os templates de buffer_cache ou o emulador MSVC
+(AGENTS 6). Compilação Windows e `tests.exe "[cmd-diag]"` continuam necessários; o jogo/log de A3/A4 continua
+como gate anterior, sem alegar uma medição nova ou validação Vulkan aqui. Produção de macros não foi alterada.
+
+**Mutantes, rodada completa com saída 0:** `python3 -I tools/command-list-harness/mutants.py`;
+10/10 controles do executor comum; baseline **0/31**; **35/35** aplicados, compilados e derrubados,
+com **31 casos isolados por mutante** (1085 execuções), **52 combinações** de falha normal
+de CHECK/REQUIRE. Crash, exceção, falha de ferramenta e seleção vazia não contam. Mutações em cópias;
+fontes e binários de controle não reaproveitam uma compilação falha.
+
+| Mutação | Casos que derrubaram (cada caso isolado) |
+| --- | --- |
+| `maxwell-early-run` | 1: cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `kepler-early-run` | 1: cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `maxwell-drop-continuation` | 1: cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `kepler-drop-continuation` | 1: cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `compute-front-as-observed` | 2: cmd real parser excludes front macro dispatch and no split; cmd real Kepler front macro ends in a batch across entries with a changing span |
+| `ready-after-deadline` | 1: cmd inline capture rejects Ready expiring during final byte preparation |
+| `no-copy` | 1: cmd real recipe waits invalidates and owns bytes |
+| `wrong-tick` | 4: cmd real Step preserves C1 and both guest sources across a page; cmd real acquire resumes with new cut only on suffix; cmd real owner loop sees first queued writer before fetch and excludes future writer; cmd real recipe waits invalidates and owns bytes |
+| `no-completion` | 3: cmd real recipe waits invalidates and owns bytes; cmd timeout terminal does not release incomplete GPU resources; cmd deadline releases reader while GPU stays pinned |
+| `no-invalidate` | 1: cmd real recipe waits invalidates and owns bytes |
+| `no-map-validation` | 2: cmd real recipe waits invalidates and owns bytes; cmd remap rejects reference after tick |
+| `ready-after-cancel` | 4: cmd timeout terminal does not release incomplete GPU resources; cmd cancellation between bytes and publication wins; cmd cancellation before call avoids backend; cmd inline capture rejects Ready expiring during final byte preparation |
+| `free-incomplete` | 2: cmd timeout terminal does not release incomplete GPU resources; cmd deadline releases reader while GPU stays pinned |
+| `stale-unprepared-final` | 2: cmd callback allocation failure is terminal and preserves legacy execution; cmd NI missing evidence is never equality |
+| `stale-unprepared-word` | 1: cmd callback allocation failure is terminal and preserves legacy execution |
+| `capture-disabled` | 1: cmd disabled real Step performs no capture actions |
+| `no-word-generation` | 1: cmd resume compares only consumed suffix and validates map per word |
+| `no-slot-limit` | 2: cmd timeout terminal does not release incomplete GPU resources; cmd bounded budgets and ledger include pending quarantine |
+| `no-size-limit` | 1: cmd bounded budgets and ledger include pending quarantine |
+| `no-ledger-limit` | 1: cmd bounded budgets and ledger include pending quarantine |
+| `no-contamination` | 1: cmd session revokes historical observations |
+| `cross-owner-origin` | 1: cmd release origin is scoped to address space and owner epoch |
+| `no-normal-retirement` | 1: cmd pinned allocation survives cache deletion and slot reuse until GPU release |
+| `no-allocation-pin` | 1: cmd pinned allocation survives cache deletion and slot reuse until GPU release |
+| `no-AMG-qualification` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `promote-rejected-prefix` | 1: cmd declared buffers from rejected work never inherit a later recorded outcome |
+| `reset-detail-budget` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `no-unknown-count` | 3: cmd real Maxwell front macro ends in a batch across entries with a changing span; cmd real Kepler front macro ends in a batch across entries with a changing span; cmd NI missing evidence is never equality |
+| `no-class-count` | 1: cmd report qualifies reference and aggregates classes and sources |
+| `implicit-alias-cmd` | 1: cmd explicit token is independent of aliases |
+| `puller-as-observed` | 1: cmd real puller NI is front consumed even with active split |
+| `front-as-observed` | 2: cmd real parser excludes front macro dispatch and no split; cmd real Maxwell front macro ends in a batch across entries with a changing span |
+| `no-ring-observation` | 1: cmd real direct NI observes only the existing ring copy |
+| `no-immediate-publish` | 2: cmd real ring publishes tiny Call immediately and checks wrap capacity; cmd real owner loop sees first queued writer before fetch and excludes future writer |
+| `no-suffix-resume` | 1: cmd real acquire resumes with new cut only on suffix |
