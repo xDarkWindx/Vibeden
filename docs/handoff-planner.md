@@ -36,10 +36,9 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o conserto pesado (7.5) e rodar o Ocarina
 (com o FE, os jogos que o usuário quer jogar). Concluídos antes: 7.7, 7.8 passo 1, S1, T1 (no `main`).
 
-1. **A3/A4:** implementado (`0bd820e`, 13.16), conferido (13.17). Falta revisão do diff e Windows: build, `tests.exe`,
-   Bananza com `EDEN_LIST_DIAG=cmd` numa cena com command list, e A/B FE com `cmd` desligado contra `489357f`.
-2. **Revisor, uma mensagem, dois deltas:** escolhas do 7.5 (`gpu-contract-inventory.md` 7.5.5) e rascunho do K1
-   (`ocarina-plan.md` O1). Depois o planejador fecha os dois.
+1. **Codador, nesta ordem:** K1 (`ocarina-plan.md` O1.2, fechado); os dois [B] do A3/A4 (13.18: macros reais da
+   frente no teste; `Ready` vencido recusado); o 7.5 pesado (`gpu-contract-inventory.md` 7.5.7, fechado).
+2. **Revisor:** respondeu K1 (O1.1), A3/A4 (13.18) e 7.5 (7.5.6). Próximo: diffs do K1 e da correção do A3/A4.
 3. **Usuário, sem esperar nada:** rodada O0 do Ocarina no build atual (zip de logs).
 4. **Codador:** K1 assim que o revisor responder e o desenho fechar (O0.1: o Ocarina aborta com `ResultInvalidEnumValue`,
    o erro do tipo 3), interrompendo o A3/A4 num ponto de commit; depois volta ao A3/A4 e então o 7.5 pesado.

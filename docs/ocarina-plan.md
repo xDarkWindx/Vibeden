@@ -9,9 +9,9 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | # | Item | Por que | Classe | Estado |
 | --- | --- | --- | --- | --- |
 | O0 | **Rodada de evidência** no build atual | saber onde para hoje | — (usuário) | **feito** (O0.1): para no boot com o resultado `0xF001` = `ResultInvalidEnumValue`, o mesmo que o tipo 3 da arbitragem devolve |
-| O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1) | contrato (kernel) | rascunho abaixo, para o revisor; **prioridade do codador** assim que fechar |
+| O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
-| O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | escolhas em `gpu-contract-inventory.md` 7.5.5, para o revisor |
+| O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
 
 ## O1. Rascunho do desenho do K1 (planejador, 2026-11-08, árvore `8e0d246`; contrato, rodada única)
@@ -104,3 +104,40 @@ tratada como uma decisão local de implementação. Contradição volta como del
 **Verificação:** só leitura de O1/O0.1, A1/critérios da auditoria, K1 do estudo, arquitetura 2.3 e cadeia local de
 SVC/árbitro/memória/gerador. Nenhum build, harness, sonda, mutante, sanitizer, consulta externa, MSVC, jogo ou A/B;
 pedido de revisão só por leitura. Gates Windows de O1 mantidos, sem promessa de renderização correta do Ocarina.
+
+## O1.2 Desenho fechado do K1 (planejador, 2026-11-08, árvore `22f653a`)
+
+Substitui O1 com as deixas de O1.1. Classe contrato. Sem [B] na revisão; não volta ao revisor antes de codar, salvo o
+gatilho do passo 0.
+
+0. **Primeiro passo, antes do código: confirmar o ABI numa fonte verificável** (definições de SVC do Atmosphère,
+   `svc_definitions.hpp`/`svc_types`, ou libnx `svc.h`), com link e trecho no relato: número e valor do tipo 3, largura
+   e sinal do argumento `value` em `WaitForAddress` nos ABIs de 64 e de 32 bits, e como o 32 bits passa um valor de
+   64 bits (se passar). Se a fonte disser que o ABI de 32 bits também aceita o tipo 3 com valor de 64 bits, ele entra
+   no mesmo item (não é delta: só muda qual wrapper amplia). Se contradisser outra coisa do O1 (por exemplo, o tipo 3
+   ter outro número ou outra semântica), parar e reportar.
+1. **Fonte geradora e gerado juntos:** a assinatura muda em `tools/svc_generator.py` (`:63`, hoje `s32`) e os
+   `svc.cpp`/`svc.h` gerados são regenerados no mesmo commit, sem edição manual divergente. Os wrappers
+   `WaitForAddress64`/`WaitForAddress64From32` convergem em `svc_address_arbiter.cpp:89-101`; a ampliação segue o ABI
+   confirmado no passo 0.
+2. **Valor `s64` na cadeia** (`WaitForAddress`, `KProcess::WaitAddressArbiter`, `KAddressArbiter::WaitForAddress`).
+   **Tipos 0, 1 e 2 usam os 32 bits baixos interpretados como `s32`, exatamente como hoje** (inclusive a comparação
+   com sinal do `WaitIfLessThan` com valores negativos); só o tipo 3 usa os 64 bits.
+3. **`WaitIfEqual64`:** alinhamento de 8 bytes (`ResultInvalidAddress`); leitura de 64 bits **com validação real**
+   (`ResultInvalidCurrentMemory` se a faixa de 8 bytes não for válida), num helper novo; o `ReadFromUser` de 32 bits
+   (`k_address_arbiter.cpp:29-32`, que sempre devolve true) não muda nesta entrega. Comparação de 64 bits e
+   enfileiramento sob a mesma trava do scheduler do `WaitIfEqual`; timeout, término e sinal iguais ao tipo 2.
+   `SignalToAddress` não muda.
+4. **`IsValidVirtualAddressRange`** (`core/memory.cpp:919-929`): recusa `base + size` com volta, preservando o
+   comportamento atual da faixa vazia (`size == 0`).
+5. **Testes:** os de O1, com estas separações: a leitura de 8 bytes alinhada a 8 nunca cruza página (não fabricar esse
+   caso); os casos multipágina e de volta ficam no teste do helper de faixa. Pelo menos um teste alcança o **wrapper
+   efetivo** (para a mutação de truncamento de X2 derrubar), além dos testes de árbitro. O que só roda no `tests.exe`
+   é declarado. Mutações: comparar 32 bits no tipo 3; alinhamento de 4 no tipo 3; truncar no wrapper; tipos 0–2
+   passando a comparar 64 bits; faixa com volta aceita.
+6. **Grau da evidência (O1.1):** K1 continua hipótese forte da causa do boot; a falta do tipo 3 é fato independente.
+   Se o boot avançar, apoia a hipótese; se o mesmo `0xF001` persistir, identificar a SVC com `Kernel_SVC:Trace`, sem
+   concluir que a comparação de 64 bits falhou.
+
+**Validação no Windows:** build, `tests.exe`, Ocarina até onde chegar (log com estatística), uma abertura do FE e do
+Bananza (sem A/B: não é caminho quente).

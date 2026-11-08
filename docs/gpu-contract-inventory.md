@@ -1176,6 +1176,31 @@ MSVC, jogo ou A/B; não repeti a investigação do codador sem suspeita nova que
 continuam atribuídas àquela entrega. Próximo passo é o desenho fechado consolidado; retorno só pelo delta que
 mudar mecanismo/contrato/dono/thread/escopo ou pelo futuro diff, conforme AGENTS 2.
 
+#### 7.5.7 Desenho fechado do 7.5 (planejador, 2026-11-08, árvore `22f653a`)
+
+O desenho é **7.5.3 itens 1–6 com as escolhas de 7.5.5**, aceito em 7.5.6 sem [B]. As deixas de 7.5.6 entram como
+requisitos, sem mudar o mecanismo:
+1. **Drivers especiais e condicional:** item 6 de 7.5.3 por inteiro; conferir os dois bypass do condicional
+   (`vk_query_cache.cpp:1475-1481` de um valor, `:1529-1531` de dois valores, que hoje devolve execute-on) e não tratar o
+   segundo como fallback exato. Declarado não validado em hardware (só NVIDIA disponível).
+2. **Fence relaxada:** delimitar exatamente os reports `IsAFence` e a configuração que publica cedo
+   (`query_cache.h:252-264,273-279`; `fence_manager.h:81-94,113-129`); sem flag final falsa usada como absoluto; a
+   concessão não relaxa lifetime, limites nem a conclusão antes de consumidor GPU sincronizado; os logs separam os casos
+   fora da invariante dos verificados.
+3. **Espera e aposentadoria:** pressão sem report faz progresso de CPU e GPU sem esperar callback ainda não enfileirado,
+   sem segurar cache ou guard que o fencing usa e sem `Flush` recursivo em `SubmitExecution` (o Pop acontece antes dos
+   callbacks, `fence_manager.h:260-265`, e `Flush`/tick sozinho não faz Pop). Testes do 9º pacote, de várias épocas e
+   sem nenhum report. Não trocar isso por limite maior.
+4. **Redutor:** ordem query-copy → redução → consumidor, com dependências de escrita e de leitura, e reuso de carry e
+   snapshots só depois dos consumidores; soma u64 modular; flag de precisão vigente (sem prometer contagem exata fora
+   do nível alto); 256/8 são limites de fatias e pacotes, e a retenção física (bancos, buffers, metadados) e as
+   esperas são declaradas.
+5. **Validação:** contabilidade pura usada pelo streamer, mutações de 7.5.3, valores CPU e GPU contra um oráculo
+   independente (partições iguais e diferentes, cauda, reciclagem, conclusão atrasada); os scans saem do caminho de
+   amostras e não se cobra teste deles como mecanismo novo; MSVC, A/B FE e Bananza contra o pai (custo medido sem a
+   instrumentação de valores), Ocarina quando bootar.
+
+Ordem do codador: depois do K1 e dos dois [B] do A3/A4 (13.18).
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
