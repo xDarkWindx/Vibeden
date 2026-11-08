@@ -733,6 +733,105 @@ do Bananza, por ser mudança de padrão (AGENTS 4), com imagem conferida.
 **Quem desenha o resto:** a investigação de Q1–Q4 pede código; o codador fecha o rascunho depois do A3/A4, ou antes
 se o revisor achar que as perguntas mudam o mecanismo.
 
+#### 7.5.2 Revisão do rascunho 7.5.1 (revisor, 2026-11-08, árvore `cf79fcb`)
+
+**Veredito: ajustar; investigar Q1–Q4 antes do fechamento.** A direção de trocar o reset de submissão por pausa
+preserva a distinção correta entre fronteira do host e reset do guest. **Ainda não está demonstrado que só essa
+substituição cumpre a invariante de 7.5.1.** As perguntas podem decidir representação, checkpoints, retenção e caminho
+de resolução; não são detalhes locais a deixar para depois de codar. Esta é a rodada única do rascunho, não um
+fechamento nem uma implementação. Todos os caminhos abaixo foram apenas lidos; nenhum resultado Vulkan foi medido.
+
+**Todos os bloqueantes:**
+
+- **[B] B1 — soma multibanco e recursos de query longa ainda não têm mecanismo fechado.** Q1 tem um “sim” parcial:
+  `renderer_vulkan/vk_query_cache.cpp:451-497` liga bancos por `next_bank`, aumenta `size_banks/size_slots` e adiciona
+  uma referência por slot; `ApplyBankOp` percorre essa cadeia (`:411-425`). Portanto 256 slots não são um limite
+  lógico da query. Mas isso **não prova** a implicação “a mesma lógica cobre submissões” do rascunho:
+  `ApplyBanksWideOp<true>` agrupa/ordena por **índice físico** em `std::map` (`:429-447`), as cópias concatenam nessa
+  ordem (`:256-284`) e o endereço final usa o offset do banco inicial mais `size_slots-1` (`:306-312`).
+  O pool recicla índices antigos (`query_cache/bank_base.h:80-91`); uma cadeia temporal de um banco 1 para um 0
+  reciclado não tem a ordem numérica presumida. Para uma query que pega o último slot de 1 e o primeiro de 0,
+  copiar 0 antes de 1 coloca o offset calculado depois das duas fatias, não no final lógico delas. É um
+  contraexemplo de contabilidade permitido pelas estruturas, não um defeito observado em jogo.
+  Além disso, o scan é particionado em **2048** somas (`vk_compute_pass.cpp:460-506`); o shader com subgroups
+  compara checkpoints com índices locais em `host_shaders/queries_prefix_scan_sum.comp:88,94-110`, enquanto o
+  sem subgroups usa `buffer_offset` e arrays de 2048 (`queries_prefix_scan_sum_nosubgroups.comp:49-57,70-83`).
+  O codador precisa conferir ordem, offsets, checkpoints e limites dos dois caminhos, inclusive além de 2048;
+  não basta testar dois bancos novos em ordem crescente.
+  **Requisito para fechar:** definir como cada fatia entra uma vez e na ordem lógica em todo tamanho suportado,
+  inclusive reciclagem, e qual é o limite/ação de recursos. Sem report pendente, `PresyncWrites` retorna (`:235`):
+  não existe hoje um checkpoint automático nesse caminho para dobrar a parcial como promete o passo 2. Só manter
+  todas as referências pode crescer até o reset/report/consumo apropriado; o custo e o gatilho de eventual redução
+  precisam ser fechados, sem reset por limite. Não se escolhe aqui entre mecanismos que atendam à invariante.
+
+- **[B] B2 — o checkpoint entre resoluções não está provado para os consumidores CPU e GPU.** Q2 pode mudar o
+  mecanismo, não só a chamada na submissão. `query_cache/query_cache.h:363-374,465-467` chama Presync/Sync no WFI
+  e ao comprometer flushes. No streamer, `WriteCounter` pausa e cria um **snapshot** do intervalo, mas conserva a
+  query corrente (`vk_query_cache.cpp:345-369`); draws posteriores podem estendê-la antes do Presync.
+  Presync copia somente os intervalos dos reports em `pending_sync` (`:256`), mas dimensiona/escaneia por
+  `num_slots_used` (`:249-252,323-325`). Só **depois** replica a query corrente inteira, agenda amend e abandona a
+  corrente (`:334-342,518-544`). Assim, na sequência `reset → draw A → report R1 → draw B → WFI`, B pode estar na
+  corrente replicada sem estar nas faixas copiadas de R1. É necessário definir se B fica para depois ou entra no
+  checkpoint agora, mantendo CPU e GPU coerentes, sem presumir equivalência por haver prefix scan.
+  Outro caso a conferir: com um único slot e sem carry anterior, o report usa o buffer cru e o acumulador GPU é
+  preenchido com zero (`:298-330,341`); o caminho CPU, por outro lado, acrescenta `amend_value` ao report
+  (`query_cache/query_cache.h:281-282`). Após sincronizar e recomeçar sem reset do guest, uma segunda fatia única
+  não pode perder a anterior no resultado GPU só porque a correção CPU existe. Não afirmo valor medido desse caso.
+  **Requisito para fechar:** tabela de transições/fronteiras (report, pausa, submissão, WFI, reset do guest e
+  conclusão assíncrona), com quais slots foram copiados/consumidos e qual parcial cada consumidor usa; preservar a
+  fatia posterior ao último report e impedir dupla soma. Incluir o ramo Qualcomm/ARM/Turnip: em `:240-244` ele
+  limpa as filas e retorna **antes** de scan, replicação, amend e abandono. Um mecanismo que dependa desses passos
+  para liberar bancos ou preservar a parcial não se aplica automaticamente a esse ramo (Q4).
+
+**Respostas às perguntas e direção da investigação:**
+
+| Pergunta | Resultado por leitura e possibilidade de mudar o mecanismo |
+| --- | --- |
+| **Q1** | Já há queries multibanco. **Sim, pode mudar:** é preciso resolver/provar ordem após reciclagem, fronteiras de 256/2048, retenção e redução de recursos (B1). O “sim” não autoriza reutilizar o scan sem essa prova. |
+| **Q2** | Presync roda quando há report pendente e pode encontrar corrente mais longa/aberta; ele a pausa. SyncWrites publica os buffers preparados, não soma a corrente por si (`vk_query_cache.cpp:221-229`). **Sim, pode mudar:** a posição/abrangência do checkpoint e o carry CPU/GPU são parte do mecanismo (B2). |
+| **Q3** | **Pode mudar**, se a investigação achar que a nova retenção exige outra fronteira de consumo/liberação. Há proteção além das refs: `SamplesQueryBank::IsDead` também exige `scheduler.IsFree(last_used_tick)` (`vk_query_cache.cpp:77-84`). Buffers de resolução são membros persistentes e reaproveitados por tamanho (`:547-590`), não destruídos a cada submissão. Não constatei UAF nem prova de que Abandon era necessário para evitá-lo. Rastrear refs, tick, cópias, Pop e callbacks antes de alterar esse ciclo. |
+| **Q4** | **Sim, pode mudar:** o early return de `:240-244` não executa o mecanismo de resolução normal; o condicional host também tem bypass nesses drivers (`:1526-1531`). Fechar como o caminho CPU preserva valor e libera recursos sem depender dos passos omitidos; não declarar esses drivers validados pelo Windows/NVIDIA. |
+
+**[D] Lifetime e dono:** manter bancos referenciados é a direção correta, mas refs por si não são toda a prova.
+`Free` fecha refs (`vk_query_cache.cpp:500-515`); reports e réplica adicionam refs (`:364-365,534-535`);
+`PopUnsyncedQueries` lê os resultados e soma (`:385-405`). `SyncOperation` só enfileira a função
+(`fence_manager.h:73-75`); o release faz Pop **antes** dos callbacks (`:227-231`), no caminho de fencing.
+O fechamento deve conservar essa ordem e os donos atuais: trás grava estado/commands, worker executa os comandos,
+fencing consome resultados e callbacks. Não mover a soma para consulta concorrente a caches ou criar espera que
+segure recurso do produtor. Nenhuma corrida nova é demonstrada por esta revisão.
+
+**[D] Precisão e escopo:** `StartCounter` só usa `VK_QUERY_CONTROL_PRECISE_BIT` com nível High
+(`vk_query_cache.cpp:178-180`; efeito já inventariado em 3.5 do plano). Separar “não perder/duplicar a acumulação
+das fatias host” de “contagem numérica exata do hardware em todos os níveis”. Não prometer esta última pelo conserto
+do reset nem mudar silenciosamente o nível/flag no mesmo item. Preservar o reset explícito do guest, habilitação,
+pausa/retomada e os dois destinos do resultado (memória na GPU e publicação CPU).
+
+**[D] Teste e diagnóstico:** a lógica pura deve ser a contabilidade **usada pela produção**, com fake apenas nos
+recursos, não uma segunda implementação que passa sozinha. Cobrir os casos de 7.5 mais reports intermediários,
+cauda sem report, ciclos de WFI, reciclagem fora da ordem numérica, 256/257 e 2048/2049 fatias, reset entre dois
+reports e liberações atrasadas. Mutações precisam derrubar por asserção (AGENTS 5.3). Se a extração for inviável,
+o codador para e registra o efeito/escopo da alternativa antes do fechamento; o diagnóstico Windows precisa
+verificar os **valores** e retenção/liberação correspondentes. Contar apenas queries que cruzaram submissão e
+conferir imagem não prova a invariante. O teste Vulkan real continua necessário para as partes não exercitadas pela
+lógica pura (ordem de gravação, cópia/resolução e lifetime), com limites de plataforma declarados.
+
+**[D] Validação e interferência:** build MSVC e testes Windows; manter o A/B FE/Bananza proposto, na mesma cena e com
+configuração efetiva registrada, contra o pai da futura mudança. Confirmar que o caso de contagem atravessada foi
+exercitado; frequência zero não valida a correção. Diagnóstico temporário desligado por padrão, com guarda no caminho
+quente, chave/destino registrados; declarar qualquer pausa/flush/Finish extra que acrescente (o próprio Finish é um
+ponto afetado). Usar medição sem essa interferência para custo normal, ou qualificar o custo instrumentado.
+
+**Onde seguir/parar:** o codador investiga **agora, antes do fechamento**, Q1–Q4 e os contraexemplos B1/B2,
+com `arquivo:linha`, alternativas necessárias e o que continua hipótese; sem implementar a troca de reset pelo
+rascunho. O planejador confere os resultados e fecha o desenho, conforme AGENTS 2. Volta ao revisor antes de codar
+somente pelos gatilhos de delta dessa seção. A investigação não exige terminar A3/A4 nem autoriza mudar seu escopo.
+
+**Verificação desta rodada:** somente leitura de 7.5/7.5.1, AGENTS, handoff e contratos de arquitetura 2.2; scheduler,
+streamer, bancos/pool, cache de queries, scan e shaders, fence manager, reset/habilitação no rasterizador e engine.
+Nenhuma compilação, harness, sonda, mutação, execução de jogo, MSVC ou A/B: só leitura por pedido do usuário;
+`SamplesStreamer`/Vulkan não compila na nuvem. Referência externa #121 não reconsultada e nenhum port feito.
+`git diff --check` limpo; só documentação alterada.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
