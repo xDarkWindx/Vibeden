@@ -9,6 +9,18 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Entrega K1** sobre `0e1980b`: produção `a140e7d`, testes `029ca23`, relato `772f58a` em
+  `ocarina-plan.md` O1.3 e linha acrescentada no validation-log. Pronto para build, sem alegar validação Windows.
+  - ABI Atmosphère confirmado: tipo 3 e s64 nos dois ABIs, ilp32 valor R2/R3 e timeout R4/R5.
+  - Nuvem: 6 rodadas (O2/ASan+UBSan, sementes 1/11/12), cada uma 5 casos/44 + 2 wrappers/20;
+    8/8 mutantes por asserção; controles comuns 10/10 por runner. Vazamento não validado (detect_leaks=0).
+  - Windows: compilar kernel e `tests.exe "[k1],[k1-wrapper],[k1-kernel]"`; o caso de kernel/scheduler
+    não foi compilado/executado nem mutado aqui. Ocarina com log e estatística; boot FE e Bananza.
+  - Gerador SVC continua fora de sincronia, somente assinatura e trechos correspondentes editados à mão.
+- **Em seguida, autorizado nesta sessão:** dois [B] de A3/A4, delta `gpu-produced-data-plan.md` 13.18,
+  relato 13.19; depois 7.5 por `gpu-contract-inventory.md` 7.5.7/7.5.3/7.5.5, relato 7.5.8.
+
+
 - **A3/A4 implementado: `0bd820e`**, pelo fechamento de `gpu-produced-data-plan.md`
   13.1–13.10 + prevalências 13.13/13.15. Relato, evidências, custos, mutações e limites em **13.16**.
   Token explícito `EDEN_LIST_DIAG=cmd`; referência histórica privada, fonte executada intacta.
