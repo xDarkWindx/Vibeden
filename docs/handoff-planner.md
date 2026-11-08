@@ -46,17 +46,7 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
    - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
-3. **Lote 3 revisto separadamente:** `a625ee8` (7.7) bloqueado: lookup do pool na thread de fencing
-   concorre com realocação/coleta; destino do novo throw NotFound precisa ficar explícito (inventário 7.7.3).
-   Corrigir/testar propriedade antes do aceite. **Planejador conferiu (7.7.4)** e achou um ponto a mais: o VMA é
-   `EXTERNALLY_SYNCHRONIZED` (`vulkan_device.cpp:744`), então invalidar pela VMA na fencing também é proibido. Desenho
-   em 7.7.4 (descritor de invalidação imutável na ref, `vkInvalidateMappedMemoryRanges` direto, sem busca nem throw);
-   desenho aprovado com ajustes obrigatórios em **7.7.5** (revisor, sobre `dcbb939`). **Prompt ao codador enviado
-   (2026-11-08)** sobre `ba45a17`: implementar 7.7.4 com os ajustes 1–5 de 7.7.5. Planejador
-   conferiu a ordem de destruição (`vk_rasterizer.h`: `staging_pool` antes de `fence_manager`), a VMA v3.3.0 do
-   `cpmfile.json` e `UNREACHABLE_MSG` (`common/assert.h:36`). **Entregue (2026-11-08):** `37ef65a` (produção), `33528b6` (testes), `3d11fe6` (relato 7.7.6); FrameStats 45 casos nos três builds, 7 mutações derrubadas (relato do codador). Planejador conferiu por leitura: faixa e estados de `staging_invalidate.h` batem com 7.7.5 itens 1–3; pool sem busca nem VMA no `Invalidate`; `vkInvalidateMappedMemoryRanges` carregado no dispatch (`vulkan_wrapper.cpp:232`); Download sempre `MAPPED` (`vulkan_memory_allocator.cpp:110-112`). Ponto aberto do codador (refs síncronas × `TickFrame`): `FlushRegion` síncrono vira comando da thread da GPU (`gpu_thread.cpp:137-141`) e o `TickFrame` roda no fim do `Composite` (`renderer_vulkan.cpp:275`); a hipótese é mesma thread, sem janela, e a condição é anterior à entrega. Falta o revisor confirmar. **7.7 fechado:** B1 retirado (7.7.9, restrição em 7.7.6), B2 aprovado (7.7.10). **Validado no Windows (7.7.11):** build e MSVC `[invalidate]` 9/4044; log `host-coherent=sim`, 0 invalidações não coerentes (ramo não coerente não exercitado na RTX); A/B sem regressão demonstrada (FE −1,7%/−5,0% µs/draw com ruído Main×Main de 3,4%; Pokopia +1,9%, uma rodada). `main` avançado até `aecc2f0` (marco do 7.7); braço `temp/ab-7.7-pai` apagado pelo usuário. **Próximo (decisão do planejador, 2026-11-08):** diagnóstico do dono do `Composite` (7.8), que destrava o A3/A4; depois A3+A4. O custo da A2.1 (desligada) não ganha A/B próprio: vai na próxima medição que já for acontecer (AGENTS 2, "Quando testar"). `6394ceb` (A2.1) aceito por leitura (auditoria A2.3), pendente
-   build/log/custo Windows. Há checks/guard desligados, sem contagem/stamps/formatação nova. Validar os itens
-   separadamente; A/B com stats desligados usa CSV/profiler, não a métrica BackStats ausente. Critérios nos docs.
+3. **Feito (2026-11-08):** 7.7 (descritor de invalidação), 7.8 passo 1 (dono do `Composite`), S1 (`RED` F32) e T1 (suíte completa verde), todos validados e no `main` (`8c35f3f`). Pendências deles na seção 6.
 4. **A3 + A4 numa fatia (em curso desde 2026-11-08: rascunho do desenho pedido ao codador):** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
