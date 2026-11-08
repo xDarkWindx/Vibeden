@@ -9,21 +9,14 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: descritor de invalidação imutável (7.7)**, sobre `544c4fd`, conforme
-  `gpu-contract-inventory.md` 7.7.4 com os ajustes 1–5 da 7.7.5; relato, inventário de lifetime e pendências em
-  **7.7.6**. Classe contrato. Substitui a busca no vetor do pool de `a625ee8` (R7.7-1/R7.7-2 de 7.7.3).
-  - `video_core/staging_invalidate.h` (puro): faixa da VMA v3.3.0, `InvalidateForRead` com falha fatal para
-    descritor ausente/inconsistente e para `VkResult` de erro. Pool, wrapper (`vkInvalidateMappedMemoryRanges`,
-    `QueryAllocationFacts`), `Device::GetNonCoherentAtomSize`, remoção de `download_search_*`.
-  - Verificado: FrameStats `-O2`, TSan, ASan+UBSan: **45 casos / 4390 asserções em cada** (33 anteriores + 12 novos,
-    inclusive 3 mortes em subprocesso). Mutantes (`tools/frame-stats-harness/staging-invalidate-mutants.sh`):
-    controle 0 falhas; 7 mutações, todas derrubadas por asserção (nomes em 7.7.6 e no resultado da entrega).
-  - **Não compila na nuvem:** `vk_staging_buffer_pool.cpp`, `vulkan_wrapper.{h,cpp}`, `vk_texture_cache.cpp`,
-    `vk_query_cache.cpp`, templates de `buffer_cache.h`/`texture_cache.h`, `gl_texture_cache.h`,
-    `back_thread_stats.cpp`.
-  - **Em aberto:** as refs síncronas (`texture_cache.h:150,656,1003`, `buffer_cache.h:2307`, blkcmp) não são retidas
-    pelo pool depois do `Finish()`; igual ao `mapped_span`, mas a thread relativa ao `TickFrame` não foi verificada
-    (7.7.6). Revisão do diff, primeiro build Windows, log FE/Pokopia e A/B continuam pendentes.
+- **Última entrega: B2 de `gpu-contract-inventory.md` 7.7.7/7.7.8**, sobre `7f0b023`. Só ferramentas: o runner dos
+  mutantes do descritor (`tools/frame-stats-harness/staging-invalidate-mutants.{sh,py}`) usa o classificador XML da L4,
+  extraído para `tools/common/catch2_executor.py` (importado também por `tools/policy-harness/mutants.py`). Controles
+  10/10, controle sem mutação 0/12, sete mutações derrubadas por asserção (1/5/2/3/5/2/2), L4 de novo 35/35 e 182.
+  Registro em `docs/history/coder-lot3-validation.md` (seção B2). B1 (lifetime das refs síncronas) segue com o
+  revisor/usuário; o inventário não foi editado por mim. Pendências do 7.7 (build Windows, A/B) como antes.
+- **Antes dela: descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
+
 - **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,
   `Work outcomes`, inalterada). Verificação e mutações em `docs/history/coder-lot3-validation.md`.
 
@@ -44,7 +37,7 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
   só teste, executor e docs, sem produção. A onda 1 de L4 (5.14/5.15) já está no `dev`.
   - R1: o D1 usa `REQUIRE` na cardinalidade de `problems` antes de indexar. R2: `mutants.py` só conta
     falha normal de asserção (relatório XML do Catch2); sinal, exceção, seleção vazia e falha de ferramenta
-    saem com código 2. Controles em `tools/policy-harness/executor_controls.cpp`
+    saem com código 2. Controles em `tools/common/catch2_executor_controls.cpp`
     (`mutants.sh --controls`): 9/9, inclusive SIGSEGV sem `CHECK`/`REQUIRE` recusado.
   - Verificado: `run.sh` 6 execuções puras de **38 casos / 304 asserções**, 15 processos reais (15
     asserções cada), captura D2 16; **35 mutações**, 182 derrubadas, todas por falha normal; listas

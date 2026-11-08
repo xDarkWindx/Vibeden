@@ -116,3 +116,29 @@ Checked by exact text comparison: the legacy `Back thread:` LOG_INFO statement i
 A busca no vetor do pool, os contadores `download_search_*` e o `throw` de `NotFound` descritos aqui foram
 substituídos pelo descritor imutável de `gpu-contract-inventory.md` 7.7.6. Contagens e mutações desse retorno estão
 lá; as deste arquivo continuam como registro do estado de `a625ee8`.
+
+## B2 do 7.7.7: executor dos mutantes do descritor (2026-11-08, base `7f0b023`)
+
+`staging-invalidate-mutants.sh` aceitava qualquer retorno não zero < 128 com resumo de casos falhos, então um caso
+que só lançava exceção contava como derrubada. Agora o runner (`staging-invalidate-mutants.py`) usa o classificador
+XML da L4, **extraído** para `tools/common/catch2_executor.py` (+ `catch2_executor_controls.cpp`, movido de
+`tools/policy-harness/`); `mutants.py` da L4 o importa e não tem mais cópia. Cada caso `[invalidate]` roda sozinho;
+só falha normal de `CHECK`/`REQUIRE` derruba. Sinal, exceção, `FAIL`, seleção vazia, relatório ilegível, listagem vazia
+e falha de ferramenta saem com código 2, sem linha de conclusão. O script `.py` de mutação foi absorvido pelo runner.
+
+Catch2 3.4.0, GCC 14.2.0 (protocolo de saída `count`, calibrado por 1 e 2 asserções falsas; os protocolos `fixed42` e
+status fatal do Windows são exercitados sinteticamente).
+- **Controles do executor:** 10/10 classificados como esperado (passa; `CHECK`, `REQUIRE` e dois `CHECK` falsos = derrubada;
+  sinal sem asserção, `CHECK` falso seguido de sinal, exceção, sem asserção, seleção vazia e binário ausente = erro).
+- **Controle sem mutação:** 0/12 casos falham.
+- **Sete mutações** (cada caso sozinho, 12 por mutação): search-pool **1**, ignore-absolute-offset **5**,
+  no-clamp-to-object **2**, no-atom-rounding **3**, whole-block-size **5**, absent-as-coherent **2**, ignore-vkresult **2**,
+  todas por asserção; mesmas contagens da rodada anterior. Saída 0, "7 applied, compiled and killed".
+- **Controle negativo do runner:** o mesmo runner apontado (em cópia fora da árvore) para um TU com um caso que passa e
+  um que só lança `runtime_error`: "EXECUTOR ERROR: ... Exception ... not an assertion failure", saída **2** (o script
+  antigo dava 0 e sete "killed").
+- **Harness da L4 depois da extração:** `sh tools/policy-harness/mutants.sh`: 10 controles, baseline 0/40, **35/35 mutações**
+  derrubadas, **182** combinações, listas idênticas a `history/coder-l4-mutants.md`, saída 0.
+- `sh tools/frame-stats-harness/run.sh` inalterado: 45 casos / 4390 asserções por build.
+
+Produção e casos de teste não mudaram. B1 não foi tocado.
