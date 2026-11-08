@@ -1247,6 +1247,38 @@ ambiente registrada, não divergência de contagens. Produção e casos de teste
 FrameStats/MSVC/jogo/A/B novos: o delta é do executor e sua extração. Limites Windows previamente
 registrados não foram reavaliados nem ampliados aqui. `git diff --check` limpo.
 
+#### 7.7.11 Validação no Windows (usuário roda, planejador analisa; 2026-11-08)
+
+Builds `Release` + `Embedded`, `EDEN_BACK_THREAD_STATS=1`, perfil `base`; política efetiva igual nos dois braços
+(`held_write_grain=grain-4`, `held_write_merge=on`, conferida no log). Main = `3165974` (`dev`); Pai = `2028d03`
+(`temp/ab-7.7-pai`: produção = `a625ee8^` + A2.1, conferida por diff). Zip `vibeden-logs-20261107-232922`.
+
+- **Compilação e testes (verificado):** primeira compilação das unidades Vulkan/templates sem erro; MSVC
+  `tests.exe "[invalidate]"`: 9 casos / 4044 asserções passam (12 no Linux menos as 3 mortes POSIX).
+- **Log (verificado):** `download staging: host-coherent=sim (memory type 3)` no FE e no Pokopia; `Download staging:
+  0 non-coherent invalidations/s` em todos os relatórios; nenhuma linha "pool search"; nenhum `UNREACHABLE` do staging.
+  A RTX é coerente: **o ramo não coerente não foi exercitado** no jogo, só no teste do helper real.
+- **Críticos fora do item:** `memory_manager.cpp:296` (4×) num Main do FE, 3 ms depois do `ForceStop`; `Userspace
+  PANIC` do Pokopia nos dois Pai, no instante do `ForceStop`. Ambos no encerramento, fora do caminho de download;
+  não atribuídos ao 7.7 (hipótese, não investigada).
+- **A/B (medido, usuário, alinhamento de AGENTS 7):**
+
+  | Rodada | jogo | draws/s | busy | µs/draw | FPS (FrameStats, janela) |
+  | --- | --- | --- | --- | --- | --- |
+  | Main 1 | FE | 75.924 | 82,7% | 10,907 | 25,4 / 22,0 / 19,1 / 20,1 |
+  | Pai 1 | FE | 72.394 | 83,1% | 11,483 | 24,1 / 19,8 / 19,2 / 18,6 |
+  | Main 2 | FE | 73.717 | 83,1% | 11,283 | 23,3 / 18,5 / 19,7 / 19,9 |
+  | Main | Pokopia | 175.751 | 52,2% | 2,972 | 57,6 / 57,4 / 58,0 / 59,6 |
+  | Pai 2 | Pokopia | 174.639 | 50,9% | 2,917 | 52,8 / 57,2 / 57,2 / 57,2 |
+
+  FE: Main −1,7% e −5,0% em µs/draw contra o Pai; a diferença entre as duas rodadas Main (3,4%) passa do ruído
+  habitual (0,3–0,5%), então a leitura é só "**não foi demonstrada regressão**", não ganho. Pokopia: +1,9% numa rodada
+  por braço (o Pai 1 do Pokopia ficou fora: a janela alinhada caiu noutra cena, 95 mil draws/s, aos 200 s). Para o
+  custo passar de 5% no FE, o Pai teria de ficar abaixo de 10,57 µs, fora de tudo o que se observou; o item cabe no
+  orçamento nesta janela. p99 e 1% low variam rodada a rodada nos dois braços, sem padrão por braço.
+- **Conclusão:** 7.7 validado no Windows dentro dos limites acima. Fica aberto: ramo não coerente sem GPU que o use;
+  restrição de lifetime (7.7.6/7.7.9) e o item Dono do `Composite`.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
