@@ -85,6 +85,13 @@ struct Request {
     bool Terminal(State next, std::string why = {}, std::vector<u8> data = {}) {
         std::lock_guard lock{mutex};
         if (state != State::Pending) return false;
+        // Publication shares the terminal lock with cancellation/timeout: completing the GPU
+        // copy before the deadline does not grant a late CPU publication permission.
+        if (next == State::Ready && Expired()) {
+            next = State::Timeout;
+            why = "completed after deadline";
+            data.clear();
+        }
         bytes = std::move(data);
         reason = std::move(why);
         state = next;
