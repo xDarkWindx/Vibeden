@@ -222,3 +222,24 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 - O clone pode vir raso: `git fetch --unshallow origin dev` antes de procurar um SHA.
 - Um `[!shouldfail]` documenta um defeito conhecido: não o apague. O harness de uploads não tem nenhum desde o T4.3. `mutants.sh` roda cada caso sozinho (vírgula no nome precisa de `\\,` no Catch2); o `echo` do dash expande `\n`, use `printf`.
 - Teste de um grão específico fixa o grão; os demais usam `TestGrain()`.
+
+
+## 5. O1g — entrega do segundo codador (2026-11-08)
+
+- Contrato O1g.0 `97608db` + `718a07e`, contexto O0.12; referência Eglantine `78743f3` em clone esparso de rascunho.
+- Pacote `5849f24`; backend/integração/chave `1f9ee8c`; testes `c364262`; relato `e427a8b`.
+  Detalhes em `ocarina-plan.md` **O1g.1** e `history/coder-o1g-validation.md`; acrescentada só a linha desta entrega
+  no validation-log. `git pull --rebase origin dev` antes do push preserva o trabalho paralelo de shaders.
+- `EDEN_NX2_AV1_DECODER=gav1|ffmpeg`, temporária, padrão gav1; falha de abertura/disponibilidade/hardware faz fallback
+  logado; falha posterior segue decode_error, sem trocar referências no meio do vídeo. Adaptador para os três planos
+  existentes; conversor, threads donas, MaximumDecodedAhead, aud:u e código H264/VP9/VIC intocados.
+- Objetos GCC reais do serviço, novo backend e wrapper FFmpeg; backend ligado ao pacote real. Harness O2/ASan+UBSan
+  6 casos/227 asserções ×6; 8/8 mutações por asserção, controle 0/6 e executor 10/10 por grupo (3 grupos); sonda de
+  decoder VIC ausente também derruba o caso de compatibilidade por REQUIRE. detect_leaks=0, sem medir vazamento.
+- **Limitação do pacote fixado:** Linux enumera AV1 só libdav1d, sem hardware; archive Windows também não mostra
+  decoder/hwaccel AV1 hardware. Pacotes e checksums baixaram, nenhum bloqueio de rede. H264/VP8/VP9 e hw configs
+  confirmados no Linux; símbolos preservados no Windows. GPU solicitado deve cair visivelmente para gav1;
+  não contar esse braço como AV1/GPU. Pacote hardware diferente exige outro pedido; confirmar log no MSVC.
+- Pendente: build/link MSVC, tests.exe [native-av1], serviços/worker/teardown reais, Ocarina/Bananza, vídeo H264/VIC do
+  FE; A/B de O1g.1 (gav1/Cpu, ffmpeg/Cpu, ffmpeg/Gpu, com verificação do backend efetivo). Sem emulador, GPU, jogo,
+  A/B ou reconstrução de FFmpeg na nuvem. Sem alegar ganho nem cura da metade preta. Revisão do diff pendente.

@@ -1,8 +1,8 @@
 # O1g — AV1 FFmpeg: validação da entrega
 
 Codador, 2026-11-08. Contrato `97608db` + `718a07e`, O1g.0. Referência esparsa Eglantine `78743f3`,
-`nx2_video_decoder.cpp/.h`, seleção de pacote e entradas FFmpeg da raiz. Commits: pacote `2bc8cce`, backend `f0f7edb`,
-testes `3e36c46`. Rebase preserva o trabalho remoto de shaders; nenhum arquivo desse trabalho foi editado por esta entrega.
+`nx2_video_decoder.cpp/.h`, seleção de pacote e entradas FFmpeg da raiz. Commits: pacote `5849f24`, backend `1f9ee8c`,
+testes `c364262`. Rebase preserva o trabalho remoto de shaders; nenhum arquivo desse trabalho foi editado por esta entrega.
 
 ## Ambiente e o que compilou
 

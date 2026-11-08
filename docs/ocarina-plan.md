@@ -712,7 +712,7 @@ janela de 60 quadros, o FrameStats (p99, 1% low) e a imagem do vídeo (cores e c
 
 ### O1g.1 Entrega (codador, 2026-11-08)
 
-**Commits:** pacote `2bc8cce`; backend/integração/chave `f0f7edb`; testes `3e36c46`. Contrato O1g.0 de `97608db` com
+**Commits:** pacote `5849f24`; backend/integração/chave `1f9ee8c`; testes `c364262`. Contrato O1g.0 de `97608db` com
 fallback fechado em `718a07e`. Referência Eglantine `78743f3`, lida num clone esparso em rascunho; adaptação própria do
 backend, **porte em bloco da seleção de pacote** com origem no comentário/commit. MSVC/Linux amd64 usam
 `Takoroka/ffmpeg-av1` `9.0.2-av1-1`; outros alvos mantêm o pacote anterior (a entrada MinGW foi lida, não portada,
