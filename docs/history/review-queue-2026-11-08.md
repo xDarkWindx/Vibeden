@@ -362,3 +362,176 @@ busca de classe/registro residual do placeholder e diff de sua remoção em d479
 Nenhuma suspeita concreta que pedisse teste profundo; nenhum build, harness, sonda,
 mutante, sanitizer, UDP, MSVC, jogo ou A/B executado. `git diff --check` documental
 limpo. Não se atribuem a esta revisão validações Windows ou medidas históricas.
+
+## 6. Deltas, S9 famílias 1–3 e O1g — revisão sobre `9d03166`
+
+Revisor, 2026-11-08. `git fetch origin dev` trouxe `9d03166`; branch local `dev` criado nessa base,
+árvore inicialmente limpa. Pedido do usuário prevalece sobre o SHA antigo no cabeçalho do pedido
+`review-request-2026-11-08b.md`. Lotes lidos na ordem pedida, com os relatos de cada entrega e código
+adjacente. Verificado abaixo significa leitura, salvo a sonda explicitamente descrita. Não houve correção
+de produção nesta revisão. 7.5.11 e famílias restantes de S9 continuam fora do recorte.
+
+**Veredito por lote:**
+
+| Lote | Parecer |
+| --- | --- |
+| 1: `ce076b7`, `f9c8d98`, `120cd5f`, `6f6c25b` e relatos | Aprovado por leitura; S5 B2, S3 B1, O1c B1/B2 encerrados. Gates de integração anteriores permanecem. |
+| 2: `9b00ca8`, `3195874`, `37381db`, `852f0f9`, `7c0f97d` | Famílias 1/2 aprovadas por leitura; família 3 ajustar por S9-B1 abaixo. |
+| 3: `5849f24`, `1f9ee8c`, `c364262` | Backend/pacote aprovados por leitura com limites; testes ajustar por O1g-B1 abaixo. Não libera mudança de padrão. |
+
+### Todos os bloqueantes desta rodada
+
+- **[B] S9-B1 — ALD multicomponente perde consecutividade ao atravessar quartets de sombra.**
+  A entrada nova de `register_pressure.h:57-58` admite ALD de 1–4 componentes. O helper marca cada grupo
+  em `:80-87`, empresta quartets independentemente, em ordem decrescente (`:90-107`), mas reescreve só
+  a base do operando (`:110-115`). O consumidor ALD em `lower_to_maxwell.h:2729-2753` emite uma faixa
+  consecutiva a partir dessa base. Não há guarda de alinhamento ou de continuidade entre grupos.
+
+  Contraexemplo confirmado pela sonda dirigida GCC 14.2/O2, sem alterar produção: UIMAD UR16 = UR4*5
+  baixa a reserva para R200; em seguida, `ffcf7321 000100c4 00000400 00000000`, ALD de dois componentes
+  em R207:R208, vértice R196, e EXIT. `LowerToMaxwell(..., allow_register_spills=true)` **aceita**.
+  Como R196 está em uso, o grupo R204–207 vai para R192–195 e R208–211 vai para R188–191. A emissão
+  real contém **ALD R195:R196**, não R195:R188. Com atributos distintos 0xa040/0xa041, a execução
+  estreita das cópias emitidas e do ALD deixa sombra R207=0xa040, R208=0x27e0 (valor antigo, deveria
+  0xa041), e ainda sobrescreve o vértice nativo R196 de 0xc4 para 0xa041. O sufixo não restaura R196:
+  ele era fonte, não quarteto emprestado. Controle R244:R245 com o mesmo vértice passa. A mesma sonda
+  com `register_pressure.h` do pai de `7c0f97d` recusa ambos por `native register shadowing mode`.
+  Portanto é aceite incorreto introduzido pela família 3, não regressão demonstrada em shader antes aceito.
+
+  **Para encerrar:** toda faixa ALD aceita deve preservar cada componente e todas as fontes ao atravessar
+  grupos; combinações sem suporte devem ser recusadas explicitamente. Teste de valor no IR para a borda,
+  com componentes distintos e um operando impedindo o primeiro empréstimo, sensível à perda de continuidade;
+  manter o caso dentro de um grupo. Conferir também 3/4 componentes. A escolha do mecanismo fica com a
+  implementação. A sonda não é execução do frontend IR, SPIR-V, Vulkan ou shader real do jogo.
+
+- **[B] O1g-B1 — testes globais exigem capacidades exclusivas do pacote novo em configurações preservadas.**
+  `native_av1.cpp:102-106` exige abertura de libdav1d e `:131-135` exige hardware para os três codecs VIC.
+  Ambos entram incondicionalmente em `tests` (`src/tests/CMakeLists.txt:41`). Porém a seleção nova só vale
+  para bundled MSVC/Linux amd64 (`externals/ffmpeg/CMakeLists.txt:184-188`); o projeto conserva pacotes
+  anteriores, FFmpeg de sistema e o build externo. Neste último, `--disable-everything` seguido só de
+  `--enable-decoder=h264/vp8/vp9` (`:269-276`) **não constrói dav1d**; hardware também depende dos pacotes
+  de desenvolvimento detectados. Nesse build suportado, com `YUZU_TESTS=ON`, o teste novo necessariamente
+  falha em IsOpen embora a produção cumpra o contrato ao abrir gav1/fazer fallback. O teste de hw configura
+  uma segunda exigência que o CMake não faz para esses builds. Evidência estática; não foi reconstruído FFmpeg.
+
+  **Para encerrar:** vincular a exigência de dav1d e das capacidades do pacote à configuração em que elas
+  são prometidas. Manter erro de pacote faltante como falha quando o Takoroka foi selecionado; não converter
+  sua ausência em skip genérico que esconda regressão do pacote. Configurações que admitem ausência devem
+  conferir recusa com motivo/fallback e não ganhar falha normativa por isso. Não se pede mudar os outros
+  pacotes, ampliar o porte nem alterar h264/VIC de produção.
+
+### Lote 1 — encerramento dos quatro deltas
+
+- **S5 B2 encerrado.** `ce076b7`/relato `d951724`, `native-shader-gaps.md` S5.2: o caso novo exercita
+  primeira passada recusada, floor necessário e resultado parcial vazio, depois executa o IR da tradução
+  refeita. UR16/UR32, UR16/UR48, UR32/UR48, com/sem spills, resultado uniforme 26 antes/depois do acesso
+  nativo, fontes preservadas, resultado nativo independente e restauração dos baixos. Os mutantes retiram
+  separadamente retry e sufixo. A retirada da alegação de scan completo está registrada. Não mudou produção.
+  Relatos 3/1062, regressão 53/19830, puro 3/61 e 2 kills/controle 0/19 conferidos, não reexecutados.
+- **S3 B1 encerrado.** `f9c8d98`/`337eca9`, S3.2: em `lower_to_maxwell.h:949-973`, ambas as metades
+  são mapeadas do par uniforme original para 0x8a5; UR63 lê RZ e seu resultado é descartado em scratch
+  R240. A soma/carry continua calculada. Formas vetoriais continuam usando `c+1`/`target+1`; seus limites
+  de aceitação não alcançam a nova exceção RZ. Teste IR contamina R183 e RZ, cobre origem/destino UR62,
+  alias, overflow e spills, e conserva fontes. Dois mutantes restauram os erros independentemente.
+  Relatos 4/3325, 54/20216, 6/549064, 3/61, controle 0/20 e dois kills apenas lidos.
+- **O1c B1 encerrado.** `120cd5f`/`0f074c7`, O1c.2: o filho conserva `shared_from_this()` do pai;
+  a base real é `enable_shared_from_this<SessionRequestHandler>` (`hle_ipc.h:64`), e PushIpcInterface
+  cria o filho por make_shared. Lista possui estado, não filhos IPC: não fecha ciclo. O corpo do destrutor
+  do filho retira estado/fecha eventos/output sob list.mutex; o membro user_session é destruído depois
+  que esse escopo já liberou a trava. Só então a última retenção do pai pode esperar UnscheduleEvent.
+  Timer e intervalo preservados. Ordem normal em `core.cpp:453-463` continua serviços → eventos → áudio.
+  Fakes incluem o serviço completo; cobrem filho criado/aberto, pai fechado, attach posterior, progresso,
+  eventos, dois filhos, último filho e duas emulações. Não modelam concorrência/IPC/kernel/sink reais.
+  Relato ring 13/56 ×6, lifecycle 2/106 ×6 e 3 kills/controle 0/2 coerente; não repetido.
+- **O1c B2 encerrado.** `6f6c25b`/`e7d3710`, O1c.3 e `coder-o1c-b2-mutants.md`: wrapper exec chama
+  header_mutants/catch2_executor comuns, intactos. Compile/enumeração/protocolo/fatal/exceção não são kill;
+  baseline exige casos e zero falhas, controles são executados. Mono tem sample sentinela e o mutante de
+  não finitos substitui por 0.5 antes da conversão: as mortes relatadas não dependem daqueles UBs anteriores.
+  Bloco de nome longo inicializado. Tabela tem 20 mutações/21 combinações, controle 0/13 e 260 execuções
+  mutantes, compatível com o relato. Não houve suspeita no executor compartilhado que justificasse repeti-lo.
+
+### Lote 2 — respostas às perguntas e deixas
+
+- **[D] Família 1 verifica valor, não só bits.** A máquina de teste recebe IR do lowering/decoder/tradutor
+  reais; o esperado usa comparação dos operandos e predicados anteriores, antes de executar. Seis comparações,
+  sinal, AND/OR/XOR, acumulador negado/PT, segundo destino, máscaras dos sete predicados e operandos distintos
+  protegem resultado e preservação. A palavra real usa RZ/UR7; as demais variantes usam R1/R2 distinguíveis.
+  Temporário exclui destinos, low, acumulador e guarda; há no máximo cinco índices proibidos para sete
+  predicados graváveis. P2R/R2P incondicionais preservam esse predicado, comparações/PSETP mantêm a guarda.
+  O caso dirigido adicional executa guarda P3/!P3/PT e um mutante remove a guarda do PSETP.
+- **[D] Recusas continuam verificáveis.** Os negativos antigos agora usam combine=3 (`native_shader.cpp:3159`,
+  `:7860`), em vez das formas deliberadamente aceitas; o segundo conserva a recusa adjacente do caminho
+  ordenado simples. A nova ramificação recusa também compare=0/7. Esses dois extremos novos foram conferidos
+  por leitura, não têm negativo novo dedicado. Não atribuir a combine=3 cobertura de todas as palavras inválidas.
+- **[D] Família 2:** teste do IR usa a palavra real, entradas positivas/negativas/zero, -x e -|x| distinguíveis,
+  fonte preservada e bit 61 recusado. O mask novo só abre bit 63 no registrador não-half; formas já aceitas
+  mantêm a materialização anterior. Os três mutantes cobrem negação, troca abs/neg e máscara aberta.
+- **[D] Família 3 respeita a reserva para operandos escalares e o ALD dentro de um grupo**, usando o helper
+  comum e floor R200 no teste. Porém os oito exemplos têm destinos altos e fontes baixas; não provam fontes
+  altas/alias nem ALD atravessando grupos (S9-B1). A promessa de 1–4 componentes supera o exemplo de dois.
+  A tabela aceita fontes altas também: ampliar a prova dessas formas no delta, sem precisar importar formas novas.
+- **[D] Nenhuma mudança de tradução de programa anteriormente aceito foi identificada no S9.** Família 1
+  entra exatamente nas combinações antes recusadas; família 2 só modifica o bit antes proibido; família 3
+  só alcança PrepareRegisterPressure em opcodes cujo default antes era invalid. Fora desses caminhos o
+  lowering permanece igual. O B1 é uma nova aceitação errada. A comparação relatada de 293 casos anteriores
+  que passam, mais quatro novos, conserva os valores antigos; seis casos com símbolos ausentes são falhas
+  do link parcial nos dois lados, não casos aprovados. As duas alterações de negativos não retiram checks
+  dos valores antes aceitos. Isto não equivale a equivalência de imagens SPIR-V/GPU de todos os jogos.
+- **[D] Alcance do efeito conhecido:** S9.1 registra 135 programas, aceitação 0→0→1→1 e deslocamentos das
+  primeiras recusas; não é prova de tradução correta. Não baixei/reexecutei o dump ou o fork: nenhuma suspeita
+  nas contagens justificava essa bateria. Ganho/cura visual não demonstrados; recorte das outras famílias
+  e buffer cache fora do porte está explicitado, não recebeu aceite nesta revisão.
+
+### Lote 3 — caminho padrão, erros, donos e compatibilidade
+
+- **[D] Padrão gav1 preservado por leitura.** `native_video_decoder.cpp:343-370` mantém Init threads=4
+  e o corpo antigo DecodeAv1. Entram leitura/parser/log e consulta de nvdec na abertura, escolha de ponteiro
+  em DecodeAv1/ResetAv1/Initialized e novo membro/reset. Não há promessa de custo zero. A chave está em
+  env-switches.md com destino de remoção após o A/B; inválida tem erro visível e efetivo gav1.
+- **[D] Fallback só na abertura.** Só InitializeAv1 constrói o substituto gav1 se a abertura FFmpeg falha.
+  Falha em send/receive/layout/stamp, ou mais de uma imagem por input, retorna erro por DecodeAv1
+  (`:384-388`) para decode_error no worker. Nem Flush/Stop/reset troca de backend. get_format pode falhar
+  apenas no primeiro pacote; isso já é erro de decode, sem fallback, consistente com o limite da abertura.
+- **[D] Lifetime conferido.** Pacote próprio/padded e opaque_ref Stamp são entregues por send_packet;
+  refs FFmpeg retêm os dados necessários após av_packet_free. Receive copia pixels e Stamp antes de liberar
+  AVFrames. Download hardware copia propriedades com av_frame_copy_props antes dessa leitura; planos do
+  resultado são vetores próprios, depois movidos para DecodedFrame. Frame/contexto não escapam para IPC.
+  Reset destrói o backend após join; Flush/Stop seguram QuiesceAv1Decoding, depois de decode_busy=false,
+  antes de avcodec_flush_buffers. Não introduz outro dono do conversor nem aumenta MaximumDecodedAhead.
+  Isso é conferência da integração, não ensaio de shutdown concorrente.
+- **[D] Testes de pixels são relevantes:** vídeo sintético com bytes distintos por plano/quadro, IDs e timestamps,
+  EOS/reset/reinício/erro; helper cobre strides positivos/negativos, padding, NV12, dimensões ímpares e recusa
+  sem publicar parcial. Relato 6/227 ×6 e oito kills/nove combinações lido junto dos padrões versionados;
+  sem nova execução de FFmpeg, mutantes ou sanitizers nesta revisão. Esses casos não executam o serviço IPC.
+- **[D] Pacote/VIC:** troca é global mesmo com chave ausente. h264/VP8/VP9, HardwareContext e wrappers
+  existentes não foram editados; presença de codecs/hw configs é condição necessária, não decodificação
+  real h264 nem equivalência de saída/custo. Checksums, símbolos Windows e enumeração Linux são evidência
+  recebida do codador. Primeiro link/MSVC e vídeos reais permanecem gates; O1g-B1 não contesta o pacote
+  amd64 nem pede trocar o backend padrão. AV1 GPU não está demonstrado nesse pacote: fallback gav1 não
+  é terceiro braço medido, e o teste condicional de GPU pode passar sem executar pixels em hardware.
+
+### Verificação e retorno
+
+Sonda excepcional motivada **antes de executar** pela possível perda de continuidade do ALD entre quartets.
+Duas compilações GCC 14.2/O2: árvore revista e controle com apenas register_pressure.h do pai de `7c0f97d`.
+Dois exemplos em cada: atual aceita ambos (um correto e um incorreto), pai recusa ambos. Na árvore atual,
+foram interpretadas exclusivamente as cópias de banco e o ALD do intervalo realmente emitido entre os
+source_instruction_offsets; não se reconstruiu uma emissão ideal. As três palavras do contraexemplo:
+`041078a4 00000005 0f8e023f 00000000`; `ffcf7321 000100c4 00000400 00000000`;
+`0000794d 00000000 03800000 00000000`. Rascunhos locais em `/workspace/work/review-9d03166`, fora do git.
+A ausência de dav1d no build externo é consequência direta dos argumentos configure, sem teste profundo novo.
+
+Não reexecutados harnesses completos, mutantes, sanitizers, diferencial, download de pacotes, MSVC,
+Vulkan, jogos ou A/B. Contagens dos relatos não foram apresentadas como medição independente. Sem
+suspeita nos deltas do lote 1, não se repetiram suas baterias. `git diff --check` documental limpo.
+
+**Windows, consolidado após os ajustes:** build/link MSVC; `tests.exe [native-shader]`, `[nx2-audio]` e
+`[native-av1]`; pai/filhos IPC e encerramento com timer/sink reais; S3/S5/S9 no Ocarina e abertura/trecho
+curto de FE/Bananza/Pokopia pelos gates já definidos. O1g: vídeos Ocarina/Bananza, h264/VIC do FE, cores,
+EOS/Flush/Stop/reabrir/encerrar. A/B de decode ms e FrameStats no mesmo build para decidir padrão:
+A/B/B/A gav1 versus dav1d; braço GPU só conta se log disser backend hardware efetivo. Não é preciso novo
+A/B só para corrigir testes/recusa ALD. Não se declara cura da metade preta ou ganho de desempenho.
+
+**Retorno só dos deltas S9-B1 e O1g-B1 e do que eles tocarem**, com relatos atualizados. Lote 1 e famílias
+1/2 não devem ser reabertos sem novo gatilho. Manter padrão gav1 e as pendências Windows separadas do
+aceite estático dos mecanismos.
