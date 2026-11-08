@@ -1293,6 +1293,76 @@ Payload com fence relaxada continua com liberação cedo.
 **Pergunta ao revisor (só este delta):** restringir a concessão aos reports finais na criação, com as amostras pelo
 caminho normal, fecha a identidade, a invalidação e a aposentadoria pedidas em 7.5.8, sem [B] novo? Se sim, 7.5.7 +
 7.5.9 é o desenho fechado.
+#### 7.5.10 Revisão do delta 7.5.9 (revisor, 2026-11-08, árvore `cd25fdd`)
+
+**Veredito: ajustar; resposta à pergunta final de 7.5.9: ainda não, dois [B] juntos abaixo.** A retenção das
+amostras até Pop/callback resolve a reutilização prematura do ID no contraexemplo R1/R2 de 7.5.8 e as inclui
+no mapa de invalidação. Porém, manter os reports finais na criação no caminho cedo e trocar os demais apenas
+por SyncOperation deixa duas interações sem contrato suficiente. **7.5.7 + 7.5.9 ainda não é fechamento
+liberado para implementar.** Não reabro redução serial, 256/8 ou o caminho dos drivers especiais.
+Referências relativas à raiz; os contraexemplos são deduções por leitura, não reprodução Vulkan/jogo.
+
+**Todos os bloqueantes desta parte:**
+
+- **[B] B1 — uma publicação antiga adiada pode sobrescrever um report final mais novo.** Na configuração
+  relaxada, considere `draw A → R1(amostras, IsAFence)@X → R2(Payload final, IsAFence)@X → fence normal/Pop`,
+  sem invalidação CPU intermediária, com valores distintos. Pela proposta, R1 fica em cached_queries com a
+  operação adiada; R2 continua publicando imediatamente e retornando após Free, **antes** da consulta ao mapa
+  que marcaria o report anterior como IsRewritten (`src/video_core/query_cache/query_cache.h:264-296,313-329`).
+  `RasterizerVulkan::Query` só encaminha CounterReport, sem invalidar X (`vk_rasterizer.cpp:1006-1008`). Quando
+  a fence posterior faz Pop e executa a operação de R1, esta testa IsInvalidated e IsFinalValueSynced, mas
+  escreve em X sem reconhecer a publicação posterior já feita (`query_cache.h:265-293`;
+  `fence_manager.h:118-129,263-265`). Assim o valor mais novo de R2 pode ser substituído pelo antigo de R1.
+  O caminho GPU também depende da marca de reescrita para omitir a escrita antiga
+  (`vk_query_cache.cpp:287-313`); guardar R1 no mapa não basta se R2 cedo o ignora. Isso passa a importar
+  justamente porque R1, antes recusado sem final, será publicado pelo delta. Vale também para outros reports
+  finais no caminho cedo; não é resolvido pelo cap nem por reter bancos.
+  **Para encerrar:** fechar a ordem/supressão das publicações sobrepostas entre o caminho adiado e o cedo,
+  incluindo a retirada de cada identidade sem apagar o registro mais novo. Acrescentar R1 amostras → R2
+  Payload no mesmo endereço aos testes CPU e GPU, com valores distintos, Pop atrasado, reescrita/invalidação
+  e mutação que permita a publicação antiga vencer. Não basta verificar amostra contra amostra ou Payload
+  isolado. A revisão não escolhe entre mecanismos que preservem essa ordem.
+
+- **[B] B2 — SyncOperation não garante que haverá fencing para publicar/aposentar a amostra.** A função só
+  acrescenta o callback a uncommitted_operations (`src/video_core/fence_manager.h:73-75`); não cria fence nem
+  marca coalesced_pending. A liberação coalescida atual faz essa marca (`:81-95`), que dispara o progresso no
+  fim de lista/idle (`:98-102,148-161`). Contraprova do desenho: fila inicialmente sem fence/coalescência
+  pendente, `draw → Release curto de amostras não final → fim da lista`, CPU aguardando esse report, sem
+  Payload/syncpoint/fence posterior. Com a troca literal por SyncOperation, fim de lista chama
+  ReleaseFences(false) e idle chama FlushCoalesced/FlushCommands, mas nada cria a fence necessária
+  (`src/video_core/dma_pusher.cpp:46-57`; `src/video_core/gpu.cpp:245-248`;
+  `src/video_core/renderer_vulkan/vk_rasterizer.cpp:1294-1295,1338-1349`). Submit do scheduler ou WFI sozinho
+  não é Commit/Pop/callback. Mesmo RequestGuestHostSync só chama ReleaseFences sem force
+  (`query_cache.h:585-586`). O ID pode ficar retido e o valor nunca publicado, embora o trabalho GPU termine;
+  pressão por um nono pacote não ajuda quando não chega mais trabalho.
+  **Para encerrar:** declarar o gatilho e o dono que garantem Commit/submissão/conclusão/Pop/operação/retirada
+  dessa nova classe de release, sem depender de outro comando guest nem esperar no produtor com locks.
+  Testar uma única amostra fence seguida de idle/CPU esperando, sem outra fence/report, com conclusão
+  atrasada e mutação que retire o gatilho. Manter também os testes de pressão/épocas sem reports de 7.5.7.
+
+**[D] Demais pontos conferidos e limites:**
+
+- Com o callback realmente adiado e coberto por uma fence, a ordem Pop → operações → UnregisterPending conserva
+  o slot até a materialização; a retirada compara QueryLocation antes de apagar o mapa e só então faz Free
+  (`query_cache.h:333-359,465-481`; `fence_manager.h:263-265`). Isso atende a identidade das amostras de 7.5.8,
+  sujeito a B1/B2. Não há necessidade demonstrada de um novo dono de reports ou de aumentar limites.
+- IsFinalValueSynced prova disponibilidade numérica CPU, não ausência geral de referências GPU/filas.
+  O Payload existente também põe seu ID em pending_sync antes de uma possível liberação cedo
+  (`query_cache.h:54-58`; `query_stream.h:125-141`). Esse protocolo preexistente, que 7.5.9 declara preservar,
+  não foi corrigido nem validado aqui; não usar o predicado como prova global de aposentadoria de todos os
+  streamers. Preservar o controle Payload cedo e declarar exatamente quais filas/consumidores cada report
+  retido usa, como já exige 7.5.7.
+- A mudança de padrão foi corretamente declarada e continua sujeita ao A/B do 7.5, custo e imagem. Testes
+  de slot, invalidação, consumidores CPU/GPU e ausência de final falsa de 7.5.9 são necessários, mas ainda
+  não foram implementados/executados. Não há aceite de código 7.5 nem validação de hardware neste parecer.
+
+**Verificação e suspeitas que motivaram aprofundar:** só leitura. A mistura de publicação cedo com callbacks
+antigos motivou seguir reescrita/invalidação e ambos os consumidores (B1); SyncOperation apenas enfileirar
+motivou seguir fim de lista, idle, flush e fencing (B2). Nenhum harness, sonda executável, build, mutação,
+sanitizer, MSVC, shader/Vulkan, jogo, A/B ou consulta externa. Não reabri a investigação inteira de 7.5.3;
+produção continua sem implementação do 7.5. Diff check documental limpo. Retorno só dos dois bloqueantes
+e do delta necessário para atendê-los, conforme AGENTS 2.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

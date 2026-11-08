@@ -1379,3 +1379,41 @@ fontes e binários de controle não reaproveitam uma compilação falha.
 | `no-ring-observation` | 1: cmd real direct NI observes only the existing ring copy |
 | `no-immediate-publish` | 2: cmd real ring publishes tiny Call immediately and checks wrap capacity; cmd real owner loop sees first queued writer before fetch and excludes future writer |
 | `no-suffix-resume` | 1: cmd real acquire resumes with new cut only on suffix |
+
+### 13.20 Revisão do delta B1/B2 de 13.18 (revisor, 2026-11-08, árvore `cd25fdd`)
+
+**Veredito: delta aprovado por leitura; B1 e B2 de 13.18 encerrados, sem [B] novo.** Recorte:
+`b1b304d`/`83b4aad` e relato 13.19. Não reabre o restante de A3/A4 nem libera o conserto geral da 4.2.
+**Todos os bloqueantes desta parte: nenhum remanescente no delta.** Referências relativas à raiz.
+
+- **[D] B1 atendido no recorte exigido.** `extract.py:37-57` passa a extrair os corpos completos de
+  FrontCallMethod/FrontCallMultiMethod/FrontRunMacro e a seleção FrontRunsMacros dos dois engines, sem trocar a
+  acumulação ou o runner por stubs. A macro usa o interpretador Turing de produção. Os dois casos integrados
+  começam com 17/23 em uma entrada, terminam sem novo header em outra, mudam 31 para 41 no Front chamado pelo
+  consumidor real depois da classificação e exigem emissão 17/23/41, FIFO vazio, nenhum disparo prematuro,
+  um header comparável e três parâmetros indisponíveis/unknown
+  (`tools/command-list-harness/integration.cpp:249-290`; `fakes/video_core/engines/maxwell_3d.h:35-46`;
+  `kepler_compute.h:21-26`). Conferidos contra DmaPusher e os corpos Maxwell/Kepler reais. Isso cobre o que
+  faltava em 13.18; armazenamento, layout sintético, sinks, DMA/uploads, seleção native_context e JIT continuam
+  limites explícitos, não prova do hardware ou das engines inteiras. As mutações de execução precoce,
+  continuação perdida e promoção a observado atingem os corpos/classificação corretos; a extração por mutante
+  lê o overlay antes da fonte original e o build usa esse extrato (`mutants.py:18-25,60-77`).
+- **[D] B2 atendido sem mudar a aposentadoria GPU.** `Request::Terminal` confere Pending e o prazo sob o mesmo
+  mutex; Ready vencido torna-se Timeout com bytes vazios e motivo, e um terminal anterior conserva precedência
+  (`src/video_core/list_diag/cmd.h:85-99`). O caso da receita Capture expira dentro de Read e só chama Wait
+  depois do retorno, cobrindo a execução em linha sem depender de outro waiter; confere liberação concluída,
+  ausência de pin/quarentena e recusa de Ready posterior (`src/tests/video_core/command_list_diag.cpp:200-218`).
+  O guard tem mutação própria. Complete/poll, cancelamento e recursos incompletos não foram alterados. O prazo
+  continua cooperativo; a checagem não preempta Vulkan, cópia ou mutex. O chamador ainda desabilita a sessão
+  vencida depois do callback/Wait (`src/video_core/dma_pusher.cpp:205-210`).
+- **[D] Evidência e gates preservados.** Relato coerente por leitura: 19 + 12 = 31 casos, seis entradas novas
+  somadas às 29 anteriores = 35 mutantes; 35 × 31 = 1085 execuções isoladas relatadas. Não reproduzi os
+  19/237, 12/98, controles 10/10 ou 52 combinações de kills. LSan desligado não valida vazamentos. Mantidas
+  as deixas de 13.18 sobre época do ledger, alcance de cpu-wait-us e custo desligado: build MSVC/Vulkan e
+  tests.exe, A/B FE com cmd desligado contra `489357f` e Bananza opt-in para cobertura/interferência são gates
+  distintos. Não inferir custo zero nem execução Vulkan dos fakes.
+
+**Verificação:** só leitura do delta/relato, receita e consumidores/parser/executor adjacentes. As suspeitas
+originais de B1/B2 foram conferidas nos caminhos corrigidos, sem surgir razão para sondagem profunda.
+Nenhum build, harness, sonda, mutante, sanitizer, MSVC, Vulkan, jogo, A/B ou consulta externa executado.
+Diff check documental limpo. Retorno só por delta novo ou evidência dos gates, conforme AGENTS 2.

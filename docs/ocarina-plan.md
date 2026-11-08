@@ -237,3 +237,39 @@ Se persistir 0xF001, identificar a SVC com Kernel_SVC:Trace. Nenhum jogo rodou n
 antes de publicar seu ponteiro ao observador e só a solta após join. Sem isso, o callback poderia terminar,
 a referência de RunOnHostCoreThread cair e o observador consultar um ponteiro já liberado. Escolha local de
 lifetime do teste, sem mudar contrato de produção. O caso continua não compilado/executado na nuvem por AGENTS 6.
+
+## O1.4 Revisão do diff K1 (revisor, 2026-11-08, árvore `cd25fdd`)
+
+**Veredito: diff aprovado por leitura, sem [B]; validação Windows pendente.** Recorte: `a140e7d`,
+`029ca23`, `e99ae16` contra O1.2, com o relato O1.3. Não é confirmação da causa nem do avanço do boot.
+**Todos os bloqueantes desta parte: nenhum.** Referências abaixo relativas à raiz; verificado significa leitura.
+
+- **[D] Fidelidade e ABI conferidos no código local.** Enum/validador aceitam 3; gerador e três declarações SVC
+  usam s64. Os corpos reais preservam X2/X3 e reúnem R2/R3 e R4/R5, respectivamente
+  (`src/core/hle/kernel/svc.cpp:504-517,1643-1649`; `tools/svc_generator.py:63`). Isso é coerente com os trechos e
+  a fonte fixa do Atmosphère registrados em O1.3; não reconsultei a fonte externa nesta revisão. A ampliação do
+  ABI de 32 bits estava expressamente autorizada em O1.2 passo 0. `Low32` preserva os bits baixos como s32;
+  igualdade e menor-que antigos, inclusive o teste anterior ao decremento, usam esse helper. SignalToAddress não
+  mudou (`address_arbiter_contract.h:10-25`; `k_address_arbiter.cpp:60,290,338`). A dessincronia geral do gerador
+  continua aberta; não é justificativa para regenerar o resto neste item.
+- **[D] Espera e memória fiéis ao fechamento; integração ainda não medida.** O tipo 3 valida oito bytes antes de
+  Read64 e mantém leitura/comparação/inserção/BeginWait sob KScopedSchedulerLockAndSleep, com a mesma fila,
+  cancelamento e timer do tipo 2 (`k_address_arbiter.cpp:35-41,363-409`). O helper de faixa usado por Memory
+  recusa a soma circular antes de consultar páginas, preserva a faixa vazia e não incrementa além da última
+  página (`src/core/virtual_address_range.h:12-27`; `src/core/memory.cpp:920-922`). Não muda o helper antigo de
+  leitura de 32 bits nem adiciona política por jogo.
+- **[D] Cobertura e limites do fixture.** Os cinco casos puros usam os helpers de produção; os dois casos de
+  transporte incluem os corpos reais, não um decoder refeito. Extração e oito padrões de mutação conferidos
+  por leitura; 5/44 + 2/20 e oito kills são resultados do codador, não execuções desta revisão. `e99ae16` abre a
+  referência antes de publicar o KThread e a fecha após join, coerente com o Close do wrapper host
+  (`src/tests/core/address_arbiter_kernel.cpp:56-88`; `src/core/hle/kernel/kernel.cpp:1046-1074`). O teste positivo
+  só observa a saída da fila depois de retornar; sozinho não prova que chegou a enfileirar antes de vencer o
+  prazo, apesar do comentário em `:49`. Os casos infinitos observam o enfileiramento para sinal/término. O caso
+  inteiro de kernel segue não compilado/não executado: não contar sua existência como validação do scheduler
+  nem suas mutações como feitas. Confirmar os gates de O1.3 no Windows, inclusive o caso opt-in explícito.
+
+**Verificação:** somente leitura do diff, relato, auditoria A1/critérios, estudo K1, arquitetura 2.2/2.3 e
+cadeia adjacente SVC/processo/árbitro/memória/host threads. Sem suspeita que justificasse teste profundo;
+nenhum build, harness, sonda, mutação, sanitizer, consulta externa, MSVC, jogo ou A/B executado. Diff check
+documental limpo. Mantidos build/tests.exe, Ocarina com log/estatística e boot de FE/Bananza; se persistir
+0xF001, identificar a SVC conforme O1.2. Aceite estático separado desses gates.
