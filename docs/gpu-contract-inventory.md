@@ -683,6 +683,56 @@ desempenho no A/B seria custo de invalidações antes perdidas: investigar, não
   reportado.
 - **Ordem:** item próprio, depois do resultado do T3a.2.
 
+#### 7.5.1 Rascunho do desenho (planejador, 2026-11-08, árvore `567944c`; classe contrato, rodada única)
+
+**Fatos novos (verificado):**
+- A submissão zera: `Scheduler::SubmitExecution` → `EndPendingOperations` → `CounterReset(ZPassPixelCount64)`
+  (`vk_scheduler.cpp:388,469-471`). `ResetCounter` pausa, **abandona** a query corrente e agenda `amend_value =
+  accumulation_value = 0` (`vk_query_cache.cpp:198-211`).
+- O fim de render pass **já** pausa e retoma o mesmo contador sem zerar: `EndRenderPass` desliga o
+  `ZPassPixelCount64` (`vk_scheduler.cpp:488`, `CounterEnable(..., false)`), e o recomeço reserva outro slot
+  (`StartCounter`, `vk_query_cache.cpp:169-183`). Uma query que atravessa render passes vira várias fatias
+  (`size_slots > 1`) somadas no `PresyncWrites` pelo prefix scan (`:298-344`). Ou seja, a soma de fatias num mesmo
+  intervalo de contagem já existe e é usada; a submissão é o único ponto que joga a contagem fora.
+- O reset pedido pelo jogo é outro caminho e continua sendo reset: `Maxwell3D::ProcessCounterReset`
+  (`maxwell_3d.cpp:657`) → `RasterizerVulkan::ResetCounter` (`vk_rasterizer.cpp:853-865`) → `CounterReset`.
+- Os bancos têm contagem de referências e só são liberados fechados e sem referências (`bank_base.h:44-64`).
+
+**Contrato (invariante):** o valor reportado de uma query de amostras é a soma das amostras de todos os draws entre o
+último reset **do jogo** e o report, independente de quantas submissões o emulador fez no meio
+(`architecture-plan.md` 2.2). Nenhum limite de recurso pode descartar contagem em silêncio (AGENTS 5.1).
+
+**Mecanismo proposto:**
+1. Na submissão, fechar (pausar) o contador de amostras em vez de zerar: `EndPendingOperations` chama `CounterClose`
+   para `ZPassPixelCount64`, como o `EndRenderPass` já faz na prática. O reset do jogo não muda.
+2. **Não portar** a segunda parte do PR #121 do Lichii (reset por limite de `BANK_SIZE`, 7.5 acima): se existir um
+   limite de recurso para uma query longa, ele dobra a soma parcial no acumulador (o mesmo caminho do
+   `PresyncWrites`) e continua; nunca zera.
+3. Lifetime: uma query aberta que atravessa submissões mantém referência a todos os bancos das suas fatias até ser
+   resolvida; nenhum banco é reciclado enquanto a fatia não foi lida.
+
+**O que o codador precisa confirmar no código antes do fechamento (perguntas abertas, cada uma com `arquivo:linha`):**
+- (Q1) Uma query que hoje atravessa render passes já cobre bancos diferentes? Se sim, a mesma lógica cobre submissões;
+  se não, qual é o limite e o que acontece nele.
+- (Q2) O `PresyncWrites`/`SyncWrites` roda com query aberta? A fatia aberta entra na soma da próxima sincronização
+  sem ser contada duas vezes (`ReplicateCurrentQueryIfNeeded`, `:345`)?
+- (Q3) O `AbandonCurrentQuery` da submissão hoje evita algum problema de lifetime (banco ou buffer de resolução
+  liberado entre submissões) que o fechamento passaria a expor?
+- (Q4) Drivers com caminho especial (`:236-241`, Qualcomm/ARM/Turnip) continuam corretos.
+
+**Testes:** o streamer depende do Vulkan e não compila na nuvem. Proposta: extrair a contabilidade de fatias e
+acumulação (quando abrir slot, quando somar, quando zerar) numa lógica pura testável com um fake de pool de queries,
+com os casos de 7.5 acima (submissão no meio; o mesmo trabalho em partições diferentes dá o mesmo valor; query longa
+por vários bancos; reset do jogo; retomada depois de pausa). Se a extração ficar grande demais, o codador para e
+reporta, e o teste vira diagnóstico no Windows.
+
+**Validação no Windows:** build; `tests.exe`; um diagnóstico temporário (chave declarada, destino: remoção depois do
+A/B) que conte, por sessão, queries de amostras que atravessaram submissão; A/B no FE (ponto de medida) e uma cena
+do Bananza, por ser mudança de padrão (AGENTS 4), com imagem conferida.
+
+**Quem desenha o resto:** a investigação de Q1–Q4 pede código; o codador fecha o rascunho depois do A3/A4, ou antes
+se o revisor achar que as perguntas mudam o mecanismo.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

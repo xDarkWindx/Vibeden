@@ -115,8 +115,8 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 | S2: `INC`/`DEC` inteiros de `RED`/`ATOM` viram leitura no recompilador Maxwell (silencioso) | baixa até haver evidência de uso; decisão do mecanismo pendente | `native-shader-gaps.md` S2 |
 | Leituras de memória de dispositivo não mapeada (`device_memory_manager.inc:514`, faixas de 17 páginas parcialmente mapeadas) durante o jogo, FE e Bananza, nos dois braços do 7.7 | investigar depois; preexistente | zips `...232922`, `...235302` |
 | Bananza: depois do vídeo, o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (`native_video_decoder.cpp:728-741`, 1,36 milhão em 33 s), cada uma chama `PumpOutput`: CPU gasta numa thread de serviço, custo não medido | investigar depois (desempenho) | zip `...235302` |
-| Bananza: avisos `Native channel suspended/resumed` ~40/s cada (`puller.cpp:168,248`), fluxo normal registrado como Warning | mecânica candidata: contador + aviso limitado | zip `...235302` |
-| 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
+| Bananza: avisos `Native channel suspended/resumed` | **feito** em `87a0289` (16 primeiros e 1 a cada 4096, com total); só compila no Windows | zip `...235302` |
+| 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato; **rascunho do planejador em 7.5.1** (submissão fecha em vez de zerar, sem o reset por limite do Lichii; Q1–Q4 para o codador), para o revisor | `gpu-contract-inventory.md` 7.5–7.5.1 |
 | A: download antigo sobre escrita pendente (Lichii `f06e901a`, Eglantine `fe2cd8be2`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
 | Resíduo do T4.3: escritas de storage de submissões anteriores protegidas só pela marca e pelo `IsFree` | hipótese declarada | `t4-coherence-fix-plan.md` 11.5.1 |
