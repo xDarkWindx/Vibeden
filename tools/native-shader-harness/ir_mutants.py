@@ -62,7 +62,7 @@ MUTATIONS = {
     # S9.1 family 1: the accumulator's negation is dropped.
     "isetp-ex-accumulate-negation-dropped": ("(u64{accumulate & 7} << 39) |\n                     (u64{accumulate >> 3} << 42) |", "(u64{accumulate & 7} << 39) |"),
     # S9.1 family 1: the high-word operands are swapped.
-    "isetp-ex-operands-swapped": ("(u64{a} << 8) | (u64{b} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |", "(u64{b} << 8) | (u64{a} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |"),
+    "isetp-ex-operands-swapped": ("(u64{temporary} << 3) | (u64{a} << 8) |\n                           (u64{b} << 20) | (u64{input & 7} << 39)", "(u64{temporary} << 3) | (u64{b} << 8) |\n                           (u64{a} << 20) | (u64{input & 7} << 39)"),
     # S9.1 family 1: the second destination is not written.
     "isetp-ex-second-destination-dropped": ("predicate | destination_b | (u64{destination} << 3) |", "predicate | 7 | (u64{destination} << 3) |"),
 }
