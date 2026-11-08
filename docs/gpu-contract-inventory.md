@@ -1376,6 +1376,20 @@ separar, a próxima etapa (se houver aviso) acrescenta o nome da thread ao aviso
 **Faltou** a linha em `history/validation-log.md` (a regra entrou em `60c74db`, depois da base `cf8d62c` da entrega);
 acrescentada pelo planejador.
 
+#### 7.8.3 Validação no Windows do passo 1 (usuário roda, planejador analisa; 2026-11-08)
+
+Build `738c32d`, `Release`, estatística ligada; zip `vibeden-logs-20261107-235302`. Bananza (~83 s, com **vídeo nativo**
+960x540 decodificado aos 43–49 s, `native_video_decoder.cpp:580`) e FE (~91 s, andando por mais de uma cena).
+
+- **Resultado (verificado no log):** `Composite off-owner: 0 (before any TickWork: 0)` em todos os relatórios dos dois
+  jogos; nenhum aviso de divergência nem resumo de fim de sessão (só sai se > 0). O caminho suspeito (decodificador
+  incrementando syncpoint, `native_video_decoder.cpp:604`) rodou e não levou o `Composite` para fora do dono.
+- **Leitura:** evidência negativa nas cenas jogadas, não prova de ausência (o aviso continua sempre ligado e acusa
+  uma divergência futura). O item 7.8 fica aberto como **hipótese com caminho existente**; o conserto do dono não é
+  pré-requisito do A3, que deve citar esta restrição. Retomar se o aviso aparecer em qualquer log.
+- A compilação de `gpu.cpp`/`back_thread_stats.cpp` passou; a ligação (captura das fences, `~Impl`) não foi exercitada
+  na divergência porque ela não ocorreu.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

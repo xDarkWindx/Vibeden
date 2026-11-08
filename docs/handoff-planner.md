@@ -117,7 +117,11 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| Dono do `Composite`: ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | **em curso**: passo 1 entregue (`16681b8`, 7.8.1), conferido (7.8.2); falta revisão do diff e a rodada no Windows; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
+| Dono do `Composite`: ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | passo 1 entregue (`16681b8`) e validado no Windows (7.8.3: 0 divergências, inclusive com vídeo nativo); falta a revisão do diff; fica como hipótese com aviso sempre ligado; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
+| S1: tradutor nativo rejeita `RED` com ponteiro uniforme e tipo ≠ U32; dispatch de compute do FE pulado | localizada, **próximo** (jogo de referência, efeito some) | `native-shader-gaps.md` S1 |
+| Leituras de memória de dispositivo não mapeada (`device_memory_manager.inc:514`, faixas de 17 páginas parcialmente mapeadas) durante o jogo, FE e Bananza, nos dois braços do 7.7 | investigar depois; preexistente | zips `...232922`, `...235302` |
+| Bananza: depois do vídeo, o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (`native_video_decoder.cpp:728-741`, 1,36 milhão em 33 s), cada uma chama `PumpOutput`: CPU gasta numa thread de serviço, custo não medido | investigar depois (desempenho) | zip `...235302` |
+| Bananza: avisos `Native channel suspended/resumed` ~40/s cada (`puller.cpp:168,248`), fluxo normal registrado como Warning | mecânica candidata: contador + aviso limitado | zip `...235302` |
 | 7.5: contador de oclusão zerado a cada submissão (Frizti `e44ee5c7`, Eglantine `226f92afd`) | contrato, próximo | `gpu-contract-inventory.md` 7.5 |
 | A: download antigo sobre escrita pendente (Lichii `f06e901a`, Eglantine `fe2cd8be2`) | contrato | `t4-coherence-fix-plan.md` 2 |
 | H1-b: clientes de `ObtainCPUBuffer` escrevem pela GPU sem marca | proposta de item T4.3b | `t4-coherence-fix-plan.md` 11.5.5 |
