@@ -1093,6 +1093,31 @@ de amostras o jogo pede (`WriteCounter` do streamer, `vk_query_cache.cpp:345`). 
 nada muda em execução. Isso não valida conserto nenhum (T1.3/7.5.2: frequência não prova correção); serve só para
 priorizar: com (a) = 0 nos três jogos, 7.5 fica como lacuna conhecida de prioridade baixa; com (a) > 0, a proposta de
 7.5.3 vai ao revisor como delta e entra na fila depois do A3/A4.
+#### 7.5.5 Escolhas do planejador para o mecanismo de 7.5.3 (2026-11-08; delta ao revisor antes de codar)
+
+**Mudança de prioridade (usuário, 2026-11-08):** o conserto pesado entra agora, sem esperar o diagnóstico de 7.5.4. O
+relato externo do defeito (flashes brancos de um quadro) é justamente do Ocarina, que o usuário quer jogar junto com o
+FE. O diagnóstico de 7.5.4 vira parte da validação (contar e conferir valores), não um portão.
+
+**Mecanismo escolhido:** o de 7.5.3, itens 1–6, com estas escolhas fechadas:
+1. **Redução serial na GPU por segmento** (primeira linha da tabela de alternativas), não o prefix scan atual: cada
+   checkpoint fecha um segmento em ordem lógica e soma no total da época. Os dois shaders de scan saem do caminho de
+   amostras (não são corrigidos nem reaproveitados como prova). Se a redução por dispatch custar acima do orçamento no
+   A/B, a alternativa é agrupar segmentos, não voltar ao scan.
+2. **Limites iniciais 256 fatias por segmento e 8 pacotes em voo por streamer**, como constantes nomeadas, com erro
+   explícito (nunca reset) em falha de alocação ou limite inválido; o A/B decide se mudam.
+3. **Três drivers especiais (Qualcomm/ARM/Turnip):** checkpoint e total pela CPU (item 6 de 7.5.3), substituindo o
+   retorno antecipado para amostras; declarado como não validado no hardware (o usuário só tem NVIDIA).
+4. **Fence relaxada:** manter a concessão existente e **delimitá-la** por escrito (reports de amostras publicados cedo
+   continuam sem `IsFinalValueSynced`), sem esperas novas; a invariante vale para os demais caminhos.
+5. **Contabilidade pura compartilhada** (extração de 7.5.3): obrigatória; o streamer usa as decisões dela, e os casos e
+   mutantes listados em 7.5.3 são o mínimo.
+6. Validação: build e `tests.exe`; diagnóstico com valores (não só frequência), desligado por padrão; A/B FE no ponto
+   de medida e uma cena do Bananza contra o pai; Ocarina quando bootar (`docs/ocarina-plan.md`).
+
+**Pergunta ao revisor (só o delta):** o mecanismo de 7.5.3 com as escolhas 1–5 cumpre 7.5.1 e as exigências de 7.5.2?
+Algum [B] na redução serial, nos limites com aposentadoria, no caminho CPU dos três drivers ou na delimitação da fence
+relaxada?
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

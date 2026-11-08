@@ -232,6 +232,7 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Políticas e L4 | `docs/architecture-plan.md` 5.1 e `docs/l4-policy-design.md` |
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
+| Ocarina: ordem e desenhos | `docs/ocarina-plan.md` |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
 | Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
 | Tradução de shaders nativos | `docs/native-shader-gaps.md` |

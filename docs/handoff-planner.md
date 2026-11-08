@@ -33,23 +33,18 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 3. Próximos passos, em ordem
 
-Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 5.2.2.
+Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o conserto pesado (7.5) e rodar o Ocarina
+(com o FE, os jogos que o usuário quer jogar). Concluídos antes: 7.7, 7.8 passo 1, S1, T1 (no `main`).
 
-1. **Feito (L4):** 5.10 validado; A/B no FE (+1,0%) e no Pokopia em ordem invertida (+1,4%), custo pequeno dentro
-   do orçamento (5.17); MSVC `tests.exe "[policy-pure]"` 38 casos/304 asserções passam. Perfil novo em
-   `back-thread-split-plan.md` 3.23 (FE e Pokopia); falta o Bananza.
-2. **Adiado pelo usuário para os ajustes finais: ensaios isolados** (5.2.2, item 1), um de cada vez, mesmo commit nos dois braços:
-   - B1, LTO: `Pai` sem LTO e `Main` com `-DENABLE_LTO=ON`, no mesmo commit. Os `CMakeArgs` do `vibeden.local.psd1`
-     valem para as duas árvores: compilar o `Pai`, trocar o argumento e compilar o `Main`. Conferir
-     `ENABLE_LTO` e `CMAKE_INTERPROCEDURAL_OPTIMIZATION` no `CMakeCache.txt` de cada `build`, sem mudar opções de
-     ponto flutuante. AVX2, PGO e clang-cl só se o LTO justificar.
-   - B2, triagem de SMT por afinidade do processo (sem rebuild): um braço normal, outro com a máscara de um lógico por
-     núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
-     por thread, se valer, vira política de sessão na L4, com log da topologia.
-3. **Feito (2026-11-08):** 7.7 (descritor de invalidação), 7.8 passo 1 (dono do `Composite`), S1 (`RED` F32) e T1 (suíte completa verde), todos validados e no `main` (`8c35f3f`). Pendências deles na seção 6.
-4. **A3 + A4 numa fatia: desenho fechado em `gpu-produced-data-plan.md` 13.13** (revisão 13.12; B1 resolvido marcando as rotas de NI consumidas pela frente como indisponíveis). Próximo: implementação pelo codador. o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
-5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
-6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
+1. **A3/A4 (codador):** desenho fechado em `gpu-produced-data-plan.md` 13.13 + 13.15 (parada de 13.14 resolvida com
+   lista positiva de rotas). Implementar.
+2. **Revisor, uma mensagem, dois deltas:** escolhas do 7.5 (`gpu-contract-inventory.md` 7.5.5) e rascunho do K1
+   (`ocarina-plan.md` O1). Depois o planejador fecha os dois.
+3. **Usuário, sem esperar nada:** rodada O0 do Ocarina no build atual (zip de logs).
+4. **Codador, depois do A3/A4:** K1 (boot do Ocarina), depois o 7.5 pesado. Ordem entre os dois pode trocar se o O0
+   mostrar que o boot não depende do K1.
+5. Ocarina O2/O4 conforme o O0; depois a primeira fatia da pipeline (`architecture-plan.md` 5.2.2, item 4).
+6. Ensaios LTO/SMT continuam adiados para os ajustes finais (decisão do usuário).
 
 ## 4. Proposta do usuário (2026-11-07): decidida, ver `architecture-plan.md` 5.2
 
