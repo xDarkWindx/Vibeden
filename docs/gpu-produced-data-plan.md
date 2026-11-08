@@ -1201,3 +1201,16 @@ contadores, desligado/ligado no mesmo save/câmera, logs -Pack/.info, retomada s
 outra partida e split 0/1/2. Cena sem referência comparável é cobertura ausente. FE mede custo desligado
 na próxima rodada conjunta; Bananza mede cobertura/interferência opt-in separadamente, método/ruído de
 AGENTS 7. Não exigir os três jogos por hábito. 7.5 e a liberação da 4.2 continuam pendentes.
+
+### 13.17 Conferência do planejador (2026-11-08, árvore `06e53db`, só leitura)
+
+Fiel a 13.13/13.15 pelo relato e pelo diff: lista positiva de rotas (só a cópia do ring observada; puller, frente e
+sem split indisponíveis; `unclassified` existe com caso negativo), guarda no `MemoryManager` só com `cmd` ligado,
+retenção por alocação, cancelamento antes do join, contaminação pelo `Composite`. Contagens coerentes (18/228 e 10/74
+por build; 29 mutantes, controle 0/28). Não repeti harness.
+
+**Ponto para a validação (não bloqueia o diff):** o relato declara que, com `cmd` desligado, ficam testes de bit por
+fetch/receita, produtor, início/desfecho de trabalho, bind, o ponteiro da guarda nos mutadores do mapa e o pin em
+`DeleteBuffer`, além de campos novos e parâmetros extras no NI. Vários estão no caminho quente (receita por palavra,
+desfecho por draw). Pelo AGENTS 5.10, isso pede **A/B com `cmd` desligado** contra o pai (`489357f`), FE no ponto de
+medida, além da rodada funcional com `EDEN_LIST_DIAG=cmd` no Bananza. O LSan não validado fica registrado como limite.
