@@ -5,17 +5,16 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisar S1 sobre `c21c7bb`; parecer em `98bd9c7`.
+- Papel: revisor. Atualizado em 2026-11-08 após aprovar delta B1 de S1 sobre `cffe556`; parecer em `dc97953`.
 
 ## 1. Estado
 
-- **S1 revisto, [B1] novo S32.INC/DEC bloqueia `4eb543a` como entregue:** `native-shader-gaps.md` S1.3.
-  O lowering novo aceita tipo 1/op 3–4; Maxwell AtomOpNotApplicable usa LoadGlobal sem efeito atômico.
-  Fontes NAK/spec SM89 confirmam codificação, não semântica completa no SM87. Sondagem dirigida 1 caso/8
-  asserções confirmou aceite; downstream só lido. Exigir equivalência do novo subconjunto ou manter rejeição,
-  sem exigir todo S2. Legado U32 separado como [D]. `27b11a5` testes/runner e `501be05` relato aceitos por
-  leitura nos limites cobertos; ajustar cobertura ao B1. Harnesses/mutantes completos não repetidos, sem
-  suspeita concreta; nenhuma GPU/MSVC/jogo/A/B. Linha acrescentada em history/validation-log.md.
+- **S1 [B1] encerrado:** `29f34a6` aprovado no delta, S1.4 conferido; parecer S1.5 (`dc97953`).
+  Só S32 INC/DEC volta a ser rejeitado; U32 e F32 inalterados. Padrões accept-any-type/f32-any-operation
+  mantêm o efeito; mutante novo cobre a restrição S32. O2 superficial [red-type]: 3 casos/61 asserções,
+  passa. Mutantes/sanitizers não repetidos sem suspeita; relato 0/3 e seis kills conferido por leitura.
+  Sem MSVC/jogo/A/B. Validação Windows original de S1.1 permanece; S2 legado não foi resolvido/reaberto.
+  Registro append-only em history/validation-log.md.
 
 - **7.8 diagnóstico aprovado por leitura, sem [B]** (`16681b8`, `54dc270`, `ebbc726`): inventário 7.8.4,
   registro append-only em `history/validation-log.md`. Captura das fences por valor/span e log no ~Impl
@@ -64,7 +63,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `native-shader-gaps.md` S1.3 (B1), S1–S1.2 (pedido/relato);
+`AGENTS.md`; este handoff; `native-shader-gaps.md` S1.5 (B1 encerrado), S1.1 (limites Windows);
 7.8 encerrada por leitura em `gpu-contract-inventory.md` 7.8.4.
 `history/validation-log.md` para execuções e omissões. 7.7: B2 encerrado em 7.7.10, restrição aceita em 7.7.9.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
@@ -73,10 +72,9 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-Resolver só B1 de S1.3 e o que o delta tocar: novo aceite S32 INC/DEC deve preservar semântica ou ser
-rejeitado explicitamente. Não é preciso resolver todo S2 nem mexer no legado U32 por associação.
-Depois, revisão do delta e validação Windows prevista; não repetir suites relatadas sem suspeita.
-7.8 segue aprovado com deixas registradas; nenhuma alteração desse diagnóstico nesta rodada.
+B1 de S1 encerrado. Seguir validação Windows original de S1.1 (arquivo completo tests.exe e FE na cena
+F32); sem novos gates por esse delta de guarda. S2 legado permanece separado. Não repetir as rodadas
+relatadas sem suspeita; 7.8 segue aprovado com as deixas já registradas.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
