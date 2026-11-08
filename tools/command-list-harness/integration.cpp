@@ -244,3 +244,48 @@ TEST_CASE("cmd disabled real Step performs no capture actions", "[cmd-integratio
     REQUIRE(backend.cuts.empty()); REQUIRE(active.load()->eligible==0); REQUIRE(active.load()->submits==0);
     REQUIRE(e.consumed==std::vector<u32>{17,23,31});
 }
+
+namespace {
+template <class Engine>
+void CheckRealFrontMacro(Tegra::Engines::EngineTypes type) {
+    Fixture f;
+    VideoCommon::CommandListDiagnosticHarness::Init(f.split, f.system, true);
+    Engine engine;
+    f.p.BindSubchannel(&engine, 0, type);
+    auto& code = engine.macro.native_decoded_code;
+    code.resize(3);
+    for (auto& instruction : code) {
+        instruction.src_a.fill(24); instruction.src_b.fill(24); instruction.dst.fill(24);
+        instruction.load_mask = 1;
+        instruction.out_emit[0] = 3; // real interpreter: load parameter FIFO then emit it
+    }
+    code[0].out_method[0] = 5;
+    code[0].imm[0] = 0x180; // a harmless hardware write handled by the fixture sink
+    code[1].end_next = true;
+    auto words = NI(0xe00, {17, 23, 31});
+    Observe(f.p, words);
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Parse(f.p, {words.data(), 3}) == 3);
+    REQUIRE(engine.state.parameters == std::vector<u32>{17, 23});
+    REQUIRE(engine.emitted.empty()); // the macro must not run before its final batch
+    engine.before_consume = [&] { words[3].argument = 41; };
+    // Continuation is a second entry, no new header. Change its live span between the
+    // diagnostic consumer and the real engine parameter consumer, not after parsing.
+    REQUIRE(Tegra::CommandListDiagnosticHarness::Parse(f.p, {words.data() + 3, 1}, 3) == 1);
+    REQUIRE(words[3].argument == 41);
+    REQUIRE(engine.state.parameters.empty());
+    REQUIRE(engine.emitted == std::vector<u32>{17, 23, 41});
+    auto& observation = Tegra::CommandListDiagnosticHarness::O(f.p);
+    REQUIRE(observation.comparable == 1);
+    REQUIRE(observation.unavailable == 3);
+    REQUIRE(observation.session->front_consumed == 3);
+    REQUIRE(observation.differences == 0);
+    observation.Finalize();
+    REQUIRE(observation.session->unknown_words == 3);
+}
+}
+TEST_CASE("cmd real Maxwell front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
+    CheckRealFrontMacro<Tegra::Engines::Maxwell3D>(Tegra::Engines::EngineTypes::Maxwell3D);
+}
+TEST_CASE("cmd real Kepler front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
+    CheckRealFrontMacro<Tegra::Engines::KeplerCompute>(Tegra::Engines::EngineTypes::KeplerCompute);
+}

@@ -15,6 +15,14 @@ OUT=Path(os.environ.get('CMD_DIAG_MUTANTS_OUT','/tmp/command-list-mutants'))
 CXX=os.environ.get('CXX','g++')
 # Compiler dependency flags can be supplied through CXX (the ordinary project runner convention).
 MUTANTS={
+ 'maxwell-early-run':('engines/maxwell_3d.cpp','if (amount == methods_pending) {','if (amount != 0) {'),
+ 'kepler-early-run':('engines/kepler_compute.cpp','methods_pending - i <= 1, segment','true, segment'),
+ 'maxwell-drop-continuation':('engines/maxwell_3d.cpp','fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);','fs.parameters.assign(base_start, base_start + amount);'),
+ 'kepler-drop-continuation':('engines/kepler_compute.cpp','fs.parameters.push_back(argument);','fs.parameters.assign(1, argument);'),
+ 'compute-front-as-observed':('dma_pusher.cpp','''if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
+                        compute->FrontCallMultiMethod''','''if constexpr (Observe) if (command_observation) command_observation->Ring({base_start,num_methods}, dma_state.dma_word_offset / 4);
+                        compute->FrontCallMultiMethod'''),
+ 'ready-after-deadline':('list_diag/cmd.h','if (next == State::Ready && Expired())','if (false && next == State::Ready && Expired())'),
  'no-copy':('list_diag/cmd.h','        env.Copy(r);','        (void)0;'),
  'wrong-tick':('list_diag/cmd.h','r.tick = env.Submit();','r.tick = env.Submit()+1;'),
  'no-completion':('list_diag/cmd.h','while (!env.Complete(r.tick))','while (false && !env.Complete(r.tick))'),
@@ -60,10 +68,11 @@ def build(directory,mutation=None):
         target=directory/'video_core'/rel
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_text(text.replace(old,new))
+    subprocess.run([sys.executable,'-I',str(HERE/'extract.py'),str(directory/'puller.cpp'),str(directory)],check=True)
     binary=directory/'tests'
     binary.unlink(missing_ok=True)
     source=lambda rel: str(target if target and target.name==Path(rel).name and target.suffix=='.cpp' else ROOT/rel)
-    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections','-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(OUT/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
+    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections','-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
     with (directory/'build.log').open('w') as log: subprocess.run(args,check=True,stdout=log,stderr=subprocess.STDOUT)
     return binary
 
@@ -78,7 +87,7 @@ def exercise(binary,directory,protocol):
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     protocol=run_controls(OUT/'controls',dict(os.environ))
-    subprocess.run([sys.executable,str(HERE/'extract.py'),str(OUT/'puller.cpp')],check=True)
+    subprocess.run([sys.executable,'-I',str(HERE/'extract.py'),str(OUT/'puller.cpp')],check=True)
     requested=sys.argv[1:]
     if requested and set(requested)-set(MUTANTS): raise ExecutorError('unknown mutant')
     names,killed=exercise(build(OUT/'control'),OUT/'control',protocol)

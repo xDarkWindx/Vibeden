@@ -8,7 +8,7 @@ using namespace VideoCommon::CmdDiag;
 namespace {
 struct Fake {
     std::vector<std::string> events;
-    bool prepare{true}, complete{true}, valid{true}, fail_submit{}, cancel_before_ready{}, stall{};
+    bool prepare{true}, complete{true}, valid{true}, fail_submit{}, cancel_before_ready{}, stall{}, expire_during_read{};
     Request* request{};
     bool pinned{}, quarantine{}, freed{};
     u64 tick{17};
@@ -22,7 +22,7 @@ struct Fake {
     void Poll() { if (stall) std::this_thread::sleep_for(std::chrono::milliseconds(1)); else request->Terminal(State::Cancelled); }
     bool Validate(Request&) { events.push_back("validate"); return valid; }
     void Invalidate() { events.push_back("invalidate"); }
-    std::vector<u8> Read() { events.push_back("read"); if (cancel_before_ready) request->Terminal(State::Cancelled); return {1,2,3,4}; }
+    std::vector<u8> Read() { events.push_back("read"); if (expire_during_read) std::this_thread::sleep_until(request->deadline + std::chrono::milliseconds(1)); if (cancel_before_ready) request->Terminal(State::Cancelled); return {1,2,3,4}; }
     void ReleaseCompleted() { pinned = false; freed = true; events.push_back("free"); }
     void ReleaseUnrecorded() { ReleaseCompleted(); }
     void Quarantine(u64) { quarantine = true; }
@@ -195,4 +195,24 @@ TEST_CASE("cmd declared buffers from rejected work never inherit a later recorde
     Producer(65536,16,"storage-binding",false); Outcome(true,outer);
     REQUIRE(s->ledger.size()==4); REQUIRE_FALSE(s->ledger[2].recorded); REQUIRE(s->ledger[3].recorded);
     Cancel(true);
+}
+
+TEST_CASE("cmd inline capture rejects Ready expiring during final byte preparation", "[cmd-diag]") {
+    Session session(7);
+    auto request = session.Admit(Id());
+    Fake env;
+    env.expire_during_read = true;
+    // The no-split route invokes Capture synchronously, before Wait: there is no waiter
+    // that could publish Timeout on the owner's behalf while Read is running.
+    Capture(session, request, env);
+    REQUIRE(request->Expired());
+    REQUIRE(request->state == State::Timeout);
+    REQUIRE(request->bytes.empty());
+    REQUIRE(request->reason == "completed after deadline");
+    request->Wait();
+    REQUIRE(request->state == State::Timeout);
+    REQUIRE(env.freed);
+    REQUIRE_FALSE(env.pinned);
+    REQUIRE_FALSE(env.quarantine);
+    REQUIRE_FALSE(request->Terminal(State::Ready, "late retry", {9}));
 }

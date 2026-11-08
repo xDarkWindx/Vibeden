@@ -21,7 +21,7 @@ if [ -n "$catch_dir" ]; then
     fi
 fi
 common="-std=c++20 -pthread -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -DFMT_HEADER_ONLY -ffunction-sections -fdata-sections $includes"
-python3 "$here/extract.py" "$out/puller.cpp"
+python3 -I "$here/extract.py" "$out/puller.cpp"
 for build in o2 tsan asan; do
     if [ "$only" != all ] && [ "$only" != "$build" ]; then continue; fi
     case "$build" in
