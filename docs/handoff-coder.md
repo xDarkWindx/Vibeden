@@ -9,6 +9,14 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Entrega atual: S9 (pacote do PR #87 do Fritchii), famílias 1 a 3**, base `fea7d5a`: `9b00ca8` (ISETP.EX), `852f0f9` (F2I negado), `7c0f97d`
+  (sombra FADD/FMUL/FFMA/ALD), ajustes `3195874`/`37381db`. Aceitos no dump de 135: 0 → 1; sem regressão no `ir_suite` caso a caso.
+  Relato, o que ficou de fora e por quê (inclui o ajuste de buffer cache, lido e não portado) em `native-shader-gaps.md` **S9.1**.
+  Pendente: revisão (localizada por família), Windows `tests.exe "[native-shader]"` e jogos. Não toquei no `tempo`.
+- **S7 (vídeo do Ocarina), investigação aberta, sem causa:** os três programas estão no `dump_ocarina.zip` (bases `296cabd700`/`296cac2f00`/`296cadda00`) e hoje traduzem
+  inteiros. Comparei 206 formas sem uniforme/warp contra o Eglantine por execução: coincidem (os 5 desvios do `0x291` são artefato dos espelhos de uniforme).
+  Não comparei HMMA (139 palavras, o Eglantine recusa) nem LDSM (61; leitura confere a semântica). Pista não executada: HMMA real com destino sobreposto a A
+  (`D=R4`, `A=R4..7`, B=R154). Os scripts ficaram na pasta de rascunho da sessão, não no repositório.
 - **Investigação Ocarina (S7): bloqueada, nada alterado.** O zip `dump_zelda_ocarina` não contém os programas `…bd700`,
   `…c2f00`, `…dda00` (só 135 recusados de outro build, nenhum com `0x4a4` nos offsets antigos); detalhe e opções em
   `native-shader-gaps.md` **S7**. Planejador/usuário: enviar o dump de `7c6b6b5`/`9657d6d` ou decidir uma chave para gravar

@@ -571,3 +571,59 @@ a origem (`c9ebb5c3`) em cada commit.
 
 **Windows:** `tests.exe "[native-shader]"`; Ocarina (título e um trecho de jogo com a chave EOS): comparar contagem de
 shaders recusados no log; FE, Bananza e Pokopia abrindo e uns segundos jogando (sem A/B: tradução uma vez por shader).
+
+### S9.1 Relato do codador (2026-11-08; base `fea7d5a`; commits `9b00ca8`, `852f0f9`, `7c0f97d`, ajustes `3195874`, `37381db`)
+
+Fonte lida: Fritchii `c9ebb5c3` (clone esparso, `git show`). Cada família é adaptação ao nosso arquivo, não porte em bloco; nenhum
+nome de jogo nas condições. **Medido com `tools/native-lowering-diff`** no dump do S8 (135 programas, uma rodada,
+determinístico). "Aceitar não é traduzir certo": o teste de valor de cada família é o que fala de correção.
+
+| Família | Commit | Aceitos antes → depois | O que mudou na primeira recusa |
+| --- | --- | --- | --- |
+| 1. ISETP.EX com acumulação, 2º destino e combinação | `9b00ca8` | 0 → 0 | "extended integer comparison" 23 → 0; os 23 passam a parar adiante (próximo bloqueio: "uniform-handle texture sample mode", 23) |
+| 2. F2I com fonte negada (`-Rs`, e `-|Rs|`) | `852f0f9` | 0 → **1** | "float-to-integer conversion" 1 → 0; o programa é aceito inteiro |
+| 3. Sombra de registradores altos em FADD/FMUL/FFMA/ALD | `7c0f97d` | 1 → 1 | "register shadowing mode" 8 → 4 (quatro programas avançam; os que sobram são o S6, `0x810`, mais outros adiante) |
+
+**Total: 0 → 1 de 135 aceitos** (o Eglantine aceita 93). O ganho em aceitação é pequeno porque cada programa tem várias formas
+não suportadas em sequência; o progresso aparece no deslocamento da primeira recusa. Estado final das primeiras recusas:
+`unsupported native opcode` 25, IPA 25, `uniform-handle texture sample` 23, `swizzled add` 5, shadowing 4, gather 2, ISBERD 2, demais 1.
+
+**Palavras reais usadas nos testes (do dump):** `08f05100` em `0xc0c` (ISETP.NE.U32.EX P0, PT, RZ, UR7, P0, P1; 23 programas);
+`00037305 80000013 0021f100` (F2I.S32 R3 = -R19); `22f67a23 01400000 00010021` (FFMA cbuf, destino R246),
+`fff47321 000100ff 00000400` (ALD R244:R245), `1de97a20 00c00900 00410000` (FMUL cbuf R233), `14f37621 01001000 00010000` (FADD cbuf R243),
+`16ed7421 3f800000 00010100` (FADD imediato R237 = -R22 + 1.0). Verificado: o bit 72 do FADD nega Ra (a primeira versão do teste
+esperava `+R22` e a tradução estava certa; o teste é que estava errado).
+
+**Testes e mutações (nuvem):**
+- Família 1: 2 casos novos (valor sobre 6 comparações × 3 combinações × sinal × 4 acumuladores × 2º destino × polaridade do
+  predicado baixo, 17,8 milhões de asserções; e guarda de execução). 5 mutantes de `ir_mutants.py` (combinação, negação do
+  acumulador, operandos trocados, 2º destino, PSETP sem guarda), todos derrubados; controle sem mutação 0/23.
+- Família 2: 1 caso (entradas inteiras, -x e -|x|); 3 mutantes (negação ignorada, negação/abs trocados, máscara aberta), todos derrubados; controle 0/22.
+- Família 3: 1 caso com 8 formas (5 palavras reais + 3 formas em registrador), um UIMAD em UR16 antes para baixar a reserva a R200;
+  5 remoções temporárias de formas da tabela de `register_pressure.h` (a ferramenta de mutantes só altera o `lower_to_maxwell.h`,
+  então feitas à mão e desfeitas), todas derrubadas; restaurado, passa.
+- **Regressão:** `ir_suite.sh` caso a caso (303 casos; o processo único segfaulta por desenho) contra `fea7d5a`: 293 passavam antes,
+  **297 depois (os 293 + 4 novos), nenhuma troca**; os mesmos 6 casos que dependem de símbolos não linkados falham igual nos dois lados
+  (139/134, já eram assim). A primeira rodada acusou 2 regressões reais: os casos "extended equality…" e "ordered extended…" afirmavam
+  que os bits de acumulador/combinação fossem recusados, que é exatamente a forma que a família 1 aceita. Troquei esses negativos pela recusa
+  que continua valendo (`combine = 3`) e acrescentei a guarda ao teste novo; não foi bug de tradução. `native-shader-harness/run.sh` 3/61.
+- Teste-only: `ScalarNativeMachine` ganhou `SLessThanEqual`/`SGreaterThan`/`SGreaterThanEqual` (precisei para a comparação com sinal).
+
+**Decisões de desenho:** (1) família 1 só atua quando há bit de acumulador/combinação/2º destino; o caminho antigo (e seus
+testes) segue intacto. O temporário de predicado é salvo/restaurado por `P2R`/`R2P` incondicionais, como no Fritchii; as comparações e o
+`PSETP` herdam a guarda. (2) família 3: só entraram formas com teste (FADD/FMUL/FFMA registrador e cbuf, FADD imediato, ALD); `0x623`,
+`0x820`, `0x821`, `0x423` do Fritchii ficaram de fora por falta de palavra real e de teste.
+
+**O que ficou de fora e por quê (nenhum item abaixo aparece no dump de 135; sem palavra real não há como provar o valor, AGENTS 5.3):**
+- RED F32 global e deslocamento com sinal; UMax32 global (atômicos): também mexem no backend SPIR-V (`emit_spirv_atomic.cpp`, contexto), fora do recorte "só tradutor".
+- IMAD uniforme com imediato no somando: **já existe** aqui (`0x4a4` → `0x424`, `26fa6b2`; a leitura do Fritchii confere).
+- Mínimos de warp com sinal (REDUX); F2IP U8 (`0x243`); USHF/SHF.R.U64 de 64 bits; USEL com guarda UPn; UISETP com guarda UPn;
+  UBREV/UFLO/UPOPC com todos os uniformes: não portados. (O "uniform shift mode" do dump, `0x899` com `08001600|…`, é outra forma que a do Fritchii, `08001200|…`.)
+- CALL.REL.NOINC na captura (`program_capture.h`): não portado; sem exemplo no dump.
+- Ajuste no buffer cache (`buffer_cache.h`, `StorageBufferBinding` com `native_pointer`): **lido, não portado, parado conforme S9**. Para um programa de compute nativo
+  ele usa `min(layout, 8 MiB)` em vez de tomar a palavra seguinte ao ponteiro como tamanho, e corta no prefixo mapeado. É contrato de memória (tamanho do binding de storage);
+  não verifiquei aqui se já existe equivalente. Nenhum shader dos portados depende dele.
+- `0x810` (IADD3 imediato, S6) ainda recusa na tabela de pressão; segue como o S6.
+
+**Windows:** `tests.exe "[native-shader]"` (4 casos novos, 2 ajustados); Ocarina com a contagem de shaders recusados no log (esperado: poucos a menos;
+a maior parte ainda para em IPA/`0x81a`/texturas); FE, Bananza e Pokopia abrindo. Não rodei jogo; nada de MSVC (todo o tradutor é header-only e compilou com GCC).
