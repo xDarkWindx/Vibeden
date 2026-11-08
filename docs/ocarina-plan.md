@@ -15,6 +15,7 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | O1d | Congeladas periódicas: shader de compute rejeitado ~500 vezes/s | O0.3 | localizada | `native-shader-gaps.md` S3 e S4, pedidos; **hipótese derrubada em O0.6** (S4 retirada) |
 | O1e | Congeladas e decodificação AV1 do vídeo de abertura (15–26 ms/quadro com orçamento de 16,7) | O0.6 | localizada com A/B | pedido em O1e abaixo |
 | O1f | Metade de cima do vídeo preta: shader de compute ainda rejeitado (`IADD3` imediato com registrador alto) | O0.6 | localizada | `native-shader-gaps.md` S6, pedido |
+| O1g | Vídeo AV1 pelo FFmpeg com dav1d ou hardware, como os forks (stuttering do vídeo) | O0.12 | localizada com A/B | pedido em O1g.0 (segundo codador) |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -658,7 +659,7 @@ hardware** do FFmpeg (`HardwareContext`). Para isso trocam o pacote FFmpeg do Wi
 (`externals/ffmpeg/CMakeLists.txt:181-188` de lá: `ffmpeg-ci-av1`, `Takoroka/ffmpeg-av1` versão `9.0.2-av1-1` no
 `cpmfile.json`); o nosso FFmpeg só habilita h264/vp8/vp9 (`externals/ffmpeg/CMakeLists.txt:268-270`). O dav1d é bem mais
 rápido que o libgav1, e o hardware tira a decodificação da CPU: é a diferença mais provável para o vídeo travar aqui e
-não lá. O pedido O1e (threads do libgav1) fica como plano B; o caminho dos forks vira O1f.
+não lá. O pedido O1e (threads do libgav1) fica como plano B; o caminho dos forks vira O1g.
 
 **Metade preta do vídeo:** os forks não ajudam por leitura, porque a causa (S7) está em três shaders cujos programas
 ainda não temos (só o `9657d6d` os grava). O PR #87 (S8.1, S9) tem formas que tocam o mesmo tipo de código (IMAD uniforme
@@ -666,7 +667,7 @@ com imediato no somando, sombras de registradores altos), mas não há como afir
 barata: rodar o mesmo vídeo num build do Fritchii ou do Eglantine e ver se a metade de cima aparece; se aparecer, a
 tradução deles desses três shaders serve de referência direta.
 
-## O1f. Proposta: AV1 pelo FFmpeg com dav1d (e hardware opcional), como nos forks
+## O1g. Proposta: AV1 pelo FFmpeg com dav1d (e hardware opcional), como nos forks
 
 Classe localizada, com A/B de "decode ms" e do FrameStats no vídeo de abertura do Ocarina, mais o Bananza (que também
 toca vídeo). Partes: pacote FFmpeg com AV1 (porte do bloco de build do Eglantine: pacote independente, só o decodificador
@@ -674,7 +675,7 @@ de vídeo o usa, cabe na exceção de porte em bloco do AGENTS 4), e o decodific
 vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. **Aprovado pelo usuário
 (2026-11-08), para um segundo codador em paralelo com o S9.**
 
-### O1f.0 Pedido (planejador, 2026-11-08; classe localizada, com A/B)
+### O1g.0 Pedido (planejador, 2026-11-08; classe localizada, com A/B)
 
 **Fatos (verificado):** o AV1 do serviço nativo decodifica com libgav1 no worker (`native_video_decoder.cpp:339-391`,
 `DecodeAv1`/`DecodeWorker`, `settings.threads = 4` em `:998-999,1136-1137`); o FFmpeg local só tem h264/vp8/vp9
@@ -698,7 +699,7 @@ vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B de
 5. **Nuvem:** o que der para compilar (o pacote é baixado no build; se a rede da sessão não deixar, declarar). Testes do
    que for puro (conversão de formato, se houver lógica nova).
 6. **Não fazer:** mexer no tradutor de shaders, no `aud:u`, no caminho h264/VP9 do VIC, ou no `MaximumDecodedAhead`; editar
-   `native-shader-gaps.md` (o outro codador está nele). Relato em O1f.1 neste arquivo; linha no `validation-log.md` com
+   `native-shader-gaps.md` (o outro codador está nele). Relato em O1g.1 neste arquivo; linha no `validation-log.md` com
    `git pull --rebase` antes do push (dois codadores no `dev`).
 
 **Validação no Windows:** build; vídeo de abertura do Ocarina e o vídeo do Bananza com estatística ligada, em três
