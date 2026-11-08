@@ -5,15 +5,37 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após aprovar delta B1 de S1 sobre `cffe556`; parecer em `dc97953`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisão T1 localizada e desenho G3 sobre `f80cc4e`; parecer em `5b33601`.
 
 ## 1. Estado
+
+- **T1 diff e G3 desenho revistos em rodada única:** `test-suite-health.md` **T1.3**, `5b33601`.
+  `0353c3f`, `a6356c6`, `f7aa855` aprovados com [D]; testes de `14bb338` aceitos por leitura,
+  entrega bloqueada por **T1-B1**: objetos do frontend sem invalidação por cabeçalho e erro de compile
+  convertido em sucesso podem validar código antigo. Sonda mínima confirmou os dois caminhos; não é
+  acusação de que o relato usou restos. Ligação parcial com símbolos ignorados é só no harness de IR,
+  não no memory-tracker; limites explícitos preservados. Causa do SIGSEGV continua hipótese por leitura.
+- **G3: ajustar antes de fechar**, todos os [B] em T1.3: **G3-B1** transições 7/12 de completo para
+  não carregado mudam ação 2/Inspect (e definir falha de releitura da ação 3); **G3-B2** esvaziamento/FIFO
+  sem aposentadoria segura perdem identidade e permitem repetir efeitos; Warning não basta para comandos
+  exatos; **G3-B3** incluir build/testes Windows e A/B da mudança de padrão (pode ser medição conjunta).
+  (a) referência sem poda aceita como hipótese provisória, não prova de hardware; (b) nenhum dos dois
+  descartes é seguro pelos fatos atuais. Representação fica para o planejador. Deixas: memória real,
+  lifetime/escopo dos contadores/Warning e posse existente do scheduler.
+- **Verificação desta rodada:** leitura IR/CFG, 31 casos extraídos, nove padrões únicos, exercise comum
+  idêntico por AST; sondas dirigidas do build e sequências QMD 3→7/12→2. O2 tracker parou por Boost
+  ausente, sem casos executados; não repetidos IR completo/mutantes/sanitizers, sem MSVC/jogo/A/B.
+  Windows T1: suíte completa incluindo antigo crash e arquivo nativo; UDP explícito, causa ambiental
+  não confirmada. `native_semaphore.cpp:128` continua falha esperada até corrigir G3; não esconder.
+  Registro append-only em `history/validation-log.md`.
 
 - **S1 [B1] encerrado:** `29f34a6` aprovado no delta, S1.4 conferido; parecer S1.5 (`dc97953`).
   Só S32 INC/DEC volta a ser rejeitado; U32 e F32 inalterados. Padrões accept-any-type/f32-any-operation
   mantêm o efeito; mutante novo cobre a restrição S32. O2 superficial [red-type]: 3 casos/61 asserções,
   passa. Mutantes/sanitizers não repetidos sem suspeita; relato 0/3 e seis kills conferido por leitura.
-  Sem MSVC/jogo/A/B. Validação Windows original de S1.1 permanece; S2 legado não foi resolvido/reaberto.
+  Sem MSVC/jogo/A/B naquela revisão. Windows posterior registrado pelo planejador na subseção
+  “S1.5 Validação no Windows” (9ca9341: MSVC 3/61, FE 200 s sem rejeição, limites visuais/shader
+  declarados); zip não reanalisado nesta rodada. Suíte completa agora é T1; S2 legado permanece separado.
   Registro append-only em history/validation-log.md.
 
 - **7.8 diagnóstico aprovado por leitura, sem [B]** (`16681b8`, `54dc270`, `ebbc726`): inventário 7.8.4,
@@ -63,7 +85,8 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `native-shader-gaps.md` S1.5 (B1 encerrado), S1.1 (limites Windows);
+`AGENTS.md`; este handoff; `test-suite-health.md` T1.1–T1.3 (parecer T1/G3 em T1.3);
+`native-shader-gaps.md` S1.5 (parecer B1 e subseção Windows posterior), S1.1 (limites);
 7.8 encerrada por leitura em `gpu-contract-inventory.md` 7.8.4.
 `history/validation-log.md` para execuções e omissões. 7.7: B2 encerrado em 7.7.10, restrição aceita em 7.7.9.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
@@ -72,9 +95,11 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-B1 de S1 encerrado. Seguir validação Windows original de S1.1 (arquivo completo tests.exe e FE na cena
-F32); sem novos gates por esse delta de guarda. S2 legado permanece separado. Não repetir as rodadas
-relatadas sem suspeita; 7.8 segue aprovado com as deixas já registradas.
+Planejador: fechar G3 incorporando ou contestando os [B] e decidindo as [D] de T1.3; volta só o
+delta aplicável pelos gatilhos de AGENTS 2. Codador: corrigir T1-B1 no harness e no consumo de objetos
+pelos mutantes, com sondas de mudança de cabeçalho e falha de compile. Não implementar G3 pelo rascunho.
+Windows: T1 completo e `[udp-local]` separado; até G3, a falha de native_semaphore:128 continua aberta.
+Não repetir suítes relatadas sem suspeita concreta. S1 B1 encerrado; S2 e 7.8 mantêm pareceres prévios.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
