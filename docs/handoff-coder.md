@@ -5,9 +5,19 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08; entrega O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
+- Papel: codador. Atualizado em 2026-11-08; entrega S3/S4 `f58d273`/`4b3aba0`; antes O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
 
 ## 1. Estado
+
+- **Última entrega (S3, S4):** base `fec2741`. **S3** `f58d273`: `0x8a5` → `0x825` no lowering uniforme, guarda recusado
+  com mensagem, 3 casos/2939 asserções, 10/10 mutações (3 novas), regressões do `ir_suite` limpas. **S4** `4b3aba0`:
+  **hipótese não confirmada**: a rejeição já é memoizada em `ShaderCache::ThrowIfRejected`; só acrescentei contadores
+  nos caminhos lentos. Notas e leitura com `arquivo:linha` em `native-shader-gaps.md` S3.1 e S4.1; duas linhas no
+  validation-log.
+  - **Pendente:** revisão dos diffs (localizada); Windows: build, `tests.exe "[native-shader]"`, Ocarina (7 shaders sem
+    `unsupported native opcode`; se persistir congelada, ler as linhas `Native shader rejection ...`), FE e Bananza abrindo.
+  - **Sugestão ao planejador:** S4 pode ser encerrado como "já atendido" se o log mostrar `remembered` ~7; o custo
+    restante por dispatch rejeitado (FlushWork/FlushCaching antes do pipeline) seria outro item, só com medida.
 
 - **Última entrega (O1c): `auddmg:u` e `audsmx:u` do Switch 2**, adaptação própria (sem port integral) da referência
   Eglantine `78743f3`, sobre `8ea9f61`: `3798531` (parte pura `nx2_sysmix_ring.h`, teste, `tools/nx2-audio-harness`) e

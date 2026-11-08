@@ -234,3 +234,46 @@ por shader).
   exemplo da montagem do `ShaderInfo`/tradução nativa) e guardar a rejeição por identidade do programa, para que um
   shader rejeitado não seja traduzido de novo; o dispatch continua pulado e contado (nada em silêncio). Teste do que for
   puro; Windows: o Ocarina sem S3 aplicado mostraria a diferença, mas basta conferir que as congeladas somem com S3+S4.
+
+### S3.1 Entrega (codador, 2026-11-08; base `fec2741`, commit `f58d273`)
+
+- **Feito:** `0x8a5` entra no bloco de reescrita uniforme de `lower_to_maxwell.h` (mapeado para `0x825`, mesma forma do
+  Eglantine `78743f3`; nenhuma outra forma uniforme foi importada) e na marcação do banco uniforme (destino em par,
+  fonte `a`, par do somando; o `0x825` já recusa os modos que não implementa). Um guarda uniforme em `0x8a5` é
+  **recusado com mensagem** (`native uniform wide multiply mode`), como o `0x2a5`, porque a forma vetorial leria o guarda
+  como predicado vetorial. O par `URd:URd+1` mapeia para registradores consecutivos para destino par abaixo de UR16
+  (`uniform_register`); o imediato vai intacto em `words[1]` (verificado pelo teste).
+- **Testes (`native_shader.cpp`):** a palavra do log (`060478a5 88888889 0f8e003f 002fc600`) sem somando e com o par
+  `UR8:UR9`, sobre 6 valores de borda de `a` (e 6x3 do somando), conferindo `UR4:UR5` e que `UR6` não muda; e a recusa
+  do guarda. `ir_suite.sh 'Native uniform wide*'`: 3 casos / 2939 asserções (inclui o `0x2a5` existente). Regressão:
+  spec padrão do `ir_suite.sh` 12 casos / 729; `Native uniform*,Native scalar*` 46 casos / 18174.
+- **Mutações (`ir_mutants.sh`):** 10 aplicadas, compiladas e derrubadas, controle 0/11. Novas: `uimad-imm-not-lowered`
+  (2 casos), `uimad-imm-register-form` (1), `uimad-imm-guard-accepted` (1). Controles do executor 10/10.
+- **Não coberto:** o uso do banco uniforme estendido (destino/par em UR16+) não é simulado pela máquina do teste; é a
+  mesma lógica do `0x2a5`, mas só o Windows (Ocarina) a exercita. Guardas, `0x896` e `0x4a4` seguem como antes.
+- **Windows:** o Ocarina deve deixar de logar `unsupported native opcode ... 0x8a5` para os 7 shaders; se aparecer
+  outro opcode, é o próximo item. FE e Bananza abrindo (o bloco de reescrita é compartilhado; sem A/B, tradução
+  única por shader).
+
+### S4.1 Entrega (codador, 2026-11-08; commit `4b3aba0`): hipótese **não confirmada**, diagnóstico acrescentado
+
+- **Onde a exceção nasce (verificado):** `RasterizerVulkan::DispatchCompute` (`vk_rasterizer.cpp:893`) →
+  `PipelineCache::CurrentComputePipeline` (`vk_pipeline_cache.cpp:618`) → `ShaderCache::ComputeShader`
+  (`shader_cache.cpp:~150`). Aí o `ThrowIfRejected` (`shader_cache.cpp`, `rejected_shaders`) **já guarda a rejeição por
+  endereço e hash dos primeiros 512 bytes**, e relança o erro guardado em cada dispatch; a tradução só volta se uma
+  escrita invalida o intervalo (`DropRejections`) ou o prefixo muda. O `compute_cache` de `vk_pipeline_cache.cpp:630`
+  nem é alcançado. Logo **não há o que guardar**: o pedido de S4 já está atendido pelo mecanismo existente, e as 26.624
+  linhas do log são os relançamentos, não traduções (o contador do `kepler_compute.cpp:319` conta throws).
+- **O que sobra por dispatch rejeitado (leitura):** `FlushWork()` e `gpu_memory->FlushCaching()` antes da busca do
+  pipeline (`vk_rasterizer.cpp:918-919`), o `MappedPrefix`/`CityHash64` de até 512 B, a trava e o throw/catch com
+  `std::string`. Não medi o custo; se as congeladas persistirem com o S3 aplicado, o suspeito é esse trabalho a
+  ~500/s (ou a repetição por invalidação), não a tradução.
+- **Mudança:** contadores nos caminhos lentos (`shader_cache.cpp`: memo gravado, apagado por escrita, apagado por
+  prefixo trocado), log `Native shader rejection <evento> at <addr> (remembered N, dropped by write M, dropped by prefix
+  K)`, primeiros 32 e depois a cada 1024. Nada no caminho quente, dono ou lifetime do cache de pipelines intactos.
+- **Windows (decide o S4):** com o S3 aplicado a rejeição some; para ver o S4 sem ele, rodar o commit pai do S3 e ler no
+  log: `remembered` ~7 (um por shader) = memo funciona, e o resto é custo de relançar; `remembered` crescendo = memo
+  sendo apagado (olhar `dropped by write`). Derrubaria a conclusão: um log com `remembered` na casa de milhares.
+- **Não compila na nuvem como unidade:** `shader_cache.cpp` só tem sintaxe verificada (`fmt` 9 acusa só `logging.h:92`);
+  `kepler_compute.cpp`, `vk_*` não foram tocados.
+
