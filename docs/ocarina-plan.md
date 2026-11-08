@@ -695,7 +695,11 @@ vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B de
    log na mesma linha de abertura, registrada em `docs/env-switches.md` com destino (apagar depois do A/B). **Padrão
    inalterado (`gav1`)** até o A/B; o A/B decide se o padrão vira `ffmpeg`.
 4. **Nada falha em silêncio:** decodificador ausente no pacote, falha de abertura ou de hardware vira linha de log e cai
-   no libgav1 de forma visível, nunca tela preta silenciosa.
+   no libgav1 de forma visível, nunca tela preta silenciosa. **Esclarecimento (planejador, 2026-11-08, pergunta do
+   codador):** o fallback automático vale **só na abertura** do backend. Uma falha de decodificação depois de já ter
+   decodificado parte do vídeo não troca de decodificador (o libgav1 novo não teria os quadros de referência): vira erro
+   explícito pelo caminho de erro de decodificação que já existe (`decode_error`), com linha de log, sem continuar com
+   referências vazias. Retomar num próximo quadro-chave fica fora deste item.
 5. **Nuvem:** o que der para compilar (o pacote é baixado no build; se a rede da sessão não deixar, declarar). Testes do
    que for puro (conversão de formato, se houver lógica nova).
 6. **Não fazer:** mexer no tradutor de shaders, no `aud:u`, no caminho h264/VP9 do VIC, ou no `MaximumDecodedAhead`; editar
