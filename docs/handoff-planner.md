@@ -63,7 +63,9 @@ selecionado. Prompt ao codador enviado; retorno ao revisor só desses dois delta
 
 **Metade preta (O0.13, 2026-11-08):** bisseção exata pelo usuário, `85d624a` inteira, `1ea4676` preta; o único efeito é aceitar o
 `0x4a4`, então os três programas do S7 rodando causam a faixa. Pedido ao usuário: os `.bin` de `user\dump` gravados pelo `85d624a`
-(nomes em O0.13). Com eles, S7 vai ao codador antes da família 4 do S9.
+(nomes em O0.13). **Recebidos e lidos (O0.13.1, O0.13.2):** a `0x4a4` coincide com o Eglantine; a faixa é só no vídeo; o S7
+vai ao codador (prompt com `f5cb965`) depois dos deltas S9-B1/O1g-B1, partindo do que os programas leem e escrevem (E1 layout, E2
+coerência, E3 tradução).
 
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
