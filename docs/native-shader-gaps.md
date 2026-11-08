@@ -68,3 +68,22 @@ Correção sempre como regra geral da codificação, com caso em `src/tests/vide
   dos casos nativos, que não rodam na nuvem) e uma sessão do FE pela mesma cena (~70 s depois de carregar o save):
   a rejeição `native global reduction mode` e os `Native QMD failed` devem sumir e nenhuma outra rejeição surgir.
   Se a imagem/efeito (provavelmente exposição automática) mudar, é efeito esperado, não medido.
+
+### S1.2 Conferência do planejador (2026-11-08, árvore `8e07932`, só leitura)
+
+Fiel a S1: o tipo (bits 73–75) vai para o campo 20–22 do `RED` Maxwell, que o recompilador lê como `AtomSize`
+(`atomic_operations_global_memory.cpp:203-207`); F32 só com ADD; o resto da máscara inalterado. Duas fontes
+independentes para a codificação, com o limite SM89/NAK declarado. Não repeti o harness (contagens coerentes).
+
+**[D] Lacuna preexistente que o S1 alarga um pouco (vira S2):** o recompilador Maxwell troca `INC`/`DEC` de U32, S32
+e U64 por uma simples leitura (`AtomOpNotApplicable`, `atomic_operations_global_memory.cpp:115-121`, usado em `:184`),
+embora o IR tenha `GlobalAtomicInc/Dec` (`ir_emitter.h:281-282`). O tradutor nativo já aceitava `RED.INC/DEC` U32
+(`[merge-red-ops]`); com o S1 aceita também S32. O resultado é um atômico descartado em silêncio (AGENTS 5.1).
+
+## S2. `RED`/`ATOM` `INC`/`DEC` inteiros viram leitura no recompilador Maxwell (aberto)
+
+- **Fato (verificado por leitura):** ver S1.2. Vale para qualquer shader Maxwell que use `INC`/`DEC`, não só os nativos.
+  Nenhum log mostrou ainda um shader com `RED.INC/DEC` (não há contador).
+- **Decisão pendente (planejador, antes de pedir):** implementar `INC`/`DEC` com o IR existente, conferindo a semântica
+  de volta ao zero do hardware contra o backend SPIR-V; ou rejeitar de forma explícita no tradutor nativo e contar
+  no recompilador. Até lá, prioridade baixa: sem evidência de uso.

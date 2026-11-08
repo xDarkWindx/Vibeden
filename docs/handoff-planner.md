@@ -117,8 +117,9 @@ caches. Fatos que a decisão precisa usar (graus nos docs citados):
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| Dono do `Composite`: ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | passo 1 entregue (`16681b8`) e validado no Windows (7.8.3: 0 divergências, inclusive com vídeo nativo); falta a revisão do diff; fica como hipótese com aviso sempre ligado; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
-| S1: tradutor nativo rejeita `RED` com ponteiro uniforme e tipo ≠ U32; dispatch de compute do FE pulado | localizada, **próximo** (jogo de referência, efeito some) | `native-shader-gaps.md` S1 |
+| Dono do `Composite` (marco vencido; o `main` avança junto com o S1 validado): ações de syncpoint executam `Composite`/`TickFrame` fora da thread da GPU (vídeo/VIC); pool e scheduler sem trava | passo 1 entregue, validado no Windows (7.8.3) e aprovado (7.8.4, deixas D1–D4; D3: `RecordOwner` também roda por draw, custo entra na próxima medição conjunta); fica como hipótese com aviso sempre ligado; conserto vira contrato se houver divergência | `gpu-contract-inventory.md` 7.8 |
+| S1: `RED` com tipo ≠ U32 (dispatch de compute do FE pulado) | entregue (`4eb543a`, S1.1), conferido (S1.2); falta revisão do diff e Windows (`tests.exe [red-type]`, FE na cena dos ~70 s) | `native-shader-gaps.md` S1 |
+| S2: `INC`/`DEC` inteiros de `RED`/`ATOM` viram leitura no recompilador Maxwell (silencioso) | baixa até haver evidência de uso; decisão do mecanismo pendente | `native-shader-gaps.md` S2 |
 | Leituras de memória de dispositivo não mapeada (`device_memory_manager.inc:514`, faixas de 17 páginas parcialmente mapeadas) durante o jogo, FE e Bananza, nos dois braços do 7.7 | investigar depois; preexistente | zips `...232922`, `...235302` |
 | Bananza: depois do vídeo, o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (`native_video_decoder.cpp:728-741`, 1,36 milhão em 33 s), cada uma chama `PumpOutput`: CPU gasta numa thread de serviço, custo não medido | investigar depois (desempenho) | zip `...235302` |
 | Bananza: avisos `Native channel suspended/resumed` ~40/s cada (`puller.cpp:168,248`), fluxo normal registrado como Warning | mecânica candidata: contador + aviso limitado | zip `...235302` |
