@@ -116,8 +116,11 @@ gatilho do passo 0.
    64 bits (se passar). Se a fonte disser que o ABI de 32 bits também aceita o tipo 3 com valor de 64 bits, ele entra
    no mesmo item (não é delta: só muda qual wrapper amplia). Se contradisser outra coisa do O1 (por exemplo, o tipo 3
    ter outro número ou outra semântica), parar e reportar.
-1. **Fonte geradora e gerado juntos:** a assinatura muda em `tools/svc_generator.py` (`:63`, hoje `s32`) e os
-   `svc.cpp`/`svc.h` gerados são regenerados no mesmo commit, sem edição manual divergente. Os wrappers
+1. **Fonte geradora e gerado juntos, sem regenerar tudo:** o gerador está fora de sincronia com o versionado (conferido
+   pelo planejador em 2026-11-08: rodar `tools/svc_generator.py` produz ~2.500 linhas de diferença nos dois arquivos,
+   inclusive listas Python impressas cruas no `svc.h`). Por isso: mudar a definição em `tools/svc_generator.py` (`:63`,
+   hoje `s32`) **e** editar à mão só os trechos correspondentes de `svc.cpp`/`svc.h`, com o mesmo texto que o gerador
+   produziria para essas linhas; não rodar o gerador sobre a árvore. A dessincronia fica registrada como item aberto. Os wrappers
    `WaitForAddress64`/`WaitForAddress64From32` convergem em `svc_address_arbiter.cpp:89-101`; a ampliação segue o ABI
    confirmado no passo 0.
 2. **Valor `s64` na cadeia** (`WaitForAddress`, `KProcess::WaitAddressArbiter`, `KAddressArbiter::WaitForAddress`).
