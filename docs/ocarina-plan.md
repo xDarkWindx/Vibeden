@@ -709,3 +709,64 @@ vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B de
 **Validação no Windows:** build; vídeo de abertura do Ocarina e o vídeo do Bananza com estatística ligada, em três
 configurações alternadas: `gav1`, `ffmpeg` com `nvdec_emulation = Cpu`, `ffmpeg` com `Gpu`. Comparar o "decode ms" por
 janela de 60 quadros, o FrameStats (p99, 1% low) e a imagem do vídeo (cores e crominância).
+
+### O1g.1 Entrega (codador, 2026-11-08)
+
+**Commits:** pacote `2bc8cce`; backend/integração/chave `f0f7edb`; testes `3e36c46`. Contrato O1g.0 de `97608db` com
+fallback fechado em `718a07e`. Referência Eglantine `78743f3`, lida num clone esparso em rascunho; adaptação própria do
+backend, **porte em bloco da seleção de pacote** com origem no comentário/commit. MSVC/Linux amd64 usam
+`Takoroka/ffmpeg-av1` `9.0.2-av1-1`; outros alvos mantêm o pacote anterior (a entrada MinGW foi lida, não portada,
+conforme o recorte de O1g.0). Padrão **gav1** intacto.
+
+**Encaixe:** `EDEN_NX2_AV1_DECODER=gav1|ffmpeg`, só na abertura, registrada em `env-switches.md`, com destino de remoção
+após o A/B. Configuração inválida gera erro e abre gav1; ausência/open/hardware indisponível gera aviso e fallback
+visível. A linha `Native AV1 opened` identifica requested/effective, Cpu/Gpu, decoder e threads do gav1. Falha depois
+da abertura **não** troca de backend: log e Result alimentam o `decode_error` existente. Não há retomada em keyframe.
+
+`NativeAv1Decoder` usa dav1d no modo CPU; no modo GPU exige um decoder AV1 que anuncie hardware e um dispositivo
+aberto, sem fallback silencioso para software. Usa as APIs FFmpeg diretamente para distinguir EAGAIN/EOF/erro e
+preservar `opaque_ref` na transferência GPU; o wrapper compartilhado `ReceiveFrame` não separa esses desfechos e sua
+cópia GPU perde propriedades. Por isso ele e o caminho H.264/VP9 do VIC ficaram intocados. O novo adaptador entrega
+os três planos Y/Cb/Cr já esperados pelo `DecodedFrame`: copia YUV420 e desentrelaça NV12 sem swscale (evita a perda
+de crominância comentada na referência). Tags de cor, identidade e timestamp são preservados; formatos sem suporte
+são erro. Converter/PumpOutput, dono das threads, `MaximumDecodedAhead` e `aud:u` não foram modificados. Alocação e
+reset continuam no dono existente, com worker parado/join ou após Quiesce. O padrão gav1 acrescenta leitura da chave
+na abertura e uma escolha de ponteiro por DecodeAv1; não se declara custo zero.
+
+**Verificado na nuvem:** objetos completos GCC de `native_av1_decoder.cpp`, `native_video_decoder.cpp` e do wrapper
+`host1x/ffmpeg.cpp` inalterado, com headers reais (gav1 da revisão vendida). Backend FFmpeg ligado/executado com o
+pacote real. Harness `-O2`/ASan+UBSan, seeds 1/11/12: **6 casos/227 asserções ×6**; **8/8 mutações** por asserção,
+controle **0/6** e executor **10/10 em cada um de três grupos**; sonda separada que oculta o decoder VIC derruba
+o caso de compatibilidade por REQUIRE, sem crash; diff check limpo. Vídeo real sintético de três quadros:
+bytes Y/Cb/Cr, metadados, EOS, reset e erro; adaptador com padding/stride negativo/dimensões ímpares. Detalhes, casos
+por mutação, comandos, checksums e limites em `history/coder-o1g-validation.md`. apt-get não teve permissão de dpkg;
+foram usadas dependências locais. **Nenhum download FFmpeg foi bloqueado**; Linux/Windows e checksums baixaram.
+
+**Limitação importante do pacote pedido:** Linux enumera AV1 **só libdav1d**, sem hw config AV1. H264/VP8/VP9 e seus
+hw configs permanecem. No archive Windows há dav1d e os decoders/NVDEC H264/VP8/VP9, mas não encontrei decoder/hwaccel
+AV1 de hardware. Portanto, com esse pacote, `ffmpeg + Gpu` deve registrar hardware indisponível e **effective=gav1**;
+isso valida fallback, **não mede AV1/GPU**. Não mudei a versão do pacote fora do pedido. Confirmar em MSVC; se o log
+não mostrar decoder hardware efetivo, o terceiro braço depende de um pacote com AV1 hardware, em outro pedido.
+
+**Windows pendente:** link/build MSVC e `tests.exe "[native-av1]"`; IPC/serviço/worker reais, conversor existente com os
+planos novos, Flush/Stop/reabrir vídeo e encerrar emulação, Ocarina/Bananza e regressão do vídeo H264/VIC do FE. Não
+reconstruí FFmpeg nem liguei o emulador na nuvem; não rodei GPU, jogos ou A/B; libs do pacote não foram instrumentadas,
+LSan desligado. Não se afirma ganho de tempo, nem correção da metade preta (a investigação dos shaders é separada).
+
+**Roteiro A/B no mesmo build/hash, com `EDEN_BACK_THREAD_STATS=1` e demais chaves idênticas:**
+
+| Configuração | Chave | NVDEC | Linha efetiva esperada |
+| --- | --- | --- | --- |
+| A | `EDEN_NX2_AV1_DECODER=gav1` | CPU | `effective=gav1`, threads=4 |
+| B | `EDEN_NX2_AV1_DECODER=ffmpeg` | CPU | `effective=ffmpeg`, libdav1d software |
+| C | `EDEN_NX2_AV1_DECODER=ffmpeg` | GPU | `effective=ffmpeg`, decoder `hardware:...`; com o pacote atual, esperar fallback gav1 |
+
+1. Reiniciar o processo por configuração. Rodar o mesmo trecho do vídeo de abertura do Ocarina e do vídeo do Bananza;
+   manter cena, resolução, precisão e EOS_RELEASE_NOW iguais. Conferir a abertura efetiva no log antes de medir.
+2. C com fallback não conta como braço GPU: guardar o log do fallback e comparar só A/B. Se hardware efetivo existir,
+   alternar A/B/C/C/B/A; senão A/B/B/A. Mesma janela do vídeo, descartando a primeira janela de 60 quadros de aquecimento.
+3. Comparar as cinco janelas seguintes de `Native video ... decode ... ms` (60 quadros cada), p99 e 1% low do
+   FrameStats/CSV na mesma cena; se o clipe for curto, declarar quantas janelas existem. Registrar variação entre
+   repetições; melhora da média sem cauda/imagem correta não decide padrão.
+4. Conferir cores, crominância, imagem inteira, fim/reinício do vídeo, Flush/Stop e fechamento da emulação. Preservar
+   `.info`, logs e CSV em `logs -Pack`, com configuração efetiva e hash. O A/B decide o padrão; até lá permanece gav1.
