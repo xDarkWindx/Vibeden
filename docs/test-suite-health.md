@@ -31,3 +31,35 @@ inteira não rodava desde a L4 (só filtros), então a origem de cada falha é d
    declarar o que fica para o `tests.exe`.
 6. Fim esperado: `tests.exe "~[.]"` sem falhas além dos 3 `[!shouldfail]`. Entregas por grupo, cada uma com sua linha
    no `validation-log.md`.
+
+## T1.1 Resultado do codador (2026-11-08, base `71875a5`)
+
+O clone foi desraso (`git fetch --unshallow origin dev`): a história inteira do repositório é o import `1098cea`
+("Import Eden a3debcf") mais o trabalho do Vibeden. Os arquivos de teste e o código das falhas de G1 chegam todos em
+`1098cea`: nenhum merge do Vibeden os envelheceu; são casos que **nunca passaram** contra o código que os acompanha.
+
+### G1 `memory_tracker.cpp` (entrega G1)
+
+Causa de cada falha, com evidência (reproduzido na nuvem: o harness novo compila os casos do `MemoryTracker` contra os
+`memory_tracker_base.h`/`word_manager.h` reais; antes da correção: **30 casos, 22 passam, 8 falham**, as mesmas 8 do log):
+
+| Falha | Causa | Evidência |
+| --- | --- | --- |
+| `Small region` :82, `Rasterizer counting` :122, `Out of bound ranges 1/2/3`, `Sparse regions 2`, `Cached write downloads` :541 | **teste velho** (o dublê) | `WordManager::ApplyCollectedRanges` publica toda mudança de contagem por `UpdatePagesCachedBatch` (`word_manager.h:297`); `NotifyRasterizer` (`:310`, `UpdatePagesCachedCount`) não é chamado por nenhum caminho dos casos. O dublê tinha o método de lote vazio (`// TODO: for now assume fine?`), então a contagem ficava em 0. Corrigido: o lote aplica cada faixa (como `DeviceMemoryManager::UpdatePagesCachedBatch`, `device_memory_manager.inc:681`) e conta uma chamada. Com isso 7 dos 8 passam sem tocar nos `REQUIRE` |
+| `FlushCachedWrites batching` :570 | **teste velho**, premissa errada, não só o dublê | o caso esperava um lote único no `FlushCachedWrites` com `(c+PAGE, 3*PAGE)`. No código: `CachedCpuWrite` marca as páginas `Untracked` e publica o -1 na hora (`word_manager.h:129-153`, uma chamada por escrita; o caso vizinho `Cached write downloads` exige `Count()==63` **antes** do flush); o flush só coleta `~Untracked & cached` (`:262-268`) e não acha nada. Além disso as páginas 1, 2 e 4 nunca formariam 3 páginas contíguas (a 3 não foi escrita). Reescrito para o comportamento real (uma chamada por escrita, o flush não publica nada, contagem 125) e acrescentado um caso de lote com várias faixas |
+| **SIGSEGV** `DeviceMemoryManager: UpdatePagesCachedBatch basic` :576 | **teste inválido (uso indevido do gerenciador); hipótese por leitura, não reproduzida** | `UpdatePagesCachedCountNoLock` indexa `registered_processes[asid.id]` (`device_memory_manager.inc:576`), um `std::deque` (`device_memory_manager.h:210`) que fica **vazio** até `RegisterProcess` (`.inc:546-554`); o caso nunca registra processo, então o índice 0 de um deque vazio é comportamento indefinido. A produção registra o processo antes de rastrear páginas. O caso passa a chamar `RegisterProcess(nullptr)` (um processo nulo é aceito: o código testa `!= nullptr` antes de usar, `.inc:579,587`; as páginas sem backing caem em `vpage == 0`, `.inc:599`). **Não rodei**: o gerenciador pede a biblioteca `core` inteira (MSVC); o `tests.exe` decide. |
+
+**Observação fora do pedido (não mudei produção):** `DeviceMemoryManager::UpdatePagesCachedBatch` funde faixas
+**sobrepostas** (`device_memory_manager.inc:665-669`); contagens são aditivas, então uma sobreposição seria contada uma
+vez. O único chamador (`ApplyCollectedRanges`) passa faixas disjuntas por construção, então não há efeito hoje.
+Também não há guarda para `registered_processes` vazio no caminho de produção. Ficam como risco registrado, sem
+defeito observado.
+
+Cloud: `sh tools/memory-tracker-harness/run.sh` → **31 casos / 211 asserções** em `-O2` e em ASan+UBSan (os 29 casos
+do `MemoryTracker` originais + 2 do lote; o caso do `DeviceMemoryManager` fica para o `tests.exe`).
+`sh tools/memory-tracker-harness/mutants.sh` (executor comum): controles 10/10; controle 0/31; `no-coalesce` 1/31
+(`FlushCachedWrites batching`, que depende da fusão entre palavras), `drop-batch` 9/31 (os 8 casos que falhavam mais o
+novo). Uma mutação de sinal trocado não entra: faz o dublê lançar "negative page" dentro de função `noexcept`
+(`std::terminate`), que o executor recusa como não sendo falha de asserção.
+Fica para o `tests.exe`: o caso `DeviceMemoryManager` (o SIGSEGV) e a suíte completa.
+
