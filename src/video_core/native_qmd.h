@@ -29,6 +29,14 @@ public:
         return {state.dependencies, state.deferred,
                 Word(state.loaded) | Word(state.scheduled) << 1 | Word(state.completed) << 2};
     }
+    /// Hard bound on the number of distinct QMD addresses tracked (docs/test-suite-health.md T1.4). A QMD's state is its
+    /// identity: forgetting a completed one would let a later action run it (dispatch, releases, chained QMDs) again.
+    /// So nothing is ever dropped; a NEW address with the map full is refused with "QMD history limit" before any
+    /// state, read or release, and known addresses keep working.
+    /// 2^18 entries: libstdc++ node 32 B (measured: tools in docs T1.4) plus malloc and bucket overhead, kept under
+    /// ~32 MiB with a conservative 128 B per entry (MSVC's list nodes are larger). One scheduler per address space.
+    static constexpr std::size_t kDefaultMaxStates = std::size_t{1} << 18;
+    explicit NativeQmdScheduler(std::size_t max_states = kDefaultMaxStates) : max_states{max_states} {}
     struct RejectShaderDispatch { bool operator()(const Descriptor&) const { return false; } };
     template <typename Read, typename Release>
     std::string_view Signal(Address address, Word argument, Read read, Release release) {
@@ -45,18 +53,15 @@ public:
         pending[0] = {address, argument & 15, ((argument >> 14) & 0x3ff) + 1};
         for (std::size_t i = 0; i < count; ++i) {
             const auto request = pending[i];
-            if (states.size() >= 4096 && !states.contains(request.address)) {
-                // Finished QMDs with nothing deferred are only history: drop them so the map
-                // does not grow without bound (Eglantine 6e7edd7).
-                std::erase_if(states, [](const auto& entry) {
-                    return entry.second.completed && entry.second.deferred == 0;
-                });
-            }
+            // Refuse before creating anything: no state, read or release for an address that cannot be remembered.
+            if (states.size() >= max_states && !states.contains(request.address)) return "QMD history limit";
             auto& state = states[request.address];
+            // The descriptor is only ever used inside this iteration: read where it is used, never kept in the state.
+            Descriptor descriptor{};
             if (request.action == 3 || request.action == 2) {
                 if (request.action == 3 || !state.loaded) {
-                    if (!read(request.address, state.descriptor)) return "unmapped QMD";
-                    const auto& qmd = state.descriptor;
+                    if (!read(request.address, descriptor)) return "unmapped QMD";
+                    const auto& qmd = descriptor;
                     if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) return "unsupported QMD version or queue";
                     if constexpr (std::is_same_v<Dispatch, RejectShaderDispatch>) {
                         if (qmd[12] && (qmd[13] & 0xffff) && (qmd[14] & 0xffff))
@@ -81,8 +86,8 @@ public:
             if (state.dependencies < 0) return "QMD dependency underflow";
             // The SDK patches release payloads while a scheduled QMD is
             // waiting for its remaining dependencies. Fetch them at execution.
-            if (!read(request.address, state.descriptor)) return "unmapped QMD";
-            const auto qmd = state.descriptor;
+            if (!read(request.address, descriptor)) return "unmapped QMD";
+            const auto qmd = descriptor;
             if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) return "unsupported QMD version or queue";
             // Validate every release slot before making any visible.
             for (const Word base : ReleaseWords) {
@@ -124,13 +129,13 @@ public:
     }
 private:
     struct State {
-        Descriptor descriptor{};
         std::int32_t dependencies{};
         std::int32_t deferred{};
         bool loaded{};
         bool scheduled{};
         bool completed{};
     };
+    std::size_t max_states;
     std::unordered_map<Address, State> states;
 };
 } // namespace Tegra

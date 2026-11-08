@@ -184,22 +184,29 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             return true;
         }
         native_macro->native_execution_failed = true;
-        if (error == "native shader dispatch skipped") {
-            // Rate-limited: the first 32, then every 1024th with the running total.
-            static std::atomic<u64> skipped_dispatches{};
-            const u64 count = ++skipped_dispatches;
+        // Rate-limited: the first 32, then every 1024th with the running total.
+        const auto rate_limited = [&](std::atomic<u64>& total, const char* what) {
+            const u64 count = ++total;
             if (count <= 32 || count % 1024 == 0) {
-                LOG_ERROR(HW_GPU, "Native QMD failed: {} (dispatches skipped so far: {})", error, count);
+                LOG_ERROR(HW_GPU, "Native QMD failed: {} ({} so far: {})", error, what, count);
             }
-        } else {
-            LOG_ERROR(HW_GPU, "Native QMD failed: {}", error);
-        }
+        };
         if (error == "native shader dispatch skipped") {
+            static std::atomic<u64> skipped_dispatches{};
+            rate_limited(skipped_dispatches, "dispatches skipped");
             // The dispatch already completed and released its semaphores. The QMD and macro dumps
             // below write several files per call, which dominates the frame time when a shader is
             // rejected on every dispatch.
             return true;
         }
+        if (error == "QMD history limit") {
+            // A new QMD address with the scheduler's identity map full: refused before any read, state or
+            // release (native_qmd.h). Logged with the same limit and without the per-call dumps.
+            static std::atomic<u64> refused_qmds{};
+            rate_limited(refused_qmds, "QMDs refused");
+            return true;
+        }
+        LOG_ERROR(HW_GPU, "Native QMD failed: {}", error);
         std::array<u32, 128> qmd{};
         if (memory_manager.IsFullyMappedRange(qmd_address, sizeof(qmd))) {
             memory_manager.ReadBlockUnsafe(qmd_address, qmd.data(), sizeof(qmd));
