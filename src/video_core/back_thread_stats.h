@@ -184,6 +184,8 @@ struct Shared {
     std::atomic<u64> download_invalidations{}; ///< Non-coherent completed staging reads.
     std::atomic<u64> frame{}; ///< TickFrame count of the draw thread
     std::atomic<u64> composite{}; ///< RendererVulkan::Composite (may run on a syncpoint action)
+    std::atomic<u64> composite_off_owner{}; ///< Composite off the TickWork thread (inventory 7.8)
+    std::atomic<u64> composite_no_owner{};  ///< Composite before any TickWork
     std::atomic<u64> clear{};
     std::atomic<u64> compute{};
     std::atomic<u64> dma{};

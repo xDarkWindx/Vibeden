@@ -12,8 +12,12 @@
 #include <condition_variable>
 #include <list>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
+
+#include <fmt/format.h>
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -30,6 +34,7 @@
 #include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/cdma_pusher.h"
+#include "video_core/composite_owner.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/control/scheduler.h"
 #include "video_core/dma_pusher.h"
@@ -90,6 +95,8 @@ void AnnouncePolicy(const Core::Policy::Snapshot& snapshot) {
 } // Anonymous namespace
 
 struct GPU::Impl {
+    VideoCommon::CompositeOwner::Tracker composite_owner;
+
     explicit Impl(Core::System& system_, bool is_async_, bool use_nvdec_)
         : system{system_}
         , gpu_thread{system_}
@@ -98,7 +105,15 @@ struct GPU::Impl {
         , is_async{is_async_}
     {}
 
-    ~Impl() = default;
+    ~Impl() {
+        // Session summary of inventory 7.8 step 1 (only when something diverged).
+        const u64 off = composite_owner.OffOwnerCount();
+        const u64 none = composite_owner.NoOwnerCount();
+        if (off != 0 || none != 0) {
+            LOG_WARNING(HW_GPU, "Composite ran outside the TickWork thread {} times; before any TickWork {} times",
+                        off, none);
+        }
+    }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
         auto channel_state = std::make_shared<Tegra::Control::ChannelState>(channel_id);
@@ -260,6 +275,8 @@ struct GPU::Impl {
 
     /// Tick pending requests within the GPU.
     void TickWork() {
+        // Inventory 7.8: this thread is the owner for the diagnostic. Observation only.
+        composite_owner.RecordOwner();
         std::unique_lock lck{sync_request_mutex};
         while (!sync_requests.empty()) {
             auto request = std::move(sync_requests.front());
@@ -399,11 +416,12 @@ struct GPU::Impl {
             [this, current_request_counter, num_fences, composite_layers = std::move(layers),
              composite_fences = std::move(fences)] {
                 if (num_fences == 0) {
-                    renderer->Composite(composite_layers);
+                    CompositeObserved(composite_layers, "direct", {});
                     return;
                 }
                 auto& syncpoint_manager = system.Host1x().GetSyncpointManager();
-                const auto executer = [this, current_request_counter, composite_layers]() {
+                const auto executer = [this, current_request_counter, composite_layers,
+                                       composite_fences]() {
                     {
                         std::unique_lock<std::mutex> lk(request_swap_mutex);
                         if (--request_swap_counters[current_request_counter] != 0) {
@@ -411,7 +429,7 @@ struct GPU::Impl {
                         }
                         free_swap_counters.push_back(current_request_counter);
                     }
-                    renderer->Composite(composite_layers);
+                    CompositeObserved(composite_layers, "syncpoint action", composite_fences);
                 };
                 for (size_t i = 0; i < num_fences; i++) {
                     syncpoint_manager.RegisterGuestAction(composite_fences[i].id,
@@ -419,6 +437,32 @@ struct GPU::Impl {
                 }
             });
         gpu_thread.TickGPU(is_async);
+    }
+
+    /// Runs Composite exactly as before; first it compares the calling thread with the TickWork thread
+    /// (inventory 7.8 step 1). Always on: an invalid state check, one atomic load and compare per Composite.
+    void CompositeObserved(const std::vector<Tegra::FramebufferConfig>& layers, const char* path,
+                           std::span<const Service::Nvidia::NvFence> fences) {
+        using VideoCommon::CompositeOwner::Verdict;
+        const auto obs = composite_owner.Check();
+        if (obs.verdict != Verdict::Owner) {
+            const bool off = obs.verdict == Verdict::OffOwner;
+            VideoCommon::BackStats::Add(off ? VideoCommon::BackStats::shared.composite_off_owner
+                                            : VideoCommon::BackStats::shared.composite_no_owner,
+                                        1);
+            if (obs.first) {
+                std::string fence_text;
+                for (const auto& fence : fences) {
+                    fence_text += fmt::format("{}syncpoint {} value {}", fence_text.empty() ? "" : ", ",
+                                              fence.id, fence.value);
+                }
+                LOG_WARNING(HW_GPU,
+                            "Composite {} via {}: calling thread {}, TickWork thread {} ({}; later ones only counted)",
+                            off ? "ran off the TickWork thread" : "ran before any TickWork", path, obs.current,
+                            obs.owner, fence_text.empty() ? std::string{"no fence"} : fence_text);
+            }
+        }
+        renderer->Composite(layers);
     }
 
     void WaitForComposite() {
