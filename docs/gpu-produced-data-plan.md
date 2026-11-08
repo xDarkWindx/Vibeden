@@ -978,3 +978,55 @@ A suspeita concreta que motivou leitura adicional foi o desvio FrontRunsMacros a
 fundamenta B1, sem sonda executável. Sem harnesses, mutantes, compilação, MSVC, jogo, A/B ou nova consulta externa.
 Só documentação alterada; `git diff --check` limpo. Windows, após fechamento/implementação, mantém os gates de 13.10
 (com cobertura efetiva, ramo não coerente e lifecycle), incluindo o custo desligado e a interferência opt-in separados.
+
+### 13.13 Desenho fechado A3/A4 (planejador, 2026-11-08, árvore `b744534`)
+
+O desenho a implementar é **13.1–13.10 com as decisões abaixo**, que prevalecem sobre o texto do rascunho onde
+divergirem. Rodada única concluída (13.12); B1 incorporado escolhendo uma das saídas que o próprio revisor ofereceu
+(marcar a rota como indisponível), sem hook novo, então não há delta a revisar antes de codar. Classe contrato.
+
+**B1, rotas de NI (conferido por leitura, `dma_pusher.cpp:305-332`, `maxwell_3d.cpp:925-937,955-972,1014`,
+`kepler_compute.cpp:454-480`):** a observação de carga efetiva só é afirmada onde há **um único consumidor** dos bytes
+de NI e ele é a cópia para o ring:
+- **Observada:** split ativo, entrada que `DmaPusher` manda direto a `split.MultiMethod` (sem `FrontMacros`, ou motor
+  sem `FrontRunsMacros`); a observação é a cópia já feita no ring, antes do `Commit` (13.12, resposta 5).
+- **Indisponível, com motivo próprio (`front-consumed`):** qualquer entrada que passe por `FrontCallMultiMethod` de
+  Maxwell3D ou KeplerCompute, inclusive o caminho não-macro do Maxwell (a frente lê o span para estado/shadow antes da
+  cópia do ring; com C2/C3 mutável as duas leituras não são provadas iguais). Parâmetros de macro acumulados em
+  `fs.parameters` e consumidos pela frente entram aqui. Nenhuma releitura do guest como prova; nenhuma inferência a
+  partir das escritas emitidas pela macro.
+- **Sem split:** como no rascunho (indisponível para NI).
+- O resumo agregado conta as entradas por motivo; uma captura com qualquer `front-consumed` nunca é relatada como
+  igualdade completa.
+- Testes: a rota real `FrontRunsMacros`/`FrontCallMultiMethod` (Maxwell e Kepler, macro que termina no lote e
+  parâmetros que atravessam entradas) produz `front-consumed`; o caminho direto produz observação; mutação que marque
+  a rota da frente como observada, ou que atribua ao consumidor os bytes da segunda leitura, derruba por asserção.
+  Rotas futuras (observar na leitura da frente) ficam fora desta fatia.
+
+**[D] incorporados como requisitos (13.12):**
+1. Corte e prefixo como no rascunho; não adquirir `scheduling_guard` no callback; não consumir `ConsumeSink` nem
+   `DrawDeferred` para completar a referência; binding/`MarkWrittenBuffer` não é prova de execução.
+2. Captura síncrona aceita como ensaio histórico opt-in: esperar o tick devolvido por `Flush`, invalidar e copiar; a
+   perturbação do submit extra (inclui o `ResetCounter` de 7.5) é declarada no relatório; nada de causalidade visual.
+3. Guarda de mapeamento no `MemoryManager` (não no fd/view); ordem mapa → cache, try-lock e soltura antes de
+   submit/poll; invalidação por remap também entre `Ready` e a comparação do parser (resultado limitado/stale, não
+   diferença conclusiva); retenção por alocação, não por `BufferId`; quarentena conta no teto até depois do terminal
+   CPU, inclusive em stop/restart do split; conferir GC, join, destruição e falha de submit.
+4. Restrição do `Composite` (7.8) como está, sem registro, enqueue nem espera sob o guard de syncpoint; a contaminação
+   invalida o resumo da sessão inteira, inclusive `Ready` anteriores, com revogação identificável nos logs; as
+   condições limitantes (`AMG-not-proven`, cobertura, `pending-engine-work`, `limited-dependency`) vão também no
+   resumo agregado; release com origem conhecida separado de valor só observado.
+5. Testes acrescentados: remap depois de `Ready` e durante `ProcessCommands`; cancelamento entre preencher os bytes e
+   publicar o terminal; falha depois de gravar a cópia e antes do tick; fonte removida por JoinOverlap/GC com a cópia
+   cancelada em voo; o fake de conclusão sem timeline não depende só de `Refresh` (o WaitThread também atualiza).
+6. Custo e tetos: auditar o custo desligado do pin/retirada em `DeleteBuffer` e da coleta de quarentena (nada de
+   lookup/refcount/alocação sempre ligados); declarar à parte bytes pinados (64 KiB limita a cópia, não a fonte) e
+   metadados por canal com teto/overflow explícitos (canais não são removidos, `gpu.cpp:118-150`); os 250 ms limitam
+   espera e publicação do pedido inteiro, de forma cooperativa e declarada (sem prometer preempção de mutex ou
+   chamada Vulkan); teste separa timeout CPU de término/liberação GPU.
+
+**Validação:** como 13.10 (harness com receita, pusher/puller e transporte reais; Windows com Bananza numa cena com
+command list, custo desligado e interferência opt-in separados), mais os casos de B1 acima.
+
+**O que derrubaria:** uma rota de NI que escape às três categorias acima; um mutador de tabela fora de
+Map/MapSparse/Unmap; uma liberação de fonte que a retenção por alocação não cubra.

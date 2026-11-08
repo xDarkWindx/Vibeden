@@ -47,7 +47,7 @@ Rumo decidido pelo usuário em 2026-11-07: `architecture-plan.md` 5.2, ordem em 
      núcleo físico depois do start. Declarar a interferência: menos lógicos para shaders e threads do jogo. Afinidade
      por thread, se valer, vira política de sessão na L4, com log da topologia.
 3. **Feito (2026-11-08):** 7.7 (descritor de invalidação), 7.8 passo 1 (dono do `Composite`), S1 (`RED` F32) e T1 (suíte completa verde), todos validados e no `main` (`8c35f3f`). Pendências deles na seção 6.
-4. **A3 + A4 numa fatia (rascunho do codador pronto em `gpu-produced-data-plan.md` 13, `44b3cf7`; próximo: revisão em rodada única, depois fechamento):** o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
+4. **A3 + A4 numa fatia: desenho fechado em `gpu-produced-data-plan.md` 13.13** (revisão 13.12; B1 resolvido marcando as rotas de NI consumidas pela frente como indisponíveis). Próximo: implementação pelo codador. o consumidor de command list da 13.2, em diagnóstico, com tipos mínimos e o adaptador do dono atual.
 5. **Primeira fatia da pipeline:** pacote de draw na mesma thread, preservando submissões (5.2.2, item 4).
 6. Fora da linha principal: L5 mínima (`EDEN_NX2_RESETFIX`), A (download antigo), Ocarina (`implementation-plan-audit.md` A1).
 
