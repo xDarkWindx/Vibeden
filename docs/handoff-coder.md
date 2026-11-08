@@ -5,9 +5,37 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08; entrega S5 `1ea4676`/`17f8e3f`; antes S3/S4 `f58d273`/`4b3aba0`; antes O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
+- Papel: codador. Atualizado em 2026-11-08; deltas S5 B2, S3 B1, O1c B1/B2 entregues sobre `56eb2f5` (inclui `6d2711f`), branch `dev`; `tempo` intocado.
 
 ## 1. Estado
+
+- **Entrega atual: quatro deltas, na ordem pedida, aguardando revisão independente de cada delta**
+  (`history/review-queue-2026-11-08.md` 3/B2, 2/B1, 1/B1 e 1/B2). Estes registros prevalecem sobre os relatos anteriores
+  dos mesmos itens conservados abaixo; nenhum bloqueante foi autoaprovado pelo codador.
+  - **S5 B2:** teste/mutações `ce076b7`, relato `d951724`, `native-shader-gaps.md` **S5.2**. O curto-circuito realmente
+    exige retry, mas não foi encontrada tradução final errada: a passada parcial é limpa e o wrapper reconstrói com a
+    reserva correta; teste de valor 26, fontes UR16/UR32/UR48, fronteira e sombras/spills. Sem alteração de produção.
+    Reserva 3/1062, adjacente 53/19830, puro 3/61; 2/2 mutações, controle 0/19, executor 10/10. Retirada a generalização
+    da sonda de S5.1. O0.11 já registra que o braço sem a reserva também tem a metade preta.
+  - **S3 B1:** correção/teste `f9c8d98`, relato `337eca9`, `native-shader-gaps.md` **S3.2**. Ambas as metades de
+    UR62:UR63 são mapeadas: high da fonte zero, high do destino descartada sem tocar R183; alias e spills no IR.
+    Wide uniforme 4/3325, adjacente 54/20216, vetorial wide/high 6/549064, puro 3/61; 2/2 mutações, controle 0/20,
+    executor 10/10. Antes, a=0/UR62=0/R183=deadbeef produzia deadbeef00000000 em vez de zero.
+  - **O1c B1:** código/harness `120cd5f`, relato `0f074c7`, `ocarina-plan.md` **O1c.2**. Filho IPC retém a sessão pai
+    para manter o timer após fechar o handle pai; lista não retém objetos IPC filhos, sem ciclo. Último filho solta o
+    pai depois de liberar o mutex. Header completo de produção com fakes; pai fechado com filho aberto/criado,
+    attach posterior, eventos, dreno, último de dois filhos e teardown/segunda emulação. Ring 13/56 ×6, lifecycle
+    2/106 ×6 (O2/ASan+UBSan); 3/3 mutações nos dois casos, controle 0/2, executor 10/10.
+  - **O1c B2:** código/testes `6f6c25b`, relato `e7d3710`, `ocarina-plan.md` **O1c.3**, detalhes dos casos em
+    `history/coder-o1c-b2-mutants.md`. Runner usa header_mutants/catch2_executor comuns, sem os alterar. Os 20 originais
+    foram reexecutados; ensaios de mono/não finitos/clear foram tornados definidos e a rodada final repetida: 20/20,
+    21 combinações por asserção, controle 0/13, executor 10/10. Compilação/enumeração vazia-falha/mutação inválida
+    recusadas. Harness final ring 13/56 ×6 + lifecycle 2/106 ×6, tudo passa; detect_leaks=0, sem medir vazamento.
+- **Pendente Windows:** build MSVC (`nx2_audio_services.h` com tipos reais e `audio.cpp` não compilados no emulador na
+  nuvem), `tests.exe "[native-shader]"` e `"[nx2-audio]"`; gates de Ocarina/FE/Bananza/Pokopia anteriores preservados
+  conforme os docs dos itens. Fakes não validam IPC/kernel/sink host nem timer concorrente ou ShutdownMainProcess real.
+  Sem jogo/A-B na nuvem; nenhuma cura da metade preta alegada. Linhas append-only dos quatro itens no validation-log.
+
 
 - **CORREÇÃO do S5 (O0.7):** o `0x4a4` estava mapeado para o `0x824` por erro meu (imediato como multiplicador); o certo é `0x424`
   (imediato no somando), como a referência. Corrigido com teste de fórmula certa e mutação que o distingue do `0x824`; o
