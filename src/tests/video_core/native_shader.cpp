@@ -7329,6 +7329,44 @@ TEST_CASE("Native uniform immediate multiply-add honors its uniform execution pr
     }
 }
 
+TEST_CASE("Native extended uniform reserve stops at the lowest register the program uses", "[native-shader]") {
+    // IADD3 R206 = R152 + 0x20 (the Ocarina word 98ce7810 that was rejected with "register shadowing mode") next to a
+    // UIMAD that writes UR[uniform] (S5). UR16..UR31 are R200..R215: the program reserves down to the lowest of them it
+    // names, not down to R168. R206 is UR22 itself, so only a program that names UR22 or a lower register must refuse it.
+    const u32 uniform = GENERATE(16U, 21U, 22U, 23U, 24U, 28U, 31U, 32U, 48U);
+    const bool spills = GENERATE(false, true); // the emulator lowers with spills (shader_environment.cpp), which round the reserve down to 4
+    const std::array<Native, 3> input{{
+        {{0x98ce7810, 0x00000020, 0x07ffe0ff, 0x044fe200}},
+        {{(4U << 24) | (uniform << 16) | 0x78a4U, 5, 0x0f8e023f, 0}},
+        VertexTransform.back(),
+    }};
+    const u32 lowest_register = 216 - (uniform / 16) * 16 + uniform % 16;
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, spills);
+    INFO("uniform=" << uniform << " spills=" << spills << " error=" << lowered.error);
+    REQUIRE(static_cast<bool>(lowered) == (206 < (spills ? lowest_register & ~3U : lowest_register)));
+}
+
+TEST_CASE("Native extended uniform reserve keeps the register values of the Ocarina word", "[native-shader]") {
+    // Same word with UR28 (R212) as the only extended uniform: R206 = R152 + 0x20 is lowered directly and UR28 = UR4 * 5.
+    const std::array<Native, 3> input{{
+        {{0x98ce7810, 0x00000020, 0x07ffe0ff, 0x044fe200}},
+        {{(4U << 24) | (28U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}},
+        VertexTransform.back(),
+    }};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const u32 x : {0U, 1U, 0x7fffffe0U, 0xffffffffU}) {
+        ScalarNativeMachine machine;
+        machine.regs[152] = x;
+        machine.regs[220] = x ^ 0x1234U;
+        machine.Execute(block);
+        REQUIRE(machine.regs[206] == x + 0x20U);
+        REQUIRE(machine.regs[212] == (x ^ 0x1234U) * 5U);
+        REQUIRE(machine.regs[152] == x);
+    }
+}
+
 TEST_CASE("Native floating min/max reads a uniform register source", "[native-shader]") {
     // FMNMX.FTZ R34 = min(R34, UR6) (Donkey Kong Bananza graphics). UR6 lives in R222.
     const std::array<Native, 2> input{{{{0x22227c09, 0x00000006, 0x0b810000, 0x000fe200}},
@@ -9406,17 +9444,25 @@ TEST_CASE("Native uniform loads retain the full five-bit constant buffer bank", 
 }
 
 TEST_CASE("Native partial gathers respect the extended uniform shadow boundary", "[native-shader]") {
+    // The only extended uniform is UR62 (ULDC UR62), which lives in R182: the reserve starts there since S5 (it used to
+    // start at R168 whenever any of UR16..UR62 was named), so R182 is the first register the gather may not touch and
+    // R168, which was refused before, is an ordinary native register.
     const Native uniform{{0x003e7ab9, 0, 0x800, 0}};
     const Native gather{{0x04047b63, 0x30800805, 0x001e03ff, 0}};
     const std::array<Native, 3> valid{uniform, gather, VertexTransform.back()};
     REQUIRE(Shader::Ampere::LowerToMaxwell(valid));
+    {
+        auto below = valid;
+        below[1].words[0] = (below[1].words[0] & 0x00ffffffU) | (168U << 24);
+        REQUIRE(Shader::Ampere::LowerToMaxwell(below));
+    }
     for (u32 mode = 0; mode < 5; ++mode) {
         auto invalid = valid;
         switch (mode) {
-        case 0: invalid[1].words[0] = (invalid[1].words[0] & 0x00ffffffU) | (168U << 24); break;
-        case 1: invalid[1].words[1] = (invalid[1].words[1] & ~0xffU) | 168U; break;
-        case 2: invalid[1].words[0] = (invalid[1].words[0] & ~0x00ff0000U) | (168U << 16); break;
-        case 3: invalid[1].words[2] = 0x001e07a8; break;
+        case 0: invalid[1].words[0] = (invalid[1].words[0] & 0x00ffffffU) | (182U << 24); break;
+        case 1: invalid[1].words[1] = (invalid[1].words[1] & ~0xffU) | 182U; break;
+        case 2: invalid[1].words[0] = (invalid[1].words[0] & ~0x00ff0000U) | (182U << 16); break;
+        case 3: invalid[1].words[2] = 0x001e07b6; break;
         case 4: invalid[1].words[2] |= 0x4000; break; // Depth mode remains unsupported.
         }
         REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));

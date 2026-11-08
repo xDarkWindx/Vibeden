@@ -24,6 +24,9 @@ struct LoweredProgram {
     std::vector<u32> source_instruction_offsets;
     u32 source_size{};
     u32 required_texture_buffer = ~0U;
+    /// The lowest register of the extended uniform bank (UR16..UR62) that the lowering touched below its reserve, ~0 when
+    /// none. LowerToMaxwell retries with it as the reserve (S5); a result that still carries it was not retried.
+    u32 uniform_floor_needed = ~0U;
     u32 error_offset{};
     std::string_view error;
 
@@ -35,9 +38,10 @@ struct LoweredProgram {
 // native bytes. Scheduling/control words are added by the environment adapter.
 // geometry: the program is a geometry shader (OUT, LEPC, the exit stub and ISBERD are accepted);
 // native_code_address is the GPU address of its first instruction, for LEPC.
-inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
-                                     std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
-                                     bool geometry = false, u64 native_code_address = 0) {
+// uniform_floor: the lowest register of the extended uniform bank the reserve must cover (216: none known).
+inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std::span<const u32> verified_traps,
+                                         bool allow_register_spills, bool geometry, u64 native_code_address,
+                                         u32 uniform_floor) {
     LoweredProgram result;
     struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_target = ~0U; };
     std::vector<Relocation> relocations;
@@ -60,10 +64,13 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
     bool main_exited = false;
     bool uses_uniform_bank = false;
     bool uses_extended_uniform_bank = false;
+    u32 lowest_extended_register = uniform_floor; // lowest R that a named UR16..UR62 maps to (see uniform_register)
     std::array<bool, 16> used_low_uniform{};
     const auto extended_uniform = [&](u32 reg) {
         if (reg < used_low_uniform.size()) used_low_uniform[reg] = true;
-        return reg >= 16 && reg < 63;
+        const bool extended = reg >= 16 && reg < 63;
+        if (extended) lowest_extended_register = std::min(lowest_extended_register, 216U - (reg / 16) * 16 + reg % 16);
+        return extended;
     };
     for (const auto& instruction : code) {
         const u32 op = instruction.Bits(0, 12);
@@ -153,7 +160,10 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
         return (op == 0x225 || op == 0x227 || op == 0x625 || op == 0x825) && instruction.Bits(73, 1);
     });
     const u32 first_uniform = static_cast<u32>(std::find(used_low_uniform.begin(), used_low_uniform.end(), true) - used_low_uniform.begin());
-    const u32 register_limit = uses_uniform_bank ? (uses_extended_uniform_bank ? 168U : std::min(238U, 216U + first_uniform)) :
+    // UR16..UR62 sit just below UR0 (R216): UR16..31 in R200..215, UR32..47 in R184..199, UR48..62 in R168..183. A program
+    // reserves down to the lowest register that one of its extended uniforms maps to (R168 only when it names UR48 or
+    // above), not the whole R168..215 range as before (S5): a native register below that needs no shadow copy.
+    const u32 register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < 216 ? lowest_extended_register : std::min(238U, 216U + first_uniform)) :
         uses_async_copy || uses_matrix || uses_signed_wide ? 240U : 250U;
     const u32 reserved_register = allow_register_spills ? register_limit & ~3U : register_limit;
     const auto address_of = [](u32 index) { return 0x50U + index * 8 + ((index + 1) / 3) * 8; };
@@ -301,9 +311,21 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
             insn = pressure.instruction;
             result.instructions.insert(result.instructions.end(), pressure.prefix.begin(), pressure.prefix.end());
         }
+        // A uniform register the scan did not see is mapped below the reserved range, where it could alias a native
+        // register. The pass notes it in result.uniform_floor_needed and refuses (uniform_outside_reserve); LowerToMaxwell
+        // then runs again with that register inside the reserve, so a program the scan under-counted is lowered with the
+        // right boundary instead of aliasing silently or being rejected.
+        bool uniform_outside_reserve = false;
         const auto uniform_register = [&](u32 reg) -> u32 {
             if (reg < 16) return 216 + reg;
-            if (reg < 63) return 216 - (reg / 16) * 16 + reg % 16;
+            if (reg < 63) {
+                const u32 mapped = 216 - (reg / 16) * 16 + reg % 16;
+                if (mapped < register_limit) {
+                    uniform_outside_reserve = true;
+                    result.uniform_floor_needed = std::min(result.uniform_floor_needed, mapped);
+                }
+                return mapped;
+            }
             if (reg == 63) return 255;
             return ~0U;
         };
@@ -3939,6 +3961,7 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
         }
         result.instructions.insert(result.instructions.end(), pressure.suffix.begin(), pressure.suffix.end());
         if (!operand_error.empty()) return fail(index, operand_error);
+        if (uniform_outside_reserve) return fail(index, "native uniform bank register");
         if (guarded_uniform) restore_predicate();
         if (uniform_predicate_bank) {
             emit(0x38e8000000070000ULL | 239 | (u64{239} << 8) | (u64{0x7f} << 20));
@@ -3946,6 +3969,19 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
         }
     }
     return fail(static_cast<u32>(code.size()), main_exited ? "native program lacks captured library return" : "native program has no unconditional EXIT");
+}
+
+inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
+                                     std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
+                                     bool geometry = false, u64 native_code_address = 0) {
+    // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
+    u32 floor = 216;
+    for (;;) {
+        LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
+                                                   native_code_address, floor);
+        if (result.uniform_floor_needed >= floor) return result;
+        floor = result.uniform_floor_needed;
+    }
 }
 
 } // namespace Shader::Ampere
