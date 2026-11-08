@@ -1,5 +1,9 @@
 # Modelo e esforço para implementar um desenho revisado
 
+**Retirado em 2026-11-08 por decisão do usuário:** a recomendação de modelo e esforço na revisão não estava
+funcionando para ele. O revisor não recomenda mais e o planejador não leva indicação ao prompt (`AGENTS.md` 2). O
+texto abaixo fica só como registro histórico.
+
 Orientação do usuário em **2026-11-07**. Documento operacional autorizado a nomear modelos, como exceção
 restrita à regra de atribuição de `AGENTS.md` 3. Não identifica a autoria de commits e não altera os papéis.
 

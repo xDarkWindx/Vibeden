@@ -18,31 +18,39 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 
 | Papel | Faz | Não faz |
 | --- | --- | --- |
-| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos; reproduz um harness só com suspeita fundamentada (contagem que não bate, saída ambígua, mudança depois da execução relatada), senão confere por leitura; analisa logs; escreve prompts; mantém os docs; implementa mudanças **mecânicas** | Mudanças das outras duas classes |
-| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente | — |
-| Codador | Implementa e verifica mudanças localizadas e de contrato; para no fim de cada entrega | Decidir escopo; ajustes "de passagem" |
+| Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); reproduz um harness só com suspeita fundamentada (contagem que não bate, saída ambígua, mudança depois da execução relatada), senão confere por leitura; analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
+| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo |
+| Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
-O usuário leva as mensagens. A passagem entre agentes é o maior custo: quem implementa também verifica, e o revisor recebe
-a entrega completa.
+O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
+também verifica, e o revisor recebe a entrega completa.
 
-Ao concluir a revisão de um desenho, o revisor recomenda **modelo e esforço para implementar**, ou manter o padrão
-do usuário, com motivo concreto e condição para escalar. O planejador leva essa indicação ao prompt do codador.
-É recomendação, sem troca automática, novo gate ou alteração das exigências de revisão/teste. Configuração informada
-pelo usuário, benchmarks datados e critérios em `docs/model-selection.md`; avaliar a dificuldade que resta depois
-do desenho, não só a classe ou o tamanho do diff.
-O objetivo é indicar **o modelo mais barato capaz de concluir com segurança**: tarefa simples, sem decisões
-pendentes e verificável deve considerar modelos menores; o padrão informado pelo usuário não é um piso.
-Tarefa crítica e complexa deve receber indicação de maior capacidade/esforço conforme o risco residual.
-Não criar desenho ou nova etapa só para escolher modelo de uma tarefa simples já especificada.
+**Desenho da classe contrato, em rodada única:**
+
+1. **Rascunho** no repositório. Autor: o planejador, ou o codador quando a investigação pede código ou harness; nesse
+   caso a conferência do planejador entra no fechamento, não numa passagem antes do revisor. O pedido não tem revisão
+   própria.
+2. **Revisão:** uma rodada, achados rotulados [B] e [D], todos os bloqueantes juntos.
+3. **Fechamento:** o planejador confere as deixas no código, incorpora ou descarta cada uma com motivo e grau (5.4) e
+   escreve a subseção "desenho fechado", que substitui o rascunho e os ajustes e é o que o codador lê.
+4. **Execução:** prompt curto (seção 10) com o commit do fechamento.
+5. **Diff:** o revisor confere a fidelidade ao fechamento, inclusive as deixas descartadas, e pode bloquear ali.
+
+Volta ao revisor **só o delta**, antes de codar, quando o planejador contesta um [B] (o revisor responde só esse ponto;
+persistindo a divergência, o usuário decide) ou quando o fechamento traz mecanismo, dono ou thread, contrato ou escopo
+que o revisor não viu. O mesmo vale para o codador que esbarrar nisso durante a implementação: para e reporta. A
+correção de um [B] no diff é revisada como delta (o bloqueante e o que o delta toca), não a entrega inteira.
 
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
-falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima.
+falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima. O prompt
+declara a classe e o motivo; o codador que achar acesso entre threads, dono novo ou lifetime numa tarefa mecânica ou
+localizada para: ela virou contrato.
 
 | Classe | Exemplos | Fluxo |
 | --- | --- | --- |
 | Mecânica | comportamento esperado já definido: linha de log no lugar certo, perfil, texto, renomear para compilar | implementar e verificar; revisão agrupada por lote |
 | Localizada | decisão técnica simples: tipo de build do CI | explicação curta no commit; uma revisão do diff; validar o efeito |
-| Contrato | contrato, sincronização, coerência, semântica do kernel, mudança de padrão (`WaitIfEqual64`, grão segurado) | desenho revisado antes; revisão do diff; A/B ou validação medida |
+| Contrato | contrato, sincronização, coerência, semântica do kernel, mudança de padrão (`WaitIfEqual64`, grão segurado) | desenho em rodada única (acima); revisão do diff; A/B ou validação medida |
 
 - **Lote:** vários commits pequenos e independentes, um build do usuário. Um item problemático sai sem prender os outros.
 - **Entrega:** o que mudou, o que foi verificado (harness, mutações) e o que depende do Windows.
@@ -63,9 +71,8 @@ falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na d
 - Não abrir pull request sem o usuário pedir.
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
-- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código,
-  salvo na documentação de **escolha de modelo/esforço**, autorizada pelo usuário em 2026-11-07; essa referência
-  operacional não é atribuição de autoria. Fora desse contexto, a regra permanece.
+- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código. A
+  exceção é o registro histórico `docs/model-selection.md` (recomendação de modelo retirada em 2026-11-08).
 - Preservar CRLF nos arquivos que o usam (por exemplo `src/video_core/texture_cache/texture_cache.h`).
 - O histórico veio do eden-fefw (arquivado): os SHAs citados nos docs existem aqui.
 
@@ -201,7 +208,6 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
 | Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
-| Escolher modelo/esforço para implementar um desenho revisto | `docs/model-selection.md` e a recomendação na revisão do item |
 
 ## 10. Handoff
 
@@ -212,7 +218,8 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 - Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. O commit do
   handoff é o último da sessão.
 - Quem chega lê este arquivo, o handoff do seu papel e a linha da seção 9, e confere no código o que vai usar.
-- **Prompt ao codador:** o commit a trazer, o que ler, o que fazer, o que não fazer, onde parar.
+- **Prompt ao codador:** o commit a trazer (o do fechamento, para contrato), a classe e o motivo, a seção do doc que
+  especifica o trabalho (sem repeti-la), o que não fazer, onde parar.
 - **Resposta do codador:** hashes, harnesses, mutações, o que não compilou na nuvem.
 
 ## 11. Armadilhas
