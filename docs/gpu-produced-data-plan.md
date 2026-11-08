@@ -1071,3 +1071,25 @@ MSVC, jogo ou A/B: o gatilho mandou parar antes da implementação; não há có
 implementar a entrega, permanecem os gates de 13.10/13.13, incluindo Bananza numa cena com leituras de command list
 comprovadas, cobertura/limitações por rota, ramo não coerente, lifecycle e custo desligado separado da interferência.
 Os requisitos 1–6, o consumidor e os testes/mutações continuam **não implementados** nesta entrega interrompida.
+
+### 13.15 Fechamento do delta de 13.14 (planejador, 2026-11-08, árvore `af037de`)
+
+**Conferido:** a rota existe como descrita (`dma_pusher.cpp:191-196,304-306`; `puller.cpp:470-488`): métodos abaixo de
+`non_puller_methods` (0x40) em NI são consumidos palavra a palavra por `CallPullerMethod` na frente, com split ativo ou
+não, sem cópia do payload para o ring.
+
+**Decisão (substitui a lista de categorias de 13.13 por uma regra de lista positiva):**
+- **Observada** continua sendo só a rota provada de 13.13: entrada NI enviada por `DmaPusher` direto a
+  `split.MultiMethod`, com um único consumidor, observada na cópia do ring antes do `Commit`.
+- **Toda outra rota é indisponível**, com motivo: `front-consumed` (renomeado para cobrir qualquer consumo na frente:
+  `FrontCallMultiMethod` de Maxwell3D/KeplerCompute **e** os métodos do puller abaixo de 0x40 via
+  `Puller::CallMultiMethod`/`CallPullerMethod`), `no-split` (split desligado) e `unclassified` (qualquer rota que o
+  código venha a ter e que não seja a observada). Indisponível nunca vira igualdade completa no resumo.
+- Com isso, achar outra rota fora da observada **não é mais gatilho de parada**: ela cai em `unclassified` (ou no motivo
+  existente que a descreve), é contada e o codador a registra na entrega. Continua gatilho só uma rota que pareça
+  **observada** sem estar provada (por exemplo, um segundo consumidor dos bytes do ring).
+- Testes acrescentados: NI do puller (por exemplo `SemaphoreSequencePayload` com dois argumentos em ABI nativa, split
+  ativo) produz `front-consumed`; mutação que trate método < 0x40 como observado derruba por asserção.
+
+É a mesma saída que o revisor aceitou em 13.12 (marcar indisponível), aplicada como regra geral; não há mecanismo,
+dono ou thread novo, então não volta ao revisor antes de codar. O resto de 13.13 vale como está.
