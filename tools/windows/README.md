@@ -28,6 +28,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | `vibeden.ps1 build` / `deploy` | Only that step (`build` always reconfigures CMake, so the version in the log is right) |
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
 | `vibeden.ps1 all -Tree Pai` | Builds the second tree (`ParentSource`) and deploys it as `vibeden-pai.exe`, for A/B |
+| `vibeden.ps1 pai -Commit <hash>` | Fetches every branch of `origin` in the second tree, checks the commit out detached (asks for it when `-Commit` is missing; Enter takes `origin/<Branch>`), then builds and deploys `vibeden-pai.exe`. Refuses a Pai tree with local changes. Menu option 9 does the same |
 | `vibeden.ps1 run -Profile legacy64` | Runs with exactly the variables of that profile, waits for it to close and saves the log |
 | `vibeden.ps1 run -Profile base -Tree Pai` | The same, with the second tree's executable |
 | `vibeden.ps1 logs` / `logs -Pack` | Lists the saved logs / packs them into a zip to send and moves the packed files to `logs\archived`, so the next pack only has new logs |

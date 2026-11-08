@@ -18,6 +18,7 @@
       build      configure, then build vibeden and vibeden-cli
       deploy     copy the build into the install folder, renamed, with BUILD-INFO
       all        update, build and deploy
+      pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
       run        start the deployed executable with a profile; save the log of the run when it closes
       logs       list the saved logs, or pack them into a zip to send (-Pack)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
@@ -30,6 +31,7 @@
 .EXAMPLE
     .\vibeden.ps1 all
     .\vibeden.ps1 build -Tree Pai
+    .\vibeden.ps1 pai -Commit 9657d6d
     .\vibeden.ps1 run -Profile grain4
     .\vibeden.ps1 run -Profile base -Tree Pai
     .\vibeden.ps1 logs -Pack
@@ -40,13 +42,14 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'status', 'update', 'configure', 'build', 'deploy', 'all', 'run', 'logs', 'tests')]
+    [ValidateSet('menu', 'status', 'update', 'configure', 'build', 'deploy', 'all', 'pai', 'run', 'logs', 'tests')]
     [string]$Action = 'menu',
     [ValidateSet('Main', 'Pai')]
     [string]$Tree = 'Main',
     [string]$Profile = '',
     [string]$ConfigFile = '',
     [string]$Filter = '',
+    [string]$Commit = '',
     [switch]$Fresh,
     [switch]$Pack,
     [switch]$NoWait,
@@ -430,6 +433,27 @@ function Invoke-Update($cfg) {
     if ($LASTEXITCODE -ne 0) { throw "Cannot fast-forward $dir to origin/$($cfg.Branch) (local changes or divergence)." }
 }
 
+# Points the Pai tree at a chosen commit for the old arm of an A/B: fetch every branch of origin (a commit can live on
+# dev or on tempo), then check it out detached. A tree with local changes is refused rather than overwritten.
+function Invoke-UpdatePai($cfg, $commit) {
+    $dir = Get-TreeDir $cfg 'Pai'
+    if (-not (Test-Path $dir)) { throw "Pai tree $dir does not exist." }
+    & git -C $dir fetch origin
+    if ($LASTEXITCODE -ne 0) { throw 'git fetch failed in the Pai tree.' }
+    if (-not $commit) {
+        $commit = Read-Host "Commit for Pai (hash, tag or branch; Enter = origin/$($cfg.Branch))"
+    }
+    if (-not $commit) { $commit = "origin/$($cfg.Branch)" }
+    $resolved = & git -C $dir rev-parse --verify --quiet "$commit^{commit}"
+    if ($LASTEXITCODE -ne 0 -or -not $resolved) { throw "Commit '$commit' not found in the Pai tree after the fetch." }
+    $dirty = & git -C $dir status --porcelain --untracked-files=no
+    if ($dirty) { throw "The Pai tree $dir has local changes; commit or discard them first." }
+    & git -C $dir checkout --detach $resolved
+    if ($LASTEXITCODE -ne 0) { throw "git checkout $resolved failed in the Pai tree." }
+    $subject = & git -C $dir log -1 --format='%h %s' $resolved
+    Write-Host "Pai is at $subject" -ForegroundColor Cyan
+}
+
 function Show-Status($cfg) {
     Write-Host "Config: $($cfg.Path)"
     foreach ($tree in 'Main', 'Pai') {
@@ -461,7 +485,8 @@ function Show-Menu($cfg) {
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
         Write-Host ' 4) run a profile                   5) run a profile on Pai'
         Write-Host ' 6) list logs                       7) pack logs to send'
-        Write-Host ' 8) build and run the tests (filter: Enter for the default)              0) exit'
+        Write-Host ' 8) build and run the tests (filter: Enter for the default)'
+        Write-Host ' 9) Pai: fetch + choose a commit + build + deploy                        0) exit'
         $choice = Read-Host 'Choice'
         try {
             switch ($choice) {
@@ -473,6 +498,7 @@ function Show-Menu($cfg) {
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
                 '7' { $script:Pack = $true; Invoke-Logs $cfg }
                 '8' { Invoke-Tests $cfg 'Main' (Read-Host 'Filter (Enter = default)') }
+                '9' { Invoke-UpdatePai $cfg ''; Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
                 '0' { return }
                 default { Write-Host 'Unknown choice.' }
             }
@@ -493,6 +519,7 @@ switch ($Action) {
     'build' { Invoke-Build $cfg $Tree }
     'deploy' { Invoke-Deploy $cfg $Tree }
     'all' { if ($Tree -eq 'Main') { Invoke-Update $cfg }; Invoke-Build $cfg $Tree; Invoke-Deploy $cfg $Tree }
+    'pai' { Invoke-UpdatePai $cfg $Commit; Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
     'run' { Invoke-Run $cfg $Tree $Profile }
     'logs' { Invoke-Logs $cfg }
     'tests' {
