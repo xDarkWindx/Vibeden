@@ -465,3 +465,26 @@ hipótese do firewall (T1.1): o servidor falso abria o socket no endereço curin
 socket local; o Windows não. Verificado por leitura do teste; o comportamento das pilhas é conhecimento geral, não
 medido aqui. `bbe242c`: o servidor abre em `address_v4::loopback()`. Classe mecânica (o comportamento esperado do teste não
 muda). O caso continua com `[.]` até passar no Windows; aí a tag `[.]` sai e ele volta à suíte padrão.
+
+## T1.8 Rodada Windows do G3 (usuário roda, planejador analisa; 2026-11-08)
+
+Zip `vibeden-logs-20261108-081408`. **A/B FE** (Pai `21c1f7b`, Main `fe77932`; diferença de produção = G3), `Release`,
+estatística ligada, ponto de medida, alternado Pai/Main/Pai/Main (medido, usuário):
+
+| Rodada | draws/s | µs/draw | FPS (FrameStats na janela) |
+| --- | --- | --- | --- |
+| Pai 1 | 76.907 | 10,715 | 25,9 / 20,7 / 19,8 / 20,2 |
+| Main 1 | 75.329 | 10,996 | 23,6 / 19,4 / 20,0 / 20,1 |
+| Pai 2 | 76.245 | 10,872 | 23,7 / 19,6 / 20,2 / 20,5 |
+| Main 2 | 75.529 | 10,946 | 23,5 / 19,7 / 19,8 / 20,3 |
+
+Main +1,6% em µs/draw (10,971 contra 10,794); variação entre rodadas do mesmo braço: Pai 1,5%, Main 0,5%. Dentro do
+orçamento de 5%; não se atribui o +1,6% ao G3 (que tira memória e a poda, sem trabalho novo por QMD) sem mais rodadas.
+**0** `QMD history limit`, **0** `Native QMD failed` nos quatro logs. Críticos só no `ForceStop` (pânico do jogo e
+`memory_manager.cpp:296`), nos dois braços, como antes.
+
+**Testes:** a rodada `tests.exe "~[.]"` de `fe77932` **não executou nada** ("No tests ran"): o filtro foi digitado no
+menu com aspas simples, que viraram parte do filtro. A suíte completa no Windows continua pendente; vai no próximo
+build (digitar `~[.]` sem aspas no menu, ou `tests -Filter '~[.]'` na linha de comando). `[udp-local]`: falhou em
+`fe77932`, antes do conserto de `bbe242c`; **rebaixado a pendência baixa** por decisão do usuário (calibração de entrada
+UDP, sem relação com o trabalho de GPU); o caso segue fora da suíte padrão com o motivo escrito.
