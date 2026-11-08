@@ -855,3 +855,126 @@ e alternância split 0/1/2 precisam de validação de lifecycle com o mesmo buil
 
 **Onde parar:** este rascunho, registro de leitura em `history/validation-log.md` e handoff do codador.
 Próxima ação é revisão independente e fechamento pelo planejador; não há código autorizado por esta seção.
+
+### 13.12 Revisão do rascunho A3/A4 (revisor, 2026-11-08, árvore `f4672da`)
+
+**Veredito: ajustar antes do fechamento; direção aceita para diagnóstico, sem liberar implementação pelo rascunho.**
+Uma leitura histórica de buffers existentes, no dono e sem alimentar execução, é um primeiro consumidor útil de A3/A4.
+Aceito explicitamente a captura síncrona e a restrição condicional do Composite nesse alcance, com as deixas abaixo.
+Não é aceite da 4.2, da versão exata de comandos do guest, do terreno do Bananza ou de um executor geral.
+Rodada única conforme AGENTS 2; somente leitura. A base recebida não muda os caminhos de fonte citados no rascunho.
+
+#### Todos os bloqueantes
+
+- **[B] B1 — split 2 tem consumidores de NI anteriores/alternativos à cópia para o ring.** A regra de 13.2/13.10
+  “NI no split é observado no payload já copiado no ring” cobre o caminho `GpuSplit::MultiMethod`
+  (`src/video_core/gpu_split.cpp:285-298`), mas não todos os caminhos que `DmaPusher::CallMultiMethod` escolhe.
+  Em `dma_pusher.cpp:311-325`, FrontRunsMacros desvia para FrontCallMultiMethod antes de chegar ao MultiMethod
+  normal de `:329`. Em Maxwell3D, parâmetros NI de macro são copiados para `fs.parameters` e podem executar a
+  macro ali, retornando **sem** o payload original no ring (`engines/maxwell_3d.cpp:925-937`); o JIT/interpreter
+  consome esse vetor em `:1048-1056`. Kepler também carrega os valores e os entrega às chamadas escalares da
+  frente, que acumulam os parâmetros, em vez de enviar o NI original (`kepler_compute.cpp:454-465,472-480`).
+  Mesmo no NI Maxwell que termina em `split.MultiMethod`, a frente pode ler o span em `:960-972` antes do memcpy
+  posterior em `:1014`. Com C2/C3 mutável, os valores da primeira leitura não estão provados pelos da segunda.
+  **Consequência:** só instrumentar o memcpy do ring pode omitir parâmetros consumidos ou atestar igualdade usando
+  valores diferentes dos que alimentaram o estado/macro da frente. Isso viola a observação da carga efetiva exigida
+  em 13.1/13.2; não é resolvido pelo limite de C5/C6 (que exclui releituras internas, não esses argumentos de entrada).
+  **Para fechar:** definir a evidência para cada rota real em split 0/1/2: observar a cópia/carga efetivamente usada
+  por aquele consumidor, ou marcar sua observação explicitamente indisponível, preservando a fonte de execução.
+  Não criar outra releitura do guest como prova nem supor que as escritas emitidas pela macro são seu payload de
+  entrada. O teste de NI precisa alcançar FrontRunsMacros/FrontCallMultiMethod reais, incluindo macro que termina
+  no lote, parâmetros que atravessam entradas e span que muda entre leitura da frente e cópia do ring. Mutação que
+  atribua ao primeiro consumidor os bytes da segunda leitura deve falhar. O fechamento decide quais rotas observar
+  e quais limitar; não se escolhe aqui uma implementação de hook.
+
+#### Respostas a 13.11 e deixas para o fechamento
+
+1. **[D] Corte/prefixo: sim, para a garantia limitada proposta, condicionado a B1.**
+   O marcador depois do bind/pré-prefixo e antes dos métodos está alinhado com `control/scheduler.cpp:19-48` e
+   `dma_pusher.cpp:121-164`. Push solta `scheduling_guard` antes de DispatchCalls (`scheduler.cpp:35-48`);
+   não há motivo para adquirir esse guard novo no callback de captura. Consulta posterior ao marcador evita o
+   falso negativo da primeira escrita ainda na fila. Não achei outro produtor **de buffer gravado** que o texto
+   declare incorretamente concluído: ele já exclui sinks, draws adiados, produtores fora da cobertura e dependências
+   não identificadas. Manter essa separação: `EngineInterface::ConsumeSink` só materializa quando chamado
+   (`engine_interface.h:41-45`) e DrawDeferred depende de outro método (`maxwell_3d.cpp:346-351`). Não consumi-los
+   para obter uma referência aparentemente mais completa. Binding/MarkWrittenBuffer não vira prova de execução.
+
+2. **[D] Captura síncrona: aceita como ensaio histórico opt-in, não como equivalência de execução.**
+   `Scheduler::Flush` devolve o tick da submissão (`renderer_vulkan/vk_scheduler.cpp:61-65,387-394`); consumir o
+   Call no ring não basta. Esperar esse tick, invalidar staging e copiar bytes próprios é uma sequência adequada.
+   O submit extra efetivamente chama ResetCounter (`vk_scheduler.cpp:469-471`), cujo reset/abandono está em
+   `vk_query_cache.cpp:198-211`; declarar essa perturbação é necessário e o rascunho o faz. Não bloqueio esta fatia
+   à espera do conserto 7.5, mas comparações visuais/pacing não podem ser causalidade nem equivalência. A ordem
+   de captura pré-SafeRead é útil porque o SafeRead pode baixar dados (`core/guest_memory.h:127-144`).
+
+3. **[D] Mapa/lifetime: direção suficiente para fechar, com fronteiras operacionais a explicitar.**
+   Map/MapSparse/Unmap são as entradas de mutação das tabelas lidas (`memory_manager.cpp:218-248`); ambas as
+   tabelas/páginas grandes passam por elas. Views nativas compartilham o mesmo objeto gmmu
+   (`nvhost_as_gpu.cpp:317-323`): a guarda deve pertencer ao **MemoryManager**, não ao fd/view. Não achei outro
+   mutador público das tabelas que escape ao recorte. A geração no início da mutação não substitui a guarda.
+   Preservar mapa → cache, try-lock de mapa e soltura antes do submit/poll; callbacks de Unmap passam por textura
+   e buffer (`vk_rasterizer.cpp:1116-1134`). O baseline de submissão precisa da guarda na leitura dos bytes e da
+   geração, com escopo curto em `nvhost_gpu.cpp:395-408`.
+   **Janela após Ready:** em C2/C3, o span legado só é adquirido depois que a captura retorna
+   (`dma_pusher.cpp:156-163`; `guest_memory.h:160-165`) e pode continuar apontando para guest mutável. Materializar
+   a regra já declarada de invalidação por remap também entre o resultado e a observação/comparação do parser;
+   remap nessa janela deve produzir identidade limitada/stale, não uma diferença conclusiva entre origens tratadas
+   como iguais. Testar remap depois de Ready e durante ProcessCommands, além de depois do tick, sem introduzir
+   proteção global das leituras legadas ou outra fonte de execução.
+   A retenção por alocação, não por BufferId/slot, é necessária: JoinOverlap chama DeleteBuffer
+   (`buffer_cache.h:1894-1914`) e o slot é apagado em `:2385-2387`. Deferred staging bloqueia seu reuso
+   (`vk_staging_buffer_pool.cpp:243-258`); FreeDeferred o libera para coleta futura (`:112-121`). Quarentena deve
+   continuar contando no teto de uma captura mesmo após terminal CPU, inclusive stop/restart do split. Não achei
+   uma liberação adicional que exija outro mecanismo além da retenção prevista; conferir o diff de GC, join,
+   destruição e falha de submit, não apenas o caminho feliz. Finish/WaitIdle no teardown não são waits canceláveis
+   de 250 ms, como o texto já distingue; device lost não ganha recuperação fictícia.
+
+4. **[D] Composite/A/M/G/dependência: restrições explícitas e aceitáveis nesse alcance condicional.**
+   `gpu.cpp:415-436` ainda registra Composite em ações que podem executar sob guard de syncpoint
+   (`host1x/syncpoint_manager.cpp:21-24,80-86`). O rascunho não acrescenta registro, enqueue nem espera ali;
+   apenas flag/cancelamento de contexto não autoriza usar backend nessa thread. A ausência de warnings em 7.8
+   não vira exclusão mútua. Aceito o mesmo limite de ownership já registrado, sem exigir conserto preventivo do
+   Composite nesta fatia. O hook de contaminação deve invalidar o resumo daquela sessão, inclusive resultados
+   Ready anteriores, sem depender de uma próxima amostra; logs já emitidos precisam de revogação identificável
+   pela sessão. Não li evidência de acesso novo necessariamente fora do dono no mecanismo proposto.
+   `AMG-not-proven`, cobertura desconhecida/overflow, pending-engine-work e limited-dependency impedem transformar
+   igualdade em saúde/exatidão do guest; essas condições precisam constar também no resumo agregado, não só no
+   detalhe opcional. A identificação de release deve distinguir origem conhecida de valor apenas observado.
+
+5. **[D] Testes: alcançam os contratos certos, mas completar a rota de B1.**
+   Receita usada pela produção + pusher/puller reais + transporte real são adequados; não aceitar só os 29 casos
+   do modelo nem um parser duplicado. Para um NI só copiado no ring, observar antes de Commit evita reuso do
+   espaço pelo consumidor (`gpu_split.cpp:296-298,430-437`); isso não estende a prova às rotas de B1.
+   Acrescentar às falhas dirigidas: remap após Ready, cancelamento vencendo entre preenchimento dos bytes e
+   publicação terminal, falha depois de gravar a cópia e antes de obter tick, e fonte removida por JoinOverlap/GC
+   enquanto a cópia cancelada continua em voo. No teste de falta de timeline, `Refresh` é no-op, mas o WaitThread
+   atualiza o tick (`vk_master_semaphore.cpp:62-65,330-350`); o fake não pode exigir Refresh como único produtor
+   de conclusão. Nenhum código/teste executado nesta revisão.
+
+6. **[D] Custo/tetos: verificáveis no diff e na implementação, com duas qualificações.**
+   Além dos pontos listados em 13.9, auditar o custo desligado do pin/retirada em DeleteBuffer e da coleta de
+   quarentena/lifecycle; não introduzir lookup/refcount/alocação sempre ligados para sustentar capturas desligadas.
+   Não há razão para instrumentação nova por palavra no parser normal; a especialização selecionada uma vez
+   deve preservar a receita comum. Os limites de entrada, taxa, ledger e amostras são verificáveis, mas **64 KiB
+   limita a cópia, não o tamanho da alocação-fonte retida**. Medir/limitar ou declarar separadamente bytes pinados
+   e metadados por canal/pedido/relato; “canais vistos na sessão” não é teto numérico
+   (`gpu.cpp:118-136` aloca IDs crescentes, ReleaseChannel em `:149-150` não remove canais). Se usar registros já
+   existentes, não chamar seu crescimento preexistente de custo limitado novo do diagnóstico; se criar novos,
+   fechar teto/overflow explícitos, sem converter canal desconhecido em ausência de trabalho.
+   Os **250 ms** precisam limitar a espera/publicação do pedido, não só o loop depois do submit: incluir atraso
+   na fila, contenção antes do poll e rota em linha. Em particular, não prometer preempção de um mutex bloqueante
+   ou de chamada Vulkan; explicitar aquisição/admissão e o alcance cooperativo do orçamento. Sem split, o leitor
+   é o próprio dono, e uma CV externa não o retira de uma chamada bloqueante. O teste deve diferenciar timeout
+   CPU de término/liberação GPU. Não constatei uma inversão de trava nova além desses cuidados a conferir.
+
+**Encaminhamento:** o planejador confere B1 e cada [D], incorpora ou descarta com evidência e fecha o desenho.
+Retorno antes de codar só nos gatilhos de AGENTS 2 (contestação de [B] ou mecanismo/dono/thread/contrato/escopo novo),
+sem segunda rodada geral do mesmo rascunho. Nenhuma implementação autorizada por este parecer.
+
+**Verificação/limites:** somente leitura de AGENTS, handoff, 13.1–13.11 e arquitetura 2.2; fontes de submissão/pusher,
+rotas NI/front macros, ring, scheduler de canais/Vulkan, tabelas de memória/views, buffer lookup/copy/join/delete,
+staging/invalidação, master semaphore, GPU thread/stop, renderer/rasterizer e callbacks de Composite/syncpoint.
+A suspeita concreta que motivou leitura adicional foi o desvio FrontRunsMacros antes do memcpy NI; a rota encontrada
+fundamenta B1, sem sonda executável. Sem harnesses, mutantes, compilação, MSVC, jogo, A/B ou nova consulta externa.
+Só documentação alterada; `git diff --check` limpo. Windows, após fechamento/implementação, mantém os gates de 13.10
+(com cobertura efetiva, ramo não coerente e lifecycle), incluindo o custo desligado e a interferência opt-in separados.
