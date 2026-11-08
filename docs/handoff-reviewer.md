@@ -5,9 +5,17 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisar 7.8 sobre `738c32d`; parecer em `6ea7da5`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisar S1 sobre `c21c7bb`; parecer em `98bd9c7`.
 
 ## 1. Estado
+
+- **S1 revisto, [B1] novo S32.INC/DEC bloqueia `4eb543a` como entregue:** `native-shader-gaps.md` S1.3.
+  O lowering novo aceita tipo 1/op 3–4; Maxwell AtomOpNotApplicable usa LoadGlobal sem efeito atômico.
+  Fontes NAK/spec SM89 confirmam codificação, não semântica completa no SM87. Sondagem dirigida 1 caso/8
+  asserções confirmou aceite; downstream só lido. Exigir equivalência do novo subconjunto ou manter rejeição,
+  sem exigir todo S2. Legado U32 separado como [D]. `27b11a5` testes/runner e `501be05` relato aceitos por
+  leitura nos limites cobertos; ajustar cobertura ao B1. Harnesses/mutantes completos não repetidos, sem
+  suspeita concreta; nenhuma GPU/MSVC/jogo/A/B. Linha acrescentada em history/validation-log.md.
 
 - **7.8 diagnóstico aprovado por leitura, sem [B]** (`16681b8`, `54dc270`, `ebbc726`): inventário 7.8.4,
   registro append-only em `history/validation-log.md`. Captura das fences por valor/span e log no ~Impl
@@ -18,7 +26,7 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
   medição conjunta, sem rodada exclusiva nova. **[D]** runner staging preservado na extração para header_mutants:
   tabela/exercise conferidos por AST, classificador intacto. Não repetidos harnesses por ausência de suspeita
   concreta, conforme Quando testar; relato 51/4429 e mutações conferido por leitura. Sem sondagem executável.
-  Docs posteriores aa9b2ad/501be05 preservados; S1 não foi revisto.
+  Docs posteriores aa9b2ad/501be05 preservados naquela revisão; S1 tem parecer posterior acima.
 
 - **Diff 544c4fd..3d11fe6 revisto em rodada única:** inventário **7.7.7**, histórico 18.
   **B1 retirado como bloqueante** na contestação (7.7.9, `5fcd9bc`): `37ef65a` aceito quanto a B1,
@@ -56,7 +64,8 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.8.4 (revisão) e 7.8.3 (registro Windows);
+`AGENTS.md`; este handoff; `native-shader-gaps.md` S1.3 (B1), S1–S1.2 (pedido/relato);
+7.8 encerrada por leitura em `gpu-contract-inventory.md` 7.8.4.
 `history/validation-log.md` para execuções e omissões. 7.7: B2 encerrado em 7.7.10, restrição aceita em 7.7.9.
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
@@ -64,10 +73,10 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-7.8 passo 1 aprovado, sem alteração de dono/sincronização. Se surgir warning, interpretar tokens/fences e
-contexto de split antes de concluir corrida ou decidir contrato. Não exigir novo jogo por esta revisão;
-registrar custo do store de TickWork por draw na próxima medição conjunta que já acontecer. Nenhum harness
-novo é necessário só para repetir contagens relatadas. S1 segue fora do escopo desta revisão.
+Resolver só B1 de S1.3 e o que o delta tocar: novo aceite S32 INC/DEC deve preservar semântica ou ser
+rejeitado explicitamente. Não é preciso resolver todo S2 nem mexer no legado U32 por associação.
+Depois, revisão do delta e validação Windows prevista; não repetir suites relatadas sem suspeita.
+7.8 segue aprovado com deixas registradas; nenhuma alteração desse diagnóstico nesta rodada.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
