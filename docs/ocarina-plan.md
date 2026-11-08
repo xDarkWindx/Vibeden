@@ -552,3 +552,22 @@ rejeição de shader gráfico, nenhum `scratch registers`; o decodificador de v�
    a mesma pista vale para `0x2a5`, `0x825`, `0x2a4`/`0x8a4`).
 3. **Diagnóstico (decisão do revisor, não pedido):** pular um shader por endereço e um histograma de opcodes por shader. Se aceitos,
    viram pedido ao codador com chave temporária e destino.
+
+## O0.7 Sétima rodada: investigação (usuário roda, planejador analisa; 2026-11-08)
+
+Build `50e7b95` (S5 com o erro que o codador está corrigindo). Só investigação, nada pedido ainda.
+
+- **Fim do vídeo de abertura:** sem a chave, o jogo fica numa tela preta "viva" ao iniciar: 60 FPS, 120 draws/s,
+  0 dispatches/s, e o jogo devolve a imagem 7 do decodificador ~2,9 milhões de vezes com a mesma fence `10260`
+  (`native_video_decoder.cpp:739`). É o caso que `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` cobre (`:695-715`, vídeo de título do
+  Mario Kart World no Eglantine). **Com a chave, o jogo prosseguiu** para o jogo (verificado pelo usuário). A chave é
+  opt-in; virar padrão é mudança de comportamento (AGENTS 4) e pede validação também no Bananza, que tem o mesmo laço
+  depois do vídeo (O0.2 do Bananza, `handoff-planner.md` 6).
+- **No jogo, com a chave:** tela preta com só a legenda. Hipótese: um passe de pós-processamento ou de composição da
+  cena 3D que roda errado (a interface, desenhada depois, aparece).
+- **Metade de cima do vídeo:** começa normal, vira um artefato roxo e escurece aos poucos até preto (captura do
+  usuário). Padrão de realimentação temporal (um passe que lê o próprio resultado anterior e acumula lixo), coerente
+  com um shader de compute que agora roda traduzido errado; que a região seja metade da tela sugere coordenadas ou
+  tamanho de grade calculados errado (o `0x4a4` é um IMAD com imediato, usado justamente para endereços e índices).
+- **Para separar o que é S5 do resto:** a mesma sequência (vídeo até o fim, iniciar, com a chave ligada) no braço
+  `Pai` em `9657d6d` (antes do S5). Imagem no jogo lá e preta aqui confirma o S5 nas duas telas pretas.
