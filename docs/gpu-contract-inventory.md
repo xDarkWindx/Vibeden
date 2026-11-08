@@ -1314,8 +1314,10 @@ o scheduler e o present (7.7.8). Não se sabe se FE, Bananza ou Pokopia passam p
 janela pode contar como divergente (falso positivo possível, raro; o aviso diz o caminho). O diagnóstico não prova
 ausência: só cobre as cenas jogadas. Não usa nome de jogo.
 
-**Validação no Windows:** FE, Bananza (inclusive uma cena com vídeo, se houver) e Pokopia com estatística ligada;
-procurar o aviso e o contador. Com zero em tudo, o item fica como hipótese com caminho existente e evidência negativa
+**Validação no Windows (AGENTS 2, "Quando testar"):** sem A/B (custo declarado, fora do caminho de draw). Uma sessão por
+jogo com estatística ligada, procurando o aviso e o contador: Bananza com uma cena de vídeo, se houver (o caminho
+suspeito é o decodificador/VIC); FE e Pokopia na rodada que já for acontecer. A cobertura de teste na nuvem é a do
+FrameStats (`-O2` e TSan, por usar threads; o ASan+UBSan roda junto no mesmo `run.sh`). Com zero em tudo, o item fica como hipótese com caminho existente e evidência negativa
 nas cenas medidas; com divergência, o conserto do dono vira desenho de contrato (rodada única), antes do A3.
 
 ### Pendências de localização

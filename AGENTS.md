@@ -60,6 +60,21 @@ localizada para: ela virou contrato.
 - Planejador e codador não editam os mesmos arquivos ao mesmo tempo. Quem editar com o outro parado diz "traga o
   commit X".
 
+**Quando testar (decisão do usuário, 2026-11-08).** Teste quando há algo a ver, chance real de erro ou de
+degradação; consolide o resto. Nada disto dispensa 5.3 (teste novo falha sem a correção) nem o A/B de mudança de
+padrão (4).
+
+- **Nuvem:** rode só os harnesses que cobrem o código tocado (inclusive o compartilhado, como o executor comum).
+  TSan e ASan+UBSan só quando a mudança mexe em threads, lifetime ou memória; senão, o `-O2` basta. Mutações só para
+  teste novo ou mudado. Quem revisa ou confere não repete uma execução relatada sem suspeita fundamentada (contagem que
+  não bate, saída ambígua, mudança depois da execução); sondagem dirigida a uma dúvida concreta continua valendo.
+- **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
+- **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
+  Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
+  por hábito. A/B só com chance real de custo (caminho quente, padrão novo, trabalho a mais por draw ou por quadro);
+  custo declarado desprezível e fora do caminho quente vai na próxima medição que já for acontecer. Doc, ferramenta e
+  teste não pedem jogo.
+
 ## 3. Repositório
 
 - `xDarkWindx/Vibeden` (privado). Branch de trabalho: `dev`. Toda sessão começa com `git fetch origin dev` e faz push no
