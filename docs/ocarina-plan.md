@@ -844,3 +844,29 @@ do descritor), não só as instruções depois do ponto antigo.
 - **No jogo (Kokiri Forest):** cena 3D toda preta, só a interface (corações, "Move"/"Change View"), 30 FPS, com S9 famílias 1-3.
   Coerente com S8 (o tradutor recusava 135 programas gráficos; o S9 cobre só parte do PR #87, e IPA/comparação estendida/`0x81a`
   não estão nele). Falta o log desta rodada para contar as recusas restantes por motivo.
+
+### O0.13.4 Log da rodada `f5cb965` (planejador, 2026-11-08; `20261108-202017_Main_base_f5cb965`)
+
+**Vídeo: o pool é NV12 (verificado).** As linhas `Native video 1920x1080: ... convert+swizzle 0.0, write 0.0` (média de 60
+quadros, ~40 linhas entre 42 s e 61 s) só podem vir do caminho NV12: os cronômetros de conversão e gravação existem só no ramo
+BGRA (`native_video_decoder.cpp:559-564`). A linha de descritor BGRA (`:1385`) não aparece. Logo a observação de S7.1
+(`0x3c00` = 2 × 7.680, pitch BGRA) **não se aplica**; no NV12 de 1920 o pitch é 2048 e `0x3c00` = 7,5 linhas. O S7 deve ler os
+três programas contra o layout NV12 (`native_video_layout.h:89-100`, `chroma_offset = 2048 × 1080`). Decodificação: gav1,
+13–22 ms/quadro (O1g continua pertinente).
+
+**Jogo: recusas restantes (medido, uma rodada).** 71 programas nativos distintos recusados (272 mensagens). Por programa:
+
+| Motivo | Programas |
+| --- | --- |
+| `native IPA interpolation mode` | 28 |
+| `unsupported native opcode` (`0x81a` 43 mensagens, `0xb07` 18) | 20 |
+| `native uniform-handle texture sample mode` | 9 |
+| `native swizzled add mode` | 3 |
+| `native register shadowing mode` (as 43 mensagens são todas `0x810`, o S6) | 3 |
+| `native uniform shift mode`, `native geometry ISBERD mode` | 2 cada |
+| texture gather, texel fetch, global store width, global reduction | 1 cada |
+
+Efeito no trabalho (relatório `Work outcomes`, fim da rodada): **draws gravados ~18,5 mil/s, recusados sem pipeline ~9,4 mil/s**
+(um terço dos draws cai) e **dispatches recusados por exceção ~860/s** (contra ~3 mil/s gravados; 57.344 pulados até 144 s). A cena
+preta é coerente com isso. **Ordem para a cena do jogo:** S6 (`0x810`, já pedido), IPA, `0x81a`, `0xb07`, amostragem com handle
+uniforme; cada família medida contra esta lista (contagem por motivo no log da rodada seguinte).
