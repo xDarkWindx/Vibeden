@@ -41,8 +41,8 @@ Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o cons
 2. **Revisor, uma mensagem, dois deltas:** escolhas do 7.5 (`gpu-contract-inventory.md` 7.5.5) e rascunho do K1
    (`ocarina-plan.md` O1). Depois o planejador fecha os dois.
 3. **Usuário, sem esperar nada:** rodada O0 do Ocarina no build atual (zip de logs).
-4. **Codador, depois do A3/A4:** K1 (boot do Ocarina), depois o 7.5 pesado. Ordem entre os dois pode trocar se o O0
-   mostrar que o boot não depende do K1.
+4. **Codador:** K1 assim que o revisor responder e o desenho fechar (O0.1: o Ocarina aborta com `ResultInvalidEnumValue`,
+   o erro do tipo 3), interrompendo o A3/A4 num ponto de commit; depois volta ao A3/A4 e então o 7.5 pesado.
 5. Ocarina O2/O4 conforme o O0; depois a primeira fatia da pipeline (`architecture-plan.md` 5.2.2, item 4).
 6. Ensaios LTO/SMT continuam adiados para os ajustes finais (decisão do usuário).
 

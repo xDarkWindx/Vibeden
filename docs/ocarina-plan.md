@@ -8,8 +8,8 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 
 | # | Item | Por que | Classe | Estado |
 | --- | --- | --- | --- | --- |
-| O0 | **Rodada de evidência** no build atual: abrir o Ocarina com estatística ligada, até travar ou por ~2 min; mandar o zip | saber onde para hoje (boot, MME, shader, imagem) antes de desenhar mais que o K1 | — (usuário) | pedido |
-| O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | o relato externo atribui o bloqueio de boot ao tipo 3, hoje rejeitado | contrato (kernel) | rascunho abaixo, para o revisor |
+| O0 | **Rodada de evidência** no build atual | saber onde para hoje | — (usuário) | **feito** (O0.1): para no boot com o resultado `0xF001` = `ResultInvalidEnumValue`, o mesmo que o tipo 3 da arbitragem devolve |
+| O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1) | contrato (kernel) | rascunho abaixo, para o revisor; **prioridade do codador** assim que fechar |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | escolhas em `gpu-contract-inventory.md` 7.5.5, para o revisor |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -50,3 +50,19 @@ FE/Bananza no boot (uma abertura de cada, sem A/B: não toca caminho quente).
 
 **O que derrubaria:** o O0 mostrar que o Ocarina não chega ao tipo 3 (o bloqueio é outro); uma fonte de ABI que
 contradiga o item 1.
+
+## O0.1 Rodada de evidência (usuário roda, planejador analisa; 2026-11-08)
+
+Build `fe77932` (log `eden_log.txt` avulso, sem zip; perfil sem estatística). O Ocarina (`0400486024DEC000`, firmware
+sintetizado 23.0.0) carrega, abre os canais da GPU, inicia o split e, aos **8,35 s**, chama
+`SetTerminateResult(0xf001)` (`application_functions.cpp:211`) e entra em `Userspace PANIC` (`svc_exception.cpp:56`);
+a tela fica em "launching" até o usuário fechar aos 50 s. Nenhum quadro, nenhuma rejeição de shader ou QMD: o jogo
+aborta antes de desenhar.
+
+**Leitura (verificado o código, hipótese a causa):** `0xF001` é `ResultInvalidEnumValue` do kernel
+(`svc_results.h:33`, módulo 1, descrição 120), exatamente o que `WaitForAddress` devolve para o tipo 3
+(`svc_address_arbiter.cpp:30-39,52`). Outras SVCs também podem devolver esse resultado (`svc_info`, `svc_process`,
+`svc_activity`, `svc_code_memory`, `svc_device_address_space`, `svc_resource_limit`), e o log não registra a SVC (o
+`LOG_TRACE` de `WaitForAddress` está abaixo do nível). Junto com o relato externo, o K1 é a causa mais provável.
+**O que derrubaria:** com o K1 implementado, o mesmo `0xf001` no mesmo ponto. Para separar antes, uma rodada com
+`Kernel_SVC:Trace` no `log_filter` mostraria a última SVC que falhou (opcional; o K1 é pequeno e vale de qualquer jeito).
