@@ -110,3 +110,9 @@ and FE A/B triage for cost. The synthetic lookup measurement and its noise/rate 
 Checked by exact text comparison: the legacy `Back thread:` LOG_INFO statement is identical to
 `8d951bd`. The failure/flag files `dma_pusher.cpp`, `gpu_split.cpp` and allocation preferences in
 `vulkan_memory_allocator.cpp` have no diff. CRLF is preserved in `texture_cache.h`.
+
+## Nota posterior (2026-11-08)
+
+A busca no vetor do pool, os contadores `download_search_*` e o `throw` de `NotFound` descritos aqui foram
+substituídos pelo descritor imutável de `gpu-contract-inventory.md` 7.7.6. Contagens e mutações desse retorno estão
+lá; as deste arquivo continuam como registro do estado de `a625ee8`.

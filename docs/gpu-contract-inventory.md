@@ -769,6 +769,8 @@ downloads ou no problema A (download antigo sobre escrita nova), que é contrato
 - O pool, pertencente ao rasterizador de uma sessão, registra a primeira invalidação de download em
   nível Info, com coerência e `Location().memory_type`. A guarda atômica evita corrida entre pops e
   downloads síncronos. Ref ausente não pode continuar com bytes sem validade: assert/erro explícito.
+- **Retirado (7.7.3/7.7.6):** a busca no vetor do pool e os contadores `download_search_*` não existem mais; o parágrafo
+  seguinte e as medidas sintéticas de busca descrevem `a625ee8` e ficam só como registro.
 - Busca mantida: linear **na classe de tamanho e uso**, até achar o índice (1..N comparações por chamada).
   Com estatística ligada, `Download staging:` mede chamadas/s, sondagens/chamada, µs/chamada e µs/s,
   além das invalidações não coerentes/s. O tempo mede só a busca (inclui dois stamps, exclui VMA/log).
@@ -971,6 +973,68 @@ não ampliar o escopo para contornar uma hipótese não provada (`model-selectio
 (snapshot consultado em 2026-11-07); `git diff --check`. Sem implementação, harness, MSVC, jogo ou A/B
 novos. Fontes: [VMA v3.3.0](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/blob/v3.3.0/include/vk_mem_alloc.h),
 [Vulkan memory](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#memory-invalidate).
+
+#### 7.7.6 Implementação do descritor imutável (codador, 2026-11-08; base `544c4fd`)
+
+**O que mudou.** `video_core/staging_invalidate.h` (puro, sem Vulkan nem log) define `AllocationFacts`,
+`InvalidateDescriptor`, `MakeInvalidateDescriptor` e `InvalidateForRead`. O descritor é montado em
+`CreateStagingBuffer` (thread de preparação) só para `Download`, com `vk::Buffer::QueryAllocationFacts()`
+(`vmaGetAllocationInfo2`, v3.3.0: `blockSize` e `dedicatedMemory`) e `Device::GetNonCoherentAtomSize()`, e é copiado
+por valor para cada `StagingBufferRef` (`Ref()`). Faixa não coerente = regra de `GetFlushOrInvalidateRange` da VMA v3.3.0
+(`vk_mem_alloc.h:14895-14946`) para a alocação inteira: deslocamento **absoluto** em `VkDeviceMemory`, tamanho
+arredondado ao átomo e limitado ao fim do objeto; nunca `StagingBufferRef.offset`, nunca `VK_WHOLE_SIZE`. Fatos que
+violam a regra (não mapeado, memória nula, tamanho 0, alocação além do objeto, deslocamento fora do átomo, átomo 0 ou
+não potência de 2, overflow, dedicada com deslocamento) dão descritor **ausente**; para `Download` isso é fatal já na
+criação (`UNREACHABLE_MSG`), nunca um padrão "coerente".
+`StagingBufferPool::Invalidate(ref)` não procura no vetor, não chama a VMA e não guarda `vk::Buffer*`: coerente = nada;
+não coerente = `vkInvalidateMappedMemoryRanges` (novo ponteiro no `DeviceDispatch`) com a faixa da ref; `VkResult` ≠ 0,
+descritor ausente ou inconsistente = `UNREACHABLE_MSG` (Critical + `AssertFatalImpl`). `throw`/`NotFound` saíram desse
+caminho. `Coherence` (blkcmp) lê o descritor (ausente → `NotFound`, o blkcmp cancela como antes). Linha Info por sessão
+e `download_invalidations` ficam (esta só com estatística). `download_search_{calls,probes,ticks}` e a parte "pool
+search" da linha `Download staging` foram removidos (`back_thread_stats.{h,cpp}`); a linha agora é
+`Download staging: N non-coherent invalidations/s`. Nada em FrameStats/harness dependia dos contadores.
+
+**Verificação da VMA efetiva (verificado).** `cpmfile.json:307-316` fixa a v3.3.0; a fonte oficial dessa tag foi
+lida: `GetFlushOrInvalidateRange` (`:14895-14946`), alinhamento mínimo de toda alocação de tipo não coerente ao átomo
+(`:10361`, assert `:14943`), `GetAllocationInfo2` (`:14306`). A garantia do átomo existe; não houve motivo para
+alocação dedicada. Se o CMake usar um VMA instalado em vez do CPM, a versão efetiva precisa ser conferida no log do
+build do usuário (não conferível na nuvem).
+
+**Inventário de lifetime dos chamadores de `ReadDownload` (verificado por leitura).** Regra: o descritor é cópia
+imutável; o que importa é que `VkDeviceMemory`/mapeamento sigam vivos até a última leitura da ref.
+
+| Chamador | Ref | Quem mantém a alocação viva até a última leitura |
+| --- | --- | --- |
+| `vk_query_cache.cpp:903` (TFB pop) | deferred (`:855-856`) | `tick = max`, `deferred = true`: `ReleaseLevel` só apaga com `IsFree(tick)` e `TryGetReservedBuffer` só reusa `!deferred`. A ref só entra em `free_queue` **depois** da leitura (`:916`) e o `FreeDeferred` vem num flush posterior (`:878-881`). A cópia `staging_ref` (`:896`) leva o descritor; `offset_base` não o altera |
+| `buffer_cache.h:725` (`PopAsyncBuffers`) | deferred (`:683`) | idem; vai a `async_buffers_death_ring` só depois do laço de leitura (`:742`) e é liberada no `TickFrame` (`:121-124`). `base_offset`/`dst_offset` só movem o ponteiro de leitura |
+| `texture_cache.h:953` | deferred (`:919`, `:1129`) | as refs são lidas/invalidadas uma vez (`:953`) e só depois do swizzle vão a `async_buffers_death_ring` (`:975`); `download_buffer.offset -= ...` e `subspan` (`:960-962`) alteram só `offset`/`mapped_span`, o descritor fica |
+| `texture_cache.h:150`, `:656`, `:1003` | síncrona (não deferred) | **não é retida pelo pool**: `tick = CurrentTick`; depois do `Finish()` a entrada passa a `IsFree` e o `TickFrame` poderia apagá-la. Isso já valia para o `mapped_span` lido logo em seguida; o descritor usa a mesma alocação e é usado no mesmo instante, então a janela **não aumentou**. Não verifiquei por leitura em qual thread cada um roda em relação ao `TickFrame` (`vk_rasterizer.cpp:1225-1239`, chamado ao fim do `Composite`): é **hipótese em aberto**, não coberta por esta entrega |
+| `buffer_cache.h:2307` | síncrona | idem à linha anterior |
+| blkcmp (`buffer_cache.h:2214-2250`, `blkcmp_flow.h:82-96`) | síncrona | idem; `Coherence` e `Invalidate` leem o mesmo descritor da ref, sem consulta ao pool |
+
+Ordem de destruição preservada: o `fence_manager` é destruído antes de `staging_pool` (`vk_rasterizer.h:219,235`);
+nada foi mexido ali. O consumidor não acessa o pool nem a VMA depois de receber a ref.
+
+**Testes** (`src/tests/video_core/staging_invalidate.cpp`, no `frame-stats-harness`): usam o cabeçalho de produção
+com `Api` falsa. Casos: coerente (nenhuma chamada); não coerente com subalocação em deslocamento ≠ 0; tamanho
+múltiplo e não múltiplo do átomo; última alocação do bloco com clamp; alocação dedicada; fatos inválidos; ref copiada
+e fatiada (`ReadDownload` real, espera → invalidar → ler, deslocamento da ref não vira deslocamento de memória);
+descritor ausente e `VkResult` de erro, em processo e **como morte esperada em subprocesso** (status 86 e diagnóstico
+conferidos; sinal não conta); ref deferred válida usada por uma thread enquanto outra insere/apaga no vetor, sob TSan,
+com contador determinístico de acesso ao pool. Mutações: `tools/frame-stats-harness/staging-invalidate-mutants.sh`.
+Limite: o vetor real do pool, o `Ref()` e os adaptadores Vulkan **não compilam na nuvem**; o teste de concorrência
+cobre o contrato do consumidor (sem acesso ao pool), não a ligação `StagingBuffer::Ref()`, que só foi lida.
+
+**Custo (não medido).** Ref maior em 32 B (`invalidate`: estado, tipo, `VkDeviceMemory`, deslocamento, tamanho);
+uma chamada a `vmaGetAllocationInfo2` por criação de buffer de download; por invalidação, um `switch` sobre o estado
+(sem VMA, sem busca) e `vkInvalidateMappedMemoryRanges` só se não coerente. Com estatística desligada continuam o
+`switch`, a leitura da guarda do log e o teste `BackStats::Enabled()`. Nada disso foi medido no jogo.
+
+**Pendente no Windows:** compilar `vk_staging_buffer_pool.cpp`, `vulkan_wrapper.{h,cpp}` (novo `vkInvalidateMappedMemoryRanges`
+e `QueryAllocationFacts`), `vk_texture_cache.cpp`, `vk_query_cache.cpp`, os templates de `buffer_cache.h` e
+`texture_cache.h`, `gl_texture_cache.h` e `back_thread_stats.cpp`; ver a linha `download staging: host-coherent=...` no log
+do FE e do Pokopia e a linha `Download staging` com estatística; A/B FE pai `a625ee8^` × esta correção. Coerente na RTX
+não prova o ramo não coerente.
 
 ### Pendências de localização
 

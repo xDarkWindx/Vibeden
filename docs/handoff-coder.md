@@ -9,23 +9,23 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Lote 3 implementado**, base `8d951bd`, em duas entregas independentes:
-  **`a625ee8` (7.7)** invalida staging após espera e antes da leitura em buffers, texturas e queries;
-  linha Info por sessão, contagem de invalidações não coerentes e custo da busca protegidos pela estatística.
-  **`6394ceb` (A2.1)** observa desfechos de draws/dispatches e imprime `Work outcomes`, sem mudar execução.
-  Notas e gates: inventário **7.7.2**, auditoria **A2.2**. Verificação completa, contagens por execução,
-  mutações e lista do que não compilou: `docs/history/coder-lot3-validation.md`.
-  - FrameStats após 7.7: **31 casos / 301 asserções** em cada um dos 3 builds; após A2.1: **33 / 327**.
-    Mutação da invalidação: **2/2** casos derrubados; troca de baldes e troca de taxas: **1/2** cada.
-    Controles antes/depois passam; todas desfeitas.
-  - Regressão: contratos **29 casos / 174 combinações** por build, 3 builds; diagnóstico **135 casos**
-    por execução (10 execuções; 3 falhas esperadas preservadas); uploads **87 casos**, 6 execuções.
-    Mutantes internos do diagnóstico: coverage derruba **6 casos**, open **4**, ambos por asserção.
-  - **Pendente:** revisão independente, primeiro build Windows dos arquivos de produção listados no
-    histórico, logs FE/Pokopia, custo real do pool e triagem A/B. Nenhum jogo rodou na nuvem.
-  - **Integração:** reaplicado sobre `f5af291` com autorização explícita do usuário; as mudanças
-    remotas de AGENTS/model-selection foram preservadas, e o handoff anterior de lote pendente foi
-    atualizado para a entrega concluída. Código/testes equivalentes aos commits validados antes do rebase.
+- **Última entrega: descritor de invalidação imutável (7.7)**, sobre `544c4fd`, conforme
+  `gpu-contract-inventory.md` 7.7.4 com os ajustes 1–5 da 7.7.5; relato, inventário de lifetime e pendências em
+  **7.7.6**. Classe contrato. Substitui a busca no vetor do pool de `a625ee8` (R7.7-1/R7.7-2 de 7.7.3).
+  - `video_core/staging_invalidate.h` (puro): faixa da VMA v3.3.0, `InvalidateForRead` com falha fatal para
+    descritor ausente/inconsistente e para `VkResult` de erro. Pool, wrapper (`vkInvalidateMappedMemoryRanges`,
+    `QueryAllocationFacts`), `Device::GetNonCoherentAtomSize`, remoção de `download_search_*`.
+  - Verificado: FrameStats `-O2`, TSan, ASan+UBSan: **45 casos / 4390 asserções em cada** (33 anteriores + 12 novos,
+    inclusive 3 mortes em subprocesso). Mutantes (`tools/frame-stats-harness/staging-invalidate-mutants.sh`):
+    controle 0 falhas; 7 mutações, todas derrubadas por asserção (nomes em 7.7.6 e no resultado da entrega).
+  - **Não compila na nuvem:** `vk_staging_buffer_pool.cpp`, `vulkan_wrapper.{h,cpp}`, `vk_texture_cache.cpp`,
+    `vk_query_cache.cpp`, templates de `buffer_cache.h`/`texture_cache.h`, `gl_texture_cache.h`,
+    `back_thread_stats.cpp`.
+  - **Em aberto:** as refs síncronas (`texture_cache.h:150,656,1003`, `buffer_cache.h:2307`, blkcmp) não são retidas
+    pelo pool depois do `Finish()`; igual ao `mapped_span`, mas a thread relativa ao `TickFrame` não foi verificada
+    (7.7.6). Revisão do diff, primeiro build Windows, log FE/Pokopia e A/B continuam pendentes.
+- **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,
+  `Work outcomes`, inalterada). Verificação e mutações em `docs/history/coder-lot3-validation.md`.
 
 - **Entrega anterior: correção do executor de mutações R2**, sobre `94eef89` (revisão 5.18):
   `7fc2d7f` calibra o retorno normal do Catch2 com controles de uma e duas asserções e valida
