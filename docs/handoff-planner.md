@@ -38,8 +38,16 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 3. Próximos passos, em ordem
 
-Reorganizado com o usuário em 2026-11-08: resolver as pendências, fazer o conserto pesado (7.5) e rodar o Ocarina
-(com o FE, os jogos que o usuário quer jogar). Concluídos antes: 7.7, 7.8 passo 1, S1, T1 (no `main`).
+**Pausa combinada com o usuário (2026-11-08):** nada novo entra até (a) o codador corrigir o S5 (operando do imediato
+no `0x424`, causa provável do roxo e da metade preta, O0.6) e o Windows confirmar, e (b) o revisor voltar e fechar a fila
+abaixo, para não sobrepor erros. Se o S5 corrigido não restaurar a abertura, o planejador reverte `1ea4676` e `17f8e3f`
+e separa os dois no braço `Pai`.
+
+**Fila do revisor, numa mensagem:** diff do O1c (`3798531`, `d4798f2`), S3/S4 (`f58d273`, `4b3aba0`), S5 com a correção
+(atenção: passou nos testes da nuvem com erro visível no jogo), delta do 7.5 (7.5.11).
+
+**Depois da fila:** S6 e O1e (codador), o 7.5 pesado quando o revisor aceitar 7.5.11, e a rodada Windows pendente do
+K1/A3/A4 (`tests ~[.]`, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
 
 1. **Entregues (2026-11-08):** K1 (`a140e7d`, O1.3) e a correção B1/B2 do A3/A4 (`b1b304d`, 13.19). Pendentes: revisão dos
    dois diffs e o build Windows (testes, Ocarina, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
