@@ -1072,6 +1072,27 @@ próprio. Windows/NVIDIA não valida Qualcomm/ARM/Turnip. A/B FE/Bananza contra 
 cenas/configuração e com diagnóstico que confira **valores**, não só frequência de travessia; declarar submits/waits
 extras e medir custo normal sem instrumentação perturbadora. Nenhuma implementação autorizada por esta subseção.
 
+#### 7.5.4 Decisão do planejador sobre 7.5.3 (2026-11-08, árvore `6f694f6`)
+
+**Conferido:** a investigação mostra que trocar reset por pausa não basta (B1 ordem física/reciclagem e endpoint por
+`start_bank + size_slots`; B2 cauda depois do report, bypass da fatia única, ramo dos três drivers). A proposta
+(segmentos por época com cursor, snapshots absolutos, redução em ordem lógica, limites 256/8 com aposentadoria, CPU
+e GPU pela mesma contabilidade) é coerente com a invariante de 7.5.1, mas é **um mecanismo novo** para o cache de
+queries: estruturas, esperas por pressão de recursos e caminho próprio para os três drivers. Pelos gatilhos de AGENTS 2
+voltaria ao revisor como delta antes de codar, e a implementação é grande, de risco (queries condicionam desenho e
+lógica do jogo) e com custo a medir.
+
+**Decisão: adiar o conserto e medir antes se ele importa nos nossos jogos.** O efeito de 7.5 em FE, Bananza e
+Pokopia é hipótese: o relato externo é de outro jogo (OoT). A primeira fatia da pipeline preserva as submissões
+(`architecture-plan.md` 5.2.2, item 4), então 7.5 não bloqueia a linha principal.
+
+**Passo seguinte (classe localizada, diagnóstico sob `BackStats::Enabled()`):** contar, por relatório,
+(a) quantas vezes a submissão zera o contador de amostras **com uma query de amostras aberta ou com fatias ainda não
+reportadas** (`EndPendingOperations`, `vk_scheduler.cpp:469-471`; estado do `SamplesStreamer`), e (b) quantos reports
+de amostras o jogo pede (`WriteCounter` do streamer, `vk_query_cache.cpp:345`). Uma linha no relatório do BackStats;
+nada muda em execução. Isso não valida conserto nenhum (T1.3/7.5.2: frequência não prova correção); serve só para
+priorizar: com (a) = 0 nos três jogos, 7.5 fica como lacuna conhecida de prioridade baixa; com (a) > 0, a proposta de
+7.5.3 vai ao revisor como delta e entra na fila depois do A3/A4.
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
