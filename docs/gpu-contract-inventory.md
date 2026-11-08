@@ -1036,6 +1036,91 @@ e `QueryAllocationFacts`), `vk_texture_cache.cpp`, `vk_query_cache.cpp`, os temp
 do FE e do Pokopia e a linha `Download staging` com estatística; A/B FE pai `a625ee8^` × esta correção. Coerente na RTX
 não prova o ramo não coerente.
 
+#### 7.7.7 Revisão do diff `544c4fd..3d11fe6` (revisor, 2026-11-07, árvore `7bd20a0`)
+
+Desenho fechado para esta entrega: **7.7.4 + ajustes 1–5 de 7.7.5**. Revisão em rodada única,
+sem mudança de mecanismo, sem reabrir A2.1. **Todos os bloqueantes desta rodada estão abaixo.**
+
+| Commit | Veredito |
+| --- | --- |
+| `37ef65a` (produção) | **[B1]** lifetime síncrono ainda não demonstrado; descritor/faixa/API/fatal fiéis ao desenho por leitura |
+| `33528b6` (testes/mutantes) | **[B2]** executor também aceita exceção inesperada como derrubada; testes reais e sete mutações passam nos controles descritos abaixo |
+| `3d11fe6` (relato) | **[D1]** contagens e limites conferidos; inventário é honesto ao manter a hipótese aberta, mas precisa incorporar a contra-evidência B1 após resolução |
+
+**[B1] Ajuste 4 não fechado: a hipótese de mesma thread para refs síncronas e TickFrame é falsa
+como garantia geral do código atual.** `gpu_thread.cpp:137-141` só encaminha FlushRegion em modo
+síncrono; com split, o encaminhamento real é Defer (`:82-86`), e sem split roda em GPU (`:111-112`).
+Isso não fixa quem chama Composite. `renderer_vulkan.cpp:275` chama TickFrame no **chamador de
+Composite**, sem impor thread. `GPU::RequestComposite` chama Composite diretamente quando não há
+fence e também instala `executer` em `RegisterGuestAction` quando há (`gpu.cpp:398-418`).
+`SyncpointManager::RegisterAction` executa ação já satisfeita no registrador, e `Increment` chama
+as ações pendentes na thread que incrementa, sob seu guard (`host1x/syncpoint_manager.cpp:10-33,73-90`).
+
+Há chamadores fora da thread GPU: por exemplo `INativeVideoCodec::GetOutputProperties` chama
+`PumpOutput` (`native_video_decoder.cpp:627-632`), que incrementa o syncpoint de conclusão em
+`:601-605`; `cdma_pusher.cpp:111` é outro produtor. As acquire fences das camadas são encaminhadas
+sem restrição de produtor (`nvdisp_disp0.cpp:70-101`). Portanto existe caminho de callback que
+pode executar Composite/TickFrame numa thread de serviço/Host1x enquanto a preparação usa ref
+síncrona; não foi provado que um jogo observado percorra a interleaving perigosa.
+
+Após Finish, a entrada não deferred pode estar IsFree; `staging_pool.TickFrame` coleta **antes**
+das travas de textura/buffer (`vk_rasterizer.cpp:1225-1243`). Essas travas não impedem a coleta do
+pool entre Finish/invalidação e última leitura síncrona. A cópia do descritor não retém o objeto.
+Afeta a garantia solicitada para `texture_cache.h:150,656,1003`, `buffer_cache.h:2307` e blkcmp;
+o framebuffer fallback também pode chamar DownloadMemory de dentro de Composite
+(`vk_rasterizer.cpp:1313-1330`). Não se pode estender a conclusão de FlushRegion a todos eles.
+
+O risco de ownership já existia para mapped_span e não é uma nova corrida causada pelo descritor;
+porém o ajuste 4 exigia comprovar lifetime e a 7.7.4 explicitamente declara esse fato como gatilho
+que derruba a garantia. Para fechar B1, demonstrar exclusão/retensão até a última leitura em todos
+os chamadores ou trazer o delta de contrato que faltar ao fechamento. Não tratar “a janela não
+cresceu” ou “não crashou no Windows” como prova. Esta revisão não escolhe entre soluções nem
+requer uma reescrita geral do scheduler. A decisão deve respeitar o gatilho de thread/lifetime de
+AGENTS 2 se alterar o mecanismo fechado.
+
+**[B2] O executor não exige falha normal de asserção.** Em
+`tools/frame-stats-harness/staging-invalidate-mutants.sh:35-45`, retorno não zero menor que 128
+mais resumo de casos falhos basta. Catch2 3.8.1 também retorna 42 com esse resumo para exceção
+inesperada. Controle independente: o script original foi executado com um compilador-wrapper que
+compila fixtures Catch2 em vez do TU alvo: baseline com dois casos que passam; cada mutante com
+um caso que passa e outro que **só lança runtime_error**, sem CHECK/REQUIRE. Resultado: baseline
+0, sete linhas “killed by 1 case(s)”, conclusão “all killed” e saída **0**. Os logs dizem
+“due to unexpected exception”. Nenhum arquivo de produção/teste/script foi alterado na sondagem.
+
+Exigir distinção verificável entre asserção normal e exceção/fatal/erro de ferramenta, com seleção
+não vazia conferida e controles positivos/negativos do executor. Exceção inesperada não é morte
+esperada; esta última é conferida pelo teste pai via asserções normais. Preservar recusa de sinais
+e status inválidos; corrigir o executor e repetir controle + sete mutações. Não precisa mudar o
+mecanismo de produção nem os casos que já exercitam o helper. É requisito do ajuste 5, não opção
+nova de arquitetura.
+
+**Verificação executada:** GCC 14.2.0/Catch2 oficial 3.8.1 (dependência local já preparada).
+`sh tools/frame-stats-harness/run.sh`: **45 casos / 4390 asserções em cada um** de O2, TSan e
+ASan+UBSan, sem relatório de sanitizer. `sh tools/frame-stats-harness/staging-invalidate-mutants.sh`:
+controle **0/12**; sete mutações com falhas normais confirmadas nos logs: search-pool **1**,
+ignore-absolute-offset **5**, no-clamp-to-object **2**, no-atom-rounding **3**, whole-block-size **5**,
+absent-as-coherent **2**, ignore-vkresult **2** casos. Sem exceção inesperada/fatal nos logs dessa
+rodada real. Portanto a sensibilidade observada existe; B2 é a aceitação adicional de causa inválida,
+não a afirmação de que essas sete execuções morreram por exceção.
+
+**[D2] Fidelidade restante conferida:** descritor por valor em StagingBuffer::Ref, query de fatos só
+na criação, offset absoluto + clamp/átomo/caso dedicado no helper real, dispatch Vulkan carregado,
+sem busca/VMA na invalidação, VkResult falho/ausente com UNREACHABLE e logger parado pelo fatal
+existente. Deferred segue até death-ring/free_queue; ordem de join/destruição preservada. Teste
+usa helper real e callback falso; vector/Ref Vulkan não compilam na nuvem, limite já declarado.
+O caso de concorrência e a mutação ProbePool conferem o consumidor; não provam B1.
+
+**[D3] Windows após os bloqueantes:** primeira compilação de `vk_staging_buffer_pool.cpp`,
+`vulkan_wrapper.cpp`/headers/dispatch, `vk_texture_cache.cpp`, `vk_query_cache.cpp`, templates de
+buffers/texturas, `gl_texture_cache.h` e `back_thread_stats.cpp`. Testes integrados `[invalidate]`
+têm **9 casos no Windows** (três mortes POSIX excluídas), contra 12 Linux; o FrameStats cloud soma
+45, e a seleção equivalente sem esses três casos soma 42 no Windows. Logs FE/Pokopia: linha
+Info `download staging: host-coherent=... (memory type ...)` por sessão e linha `Download staging`
+sem pool search, com stats ligados. RTX coerente não valida o ramo não coerente. A/B FE contra
+`a625ee8^`, mesmos perfis/commit efetivo identificados, imagem/pacing e custo no orçamento;
+repetir alternando se necessário. Manter A2.1 constante nos braços para isolar este item; ela não
+é reaberta aqui. Não foi rodado jogo/MSVC, nem medido custo. `git diff --check` limpo.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

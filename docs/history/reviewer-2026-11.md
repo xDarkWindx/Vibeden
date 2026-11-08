@@ -1111,3 +1111,27 @@ Sem padrão novo/dedicated por default; garantia de isolamento de átomos confir
 Sugestão de implementação e condição de escalar em 7.7.5. Nenhum código de produção, harness,
 MSVC/jogo/A/B novo; revisão de desenho com leitura da fonte oficial e diff check. 7.7 permanece
 bloqueado até implementação/revisão do retorno; A2.1 independente mantém seu aceite estático.
+
+## 18. Diff do descritor 7.7 — rodada única sobre `7bd20a0` (2026-11-07)
+
+Desenho fechado: 7.7.4 + ajustes 1–5 da 7.7.5. Parecer completo, com todos os bloqueantes,
+em `gpu-contract-inventory.md` **7.7.7**; sem nova proposta de mecanismo, A2.1 ou modelo/esforço.
+
+- **[B1] `37ef65a`:** hipótese geral de mesma thread dos síncronos/TickFrame derrubada pelo
+  callback de Composite em `RegisterGuestAction`/IncrementGuest; callback roda no chamador do
+  incremento, inclusive serviço/Host1x. FlushRegion enfileirado não prova isso para Composite.
+  Lifetime exigido no ajuste 4 permanece sem garantia: pool coleta fora das travas dos caches,
+  não deferred pode estar IsFree depois de Finish. Risco preexistente do mapped_span, não crash
+  novo reproduzido; a cópia por valor não retém a memória. Gatilho já previsto em 7.7.4.
+- **[B2] `33528b6`:** executor aceita resumo de caso falho com rc 42 por exceção inesperada.
+  Fixture independente com baseline 2 passes e mutantes 1 pass + 1 throw fez o script original
+  concluir sete kills e sair 0. Exigir falha normal e controles de causa/seleção/status.
+- **[D1] `3d11fe6`:** relato/contagens conferidos, hipótese honestamente aberta. Atualizar a
+  conclusão de lifetime com B1 quando resolvido; não aprovar a entrega só com a janela inalterada.
+- **[D2]/[D3]:** demais pontos do descritor fiéis por leitura; Windows/build/log/A-B ficam em 7.7.7.
+
+FrameStats independente: O2, TSan e ASan+UBSan, cada um **45 casos/4390 asserções**, saída 0.
+Sete mutações reais: 1,5,2,3,5,2,2 casos derrubados por asserção; controle 0/12, saída 0. Sensibilidade
+real confirmada nos logs, apesar da permissividade B2. GCC 14.2.0/Catch2 oficial 3.8.1 local.
+Windows exclui três testes de morte POSIX: [invalidate] = 9 contra 12 Linux. Sem jogo/MSVC/A/B.
+Diff check limpo. Voltar só os bloqueantes e o que o delta tocar, conforme AGENTS 2.
