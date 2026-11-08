@@ -44,6 +44,18 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         if (opcode == 0x625) operand(64);
         if (opcode == 0x825) operand(64, 2);
         break;
+    // S9 family 3 (Fritchii c9ebb5c3 shape): FADD/FMUL/FFMA and ALD naming registers above the reserve (Ocarina graphics:
+    // FFMA R246, FMUL R243, FADD R233, ALD R244:R245). Same field layout as the integer forms above.
+    case 0x220: case 0x221:
+        operand(16); operand(24); operand(32); break;
+    case 0xa20: case 0x621: case 0x421:
+        operand(16); operand(24); break;
+    case 0x223:
+        operand(16); operand(24); operand(32); operand(64); break;
+    case 0xa23:
+        operand(16); operand(24); operand(64); break;
+    case 0x321: // ALD: Rd.. (1 to 4 components), Ra (must stay RZ), Rb vertex
+        operand(16, input.Bits(74, 2) + 1); operand(24); operand(32); break;
     case 0x83b:
         operand(16, input.Bits(72, 2) == 1 ? 2 : 4); operand(24); break;
     case 0x23c:

@@ -10572,3 +10572,58 @@ TEST_CASE("Native float to integer conversion applies a negated source", "[nativ
     unsupported[0].words[1] |= 0x20000000U; // a bit no form uses
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(unsupported));
 }
+
+
+// S9 family 3 (Fritchii c9ebb5c3 shape, own test): FADD/FMUL/FFMA/ALD naming registers above the reserve. The first five
+// words are the ones the Ocarina dump rejects with "register shadowing mode" (destinations R246, R244:R245, R233, R243,
+// R237); a UIMAD naming UR16 beforehand lowers the reserve to R200, so every one of those destinations is shadowed.
+// The distinct sources tell the operands apart; the registers below the reserve must come back unchanged.
+TEST_CASE("Native float arithmetic and attribute loads shadow registers above the reserve", "[native-shader]") {
+    const u32 which = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U);
+    struct Form { Native word; u32 destination; };
+    const std::array<Form, 8> forms{{
+        {{{0x22f67a23, 0x01400000, 0x00010021, 0}}, 246},  // FFMA R246 = R34 * c[5][0] + R33
+        {{{0xfff47321, 0x000100ff, 0x00000400, 0}}, 244},  // ALD R244:R245 = a[0x100]
+        {{{0x1de97a20, 0x00c00900, 0x00410000, 0}}, 233},  // FMUL R233 = R29 * c[3][0x24]
+        {{{0x14f37621, 0x01001000, 0x00010000, 0}}, 243},  // FADD R243 = R20 + c[4][0x40]
+        {{{0x16ed7421, 0x3f800000, 0x00010100, 0}}, 237},  // FADD R237 = -R22 + 1.0 (bit 72 negates Ra)
+        {{{0x22f67223, 0x00000023, 0x00000221, 0}}, 246},  // FFMA R246 = R34 * R35 + R33 (register form)
+        {{{0x1de97220, 0x0000001e, 0x00400000, 0}}, 233},  // FMUL R233 = R29 * R30
+        {{{0x14f37221, 0x00000015, 0x00010000, 0}}, 243},  // FADD R243 = R20 + R21
+    }};
+    const auto [word, destination] = forms[which];
+    const std::array<Native, 3> input{{
+        {{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}, // UR16 = UR4 * 5: the reserve drops to R200
+        word, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+    const auto f = [](u32 bits) { return std::bit_cast<float>(bits); };
+    const auto bits = [](float value) { return std::bit_cast<u32>(value); };
+    ScalarNativeMachine machine;
+    for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = bits(1.0f + static_cast<float>(reg) * 0.25f);
+    machine.regs[216 + 4] = 1; // UR4
+    for (u32 slot = 0; slot < 8; ++slot)
+        for (u32 offset = 0; offset < 0x100; offset += 4)
+            machine.constants[(u64{slot} << 32) | offset] = bits(0.5f + static_cast<float>(slot * 64 + offset / 4) * 0.125f);
+    for (u32 attribute = 0; attribute < 256; ++attribute) machine.attributes[attribute] = 0xa000U + attribute;
+    const auto before = machine.regs;
+    const auto cb = [&](u32 slot, u32 offset) { return f(machine.constants.at((u64{slot} << 32) | offset)); };
+    machine.Execute(block);
+    const auto shadow = [&](u32 reg) { return machine.regs[256 + reg]; };
+    switch (which) {
+    case 0: REQUIRE(shadow(246) == bits(std::fma(f(before[34]), cb(5, 0), f(before[33])))); break;
+    case 1:
+        REQUIRE(shadow(244) == 0xa000U + 0x100 / 4);
+        REQUIRE(shadow(245) == 0xa000U + 0x100 / 4 + 1);
+        break;
+    case 2: REQUIRE(shadow(233) == bits(f(before[29]) * cb(3, 0x24))); break;
+    case 3: REQUIRE(shadow(243) == bits(f(before[20]) + cb(4, 0x40))); break;
+    case 4: REQUIRE(shadow(237) == bits(1.0f - f(before[22]))); break;
+    case 5: REQUIRE(shadow(246) == bits(std::fma(f(before[34]), f(before[35]), f(before[33])))); break;
+    case 6: REQUIRE(shadow(233) == bits(f(before[29]) * f(before[30]))); break;
+    default: REQUIRE(shadow(243) == bits(f(before[20]) + f(before[21]))); break;
+    }
+    (void)destination;
+    for (u32 reg = 0; reg < 200; ++reg) REQUIRE(machine.regs[reg] == before[reg]);
+}
