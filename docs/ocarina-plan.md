@@ -10,6 +10,7 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | --- | --- | --- | --- | --- |
 | O0 | **Rodada de evidência** no build atual | saber onde para hoje | — (usuário) | **feito** (O0.1): para no boot com o resultado `0xF001` = `ResultInvalidEnumValue`, o mesmo que o tipo 3 da arbitragem devolve |
 | O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
+| O1b | Serviço `auddmg:u` (boot espera por ele) | o jogo para em `GetServiceImpl: Waiting for service auddmg:u` (O0.2) | mecânica (serviço vazio, comandos reportados) | `dca637e`; próximo build mostra os comandos |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -273,3 +274,20 @@ cadeia adjacente SVC/processo/árbitro/memória/host threads. Sem suspeita que j
 nenhum build, harness, sonda, mutação, sanitizer, consulta externa, MSVC, jogo ou A/B executado. Diff check
 documental limpo. Mantidos build/tests.exe, Ocarina com log/estatística e boot de FE/Bananza; se persistir
 0xF001, identificar a SVC conforme O1.2. Aceite estático separado desses gates.
+
+## O0.2 Segunda rodada, com o K1 (usuário roda, planejador analisa; 2026-11-08)
+
+Build `a906265` (inclui o K1 `a140e7d`); log `eden_log.txt` avulso. **O K1 tirou o bloqueio**: não há mais
+`SetTerminateResult(0xf001)` nem `Userspace PANIC`; o jogo passa do ponto dos 8,35 s, abre o áudio (24,06 s), o save
+(`OpenSaveDataFileSystem`, 24,40 s) e, aos **26,93 s**, pede o serviço `auddmg:u`, que não existe
+(`sm.cpp:107`: `Server is not registered`) e fica esperando (`sm.cpp:190`) até ser fechado aos 44 s. Isso apoia a
+hipótese do K1 (O1.2, item 6). Nenhum quadro ainda.
+
+**Próximo passo (mecânico, `dca637e`):** registrar `auddmg:u` vazio em `service/audio/audio.cpp`; cada comando cai em
+`ReportUnimplementedFunction` (`service/service.cpp:70-110`), que registra o número do comando. O nome não aparece no
+código nem numa busca rápida (provavelmente serviço novo do Switch 2); a próxima rodada mostra quais comandos o jogo
+chama, e aí cada um vira item com semântica conhecida, sem resposta inventada.
+
+**Notas do log:** o filtro `Kernel_SVC:Trace` foi recusado (`logging.cpp:134`): a classe no filtro se escreve com ponto,
+`Kernel.SVC:Trace`. O `LoadDir` aponta para `E:/EmuRoms/Emuladores/eden-fefw/user/load` (instalação antiga) enquanto o
+cache de pipelines está em `Vibeden\user`: conferir se é intencional.
