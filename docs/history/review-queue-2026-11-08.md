@@ -80,3 +80,69 @@ adjacente IPC, timing, memória, sink e shutdown. Suspeitas que motivaram aprofu
 retenção do timer (B1), status indiscriminado de mutante (B2) e ReadBlock no timer (deixa acima).
 Nenhum harness, build, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta externa.
 Diff check documental limpo. Retorno: delta dos bloqueantes e do que ele tocar, sem reabrir outros itens.
+
+## 2. S3/S4
+
+**Veredito: S3 ajustar, um [B]; S4 aprovado por leitura com deixas.** Classe localizada.
+Revisão de `f58d273`/`4b3aba0` na worktree fixa `/tmp/rev-s3`, HEAD `b53c393`.
+Especificação S3/S4 de `fec2741`; relatos S3.1/S4.1 de `b53c393`. Não usei o código
+nem documentação posterior do dev como evidência. Referências abaixo valem na base fixa.
+
+**Todos os bloqueantes desta parte:**
+
+- **[B] B1 — o somando UR62:UR63 não é consecutivo depois do mapeamento, mas é aceito.**
+  `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h:304-307` mapeia UR62 para R182
+  e UR63 para RZ (255). A reescrita nova só mapeia a metade baixa de c (`:313-327`);
+  o caminho 0x825 aceita c=182 e lê a metade alta em R183, não RZ (`:893-924`).
+  Contraexemplo deduzido: palavra do teste com c=62 (`words[2]=0x0f8e003e`), a=0,
+  UR62=0 e R183 não zero: o resultado correto é zero, mas a metade alta recebe R183.
+  Nenhum guard recusa esse par. O caso do destino UR62 também escreve R183 como metade
+  alta em vez de descartar a escrita em UR63. No 0x2a5 adjacente, as duas metades são
+  mapeadas explicitamente (`:867-872`), portanto a equivalência alegada não vale nessa
+  borda. Não afirmo que os sete shaders do log usem esse par.
+  **Para encerrar:** preservar a semântica de ambas as metades dos pares aceitos, inclusive
+  RZ, ou recusar explicitamente a combinação sem suporte. Acrescentar teste de valor no IR
+  para c=62 com R183 contaminado, além do destino na borda e mutação sensível ao erro.
+  Os pares pares inteiramente dentro dos bancos UR0–15/16–31/32–47/48–61 são consecutivos;
+  não é preciso reabrir toda a tradução uniforme para resolver essa exceção.
+
+**Deixas e conferências:**
+
+- **[D] S3 no recorte coberto.** A forma 0x8a5 conserva words[1] integralmente e vira
+  0x825, que usa esse u32 como imediato, salva o somando antes de escrever o destino e
+  soma low/high com propagação de carry (`lower_to_maxwell.h:320-327,893-954`). A lista
+  de uso reserva o banco uniforme e inclui fontes e metades altas (`:70-101,140-157`).
+  Guardas diferentes de 7 são recusados antes da tradução vetorial (`:319`); não são
+  reinterpretados como predicados vetoriais. Nenhuma outra forma do fork foi importada.
+- **[D] O teste verifica valor, com limite concreto.** `native_shader.cpp:7237-7281`
+  passa por LowerToMaxwell, decoder e TranslatorVisitor reais (`:577-594`); a máquina
+  executa operações IR e trata RZ como zero. Confere produto u64, adição modular do par,
+  ambas as saídas e fonte preservada, além da mensagem de recusa do guarda. Não é só teste
+  de codificação. Há 6 valores sem somando e 6×6×3=108 combinações com somando; o resumo
+  “6x3” em S3.1 abrevia demais os dois laços de seis. Esses casos não cobrem B1 nem
+  alias do destino com somando na forma imediata. Os três mutantes novos atingem o
+  mapeamento/guarda efetivos e usam o executor comum de falha por asserção. Contagens
+  3/2939, 12/729, 46/18174 e dez kills são relato do codador, não reprodução aqui.
+- **[D] S4 fica fora dos caminhos frequentes de acerto e relançamento.** As três chamadas
+  novas só ocorrem ao inserir rejeição, apagar uma entrada por escrita ou apagar por
+  prefixo diferente (`src/video_core/shader_cache.cpp:227-230,243-261`). Não há incremento
+  novo no cache hit de shader ou memo hit. Permanecem nesse último o hash e throw/catch
+  preexistentes; hipótese de retradução por dispatch não é fato. A instrumentação faz
+  incremento atômico em todo evento lento e log nos primeiros 32/depois a cada 1024,
+  sob lookup_mutex; não é custo zero nem diagnóstico desligado, mas não instrumenta
+  draw/dispatch bem-sucedido. Não muda identidade, dono ou aposentadoria do cache.
+- **[D] Limite dos contadores e receita de validação.** Os totais são static de processo,
+  comuns a caches/partidas e gráficos/compute; usar deltas identificados por sessão.
+  remembered conta gravações no memo, não todas as tentativas: RememberRejection retorna
+  sem contar se MappedPrefix for zero (`shader_cache.cpp:252-257`). Ausência de milhares
+  não prova sozinha ausência de retraduções. O pai de S3 não contém os contadores de
+  4b3aba0: para a comparação sugerida em S4.1, é preciso um build que mantenha S4 e retire
+  apenas S3. O roteiro literal “rodar o pai do S3 e ler remembered” não produz esse log.
+
+**Verificação:** somente leitura do diff, especificações/relatos fixos e código adjacente.
+A suspeita de quebra da consecutividade no encontro UR62/URZ motivou aprofundar as duas
+metades do somando/destino (B1). Contraexemplo deduzido, não executado. Nenhum build,
+harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta externa.
+Diff check documental limpo. Build Windows, testes e Ocarina/FE/Bananza descritos no relato
+continuam pendentes; não houve medição de custo ou confirmação de congeladas resolvidas.
+Retorno só do delta de B1 e seus efeitos; S4 não pede novo mecanismo de memo nesta rodada.
