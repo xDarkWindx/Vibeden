@@ -484,6 +484,33 @@ existe.** Nenhum código de produção, teste ou tradutor foi alterado.
 - **Não concluído, sem grau:** não há causa para a metade preta; H1 de O0.11 segue hipótese. Os 135 programas do zip só
   alimentariam esta investigação se um deles fosse um dos três, o que a varredura exclui.
 
+## S7.1 Relato: investigação NÃO feita, os três `.bin` não chegaram à sessão (codador, 2026-11-08; base `3e5ee67`)
+
+Pedido: tradução atual dos três `.bin` (`…296cabd700_rejected_at_4330`, `…296cac2f00_rejected_at_2830`, `…296cadda00_rejected_at_3ec0`),
+leituras e escritas em função de uniformes e descritor, NV12 ou BGRA, execução no IR do ponto antigo ao fim, e veredito E1/E2/E3.
+**Nada disso foi feito, e nenhum veredito é dado.** Nenhum código de produção, teste ou tradutor foi alterado.
+
+- **Verificado (busca no sistema de arquivos da sessão):** não há `*rejected_at_4330*`, `*rejected_at_2830*` nem `*rejected_at_3ec0*`
+  em lugar nenhum; `/mnt/user-data/uploads` e `/mnt/attach` estão vazios; nenhum `.bin`/`.zip` no repositório (`git ls-files`, `git log --all`).
+  O `handoff-coder.md` cita um `dump_ocarina.zip` com as bases `296cabd700/c2f00/dda00`, que não está nesta sessão (só existia na pasta
+  de rascunho da sessão anterior, já descartada). Sem os bytes, qualquer "tradução" ou "execução" seria inventada (AGENTS 5.1, 5.4).
+- **Verificado (leitura, lado do serviço; é o item 2 do pedido, sem depender dos `.bin`):**
+  - NV12 (`native_video_layout.h:89-100`): pitch = largura alinhada a 256; `chroma_offset = pitch * altura alinhada a 4`; croma
+    intercalado UV, mesmo pitch; luma `pitch*altura`, croma `pitch*altura/2`; **pitch-linear**, gravado por `WriteBlock`
+    (`native_video_decoder.cpp:541-557`), descritor em `:1394-1403` coerente com esses números. Para 1920 de largura: pitch 2048.
+  - BGRA (`native_video_layout.h:102-108`, `native_video_decoder.cpp:569-637`): `row_bytes = (largura alinhada a 16)*4`, gravado
+    **block-linear**; o descritor `:1377-1391` diz pitch-linear (o próprio comentário admite). Para 1920: pitch 7680.
+  - **Observação, não verificada como causa:** `0x3c00` = 15.360 = 2 × 7.680 (duas linhas de uma superfície BGRA de 1920) e também
+    = 7,5 × 2.048 (não é múltiplo do pitch NV12). Se o passo de linha do programa for mesmo esse, aponta para o pool BGRA
+    (block-linear gravado, lido como pitch-linear) e não para o NV12. É só aritmética; depende de os uniformes valerem isso.
+- **Não verificado (precisa dos `.bin`):** endereços de LDG/TLD/STG, NV12 ou BGRA, laço com `STG` e `CALL.REL.NOINC`, comparação
+  com o Eglantine além do que o O0.13.1 já fez. E1 (layout) tem a única pista acima; E2 e E3 sem evidência nova.
+- **O que destrava:** repor na sessão os três `.bin` (ou o `dump_ocarina.zip`) e repetir o pedido; ou, sem eles, uma linha de log
+  diagnóstica (desligada por padrão) que diga o tipo de pool que o Ocarina cria e o descritor devolvido (O0.13.2 nota que hoje
+  só o BGRA loga, uma vez), o que já decidiria E1 sem os shaders.
+- **Nota de ambiente:** o `dev` remoto foi reescrito (histórico divergente do clone da sessão, 50 contra 50 commits); o
+  checkout local foi levado a `3e5ee67` com `reset --hard` (o clone não tinha trabalho próprio).
+
 ## S8. Paridade do tradutor nativo com o Eglantine no Ocarina (planejador, 2026-11-08; medido na nuvem)
 
 **Evidência:** zip `dump_zelda_ocarina.zip` do usuário (build atual, `user/dump` do Ocarina): 135 programas nativos
