@@ -792,3 +792,24 @@ nesse braço deve ter deixado em `user\dump` os arquivos `<titleid>_native_296c4
 `..._296c4c2f00_rejected_at_2830.bin` e `..._296c4dda00_rejected_at_3ec0.bin` (bases e offsets de O0.8; confirmar pelos nomes).
 Com eles, o codador faz o S7 como pedido: tradução atual, instruções depois do ponto antigo, execução no IR com valores
 conhecidos, e comparação do `0x4a4` em `0x424`/`0x824` e com o Eglantine `78743f3` pelo `tools/native-lowering-diff`.
+
+### O0.13.1 Leitura dos três programas (planejador, 2026-11-08; só leitura e o nosso `LowerToMaxwell`)
+
+Arquivos do usuário (braço `85d624a`): `0400486024dec000_native_296cabd700_rejected_at_4330.bin` (1.385 instruções),
+`..._296cac2f00_rejected_at_2830.bin` (717), `..._296cadda00_rejected_at_3ec0.bin` (1.172). As bases mudaram de `0x296c4…`
+para `0x296ca…` entre sessões; os offsets são os mesmos.
+
+- **Verificado:** o `dev` atual aceita os três inteiros (`tools/native-lowering-diff/drv.cpp` só com o nosso header).
+- **A `0x4a4` é a mesma nos três:** `UIMAD UR14 = UR4 * UR14 + 0x3c00` em `bd700` (`040e74a4 00003c00 0f8e020e`); em
+  `c2f00`/`dda00`, `UR4 = UR4 * UR4 + 0x3c00` (`040474a4 00003c00 0f8e0208/0f8e0206`). Pela ISA (forma `0x4` = imediato no
+  somando, como em `0x423`/`0x623`) e pelo Eglantine `78743f3`, que mapeia para `0x424` com o **mesmo** caminho
+  `multiply_low` e a **mesma** reescrita uniforme (comparado linha a linha: `lower_to_maxwell.h:335-349` e `:1017-1032` daqui
+  contra `:325-361` e `:883-898` de lá), a tradução atual coincide com a referência. **O `0x4a4` provavelmente não é a causa**
+  (por leitura; não executado no IR).
+- **Depois do ponto antigo**, as instruções que só aparecem a partir dali: `0x944` nos três; `0x291` em `bd700` e `c2f00`;
+  `0x23c`, `0x81c`, `0x831`, `0x94d`, `0x986` só em `bd700`. O `0x944` é sempre `@P0 CALL.REL.NOINC +0x10` seguido de um
+  `BRA` para trás e de `EXIT` (ex.: `bd700` `0x5660`). É o fim de um laço que termina com `STG`s (`0x986` em `0x5630-0x5650`).
+  Os dois tradutores o baixam como `@P0 BRA` para o `EXIT`; o nosso exige também que o `BRA` feche um laço
+  (`[merge-call-noinc-skip]`, `lower_to_maxwell.h:3438-3456`). Forma coerente, mas é o primeiro laço com escrita global
+  desses programas que roda: candidato a examinar junto com o cálculo de endereço das `STG`.
+- **Não feito (fica para o S7 do codador):** execução no IR. A sessão do planejador não compila código de fork.
