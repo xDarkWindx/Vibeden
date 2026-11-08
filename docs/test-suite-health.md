@@ -488,3 +488,10 @@ menu com aspas simples, que viraram parte do filtro. A suíte completa no Window
 build (digitar `~[.]` sem aspas no menu, ou `tests -Filter '~[.]'` na linha de comando). `[udp-local]`: falhou em
 `fe77932`, antes do conserto de `bbe242c`; **rebaixado a pendência baixa** por decisão do usuário (calibração de entrada
 UDP, sem relação com o trabalho de GPU); o caso segue fora da suíte padrão com o motivo escrito.
+
+## T1.9 Suíte completa no Windows: T1 fechado (2026-11-08)
+
+`tests.exe "~[.]"` (MSVC, build do Main depois de `fe77932`; relatado pelo usuário, sem zip): **772 casos, 769 passam,
+3 falham como esperado** (os `[!shouldfail]`), 0 falhas. Inclui o antigo SIGSEGV do `DeviceMemoryManager` (G1, causa
+antes só por leitura, agora o caso passa), a história longa de QMD (`native_semaphore.cpp:128`, G3) e o
+`native_shader.cpp` completo. O caso `[udp-local]` segue fora (pendência baixa). **T1 fechado; marco vencido.**
