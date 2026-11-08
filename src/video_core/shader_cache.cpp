@@ -197,6 +197,21 @@ u64 PrefixHash(const Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, size_t
     gpu_memory.ReadBlockUnsafe(gpu_addr, bytes.data(), size);
     return Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), size);
 }
+
+// S4 (docs/native-shader-gaps.md): a rejected shader is translated once and then answered from `rejected_shaders`, so the
+// translation count must stay near the number of distinct rejected shaders. These counters, on the slow paths only (a
+// translation, or a memo entry dropped), say whether it does: "remembered" growing with time means the memo is being
+// dropped ("invalidated by a write" / "prefix changed") and the shader is translated again. Rate-limited like the
+// rejection logs: the first 32 events, then every 1024th.
+void NoteRejectionEvent(const char* what, u64 address) {
+    static std::atomic<u64> remembered{}, invalidated{}, changed{};
+    std::atomic<u64>& counter = what[0] == 'r' ? remembered : what[0] == 'i' ? invalidated : changed;
+    const u64 count = ++counter;
+    if (count <= 32 || count % 1024 == 0) {
+        LOG_WARNING(HW_GPU, "Native shader rejection {} at {:#x} (remembered {}, dropped by write {}, dropped by prefix {})",
+                    what, address, remembered.load(), invalidated.load(), changed.load());
+    }
+}
 } // Anonymous namespace
 
 void ShaderCache::ThrowIfRejected(VAddr cpu_addr, GPUVAddr gpu_addr) {
@@ -212,6 +227,7 @@ void ShaderCache::ThrowIfRejected(VAddr cpu_addr, GPUVAddr gpu_addr) {
             error = it->second.error;
         } else {
             rejected_shaders.erase(it);
+            NoteRejectionEvent("prefix changed", cpu_addr);
             return;
         }
     }
@@ -227,6 +243,7 @@ void ShaderCache::DropRejections(VAddr addr, size_t size) {
     for (auto it = rejected_shaders.lower_bound(first);
          it != rejected_shaders.end() && it->first < addr + size;) {
         if (addr < it->first + it->second.prefix_size) {
+            NoteRejectionEvent("invalidated by a write", it->first);
             it = rejected_shaders.erase(it);
         } else {
             ++it;
@@ -243,6 +260,7 @@ void ShaderCache::RememberRejection(VAddr cpu_addr, GPUVAddr gpu_addr, const cha
     std::scoped_lock lock{lookup_mutex};
     max_rejected_prefix = (std::max)(max_rejected_prefix, size);
     rejected_shaders.insert_or_assign(cpu_addr, RejectedShader{hash, size, error});
+    NoteRejectionEvent("remembered", cpu_addr);
 }
 
 ShaderInfo* ShaderCache::TryGet(VAddr addr) const {
