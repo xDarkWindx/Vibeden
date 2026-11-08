@@ -517,3 +517,26 @@ os jogos e não cabe na exceção de porte em bloco (AGENTS 4, condição 2).
 família entra quando o diff mostra que o nosso passa a aceitar os mesmos programas que o Eglantine, com teste no IR da
 palavra real de um deles, e o FE, o Bananza e o Pokopia abrindo sem regressão (o tradutor é compartilhado). Começar por
 IPA (50 programas), comparação inteira estendida (23) e `0x81a`.
+
+### S8.1 Comparação com o Fritchii (planejador, 2026-11-08)
+
+`tools/native-lowering-diff` com o Fritchii `f66ea63` como referência, no mesmo dump: aceita **91 de 135** (o Eglantine,
+93; a diferença são os 2 de texture gather, que o Fritchii ainda recusa). Os motivos que ele resolve são os mesmos da
+tabela de S8. **No tradutor, Fritchii e Eglantine estão praticamente empatados**; a fama de rodar melhor o Zelda não vem de
+uma cobertura de shader maior que a do Eglantine.
+
+**O que o Fritchii tem de específico para o Ocarina:** o commit `c9ebb5c3` (PR #87 do Zortos/Lichii, "boot and render the
+green-hat kid adventure", 2026-11-05), 34 arquivos, +1074/−158: o `WaitIfEqual64` (já temos, K1), ~210 linhas em
+`lower_to_maxwell.h` (ISETP.EX com acumulação, sombra de ALD/FADD/FMUL/FFMA em registradores altos, RED F32 global com
+deslocamento com sinal, UMax32 global, **IMAD uniforme com imediato no somando**, mínimos de warp com sinal, F2I negado,
+F2IP U8, shifts de 64 bits, CALL.REL.NOINC na captura), +28 em `register_pressure.h`, atômicos no backend SPIR-V, um ajuste
+no buffer cache, além de ferramentas de captura. É o pacote focado no Ocarina, com testes próprios
+(`ampere_lowering.cpp`, `ampere_fast_fusion_logged.cpp`).
+- O Fritchii **não** tem o conserto do contador de oclusão (7.5): `EndPendingOperations` continua com `CounterReset`
+  (`vk_scheduler.cpp:847-848` de lá).
+- O contador do convidado a 31,25 MHz para Switch 2, outro item do Fritchii (`0218eacf`), já existe aqui
+  (`svc_info.cpp:225`).
+
+**Proposta revista:** começar a paridade pelo pacote do PR #87 (partes de shader, `register_pressure.h` e backend
+SPIR-V; o kernel já está feito), por ser limitado e feito para o Ocarina, medindo com a ferramenta quantos dos 135 passam
+a ser aceitos. Depois, o que ainda faltar (IPA é o maior bloco e não está no PR #87) vem do Eglantine por família.
