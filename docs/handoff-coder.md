@@ -9,6 +9,9 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **CORREÇÃO do S5 (O0.7):** o `0x4a4` estava mapeado para o `0x824` por erro meu (imediato como multiplicador); o certo é `0x424`
+  (imediato no somando), como a referência. Corrigido com teste de fórmula certa e mutação que o distingue do `0x824`; o
+  relato do S5.1 que acusava a referência foi retirado. Reserva do banco (`17f8e3f`) não foi alterada.
 - **Última entrega (S5):** base `85d624a`. `1ea4676` `0x4a4` (UIMAD imediato) → `0x824` (a referência manda para `0x424`,
   que aqui dá resultado errado); `17f8e3f` fronteira da reserva do banco uniforme estendido = menor registrador que um
   uniforme nomeado mapeia (era R168 fixo), com nova passada se a marcação por opcode deixar um uso passar. **Adaptação

@@ -470,3 +470,21 @@ O log já imprime o tempo por quadro (`Native video 1920x1080: ... decode N ms`,
    alternadas (padrão, 8 threads, modo paralelo se houver) na mesma cena e o planejador compara "decode ms" por janela e o FrameStats.
 4. **Não fazer:** mexer em `MaximumDecodedAhead`, no caminho H.264/VP9 ou no convertedor; parar e reportar se a decodificação
    rodar na thread do convidado de um jeito que a chave não alcance.
+
+## O0.7 Regressão do S5: artefato roxo e metade do vídeo preta (usuário relata; planejador, 2026-11-08)
+
+O usuário: antes de `91e913a` a abertura saía normal (com as pequenas travadas); em `91e913a` aparece um artefato roxo gigante
+ao iniciar e a metade de cima do vídeo fica preta. A regressão é do S5 (`9657d6d` abria com imagem, O0.5).
+
+**Causa (verificada por leitura de `operand()` em `lower_to_maxwell.h` e pela tabela ISA; grau: verificado no código, sem
+imagem do Windows):** erro meu no S5, não da referência. O `0x4a4` foi mandado para o `0x824` (imediato como multiplicador),
+mas a forma `0x4` leva o imediato no **somando** e o multiplicador no registrador dos bits 64–71, como o `0x424` (o
+`IMAD.MOV` é `RZ*RZ+imm`). Os 3 shaders que passaram a rodar calculavam `UR4*0x3c00+URc` em vez de `UR4*URc+0x3c00`. O teste
+do S5 tinha a mesma fórmula errada, então passou. Correção: `0x4a4 → 0x424`, teste reescrito com a fórmula certa e duas
+mutações que a distinguem do `0x824` (ver `native-shader-gaps.md` S5.1, retirada).
+
+**O que derrubaria esta conclusão:** a rodada com a correção ainda mostrar o roxo. Aí o próximo suspeito é a fronteira da
+reserva (`17f8e3f`): o bisect é testar `1ea4676` (só o `0x4a4`) contra `17f8e3f`.
+
+**S6 (sombra do `IADD3` imediato) continua válido e independente:** a rejeição de `0x810` aparece também em `91e913a`; ela
+pode explicar parte da metade preta (um passe do vídeo pulado), por isso a rodada seguinte deve separar os dois efeitos.

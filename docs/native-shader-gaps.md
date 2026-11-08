@@ -326,9 +326,12 @@ todo shader uniforme. A origem está citada nos dois commits.
 
 **Passo 1, formas uniformes (`1ea4676`):**
 - `0x4a4` (UIMAD com imediato) entra no bloco de reescrita, na marcação do banco uniforme e na lista de guardas (UPn
-  trocado para P6 como nas outras). A referência o mapeia para `0x424`; **aqui isso dá resultado errado**: o caminho
-  genérico do `0x424` lê o somando por `operand()`, que o trata como imediato (o teste deu `0x3c00` para `0*0x3c00+0`).
-  Foi para o `0x824`, o mesmo caminho do `0x8a4` (imediato em `words[1]`, somando em registrador).
+  trocado para P6 como nas outras). **Mapeado para `0x424`, como na referência.** **RETIRADA (2026-11-08, O0.7):** a primeira
+  versão deste item mandou o `0x4a4` para o `0x824` e dizia que "a referência dá resultado errado". Era o contrário: a forma
+  `0x4` multiplica `Ra` pelo registrador dos bits 64–71 e **soma o imediato** (`UR14 = UR4 * UR14 + 0x3c00`; o `IMAD.MOV` do
+  `0x424` é o caso `RZ * RZ + imm`); a forma `0x8` é a que tem o imediato como multiplicador. O teste da época foi escrito com
+  a fórmula errada e o "resultado errado" que ele acusou era o resultado certo. O erro compilou, passou nos testes e
+  produziu uniformes errados nos 3 shaders que passaram a rodar (artefato roxo e metade do vídeo preta em `91e913a`).
 - **Não importado, com motivo:** `0x896 → 0x816` (aqui o `0x896` tem caso nativo próprio, `lower_to_maxwell.h:2626`);
   `guarded_lea`/`guarded_add`/`guarded_add_no_carry` e a saída de predicado do `ULOP3` (a troca UPn→P6 e o
   `uniform_predicate_bank` daqui já cobrem essas formas pelo mecanismo próprio; o código do Eglantine usa outro esquema
@@ -354,8 +357,8 @@ todo shader uniforme. A origem está citada nos dois commits.
   `0x4a4` de uma cópia); nenhuma passada de nenhum dos 297 casos precisou de segunda rodada.
 
 **Passo 3, testes e mutações (nuvem):**
-- Palavras do log provadas no IR: as três `0x4a4` (`040e74a4`/`040474a4`, 3 formas × 36 pares de valores, produto e soma
-  com volta de 32 bits, destino = somando incluído) e a `98ce7810` (R206 = R152 + 0x20 ao lado de UR28 = UR4*5). Guarda de
+- Palavras do log provadas no IR: as três `0x4a4` (`040e74a4`/`040474a4`, 3 formas × 36 pares de valores, `UR_d = UR_a * UR_c + imm`
+  com volta de 32 bits, destino = multiplicador incluído; corrigido em O0.7) e a `98ce7810` (R206 = R152 + 0x20 ao lado de UR28 = UR4*5). Guarda de
   `0x4a4` para os 7 UPn e a negação (estrutural: o avaliador escalar ignora predicados, como nos outros testes de guarda
   uniforme). Fronteira da reserva por uniforme estendido (UR16, 21, 22, 23, 24, 28, 31, 32, 48) com e sem spills. O teste
   `Native partial gathers respect the extended uniform shadow boundary` fixava R168 para um programa que só nomeia UR62;
