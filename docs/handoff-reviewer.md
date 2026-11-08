@@ -5,9 +5,27 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisão do rascunho 7.5.1 sobre `cf79fcb`; parecer em `4f99695`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisão do rascunho A3/A4 seção 13 sobre `f4672da`; parecer em `d8c184b`.
 
 ## 1. Estado
+
+- **A3/A4 seção 13 revisto, contrato/rodada única: ajustar antes do fechamento.** Parecer em
+  `gpu-produced-data-plan.md` **13.12**, `d8c184b`; rascunho 13.1–13.11 (`44b3cf7`).
+  **[B1]** observar payload NI no ring não cobre todos os consumidores do split 2: FrontCallMultiMethod
+  pode consumir parâmetros na frente sem NI original no ring, ou ler o span antes da cópia posterior.
+  Fechar evidência por rota real ou indisponibilidade explícita, sem outra releitura nem mudar execução.
+  Teste precisa alcançar FrontRunsMacros reais e a mudança do span entre os consumidores.
+- **Respostas 13.11 / [D]:** corte limitado e captura síncrona aceitos como diagnóstico histórico;
+  submit/queries perturbados explicitamente. Mapa por MemoryManager compartilhado entre views,
+  identidade válida também até a comparação, pin por alocação e quarentena contando como ocupação.
+  Não achei mutador público adicional de tabelas nem liberação que exija outro mecanismo no recorte.
+  Composite condicional e AMG/dependência limitados aceitos, sem promessa de exatidão/saúde do guest.
+  Fechar bytes pinados/metadados por canal, custo desligado de GC/DeleteBuffer e alcance cooperativo
+  dos 250 ms inclusive sem split. Nenhuma implementação liberada pelo rascunho/parecer.
+- **Verificação A3/A4:** só leitura. Suspeita de desvio FrontRunsMacros motivou aprofundar as rotas NI;
+  B1 tem arquivo:linha em 13.12. Sem harness/mutante/sonda/build/MSVC/jogo/A/B ou consulta externa.
+  Linha append-only no validation-log; diff check limpo. Próximo é fechamento pelo planejador conforme
+  AGENTS 2, retorno antes de codar só pelos gatilhos de delta, sem segunda rodada geral.
 
 - **7.5.1 revisto, classe contrato/rodada única: ajustar antes do fechamento.** Parecer em
   `gpu-contract-inventory.md` **7.5.2**, `4f99695`. Direção reset de submissão → pausa aceita,
@@ -100,7 +118,9 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` **7.5, 7.5.1–7.5.2**;
+`AGENTS.md`; este handoff; `gpu-produced-data-plan.md` **13.1–13.12** para o fechamento A3/A4;
+`gpu-contract-inventory.md` **7.8.3–7.8.4** (limite de Composite já aceito).
+7.5, se voltar a ser a tarefa: `gpu-contract-inventory.md` **7.5, 7.5.1–7.5.2**;
 `architecture-plan.md` 2.2 (extensões declaram dono, esperas, recursos, custo e teste).
 T1, se voltar a ser a tarefa: `test-suite-health.md` T1.4–T1.6 (fechamento, relato e parecer), T1.8/T1.9 (Windows);
 T1.3 apenas para origem dos achados e limites das entregas T1 anteriores;
@@ -113,11 +133,11 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-Codador: investigar Q1–Q4 e B1/B2 de 7.5.2 antes do fechamento; devolver fatos por arquivo:linha,
-limites, alternativas necessárias e hipóteses restantes. Sem implementação de produção pelo rascunho.
-Planejador: conferir e fechar o contrato com a investigação; retorno ao revisor só pelos gatilhos de
-AGENTS 2. Revisão de 7.5.1 encerrada em rodada única, sem segunda rodada geral do mesmo desenho.
-Windows/diagnóstico/A/B são validações da futura implementação, não rodadas pedidas agora.
+Planejador: conferir B1 e cada [D] de 13.12 e fechar A3/A4; incorporar ou descartar com evidência.
+Não implementar pelo rascunho. Se contestar B1 ou introduzir mecanismo/dono/thread/contrato/escopo
+não revisto, voltar só o delta antes de codar; fora disso, próxima revisão é do diff implementado.
+Em paralelo permanece a investigação 7.5.2: codador responde Q1–Q4/B1/B2 antes de seu fechamento,
+sem trocar reset por pausa pelo rascunho. Não misturar os escopos nem depender de terminar A3/A4.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
