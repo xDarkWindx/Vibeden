@@ -5,9 +5,25 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após revisão dos deltas T1-B1/G3 sobre `18849a3`; parecer em `e574c9e`.
+- Papel: revisor. Atualizado em 2026-11-08 após revisão do rascunho 7.5.1 sobre `cf79fcb`; parecer em `4f99695`.
 
 ## 1. Estado
+
+- **7.5.1 revisto, classe contrato/rodada única: ajustar antes do fechamento.** Parecer em
+  `gpu-contract-inventory.md` **7.5.2**, `4f99695`. Direção reset de submissão → pausa aceita,
+  mecanismo ainda não fechado. **[B1]** soma multibanco/ordem após reciclagem, scan de 2048 e recursos
+  da query longa; **[B2]** checkpoints, cauda posterior ao report e carry CPU/GPU, inclusive ramo
+  Qualcomm/ARM/Turnip. Ambos juntos no parecer, com arquivo:linha e contraexemplos por leitura.
+- **Q1–Q4 podem mudar o mecanismo: codador investiga antes do fechamento**, sem implementar a troca
+  pelo rascunho nem depender de terminar A3/A4. Q1/Q2 têm lacunas concretas na contabilidade; Q3 pode
+  exigir outra retenção/fronteira de consumo (sem UAF constatado); Q4 pula scan/replicação/amend/abandono.
+  Planejador confere a investigação e fecha conforme AGENTS 2; retorno antes de codar só nos gatilhos.
+  **[D]** manter dono/ordem de Pop e callbacks, precisão por nível, teste usado pela produção e oráculo
+  de valor no Windows; diagnóstico só de cruzamentos/visual não demonstra soma. Limites e interferência
+  do diagnóstico declarados em 7.5.2.
+- **Verificação desta rodada: só leitura**, por pedido do usuário. Sem compilação, harness, sonda,
+  mutantes, jogo, MSVC ou A/B; streamer Vulkan não compila na nuvem. Diff check limpo, só docs.
+  Linha append-only em `history/validation-log.md`.
 
 - **Deltas T1-B1/G3 aprovados, sem [B] novo:** `cae1b51`, `99cfb8e`, `b194d47`, relato `18849a3`.
   Parecer `test-suite-health.md` **T1.6**, `e574c9e`; fechamento **T1.4** (`21c1f7b`).
@@ -15,17 +31,18 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
   **G3-B1/B2 encerrados:** descriptor local, mesmas transições, sem poda, teto de entradas com erro antes
   de criar/ler/liberar a requisição recusada; posse existente mantida. Os bloqueantes anteriores e o
   rascunho substituído permanecem em T1.3/T1.2, não são pendências atuais de código.
-- **[D] vigentes em T1.6:** wrapper do build preliminar em ir_mutants sai 1, embora declare erro 2;
-  erro continua explícito/recusado, sem resultado válido. Uniformizar o status e comentário antigo.
+- **[D] de T1.6:** wrapper preliminar saía 1 em erro; correção posterior registrada como `02abcbc`
+  no validation-log (não reavaliada nesta rodada, restrita a 7.5).
   Recusa de QMD encadeado não desfaz efeitos dos anteriores; teste/relato explicitam o escopo.
   32 MiB MSVC é estimativa, não limite de bytes comprovado; a sonda diferencial é só relatada.
   Ligação IR continua parcial; SIGSEGV/UDP seguem com os limites já registrados em T1.3.
 - **Verificação:** O2 superficial do arquivo puro native_semaphore: **12 casos/8865 asserções**, sem
   avisos; quatro padrões únicos. Sonda isolada confirmou status 1 do wrapper quando o build retorna 2.
   Sem repetir IR completo, mutantes/sanitizers/diferencial; kepler_compute.cpp só lido.
-  **Windows pendente / marco não vencido:** build, `tests.exe "~[.]"` (só três shouldfail, história longa
-  agora deve passar), UDP explícito e A/B FE contra **21c1f7b**, estatística ligada, sem history limit.
-  G3-B3 foi incorporado ao plano; execução do gate ainda falta. Registro append-only no validation-log.
+  Na revisão T1.6 pendiam Windows/A/B; registros posteriores no validation-log apontam T1.8/T1.9:
+  A/B FE alternado contra **21c1f7b**, 0 history limit; suíte 772 casos/769 passam/3 shouldfail,
+  marco avançado pelo planejador. Esses logs/resultados não foram reanalisados nesta tarefa. UDP
+  continua pendência separada. Parecer T1.6 preservado; não reabrir T1/G3 na investigação 7.5.
 
 - **S1 [B1] encerrado:** `29f34a6` aprovado no delta, S1.4 conferido; parecer S1.5 (`dc97953`).
   Só S32 INC/DEC volta a ser rejeitado; U32 e F32 inalterados. Padrões accept-any-type/f32-any-operation
@@ -83,7 +100,9 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `test-suite-health.md` T1.4–T1.6 (fechamento, relato e parecer atual);
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` **7.5, 7.5.1–7.5.2**;
+`architecture-plan.md` 2.2 (extensões declaram dono, esperas, recursos, custo e teste).
+T1, se voltar a ser a tarefa: `test-suite-health.md` T1.4–T1.6 (fechamento, relato e parecer), T1.8/T1.9 (Windows);
 T1.3 apenas para origem dos achados e limites das entregas T1 anteriores;
 `native-shader-gaps.md` S1.5 (parecer B1 e subseção Windows posterior), S1.1 (limites);
 7.8 encerrada por leitura em `gpu-contract-inventory.md` 7.8.4.
@@ -94,11 +113,11 @@ Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-Windows: validar o lote T1/G3 conforme T1.6 e registrar suíte, UDP e A/B FE contra 21c1f7b.
-Não declarar marco vencido antes dos resultados. Planejador acompanha as deixas de T1.6, inclusive
-status do wrapper e estimativa de memória. Sem necessidade de outra rodada de desenho G3.
-Revisão do diff encerrada; retorno só delta novo ou evidência das validações. Não repetir suítes
-sem suspeita concreta. S1 B1 encerrado; S2 e 7.8 mantêm pareceres prévios.
+Codador: investigar Q1–Q4 e B1/B2 de 7.5.2 antes do fechamento; devolver fatos por arquivo:linha,
+limites, alternativas necessárias e hipóteses restantes. Sem implementação de produção pelo rascunho.
+Planejador: conferir e fechar o contrato com a investigação; retorno ao revisor só pelos gatilhos de
+AGENTS 2. Revisão de 7.5.1 encerrada em rodada única, sem segunda rodada geral do mesmo desenho.
+Windows/diagnóstico/A/B são validações da futura implementação, não rodadas pedidas agora.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
