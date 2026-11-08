@@ -44,9 +44,22 @@ public:
         }
     }
 
+    /// WordManager::ApplyCollectedRanges publishes every page-count change through this batch call
+    /// (word_manager.h:297); only NotifyRasterizer uses UpdatePagesCachedCount. A batch is one API call that
+    /// applies each (already coalesced, disjoint) range, like DeviceMemoryManager::UpdatePagesCachedBatch.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta) {
-        // TODO: for now assume fine?
+        if (ranges.empty()) {
+            return;
+        }
+        const size_t calls_before = update_calls;
+        for (const auto& [addr, size] : ranges) {
+            UpdatePagesCachedCount(addr, size, delta);
+        }
+        update_calls = calls_before + 1;
+        ++batch_calls;
     }
+
+    [[nodiscard]] size_t BatchCalls() const noexcept { return batch_calls; }
 
     [[nodiscard]] size_t UpdateCalls() const noexcept { return update_calls; }
     [[nodiscard]] const std::vector<std::tuple<DAddr, u64, int>>& UpdateCallsList() const noexcept { return calls; }
@@ -68,6 +81,7 @@ private:
     ::Common::unordered_map<u64, int> page_table;
     std::vector<std::tuple<DAddr, u64, int>> calls;
     size_t update_calls = 0;
+    size_t batch_calls = 0;
 };
 
 } // Anonymous namespace
@@ -557,25 +571,62 @@ TEST_CASE("MemoryTracker: Cached write downloads") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
-TEST_CASE("MemoryTracker: FlushCachedWrites batching") {
+// A CPU write that is cached (CachedCpuWrite) leaves the rasterizer's page count at once: ChangeRegionState sets the
+// pages Untracked and publishes the -1 through ApplyCollectedRanges (word_manager.h:129-153), one batch per call. The
+// later FlushCachedWrites finds nothing tracked in those pages (CollectChangedRanges selects ~Untracked & cached bits)
+// and publishes nothing. The first version of this case expected one batch at the flush, which no state of this tree
+// produces (word_manager.h and this file arrive together in 1098cea; the case never passed against them).
+TEST_CASE("MemoryTracker: FlushCachedWrites batching", "[video_core]") {
     RasterizerInterface rasterizer;
     std::optional<MemoryTracker> memory_track(rasterizer);
     memory_track->UnmarkRegionAsCpuModified(c, WORD * 2);
+    REQUIRE(rasterizer.Count() == 128);
+    const size_t before = rasterizer.UpdateCalls();
     memory_track->CachedCpuWrite(c + PAGE, PAGE);
     memory_track->CachedCpuWrite(c + PAGE * 2, PAGE);
     memory_track->CachedCpuWrite(c + PAGE * 4, PAGE);
-    REQUIRE(rasterizer.UpdateCalls() == 0);
+    REQUIRE(rasterizer.UpdateCalls() - before == 3);
+    REQUIRE(rasterizer.Count() == 125);
     memory_track->FlushCachedWrites();
-    // Now we expect a single batch call (coalesced ranges) to the device memory manager
-    REQUIRE(rasterizer.UpdateCalls() == 1);
+    REQUIRE(rasterizer.UpdateCalls() - before == 3); // nothing left to publish at the flush
+    REQUIRE(rasterizer.Count() == 125);
     const auto& calls = rasterizer.UpdateCallsList();
-    REQUIRE(std::get<0>(calls[0]) == c + PAGE);
-    REQUIRE(std::get<1>(calls[0]) == PAGE * 3);
+    REQUIRE(calls.size() == 4); // the Unmark above plus the three writes
+    REQUIRE(calls[1] == std::tuple<DAddr, u64, int>{c + PAGE, PAGE, -1});
+    REQUIRE(calls[2] == std::tuple<DAddr, u64, int>{c + PAGE * 2, PAGE, -1});
+    REQUIRE(calls[3] == std::tuple<DAddr, u64, int>{c + PAGE * 4, PAGE, -1});
+}
+
+TEST_CASE("MemoryTracker: tracker updates are one batch of coalesced ranges", "[video_core]") {
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->UnmarkRegionAsCpuModified(c, WORD);
+    memory_track->CachedCpuWrite(c + PAGE, PAGE * 2); // contiguous pages 1-2: a single range
+    memory_track->CachedCpuWrite(c + PAGE * 4, PAGE);
+    REQUIRE(rasterizer.Count() == 61);
+    REQUIRE(rasterizer.UpdateCallsList().at(1) == std::tuple<DAddr, u64, int>{c + PAGE, PAGE * 2, -1});
+    const size_t calls_before = rasterizer.UpdateCallsList().size();
+    const size_t updates_before = rasterizer.UpdateCalls();
+    // Marking the whole word modified releases the pages still tracked: 0, 3 and 5-63, as three ranges in ONE batch.
+    memory_track->MarkRegionAsCpuModified(c, WORD);
+    REQUIRE(rasterizer.UpdateCalls() - updates_before == 1);
+    const auto& calls = rasterizer.UpdateCallsList();
+    REQUIRE(calls.size() - calls_before == 3);
+    REQUIRE(calls[calls_before] == std::tuple<DAddr, u64, int>{c, PAGE, -1});
+    REQUIRE(calls[calls_before + 1] == std::tuple<DAddr, u64, int>{c + PAGE * 3, PAGE, -1});
+    REQUIRE(calls[calls_before + 2] == std::tuple<DAddr, u64, int>{c + PAGE * 5, PAGE * 59, -1});
+    REQUIRE(rasterizer.Count() == 0);
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     Core::DeviceMemory device_memory;
     Tegra::MaxwellDeviceMemoryManager manager(device_memory);
+    // The counter update reads registered_processes[asid] for every range (device_memory_manager.inc:576), a deque
+    // that stays empty until a process registers: indexing it empty crashed this case (SIGSEGV). Production always has
+    // a registered process before it tracks pages. A null process is valid there (the update checks it before using
+    // it) and these pages have no CPU backing, so nothing is marked.
+    const Core::Asid asid = manager.RegisterProcess(nullptr);
+    REQUIRE(asid.id == 0);
     // empty should be a no-op
     std::vector<std::pair<DAddr, size_t>> empty;
     manager.UpdatePagesCachedBatch(empty, 1);
