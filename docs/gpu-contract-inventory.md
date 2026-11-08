@@ -1279,6 +1279,45 @@ Builds `Release` + `Embedded`, `EDEN_BACK_THREAD_STATS=1`, perfil `base`; polít
 - **Conclusão:** 7.7 validado no Windows dentro dos limites acima. Fica aberto: ramo não coerente sem GPU que o use;
   restrição de lifetime (7.7.6/7.7.9) e o item Dono do `Composite`.
 
+### 7.8 Dono do `Composite`: ações de syncpoint podem rodá-lo fora da thread da GPU
+
+**Estado: aberto; passo 1 (diagnóstico) pedido ao codador em 2026-11-08 (planejador). Classe localizada**: só observa,
+não muda dono, ordem nem sincronização. Se a implementação exigir mudar qualquer um deles, vira contrato e para.
+
+**Fatos (verificado, 7.7.7–7.7.9):** `RequestComposite` executa `Composite` direto dentro do `TickWork`
+(`gpu.cpp:402`) ou registra o `executer` como ação de syncpoint (`gpu.cpp:404-418`). A ação roda em quem a registra
+(dentro do `TickWork`) ou em quem incrementa o syncpoint, sob o guard (`host1x/syncpoint_manager.cpp:10-33,73-90`).
+O `TickWork` roda na `GPUBack` com split (`gpu_thread.cpp:82`, via `Defer`) e na `GPU` sem split (`gpu_thread.cpp:109`).
+Incrementos fora dessas threads: `cdma_pusher.cpp:111`, `host1x/sync_manager.cpp:43`, `native_video_decoder.cpp:129,604`;
+dentro: `fence_manager.h:143`. Fora do dono, `Composite`/`TickFrame` concorrem com o pool de staging (sem trava), a VMA,
+o scheduler e o present (7.7.8). Não se sabe se FE, Bananza ou Pokopia passam por esse caminho.
+
+**Passo 1, pedido (o que o codador implementa):**
+1. **Dono:** o `TickWork` grava o id da thread que o executa (atômico, `release`) no início. É a definição de dono deste
+   diagnóstico: a thread que roda as operações de sincronização e o rasterizador.
+2. **Verificação:** um envoltório único em `gpu.cpp`, usado nas duas chamadas de `renderer->Composite` (`:402` e
+   `:414`), compara o id atual com o dono (`acquire`). Divergência: incrementa um contador e, na primeira vez da sessão,
+   emite um `LOG_WARNING` com o caminho (`direto` ou `ação de syncpoint`), o syncpoint e o valor da fence quando houver,
+   e os dois ids. Dono ainda não gravado (nenhum `TickWork` ainda) conta à parte e também avisa uma vez, sem fingir
+   que bateu. Vale para todos os backends, porque fica antes do renderer.
+3. **Sempre ligado**, por ser detecção de estado inválido (AGENTS 5.1), não instrumentação: o custo é uma leitura atômica
+   e uma comparação por `Composite` (dezenas por segundo), fora do caminho de draw; declarar no relato. O contador sai
+   no relatório do BackStats, só com estatística ligada (`Composite off-owner: N`), e numa linha de resumo ao fim da
+   sessão se for maior que zero.
+4. **Lógica pura testável:** a regra (gravar dono, comparar, primeira divergência, dono ausente) num cabeçalho sem
+   Vulkan, testado no harness do FrameStats com threads reais: mesma thread não conta; outra thread conta e avisa uma
+   vez; dono ausente conta à parte; troca de dono (split ligado/desligado) passa a valer no próximo `TickWork`.
+   Mutações: sem comparação, aviso a cada vez, dono ausente tratado como igual. Executor comum
+   (`tools/common/catch2_executor.py`).
+
+**Limites declarados:** a troca de split durante o jogo muda o dono só no próximo `TickWork`; um `Composite` nessa
+janela pode contar como divergente (falso positivo possível, raro; o aviso diz o caminho). O diagnóstico não prova
+ausência: só cobre as cenas jogadas. Não usa nome de jogo.
+
+**Validação no Windows:** FE, Bananza (inclusive uma cena com vídeo, se houver) e Pokopia com estatística ligada;
+procurar o aviso e o contador. Com zero em tudo, o item fica como hipótese com caminho existente e evidência negativa
+nas cenas medidas; com divergência, o conserto do dono vira desenho de contrato (rodada única), antes do A3.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
