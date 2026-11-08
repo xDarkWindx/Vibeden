@@ -74,6 +74,12 @@ padrão (4).
   por hábito. A/B só com chance real de custo (caminho quente, padrão novo, trabalho a mais por draw ou por quadro);
   custo declarado desprezível e fora do caminho quente vai na próxima medição que já for acontecer. Doc, ferramenta e
   teste não pedem jogo.
+- **Histórico para voltar atrás:** testar menos exige saber depois o que rodou em cada commit.
+  - Cada entrega e cada rodada no Windows acrescentam uma linha em `docs/history/validation-log.md` (só se acrescenta,
+    nunca se reescreve): commit, item, o que rodou (harness e contagem, jogo, A/B), **o que não rodou e por quê**, e
+    onde está o detalhe (seção do doc, nome do zip de logs).
+  - Commits pequenos, cada um compilável e com um efeito só, para que `git bisect` aponte um culpado.
+  - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro.
 
 ## 3. Repositório
 

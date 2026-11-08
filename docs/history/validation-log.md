@@ -1,0 +1,14 @@
+# Registro de validação
+
+Uma linha por entrega ou rodada no Windows, só acrescentada (`AGENTS.md` 2, "Quando testar"). Serve para voltar atrás:
+saber o que rodou em cada commit e, principalmente, o que não rodou. Detalhes ficam na seção citada.
+
+Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; detalhe.
+
+| Data | Commit(s) | Item | Quem | Rodou | Não rodou (motivo) | Detalhe |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-08 | `37ef65a` `33528b6` | 7.7 descritor imutável | codador | FrameStats O2/TSan/ASan+UBSan 45 casos/4390 asserções cada; 7 mutações derrubadas | Vulkan, templates e `back_thread_stats.cpp` (não compilam na nuvem) | `gpu-contract-inventory.md` 7.7.6 |
+| 2026-11-08 | `37ef65a`..`3d11fe6` | 7.7 revisão do diff | revisor | FrameStats 3 builds 45/4390; mutantes controle 0/12, 7 derrubadas; sondagem do executor com `throw` (achou B2) | jogo, MSVC (fora da nuvem) | 7.7.7 |
+| 2026-11-08 | `03a8162` | 7.7 B2, executor comum | codador | controles do executor 10/10; controle 0/12; 7 mutações; L4 `mutants.sh` 35/35, 182 | produção não mudou: sem jogo | 7.7.10, `history/coder-lot3-validation.md` |
+| 2026-11-08 | `3165974` (Main), `2028d03` (Pai: `a625ee8^` + A2.1) | 7.7 Windows | usuário/planejador | build MSVC; `tests.exe [invalidate]` 9/4044; FE Main/Pai/Main; Pokopia Pai/Main/Pai; linhas de log do staging | ramo não coerente (RTX é coerente); Bananza (não passa por caminho diferente); custo da A2.1 desligada (sem A/B próprio) | 7.7.11; zip `vibeden-logs-20261107-232922` |
+| 2026-11-08 | `aecc2f0` | marco 7.7: `main` avançado | planejador | — | — | `handoff-planner.md` 3 |
