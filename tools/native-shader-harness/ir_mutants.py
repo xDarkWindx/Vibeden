@@ -20,7 +20,7 @@ HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
         "Native mip count*,Native uniform wide immediate*,Native uniform immediate*,"
-        "Native extended uniform reserve*,Native partial gathers*,Native extended integer comparison accumulates*,Native float to integer conversion applies*")
+        "Native extended uniform reserve*,Native partial gathers*,Native extended integer comparison*,Native float to integer conversion applies*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -71,6 +71,8 @@ MUTATIONS = {
     "f2i-negate-swapped": ("materialize(0, source, 252, absolute, negate);", "materialize(0, source, 252, negate, absolute);"),
     # S9.1 family 2: any source-word bit is accepted.
     "f2i-modifier-mask-open": ("0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))", "0x0U"),
+    # S9.1 family 1: the PSETP that folds the result ignores the instruction's execution guard.
+    "isetp-ex-psetp-unguarded": ("emit(0x5090000000000000ULL | predicate | destination_b | (u64{destination} << 3) |", "emit(0x5090000000070000ULL | destination_b | (u64{destination} << 3) |"),
 }
 
 if __name__ == "__main__":

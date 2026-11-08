@@ -3155,7 +3155,8 @@ TEST_CASE("Native extended equality comparisons retain the low-word predicate", 
             REQUIRE(machine.regs[1] == static_cast<u32>(a >> 32));
         }
     auto invalid = input;
-    invalid[1].words[2] ^= 1U << 23;
+    // Bit 23 (the accumulator predicate) is a supported form since S9 family 1; combine = 3 is still refused.
+    invalid[1].words[2] ^= 0xc00U;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
 }
 
@@ -7855,7 +7856,8 @@ TEST_CASE("Native ordered extended comparisons retain execution guards", "[nativ
         REQUIRE(predicate.index == (execution & 7));
         REQUIRE(predicate.negated == ((execution & 8) != 0));
     }
-    for (u32 field : {0x200U, 0x400U, 0x800000U}) {
+    // 0x400 (combine) and 0x800000 (accumulator) are supported forms since S9 family 1; combine = 3 is still refused.
+    for (u32 field : {0x200U, 0xc00U}) {
         auto invalid = input;
         invalid[0].words[2] ^= field;
         REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
@@ -10537,8 +10539,10 @@ TEST_CASE("Native extended integer comparison accumulates into its destinations"
                                 (accumulate == 7 ? true : before[accumulate & 7]);
                 const auto fold = [&](bool x) { return combine == 0 ? (x && pc) : combine == 1 ? (x || pc) : (x != pc); };
                 auto expected = before;
-                expected[destination] = fold(extended);
-                if (destination_b != 7) expected[destination_b] = fold(!extended);
+                {
+                    expected[destination] = fold(extended);
+                    if (destination_b != 7) expected[destination_b] = fold(!extended);
+                }
                 machine.Execute(block);
                 INFO("compare=" << compare << " combine=" << combine << " signed=" << is_signed << " acc=" << accumulate
                      << " second=" << second << " low=" << low << " a=" << a << " b=" << hi_b << " preds=" << mask);
@@ -10626,4 +10630,37 @@ TEST_CASE("Native float arithmetic and attribute loads shadow registers above th
     }
     (void)destination;
     for (u32 reg = 0; reg < 200; ++reg) REQUIRE(machine.regs[reg] == before[reg]);
+}
+
+
+// S9 family 1: the compare sequence keeps the instruction's execution guard (the save/restore around it is unconditional by
+// design, the compares and the PSETP are not). A false guard leaves every predicate as it was.
+TEST_CASE("Native extended integer comparison accumulation retains its execution guard", "[native-shader]") {
+    const u32 guard = GENERATE(3U, 11U, 7U); // P3, !P3, PT
+    const u32 combine = GENERATE(0U, 2U);
+    const bool second = GENERATE(false, true);
+    const std::array<Native, 2> input{{
+        {{0x0100020cU | (guard << 12), 2,
+          0x100U | (5U << 12) | (combine << 10) | ((second ? 2U : 7U) << 20) | (1U << 23), 0}}, VertexTransform.back()}};
+    for (u32 mask = 0; mask < 128; ++mask)
+        for (const u32 hi_a : {0U, 7U})
+            for (const u32 hi_b : {0U, 7U}) {
+                ScalarNativeMachine machine;
+                machine.regs[1] = hi_a;
+                machine.regs[2] = hi_b;
+                for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (mask >> p) & 1;
+                const auto before = machine.predicates;
+                const bool value = guard == 7 ? true : (guard & 8) ? !before[guard & 7] : before[guard & 7];
+                const bool extended = hi_a != hi_b || before[0]; // NE.EX with the low predicate P0 (bits 68-71 = 0)
+                const bool pc = before[1];
+                const auto fold = [&](bool x) { return combine == 0 ? (x && pc) : (x != pc); };
+                auto expected = before;
+                if (value) {
+                    expected[0] = fold(extended);
+                    if (second) expected[2] = fold(!extended);
+                }
+                ExecutePredicatedScalarNative(input, machine);
+                INFO("guard=" << guard << " combine=" << combine << " second=" << second << " preds=" << mask);
+                REQUIRE(machine.predicates == expected);
+            }
 }
