@@ -813,3 +813,24 @@ para `0x296ca…` entre sessões; os offsets são os mesmos.
   (`[merge-call-noinc-skip]`, `lower_to_maxwell.h:3438-3456`). Forma coerente, mas é o primeiro laço com escrita global
   desses programas que roda: candidato a examinar junto com o cálculo de endereço das `STG`.
 - **Não feito (fica para o S7 do codador):** execução no IR. A sessão do planejador não compila código de fork.
+
+### O0.13.2 Só no vídeo: o lado da entrada (usuário e planejador, 2026-11-08)
+
+**Observação do usuário:** a metade preta aparece só nas cenas de vídeo (a tela de título é um vídeo). Junto com O0.8 (os
+mesmos programas `0x296c…` na abertura), os três programas são do **caminho de vídeo do jogo**.
+
+**Verificado:** com pool NV12 o serviço grava os planos como decodificados, em layout **pitch-linear**, e "a conversão de cor
+fica com o jogo" (`native_video_decoder.cpp:541-558`); o descritor NV12 devolvido ao jogo (`:1394-1403`) dá offset, pitch e
+offset de croma nesse layout. Os pools BGRA (código 5) são gravados **block-linear** e o descritor diz pitch-linear (comentário em
+`:1378-1386`). Nenhuma linha de log diz qual tipo de pool o Ocarina cria (só a de descritor BGRA, uma vez).
+Também verificado: a gravação NV12 chama `InvalidateRegion` **antes** do `WriteBlock` (`:556-557`).
+
+**Hipóteses do lado da entrada (nenhuma testada), para o S7 conferir junto com a tradução:**
+- **E1 layout:** os shaders leem o pool (LDG/TLD) com um layout diferente do que gravamos (pitch, alinhamento da linha, offset do
+  croma, block-linear). `0x3c00` = 15.360 = 30 GOBs × 512 B, uma linha de GOBs de uma superfície de 1920 B de largura, ou 8 linhas
+  de 1920 B; os dois casos combinam com endereço de imagem.
+- **E2 coerência:** o GPU usa dado velho do pool porque a invalidação vem antes da gravação da CPU (`:556-557`), ou porque a escrita
+  do serviço não chega ao cache de buffer que o dispatch lê. Contrato de coerência (`gpu-contract-inventory.md`), não do tradutor.
+- **E3 tradução** (O0.13.1): o laço com `STG` e a saída por `CALL.REL.NOINC`.
+O ponto de partida do S7 passa a ser **o que esses programas leem e escrevem** (endereços de LDG/TLD/STG em função dos uniformes e
+do descritor), não só as instruções depois do ponto antigo.
