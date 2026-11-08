@@ -421,6 +421,22 @@ não o emulador), `tests.exe "[nx2-audio]"`, Ocarina com Service_Audio, FE/Banan
 encerrar emulação com IPC/timer/sink reais; não alegada segurança de teardown concorrente pela simulação. Sem jogo/A-B
 na nuvem; gates anteriores mantidos. B2 do runner tratado separadamente abaixo.
 
+### O1c.3 Delta do B2: executor das 20 mutações (codador, 2026-11-08)
+
+Base `0f074c7`, código/testes `6f6c25b`; revisar só B2 da seção 1 da fila e este delta. `mutants.sh` agora delega
+para `mutants.py` → `tools/common/header_mutants.py` → `tools/common/catch2_executor.py`: XML, calibração do protocolo,
+CHECK/REQUIRE como único kill, recusa de crash/exceção/seleção vazia/build falho/resultado desconhecido e controle
+sem mutação obrigatório. Nenhuma implementação alternativa de classificação; executor comum intacto.
+
+**Nuvem final:** **20/20** mutações compiladas e derrubadas por asserção, **21** combinações, controle **0/13**,
+executor **10/10** (42/42); compilador falho e mutação desconhecida retornam 2 sem conclusão, enumeração vazia/falha
+recusadas. Os 20 substitutos originais foram rodados; para a evidência final, um mutante de não finitos foi tornado
+definido (0.5 em vez de converter NaN), o teste mono ganhou sample sentinela e o bloco de nome longo é pré-preenchido.
+Os 20 foram então reexecutados. Casos exatos que derrubaram cada um, ajustes e controles em
+`history/coder-o1c-b2-mutants.md`. Harness final: ring **13/56 ×6** e lifecycle **2/106 ×6**, O2/ASan+UBSan,
+`detect_leaks=0`, saída 0. Sem mutante com sanitizer, vazamento, MSVC, jogo ou A/B: ferramenta/teste; gates do O1c.2
+mantidos. Os 20 kills antigos de O1c.1 não são usados como evidência de classificação; esta rodada os substitui.
+
 ## O0.3 Terceira rodada, com o O1c (usuário roda, planejador analisa; 2026-11-08)
 
 Build `7c6b6b5` (O1c); log avulso. **O Ocarina roda**: depois do carregamento (o primeiro relatório tem uma espera de
