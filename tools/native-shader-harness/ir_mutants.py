@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for the T1/G2 native-shader cases (docs/test-suite-health.md) on the shared executor
+(tools/common/header_mutants.py): lower_to_maxwell.h is mutated, native_shader.cpp is built whole against the objects
+that tools/native-shader-harness/ir_suite.sh builds, and each selected case runs alone. Only a normal CHECK/REQUIRE
+failure kills a mutant; anything else is exit 2. Run ir_suite.sh once first (it builds the objects)."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+TMP = Path(os.environ.get("TMPDIR", "/tmp"))
+IR = Path(os.environ.get("NATIVE_IR_OUT", TMP / "native-ir"))
+OUT = Path(os.environ.get("NATIVE_IR_MUTANTS_OUT", TMP / "native-ir-mutants"))
+HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+# The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
+SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
+        "Native mip count*")
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # A bare WARPSYNC keeps a memory barrier instead of the NOP.
+    "bare-warpsync-barrier": ("if (reached) return fail(index, \"native warp synchronization mode\");\n                emit(0x50b0000000000f00ULL | predicate);", "if (reached) return fail(index, \"native warp synchronization mode\");\n                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));"),
+    # A WARPSYNC that a branch reaches is accepted as bare.
+    "reached-warpsync-accepted": ("if (reached) return fail(index, \"native warp synchronization mode\");", "(void)reached;"),
+    # The RZ vector store emits one component only.
+    "ast-rz-one-component": ("for (u32 component = 0; component < components; ++component) {\n                    emit(0xeff0000000000000ULL", "for (u32 component = 0; component < 1; ++component) {\n                    emit(0xeff0000000000000ULL"),
+    # The RZ scalar stores all go to the first attribute.
+    "ast-rz-same-address": ("(u64{address + component * 4} << 20) | (u64{vertex} << 39));\n                }\n                break;", "(u64{address} << 20) | (u64{vertex} << 39));\n                }\n                break;"),
+    # The reduction operation field is dropped (every operation becomes ADD).
+    "red-op-dropped": ("(u64{red_type} << 20) | (u64{red_operation} << 23)", "(u64{red_type} << 20)"),
+    # The mip-count copy reads the wrong scratch register.
+    "txq-copy-wrong-scratch": ("(u64{15} << 39) | (u64{250 + i} << 20));\n            }\n            break;\n        }\n        case 0xb69:", "(u64{15} << 39) | (u64{251 + i} << 20));\n            }\n            break;\n        }\n        case 0xb69:"),
+    # A backward branch lands one instruction late, so the loop that re-enters its reconvergence opener enters the
+    # instruction after it instead (the loop-back branch itself is unconditional by design: its guard moved to the BREAK).
+    "backward-branch-late": ("relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});\n            emit(opcode == 0x947 ?", "relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16 + (target < s64{index} * 16 ? 1 : 0)});\n            emit(opcode == 0x947 ?"),
+}
+
+if __name__ == "__main__":
+    objects = sorted(str(p) for p in (IR / "obj").glob("*.o"))
+    if not objects:
+        sys.exit("no objects: run tools/native-shader-harness/ir_suite.sh first")
+    sys.exit(header_mutants.main(
+        ROOT, ROOT / "src" / HEADER_REL, HEADER_REL, ROOT / "src/tests/video_core/native_shader.cpp", SPEC, MUTATIONS,
+        OUT, "native-shader IR mutants", sys.argv[1:], warnings=["-w", "-DFMT_HEADER_ONLY"],
+        extra_includes=[IR / "fmtinc", IR / "spvinc"], compile_args=["-O0", "-g0"],
+        link_args=[*objects, "-Wl,--unresolved-symbols=ignore-all"]))

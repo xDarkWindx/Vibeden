@@ -560,6 +560,7 @@ struct ScalarNativeMachine {
             case IR::Opcode::LoadSharedU32: result = shared.at(arg(0)); break;
             case IR::Opcode::GlobalAtomicIAdd32: result = global.at(arg(0)); global[arg(0)] += static_cast<u32>(arg(1)); break;
             case IR::Opcode::GlobalAtomicUMax32: result = global.at(arg(0)); global[arg(0)] = std::max(global[arg(0)], static_cast<u32>(arg(1))); break;
+            case IR::Opcode::GlobalAtomicUMin32: result = global.at(arg(0)); global[arg(0)] = std::min(global[arg(0)], static_cast<u32>(arg(1))); break;
             case IR::Opcode::SharedAtomicUMin32: result = shared.at(arg(0)); shared[arg(0)] = std::min(shared[arg(0)], static_cast<u32>(arg(1))); break;
             case IR::Opcode::SharedAtomicUMax32: result = shared.at(arg(0)); shared[arg(0)] = std::max(shared[arg(0)], static_cast<u32>(arg(1))); break;
             case IR::Opcode::SharedAtomicOr32: result = shared.at(arg(0)); shared[arg(0)] |= static_cast<u32>(arg(1)); break;
@@ -1653,8 +1654,43 @@ TEST_CASE("Native scalar attribute stores accept the zero register without wrapp
     }
     REQUIRE(stores == 1);
     REQUIRE(EvaluateVertex(block, {8.0f, 9.0f}, {}) == std::array<float, 2>{0.0f, 0.0f});
+    // Bits 74-75 select 2 or 4 components. Maxwell would increment the source register of a vector store and wrap RZ,
+    // so the lowering ([merge-ast-rz]) emits one scalar RZ store per component. Each must reach its own attribute with
+    // the value zero, in order; a single store would silently drop the other components.
+    for (const u32 components : {2U, 4U}) {
+        auto wide = input;
+        wide[0].words[2] |= (components - 1) << 10;
+        const auto wide_lowered = Shader::Ampere::LowerToMaxwell(wide);
+        REQUIRE(wide_lowered);
+        Shader::ObjectPool<IR::Inst> wide_pool;
+        IR::Block wide_block{wide_pool};
+        Shader::Maxwell::TranslatorVisitor wide_visitor{env, wide_block};
+        u32 translated = 0;
+        for (const u64 word : wide_lowered.instructions) {
+            if (Shader::Maxwell::Decode(word) != Shader::Maxwell::Opcode::AST) continue;
+            wide_visitor.AST(word);
+            ++translated;
+        }
+        REQUIRE(translated == components);
+        u32 component = 0;
+        for (const auto& instruction : wide_block.Instructions()) {
+            if (instruction.GetOpcode() != IR::Opcode::SetAttribute) continue;
+            REQUIRE(instruction.Arg(0).Attribute() == static_cast<IR::Attribute>(static_cast<u32>(IR::Attribute::PositionX) + component));
+            // The stored value is the zero register: an unchanged read of RZ, never a neighbouring register.
+            const IR::Value stored = instruction.Arg(1);
+            REQUIRE(!stored.IsImmediate());
+            const IR::Inst* source = stored.InstRecursive();
+            INFO("opcode " << IR::NameOf(source->GetOpcode()));
+            if (source->GetOpcode() == IR::Opcode::BitCastF32U32) source = source->Arg(0).InstRecursive();
+            REQUIRE(source->GetOpcode() == IR::Opcode::GetRegister);
+            REQUIRE(source->Arg(0).Reg() == IR::Reg::RZ);
+            ++component;
+        }
+        REQUIRE(component == components);
+    }
+    // Indexed/patch access (bits 76-79) stays rejected.
     auto broken = input;
-    broken[0].words[2] |= 1U << 10;
+    broken[0].words[2] |= 1U << 12;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
 }
 
@@ -2026,9 +2062,31 @@ TEST_CASE("Native full warp synchronization retains ordering after reconvergence
     auto broken = input;
     broken[2].words[1] = 1;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    // [merge-warpsync-bare]: with the reconvergence target moved past the WARPSYNC, nothing reaches it (the SYNC jumps
+    // over it). It has nothing to join, lanes are emulated together, so it lowers to a NOP that adds no barrier; the
+    // opener still lowers to SSY and the closer to SYNC.
     broken = input;
     broken[0].words[1] = 32;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    const auto bare = Shader::Ampere::LowerToMaxwell(broken);
+    REQUIRE(bare);
+    REQUIRE(bare.instructions.size() == 4);
+    REQUIRE(Shader::Maxwell::Decode(bare.instructions[0]) == Shader::Maxwell::Opcode::SSY);
+    REQUIRE(Shader::Maxwell::Decode(bare.instructions[1]) == Shader::Maxwell::Opcode::SYNC);
+    REQUIRE(Shader::Maxwell::Decode(bare.instructions.at(bare.source_instruction_offsets[2])) == Shader::Maxwell::Opcode::NOP);
+    Shader::ObjectPool<IR::Inst> bare_pool;
+    IR::Block bare_block{bare_pool};
+    EmptyEnvironment bare_env;
+    Shader::Maxwell::TranslatorVisitor bare_visitor{bare_env, bare_block};
+    bare_visitor.NOP(bare.instructions.at(bare.source_instruction_offsets[2]));
+    REQUIRE(bare_block.Instructions().empty());
+    // A WARPSYNC that a branch does reach is not bare: the lowering still rejects it.
+    const std::array<Native, 4> reached{{
+        {{0x7947, 16, 0x03800000, 0}},
+        {{0x7948, 0xffffffff, 0x03800000, 0}},
+        {{0x7948, 0xffffffff, 0x03800000, 0}},
+        VertexTransform.back(),
+    }};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(reached));
     broken = input;
     broken[1].words[0] = 0x7947;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
@@ -3240,7 +3298,8 @@ TEST_CASE("Native predicated loop exits retain cleanup and the active reconverge
         {{0x00057202, 1, 0xf00, 0}},
         {{0x27941, 0, 0x03800000, 0}}, VertexTransform.back(),
     }};
-    if (GENERATE(false, true)) {
+    const bool arithmetic = GENERATE(false, true);
+    if (arithmetic) {
         input[4] = Native{{0x05057220, 6, 0x00410000, 0}};
         input[6] = Native{{0x05057223, 6, 0x00010007, 0}};
     }
@@ -3249,12 +3308,40 @@ TEST_CASE("Native predicated loop exits retain cleanup and the active reconverge
     auto invalid = input;
     invalid[5].words[1] = 0xffffffe0;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // The loop-back branch may also re-enter the reconvergence opener itself (relative -0x40 from instruction 3 reaches
+    // instruction 0); that form is no longer a rejection, see "Native predicated loop may re-enter its reconvergence
+    // opener" below, which proves it on the Flow CFG.
+    // A loop-back target before the start of the program is still rejected ("native branch destination alignment").
     invalid = input;
-    invalid[3].words[1] = 0xffffffc0;
+    invalid[3].words[1] = 0xffffff00;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // Swapping the cleanup's MOV R5,R0 (0x202) for the immediate form (0x802) is a different, valid instruction: it
+    // lowers to MOV32I R5 with the word-1 immediate, and the IR must write exactly that constant into R5. The
+    // arithmetic generation keeps modifier bits in word 2 that the immediate form rejects.
     invalid = input;
     invalid[4].words[0] = 0x00057802;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    if (arithmetic) {
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    } else {
+        const auto immediate = Shader::Ampere::LowerToMaxwell(invalid);
+        REQUIRE(immediate);
+        const u64 word = immediate.instructions.at(immediate.source_instruction_offsets[4]);
+        REQUIRE(Shader::Maxwell::Decode(word) == Shader::Maxwell::Opcode::MOV32I);
+        Shader::ObjectPool<IR::Inst> immediate_pool;
+        IR::Block immediate_block{immediate_pool};
+        EmptyEnvironment immediate_env;
+        Shader::Maxwell::TranslatorVisitor immediate_visitor{immediate_env, immediate_block};
+        immediate_visitor.MOV32I(word);
+        u32 immediate_writes = 0;
+        for (const auto& inst : immediate_block.Instructions()) {
+            if (inst.GetOpcode() != IR::Opcode::SetRegister) continue;
+            ++immediate_writes;
+            REQUIRE(inst.Arg(0).Reg() == IR::Reg::R5);
+            REQUIRE(inst.Arg(1).IsImmediate());
+            REQUIRE(inst.Arg(1).U32() == input[4].words[1]);
+        }
+        REQUIRE(immediate_writes == 1);
+    }
     std::vector<u64> code(0x50 / 8);
     for (const u64 word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -8931,7 +9018,6 @@ TEST_CASE("Native unsigned global maximum preserves full pointers and all regist
             REQUIRE(machine.predicates == predicates);
         }
     for (const Native invalid : {Native{{0x0700798e, 4, 0x0110e100, 0}},
-                                 Native{{0x0600798e, 4, 0x0090e100, 0}},
                                  Native{{0x0600798e, 4, 0x0110e101, 0}}}) {
         const std::array<Native, 2> rejected{{invalid, VertexTransform.back()}};
         REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(rejected));
@@ -9010,6 +9096,37 @@ TEST_CASE("Native global reduction still rejects types and combinations Maxwell 
     REQUIRE(rejected(kRegister, 0x0010f700)); // bit 76 (next to the type) is not accepted
 }
 // END pure-lowering
+
+// [merge-red-ops]: bits 87-89 pick the reduction operation. The unsigned minimum (0x0090e100) used to be a rejection in
+// the case above; it is accepted on purpose and must reduce like the maximum does, with the full pointer and every
+// register preserved.
+TEST_CASE("Native unsigned global minimum preserves full pointers and all registers", "[native-shader]") {
+    const std::array<Native, 2> input{{{{0x0600798e, 4, 0x0090e100, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 reductions = 0;
+    for (const auto& inst : block.Instructions()) reductions += inst.GetOpcode() == IR::Opcode::GlobalAtomicUMin32;
+    REQUIRE(reductions == 1);
+    for (u32 current : {0U, 1U, 0x7fffffffU, 0x80000000U, 0xffffffffU})
+        for (u32 operand : {0U, 1U, 0x7fffffffU, 0x80000000U, 0xffffffffU}) {
+            ScalarNativeMachine machine;
+            for (u32 i = 0; i < 255; ++i) machine.regs[i] = i * 37 + 1;
+            machine.regs[6] = 0xfffffff0;
+            machine.regs[7] = 0x29;
+            machine.regs[4] = operand;
+            machine.predicates.fill(true);
+            const auto registers = machine.regs;
+            const auto predicates = machine.predicates;
+            machine.global[0x29fffffff0ULL] = current;
+            machine.global[0x29fffffff4ULL] = 0xcafebeef;
+            machine.Execute(block);
+            REQUIRE(machine.global[0x29fffffff0ULL] == std::min(current, operand));
+            REQUIRE(machine.global[0x29fffffff4ULL] == 0xcafebeef);
+            REQUIRE(machine.regs == registers);
+            REQUIRE(machine.predicates == predicates);
+        }
+}
 
 TEST_CASE("Merged uniform forms reserve high banks before preserving guest aliases", "[native-shader]") {
     const Native operation = GENERATE(
@@ -9492,6 +9609,77 @@ TEST_CASE("Native mipmap query encodes signed relative and unsigned absolute fra
 }
 
 
+// The loop-back branch of the predicated-loop-exits program may target the SSY itself instead of the instruction after
+// it. Flow keys blocks by address and keeps the stack of the first visit (control_flow.cpp AddLabel), so every
+// iteration re-establishes the same reconvergence target instead of stacking one more: exactly what re-executing a
+// native BSSY does to its barrier register. The CFG must stay finite, loop, and still close the scope once.
+TEST_CASE("Native predicated loop may re-enter its reconvergence opener", "[native-shader]") {
+    std::array<Native, 11> input{{
+        {{0x27945, 144, 0x03800000, 0}},
+        {{0x00007202, 1, 0xf00, 0}},
+        {{0x8944, 16, 0x03c00000, 0}},
+        {{0x7947, 0xffffffc0, 0x0383ffff, 0}}, // back to instruction 0 (the SSY)
+        {{0x00057202, 0, 0xf00, 0}},
+        {{0x7947, 48, 0x03800000, 0}},
+        {{0x00057202, 1, 0xf00, 0}},
+        {{0x00057202, 1, 0xf00, 0}},
+        {{0x00057202, 1, 0xf00, 0}},
+        {{0x27941, 0, 0x03800000, 0}}, VertexTransform.back(),
+    }};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    std::vector<u64> code(0x50 / 8);
+    for (const u64 word : lowered.instructions) {
+        if ((code.size() * 8) % 32 == 0) code.push_back(0);
+        code.push_back(word);
+    }
+    class LoopEnvironment final : public EmptyEnvironment {
+    public:
+        explicit LoopEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Shader::Stage::VertexB; }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        const std::vector<u64>& code;
+    } env{code};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+    INFO(cfg.Dot());
+    size_t block_count = 0;
+    for (const auto& block : cfg.Functions().front().blocks) { (void)block; ++block_count; }
+    REQUIRE(cfg.Functions().size() == 1);
+    REQUIRE(block_count == 5); // finite: the back edge reuses the opener's block
+    const auto location = [&](u32 index) {
+        const u32 offset = lowered.source_instruction_offsets[index];
+        return Shader::Maxwell::Location{0x50 + offset * 8 + ((offset + 1) / 3) * 8};
+    };
+    for (const u32 loops : {0U, 1U, 3U}) {
+        u32 remaining = loops, opener_visits = 0;
+        bool cleaned{}, joined{}, exited{};
+        const auto* block = &*cfg.Functions().front().blocks.begin();
+        for (u32 step = 0; step < 64 && block; ++step) {
+            if (block->begin == location(0)) ++opener_visits;
+            cleaned |= block->Contains(location(4));
+            if (block->begin == location(9)) {
+                joined = true;
+                REQUIRE(block->stack.Peek(Shader::Maxwell::Flow::Token::SSY).has_value());
+                REQUIRE(block->branch_true != nullptr);
+                REQUIRE(block->branch_true->begin == location(10));
+                REQUIRE_FALSE(block->branch_true->stack.Peek(Shader::Maxwell::Flow::Token::SSY).has_value());
+            }
+            if (block->end_class == Shader::Maxwell::Flow::EndClass::Exit) { exited = true; break; }
+            const auto [pred, inverted] = block->cond.GetPred();
+            REQUIRE(block->cond.GetFlowTest() == IR::FlowTest::T);
+            REQUIRE((pred == IR::Pred::P0 || pred == IR::Pred::PT));
+            // P0 is true while loops remain; the back edge decrements them.
+            const bool taken = pred == IR::Pred::PT ? true : (remaining > 0) != inverted;
+            if (block->begin == location(3) && remaining > 0) --remaining;
+            block = taken ? block->branch_true : block->branch_false;
+        }
+        REQUIRE(exited);
+        REQUIRE(cleaned);
+        REQUIRE(joined);
+        REQUIRE(opener_visits == 1 + loops);
+    }
+}
+
 TEST_CASE("Native mip count queries preserve aliased input and scalar output", "[native-shader]") {
     const u32 dest = GENERATE(0U, 3U, 249U);
     const std::array<Native, 2> source{{
@@ -9525,8 +9713,56 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
     }
     REQUIRE(queries == 1);
     REQUIRE(writes == 1);
+    // With a real second destination (bits 64-71 = R0 instead of RZ) the query goes through scratch R250 and is copied
+    // out. The mask still selects one component, so only the first destination receives it: the second destination is
+    // never written (it only holds the 3rd and 4th components). Same query, same value, one extra copy. A destination
+    // at R248 or above has no room for the scratch pair and is still rejected.
+    auto indirect = source;
+    indirect[0].words[2] = 0x00000800;
+    const auto indirect_lowered = Shader::Ampere::LowerToMaxwell(indirect);
+    if (dest >= 248) {
+        REQUIRE_FALSE(indirect_lowered);
+        return;
+    }
+    REQUIRE(indirect_lowered);
+    REQUIRE(indirect_lowered.instructions.size() == 3);
+    Shader::ObjectPool<IR::Inst> indirect_pool;
+    IR::Block indirect_block{indirect_pool};
+    EmptyEnvironment indirect_env;
+    Shader::Maxwell::TranslatorVisitor indirect_visitor{indirect_env, indirect_block};
+    indirect_visitor.TXQ(indirect_lowered.instructions[0]);
+    indirect_visitor.MOV_reg(indirect_lowered.instructions[1]);
+    u32 indirect_queries = 0;
+    std::vector<IR::Reg> written;
+    const IR::Inst* scratch_value = nullptr;
+    const IR::Inst* copied_value = nullptr;
+    for (const auto& inst : indirect_block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BoundImageQueryDimensions) {
+            ++indirect_queries;
+            REQUIRE(inst.Arg(0).U32() == 32);
+            REQUIRE(inst.Arg(1).Inst()->Arg(0).Reg() == IR::Reg{dest});
+            REQUIRE_FALSE(inst.Arg(2).U1());
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister) {
+            written.push_back(inst.Arg(0).Reg());
+            if (inst.Arg(0).Reg() == IR::Reg::R250) {
+                scratch_value = inst.Arg(1).Inst();
+            } else {
+                copied_value = inst.Arg(1).Inst();
+            }
+        }
+    }
+    REQUIRE(indirect_queries == 1);
+    REQUIRE(written == std::vector<IR::Reg>{IR::Reg::R250, IR::Reg{dest}});
+    REQUIRE(scratch_value != nullptr);
+    REQUIRE(scratch_value->GetOpcode() == IR::Opcode::CompositeExtractU32x4);
+    REQUIRE(scratch_value->Arg(1).U32() == 3);               // the mip count, like the direct form
+    REQUIRE(copied_value != nullptr);
+    REQUIRE(copied_value->GetOpcode() == IR::Opcode::GetRegister);
+    REQUIRE(copied_value->Arg(0).Reg() == IR::Reg::R250);    // the copy takes the scratch result unchanged
+    // Bits beyond the component mask stay rejected.
     auto invalid = source;
-    invalid[0].words[2] = 0x00000800;
+    invalid[0].words[2] = 0x000008ff | (1U << 12);
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
 }
 

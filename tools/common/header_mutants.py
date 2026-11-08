@@ -19,15 +19,15 @@ from catch2_executor import ExecutorError, case_spec, list_cases, run_case, run_
 DEFAULT_WARNINGS = ["-Wall", "-Wextra", "-Werror"]
 
 
-def build(root, test, header_rel, directory, header_text, warnings, extra_includes=()):
+def build(root, test, header_rel, directory, header_text, warnings, extra_includes=(), compile_args=(), link_args=()):
     target = directory / header_rel
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(header_text)
     binary = directory / "bin"
     binary.unlink(missing_ok=True)
     with (directory / "build.log").open("w") as log:
-        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", *warnings, "-pthread", "-O1",
-                        "-I", str(directory), *[a for inc in extra_includes for a in ("-I", str(inc))], "-I", str(root / "src"), str(test), "-lCatch2Main", "-lCatch2",
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", *warnings, "-pthread", *(compile_args or ["-O1"]),
+                        "-I", str(directory), *[a for inc in extra_includes for a in ("-I", str(inc))], "-I", str(root / "src"), str(test), *link_args, "-lCatch2Main", "-lCatch2",
                         "-o", str(binary)], check=True, stdout=log, stderr=subprocess.STDOUT)
     return binary
 
@@ -46,16 +46,16 @@ def exercise(binary, directory, protocol, tag):
     return len(names), killed
 
 
-def main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings=None, extra_includes=()):
+def main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings=None, extra_includes=(), compile_args=(), link_args=()):
     try:
-        return _main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings or DEFAULT_WARNINGS, extra_includes)
+        return _main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings or DEFAULT_WARNINGS, extra_includes, compile_args, link_args)
     except (ExecutorError, subprocess.CalledProcessError) as error:
         # No completion line: an executor error is never a valid round.
         print(f"EXECUTOR ERROR: {error}", file=sys.stderr, flush=True)
         return 2
 
 
-def _main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings, extra_includes):
+def _main(root, header, header_rel, test, tag, mutations, out, label, argv, warnings, extra_includes, compile_args, link_args):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -64,7 +64,7 @@ def _main(root, header, header_rel, test, tag, mutations, out, label, argv, warn
         return 0
     source = header.read_text()
     directory = out / "control"
-    total, killed = exercise(build(root, test, header_rel, directory, source, warnings, extra_includes), directory, protocol, tag)
+    total, killed = exercise(build(root, test, header_rel, directory, source, warnings, extra_includes, compile_args, link_args), directory, protocol, tag)
     print(f"== control (no mutation): {len(killed)}/{total} cases failed", flush=True)
     if killed:
         raise ExecutorError(f"control failed cases: {killed}")
@@ -78,7 +78,7 @@ def _main(root, header, header_rel, test, tag, mutations, out, label, argv, warn
         if source.count(old) != 1:
             raise ExecutorError(f"{name}: pattern found {source.count(old)} times")
         directory = out / name
-        total, killed = exercise(build(root, test, header_rel, directory, source.replace(old, new), warnings, extra_includes), directory,
+        total, killed = exercise(build(root, test, header_rel, directory, source.replace(old, new), warnings, extra_includes, compile_args, link_args), directory,
                                  protocol, tag)
         print(f"== {name}: {len(killed)}/{total} cases killed it (each alone)", flush=True)
         for case in killed:
