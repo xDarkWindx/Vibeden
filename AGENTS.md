@@ -65,6 +65,9 @@ localizada para: ela virou contrato.
 - `xDarkWindx/Vibeden` (privado). Branch de trabalho: `dev`. Toda sessão começa com `git fetch origin dev` e faz push no
   `dev`. Se a sessão designar outro branch, trabalhe nele e, ao fim, avance o `dev` até ele sem merge (`--ff-only`;
   autorizado pelo usuário em 2026-11-07). Se não for avanço direto, pare e avise.
+- O branch `temp` está liberado para os agentes quando necessário (autorizado pelo usuário em 2026-11-08): trabalho
+  provisório ou que ainda não deve entrar no `dev`. Crie-o se não existir. Ele não conta como entrega: o que valer vai
+  para o `dev` pela regra acima, e a entrega diz o que ficou só no `temp`.
 - O `main` recebe o `dev`, sem merge, a cada **marco vencido**: um item validado no Windows e aprovado pelo
   revisor, sem item em curso pela metade no código. Desenho e docs em andamento podem ir junto. Fora dos marcos, só
   quando o usuário pedir.
