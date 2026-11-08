@@ -5,11 +5,29 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Escrito em 2026-11-08 sobre o `dev` de `xDarkWindx/Vibeden`.
+- Papel: codador. Atualizado em 2026-11-08 sobre `7f0ea51` do `dev`; interrupção documentada em `7fb77b1`.
 
 ## 1. Estado
 
-- **Última entrega: investigação 7.5 anterior ao fechamento**, `d5fa82f`, base investigada `f4672da`;
+- **A3/A4: implementação interrompida antes de produção/testes**, base `7f0ea51`.
+  Relato **gpu-produced-data-plan.md 13.14**, `7fb77b1`; linha append-only no validation-log.
+  Gatilho do usuário/13.13 encontrado: **NI do puller com split ativo não cabe nas três categorias**.
+  `dma_pusher.cpp:191-196` limita o lote nativo a 1 palavra, mas continua em CallMultiMethod;
+  `:304-306` o manda ao puller antes do ramo split. `puller.cpp:474-480` carrega base_start[i] na frente,
+  sem split.MultiMethod nem FrontCallMultiMethod Maxwell/Kepler. Exemplo permitido: NonIncreasing de
+  SemaphoreSequencePayload (0x6) em GPFIFO normal, não prefetch HLE. Evidência completa em 13.14.
+- **Próximo passo: planejador resolve o delta de contrato**, incluindo observação/indisponibilidade
+  e testes dessa rota. Não implementar outra categoria, ampliar front-consumed ou chamar esse NI de
+  escalar sem fechamento. Retorno ao revisor conforme os gatilhos de AGENTS 2. Depois, novo prompt
+  para executar o fechamento atualizado; consumidor e requisitos 1–6 ainda não foram implementados.
+- **Verificação da interrupção:** só leitura e diff check. Nenhum build/harness/mutação/sanitizer,
+  MSVC/jogo/A/B. Sem código novo para o usuário compilar; Windows da futura entrega mantém 13.10/13.13,
+  com Bananza numa cena com command list comprovada. Não se mexeu em 7.5, padrão ou fonte executada.
+- **Antes: rascunho A3/A4 `44b3cf7`**, revisto em 13.12; fechamento recebido em 13.13 (`7f0ea51`).
+  O relato de interrupção não é nova revisão geral nem substitui o fechamento.
+  T1 foi fechado (T1.9), G3 teve A/B dentro do orçamento (T1.8); UDP continua pendência baixa.
+
+- **Em paralelo: investigação 7.5 anterior ao fechamento**, `d5fa82f`, base investigada `f4672da`;
   antes de publicar, preservado o avanço remoto até `7f0ea51` por rebase dos dois commits locais. **Só documentação, classe contrato; não é desenho fechado.**
   `gpu-contract-inventory.md` **7.5.3** responde Q1–Q4/B1/B2 com arquivo:linha, fronteiras,
   transições/consumidores e graus de evidência; propõe segmentos/checkpoints por época com cap e
@@ -27,21 +45,6 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
     lido. Teste puro compartilhado, validação real de valores/lifetime e A/B ficam para execução
     após fechamento. Não codar pelo rascunho 7.5.1 nem pela proposta 7.5.3.
 
-
-- **Entrega anterior: rascunho A3+A4**, `44b3cf7`, base pedida `38bc4f2`; durante a redação,
-  preservado por fast-forward o dev até `cf79fcb`. **Só desenho**, classe contrato, passo 1 de AGENTS 2.
-  Nova seção **13 de `gpu-produced-data-plan.md`**: leitor real Step/ProcessCommands, tipos mínimos,
-  pedido específico no dono atual, resultado/conclusão/lifecycle, remap e limites A/M/G/Composite;
-  casos dirigidos/mutações, custo desligado, Windows e perguntas para a rodada única de revisão.
-  - Escolha do rascunho: captura síncrona privada, limitada, opt-in por token diagnóstico explícito;
-    preserva a fonte executada e declara o desvio da receita assíncrona antiga, submits/queries
-    perturbados, dependências sem prova e NI live sem observação conclusiva. Não libera a 4.2.
-  - **Verificado só por leitura** e diff check. Nenhum harness, mutação, build, jogo ou A/B rodado;
-    nenhum arquivo de produção/teste/ferramenta alterado. Linha append-only no validation-log.
-  - **Próximo passo:** revisão independente [B]/[D] das perguntas 13.11; depois o planejador fecha
-    o desenho. Não implementar pelo rascunho; nenhum executor genérico nem mudança de padrão.
-  - Estado posterior aos relatos antigos abaixo: T1 foi fechado (T1.9) e G3 teve A/B dentro do
-    orçamento (T1.8); `[udp-local]` é pendência baixa. O desenho não reabre esses marcos.
 
 - **Antes: T1-B1 e G3**, sobre `21c1f7b`; relato em `test-suite-health.md` T1.5.
   - **T1-B1** `cae1b51`: `ir_suite.sh` com Makefile e `-MMD`, falha em compilação quebrada, `ir_mutants.py` constrói antes;
@@ -87,6 +90,9 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
   `docs/history/coder-t43-mutants.md`. Nada desse marco foi alterado nesta entrega.
 
 ## 2. Como trabalhar
+
+- Para continuar esta tarefa: `AGENTS.md`, este handoff, `gpu-produced-data-plan.md` 13.13 e **13.14**;
+  aguardar o fechamento atualizado da rota NI antes de implementar 13.1–13.10/13.13.
 
 - `AGENTS.md` 2 define a classe da mudança e o fluxo. Comece com `git fetch origin dev`, traga o commit do prompt e faça
   push no `dev`.
