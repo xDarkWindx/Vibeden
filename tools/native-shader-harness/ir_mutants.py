@@ -19,7 +19,7 @@ OUT = Path(os.environ.get("NATIVE_IR_MUTANTS_OUT", TMP / "native-ir-mutants"))
 HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 # The cases changed or added for T1/G2; comma means OR in a Catch2 spec.
 SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,"
-        "Native mip count*,Native uniform wide immediate*")
+        "Native mip count*,Native uniform wide immediate*,Native uniform immediate*")
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -44,6 +44,12 @@ MUTATIONS = {
     "uimad-imm-register-form": ("opcode == 0x8a5 ? 0x825 : 0x210;", "opcode == 0x8a5 ? 0x225 : 0x210;"),
     # S3: a guarded 0x8a5 is accepted and the guard is read as a vector predicate.
     "uimad-imm-guard-accepted": ("            if (opcode == 0x8a5 && insn.Bits(12, 4) != 7) return fail(index, \"native uniform wide multiply mode\");\n", ""),
+    # S5: UIMAD with an immediate (0x4a4) is no longer rewritten.
+    "uimad4a4-not-lowered": ("opcode == 0x291 || opcode == 0x2a4 || opcode == 0x4a4 || opcode == 0x8a4 || opcode == 0x891", "opcode == 0x291 || opcode == 0x2a4 || opcode == 0x8a4 || opcode == 0x891"),
+    # S5: it goes to the generic 0x424 path, which reads the addend as an immediate.
+    "uimad4a4-generic-imad": ("opcode == 0x4a4 ? 0x824 /*", "opcode == 0x4a4 ? 0x424 /*"),
+    # S5: its uniform guard is read as a vector predicate.
+    "uimad4a4-guard-ignored": ("original_opcode == 0x2a4 || original_opcode == 0x4a4 ||", "original_opcode == 0x2a4 ||"),
 }
 
 if __name__ == "__main__":

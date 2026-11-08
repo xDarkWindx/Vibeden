@@ -7281,6 +7281,54 @@ TEST_CASE("Native uniform wide immediate multiply refuses a guard", "[native-sha
     REQUIRE(std::string(lowered.error).find("native uniform wide multiply mode") != std::string::npos);
 }
 
+TEST_CASE("Native uniform immediate multiply-add of the Ocarina words keeps the 32-bit wraparound", "[native-shader]") {
+    // UIMAD UR14 = UR4 * 0x3c00 + UR14, UR4 = UR4 * 0x3c00 + UR8 and UR4 = UR4 * 0x3c00 + UR6 (opcode 0x4a4, S5; the three
+    // words from the Ocarina log). URn is R(216 + n) below UR16, so UR4 = R220, UR6 = R222, UR8 = R224, UR14 = R230.
+    struct Form { u32 word0, word2, dest, addend; };
+    const std::array<Form, 3> forms{{{0x040e74a4, 0x0f8e020e, 230, 230}, {0x040474a4, 0x0f8e0208, 220, 224},
+                                     {0x040474a4, 0x0f8e0206, 220, 222}}};
+    const std::array<u32, 6> values{{0, 1, 0xffffU, 0x10000U, 0x80000000U, 0xffffffffU}};
+    for (const Form& form : forms) {
+        const std::array<Native, 2> input{{{{form.word0, 0x00003c00, form.word2, 0x000fc400}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 a : values) for (const u32 addend : values) {
+            ScalarNativeMachine machine;
+            machine.regs[220] = a;
+            machine.regs[form.addend] = addend;
+            machine.Execute(block);
+            // The product and the sum wrap at 32 bits; when the destination is the multiplier or the addend it is read first.
+            const u32 expected = a * 0x3c00U + addend;
+            INFO("word0=" << std::hex << form.word0 << " a=" << a << " addend=" << addend);
+            REQUIRE(machine.regs[form.dest] == expected);
+        }
+    }
+}
+
+TEST_CASE("Native uniform immediate multiply-add honors its uniform execution predicate", "[native-shader]") {
+    // The first Ocarina word with UPn as its guard (bits 12-15): the scalar evaluator ignores execution predicates, so this
+    // checks the emitted guard like the other uniform guards do: UPn is swapped into P6 before the body and every body
+    // instruction runs under @P6 (@!P6 when inverted), and the arithmetic itself is proved by the unguarded case above.
+    for (u32 condition = 0; condition < 7; ++condition) {
+        for (const bool invert : {false, true}) {
+            std::array<Native, 2> input{{{{0x040e74a4, 0x00003c00, 0x0f8e020e, 0x000fc400}}, VertexTransform.back()}};
+            input[0].words[0] = (input[0].words[0] & ~0xf000U) | ((condition | (invert ? 8U : 0U)) << 12);
+            const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+            REQUIRE(lowered);
+            REQUIRE(Shader::Maxwell::Decode(lowered.instructions[0]) == Shader::Maxwell::Opcode::P2R_imm);
+            REQUIRE(Shader::Maxwell::Decode(lowered.instructions[3]) == Shader::Maxwell::Opcode::R2P_imm);
+            // Body: from the instruction after the swap to the one before the restore and the exit.
+            const size_t body_end = lowered.instructions.size() - 2;
+            REQUIRE(body_end > 4);
+            for (size_t at = 4; at < body_end; ++at) {
+                REQUIRE(((lowered.instructions[at] >> 16) & 15) == (6U | (invert ? 8U : 0U)));
+            }
+            REQUIRE(Shader::Maxwell::Decode(lowered.instructions[body_end]) == Shader::Maxwell::Opcode::R2P_imm);
+        }
+    }
+}
+
 TEST_CASE("Native floating min/max reads a uniform register source", "[native-shader]") {
     // FMNMX.FTZ R34 = min(R34, UR6) (Donkey Kong Bananza graphics). UR6 lives in R222.
     const std::array<Native, 2> input{{{{0x22227c09, 0x00000006, 0x0b810000, 0x000fe200}},
