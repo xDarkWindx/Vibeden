@@ -23,6 +23,7 @@ Toda variável nova entra aqui no mesmo commit que a lê. As que não são da L4
 | `EDEN_GPU_HIGH_PARTS=máscara` | Liga partes do nível High com a precisão em Fast (decimal ou `0x`): 1 releitura de parâmetros de macro, 2 flush de texturas escritas pela GPU, 4 flush antes de invalidar, 8 ordem dos payloads de semáforo (`video_core/accuracy_parts.h`). |
 | `EDEN_NX2_MACRO_REFRESH=1` | Releitura de parâmetros de macro nos canais do Switch 2 em qualquer nível; conserta o terreno do Bananza, desligada por padrão (custo no FE não medido; tira as macros da frente). |
 | `EDEN_NX2_RESETFIX=0` | Desliga o reset dos registros indiretos feito na CPU no lugar do programa reconhecido pela chave (terreno do Bananza; `vk_rasterizer.cpp`, `TryNx2IndirectReset`). Ligado por padrão. É o candidato a handler da L5 (`architecture-plan.md` 5.1, passo 4). |
+| `EDEN_NX2_AV1_DECODER=gav1\|ffmpeg` | Experimento O1g: escolhe o backend AV1 na abertura; padrão gav1, ffmpeg usa dav1d/Cpu ou hardware/Gpu. Loga configuração efetiva e fallback de abertura; erro posterior segue decode_error. Remover depois do A/B decidir o backend. |
 | `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` | Depois do fim de um vídeo, a liberação de imagem do decodificador completa na hora (`native_video_decoder.cpp`). Desligado por padrão. |
 | `EDEN_MME_JIT=0` | Macros nativas no interpretador em vez do código compilado. |
 | `EDEN_NATIVE_FRONTEND=lower/ampere/auto/compare` | Frontend de shaders nativos (padrão `lower`). |

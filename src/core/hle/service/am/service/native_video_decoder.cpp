@@ -31,6 +31,9 @@
 #include "core/hle/service/kernel_helpers.h"
 #include "gav1/decoder.h"
 #include "video_core/host1x/ffmpeg.h"
+#include "video_core/host1x/native_av1_decoder.h"
+#include <cstdlib>
+#include "common/settings.h"
 #include <map>
 #include <string_view>
 #include "core/hle/kernel/k_transfer_memory.h"
@@ -146,6 +149,7 @@ private:
         output_properties.clear();
         decoded_frames.clear();
         decoder.reset();
+        av1_ffmpeg.reset();
         h264_context.reset();
         h264_decoder.reset();
         h264_timestamps.clear();
@@ -229,7 +233,7 @@ private:
     }
 
     bool Initialized() const {
-        return decoder || h264_context || deferred_initialization;
+        return decoder || av1_ffmpeg || h264_context || deferred_initialization;
     }
 
     // H.264 input is accepted as Annex B, or as 4-byte length-prefixed units which are
@@ -336,9 +340,75 @@ private:
         return DecodePendingH264();
     }
 
+    bool InitializeAv1() {
+        const char* env = std::getenv("EDEN_NX2_AV1_DECODER");
+        const std::string_view requested = env ? env : "gav1";
+        const auto selected = FFmpeg::ParseNativeAv1Backend(requested);
+        const bool gpu = Settings::values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu;
+        if (selected == FFmpeg::NativeAv1Backend::Invalid)
+            LOG_ERROR(Service_AM, "Invalid EDEN_NX2_AV1_DECODER='{}'; using gav1", requested);
+        if (selected == FFmpeg::NativeAv1Backend::Ffmpeg) {
+            auto backend = std::make_unique<FFmpeg::NativeAv1Decoder>(gpu);
+            if (backend->IsOpen()) {
+                LOG_INFO(Service_AM, "Native AV1 opened: requested={}, effective=ffmpeg, nvdec={}, decoder={}",
+                         requested, gpu ? "Gpu" : "Cpu", backend->Description());
+                av1_ffmpeg = std::move(backend);
+                return true;
+            }
+            LOG_WARNING(Service_AM, "Native AV1 FFmpeg opening failed: {}; falling back to gav1", backend->Error());
+        }
+        auto backend = std::make_unique<libgav1::Decoder>();
+        libgav1::DecoderSettings settings;
+        settings.threads = 4;
+        if (backend->Init(&settings) != libgav1::kStatusOk) {
+            LOG_ERROR(Service_AM, "Native AV1 gav1 opening failed (requested={})", requested);
+            return false;
+        }
+        decoder = std::move(backend);
+        LOG_INFO(Service_AM, "Native AV1 opened: requested={}, effective=gav1, nvdec={}, threads=4",
+                 requested, gpu ? "Gpu" : "Cpu");
+        return true;
+    }
+
+    Result ResetAv1() {
+        if (av1_ffmpeg) { av1_ffmpeg->Reset(); R_SUCCEED(); }
+        return decoder->SignalEOS() == libgav1::kStatusOk ? ResultSuccess : Kernel::ResultInvalidState;
+    }
+
     // Decodes one AV1 input on the decode worker (the only user of the libgav1 decoder while it
     // runs; Stop and Flush wait for it to be idle before touching the decoder).
     Result DecodeAv1(const PendingInput& input, std::optional<DecodedFrame>& out) {
+        if (av1_ffmpeg) {
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<FFmpeg::NativeAv1Frame> pictures;
+            if (!av1_ffmpeg->Decode(input.bytes, input.submission_id, input.timestamp, input.eos, pictures) ||
+                pictures.size() > 1) {
+                LOG_ERROR(Service_AM, "Native AV1 FFmpeg decode failed: {}; pictures={} (at most one per temporal unit); "
+                          "not switching a live stream to gav1", av1_ffmpeg->Error(), pictures.size());
+                R_THROW(Kernel::ResultInvalidArgument);
+            }
+            if (!pictures.empty() || input.eos) {
+                DecodedFrame frame{};
+                frame.submission_id = input.submission_id;
+                frame.timestamp = input.timestamp;
+                if (!pictures.empty()) {
+                    auto& picture = pictures.front();
+                    frame.planes = std::move(picture.planes);
+                    frame.widths = picture.widths;
+                    frame.heights = picture.heights;
+                    frame.bitdepth = picture.bitdepth;
+                    frame.format = picture.format;
+                    frame.matrix = picture.matrix;
+                    frame.full_range = picture.full_range;
+                    frame.submission_id = picture.submission_id;
+                    frame.timestamp = picture.timestamp;
+                }
+                frame.eos = input.eos;
+                frame.decode_time = std::chrono::steady_clock::now() - start;
+                out = std::move(frame);
+            }
+            R_SUCCEED();
+        }
         if (input.eos) {
             R_UNLESS(decoder->SignalEOS() == libgav1::kStatusOk, Kernel::ResultInvalidState);
             DecodedFrame frame{};
@@ -818,7 +888,7 @@ private:
                 } else {
                     const auto lock = QuiesceAv1Decoding();
                     decoded_frames.clear();
-                    result = decoder->SignalEOS() == libgav1::kStatusOk ? ResultSuccess : Kernel::ResultInvalidState;
+                    result = ResetAv1();
                 }
                 if (result.IsSuccess()) {
                     CompleteHandedOutFences();
@@ -913,7 +983,7 @@ private:
                     decoded_frames.clear();
                     pending_inputs.clear();
                     pending_input_bytes = 0;
-                    result = decoder->SignalEOS() == libgav1::kStatusOk ? ResultSuccess : Kernel::ResultInvalidState;
+                    result = ResetAv1();
                     if (result.IsSuccess() && submission_event && transfer_memory) {
                         submission_event->Signal(kernel);
                     }
@@ -994,11 +1064,7 @@ private:
                             }
                         }
                     } else if (mime_is("video/av1")) {
-                        auto backend = std::make_unique<libgav1::Decoder>();
-                        libgav1::DecoderSettings settings;
-                        settings.threads = 4;
-                        if (backend->Init(&settings) == libgav1::kStatusOk) {
-                            decoder = std::move(backend);
+                        if (InitializeAv1()) {
                             decode_worker = std::jthread{[this](std::stop_token stop) { DecodeWorker(stop); }};
                             deferred_initialization.reset();
                         }
@@ -1011,7 +1077,7 @@ private:
                                     deferred_initialization->input_format, deferred_initialization->output_format);
                     }
                 }
-                if (h264_context || (decoder && mime_is("video/av1"))) {
+                if (h264_context || ((decoder || av1_ffmpeg) && mime_is("video/av1"))) {
                     result = Kernel::ResultInvalidSize;
                     if (request->input_capacity <= transfer_memory->GetSize()) {
                         if (h264_context && !ffmpeg_vp9 && !mime.empty()) {
@@ -1132,13 +1198,9 @@ private:
                                     }
                                 }
                             } else {
-                                auto backend = std::make_unique<libgav1::Decoder>();
-                                libgav1::DecoderSettings settings;
-                                settings.threads = 4;
-                                if (backend->Init(&settings) == libgav1::kStatusOk) {
+                                if (InitializeAv1()) {
                                     transfer_memory = memory.GetPointerUnsafe();
                                     transfer_memory->Open(kernel);
-                                    decoder = std::move(backend);
                                     decode_worker = std::jthread{[this](std::stop_token stop) { DecodeWorker(stop); }};
                                     result = ResultSuccess;
                                 }
@@ -1186,6 +1248,7 @@ private:
     NativeVideoKind kind;
     Kernel::KTransferMemory* transfer_memory{};
     std::unique_ptr<libgav1::Decoder> decoder;
+    std::unique_ptr<FFmpeg::NativeAv1Decoder> av1_ffmpeg;
     // The FFmpeg decoder serves H.264 and VP9; ffmpeg_vp9 tells them apart (Annex B input and
     // extradata are H.264's).
     std::unique_ptr<FFmpeg::Decoder> h264_decoder;

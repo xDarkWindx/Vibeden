@@ -75,6 +75,9 @@ add_library(video_core STATIC
     host1x/codecs/vp9.cpp
     host1x/codecs/vp9.h
     host1x/codec_types.h
+    host1x/native_av1_decoder.cpp
+    host1x/native_av1_decoder.h
+    host1x/native_av1_frame.h
     host1x/ffmpeg.cpp
     host1x/ffmpeg.h
     host1x/control.cpp
