@@ -5,17 +5,18 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-07 após revisar diff do descritor sobre `7bd20a0`; parecer em `220888c`.
+- Papel: revisor. Atualizado em 2026-11-07 após responder só à contestação B1 sobre `7f0b023`; parecer em `5fcd9bc`.
 
 ## 1. Estado
 
 - **Diff 544c4fd..3d11fe6 revisto em rodada única:** inventário **7.7.7**, histórico 18.
-  **[B1] `37ef65a`:** lifetime dos síncronos/TickFrame não fechado. FlushRegion é enfileirado, mas
-  Composite pode rodar no chamador de IncrementGuest; TickFrame coleta pool fora das travas de cache.
-  Hipótese geral de mesma thread derrubada; interleaving perigosa em jogo não foi reproduzida.
+  **B1 retirado como bloqueante** na contestação (7.7.9, `5fcd9bc`): `37ef65a` aceito quanto a B1,
+  com lifetime síncrono condicionado ao ownership serial quando Composite roda na thread da GPU.
+  Não achei janela TickFrame entre Finish e última leitura nessa condição. Os callbacks fora dela
+  continuam [D] no item “Dono do Composite”, diagnóstico primeiro, conforme 7.7.8; risco preexistente,
+  sem ampliação pelo descritor. Não é garantia global nem conserto do dono; B1 original preservado como retirado.
   **[B2] `33528b6`:** executor aceita exceção inesperada como kill; fixture com throw puro fez o script
-  original concluir sete kills/saída 0. **[D1] `3d11fe6`:** relato/contagens conferidos, atualizar lifetime
-  ao resolver B1. Demais pontos do descritor fiéis por leitura; sem reabrir mecanismo fora de AGENTS 2.
+  original concluir sete kills/saída 0. **[D1] `3d11fe6`:** relato/contagens conferidos; restrição de lifetime resolvida documentalmente em 7.7.9. Demais pontos do descritor fiéis por leitura; sem reabrir mecanismo fora de AGENTS 2.
 - **Execução independente:** FrameStats O2/TSan/ASan+UBSan, **45/4390** em cada; mutantes reais
   sete derrubados por asserção (1,5,2,3,5,2,2 casos), controle 0/12. Windows gates em 7.7.7 [D3]:
   build, linhas FE/Pokopia e A/B contra a625ee8^; [invalidate] Windows 9 casos (12 Linux, 3 mortes POSIX).
@@ -41,17 +42,16 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.7 (B1/B2 e limites), 7.7.4–7.7.6 (fechamento/relato).
+`AGENTS.md`; este handoff; `gpu-contract-inventory.md` 7.7.9 (retirada de B1), 7.7.7 (B2), 7.7.8 (encaminhamentos).
 L4 encerrada: `l4-policy-design.md` 5.20, 5.14/5.16 e 5.17 (validação Windows concluída);
 Para kernel, Ocarina ou otimização nova: `implementation-plan-audit.md` e `architecture-plan.md` 2.3.
 Para o roteiro após L4: `architecture-plan.md` 5.2.1–5.2.2.
 
 ## 3. Próximo passo
 
-Resolver **B1 e B2 juntos** (7.7.7). B1: demonstrar exclusão/retensão para síncronos/blkcmp até a
-última leitura, considerando callbacks de Composite; se mudar thread/contrato/mecanismo, seguir o
-retorno de delta de AGENTS 2. B2: exigir causa normal de asserção com controles do executor e repetir
-controle + sete mutações. Não promover 7.7 até revisar esse delta; Windows fica após os bloqueantes.
+B1 deixou de bloquear 7.7 (7.7.9). “Dono do Composite” segue item próprio, diagnóstico antes do conserto;
+sem implementar ou revisar esse diagnóstico nesta rodada. B2 mantém exatamente o veredito da 7.7.7:
+esta resposta não o examinou nem alterou. A próxima revisão respeita o escopo do delta que for entregue.
 Não reabrir A2.1, escolher outra implementação fora dos gatilhos nem pedir µs/draw com stats desligados.
 Os desenhos de suspensão, A3/A4, HLE e batching ainda precisam fechar suas decisões locais.
 
