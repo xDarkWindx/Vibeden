@@ -1012,6 +1012,8 @@ imutável; o que importa é que `VkDeviceMemory`/mapeamento sigam vivos até a �
 | `buffer_cache.h:2307` | síncrona | idem à linha anterior |
 | blkcmp (`buffer_cache.h:2214-2250`, `blkcmp_flow.h:82-96`) | síncrona | idem; `Coherence` e `Invalidate` leem o mesmo descritor da ref, sem consulta ao pool |
 
+**Restrição aceita (7.7.8–7.7.9; substitui a hipótese em aberto da tabela):** o lifetime das refs síncronas está justificado quando `Composite` e preparação rodam na mesma thread (sem `TickFrame` entre `Finish` e a última leitura). Isso não é garantia geral: ações de syncpoint podem rodar `Composite`/`TickFrame` em outra thread, e aí o pool inteiro (sem trava), a VMA e o scheduler concorrem, antes e depois deste diff. Item aberto **Dono do `Composite`** (`handoff-planner.md` 6).
+
 Ordem de destruição preservada: o `fence_manager` é destruído antes de `staging_pool` (`vk_rasterizer.h:219,235`);
 nada foi mexido ali. O consumidor não acessa o pool nem a VMA depois de receber a ref.
 
