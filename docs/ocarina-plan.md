@@ -647,3 +647,28 @@ rejeitado foi gravado inteiro em `user/dump/<titleid>_native_<base>_rejected_at_
 (`shader_environment.cpp:600-620`). As rodadas de `7c6b6b5` e `9657d6d` gravaram os três shaders. Com esses arquivos, o
 codador roda o `LowerToMaxwell` na nuvem sobre o código real, lista as instruções traduzidas depois do ponto antigo de
 rejeição e as executa no IR, procurando a primeira divergência (AGENTS 8).
+
+## O0.12 Vídeo: metade preta e stuttering nos forks (planejador, 2026-11-08, só leitura)
+
+**Stuttering do vídeo (hipótese forte, por leitura):** o Vibeden decodifica o AV1 dos vídeos do Switch 2 com o libgav1
+em software, 4 threads (`native_video_decoder.cpp:998-999,1136-1137`), e o log mostra 15–29 ms por quadro em ciclos
+(O0.6). Eglantine `78743f3` e Fritchii `f66ea63` decodificam pelo **FFmpeg com libdav1d**
+(`video_core/host1x/nx2_video_decoder.cpp`, 258/282 linhas) e, com `nvdec_emulation = Gpu`, pela **decodificação em
+hardware** do FFmpeg (`HardwareContext`). Para isso trocam o pacote FFmpeg do Windows por um com AV1
+(`externals/ffmpeg/CMakeLists.txt:181-188` de lá: `ffmpeg-ci-av1`, `Takoroka/ffmpeg-av1` versão `9.0.2-av1-1` no
+`cpmfile.json`); o nosso FFmpeg só habilita h264/vp8/vp9 (`externals/ffmpeg/CMakeLists.txt:268-270`). O dav1d é bem mais
+rápido que o libgav1, e o hardware tira a decodificação da CPU: é a diferença mais provável para o vídeo travar aqui e
+não lá. O pedido O1e (threads do libgav1) fica como plano B; o caminho dos forks vira O1f.
+
+**Metade preta do vídeo:** os forks não ajudam por leitura, porque a causa (S7) está em três shaders cujos programas
+ainda não temos (só o `9657d6d` os grava). O PR #87 (S8.1, S9) tem formas que tocam o mesmo tipo de código (IMAD uniforme
+com imediato no somando, sombras de registradores altos), mas não há como afirmar que resolve sem os programas. Evidência
+barata: rodar o mesmo vídeo num build do Fritchii ou do Eglantine e ver se a metade de cima aparece; se aparecer, a
+tradução deles desses três shaders serve de referência direta.
+
+## O1f. Proposta: AV1 pelo FFmpeg com dav1d (e hardware opcional), como nos forks
+
+Classe localizada, com A/B de "decode ms" e do FrameStats no vídeo de abertura do Ocarina, mais o Bananza (que também
+toca vídeo). Partes: pacote FFmpeg com AV1 (porte do bloco de build do Eglantine: pacote independente, só o decodificador
+de vídeo o usa, cabe na exceção de porte em bloco do AGENTS 4), e o decodificador AV1 do serviço nativo usando o FFmpeg em
+vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. Aguarda decisão do usuário.
