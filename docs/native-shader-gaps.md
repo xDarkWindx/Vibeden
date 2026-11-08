@@ -627,3 +627,32 @@ testes) segue intacto. O temporário de predicado é salvo/restaurado por `P2R`/
 
 **Windows:** `tests.exe "[native-shader]"` (4 casos novos, 2 ajustados); Ocarina com a contagem de shaders recusados no log (esperado: poucos a menos;
 a maior parte ainda para em IPA/`0x81a`/texturas); FE, Bananza e Pokopia abrindo. Não rodei jogo; nada de MSVC (todo o tradutor é header-only e compilou com GCC).
+
+## S9.2 Deltas dos bloqueantes do parecer (codador, 2026-11-08; base `0021fce`; `b1a32f1` S9-B1, `8a46981` O1g-B1)
+
+**S9-B1 (`register_pressure.h`).** Em `PrepareRegisterPressure`, um operando com `count > 1` que cruza fronteira de quartet com algum
+componente `>= reserved` agora dá `valid = false` ("native register shadowing mode"). Vale para todas as formas multi-registrador
+(ALD, LDSM, HMMA, vetoriais), não só o ALD. Sem alocação contígua entre quartets. A guarda `reg + count > reserved` evita recusar
+operandos inteiros abaixo da reserva (que nem precisam de sombra).
+- **Teste** ("Native attribute loads refuse shadow ranges that cross a quartet boundary"): sonda do revisor (UIMAD em UR16 → reserva R200,
+  vértice R196 impedindo o primeiro empréstimo). Recusados: R207:R208, R206:R208 (3 comp.), R206:R209, R205:R208 (4 comp.), R207:R209.
+  Aceitos e conferidos por valor (componentes distintos `0xa040+i`, baixos e vértice intactos): R244:R245 (controle), R204:R205, R204:R207,
+  R205:R207, R248:R251, e R195:R196 (cruza R192/R196 mas inteiro abaixo da reserva; só o vértice R246 é sombreado).
+- **AGENTS 5.3:** sem a correção o caso falha (5 asserções, as 5 recusas); sem a guarda `reg + count > reserved` falha o caso de R195:R196 (1).
+  Restaurado, passa (1237 asserções).
+- **Quantas formas já aceitas mudam de resultado: nenhuma medida.** `native-lowering-diff` antes/depois (`0021fce` contra `b1a32f1`) nos dois dumps
+  do Ocarina (135 + 85 = 220 programas recusados): listas idênticas, aceitos 1/135 e 4/85 nos dois lados. `ir_suite.sh` caso a caso:
+  297 passavam antes, 298 depois (os 297 + 1 novo), nenhuma troca; os mesmos 6 casos de símbolos não linkados falham igual. `native-shader-harness/run.sh` 3/61.
+  Em princípio mudam só os aceites que já estavam errados (faixa dividida em dois quartets), que eram os que o ALD produzia; nenhuma outra forma da tabela tem teste que a atinja.
+- Não compilou aqui: nada novo (cabeçalhos puros, GCC).
+
+**O1g-B1 (CMake e `native_av1.cpp`).** `externals/ffmpeg/CMakeLists.txt` define `FFmpeg_CI_AV1_PACKAGE` (ON só no ramo `ffmpeg-ci-av1`, OFF no `ffmpeg-ci`),
+`externals/CMakeLists.txt` repassa, `src/tests/CMakeLists.txt` define `VIBEDEN_TEST_REQUIRES_AV1_PACKAGE=1` no alvo `tests` só nesse caso (no FFmpeg
+de sistema/externo a variável fica vazia, sem macro). Com a macro, ficam como falha o dav1d aberto (com `Description()` contendo libdav1d e os clipes) e a
+configuração de hardware dos três codecs VIC. Sem a macro: o decodificador abre ou recusa com `Error()` não vazio; a configuração de hardware de cada codec,
+se existir, deve ser bem formada (`pix_fmt != NONE`). Sem skip genérico. Produção e outros pacotes intactos.
+- **Como verifiquei os dois ramos:** FFmpeg não existe na nuvem (nem o configure do CMake rodou), então extraí o texto real dos casos de `native_av1.cpp` para um TU
+  com stubs mínimos (decodificador configurável, `avcodec_find_decoder`/`get_hw_config`) e compilei com e sem a macro. Sem macro: aberto-ou-com-erro passa;
+  fechado sem erro **falha**; sem config de hardware passa. Com macro: fechado falha; sem config de hardware falha; codec ausente falha. **Não verificado:** o ramo
+  com macro e dav1d realmente abrindo (decodificar o clipe) nem a ligação CMake (as três variáveis) num configure real; ficam para o build do Windows
+  (`tests.exe "[native-av1]"` com o pacote AV1, e uma configuração com FFmpeg de sistema, que não deve falhar por dav1d/hw).

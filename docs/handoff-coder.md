@@ -9,6 +9,9 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
+- **Entrega atual: os dois [B] do parecer (base `0021fce`):** S9-B1 `b1a32f1` (recusa de faixa multi-registrador que cruza quartet acima da reserva) e
+  O1g-B1 `8a46981` (macro de teste só com `ffmpeg-ci-av1`). Relato, mutações e limites em `native-shader-gaps.md` **S9.2**. Pendente: delta ao revisor;
+  Windows `tests.exe "[native-shader]" "[native-av1]"` e um configure com FFmpeg de sistema. Famílias 1–3 do S9 não foram reabertas.
 - **Entrega atual: S9 (pacote do PR #87 do Fritchii), famílias 1 a 3**, base `fea7d5a`: `9b00ca8` (ISETP.EX), `852f0f9` (F2I negado), `7c0f97d`
   (sombra FADD/FMUL/FFMA/ALD), ajustes `3195874`/`37381db`. Aceitos no dump de 135: 0 → 1; sem regressão no `ir_suite` caso a caso.
   Relato, o que ficou de fora e por quê (inclui o ajuste de buffer cache, lido e não portado) em `native-shader-gaps.md` **S9.1**.
