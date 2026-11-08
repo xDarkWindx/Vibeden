@@ -3,7 +3,7 @@
 """Mutation check for the T1/G2 native-shader cases (docs/test-suite-health.md) on the shared executor
 (tools/common/header_mutants.py): lower_to_maxwell.h is mutated, native_shader.cpp is built whole against the objects
 that tools/native-shader-harness/ir_suite.sh builds, and each selected case runs alone. Only a normal CHECK/REQUIRE
-failure kills a mutant; anything else is exit 2. Run ir_suite.sh once first (it builds the objects)."""
+failure kills a mutant; anything else is exit 2. The IR objects are rebuilt first (ir_suite.sh with NATIVE_IR_BUILD_ONLY=1); a failed build refuses the round."""
 import os
 from pathlib import Path
 import sys
@@ -46,10 +46,12 @@ if __name__ == "__main__":
     import subprocess
     build = subprocess.run(["sh", str(HERE / "ir_suite.sh")], env={**os.environ, "NATIVE_IR_BUILD_ONLY": "1"})
     if build.returncode != 0:
-        sys.exit("EXECUTOR ERROR: the IR objects do not build; no mutation result is valid")
+        print("EXECUTOR ERROR: the IR objects do not build; no mutation result is valid", file=sys.stderr)
+        sys.exit(2)
     objects = sorted(str(p) for p in (IR / "obj").glob("*.o"))
     if not objects:
-        sys.exit("no objects: run tools/native-shader-harness/ir_suite.sh first")
+        print("EXECUTOR ERROR: no IR objects after the build", file=sys.stderr)
+        sys.exit(2)
     sys.exit(header_mutants.main(
         ROOT, ROOT / "src" / HEADER_REL, HEADER_REL, ROOT / "src/tests/video_core/native_shader.cpp", SPEC, MUTATIONS,
         OUT, "native-shader IR mutants", sys.argv[1:], warnings=["-w", "-DFMT_HEADER_ONLY"],
