@@ -10,8 +10,8 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | --- | --- | --- | --- | --- |
 | O0 | **Rodada de evidência** no build atual | saber onde para hoje | — (usuário) | **feito** (O0.1): para no boot com o resultado `0xF001` = `ResultInvalidEnumValue`, o mesmo que o tipo 3 da arbitragem devolve |
 | O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
-| O1b | Serviço `auddmg:u` vazio | o jogo para esperando `auddmg:u` (O0.2) | mecânica | `dca637e`; provisório até o O1c |
-| O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | pedido em O1c abaixo |
+| O1b | Serviço `auddmg:u` vazio | o jogo para esperando `auddmg:u` (O0.2) | mecânica | `dca637e`; **substituído pelo O1c** (`d4798f2`) |
+| O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | **implementado** `3798531` `d4798f2`; notas em O1c.1; Windows pendente |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -327,3 +327,61 @@ prévio.
 
 **Validação no Windows:** Ocarina até onde chegar (os comandos chamados aparecem no log), com áudio se tocar; FE e
 Bananza abrindo (o `aud:u` deles não pode mudar).
+
+### O1c.1 Notas da entrega (codador, 2026-11-08; base `8ea9f61`)
+
+**Forma:** **adaptação própria, uma passada; o port integral do Eglantine não foi preciso.** Referência: Eglantine
+`78743f3`, `nx2_audio_device_manager.h` (lido, nenhuma linha colada em bloco). Os fatos de protocolo (ids de comando,
+layouts, offsets do anel, bloco de propriedades, números de tipo de amostra) vêm de lá e estão citados no cabeçalho dos
+dois arquivos; o resto é nosso. Hashes: `3798531` (parte pura, teste, harness), `d4798f2` (serviços, `audio.cpp`, CMake).
+O `aud:u` local, o kernel e o `INativeAudioManager` **não foram tocados**; o serviço vazio de `dca637e`
+(`IAudioDmgManager`) foi removido.
+
+**Arquivos:** `nx2_sysmix_ring.h` (puro: anel, checagens, conversão PCM, bloco de propriedades; sem tipos do core),
+`nx2_audio_services.h` (objetos IPC, eventos, timer, sink), `audio.cpp` (cria a lista de streams e registra
+`auddmg:u` e `audsmx:u` depois do `aud:u`).
+
+**Comandos implementados (todos os da referência; o resto fica sem handler e cai em `ReportUnimplementedFunction`):**
+- `auddmg:u`: 0 (devolve o gerenciador). Gerenciador: 0, 100, 300, 401, 500, 700, 800.
+- `audsmx:u`: 0 (sessão de usuário). Sessão: 1 `CreateStream`, 2 `EngageStreams`, 3 `DisengageStreams`.
+  Stream: 0 a 12 (open, close, estado, ganho lido/definido, eventos de estado e de dados, clock, prime, purge, rename).
+
+**Suposições da referência, mantidas e marcadas como tal no código:** nomes de comando `OpenVirtualDeviceManager`,
+`OpenUserSession` e o do 500; o formato em 300 não é inspecionado (sempre "suportado"); tipo de amostra 2 = PCM16 e
+5 = float32, outros tipos drenam em silêncio; flag de abertura bit 0 move os dados em 0x80; rampa do comando 4, `ClockStream`
+(9) e `RenameStream` (12) aceitos e ignorados; prime/purge (10, 11) devolvem o pedido; campos 0x100 = 3 e 0x104 = 2 do
+bloco de propriedades; um único dispositivo virtual estéreo a 48 kHz (o Vibeden só tem uma saída).
+
+**Pontos de contrato e o que mudou em relação à referência:**
+- **Lista de streams:** pertence ao `LoopProcess` e é passada aos dois serviços; a referência usava um `static` de
+  processo (uma segunda emulação no mesmo processo herdaria streams e eventos mortos).
+- **Travas:** todo acesso a stream, evento e stream do sink é sob `list.mutex`; o timer pega a mesma trava. O destrutor
+  da sessão de stream tira o stream da lista e fecha os eventos sob a trava, então o timer nunca vê evento fechado.
+- **Timer:** um evento em loop de 5 ms no core timing, por sessão do `audsmx:u`; o destrutor da sessão usa
+  `UnscheduleEvent` (espera por padrão) antes de a lambda perder `&system`.
+- **Memória do jogo:** `CreateStream` agora recusa (`ResultInvalidArgument`, log de erro) buffer com volta de endereço,
+  sem espaço para os dois índices (0x1008), com endereço não alinhado a 4 ou fora de faixa mapeada; `OpenStream` exige o
+  anel inteiro (`frames + 1` posições) dentro do buffer. A referência confiava no jogo. O alinhamento de 4 KiB que a
+  referência documenta **não** é imposto (recusar uma chamada real do jogo pararia o boot e nada depende dele).
+- **Nada em silêncio:** engage/attach/detach de id desconhecido, lista de dispositivos com buffer pequeno, índices do anel
+  fora da faixa (uma vez por stream) e formato sem saída de som viram linha de log.
+- **Id de stream:** nunca 0 (volta do contador).
+- **Fica como na referência:** o timer só aposenta quadros devidos quando o anel está vazio (underrun toca silêncio); com
+  o sink com 8 buffers na fila a drenagem pula o tick; remapeamento ou desmapeamento da memória depois do `CreateStream`
+  não é revalidado a cada tick (a leitura inválida da `Memory` loga e devolve zero).
+
+**Verificado na nuvem:** `sh tools/nx2-audio-harness/run.sh`: `-O2` e ASan+UBSan, ordem declarada e aleatória
+(sementes 11 e 12), **13 casos / 56 asserções por rodada, 6 rodadas, saída 0**. `sh tools/nx2-audio-harness/mutants.sh`:
+**20 mutações de `nx2_sysmix_ring.h`, todas derrubam pelo menos um caso** (cada caso é rodado sozinho; a coluna lista o
+caso), controle sem mutação 0 casos. Vazamento não medido.
+**Sintaxe do `nx2_audio_services.h`:** `g++ -fsyntax-only` com o `fmt` 9 da nuvem só acusa o `LOG_*` (`logging.h:92`, exige
+`fmt` >= 10), 63 erros todos dessa linha; nenhum outro erro no header. `audio.cpp` não passa nem na sintaxe (falta `opus.h`).
+
+**Não compila/roda na nuvem (para o Windows):** `nx2_audio_services.h` e `audio.cpp` (ffmpeg/opus/Vulkan/MSVC), o novo
+`src/tests/core/nx2_sysmix_ring.cpp` dentro do `tests.exe` (está no `src/tests/CMakeLists.txt`; na nuvem só pelo harness).
+
+**Validação no Windows:** build; `tests.exe "[nx2-audio]"`; Ocarina até onde chegar, com `Service_Audio` no log
+(`stream N ... open`, `attach stream`, `output active`, `ListVirtualOutputDevices`) e os comandos desconhecidos, que
+aparecem como `Unknown / unimplemented ... port='auddmg:u'` ou `'audsmx:u'`; com áudio se tocar; FE e Bananza
+abrindo (o `aud:u` deles não muda). Se o jogo parar no `auddmg:u` de novo, o log diz o comando.
+

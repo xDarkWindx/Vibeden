@@ -5,9 +5,20 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08; entrega A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
+- Papel: codador. Atualizado em 2026-11-08; entrega O1c `3798531`/`d4798f2`; antes, A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
 
 ## 1. Estado
+
+- **Última entrega (O1c): `auddmg:u` e `audsmx:u` do Switch 2**, adaptação própria (sem port integral) da referência
+  Eglantine `78743f3`, sobre `8ea9f61`: `3798531` (parte pura `nx2_sysmix_ring.h`, teste, `tools/nx2-audio-harness`) e
+  `d4798f2` (serviços, registro em `audio.cpp`, CMake; remove o serviço vazio de `dca637e`). Notas, suposições e pontos
+  de contrato em `ocarina-plan.md` **O1c.1**; linha no validation-log. Nuvem: harness O2/ASan+UBSan, 13 casos/56
+  asserções por rodada, 20/20 mutantes. `aud:u` e kernel intocados.
+  - **Pendente:** build Windows (`nx2_audio_services.h` e `audio.cpp` não compilam na nuvem), `tests.exe "[nx2-audio]"`,
+    Ocarina com o log de `Service_Audio`, FE e Bananza abrindo. Revisão do diff (classe contrato).
+  - **Sugestão ao planejador:** acrescentar `tools/nx2-audio-harness/run.sh` e `mutants.sh` à tabela da seção 6 do AGENTS.
+    Não editei o AGENTS.
+  - `dev` avançado de `15d5608` (local, era ancestral) para `8ea9f61` com `--ff-only` antes da entrega.
 
 - **7.5 interrompido por lacuna de lifetime/escopo**, relato `2c2472b` em `gpu-contract-inventory.md` 7.5.8;
   linha acrescentada no validation-log. **Nenhum código do 7.5 entregue.** Rascunho não compilado/testado foi
