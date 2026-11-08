@@ -378,3 +378,33 @@ some **se** o uniforme dela for UR23 ou acima (ler o log: se continuar, o motivo
 legítima); FE, Bananza e Pokopia **abrindo e uns segundos jogando** (o tradutor é compartilhado e a fronteira de todo
 shader com uniforme estendido mudou); sem A/B. Procurar no log de cada um `native uniform bank register`,
 `native register shadowing mode` e `scratch registers`: não devem aparecer onde não apareciam.
+
+### S4.2 Encerramento (planejador, 2026-11-08, rodada O0.6)
+
+**S4 retirada.** O log de `91e913a` fecha a conta: o memo funciona (a linha de diagnóstico mostra 2 gravados e 2 apagados por
+escrita em duas sessões) e as congeladas não dependem das rejeições (ver `ocarina-plan.md` O0.6: atrasos começam antes da
+primeira rejeição; p99 igual com 21.504 e com 6.144 dispatches pulados; thread de trás 14% ocupada). O custo por dispatch
+rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as congeladas e não tem pedido. Os contadores do S4 ficam
+(diagnóstico em caminho lento).
+
+## S6. `IADD3` com imediato sem cópia de sombra (aberto, pedido ao codador; classe localizada; origem: O0.6)
+
+- **Evidência (log `91e913a`):** `Native shader at 0x296c8c7500, instruction 0x60: native register shadowing mode
+  [98ce7810 00000020 07ffe0ff 044fe200]` (e `0x296c0c7500`); 6.144 dispatches pulados em ~110 s. A palavra é
+  `IADD3 R206 = R152 + 0x20 + RZ` (opcode `0x810`, `Rd` bits 16–23 = R206, `Ra` bits 24–31 = R152, imediato `words[1]`,
+  `Rc` bits 64–71 = RZ). Verificado: `PrepareRegisterPressure` (`register_pressure.h`, `switch (opcode)`) não tem `0x810` e cai
+  em `default: result.valid = false`; o chamador recusa com essa mensagem (`lower_to_maxwell.h`, depois de
+  `PrepareRegisterPressure`). Os registradores de operando do `0x810` são os mesmos de `0x812`/`0x824`/`0x819` (16, 24, 64);
+  o `0x210` (registrador no lugar do imediato, `Rb` em 32) tem a forma de `0x211` (16, 24, 32, 64).
+- **Pedido (localizada):** acrescentar `0x810` à lista com os operandos (16, 24, 64) e, por simetria com `0x211`, `0x210` com
+  (16, 24, 32, 64) **somente se** a tradução do `0x210` na mesma reserva passar no teste (senão fica de fora e listado).
+  Teste provado no IR com a palavra do log **com `allow_register_spills = true`** (é como o emulador traduz,
+  `shader_environment.cpp`) num programa que nomeia um uniforme estendido que ponha R206 na reserva (por exemplo UR22 ou um
+  de UR32 em diante, como no teste `Native extended uniform reserve stops...`): o valor de R206 depois da instrução, R152
+  intacto e os registradores da reserva preservados; uma mutação que tire o caso da lista deve derrubar o teste (AGENTS 5.3).
+  Rodar o `ir_suite.sh` inteiro um a um contra o baseline como no S5.1 e o `native-shader-harness`.
+- **Não fazer:** mudar a fronteira da reserva de novo, o layout de uniformes ou outras formas de `PrepareRegisterPressure`;
+  se outra instrução do mesmo shader falhar depois, é a próxima rodada que mostra (o log só informa a primeira).
+- **Windows:** o Ocarina sem `native register shadowing mode` no log; **a metade de cima do vídeo** é o efeito esperado. Se
+  ela continuar preta com a rejeição sumida, é shader traduzido errado (não rejeição): parar e reportar com os endereços
+  dos shaders que rodam no log.

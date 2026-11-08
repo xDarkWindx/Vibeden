@@ -11,6 +11,11 @@ Estado atual e ponteiros. O histórico (rodadas, revisões, prompts, os anexos A
 
 ## 1. Estado
 
+- **Ocarina (2026-11-08, `docs/ocarina-plan.md`):** roda e toca; O0.6 (`91e913a`) mostra a abertura com a metade de cima do
+  vídeo preta e congeladas ainda presentes. **S4 retirada** (as congeladas não vêm das rejeições). Pedidos abertos ao codador, nesta
+  ordem: **S6** (`IADD3` imediato sem cópia de sombra, `native-shader-gaps.md`; única rejeição que sobrou, 6.144 dispatches pulados)
+  e **O1e** (A/B de threads do libgav1; decodificação AV1 de 15–29 ms/quadro contra 16,7 de orçamento, hipótese). Falta
+  separar a metade preta com o braço `Pai` (`fec2741`). Revisões pendentes juntas (revisor sem cota): O1c, S3/S4, S5, 7.5.11.
 - **Marcos vencidos e validados no Windows** (registro no anexo B do histórico):
   - D1, T4.0, T4.1; grão segurado de 4 B como padrão (`bb19cfd`); linha `held_write_grain` (`12e25be`); FrameStats
     (`9554617`, `534c146`); confiabilidade do diagnóstico (`list-diag-design.md` 12); `tools/windows/vibeden.ps1`;

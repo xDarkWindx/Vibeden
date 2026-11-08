@@ -12,7 +12,9 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
 | O1b | Serviço `auddmg:u` vazio | o jogo para esperando `auddmg:u` (O0.2) | mecânica | `dca637e`; **substituído pelo O1c** (`d4798f2`) |
 | O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | **implementado** `3798531` `d4798f2`; notas em O1c.1; Windows pendente |
-| O1d | Congeladas periódicas: shader de compute rejeitado ~500 vezes/s | O0.3 | localizada | `native-shader-gaps.md` S3 e S4, pedidos |
+| O1d | Congeladas periódicas: shader de compute rejeitado ~500 vezes/s | O0.3 | localizada | `native-shader-gaps.md` S3 e S4, pedidos; **hipótese derrubada em O0.6** (S4 retirada) |
+| O1e | Congeladas e decodificação AV1 do vídeo de abertura (15–26 ms/quadro com orçamento de 16,7) | O0.6 | localizada com A/B | pedido em O1e abaixo |
+| O1f | Metade de cima do vídeo preta: shader de compute ainda rejeitado (`IADD3` imediato com registrador alto) | O0.6 | localizada | `native-shader-gaps.md` S6, pedido |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -423,3 +425,48 @@ imagens ainda sendo enfileiradas): ou foi copiado com o jogo aberto, ou o proces
 Mesmo build `9657d6d`, rodada completa: **abriu com imagem** (a tela preta de O0.4 foi intermitente, sem causa
 identificada; fica anotada). As congeladas continuam (S5). O revisor está sem cota por ~2 h; as revisões de O1c, S3/S4
 e 7.5.11 ficam para depois, juntas.
+
+## O0.6 Sexta rodada, com S3 e S5 (usuário roda, planejador analisa; 2026-11-08)
+
+Build `91e913a` (S3 `f58d273`, S5 `1ea4676`/`17f8e3f`), duas sessões (zip `vibeden-logs-20261108-154825`, log `154647`,
+dois CSVs de quadros). Captura do usuário: abertura do Ocarina com o título, **metade de cima do vídeo preta**, 42 FPS na barra.
+
+**Achados (verificados no log):**
+- **S5 fez efeito no que dependia dele:** nenhuma rejeição `0x4a4`, nenhum `0x8a5`. Sobrou **uma** família: `native register
+  shadowing mode` na palavra `98ce7810 00000020 07ffe0ff 044fe200` (instrução 0x60), em dois shaders (`0x296c8c7500` na
+  sessão 1, 38 linhas; `0x296c0c7500` na sessão 2). Dispatches pulados: **6.144** (era 21.504 em `9657d6d`, 26.624 em `7c6b6b5`).
+- **Por que ainda falha (verificado por leitura):** `PrepareRegisterPressure` (`register_pressure.h`) só conhece uma lista de
+  opcodes; `0x810` (IADD3 com imediato) não está nela, então a cópia de sombra "não é válida" e a tradução é recusada
+  (`lower_to_maxwell.h`, `if (!pressure.valid) return fail(..., "native register shadowing mode")`). O S5 só moveu a fronteira;
+  o shader nomeia um uniforme estendido baixo o bastante para que R206 caia dentro da reserva, o que eu não tinha como saber.
+- **Metade preta (hipótese forte):** a rejeição do shader começa 0,2 s depois da inicialização do decodificador de vídeo
+  (21,03 s e 21,2 s na sessão 1), isto é, é um passe do caminho do vídeo. Com S3/S5 os outros passes agora rodam (metade de
+  baixo aparece) e o que falta é o que continua pulado. Em `fec2741` (antes de S3) o usuário via imagem inteira (O0.4/O0.5);
+  falta confirmar com o braço `Pai` se a metade de cima já faltava lá (só assim se separa de um shader novo traduzido errado).
+- **As congeladas não vêm das rejeições (S4 retirada):** na sessão 2 os atrasos começam em 15,5 s e a primeira rejeição é
+  em 26,3 s; com 21.504, 26.624 ou 6.144 dispatches pulados o p99 fica igual (83–117 ms); a thread de trás fica 14% ocupada
+  e o worker Vulkan 4%, e a frente espera o jogo 78–82% do tempo (`822183 us/s`): o gargalo está no lado do convidado.
+- **Decodificação AV1 do vídeo (`native_video_decoder.cpp`, libgav1, 4 threads, 2 quadros à frente):** o tempo de decodificação
+  por quadro, média de 60 quadros, sobe de 2,2 ms para **15–29 ms** em ciclos, acima do orçamento de 16,7 ms; em 5 s de
+  janela, atraso acumulado 203 ms (decodificação 3,3), 1127 (6,4), 1644 (11,1), 1206 (25,1), 528 (22,7). A correlação é
+  moderada e a média esconde cauda (quadros-chave): **hipótese**, não conclusão. É a única medida do log que cresce com os atrasos.
+- O áudio novo continua sem comando desconhecido (`CreateStream`/`OpenStream` das duas streams de entrada mono; nenhum
+  `AttachStream` ainda). `Kernel_SVC:Trace` continua no `log_filter` e é recusado; o `IGeneralService` 101 continua sem handler.
+
+**Decisão:** dois pedidos ao codador, nesta ordem: **S6** (sombra do `IADD3` imediato, `native-shader-gaps.md`) e **O1e** (A/B de
+threads do libgav1, abaixo). O que derrubaria a hipótese da metade preta: depois do S6, nenhum `native register shadowing mode`
+no log e a metade de cima continuar preta (aí é shader traduzido errado, e se investiga o shader, não a rejeição).
+
+## O1e. Pedido: decodificador AV1 do vídeo de abertura (planejador, 2026-11-08; classe localizada, com A/B)
+
+O log já imprime o tempo por quadro (`Native video 1920x1080: ... decode N ms`, a cada 60 quadros); é a métrica do A/B.
+1. Ler `DecodeAv1`, `DecodeWorker` e `libgav1::DecoderSettings` **da versão vendida** (as opções existentes, `threads`,
+   se há modo de quadros em paralelo e o que ele exige; não há fonte do libgav1 na árvore da nuvem, então a leitura é do
+   cabeçalho que o build do usuário usa, `externals/libgav1`).
+2. Chave temporária (AGENTS 4/5.7) que escolhe `settings.threads` (hoje 4) e, se existir, o modo de quadros em paralelo, só
+   na inicialização do decodificador, com a configuração efetiva escrita no log na mesma linha de abertura do decodificador;
+   registrada em `docs/env-switches.md` com destino (apagar depois do A/B). Padrão inalterado.
+3. Nada de mudar o padrão sem A/B medido (AGENTS 4): o coder entrega a chave e o roteiro; o usuário roda 3 configurações
+   alternadas (padrão, 8 threads, modo paralelo se houver) na mesma cena e o planejador compara "decode ms" por janela e o FrameStats.
+4. **Não fazer:** mexer em `MaximumDecodedAhead`, no caminho H.264/VP9 ou no convertedor; parar e reportar se a decodificação
+   rodar na thread do convidado de um jeito que a chave não alcance.
