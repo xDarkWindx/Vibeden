@@ -571,3 +571,16 @@ Build `50e7b95` (já com a correção do `0x4a4`, `26fa6b2`; complementa O0.7 e 
   velha, não lixo que decai).
 - **Para separar:** a mesma sequência (vídeo até o fim, iniciar, com a chave ligada) no braço `Pai` em `9657d6d` (antes
   do S5). Imagem no jogo lá e preta aqui põe as duas telas pretas na conta do S5 (H1 ou H2 de O0.8).
+
+## O0.10 Bisseção visual da tela de título (usuário, 2026-11-08) e braço de teste
+
+Capturas do usuário na tela de título (registro visual): `9657d6d` (só S3) mostra a tela inteira (céu, lua, cavalo); `17f8e3f`
+(S5: `0x4a4` com o erro e a reserva nova) perde o fundo na metade de cima. Com `26fa6b2` (`0x4a4` corrigido, reserva nova
+mantida) o usuário já tinha relatado a metade de cima preta (O0.8). Logo a diferença que sobra entre bom e ruim é a
+**reserva (`17f8e3f`)** ou o código depois do `0x4a4` que passou a rodar (H1/H2 de O0.8). O revisor, em
+`history/review-queue-2026-11-08.md` 3 (S5 B2), achou um caminho real da reserva sem teste: com a fonte `a` estendida, a
+fonte `c` não é marcada (`lower_to_maxwell.h:86-87`, `||` em curto-circuito), e a segunda passada vira obrigatória.
+
+**Braço de teste:** branch `tempo` em `ccbfeed` = `dev` (com `26fa6b2`) **sem** `17f8e3f` (revertido; harness nativo puro
+3/61 passa). Só para o A/B, não entra no `dev`. Leitura: tela de título inteira em `ccbfeed` põe a culpa na reserva (H2);
+metade preta também lá põe no código novo depois do `0x4a4` (H1).
