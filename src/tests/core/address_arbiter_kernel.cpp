@@ -54,7 +54,14 @@ TEST_CASE("K1 kernel waits preserve timeout signal and termination", "[.][k1-ker
             std::atomic<bool> done{};
             Result result = ResultUnknown;
             auto thread = kernel.RunOnHostCoreThread("K1 wait", [&] {
-                waiter.store(GetCurrentThreadPointer(kernel), std::memory_order_release);
+                auto* current = GetCurrentThreadPointer(kernel);
+                // Transfer a reference to the observing thread before publishing the pointer.
+                // RunOnHostCoreThread drops its own reference when this callback returns.
+                if (!current->Open(kernel)) {
+                    done.store(true, std::memory_order_release);
+                    return;
+                }
+                waiter.store(current, std::memory_order_release);
                 result = WaitForAddress64(system, 0x1000, type, word, -1);
                 done.store(true, std::memory_order_release);
             });
@@ -78,6 +85,7 @@ TEST_CASE("K1 kernel waits preserve timeout signal and termination", "[.][k1-ker
                 std::this_thread::yield();
             }
             thread.join();
+            if (auto* current = waiter.load(std::memory_order_acquire)) current->Close(kernel);
             queued.push_back(observed);
             results.push_back(result);
         }
