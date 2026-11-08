@@ -484,32 +484,85 @@ existe.** Nenhum código de produção, teste ou tradutor foi alterado.
 - **Não concluído, sem grau:** não há causa para a metade preta; H1 de O0.11 segue hipótese. Os 135 programas do zip só
   alimentariam esta investigação se um deles fosse um dos três, o que a varredura exclui.
 
-## S7.1 Relato: investigação NÃO feita, os três `.bin` não chegaram à sessão (codador, 2026-11-08; base `3e5ee67`)
+## S7.1 Relato: os três programas de vídeo, lidos e executados no IR (codador, 2026-11-08; base `1ed4a8f`)
 
-Pedido: tradução atual dos três `.bin` (`…296cabd700_rejected_at_4330`, `…296cac2f00_rejected_at_2830`, `…296cadda00_rejected_at_3ec0`),
-leituras e escritas em função de uniformes e descritor, NV12 ou BGRA, execução no IR do ponto antigo ao fim, e veredito E1/E2/E3.
-**Nada disso foi feito, e nenhum veredito é dado.** Nenhum código de produção, teste ou tradutor foi alterado.
+Entrada: os três `.bin` do usuário (`…296cabd700_rejected_at_4330` 1.385 instruções, `…296cac2f00_rejected_at_2830` 717,
+`…296cadda00_rejected_at_3ec0` 1.172). Pedido: o que cada um lê e escreve, contra o layout NV12 do serviço
+(`native_video_layout.h:89-100`: pitch 2048, `chroma_offset = 2048 × 1080`, croma UV intercalado), execução no IR do ponto
+antigo ao fim, veredito E1/E2/E3. **Nenhum código de produção, teste ou tradutor foi alterado.** Ferramenta nova, de
+investigação e fora do `tests.exe`: `tools/native-s7-probe/` (executor de 32 lanes sobre o `LowerToMaxwell` e o
+frontend reais; as fontes e o `run.sh` estão lá, os `.bin` não).
 
-- **Verificado (busca no sistema de arquivos da sessão):** não há `*rejected_at_4330*`, `*rejected_at_2830*` nem `*rejected_at_3ec0*`
-  em lugar nenhum; `/mnt/user-data/uploads` e `/mnt/attach` estão vazios; nenhum `.bin`/`.zip` no repositório (`git ls-files`, `git log --all`).
-  O `handoff-coder.md` cita um `dump_ocarina.zip` com as bases `296cabd700/c2f00/dda00`, que não está nesta sessão (só existia na pasta
-  de rascunho da sessão anterior, já descartada). Sem os bytes, qualquer "tradução" ou "execução" seria inventada (AGENTS 5.1, 5.4).
-- **Verificado (leitura, lado do serviço; é o item 2 do pedido, sem depender dos `.bin`):**
-  - NV12 (`native_video_layout.h:89-100`): pitch = largura alinhada a 256; `chroma_offset = pitch * altura alinhada a 4`; croma
-    intercalado UV, mesmo pitch; luma `pitch*altura`, croma `pitch*altura/2`; **pitch-linear**, gravado por `WriteBlock`
-    (`native_video_decoder.cpp:541-557`), descritor em `:1394-1403` coerente com esses números. Para 1920 de largura: pitch 2048.
-  - BGRA (`native_video_layout.h:102-108`, `native_video_decoder.cpp:569-637`): `row_bytes = (largura alinhada a 16)*4`, gravado
-    **block-linear**; o descritor `:1377-1391` diz pitch-linear (o próprio comentário admite). Para 1920: pitch 7680.
-  - **Observação, não verificada como causa:** `0x3c00` = 15.360 = 2 × 7.680 (duas linhas de uma superfície BGRA de 1920) e também
-    = 7,5 × 2.048 (não é múltiplo do pitch NV12). Se o passo de linha do programa for mesmo esse, aponta para o pool BGRA
-    (block-linear gravado, lido como pitch-linear) e não para o NV12. É só aritmética; depende de os uniformes valerem isso.
-- **Não verificado (precisa dos `.bin`):** endereços de LDG/TLD/STG, NV12 ou BGRA, laço com `STG` e `CALL.REL.NOINC`, comparação
-  com o Eglantine além do que o O0.13.1 já fez. E1 (layout) tem a única pista acima; E2 e E3 sem evidência nova.
-- **O que destrava:** repor na sessão os três `.bin` (ou o `dump_ocarina.zip`) e repetir o pedido; ou, sem eles, uma linha de log
-  diagnóstica (desligada por padrão) que diga o tipo de pool que o Ocarina cria e o descritor devolvido (O0.13.2 nota que hoje
-  só o BGRA loga, uma vez), o que já decidiria E1 sem os shaders.
-- **Nota de ambiente:** o `dev` remoto foi reescrito (histórico divergente do clone da sessão, 50 contra 50 commits); o
-  checkout local foi levado a `3e5ee67` com `reset --hard` (o clone não tinha trabalho próprio).
+### Veredito
+
+- **Primeira divergência: não encontrada nos programas.** Nenhum dos três mostra, no que foi executado, um endereço, um valor
+  ou uma cobertura que dependa da metade da imagem. Isso **não** isenta a tradução do prólogo (ver limites).
+- **E3 (tradução): sem evidência contra, no trecho pedido.** Do ponto antigo até o fim, os três programas lowering→frontend
+  →IR sem recusa e sem exceção, e os três executam (bd700 e dda00: sem op de IR fora do modelo; 16 e 4 `STG` por lane, o
+  esperado). No `c2f00` (74 instruções nativas, `0x2830`–`0x2c90`) as 128 palavras de saída (4 por lane) **batem com uma
+  referência independente do lowering** (ldmatrix ×9, `mma.m16n8k16` ×18 em encadeamento, bias, ReLU), e os dois ponteiros de
+  `STG` batem com a aritmética escrita à mão a partir da ISA (abaixo). Sensibilidade: a referência com ReLU removido ou com um
+  par de operandos B trocado dá 42/128 e 13/128 (mutação da **referência**, não do lowering; o lowering não foi mutado).
+- **E1 (layout NV12): não decidível pelos programas.** Nenhum deles contém pitch 2048, `2048 × 1080` ou `2048 × 540` como
+  constante de endereço (as 0x800 que aparecem são o campo de modo do `HMMA`, de `STS/LDS` e de `ULDC`, não endereço). A
+  única entrada de vídeo é **uma textura 2D** lida por `TLD` (abaixo); o layout do pool entra só pelo descritor de textura que
+  o **jogo** monta a partir de `QueryVideoImage` (`native_video_decoder.cpp:1394-1403`) e pelo cache de texturas. Conferido:
+  o serviço grava pitch 2048, croma em `2048 × 1080` e o descritor devolvido diz o mesmo (`native_video_layout.h:89-100`,
+  `native_video_decoder.cpp:541-557`); falta ver o que o jogo constrói com isso.
+- **E2 (coerência): não sustentada nem excluída.** Os programas não a informam. Se for ela, é classe contrato: paro aqui.
+- **Correção a O0.13.1 (verificado nos bytes):** o `0x4a4` do `c2f00`/`dda00` é `UR4 = UR4 × UR8 + 0x3c00` e
+  `UR4 = UR4 × UR6 + 0x3c00` (o multiplicador é o campo `64–71`: `0f8e0208` e `0f8e0206`), não `UR4 × UR4`; só o `bd700`
+  (`0f8e020e`) é `UR14 = UR4 × UR14 + 0x3c00`.
+
+### O que cada programa lê e escreve (verificado nos bytes)
+
+| | bd700 | c2f00 | dda00 |
+| --- | --- | --- | --- |
+| `TLD.LZ` (`0xb66`) | 19, todos a textura 2D de índice `0x16` do banco 0, 4 canais F32 | 0 | 0 |
+| `LDG` | 10 de 128 bits por par de registradores + 8 por `UR10` (128) + 2 de 32 | 10 + 12 + 4 de 128, 2 de 32 | 36 + 8 de 128, 2 de 32 |
+| `STG` (32 bits) | 16 | 8 | 8 |
+| `HMMA.16816.F16` / `LDSM` | 72 / 54 | 36 / 36 | 144 / 108 |
+| Ponteiros (`cbuf` banco 0) | `c[0][0x30]` (pesos, 10 `LEA`), `c[0][0x40]`, saída `c[0][0x10]` | `c[0][0x20]`, `c[0][0x30]`, `c[0][0x10]` | idem |
+
+- Só o `bd700` toca o vídeo: as 19 leituras são `texel fetch` (inteiro) em **uma** textura; o `c2f00` e o `dda00` só leem
+  buffers (`LDG`) que os passes anteriores escrevem, e escrevem outros. Leitura (hipótese, sem grau de medida): uma rede pequena em três passes (matrizes `HMMA`,
+  bias e ReLU `HFMA2`, pesos por `LDG`), não uma conversão de cor.
+- **Executado no IR, só `bd700`, amostras de 30 `ctaid.x`** (as colunas 0 e 59 das 15 linhas): `ctaid.x` mapeia para tiles de
+  32 × 72 pixels em 60 × 15, com `x = 32·(ctaid mod 60) + …` e `y = 72·(ctaid div 60) + …`; os `TLD` ficam em
+  `x ≤ 1919` e `y ≤ 1017` (a warp 0 só vê as 10 primeiras linhas de cada tile). Os `STG` avançam **0x10E000** por linha de tiles
+  (`= 72 × 15.360`; `15.360 = 1920 × 8` é o passo de linha do buffer de saída, RGBA16F) e **0x200** por coluna, regulares nas 15
+  linhas, sem salto nem repetição ao passar da linha 7 (`y = 504–576`). O `0x3c00` do `0x4a4` é, portanto, um passo **de
+  elemento** (×2 bytes = `0x7800`) na cadeia de ponteiro de saída, não uma linha do pool.
+- **Cadeia de ponteiro de saída do `c2f00` (aritmética da ISA, conferida contra os endereços do IR):**
+  `UR4' = UR7 + (UR4 × UR8 + 0x3c00)` (`0x4a4` + `0x290`), `UR8 = (UR4' << 1) + UR14` (`0x291`, ULEA, que o lowering mapeia
+  para LEA: `lower_to_maxwell.h:349`), `UR10 = UR11 + 0x7810`, `UR10 += UR14`, `UR11 = UR15 + CC`; cada `STG` é
+  `[UR + R68/R69]` com o deslocamento de 32 bits em `R68`/`R69`.
+
+### Observação sobre a borda de ~51% (hipótese, medida do usuário ±1%)
+
+Em O0.13.3 a borda fica em ~50,7% da altura (±1%), ou seja, linha ≈ 547 ± 10 de 1080. Os tiles do `bd700` terminam em linhas
+múltiplas de 72 (504 = 46,7%, 576 = 53,3%): **uma causa alinhada a tile (workgroups não despachados ou saltados) ficaria a
+4–6 pontos da borda medida**. Uma causa por linha de pixel ou por byte do pool em torno da linha 540 (`2048 × 540 = 0x10E000`,
+a metade da luma) cabe na medida. É indício contra "dispatch parcial", não prova; depende de a medida ser tão boa quanto dito.
+
+### Limites e interferência desta investigação (AGENTS 5.9)
+
+- **Só o trecho `0x2830`–`0x2c90` do `c2f00` tem oráculo independente.** O prólogo dos três (onde estão as 19 leituras, as
+  divisões por 9/15/72 por multiplicação mágica e `F2I.U32.TRUNC` de `i × 1/72`) foi lowering+IR **sem** oráculo nativo:
+  só se sabe que traduz e que dá coordenadas regulares. `bd700` e `dda00` não têm referência no trecho final.
+- Valores sintéticos: registradores e uniformes distintos, `cbuf` = `0x1000·banco + deslocamento`, `LDG`/`TLD` devolvem
+  constantes, **uma warp**, sem barreira nem memória compartilhada entre warps, `ctaid` único por rodada, `HMMA` com meios
+  exatos pequenos (a ordem de arredondamento do FP16 **não** foi exercitada). `CALL.REL.NOINC`/`BRA`/`EXIT` não foram
+  executados; pela leitura, `@P0 CALL +0x10` sai para o `EXIT` e o `BRA` fecha o laço em `0x1630`.
+- **Eglantine `78743f3`: não comparado nesta rodada.** O handoff do codador já registra que ele recusa o `HMMA`.
+
+### O que derrubaria e o que decidiria
+
+- A conclusão "sem divergência no trecho" cai se um oráculo nativo do prólogo (ou a referência do `bd700`/`dda00`) divergir do IR.
+- Para escolher entre E1 e E2 sem mais código de tradução: (1) uma linha de log, desligada por padrão, com o tipo de pool,
+  as dimensões e o descritor devolvido, e o endereço/pitch da textura que o jogo cria; (2) A/B pulando só o `bd700`, só o
+  `c2f00` ou só o `dda00` (qual deles escreve a borda); (3) captura do buffer `c[0][0x10]` de cada passe; (4) captura do
+  frame sem escala, para medir a borda em linhas. Itens (1) e (2) são chaves de diagnóstico: decisão do planejador.
 
 ## S8. Paridade do tradutor nativo com o Eglantine no Ocarina (planejador, 2026-11-08; medido na nuvem)
 
