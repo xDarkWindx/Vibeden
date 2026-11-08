@@ -832,6 +832,246 @@ Nenhuma compilação, harness, sonda, mutação, execução de jogo, MSVC ou A/B
 `SamplesStreamer`/Vulkan não compila na nuvem. Referência externa #121 não reconsultada e nenhum port feito.
 `git diff --check` limpo; só documentação alterada.
 
+#### 7.5.3 Investigação anterior ao fechamento (codador, 2026-11-08, base `f4672da`)
+
+**Entrega: investigação e proposta, não desenho fechado.** Q1–Q4 mudam o mecanismo: **só substituir reset por
+pausa não basta**. B1/B2 são contraexemplos válidos da representação/resolução atual; não foram observados em jogo.
+Nenhum fonte, teste, shader ou A3/A4 foi alterado. O planejador precisa conferir esta proposta e fechar o desenho;
+os gatilhos de delta de AGENTS 2 continuam valendo. Caminhos abaixo relativos a `src/video_core/`:
+`V` = `renderer_vulkan/vk_query_cache.cpp`, `C` = `query_cache/query_cache.h`,
+`P` = `renderer_vulkan/vk_compute_pass.cpp`, `S` = `host_shaders/queries_prefix_scan_sum.comp`,
+`N` = `host_shaders/queries_prefix_scan_sum_nosubgroups.comp`. Assim, por exemplo, `V:306` identifica arquivo:linha,
+não referência a um relato externo. Linhas conferidas nesta base.
+
+**Graus:** “verificado” significa leitura do código, ou a sonda aritmética explicitamente indicada; não execução
+Vulkan. “Proposta” é mecanismo a conferir/validar, ainda hipótese de implementação e custo, sem medição.
+
+**Q1 / B1 — bancos, ordem e fronteiras (verificado).**
+
+- A cadeia lógica já atravessa bancos: `V:451-497`; cada abertura acrescenta um slot e uma referência, e
+  `ApplyBankOp` segue `next_bank`, respeitando `Size()` de cada banco (`V:411-425`). O fechamento antecipado no
+  commit muda `bank_size` para os slots realmente usados (`V:376-382`, `query_cache/bank_base.h:55-60`).
+  Portanto nem todo banco intermediário contém 256 slots. Não se pode calcular o endpoint usando divisão por 256.
+- `BANK_SIZE=256` (`V:43`) é capacidade física, não teto lógico. Começando em banco vazio, 256 fatias cabem nele;
+  a 257ª usa outro. Começando em `1:255`, a **segunda** já atravessa. Bancos novos crescentes podem esconder o erro:
+  `ApplyBanksWideOp<true>` agrupa a união min/max por banco e itera `std::map` por índice físico (`V:429-447`);
+  a cópia concatena essa ordem (`V:256-284`). O report calcula início + `size_slots-1` (`V:306-312`), presumindo
+  que todas as fatias de seu intervalo estão contíguas e na ordem lógica no buffer.
+- Reciclagem permitida: banco 0 fechado, sem refs e tick concluído; banco 1 corrente chega ao slot 255. O próximo
+  banco pode ser o 0 (`query_cache/bank_base.h:80-91`, `V:82-84`), formando `1:255 → 0:0`. Para um report dessas
+  duas fatias, a cópia põe `0:0` em byte 0 e `1:255` em byte 8. A fórmula do endpoint devolve **byte 16**, após
+  os 16 bytes copiados. O buffer mínimo tem 2048 elementos (`V:549`), então não é necessariamente acesso fora
+  da alocação: é leitura de posição **não preenchida por essa resolução**. Sonda aritmética confirmou o offset.
+  A soma CPU segue a cadeia e é comutativa (`V:398-404`), logo não sofre esse erro de ordenação do prefixo GPU.
+- Mesmo corrigindo o endpoint para a localização física final, um prefixo na ordem física não representa um prefixo
+  temporal. Reports intermediários, resets e carry exigem um mapeamento lógico explícito. União de reports tampouco
+  prova cobertura da corrente: `num_slots_used` conta todas as aberturas (`V:475`), mas a cópia só enumera
+  `pending_sync` (`V:256`), inclusive intervalos reescritos/invalidados que só depois são filtrados (`V:292-296`).
+
+**Os dois scans e 2048/2049 (verificado por leitura; sem compilação/execução dos shaders).**
+
+| Fronteira/caminho | O que o código faz e consequência |
+| --- | --- |
+| Seleção | `P:441-446` escolhe S somente com basic/arithmetic/shuffle/shuffle-relative; N é um caminho real, não mero fallback teórico. |
+| 256/257 | Um dispatch ainda; não resolve o problema da ordem dos bancos. S trabalha com 8 resultados por invocação e 256 invocações (`S:43-46`), N com 4 e 512 (`N:41-44`). |
+| 2048 | Um dispatch completo (`P:463-464`). S executa scan local + entre subgroups (`S:125-170`); isso não prova toda largura de subgroup suportada. N tem defeito aritmético independente: em cada uma das 11 etapas só 512 invocações atualizam um elemento (`N:87,101-109`), embora haja 2048 elementos. O índice 2047 nunca é destino: nas etapas 0–9 o maior destino é 1023; na 10, 1535. Com 2048 entradas iguais a 1 e carry zero, seu resultado permanece **1**, não 2048. |
+| 2049 | Dois dispatches, offsets 0 e 2048, limites locais 2047 e 0; min/max de reset continuam globais (`P:460-493`). S compara índices **locais** com min global (`S:88`) e deriva a invocação que grava carry do limite local (`S:94-110`). Ex.: reset global em 2048, min=max=2048: no segundo dispatch o elemento local 0 recebe o carry anterior, embora devesse começar em zero. N usa offset global para escolher base (`N:73`), mas lê `input_data[2048+...]` de arrays declarados com **2048** posições (`N:46-51,83`); também indexa `shared_data[max-1]` global numa memória compartilhada local (`N:132`). Não é suporte válido a uma segunda partição. |
+| Última partição incompleta | Ambos carregam/gravam 2048 posições, sem guarda por quantidade (`S:91-92,122-123`, `N:82-83,124-125`). As alocações arredondam para potência de dois (`V:549-563`), mas os descritores expõem só `number_of_sums*8` (`P:467-468`). Para 257 ou 2049, acessos excedem o intervalo descrito; padding de alocação não prova validade nem inicialização. |
+| Reset no meio | Os shaders adicionam o carry só antes do primeiro reset e subtraem o prefixo do último reset **para atualizar o carry** (`S:88-110`, `N:73,128-136`). Não subtraem esse prefixo de cada report posterior ao reset; não basta consertar os offsets de partição. |
+| Dependência entre dispatches | O carry é SSBO compartilhado. A barreira posterior inclui compute-write → compute-read (`P:452,483-505`), portanto seria errado afirmar que não há dependência para leitura do carry. Não inclui destino SHADER_WRITE; a anterior tem origem TRANSFER_WRITE (`P:477-481`). Conferir também escrita/reuso do carry e snapshots na nova resolução; essa leitura não demonstra uma falha de barreira em execução. |
+
+Sonda temporária Python, sem arquivo incorporado: simulação literal por etapas de `rd_id/wr_id` de N com vetor de
+2048 uns deu endpoints 256→256, 257→257, 2048→1. Isso verifica o defeito de índice da aritmética determinística;
+não é teste do shader real, de barreiras ou dos reports. Não se conclui que os casos 256/257 estejam corretos em Vulkan.
+
+**Q2 / B2 — tabela do comportamento atual (verificado).** `F` abaixo é a lista lógica corrente; report guarda
+snapshot do prefixo existente naquele instante. `A_cpu=amend_value`, `T_cpu=accumulation_value`;
+`A_gpu` é o SSBO `accumulation_buffer`. Não são a mesma variável nem são atualizados na mesma fronteira.
+
+| Evento/fronteira | Slots copiados/consumidos e estado resultante | Consumidor/parcial |
+| --- | --- | --- |
+| Habilitar/retomar | `C:190-200` chama Start; se não iniciado, reserva **novo** slot, estende F e grava BeginQuery (`V:169-183,472-497`). | Nenhuma publicação; preserva F enquanto não houver abandono. |
+| Pausa/fim de render pass | EndQuery uma vez, `has_started=false`; não soma nem libera F (`V:187-195,213-214`, `vk_scheduler.cpp:489`). | Nenhum carry muda. Próxima retomada acrescenta slot, não reutiliza resultado já encerrado. |
+| Report R | Pausa, duplica descrição de F e refs, põe R nas filas GPU/CPU (`V:345-369`); F continua viva e pode crescer. Sem F, R é zero marcado final (`V:356-358`). | Callback CPU é registrado depois (`C:265-312`); snapshot ainda não é valor final. |
+| Submissão host atual | `vk_scheduler.cpp:388,469-471` chama Reset, que pausa, libera F e agenda zero de A_cpu/T_cpu; marca checkpoints e limpa `accumulation_since_last_sync` (`V:198-210`). Reports já criados conservam suas próprias refs. | Perda da continuidade entre submissões; GPU não recebe FillBuffer de zero nesse Reset, depende da resolução posterior. A troca por Close é necessária, insuficiente. |
+| WFI sem report pendente | `C:363-374` pode retornar; mesmo chamado, Samples Presync retorna em `V:235`. | Não cria checkpoint; query longa sem report continua retendo F. |
+| WFI com reports, ramo normal | Pausa; copia união dos reports, não F inteira; classifica report em cru ou scan por `accumulation_since_last_sync || size_slots>1` (`V:256-325`). Scan usa `num_slots_used`; sem multi, zera A_gpu (`V:327-330`). Depois replica F inteira para CPU, agenda `A_cpu=T_cpu`, abandona F, zera contadores de lote (`V:334-342,518-544`). | `SyncWrites` apenas publica descritores preparados (`V:221-229`). CPU ainda não consumiu queries; carry GPU pode cobrir quantidade diferente da réplica CPU. |
+| Commit de flush/fence | `C:465-495` faz WFI, agenda unregister e move filas CPU; Push pausa e fecha banco (`V:376-382`). | Nenhuma soma CPU nesse passo. `SyncOperation` só enfileira (`fence_manager.h:73-75`). |
+| Reset explícito guest | `engines/maxwell_3d.cpp:657-673` → `vk_rasterizer.cpp:854-860` → `V:198-210`. Abandona corrente; reports antigos permanecem, zero CPU é callback ordenado; checkpoints min/max guardam só primeiro/último reset do lote. | Nova época lógica, mas não há snapshot de carry próprio por época na representação atual. Não invalida retroativamente reports anteriores. |
+| Conclusão assíncrona | Fencing espera fence real, Pop antes de callbacks (`fence_manager.h:260-265`; equivalente síncrono `:227-231`). Pop consulta query pool com WAIT (`V:86-90`), soma **cada snapshot inteiro**, marca final (`V:392-405`). Callback de R soma A_cpu, grava T_cpu e guest (`C:281-289`); réplica soma A_cpu, grava T_cpu e libera (`V:538-544`); depois amend copia T_cpu. | Não se somam reports cumulativos entre si: cada um recebe o mesmo amend de entrada do lote. Ordem de callbacks importa para reset/carry. Recursos dos reports saem no unregister posterior (`C:334-357`). |
+
+**Qual parcial cada consumidor usa hoje (verificado):**
+
+- **GPU (buffer cache, inclusive comandos/dados e condicional host):** usa só cópia do buffer cru ou prefix scan
+  + A_gpu, conforme `V:298-325`; `SyncValues` copia offsets para buffers do guest no host (`V:1647-1656,1682-1698`).
+  Não consulta A_cpu. Condicional de um valor chega a `HostConditionalRenderingCompareBCImpl`, que obtém o buffer
+  sincronizado e resolve o predicado (`V:1475-1481,1445-1464`); não lê `query->value` para corrigir o carry.
+- **Publicação CPU por callback:** snapshot cru somado em Pop, depois A_cpu (`V:398-405`, `C:281-289`);
+  com timestamp grava 64 bits + timestamp, sem timestamp trunca para 32 bits. T_cpu recebe o resultado; só o amend
+  agendado no checkpoint o torna base da próxima resolução (`V:335`). Não há soma CPU na mera submissão de comandos.
+- **SemiFlush de leitura:** `query_cache/query_cache_base.h:65-72` usa `C:564-581`: quando final, copia
+  `query->value` diretamente, sem adicionar amend ali. Como Pop marca final antes dos callbacks, esse flag sozinho
+  não distingue cru de absoluto. A possibilidade de observação nessa janela é **hipótese de concorrência**, não
+  corrida reproduzida; a proposta deve tornar o valor imutável/absoluto antes de anunciá-lo final, evitando depender
+  dessa janela. `RequestGuestHostSync` libera fences (`C:585-586`), não é um novo cálculo de carry.
+- **Fence relaxada:** `fence_manager.h:81-94,123-129` pode executar a operação antes do Pop; `C:273-279` detecta
+  ausência do resultado e loga erro. É limite preexistente, não prova de publicação correta nesse modo. Um desenho
+  que prometa a invariante para todo consumidor deve explicitar quando reports de amostras exigem conclusão real;
+  adiar esses reports altera o custo/semântica desse modo e precisa constar do fechamento, sem mudar payloads de passagem.
+
+**Contraexemplos B2 detalhados (deduções dos caminhos, valores não medidos em GPU):** as sequências abaixo
+isolam Presync/Pop/callbacks, sem reset host adicional; ao precisar submeter para concluir, pressupõem a troca
+proposta por pausa. No código atual, essa submissão acrescenta o reset já identificado e pode apagar também a
+parcial CPU. São contraexemplos à suficiência da troca isolada, não relatos de execução do código modificado.
+
+1. `reset → A → R1 → B → WFI`: R1 referencia A, F contém A+B. Só A é copiado; há dois slots usados. Se R1 tem
+   um slot e não há carry, nem há scan: R1 GPU=A, A_gpu=0. A réplica CPU contém A+B e, após conclusão, A_cpu=A+B.
+   Com `→ C → R2 → WFI` sem reset/submissão, R2 CPU=A+B+C, mas GPU usa cru C (o flag ficou false).
+   Se R1 já tinha várias fatias, o scan passa a ler também a cauda não copiada ao calcular carry (`V:256,324,334`).
+   A cauda não pode simplesmente ser descartada nem ser incluída retroativamente no valor de R1.
+2. Mesmo sem cauda: `reset → A → R1 → WFI/conclusão → B → R2 → WFI`. Um slot em cada resolução:
+   CPU R2=A+B, GPU R2=B; o FillBuffer de zero e o flag false são suficientes para a divergência (`V:298,327-341`).
+3. `reset → A → R1 → reset → B → R2 → WFI`, com A/B de um slot, sem submissão intermediária: ambos reports
+   são classificados como crus (`size_slots=1`, flag false), então A/B podem sair certos **nesse caso**. Mas com
+   A de duas fatias e B de duas, ambos usam scan: o prefixo de R2 inclui A+B, embora o reset peça B. Subtrair A
+   só do carry final não corrige o report (`S:92,107-110`, `N:125,132-136`). É necessário separar épocas no lote.
+4. Reports múltiplos sem draws novos não representam deltas distintos: duplicam F (`V:360-365`). Somá-los como
+   se cada report fosse trabalho novo duplica contagem. O checkpoint precisa de cursor de slots consumidos,
+   não de contador de reports. WFI repetido sem novos slots também não pode consumir o carry de novo.
+
+**Q3 — retenção, abandono e recursos (verificado; ausência de UAF não provada em execução).**
+
+A corrente tem uma ref por slot (`V:474`), cada report e réplica adicionam suas refs (`V:364-365,534-535`);
+Free as retira (`V:500-515`). Banco só recicla fechado + refs zero + tick livre (`query_cache/bank_base.h:63-64`,
+`V:77-84`). Assim, pausar sem abandonar **retém** os bancos; não há evidência de que abandonar a cada submissão
+seja necessário para evitar UAF. Pop termina de ler antes dos callbacks de réplica/unregister liberarem refs
+(`fence_manager.h:263-265`, `V:538-544`, `C:480-495`). Essas proteções não autorizam reutilizar buffers sem garantir
+ordem de todas as cópias/leituras: os buffers cru/intermediário e carry são persistentes, reutilizados por tamanho
+(`V:547-590`), não destruídos na submissão. Uma implementação nova precisa de barreiras de reuso ou buffers por
+pacote com aposentadoria pelo tick/consumo CPU; refs de bancos não protegem por si os VkBuffers.
+
+Hoje não há limite finito de retenção para query legítima longa sem report: Presync retorna (`V:235`); refs da
+corrente impedem reciclagem, e pool cresce (`query_cache/bank_base.h:80-91`). O pool só tenta reciclar o índice da
+frente da fila, portanto um banco velho preso pode provocar alocações mesmo com outros mortos. Buffers de resolução
+retêm o maior tamanho de cada classe até destruição; 32 entradas de tabela não são política segura de limite
+(`V:549-587`: não há guarda para expoente >=32, nem para estreitamentos de offset/uniform para u32 em
+`V:278`, `P:490-493`). **Não atribuir um teto seguro ao sistema atual.** Custos crescem com slots vivos,
+reports duplicados e classes de buffers; não foram medidos.
+
+**Q4 — Qualcomm proprietário / ARM proprietário / Mesa Turnip (verificado, não validado nessas GPUs).**
+
+`V:238-244` pausa, limpa `pending_sync` e stash e retorna antes de cópias, scan, réplica, amend, abandono e zeragem
+do lote. A fila CPU criada pelo report permanece (`V:368`); Pop soma o snapshot e callbacks publicam. Como F não é
+abandonada no WFI, reports posteriores continuam incluindo suas fatias anteriores; A_cpu não avança pelo checkpoint
+normal. Isso pode manter o valor CPU cumulativo enquanto F vive, mas retém seus bancos sem redução automática.
+A submissão **atual** ainda os abandona/zera; só trocar por pausa transferiria essa retenção ilimitada para intervalos
+entre resets. Não se pode depender da réplica/carry normal para esses drivers.
+
+O bypass de dois valores em `V:1529-1531` encerra condicional host e retorna **true**: em
+`engines/maxwell_3d.cpp:603-606` isso significa `execute_on=true`, não fallback CPU exato. Além disso o caminho de
+**um** valor `V:1475-1481` não tem esse filtro de driver e ainda lê buffer cache. Logo não está provada correção do
+consumidor GPU/condicional nesses drivers; publicação CPU eventual não resolve a visibilidade GPU no WFI. Não há
+base para declarar esses drivers cobertos por NVIDIA/Windows. O motivo histórico do workaround e a viabilidade de
+CopyQueryPoolResults nesses drivers continuam **hipóteses não investigadas externamente**; nenhum port do #121.
+
+**Proposta de mecanismo para cumprir 7.5.1 (a conferir pelo planejador; não implementada).**
+
+A unidade deve ser um **segmento de fatias ainda não consumidas de uma época de reset**, com sequência lógica
+monotônica independente do índice do banco. O estado guarda época, cursor consumido, fatia ativa/fechada,
+referências aos segmentos e snapshots de report `(época, posição final)`. Reset cria outra época; não apaga snapshots
+anteriores. Um único caminho de checkpoint é usado por report, WFI e pressão de recursos, inclusive sem report.
+A submissão só pausa; pode disparar checkpoint pelo limite, nunca reset lógico.
+
+1. No **report**, fechar a fatia e fazer checkpoint exatamente até sua posição antes de aceitar trabalho posterior;
+   o snapshot passa a apontar para um total absoluto imutável. Reports sem novos draws reaproveitam esse total
+   (inclusive zero após reset), em vez de somar o prefixo novamente. Na **pausa/submissão**, só terminar a fatia;
+   na retomada abrir outra. No **WFI**, consumir também a cauda sem report num checkpoint próprio, sem alterar
+   snapshots anteriores. No **reset**, descartar apenas a cauda que não tem consumidor e abrir total zero da nova
+   época; snapshots antigos continuam vivos até conclusão. Na **conclusão**, finalizar os totais CPU na sequência
+   de checkpoints e publicar/liberar cada snapshot uma vez. Nada busca resultado de query ainda ativa.
+2. Resolver cada segmento limitado em **ordem lógica**, fornecida por spans explícitos `(banco, geração, início,
+   quantidade, offset lógico)`. Copiar uma vez cada slot desde o cursor anterior. Reports não indexam soma por
+   `start_bank + size_slots`; apontam para o total imutável de seu checkpoint. Reduzir a soma do segmento a um u64
+   e adicionar ao total da época: `T(e,k)=T(e,k-1)+sum(segmento_k)`, aritmética u64; reset só muda e.
+   Uma redução serial GPU simples por segmento é alternativa conservadora ao prefix scan: não precisa de prefixos
+   intermediários porque o report já fecha um segmento. Se mantiver scan, corrigir **ambos** shaders, cobertura,
+   padding/descritores, reset e dependências; não reutilizar o scan atual como prova.
+3. GPU mantém carry por época e snapshots imutáveis para os reports; uma única fatia também passa pelo **add do
+   carry**, sem bypass cru nem zeragem por ser curta. Cada checkpoint escreve novo total e snapshot antes de
+   publicar no buffer cache. CPU recebe os **mesmos spans/cursor**, soma deltas após GetQueryResults, e encadeia
+   totais por época na ordem de eventos do fencing; cada report usa seu total absoluto, não `amend_value` global
+   mutável. Marcar final só depois de absoluto para callback **e** SemiFlush. CPU/GPU usam a mesma fórmula, não
+   necessariamente o mesmo armazenamento. Cauda B fica no checkpoint seguinte a R1; nenhum consumidor de R1 vê B.
+4. Limite candidato concreto para fechar: **256 fatias por segmento**, no máximo **8 pacotes em voo** por streamer,
+   contando pacotes de report/reset e os que ainda aguardam publicação CPU, não só queries abertas. Cada report
+   mesmo sem novas fatias precisa ou compartilhar snapshot com lifetime contado, ou ocupar esse orçamento.
+   No limite, pausar, selar/enfileirar o pacote (inclusive sem report), submeter e aposentar o mais antigo antes
+   de reservar mais. A espera só cobre trabalho Vulkan **já submetido**, não espera guest nem segura mutex de
+   cache/guard de fence necessário ao consumidor. Não chamar Finish/Flush recursivamente de SubmitExecution:
+   pressão é tratada antes da reserva no dono de gravação; submissão apenas fecha operações já preparadas.
+   Snapshots mantidos pelo cache após publicação devem perder refs aos slots e guardar só valor absoluto;
+   mapas de endereços guest continuam custo separado do cache, não justificativa para reter query pools.
+   Falha de alocação/device loss/limite inválido é erro explícito, nunca reset disfarçado. Constantes são proposta,
+   não orçamento medido: fechá-las ou escolher outras antes de implementar.
+5. Lifetime: pacote possui refs dos bancos até completar **CPU Pop + cópia/redução GPU**, usa geração para recusa
+   de ID reciclado, e snapshots/carry não são sobrescritos antes de seus consumidores. Quando a corrente é
+   transferida a um pacote, suas refs passam a ele; abandonar não libera dados não consumidos. Fazer progresso
+   de aposentadoria pelo protocolo do fencing atual, sem mover dono dos caches/scheduler, sem consulta na frente
+   do split e sem depender de Composite como dono. `fence_manager.h:263-265` é a ordem a preservar, não autorização
+   para compartilhar novos campos mutáveis sem sincronização. Caps incluem épocas antigas ainda em voo.
+6. Nos três drivers especiais, o checkpoint CPU e sua aposentadoria devem existir **mesmo sem scan GPU**. Opção
+   conservadora: no WFI/consumidor GPU, submeter/esperar pacote e total CPU, subir snapshot absoluto ao buffer cache
+   antes de continuar; condicional deve usar esse valor ou fallback CPU realmente sincronizado. Isso substitui o
+   early return para reports de amostras; não habilita às cegas o caminho GPU evitado pelo workaround. O mesmo
+   total CPU atende leitura e callback. O fechamento deve incluir reports de amostras que hoje são publicados cedo
+   por fence relaxada: ou exigir conclusão para eles, com custo declarado, ou delimitar explicitamente a concessão
+   já existente; não alegar invariante universal com `IsFinalValueSynced` falso.
+
+**Por que a proposta satisfaz a contabilidade (argumento, não validação de implementação):** cada slot pertence a
+um único segmento da época e avança o cursor uma vez; por indução, cada T é a soma desde o reset até seu checkpoint.
+Report referencia o T de sua posição, sem depender dos checkpoints posteriores. Pausa/submissão só particionam essa
+soma; pressão troca slots por total, sem apagar parcelas. Reset separa épocas e conclusão atrasada não muda o total
+de outra época. A prova depende de cópias corretas, ordem/barreiras, lifetime e progresso da espera descritos acima;
+ainda precisa dos testes Vulkan. Precisão do valor individual continua a da flag atual High (`V:178-180`), sem mudar
+política de precisão nem prometer exatidão numérica do hardware com query não precisa.
+
+**Alternativas e custos (estimados, não medidos):**
+
+| Alternativa | Condição para cumprir a invariante | Custo/limite |
+| --- | --- | --- |
+| Segmentos + redução GPU proposta | Consertar representação e publicar carry/snapshots por época; caminho CPU especial sincronizado. | O(slots) cópias e soma; um dispatch por checkpoint com trabalho novo, refs/metadata O(slots em voo + reports). Report força checkpoint mais cedo; 256/8 limitam retenção a até 2048 fatias em pacotes, mais a construção limitada do corrente, e podem introduzir waits. Desempenho da redução serial/dispatch por report precisa A/B. |
+| Preservar prefix scan em lotes | Mesmos spans/épocas/cursor e cap; corrigir S/N e barreiras, snapshots e cauda. | Menos dispatches por report se agrupar; mais complexidade de prefixos segmentados, descritores/padding e testes de subgroups; duas implementações GPU a validar, checkpoints <=2048 ou algoritmo multietapas correto. Cap não é reset. |
+| Resolver tudo na CPU em cada fronteira necessária | Checkpoints/épocas idênticos; esperar conclusão, somar spans e subir valor antes de consumidor GPU. | Elimina os dois scans; maior número de submissões/esperas/readbacks/uploads e serialização CPU/GPU, inclusive WFI/report. Correto em princípio sem depender do scan, mas viabilidade/custo nos drivers especiais requer hardware. Bom caminho conservador, não “sem custo”. |
+| Reter tudo até report/reset | Ordenação/scan/carry ainda precisam de correção; report não consome cauda futura. | Crescimento sem limite em query sem report; report repetido pode custar O(prefixo) CPU. Só serve se declarar limite com erro explícito, ou acrescentar redução/backpressure; reset por BANK_SIZE e descarte silencioso não atendem 7.5.1. |
+
+**Extração pura usada pela produção: viável, com escopo maior que trocar uma chamada (proposta).** Extrair um
+planejador de eventos/contabilidade sem Vulkan: recebe Start/Pause/Report/WFI/Submit/GuestReset/Complete e IDs de
+recursos com geração; produz segmentos ordenados, snapshots de época, ações de reduzir/publicar/aposentar e estado
+de orçamento. O streamer **deve usar essas decisões**, inclusive mapa de offsets/cursor e adição u64; o fake fornece
+somente valores dos slots, alocação/ticks e atraso de conclusão. Totais CPU e pedidos ao redutor GPU derivam dos
+mesmos segmentos; não testar um modelo que mantém outra lista/ordem que a produção ignora. Pool e APIs Vulkan,
+gravação de comandos, shaders/barreiras e sincronização entre threads ficam no adaptador e exigem validação real.
+Não se extraiu código agora; não há prova de tamanho final do diff nem teste novo declarado como cobertura.
+
+Casos obrigatórios do futuro teste: B1 `1:255→0:0`, bancos fechados parcialmente e gerações recicladas; 256/257 e
+2048/2049 fatias com partições distintas; B2 R1/cauda B, carry após fatia única, WFI repetido e sem report, múltiplos
+reports no mesmo ponto, reset entre reports de várias fatias, zero após reset, conclusão atrasada de época anterior,
+reports reescritos/invalidados e liberação após dois consumidores, cap sem reports e cap com muitos reports/épocas.
+Comparar absoluto CPU e entradas/saídas do redutor GPU com soma de referência, incluindo overflow u64. Mutantes:
+ordem física, endpoint antigo, cursor não avançado, cauda perdida/dupla, raw sem carry, reset afetando época antiga,
+free antes do segundo consumidor e cap zerando. Cada um deve derrubar asserção pelo executor comum.
+
+**Verificação desta entrega e próximo passo.** Leitura dos caminhos citados, duas sondas aritméticas temporárias
+(offset reciclado e índices de N), `git diff --check`; nenhum harness de produção, mutação, sanitizer, MSVC, shader,
+Vulkan, jogo ou A/B. Não se alterou código a compilar; `vk_query_cache.cpp`, `vk_compute_pass.cpp`,
+`vk_scheduler.cpp` e templates de C foram apenas lidos (Vulkan não compila nesta nuvem, AGENTS 6).
+O planejador confere e escolhe mecanismo, caps/esperas e alcance dos drivers/fences; novo mecanismo/contrato/thread
+não visto exige delta ao revisor antes de codar. Depois: teste puro realmente compartilhado + mutações e teste Vulkan
+com valores CPU/GPU, duas variantes do scan se mantidas, retenção/ticks/reciclagem e drivers especiais em hardware
+próprio. Windows/NVIDIA não valida Qualcomm/ARM/Turnip. A/B FE/Bananza contra pai da futura mudança, nas mesmas
+cenas/configuração e com diagnóstico que confira **valores**, não só frequência de travessia; declarar submits/waits
+extras e medir custo normal sem instrumentação perturbadora. Nenhuma implementação autorizada por esta subseção.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz
