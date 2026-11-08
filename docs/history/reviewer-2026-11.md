@@ -1135,3 +1135,17 @@ Sete mutações reais: 1,5,2,3,5,2,2 casos derrubados por asserção; controle 0
 real confirmada nos logs, apesar da permissividade B2. GCC 14.2.0/Catch2 oficial 3.8.1 local.
 Windows exclui três testes de morte POSIX: [invalidate] = 9 contra 12 Linux. Sem jogo/MSVC/A/B.
 Diff check limpo. Voltar só os bloqueantes e o que o delta tocar, conforme AGENTS 2.
+
+## 19. Delta B2 aprovado (2026-11-07, árvore `3165974`)
+
+**[B2] Encerrado**, revisão exclusiva de `03a8162` e `d61c333`; inventário 7.7.10.
+Classify extraído é idêntico por AST ao da L4. Reexecução independente GCC 14.2.0/Catch2 3.8.1,
+protocolo fixed42: controles 10/10 em ambos os executores; L4 baseline 0/40, 35 mutações/1400
+execuções/182 combinações, listas ordenadas idênticas ao histórico. Staging controle 0/12,
+sete mutações com 1,5,2,3,5,2,2 casos falhos normais; XMLs conferidos sem exceção/fatal.
+
+Cópia do runner apontando para fixture com um único caso que só lança runtime_error: filho sai
+42 com XML Exception; runner sai **2**, sem conclusão válida. Nenhuma produção/caso/script sob
+revisão alterado na sondagem. O relato do codador usa Catch2 3.4.0/count, diferença registrada.
+Sem FrameStats/MSVC/jogo/A/B nesta rodada. B1 e o resto de 7.7 não revistos; restrições anteriores
+permanecem, sem novos gates. Diff check limpo.

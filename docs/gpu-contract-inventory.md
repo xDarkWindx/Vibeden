@@ -1209,6 +1209,44 @@ contraexemplo na mesma thread ou efeito novo atribuível ao diff, isso é evidê
 Só leitura e documentação nesta resposta; `git diff --check` limpo. Sem harness/MSVC/jogo/A/B;
 nenhum veredito ou requisito de B2 foi alterado por esta rodada.
 
+#### 7.7.10 Delta de B2 — executor comum (revisor, sobre `3165974`, 2026-11-07)
+
+**[B2] Encerrado: `03a8162` e `d61c333` aprovados neste delta; nenhum [B] remanescente de B2.**
+
+Escopo exclusivo: `03a8162` (executor) e `d61c333` (relato do codador). B1 e o restante de 7.7
+não foram revistos nesta rodada. A retirada de B1 em 7.7.9 permanece.
+
+O classificador foi extraído de `tools/policy-harness/mutants.py` para
+`tools/common/catch2_executor.py`, sem segunda implementação. Comparação estrutural AST do
+`classify` anterior com o comum: idênticos. O adaptador da L4 passa o mesmo protocolo calibrado
+e ambiente limpo; os controles movidos mantêm o conteúdo. O staging lista e executa cada caso
+sozinho, usa o mesmo classificador e interrompe a rodada com saída 2 em ExecutorError, sem linha
+de conclusão. As mortes esperadas são avaliadas por asserções no pai; não viram exceções aceitas.
+
+**Verificação independente do staging:** GCC 14.2.0/Catch2 oficial **3.8.1**, protocolo fixed42,
+controles **10/10**, protocolos count/fixed42 e status fatal Windows sintéticos passam; controle
+sem mutação **0/12**. Sete mutações aplicadas/compiladas/derrubadas, 12 casos isolados cada:
+search-pool **1**, ignore-absolute-offset **5**, no-clamp-to-object **2**, no-atom-rounding **3**,
+whole-block-size **5**, absent-as-coherent **2**, ignore-vkresult **2**. XMLs individuais conferidos:
+falhas por Expression success=false, sem Exception/FatalErrorCondition/Failure. Saída 0.
+
+**Fixture negativa:** cópia do runner com apenas os caminhos ROOT/TEST/saída ajustados para um TU
+externo com **um único caso `[invalidate]` que só lança runtime_error**, sem CHECK/REQUIRE. Executor
+comum e fluxo de classificação inalterados. O filho Catch2 retorna 42 e XML Exception; o runner
+imprime `EXECUTOR ERROR: ... not an assertion failure` e sai **2**, sem conclusão de rodada válida.
+O script anterior aceitava a causa inválida; o retorno corrigido já a recusa no controle baseline.
+
+**Regressão da L4 executada:** `sh tools/policy-harness/mutants.sh` com o classificador comum:
+controles **10/10**, baseline **0/40**, **35/35** mutações aplicadas/compiladas/derrubadas,
+**1400** execuções isoladas e **182** combinações. As 35 listas ordenadas de `results.json`
+coincidem com `history/coder-l4-mutants.md`. Saída 0. Nenhuma mudança de comportamento observada
+na bateria; classificação AST idêntica sustenta a fidelidade além das contagens.
+
+O relato `d61c333` usa Catch2 3.4.0/count; a versão independente usa 3.8.1/fixed42. Diferença de
+ambiente registrada, não divergência de contagens. Produção e casos de teste não mudaram. Sem
+FrameStats/MSVC/jogo/A/B novos: o delta é do executor e sua extração. Limites Windows previamente
+registrados não foram reavaliados nem ampliados aqui. `git diff --check` limpo.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
