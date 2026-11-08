@@ -10,7 +10,8 @@ nada ligado pelo ID do jogo; cada item é contrato próprio, desenhado aqui, com
 | --- | --- | --- | --- | --- |
 | O0 | **Rodada de evidência** no build atual | saber onde para hoje | — (usuário) | **feito** (O0.1): para no boot com o resultado `0xF001` = `ResultInvalidEnumValue`, o mesmo que o tipo 3 da arbitragem devolve |
 | O1 | **K1: `WaitIfEqual64`** e faixa de endereço sem volta | bloqueio de boot (O0.1, hipótese forte) | contrato (kernel) | **desenho fechado em O1.2**, para o codador |
-| O1b | Serviço `auddmg:u` (boot espera por ele) | o jogo para em `GetServiceImpl: Waiting for service auddmg:u` (O0.2) | mecânica (serviço vazio, comandos reportados) | `dca637e`; próximo build mostra os comandos |
+| O1b | Serviço `auddmg:u` vazio | o jogo para esperando `auddmg:u` (O0.2) | mecânica | `dca637e`; provisório até o O1c |
+| O1c | **Áudio do Switch 2: `auddmg:u` e `audsmx:u`** | o comando 0 do `auddmg:u` devolve um objeto; sem ele o boot deve falhar logo depois do O1b | contrato (serviço com eventos, timer e anel na memória do jogo) | pedido em O1c abaixo |
 | O2 | K2: macros acima da instrução 0x1000 (RAM bruta e decodificada coerentes, JIT e interpretador) | uploads de macro perdidos | contrato (MME) | depois do O0 confirmar |
 | O3 | 7.5: contador de amostras atravessando submissões | flashes brancos de um quadro relatados no Ocarina | contrato | desenho fechado em `gpu-contract-inventory.md` 7.5.7 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | o que o O0 mostrar como primeira divergência | contrato | depois do O0 |
@@ -291,3 +292,31 @@ chama, e aí cada um vira item com semântica conhecida, sem resposta inventada.
 **Notas do log:** o filtro `Kernel_SVC:Trace` foi recusado (`logging.cpp:134`): a classe no filtro se escreve com ponto,
 `Kernel.SVC:Trace`. O `LoadDir` aponta para `E:/EmuRoms/Emuladores/eden-fefw/user/load` (instalação antiga) enquanto o
 cache de pipelines está em `Vibeden\user`: conferir se é intencional.
+
+## O1c. Pedido: áudio do Switch 2 (`auddmg:u`, `audsmx:u`) (planejador, 2026-11-08)
+
+**Achado nas fontes de referência (lido, não executado):** Eglantine `78743f3` e Fritchii `f66ea63` têm
+`src/core/hle/service/audio/nx2_audio_device_manager.h` (639 linhas, quase iguais nos dois) e registram em
+`audio.cpp` três serviços do Switch 2: `aud:u` (o Vibeden tem o seu, `INativeAudioManager`), `auddmg:u` e `audsmx:u`
+(estes dois faltam aqui). Pelos comentários de lá:
+- `auddmg:u` comando 0 devolve um gerenciador de dispositivos virtuais de saída (comandos 0, 100, 300, 401, 500, 700,
+  800: listar dispositivos, padrão, formato suportado, bloco de propriedades de 0x228 bytes com canais, evento de
+  estado, `AttachStream`/`DetachStream`). Com propriedades zeradas, outro jogo viu 0 canais e falhou (2153-1604).
+- `audsmx:u` (sysmix) cria streams cujo buffer é um anel na memória do jogo (índice de leitura do sistema em
+  buffer+0x44, de escrita do jogo em buffer+0x1004, em quadros módulo `frames + 1`); um timer drena o anel na taxa do
+  stream para o sink de saída normal. Streams são criados no `audsmx:u` e iniciados/parados pelo `auddmg:u`, com lista
+  compartilhada.
+
+**Pedido (codador; classe contrato: serviço visível ao jogo com eventos, timer e memória do jogo):**
+1. Ler a implementação de referência e o `aud:u` local (`INativeAudioManager`), e escrever, antes do código, uma
+   seção O1c.1 com a semântica que vai implementar (comando por comando, com o que é conhecido e o que é suposição da
+   referência, marcada como tal) e os pontos de contrato: dono e thread do timer, travas, lifetime dos streams e
+   eventos no encerramento, acesso à memória do jogo (validação de faixa, sem ler fora do anel).
+2. Implementar como mudança nossa (não copiar o arquivo inteiro), substituindo o serviço vazio de `dca637e`. Comando
+   não entendido fica sem handler e cai em `ReportUnimplementedFunction` (registrado com o número), nunca resposta
+   inventada; suposições da referência ficam comentadas como tal.
+3. Testes do que for puro (aritmética do anel, bloco de propriedades); o resto declarado para o Windows.
+4. Se a semântica de algum comando exigir decisão de contrato que a referência não responde, parar e reportar.
+
+**Validação no Windows:** Ocarina até onde chegar (os comandos chamados aparecem no log), com áudio se tocar; FE e
+Bananza abrindo (o `aud:u` deles não pode mudar).

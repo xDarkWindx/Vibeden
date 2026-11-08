@@ -113,7 +113,9 @@ padrão (4).
   pela CPU do jogo, como concessão declarada.
 - Uma política seleciona um comportamento que funciona; não substitui o conserto do mecanismo.
 - Não portar commits de outros forks em bloco: cada item é lido no código, portado como mudança própria e medido. Forks
-  de referência, só leitura: `zortos293/lichii`, `Frizti/Lichii`, `Djihads80/eglantine`
+  de referência, só leitura: `zortos293/lichii`, `Frizti/Lichii`, `Frizti/Fritchii`, `Djihads80/eglantine`,
+  `Eglantine-Community/Eglantine` (os dois últimos acrescentados em 2026-11-08: primeira consulta para serviço, SVC ou
+  comportamento do Switch 2 que falte aqui)
   (`docs/future-optimizations-plan.md` 9).
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).

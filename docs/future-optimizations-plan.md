@@ -171,6 +171,15 @@ a mais simples ou imposta pela plataforma.
 
 ## 9. Fontes externas a estudar (registrado em 2026-11-06)
 
+**Fontes para serviços, SVCs e comportamento do Switch 2 que faltem aqui (usuário, 2026-11-08):**
+[`Frizti/Fritchii`](https://github.com/Frizti/Fritchii) e
+[`Eglantine-Community/Eglantine`](https://github.com/Eglantine-Community/Eglantine). Primeira consulta quando um jogo
+pedir algo que não existe no Vibeden (por exemplo, um serviço que o `sm` não acha). Leitura apenas: cada achado vira
+item próprio, com a semântica entendida, testado e portado como mudança nossa (AGENTS 4). Para consultar sem clonar
+tudo: `git clone --depth 1 --filter=blob:none --sparse <url>` numa pasta de rascunho e `git sparse-checkout set <dir>`.
+Primeira consulta registrada: o `auddmg:u` do Ocarina (`ocarina-plan.md` O1c), em Eglantine `78743f3` e Fritchii
+`f66ea63`.
+
 **Eglantine `nx2` até `ae9d3eb8d` (#755, 2026-11-07), triagem do planejador.** 710 commits sem merge desde
 `01effa81a` (2026-11-01). A árvore do Vibeden veio inteira no commit raiz, então comparar assuntos não serve. O
 método foi este: para cada commit que toca `src/`, medir que fração das linhas adicionadas já existe no mesmo arquivo
