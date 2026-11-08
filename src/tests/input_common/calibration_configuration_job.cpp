@@ -19,7 +19,10 @@
 class FakeCemuhookServer {
 public:
     FakeCemuhookServer()
-        : socket(io_context, boost::asio::ip::udp::endpoint(boost::asio::ip::udp::v4(), 0)) {}
+        // Bind to loopback, not to the wildcard: GetHost() hands this address to the client, and a
+        // datagram sent to 0.0.0.0 reaches a local socket on Linux but not on Windows (T1 G4).
+        : socket(io_context,
+                 boost::asio::ip::udp::endpoint(boost::asio::ip::address_v4::loopback(), 0)) {}
 
     ~FakeCemuhookServer() {
         boost::system::error_code error_code;
@@ -89,11 +92,9 @@ private:
     std::jthread handler;
 };
 
-// Hidden from the default suite ("[.]"): it needs the host to deliver a UDP datagram to a loopback socket the fake
-// server just bound, and on the Windows test machine the job never receives data (status stays Initialized, 10 s
-// wait, docs/test-suite-health.md T1 G4). The same case with the real job code passes on Linux (6 assertions, cloud
-// run), so the suspect is the Windows firewall/stack, not the job. Still unconfirmed on Windows: run it by tag
-// (tests.exe "[udp-local]", first with the firewall prompt allowed) before treating it as an environment issue for good.
+// Hidden from the default suite ("[.]") until the loopback bind above is confirmed on Windows
+// (docs/test-suite-health.md T1 G4): the fake server used to bind 0.0.0.0 and the job sent its requests there, which
+// Linux delivers locally and Windows does not. Once tests.exe "[udp-local]" passes on Windows, drop "[.]".
 TEST_CASE("CalibrationConfigurationJob completed", "[input_common][.][udp-local]") {
     Common::Event complete_event;
     FakeCemuhookServer server;
