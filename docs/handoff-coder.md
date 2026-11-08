@@ -14,6 +14,7 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
   - ABI Atmosphère confirmado: tipo 3 e s64 nos dois ABIs, ilp32 valor R2/R3 e timeout R4/R5.
   - Nuvem: 6 rodadas (O2/ASan+UBSan, sementes 1/11/12), cada uma 5 casos/44 + 2 wrappers/20;
     8/8 mutantes por asserção; controles comuns 10/10 por runner. Vazamento não validado (detect_leaks=0).
+  - Ajuste do fixture `e99ae16` (relato `4b0d4f9`): referência explícita do KThread até join; só teste.
   - Windows: compilar kernel e `tests.exe "[k1],[k1-wrapper],[k1-kernel]"`; o caso de kernel/scheduler
     não foi compilado/executado nem mutado aqui. Ocarina com log e estatística; boot FE e Bananza.
   - Gerador SVC continua fora de sincronia, somente assinatura e trechos correspondentes editados à mão.
