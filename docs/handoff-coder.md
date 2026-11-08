@@ -5,11 +5,26 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Escrito em 2026-11-07 sobre o `dev` de `xDarkWindx/Vibeden`.
+- Papel: codador. Escrito em 2026-11-08 sobre o `dev` de `xDarkWindx/Vibeden`.
 
 ## 1. Estado
 
-- **Última entrega: T1-B1 e G3**, sobre `21c1f7b`; relato em `test-suite-health.md` T1.5.
+- **Última entrega: rascunho A3+A4**, `44b3cf7`, base pedida `38bc4f2`; durante a redação,
+  preservado por fast-forward o dev até `cf79fcb`. **Só desenho**, classe contrato, passo 1 de AGENTS 2.
+  Nova seção **13 de `gpu-produced-data-plan.md`**: leitor real Step/ProcessCommands, tipos mínimos,
+  pedido específico no dono atual, resultado/conclusão/lifecycle, remap e limites A/M/G/Composite;
+  casos dirigidos/mutações, custo desligado, Windows e perguntas para a rodada única de revisão.
+  - Escolha do rascunho: captura síncrona privada, limitada, opt-in por token diagnóstico explícito;
+    preserva a fonte executada e declara o desvio da receita assíncrona antiga, submits/queries
+    perturbados, dependências sem prova e NI live sem observação conclusiva. Não libera a 4.2.
+  - **Verificado só por leitura** e diff check. Nenhum harness, mutação, build, jogo ou A/B rodado;
+    nenhum arquivo de produção/teste/ferramenta alterado. Linha append-only no validation-log.
+  - **Próximo passo:** revisão independente [B]/[D] das perguntas 13.11; depois o planejador fecha
+    o desenho. Não implementar pelo rascunho; nenhum executor genérico nem mudança de padrão.
+  - Estado posterior aos relatos antigos abaixo: T1 foi fechado (T1.9) e G3 teve A/B dentro do
+    orçamento (T1.8); `[udp-local]` é pendência baixa. O desenho não reabre esses marcos.
+
+- **Antes: T1-B1 e G3**, sobre `21c1f7b`; relato em `test-suite-health.md` T1.5.
   - **T1-B1** `cae1b51`: `ir_suite.sh` com Makefile e `-MMD`, falha em compilação quebrada, `ir_mutants.py` constrói antes;
     os dois cenários da sonda recusados/tratados.
   - **G3** `99cfb8e` `b194d47`: `native_qmd.h` sem poda, descritor fora do estado, limite 2^18 com `"QMD history
