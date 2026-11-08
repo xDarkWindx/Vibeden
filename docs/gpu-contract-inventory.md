@@ -1320,6 +1320,46 @@ suspeito é o decodificador/VIC); FE e Pokopia na rodada que já for acontecer. 
 FrameStats (`-O2` e TSan, por usar threads; o ASan+UBSan roda junto no mesmo `run.sh`). Com zero em tudo, o item fica como hipótese com caminho existente e evidência negativa
 nas cenas medidas; com divergência, o conserto do dono vira desenho de contrato (rodada única), antes do A3.
 
+#### 7.8.1 Passo 1 implementado (codador, 2026-11-08; base `cf8d62c`)
+
+**O que mudou (classe localizada, sem mudar dono, ordem nem sincronização).**
+- `video_core/composite_owner.h` (puro): `Tracker` com `RecordOwner()` (grava o token da thread, `release`) e `Check()`
+  (compara, `acquire`). Veredito `Owner`, `OffOwner` ou `NoOwner` (nenhum `TickWork` ainda: contado à parte, nunca
+  "igual"); aviso só na primeira vez de cada tipo por sessão (`first`). O token é um contador único por thread, não
+  `std::thread::id` (não há garantia de unicidade depois que a thread termina).
+- `gpu.cpp`: `GPU::Impl::TickWork` chama `RecordOwner()` antes de tomar o `sync_request_mutex`. `CompositeObserved`
+  (único envoltório) é chamado nas duas execuções de `renderer->Composite` (direta, `num_fences == 0`, e a ação de
+  syncpoint, logo antes do `Composite` e depois do decremento do contador de trocas, ordem original preservada).
+  Divergência: incrementa `BackStats::shared.composite_off_owner` ou `composite_no_owner` e, na primeira, emite
+  `LOG_WARNING(HW_GPU, ...)` com o caminho (`direct` / `syncpoint action`), os dois tokens e os pares `syncpoint/valor`
+  da fence quando há. `~Impl` imprime um resumo (`Composite ran outside the TickWork thread N times; before any TickWork M
+  times`) só se algum for > 0. A ação agora captura também `composite_fences` por cópia (um vetor pequeno por ação).
+- `back_thread_stats.{h,cpp}`: dois atômicos em `Shared` e a linha `Composite off-owner: N (before any TickWork: M)` no
+  relatório, só com estatística ligada (o contador em si conta sempre, mas só na divergência).
+
+**Custo sempre ligado (declarado, não medido):** por `Composite` uma leitura atômica `acquire`, uma comparação e a
+leitura do `thread_local` do token; por `TickWork` um `store release`; por registro de ação de syncpoint, a cópia do
+vetor de fences. Fora do caminho de draw.
+
+**Verificação (nuvem).** `sh tools/frame-stats-harness/run.sh`: **51 casos / 4429 asserções em cada** um de `-O2`, TSan e
+ASan+UBSan (45 anteriores + 6 novos, `composite_owner.cpp`, com threads reais; as asserções ficam na thread do teste: um
+`REQUIRE` numa thread filha encerraria o processo). Mutantes (`sh tools/frame-stats-harness/composite-owner-mutants.sh`,
+executor comum): controles do executor 10/10; controle sem mutação 0/6; no-comparison **3/6**, warn-every-time **3/6**,
+no-owner-as-equal **1/6**, owner-never-moves **1/6**, no-count **3/6**, todas por asserção. Na primeira versão dos testes
+o executor recusou a mutação (saída 2, `FatalErrorCondition`) porque o `REQUIRE` estava dentro da thread filha; os testes
+foram corrigidos antes das contagens acima. O runner dos mutantes do descritor de staging foi movido para
+`tools/common/header_mutants.py` (compartilhado); repetido: controle 0/12 e as sete mutações com as mesmas contagens
+(1/5/2/3/5/2/2).
+
+**Não compila na nuvem:** `video_core/gpu.cpp` e `video_core/back_thread_stats.cpp` (e `.h` dele, incluído por muitos). O
+header puro compila e é testado; a ligação em `gpu.cpp` foi só lida. O que só o build do usuário confirma: a captura de
+`composite_fences` na ação e a conversão do vetor para `std::span<const NvFence>`, o `~Impl` com o logger ainda vivo no
+fim da sessão e os tipos do `fmt::format` com `NvFence` (`s32`/`u32`).
+
+**Limites (como no pedido):** troca de split no meio do jogo move o dono só no próximo `TickWork`; falso positivo raro.
+Não prova ausência. Nada de nome ou ID de jogo. **Validação no Windows:** como em 7.8 (FE, Bananza com vídeo se houver,
+Pokopia; estatística ligada; procurar o aviso `Composite ran off the TickWork thread` e a linha `Composite off-owner`).
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

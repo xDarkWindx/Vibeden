@@ -9,13 +9,16 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Última entrega: B2 de `gpu-contract-inventory.md` 7.7.7/7.7.8**, sobre `7f0b023`. Só ferramentas: o runner dos
-  mutantes do descritor (`tools/frame-stats-harness/staging-invalidate-mutants.{sh,py}`) usa o classificador XML da L4,
-  extraído para `tools/common/catch2_executor.py` (importado também por `tools/policy-harness/mutants.py`). Controles
-  10/10, controle sem mutação 0/12, sete mutações derrubadas por asserção (1/5/2/3/5/2/2), L4 de novo 35/35 e 182.
-  Registro em `docs/history/coder-lot3-validation.md` (seção B2). B1 (lifetime das refs síncronas) segue com o
-  revisor/usuário; o inventário não foi editado por mim. Pendências do 7.7 (build Windows, A/B) como antes.
-- **Antes dela: descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
+- **Última entrega: 7.8 passo 1 (diagnóstico do dono do `Composite`)**, sobre `cf8d62c`, classe localizada;
+  relato em `gpu-contract-inventory.md` **7.8.1**. `composite_owner.h` (puro) + `gpu.cpp` (`TickWork` grava o dono,
+  `CompositeObserved` nas duas chamadas, aviso uma vez, resumo no `~Impl`) + contadores e linha no BackStats. Nada de
+  dono, ordem ou sincronização mudou.
+  - Verificado: FrameStats `-O2`/TSan/ASan+UBSan **51 casos / 4429 asserções** cada; mutantes pelo executor comum
+    (`composite-owner-mutants.sh`): controles 10/10, controle 0/6, cinco mutações derrubadas (3/3/1/1/3);
+    staging-invalidate repetido (0/12 e 1/5/2/3/5/2/2) depois de extrair `tools/common/header_mutants.py`.
+  - **Não compila na nuvem:** `gpu.cpp`, `back_thread_stats.cpp`/`.h`. Detalhes do que só o build confirma em 7.8.1.
+  - **Pendente:** revisão do diff; build Windows; cenas FE/Bananza/Pokopia com estatística ligada.
+- **Antes dela: B2 do 7.7 e descritor imutável (7.7)** (`37ef65a`..`3d11fe6`, 7.7.6), aguardando B1.
 
 - **Antes dela: lote 3** (base `8d951bd`): `a625ee8` (7.7, agora substituída pelo acima) e `6394ceb` (A2.1,
   `Work outcomes`, inalterada). Verificação e mutações em `docs/history/coder-lot3-validation.md`.
