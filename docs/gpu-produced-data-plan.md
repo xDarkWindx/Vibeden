@@ -1030,3 +1030,44 @@ command list, custo desligado e interferência opt-in separados), mais os casos 
 
 **O que derrubaria:** uma rota de NI que escape às três categorias acima; um mutador de tabela fora de
 Map/MapSparse/Unmap; uma liberação de fonte que a retenção por alocação não cubra.
+
+### 13.14 Execução interrompida: rota NI do puller fora das três categorias (2026-11-08)
+
+**Base trazida: `7f0ea51`. Estado: parado antes de alterar produção/testes**, pelo gatilho explícito do pedido e de
+13.13 (“uma rota de NI que escape às três categorias”). Não é entrega do consumidor nem revisão nova do desenho.
+A classificação dessa rota e sua observação/indisponibilidade precisam voltar ao fechamento; não escolhi uma
+quarta categoria nem ampliei `front-consumed` por conta própria.
+
+**Evidência verificada por leitura, caminhos relativos a `src/`:**
+
+1. `dma_pusher.cpp:191-196`: com `dma_state.non_incrementing`, ProcessCommands chama CallMultiMethod. Em ABI nativa
+   e método do puller, `:195` força `max_write = 1`, mas **não** desvia para o ramo escalar de `:200-204`.
+2. `dma_pusher.h:149`: o limiar é `non_puller_methods = 0x40`. `dma_pusher.cpp:304-306` encaminha esses métodos
+   diretamente a `puller.CallMultiMethod`, antes de consultar se o split está ativo. Portanto a rota existe com
+   split 1 e 2, independentemente de FrontMacros/FrontRunsMacros.
+3. `engines/puller.cpp:486-488`: ExecuteMethodOnEngine é falso para método abaixo do limiar. O caminho de
+   `:474-480` carrega **`base_start[i]`** e chama CallPullerMethod na frente. Este consome o argumento em
+   `:318-332`; por exemplo `SemaphoreSequencePayload` (0x6, `dma_pusher.h:58`) atualiza o registrador do puller.
+   Não há cópia do payload original por `GpuSplit::MultiMethod` nem passagem por FrontCallMultiMethod de
+   Maxwell3D/KeplerCompute. Alguns outros métodos emitem ações via OnBack, mas essas ações não são a observação
+   dos bytes NI originais (`puller.cpp:54-62,334-344`).
+
+**Exemplo de fluxo permitido pelo parser, não executado:** em uma entrada GPFIFO nativa normal, um cabeçalho
+NonIncreasing para SemaphoreSequencePayload com dois argumentos é percorrido como dois lotes NI de tamanho 1;
+ambos são lidos pelo puller na frente mesmo com split ativo. Não é necessário usar prefetch HLE para chegar a esse
+caminho, portanto a exclusão `host-prefetch` de 13.2 não o remove.
+
+**Por que o fechamento não o classifica:** a rota observada de 13.13 exige envio direto a `split.MultiMethod`; a
+rota `front-consumed` é definida pelas chamadas FrontCallMultiMethod de Maxwell3D/KeplerCompute; a terceira exige
+split desligado. Nenhuma descreve este caso. O limite de uma palavra também não autoriza usar outra leitura do
+span como evidência: a carga efetiva está em `Puller::CallMultiMethod`, não no local escalar do parser. Cabe ao
+planejador definir a regra aplicável e seus testes/mutações, preservando o caminho de execução existente.
+
+**O que rodou na nuvem:** somente leitura do fechamento, AGENTS/handoff e da cadeia de despacho acima;
+`git diff --check`. Nenhum fonte, teste ou ferramenta foi alterado. Não rodei build, harness, mutação, sanitizer,
+MSVC, jogo ou A/B: o gatilho mandou parar antes da implementação; não há código novo para validar.
+
+**Windows:** não há build novo de produção para pedir nesta interrupção. Após resolver o delta de contrato e
+implementar a entrega, permanecem os gates de 13.10/13.13, incluindo Bananza numa cena com leituras de command list
+comprovadas, cobertura/limitações por rota, ramo não coerente, lifecycle e custo desligado separado da interferência.
+Os requisitos 1–6, o consumidor e os testes/mutações continuam **não implementados** nesta entrega interrompida.
