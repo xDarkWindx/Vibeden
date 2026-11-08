@@ -891,6 +891,87 @@ preparação (obrigaria a esperar a fence lá).
 **O que derrubaria o desenho:** a VMA não alinhar tipos não coerentes ao átomo e a alocação dedicada custar acima do
 orçamento; ou existir outro chamador de `Invalidate` com ref não deferred cujo lifetime não seja retido.
 
+#### 7.7.5 Revisão do desenho `dcbb939` (revisor, 2026-11-07)
+
+**Aprovado com os ajustes obrigatórios abaixo para implementar.** O descritor por valor remove a
+consulta ao vetor na thread de fencing e a chamada VMA nova nessa thread. A invalidação continua
+após conclusão e antes da leitura; não requer redesenhar os caches nem uma trava global do alocador.
+O diff de produção de 7.7 continua bloqueado até implementar, revisar e validar o retorno.
+
+**Evidências conferidas:** `vulkan_device.cpp:744` usa EXTERNALLY_SYNCHRONIZED; `Buffer::Invalidate`
+chama VMA (`vulkan_wrapper.cpp:534-538`). A VMA **v3.3.0** declarada no `cpmfile.json:306-316` foi
+consultada na fonte oficial: `vk_mem_alloc.h:19432-19448` exige sincronização externa de chamadas
+com esse alocador; a garantia de isolamento por átomo está em `:17654-17659`. Logo a proposta evita
+um contrato VMA violado; não depender da ausência atual de mutex dentro dessa função. Isso não é
+uma auditoria de todos os outros usos históricos desse alocador em threads diferentes.
+
+1. **Faixa exata: bloco e mapeamento, não apenas tamanho útil da subalocação.** Guardar por valor
+   os metadados de visibilidade num descritor válido criado na thread de preparação. O caso coerente
+   ainda exige descritor válido, mas não precisa emitir API de invalidação. Para não coerente,
+   reproduzir a regra de `VmaAllocator_T::GetFlushOrInvalidateRange` da v3.3.0 (`:14895-14946`):
+   offset absoluto em VkDeviceMemory, tamanho arredondado ao átomo e limitado pelo fim desse objeto.
+   A expressão “faixa alinhada dentro da alocação” de 7.7.4 é imprecisa: VmaAllocationInfo.size pode
+   não ser múltiplo do átomo; o padding até o próximo átomo é protegido pela VMA, sem outro dono
+   naquela linha. Usar `vmaGetAllocationInfo2` na criação (fornece blockSize/dedicatedMemory), ou
+   metadados equivalentes comprovados. Nunca calcular com `StagingBufferRef.offset` (offset no buffer)
+   como se fosse o offset da alocação em VkDeviceMemory; nunca invalidar o resto de um bloco compartilhado
+   com VK_WHOLE_SIZE indiscriminadamente. Conferir overflow, zero/tamanho e limites de mapeamento.
+   A alternativa dedicada só entra se a garantia não estiver disponível na VMA realmente resolvida;
+   na versão CPM ela existe, não há motivo para mudar alocação por padrão. Registrar a versão real
+   quando CMake usar um pacote instalado em vez do CPM.
+2. **Vulkan permite a chamada, mas não dispensa visibilidade/lifetime.** A definição oficial de
+   `vkInvalidateMappedMemoryRanges` em `vk.xml` não exige sincronização externa do objeto memory
+   para essa chamada. A especificação de memória exige, porém, conclusão/barreira adequada e memória
+   mapeada, e considera acesso todo o átomo. Respeitar VUIDs `memory-00684`, `size-00685`,
+   `offset-00687`, `size-01389/01390`: tamanho múltiplo do átomo **ou** término no fim do objeto
+   VkDeviceMemory. Caso dedicado de tamanho não múltiplo também é válido com esse último limite.
+   A invalidação não sincroniza a GPU sozinha; preservar as esperas/fences/barreiras existentes.
+   Não acessar metadados VMA nem `vk::Buffer*` depois de publicar a ref. Construir o descritor por API
+   estreita de Buffer/allocator na thread dona, sem expor VmaAllocation mutável na ref.
+3. **Fechar também o erro da API.** `vkInvalidateMappedMemoryRanges` retorna VkResult. No fencing,
+   não ignorar erro nem usar um `vk::Check` que lance sem captura: em resultado diferente de SUCCESS,
+   falhar explicitamente com diagnóstico, sem devolver span nem copiar/publicar conclusão. Igual
+   para descritor inválido: preferir o caminho fatal existente que registra Critical e para/flusha
+   o logger antes de abortar (`UNREACHABLE_MSG`/`AssertFatalImpl`), em vez de confiar em ASSERT soft
+   seguido de abort cru para preservar uma mensagem assíncrona. É invariante fatal declarada, não
+   suspensão/recuperação de canal. Descritor ausente não pode ter default “coerente”.
+4. **Lifetime de todos os chamadores.** Deferred permanece retido até pop e posterior FreeDeferred;
+   a cópia imutável sobrevive a realocação/coleta de outros elementos, mas não autoriza usar ref após
+   devolução. Inventariar síncronos e blkcmp: alocação/mapeamento vivos desde a criação da ref até a
+   última leitura, sem reuse/FreeDeferred nesse intervalo. Confirmar parada/join do fencing antes
+   da destruição do pool/alocador. Os membros atuais (`vk_rasterizer.h:219,235`) destroem o fence
+   manager antes do pool; preservar essa ordem. Não requer tornar toda ref shared_ptr se o lifetime
+   existente for suficiente. Refs modificadas por offset/subspan mantêm o descritor da alocação.
+5. **Teste do mecanismo usado, não uma segunda implementação.** Extrair só o necessário para testar
+   a construção da faixa e a invalidação por descritor usadas em produção, com callback Vulkan falso.
+   Pool pequeno com vetor real pode testar realocação/coleta, mas um modelo que recalcule sua própria
+   ref não cobre a ligação real. Testar não coerente/coerente, subalocação em offset não zero, tamanho
+   não múltiplo do átomo, última alocação no bloco, dedicado e descritor ausente/API falha. Descritor
+   deferred válido continua utilizável enquanto outros elementos são inseridos/removidos, sob TSan,
+   sem acesso ao pool/VMA pelo consumidor; marcar FreeDeferred só após a última leitura.
+   Mutações: retornar à busca (ou acesso ao pool proibido detectado), remover/arredondar mal faixa,
+   tratar descritor inválido como coerente e ignorar VkResult. Morte esperada roda em subprocesso
+   dedicado com status/diagnóstico conferidos; crash arbitrário não conta como mutação derrubada.
+   Não depender apenas de uma corrida probabilística do TSan para demonstrar sensibilidade.
+
+**Custos e escopo:** ref maior e metadados frios na criação; campos/branch de validade e coerência por
+invalidação, flag do anúncio e contagem opcional; chamada Vulkan só não coerente. Remover os contadores
+search e atualizar o relato 7.7.2 quando implementado. Medir FE/Pokopia como 7.7.3, sem afirmar custo
+zero nem que RTX coerente prova o ramo não coerente. Não alterar A2.1, preferências globais do VMA,
+ordem dos downloads, semântica de canal ou políticas. Correção mais ampla volta ao desenho.
+
+**Implementação sugerida: Claude Sonnet 5.5, esforço high.** Desenho agora delimitado, mas há risco
+residual de offsets/átomos, lifetime e erro fatal entre threads, e os adaptadores Vulkan dependem do
+primeiro build Windows. Um modelo menor não é a escolha inicial para essa combinação. Alternativa:
+GPT-6.1 Sol high/Standard. Escalar para investigação de arquitetura se a VMA efetiva não fornecer
+as garantias, se surgir outro dono do mapeamento ou se for necessário mudar alocação/padrão global;
+não ampliar o escopo para contornar uma hipótese não provada (`model-selection.md`).
+
+**Validação desta revisão:** leitura de código, fonte oficial VMA v3.3.0 e especificação Vulkan
+(snapshot consultado em 2026-11-07); `git diff --check`. Sem implementação, harness, MSVC, jogo ou A/B
+novos. Fontes: [VMA v3.3.0](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/blob/v3.3.0/include/vk_mem_alloc.h),
+[Vulkan memory](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#memory-invalidate).
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com

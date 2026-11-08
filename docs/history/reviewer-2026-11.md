@@ -1095,3 +1095,19 @@ Reexecução independente só FrameStats O2 (GCC 14.2.0/Catch2 oficial 3.8.1): 3
 passa. Registro das suítes e mutações do codador conferido, sem repetir; helpers não compilam
 os adaptadores Vulkan nem detectam a corrida do pool. Sem MSVC/jogo/medição; diff check limpo.
 Nenhuma alteração de produção nesta revisão. Os dois itens têm critérios Windows próprios nos docs.
+
+## 17. Desenho 7.7.4 aprovado com ajustes (2026-11-07, `dcbb939`)
+
+Parecer em `gpu-contract-inventory.md` 7.7.5. Conferidos VMA v3.3.0 do CPM e especificação Vulkan:
+EXTERNALLY_SYNCHRONIZED exige sincronização das chamadas VMA; descritor imutável + invalidação
+Vulkan direta evita a dependência nova na thread de fencing e a busca no vector.
+
+Ajustes: faixa com offset absoluto/alinhamento/limite de bloco e mapeamento (VmaAllocationInfo2),
+caso dedicado e último átomo; lifetime de refs deferred/síncronas/blkcmp e shutdown; VkResult de
+erro também falha fechado com diagnóstico preservado; teste do helper real, não ref reconstruída
+num modelo independente, com sensibilidade que não dependa só de corrida probabilística TSan.
+Sem padrão novo/dedicated por default; garantia de isolamento de átomos confirmada na VMA do CPM.
+
+Sugestão de implementação e condição de escalar em 7.7.5. Nenhum código de produção, harness,
+MSVC/jogo/A/B novo; revisão de desenho com leitura da fonte oficial e diff check. 7.7 permanece
+bloqueado até implementação/revisão do retorno; A2.1 independente mantém seu aceite estático.
