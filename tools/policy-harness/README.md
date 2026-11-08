@@ -24,7 +24,7 @@ os cenários reais e a captura D2 nunca dividem processo. Confere seleção e co
 O mutador exige uma alteração aplicada, compilação, seleção de um caso e **falha normal de
 `CHECK`/`REQUIRE`**, lida do relatório XML do Catch2 (sinal, exceção, `FAIL`, seleção vazia, relatório
 ilegível e falha de ferramenta encerram com código 2 e sem linha de conclusão). Antes de mutar ele roda
-os controles de `executor_controls.cpp` (`sh tools/policy-harness/mutants.sh --controls` roda só eles).
+os controles de `tools/common/catch2_executor_controls.cpp` (`sh tools/policy-harness/mutants.sh --controls` roda só eles).
 Falha de build ou sobrevivência também encerra com erro. O controle
 sem mutação também roda cada caso sozinho. Logs individuais e `results.json` ficam
 na pasta do mutador, com todos os casos que derrubam cada mutação.
