@@ -5,27 +5,29 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08 sobre `7f0ea51` do `dev`; interrupção documentada em `7fb77b1`.
+- Papel: codador. Atualizado em 2026-11-08; entrega A3/A4 `0bd820e`, base `489357f`, preservado o avanço documental `8ddbc66`, branch `dev`.
 
 ## 1. Estado
 
-- **A3/A4: implementação interrompida antes de produção/testes**, base `7f0ea51`.
-  Relato **gpu-produced-data-plan.md 13.14**, `7fb77b1`; linha append-only no validation-log.
-  Gatilho do usuário/13.13 encontrado: **NI do puller com split ativo não cabe nas três categorias**.
-  `dma_pusher.cpp:191-196` limita o lote nativo a 1 palavra, mas continua em CallMultiMethod;
-  `:304-306` o manda ao puller antes do ramo split. `puller.cpp:474-480` carrega base_start[i] na frente,
-  sem split.MultiMethod nem FrontCallMultiMethod Maxwell/Kepler. Exemplo permitido: NonIncreasing de
-  SemaphoreSequencePayload (0x6) em GPFIFO normal, não prefetch HLE. Evidência completa em 13.14.
-- **Próximo passo: planejador resolve o delta de contrato**, incluindo observação/indisponibilidade
-  e testes dessa rota. Não implementar outra categoria, ampliar front-consumed ou chamar esse NI de
-  escalar sem fechamento. Retorno ao revisor conforme os gatilhos de AGENTS 2. Depois, novo prompt
-  para executar o fechamento atualizado; consumidor e requisitos 1–6 ainda não foram implementados.
-- **Verificação da interrupção:** só leitura e diff check. Nenhum build/harness/mutação/sanitizer,
-  MSVC/jogo/A/B. Sem código novo para o usuário compilar; Windows da futura entrega mantém 13.10/13.13,
-  com Bananza numa cena com command list comprovada. Não se mexeu em 7.5, padrão ou fonte executada.
-- **Antes: rascunho A3/A4 `44b3cf7`**, revisto em 13.12; fechamento recebido em 13.13 (`7f0ea51`).
-  O relato de interrupção não é nova revisão geral nem substitui o fechamento.
-  T1 foi fechado (T1.9), G3 teve A/B dentro do orçamento (T1.8); UDP continua pendência baixa.
+- **A3/A4 implementado: `0bd820e`**, pelo fechamento de `gpu-produced-data-plan.md`
+  13.1–13.10 + prevalências 13.13/13.15. Relato, evidências, custos, mutações e limites em **13.16**.
+  Token explícito `EDEN_LIST_DIAG=cmd`; referência histórica privada, fonte executada intacta.
+  Reset de 7.5 e K1 não alterados; 4.2 não liberada.
+- **Verificado na nuvem:** receita compartilhada 18 casos/228 asserções; integração real de pusher,
+  funções do puller e ring com colaboradores falsos 10/74; O2, TSan, ASan+UBSan, ordem fixa e seeds
+  11/12. 29 mutantes distintos derrubados por asserção, executor 10/10. Regressão ListDiag 135 casos
+  (132 passam, 3 falhas esperadas), três builds/dois grãos; modelo anterior 29 cenários, rodada curta.
+  LSan indisponível sob ptrace: detect_leaks=0, declarado. Unidades reais conferidas por sintaxe,
+  não ligadas num emulador; nenhum MSVC/Vulkan real/jogo/A/B. Detalhe exato em 13.16.
+- **Próximo passo:** revisão do diff; Windows conforme 13.16: build, tests.exe [cmd-diag], Bananza
+  com command list comprovada, lifecycle/split 0/1/2 e logs de cobertura/interferência. FE mede custo
+  desligado na próxima rodada conjunta. Limites dos fakes e dos ramos sem execução real não são aceite.
+- **Rotas:** somente NI direto à cópia do ring é observado. FrontCallMultiMethod e puller NI:
+  front-consumed; sem split: no-split. Nenhuma rota adicional encontrada; unclassified continua
+  indisponível, nunca igualdade. A parada anterior de 13.14 foi resolvida por 13.15 e está superada.
+- **Lifetime:** cancelamento CPU não libera cópia GPU pendente. Após tick, a fonte removida volta ao
+  anel normal de aposentadoria para preservar consumidores posteriores. Sem dono, Composite revoga
+  as observações da sessão. Recuperação completa de falhas parciais Vulkan não foi demonstrada.
 
 - **Em paralelo: investigação 7.5 anterior ao fechamento**, `d5fa82f`, base investigada `f4672da`;
   antes de publicar, preservado o avanço remoto até `7f0ea51` por rebase dos dois commits locais. **Só documentação, classe contrato; não é desenho fechado.**
