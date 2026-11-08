@@ -7370,6 +7370,51 @@ TEST_CASE("Native extended uniform reserve keeps the register values of the Ocar
     }
 }
 
+TEST_CASE("Native extended uniform reserve retries skipped sources and preserves shadow values", "[native-shader]") {
+    // The scan's a || c skips c when a is extended. The first pass must refuse the partial
+    // result; the wrapper rebuilds from the original code, including all shadow copies.
+    const u32 c = GENERATE(32U, 48U);
+    const u32 a = GENERATE(16U, 32U);
+    if (a >= c) return;
+    const bool spills = GENERATE(false, true);
+    const u32 mapped_a = 216 - (a / 16) * 16;
+    const u32 floor = 216 - (c / 16) * 16;
+    const u32 native = spills ? floor : floor - 1;
+    const std::array<Native, 5> input{{
+        {{(a << 24) | (4U << 16) | 0x78a4U, 7, 0x0f8e0200U | c, 0}},
+        {{((floor - 2) << 24) | (native << 16) | 0x7824U, 2, 0x078e0200U | (floor - 3), 0}},
+        {{(a << 24) | (5U << 16) | 0x78a4U, 7, 0x0f8e0200U | c, 0}},
+        {{(native << 24) | (10U << 16) | 0x7824U, 1, 0x078e02ff, 0}},
+        VertexTransform.back(),
+    }};
+    const auto first = Shader::Ampere::LowerToMaxwellPass(input, {}, spills, false, 0, 216);
+    REQUIRE_FALSE(first);
+    REQUIRE(first.uniform_floor_needed == floor);
+    REQUIRE(first.instructions.empty());
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, spills);
+    ScalarNativeMachine machine;
+    for (u32 reg = 0; reg < 250; ++reg) {
+        machine.regs[reg] = reg * 0x10101U;
+        machine.regs[256 + reg] = 0xdead0000U + reg;
+    }
+    machine.regs[mapped_a] = 3;
+    machine.regs[floor] = 5;
+    const auto before = machine.regs;
+    machine.Execute(block);
+    REQUIRE(machine.regs[220] == 26); // 3*7+5, not the native register sharing c's number.
+    REQUIRE(machine.regs[221] == 26);
+    REQUIRE(machine.regs[mapped_a] == 3);
+    REQUIRE(machine.regs[floor] == 5);
+    const u32 expected_native = before[floor - 2] * 2 + before[floor - 3];
+    REQUIRE(machine.regs[10] == expected_native);
+    REQUIRE(machine.regs[(spills ? 256 : 0) + native] == expected_native);
+    // Every borrowed low quartet is restored; the non-spilled destination alone may change.
+    for (u32 reg = 11; reg < floor; ++reg)
+        if (spills || reg != native) REQUIRE(machine.regs[reg] == before[reg]);
+}
+
 TEST_CASE("Native floating min/max reads a uniform register source", "[native-shader]") {
     // FMNMX.FTZ R34 = min(R34, UR6) (Donkey Kong Bananza graphics). UR6 lives in R222.
     const std::array<Native, 2> input{{{{0x22227c09, 0x00000006, 0x0b810000, 0x000fe200}},

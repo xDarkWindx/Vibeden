@@ -24,6 +24,8 @@ SPEC = ("Native full warp*,Native scalar attribute*,Native predicated loop*,Nati
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    "reserve-no-retry": ("if (result.uniform_floor_needed >= floor) return result;", "return result;"),
+    "reserve-shadow-not-restored": ("result.instructions.insert(result.instructions.end(), pressure.suffix.begin(), pressure.suffix.end());", "/* mutation: drop shadow restoration */"),
     # A bare WARPSYNC keeps a memory barrier instead of the NOP.
     "bare-warpsync-barrier": ("if (reached) return fail(index, \"native warp synchronization mode\");\n                emit(0x50b0000000000f00ULL | predicate);", "if (reached) return fail(index, \"native warp synchronization mode\");\n                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));"),
     # A WARPSYNC that a branch reaches is accepted as bare.
