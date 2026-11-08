@@ -45,8 +45,13 @@ no `0x424`, causa provável do roxo e da metade preta, O0.6) e o Windows confirm
 abaixo, para não sobrepor erros. Se o S5 corrigido não restaurar a abertura, o planejador reverte `1ea4676` e `17f8e3f`
 e separa os dois no braço `Pai`.
 
-**Fila do revisor, numa mensagem:** diff do O1c (`3798531`, `d4798f2`), S3/S4 (`f58d273`, `4b3aba0`), S5 com a correção
-(atenção: passou nos testes da nuvem com erro visível no jogo), delta do 7.5 (7.5.11).
+**Revisões feitas (2026-11-08, `history/review-queue-2026-11-08.md`):** O1c ajustar (B1 lifetime dos streams, B2 runner);
+S3 ajustar (B1 par UR62:UR63); S4 aprovado; S5: `0x4a4` corrigido aprovado, reserva ajustar (B2 cobertura); lote mecânico
+aprovado. Falta o delta do 7.5 (7.5.11 → 7.5.12).
+
+**Ocarina, metade preta:** a reserva foi descartada (O0.11, braço `ccbfeed` no `tempo`); a causa está nos três shaders que
+agora passam do `0x4a4`. O codador recebeu antes os bloqueantes (S5 B2 primeiro); a investigação com os programas
+gravados em `user/dump` (O0.11) vai para ele quando o usuário enviar o zip.
 
 **Depois da fila:** S6 e O1e (codador), o 7.5 pesado quando o revisor aceitar 7.5.11, e a rodada Windows pendente do
 K1/A3/A4 (`tests ~[.]`, Bananza `cmd`, A/B FE `cmd` desligado contra `489357f`).
