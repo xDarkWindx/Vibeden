@@ -296,3 +296,69 @@ motivaram conferir multiply_low e os campos preservados; sem novo [B]. Nenhum bu
 harness, sonda executável, mutante, sanitizer, MSVC, jogo, A/B ou consulta externa.
 Diff check documental limpo. Sem confirmação visual do conserto ou nova validação
 ampla; gates Windows do S5 e B2 continuam. Retorno só dos deltas ainda pendentes.
+
+## 5. Lote mecânico
+
+**Veredito: recorte aprovado por leitura, sem [B].** Base do dev atual: `eab10fe`.
+Só os commits `87a0289`, `dca637e`, `bbe242c`, `02abcbc`, com os trechos adjacentes
+necessários para conferir os efeitos e a substituição do serviço vazio.
+**Todos os bloqueantes desta parte: nenhum.** Classificação pelo efeito, conforme AGENTS 2.
+Não reabre os pareceres O1c/S3/S5 ou validações de outros itens da fila.
+
+- **[D] `87a0289` — mecânico, redução de log com política explícita.** Os primeiros
+  16 eventos e depois os de contagem múltipla de 4096 são registrados, separadamente
+  para suspensão e retomada (`src/video_core/engines/puller.cpp:172-186,259-269`).
+  As decisões de esperar/retomar, Matches, retirada de native_acquire e estatísticas
+  permanecem. Efeitos que qualificam o resumo: os contadores static são do processo,
+  compartilhados entre canais/partidas, não uma cota reiniciada por canal ou sessão;
+  há incremento atômico em todo evento mesmo com o warning filtrado. Nos eventos
+  omitidos também deixa de ocorrer a leitura guest adicional usada apenas na mensagem
+  de retomada. A leitura que decide Matches continua em CanResumeNativeAcquire
+  (`:153-169`), portanto a supressão não retira a verificação do semáforo. O delta
+  declara a retirada dessa leitura extra, e não demonstra custo zero. Não vi mudança
+  de protocolo além da observabilidade e trabalho de log declarados. Frequência/custo
+  efetivos não medidos nesta revisão.
+
+- **[D] `dca637e` — não era mecânico; localizado, já substituído.** Criar um port
+  antes ausente muda o resultado observável da conexão guest: deixa de aguardar o
+  serviço para chegar a uma sessão sem handlers. Não é só texto/log, embora reutilize
+  integralmente ServiceFramework e não acrescente contrato próprio de timer/stream.
+  Para o escopo pedido, a substituição está limpa: d4798f2 removeu a classe
+  IAudioDmgManager e seu registro antigo; a busca em src não encontra esse identificador
+  e encontra exatamente um RegisterNamedService de auddmg:u, para
+  INx2AudioDeviceManagerService (`src/core/hle/service/audio/audio.cpp:270`). Sem
+  classe vazia residual nem registro duplicado. Historicamente a afirmação de que
+  nenhum comando receberia resposta inventada dependia de use_auto_stub desligado:
+  ReportUnimplementedFunction já podia devolver ResultSuccess com essa opção
+  (`src/core/hle/service/service.cpp:70-107`). É efeito do fallback global preexistente,
+  não mecanismo novo deixado pelo placeholder. A revisão dos serviços substitutos
+  permanece separada, na seção 1; este item não a aprova novamente.
+
+- **[D] `bbe242c` — mecânico, correção do endereço do servidor falso.** O endpoint
+  deixa de ser wildcard IPv4 e passa a 127.0.0.1, ainda com porta efêmera. GetHost()
+  devolve o endereço de bind e é usado diretamente pelo cliente do teste
+  (`src/tests/input_common/calibration_configuration_job.cpp:21-38,117-118`). Além
+  de tornar o destino concreto, o bind restringe o recebimento à interface loopback;
+  isso é coerente com um servidor falso local, não mudança no UDP de produção.
+  Payload, callback, timeout, cinco asserções finais e seleção oculta [.][udp-local]
+  não mudaram (`:95-140`). O comentário retira a hipótese de firewall e mantém a
+  confirmação Windows pendente. A leitura não comprova comportamento da pilha Windows
+  nem execução posterior desse teste. Nenhuma ampliação para interface externa.
+
+- **[D] `02abcbc` — mecânico, uniformização do status de erro já recusado.** No
+  build preliminar falho, troca sys.exit(texto), status 1, por mensagem em stderr e
+  status 2; a recusa antes dos mutantes já existia. O mesmo ajuste alcança o caso de
+  build sem objetos, além do erro de compilação, e corrige a instrução obsoleta no
+  docstring. No dev atual os dois ramos continuam antes de header_mutants.main
+  (`tools/native-shader-harness/ir_mutants.py:58-74`); o wrapper usa exec, sem
+  converter o status (`ir_mutants.sh`). Não muda seleção de casos, classificação de
+  kills, mutações, objetos compilados ou resultado de uma rodada válida. Não confundir
+  status 2 de ferramenta com teste derrubado. A nota antiga “run ir_suite.sh first”
+  ainda existe no comentário do wrapper; é só documentação desatualizada, pois o
+  Python já executa o build. Não há sucesso fictício introduzido por este delta.
+
+**Verificação:** somente leitura dos quatro diffs, AGENTS 2 atual e caminhos acima;
+busca de classe/registro residual do placeholder e diff de sua remoção em d4798f2.
+Nenhuma suspeita concreta que pedisse teste profundo; nenhum build, harness, sonda,
+mutante, sanitizer, UDP, MSVC, jogo ou A/B executado. `git diff --check` documental
+limpo. Não se atribuem a esta revisão validações Windows ou medidas históricas.
