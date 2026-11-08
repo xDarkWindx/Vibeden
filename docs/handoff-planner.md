@@ -52,6 +52,15 @@ Conferido no código: **S6 não feito** (`0x810` fora de `register_pressure.h`);
 | 9 | planejador | **S7/metade preta:** assim que o S6 e o S9 entrarem, nova rodada; se ainda preta, pedir chave temporária que grave também programa traduzido (S7, opção 2) e o dump de `9657d6d`; ou o vídeo no build do Fritchii/Eglantine como referência (O0.12) | primeira divergência (AGENTS 8) |
 | 10 | planejador | Depois que o jogo passar do título: O2 (K2, macros >0x1000), O4 (G1 task/mesh só se o corpus mostrar; G2 warp 32; G3 clear/query) | decide pelo log, não por antecipação |
 
+**Atualização (parecer do revisor sobre `9d03166`, `history/review-queue-2026-11-08.md`, `bfb7e65`):** lote 1 (S5 B2, S3 B1, O1c B1/B2)
+encerrado; S9 famílias 1/2 aprovadas; O1g backend aprovado. **Dois [B] abertos, ambos conferidos no código pelo planejador:**
+S9-B1 (ALD de 2 a 4 componentes atravessando quartets: `register_pressure.h:110-115` reescreve só a base, o consumidor em
+`lower_to_maxwell.h:2729-2753` emite faixa consecutiva) e O1g-B1 (`native_av1.cpp:102-106,131-135` exigem dav1d e hw config
+em qualquer pacote; `externals/ffmpeg/CMakeLists.txt:184-188,269-276` só promete no Takoroka). Decisão do planejador: S9-B1 se fecha
+**recusando** com `valid = false` a faixa de `count > 1` que cruza fronteira de quartet com algum registrador acima da reserva
+(aceitação contígua fica para depois); O1g-B1 vincula a exigência a uma definição do CMake posta só quando o pacote AV1 é
+selecionado. Prompt ao codador enviado; retorno ao revisor só desses dois deltas. Windows consolidado continua como na lista acima.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
