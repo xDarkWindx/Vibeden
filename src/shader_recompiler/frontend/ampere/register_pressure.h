@@ -81,6 +81,13 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         const u32 reg = input.Bits(bit, 8);
         if (reg == 255) continue;
         if (reg + count > 255) { result.valid = false; return result; }
+        // S9-B1: the rewrite below moves each quartet independently and rebases only the first register, so a
+        // multi-register operand that straddles a quartet boundary with any component above the reserve would end
+        // up on two unrelated quartets while the consumer emits one consecutive range (it clobbered the vertex
+        // register of an ALD R207:R208). Refuse it; contiguous allocation across quartets is not implemented.
+        if (count > 1 && reg + count > reserved && reg / 4 != (reg + count - 1) / 4) {
+            result.valid = false; return result;
+        }
         for (u32 component = 0; component < count; ++component) {
             used[reg + component] = true;
             if (reg + component >= reserved) groups[(reg + component) / 4] = true;

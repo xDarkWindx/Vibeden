@@ -10664,3 +10664,48 @@ TEST_CASE("Native extended integer comparison accumulation retains its execution
                 REQUIRE(machine.predicates == expected);
             }
 }
+
+
+// S9-B1 (review of S9 family 3): a multi-register operand that straddles a quartet boundary with a component above the
+// reserve is refused ("native register shadowing mode"), because the shadow rewrite moves quartets independently and
+// rebases only the first register. The probe is the reviewer's: UIMAD UR16 lowers the reserve to R200, vertex R196 keeps the
+// first borrow away from R192, and an ALD at R207:R208 used to be accepted and emit ALD R195:R196 (clobbering the vertex
+// register and leaving R208 stale). Accepted forms are checked by value.
+TEST_CASE("Native attribute loads refuse shadow ranges that cross a quartet boundary", "[native-shader]") {
+    struct Range { u32 first, components; bool accepted; u32 vertex = 196; };
+    const auto [first, components, accepted, vertex] = GENERATE(
+        Range{207, 2, false}, Range{206, 3, false}, Range{206, 4, false}, Range{205, 4, false}, Range{207, 3, false},
+        Range{244, 2, true},  // control: R244:R245, one quartet
+        Range{204, 2, true},  // inside quartet R204..R207
+        Range{204, 4, true},  // exactly one quartet
+        Range{205, 3, true},  // R205..R207
+        Range{248, 4, true},  // another quartet
+        Range{195, 2, true, 246}); // crosses R192..R195 / R196.. but entirely below the reserve; only the vertex is shadowed
+    const std::array<Native, 3> input{{
+        {{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}, // UR16 = UR4 * 5: reserve drops to R200
+        {{0xff007321U | (first << 16), (0x100U << 8) | vertex, (components - 1) << 10, 0}},
+        VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+    INFO("first=R" << first << " components=" << components << " error=" << lowered.error);
+    REQUIRE(static_cast<bool>(lowered) == accepted);
+    if (!accepted) {
+        REQUIRE(lowered.error == "native register shadowing mode");
+        return;
+    }
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+    ScalarNativeMachine machine;
+    for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = 0x1000U + reg;
+    machine.regs[vertex >= 200 ? 256 + vertex : vertex] = 0xc4;
+    machine.regs[216 + 4] = 1; // UR4
+    for (u32 attribute = 0; attribute < 256; ++attribute) machine.attributes[attribute] = 0xa000U + attribute;
+    const auto before = machine.regs;
+    machine.Execute(block);
+    for (u32 component = 0; component < components; ++component) {
+        const u32 reg = first + component;
+        REQUIRE(machine.regs[reg >= 200 ? 256 + reg : reg] == 0xa000U + 0x100 / 4 + component);
+    }
+    for (u32 reg = 0; reg < 200; ++reg)
+        if (reg < first || reg >= first + components) REQUIRE(machine.regs[reg] == before[reg]);
+}
