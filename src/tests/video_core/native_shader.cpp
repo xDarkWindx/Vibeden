@@ -11785,3 +11785,56 @@ TEST_CASE("Native 3D explicit-LOD sample without offsets keeps the packed x y | 
     REQUIRE(copies[3] == std::pair<u32, u32>{246, a + 3});  // then the LOD
     REQUIRE(copies[4] == std::pair<u32, u32>{11, 250});
 }
+
+
+TEST_CASE("Resolution scaling keeps the sampling location of fragment position reads", "[native-shader]") {
+    // S10-B1: RescalingPass rebuilt PositionX/Y reads with the default location and, on the shuffle path, overwrote the flags
+    // with a marker. Run the real pass over a fragment program.
+    const bool centroid_x = GENERATE(false, true);
+    const bool centroid_y = GENERATE(false, true);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const auto sample = [](bool centroid) { return centroid ? IR::AttributeSample::Centroid : IR::AttributeSample::Default; };
+    const IR::F32 x = ir.GetAttribute(IR::Attribute::PositionX, ir.Imm32(0), sample(centroid_x));
+    const IR::F32 y = ir.GetAttribute(IR::Attribute::PositionY, ir.Imm32(0), sample(centroid_y));
+    ir.SetReg(IR::Reg::R0, ir.BitCast<IR::U32>(x));
+    ir.SetReg(IR::Reg::R1, ir.BitCast<IR::U32>(y));
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.post_order_blocks.push_back(&block);
+    Shader::Optimization::RescalingPass(program);
+    std::vector<std::pair<IR::Attribute, IR::AttributeSample>> reads;
+    u32 down_factors{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::GetAttribute)
+            reads.emplace_back(inst.Arg(0).Attribute(), inst.Flags<IR::AttributeSample>());
+        down_factors += inst.GetOpcode() == IR::Opcode::ResolutionDownFactor;
+    }
+    // Each original read is replaced by a downscaled copy that keeps its own location.
+    REQUIRE(down_factors == 2);
+    REQUIRE(reads.size() == 2);
+    for (const auto& [attribute, location] : reads) {
+        if (attribute == IR::Attribute::PositionX) REQUIRE(location == sample(centroid_x));
+        if (attribute == IR::Attribute::PositionY) REQUIRE(location == sample(centroid_y));
+    }
+}
+
+TEST_CASE("Resolution scaling refuses a centroid fragment position read through a shuffle", "[native-shader]") {
+    const bool centroid = GENERATE(false, true);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::F32 x = ir.GetAttribute(IR::Attribute::PositionX, ir.Imm32(0),
+                                      centroid ? IR::AttributeSample::Centroid : IR::AttributeSample::Default);
+    const IR::U32 shuffled = ir.ShuffleButterfly(ir.BitCast<IR::U32>(x), ir.Imm32(1), ir.Imm32(0x1f), ir.Imm32(0x1f));
+    ir.SetReg(IR::Reg::R0, shuffled);
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.post_order_blocks.push_back(&block);
+    if (centroid) {
+        REQUIRE_THROWS_AS(Shader::Optimization::RescalingPass(program), Shader::NotImplementedException);
+    } else {
+        REQUIRE_NOTHROW(Shader::Optimization::RescalingPass(program)); // the default location keeps working
+    }
+}

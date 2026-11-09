@@ -6,6 +6,7 @@
 
 #include "common/settings.h"
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/modifiers.h"
 #include "shader_recompiler/frontend/ir/program.h"
@@ -57,6 +58,12 @@ void VisitMark(IR::Block& block, IR::Inst& inst) {
             switch (attr) {
             case IR::Attribute::PositionX:
             case IR::Attribute::PositionY:
+                // The 0xDEADBEEF marker below replaces the instruction's flags, which also carry the sampling
+                // location (S10-B1): a centroid read would silently become a center read. Refuse it instead.
+                if (bitcast_inst->Flags<IR::AttributeSample>() != IR::AttributeSample::Default) {
+                    throw NotImplementedException(
+                        "Centroid fragment position read through a shuffle with resolution scaling");
+                }
                 bitcast_inst->SetFlags<u32>(0xDEADBEEF);
                 must_patch_outside = true;
                 break;
@@ -84,7 +91,9 @@ void VisitMark(IR::Block& block, IR::Inst& inst) {
 void PatchFragCoord(IR::Block& block, IR::Inst& inst) {
     IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
     const IR::F32 down_factor{ir.ResolutionDownFactor()};
-    const IR::F32 frag_coord{ir.GetAttribute(inst.Arg(0).Attribute())};
+    // Keep the sampling location of the read being replaced (S10-B1): it lives in the instruction flags.
+    const IR::F32 frag_coord{
+        ir.GetAttribute(inst.Arg(0).Attribute(), IR::U32{inst.Arg(1)}, inst.Flags<IR::AttributeSample>())};
     const IR::F32 downscaled_frag_coord{ir.FPMul(frag_coord, down_factor)};
     inst.ReplaceUsesWith(downscaled_frag_coord);
 }
