@@ -535,3 +535,52 @@ A/B só para corrigir testes/recusa ALD. Não se declara cura da metade preta ou
 **Retorno só dos deltas S9-B1 e O1g-B1 e do que eles tocarem**, com relatos atualizados. Lote 1 e famílias
 1/2 não devem ser reabertos sem novo gatilho. Manter padrão gav1 e as pendências Windows separadas do
 aceite estático dos mecanismos.
+
+
+## 7. Rodada sobre `f313866`: 7.9, S9-B1, O1g-B1 e S7.1
+
+**Todos os bloqueantes da rodada:** 7.9-B1/B2 em `gpu-contract-inventory.md` 7.9.1 e S7-B1 abaixo.
+Sem mudança de produção. Revisão restrita aos deltas pedidos e aos caminhos adjacentes necessários.
+
+**S9-B1 encerrado por leitura** (`b1a32f1`, relato `8ff7d15` S9.2). A guarda em
+`register_pressure.h:84–93` recusa faixas de 2/3/4 componentes atravessando quartets quando alguma parte
+precisa de sombra, antes de gerar cópias/remapear só o primeiro registrador. Controle inteiramente abaixo
+da reserva continua aceito; testes verificam componentes distintos e preservação dos baixos. As cinco
+recusas e controle abaixo da reserva distinguem as duas mutações relatadas. Nenhum novo [B] identificado.
+As 1237 asserções, 297→298 casos e diferencial de 220 programas são relato conferido, não reexecução.
+A recusa explícita é a solução entregue, sem exigir alocador contíguo. Não reabertas famílias 1/2.
+
+**O1g-B1 encerrado por leitura** (`8a46981`, S9.2). A variável sai do subdiretório ffmpeg para externals,
+de lá para a raiz e chega ao alvo tests; o pacote AV1 mantém exigências duras, outros builds admitem
+capacidade ausente com erro explícito. **[D]** Sem macro, até um decoder aberto deixa de executar CheckClip;
+seria útil conservar a verificação funcional quando a capacidade existe. Isso não invalida o requisito
+anterior, que exigia compatibilidade dos builds sem a capacidade. CMake/configuração e FFmpeg reais não
+foram executados pelo codador nessa entrega nem pelo revisor: os stubs não validam pacote/link/decode.
+Permanecem os gates Windows de O1g.1, padrão gav1 e A/B condicionado ao backend efetivo.
+
+**S7.1 (`615b5cc`): ajustar a evidência da ferramenta.**
+
+- **[B] S7-B1 — o oráculo aceita valores nos endereços errados.** Em
+  `tools/native-s7-probe/s7_probe.cpp:258–285`, `addr_of` é um stub sem uso; got_addr só é impresso para
+  duas lanes. Cada want procura qualquer valor igual nos primeiros quatro stores, sem consumir o match,
+  sem exigir n==4 e sem rejeitar stores extras. Permutar os quatro valores entre endereços passa; valores
+  esperados repetidos podem reutilizar um único match. Isso não sustenta a afirmação S7.1 de 128 palavras
+  de saída corretas nem de ponteiros conferidos pelo executor: justamente a cadeia de endereço está sob
+  investigação. **Para encerrar:** comparar endereço e valor por lane/saída contra aritmética independente,
+  conferir cardinalidade e ausência de extras/colisões, com entradas distinguíveis; mostrar que permutar
+  destinos e omitir/duplicar store derruba a checagem. Corrigir o grau do relato anterior até essa execução.
+  Não pede reabrir a causa do sintoma em O0.13.10, que tem evidência independente do usuário.
+
+**[D] Robustez da sonda.** `LoadBin` não valida abertura/tamanho; offsets são indexados sem conferir o dump.
+S7_FROM, S7_N e S7_STEP passam getenv direto a strtoul, inclusive N/STEP antes do ramo S7_LIST; a receita
+com só S7_LIST pode falhar, e STEP=0 pode não progredir. Validar precondições com erro legível ajuda a
+reproduzir a investigação. Os limites de warp única, dados sintéticos, controle de fluxo não executado e
+arredondamento FP16 já estão declarados corretamente; não chamar o sweep de execução geral do programa.
+O sumário imprime fetches/lane0 mas acumula todas as lanes; corrigir o rótulo. Nenhum desses limites prova
+correção global da tradução. A causa da faixa permanece o binding, com o fallback do jogo ainda hipótese.
+
+**Verificação independente:** leitura dos diffs/relatos, CMake, remapeamento de registradores, binding/cache,
+limite Vulkan e código da sonda. Suspeita concreta: matcher ignora destinos e reutiliza matches. Reprodução
+superficial em Python da lógica do matcher: permutação [4,3,2,1] para [1,2,3,4] passa 4/4; quinto store
+extra também passa 4/4. Não é execução IR nem mutação do lowering. Sem dumps nesta sessão; sem reexecutar
+sonda S7, harnesses, sanitizers, mutantes, pacotes, MSVC/Vulkan, jogo ou A/B. Diff check antes do commit.

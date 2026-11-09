@@ -2218,6 +2218,43 @@ voltar o teto de 8 MiB derruba o caso de 15,8 MiB.
 **Windows:** Ocarina (tela de título inteira, contagem de recortes no log), A/B de tempo da trás por draw no FE e no Bananza e no
 Ocarina (contra o `dev` atual), e um jogo sem tiling nativo se houver no perfil.
 
+#### 7.9.1 Parecer do revisor sobre `f313866` — rodada única
+
+**Ajustar antes do fechamento: dois [B], todos juntos abaixo.** A evidência O0.13.9–O0.13.10 sustenta a
+causa da faixa preta: 8 MiB / 15360 = 546,13 linhas, compatível com a borda; o experimento local do usuário
+removeu o sintoma. É uma rodada relatada, não reexecutada pelo revisor; não prova toda a tradução nem a cena 3D.
+
+- **[B] 7.9-B1 — dimensionar a faixa final, depois do alinhamento.** A fórmula de A (:2206) limita o
+  tamanho a partir de `ptr`, mas `StorageBufferBinding` (`buffer_cache.h:2436–2454`) acrescenta o prefixo
+  `ptr - aligned_gpu_addr`; na leitura arredonda também o fim à página. Com tamanho igual ao limite do
+  dispositivo e ponteiro não alinhado, o descriptor excede `maxStorageBufferRange`; perto de UINT32_MAX
+  a soma/conversão pode voltar a zero. O runtime Vulkan passa `size` sem novo limite
+  (`vk_buffer_cache.h:263–269`). Isso viola R3 justamente quando se amplia o teto.
+  **Para encerrar:** fechar o cálculo em largura suficiente e os limites sobre a faixa efetivamente ligada,
+  incluindo prefixo, arredondamento de leitura, faixa contígua e conversão final; declarar o tratamento da
+  parte não representável. Testar ponteiro desalinhado, tamanho no limite, leitura/escrita, >4 GiB e fim de
+  mapeamento. O caso alinhado de 15,8 MiB sozinho não distingue essa falha.
+- **[B] 7.9-B2 — o recuo B não satisfaz R1.** R1 (:2197) garante os acessos dentro da alocação contígua;
+  B e a recomendação (:2209–2213) permitem perder escritas além de 64 MiB mesmo quando o host comporta
+  a faixa. É a mesma causa da imagem cortada, apenas deslocada. Log torna a perda visível, não preserva
+  o resultado; orçamento não transforma caminho incorreto em exato (AGENTS 4).
+  **Para encerrar:** retirar esse recuo como solução correta ou fechar uma alternativa que preserve o
+  alcance. Distinguir limite efetivo do host de teto arbitrário por custo e declarar a ação quando o alcance
+  exigido não puder ser representado, sem anunciar execução exata. Não exige escolher C nem outro mecanismo.
+
+**[D] Área adjacente e gates.** Preservar o ramo NVN e seu fallback: o helper é compartilhado, mas o pedido
+é ponteiro nativo. Conferir gráfico e compute, leitura e escrita, upload/uso/marcação/download e remapeamento.
+`DeviceContiguousSize` verifica continuidade de endereços de dispositivo, não a identidade de uma alocação NVN
+(`memory_manager.cpp:697–758`); pools adjacentes podem coalescer. Logo, não tratar o tamanho inferido como
+extensão comprovada do objeto. A/B precisa observar também custo por dispatch, bytes marcados/transferidos e
+saúde equivalente: tempo por draw sozinho perde resolução numa cadeia compute. C continua opção futura, sem
+aceite de desenho nesta rodada; ler resultado pós-dispatch exigiria fechar sincronização e lifetime próprios.
+Log limitado precisa ter escopo/limite de memória definidos, não acumular uma entrada para todo endereço novo.
+
+**Verificação:** leitura do rascunho, evidência e consumidores reais, sem build Vulkan/MSVC/jogo/A-B, sem
+harness/mutações/sanitizers novos. Contraexemplos de tamanho deduzidos do código, não executados no host GPU.
+Deltas S9/O1g e S7: `history/review-queue-2026-11-08.md` 7.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
