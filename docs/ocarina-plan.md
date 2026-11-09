@@ -1152,15 +1152,17 @@ implementação (porta `IGeneralService`, cmd_buf `…0x49434653`). Não analisa
 
 ### O0.17 Rodada em `fc6d5b8` (lote completo; usuário, 2026-11-09; `20261109-170923_Main_base_fc6d5b8`)
 
-Verificado no log: Release, `EDEN_BACK_THREAD_STATS=1`, NVIDIA 610.88. O jogo carrega o cache de pipelines em disco ("Pipeline cache read
-905 entries", 9,66 s) e o log **termina em 9,67 s** no meio de avisos `Storage buffer failed to track` da compilação, sem `Critical`, sem
-linha `[Policy]` e sem CSV de quadros: o processo terminou abruptamente. Mesmo padrão de O0.14.1 (queda durante a compilação do começo,
-com cache em disco). Novo neste lote e passível de mudar a compilação: S11 (HMMA compacto, padrão), S10.x, S12, 7.9; o 7.5 cria o pass de
-redução de queries ao iniciar o rasterizador.
+Verificado nos dois logs (`20261109-170923` e `20261109-171301`, ambos `fc6d5b8`, Release, NVIDIA 610.88): o jogo lê o cache de
+pipelines em disco (905 entradas) e emite **exatamente 401** avisos `Storage buffer failed to track` no primeiro segundo da carga; depois
+o log fica em silêncio até o usuário fechar (sem `[Policy]`, sem CSV). **Não é queda: é travamento na carga de shaders** (relato do
+usuário: na primeira vez a barra parou em 904/905; na segunda, no meio). A carga é paralela (7 workers, `vk_pipeline_cache.cpp:388`),
+então a barra para onde os outros terminam e um pipeline não termina.
 
-**Hipóteses (não verificadas):** (a) o driver cai num SPIR-V novo do lote ao recompilar o cache (por exemplo, o HMMA compacto, que nunca
-rodou num jogo); (b) a queda de O0.14.1/O0.15.2 continua e só aparece mais cedo com o cache populado. **Para separar:** o minidump desta
-queda (se o Windows gerou), uma partida sem o cache em disco, e o log com `Shader:Debug` dos últimos programas. O `main` espera.
+**Hipóteses (não verificadas):** (a) compilação muito lenta no driver de um programa pesado; com o S11 o HMMA vira uma função chamada
+372 vezes, mas `DontInline` é só dica (`hmma-design.md` 3) e o driver pode inlinar de volta, dando os minutos de antes; (b) laço infinito ou
+espera eterna no nosso tradutor ou numa espera nova do lote; (c) o compute gigante ainda é gerado inline por algum caminho.
+**Para separar:** uso de CPU no Gerenciador de Tarefas enquanto trava (um núcleo cheio = compilando; perto de zero = espera ou
+deadlock); esperar 10 minutos; uma partida sem o cache em disco; se precisar, o braço pai antes do S11 (`91e8ebc`, já previsto no A/B do S11).
 
 ## O1.7 Parecer do diff O1.5 sobre `8afad4f` (revisor, 2026-11-09)
 

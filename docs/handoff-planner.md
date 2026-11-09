@@ -12,7 +12,7 @@ rodadas de 2026-11-07 a 2026-11-09, está na última seção dele. Consulte só 
 
 - **Pronto, aprovado no diff e esperando Windows:** S3/S4/S5, S9 famílias 1–3, S10 (S10.1 a S10.6), S11 (HMMA compacto, S11.2),
   7.9.2/7.9.3 com C1/C2 (7.9.7), O1c, O1g, K1, A3/A4, G1.1. Lista do que cada um precisa mostrar na seção 3.
-- **Em curso:** nada com o revisor; lote Windows em curso (seção 3), roteiro dado ao usuário em 2026-11-09. `main` depois do Ocarina, do `tests.exe` e do A/B do 7.5. Rodada 1 (O0.17): o build compila; o Ocarina cai aos 9,7 s carregando o cache de pipelines. S12-B1 e MSVC-B1 encerrados (`482703c`). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
+- **Em curso:** nada com o revisor; lote Windows em curso (seção 3), roteiro dado ao usuário em 2026-11-09. `main` depois do Ocarina, do `tests.exe` e do A/B do 7.5. Rodada 1 (O0.17): o build compila; o Ocarina trava na carga do cache de pipelines (O0.17), sem queda. S12-B1 e MSVC-B1 encerrados (`482703c`). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
   curto e passa pelo revisor antes do prompt (`AGENTS.md` 2).
 - **Próximo:** lote Windows (seção 3); fila do revisor (seção 4); decidir os [D] do S11.2 (seção 6); desenho do fim de vídeo e
   reinício (V-d, V-e, V-f de `video-plan.md`) depois da rodada do Bananza no tutorial.
