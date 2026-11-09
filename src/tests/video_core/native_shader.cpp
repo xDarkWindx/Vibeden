@@ -11140,3 +11140,57 @@ TEST_CASE("Native uniform immediate right shift of the low register refuses amou
     const std::array<Native, 2> input{{{{bad == 1 ? 0x053f7899U : 0x05047899U, bad == 0 ? 33U : 12U, 0x0800163f, 0}}, VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native global reduction adds its signed 24-bit byte offset to the pointer", "[native-shader]") {
+    // Real words: ff00798e 00000409 0c10e704 and ff00798e 00000404 0c10e704 (Ocarina 11495dc900, 11495e1200):
+    // RED.E.ADD.F32 [UR4+0x4], R9 / R4. Here the U32 type (0x0c10e104) makes the effect observable by value.
+    const bool uniform = GENERATE(false, true);
+    const s32 offset = GENERATE(0, 4, -4, 0x7ffff, -0x80000);
+    const u32 w0 = uniform ? 0xff00798eU : 0x0200798eU; // register form: pointer R2:R3
+    const u32 w1 = 0U | ((static_cast<u32>(offset) & 0xffffffU) << 8);
+    const u32 w2 = uniform ? 0x0c10e104U : 0x0010e100U;
+    const std::array<Native, 2> input{{{{w0, w1, w2, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u64 pointer = 0x2100001000ULL;
+    ScalarNativeMachine machine;
+    if (uniform) { machine.regs[220] = static_cast<u32>(pointer); machine.regs[221] = static_cast<u32>(pointer >> 32); }
+    else { machine.regs[2] = static_cast<u32>(pointer); machine.regs[3] = static_cast<u32>(pointer >> 32); }
+    machine.regs[0] = 17;
+    const u64 target = pointer + static_cast<s64>(offset);
+    // Decoy cells where a wrong offset (dropped, unsigned, truncated) would land: they must stay untouched, and an
+    // atomic on an unseeded address would throw instead of failing the comparison.
+    std::unordered_map<u64, u32> expected;
+    for (const u64 decoy : {pointer, pointer + (static_cast<u32>(offset) & 0x7ffffU), pointer + (static_cast<u32>(offset) & 0xfffffU),
+                            pointer + (static_cast<u32>(offset) & 0xffffffU)}) {
+        machine.global[decoy] = 5;
+        expected[decoy] = 5;
+    }
+    machine.global[target] = 5;
+    expected[target] = 22;
+    machine.Execute(block);
+    REQUIRE(machine.global == expected);
+}
+
+TEST_CASE("Native global reduction refuses an offset outside the 20 signed bits Maxwell keeps", "[native-shader]") {
+    const s32 offset = GENERATE(0x80000, -0x80001, 0x7fffff);
+    const std::array<Native, 2> input{{{{0xff00798eU, (static_cast<u32>(offset) & 0xffffffU) << 8, 0x0c10e104U, 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
+TEST_CASE("Native global F32 reduction with an offset lowers to one atomic add on the offset pointer", "[native-shader]") {
+    const u32 data = GENERATE(9U, 4U); // the two real words differ only in the data register
+    const std::array<Native, 2> input{{{{0xff00798eU, 0x00000400U | data, 0x0c10e704U, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 atomics{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::GlobalAtomicAddF32) ++atomics;
+    }
+    REQUIRE(atomics == 1);
+}

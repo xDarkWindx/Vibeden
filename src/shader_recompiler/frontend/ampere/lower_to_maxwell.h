@@ -1431,19 +1431,24 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native global reduction mode");
             const u32 red_flags = insn.words[2] & ~0x0e00U; // everything but the type
             u32 address = insn.Bits(24, 8);
+            // Bits 40-63 are a signed byte offset added to the address; Maxwell RED keeps 20 signed bits of it.
+            const s32 red_offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
+            if (red_offset < -0x80000 || red_offset > 0x7ffff)
+                return fail(index, "native global reduction mode");
             if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255 &&
-                insn.Bits(40, 24) == 0 && insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
+                insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
                 const u32 uniform = uniform_register(insn.Bits(64, 8));
                 for (u32 word = 0; word < 2; ++word)
                     emit(0x5c98000000000000ULL | predicate | (250 + word) |
                          (u64{uniform + word} << 20) | (u64{15} << 39));
                 address = 250;
             } else if ((red_flags & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
-                       insn.Bits(40, 24) || (address & 1)) {
+                       (address & 1)) {
                 return fail(index, "native global reduction mode");
             }
             emit(0xebf8000000000000ULL | predicate | insn.Bits(32, 8) |
-                (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) | (u64{1} << 48));
+                (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) |
+                (u64{static_cast<u32>(red_offset) & 0xfffffU} << 28) | (u64{1} << 48));
             break;
         }
         case 0x2bd: // UFLO.U32, optionally returning the normalization shift.

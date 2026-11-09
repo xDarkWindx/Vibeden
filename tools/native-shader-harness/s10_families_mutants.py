@@ -42,6 +42,12 @@ FAMILIES = {
    'ush-imm-right-low-signed': ('(u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20));', '(u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20) | (u64{1} << 48));'),
    'ush-imm-right-amount-unbounded': ('if (insn.words[2] == 0x0800163f && low < 63 && dst < 63 && insn.words[1] <= 32) {', 'if (insn.words[2] == 0x0800163f && low < 63 && dst < 63) {'),
  }}),
+ 'global-reduction-offset': ('Native global reduction*,Native global F32*,Native uniform global reduction*', {L: {
+   'red-offset-dropped': ('(u64{static_cast<u32>(red_offset) & 0xfffffU} << 28)', '(u64{0} << 28)'),
+   'red-offset-unsigned': ('(u64{static_cast<u32>(red_offset) & 0xfffffU} << 28)', '(u64{insn.Bits(40, 24) & 0x7ffffU} << 28)'),
+   'red-offset-range-dropped': ('if (red_offset < -0x80000 || red_offset > 0x7ffff)\n                return fail(index, "native global reduction mode");', ''),
+   'red-offset-range-off-by-one': ('red_offset > 0x7ffff)', 'red_offset > 0x80000)'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
