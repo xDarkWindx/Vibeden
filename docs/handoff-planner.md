@@ -68,7 +68,7 @@ vai ao codador (prompt com `f5cb965`) depois dos deltas S9-B1/O1g-B1, partindo d
 coerência, E3 tradução).
 
 **S7 (2026-11-08):** S7.1 sem divergência (`615b5cc`); decisão em `ocarina-plan.md` O0.13.5: pedido **O1h** (pular programa nativo
-por hash, diagnóstico) para saber qual dos três escreve a faixa, antes de qualquer contrato de coerência (E2). Ordem do codador:
+por hash, diagnóstico; **em espera**: captura RenderDoc primeiro, O0.13.6) para saber qual dos três escreve a faixa, antes de qualquer contrato de coerência (E2). Ordem do codador:
 deltas S9-B1/O1g-B1 (se ainda abertos), O1h, S6, IPA, `0x81a`, `0xb07` (O0.13.4).
 
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse

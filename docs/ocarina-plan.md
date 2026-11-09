@@ -936,3 +936,16 @@ aponta o programa que escreve a faixa; se só os três juntos devolvem, é a cad
   chave desligada resta só o `static const` já inicializado e um `empty()`.
 - **Para o Windows:** o roteiro de O1h (cinco rodadas na tela de título). Conferir em cada log a linha de aviso da chave e as
   linhas `skipped by EDEN_NATIVE_SKIP_HASH` esperadas (1, 1, 1 ou 3).
+
+### O0.13.6 Captura com RenderDoc antes do O1h (planejador, 2026-11-09; pergunta do usuário)
+
+Caminho mais genérico e sem código: **captura de quadro com RenderDoc** no Windows (AGENTS 8, passo 3: conteúdo antes e depois de
+cada dispatch). Verificado no código: o emulador já integra o RenderDoc (`core/tools/renderdoc.cpp`, `core.cpp:327-328`, opção
+"Enable Renderdoc Hotkey" em Debug, `configure_debug.ui:385`) e, com a ferramenta presa, nomeia cada módulo SPIR-V como
+`Shader <hash>` (`vk_pipeline_cache.cpp:1348-1350`). A captura mostra cada `vkCmdDispatch`/draw em ordem, com entradas e saídas;
+o primeiro evento em que a metade de cima fica preta é o culpado, seja de um dos três programas, seja de outro passe. Interferência
+declarada (AGENTS 5.9): a captura serializa o quadro e espera a GPU; um defeito de coerência que dependa de corrida pode sumir na
+captura, e isso por si já é evidência para E2.
+
+**O1h fica em espera** até a captura: se ela apontar o evento, o O1h não é necessário; se a saída estiver só em buffers e for difícil
+de ler, ou o defeito sumir na captura, o O1h volta (bisseção automática, que serve para qualquer jogo).
