@@ -2,18 +2,11 @@
 
 ## 0. Cabeçalho
 
-Papel: revisor. Rodada de 2026-11-09 sobre `d3558c1`, parecer do delta de desenho em 7.5.14.
+Papel: revisor. Rodada de 2026-11-09 sobre `602d86f`, deltas S12-B1/MSVC-B1; pareceres S12.5 e README do msvc-check.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
-## 1. Estado e fila aberta
+## 1. Fila e validações pendentes
 
-- **S12-B1**, `native-shader-gaps.md` S12.2: CSMTEST com guarda alias da primeira saída
-  pode deixar a segunda saída viva, contrariando até a concessão falso. Voltar só esse delta
-  e o que tocar; LDC.IS/TEX.B DC não precisam voltar sem alteração nova.
-- **MSVC-B1**, `tools/msvc-check/README.md` Review: falha de driver/sinal sem diagnóstico
-  reconhecido vira checked sem achados; deletion-only pode ser checked sem compilação.
-  Retorno só do classificador/cobertura e dos consumidores tocados. Não tomar zero achados
-  ou not checked como aprovação de build. Mapa de avisos continua aproximação.
 - Gates de Windows/custo pendentes dos itens anteriores permanecem nos respectivos docs;
   não repetir testes já relatados. [k1-kernel] é opt-in e ainda não foi executado.
 
@@ -22,7 +15,8 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 | Item | Doc e seção |
 | --- | --- |
 | S6 | native-shader-gaps.md S6.2 |
-| S12 | native-shader-gaps.md S12.2 |
+| S12 | native-shader-gaps.md S12.5 |
+| MSVC-B1 | tools/msvc-check/README.md, Delta review on 602d86f |
 | K1/O1.5 | ocarina-plan.md O1.4/O1.7 |
 | S7, retirada de evidência | parecer após O0.13.11; sonda não autorizada para uso sem reparo |
 | Mecânicas b7453ec/eb1ebc0/964c661 | env-switches.md, parecer do lote sobre 8afad4f |

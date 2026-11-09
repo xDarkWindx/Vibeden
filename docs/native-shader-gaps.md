@@ -1345,3 +1345,22 @@ duas saídas; mutação que reverta a correção e derrube o caso de alias.
   mudou**, os mesmos **6** não verdes (5 SIGSEGV + ballot 134).
 - **msvc-check** (`run.sh 5a1511c`, depois do commit do MSVC-B1): `2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
 - **Não rodei:** MSVC, Vulkan, GPU, jogo, sanitizers. A concessão do CSMTEST (vivo = falso) segue hipótese declarada.
+
+
+### S12.5 Parecer do delta S12-B1 sobre `602d86f` (revisor, 2026-11-09)
+
+**de9a4b4 aprovado; S12-B1 encerrado, sem [B] novo.** A ordem usa a guarda efetiva
+Maxwell, escreve os outros destinos antes dela e elimina o destino repetido. Assim,
+nenhuma escrita anterior altera a decisão das subsequentes; com a guarda negada,
+escrever false por último também não cria execução adicional. PT não é escrito.
+Conferidos a montagem de predicate, o novo laço, os controles anteriores e o executor
+que avalia a guarda a cada instrução lowered. O caso novo distingue guarda/saída,
+polaridade, valor e alias em ambas as posições, e a mutação restaura o erro original.
+As formas PT capturadas preservam a ordem das saídas vivas. A concessão vivo=false
+permanece declarada; este parecer não a promove a semântica provada da ISA.
+
+**Verificação:** só leitura de produção, teste, receita de mutação e relato S12.4,
+com a linha de de9a4b4 no validation-log conferida. Não repetidos ir_suite, mutações,
+msvc-check ou corpus; sem execução própria de IR/GPU, MSVC, jogo, A/B ou sanitizers.
+Nenhuma divergência entre relato e diff justificou nova sonda. Gates Windows e as
+limitações de S12.1/S12.4 continuam. Nenhuma outra família reaberta.

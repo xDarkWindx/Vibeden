@@ -121,3 +121,21 @@ section here and the `validation-log.md` line.
   0 failed. Warning map and changed-line filter untouched.
 - **Does not change** the [D] of the review: a zero exit is zero findings, not a proven MSVC build.
 
+
+
+## Delta review on 602d86f (2026-11-09)
+
+**f2a081b approved; MSVC-B1 closed, no new blocker.** The subprocess result is retained;
+unrecognized nonzero/signal results and launch errors cannot be counted as checked.
+The failed count is printed and takes exit-3 precedence over findings. Recognized
+errors retain explicit findings or partial/not-checked coverage, as documented.
+Deletion-only files reach the compiler and errors anywhere in that file are findings;
+the removed-brace case no longer relies on a diagnostic landing on an added line.
+
+Reviewed the nine-case selftest, its command-level exit checks and actual-clang
+controls, the closure report, calibration and validation-log entry. These executions
+were already reported (including the planner repeat); none was rerun. No new probe,
+package installation, sanitizer or MSVC build. The warning map, changed-line filter,
+unchanged consumers, template instantiation and partial/not-checked limitations remain
+explicit approximations; zero findings must not be presented as a proven MSVC build.
+Only the blocker and code touched by its correction were reviewed.
