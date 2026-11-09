@@ -1,0 +1,20 @@
+# Notas de outros jogos (fora dos três de referência e do Ocarina)
+
+Registro de tentativas com jogos novos: o que rodou, onde parou e a primeira pista. Cada entrada é evidência para um item futuro,
+não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira regra geral no contrato responsável.
+
+## G1. Mario Tennis Fever (`0400D4201C6EA000`)
+
+**Rodada 1 (usuário, 2026-11-09; build `b7453ec`, log `eden_log.txt`).** Verificado no log:
+- Carregado de um contêiner NUP "standalone update" (`nup.cpp:128`: "booting the update program directly"); ExeFS com patches
+  `LayeredExeFS`; NSOs `rtld`, `main`, `sdk`.
+- Logo depois de `ldr:ro RegisterProcessHandle` (80,017 s), **36 acessos a memória não mapeada** em endereços quase nulos (leituras e
+  escritas de 0x0 a 0x24, `WriteExclusive32` em 0xc e 0x20, `Write64` em `0x6d6f7208`) e um aviso do Dynarmic (`sparse_large_vector.cpp:62`,
+  região não alocada). Às 80,035 s, `RegisterModuleInfo` (um NRR, 1 hash) e **nada mais** até o usuário parar a emulação (182,9 s).
+  Nenhum quadro apresentado, nenhum shader, nenhum `Critical`.
+- **Leitura (hipótese):** o jogo seguiu com um ponteiro nulo (algo que ele esperava receber veio vazio: resposta de serviço, objeto do
+  `ro`, ou dado do contêiner de update sem a base) e travou esperando. Não há traço de SVC no log (o filtro `Kernel_SVC:Trace` é recusado
+  como classe desconhecida, `logging.cpp:134`), então não se sabe a última chamada.
+- **Para a próxima tentativa:** log com a classe certa de SVC (ou `Service:Debug`) para ver a última chamada antes dos nulos; conferir se
+  o jogo base está instalado além do update; o Eglantine/Lichii como referência do que o `ro` e os serviços devolvem para jogos de Switch 2.
+- Observação de configuração: o log mostra NAND, SDMC, Save e Load apontando para a pasta antiga `eden-fefw\user` (`settings.cpp:141-145`).
