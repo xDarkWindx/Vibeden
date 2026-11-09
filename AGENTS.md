@@ -25,6 +25,19 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
 também verifica, e o revisor recebe a entrega completa.
 
+**Todo desenho e todo código passam pelo revisor pelo menos uma vez (usuário, 2026-11-09), sem virar pingue-pongue:**
+
+- **Pelo menos uma vez:** nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no
+  lote; código feito antes do desenho (ou sem ele) é revisado junto com o desenho na revisão do diff. O commit que o
+  revisor fizer na exceção da seção "Quando testar" passa pelo codador na entrega seguinte.
+- **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Achar um [B] depois, numa rodada de
+  delta, sobre algo que já estava na peça revisada, é falha da rodada anterior: entra como [D], salvo erro crítico (o
+  mesmo critério da exceção de código) ou regressão causada pelo próprio delta.
+- **Só [B] volta ao revisor**, e só como delta (o bloqueante e o que a correção toca). [D] não volta: o planejador decide
+  no fechamento, com motivo, e o revisor confere isso na revisão do diff, sem nova rodada.
+- **Limite:** um [B] que continua aberto depois da revisão do delta não ganha terceira rodada entre os papéis: o
+  planejador leva os dois lados ao usuário, que decide.
+
 **Desenho da classe contrato, em rodada única:**
 
 1. **Rascunho** no repositório. Autor: o planejador, ou o codador quando a investigação pede código ou harness; nesse
@@ -43,8 +56,8 @@ correção de um [B] no diff é revisada como delta (o bloqueante e o que o delt
 
 **Desenho antes do codador também fora da classe contrato (usuário, 2026-11-09).** Item complexo ou com risco de efeito colateral
 (muda a geração de código de vários jogos, cria opcode ou mecanismo novo no compilador, mexe em caminho comum) ganha um desenho
-curto no repositório antes do prompt: problema verificado, mecanismo, o que não muda, testes e medidas. O planejador escreve; a
-revisão do desenho é opcional nessa classe e a do diff confere a fidelidade a ele. Exemplo: `docs/hmma-design.md`.
+curto no repositório antes do prompt: problema verificado, mecanismo, o que não muda, testes e medidas. O planejador escreve; o
+desenho passa por uma rodada de revisão (como acima, só os [B] voltam) antes do prompt, e a do diff confere a fidelidade a ele. Exemplo: `docs/hmma-design.md`.
 
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
 falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima. O prompt
