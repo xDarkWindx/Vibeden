@@ -85,14 +85,14 @@ não estão mais neste arquivo estão no registro.
    um driver.
 6. **Próximo passo:** identificar o pipeline pelo dump (`key.unique_hashes` no quadro de `PipelineCache::CreateGraphicsPipeline`)
    e obter o SPIR-V dos programas dele. Para separar, se precisar: uma partida sem o cache em disco; o braço pai antes do S11
-   (`91e8ebc`).
+   (`91e8ebc`). Atalho que dispensa o dump: o teste de O0.18 (centroid trocado por carga normal).
 
 ### Observações dos logs sem item (verificadas no log citado; nenhuma analisada)
 
 | Observação | Rodada |
 | --- | --- |
-| `IGeneralService` (nifm) comando 101 sem handler; o jogo segue | O0.3, O0.6, O0.16 |
-| Assert em `format_lookup_table.cpp` para formato 0 com componentes 2/2/2/2, 3 vezes | O0.16 |
+| `IGeneralService` (nifm) comando 101 sem handler; o jogo segue. Palpite: comando do Switch 2 ausente da tabela; registrar com nome (`nullptr`) para o log dizer qual é e ler nos forks o que devolve | O0.3, O0.6, O0.16 |
+| Assert em `format_lookup_table.cpp` para formato 0 com componentes 2/2/2/2, 3 vezes. Palpite: TIC zerado ou ainda não escrito sendo amostrado, não formato novo; tratar como descritor inválido (textura nula, com contador) antes do lookup | O0.16 |
 | `CreateComputePipeline: Failed to track indirect branch is not implemented` | O0.14 |
 | `Native graphics draw failed; refusing submission completion`, 1024 vezes | O0.14 |
 | 401 avisos `Storage buffer failed to track` na carga de shaders | O0.14, O0.17 |
@@ -256,6 +256,21 @@ compilando o compute de 8 MB) **fica retirada como causa desta queda**: o S11 re
 hipóteses de O0.14.1 voltam a valer (SPIR-V gráfico aceito pelo `spirv-val` que derruba o driver: IPA centroid `6b10273`, SGXT,
 bindings do 7.9). **Próximo:** identificar o pipeline (`key.unique_hashes` no quadro `PipelineCache::CreateGraphicsPipeline` do dump) e
 obter o SPIR-V desses programas.
+
+### O0.18 Palpite para a queda do driver: centroid sobre componente (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **Palpite:** em `EmitGetAttribute` (`emit_spirv_context_get_set.cpp`, lambda `load`), o `OpInterpolateAtCentroid` recebe o
+  ponteiro de **um componente** do atributo (o `AccessChain` de `AttrPointer` até o escalar). O `spirv-val` aceita; o GLSL não
+  permite `interpolateAt*` sobre componente nem sobre builtin (O0.14.1 diz que o caminho alcança `FragCoord.w`). Um compilador
+  de driver que assume as regras do GLSL pode cair em ponteiro nulo assim. Os 8 SPIR-V sem centroid de O0.15 eram uma amostra
+  e não descartam isto.
+- **Derruba:** a queda continuar com o centroid trocado por carga normal; ou o pipeline do dump não ter programa com centroid.
+- **Teste rápido (braço local, não vai ao `dev`):** na lambda `load`, devolver sempre `OpLoad`; abrir o jogo com o cache de
+  pipelines em disco apagado. Uma rodada isola a causa sem depender do dump.
+- **Conserto elegante (se confirmar; classe localizada com desenho, muda a geração de código):** não usar a função. Quando
+  todas as leituras de um atributo são centroid, decorar a variável de entrada com `Centroid`; com leitura mista, interpolar o
+  vetor inteiro e extrair o componente; para builtin, recusar com motivo. Teste: o caso de `native-interpolation-harness`
+  passa a conferir que não há `InterpolateAtCentroid` com ponteiro de componente.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 

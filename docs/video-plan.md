@@ -75,6 +75,19 @@ Tudo aqui é do mesmo trecho do serviço: o tratamento da liberação de imagem 
 | Histórico das tentativas no Bananza: `8a5a9c6` (descartar trabalho em curso no Flush; o painel tocava uma vez), `e8674d5` (H.264 termina no último quadro, sem quadro vazio extra), `24b29c8` (decodificar à frente; reiniciar o laço com as duas imagens cheias travava), `d03d95d` (`EOS_RELEASE_NOW`) | git | mensagens dos commits |
 | A chave é opt-in; virar padrão é mudança de comportamento e pede validação no Ocarina e no Bananza | regra (`AGENTS.md` 4) | — |
 
+### 4.1 Palpite para o desenho (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **Palpite:** V-d, V-e e V-f são um defeito só. Depois do fim do stream nenhum quadro novo chega, então a fence devolvida numa
+  liberação de imagem ociosa (ramo `idle_releases`) nunca é alcançada e o jogo fica devolvendo a imagem. A chave completa na
+  hora, mas reescreve a sequência (`next_completion_value = reached` e todas as imagens disponíveis), o que pode ser o motivo de
+  o painel do Bananza tocar uma vez só.
+- **Derruba:** a rodada do Bananza (seção 3, passo 1) mostrar que a repetição falha também sem a chave por outro motivo
+  (por exemplo, o jogo nem reenvia dados depois do Flush).
+- **Rápido:** no ramo `idle_releases`, quando `stream_ended` e não há entrada pendente, completar a fence na hora sem depender
+  da chave e sem chamar `PumpOutput` (é o custo de CPU do V-f). É mudança de padrão: pede A/B e os dois jogos (`AGENTS.md` 4).
+- **Elegante:** estado explícito do stream (rodando, drenando, terminado, reiniciado) com a regra da fence por estado, no
+  desenho do passo 2, coberto pelo banco de prova do passo 4.
+
 ## 5. Serviço: `Configure` e o nome do codec (V1)
 
 ### V1. Pedido: `Configure` (101) do decodificador de vídeo aceita os nomes reais (planejador, 2026-11-09; classe localizada)
@@ -550,3 +563,13 @@ entram como itens prioritários do planejador, sem reabrir por associação aque
 As correções devem ficar nos contratos de layout/conversão/composição/apresentação responsáveis,
 servir a qualquer jogo e demonstrar o caso que falha antes e passa depois. Nenhum código de
 produção ou de investigação foi alterado para entrega nesta rodada.
+
+### Palpite comum a VIC-B1 a VIC-B8 (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **Palpite:** falta uma validação única de geometria. Cada função confia em altura par, pitch múltiplo de 64 B e croma do
+  tamanho certo; `SwizzleSurface` anda de duas em duas linhas e copia `src_line[x + in_stride]` sem checar que a segunda existe.
+- **Rápido:** guardas no topo de `SwizzleSurface`, da escrita NV12, do `Blend` e do Bob que mandam o caso fora do contrato para
+  o caminho genérico (`SwizzleImpl` de `textures/decoders.cpp`) ou recusam, com uma linha de log limitada. Cobre B1, B2, B3 e B5.
+- **Elegante:** um tipo de superfície descrita (largura, altura, pitch e tamanho por plano) validado uma vez na entrada; as
+  conversões só recebem esse tipo. Para B6 e B7, a recriação do staging em `present/layer.cpp` decide pelo tamanho calculado
+  (`CalculateBufferSize`), não por largura, altura e formato, e o desswizzle recebe o pitch físico separado da largura visível.

@@ -116,6 +116,13 @@ mudar. Testes no `ir_suite` (IR com `GlobalAtomicInc32`/`Dec32`) e um caso de se
 mutação que volte a trocar por leitura. Windows: `tests.exe` e o FE e o Bananza abrindo (sem A/B: tradução uma vez
 por shader).
 
+### S2.3 e S11-D: dicas de leitura (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **S2:** o caminho rápido é o do pedido S2.2 (tirar U32 de `AtomOpNotApplicable` para `INC`/`DEC`, com o teste de volta).
+- **S11-D (`Workgroup` na interface com SPIR-V 1.3):** em `spirv_emit_context.cpp`, o `interfaces.push_back(shared_memory_u32)`
+  da memória compartilhada não tem a guarda `supported_spirv >= 0x00010400` que o resto do arquivo usa. Rápido: pôr a guarda
+  nessa linha. Elegante: um helper único de inclusão na interface que aplica a regra da versão em todo lugar.
+
 ## S10. Pedido: famílias do tradutor para a cena 3D do Ocarina (planejador, 2026-11-09; classe localizada por família)
 
 **Evidência:** log de `f5cb965` (`ocarina-plan.md` O0.13.4): 71 programas recusados; ~9,4 mil draws/s e ~860 dispatches/s caem;

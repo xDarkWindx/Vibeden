@@ -67,8 +67,8 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| O5: queda no driver da NVIDIA ao criar um pipeline gráfico | **alta**, é o próximo passo | `ocarina-plan.md`, "Cena 3D e queda do driver" |
-| VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido | `video-plan.md` 7 |
+| O5: queda no driver da NVIDIA ao criar um pipeline gráfico | **alta**, é o próximo passo; há um teste de uma rodada em O0.18 | `ocarina-plan.md`, "Cena 3D e queda do driver", O0.18 |
+| VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
 | 7.1, problema A (download antigo sobre escrita pendente); H1-b (`ObtainCPUBuffer` sem marca); resíduo do T4.3 | contrato; sem data | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |
 | 7.8: mudar o dono do `Composite` | precondição de mexer no dono do scheduler | `gpu-contract-inventory.md` 7.8 |
@@ -79,10 +79,10 @@ item sai daqui no mesmo commit.
 | Barreira com cancelamento (`0x942`) e ISBERD de task/mesh | pedem desenho próprio | `native-shader-gaps.md` S12; `ocarina-plan.md` O0.16 |
 | S2: `INC`/`DEC` de `RED`/`ATOM` viram leitura no recompilador Maxwell | baixa; pedido pronto | `native-shader-gaps.md` S2.2 |
 | Rota NI do puller como rota observada | não implementar pelo rascunho | `gpu-produced-data-plan.md` 13.14, 13.15 |
-| Kirby: `nvmap UnpinHandle: Pin count imbalance` | não analisado | `game-notes.md` G2 |
+| Kirby: `nvmap UnpinHandle: Pin count imbalance` | palpite de leitura, sem log | `game-notes.md` G2.1 |
 | Observações dos logs do Ocarina sem item (nifm 101, assert de formato 0, e outras) | não analisadas | `ocarina-plan.md`, "Observações dos logs sem item" |
 | Leituras de memória não mapeada ("Unmapped Device ReadBlock") no FE e no Bananza | preexistente | zips `...232922`, `...235302` |
-| O log descarta o que chega antes de `Log::Initialize` | localizada | `history/coder-2026-11.md` 9.3 |
+| O log descarta o que chega antes de `Log::Initialize` (dica: inicializar antes de construir o `System`, ou um buffer de mensagens precoces despejado na inicialização) | localizada | `history/coder-2026-11.md` 9.3 |
 | Custo do escritor a 4 B; G residual abaixo de 4 B | medição; declarado | `t4-coherence-fix-plan.md` 4.1 |
 | Comentários do código citam seções que foram para `history/` (`native-shader-gaps.md` S1, S1.3, S4, S7.1) | mecânica, baixa; o doc aponta o registro | `AGENTS.md` 10 |
 | `tools/qmd-harness` sem `run.sh` nem README | mecânica, baixa | `AGENTS.md` 6 |

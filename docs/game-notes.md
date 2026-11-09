@@ -12,7 +12,7 @@ parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótu
 | --- | --- | --- | --- |
 | G1 | Mario Tennis Fever | passou da queda do áudio com o G1.1 (rodada 4); para aos ~41 s no `Configure` do decodificador de vídeo: depende do V1 | G1 |
 | G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
-| G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 não analisado | G2 |
+| G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 sem análise de log; palpite de leitura em G2.1 | G2, G2.1 |
 | G3 | StarFox | laço em `LDSMAX` não decodificado: depende do C1 | G3 |
 | C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | `aprovado`; falta MSVC, arm64 e o StarFox | C1.2 (desenho fechado), C1.3 (relato), C1.4 (parecer); C1 e C1.1 são o rascunho e a revisão dele |
 
@@ -127,6 +127,16 @@ O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
   `[0000780d c4321111 03fe0000 000fe200]` (dumps `…11cc243400_rejected_at_40` e `…11cc5fc300_rejected_at_410` no `dump_jogos.zip`). Pedido S12.
 - Mesmo pânico do G1 aos 41,4 s: `INativeVideoDecoder command 101` responde `2001-0033`, `SetTerminateResult 0x4201`, `svcBreak`. Pedido V1.
 - Rodada 1 terminou com `nvmap UnpinHandle: Pin count imbalance` (0,1 FPS); não analisado.
+
+### G2.1 Palpite para o `Pin count imbalance` (planejador, 2026-11-09; leitura rápida do código sobre `d94477a`, **hipótese**, nada rodado)
+
+- **Palpite:** desfixação dupla em `nvhost_as_gpu.cpp`: o mesmo handle pode ser solto pelo `mapping` no unmap e de novo pela
+  limpeza de `native_sparse_pins`. Agravante em `NvMap::UnpinHandle` (`nvmap.cpp`): `pins` fica negativo, o `Pin` seguinte volta
+  a zero em vez de um e o handle pode entrar na fila de desmapeamento ainda em uso, o que explicaria o 0,1 FPS.
+- **Derruba:** o log com o id do handle mostrar que o desbalanceio vem de outro chamador (`graphic_buffer.cpp`,
+  `native_video_decoder.cpp`, `graphics_supervisor.cpp`).
+- **Rápido:** em `UnpinHandle`, não deixar passar de zero e logar o id do handle (hoje a linha não diz qual).
+- **Elegante:** um guarda RAII de pin, com um dono por pin, de modo que soltar duas vezes não exista.
 
 ## G3. StarFox (`0400E88025B1A000`)
 
