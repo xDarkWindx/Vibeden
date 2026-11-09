@@ -1052,7 +1052,7 @@ private:
         // reason, and the name buffer is reported only when this request got as far as reading it.
         std::string_view reason = "the request packet is not a valid configuration";
         std::string_view buffer_not_read = "the request packet was rejected before the buffer";
-        std::vector<u8> mime;
+        std::span<const u8> mime; // ReadBuffer returns a view, not a vector
         bool mime_read = false;
         if (request) {
             result = Kernel::ResultInvalidState;
