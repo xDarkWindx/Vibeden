@@ -19,7 +19,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 | Papel | Faz | Não faz |
 | --- | --- | --- |
 | Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); testa só de forma superficial, e a fundo só com suspeita (seção "Quando testar" abaixo); analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
-| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente, com liberdade para investigar fora do escopo do diff atrás de falhas que decorram dele e para testar a fundo quando algo não cheirar bem; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo (ver "Quando testar"); commitar código (só documentos e saídas para outros agentes; ver "Quando testar") |
+| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão; investiga e testa além do diff quando algo não cheira bem ("Quando testar") | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo; commitar código (commita só documentos e saídas para outros agentes) |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
@@ -36,8 +36,13 @@ também verifica, e o revisor recebe a entrega completa.
   crash, corrupção, invariante violada) é [B]. Bloqueia a entrega quando o diff o causa, depende dele ou o expõe; se
   for preexistente e independente do diff, o planejador o abre como item prioritário antes do próximo. Defeito
   preexistente que não é crítico entra como [D] ou vira pedido ao planejador.
-- **Só [B] volta ao revisor**, e só como delta (o bloqueante e o que a correção toca). [D] não volta: o planejador decide
-  no fechamento, com motivo, e o revisor confere isso na revisão do diff, sem nova rodada.
+- **O rótulo segue a consequência:** ressalva que deixa passar falha ou comportamento incorreto (por exemplo, teste
+  que passa com e sem a correção) é [B]; texto e forma podem esperar como [D].
+- **Só [B] volta ao revisor**, e só como delta (o bloqueante e o que a correção toca), não a entrega inteira. [D] não
+  volta: o planejador decide no fechamento, com motivo, e o revisor confere isso na revisão do diff, sem nova rodada.
+- **Delta antes de codar** (desenho): quando o planejador contesta um [B] (o revisor responde só esse ponto) ou quando o
+  fechamento traz mecanismo, dono ou thread, contrato ou escopo que o revisor não viu. O codador que esbarrar nisso
+  durante a implementação para e reporta.
 - **Limite:** um [B] que continua aberto depois da revisão do delta não ganha terceira rodada entre os papéis: o
   planejador leva os dois lados ao usuário, que decide.
 
@@ -51,11 +56,6 @@ também verifica, e o revisor recebe a entrega completa.
    escreve a subseção "desenho fechado", que substitui o rascunho e os ajustes e é o que o codador lê.
 4. **Execução:** prompt curto (seção 10) com o commit do fechamento.
 5. **Diff:** o revisor confere a fidelidade ao fechamento, inclusive as deixas descartadas, e pode bloquear ali.
-
-Volta ao revisor **só o delta**, antes de codar, quando o planejador contesta um [B] (o revisor responde só esse ponto;
-persistindo a divergência, o usuário decide) ou quando o fechamento traz mecanismo, dono ou thread, contrato ou escopo
-que o revisor não viu. O mesmo vale para o codador que esbarrar nisso durante a implementação: para e reporta. A
-correção de um [B] no diff é revisada como delta (o bloqueante e o que o delta toca), não a entrega inteira.
 
 **Desenho antes do codador também fora da classe contrato (usuário, 2026-11-09).** Item complexo ou com risco de efeito colateral
 (muda a geração de código de vários jogos, cria opcode ou mecanismo novo no compilador, mexe em caminho comum) ganha um desenho
@@ -75,10 +75,8 @@ localizada para: ela virou contrato.
 
 - **Lote:** vários commits pequenos e independentes, um build do usuário. Um item problemático sai sem prender os outros.
 - **Entrega:** o que mudou, o que foi verificado (harness, mutações) e o que depende do Windows.
-- **Ressalva do revisor** bloqueia pela consequência, não pelo rótulo: texto pode esperar; teste que mascara falha ou
-  comportamento incorreto bloqueia.
 - As regras das seções 4 e 5 valem para todas as classes.
-- Planejador e codador não editam os mesmos arquivos ao mesmo tempo. Quem editar com o outro parado diz "traga o
+- Dois papéis não editam os mesmos arquivos ao mesmo tempo (o revisor só edita documentos). Quem editar com o outro parado diz "traga o
   commit X".
 
 **Quando testar (decisão do usuário, 2026-11-08).** Teste quando há algo a ver, chance real de erro ou de
@@ -103,11 +101,11 @@ padrão (4).
     outros jogos, outros backends) à procura de falhas que decorram desse código ou desenho. Um achado fora do escopo
     entra no parecer como [B] ou [D] pela regra "crítico continua crítico" acima, dizendo que veio de fora do diff e
     como foi encontrado. Investigar não autoriza reabrir desenho fechado (continuam valendo os gatilhos desta seção).
+  - **No próprio ambiente, é livre:** muda o que quiser para investigar (código de produção, testes, sondas,
+    mutações, builds, contornar um erro que trave o fluxo ou o emulador para seguir testando). Nada disso é commitado.
   - **Não commita código; quem altera código é o codador.** O revisor commita só documentos (parecer, handoff,
-    `validation-log.md`, revisão de desenho) e saídas para outros agentes. Pode alterar código **localmente e de forma
-    temporária** para investigar (sonda, mutação, caso extra) ou para seguir testando além de um erro crítico que trave
-    o fluxo ou o emulador; essa mudança não é commitada: desfaça-a e, se ela servir de correção, descreva-a no parecer
-    (diff sugerido e o que verificou) para o codador aplicar.
+    `validation-log.md`, revisão de desenho) e saídas para outros agentes. Uma correção que achar vai no parecer como
+    diff sugerido, com o que verificou, para o codador aplicar.
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
@@ -201,8 +199,13 @@ padrão (4).
 | Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
 | Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
 | Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0 |
+| Tradutor nativo, lowering puro | `sh tools/native-shader-harness/run.sh`; `mutants.sh` (Catch2, Python 3) | casos `[red-type]` de `native_shader.cpp` contra o `lower_to_maxwell.h` real |
+| Tradutor nativo, IR | `sh tools/native-shader-harness/ir_suite.sh '<filtro Catch2>'` | rode só os casos da área, caso a caso contra a base; caso que alcança código não ligado dá SIGSEGV e nunca conta como verde |
+| HMMA compacto, backend SPIR-V | `tools/native-hmma-harness/README.md` (precisa do Sirit) | valor das instruções emitidas em 32 lanes e medida de tamanho |
 | Reordenação de uploads (T4.2, T4.3) | `sh tools/upload-reorder-harness/run.sh` (precisa de `catch2`); `sh tools/upload-reorder-harness/mutants.sh` | `-O2` e ASan+UBSan, em ordem declarada e aleatória (sementes 11 e 12); nenhum caso tem `[!shouldfail]` desde o T4.3 (o `run.sh` diz "none"); `mutants.sh`: cada mutação derruba casos, o controle sem mutação não derruba nenhum; saída 0 |
 
+- Os demais `tools/*-harness` (áudio, AV1, storage, QMD, memória e outros) têm `run.sh` e, quando houver, `mutants.sh`;
+  o README da pasta ou o doc do item diz o que cobrem. Harness novo entra nesta tabela quando a área vira recorrente.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
   serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
   Se o sistema for só de leitura, monte numa pasta local, como fez o lote 3 (`docs/history/coder-lot3-validation.md`:
@@ -267,7 +270,8 @@ existem: o relatório de saúde, o verificador por amostragem.
 
 ## 9. Leitura por tarefa
 
-Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só a linha da sua tarefa:
+Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só a linha da sua tarefa, e confira no código
+o que for usar:
 
 | Tarefa | Leia |
 | --- | --- |
@@ -283,7 +287,7 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Ocarina: ordem e desenhos | `docs/ocarina-plan.md` |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
 | Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
-| Tradução de shaders nativos | `docs/native-shader-gaps.md` |
+| Tradução de shaders nativos | `docs/native-shader-gaps.md`; HMMA: `docs/hmma-design.md` |
 | Outro jogo (não FE, Bananza, Pokopia, Ocarina) | `docs/game-notes.md` |
 | Vídeo do Switch 2 (decodificador, EOS, laço, pós-processamento) | `docs/video-plan.md` |
 | Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
@@ -294,12 +298,17 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
   e `docs/handoff-reviewer.md`.
 - O handoff tem **só o estado atual e ponteiros**: o que está pronto, em curso e o próximo passo; decisões vigentes; itens
   abertos; o que foi retirado. Registros de rodadas e de revisões vão para `docs/history/` ou para o plano do item.
+- **Item encerrado sai do handoff** no mesmo commit que o encerra: o registro fica no doc do item ou em `docs/history/`.
+  "Entrega anterior" e "rodada anterior" não se acumulam no handoff.
 - Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. O commit do
   handoff é o último da sessão.
-- Quem chega lê este arquivo, o handoff do seu papel e a linha da seção 9, e confere no código o que vai usar.
 - **Prompt ao codador:** o commit a trazer (o do fechamento, para contrato), a classe e o motivo, a seção do doc que
   especifica o trabalho (sem repeti-la), o que não fazer, onde parar.
 - **Resposta do codador:** hashes, harnesses, mutações, o que não compilou na nuvem.
+- **Pedido ao revisor:** base e commits; classe; o que é peça nova e o que é delta (de qual [B]); o desenho ou fechamento
+  e o relato da entrega; a linha do `validation-log.md` com o que já rodou, para não ser repetido.
+- **Parecer do revisor:** subseção no doc do item com [B] e [D], o que rodou e o que não rodou, achados de fora do diff
+  marcados como tais; a resposta é o commit do parecer.
 
 ## 11. Armadilhas
 

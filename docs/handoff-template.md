@@ -7,7 +7,8 @@ medido ou hipótese) e o commit em que vale.
 
 Atualize-o **antes** de parar: no fim de uma tarefa, quando o contexto estiver perto do limite, ou quando o papel ou o
 assunto mudar. O que está desatualizado é pior que o que não existe: marque como **retirado**, com o motivo, em vez de
-apagar.
+apagar. Item encerrado sai do handoff no mesmo commit que o encerra (o registro fica no doc do item ou em
+`docs/history/`).
 
 ---
 
@@ -36,9 +37,6 @@ passo. Nada além do necessário.
 
 O que foi pedido a quem (codador, revisor, usuário), em que estado está e o que se espera de volta. Inclua o prompt
 mandado, ou aponte para ele.
-
-Se o desenho já foi revisado, apontar a **sugestão de modelo/esforço para implementação**, com motivo e condição
-para escalar (`model-selection.md`); o planejador a inclui no prompt. Não é novo gate nem troca automática.
 
 ## 5. Próximos passos, em ordem
 
