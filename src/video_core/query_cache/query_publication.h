@@ -80,7 +80,12 @@ Outcome FinishReport(bool early, Mutex& mutex, Cache& cached_queries, const Key&
     if (False(query.flags & QueryFlagBits::IsFinalValueSynced)) [[unlikely]] {
         return Outcome::NotFinal;
     }
-    query.value += streamer.GetAmendValue();
+    // Sample snapshots are already absolute (amend == 0) when their final flag is released.
+    // Do not write even the same value afterwards: SemiFlush may already be reading it.
+    const auto amend = streamer.GetAmendValue();
+    if (amend != 0) {
+        query.value += amend;
+    }
     streamer.SetAccumulationValue(query.value);
     if (early) {
         PublishEarly<Hook>(mutex, cached_queries, page, offset, obtain, write);

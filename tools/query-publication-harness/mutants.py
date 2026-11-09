@@ -23,6 +23,7 @@ SECTION = """    std::scoped_lock lock{mutex};
     return true;"""
 GROUPS = {
     PUB: {
+        "absolute-final-written-again": ("    if (amend != 0) {", "    if (true) {"),
         # R1 decides under no lock and writes under it: R2 can publish in between (the 7.5.12 interleaving).
         "decision-outside-lock": (SECTION, """    if (True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))) {
         return false;
@@ -84,10 +85,19 @@ FENCE_MUTATIONS = {
 }
 if __name__ == "__main__":
     names = set(sys.argv[1:])
-    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS)
+    shutdown = {"shutdown-stop-outside-guard": ("        std::scoped_lock lock{guard};", "        /* stop outside guard */")}
+    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS) | set(shutdown)
     if names - known:
         print(f"EXECUTOR ERROR: unknown: {names - known}", file=sys.stderr)
         raise SystemExit(2)
+    sel_shutdown = [m for m in shutdown if not names or m in names]
+    if sel_shutdown:
+        code = header_mutants.main(ROOT, ROOT / "src/video_core/fence_shutdown.h",
+                                   "video_core/fence_shutdown.h", ROOT / "src/tests/video_core/fence_shutdown.cpp",
+                                   "[fence-shutdown]", shutdown, OUT / "shutdown", "fence shutdown", sel_shutdown,
+                                   warnings=["-Wall", "-Wextra", "-Wno-unused-parameter"], compile_args=["-O2"])
+        if code:
+            raise SystemExit(code)
     sel = [m for m in FENCE_MUTATIONS if not names or m in names]
     if sel:
         code = header_mutants.main(ROOT, ROOT / "src" / FENCE_REL, FENCE_REL, FENCE_TEST, "[fence-deferred]", FENCE_MUTATIONS,

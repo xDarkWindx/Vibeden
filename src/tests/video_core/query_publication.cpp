@@ -269,3 +269,26 @@ TEST_CASE("Concurrent flag marking, publication and unregistration stay consiste
         if (w.write_order.size() == 2) REQUIRE(w.write_order.back() == 2);
     }
 }
+
+TEST_CASE("Final absolute sample is not written again by publication", "[query-publication]") {
+    struct Value {
+        u64 bits{91};
+        unsigned writes{};
+        operator u64() const { return bits; }
+        Value& operator+=(u64 delta) { ++writes; bits += delta; return *this; }
+    };
+    struct AbsoluteQuery {
+        AtomicQueryFlags flags{Final};
+        Value value;
+    } query;
+    World world;
+    FakeStreamer streamer;
+    u64 written = 0;
+    const auto outcome = QP::FinishReport(false, world.cache_mutex, world.cache,
+        World::Page, World::Offset, world.Obtain(), streamer, query,
+        [&] { written = query.value; });
+    CHECK(outcome == Outcome::Written);
+    CHECK(written == 91);
+    CHECK(streamer.accumulation == 91);
+    CHECK(query.value.writes == 0);
+}
