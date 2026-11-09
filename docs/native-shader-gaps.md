@@ -818,6 +818,68 @@ jogando, pois o tradutor é compartilhado. Conferir criação dos pipelines cent
 preservação dos jogos já suportados. Guardar `.info`, CSV e `logs -Pack`; o usuário manda a contagem e, se preciso, o
 novo dump antes da próxima dupla. Não prosseguir para 0xb07/handle uniforme/swizzled add nesta entrega.
 
+### S10.1.1 Parecer do revisor sobre `25a5642` (2026-11-09)
+
+**IPA `6b10273`: ajustar um [B] no código adjacente. SGXT `2984bc2`: aprovado por leitura, sem [B].**
+Entrega S10.1 e `history/coder-s10-validation.md` conferidos; nenhuma alteração de produção nesta revisão.
+
+- **[B] S10-B1 — a escala de resolução perde a localização nova de GetAttribute.** O lowering aceita
+  IPA centroid de PositionX/PositionY (atributos 28/29); o frontend põe a localização em flags
+  (`load_store_attribute.cpp:168-176`). Com `resolution_info.active`, a tradução executa `RescalingPass`
+  (`translate_program.cpp:403-405`). `PatchFragCoord` reconstrói a leitura com
+  `ir.GetAttribute(inst.Arg(0).Attribute())` (`ir_opt/rescaling_pass.cpp:84-89`): a nova leitura tem
+  `AttributeSample::Default`. No caminho de shuffle de XY, `VisitMark` ainda sobrescreve todas as flags
+  com `0xDEADBEEF` (`:55-60`), que também deixa de ser Centroid para os emissores novos. Resultado:
+  a localização aceita é trocada silenciosamente pelo centro; até as recusas de builtin em GLSL/GLASM
+  podem ser contornadas por essa perda anterior à emissão. Os testes novos usam PositionW e generic84,
+  não atravessam o passe e não distinguem esse erro. **Para encerrar:** preservar a localização na
+  reescrita de XY e no caminho marcado/shuffle (ou recusar explicitamente a combinação sem suporte),
+  com caso que atravesse o passe real, controle Default e sensibilidade à perda da flag. Não exige
+  escolher uma representação específica para o marcador de escala.
+
+**Caminho sem sample_mode (verificado):** os campos antes aceitos, 0/4, continuam emitindo os mesmos bits;
+sonda C++20/GCC `-O2` sobre o header real atual e o pai de `6b10273`: dez formas (atributos
+28/29/31/60/84 × PASS/CONSTANT), listas completas de instruções idênticas. No IR, Default=0 e os dois
+argumentos continuam iguais; `Block::PrependNewInst` já usava flags=0. No SPIR-V, a nova função `load`
+chama o mesmo `OpLoad` quando a flag não é Centroid, sem acrescentar capacidade/decoração ao módulo;
+o dispatcher aceita o argumento `IR::Inst*`. A informação `flat` nova só participa do ramo centroid.
+Isto é conferência de código mais o diferencial estreito do lowering, não comparação binária de todos
+os shaders/pipelines nem nova execução dos módulos do codador.
+
+**Recusas (verificado por leitura, condicionado a a flag chegar ao backend):** GLSL usa o varying vetorial
+em `interpolateAtCentroid` e faz o swizzle depois; Flat fica em leitura normal. Position/PointCoord centroid
+lançam exceção explícita; GLASM lança antes de emitir qualquer atributo centroid. O cache OpenGL registra
+`Shader::Exception` e retorna falha (`gl_shader_cache.cpp:567-570,623-626`). Rejeitar builtin sem uma receita
+comprovada é coerente; aceitar o varying não promete suporte a W centroid. S10-B1 impede afirmar que a
+recusa está protegida de ponta a ponta quando há reescrita de XY.
+
+**SGXT (verificado por leitura):** máscara/extensão por BFE na posição zero, largura 0–32, signedness no
+bit 73; destino RZ/modificadores não implementados continuam recusados. Os dois operandos escalares são
+remapeados pela tabela de pressão existente, sem introduzir faixa vetorial. Casos de valor distinguem
+sinal, largura, alias, fonte RZ, sombras e preservação dos demais registradores; não identifiquei mudança
+nas formas antigas. As contagens/mutações de S10.1 são evidência recebida, não reexecuções desta revisão.
+
+- **[D] S10-D1 — identidade das leituras no otimizador.** `FoldFPMul32`
+  (`ir_opt/constant_propagation_pass.cpp:484-491`) cancela `(v * W_b) * rcp(W_a)` comparando só o atributo,
+  sem a nova localização. W_b=0,25, W_a=0,5 e v=12 dariam 6, mas a substituição daria 12.
+  **Não é [B] demonstrado no caminho atual:** o FMUL comum usa `no_contraction=true`
+  (`translate/impl/floating_point_multiply.cpp:65-70`) e sai antes desse fold; IPA nativa só aceita
+  PASS/CONSTANT, não Multiply. Hipótese inicial de regressão nesse encadeamento retirada como bloqueante
+  por essa contra-evidência. Antes de ampliar IPA.MUL ou outro produtor desse padrão, conferir também
+  flags/operandos na identidade. A reprodução Python foi aritmética/estrutural, não execução do passe IR.
+- **[D] S10-D2 — validade estrutural não mede a interpolação no driver.** Os quatro módulos validados e
+  o glslang são relatos conferidos, não repetidos; FragCoord.w centroid e criação dos pipelines precisam
+  do gate Vulkan/Windows já pedido. Testes diretos dos emissores não cobrem todos os passes anteriores.
+  FE, Bananza e Pokopia continuam no lote visual compartilhado; SGXT e o comportamento Default não
+  ganharam suspeita de custo que peça A/B exclusivo.
+
+**Validação independente:** diferencial estreito do lowering acima; dez formas centroid também aceitas,
+incluindo XY; leitura dos passes/dispatchers/backends/caches e testes. Sonda estrutural Python confirma a
+reconstrução Default e a sobrescrita das flags, sem executar IR/GPU. Sem instalar dependências, repetir
+harnesses completos, mutantes, sanitizers, corpus, spirv-val ou glslang; sem build/link MSVC/Vulkan,
+jogo/A-B. O único aprofundamento foi dirigido às suspeitas de flags e overflow (este último em 7.9.4).
+Retorno apenas S10-B1 e o que o delta tocar; S10.2 não foi revisado nesta rodada.
+
 ### S10.2 Pedido: todas as famílias restantes numa entrega só (planejador, 2026-11-09; decisão do usuário: testar uma vez)
 
 **Mudança de processo (usuário, 2026-11-09):** sem paradas a cada duas famílias. O codador segue família após família até o critério

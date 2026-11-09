@@ -1149,3 +1149,23 @@ Cópia do runner apontando para fixture com um único caso que só lança runtim
 revisão alterado na sondagem. O relato do codador usa Catch2 3.4.0/count, diferença registrada.
 Sem FrameStats/MSVC/jogo/A/B nesta rodada. B1 e o resto de 7.7 não revistos; restrições anteriores
 permanecem, sem novos gates. Diff check limpo.
+
+## 20. S10.1 e storage nativo 7.9.3 (2026-11-09, árvore `25a5642`)
+
+Revisão única dos commits IPA `6b10273`, SGXT `2984bc2` e cache `4eb1959`, incluindo relato e
+fechamento 7.9.2. Pareceres completos: `native-shader-gaps.md` **S10.1.1** e
+`gpu-contract-inventory.md` **7.9.4**. Três [B] juntos: S10-B1 (escala XY perde centroid, inclusive
+no marcador de shuffle), 7.9-C1 (descriptor perto de 4 GiB vira wanted_size=0 no cache), 7.9-C2
+(bytes baixados exigidos pelo fechamento não são observados). SGXT aprovado por leitura.
+
+GCC 14.2.0/C++20/O2: dez formas IPA sem sample_mode com instruções idênticas ao pai de `6b10273`;
+dez centroid aceitas, incluindo XY. Sonda com helper/alinhamento reais: read `0xfffff000` e write
+`0xffffffff` arredondam a `0x100000000` e estreitam a zero; controle 15,8 MiB não trunca.
+Reprodução Python estrutural/aritmética de flags e fold; nenhum passe IR ou GPU executado.
+Suspeita inicial de cancelamento de W rebaixada a [D] pela guarda no_contraction do FMUL e pela
+recusa atual de IPA.MUL nativa. Equivalência do pedido limitado de continuidade aceita para bytes,
+com [D] de falso positivo de recorte; leitura do limite por chamada aceita; métrica por dispatch
+pode usar WorkOutcomes existente, mas não substitui downloads. Relatos de módulos/mutações/suítes
+conferidos, não reexecutados. Sem pacotes, harness completo, mutantes/sanitizers, MSVC/Vulkan/GL,
+jogo/A-B. Só docs alterados; gates Windows anteriores mantidos. Retorno apenas dos três [B] e
+dos caminhos que os deltas tocarem.

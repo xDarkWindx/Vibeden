@@ -2342,6 +2342,83 @@ com `offset + size` perto de 4 GiB) não foram auditados, e só importam para bi
 **Windows:** Ocarina (título inteiro, linhas `native storage range clipped`, deve ser nenhuma no `bd700`); A/B contra o `dev` anterior com
 `EDEN_BACK_THREAD_STATS=1` (FE, Bananza, Ocarina: tempo da trás por draw, a linha `Native storage bindings`, memória do cache de buffers).
 
+#### 7.9.4 Parecer do revisor sobre `25a5642` (2026-11-09)
+
+**Diff `4eb1959`, relato 7.9.3 contra fechamento 7.9.2: ajustar dois [B], juntos abaixo.**
+O helper resolve o prefixo/arredondamento do descriptor de 7.9-B1, e o teto arbitrário escrito de
+7.9-B2 foi retirado. Isso não encerra os consumidores nem a validação exigida pelo fechamento.
+
+- **[B] 7.9-C1 — descriptor representável ainda produz alocação de tamanho zero no cache.**
+  `NativeStorageBinding` aceita o final até UINT32_MAX (`buffer_cache.h:2464-2508`), mas
+  `CreateBuffer` arredonda a faixa a `CACHING_PAGESIZE` e converte a extensão para `u32`
+  (`:1923-1927`; página 64 KiB no build corrente, `buffer_cache_base.h:188`). Com base de dispositivo
+  `0x100000000`, contíguo >=UINT32_MAX e limite UINT32_MAX, o helper real entrega `0xffffffff` na
+  escrita e `0xfffff000` na leitura. Ambos arredondam para `0x100000000`; `wanted_size` vira **zero**
+  antes de `ResolveOverlaps`. Sem buffer preexistente, segue criação de buffer vazio/insuficiente para
+  um descriptor de quase 4 GiB, com risco de cópia/binding inválido e device lost. Não é só risco
+  hipotético em `MarkUsage`: Vulkan já recebe offset/size como `u64` ali (`vk_buffer_cache.cpp:126`),
+  mas a alocação estreita primeiro. A união de overlaps também converte `overlap.end - overlap.begin`
+  em `u32`, e `BufferBase::Offset` retorna `u32` (`buffer_base.h:108-109`); são adjacentes a proteger
+  se buffers maiores/unidos forem admitidos. **Para encerrar:** garantir representabilidade da faixa
+  no caminho completo de criação/união/offset/upload/binding, sem truncamento silencioso nem anúncio
+  de execução exata de faixa perdida. Cobrir leitura/escrita perto de 4 GiB atravessando a aritmética
+  real de criação, e a união aplicável. Só conferir `binding_size <= UINT32_MAX` não distingue o erro;
+  não autoriza voltar a um teto arbitrário por custo.
+- **[B] 7.9-C2 — a decisão local 3 omite a medição de downloads exigida pelo fechamento.** 7.9.2 pede
+  bytes marcados **e baixados** sob `BackStats::Enabled()`. Os contadores novos somam o tamanho final
+  ao construir o binding (`buffer_cache.h:2499-2503`), e `back_thread_stats.cpp:197-206` só publica
+  esses bytes declarados como lidos/escritos. Isso não mede upload nem download: `QueueDownload`
+  (`buffer_cache_base.h:585-592`) pode reter zero, uma interseção de `cpu_read_ranges` ou a faixa toda;
+  a coalescência/publicação pode mudar novamente o volume transferido. Não há contador próprio desse
+  volume no delta nem equivalente no relatório existente. Logo, a linha nova não permite observar o
+  custo de download que fundamenta R2 e a aceitação do risco dos pools. **Para encerrar:** cumprir a
+  observação de bytes baixados e distinguir os volumes medidos (binding/marcação/enfileiramento/cópia,
+  conforme o ponto escolhido), ou obter fechamento explícito que altere esse requisito. Não exige um
+  contador novo de dispatch se o relatório existente fornecer o denominador correto, como abaixo.
+
+**As três decisões locais, conferidas no código:**
+
+1. **Consulta de continuidade limitada:** `DeviceContiguousSize(ptr, min(mapeado, limite))` preserva o
+   tamanho final que caberia no descriptor: qualquer continuidade além do limite seria descartada pelo
+   helper. O passeio/cache de `memory_manager.cpp:734-758` usa `mapping_generation` e retorna no máximo
+   o pedido, com prefetch até o dobro. **[D] 7.9-D1:** a equivalência não é exata para diagnóstico.
+   Se o limite é 128 MiB, a continuidade acaba exatamente aí e o VA seguinte segue mapeado em outro
+   dispositivo, o desenho integral obteria 128 MiB sem recorte (ponteiro alinhado); o código marca
+   `wanted > request && contiguous >= request` como recorte, apesar de toda a continuidade caber.
+   Além disso, `contiguous` no log é o tamanho limitado consultado, não a extensão total apurada.
+   Distinguir alcance desconhecido além do pedido de perda comprovada, ou declarar esse falso positivo;
+   não usar todo incremento como prova de acesso perdido. Não identifiquei perda adicional de bytes
+   representáveis causada por essa otimização.
+2. **Limite lido por chamada:** Vulkan só lê um campo imutável das propriedades do dispositivo
+   (`vulkan_device.h:355-357`); OpenGL consulta uma vez por static local. Aceito como equivalente para
+   o limite e seu custo corrente, sem afirmar zero custo por binding. O fallback GL de 128 MiB e a
+   duração por processo do static são apenas lidos, não exercitados em contexto GL real.
+3. **Métricas por binding:** substituem só parte do pedido; 7.9-C2 acima. A ausência de novo contador
+   de dispatch **não bloqueia sozinha**: `WorkOutcomes::Report` já publica `dispatches recorded/s`
+   (`work_outcomes.h:56`), `BackStats::Report` publica compute%/busy% na mesma janela. É possível obter
+   tempo normalizado por dispatch, explicitando se se divide compute ou busy total. O campo
+   `shared.dispatches` do relatório Vulkan worker é despacho de chunks do scheduler, não compute do
+   jogo; não usar esse denominador por engano. KiB/binding não substitui bytes baixados.
+
+**Outras verificações e [D] vigentes:** ramo NVN preservado, inclusive cast final seguro do retorno u64
+nos valores que o ramo já comportava. Gráfico (`native_turing`) e compute (`IsNativeMode`) usam o novo
+helper; `SynchronizeBuffer`, `MarkUsage`, `MarkWrittenBuffer` e `QueueDownload` recebem o final calculado.
+Isso preserva o percurso nominal, sujeito a 7.9-C1. Log: memória fixa, 16 primeiros e múltiplos de 4096;
+contador inline é cumulativo por processo, não por sessão. Coalescência de pools e item A do T4 continuam
+riscos aceitos em 7.9.2, ampliados pelo alcance maior; não foram resolvidos nem reabertos aqui.
+**[D] 7.9-D2:** testes de helper e mutações relatadas não instanciam `NativeStorageBinding`/cache;
+builds dos runtimes e templates ainda dependem do Windows. O A/B de FE/Bananza/Ocarina, imagem inteira,
+recortes e memória do cache continuam gates, com downloads observáveis após 7.9-C2. Nenhum resultado
+novo de jogo ou orçamento foi demonstrado nesta revisão.
+
+**Verificação independente:** leitura do fechamento/diff/relato e consumidores; suspeita fundamentada
+de overflow ao seguir a ampliação até `CreateBuffer`. Sonda C++20/GCC `-O2`, helper
+`FitNativeStorageRange` e `Common::AlignUp/Down` reais, mesma aritmética de `CreateBuffer`: os dois casos
+acima resultam em wanted u32=0; controle de 15,8 MiB dá descriptor `0xfd2000`, alocação `0xfe0000`, sem
+truncamento. Não instancia o template, não cria buffer GPU, não demonstra device lost no driver.
+Testes/contagens 7.9.3 conferidos por leitura, não repetidos; sem mutantes/sanitizers/harness completo,
+MSVC/Vulkan/OpenGL, jogo/A-B. Nenhuma alteração de produção. Retorno só 7.9-C1/C2 e o que o delta tocar.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
