@@ -41,6 +41,11 @@ persistindo a divergência, o usuário decide) ou quando o fechamento traz mecan
 que o revisor não viu. O mesmo vale para o codador que esbarrar nisso durante a implementação: para e reporta. A
 correção de um [B] no diff é revisada como delta (o bloqueante e o que o delta toca), não a entrega inteira.
 
+**Desenho antes do codador também fora da classe contrato (usuário, 2026-11-09).** Item complexo ou com risco de efeito colateral
+(muda a geração de código de vários jogos, cria opcode ou mecanismo novo no compilador, mexe em caminho comum) ganha um desenho
+curto no repositório antes do prompt: problema verificado, mecanismo, o que não muda, testes e medidas. O planejador escreve; a
+revisão do desenho é opcional nessa classe e a do diff confere a fidelidade a ele. Exemplo: `docs/hmma-design.md`.
+
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
 falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima. O prompt
 declara a classe e o motivo; o codador que achar acesso entre threads, dono novo ou lifetime numa tarefa mecânica ou

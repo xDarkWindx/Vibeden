@@ -92,6 +92,9 @@ Parecer `a13ac77`: 7.9-C1/C2 encerrados; [B] S10-B1 (segue: segunda SHFL vê `0x
 S10-B2 (TEX: R19/R20 contra R20/R21), S10-B3 (H_AND na ordem errada) aceitos. Ordem ao codador: S10-B1, S11, S10-B2, S10-B3, uma
 entrega com um commit cada.
 
+**S11 em curso sem desenho prévio** (o codador começou antes de `docs/hmma-design.md`, `394b98a`): a revisão do diff do S11 confere contra
+o desenho (exatidão pela ordem das somas, HMMA com guarda expandido, subgrupo de 32, sal do tradutor) e o que divergir vira delta.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
