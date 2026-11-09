@@ -11,7 +11,7 @@ as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t
 
 ## 1. Estado
 
-- **Entregas à espera de parecer:** S12-B1 (`b3eafa0`, relato `native-shader-gaps.md` S12.4) e MSVC-B1 (`94cae04`, `tools/msvc-check/README.md`
+- **Entregas à espera de parecer:** S12-B1 (`de9a4b4`, relato `native-shader-gaps.md` S12.4) e MSVC-B1 (`f2a081b`, `tools/msvc-check/README.md`
   "MSVC-B1 closure"), ambos sobre `5a1511c`; O1.5 (`b30b187`, relato `ocarina-plan.md` O1.6: teste do K1 compila, mutação por execução só no Windows).
   **Concessão declarada:** CSMTEST com destino vivo vale falso (hipótese). `msvc-check` agora sai com 3 se o clang falhar (não é "0 achados").
 

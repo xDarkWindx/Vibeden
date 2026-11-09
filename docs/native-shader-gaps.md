@@ -1325,7 +1325,7 @@ duas saídas; mutação que reverta a correção e derrube o caso de alias.
 **Não fazer:** mexer em LDC.IS e TEX.B (aprovados) nem na concessão (CSMTEST vivo = falso continua hipótese declarada).
 **Parar** com o relato S12.4 aqui e a linha no `validation-log.md`.
 
-### S12.4 Relato: delta do S12-B1 (codador, 2026-11-09; `b3eafa0`, base `5a1511c`)
+### S12.4 Relato: delta do S12-B1 (codador, 2026-11-09; `de9a4b4`, base `5a1511c`)
 
 - **Forma escolhida: reordenar, não recusar.** O PSETP que escreve o predicado da guarda da instrução sai por último (a guarda vista pelo
   Maxwell é `(predicate >> 16) & 7`, o que também cobre a guarda uniforme levada por P6); saída repetida emite um PSETP só. Com a guarda
