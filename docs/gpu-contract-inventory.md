@@ -1359,6 +1359,20 @@ fora do orçamento). O risco declarado em 7.9.2 (o tamanho inferido cobre o pool
 (planejador) para limitar o binding nativo ao que o programa alcança, sem voltar a cortar o caso do Ocarina (15,8 MiB); um braço de
 confirmação barato é o mesmo `dev` com o binding nativo limitado a 32 MiB e contador de corte.
 
+**A/B (usuário, 2026-11-09; zip `vibeden-logs-20261109-193644`; FE na praça, perfil `base`, uma rodada por braço, medido):**
+`c95aa82` (pai do 7.9, sem 7.9/7.5/S11/`eb1ebc0`) contra `dd4242c`.
+
+| Braço | draws/s (estável) | busy | busy ÷ draw | `stage buffers` | FPS (FrameStats) |
+| --- | --- | --- | --- | --- | --- |
+| `c95aa82` (pai) | 75–79 mil | 83% | ~10,8 µs | 6,4–6,5%, estável | 19,7–20,9 |
+| `dd4242c` | 29–40 mil, caindo | 79–81% | 20–27 µs, subindo | 9,6% → 27,8%, subindo | 7,5–9,5 |
+
+O pai reproduz a referência antiga (10,85 µs por draw, ~20,5 FPS). A diferença está entre os dois commits; o trecho que cresce é o
+`stage buffers`, que no 7.9.9 se mostrou proporcional ao tamanho lido do binding nativo. O A/B cobre o lote todo entre os dois
+commits; a atribuição ao 7.9 vem do trecho e da linha `Native storage bindings`, não de um braço só com o 7.9. Perfil do Visual
+Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRange` em `SynchronizeBuffer`, `memset`, `RtlBackoff`,
+`CollectOne`). As partidas com o perfil `play` não geram FrameStats; ficam sem número.
+
 #### 7.9.9 Desenho: alcance provado pelo programa, custo pela atividade (planejador, 2026-11-09; classe contrato; espera revisão)
 
 **Releitura do zip `vibeden-logs-20261109-185452` (`Main_base_dd4242c`, FE) e das três capturas do perfil. Corrige 7.9.8 em dois pontos.**
