@@ -1164,6 +1164,19 @@ espera eterna no nosso tradutor ou numa espera nova do lote; (c) o compute gigan
 **Para separar:** uso de CPU no Gerenciador de Tarefas enquanto trava (um núcleo cheio = compilando; perto de zero = espera ou
 deadlock); esperar 10 minutos; uma partida sem o cache em disco; se precisar, o braço pai antes do S11 (`91e8ebc`, já previsto no A/B do S11).
 
+### O0.17.1 Pilha da queda: é um pipeline gráfico (usuário, 2026-11-09; `vibeden.exe.4928.dmp`, `fc6d5b8`, com PDB)
+
+**Verificado (pilha simbolizada no Visual Studio):** `EXCEPTION_ACCESS_VIOLATION` lendo `0x10` em `nvoglv64.dll+…d1b9` (o mesmo
+deslocamento de O0.14.1 e O0.15.2: é a mesma falha), chamada por `vk::Device::CreateGraphicsPipeline` (`vulkan_wrapper` linha 782) ←
+`GraphicsPipeline::MakePipeline` (linha 1605) ← construtor de `GraphicsPipeline` ← `PipelineCache::CreateGraphicsPipeline` (linha 1017)
+← `LoadDiskResources` (linha 751), num worker da carga. O "travamento" de O0.17 era o processo parado gravando o dump.
+
+**Consequência:** a queda é na criação de um **pipeline gráfico**, não no compute do HMMA. A hipótese principal de O0.15 (o driver cai
+compilando o compute de 8 MB) **fica retirada como causa desta queda**: o S11 reduziu esse compute, mas não era o que derrubava. As
+hipóteses de O0.14.1 voltam a valer (SPIR-V gráfico aceito pelo `spirv-val` que derruba o driver: IPA centroid `6b10273`, SGXT,
+bindings do 7.9). **Próximo:** identificar o pipeline (`key.unique_hashes` no quadro `PipelineCache::CreateGraphicsPipeline` do dump) e
+obter o SPIR-V desses programas.
+
 ## O1.7 Parecer do diff O1.5 sobre `8afad4f` (revisor, 2026-11-09)
 
 **b30b187 aprovado por leitura, sem [B].** CommitRegion recebe intervalo [1,2),
