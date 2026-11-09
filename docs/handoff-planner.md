@@ -71,6 +71,9 @@ coerência, E3 tradução).
 por hash, diagnóstico; **liberado** em paralelo às capturas, O0.13.7) para saber qual dos três escreve a faixa, antes de qualquer contrato de coerência (E2). Ordem do codador:
 deltas S9-B1/O1g-B1 (se ainda abertos), O1h, S6, IPA, `0x81a`, `0xb07` (O0.13.4).
 
+**Metade preta resolvida quanto à causa (O0.13.10):** teto de 8 MiB do binding de ponteiro nativo (`storage_buffer_size.h:17`),
+confirmado com 32 MiB no braço Pai. O1h cancelado. Próximo do planejador: rascunho de contrato do binding nativo.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da

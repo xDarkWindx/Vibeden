@@ -1004,3 +1004,19 @@ Também é falha silenciosa (AGENTS 5.1): o recorte do binding não deixa linha 
 `storage_buffer_size.h:17`, compilar e abrir a tela de título. Faixa some: causa confirmada. Não vai ao `dev`: o conserto é
 **contrato de cache** (dimensionar o binding nativo pela faixa mapeada e pelo limite do dispositivo, com custo de faixa marcada como
 escrita, downloads e rastreio), desenho próprio a seguir, com linha de log quando o recorte acontecer.
+
+### O0.13.10 Confirmado: o teto de 8 MiB é a causa da faixa (usuário, 2026-11-09)
+
+Braço `Pai` local = `dev` com `storage_buffer_size.h:17` a 32 MiB: **a faixa preta sumiu** na tela de título (relato do usuário,
+uma rodada; build local, fora do git). Causa da metade preta: o binding de ponteiro nativo recortado a 8 MiB descarta as gravações do
+`bd700` além da linha 546 (O0.13.9). **S7 fechado quanto à causa**; o tradutor (S5, `0x4a4`) estava certo e só tornou o defeito
+visível ao deixar os programas rodarem. **O1h sem destino** (a chave não é mais necessária; não implementar).
+
+**Por que só apareceu depois do S5:** o teto existia antes; nenhum programa que rodava gravava mais de 8 MiB por ponteiro nesse
+caminho, porque os três eram recusados e o dispatch pulado. Com eles pulados a imagem ficava inteira por um caminho do jogo que não
+depende do buffer do `bd700` (**hipótese**: o jogo cai na exibição direta do quadro quando a cadeia não produz resultado; não
+verificado). Defeito latente exposto por uma correção correta, como prevê AGENTS 8 (primeira divergência).
+
+**Próximo:** desenho de contrato do binding de ponteiro nativo (planejador escreve o rascunho em `gpu-contract-inventory.md`):
+tamanho pela faixa mapeada e contígua e pelo limite do dispositivo, custo de faixa marcada como escrita, linha de log/contador quando
+houver recorte (hoje silencioso, AGENTS 5.1), testes e A/B (FE, Bananza, Ocarina).
