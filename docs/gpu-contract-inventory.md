@@ -2849,3 +2849,96 @@ sem tratar precisão Low como contagem exata de pixels. Em seguida desligar esse
 incluir custo de novos checkpoints/submits/esperas e dos reports vazios, imagem e fechamento da sessão. Ocarina
 quando bootar, procurando os flashes brancos citados em 7.5.5. NVIDIA/Windows não valida os três drivers especiais.
 Não há resultado de jogo nem A/B medido nesta entrega.
+
+
+#### 7.5.18 Parecer do diff 7.5 (revisor, 2026-11-09)
+
+**Implementação aprovada por leitura, sem [B].** Base `602d86f`, commits da peça
+`ed46406`, `bb62907`, `d925258`, `60768c5`, `8728875`, `03e78fa`, `f4f46c9`, `3599d2e`,
+relato até `da633c8`, encaminhamento `f554e9c`. Árvore desta revisão: `b4bdb68`, que contém o
+encaminhamento; nenhum código da peça mudou depois do relato. Aceite do diff contra 7.5.15 e
+vereditos individuais dos desvios abaixo; **Windows, hardware e A/B ainda pendentes**, sem marco vencido.
+Não reabri os mecanismos fechados nem revisei por associação as peças V1/C1 posteriores.
+Referências abaixo relativas a `src/video_core/`.
+
+**Fidelidade e contratos, verificado por leitura:**
+- `query_cache/sample_segments.h` é a contabilidade usada por `SamplesStreamer`, não modelo paralelo:
+  Begin/Pause/Seal/Reset, spans na ordem lógica com geração/offset, cursor e total por época.
+  Report sela antes da cauda; vazio ocupa pacote e conserva carry; reset descarta só a cauda, sem
+  alterar snapshots selados. `vk_scheduler.cpp:469-471` pausa em vez de resetar na submissão.
+- `renderer_vulkan/vk_query_cache.cpp:200-323,345-431`: Prepare trata pressão antes dos locks;
+  WriteCounter drena antes de criar outro report; WFI sela a cauda. Drain cria fence regular antes
+  de esperar published. Commit faz NotifyWFI, enfileira UnregisterPending e só depois a operação de
+  aposentadoria do lote (`query_cache.h:490-520`). FenceManager faz conclusão → Pop → operações
+  (`fence_manager.h:277-283`), logo published não antecipa a publicação nem o unregister. A espera
+  não depende de comando futuro do guest e não segura cache_mutex, completion_mutex ou guard.
+- Caps de 256 fatias e oito pacotes incluem reports vazios e épocas antigas. Dez bancos fixos;
+  geração e tick conferidos antes da reciclagem, refs dos spans transferidas ao pacote. Complete
+  termina leituras CPU antes do release da última ref; a observação de zero na reciclagem é acquire.
+  cpu_done/gpu_done/published limitam o reuso do slot; a confirmação de publicação fica por último.
+  O caso de pools consumidos por caudas abandonadas pode acrescentar Finish, conforme relato.
+- `queries_segment_sum.comp` soma u64 modular por duas palavras com carry baixo, inclusive segmento
+  de uma fatia e segmento vazio. O novo pass (`vk_compute_pass.cpp:436-480`) delimita descritores,
+  inclui dependências de leitura/escrita antes e depois da redução; a cópia dos spans tem barreira
+  para reuso do buffer cru (`vk_query_cache.cpp:350-365`). Snapshot é privado por pacote; carry é
+  serial na gravação e resetado por época. Os dois prefix scans saem deste streamer.
+- Nos três drivers especiais não se grava cópia/redução de queries: Finish precede GetQueryResults,
+  Complete(false) é serializado com Pop por completion_mutex, e SyncValues sobe o absoluto CPU.
+  As duas entradas de condicional recusam aceleração nesses drivers e o caminho comum chama WFI
+  antes do consumo (`query_cache.h:453-459`, `vk_query_cache.cpp:1320-1346`). Precisão High vigente
+  preservada. Isso confere o mecanismo; não é validação nesses hardwares.
+- As amostras IsAFence permanecem registradas até o fencing; a variante coalescida adiada enfileira
+  e marca o progresso, sem executar cedo. Payload final na criação conserva a concessão existente.
+  Publicação cedo marca/apaga a entrada sob cache_mutex; adiada decide e escreve sob o mesmo lock;
+  flags usam acquire/RMW acq_rel e unregister compara identidade. O caminho suprimido ainda avança
+  acumulação. Atende 7.5.9/7.5.11 B2/7.5.13, incluindo SemiFlush e o mapa após publicação cedo.
+
+**Vereditos próprios das decisões fora do desenho:**
+
+1. **`3599d2e`, WaitPendingFences(true): aprovado.** `force_delay` só é passado pela conclusão da
+   espera forçada (`fence_manager.h:167-193`), deixando a operação no lote após Commit/Pop. Antes,
+   no relaxado, a própria notificação podia executar na produtora, sem esperar a query; isso não
+   satisfazia RequestGuestHostSync. Os caminhos de ReleaseFences no puller também recebem a espera
+   real: o alcance é global, inclusive sem oclusão, e não deve ser descrito como só de amostras.
+   Conferidos o FlushRegion sem locks de caches retidos, o RequestGuestHostSync depois de IterateCache,
+   os acquires após DrainBack e a liberação do guard antes da espera local. Não identifiquei ciclo novo.
+   Fence sem trabalho de cache pode continuar stub; não se promete esperar todo trabalho GPU arbitrário.
+   SignalFence/SignalFenceCoalesced normais conservam a concessão relaxada. Regressão dirigida e
+   mutação forced-release-runs-early estão relatadas em 7.5.17; custo global entra no A/B abaixo.
+2. **`8728875`, encerramento: aprovado.** `fence_shutdown.h` pede stop sob o mesmo guard usado pelo
+   predicado de cv.wait (`fence_manager.h:267-270`), depois notifica e faz join fora do lock. Fecha
+   a janela de notificação perdida sem impedir o worker de sair do wait; não acrescenta espera GPU
+   nesse lock. Preserva dono, thread e ordem de destruição existente. Teste com resgate da variante
+   quebrada e mutação por CHECK conferidos por leitura; não tratei timeout como prova de kill.
+3. **`03e78fa`, absoluto final: aprovado.** Precisão ao texto de 7.5.13 item 1: o acumulador avança,
+   mas a publicação não precisa escrever de novo o armazenamento do report de amostras. Complete
+   grava o absoluto antes do RMW que anuncia IsFinalValueSynced (`vk_query_cache.cpp:420-426`).
+   O amend de SamplesStreamer permanece zero; FinishReport evita até +=0 nesse caso. Assim SemiFlush,
+   que lê o valor após acquire do flag, não disputa uma nova escrita do mesmo valor. Amend não zero
+   dos outros streamers mantém o cálculo anterior; decisão/escrita guest continuam sob cache_mutex.
+   A testemunha Value::operator+= e a mutação absolute-final-written-again conferem esse requisito.
+
+**Custo e gate de A/B ([D], sem medida nesta revisão).** PrepareCounter roda também quando o jogo
+não habilita oclusão: chamada ao streamer, Retire/checagens do ledger e teste do banco, antes dos
+locks, em PrepareDraw elegível, DrawTexture e Clear. Com ledger vazio/banco inexistente não sela,
+não despacha nem espera; ainda há trabalho CPU por draw e a alocação fixa inicial dos pools/buffers.
+O A/B deve cobrir FE e Bananza contra `a99d42c` (mesmo C++ de `e4195b1`, antes do lote), BackStats
+ligado nos dois e diagnóstico de valores desligado, cenas/janelas/alternância de AGENTS 7. Medir
+busy/draw, draws/s, FPS/p99/1% low; incluir cena com pouca/nenhuma oclusão para revelar o custo fixo
+por draw. Separar a observação de submits/esperas/checkpoints/reports vazios e de acquire_fence_ticks:
+a espera forçada pode custar em qualquer jogo mesmo sem amostras. Não atribuir todo delta de busy/draw
+a PrepareCounter: o A/B do lote mede o conjunto. Triagem de valores com diagnóstico ligado vem antes
+e não mede custo normal. Observar imagem e encerramento; repetir alternando se o resultado decidir
+aceite ou orçamento (até 5% por item/10% total). NVIDIA não valida Qualcomm/ARM/Turnip.
+
+**Verificação desta rodada:** leitura independente do fechamento composto, diff/consumidores/locks,
+relatos 7.5.16/7.5.17, casos, receitas e linhas do validation-log; `git diff --check` limpo. Conferi
+os oráculos por eventos, as fronteiras/épocas/cauda/reuso, as fases de retenção e as mutações de
+ordem/cursor/carry/reset/pressão/publicação. Shader real em lavapipe, objetos GCC dos quatro vk_*,
+msvc-check e contagens são execuções do codador registradas em 7.5.17, não reexecuções do revisor.
+O harness de progresso usa FenceManager real com caches stand-in; o de GPU usa valores sintéticos,
+sem CopyQueryPoolResults de draws reais nem adaptador completo. Esses limites estão declarados e
+não foram convertidos em prova integrada. Sem suspeita que exigisse nova execução, não rodei harness,
+mutantes/sanitizers, shader/Vulkan, build/MSVC, jogo ou A/B. Nenhuma sonda nem código de investigação.
+A solução permanece no contrato de queries/fencing e no dono de gravação, sem regra por jogo ou
+consulta na frente concorrente do split, coerente com architecture-plan.md 0/2.2.
