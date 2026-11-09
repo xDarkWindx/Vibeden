@@ -949,3 +949,13 @@ captura, e isso por si já é evidência para E2.
 
 **O1h fica em espera** até a captura: se ela apontar o evento, o O1h não é necessário; se a saída estiver só em buffers e for difícil
 de ler, ou o defeito sumir na captura, o O1h volta (bisseção automática, que serve para qualquer jogo).
+
+### O0.13.7 Ferramentas externas: estado e O1h liberado (planejador, 2026-11-09)
+
+RenderDoc: captura feita, replay recusado (`VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS`: o endereço de GPU dos buffers não pôde ser
+reservado de novo). Nsight Graphics: captura em arquivo abre com realocação sem endereço fixo (buffers lidos por ponteiro podem vir
+errados no replay); Frame Debugger ao vivo fica muito lento na abertura (rastreio de escrita coerente e cache de pipelines em disco).
+O uso de *descriptor buffer* e *buffer device address* pelo emulador (`vulkan_device.cpp:725-749`, `vk_buffer_cache.cpp:77-122`) é o
+que as ferramentas têm dificuldade de reproduzir. **O O1h sai da espera** e segue em paralelo: não depende de ferramenta externa e
+serve para qualquer jogo. Se as ferramentas continuarem falhando, item seguinte candidato: opção de depuração que desliga descriptor
+buffer/BDA com ferramenta presa (interferência declarada).
