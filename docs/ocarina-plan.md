@@ -1057,3 +1057,28 @@ Log `20261109-080515_Main_ocarina_3151150` e `vibeden.exe.29748.dmp` (minidump, 
 - **Para decidir:** a pilha simbolizada (Visual Studio ou `cdb` com `symbols\Main`) diz se a chamada é `vkCreate*Pipelines`/compilação
   ou um comando gravado; e um braço sem o cache em disco mostra se a abertura volta a funcionar.
 
+### O0.15 SPIR-V gravado antes da queda: um compute de 8 MB (planejador, 2026-11-09; `dump.zip` do usuário)
+
+`dump.zip`: 8 `.spv` e 7 `.ash` do Ocarina (gravados com "Dump SPIR-V Shaders"). Lidos com um leitor de SPIR-V próprio (sem
+SPIRV-Tools na sessão). Verificado:
+- **Nenhum** usa `InterpolateAtCentroid`/`AtSample` (GLSL.std.450 76/77): a hipótese da IPA de O0.14.1 perde força para esta queda.
+- Sete são fragment/vertex de 4–145 KB. Um é **compute de 8,2 MB**: `0f57db5ce8ad67a6`, **394 mil instruções numa função só**, 89
+  blocos, 64 mil `ExtInst`, 66 mil operações de bits, 30 mil `Select`. É a cara da expansão inline do HMMA
+  (`lower_to_maxwell.h:813`, sempre expandido aqui).
+- O Eglantine `78743f3` documenta o mesmo problema (`lower_to_maxwell.h:1628-1661` de lá): a expansão "é correta mas grande"; uma
+  rede de 372 HMMA leva **minutos** para o driver compilar; eles têm uma **forma compacta** (uma função compartilhada por programa,
+  chamada em cada HMMA, mesmos produtos e arredondamentos) e só a ligam por jogo ou chave. Não portar o critério por jogo.
+- **Hipótese principal (não verificada):** o compilador do driver NVIDIA cai (ponteiro nulo em `nvoglv64.dll`) ao compilar esse compute
+  gigante; ele entra ao carregar a cena 3D (rede de escala do jogo) e, depois, na abertura, pelo cache de pipelines em disco. A queda
+  em O0.14.1 foi "no meio da compilação" (relato do usuário). O que derrubaria: o arquivo não ser da rodada que caiu, ou a abertura
+  continuar caindo sem o cache em disco e sem esse shader.
+- **Conserto candidato:** S11 (`native-shader-gaps.md`), forma compacta do HMMA para todo programa, regra geral.
+
+### O0.15.1 Brilho residual na faixa de cima (usuário, 2026-11-09)
+
+Relato: na build com o 7.9 (a faixa preta resolvida), nas cenas bem escuras do começo do vídeo, a região que era preta fica **um pouco
+mais clara** que a de baixo. Só registrado; hipóteses: (a) a parte acima de 8 MiB ainda passa por um caminho diferente em algum leitor
+da cadeia (binding ou cópia); (b) diferença numérica da rede (arredondamento FP16 do HMMA, que o S7.1 não exercitou). Para separar:
+captura Nsight numa cena escura e comparar os valores dos pixels das duas metades na saída do `bd700` e da rede. Prioridade depois da
+queda.
+

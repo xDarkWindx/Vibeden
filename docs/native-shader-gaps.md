@@ -960,3 +960,23 @@ testes de valor/IR sobre palavras reais, nenhuma cena foi vista. **Windows (um l
 Kokiri Forest com a contagem de recusas por motivo (esperado: só ISBERD e barreira entre as recusas do corpus), FE/Bananza/Pokopia
 abrindo; conferir os pipelines centroid no Vulkan (S10.1) e que a escala de resolução não derruba um shader com FragCoord centroid
 (nova exceção explícita só no caminho de shuffle).
+
+## S11. Pedido: forma compacta do HMMA (planejador, 2026-11-09; classe localizada; liberar depois da confirmação do usuário)
+
+**Evidência:** `ocarina-plan.md` O0.15: compute de 8,2 MB (394 mil instruções numa função) gravado antes da queda do driver; a
+expansão inline do HMMA (`lower_to_maxwell.h:813` em diante) é a fonte provável. O Eglantine `78743f3` (`lower_to_maxwell.h:1628-1661`
+de lá, e o backend SPIR-V que trata o `TENSOR_MUL_ADD`) tem a forma compacta: uma função por programa, chamada a cada HMMA, mesmos
+produtos, somas em f32 e arredondamento a half a cada oito produtos.
+
+**Pedido:** a forma compacta como **padrão para todo programa com HMMA** (regra geral, sem jogo nem chave por título), adaptada ao nosso
+arquivo e ao nosso backend; a expansão inline continua onde a compacta não serve (HMMA com guarda de predicado, como na referência)
+e fica testada.
+- **Teste de valor:** para as formas `.1688` e `.16816`, com C presente e `RZ`, a forma compacta dá **os mesmos bits** que a expansão
+  atual e que a referência de CPU já usada pelo teste do HMMA, sobre entradas que distingam linhas, colunas e lanes; mutações
+  (trocar A/B, pular o arredondamento a cada oito, errar o índice de lane) derrubam.
+- **Tamanho:** medir o SPIR-V de um programa com muitos HMMA antes e depois (o `c2f00`/`dda00` do S7 servem) e escrever no relato.
+- Backends: SPIR-V obrigatório; GLSL/GLASM recusam com mensagem explícita se não implementarem (sem fingir suporte).
+- **Não fazer:** mudar a semântica do HMMA, ligar por jogo/"DLSS", mexer no buffer cache.
+**Parar** com relato S11.1 e linha no `validation-log.md`. **Windows:** Ocarina na abertura e na Kokiri Forest sem queda; tela de título
+igual; FE e Bananza abrindo (Bananza usa HMMA também).
+
