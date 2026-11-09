@@ -95,6 +95,14 @@ entrega com um commit cada.
 **S11 em curso sem desenho prévio** (o codador começou antes de `docs/hmma-design.md`, `394b98a`): a revisão do diff do S11 confere contra
 o desenho (exatidão pela ordem das somas, HMMA com guarda expandido, subgrupo de 32, sal do tradutor) e o que divergir vira delta.
 
+**Pausa do usuário (2026-11-09, manhã). Estado para retomar:**
+- Em curso com codadores: S11 + S10-B1/B2/B3 (tradutor; `hmma-design.md`). Pedidos prontos sem dono ainda: V1 e C1 (`game-notes.md`),
+  S12 (`native-shader-gaps.md`, anexar `dump_jogos.zip`).
+- Revisão de vídeo inteira decidida pelo usuário: `video-plan.md`. Próximo do planejador: desenho "fim de vídeo e reinício" (V-d, V-e, V-f)
+  depois da rodada do Bananza no tutorial (com e sem `EOS_RELEASE_NOW`, `Service.AM:Debug`), e o banco de prova do serviço na nuvem.
+- Rodada Windows quando o lote fechar: Ocarina (abertura, floresta, sem queda), Mario Tennis e Kirby (passam do vídeo), StarFox (passa do
+  `LDSMAX`), FE/Bananza abrindo; A/B do 7.9 ainda pendente.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
