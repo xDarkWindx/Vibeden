@@ -43,3 +43,23 @@ não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira
 hipótese). **Não é no driver da NVIDIA**: é outra queda, diferente da do Ocarina, e o S11 não deve resolvê-la. Endereços de retorno na pilha
 incluem `+0x1763c26`, `+0x1775d28`, `+0x61d720`, `+0x27e7a28`, `+0x23b2ea5` e uma cadeia em `+0x36c2cf8…+0x3776a94`. Precisa da pilha
 simbolizada (PDB de `symbols\Main` da build `b7453ec`).
+
+**Causa da queda (pilha simbolizada pelo usuário no Visual Studio, 2026-11-09).** Verificado:
+`AudioCore::Renderer::CircularBufferSinkInfo::CleanUp()` linha 23 ← `InfoUpdater::UpdateSinks` (`info_updater.cpp:483`) ←
+`System::Update` ← `IAudioRenderer::RequestUpdateAuto`, na thread do serviço de áudio. Quando o jogo troca o tipo de um sink que era
+buffer circular, `UpdateSinks` chama `CleanUp()` do sink antigo; `circular_buffer_sink_info.cpp:19-25` lê o estado como **`DeviceState`** e
+usa `upsampler_info`, mas o estado desse sink é um `CircularBufferState` (as primeiras palavras são posições do buffer): o "ponteiro"
+`0xb4000005c40` é lixo e a leitura cai. Só o sink de dispositivo tem upsampler (`device_sink_info.cpp:15-25`). O Eglantine `78743f3`
+corrigiu o mesmo ponto (o `CleanUp` do buffer circular só zera parâmetros e tipo). Código herdado do yuzu; vale para qualquer jogo que
+troque ou remova um sink de buffer circular.
+
+### G1.1 Pedido: `CircularBufferSinkInfo::CleanUp` não lê `DeviceState` (planejador, 2026-11-09; classe localizada)
+
+- Corrigir `circular_buffer_sink_info.cpp`: o `CleanUp` do buffer circular não libera upsampler (não tem) e não reinterpreta o estado como
+  `DeviceState`; zera parâmetros e tipo. Conferir se o `CircularBufferState` precisa soltar algo próprio (`address_info`) ao limpar, lendo o
+  `Update` e o ciclo de vida do `PoolMapper`; se precisar, fazer; se não, dizer por quê.
+- Conferir de passagem o mesmo padrão nos outros `CleanUp`/`construct_at` de sinks (`info_updater.cpp:470-500`) e relatar; não mudar o que não
+  tiver defeito demonstrado.
+- Teste: sink circular com as primeiras palavras do estado diferentes de zero; trocar o tipo pelo caminho de `UpdateSinks` (ou chamar
+  `CleanUp`) não acessa memória nem libera nada; mutação que volte a leitura de `DeviceState` derruba (sob ASan, se o caso só falhar assim).
+- Fora: o resto do renderer de áudio. **Windows:** Mario Tennis Fever passa do ponto da queda; FE/Bananza com áudio normal.
