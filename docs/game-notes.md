@@ -457,3 +457,9 @@ memória, build, MSVC, jogo ou A/B. `git diff --check` limpo. O cpp do serviço 
 na nuvem (libavcodec ausente no contexto do checker); o aceite não substitui o build Windows nem
 uma linha real de recusa no log. Gates de vídeo/jogos de V1.1/V1.3 permanecem, com o prefixo atual
 `native video Configure failed:`. As lacunas documentadas em V1.2 são encerradas por este delta.
+
+**V1.3 correção (`2a836bf`, achada pelo build do usuário no MSVC):** `Configure` declarava `mime` como `std::vector<u8>` e atribuía o `std::span<const u8>` de `ReadBuffer()` (erro C2679,
+`native_video_decoder.cpp:1062`). Agora é `std::span<const u8> mime`, como antes do V1-B1. Erro meu de tipo, não do desenho; a nuvem não compila esse arquivo (falta `libavcodec`), por isso o
+relato V1.3 ("conferido por leitura") não o pegou. Conferido só um trecho equivalente com `g++ -fsyntax-only` (atribuição do span, `optional<span>` e o ternário) e o
+`configure_exit_check.py`; a compilação real continua sendo a do Windows.
+
