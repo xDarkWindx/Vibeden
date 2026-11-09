@@ -125,17 +125,27 @@ zero (`strnlen`) e aceita `video/av01`, `video/av1`, `video/vp9`, `video/vp8`, `
 - Teste do que for puro (leitura do nome: com e sem preenchimento, sinônimos, nome desconhecido); mutação que volte a exigir tamanho exato
   derruba. **Windows:** Mario Tennis e Kirby passam do vídeo, ou o log diz o nome recusado.
 
-## C1. Pedido: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic (planejador, 2026-11-09; classe localizada com desenho curto)
+## C1. Pedido: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic (planejador, 2026-11-09; classe localizada com desenho curto; precisado em 2026-11-09 contra o código)
 
 **Caminho comum** (o JIT de CPU roda todo jogo), por isso este desenho curto (AGENTS 2):
 - **Problema verificado:** G3; as quatro famílias LSE (e as variantes `B`/`H`) não estão no decodificador A64.
-- **Mecanismo:** entradas em `a64.inc` com os padrões da arquitetura (como as de `LDSET`, mudando o campo `opc`: `100` SMAX, `101` SMIN,
-  `110` UMAX, `111` UMIN) e a tradução no mesmo molde de `LDSET`/`LDADD` em `translate/impl/load_store_exclusive.cpp` (leitura, operação,
-  escrita atômica, retorno do valor antigo em `Rt`, semântica de aquisição/liberação pelos bits `A`/`R`), com máximo/mínimo com e sem
-  sinal na largura certa.
-- **O que não muda:** as instruções que já existem; o modo de exclusividade/monitor.
-- **Testes:** os testes do Dynarmic de A64 (se houver suíte na árvore) ou um caso novo: valores com sinal negativos/positivos e sem sinal,
-  larguras 8/16/32/64, `Rt = XZR`, `Rs = Rt`; mutação que troque com/sem sinal ou máx/mín derruba.
+- **Mecanismo (conferido no código, `src/dynarmic/src/dynarmic/frontend/A64/`):** as declarações já existem
+  (`translate/impl/impl.h:302-322`); faltam as entradas no decodificador (`decoder/a64.inc`, junto de `LDADD`/`LDSET` em `:40-54`,
+  mesmo padrão com o campo `opc` `100` SMAX, `101` SMIN, `110` UMAX, `111` UMIN, nas formas `B`, `H` e `1z` de 32/64 bits) e as
+  definições em `translate/impl/load_store_exclusive.cpp`, pelo helper comum `AtomicRegisterOperationImpl` (`:55-97`): quatro valores novos
+  em `AtomicRegisterOperation` (`:53`) e os casos no `switch` com `MaxSigned`/`MinSigned`/`MaxUnsigned`/`MinUnsigned` do emissor IR
+  (`ir/ir_emitter.h:558-590`). O resto do helper fica igual: laço exclusivo com nova tentativa, ordem `ORDERED` quando `A` ou `R`, `Rt`
+  recebe o valor lido estendido com zero, NZCV preservado.
+- **Ponto que exige cuidado:** o helper estende com **zero** o operando e o valor lido (`:60`, `:63`). Para as formas com sinal de 8 e
+  16 bits, a comparação precisa dos dois valores **estendidos com sinal** a 32 bits antes de `MaxSigned`/`MinSigned` (0x80 é negativo em
+  8 bits); a escrita continua truncada à largura (`:82-86`) e `Rt` continua com o valor lido estendido com zero, como manda a arquitetura.
+  Nas formas sem sinal e nas de 32/64 bits a extensão por zero existente basta.
+- **O que não muda:** as instruções que já existem e o helper para elas; o monitor exclusivo.
+- **Testes:** em `src/dynarmic/tests/A64/lse.cpp` (já tem `LDADD`/`LDSET` no mesmo molde, `:232`, `:316`), um caso por família cobrindo
+  B/H/W/X; valores que separam com e sem sinal (0x80 contra 0x01 em B, 0x8000 em H, negativo contra positivo em W/X); `Rt = XZR`;
+  `Rs = Rt`; endereço igual ao destino; memória vizinha preservada nas larguras pequenas; nova tentativa com escrita intermediária, como
+  nos casos existentes. Mutações que devem derrubar: trocar com/sem sinal, trocar máximo/mínimo, estender com zero nas formas com sinal
+  de 8/16 bits. Os testes do Dynarmic compilam com `DYNARMIC_TESTS` (`externals/CMakeLists.txt:12`); dizer se rodaram na nuvem.
 - **Windows:** StarFox passa do ponto; FE e Bananza sem mudança.
 
 
