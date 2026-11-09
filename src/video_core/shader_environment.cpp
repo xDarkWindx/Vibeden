@@ -32,6 +32,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/ampere/native.h"
+#include "shader_recompiler/frontend/ampere/skip_hash.h"
 #include "shader_recompiler/frontend/ampere/program_override.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
@@ -553,6 +554,39 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
         native_trap_prefix.assign(native.begin(), native.begin() + count);
     }
     const u64 native_program_key = Shader::Ampere::NativeProgramKey(native);
+    // EDEN_NATIVE_SKIP_HASH (diagnostic, off by default; remove when S7 closes): a program whose content hash is
+    // listed is refused like any unsupported program, which makes its dispatches skip. The hash is CityHash64 of the
+    // same bytes the rejected-program dump writes, without the translator salt. Parsed once, compared once per program.
+    {
+        static const Shader::Ampere::SkipHashList skip_list = [] {
+            auto list = Shader::Ampere::ParseSkipHashList(std::getenv("EDEN_NATIVE_SKIP_HASH"));
+            if (!list.error.empty()) {
+                LOG_ERROR(Shader, "{}; the key is ignored", list.error);
+            } else if (!list.hashes.empty()) {
+                LOG_WARNING(Shader, "EDEN_NATIVE_SKIP_HASH active with {} hash(es): diagnostic, programs are skipped",
+                            list.hashes.size());
+            }
+            return list;
+        }();
+        if (!skip_list.hashes.empty()) {
+            const u64 content_hash = Common::CityHash64(reinterpret_cast<const char*>(native.data()),
+                                                        native.size() * sizeof(Instruction));
+            if (skip_list.Contains(content_hash)) {
+                static std::mutex logged_mutex;
+                static std::set<u64> logged;
+                const bool first = [&] {
+                    std::scoped_lock lock{logged_mutex};
+                    return logged.insert(content_hash).second;
+                }();
+                if (first) {
+                    LOG_WARNING(Shader, "native program hash={:016x} base={:#x} skipped by EDEN_NATIVE_SKIP_HASH",
+                                content_hash, program_base);
+                }
+                throw Shader::RuntimeError("Native shader at {:#x} skipped by EDEN_NATIVE_SKIP_HASH (hash {:016x})",
+                                           program_base, content_hash);
+            }
+        }
+    }
     // EDEN_NATIVE_FRONTEND selects, per program and before any IR exists, whether the native Ampere
     // frontend translates it. The default (unset or "lower") leaves the lowering path untouched.
     if (const auto frontend_mode = Shader::Ampere::SelectedFrontendMode();

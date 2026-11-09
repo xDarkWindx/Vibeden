@@ -27,6 +27,7 @@ Toda variável nova entra aqui no mesmo commit que a lê. As que não são da L4
 | `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` | Depois do fim de um vídeo, a liberação de imagem do decodificador completa na hora (`native_video_decoder.cpp`). Desligado por padrão. |
 | `EDEN_MME_JIT=0` | Macros nativas no interpretador em vez do código compilado. |
 | `EDEN_NATIVE_FRONTEND=lower/ampere/auto/compare` | Frontend de shaders nativos (padrão `lower`). |
+| `EDEN_NATIVE_SKIP_HASH=<hex>[,<hex>...]` | Diagnóstico O1h (`ocarina-plan.md`): programa nativo cujo `CityHash64` do conteúdo (os bytes do dump de recusados, sem o sal do tradutor) está na lista é recusado e seus dispatches são pulados; uma linha de log por programa (`skipped by EDEN_NATIVE_SKIP_HASH`). Token inválido: erro no log e a chave inteira fica desligada. Desligada por padrão. **Destino: apagar quando o S7 fechar.** |
 | `EDEN_NO_HEAP_REUSE=1` | Desliga o reaproveitamento de bancos de texturas e dos descritores (para isolar textura errada). |
 | `EDEN_WINDOW_TITLE` | Título da janela no vibeden-cli (usado internamente pelo próprio frontend). |
 
