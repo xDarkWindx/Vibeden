@@ -1027,3 +1027,18 @@ O "128/128" do `c2f00` e a conferência de ponteiros de S7.1 **não valem como e
 (`tools/native-s7-probe/s7_probe.cpp:258-285`) não confere destino nem cardinalidade (o revisor reproduziu permutação e store extra
 passando). Retirado como prova de tradução correta. A causa da faixa (O0.13.10) tem evidência independente e não muda. A sonda só
 volta a ser usada depois de corrigida (destino e valor por saída, cardinalidade, mutações de permutar/omitir/duplicar store).
+
+## O0.14 Rodada em `3151150`: fechamento ao carregar o save da floresta (usuário roda, planejador analisa; 2026-11-09)
+
+Build `3151150` (S10.1 + 7.9.3 + C1/C2; **sem** o S10.2, que entrou depois em `6363d85`). Log `20261109-075805_Main_ocarina_3151150`.
+- **Encerramento abrupto** em ~76 s, ao carregar o autosave da Kokiri Forest: o log para no meio da carga, sem `Critical` nem
+  mensagem de saída, e sem CSV de quadros (verificado). É queda do processo (provável violação de acesso); o log não diz onde.
+- Antes da queda, já registrado (verificado): `Native graphics draw failed; refusing submission completion` (1024 até 74,9 s),
+  `CreateComputePipeline: Failed to track indirect branch is not implemented` (72,7 s), `Unmapped Device ReadBlock` em faixas de 17 e
+  5 páginas (73,0 s; o mesmo aberto de `handoff-planner.md` 6, preexistente), 401 avisos `Storage buffer failed to track`, e um shader
+  de compute ainda recusado por sombra `0x827` (resolvido no S10.2). Nenhum desses é causa demonstrada da queda.
+- **7.9 em uso (medido, uma rodada):** recortes 0; na abertura com vídeo, ~4 mil bindings nativos/s, ~19 MiB cada, "escritos" ~14,5 GiB/s
+  marcados; **downloads postos e copiados 0,00 MiB/s** (o filtro de `cpu_read_ranges` do caminho de Switch 2 segurou tudo). A tela de
+  título rodou a 53–60 FPS. Custo da marcação ainda não isolado: o A/B do 7.9 continua pendente.
+- **Próxima rodada:** no `6363d85` (S10.2), com captura de queda do Windows (minidump via WER `LocalDumps`) para ter a pilha.
+
