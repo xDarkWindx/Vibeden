@@ -87,3 +87,54 @@ troque ou remova um sink de buffer circular.
 - **Não rodou:** `circular_buffer_sink_info.cpp` e o `tests.exe` no MSVC/Windows; `pool_mapper.cpp`/`info_updater.cpp` não compilam na nuvem (fmt 9) e
   `UpdateSinks` não é chamado de fato (a sequência é reproduzida no teste); sem jogo. **Windows:** Mario Tennis Fever passa do ponto da queda;
   FE/Bananza com áudio normal; `tests.exe "[audio-sink]"`.
+
+**Rodada 4 (usuário, 2026-11-09; build `4e593c8`, com o G1.1).** Verificado no log `20261109-085154_Main_base_4e593c8`: o jogo **passa da
+queda de áudio**, roda a **60 FPS** com 2.158 draws/s, nenhum shader recusado. Aos 25,7 s, ao abrir um vídeo: `Native AV1 opened`, e
+logo `INativeVideoDecoder command 101 (TIPC) replied 2001-0033` (`hle_ipc.cpp:606`), o jogo grava `SetTerminateResult 0x4201` e chama
+`svcBreak` (pânico). Causa e pedido em **V1** abaixo (o mesmo do G2).
+
+## G2. Kirby Air Riders (`040077201BE50000`)
+
+**Rodadas 1–2 (usuário, 2026-11-09; `4e593c8`).** Verificado:
+- Rodada 2: 60 FPS, mas **~300 draws/s recusados por falta de pipeline** contra 180 gravados; dois programas nativos recusados:
+  `native indexed constant load mode` em `[00067b82 00000200 00008a00 000e7000]` e `unsupported native opcode` (`0x80d`) em
+  `[0000780d c4321111 03fe0000 000fe200]` (dumps `…11cc243400_rejected_at_40` e `…11cc5fc300_rejected_at_410` no `dump_jogos.zip`). Pedido S12.
+- Mesmo pânico do G1 aos 41,4 s: `INativeVideoDecoder command 101` responde `2001-0033`, `SetTerminateResult 0x4201`, `svcBreak`. Pedido V1.
+- Rodada 1 terminou com `nvmap UnpinHandle: Pin count imbalance` (0,1 FPS); não analisado.
+
+## G3. StarFox (`0400E88025B1A000`)
+
+**Rodada 1 (usuário, 2026-11-09; `4e593c8`).** Verificado: 28 mil linhas `ExceptionRaised(exception = 0, …)` do Dynarmic (`0` é
+`UnallocatedEncoding`, `interface/A64/config.h:31-33`) em duas PCs, palavras `F8284128` e `F8294149`. Decodificado: **`LDSMAX X8, X8, [X9]`**
+e `LDSMAX X9, X9, [X10]` (atômico LSE de máximo com sinal, 64 bits). O decodificador do Dynarmic tem `LDADD`, `LDCLR`, `LDEOR`, `LDSET` e
+`SWP` (`frontend/A64/decoder/a64.inc:40-54`), mas **não** `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN`, embora estejam declarados em
+`translate/impl/impl.h:302-322`. O jogo repete a instrução para sempre. Pedido C1.
+
+## V1. Pedido: `Configure` (101) do decodificador de vídeo aceita os nomes reais (planejador, 2026-11-09; classe localizada)
+
+**Evidência:** G1 rodada 4 e G2: o `Configure` devolve `ResultNotImplemented` e o jogo entra em pânico. Verificado no código
+(`native_video_decoder.cpp:1034-1104`): o nome do codec só é aceito se o buffer tiver **exatamente** `"video/av1\0"` ou `"video/vp9\0"`
+(`mime_is`, comparação de tamanho exato); um buffer maior com preenchimento, ou outro nome, cai em `ResultNotImplemented` **sem log**
+quando a inicialização não foi adiada (só o ramo adiado loga, `:1072-1077`; AGENTS 5.1). O Eglantine `78743f3` lê o nome até o primeiro
+zero (`strnlen`) e aceita `video/av01`, `video/av1`, `video/vp9`, `video/vp8`, `video/avc` (H.264) e procura `video/hevc`
+(`nx2_gsv.h:2620-2650`, `nx2_video_decoder.cpp:32-46`). Não sabemos ainda qual nome estes jogos mandam.
+- Ler o nome até o primeiro zero; aceitar os sinônimos de AV1 (`av01`); manter o que já funciona (Ocarina, Bananza).
+- **Toda recusa do `Configure` loga em `Warning` o nome recebido** (em texto e os primeiros bytes), o tamanho do buffer e o codec da
+  inicialização, para a próxima rodada dizer o que falta.
+- Codec que não temos (por exemplo HEVC, se aparecer): recusa explícita com log, não sucesso falso.
+- Teste do que for puro (leitura do nome: com e sem preenchimento, sinônimos, nome desconhecido); mutação que volte a exigir tamanho exato
+  derruba. **Windows:** Mario Tennis e Kirby passam do vídeo, ou o log diz o nome recusado.
+
+## C1. Pedido: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic (planejador, 2026-11-09; classe localizada com desenho curto)
+
+**Caminho comum** (o JIT de CPU roda todo jogo), por isso este desenho curto (AGENTS 2):
+- **Problema verificado:** G3; as quatro famílias LSE (e as variantes `B`/`H`) não estão no decodificador A64.
+- **Mecanismo:** entradas em `a64.inc` com os padrões da arquitetura (como as de `LDSET`, mudando o campo `opc`: `100` SMAX, `101` SMIN,
+  `110` UMAX, `111` UMIN) e a tradução no mesmo molde de `LDSET`/`LDADD` em `translate/impl/load_store_exclusive.cpp` (leitura, operação,
+  escrita atômica, retorno do valor antigo em `Rt`, semântica de aquisição/liberação pelos bits `A`/`R`), com máximo/mínimo com e sem
+  sinal na largura certa.
+- **O que não muda:** as instruções que já existem; o modo de exclusividade/monitor.
+- **Testes:** os testes do Dynarmic de A64 (se houver suíte na árvore) ou um caso novo: valores com sinal negativos/positivos e sem sinal,
+  larguras 8/16/32/64, `Rt = XZR`, `Rs = Rt`; mutação que troque com/sem sinal ou máx/mín derruba.
+- **Windows:** StarFox passa do ponto; FE e Bananza sem mudança.
+

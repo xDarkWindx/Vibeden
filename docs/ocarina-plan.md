@@ -1088,3 +1088,10 @@ Sem o cache de pipelines em disco: a abertura demorou mas **abriu**; o save carr
 mesma falha (`nvoglv64.dll`, leitura de `0x10`; mesmo deslocamento baixo `…d1b9`). Coerente com O0.15: a queda vem de um shader da cena
 do jogo compilado depois do save, não do cache. S11 liberado.
 
+### O0.16 Rodada em `b7453ec` (S10.2 completo; usuário, 2026-11-09; `20261109-082455_Main_ocarina_b7453ec`)
+
+Verificado: 58 FPS até o save; depois quadros de **2 a 17 s** (0,2 FPS) e 21 `Native compute pipeline unavailable`, coerente com a compilação
+do compute gigante (O0.15). Recusas restantes: barreira com cancelamento (2), amostragem bindless 2D (1, vai ao S12), ISBERD de task/mesh (1).
+Também: `format_lookup_table.cpp:279` assert para formato 0 com componentes 2/2/2/2 (3 vezes) e `IGeneralService` comando 101 sem
+implementação (porta `IGeneralService`, cmd_buf `…0x49434653`). Não analisados ainda.
+

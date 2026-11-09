@@ -1093,3 +1093,14 @@ e fica testada.
 **Parar** com relato S11.1 e linha no `validation-log.md`. **Windows:** Ocarina na abertura e na Kokiri Forest sem queda; tela de título
 igual; FE e Bananza abrindo (Bananza usa HMMA também).
 
+## S12. Pedido: formas novas dos jogos de 2026-11-09 (planejador; classe localizada por família)
+
+**Evidência:** `dump_jogos.zip` e logs de `4e593c8`/`b7453ec` (`game-notes.md` G2; `ocarina-plan.md` O0.16). Recusas novas, com a palavra:
+- Kirby Air Riders: `native indexed constant load mode` `[00067b82 00000200 00008a00 000e7000]` (dump `040077201be50000_native_11cc243400_rejected_at_40.bin`);
+  `unsupported native opcode` `0x80d` `[0000780d c4321111 03fe0000 000fe200]` (dump `…11cc5fc300_rejected_at_410.bin`).
+- Ocarina: `native bindless 2D sample mode` `[225d7361 38000014 041e41ff 00014200]`.
+- **Fora (critério 2 do S10.2, pede desenho próprio):** `native barrier cancellation exit path` (`0x942`) e `native geometry ISBERD mode` de
+  task/mesh, que continuam aparecendo no Ocarina.
+**Como no S10.2:** um commit por família, teste de valor com a palavra real, mutação, `tools/native-lowering-diff` contra Eglantine e Lichii
+sobre os dumps, `ir_suite.sh` caso a caso. Os `.bin` não estão no git: o usuário anexa `dump_jogos.zip` à sessão.
+
