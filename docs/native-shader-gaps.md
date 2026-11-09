@@ -1074,6 +1074,41 @@ IR, SPIR-V ou GPU. Sem instalar dependências, repetir corpus, harness completo,
 glslang/spirv-val, MSVC/Vulkan/GL, jogo/A-B. `git diff --check` limpo. Deltas 7.9: inventário **7.9.7**.
 Retorno apenas S10-B1/B2/B3 e o que os deltas tocarem, sem reabrir o lote inteiro por rotina.
 
+### S10.5 Entrega dos deltas B1/B2/B3 (codador, 2026-11-09; base `d2346cc`)
+
+**Ordem pedida:** B1 **`dd6222d`**, S11 **`10f327a`** (relato S11.1), B2 **`605b280`**, B3 **`2eac676`**.
+Um commit de código por item. Evidência por caso/mutação e limites em `history/coder-s11-deltas-validation.md`.
+Sem buffer cache, branch `tempo`, regra por jogo ou ampliação das famílias restantes.
+
+- **B1:** a guarda distingue Default da marca interna 0xDEADBEEF durante visitas repetidas. Teste novo passa pelo
+  frontend **Maxwell legado** e pelo passe de escala com duas SHFL compartilhando uma leitura ou duas independentes;
+  centroid continua preservado fora do shuffle e explicitamente recusado nele. **3/32**, mutação que restaura a guarda
+  antiga **1/1** por asserção, controle 0/1. Não é teste de escala num driver.
+- **B2:** TEX não escalar capturado lê **xyz de Ra, LOD/offsets de Rb/Rb+1 (R20/R21)**, conforme a disposição de ISA
+  descrita no parecer. O teste de valor usa words e atribuições literais independentes de value()/in_a: R19=-99,5,
+  R20=3,25, R21=0x5e9; antes sairia LOD=-99,5 e offsets zero, agora **3,25 e (-7,-2,5)**. Mantido o escalar 2+2
+  capturado sem offsets, também por valor. O fallback limita-se a essas duas formas 3D LL; outras generalizações são
+  recusadas explicitamente, sem alterar os caminhos especializados anteriores. **12/476**, **5/5 mutações** finais,
+  controle 0/12. Uma mutação intermediária de dimensão sobreviveu e não conta, detalhada no histórico.
+- **B3:** H_AND e a comparação complementar precedem a combinação com o acumulador; ambas as saídas são calculadas
+  antes das escritas. Oráculo antigo substituído por **tabela literal independente**, conforme OpHSetP2 do NAK.
+  O word do revisor confirma true/true + acumulador false + AND → **(false,false)**. Cobre AND/OR/XOR, polaridade,
+  H_AND on/off e alias, no Maxwell legado, nativo 0x234 e imediato 0x434. **6/482.701**, **9/9 mutações** por asserção,
+  controles 0/1 (CPP), 0/5 (compare), 0/3 (combine). Anchors das três mutações antigas de compare atualizados e executados.
+
+**Regressão medida:** native_shader.cpp inteiro, caso a caso, **350→355** nomes incluindo os seis hidden de captura:
+338→343 passam, os mesmos **6 SIGSEGV** do harness parcial e **6 falhas por fixture ausente** permanecem. Nenhuma troca
+de estado em caso antigo, cinco novos passam; não são 355 casos verdes. Sem os hidden: 344→349, com os mesmos seis
+SIGSEGV. Puro **3/61** após S11 e no final. Dump novo de **85**: **79 aceitos antes e depois**, referência 68, nenhuma
+troca de aceitação por programa; faltam cinco cancelamentos de barreira e um ISBERD. Aceitar não prova imagem.
+Executor comum **10/10 em cada grupo**, kills somente por asserção. Uma linha conjunta no validation-log.
+
+**Limites/próximo passo:** revisão somente destes deltas e S11; build MSVC e `tests.exe "[native-shader]"`, Ocarina
+na abertura/título/Kokiri Forest com imagem e recusas por motivo, FE/Bananza/Pokopia abrindo. Sem sanitizer novo,
+emulador/link completo, GPU/jogo/A-B na nuvem. O anchor preexistente de gather-half-order-swapped ainda tem zero
+ocorrências (fora do recorte), portanto o runner S10 completo não foi declarado reproduzido. Largura dos offsets de
+gather/D3 não foi alterada nem provada. Nenhuma cura da cena 3D ou de queda foi alegada.
+
 ## S11. Pedido: forma compacta do HMMA (planejador, 2026-11-09; classe localizada; liberar depois da confirmação do usuário)
 
 **Evidência:** `ocarina-plan.md` O0.15: compute de 8,2 MB (394 mil instruções numa função) gravado antes da queda do driver; a
@@ -1092,6 +1127,46 @@ e fica testada.
 - **Não fazer:** mudar a semântica do HMMA, ligar por jogo/"DLSS", mexer no buffer cache.
 **Parar** com relato S11.1 e linha no `validation-log.md`. **Windows:** Ocarina na abertura e na Kokiri Forest sem queda; tela de título
 igual; FE e Bananza abrindo (Bananza usa HMMA também).
+
+
+### S11.1 Entrega: HMMA compacto como padrão geral (codador, 2026-11-09)
+
+**Commit `10f327a`**, após B1 `dd6222d`, sobre o pedido de `d2346cc`. Adaptação própria da referência Eglantine
+`78743f3`, sem portar seleção por jogo/DLSS/EDEN_NX2_TENSOR. Todo HMMA suportado sem guarda usa uma chamada à
+**mesma função por programa**; K=8/K=16 são argumento dessa função. A forma com guarda de predicado mantém a expansão
+inline. Novo pseudo-op interno/IR e emissão SPIR-V, com declaração de lane ID e shuffle. GLSL/GLASM recusam o compacto
+com mensagem explícita; perfis SPIR-V/subgroup incompatíveis também recusam. Nenhuma feature de dispositivo ou buffer
+cache foi alterada. Salt nativo incrementado para não restaurar a expansão antiga do cache (chega a 5 após B2/B3).
+
+**Valor:** compacto e expansão dão os mesmos bits em .1688/.16816, C/RZ e alias D=A/B/C; preservados os testes de
+matriz densa/identidade e os fragments medidos no hardware. **6 casos/1.008.324 asserções** junto aos controles de
+escala. Além do interpretador IR, um teste executa as **instruções SPIR-V realmente emitidas** por Sirit em 32 lanes,
+contra o oráculo independente de matriz densa com FMA f32 e half a cada oito produtos. Backend + medida: **3/447.640**;
+sem I/O/medida, valor/recusas são 2/772. **6/6 mutações**: A/B, arredondamento intermediário, lane, recusa de perfil,
+padrão compacto e proibição de compacto sob guarda; controles 0/2 e 0/1, executor comum 10/10 em cada grupo.
+
+**Tamanho medido:** programa sintético com **372 HMMA K=16**, acumulador dependente e inputs por lane, mesmo
+SSA/identity removal/DCE e backend completo: **8.325.652 → 57.936 bytes** (**−99,30%**). Antes: uma função main,
+sem calls/loop; depois: main + um helper, 372 calls e um loop. A expansão retida coincide palavra a palavra com
+`d2346cc` em K=8/16 e C/RZ, normalizado só o predicado. Não é medida do c2f00/dda00 nem do tempo do driver.
+Quatro módulos reais (dois de valor e dois de tamanho) passaram em **spirv-val Vulkan 1.2**; os de medida usam
+SPIR-V 1.5. Código/receitas em `tools/native-hmma-harness/README.md`; detalhes no histórico da entrega.
+
+**Compilou na nuvem:** frontend/IR e backend SPIR-V completos com Sirit; GLSL/GLASM dispatcher/emissor de recusa
+em análise sintática. **Não compilou/rodou por inteiro:** emulador e renderers Vulkan/OpenGL, consumidor runtime
+do salt, MSVC, pipelines num driver, GPU/jogo/A-B. Sem sanitizer novo. O novo opcode é interpretado também no teste
+IR, mas o teste do backend não usa esse interpretador como oráculo. Nenhuma redução de arquivo prova custo de GPU
+ou cura da queda. Regressão completa e falhas preexistentes em S10.5.
+
+**Achado fora do item:** com perfil SPIR-V 1.3 a fixture com shared encontra Workgroup indevidamente listado como
+interface de OpEntryPoint (já na base; `spirv_emit_context.cpp:654`), erro do spirv-val antes de 1.4. Não corrigido
+neste item; perfil 1.5 declarado e validado na medição final. Não foi atribuído como causa do crash do jogo.
+
+**Windows:** build e `tests.exe "[native-shader]"`; Ocarina na abertura e em Kokiri Forest sem queda, título igual;
+FE e Bananza abrindo (também usa HMMA), mais os gates de S10.5. Exercitar com `EDEN_NATIVE_SKIP_HASH` ausente para não
+suprimir os programas que se pretende validar; guardar imagem, `.info` e `logs -Pack`. Para isolar custo de S11,
+os braços são `dd6222d` e `10f327a`, mesma configuração/cena, com caches nativos da versão efetiva. O A/B ainda não foi
+feito. Parada nesta entrega; só revisão/rodada Windows antes de atribuir causa ou avançar outro item.
 
 ## S12. Pedido: formas novas dos jogos de 2026-11-09 (planejador; classe localizada por família)
 
