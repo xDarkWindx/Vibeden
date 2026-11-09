@@ -64,7 +64,7 @@ troque ou remova um sink de buffer circular.
   `CleanUp`) não acessa memória nem libera nada; mutação que volte a leitura de `DeviceState` derruba (sob ASan, se o caso só falhar assim).
 - Fora: o resto do renderer de áudio. **Windows:** Mario Tennis Fever passa do ponto da queda; FE/Bananza com áudio normal.
 
-### G1.2 Relato: `CircularBufferSinkInfo::CleanUp` (codador, 2026-11-09; `ff17399`, base `39f16bb`)
+### G1.2 Relato: `CircularBufferSinkInfo::CleanUp` (codador, 2026-11-09; `bc26ca3`, base `39f16bb`)
 
 - **Mudança** (`circular_buffer_sink_info.cpp`): o `CleanUp` só zera `parameter` e põe `type = Invalid`; saiu a leitura como `DeviceState`.
 - **`address_info` não precisa ser solto** (verificado): `AddressInfo` guarda um `MemoryPoolInfo*` sem contagem de referência
