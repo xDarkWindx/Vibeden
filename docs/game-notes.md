@@ -331,3 +331,25 @@ pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git di
   verificação de compilação é a do build do JIT acima (gcc, x86-64).
 - **Não rodou:** MSVC/Windows, o backend arm64, o resto da suíte do Dynarmic (só `lse.cpp` foi ligado), jogo. **Windows:** StarFox passa da instrução; FE e Bananza sem mudança.
 
+### V1.3 Relato: delta do V1-B1, todo erro do `Configure` loga (codador, 2026-11-09; `bfcb7f4`, base `b4bdb68`)
+
+- **Forma:** o `Configure` termina num **único ponto de saída de erro**: `if (!result.IsSuccess())` (antes de montar a resposta) chama `LOG_WARNING` com `FormatConfigureFailure`
+  (puro, em `native_video_codec_name.h`): `result=0x…, reason: …; initialization: …; buffer: <nome, head, N bytes>` **ou** `buffer: not read (<por quê>)`. Cada ramo só
+  atribui o motivo. Os dois avisos antigos (ramo adiado e ramo sem adiamento) saíram, para não haver duplicata. Resultados e caminhos de sucesso, aceitação do nome,
+  decodificador, EOS e VIC: intocados.
+- **Ramos de erro, um por um (conferidos por leitura):** pedido inválido → `ResultInvalidCombination`, motivo "request packet is not a valid configuration", buffer "not read" (o pacote foi
+  recusado antes); estado → `ResultInvalidState`, "already configured" ou "not initialized", buffer "not read" (não se força a leitura); nome não decodificável →
+  `ResultNotImplemented`, "codec name not supported by this decoder"; nome VP9/AV1 aceito mas o decodificador não abriu (ramo adiado) → mesmo resultado, "selected by name but the decoder failed to open";
+  AV1 inicializado direto com nome recusado → "the name does not select the decoder this was initialized with" (**agora com a inicialização**, que faltava); `input_capacity` acima da
+  transfer memory → `ResultInvalidSize` (**antes sem log**); evento de submissão não criado → `ResultOutOfResource` (**antes sem log**). A inicialização vem de `DescribeInitialization()`:
+  adiada (codec/formatos), AV1 libgav1, AV1 FFmpeg, VP9, H.264 ou "none".
+- **Teste:** `[native-video-name]` agora **9 casos / 59 asserções** por rodada (4 novos: campos, "not read" com motivo, hexadecimal completo do resultado, buffer vazio),
+  `sh tools/native-video-name-harness/run.sh`: `-O2` e ASan+UBSan, ordem declarada e sementes 11, 12, saída 0. `configure_exit_check.py` (estrutural, roda no `run.sh`) exige uma
+  chamada guardada antes da resposta, nenhum `return` no corpo e um único `LOG_WARNING`.
+- **Mutações:** `mutants.py`: controle 0/9; **18/18 derrubadas por asserção** (as 8 do V1.1 e 10 novas: resultado, motivo, inicialização, buffer, tamanho, "not read" calado ou sem motivo, zero à
+  esquerda e truncamento do hexadecimal, buffer vazio tratado como ausente). Do `configure_exit_check.py`: 4/4 (tirar a chamada, tirar a guarda, `return` antecipado, segundo `LOG_WARNING`).
+- **Limite declarado:** a **seleção** do motivo em cada ramo do `Configure` (o `.cpp` não compila na nuvem) fica garantida por leitura e pela checagem estrutural, não por execução.
+- **msvc-check** (`run.sh b4bdb68`): `msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`
+  (`native_video_decoder.cpp`: falta `libavcodec`).
+- **Windows:** build; `tests.exe "[native-video-name]"`; um `Configure` recusado deve produzir uma linha `native video Configure failed: …` com o nome real.
+
