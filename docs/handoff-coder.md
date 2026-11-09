@@ -5,9 +5,20 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-08; deltas S5 B2, S3 B1, O1c B1/B2 entregues sobre `56eb2f5` (inclui `6d2711f`), branch `dev`; `tempo` intocado.
+- Papel: codador. Atualizado em 2026-11-09; S6 conferido e S10 famílias 1/2 entregues sobre `f313866`, branch `dev`; `tempo` intocado.
 
 ## 1. Estado
+
+- **Entrega atual: S6 + S10 famílias 1/2**, base `f313866`: S6 `bffb524` já existia e foi reconferido;
+  IPA `6b10273`, SGXT/0x81a `2984bc2`, relato `fc0613f`. Medido no novo `dump ocarina.zip`: **4 → 4 → 22/85**
+  aceitos (referência 68/85), sem regressão nos casos antigos; os mesmos cinco SIGSEGV do harness parcial não contam
+  como verdes. Mutações novas/reexecutadas **1 + 11 + 7**, todas por asserção. Evidência e limites em
+  `native-shader-gaps.md` **S10.1** e `history/coder-s10-validation.md`; uma linha própria no validation-log.
+- **Parada pedida:** não continuar para 0xb07, handle uniforme ou swizzled add antes da rodada do usuário. Não houve
+  mudança no buffer cache/limite 8 MiB/7.9. Fechamento remoto do 7.9 preservado no rebase.
+- **Próximo passo:** revisão do diff e Windows: build MSVC, `tests.exe "[native-shader]"`, Ocarina/Kokiri Forest
+  (imagem e contagem de recusas por motivo; pipelines centroid no Vulkan), FE/Bananza/Pokopia abrindo. Roteiro em S10.1.
+  Sem GPU/jogo/A-B na nuvem; GLSL builtins centroid e GLASM recusam explicitamente. Nenhuma cura da cena 3D alegada.
 
 - **Entregas de 2026-11-09 (base `6e28cc6`):** O1h (`94c92ed`, `96185b7`, relato `3ed27f9`: `EDEN_NATIVE_SKIP_HASH` e os três hashes, `ocarina-plan.md` O1h.1) e S6 (`bffb524`, relato `native-shader-gaps.md` S6.1). Pendentes: Windows (cinco rodadas do O1h; `tests.exe "[native-shader]"`), revisão do S6. S7: ver `native-shader-gaps.md` S7.1 (`tools/native-s7-probe`).
 - **Entrega anterior: os dois [B] do parecer (base `0021fce`):** S9-B1 `b1a32f1` (recusa de faixa multi-registrador que cruza quartet acima da reserva) e
@@ -209,8 +220,10 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 2. Como trabalhar
 
-- Para continuar esta tarefa: `AGENTS.md`, este handoff, `gpu-produced-data-plan.md` 13.13 e **13.14**;
-  aguardar o fechamento atualizado da rota NI antes de implementar 13.1–13.10/13.13.
+- Para continuar S10: `AGENTS.md`, este handoff, `native-shader-gaps.md` **S10/S10.1** e
+  `history/coder-s10-validation.md`; aguardar o log/imagem do Windows antes da próxima dupla de famílias.
+- A rota NI anterior continua aguardando fechamento atualizado de `gpu-produced-data-plan.md` 13.14;
+  não implementar 13.1–13.10/13.13 pelo rascunho.
 
 - `AGENTS.md` 2 define a classe da mudança e o fluxo. Comece com `git fetch origin dev`, traga o commit do prompt e faça
   push no `dev`.
