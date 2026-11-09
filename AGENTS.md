@@ -19,7 +19,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 | Papel | Faz | Não faz |
 | --- | --- | --- |
 | Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); testa só de forma superficial, e a fundo só com suspeita (seção "Quando testar" abaixo); analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
-| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente, com liberdade para investigar fora do escopo do diff atrás de falhas que decorram dele e para testar a fundo quando algo não cheirar bem; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo (ver "Quando testar"); alterar código, salvo mudança rápida ou erro crítico que trave o fluxo ou o emulador (ver "Quando testar") |
+| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente, com liberdade para investigar fora do escopo do diff atrás de falhas que decorram dele e para testar a fundo quando algo não cheirar bem; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo (ver "Quando testar"); commitar código (só documentos e saídas para outros agentes; ver "Quando testar") |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
@@ -28,11 +28,14 @@ também verifica, e o revisor recebe a entrega completa.
 **Todo desenho e todo código passam pelo revisor pelo menos uma vez (usuário, 2026-11-09), sem virar pingue-pongue:**
 
 - **Pelo menos uma vez:** nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no
-  lote; código feito antes do desenho (ou sem ele) é revisado junto com o desenho na revisão do diff. O commit que o
-  revisor fizer na exceção da seção "Quando testar" passa pelo codador na entrega seguinte.
-- **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Achar um [B] depois, numa rodada de
-  delta, sobre algo que já estava na peça revisada, é falha da rodada anterior: entra como [D], salvo erro crítico (o
-  mesmo critério da exceção de código) ou regressão causada pelo próprio delta.
+  lote; código feito antes do desenho (ou sem ele) é revisado junto com o desenho na revisão do diff.
+- **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Um [B] achado depois, numa rodada de
+  delta, sobre algo que já estava na peça, **continua [B]**, marcado "tardio" no parecer: entra no mesmo ciclo de delta,
+  sem reabrir a revisão da peça inteira, e conta para o limite abaixo.
+- **Crítico continua crítico, dentro ou fora do escopo:** um defeito crítico achado fora do diff (resultado errado,
+  crash, corrupção, invariante violada) é [B]. Bloqueia a entrega quando o diff o causa, depende dele ou o expõe; se
+  for preexistente e independente do diff, o planejador o abre como item prioritário antes do próximo. Defeito
+  preexistente que não é crítico entra como [D] ou vira pedido ao planejador.
 - **Só [B] volta ao revisor**, e só como delta (o bloqueante e o que a correção toca). [D] não volta: o planejador decide
   no fechamento, com motivo, e o revisor confere isso na revisão do diff, sem nova rodada.
 - **Limite:** um [B] que continua aberto depois da revisão do delta não ganha terceira rodada entre os papéis: o
@@ -98,15 +101,13 @@ padrão (4).
     mostrou, e registre no `validation-log.md` o que rodou e o que não rodou.
   - **Pode investigar fora do escopo** do desenho e do diff revisados (consumidores, chamadores, caminhos vizinhos,
     outros jogos, outros backends) à procura de falhas que decorram desse código ou desenho. Um achado fora do escopo
-    entra no parecer com o rótulo de sempre ([B] se houver invariante ou requisito verificável com evidência, senão
-    [D]), dizendo que veio de fora do diff e como foi encontrado. Investigar não autoriza reabrir desenho fechado
-    (continuam valendo os gatilhos desta seção).
-  - **Não altera código; quem altera é o codador.** O achado vai no parecer e o codador corrige. Exceção, só em dois
-    casos: (a) mudança rápida e óbvia (poucas linhas, sem escolha de desenho, sem contrato novo de thread, dono ou
-    lifetime); (b) erro crítico que trava o fluxo ou o emulador (build quebrado, crash na partida, teste que impede a
-    rodada). Na exceção, o revisor faz um commit próprio, mínimo e compilável, com o motivo no commit, e o parecer diz o
-    que mudou, por que não esperou o codador e o que foi verificado. O codador confere esse commit na próxima entrega.
-    Na dúvida sobre ser rápido ou crítico, não altera: reporta.
+    entra no parecer como [B] ou [D] pela regra "crítico continua crítico" acima, dizendo que veio de fora do diff e
+    como foi encontrado. Investigar não autoriza reabrir desenho fechado (continuam valendo os gatilhos desta seção).
+  - **Não commita código; quem altera código é o codador.** O revisor commita só documentos (parecer, handoff,
+    `validation-log.md`, revisão de desenho) e saídas para outros agentes. Pode alterar código **localmente e de forma
+    temporária** para investigar (sonda, mutação, caso extra) ou para seguir testando além de um erro crítico que trave
+    o fluxo ou o emulador; essa mudança não é commitada: desfaça-a e, se ela servir de correção, descreva-a no parecer
+    (diff sugerido e o que verificou) para o codador aplicar.
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
