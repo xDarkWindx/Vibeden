@@ -10,6 +10,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/common'))
 from catch2_executor import case_spec, list_cases, run_case, run_controls
+import header_mutants
 
 OUT = Path(os.environ.get('QUERY_SEGMENTS_OUT', '/tmp/query-segments-harness')) / 'mutants'
 OUT.mkdir(parents=True, exist_ok=True)
@@ -84,6 +85,15 @@ for name, old, new, case in mutations:
         mutant = mutant.replace('        tail.clear();', '        /* tail retained */', 1)
     check(build_header(name, mutant), name, case)
 
+fence_result = header_mutants.main(
+    ROOT, ROOT / 'src/video_core/fence_manager.h', 'video_core/fence_manager.h',
+    ROOT / 'tools/query-segments-harness/progress.cpp', '[query-segments-progress]',
+    {'forced-release-runs-early': ('SignalFence(std::move(func), true);', 'SignalFence(std::move(func));')},
+    OUT / 'forced-release', 'forced release', [], warnings=['-Wall', '-Wextra', '-Wno-unused-parameter'],
+    compile_args=['-O2'], extra_includes=[ROOT / 'tools/query-publication-harness/stub'])
+if fence_result:
+    raise SystemExit(fence_result)
+
 shader = ROOT / 'src/video_core/host_shaders/queries_segment_sum.comp'
 gpu_binary = OUT.parent / 'gpu'
 if not gpu_binary.is_file():
@@ -107,4 +117,4 @@ for name, old, new in [
     subprocess.run([ENV.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', str(spv)], check=True)
     env = dict(ENV, QUERY_SEGMENTS_SPV=str(spv))
     check(gpu_binary, name, gpu_case, env)
-print(f'{len(mutations) + 3} mutations killed by normal assertions', flush=True)
+print(f'{len(mutations) + 4} mutations killed by normal assertions', flush=True)

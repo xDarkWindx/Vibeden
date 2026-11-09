@@ -3,6 +3,7 @@
 // Real FenceManager and production pressure helpers; stand-ins supply only caches, GPU ticks/values.
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -89,7 +90,11 @@ public:
     }
     ~Manager() override { if (submitted) submitted->Complete(); }
     FencePtr CreateFence(bool stubbed) override { return std::make_shared<Fence>(stubbed); }
-    void QueueFence(FencePtr& fence) override { submitted = fence; }
+    void QueueFence(FencePtr& fence) override {
+        submitted = fence;
+        queued.store(true, std::memory_order_release);
+        queued.notify_all();
+    }
     bool IsFenceSignaled(FencePtr& fence) const override {
         std::scoped_lock lock{fence->mutex};
         return fence->completed;
@@ -99,6 +104,7 @@ public:
         fence->cv.wait(lock, [&] { return fence->completed; });
     }
     FencePtr submitted;
+    std::atomic<bool> queued{};
     VideoCore::RasterizerInterface rasterizer;
 };
 }
@@ -162,4 +168,28 @@ TEST_CASE("Sample pressure retires only after real report operations", "[query-s
         CHECK(query.last_value.load(std::memory_order_acquire) == 8);
     });
     CHECK(query.ledger.InFlight() == 0);
+}
+
+TEST_CASE("Forced release waits for real Pop with relaxed fences", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Tegra::GPU gpu;
+    Cache texture, buffer;
+    Query query;
+    Manager manager{gpu, texture, buffer, query};
+    query.ledger.Begin(0, 1, 0);
+    query.ledger.Pause();
+    query.Seal(false);
+    std::atomic<bool> returned{};
+    std::jthread waiter([&] {
+        manager.WaitPendingFences(true);
+        returned.store(true, std::memory_order_release);
+    });
+    manager.queued.wait(false, std::memory_order_acquire);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const bool returned_before_completion = returned.load(std::memory_order_acquire);
+    manager.submitted->Complete();
+    waiter.join();
+    CHECK_FALSE(returned_before_completion);
+    CHECK(returned.load(std::memory_order_acquire));
+    CHECK(query.ledger.Packets().front()->cpu_done.load(std::memory_order_acquire));
 }

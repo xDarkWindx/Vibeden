@@ -4,7 +4,8 @@
 with Catch2: O2, ASan+UBSan and TSan, declared order and seeds 11/12. Its second binary uses the **real**
 `fence_manager.h`, with the publication harness's stand-ins for settings/GPU/unrelated caches. Fake query
 values and GPU completion are supplied by the fixture; Commit → Pop → report operation → retirement is
-executed by the actual asynchronous FenceManager. `query_segments.cpp` is also in `tests.exe`.
+executed by the actual asynchronous FenceManager. A delayed-completion case also checks that
+`WaitPendingFences(true)` waits for Pop with relaxed fences. `query_segments.cpp` is also in `tests.exe`.
 
 `gpu.sh` compiles the **production GLSL**, validates its SPIR-V and runs it on Vulkan. It requires
 Catch2, Vulkan headers/loader, `glslangValidator`, `spirv-val` and an ICD. No device means a failure,
