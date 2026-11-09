@@ -903,3 +903,60 @@ Programa que nenhuma referência aceita (inclusive os 17 "sem EXIT" do Eglantine
 **Entrega:** relato S10.3 com a tabela de aceitação por família (antes → depois, contra as duas referências), a lista do que ficou e
 por quê, `ir_suite.sh` caso a caso contra a base, `native-shader-harness`, e uma linha no `validation-log.md`.
 
+
+### S10.3 Relato da entrega S10.2 (codador A, 2026-11-09; base `3151150` = `dev` depois do parecer; 16 commits)
+
+**Classe:** localizada por família, um commit por família, mais o [B] S10-B1 (último commit, não primeiro: o arquivo de teste só
+cresce no fim e mover o commit gerou conflito em cadeia; o delta é independente das famílias). Corpus: o mesmo `dump ocarina.zip`
+(85 programas, SHA-256 `d55946d5…395b4`). Referências: Eglantine `78743f3` e Lichii `nx2` `a551b80`; as duas aceitam o **mesmo**
+conjunto, 68/85. Detalhe (palavras reais, mutações, contagens) em `history/coder-s10-2-validation.md`.
+
+**Resultado: 22 → 79 aceitos de 85** (referências 68). Dos 68 delas aceitamos 66; aceitamos também 13 dos 17 que elas recusam por
+falta de EXIT. `ir_suite.sh` caso a caso contra a base: 312 casos na base, 344 agora; **nenhum caso
+da base mudou de resultado**, os mesmos 6 que já não passam no harness parcial (5 SIGSEGV de símbolos ausentes + o ballot, 134)
+continuam iguais. Os 32 casos novos passam (338 verdes no total). `native-shader-harness/run.sh` 3/61.
+
+| Família (commit) | Aceitos depois | Primeira recusa que sai / valor protegido |
+| --- | --- | --- |
+| handle uniforme, ARRAY_2D (`0370b8c`) | 22 → 62 | 30 recusas; camada/x/y na ordem do Maxwell TEX.B, tipo 3 |
+| `0xb07` FRND com cbuf (`60a9170`) | 64 | modo de arredondamento, banco/offset, abs/neg |
+| shift uniforme (`8d2bceb`) | 66 | direção/wrap/palavra, valores 0..40 |
+| RED com offset (`608c4e0`) | 69 | offset de 24 bits com sinal, 20 bits no Maxwell; recusa fora disso |
+| TLD com offset de texel (`07a8930`) | 69 | TLDS 2D.LZ.AOFFI; 1D/3D/par ímpar/RZ recusados |
+| gather: offsets, referência, half (`1e3f6c2`) | 71 | TLD4 com Rb meta, pares F16 por F2F+ISCADD; modo 3 etc. recusados |
+| REDUX.MIN/MAX com sinal (`ec2e4fa`) | 71 | inversão do bit de sinal dentro e fora do laço |
+| HSETP2 imediato, compare livre (`3aa4ad1`) e predicado/combinação (`79c9db6`) | 71 / 75 | 12 compares; combine/H_AND/predicado de entrada |
+| STG de RZ 64/128 (`c0e0098`) | 72 | palavras zero, sem preenchimento de scratch |
+| shadowing 0x808/0x827/0x381 (`f3094f5`) e 0x213/0x919/0x807/0x224 (`15f1c07`) | 75 / 77 | tabela de pressão; sem spills continuam recusadas |
+| RED uniforme com qualquer operação (`7f0f6b6`) | 76 | MIN/MAX/ADD no ponteiro uniforme |
+| LOP3 genérico com saída de predicado (`6e62ad9`) | 78 | P = (resultado ≠ 0), tabela e três fontes |
+| TEX geral: 3D LL (`d4f5de3`) | 79 | layout x y z LOD \| offsets e x y \| z LOD; só com offsets ou 3D LL |
+| S10-B1 (`0c3b65f`) | 79 | passe de escala preserva o centroid; shuffle + centroid recusa |
+
+**Critério de saída (2):** os 6 programas que sobram precisam de mecanismo fora do tradutor, sem implementação:
+- **ISBERD (1 programa, `115bcb3c00`, aceito pelas duas referências):** `lower_to_maxwell.h:1946-1948` só trata vértice de geometria
+  (o Ra passa direto). A referência (`Eglantine lower_to_maxwell.h:3577`) lê o ISBERD de task/mesh por uma pseudo-instrução 0xefc0 que
+  o frontend precisa consumir: backend/estágio task e mesh que não existem aqui.
+- **Cancelamento de barreira (5 programas; 1 aceito pelas referências, `11c9bb5000`):** `lower_to_maxwell.h:3847-4057` (o `0x942` com a
+  prova de caminho de saída). A referência trata BSSY/BSYNC/BREAK como no-ops (`Eglantine lower_to_maxwell.h:3497`), sem a prova:
+  aceitar sem ela é mudar o contrato de reconvergência do fluxo estruturado, não uma forma nova. Os outros quatro programas as
+  referências recusam por falta de EXIT.
+
+**O que não foi feito, de propósito:** TEX geral sem offsets, LL de array/cubo, F16 no TEX, TLD LL, banco descritor secundário no
+caminho geral (a referência aceita; a captura não mostra, e dois deles mudariam recusas antigas, que o caso a caso protege).
+Nenhum código por jogo ou "DLSS". Nenhuma mudança no buffer cache/7.9 nem na reserva de registradores.
+
+**Mutações:** o usuário pediu uma mutação por família (a que desliga a forma nova), mais uma só quando o teste troca operandos; as
+famílias já medidas antes do pedido (handle uniforme, 0xb07, shift, RED offset, TLD, gather, REDUX, STG, e o compare do HSETP) mantêm a
+contagem maior do commit. Bateria final, uma só rodada: shadowing 7/7, HSETP 2/2, RED 1/1, LOP3 2/2, TEX 2/2, todas por asserção,
+controles 0. Um mutante equivalente identificado e deixado de fora (contagem de dados do LDG). S10-B1: duas cópias mutadas à mão de
+`rescaling_pass.cpp` (o runner só muta os headers do tradutor), as duas caem por asserção.
+
+**Mudanças em testes existentes (declaradas):** uma asserção do gather (`depth` não é mais "não suportado": passou a bit 80) e infra
+do executor de teste (XOR no warp, comparações de half na máquina escalar). Nenhum teste foi apagado ou enfraquecido.
+
+**Não compila/roda aqui:** MSVC, Vulkan/driver, GPU, jogo, A/B, sanitizers novos. **Aceitar não é traduzir certo** (AGENTS 8): são
+testes de valor/IR sobre palavras reais, nenhuma cena foi vista. **Windows (um lote):** build, `tests.exe "[native-shader]"`, Ocarina em
+Kokiri Forest com a contagem de recusas por motivo (esperado: só ISBERD e barreira entre as recusas do corpus), FE/Bananza/Pokopia
+abrindo; conferir os pipelines centroid no Vulkan (S10.1) e que a escala de resolução não derruba um shader com FragCoord centroid
+(nova exceção explícita só no caminho de shuffle).

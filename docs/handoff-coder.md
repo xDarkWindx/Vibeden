@@ -5,9 +5,19 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-09; delta de contrato 7.9-C1/C2 sobre `4222af7`, branch `dev`; `tempo` intocado.
+- Papel: codador. Atualizado em 2026-11-09; S10.2 (codador A) sobre `3151150`, branch `dev`; `tempo` intocado. O delta 7.9-C1/C2 abaixo é do codador B.
 
 ## 1. Estado
+
+- **Entrega atual (codador A): S10.2 + S10-B1**, base `3151150`, 16 commits (`0370b8c` … `d4f5de3`, S10-B1 `0c3b65f`): corpus de 85 programas,
+  **22 → 79 aceitos** (Eglantine e Lichii: 68). Sobraram dois motivos fora do tradutor: ISBERD de task/mesh (1 programa) e o cancelamento
+  de barreira (5; prova de reconvergência vs no-op das referências). Relato **S10.3** em `native-shader-gaps.md`, evidência em
+  `history/coder-s10-2-validation.md`, uma linha no validation-log. `ir_suite.sh` caso a caso contra a base: 312 → 344 casos, nenhum da base
+  mudou. Mutações por asserção. S10-B1: escala de resolução preserva o centroid, shuffle + centroid recusa com exceção explícita.
+- **Próximo passo:** revisão (localizada por família) e **um lote Windows**: build MSVC, `tests.exe "[native-shader]"`, Ocarina em Kokiri Forest
+  com a contagem de recusas por motivo, FE/Bananza/Pokopia abrindo, pipelines centroid no Vulkan. Nenhuma cena foi vista; aceitar ≠ traduzir certo.
+  Pontos para o revisor: o TEX geral só vale com offsets ou 3D LL (restrito de propósito); uma asserção do gather mudou (declarado);
+  S10-B1 ficou como último commit por conflito de arquivo de teste, não por dependência.
 
 - **Entrega atual: delta 7.9-C1/C2**, conforme `gpu-contract-inventory.md` **7.9.5**, sobre `4222af7`:
   implementação/harness `398ccca`; relato **7.9.6**. Limite nativo desconta a página de cache nos dois lados;
