@@ -1150,6 +1150,18 @@ implementação (porta `IGeneralService`, cmd_buf `…0x49434653`). Não analisa
 
 
 
+### O0.17 Rodada em `fc6d5b8` (lote completo; usuário, 2026-11-09; `20261109-170923_Main_base_fc6d5b8`)
+
+Verificado no log: Release, `EDEN_BACK_THREAD_STATS=1`, NVIDIA 610.88. O jogo carrega o cache de pipelines em disco ("Pipeline cache read
+905 entries", 9,66 s) e o log **termina em 9,67 s** no meio de avisos `Storage buffer failed to track` da compilação, sem `Critical`, sem
+linha `[Policy]` e sem CSV de quadros: o processo terminou abruptamente. Mesmo padrão de O0.14.1 (queda durante a compilação do começo,
+com cache em disco). Novo neste lote e passível de mudar a compilação: S11 (HMMA compacto, padrão), S10.x, S12, 7.9; o 7.5 cria o pass de
+redução de queries ao iniciar o rasterizador.
+
+**Hipóteses (não verificadas):** (a) o driver cai num SPIR-V novo do lote ao recompilar o cache (por exemplo, o HMMA compacto, que nunca
+rodou num jogo); (b) a queda de O0.14.1/O0.15.2 continua e só aparece mais cedo com o cache populado. **Para separar:** o minidump desta
+queda (se o Windows gerou), uma partida sem o cache em disco, e o log com `Shader:Debug` dos últimos programas. O `main` espera.
+
 ## O1.7 Parecer do diff O1.5 sobre `8afad4f` (revisor, 2026-11-09)
 
 **b30b187 aprovado por leitura, sem [B].** CommitRegion recebe intervalo [1,2),
