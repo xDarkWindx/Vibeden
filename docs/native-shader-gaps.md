@@ -1324,3 +1324,24 @@ duas saídas; mutação que reverta a correção e derrube o caso de alias.
 
 **Não fazer:** mexer em LDC.IS e TEX.B (aprovados) nem na concessão (CSMTEST vivo = falso continua hipótese declarada).
 **Parar** com o relato S12.4 aqui e a linha no `validation-log.md`.
+
+### S12.4 Relato: delta do S12-B1 (codador, 2026-11-09; `b3eafa0`, base `5a1511c`)
+
+- **Forma escolhida: reordenar, não recusar.** O PSETP que escreve o predicado da guarda da instrução sai por último (a guarda vista pelo
+  Maxwell é `(predicate >> 16) & 7`, o que também cobre a guarda uniforme levada por P6); saída repetida emite um PSETP só. Com a guarda
+  passando, as duas saídas valem falso; com ela falhando, nada é escrito. A forma antiga (guarda no primeiro) continua aceita, agora correta.
+  `lower_to_maxwell.h`, bloco `case 0x80d`.
+- **Os dumps do Kirby não mudam:** os dois programas usam guarda `PT` (índice 7, nunca igual a uma saída viva) e as saídas dos casos
+  antigos saem na mesma ordem; o 2/2 do S12.1 não foi alterado (os casos antigos do CSMTEST passam; não refiz o `native-lowering-diff`, sem dump nesta sessão).
+- **Caso novo** (`Native CSMTEST writes both outputs even when one of them is its own guard`, 1 caso): executa as instruções
+  Maxwell lowered **com as guardas** (`ExecutePredicatedScalarNative`): guarda P0/P1/P3, polaridade normal e negada, valor da guarda
+  verdadeiro e falso, quatro formas (nenhuma saída é a guarda, a primeira, a segunda, as duas). A forma do parecer (guarda = primeira saída, outra saída viva,
+  guarda verdadeira) está entre elas. O filtro `Native CSMTEST*`: **3 casos / 2280 asserções**, passam. O caso novo cai quando a correção é desfeita
+  (mutação abaixo); não rodei o código sem a correção de outra forma.
+- **Mutações** (`s12_mutants.py csmtest`, só por asserção): controle sem mutação 0/3; `csm-not-lowered` 3/3; **`csm-guard-write-not-last`
+  (nova, desfaz a ordem) 1/3 — o caso novo**; `csm-second-output-dropped` (agora sobre o laço novo) 2/3. A bateria completa dos outros
+  grupos do S12.1 não foi repetida (nenhum toca esse código).
+- **Regressão:** `ir_suite.sh` caso a caso, base `5a1511c` × final, o arquivo inteiro: **353 → 354** casos (o novo), **nenhum caso da base
+  mudou**, os mesmos **6** não verdes (5 SIGSEGV + ballot 134).
+- **msvc-check** (`run.sh 5a1511c`, depois do commit do MSVC-B1): `2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+- **Não rodei:** MSVC, Vulkan, GPU, jogo, sanitizers. A concessão do CSMTEST (vivo = falso) segue hipótese declarada.

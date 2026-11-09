@@ -11,14 +11,12 @@ as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t
 
 ## 1. Estado
 
-- **Entrega mais recente: O1.5** (`b30b187` sobre `a536b23`): `address_arbiter_kernel.cpp` compila (escrita por `CommitRegion` + `GetUnchecked`), msvc-check 0 achados; relato **O1.6** em `ocarina-plan.md`. Mutação do K1 por execução impossível na nuvem (caso `[.]` com `Core::System`): fica para o `tests.exe` do Windows. Nada em curso.
+- **Entregas à espera de parecer:** S12-B1 (`b3eafa0`, relato `native-shader-gaps.md` S12.4) e MSVC-B1 (`94cae04`, `tools/msvc-check/README.md`
+  "MSVC-B1 closure"), ambos sobre `5a1511c`; O1.5 (`b30b187`, relato `ocarina-plan.md` O1.6: teste do K1 compila, mutação por execução só no Windows).
+  **Concessão declarada:** CSMTEST com destino vivo vale falso (hipótese). `msvc-check` agora sai com 3 se o clang falhar (não é "0 achados").
 
-- **Entrega atual: S12 (LDC.IS, CSMTEST, TEX.B 2D com referência)**, `7b5c176`, `d8af647`, `2711c32` sobre `e6c8e05`; relato **S12.1** em
-  `native-shader-gaps.md`. Mutações 6/6, `ir_suite.sh` caso a caso sem troca de estado, `msvc-check` limpo. **Concessão declarada:** CSMTEST com
-  destino vivo vale falso (hipótese, uma condição). Falta o parecer e o Windows. Fora: barreira `0x942` e ISBERD.
-
-- **Última entrega:** S10-B1 `91e8ebc`, S11 `0456721`, S10-B2 `1f9c7fe`, S10-B3 `c626385` (relatos `native-shader-gaps.md`
-  S10.5 e S11.1). **Aprovada** no parecer `59de435` (S10.6, S11.2), sem [B]. Falta o Windows (fim do S11.1).
+- **Última entrega aprovada:** S10-B1 `91e8ebc`, S11 `0456721`, S10-B2 `1f9c7fe`, S10-B3 `c626385` (relatos `native-shader-gaps.md`
+  S10.5 e S11.1; parecer `59de435`). Falta o Windows (fim do S11.1).
 - **Nada em curso.** O próximo pedido vem do planejador.
 - **Outras entregas aprovadas que esperam o Windows:** S10.1 a S10.3, 7.9.3 e 7.9.6, G1.1 (`bc26ca3`), O1g (O1g.1), K1, A3/A4,
   O1c, S3/S4/S5, S9 famílias 1–3. Sem parecer: S6 (`bffb524`, S6.1). O O1h (`94c92ed`, `96185b7`) vai ser removido
