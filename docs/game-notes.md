@@ -63,3 +63,27 @@ troque ou remova um sink de buffer circular.
 - Teste: sink circular com as primeiras palavras do estado diferentes de zero; trocar o tipo pelo caminho de `UpdateSinks` (ou chamar
   `CleanUp`) não acessa memória nem libera nada; mutação que volte a leitura de `DeviceState` derruba (sob ASan, se o caso só falhar assim).
 - Fora: o resto do renderer de áudio. **Windows:** Mario Tennis Fever passa do ponto da queda; FE/Bananza com áudio normal.
+
+### G1.2 Relato: `CircularBufferSinkInfo::CleanUp` (codador, 2026-11-09; `ff17399`, base `39f16bb`)
+
+- **Mudança** (`circular_buffer_sink_info.cpp`): o `CleanUp` só zera `parameter` e põe `type = Invalid`; saiu a leitura como `DeviceState`.
+- **`address_info` não precisa ser solto** (verificado): `AddressInfo` guarda um `MemoryPoolInfo*` sem contagem de referência
+  (`address_info.h:121-126,134-139`); `TryAttachBuffer`/`FillDspAddr` só preenchem o ponteiro (`pool_mapper.cpp:49-106`) e `PoolMapper::Unmap(cpu,size)`
+  é um no-op (`:148-152`). O `construct_at` que segue o `CleanUp` em `UpdateSinks` refaz o objeto inteiro (`state.fill(0)`, `Setup(0,0)`).
+- **Outros `CleanUp`/`construct_at` (`info_updater.cpp:470-500`): sem defeito demonstrado, nada mudado.** `DeviceSinkInfo::CleanUp` lê o
+  `DeviceState` do próprio tipo e libera o upsampler (`device_sink_info.cpp:15-25`); `SinkInfoBase::CleanUp` só troca o tipo
+  (`sink_info_base.cpp:10-12`); as três classes cabem em `sizeof(SinkInfoBase)` (`static_assert`) e o `construct_at` sem destrutor é inofensivo
+  porque nenhuma tem membro com destrutor não trivial.
+- **Observação, não alterada:** em `UpdateSinks` os spans `in_params`/`out_params` são criados com `memory_pool_count` e não com `sink_count`
+  (`info_updater.cpp:466-469`); só é problema se o jogo mandar mais sinks que pools (o span é indexado por `i < sink_count`, sem checagem).
+  Sem evidência de ocorrência; fica para o planejador decidir.
+- **Teste:** `src/tests/core/audio_sink_cleanup.cpp` (`[audio-sink]`, 5 casos/62 asserções): estado circular sujo com um "ponteiro de upsampler" vivo
+  na primeira palavra (nada é liberado, parâmetros zerados), o valor da pilha do dump (`0xb4000005c40`-like), controle do sink de dispositivo (ainda
+  libera), sequência de `UpdateSinks` circular→dispositivo→circular→inválido, base inerte. Registrado em `src/tests/CMakeLists.txt`.
+  `tools/audio-sink-harness/run.sh` compila o teste com os fontes reais dos sinks e do `UpsamplerManager`, `-O2` e ASan+UBSan, ordem declarada e
+  aleatória (sementes 11, 12): 6 rodadas, 62 asserções cada, saída 0.
+- **Mutação:** `mutants.sh` restaura o `CleanUp` antigo: controle sem mutação passa; o mutante derruba 2/2 casos (um por asserção
+  `decoy->enabled` em `-O2`, outro por SIGSEGV), sem precisar de ASan.
+- **Não rodou:** `circular_buffer_sink_info.cpp` e o `tests.exe` no MSVC/Windows; `pool_mapper.cpp`/`info_updater.cpp` não compilam na nuvem (fmt 9) e
+  `UpdateSinks` não é chamado de fato (a sequência é reproduzida no teste); sem jogo. **Windows:** Mario Tennis Fever passa do ponto da queda;
+  FE/Bananza com áudio normal; `tests.exe "[audio-sink]"`.
