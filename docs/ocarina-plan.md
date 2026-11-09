@@ -272,8 +272,6 @@ obter o SPIR-V desses programas.
   vetor inteiro e extrair o componente; para builtin, recusar com motivo. Teste: o caso de `native-interpolation-harness`
   passa a conferir que não há `InterpolateAtCentroid` com ponteiro de componente.
 
-## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
-
 ### O0.18.1 Conferência e pedido do experimento (planejador, 2026-11-09)
 
 **Conferido (verificado por leitura):** `emit_spirv_context_get_set.cpp:311-317` (lambda `load`) e `:347-355`: com `AttributeSample::Centroid`
@@ -294,6 +292,8 @@ Relato curto aqui em O0.18.2 (no `dev`, só o doc): hashes do `tempo`, e o rotei
 guardando uma cópia); `run -Profile base -Tree Pai` até a cena 3D e o save. Se não cair: a causa é o builtin (o conserto vai com desenho
 curto: posição centroid sem `InterpolateAt*`, genéricos com a decoração `Centroid` ou o vetor inteiro). Se cair: repetir com o braço G;
 se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica retirado e o caminho volta ao dump (`key.unique_hashes`).
+
+## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
 ### O1.2 Desenho fechado do K1 (planejador, 2026-11-08, árvore `22f653a`)
 
