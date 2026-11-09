@@ -37,3 +37,9 @@ não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira
 - Último registro em 24,37 s (`MapPhysicalMemory`), depois nada: mesma parada sem mensagem da rodada 2, mais cedo no relógio (20 s contra 65 s,
   só porque a carga foi mais rápida). Sem acessos nulos de novo.
 - Falta o `.dmp` para saber se a queda é no driver (como no Ocarina) ou no núcleo.
+
+**Dump da rodada 3 (`vibeden.exe.30248.dmp`, lido sem símbolos).** Verificado: `EXCEPTION_ACCESS_VIOLATION` **dentro do `vibeden.exe`**
+(`+0x1775cf9`), leitura do endereço `0xb4000005c40` (fora de qualquer faixa válida; parece um ponteiro montado de dois valores de 32 bits,
+hipótese). **Não é no driver da NVIDIA**: é outra queda, diferente da do Ocarina, e o S11 não deve resolvê-la. Endereços de retorno na pilha
+incluem `+0x1763c26`, `+0x1775d28`, `+0x61d720`, `+0x27e7a28`, `+0x23b2ea5` e uma cadeia em `+0x36c2cf8…+0x3776a94`. Precisa da pilha
+simbolizada (PDB de `symbols\Main` da build `b7453ec`).
