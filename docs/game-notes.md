@@ -310,3 +310,24 @@ Contagens e resultados são os de V1.1, coerentes com a linha do validation-log.
 parser/formatter, não a seleção dos logs no Configure, por isso não encerram B1. O cpp do serviço
 continua sem compilação na nuvem conforme o relato; MSVC e os gates de vídeo/jogos de V1.1 seguem
 pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git diff --check` limpo.
+
+### C1.3 Relato: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 (codador, 2026-11-09; `0ab4ef4`, base `1d04588`)
+
+- **Mudança:** 12 entradas em `decoder/a64.inc` (opc `100` a `111`, formas B, H e `1z`), `bool sz` nas quatro declarações W/X de `impl.h` (D1) e os 12
+  visitors em `load_store_exclusive.cpp`, sobre o `AtomicRegisterOperationImpl` (quatro valores novos). A vista com sinal de B/H parte do dado de 8/16 bits
+  (`raw_observed`, `raw_operand`; D2); `Rt` e as formas sem sinal usam os valores estendidos com zero de antes; a escrita é truncada à largura. LDADD, LDCLR, LDEOR,
+  LDSET, SWP, CAS, o monitor exclusivo e o ORDERED não foram tocados.
+- **Os testes do Dynarmic RODARAM na nuvem.** Um CMake próprio (fora do repositório: `add_subdirectory` de `src/dynarmic` com `DYNARMIC_TESTS=OFF`, xbyak 7.22 clonado e instalado
+  em `/tmp`, `fmt` 10 só de cabeçalhos, `common` reduzido a include, `--unresolved-symbols=ignore-all`) compila o JIT x64 real e `tests/A64/lse.cpp`. Todos os casos LSE (D3):
+  **17 casos / 121327 asserções, passam** (os 16 antigos, 5167 asserções, passavam com a mudança). O harness é sequencial: não prova aquisição/liberação, que vem do ORDERED existente.
+- **Caso novo** (`A64: LDSMAX/LDSMIN/LDUMAX/LDUMIN (B, H, W, X) against an independent reference`, 116160 asserções): família × largura × A/R (matriz completa) × Rs/Rt distinto,
+  Rs=Rt, Rt=XZR × com e sem nova tentativa × dez pares (memória, fonte), cada par nas duas ordens e com o bit de sinal; referência escrita do texto da arquitetura, sem usar o tradutor;
+  bits altos sujos na fonte e no destino, retorno completo (zero-extensão, sem sinal), SP preservado com XZR (e a fonte intacta), bytes vizinhos, NZCV, PC, estado depois da falha e do sucesso;
+  na nova tentativa o dado intermediário é o primeiro candidato que muda o vencedor (quando nenhum muda, porque a fonte decide, a re-leitura ainda é conferida).
+- **Mutações** (aplicadas ao fonte real, recompilando o JIT, restauradas e conferidas; controle depois: 17 casos verdes): **9 derrubadas por asserção**: SMAX sem sinal (480 asserções falham),
+  UMAX com sinal (576), SMAX→MIN (816), UMIN→MAX (816), extensão da **fonte** com zero em SMAX (120) e em SMIN (144), extensão da **leitura** com zero em SMAX (192) e em SMIN (264),
+  **retorno** estendido com sinal (1056). Uma décima, **decodificar LDUMAXB com o padrão de LDUMINB**, falha uma asserção e depois termina em SIGSEGV (rc 139): derrubada, mas não "limpa" pela regra de só asserção.
+- **msvc-check** (`run.sh 1d04588`): `msvc-check: 4 file(s): 0 checked, 0 partial, 4 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)` (o Dynarmic fica fora do include path dele). A
+  verificação de compilação é a do build do JIT acima (gcc, x86-64).
+- **Não rodou:** MSVC/Windows, o backend arm64, o resto da suíte do Dynarmic (só `lse.cpp` foi ligado), jogo. **Windows:** StarFox passa da instrução; FE e Bananza sem mudança.
+
