@@ -18,3 +18,14 @@ não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira
 - **Para a próxima tentativa:** log com a classe certa de SVC (ou `Service:Debug`) para ver a última chamada antes dos nulos; conferir se
   o jogo base está instalado além do update; o Eglantine/Lichii como referência do que o `ro` e os serviços devolvem para jogos de Switch 2.
 - Observação de configuração: o log mostra NAND, SDMC, Save e Load apontando para a pasta antiga `eden-fefw\user` (`settings.cpp:141-145`).
+
+**Rodada 2 (usuário, 2026-11-09; mesma build, log com `Kernel.SVC` em Debug).** O nome certo da classe no filtro é `Kernel.SVC`
+(com ponto; `logging.cpp:63`), não `Kernel_SVC`. Verificado no log:
+- Desta vez **sem** os acessos quase nulos da rodada 1: o jogo foi mais longe (split da GPU iniciado, áudio aberto, threads criadas,
+  ~675 linhas de SVC).
+- As últimas chamadas (65,1–65,34 s) se repetem: `MapPhysicalMemory`, `SetGpuMemoryAttribute` (máscara/atributo 0x20) e um par de pedidos TIPC
+  ao mesmo serviço (handle `0x1d81d2`, comandos 0x75 e 0xe3; o handle veio de uma resposta do gerenciador de serviços às 64,99 s).
+  Depois disso o processo **fecha sem mensagem**: queda. A diferença entre as rodadas (nulos numa, não na outra) sugere dependência de
+  tempo ou de ordem; hipótese.
+- **Próximo:** o `.dmp` desta queda (o `LocalDumps` do Windows está ligado para `vibeden.exe`) e, se possível, o nome do serviço do
+  handle `0x1d81d2` (a linha do `sm:` com `GetServiceHandle` logo antes de 64,99 s).
