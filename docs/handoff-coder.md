@@ -5,11 +5,23 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-09; S6 conferido e S10 famílias 1/2 entregues sobre `f313866`, branch `dev`; `tempo` intocado.
+- Papel: codador. Atualizado em 2026-11-09; delta de contrato 7.9-C1/C2 sobre `4222af7`, branch `dev`; `tempo` intocado.
 
 ## 1. Estado
 
-- **Entrega atual: S6 + S10 famílias 1/2**, base `f313866`: S6 `bffb524` já existia e foi reconferido;
+- **Entrega atual: delta 7.9-C1/C2**, conforme `gpu-contract-inventory.md` **7.9.5**, sobre `4222af7`:
+  implementação/harness `398ccca`; relato **7.9.6**. Limite nativo desconta a página de cache nos dois lados;
+  criação/união validam u64 antes do u32 e recusam união irrepresentável, sem deixar buffers Picked.
+  Contadores distinguem binding, pedidos pós-filtro de download, cópia no PopAsyncBuffers e dispatch nativo registrado.
+- **Próximo passo:** revisão independente só desse delta e do que toca; Windows/build completo e gates/A-B de 7.9.2,
+  conforme 7.9.6. Nuvem: harness extraindo métodos reais com sinks falsos, O2 e ASan+UBSan 5/131 off e 5/130 on
+  × três sementes por build (12 execuções); regressão storage-ranges 4/103; 20/20 mutações por asserção,
+  controles 0/5 e executor 10/10 por grupo. Limites no relato.
+  Header completo do cache e reporter passam em análise sintática; templates reais dos runtimes/link/MSVC/GPU/jogo não
+  validados. Vulkan/OpenGL completos pararam nos cabeçalhos ausentes. Sem mudança no tradutor nem reabertura do restante
+  do 7.9.2. A próxima dupla do S10 continua aguardando a rodada do usuário e seu pedido.
+
+- **Entrega anterior: S6 + S10 famílias 1/2**, base `f313866`: S6 `bffb524` já existia e foi reconferido;
   IPA `6b10273`, SGXT/0x81a `2984bc2`, relato `fc0613f`. Medido no novo `dump ocarina.zip`: **4 → 4 → 22/85**
   aceitos (referência 68/85), sem regressão nos casos antigos; os mesmos cinco SIGSEGV do harness parcial não contam
   como verdes. Mutações novas/reexecutadas **1 + 11 + 7**, todas por asserção. Evidência e limites em
@@ -220,7 +232,8 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 2. Como trabalhar
 
-- Para continuar S10: `AGENTS.md`, este handoff, `native-shader-gaps.md` **S10/S10.1** e
+- Para continuar o delta atual: `AGENTS.md`, este handoff e `gpu-contract-inventory.md` **7.9.5/7.9.6**.
+- Para o S10 anterior: `AGENTS.md`, este handoff, `native-shader-gaps.md` **S10/S10.1** e
   `history/coder-s10-validation.md`; aguardar o log/imagem do Windows antes da próxima dupla de famílias.
 - A rota NI anterior continua aguardando fechamento atualizado de `gpu-produced-data-plan.md` 13.14;
   não implementar 13.1–13.10/13.13 pelo rascunho.
