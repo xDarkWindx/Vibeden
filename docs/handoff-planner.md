@@ -8,7 +8,9 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` mais a consolidação dos docs dest
   mostraram que o build compila.
 - Próximo passo (2026-11-09, rodada 3): dois achados que bloqueiam o `main`: (1) regressão do FE pelo 7.9 (`gpu-contract-inventory.md`
   7.9.8): **desenho entregue em 7.9.9** (D1: contabilidade de faixa proporcional à atividade; D2: alcance escrito provado no IR; chaves
-  de medida que separam leitura de escrita), falta a revisão e depois o pedido ao codador; (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
+  de medida que separam leitura de escrita; F6/F7 com o perfil por thread: varredura do `WordManager` 26,6% e `memset` 14,5% da trás,
+  D1 item 2 vai primeiro e D1 sozinho pode não cumprir o aceite), falta a revisão e depois o pedido ao codador; do usuário, sem
+  build: a vista de chamadores da mesma captura (7.9.9, "Do perfil"); (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
   emulação depois do save (O0.18.3), falta o dump do processo travado · quem: planejador e usuário.
 - Depois, em ordem: resto do lote, que não depende do Ocarina; decidir S10-D e S11-D (seção 6); abrir os pedidos VIC-B1 a
   VIC-B8; desenho do fim de stream (`video-plan.md` 3, passo 2), depois da rodada do Bananza no tutorial.

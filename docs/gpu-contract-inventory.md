@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aberto`: regressão medida no FE (metade do desempenho, 7.9.8); pede desenho | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aberto`: regressão medida no FE (metade do desempenho, 7.9.8); desenho do conserto em 7.9.9, espera revisão | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.9 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1373,7 +1373,7 @@ commits; a atribuição ao 7.9 vem do trecho e da linha `Native storage bindings
 Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRange` em `SynchronizeBuffer`, `memset`, `RtlBackoff`,
 `CollectOne`). As partidas com o perfil `play` não geram FrameStats; ficam sem número.
 
-#### 7.9.9 Desenho: alcance provado pelo programa, custo pela atividade (planejador, 2026-11-09; classe contrato; espera revisão)
+#### 7.9.9 Desenho: alcance provado pelo programa, custo pela atividade (planejador, 2026-11-09; classe contrato; espera revisão; F6 e F7 acrescentados no mesmo dia, antes da revisão)
 
 **Releitura do zip `vibeden-logs-20261109-185452` (`Main_base_dd4242c`, FE) e das três capturas do perfil. Corrige 7.9.8 em dois pontos.**
 
@@ -1404,6 +1404,29 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
 - **F5 (defeito, a conferir):** `buffer downloads queued` marca ~4,4 · 10¹² MiB/s, perto de 2⁶⁴ B por janela: alguma parcela `end - start`
   de `QueueDownload` (`buffer_cache_base.h:594-599`) sai negativa. O mesmo par alimenta `uncommitted_gpu_modified_ranges.Add`. Item
   localizado próprio, com teste; o contador não serve de evidência até lá.
+- **F6 (medido, uma captura; complemento de 2026-11-09 com as capturas do perfil filtradas por thread; corrige F2).** Perfil do Visual
+  Studio do usuário no `dd4242c`, 11,2 s, ~27,5 mil amostras; partida sem `EDEN_BACK_THREAD_STATS` segundo o registro de 7.9.8. A
+  thread #19036 tem 28,8% das amostras (~7,9 mil, ~83% de um núcleo na parte ativa) e **todas** as de `ForEachModifiedRange` (1691 e
+  2101 nas duas vistas): é a thread de trás. Dentro dela:
+  - `ForEachModifiedRange` vindo de `SynchronizeBuffer`: **26,6%** inclusivo (2101), dos quais 21,4% no corpo por palavra (1691; 1406
+    de CPU própria) e 3,6% em `CollectChangedRanges` (283), chamado para cada palavra mesmo sem nada a mudar (`word_manager.h:173-175`);
+  - `memset_repstos`: **14,5%** (1143 das 1162 do processo). Hipótese: é o `std::fill` do miolo em `UsageTracker::Track`
+    (`usage_tracker.h:74-75`); a captura não mostra quem chama;
+  - `MemoryManager::GpuToCpuAddress`: 2,8% (220), sem chamador na captura; não atribuído;
+  - categorias: 93,1% runtime, 6,9% kernel.
+  As duas estruturas de D1 somam **~41% da CPU da trás**, e a ordem é a inversa da que o microbench de F2 dava: a varredura pesa
+  1,8 vez o `memset`. **Retirado de F2:** "a varredura simples 0,04 / 0,17 / 0,6 a 0,9 µs" não representa o caminho real. Medido de novo
+  na nuvem pelo caminho de produção (`MemoryTrackerBase::ForEachUploadRange` sobre faixa limpa, cabeçalhos reais, g++ -O2, 20 mil
+  chamadas, duas rodadas, uma máquina): **0,21 / 1,0 / 7,4 a 7,8 µs** a 8 / 34 / 270 MiB, ~7 ns por palavra de 256 KiB; `Track` sem
+  acerto na memória recente, no mesmo programa: 0,12 / 1,9 / 15 a 16 µs. A razão do perfil (memset ≈ 0,54 da varredura) diz que parte
+  dos `Track` acerta a memória recente ou é pequena (hipótese).
+- **F7 (medido, mesma captura; fecha F3 em parte).** No processo inteiro, as cinco funções com mais CPU própria são o corpo da
+  varredura (5,1%), `memset` (4,1%), `RtlBackoff` (2,3% própria, 2,6% total), `CollectOne` do gerenciador de memória suja (1,5% / 2,0%)
+  e `ForEachModifiedRange` (1,4%). A lambda de `HandleRasterizerWrite`, que com stats tinha 28,8% de CPU própria (7.9.8), não aparece:
+  está abaixo de 1,4%. **A maior parte daqueles 28,8% era o bloco do diagnóstico** (grau: medido por duas capturas de partidas
+  diferentes, sem a árvore de chamadas). O custo de W que sobra visível nas threads do jogo é `RtlBackoff` + `CollectOne`, ~4,6% das
+  amostras do processo (a thread #40356, a segunda mais ocupada, tem 13,6%; a divisão por thread não está na captura). Categorias do
+  processo: 44,9% runtime, 42,1% "outro" (hipótese: código do JIT, sem módulo), 12,1% kernel.
 
 **Conclusão que orienta o desenho.** São dois problemas com remédios diferentes:
 - **R, leitura:** o alcance largo é correto e não precisa encolher. O custo vem de três estruturas que cobram pelo tamanho da faixa.
@@ -1416,18 +1439,26 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
 1. `UsageTracker` em dois níveis: um bit de resumo por palavra "inteira usada". `Track` grava máscara só nas duas palavras de borda e
    liga bits de resumo no miolo (250 MiB: 16 palavras de resumo no lugar de 64 mil); `IsUsed` consulta o resumo antes do miolo;
    `Reset` limpa os dois níveis pela mesma janela suja. A memória das 16 faixas recentes fica.
+   **Ordem (de F6):** o item 2 é a peça maior e vai primeiro; o item 1 continua necessário.
 2. `WordManager`: máscara de 16 bits por gerenciador (16 palavras de 256 KiB, `memory_tracker_base.h:26-32`), bit ligado se
    `cpu | untracked` da palavra não é zero, mantida em todo ponto que escreve essas palavras. `ForEachModifiedRange(CPU, clear)` pula
    palavra com bit desligado: nela a limpeza já é no-op e não há faixa a emitir. Gerenciador com máscara zero sai em O(1), sem o
    `std::vector` por chamada.
 3. `MarkRegionAsGpuModified` repetido sobre faixa já marcada: mesma técnica ("palavra inteira marcada"), **só se** o braço de medida
    mostrar que pesa (2 mil/s × 136 palavras hoje).
+   Conferido por leitura (F6): com `cpu` e `untracked` da palavra em zero, o corpo de `ForEachModifiedRange(CPU, clear)` não muda
+   estado nem emite faixa (`word_manager.h:171-180`; `CollectChangedRanges` com `current_bits` zero não acrescenta nada, `:269-275`).
+   270 MiB limpos passam de 1080 palavras para 68 gerenciadores com saída em O(1). O `std::vector` vazio não aloca e não é o custo;
+   o custo é o corpo por palavra (1406 amostras próprias).
 - **Prova de exatidão:** teste diferencial contra a implementação plana (sequências aleatórias de `Track`/`IsUsed`/`Reset` e de
   marcar/limpar/varrer, com sementes fixas) em `usage-tracker-bench` e `list-diag-harness`, que já compilam essas estruturas.
   Mutações: não ligar o resumo na borda; não limpar o resumo no `Reset`; não religar o bit quando `untracked` volta; pular palavra
   com `untracked` ligado e `cpu` desligado.
 - **Efeito esperado (hipótese, de F2):** `stage buffers` volta ao intercepto (~1,6%), o lock da trás é segurado menos tempo e a espera
-  do `OnCPUWrite` cai junto. Custo com tudo desligado: uma palavra de resumo a mais por operação de faixa.
+  do `OnCPUWrite` cai junto. **Teto pelo perfil (F6, hipótese):** tirar os ~41% inteiros leva o tempo de CPU da trás por draw a ~0,59
+  do atual; partindo dos 20 a 27 µs do A/B, isso é 12 a 16 µs, acima dos 10,8 µs do pai. D1 sozinho pode não cumprir o aceite: o
+  resto está em W, em `GpuToCpuAddress` e no que não entrou nas cinco primeiras. Os braços (a), (b) e (c) abaixo decidem; o
+  número não muda a ordem. Custo com tudo desligado: uma palavra de resumo a mais por operação de faixa.
 - **O que não resolve:** o buffer do host cresce até o pool (memória) e toda página do pool fica rastreada. No FE as escritas da CPU
   fora do caminho segurado são ~900/s, então o rastreamento em si não aparece; a memória do cache de buffers continua por medir.
 
@@ -1455,6 +1486,10 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
 `EDEN_BACK_THREAD_STATS=1`: (a) sem chave; (b) leitura a 8 MiB; (c) escrita a 8 MiB. (a) contra (b) mede o que sobrou de R depois de D1;
 (a) contra (c) mede W, com as seguradas/s de cada braço. Um perfil do Visual Studio **sem** `EDEN_BACK_THREAD_STATS` fecha F3.
 Acrescentar ao relatório a contagem de bindings nativos escritos e lidos, separados (fecha a hipótese de F1).
+**Do perfil (F6, F7), sem build novo:** a mesma captura aberta em "Abrir detalhes", vista de chamadores, para `memset_repstos`,
+`GpuToCpuAddress` e `RtlBackoff`, e a lista de funções da thread do jogo mais ocupada. Fecha as três atribuições que hoje são hipótese
+(o `memset` é o `Track`; de onde vem o `GpuToCpuAddress`; qual lock gira no `RtlBackoff`). A captura de F6/F7 é de uma partida sem
+stats: os números dela não se comparam com as porcentagens dos relatórios de `EDEN_BACK_THREAD_STATS`.
 
 **Fora deste desenho, com destino:** limitar o passeio contíguo à registração do jogo (F4) resolve a coalescência declarada em 7.9.2
 e o crescimento do buffer do host entre pools; pede um mapa de intervalos próprio no SVC (os blocos do kernel fundem vizinhos) e
