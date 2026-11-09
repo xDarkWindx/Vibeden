@@ -1169,3 +1169,24 @@ pode usar WorkOutcomes existente, mas não substitui downloads. Relatos de módu
 conferidos, não reexecutados. Sem pacotes, harness completo, mutantes/sanitizers, MSVC/Vulkan/GL,
 jogo/A-B. Só docs alterados; gates Windows anteriores mantidos. Retorno apenas dos três [B] e
 dos caminhos que os deltas tocarem.
+
+
+## 21. S10.2/S10.3 e deltas S10-B1/7.9-C1/C2 (2026-11-09, árvore `114be4a`)
+
+Parecer completo em `native-shader-gaps.md` **S10.4**, 16 commits de código até `0c3b65f`, relato
+`6363d85`; cache `398ccca` em `gpu-contract-inventory.md` **7.9.7**. Três [B] juntos: S10-B2,
+TEX não escalar usa a divisão de fontes 4+1 onde NAK dispõe coordenadas e metadados em 3+2;
+S10-B3, H_AND aplica acumulador antes do horizontal e nega depois, com oráculo que repete a ordem;
+S10-B1 continua por recusa indevida de Default na segunda SHFL da mesma leitura marcada.
+**7.9-C1/C2 encerrados no delta**, sem [B] novo. Parada por escopo de ISBERD task/mesh e barreiras
+aceita, sem liberar o no-op das referências nem provar impossibilidade de ampliar a prova no lowering.
+
+Conferência independente contra Mesa NAK `06751eb48c6e9cd361721663f79886b4a5825a00`, Eglantine
+`78743f3` e consumidores reais. GCC 14.2/C++20/O2 com lowering real: TEX capturado lê LOD R19 e offsets
+R20, em lugar de R20/R21 da disposição não escalar; H_AND/AND/P1 aceita. Python booleana: 10/24
+combinações H_AND divergem; trace estrutural: 0 -> 0xDEADBEEF -> exceção na segunda SHFL Default.
+Helpers reais do cache: oito fits perto de 4 GiB e duas recusas antigas. Nenhum passe IR/GPU executado.
+[D]: domínio de offsets gather (slots s8 contra extração s6), três anchors de compare HSETP2 ausentes
+no runner final, escopo da contagem/limites Windows e do critério 2. O0.14 é pré-S10.2, não prova causa
+da queda nem orçamento de 7.9. Sem repetir corpus/harnesses completos/mutantes/sanitizers, sem instalar
+pacotes, sem MSVC/Vulkan/GL/jogo/A-B; relatos não são medições próprias. Só docs, diff check limpo.

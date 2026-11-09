@@ -961,6 +961,119 @@ Kokiri Forest com a contagem de recusas por motivo (esperado: só ISBERD e barre
 abrindo; conferir os pipelines centroid no Vulkan (S10.1) e que a escala de resolução não derruba um shader com FragCoord centroid
 (nova exceção explícita só no caminho de shuffle).
 
+### S10.4 Parecer do revisor sobre `114be4a` (2026-11-09)
+
+**S10.2/S10.3: ajustar dois [B] novos; S10-B1 continua aberto no delta `0c3b65f`. Todos juntos abaixo.**
+Lidos os 16 commits de código de `0370b8c` a `0c3b65f`, relato `6363d85`, S10.2/S10.3 e
+`history/coder-s10-2-validation.md`. Nenhum código de produção alterado pelo revisor.
+
+**Referência independente para conferir as suposições de ISA:** Mesa NAK, commit
+[`06751eb48c6e9cd361721663f79886b4a5825a00`](https://gitlab.freedesktop.org/mesa/mesa/-/tree/06751eb48c6e9cd361721663f79886b4a5825a00/src/nouveau/compiler).
+Consultados `nak/sm70_encode.rs`, `nak/ir.rs` e `nak_nir_lower_tex.c`, com as versões de main comparadas
+às versões fixadas nesse SHA nos três arquivos. Trata-se de código de encoder/semântica independente,
+não execução do hardware nem uma captura de imagem. Referência de escopo Eglantine `78743f3`, somente leitura.
+
+- **[B] S10-B2 — o TEX geral não segue a disposição não escalar que atribui ao NAK.**
+  `lower_to_maxwell.h:2688-2722` junta coordenadas/LOD/offsets numa lista e escolhe Ra com quatro
+  valores quando o total passa de quatro, inclusive com bit 60 **clear**. No NAK,
+  `nak_nir_lower_tex.c:353-378` põe coordenadas (e array, quando existe) em src0/Ra e
+  LOD/offsets/referência em src1/Rb. `try_scalarize_tex`, `:147-185`, só rebalanceia os vetores quando
+  src1 está vazio e marca o resultado como escalar; não transforma o caso não escalar 3+2 em 4+1.
+  `sm70_encode.rs:2928` codifica a distinção no bit 60. Para a própria palavra capturada
+  `10047b60 40800814 019e11ff`, bit 60=0, Ra=R16, Rb=R20: LOD vem de **R20**, offsets de **R21**
+  nessa disposição. Sonda O2 no lowering real confirma que a entrega usa **R19** e **R20**.
+  São fontes diferentes, não mudança de nome de um temporário. O teste
+  `native_shader.cpp:11707-11748` fixa a mesma suposição 4+1; a mutação detecta afastamento dessa
+  suposição, não sua fidelidade à entrada nativa. As restrições de total/bit 60 não constituem prova
+  da forma aceita. **Para encerrar:** distinguir os layouts por evidência independente e preservar
+  cada operando, ou recusar os que não se conseguem representar/provar. Conferir o 3D LL com offsets
+  e os demais caminhos aceitos pelo mesmo fallback; usar valores distintos também em Ra+3, Rb e Rb+1,
+  com teste sensível a LOD/offsets trocados. O 3D LL escalar 2+2 sem offsets é um controle distinto;
+  não deve ser rejeitado só para acomodar o caso não escalar. Não exige uma implementação específica.
+- **[B] S10-B3 — H_AND combina o acumulador na ordem errada, e o teste repete essa ordem.**
+  O novo imediato `0x434` aceita H_AND e acumulador/combinação arbitrários
+  (`lower_to_maxwell.h:658-669`). Os campos batem com `sm70_encode.rs:1476-1484`, mas isso não prova
+  equivalência da operação inteira ao frontend Maxwell. O contrato de `OpHSetP2` no NAK
+  (`ir.rs:3431-3435`) faz o AND horizontal das duas comparações e sua negação **antes** de aplicar o
+  acumulador em cada saída. Aqui `half_floating_point_set_predicate.cpp:55-63` aplica primeiro o
+  acumulador em cada comparação, faz AND dos dois resultados e nega esse resultado já combinado
+  para a segunda saída. Exemplo: compare low=true, high=true, acumulador=false, AND, ambas saídas
+  vivas: NAK exige `(false,false)`; o frontend produz `(false,true)`. XOR também pode mudar a primeira
+  saída. Reprodução booleana: **10/24** combinações divergem com H_AND ligado. A palavra variante
+  `0f007434 30002e66 00b44880` é aceita pelo lowering real, que emite H_AND=1, AND e P1 como entrada.
+  O oráculo novo (`native_shader.cpp:11564-11567`) combina primeiro e nega por último, como a
+  implementação; não protege essa obrigação. **Para encerrar:** garantir a semântica nativa nas formas
+  aceitas, ou manter recusadas as combinações sem equivalência, e corrigir o oráculo a partir de fonte
+  independente. Incluir as duas saídas, AND/OR/XOR, polaridade, H_AND e alias de predicado. Se a solução
+  tocar o frontend comum, conferir também Maxwell legado e a forma nativa em registradores já existente;
+  copiar o bit ou alegar que o defeito comum era anterior não valida a nova forma imediata.
+- **[B] S10-B1 — o delta introduz recusa de Default quando a leitura serve a duas SHFL.** A cópia de
+  localização/vertex em `PatchFragCoord` está correta (`rescaling_pass.cpp:92-96`), mas a guarda nova
+  em `:63` interpreta qualquer flag não zero como localização sem suporte. Na primeira SHFL sobre
+  PositionX/Y Default, `VisitMark` grava `0xDEADBEEF` (`:67`); a segunda SHFL que usa a mesma leitura
+  encontra esse marcador e lança a exceção de centroid. É uma entrada sem sample_mode, inclusive
+  Maxwell legado, com `resolution_info.active`; antes do delta as duas marcações eram permitidas.
+  O caso novo exercita somente uma SHFL. **Para encerrar:** manter a distinção entre localização e
+  marcador durante visitas repetidas, preservar o caso Default compartilhado e continuar a preservar
+  ou recusar explicitamente o centroid sem downgrade. Cobrir duas SHFL sobre o mesmo GetAttribute e
+  duas leituras independentes, além dos controles centroid/Default já entregues. Evidência por leitura
+  e reprodução estrutural da condição; não foi executado o passe IR pelo revisor.
+
+**Outras formas e limites conferidos por leitura:** handle uniforme ARRAY_2D leva layer/x/y e o handle
+uniforme em posições distintas, com limites de fonte/destino; FRND cbuf usa o mecanismo de cbuf existente;
+USHF mantém direção, wrap e palavra, com clamp/wrap compatíveis com `OpShf::fold` do NAK
+(`ir.rs:4503-4547`); RED limita a redução do offset de 24 para 20 bits com sinal e preserva operação/tipo.
+REDUX signed faz a transformação de ordem via bit de sinal nas lanes ativas e no resultado. STG RZ evita
+incrementar RZ por palavra. Os sete opcodes de pressão acrescentados descrevem seus operandos, e o LDG
+mantém as guardas de quartet, alinhamento e par de endereço. LOP3 conserva LUT/fontes e a forma sem PAND
+com acumulador falso para saída de predicado. Não identifiquei outro [B] nessas famílias nesta rodada;
+isso não é prova de todos os programas aceitos nem execução de GPU.
+
+**Restrições relatadas de TEX/HSETP2 (verificado):** o fallback TEX recusa half, dimensão 6, banco secundário,
+operandos no scratch e layouts não escalares de até quatro valores; caminhos especializados anteriores
+também podem recusar antes de chegar nele. Aceita offsets ou 3D LL, não somente as duas palavras reais:
+S10-B2 cobre essa generalização. “LL de array/cubo ficou de fora” refere-se à ampliação desse fallback,
+não à remoção das formas especializadas antigas. HSETP2 imediato continua recusando FTZ, abs/neg de A,
+campos 64-68, swizzles que não sejam 0/2 e o campo GPR de destino; a retirada do aceite FTZ intermediário
+está presente. As doze comparações testadas concordam com a numeração do NAK; a máscara também admite
+F/T/NUM/NaN. Restrições de campos não resolvem S10-B3.
+
+- **[D] S10-D3 — offsets de gather ainda pedem prova de largura.** O novo ramo passa os words de offsets
+  ao TLD4 comum sem conversão (`lower_to_maxwell.h:2149-2154`). O NAK os empacota em slots de 8 bits
+  (`nak_nir_lower_tex.c:295-315`), enquanto `texture_gather.cpp:82-116` extrai 6 bits com sinal por slot.
+  Valores no intervalo de 6 bits coincidem, mas, por exemplo, um byte 0x20 seria +32 em s8 e -32 em s6.
+  Não foi demonstrado nesta rodada se os dois bits altos são semânticos na ISA usada pelo jogo ou se
+  o domínio efetivo os torna redundantes. Os testes novos conferem o registrador dos offsets, não essa
+  fronteira por valor. Não elevar a igualdade dos empacotamentos a fato sem essa conferência independente.
+- **[D] S10-D4 — runner final não reproduz as três mutações de compare antigas.** Conferência textual
+  de todos os anchors de `s10_families_mutants.py`: somente os três de `half-predicate-compare` têm zero
+  ocorrências no header final, após `79c9db6`. Não invalida a execução histórica declarada no commit
+  intermediário, nem é kill: o runner falha fechado. Atualizar os anchors se a receita deve reproduzir
+  o lote final inteiro; explicitar o SHA ao reproduzir as mutações antigas. Não rodei a bateria de novo.
+- **[D] S10-D5 — aceitação e Windows.** 79/85, 66/68, os 13 programas além das referências, 344 casos,
+  338 verdes e seis quedas são números do relato, não nova medição. Não há corpus/dumps nesta sessão
+  para recontar por programa. Os erros de oráculo acima impedem usar o verde como prova de ISA/imagem.
+  O0.14 é sobre **3151150, antes do S10.2**; a queda não demonstra regressão das famílias deste lote.
+  Não atribuir a ela uma causa sem pilha/primeira divergência. Gates MSVC/driver, centroid e imagem nos
+  jogos compartilhados permanecem; esta revisão não libera marco nem afirma correção da cena.
+
+**Critério 2 e o que ficou de fora:** parada de escopo aceita, sem autorizar as aproximações das referências.
+ISBERD task/mesh usa pseudo-op `0xefc0` na referência Eglantine (`:3577-3603`); nossa Stage não tem Task/Mesh
+e o lowering só permite o passe direto geométrico (`:1945-1952`). Nas barreiras, a referência faz
+BSSY/BSYNC/BREAK no-op (`:3497-3502`), enquanto aqui os tokens/prova de caminho fazem parte da reconvergência
+(`:3847-4057`). Não portar o no-op como forma local para alcançar 68/68 está correto. A lista individual
+de 1+5 programas é evidência recebida; não foi reexecutada. Não está provado que toda solução futura
+para os cinco de barreira exija backend novo: ampliar uma prova de caminho pode ficar no lowering,
+mas exige conferir o contrato, e não foi autorizado por esta revisão. F16 TEX/TLD LL/bancos e demais
+ampliações explicitamente deixadas de fora não ganham suporte só porque há um fallback geral.
+
+**Verificação independente:** leitura dos diffs/relatos/código comum e das fontes acima; sonda GCC 14.2/C++20
+O2 com lowering real confirma as fontes do TEX e o aceite/flags de H_AND; reprodução Python booleana e
+estrutural de H_AND e do marcador de escala. Suspeitas declaradas antes dessas sondagens. Não executa
+IR, SPIR-V ou GPU. Sem instalar dependências, repetir corpus, harness completo, mutantes/sanitizers,
+glslang/spirv-val, MSVC/Vulkan/GL, jogo/A-B. `git diff --check` limpo. Deltas 7.9: inventário **7.9.7**.
+Retorno apenas S10-B1/B2/B3 e o que os deltas tocarem, sem reabrir o lote inteiro por rotina.
+
 ## S11. Pedido: forma compacta do HMMA (planejador, 2026-11-09; classe localizada; liberar depois da confirmação do usuário)
 
 **Evidência:** `ocarina-plan.md` O0.15: compute de 8,2 MB (394 mil instruções numa função) gravado antes da queda do driver; a

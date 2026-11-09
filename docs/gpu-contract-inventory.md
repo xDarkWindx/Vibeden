@@ -2508,6 +2508,47 @@ do cache e imagem; guardar `.info`, CSV e `logs -Pack`. Descartar a janela inici
 recorte não prova exatidão de acesso nem resolve a coalescência/item A. O delta C1/C2 segue para revisão independente;
 não declarado aprovado pelo codador.
 
+#### 7.9.7 Parecer do revisor: delta `398ccca` sobre `114be4a` (2026-11-09)
+
+**7.9-C1 e 7.9-C2 encerrados no diff; sem [B] novo.** Conferidos 7.9.5, relato 7.9.6,
+produção, corpos extraídos, fakes, casos e runner/mutações. Não é revalidação do resto de 7.9.
+
+- **C1:** limite nativo desconta o padding das páginas reais de cache; `CreateBuffer`
+  (`buffer_cache.h:1927-1938`) valida a faixa alinhada e a união antes de estreitar/alocar/copiar.
+  União inválida desmarca os buffers Picked e lança erro, preservando os anteriores. Buffers criados
+  continuam <=u32; Offset de uma faixa contida cabe, MarkUsage recebe u64 e os offsets/totais de
+  upload são largos. O ramo NVN de inferência permanece; a proteção compartilhada de criação/união
+  também o beneficia. Sonda O2 dos helpers reais: oito combinações leitura/escrita/desalinhamento
+  perto de 4 GiB cabem sem zerar; as duas formas antigas que arredondavam a 4 GiB são recusadas.
+  O teste entregue extrai criação/união reais e confere rollback, uso do último byte e os dois
+  tipos de união excedente; o revisor não repetiu esse harness completo.
+- **C2:** queued conta depois do filtro de cpu_read_ranges, ou toda a faixa no ramo sem filtro
+  (`buffer_cache_base.h:586-599`); copied conta a interseção efetivamente passada a WriteBlockUnsafe
+  em PopAsyncBuffers (`buffer_cache.h:737-743`). Repetições antes da coalescência e downloads
+  síncronos fora do segundo contador estão declarados nos rótulos/relato. Os contadores têm escopo
+  de todos os buffers, não só SSBO nativo. Dispatches nativos contam somente comandos registrados
+  em Vulkan/GL, direto/indireto, sob portão e com IsNativeMode; não são chunks de worker nem conclusão
+  de GPU. O mesmo bloco Report toma/reset os volumes e o denominador. Desligado, os pontos novos só
+  consultam o portão; não encontrei soma ou consulta de modo nativo fora dele.
+
+**[D] Limites preservados:** a recusa de união é uma falha explícita, não solução para executar essa faixa;
+o caminho de faixa inicial inválida lança std::overflow_error, enquanto o da união traduz para
+Shader::RuntimeError e registra log. Não confundir os dois tipos no relato nem tratar faixa recusada
+como execução exata. O harness compila receitas extraídas com sinks falsos: não instancia o template
+completo, não comprova fences/driver nem uma corrida com CPU. As 12 execuções O2/ASan+UBSan, 20 mutantes,
+controles e 4/103 de regressão são relatos conferidos, não reexecuções desta revisão. Sem suspeita
+concreta que justifique repetir essa bateria. Recorte falso de continuidade, pools/T4 e fold de W
+continuam as deixas anteriores, fora do delta.
+
+**Windows e custo:** O0.14 relata execução de `3151150`, já com C1/C2, contadores e zero recortes;
+o revisor não releu o zip. Zeros de queued/copied nessa rodada não exercitam as cópias e não medem
+o custo da marcação, nem estabelecem a causa da queda ao carregar o save. A/B de 7.9.6 contra
+`c95aa82`, imagem, memória e orçamento permanecem. Nenhum gate novo de jogo foi acrescentado.
+
+**Verificação própria:** leitura mais sonda C++20/GCC 14.2 O2 dos helpers/alinhamento, oito fits e duas
+recusas; sem multi-GiB de alocação, template completo, driver, MSVC/Vulkan/GL, jogo/A-B ou nova execução
+de harness/mutantes/sanitizers. Sem alteração de produção. S10.2/S10-B1 têm parecer separado, S10.4.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
