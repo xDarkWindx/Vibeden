@@ -68,3 +68,38 @@ TEST_CASE("The refusal text carries the name, the first bytes and no raw control
     REQUIRE(hevc.find("video/hevc") != std::string::npos);
     REQUIRE(DescribeVideoCodecBuffer(std::span<const u8>{}).find("head=") != std::string::npos);
 }
+
+TEST_CASE("The Configure failure text names the result, the reason, the initialization and the buffer", "[native-video-name]") {
+    const auto buffer = Bytes("video/hevc", 12);
+    const auto text = FormatConfigureFailure(0xA4u, "name not supported", "AV1 (libgav1)", std::span<const u8>{buffer}, "unused");
+    REQUIRE(text.find("result=0xa4,") != std::string::npos);
+    REQUIRE(text.find("reason: name not supported;") != std::string::npos);
+    REQUIRE(text.find("initialization: AV1 (libgav1);") != std::string::npos);
+    REQUIRE(text.find("name \"video/hevc\", head=766964656f2f68657663") != std::string::npos);
+    REQUIRE(text.find(", 12 bytes") != std::string::npos);
+    REQUIRE(text.find("not read") == std::string::npos);
+}
+
+TEST_CASE("A Configure failure without a buffer says it was not read, and why", "[native-video-name]") {
+    const auto text = FormatConfigureFailure(0x27Au, "not initialized", "none", std::nullopt, "refused before the buffer");
+    REQUIRE(text.find("result=0x27a,") != std::string::npos);
+    REQUIRE(text.find("reason: not initialized;") != std::string::npos);
+    REQUIRE(text.find("initialization: none;") != std::string::npos);
+    REQUIRE(text.find("buffer: not read (refused before the buffer)") != std::string::npos);
+    REQUIRE(text.find("name \"") == std::string::npos);
+    REQUIRE(text.find("bytes") == std::string::npos);
+}
+
+TEST_CASE("The Configure failure result is printed in full hexadecimal", "[native-video-name]") {
+    for (const auto& [value, expected] : {std::pair<u32, const char*>{0, "0x0,"}, {0x10, "0x10,"}, {0x1, "0x1,"},
+                                          {0xFFFFFFFFu, "0xffffffff,"}, {0x80000001u, "0x80000001,"}, {0x20001, "0x20001,"}}) {
+        INFO(expected);
+        REQUIRE(FormatConfigureFailure(value, "r", "i", std::nullopt, "w").find(expected) != std::string::npos);
+    }
+}
+
+TEST_CASE("A Configure failure with an empty buffer still reports the buffer", "[native-video-name]") {
+    const auto text = FormatConfigureFailure(1, "r", "i", std::span<const u8>{}, "w");
+    REQUIRE(text.find("buffer: name \"\"") != std::string::npos);
+    REQUIRE(text.find(", 0 bytes") != std::string::npos);
+}

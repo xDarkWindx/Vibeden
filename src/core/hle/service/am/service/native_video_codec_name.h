@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,6 +60,41 @@ struct ParsedVideoCodecName {
         out += Hex[buffer[i] & 15];
     }
     out += parsed.terminated ? "" : ", no terminator";
+    return out;
+}
+
+/// The Warning every failed Configure (101) logs, built from what the failing branch knew (V1-B1): the result code, the
+/// reason, the initialization the decoder is in, and either the name buffer (name, first bytes, size) or the statement
+/// that it was not read and why. Pure, so the text is tested; Configure keeps one exit point that calls it.
+[[nodiscard]] inline std::string FormatConfigureFailure(u32 result_raw, std::string_view reason,
+                                                        std::string_view initialization,
+                                                        std::optional<std::span<const u8>> buffer,
+                                                        std::string_view buffer_not_read_because) {
+    static constexpr char Hex[] = "0123456789abcdef";
+    std::string out = "native video Configure failed: result=0x";
+    bool started = false;
+    for (int shift = 28; shift >= 0; shift -= 4) {
+        const u32 digit = (result_raw >> shift) & 15;
+        if (digit != 0 || started || shift == 0) {
+            out += Hex[digit];
+            started = true;
+        }
+    }
+    out += ", reason: ";
+    out += reason;
+    out += "; initialization: ";
+    out += initialization;
+    out += "; buffer: ";
+    if (buffer) {
+        out += DescribeVideoCodecBuffer(*buffer);
+        out += ", ";
+        out += std::to_string(buffer->size());
+        out += " bytes";
+    } else {
+        out += "not read (";
+        out += buffer_not_read_because;
+        out += ")";
+    }
     return out;
 }
 

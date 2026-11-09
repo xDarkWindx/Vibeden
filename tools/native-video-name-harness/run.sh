@@ -21,4 +21,5 @@ for build in o2 asan; do
         "$out/$build" '[native-video-name]' --order rand --rng-seed "$seed"
     done
 done
+python3 -I "$root/tools/native-video-name-harness/configure_exit_check.py"
 echo "native-video-name-harness: all runs passed"

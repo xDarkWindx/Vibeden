@@ -20,6 +20,17 @@ MUTATIONS = {
     "vp8-as-vp9": ('parsed.text == "video/vp8"', 'parsed.text == "video/vp8") {\n        parsed.codec = VideoCodecName::Vp9;\n    } else if (false'),
     "terminated-always": ("parsed.terminated = end != buffer.end();", "parsed.terminated = true;"),
     "control-bytes-raw": ("out += (c >= 0x20 && c < 0x7f) ? c : '.';", "out += c;"),
+    # The Configure failure text (V1-B1): each field is a witness.
+    "failure-result-dropped": ("            out += Hex[digit];\n            started = true;", "            started = true;"),
+    "failure-reason-dropped": ("    out += reason;\n", ""),
+    "failure-initialization-dropped": ("    out += initialization;\n", ""),
+    "failure-buffer-dropped": ("        out += DescribeVideoCodecBuffer(*buffer);\n        out += \", \";\n        out += std::to_string(buffer->size());\n        out += \" bytes\";\n", ""),
+    "failure-size-dropped": ("        out += std::to_string(buffer->size());\n", ""),
+    "failure-not-read-silent": ("        out += \"not read (\";\n        out += buffer_not_read_because;\n        out += \")\";\n", ""),
+    "failure-not-read-no-reason": ("        out += buffer_not_read_because;\n", ""),
+    "failure-hex-leading-zero-lost": ("if (digit != 0 || started || shift == 0) {", "if (digit != 0 || started) {"),
+    "failure-hex-truncated": ("for (int shift = 28; shift >= 0; shift -= 4) {", "for (int shift = 12; shift >= 0; shift -= 4) {"),
+    "failure-empty-buffer-as-missing": ("    if (buffer) {\n        out += DescribeVideoCodecBuffer", "    if (buffer && !buffer->empty()) {\n        out += DescribeVideoCodecBuffer"),
 }
 if __name__ == "__main__":
     sys.exit(header_mutants.main(ROOT, ROOT / "src" / REL, REL, ROOT / "src/tests/core/native_video_codec_name.cpp",

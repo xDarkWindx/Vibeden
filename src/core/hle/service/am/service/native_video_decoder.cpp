@@ -233,6 +233,18 @@ private:
         rb.Push(result.IsSuccess() ? consumed_size : u64{0});
     }
 
+    /// What this decoder was initialized as, for the Configure failure log.
+    std::string DescribeInitialization() const {
+        if (deferred_initialization) {
+            return fmt::format("deferred (codec={}, input_format={}, output_format={})", deferred_initialization->codec,
+                               deferred_initialization->input_format, deferred_initialization->output_format);
+        }
+        if (decoder) return "AV1 (libgav1)";
+        if (av1_ffmpeg) return "AV1 (FFmpeg)";
+        if (h264_context) return ffmpeg_vp9 ? "VP9 (FFmpeg)" : "H.264 (FFmpeg)";
+        return "none";
+    }
+
     bool Initialized() const {
         return decoder || av1_ffmpeg || h264_context || deferred_initialization;
     }
@@ -1036,10 +1048,19 @@ private:
         const auto request = GraphicsSupervisorProtocol::DecodeVideoDecoderConfiguration(
             std::span<const u32>{ctx.CommandBuffer(), IPC::COMMAND_BUFFER_LENGTH});
         Result result = Kernel::ResultInvalidCombination;
+        // Every error result leaves through the single Warning below (V1-B1): the branch that sets it names the
+        // reason, and the name buffer is reported only when this request got as far as reading it.
+        std::string_view reason = "the request packet is not a valid configuration";
+        std::string_view buffer_not_read = "the request packet was rejected before the buffer";
+        std::vector<u8> mime;
+        bool mime_read = false;
         if (request) {
             result = Kernel::ResultInvalidState;
+            reason = configuration ? "already configured" : "not initialized";
+            buffer_not_read = "the decoder state was refused before the buffer";
             if (Initialized() && !configuration) {
-                const auto mime = ctx.ReadBuffer();
+                mime = ctx.ReadBuffer();
+                mime_read = true;
                 // The name is read up to its first zero byte (padding and a different buffer length do not matter);
                 // av01 is a synonym of av1.
                 const auto parsed_name = ParseVideoCodecName(mime);
@@ -1052,6 +1073,7 @@ private:
                 // (pointer, size) pair is codec-specific data (parameter sets) instead; when present
                 // it is given to FFmpeg as extradata by reopening the decoder.
                 result = Kernel::ResultNotImplemented;
+                reason = "codec name not supported by this decoder";
                 if (deferred_initialization) {
                     if (name_is_vp9) {
                         auto ffmpeg_decoder = std::make_unique<FFmpeg::Decoder>(
@@ -1071,16 +1093,13 @@ private:
                             deferred_initialization.reset();
                         }
                     }
-                    if (deferred_initialization) {
-                        LOG_WARNING(Service_AM, "native video Configure refused: {}, {} bytes, codec we cannot decode "
-                                                "or failed to open; initialized with codec={}, input_format={}, "
-                                                "output_format={}",
-                                    DescribeVideoCodecBuffer(mime), mime.size(), deferred_initialization->codec,
-                                    deferred_initialization->input_format, deferred_initialization->output_format);
+                    if (deferred_initialization && (name_is_vp9 || name_is_av1)) {
+                        reason = "the codec was selected by name but the decoder failed to open";
                     }
                 }
                 if (h264_context || ((decoder || av1_ffmpeg) && name_is_av1)) {
                     result = Kernel::ResultInvalidSize;
+                    reason = "input capacity exceeds the transfer memory";
                     if (request->input_capacity <= transfer_memory->GetSize()) {
                         if (h264_context && !ffmpeg_vp9 && !mime.empty()) {
                             auto reopened = std::make_unique<FFmpeg::DecoderContext>(*h264_decoder);
@@ -1092,6 +1111,7 @@ private:
                         }
                         if (!submission_event) submission_event = context.CreateEvent("VideoSubmissionReady");
                         result = submission_event ? ResultSuccess : Kernel::ResultOutOfResource;
+                        reason = "the submission event could not be created";
                         if (submission_event) {
                             configuration = *request;
                             submission_event->Signal(kernel);
@@ -1099,13 +1119,17 @@ private:
                     }
                 } else if (!deferred_initialization) {
                     // Initialized without deferral (the decoder was already chosen): the name did not match it.
-                    LOG_WARNING(Service_AM, "native video Configure refused: {}, {} bytes, the decoder is already "
-                                            "initialized and the name does not select it",
-                                DescribeVideoCodecBuffer(mime), mime.size());
+                    reason = "the name does not select the decoder this was initialized with";
                 }
             }
             LOG_DEBUG(Service_AM, "native video configure {}x{}, fps={}, input_bytes={:#x}, result={:#x}",
                       request->width, request->height, request->frame_rate, request->input_capacity, result.raw);
+        }
+        if (!result.IsSuccess()) {
+            LOG_WARNING(Service_AM, "{}",
+                        FormatConfigureFailure(result.raw, reason, DescribeInitialization(),
+                                               mime_read ? std::optional<std::span<const u8>>{mime} : std::nullopt,
+                                               buffer_not_read));
         }
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(result.raw);
