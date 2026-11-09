@@ -293,6 +293,16 @@ guardando uma cópia); `run -Profile base -Tree Pai` até a cena 3D e o save. Se
 curto: posição centroid sem `InterpolateAt*`, genéricos com a decoração `Centroid` ou o vetor inteiro). Se cair: repetir com o braço G;
 se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica retirado e o caminho volta ao dump (`key.unique_hashes`).
 
+### O0.18.2 Relato do experimento (codador, 2026-11-09; branch `tempo` sobre `5762f71`; **não é entrega**, não vai ao `dev`)
+
+- **Braço P: `aa6cfdb`.** Só o caso `PositionX..W` de `EmitGetAttribute` usa `OpLoad` mesmo com centroid; os genéricos seguem com `OpInterpolateAtCentroid`.
+- **Braço G: `a61beda`** (sobre P). A lambda `load` devolve sempre `OpLoad`: nenhum `OpInterpolateAtCentroid` sai.
+- Os dois emitem, uma vez por processo, `O0.18.1 experiment ACTIVE (arm P|G): ...` em `Warning` (`Shader_SPIRV`): a linha do log da rodada prova o braço. Mexe em
+  `emit_spirv_context_get_set.cpp` e em mais nada; sem teste novo. `msvc-check` sobre cada diff: `1 file(s): 1 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+  Nada foi compilado nem executado além disso (sem build do emulador, sem jogo).
+- **Roteiro da rodada:** o de O0.18.1 acima (`vibeden.ps1 pai -Commit aa6cfdb`, apagar `user\shader\0400486024DEC000` guardando cópia, `run -Profile base -Tree Pai` até a cena 3D e o save;
+  se cair, repetir com `a61beda`).
+
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
 ### O1.2 Desenho fechado do K1 (planejador, 2026-11-08, árvore `22f653a`)
