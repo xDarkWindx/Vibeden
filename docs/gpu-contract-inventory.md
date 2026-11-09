@@ -2432,6 +2432,82 @@ MSVC/Vulkan/OpenGL, jogo/A-B. Nenhuma alteração de produção. Retorno só 7.9
 - Deixas do parecer (recorte falso na contagem; fold de W) ficam registradas, sem mudança.
 Volta ao revisor só o delta (C1, C2 e o que tocarem).
 
+
+#### 7.9.6 Entrega do delta 7.9-C1/C2 (codador, 2026-11-09; base `4222af7`)
+
+**Implementação/testes:** `398ccca`.
+
+**Escopo:** somente os dois bloqueantes conforme 7.9.5, sem reabrir as decisões de 7.9.2, as deixas D1/fold de W,
+a coalescência dos pools ou o item A. Nenhuma alteração em `shader_recompiler/`, políticas por jogo ou branch `tempo`.
+
+**C1 — faixa representável até o cache:** o limite nativo agora é
+`min(maxStorageBufferRange, UINT32_MAX - 2*(CACHING_PAGESIZE-1))`. Reserva o pior prefixo e sufixo do alinhamento
+real do cache (64 KiB neste build), sem teto arbitrário por custo. O helper de fitting continua em u64 e o recorte
+continua contado/logado. No caso alinhado perto de 4 GiB, o limite é `0xfffe0001`, em vez de `0xffffffff`;
+a alocação arredondada cabe em u32, em vez de virar zero. A inferência de tamanho NVN e seu recuo de 8 MiB não mudaram;
+a validação compartilhada da criação/união também recusa faixas NVN não representáveis que antes seriam truncadas.
+
+`CreateBuffer` usa `AlignedCacheBufferRange` e valida a extensão **antes** de estreitar. A união real de
+`ResolveOverlaps`, inclusive a expansão de stream, também passa por `CheckedCacheBufferRange`. Uma união maior
+que u32 é recusada com log/`Shader::RuntimeError`, antes da alocação/cópia; os buffers antigos são desmarcados de
+Picked para continuarem utilizáveis. Não se tenta executar com a parte truncada da união. A alocação inicial não
+representável também produz exceção explícita. Isso mantém todos os buffers criados dentro de u32: os offsets de
+`BufferBase::Offset` de faixas contidas não estreitam um valor maior. `MarkUsage` recebe offset/size u64; upload em
+`SynchronizeBuffer` usa totais e offsets u64/size_t e os callbacks do memory tracker recebem u64/size_t (conferência
+estática, não um upload real de GiB). Os runtimes/descriptor e o algoritmo de união não foram redesenhados.
+
+**C2 — volumes distintos, mesmo relatório:** sob `BackStats::Enabled()`, `QueueDownload` soma somente os spans
+realmente adicionados depois de `cpu_read_ranges` (ou toda a faixa no ramo sem filtro). São **pedidos enfileirados,
+antes da coalescência**: pedidos repetidos contam de novo. `PopAsyncBuffers` soma `end-start` depois de cada
+`WriteBlockUnsafe`, dentro da interseção viva de `async_downloads`, não `copy.size`. São os bytes copiados ao guest
+nesse caminho assíncrono, não todo download síncrono nem apenas SSBO nativo. O relatório preserva os bytes de binding
+lido/escrito e acrescenta queued/copied MiB/s, com esses rótulos, e dispatches nativos recorded/s, todos tomados/resetados
+na mesma chamada/janela. O denominador conta comandos nativos registrados (direto/indireto no Vulkan e OpenGL), não
+rejeições anteriores ao registro nem conclusão na GPU. Desligado: somente a checagem do portão nos novos pontos;
+sem soma atômica ou consulta a IsNativeMode. Não há promessa de custo zero ligado nem medição de custo de jogo na nuvem.
+
+**Verificação reproduzível:** `sh tools/storage-cache-harness/run.sh` e
+`python3 tools/storage-cache-harness/mutants.py` (Catch2 3.7.1, GCC 14.2, Boost 1.83, fmt 10.2.1 locais).
+O harness extrai os corpos **reais** da árvore atual de NativeStorageBinding/CreateBuffer/ResolveOverlaps/JoinOverlap,
+QueueDownload/PopAsyncBuffers, o bloco de formatação/tomada do relatório e os trechos de registro nos rasterizadores;
+não copia a decisão num modelo. `BufferBase`, UsageTracker, RangeSet/OverlapRangeSet, constantes de página e helpers
+são reais. Sinks falsos substituem alocação, driver, logger e memória guest. Não instancia o BufferCache completo nem
+valida scheduler/fences reais. Métodos/trechos exatos e limites em `tools/storage-cache-harness/README.md`.
+
+**Nuvem:** harness novo **5 casos/131 asserções off, 5/130 on**, em O2 e ASan+UBSan, sementes 1/11/12
+(**12 execuções**; nenhuma falha). Regressão existente `ir_suite.sh '[storage-ranges]'`: **4/103**. Cobre leitura/escrita em quatro
+desalinhamentos perto de 4 GiB, chamada real ao fitting e criação, último byte marcado, união que cabe/união obrigatória
+ou por stream que não cabe, preservação dos buffers após recusa; downloads sem interseção/parciais/repetidos/sem filtro,
+cópia com interseção menor que a publicação, bytes reais de saída, vazio/nulo; stats off, dispatch nativo/legado/rejeitado,
+direto/indireto e formato/reset dos contadores. Mutações são cópias, classificadas pelo executor comum; crash/exceção,
+seleção vazia e compilação falha nunca contam como derrubada.
+
+**Mutações finais: 20/20 compiladas e derrubadas**, cada uma por exatamente um dos cinco casos isolados (100 execuções
+mutantes). Quatro grupos: controles sem mutação **0/5** em cada; protocolo Catch2 42/42, executor **10/10** em cada.
+A tentativa intermediária com uma mutação que deixava variável sem uso não compilou e não contou; a mutação foi
+corrigida e **os 20 foram reexecutados** na rodada final. IDs e alterações exatas estão no `mutants.py` versionado.
+
+| Área / mutações | Resultado | Caso que as derruba |
+| --- | --- | --- |
+| padding removido; narrowing restaurado; página omitida no chamador; narrowing da união; Picked após recusa | 5/5 | aligned native ranges (padding/chamador), overlap union (outras três) |
+| filtro ignorado; contador pós-filtro removido; contador sem filtro removido; portão off da fila removido | 4/4 | Download counters |
+| contar copy.size em vez da interseção; contador de cópia removido; portão off da cópia removido | 3/3 | Download counters |
+| contar rejeitado Vulkan; contar legado Vulkan; retirar contador GL direto; retirar GL indireto | 4/4 | Native dispatch denominator |
+| omitir queued/copied/dispatch no relatório; não resetar copied | 4/4 | Storage report |
+
+**Compilou:** harness otimizado e ASan+UBSan, helpers e métodos extraídos instanciados; header completo
+`buffer_cache.h` e `back_thread_stats.cpp` passaram em `-fsyntax-only`. **Não compilou por inteiro:**
+`vk_rasterizer.cpp` (falta `vulkan/vulkan_core.h`) e `gl_rasterizer.cpp` (falta `glad/glad.h` na configuração disponível).
+Não houve instanciação completa dos templates nos runtimes Vulkan/OpenGL, link do emulador, MSVC, GPU, jogo ou A/B.
+
+**Windows, gates de 7.9.2 preservados:** build MSVC completo, Ocarina título inteiro e contagem de recortes (nenhum
+esperado no bd700 de 15,8 MiB). A/B contra o dev anterior à implementação de 7.9 (`c95aa82`), com
+`EDEN_BACK_THREAD_STATS=1` nos dois braços: FE/Bananza/Ocarina, tempo da trás por draw e por dispatch, bytes declarados
+escritos, pedidos queued e cópias copied por dispatch nativo (estes dois contadores só existem no braço novo), memória
+do cache e imagem; guardar `.info`, CSV e `logs -Pack`. Descartar a janela inicial como no método vigente. A ausência de
+recorte não prova exatidão de acesso nem resolve a coalescência/item A. O delta C1/C2 segue para revisão independente;
+não declarado aprovado pelo codador.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
