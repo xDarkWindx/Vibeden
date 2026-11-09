@@ -2155,12 +2155,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                         emit(0x5ca8000000000000ULL | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
                         emit(0x5c18000000000000ULL | predicate | target | (u64{247} << 8) | (u64{246} << 20) | (u64{16} << 39));
                     };
-                    pack(dest, 250, count > 1 ? 251U : 255U);
+                    pack(static_cast<u32>(dest), 250, count > 1 ? 251U : 255U);
                     if (count > 2) pack(second, 252, count > 3 ? 253U : 255U);
                     break;
                 }
                 for (u32 component = 0; component < count; ++component) {
-                    const u32 target = (second == 255 || component < 2) ? element(dest, component) : second + component - 2;
+                    const u32 target = (second == 255 || component < 2) ? element(static_cast<u32>(dest), component) : second + component - 2;
                     if (target != 255) copy(target, 250 + component);
                 }
                 break;
