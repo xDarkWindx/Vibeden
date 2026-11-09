@@ -29,3 +29,11 @@ não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira
   tempo ou de ordem; hipótese.
 - **Próximo:** o `.dmp` desta queda (o `LocalDumps` do Windows está ligado para `vibeden.exe`) e, se possível, o nome do serviço do
   handle `0x1d81d2` (a linha do `sm:` com `GetServiceHandle` logo antes de 64,99 s).
+
+**Rodada 3 (usuário, 2026-11-09; mesma build, filtro `Kernel.SVC` já certo desde o início).** Verificado:
+- O handle `0x1d81d2` vem do comando 0x26 numa sessão aberta pelo gerenciador de serviços às 20,43 s; os comandos 0xe3 são o
+  `NormalMapGpuMemory4K` da **sessão de GPU do Switch 2** (`am/service/gpu_session.cpp:139-158`), e o 0x75 vem sempre antes, com o mesmo
+  endereço (registro da memória). Ou seja: o jogo mapeia dezenas de regiões de memória da GPU, todas com resultado 0 (sucesso).
+- Último registro em 24,37 s (`MapPhysicalMemory`), depois nada: mesma parada sem mensagem da rodada 2, mais cedo no relógio (20 s contra 65 s,
+  só porque a carga foi mais rápida). Sem acessos nulos de novo.
+- Falta o `.dmp` para saber se a queda é no driver (como no Ocarina) ou no núcleo.
