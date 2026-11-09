@@ -11,6 +11,8 @@ as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t
 
 ## 1. Estado
 
+- **Entregue para parecer: V1 (nome do codec no `Configure`)** (`462d058` sobre `aa62109`, relato `game-notes.md` V1.1). Falta o Windows (o log da recusa diz o nome real).
+
 - **Entregue para parecer: 7.5, mecanismo restante integrado** (`8728875`, `03e78fa`, `f4f46c9`, `3599d2e`; base inicial `e4195b1`, rebase sobre `a99d42c`). Relato e toda a validação em `gpu-contract-inventory.md` **7.5.17**. Inclui os dois consertos de fencing encontrados na verificação. A pergunta de corte em etapas de 7.5.16 não bloqueia mais: produção integrada, objetos Vulkan reais e shader executado na nuvem. **Faltam revisão e Windows/jogo/A-B**, roteiro no fim de 7.5.17. Nenhuma entrega no `main`.
 
 - **Entregas à espera de parecer:** S12-B1 (`de9a4b4`, relato `native-shader-gaps.md` S12.4) e MSVC-B1 (`f2a081b`, `tools/msvc-check/README.md`
