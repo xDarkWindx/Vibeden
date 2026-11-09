@@ -1042,3 +1042,18 @@ Build `3151150` (S10.1 + 7.9.3 + C1/C2; **sem** o S10.2, que entrou depois em `6
   título rodou a 53–60 FPS. Custo da marcação ainda não isolado: o A/B do 7.9 continua pendente.
 - **Próxima rodada:** no `6363d85` (S10.2), com captura de queda do Windows (minidump via WER `LocalDumps`) para ter a pilha.
 
+### O0.14.1 Segunda queda, agora na abertura, com minidump (usuário, 2026-11-09; ainda `3151150`)
+
+Log `20261109-080515_Main_ocarina_3151150` e `vibeden.exe.29748.dmp` (minidump, lido com o pacote Python `minidump`, sem símbolos).
+- **Verificado no dump:** `EXCEPTION_ACCESS_VIOLATION` lendo o endereço `0x10` (ponteiro nulo + 0x10) **dentro do driver da NVIDIA**,
+  `nvoglv64.dll+0x12d1b9`. Na pilha da thread que caiu há 34 endereços de retorno em `vibeden.exe` (RVAs `0xb2cdc6`, `0xcded9f`,
+  `0xccf78c`, `0xceca05`, `0xc21420`, `0xc5e9e5`, `0x63d54e`... lista completa no rascunho do planejador); sem o PDB não se resolve.
+- O log para em **4,65 s**, durante a compilação de shaders do começo (avisos `Storage buffer failed to track`), sem `Critical`.
+- **Hipótese principal (não verificada):** o cache de pipelines em disco guardou, na rodada O0.14, os pipelines da floresta; na abertura
+  ele os recompila e o driver cai no mesmo pipeline que derrubou a carga da floresta. Suspeito no código novo: a interpolação
+  centroid da IPA (`emit_spirv_context_get_set.cpp:311-318`, `OpInterpolateAtCentroid` sobre um ponteiro de componente, inclusive
+  `FragCoord.w`), que só existe desde `6b10273`; um SPIR-V aceito pelo `spirv-val` ainda pode derrubar um driver. Também possíveis:
+  SGXT (`2984bc2`) ou bindings maiores do 7.9 (`4eb1959`).
+- **Para decidir:** a pilha simbolizada (Visual Studio ou `cdb` com `symbols\Main`) diz se a chamada é `vkCreate*Pipelines`/compilação
+  ou um comando gravado; e um braço sem o cache em disco mostra se a abertura volta a funcionar.
+
