@@ -109,6 +109,10 @@ FAMILIES = {
    'lop3-predicate-discarded': ('(u64{insn.Bits(64, 8)} << 39) | (u64{pred_target} << 48));', '(u64{insn.Bits(64, 8)} << 39) | (u64{7} << 48));'),
    'lop3-predicate-refused': ('if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 &&\n                !(opcode == 0x212', 'if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 && insn.Bits(81, 3) == 7 &&\n                !(opcode == 0x212'),
  }}),
+ 'general-texture-sample': ('Native 3D explicit*,Native general texture*', {L: {
+   'tex-general-disabled': ('if (half || !(offsets || (dimension == 2 && lod == 3)) || dimension == 6 ||', 'if (true || half || dimension == 6 ||'),
+   'tex-general-lod-reads-offset-value': ('if (has_lod) copy(meta++, value(next++));\n                if (offsets) copy(meta++, value(next++));', 'if (has_lod) copy(meta++, value(next + 1));\n                if (offsets) copy(meta++, value(next++));'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

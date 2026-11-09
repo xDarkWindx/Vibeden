@@ -11702,3 +11702,86 @@ TEST_CASE("Native LOP3 with a predicate output keeps the table, the three source
         REQUIRE(machine.predicates == expected);
     }
 }
+
+
+TEST_CASE("Native 3D explicit-LOD sample with texel offsets gathers coordinates LOD and offsets", "[native-shader]") {
+    // Real word 10047b60 40800814 019e11ff (Ocarina 11486f9600@190): five values, x y z LOD in Ra..Ra+3 and the offsets in Rb.
+    const u32 a = GENERATE(16U, 40U);
+    const u32 b = a + 4;
+    const std::array<Native, 2> input{{{{0x00047b60U | (a << 24), 0x40800800U | b, 0x019e11ffU, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    REQUIRE(lowered.required_texture_buffer == 2);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BoundImageSampleExplicitLod) {
+            ++samples;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color3D);
+            const auto* coords = inst.Arg(1).Inst();
+            REQUIRE(coords->GetOpcode() == IR::Opcode::CompositeConstructF32x3);
+            for (u32 i = 0; i < 3; ++i)
+                REQUIRE(RegisterRead(coords->Arg(i))->Arg(0).Reg() == IR::Reg{250 + i});
+            REQUIRE(RegisterRead(inst.Arg(2))->Arg(0).Reg() == IR::Reg{246}); // the LOD
+            const auto* offsets = inst.Arg(3).Inst();
+            REQUIRE(offsets->GetOpcode() == IR::Opcode::CompositeConstructU32x3);
+            for (u32 i = 0; i < 3; ++i) {
+                const auto* field = offsets->Arg(i).Inst();
+                REQUIRE(field->GetOpcode() == IR::Opcode::BitFieldSExtract);
+                REQUIRE(field->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{247});
+                REQUIRE(field->Arg(1).U32() == i * 4);
+            }
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    }
+    REQUIRE(samples == 1);
+    REQUIRE(copies.size() >= 6);
+    REQUIRE(copies[0] == std::pair<u32, u32>{250, a});
+    REQUIRE(copies[1] == std::pair<u32, u32>{251, a + 1});
+    REQUIRE(copies[2] == std::pair<u32, u32>{252, a + 2});
+    REQUIRE(copies[3] == std::pair<u32, u32>{246, a + 3});
+    REQUIRE(copies[4] == std::pair<u32, u32>{247, b});
+    REQUIRE(copies[5] == std::pair<u32, u32>{4, 250});
+}
+
+TEST_CASE("Native general texture sample refuses unproven layouts and registers in the scratch area", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U, 3U);
+    // 0: bit 60 clear with four values only; 1: Ra range reaching the scratch registers; 2: half results; 3: dimension 6.
+    std::array<Native, 2> input{{{{0x10047b60, 0x40800814, 0x019e11ffU, 0}}, VertexTransform.back()}};
+    if (bad == 0) input[0].words[2] = 0x019e01ffU;   // no offsets: five values become four, still unpacked
+    if (bad == 1) input[0].words[0] = 0x10047b60U | (244U << 24);
+    if (bad == 2) input[0].words[2] |= 1U << 15;
+    if (bad == 3) input[0].words[1] = (input[0].words[1] & 0x1fffffffU) | (6U << 29);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
+TEST_CASE("Native 3D explicit-LOD sample without offsets keeps the packed x y | z LOD layout", "[native-shader]") {
+    // Real word 080b7b60 5080080a 019e01ff (Ocarina 11486f9600@3e0): R11 = TEX.3D.LL (R8, R9 | R10, R11).
+    const u32 a = GENERATE(8U, 40U);
+    const std::array<Native, 2> input{{{{0x000b7b60U | (a << 24), 0x50800800U | (a + 2), 0x019e01ffU, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BoundImageSampleExplicitLod) {
+            ++samples;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color3D);
+            REQUIRE(inst.Arg(3).IsEmpty()); // no texel offsets
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    }
+    REQUIRE(samples == 1);
+    REQUIRE(copies.size() >= 5);
+    REQUIRE(copies[0] == std::pair<u32, u32>{250, a});
+    REQUIRE(copies[1] == std::pair<u32, u32>{251, a + 1});
+    REQUIRE(copies[2] == std::pair<u32, u32>{252, a + 2});  // z is the first register of Rb
+    REQUIRE(copies[3] == std::pair<u32, u32>{246, a + 3});  // then the LOD
+    REQUIRE(copies[4] == std::pair<u32, u32>{11, 250});
+}

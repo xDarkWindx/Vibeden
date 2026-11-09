@@ -2685,7 +2685,49 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (!half && split && mask == 15 && ((second_dest & 1) || second_dest >= 254)) ||
                 (depth_compare && (dimension != 1 || split || mask != 1 || (source_a & 1) || source_a >= 249)) ||
                 (dimension == 5 && ((source_a & 1) || source_a >= 249))) {
-                return fail(index, "native texture mode or descriptor binding");
+                // General form for what the special cases above do not cover: the native value list (coordinates, then
+                // LOD/bias, texel offsets, depth reference) is split over Ra and Rb as Mesa's NAK packs it (two or three
+                // values 1+1 / 2+1, four 2+2, five or more 4+n) and gathered into Maxwell TEX's registers.
+                constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 3, 2, 3, 0, 4};
+                constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 6, 1, 3, 0, 7};
+                const u32 binding = insn.Bits(54, 5);
+                const bool offsets = insn.Bits(76, 1) != 0;
+                const bool has_lod = lod == 2 || lod == 3;
+                const u32 coordinates = coordinate_count[dimension];
+                const u32 values = coordinates + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) + (depth_compare ? 1U : 0U);
+                const u32 in_a = values <= 4 ? (values + 1) / 2 : 4;
+                const u32 limit = std::min(246U, reserved_register);
+                const u32 components = static_cast<u32>(std::popcount(mask));
+                // Only the shapes the captured program shows: texel offsets, or a 3D explicit-LOD sample (080b7b60 5080080a
+                // 019e01ff: x y | z LOD); the other forms stay refused as before. No half results, a descriptor in the program's bank, and the unpacked layout (bit 60 clear) only where five or
+                // more values make Ra's four registers certain.
+                if (half || !(offsets || (dimension == 2 && lod == 3)) || dimension == 6 || insn.Bits(77, 1) || insn.Bits(81, 3) != 7 || insn.Bits(59, 1) ||
+                    insn.Bits(40, 14) > 0x1fff || binding >= 18 || lod > 3 || !mask || (depth_compare && mask != 1) ||
+                    (!insn.Bits(60, 1) && values <= 4) ||
+                    (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding) ||
+                    source_a == 255 || (values > in_a && source_b == 255) ||
+                    source_a + in_a > limit || (values > in_a && source_b + (values - in_a) > limit) ||
+                    dest == 255 || dest + (split ? std::min(components, 2U) : components) > limit ||
+                    (split && components > 2 && second_dest + (components - 2) > limit))
+                    return fail(index, "native texture mode or descriptor binding");
+                result.required_texture_buffer = binding;
+                const auto value = [&](u32 i) { return i < in_a ? source_a + i : source_b + (i - in_a); };
+                const auto copy = [&](u32 target, u32 source) {
+                    emit(0x5c98000000000000ULL | predicate | target | (u64{15} << 39) | (u64{source} << 20));
+                };
+                for (u32 i = 0; i < coordinates; ++i) copy(250 + i, value(i));
+                u32 meta = 246, next = coordinates;
+                if (has_lod) copy(meta++, value(next++));
+                if (offsets) copy(meta++, value(next++));
+                if (depth_compare) copy(meta++, value(next++));
+                emit(0xc000000000000000ULL | predicate | 250 | (u64{250} << 8) |
+                     (u64{meta == 246 ? 255U : 246U} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
+                     (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{depth_compare} << 50) |
+                     (u64{7} << 51) | (u64{offsets} << 54) | (u64{lod} << 55));
+                for (u32 component = 0; component < components; ++component)
+                    copy(!split || component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
+                         250 + component);
+                break;
             }
             const u32 binding = insn.Bits(54, 5);
             if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding) {
