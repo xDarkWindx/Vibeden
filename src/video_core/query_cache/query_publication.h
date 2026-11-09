@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <mutex>
+
+#include "video_core/query_cache/query_base.h"
+
+namespace VideoCommon::QueryPublication {
+
+/// Test hook point. The production build instantiates the sections with NoHook, an empty inline
+/// function, so the hook costs neither a branch nor a call; a test passes a type of its own to hold
+/// a thread inside a section (7.5.13).
+struct NoHook {
+    static void AfterDecision() noexcept {}
+};
+
+/// Publication of a report whose value arrives with the fence, in order, on the fencing thread.
+/// The decision (not rewritten, not invalidated) and the write to guest memory form one section
+/// under `mutex` (the cache mutex), so a newer report that publishes early in the meantime cannot
+/// slip between R1's decision and R1's write. Returns whether the value was written.
+/// `write` must not wait for the GPU, a fence or another lock.
+template <typename Hook = NoHook, typename Mutex, typename Query, typename Write>
+bool PublishDeferred(Mutex& mutex, Query& query, Write&& write) {
+    std::scoped_lock lock{mutex};
+    if (True(query.flags & (QueryFlagBits::IsRewritten | QueryFlagBits::IsInvalidated))) {
+        return false;
+    }
+    Hook::AfterDecision();
+    write();
+    return true;
+}
+
+/// Publication of a report that is final at its creation, on the producer thread. Under `mutex`:
+/// the report registered at the same guest address, if any, is marked IsRewritten and its entry is
+/// erased (the map says who answers for an address; the older report still retires through the
+/// fence queue), then the value is written. `Cache` is the two-level address map of the query cache,
+/// `obtain` maps its stored location to the query.
+template <typename Hook = NoHook, typename Mutex, typename Cache, typename Key, typename SubKey,
+          typename Obtain, typename Write>
+void PublishEarly(Mutex& mutex, Cache& cached_queries, const Key& page, const SubKey& offset,
+                  Obtain&& obtain, Write&& write) {
+    std::scoped_lock lock{mutex};
+    const auto page_it = cached_queries.find(page);
+    if (page_it != cached_queries.end()) {
+        auto& sub_container = page_it->second;
+        const auto it = sub_container.find(offset);
+        if (it != sub_container.end()) {
+            if (auto* old_query = obtain(it->second)) {
+                old_query->flags |= QueryFlagBits::IsRewritten;
+            }
+            sub_container.erase(it);
+        }
+    }
+    Hook::AfterDecision();
+    write();
+}
+
+enum class Outcome {
+    Invalidated, ///< the guest invalidated the address: nothing accumulated, nothing written
+    NotFinal,    ///< the value is not final yet: nothing accumulated, nothing written (logged by the caller)
+    Suppressed,  ///< accumulated, but a newer report (or an invalidation) won the address: not written
+    Written,     ///< accumulated and written to guest memory
+};
+
+/// The body of a report's fence operation, shared by the early and the deferred paths so the tests
+/// run the production code. `early` selects the producer-thread publication of a report that was
+/// final at creation. The checks that need no lock come first; the accumulation advances whenever a
+/// final value exists, even if the write is suppressed, because the next report's amend base must
+/// include this one. `streamer` provides GetAmendValue() and SetAccumulationValue(u64).
+template <typename Hook = NoHook, typename Mutex, typename Cache, typename Key, typename SubKey,
+          typename Obtain, typename Streamer, typename Query, typename Write>
+Outcome FinishReport(bool early, Mutex& mutex, Cache& cached_queries, const Key& page,
+                     const SubKey& offset, Obtain&& obtain, Streamer& streamer, Query& query,
+                     Write&& write) {
+    if (True(query.flags & QueryFlagBits::IsInvalidated)) {
+        return Outcome::Invalidated;
+    }
+    if (False(query.flags & QueryFlagBits::IsFinalValueSynced)) [[unlikely]] {
+        return Outcome::NotFinal;
+    }
+    query.value += streamer.GetAmendValue();
+    streamer.SetAccumulationValue(query.value);
+    if (early) {
+        PublishEarly<Hook>(mutex, cached_queries, page, offset, obtain, write);
+        return Outcome::Written;
+    }
+    return PublishDeferred<Hook>(mutex, query, write) ? Outcome::Written : Outcome::Suppressed;
+}
+
+} // namespace VideoCommon::QueryPublication

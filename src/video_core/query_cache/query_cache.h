@@ -25,6 +25,7 @@
 #include "video_core/query_cache/bank_base.h"
 #include "video_core/query_cache/query_base.h"
 #include "video_core/query_cache/query_cache_base.h"
+#include "video_core/query_cache/query_publication.h"
 #include "video_core/query_cache/query_stream.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/accuracy_parts.h"
@@ -261,50 +262,65 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     };
     u8* pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
     u8* pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
-    bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence;
+    // The release-early concession of the relaxed fence behaviour (the operation runs on the producer
+    // right away, with no registration) applies only to reports whose value is final at creation, as
+    // Payload is. An accumulated report (samples) follows the normal path even with IsAFence: it is
+    // registered, receives rewrites and invalidations, and publishes its final value in fencing order (7.5.9).
+    const bool final_at_creation = True(query->flags & QueryFlagBits::IsFinalValueSynced);
+    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
+    const u64 early_page = gen_caching_indexing(cpu_addr).first;
+    const u32 early_offset = gen_caching_indexing(cpu_addr).second;
     std::function<void()> operation([this, is_synced, streamer, query_base = query, query_location,
-                                     pointer, pointer_timestamp] {
-        if (True(query_base->flags & QueryFlagBits::IsInvalidated)) {
-            if (!is_synced) [[likely]] {
-                impl->pending_unregister.push_back(query_location);
+                                     pointer, pointer_timestamp, early_page, early_offset] {
+        const auto write = [this, query_base, pointer, pointer_timestamp] {
+            if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
+                u64 timestamp = impl->gpu.GetTicks();
+                std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
+                std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
+            } else {
+                u32 value = static_cast<u32>(query_base->value);
+                std::memcpy(pointer, &value, sizeof(value));
             }
-            return;
-        }
-        if (False(query_base->flags & QueryFlagBits::IsFinalValueSynced)) [[unlikely]] {
+        };
+        // Early (final at creation, producer thread): the report registered at this address, if any,
+        // is marked rewritten and unregistered, then the value is written. Deferred (fencing thread):
+        // decision and write are one section under the cache mutex (7.5.13).
+        const auto outcome = VideoCommon::QueryPublication::FinishReport(
+            is_synced, cache_mutex, cached_queries, early_page, early_offset,
+            [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, *streamer, *query_base,
+            write);
+        if (outcome == VideoCommon::QueryPublication::Outcome::NotFinal) [[unlikely]] {
             LOG_ERROR(HW_GPU,
                       "Query report value not synchronized. Consider increasing GPU accuracy.");
-            if (!is_synced) [[likely]] {
-                impl->pending_unregister.push_back(query_location);
-            }
-            return;
-        }
-        query_base->value += streamer->GetAmendValue();
-        streamer->SetAccumulationValue(query_base->value);
-        if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
-            u64 timestamp = impl->gpu.GetTicks();
-            std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
-            std::memcpy(pointer, &query_base->value, sizeof(query_base->value));
-        } else {
-            u32 value = static_cast<u32>(query_base->value);
-            std::memcpy(pointer, &value, sizeof(value));
         }
         if (!is_synced) [[likely]] {
             impl->pending_unregister.push_back(query_location);
         }
     });
     if (is_fence) {
-        impl->rasterizer.SignalFenceCoalesced(std::move(operation));
+        if (is_synced) {
+            impl->rasterizer.SignalFenceCoalesced(std::move(operation));
+        } else {
+            // Not final at creation (or no relaxed concession): the fence manager keeps the operation
+            // until a fence covers it, and the fences the coalescing already has drive the progress.
+            impl->rasterizer.SignalFenceCoalescedDeferred(std::move(operation));
+        }
     } else {
         if (!VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) &&
             counter_type == QueryType::Payload) {
-            if (has_timestamp) {
-                u64 timestamp = impl->gpu.GetTicks();
-                u64 value = static_cast<u64>(payload);
-                std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
-                std::memcpy(pointer, &value, sizeof(value));
-            } else {
-                std::memcpy(pointer, &payload, sizeof(payload));
-            }
+            const auto write_payload = [&] {
+                if (has_timestamp) {
+                    u64 timestamp = impl->gpu.GetTicks();
+                    u64 value = static_cast<u64>(payload);
+                    std::memcpy(pointer_timestamp, &timestamp, sizeof(timestamp));
+                    std::memcpy(pointer, &value, sizeof(value));
+                } else {
+                    std::memcpy(pointer, &payload, sizeof(payload));
+                }
+            };
+            VideoCommon::QueryPublication::PublishEarly(
+                cache_mutex, cached_queries, early_page, early_offset,
+                [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, write_payload);
             streamer->Free(new_query_id);
             return;
         }
