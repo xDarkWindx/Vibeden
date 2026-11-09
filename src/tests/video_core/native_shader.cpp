@@ -11736,7 +11736,9 @@ TEST_CASE("Native LOP3 with a predicate output keeps the table, the three source
 
 
 TEST_CASE("Native 3D explicit-LOD sample with texel offsets gathers coordinates LOD and offsets", "[native-shader]") {
-    // Real word 10047b60 40800814 019e11ff (Ocarina 11486f9600@190): five values, x y z LOD in Ra..Ra+3 and the offsets in Rb.
+    // ISA reference: Mesa NAK 06751eb48c6e9cd361721663f79886b4a5825a00, non-scalar src0=coordinates/src1=metadata.
+    // Real word 10047b60 40800814 019e11ff (Ocarina 11486f9600@190): Ra=R16, Rb=R20, scalar bit 60 clear.
+    // LOD is R20 and offsets R21. Ra+3 (R19) is not part of this instruction's source vectors.
     const u32 a = GENERATE(16U, 40U);
     const u32 b = a + 4;
     const std::array<Native, 2> input{{{{0x00047b60U | (a << 24), 0x40800800U | b, 0x019e11ffU, 0}}, VertexTransform.back()}};
@@ -11774,8 +11776,8 @@ TEST_CASE("Native 3D explicit-LOD sample with texel offsets gathers coordinates 
     REQUIRE(copies[0] == std::pair<u32, u32>{250, a});
     REQUIRE(copies[1] == std::pair<u32, u32>{251, a + 1});
     REQUIRE(copies[2] == std::pair<u32, u32>{252, a + 2});
-    REQUIRE(copies[3] == std::pair<u32, u32>{246, a + 3});
-    REQUIRE(copies[4] == std::pair<u32, u32>{247, b});
+    REQUIRE(copies[3] == std::pair<u32, u32>{246, b});
+    REQUIRE(copies[4] == std::pair<u32, u32>{247, b + 1});
     REQUIRE(copies[5] == std::pair<u32, u32>{4, 250});
 }
 
@@ -11957,4 +11959,57 @@ TEST_CASE("Native compact HMMA is bit equal to inline expansion for both depths 
         if (reg!=destination && reg!=destination+1) REQUIRE(c[lane][reg]==input[lane][reg]);
     }
     REQUIRE(cp==ep);
+}
+
+TEST_CASE("Native TEX ISA operands keep R20 LOD and R21 offsets distinct from R19", "[native-shader]") {
+    const bool scalar = GENERATE(false, true);
+    // Literal encodings and input assignments from the ISA layouts, independent of the lowering's value-list helper.
+    const Native word = scalar ? Native{{0x080b7b60,0x5080080a,0x019e01ff,0}} :
+                                 Native{{0x10047b60,0x40800814,0x019e11ff,0}};
+    const std::array<Native,2> input{{word,VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;IR::Block block{pool};TranslateScalarNative(input,block);
+    std::array<u32,IR::NUM_REGS> regs{};
+    auto f=[](float x){return std::bit_cast<u32>(x);};
+    if(scalar) {regs[8]=f(0.25f);regs[9]=f(1.5f);regs[10]=f(2.75f);regs[11]=f(3.25f);}
+    else {regs[16]=f(0.25f);regs[17]=f(1.5f);regs[18]=f(2.75f);regs[19]=f(-99.5f);regs[20]=f(3.25f);regs[21]=0x5e9;}
+    std::unordered_map<const IR::Inst*,std::vector<u32>> values;
+    auto get=[&](const IR::Value& v)->std::vector<u32>{
+        if(!v.IsImmediate()) return values.at(v.Inst());
+        return {v.Type()==IR::Type::F32?f(v.F32()):v.U32()};
+    };
+    bool sampled=false;
+    for(const auto& inst:block.Instructions()) {
+        const auto op=inst.GetOpcode();
+        auto arg=[&](u32 i){return get(inst.Arg(i)).at(0);};
+        std::vector<u32> value;
+        if(op==IR::Opcode::BoundImageSampleExplicitLod) {
+            sampled=true;
+            REQUIRE(get(inst.Arg(1))==std::vector<u32>{f(0.25f),f(1.5f),f(2.75f)});
+            REQUIRE(arg(2)==f(3.25f));
+            if(scalar) REQUIRE(inst.Arg(3).IsEmpty());
+            else REQUIRE(get(inst.Arg(3))==std::vector<u32>{u32(-7),u32(-2),5U});
+            break; // Test the actual IR sample inputs, no synthetic texture implementation.
+        }
+        switch(op) {
+        case IR::Opcode::GetRegister:value={inst.Arg(0).Reg()==IR::Reg::RZ?0:regs[static_cast<u32>(inst.Arg(0).Reg())]};break;
+        case IR::Opcode::SetRegister:regs[static_cast<u32>(inst.Arg(0).Reg())]=arg(1);break;
+        case IR::Opcode::BitCastF32U32:case IR::Opcode::BitCastU32F32:value={arg(0)};break;
+        case IR::Opcode::CompositeConstructF32x3:case IR::Opcode::CompositeConstructU32x3:value={arg(0),arg(1),arg(2)};break;
+        case IR::Opcode::BitFieldSExtract:value={static_cast<u32>(static_cast<s32>(arg(0)<<(32-arg(1)-arg(2)))>>(32-arg(2)))};break;
+        default:FAIL("Unexpected sample-input IR "<<IR::NameOf(op));
+        }
+        values.emplace(&inst,std::move(value));
+    }
+    REQUIRE(sampled);
+}
+
+TEST_CASE("Native TEX general fallback refuses other scalar metadata and dimensions explicitly", "[native-shader]") {
+    // The earlier specialized TEX paths are not part of this restriction.
+    for(u32 dim:{0U,1U,4U,6U,7U}) {
+        auto word=Native{{0x10047b60,0x00800814U|(dim<<29),0x019e11ff,0}};
+        const std::array<Native,2> p{{word,VertexTransform.back()}};
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(p));
+    }
+    const std::array<Native,2> scalar_with_offsets{{{{0x10047b60,0x50800814,0x019e11ff,0}},VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(scalar_with_offsets));
 }

@@ -2693,9 +2693,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (!half && split && mask == 15 && ((second_dest & 1) || second_dest >= 254)) ||
                 (depth_compare && (dimension != 1 || split || mask != 1 || (source_a & 1) || source_a >= 249)) ||
                 (dimension == 5 && ((source_a & 1) || source_a >= 249))) {
-                // General form for what the special cases above do not cover: the native value list (coordinates, then
-                // LOD/bias, texel offsets, depth reference) is split over Ra and Rb as Mesa's NAK packs it (two or three
-                // values 1+1 / 2+1, four 2+2, five or more 4+n) and gathered into Maxwell TEX's registers.
+                // The two captured 3D LL forms have different ISA layouts (Mesa NAK 06751eb48c6e9cd361721663f79886b4a5825a00,
+                // nak_nir_lower_tex.c src0/src1 and sm70_encode.rs bit 60). Non-scalar: coordinates in Ra, metadata in Rb;
+                // scalar 2+2: x/y in Ra, z/LOD in Rb. Never infer a non-scalar split from the total number of values.
                 constexpr std::array<u32, 8> coordinate_count{1, 2, 3, 3, 2, 3, 0, 4};
                 constexpr std::array<u32, 8> maxwell_type{0, 2, 4, 6, 1, 3, 0, 7};
                 const u32 binding = insn.Bits(54, 5);
@@ -2703,13 +2703,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const bool has_lod = lod == 2 || lod == 3;
                 const u32 coordinates = coordinate_count[dimension];
                 const u32 values = coordinates + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) + (depth_compare ? 1U : 0U);
-                const u32 in_a = values <= 4 ? (values + 1) / 2 : 4;
+                const bool scalar = insn.Bits(60, 1) != 0;
+                const u32 in_a = scalar ? 2U : coordinates;
                 const u32 limit = std::min(246U, reserved_register);
                 const u32 components = static_cast<u32>(std::popcount(mask));
-                // Only the shapes the captured program shows: texel offsets, or a 3D explicit-LOD sample (080b7b60 5080080a
-                // 019e01ff: x y | z LOD); the other forms stay refused as before. No half results, a descriptor in the program's bank, and the unpacked layout (bit 60 clear) only where five or
-                // more values make Ra's four registers certain.
-                if (half || !(offsets || (dimension == 2 && lod == 3)) || dimension == 6 || insn.Bits(77, 1) || insn.Bits(81, 3) != 7 || insn.Bits(59, 1) ||
+                // Preserve the scalar 3D LL control, and the non-scalar 3D LL with offsets. Other fallback shapes
+                // remain explicitly unsupported until their layout/representability is proved; earlier specialized paths stay intact.
+                if (half || dimension != 2 || lod != 3 || depth_compare || scalar == offsets || insn.Bits(77, 1) || insn.Bits(81, 3) != 7 || insn.Bits(59, 1) ||
                     insn.Bits(40, 14) > 0x1fff || binding >= 18 || lod > 3 || !mask || (depth_compare && mask != 1) ||
                     (!insn.Bits(60, 1) && values <= 4) ||
                     (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding) ||
