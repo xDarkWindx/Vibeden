@@ -1949,6 +1949,28 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(16, 8) || insn.words[1] || insn.words[2] || native_predicate != 7)
                 return fail(index, "native geometry exit setup mode");
             break;
+        case 0x80d: { // CSMTEST (a test of shading-mode state): outputs are taken as false.
+            // DECLARED CONCESSION (AGENTS 4), grade hypothesis, shared with the reference forks (Eglantine, Lichii): Kirby Air
+            // Riders runs "CSMTEST P0" followed by "@P0 EXIT" (11cc243400@100, 11cc5fc300@430), and Eden models no coarse or
+            // variable shading state, so the test is taken as false and the shader never leaves there. Neither NAK nor the
+            // ISA table documents the instruction, so nothing here proves it. With PT in both output fields the instruction
+            // writes nothing and a NOP is exact. Any other field (input predicate, operand bits in 16-31) stays refused.
+            const u32 first = insn.Bits(81, 3), second = insn.Bits(84, 3);
+            // Bits 64-80 select the test; only the two selector values the captures show (0x0000 with both outputs PT,
+            // 0x6000 with P0) are accepted, the operand word (32-63) does not matter once the result is a constant.
+            const u32 selector = insn.words[2] & 0x1ffffU;
+            if (insn.Bits(16, 16) || insn.Bits(87, 4) != 7 || (selector != 0 && selector != 0x6000))
+                return fail(index, "native CSM test mode");
+            bool live = false;
+            for (const u32 target : {first, second}) {
+                if (target == 7) continue;
+                live = true;
+                emit(0x5090000000000000ULL | predicate | (u64{target} << 3) | 7 | (u64{7} << 12) |
+                     (u64{1} << 15) | (u64{7} << 29) | (u64{7} << 39)); // PSETP: P(target) = false
+            }
+            if (!live) emit(0x50b0000000000f00ULL | predicate); // NOP
+            break;
+        }
         case 0x957: // Finish the geometry exit stub; the shader's own EXIT follows.
             if (!geometry) return fail(index, "unsupported native opcode");
             emit(0x50b0000000000f00ULL | predicate); // NOP

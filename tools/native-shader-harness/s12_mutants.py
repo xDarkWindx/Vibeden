@@ -20,6 +20,10 @@ FAMILIES = {
    'ldc-is-refused': ('(width != 0 && width != 4 && width != 5) || (mode != 0 && mode != 2) || insn.Bits(91, 1) ||', '(width != 0 && width != 4 && width != 5) || mode != 0 || insn.Bits(91, 1) ||'),
    'ldc-mode-dropped': ('(u64{insn.Bits(54, 5)} << 36) | (u64{mode} << 44) | (u64{width} << 48));', '(u64{insn.Bits(54, 5)} << 36) | (u64{width} << 48));'),
  }}),
+ 'csmtest': ('Native CSMTEST*', {L: {
+   'csm-not-lowered': ('case 0x80d: { // CSMTEST (a test of shading-mode state): outputs are taken as false.', 'case 0x80e: { // CSMTEST (a test of shading-mode state): outputs are taken as false.'),
+   'csm-second-output-dropped': ('for (const u32 target : {first, second}) {', 'for (const u32 target : {first}) {'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

@@ -12104,3 +12104,35 @@ TEST_CASE("Native indexed constant load keeps refusing the linear modes", "[nati
     const std::array<Native, 2> input{{{{0x00067b82, 0x00000200, 0x00000a00U | (mode << 14), 0}}, VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native CSMTEST writes false to its live outputs and nothing to PT", "[native-shader]") {
+    // Real words: 0000780d 80000000 03f06000 (P0 live, followed by @P0 EXIT in Kirby Air Riders 11cc243400@100) and
+    // 0000780d c4321111 03fe0000 (PT, PT, 11cc243400@f0). DECLARED CONCESSION: the test is taken as false (see the lowering).
+    const u32 first = GENERATE(0U, 3U, 7U), second = GENERATE(1U, 6U, 7U);
+    const u32 selector = (first == 7 && second == 7) ? 0U : 0x6000U;
+    const std::array<Native, 2> input{{{{0x0000780d, 0x80000000, 0x03800000U | (first << 17) | (second << 20) | selector, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    ScalarNativeMachine machine;
+    machine.predicates = {true, true, true, true, true, true, true};
+    machine.regs.fill(0x12345678);
+    const auto before_regs = machine.regs;
+    auto expected = machine.predicates;
+    if (first != 7) expected[first] = false;
+    if (second != 7) expected[second] = false;
+    machine.Execute(block);
+    REQUIRE(machine.predicates == expected);
+    for (u32 r = 0; r < 240; ++r) REQUIRE(machine.regs[r] == before_regs[r]);
+}
+
+TEST_CASE("Native CSMTEST refuses selectors, operand fields and input predicates the captures do not show", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U);
+    std::array<Native, 2> input{{{{0x0000780d, 0x80000000, 0x03f06000, 0}}, VertexTransform.back()}};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input));
+    if (bad == 0) input[0].words[2] |= 0x1000;            // another test selector
+    if (bad == 1) input[0].words[0] |= 1U << 16;          // a destination register field
+    if (bad == 2) input[0].words[2] &= ~(1U << 23);       // a different input predicate
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
