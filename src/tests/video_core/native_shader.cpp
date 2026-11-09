@@ -12136,3 +12136,29 @@ TEST_CASE("Native CSMTEST refuses selectors, operand fields and input predicates
     if (bad == 2) input[0].words[2] &= ~(1U << 23);       // a different input predicate
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native scalar bindless 2D depth-compare sampling keeps XY, the handle and the reference apart", "[native-shader]") {
+    // Real word 225d7361 38000014 041e41ff (Ocarina): R93 = TEX.B.2D.DC (R34, R35 | handle R20, reference R21).
+    // Register order oracle: Mesa NAK nak_nir_lower_tex.c builds src0 = coordinates and src1 = handle, lod, offset, z_cmpr.
+    const bool offset = GENERATE(false, true);
+    const u32 a = GENERATE(34U, 60U), b = GENERATE(20U, 77U);
+    const std::array<Native, 2> input{{{{0x005d7361U | (a << 24), 0x38000000U | b,
+        0x041e41ffU | (offset ? 0x1000U : 0U), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::BindlessImageSampleDrefImplicitLod) continue;
+        ++samples;
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color2D);
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().is_depth.Value() == 1);
+        REQUIRE(RegisterRead(inst.Arg(0))->Arg(0).Reg() == IR::Reg{b});
+        const auto* coords = inst.Arg(1).Inst();
+        for (u32 i = 0; i < 2; ++i) REQUIRE(RegisterRead(coords->Arg(i))->Arg(0).Reg() == IR::Reg{a + i});
+        REQUIRE(RegisterRead(inst.Arg(2))->Arg(0).Reg() == IR::Reg{b + (offset ? 2U : 1U)}); // the reference
+        if (offset) REQUIRE(inst.Arg(4).Inst()->Arg(0).Inst()->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{b + 1}); // the packed offsets
+    }
+    REQUIRE(samples == 1);
+}

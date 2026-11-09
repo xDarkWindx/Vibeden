@@ -2334,13 +2334,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x361: { // Scalar bindless cube sample: XY, then Z and descriptor handle.
             const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8);
             if ((insn.words[1] & ~0xffU) == 0x38000000) {
-                const bool offset = insn.Bits(76, 1);
-                if ((insn.words[2] & ~(0x04000000U | 0x1000U)) != 0x001e01ff ||
-                    (a & 1) || a > 248 || b > (offset ? 252U : 253U) || dest > 247)
+                // Rb holds the descriptor handle, then the texel offset (bit 76) and then the depth reference (bit 78), the same
+                // order as Maxwell's TEX.B meta registers (handle, LOD, offsets, reference) and as the source list Mesa NAK builds
+                // (nak_nir_lower_tex.c: src1 = handle, lod, offset, z_cmpr), so Rb is passed through as is.
+                const bool offset = insn.Bits(76, 1), depth = insn.Bits(78, 1);
+                if ((insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff ||
+                    (a & 1) || a > 248 || b > 253U - (offset ? 1U : 0U) - (depth ? 1U : 0U) || dest > 247)
                     return fail(index, "native bindless 2D sample mode");
                 emit(0xde80000000000000ULL | predicate | dest | (u64{a} << 8) |
                      (u64{b} << 20) | (u64{2} << 28) | (u64{1} << 31) |
-                     (u64{offset} << 36) | (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
+                     (u64{offset} << 36) | (u64{depth} << 50) | (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
                 break;
             }
             const bool scalar = insn.Bits(60, 1);

@@ -24,6 +24,10 @@ FAMILIES = {
    'csm-not-lowered': ('case 0x80d: { // CSMTEST (a test of shading-mode state): outputs are taken as false.', 'case 0x80e: { // CSMTEST (a test of shading-mode state): outputs are taken as false.'),
    'csm-second-output-dropped': ('for (const u32 target : {first, second}) {', 'for (const u32 target : {first}) {'),
  }}),
+ 'bindless-2d-depth': ('Native scalar bindless 2D*', {L: {
+   'dc-refused': ('(insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff', '(insn.words[2] & ~(0x04000000U | 0x1000U)) != 0x001e01ff'),
+   'dc-flag-dropped': ('(u64{offset} << 36) | (u64{depth} << 50) | (u64{7} << 51)', '(u64{offset} << 36) | (u64{7} << 51)'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
