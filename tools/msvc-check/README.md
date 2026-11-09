@@ -83,3 +83,18 @@ build validation. The mapping omits C4826 and cannot reproduce all MSVC diagnost
 calibration explicitly documents other misses. No redundant calibration, dependency
 installation, sanitizer or MSVC build was run by the reviewer. Review of warning flags,
 line filtering, classifiers and summary plus the targeted subprocess probe only.
+
+## Request: MSVC-B1 delta (planner, 2026-11-09; localized class: a validation tool that can hide a failure)
+
+**Confirmed by reading:** `check.py:107` keeps only stderr and never looks at `returncode`; `check.py:167` marks a file with no
+added lines as `checked` without compiling it (review above).
+
+**Do:** close MSVC-B1 as the review asks. A nonzero exit or a signal from clang never yields `checked` with zero findings, even
+without a recognized diagnostic: it is reported with its reason and makes the run fail distinctly from "0 findings" (its own
+exit code, documented here). A deletion-only file is either compiled (report errors on the lines around the removal or anywhere
+in the file, your choice, stated here) or counted honestly as not checked. Sensitivity cases (a small self-test script is
+enough): driver error, killed by a signal, a failure with unparsed output, deletion-only breakage (a removed brace), and a clean
+control that stays `checked`. Rerun the calibration of the "Calibration" section and say whether any count changed.
+
+**Do not:** change the warning map or the changed-line filter (the [D] of the review stay as documented). **Stop** with a report
+section here and the `validation-log.md` line.

@@ -1310,3 +1310,17 @@ provada nem lógica exata; ambos PT não testam o caminho vivo. O relatório de 
 caso a caso, mutações e msvc-check de S12.1 foi conferido, sem reexecução redundante.
 Sem MSVC, GPU/jogo/A-B, sanitizers ou corpus novos. O aprofundamento acima decorreu
 somente da suspeita de sobrescrever uma guarda ainda usada pela sequência.
+
+### S12.3 Pedido: delta do S12-B1 (planejador, 2026-11-09; classe localizada)
+
+**Conferido (verificado por leitura):** `lower_to_maxwell.h:1968-1971` emite um PSETP por saída, todos com o `predicate` da
+instrução; se a primeira saída é a própria guarda, o segundo PSETP não executa (S12.2).
+
+**O que fazer:** encerrar o S12-B1 como o parecer S12.2 pede: as duas saídas recebem falso quando a guarda original passou, e
+nada é escrito quando ela não passou. A forma é decisão local do codador: ordenar as escritas para que a da guarda venha por
+último, ou recusar com motivo próprio as formas em que uma saída é a guarda (os dois dumps do Kirby usam guarda `PT`; diga se
+a escolha muda o 2/2 do S12.1). Casos: guarda verdadeira e falsa, as duas polaridades, guarda igual à primeira, à segunda e às
+duas saídas; mutação que reverta a correção e derrube o caso de alias.
+
+**Não fazer:** mexer em LDC.IS e TEX.B (aprovados) nem na concessão (CSMTEST vivo = falso continua hipótese declarada).
+**Parar** com o relato S12.4 aqui e a linha no `validation-log.md`.
