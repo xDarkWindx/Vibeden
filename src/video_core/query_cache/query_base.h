@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 
@@ -21,10 +23,48 @@ enum class QueryFlagBits : u32 {
 };
 DECLARE_ENUM_FLAG_OPERATORS(QueryFlagBits)
 
+/// The flags of a query are written by several threads without a common lock: the producer marks
+/// IsRewritten/IsInvalidated, the fencing thread and the streamers mark IsFinalValueSynced and
+/// IsHostSynced, and the fence operation reads them (7.5.13). Each |= / &= is one atomic RMW
+/// (acq_rel) and every read is an acquire load, so the value a streamer stored before marking
+/// IsFinalValueSynced is visible to whoever reads the flag. The call sites keep the plain forms
+/// `flags |= Bit` and `True(flags & Bit)`.
+class AtomicQueryFlags {
+public:
+    constexpr AtomicQueryFlags() noexcept = default;
+    constexpr AtomicQueryFlags(QueryFlagBits value) noexcept : bits{static_cast<u32>(value)} {}
+    AtomicQueryFlags(const AtomicQueryFlags& other) noexcept : bits{other.RawLoad()} {}
+    AtomicQueryFlags& operator=(const AtomicQueryFlags& other) noexcept {
+        bits.store(other.RawLoad(), std::memory_order_release);
+        return *this;
+    }
+    AtomicQueryFlags& operator=(QueryFlagBits value) noexcept {
+        bits.store(static_cast<u32>(value), std::memory_order_release);
+        return *this;
+    }
+    operator QueryFlagBits() const noexcept {
+        return static_cast<QueryFlagBits>(RawLoad());
+    }
+    AtomicQueryFlags& operator|=(QueryFlagBits value) noexcept {
+        bits.fetch_or(static_cast<u32>(value), std::memory_order_acq_rel);
+        return *this;
+    }
+    AtomicQueryFlags& operator&=(QueryFlagBits value) noexcept {
+        bits.fetch_and(static_cast<u32>(value), std::memory_order_acq_rel);
+        return *this;
+    }
+
+private:
+    u32 RawLoad() const noexcept {
+        return bits.load(std::memory_order_acquire);
+    }
+    std::atomic<u32> bits{};
+};
+
 class QueryBase {
 public:
     DAddr guest_address{};
-    QueryFlagBits flags{};
+    AtomicQueryFlags flags{};
     u64 value{};
 
 protected:
