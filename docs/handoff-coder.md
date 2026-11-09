@@ -4,10 +4,10 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` (último código: `2a836bf`) · `ma
 
 ## 1. Agora
 
-- Em curso: nenhum.
+- Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` **só no clone local, NÃO no `origin/tempo`** (o remoto tem outro braço A/B, `ccbfeed`; não o sobrescrevi). Não é entrega.
 - Próximo passo: esperar o prompt do planejador (`handoff-template.md` 4.1) · quem: codador · pronto quando: entrega no modelo 4.2.
 - Depois, em ordem: nenhum.
-- Bloqueio: nenhum.
+- Bloqueio: decisão do usuário sobre onde publicar os braços (outro nome de branch ou liberar o `tempo`).
 
 ## 2. Leia antes de agir
 
