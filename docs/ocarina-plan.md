@@ -297,6 +297,25 @@ chama, e aí cada um vira item com semântica conhecida, sem resposta inventada.
 `Kernel.SVC:Trace`. O `LoadDir` aponta para `E:/EmuRoms/Emuladores/eden-fefw/user/load` (instalação antiga) enquanto o
 cache de pipelines está em `Vibeden\user`: conferir se é intencional.
 
+## O1.5 Pedido: o teste de integração do K1 não compila (planejador, 2026-11-09; classe localizada)
+
+**Problema (verificado por leitura, achado pelo `tools/msvc-check`):** `src/tests/core/address_arbiter_kernel.cpp:38` e `:92`
+chamam `table.entries[1].Store(...)`. O `Store` é não const (`src/common/page_table.h:99`) e o `SparseLargeVector` só expõe
+`operator[]` const (`src/common/sparse_large_vector.h:155`). É erro em qualquer compilador, não só no MSVC: o arquivo (`029ca23`,
+`e99ae16`) nunca foi compilado; a aprovação de O1.4 foi por leitura. O `tests.exe` do próximo lote Windows quebra aqui.
+
+**O que fazer:** escrever as entradas da tabela pela mesma via que a produção usa (`CommitRegion` e acesso mutável, como em
+`src/core/memory.cpp:110` e `:256`), sem mudar `sparse_large_vector.h` nem `page_table.h`. A forma é decisão local do codador,
+registrada na entrega. Se só der para corrigir mudando a interface do `SparseLargeVector`, pare e reporte: aí é outra classe.
+
+**Verificar:** compilar o arquivo e rodar os casos dele na nuvem se der (dizer quantos e se algum depende do que a nuvem não liga);
+se não der, dizer o que impede. Mutação: um caso de O1.3 que deveria cair com a produção do K1 desfeita (`a140e7d`) ou com uma
+mutação equivalente cai de fato depois da correção. `sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados. Procurar o
+mesmo padrão (`entries[...]` seguido de escrita) nos outros testes e listar, sem corrigir o que estiver fora deste arquivo.
+
+**Não fazer:** mexer na produção do K1 nem nos outros testes. **Parar** na entrega, com relato O1.6 neste arquivo e a linha no
+`validation-log.md`.
+
 ## O1c. Pedido: áudio do Switch 2 (`auddmg:u`, `audsmx:u`) (planejador, 2026-11-08)
 
 **Achado nas fontes de referência (lido, não executado):** Eglantine `78743f3` e Fritchii `f66ea63` têm

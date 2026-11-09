@@ -74,7 +74,7 @@ O O1h (`94c92ed`, `96185b7`) não entra na fila: ver seção 6.
 
 | Item | Prioridade e estado | Fonte |
 | --- | --- | --- |
-| **`src/tests/core/address_arbiter_kernel.cpp:38` e `:92` não compilam:** `table.entries[1].Store(...)` chama um método não const pelo `operator[]` const do `SparseLargeVector` (`sparse_large_vector.h:155`). Achado pelo `tools/msvc-check` (verificado por leitura); o arquivo (`029ca23`, K1) nunca passou pelo MSVC | **alta:** o `tests.exe` do próximo lote quebra aqui. Pedido localizado ao codador antes do lote, com o teste K1 rodando depois da correção | `validation-log.md` 2026-11-09, msvc-check |
+| **`src/tests/core/address_arbiter_kernel.cpp:38` e `:92` não compilam:** `table.entries[1].Store(...)` chama um método não const pelo `operator[]` const do `SparseLargeVector` (`sparse_large_vector.h:155`). Achado pelo `tools/msvc-check` (verificado por leitura); o arquivo (`029ca23`, K1) nunca passou pelo MSVC | **alta:** o `tests.exe` do próximo lote quebra aqui. Pedido `ocarina-plan.md` O1.5 enviado ao codador (2026-11-09) | `validation-log.md` 2026-11-09, msvc-check |
 | **O1h:** `EDEN_NATIVE_SKIP_HASH` tinha destino "apagar quando o S7 fechar", e o S7 fechou quanto à causa (teto de 8 MiB) | remoção mecânica no próximo lote; não vale revisar o O1h, só a remoção. O S11.1 cita a chave só para mandar deixá-la ausente | `env-switches.md`, O0.13.10 |
 | [D] do S11.2: `Workgroup` listado na interface do `OpEntryPoint` com SPIR-V 1.3 (`spirv_emit_context.cpp:654`), preexistente | decidir pedido localizado | S11.2 |
 | [D] do S11.2: anchor `gather-half-order-swapped` com zero ocorrências; o runner S10 completo não reproduz | decidir pedido mecânico | S10.5, S11.2 |
