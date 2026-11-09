@@ -5,10 +5,25 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Atualizado em 2026-11-08 após os três lotes sobre `9d03166`; parecer em
-  `history/review-queue-2026-11-08.md` **6**. Código de produção não alterado.
+- Papel: revisor. Última rodada sobre `f313866`: contrato 7.9 e deltas S9/O1g/S7.
+  Parecer `7c008dc`; código de produção não alterado.
 
 ## 1. Estado
+
+- **Pedido atual concluído em rodada única sobre `f313866`. Três [B] juntos:**
+  `gpu-contract-inventory.md` **7.9.1** (7.9-B1: limite sobre tamanho final alinhado, sem overflow;
+  7.9-B2: recuo escrito com teto arbitrário viola alcance R1) e
+  `history/review-queue-2026-11-08.md` **7** (S7-B1: matcher ignora endereço, cardinalidade e reutiliza matches).
+  7.9 aguarda fechamento do planejador; não implementar pelo rascunho atual. Retorno só dos deltas nos
+  gatilhos de AGENTS 2. Causa da faixa confirmada pelo experimento do usuário em O0.13.10 permanece;
+  isso não valida globalmente o tradutor. Nenhuma alteração de produção.
+- **S9-B1 e O1g-B1 encerrados por leitura** (`b1a32f1`, `8a46981`, relato `8ff7d15` S9.2).
+  Substitui o estado pendente desses dois bloqueantes abaixo. Parecer na fila 7; gates Windows O1g mantidos.
+  S7.1/`615b5cc` exige ajuste da evidência da sonda, sem reabrir a causa independente do binding.
+- Verificação: leitura de desenho/diffs/relatos e adjacente; reprodução superficial Python do matcher
+  aceita permutação e store extra. Sem dumps/execução IR/harnesses/mutantes/sanitizers/pacotes/MSVC/Vulkan/
+  jogo/A-B nesta rodada. Contagens anteriores são relatos; diff check limpo. Linha append-only no validation-log.
+
 
 - **Revisão dos três lotes sobre `9d03166`: dois [B] juntos na fila 6.**
   **Lote 1 aprovado:** `ce076b7`/`d951724` (S5 B2), `f9c8d98`/`337eca9` (S3 B1),
@@ -133,9 +148,9 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-Pedido atual: `history/review-queue-2026-11-08.md` **6**, `native-shader-gaps.md` **S5.2/S3.2/S9.1**,
-`ocarina-plan.md` **O1c.2/O1c.3/O1g.0/O1g.1**, relatos `history/coder-o1c-b2-mutants.md` e
-`history/coder-o1g-validation.md`. Não repetir a revisão inteira para os dois deltas.
+Pedido atual encerrado: `gpu-contract-inventory.md` **7.9/7.9.1**, `ocarina-plan.md` **O0.13.9–O0.13.10**,
+`history/review-queue-2026-11-08.md` **7**, `native-shader-gaps.md` **S7.1/S9.2** e `tools/native-s7-probe/`.
+
 
 `AGENTS.md`; este handoff; `ocarina-plan.md` **O1.4/O1.3/O1.2** para os gates do K1;
 `gpu-produced-data-plan.md` **13.20/13.19**, deixas de **13.18** e fechamento **13.13/13.15** para A3/A4;
@@ -146,9 +161,11 @@ quando voltarem a ser tarefa; não reler/reabrir os marcos encerrados por hábit
 
 ## 3. Próximo passo
 
-Pedido atual: devolver S9-B1 (continuidade/preservação ALD) e O1g-B1 (escopo das capacidades exigidas
-pelos testes), com testes sensíveis e relatos. Não reabrir os quatro deltas encerrados nem S9 famílias
-1/2 sem gatilho. Consolidar gates Windows da fila 6 depois dos ajustes; manter gav1 até A/B.
+Pedido atual: planejador fechar os dois [B] de 7.9; codador ajustar S7-B1 e o grau da evidência,
+com comparação independente de endereço/valor e sensibilidade a destino permutado/store omitido ou duplicado.
+Não repetir a revisão completa de S9/O1g; os bloqueantes anteriores estão encerrados. Consolidar gates
+Windows O1g/S9 já descritos, mantendo gav1 até o A/B. Não implementar 7.9 antes do fechamento válido.
+
 
 Fila anterior, independente desses lotes:
 
