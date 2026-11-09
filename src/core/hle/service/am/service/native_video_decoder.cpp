@@ -22,6 +22,7 @@
 #include <mutex>
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "video_core/host1x/host1x.h"
+#include "core/hle/service/am/service/native_video_codec_name.h"
 #include "core/hle/service/am/service/native_video_layout.h"
 #include "core/hle/service/nvdrv/nvdrv_interface.h"
 #include "core/hle/service/nvdrv/core/container.h"
@@ -1039,10 +1040,11 @@ private:
             result = Kernel::ResultInvalidState;
             if (Initialized() && !configuration) {
                 const auto mime = ctx.ReadBuffer();
-                const auto mime_is = [&](std::string_view text) {
-                    return mime.size() == text.size() + 1 && std::memcmp(mime.data(), text.data(), text.size()) == 0 &&
-                           mime.back() == 0;
-                };
+                // The name is read up to its first zero byte (padding and a different buffer length do not matter);
+                // av01 is a synonym of av1.
+                const auto parsed_name = ParseVideoCodecName(mime);
+                const bool name_is_av1 = parsed_name.codec == VideoCodecName::Av1;
+                const bool name_is_vp9 = parsed_name.codec == VideoCodecName::Vp9;
                 LOG_DEBUG(Service_AM, "native video configure buffer bytes={}, head={:02x}{:02x}{:02x}{:02x}",
                           mime.size(), mime.size() > 0 ? mime[0] : 0, mime.size() > 1 ? mime[1] : 0,
                           mime.size() > 2 ? mime[2] : 0, mime.size() > 3 ? mime[3] : 0);
@@ -1051,7 +1053,7 @@ private:
                 // it is given to FFmpeg as extradata by reopening the decoder.
                 result = Kernel::ResultNotImplemented;
                 if (deferred_initialization) {
-                    if (mime_is("video/vp9")) {
+                    if (name_is_vp9) {
                         auto ffmpeg_decoder = std::make_unique<FFmpeg::Decoder>(
                             Tegra::Host1x::NvdecCommon::VideoCodec::VP9);
                         if (ffmpeg_decoder->GetCodec()) {
@@ -1063,21 +1065,21 @@ private:
                                 deferred_initialization.reset();
                             }
                         }
-                    } else if (mime_is("video/av1")) {
+                    } else if (name_is_av1) {
                         if (InitializeAv1()) {
                             decode_worker = std::jthread{[this](std::stop_token stop) { DecodeWorker(stop); }};
                             deferred_initialization.reset();
                         }
                     }
                     if (deferred_initialization) {
-                        const auto name_end = std::find(mime.begin(), mime.end(), u8{0});
-                        LOG_WARNING(Service_AM, "native video codec not supported: name \"{}\" ({} bytes), "
-                                                "initialized with codec={}, input_format={}, output_format={}",
-                                    std::string(mime.begin(), name_end), mime.size(), deferred_initialization->codec,
+                        LOG_WARNING(Service_AM, "native video Configure refused: {}, {} bytes, codec we cannot decode "
+                                                "or failed to open; initialized with codec={}, input_format={}, "
+                                                "output_format={}",
+                                    DescribeVideoCodecBuffer(mime), mime.size(), deferred_initialization->codec,
                                     deferred_initialization->input_format, deferred_initialization->output_format);
                     }
                 }
-                if (h264_context || ((decoder || av1_ffmpeg) && mime_is("video/av1"))) {
+                if (h264_context || ((decoder || av1_ffmpeg) && name_is_av1)) {
                     result = Kernel::ResultInvalidSize;
                     if (request->input_capacity <= transfer_memory->GetSize()) {
                         if (h264_context && !ffmpeg_vp9 && !mime.empty()) {
@@ -1095,6 +1097,11 @@ private:
                             submission_event->Signal(kernel);
                         }
                     }
+                } else if (!deferred_initialization) {
+                    // Initialized without deferral (the decoder was already chosen): the name did not match it.
+                    LOG_WARNING(Service_AM, "native video Configure refused: {}, {} bytes, the decoder is already "
+                                            "initialized and the name does not select it",
+                                DescribeVideoCodecBuffer(mime), mime.size());
                 }
             }
             LOG_DEBUG(Service_AM, "native video configure {}x{}, fps={}, input_bytes={:#x}, result={:#x}",
