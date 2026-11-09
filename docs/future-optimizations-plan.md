@@ -284,3 +284,25 @@ relato é de um usuário, numa AMD, e não separa os commits.
 (`profile_manager.cpp:575-586`, assunto à parte) e a correção da AMD para registros de shader lidos antes de escritos
 (vinda do Eglantine).
 
+
+### 9.1 Lichii × Fritchii (planejador, 2026-11-09; histórico git, só leitura)
+
+Clones parciais (`--filter=blob:none`) de `zortos293/Lichii`, `Frizti/Lichii` e `Frizti/Fritchii`. Verificado no git:
+- **`Frizti/Lichii` e `Frizti/Fritchii` são o mesmo repositório** (mesmo `nx2` em `f66ea633d`, mesmos branches).
+- **O `nx2` do Fritchii é só um retrato do Lichii** (base `724aede4e`, 2026-11-04, mais um commit de README). O trabalho do Fritchii
+  está no branch **`oot-gather-fix`**, de onde saem as versões (`fritchii-v5.3` = `1a7a3c03c`, 2026-11-09): 634 commits fora do Lichii
+  (398 do Frizti; o resto são PRs do zortos e de outros, trazidos por 88 merges). O Lichii tem 195 commits fora dele.
+- **Fritchii (`oot-gather-fix`)**: distribuição para jogar o Ocarina. Pré-compilação de shaders com receita gravada
+  (`nx2_precompile`, "kept precompiled SPIR-V", chave nativa canônica, #896), bibliotecas de shader (GPL) por fabricante, fallback de
+  task/mesh por compute para placas sem `VK_EXT_mesh_shader` (zortos #430/#569/#642/#841), atualizador, marca e **configurações impostas
+  por título** (`frizti_settings` revisões 3–4: resolução, AA, precisão de CPU, caches), patches embutidos (Max Resolution,
+  Occlusion Off, backoff do poll do OoT). Muito do `buffer_cache.h` (+893/−299 contra o Lichii atual).
+- **Lichii (`nx2`)**: base de desenvolvimento, PRs numerados, mais genérico: semáforos e descriptor replay (#949, #979), geração de
+  tradução por `DeviceMemoryManager` (#984), endurecimento de PFS0/RomFS/NCA/XCI (#947), traces de stutter e memória (#975, #951).
+- **Tradutor nativo:** `lower_to_maxwell.h` do Fritchii `oot-gather-fix` e do Lichii `nx2` diferem em 12/7 linhas: no tradutor, os dois
+  estão praticamente iguais hoje. Contra o `nx2` antigo do Fritchii (`f66ea63`) o tradutor cresceu ~3,7 mil linhas.
+
+**Consequência para nós:** o S8.1 (`native-shader-gaps.md`, "Fritchii aceita 91 de 135") mediu o **retrato velho** (`f66ea63`), não o
+Fritchii real; a conclusão "empatado com o Eglantine" vale para aquela data, não para hoje. Para comparar o tradutor, usar o Lichii
+`nx2` atual (equivale ao Fritchii nesse arquivo). As escolhas por título do Fritchii (configurações impostas, patches por jogo) não
+servem de modelo (AGENTS 4); os mecanismos genéricos (pré-compilação, fallback de mesh, pools) são leitura útil, item a item.
