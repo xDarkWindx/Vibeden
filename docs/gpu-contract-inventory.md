@@ -2295,7 +2295,7 @@ página; `Binding::size` é `u32`, `buffer_cache_base.h:89-95`; `vk_buffer_cache
 **Testes (helper puro):** ponteiro desalinhado com tamanho no limite (leitura e escrita), leitura cujo arredondamento à página
 passaria do limite, contíguo `> 4 GiB`, fim de mapeamento, 15,8 MiB alinhado (o caso do Ocarina), zero. Cada um confere base, final e
 recorte. Mutações: tirar o prefixo da comparação; voltar o teto de 8 MiB; somar em `u32`. Atualizar os casos de
-`native_shader.cpp:10092-10100` que fixam o teto nativo (o caso NVN continua igual). O que não compila na nuvem
+`native_shader.cpp:10231-10239` (eram 10092-10100 antes do S10.1) que fixam o teto nativo (o caso NVN continua igual). O que não compila na nuvem
 (`buffer_cache.h`, Vulkan): listado na entrega.
 
 **Windows:** Ocarina tela de título inteira e contagem de recortes; A/B contra o `dev` anterior com `EDEN_BACK_THREAD_STATS=1`:
