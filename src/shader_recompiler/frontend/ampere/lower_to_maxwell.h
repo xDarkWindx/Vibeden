@@ -1259,16 +1259,22 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(0x38f0000000070000ULL | (u64{250} << 8) | (u64{1} << (target + 20)));
             break;
         }
-        case 0x299: { // USHF.L.W.U32 with a zero word outside the selected half.
+        case 0x299: { // USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps a left shift).
             const u32 low = insn.Bits(24, 8), high = insn.Bits(64, 8);
-            const bool low_result = insn.words[2] == 0x08000e3f;
-            const u32 source = uniform_register(insn.words[1]);
-            const u32 carrier = uniform_register(low_result ? low : high);
-            if ((!low_result && (low != 63 || insn.words[2] != (0x08010e00U | high))) || dest >= 63 ||
-                insn.words[1] >= 64 || source == ~0U || carrier == ~0U || native_predicate != 7)
+            const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0, wrap = insn.Bits(75, 1) != 0;
+            // U32 in bits 73-74; only the wrap, right and high-word flags may differ from the base pattern.
+            if ((insn.words[2] & ~0x000118ffU) != 0x08000600U || (right && wrap)) {
                 return fail(index, "native uniform shift mode");
-            emit(0x5c48000000070000ULL | uniform_register(static_cast<u32>(dest)) | (u64{carrier} << 8) |
-                 (u64{source} << 20) | (u64{1} << 39));
+            }
+            const u32 source = uniform_register(insn.words[1]);
+            // (high:0) shifted, high word, or (0:low) shifted, low word; both words live would need a funnel shift.
+            u32 carrier = ~0U;
+            if (high_result && low == 63) carrier = uniform_register(high);
+            else if (!high_result && high == 63) carrier = uniform_register(low);
+            if (dest >= 63 || insn.words[1] >= 64 || source == ~0U || carrier == ~0U || native_predicate != 7)
+                return fail(index, "native uniform shift mode");
+            emit((right ? 0x5c28000000070000ULL : 0x5c48000000070000ULL) | uniform_register(static_cast<u32>(dest)) |
+                 (u64{carrier} << 8) | (u64{source} << 20) | (u64{wrap} << 39));
             break;
         }
         case 0x882: { // UMOV immediate.
@@ -1309,6 +1315,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 dst < 63 && insn.words[1] <= 32) {
                 emit(0x3828000000000000ULL | predicate | uniform_register(static_cast<u32>(dst)) |
                      (u64{uniform_register(high)} << 8) | (u64{insn.words[1]} << 20) | (u64{signed_right} << 48));
+                break;
+            }
+            // USHF.R.U32 URd, URa, n, URZ: a logical right shift of the low register (the zero high word adds nothing).
+            if (insn.words[2] == 0x0800163f && low < 63 && dst < 63 && insn.words[1] <= 32) {
+                emit(0x3828000000000000ULL | predicate | uniform_register(static_cast<u32>(dst)) |
+                     (u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20));
                 break;
             }
             const bool high_result = insn.words[2] == (0x08010600U | high) && low == 63 && high < 63;

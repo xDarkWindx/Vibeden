@@ -31,6 +31,17 @@ FAMILIES = {
    'frnd-cbuf-address-guard-dropped': ('if (opcode == 0xb07 && !valid_cbuf()) return fail(index, "native constant buffer address");', ''),
    'frnd-format-guard-dropped': ('insn.Bits(86, 6)) return fail(index, "native floating round format");\n            if (opcode == 0xb07', 'false) return fail(index, "native floating round format");\n            if (opcode == 0xb07'),
  }}),
+ 'uniform-shift': ('Native uniform register shifts*,Native uniform immediate right*,Native uniform low-word*', {L: {
+   'ush-right-ignored': ('emit((right ? 0x5c28000000070000ULL : 0x5c48000000070000ULL)', 'emit((false ? 0x5c28000000070000ULL : 0x5c48000000070000ULL)'),
+   'ush-wrap-forced': ('(u64{source} << 20) | (u64{wrap} << 39));', '(u64{source} << 20) | (u64{1} << 39));'),
+   'ush-wrap-dropped': ('(u64{source} << 20) | (u64{wrap} << 39));', '(u64{source} << 20));'),
+   'ush-right-wrap-accepted': ('|| (right && wrap)) {', ') {'),
+   'ush-high-result-swapped': ('if (high_result && low == 63) carrier = uniform_register(high);\n            else if (!high_result && high == 63) carrier = uniform_register(low);',
+                               'if (high_result && low == 63) carrier = uniform_register(low);\n            else if (!high_result && high == 63) carrier = uniform_register(high);'),
+   'ush-imm-right-low-dropped': ('if (insn.words[2] == 0x0800163f && low < 63 && dst < 63 && insn.words[1] <= 32) {', 'if (false) {'),
+   'ush-imm-right-low-signed': ('(u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20));', '(u64{uniform_register(low)} << 8) | (u64{insn.words[1]} << 20) | (u64{1} << 48));'),
+   'ush-imm-right-amount-unbounded': ('if (insn.words[2] == 0x0800163f && low < 63 && dst < 63 && insn.words[1] <= 32) {', 'if (insn.words[2] == 0x0800163f && low < 63 && dst < 63) {'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

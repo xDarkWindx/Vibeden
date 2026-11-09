@@ -11084,3 +11084,59 @@ TEST_CASE("Native FRND through a constant buffer refuses an unaligned address an
     }};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native uniform register shifts keep direction wrap and the shifted word", "[native-shader]") {
+    // Real words: 3f047299 00000005 08010604 (Ocarina 11495d9500@50: UR4 = high word of (UR4:0) << UR5) and
+    // 05047899 0000000c 0800163f (11767bb700@240: UR4 = UR5 >> 12, high word RZ).
+    const bool right = GENERATE(false, true);
+    const bool wrap = GENERATE(false, true);
+    const bool high_result = GENERATE(false, true);
+    const u32 shift = GENERATE(0U, 1U, 5U, 31U, 32U, 40U);
+    // Source UR6, shift amount UR5, destination UR4 (all distinct), the other word RZ.
+    const u32 w0 = 0x00007299U | (4U << 16) | ((high_result ? 63U : 6U) << 24);
+    const u32 w2 = 0x08000600U | (wrap ? 0x800U : 0U) | (right ? 0x1000U : 0U) | (high_result ? 0x10000U : 0U) |
+                   (high_result ? 6U : 63U);
+    const std::array<Native, 2> input{{{{w0, 5, w2, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    if (right && wrap) {
+        REQUIRE_FALSE(lowered); // a wrapped right shift has no Maxwell form
+        return;
+    }
+    REQUIRE(lowered);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 value : {0U, 1U, 0x80000000U, 0xffffffffU, 0x12345678U}) {
+        ScalarNativeMachine machine;
+        machine.regs[222] = value;
+        machine.regs[221] = shift;
+        machine.regs[220] = 0xdeadbeefU;
+        machine.Execute(block);
+        const u32 amount = wrap ? shift & 31 : shift;
+        const u32 expected = amount >= 32 ? 0U : right ? value >> amount : value << amount;
+        REQUIRE(machine.regs[220] == expected);
+        REQUIRE(machine.regs[222] == value);
+    }
+}
+
+TEST_CASE("Native uniform immediate right shift of the low register leaves the zero high word out", "[native-shader]") {
+    const u32 shift = GENERATE(0U, 1U, 12U, 31U, 32U);
+    const std::array<Native, 2> input{{{{0x05047899, shift, 0x0800163f, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 value : {0U, 1U, 0x80000000U, 0xffffffffU, 0x12345678U}) {
+        ScalarNativeMachine machine;
+        machine.regs[221] = value;
+        machine.Execute(block);
+        REQUIRE(machine.regs[220] == (shift < 32 ? value >> shift : 0U)); // logical, not arithmetic
+        REQUIRE(machine.regs[221] == value);
+    }
+}
+
+TEST_CASE("Native uniform immediate right shift of the low register refuses amounts above 32 and RZ destinations", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U);
+    const std::array<Native, 2> input{{{{bad == 1 ? 0x053f7899U : 0x05047899U, bad == 0 ? 33U : 12U, 0x0800163f, 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
