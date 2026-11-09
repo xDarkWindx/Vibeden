@@ -498,6 +498,10 @@ Referências abaixo relativas a `src/`, conferidas em `12a4de5`.
 
 **Decisão do usuário (2026-11-09):** os ensaios de compilação (B1: LTO, AVX2, PGO, clang-cl) vão para o **fim do projeto**,
 depois da pipeline nova; não entram antes do pacote de draw nem junto do B7. O item 1 abaixo vale sem eles.
+**Decisão do usuário (2026-11-09):** antes do pacote de draw (item 4), corrigir os jogos que hoje param (Mario Tennis, Kirby,
+StarFox, Ocarina; `game-notes.md`, `ocarina-plan.md`), um subsistema diferente por jogo, cada correção como regra geral com
+teste. Objetivo: ampliar a suíte e achar antes o que a pipeline nova precisa generalizar. Os contratos em curso (7.5, A3/A4)
+e a validação Windows seguem.
 
 1. **Manter o marco da L4:** R1/R2 e validação Windows continuam próprios. Em paralelo, B7 e ensaios isolados B1/B2
    podem começar antes de fechar a L4, com mesmo commit e configurações de execução nos dois braços. Não misturar

@@ -66,6 +66,7 @@ Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, 
 | Binding de ponteiro nativo até o limite do host, sem o teto de 8 MiB | a faixa preta do Ocarina some com 32 MiB (O0.13.10) | A/B ou memória fora do orçamento | `gpu-contract-inventory.md` 7.9.2 |
 | HMMA compacto (uma função por programa) como padrão; inline só sob guarda de predicado | 372 HMMA: 8.325.652 → 57.936 B, bits iguais à expansão (S11.1); aprovado (S11.2) | custo na GPU no A/B do S11; queda do driver persistir | `hmma-design.md`, S11.1 |
 | Ensaios de compilação (B1: LTO, AVX2, PGO) no fim do projeto | decisão do usuário, 2026-11-09 | pedido do usuário | `architecture-plan.md` 5.2.2 |
+| Jogos que param antes do pacote de draw (V1, C1, VIC, Kirby nvmap, Ocarina) | decisão do usuário, 2026-11-09: suíte maior e generalização descoberta antes | pedido do usuário | `architecture-plan.md` 5.2.2 |
 | Fluxo, revisão e testes | decisões do usuário de 2026-11-08 e 2026-11-09 | — | `AGENTS.md` 2 |
 
 **Fatos medidos que orientam o trabalho:** o FE é limitado pela thread de trás, não pela GPU (5700X/RTX: 10,85 µs por draw,
