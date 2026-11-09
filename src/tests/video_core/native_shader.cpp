@@ -12103,6 +12103,33 @@ TEST_CASE("Native CSMTEST writes false to its live outputs and nothing to PT", "
     for (u32 r = 0; r < 240; ++r) REQUIRE(machine.regs[r] == before_regs[r]);
 }
 
+TEST_CASE("Native CSMTEST writes both outputs even when one of them is its own guard", "[native-shader]") {
+    // S12-B1: every PSETP runs under the instruction guard, so the write to the guard predicate must come last.
+    // Runs the lowered Maxwell instructions with their guards (ExecutePredicatedScalarNative), not the IR translation alone.
+    const u32 guard = GENERATE(0U, 1U, 3U);       // P0, P1, P3 (never PT: nothing to alias)
+    const bool negated = GENERATE(false, true);
+    const bool guard_value = GENERATE(false, true);
+    // Which output fields hold the guard: none, the first, the second, both.
+    const u32 shape = GENERATE(0U, 1U, 2U, 3U);
+    const u32 other_a = guard == 0 ? 1U : 0U, other_b = guard == 3 ? 4U : 3U;
+    const u32 first = (shape & 1) ? guard : other_a;
+    const u32 second = (shape & 2) ? guard : other_b;
+    const u32 selector = 0x6000U;
+    const std::array<Native, 2> input{{{{0x0000080dU | (guard << 12) | (negated ? 0x8000U : 0U), 0x80000000,
+        0x03800000U | (first << 17) | (second << 20) | selector, 0}}, VertexTransform.back()}};
+    ScalarNativeMachine machine;
+    machine.predicates = {true, true, true, true, true, true, true};
+    machine.predicates[guard] = guard_value;
+    auto expected = machine.predicates;
+    const bool passes = guard_value != negated;
+    if (passes) {
+        expected[first] = false;
+        expected[second] = false;
+    }
+    ExecutePredicatedScalarNative(input, machine);
+    REQUIRE(machine.predicates == expected);
+}
+
 TEST_CASE("Native CSMTEST refuses selectors, operand fields and input predicates the captures do not show", "[native-shader]") {
     const u32 bad = GENERATE(0U, 1U, 2U);
     std::array<Native, 2> input{{{{0x0000780d, 0x80000000, 0x03f06000, 0}}, VertexTransform.back()}};

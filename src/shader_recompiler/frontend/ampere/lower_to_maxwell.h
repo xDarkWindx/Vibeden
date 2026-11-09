@@ -1962,8 +1962,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(16, 16) || insn.Bits(87, 4) != 7 || (selector != 0 && selector != 0x6000))
                 return fail(index, "native CSM test mode");
             bool live = false;
-            for (const u32 target : {first, second}) {
-                if (target == 7) continue;
+            // Every PSETP runs under the instruction's own guard. A write to the guard's predicate must therefore come last,
+            // or the next write would no longer run (S12-B1): both outputs are false whenever the guard passed. The guard
+            // seen by Maxwell is bits 16-18 of `predicate` (a uniform guard is carried by P6).
+            const u32 guard = static_cast<u32>((predicate >> 16) & 7);
+            const std::array<u32, 2> ordered = (first == guard) ? std::array<u32, 2>{second, first}
+                                                                : std::array<u32, 2>{first, second};
+            for (size_t i = 0; i < ordered.size(); ++i) {
+                const u32 target = ordered[i];
+                if (target == 7 || (i == 1 && target == ordered[0])) continue; // PT is not written; a repeat adds nothing
                 live = true;
                 emit(0x5090000000000000ULL | predicate | (u64{target} << 3) | 7 | (u64{7} << 12) |
                      (u64{1} << 15) | (u64{7} << 29) | (u64{7} << 39)); // PSETP: P(target) = false

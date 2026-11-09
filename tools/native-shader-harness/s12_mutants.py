@@ -22,7 +22,8 @@ FAMILIES = {
  }}),
  'csmtest': ('Native CSMTEST*', {L: {
    'csm-not-lowered': ('case 0x80d: { // CSMTEST (a test of shading-mode state): outputs are taken as false.', 'case 0x80e: { // CSMTEST (a test of shading-mode state): outputs are taken as false.'),
-   'csm-second-output-dropped': ('for (const u32 target : {first, second}) {', 'for (const u32 target : {first}) {'),
+   'csm-guard-write-not-last': ('const std::array<u32, 2> ordered = (first == guard) ? std::array<u32, 2>{second, first}\n                                                                : std::array<u32, 2>{first, second};', 'const std::array<u32, 2> ordered = std::array<u32, 2>{first, second};'),
+   'csm-second-output-dropped': ('for (size_t i = 0; i < ordered.size(); ++i) {', 'for (size_t i = 0; i < 1; ++i) {'),
  }}),
  'bindless-2d-depth': ('Native scalar bindless 2D*', {L: {
    'dc-refused': ('(insn.words[2] & ~(0x04000000U | 0x1000U | 0x4000U)) != 0x001e01ff', '(insn.words[2] & ~(0x04000000U | 0x1000U)) != 0x001e01ff'),
