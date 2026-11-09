@@ -50,17 +50,19 @@ bool TranslatorVisitor::LDAPR(Imm<2> size, Reg Rn, Reg Rt) {
     return LDAR(size, Rn, Rt);
 }
 
-enum class AtomicRegisterOperation { Add, Set, Clear, Xor, Swap };
+enum class AtomicRegisterOperation { Add, Set, Clear, Xor, Swap, MaxSigned, MinSigned, MaxUnsigned, MinUnsigned };
 
 static bool AtomicRegisterOperationImpl(TranslatorVisitor& v, size_t bits, bool A, bool R,
                                         Reg Rs, Reg Rn, Reg Rt, AtomicRegisterOperation operation) {
     const size_t reg_bits = bits == 64 ? 64 : 32;
     const IR::U64 address = Rn == Reg::SP ? IR::U64{v.SP(64)} : IR::U64{v.X(64, Rn)};
     const IR::U64 original_result = v.X(64, Rt);
-    const IR::U32U64 operand = v.ZeroExtend(v.X(bits, Rs), reg_bits);
+    const IR::UAny raw_operand = v.X(bits, Rs);
+    const IR::U32U64 operand = v.ZeroExtend(raw_operand, reg_bits);
     const auto flags = v.ir.GetNZCVRaw();
     const auto access = A || R ? IR::AccType::ORDERED : IR::AccType::ATOMIC;
-    const auto observed = v.ZeroExtend(v.ExclusiveMem(address, bits / 8, access), reg_bits);
+    const IR::UAnyU128 raw_observed = v.ExclusiveMem(address, bits / 8, access);
+    const auto observed = v.ZeroExtend(raw_observed, reg_bits);
     auto replacement = operand;
     switch (operation) {
     case AtomicRegisterOperation::Add:
@@ -76,6 +78,21 @@ static bool AtomicRegisterOperationImpl(TranslatorVisitor& v, size_t bits, bool 
         replacement = v.ir.Eor(observed, operand);
         break;
     case AtomicRegisterOperation::Swap:
+        break;
+    // The signed forms compare the access-width values extended with sign, taken from the 8/16-bit data
+    // (extending the zero-extended U32 would be the identity); `observed`/`operand` stay zero-extended and
+    // `observed` is what Rt receives. Their stored result is truncated to the width below.
+    case AtomicRegisterOperation::MaxSigned:
+        replacement = v.ir.MaxSigned(v.SignExtend(raw_observed, reg_bits), v.SignExtend(raw_operand, reg_bits));
+        break;
+    case AtomicRegisterOperation::MinSigned:
+        replacement = v.ir.MinSigned(v.SignExtend(raw_observed, reg_bits), v.SignExtend(raw_operand, reg_bits));
+        break;
+    case AtomicRegisterOperation::MaxUnsigned:
+        replacement = v.ir.MaxUnsigned(observed, operand);
+        break;
+    case AtomicRegisterOperation::MinUnsigned:
+        replacement = v.ir.MinUnsigned(observed, operand);
         break;
     }
     IR::UAny store_value = replacement;
@@ -142,6 +159,54 @@ bool TranslatorVisitor::LDSETH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
 
 bool TranslatorVisitor::LDSET(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
     return AtomicRegisterOperationImpl(*this, sz ? 64 : 32, A, R, Rs, Rn, Rt, AtomicRegisterOperation::Set);
+}
+
+bool TranslatorVisitor::LDSMAXB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 8, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxSigned);
+}
+
+bool TranslatorVisitor::LDSMAXH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 16, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxSigned);
+}
+
+bool TranslatorVisitor::LDSMAX(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, sz ? 64 : 32, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxSigned);
+}
+
+bool TranslatorVisitor::LDSMINB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 8, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinSigned);
+}
+
+bool TranslatorVisitor::LDSMINH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 16, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinSigned);
+}
+
+bool TranslatorVisitor::LDSMIN(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, sz ? 64 : 32, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinSigned);
+}
+
+bool TranslatorVisitor::LDUMAXB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 8, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxUnsigned);
+}
+
+bool TranslatorVisitor::LDUMAXH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 16, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxUnsigned);
+}
+
+bool TranslatorVisitor::LDUMAX(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, sz ? 64 : 32, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MaxUnsigned);
+}
+
+bool TranslatorVisitor::LDUMINB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 8, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinUnsigned);
+}
+
+bool TranslatorVisitor::LDUMINH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, 16, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinUnsigned);
+}
+
+bool TranslatorVisitor::LDUMIN(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
+    return AtomicRegisterOperationImpl(*this, sz ? 64 : 32, A, R, Rs, Rn, Rt, AtomicRegisterOperation::MinUnsigned);
 }
 
 bool TranslatorVisitor::SWPB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {

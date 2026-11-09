@@ -629,3 +629,138 @@ TEST_CASE("A64: small LDADD, LDCLR and LDSET preserve adjacent bytes and retry a
     REQUIRE(env.MemoryRead(0x1000, 8) == ((before & ~(mask << 16)) | (replacement << 16)));
     REQUIRE(env.writes == (retry ? 2U : 1U));
 }
+
+namespace {
+// Reference for LDSMAX/LDSMIN/LDUMAX/LDUMIN, written from the architecture text and independent of the translator:
+// the comparison is on the access-width values (signed or unsigned), the memory gets the winner truncated to the
+// width, Rt gets the OLD value zero-extended.
+enum class MinMax { SMax, SMin, UMax, UMin };
+
+u64 WidthMask(size_t bytes) {
+    return bytes == 8 ? ~u64{0} : (u64{1} << (8 * bytes)) - 1;
+}
+
+s64 SignedAtWidth(u64 value, size_t bytes) {
+    const u64 masked = value & WidthMask(bytes);
+    const u64 sign = u64{1} << (8 * bytes - 1);
+    return static_cast<s64>((masked ^ sign) - sign);
+}
+
+u64 MinMaxReference(MinMax kind, size_t bytes, u64 memory, u64 source) {
+    const u64 m = memory & WidthMask(bytes);
+    const u64 s = source & WidthMask(bytes);
+    switch (kind) {
+    case MinMax::SMax: return SignedAtWidth(m, bytes) >= SignedAtWidth(s, bytes) ? m : s;
+    case MinMax::SMin: return SignedAtWidth(m, bytes) <= SignedAtWidth(s, bytes) ? m : s;
+    case MinMax::UMax: return m >= s ? m : s;
+    case MinMax::UMin: return m <= s ? m : s;
+    }
+    return 0;
+}
+} // namespace
+
+TEST_CASE("A64: LDSMAX/LDSMIN/LDUMAX/LDUMIN (B, H, W, X) against an independent reference", "[a64][lse]") {
+    const MinMax kind = GENERATE(MinMax::SMax, MinMax::SMin, MinMax::UMax, MinMax::UMin);
+    const size_t bytes = GENERATE(size_t{1}, size_t{2}, size_t{4}, size_t{8});
+    const bool acquire = GENERATE(false, true);
+    const bool release = GENERATE(false, true);
+    // 0: Rs and Rt distinct; 1: Rs == Rt; 2: Rt is XZR.
+    const int rt_mode = GENERATE(0, 1, 2);
+    const bool retry = GENERATE(false, true);
+    const u64 sign = u64{1} << (8 * bytes - 1);
+    const u64 mask = WidthMask(bytes);
+    // (memory, source). Both orders of every pair, so a wrong extension of the read and of the source each have a witness.
+    const auto [memory_value, source_value] = GENERATE_COPY(table<u64, u64>({
+        {sign, 1}, {1, sign}, {sign - 1, sign}, {sign, sign - 1}, {mask, 0}, {0, mask},
+        {5, 5}, {sign + 1, sign + 2}, {sign | 7, 3}, {3, sign | 7}}));
+    const u32 rt = rt_mode == 0 ? 2 : rt_mode == 1 ? 1 : 31;
+    const u32 size_bits = bytes == 1 ? 0 : bytes == 2 ? 1 : bytes == 4 ? 2 : 3;
+    const u32 opc = kind == MinMax::SMax ? 4 : kind == MinMax::SMin ? 5 : kind == MinMax::UMax ? 6 : 7;
+    constexpr u64 address = 0x1008;
+    constexpr u64 dirty_high = 0xDEADBEEFCAFEF00DULL;
+
+    // The value an intervening write leaves in memory before the retry: the first candidate that changes the result.
+    u64 interleaved = memory_value;
+    if (retry) {
+        bool found = false;
+        for (const u64 candidate : {sign, u64{1}, mask, u64{0}, sign - 1, sign | 3}) {
+            if (MinMaxReference(kind, bytes, candidate, source_value) != MinMaxReference(kind, bytes, memory_value, source_value) &&
+                (candidate & mask) != (memory_value & mask)) {
+                interleaved = candidate & mask;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            // The source decides the outcome whatever memory holds (e.g. it is the extreme for this family): still
+            // retry with a different value, which at least checks the re-read.
+            interleaved = (memory_value ^ 0x5A) & mask;
+            if (interleaved == (memory_value & mask)) interleaved = (memory_value + 1) & mask;
+        }
+    }
+
+    AtomicTestEnv env;
+    env.code_mem = {0x38200000U | (size_bits << 30) | (opc << 12) | (u32(acquire) << 23) | (u32(release) << 22) |
+                        (1U << 16) | (0U << 5) | rt,
+                    0x14000000};
+    for (u64 i = 0; i < 24; ++i) {
+        env.MemoryWrite(0x1000 + i, 0x11 + i * 7, 1); // distinct neighbours on both sides
+    }
+    env.MemoryWrite(address, memory_value & mask, bytes);
+    std::array<u8, 24> neighbours{};
+    for (u64 i = 0; i < 24; ++i) {
+        neighbours[i] = static_cast<u8>(env.MemoryRead(0x1000 + i, 1));
+    }
+    env.fail_once = retry;
+    if (retry) {
+        env.failure_value = interleaved;
+    }
+    Dynarmic::A64::UserConfig config;
+    config.callbacks = &env;
+    config.global_monitor = &env.monitor;
+    config.code_cache_size = 16 * 1024 * 1024;
+    Dynarmic::A64::Jit jit{config};
+    const u64 source_register = (dirty_high & ~mask) | (source_value & mask); // dirty bits above the width
+    const u64 rt_register = 0xA5A5A5A5A5A5A5A5ULL;
+    jit.SetRegister(0, address);
+    jit.SetRegister(1, source_register);
+    if (rt_mode == 0) {
+        jit.SetRegister(2, rt_register);
+    }
+    jit.SetSP(0x77770000);
+    jit.SetPstate(0x60000000);
+    if (retry) {
+        env.ticks_left = 1;
+        jit.Step();
+        REQUIRE(jit.GetPC() == 0); // the store failed: same instruction again
+        REQUIRE(jit.GetRegister(0) == address);
+        REQUIRE(jit.GetRegister(1) == source_register);
+        if (rt_mode == 0) REQUIRE(jit.GetRegister(2) == rt_register);
+        REQUIRE(jit.GetPstate() == 0x60000000);
+        REQUIRE(jit.GetSP() == 0x77770000);
+    }
+    env.ticks_left = 4;
+    jit.Run();
+
+    const u64 observed = (retry ? interleaved : memory_value) & mask;
+    const u64 winner = MinMaxReference(kind, bytes, observed, source_value);
+    REQUIRE(jit.GetPC() == 4);
+    REQUIRE(jit.GetPstate() == 0x60000000);
+    REQUIRE(jit.GetSP() == 0x77770000);
+    if (rt_mode == 0) {
+        REQUIRE(jit.GetRegister(2) == observed); // old value, zero-extended, no sign extension, no dirty bits
+        REQUIRE(jit.GetRegister(1) == source_register);
+    } else if (rt_mode == 1) {
+        REQUIRE(jit.GetRegister(1) == observed);
+    } else {
+        REQUIRE(jit.GetRegister(1) == source_register); // XZR discards only the returned value
+    }
+    REQUIRE(jit.GetRegister(0) == address);
+    REQUIRE(env.MemoryRead(address, bytes) == winner);
+    for (u64 i = 0; i < 24; ++i) {
+        const u64 offset = 0x1000 + i;
+        if (offset >= address && offset < address + bytes) continue;
+        REQUIRE(env.MemoryRead(offset, 1) == neighbours[i]);
+    }
+    REQUIRE(env.writes == (retry ? 2U : 1U));
+}

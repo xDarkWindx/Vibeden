@@ -319,10 +319,10 @@ struct TranslatorVisitor final {
     bool LDCLR(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDEOR(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDSET(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
-    bool LDSMAX(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
-    bool LDSMIN(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
-    bool LDUMAX(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
-    bool LDUMIN(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
+    bool LDSMAX(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
+    bool LDSMIN(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
+    bool LDUMAX(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
+    bool LDUMIN(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool SWP(bool sz, bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDAPR(Imm<2> size, Reg Rn, Reg Rt);
 
