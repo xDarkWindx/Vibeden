@@ -2585,3 +2585,73 @@ de harness/mutantes/sanitizers. Sem alteração de produção. S10.2/S10-B1 têm
 - Os forks (Eglantine, Lichii): nenhuma afirmação sobre eles foi relida; as citações vêm dos planos.
 - O backend OpenGL: só os pontos de leitura de `IsGPULevelHigh`.
 - Execução: nada foi rodado; os caminhos "só com X" são leitura de código.
+
+#### 7.5.13 Resposta ao 7.5-B1 de 7.5.12 (planejador, 2026-11-09, árvore `b4c2d6d`; delta ao revisor)
+
+Só o 7.5-B1. O B2 (7.5.11) fica como aprovado em 7.5.12; o resto de 7.5.7 + 7.5.9 + 7.5.11 não muda, salvo o item 3 abaixo,
+que substitui uma frase do B1 de 7.5.11.
+
+**Conferido por leitura (árvore acima):**
+- As operações adiadas rodam na `GPUFencingThread` sem lock (`fence_manager.h:247-266`); a publicação cedo roda na thread
+  produtora, dentro de `SignalFenceCoalesced` (`fence_manager.h:81-96`, `vk_rasterizer.cpp:1281-1283`). É o entrelaçamento
+  de 7.5.12: R1 decide, R2 marca e publica, R1 escreve o antigo.
+- `cache_mutex` já é tomado na `GPUFencingThread`: `UnregisterPending` (`query_cache.h:339`) é uma operação de fence
+  (`query_cache.h:480-481`). Nenhuma seção sob `cache_mutex` espera GPU, fence ou outro lock: registro (`:319-330`),
+  `IterateCache` com `InvalidateQuery`, `SemiFlushQueryDirty` e `IsQueryDirty` (`query_cache_base.h:61-92`,
+  `query_cache.h:544-580`; o `RequestGuestHostSync` do `FlushRegion` fica fora do lock), consulta do condicional (`:397-424`).
+  A operação de fence não segura nenhum outro lock ao rodar. Logo, tomar `cache_mutex` dentro dela não cria ciclo novo.
+- `QueryBase::flags` é um campo comum (`query_base.h:27`) escrito por várias threads sem o mesmo lock: `IsRewritten` e
+  `IsInvalidated` sob `cache_mutex` (`query_cache.h:328`, `:550` via `IterateCache`), `IsFinalValueSynced` pelos streamers
+  na sincronização (`vk_query_cache.cpp:405`, `:910`, `:1222`), lido pela operação (`query_cache.h:265-273`). Corrida de
+  dados preexistente no caminho normal (hipótese por leitura: produtor marca `IsRewritten` enquanto a thread de fences marca
+  `IsFinalValueSynced` no mesmo report); o delta passa a depender dessa leitura.
+- Achado novo ao seguir o consumidor (fora do texto de 7.5.12): `SemiFlushQueryDirty` (`query_cache.h:564-579`), chamado pelo
+  `FlushRegion` sob `cache_mutex`, **escreve na memória do jogo** o valor do report que o mapa aponta em X, sem olhar
+  `IsRewritten`. Com a regra de 7.5.11 ("marcar sem apagar a entrada"), R1 continuaria no mapa depois de R2 publicar cedo, e
+  um `FlushRegion` em X reescreveria o valor antigo. O condicional do host (`:397-424`) também acharia R1 em vez de ler X.
+
+**Mecanismo:**
+1. **Seção de publicação sob `cache_mutex`.** Toda escrita de valor de report na memória do jogo feita pela operação de
+   7.5.9/7.5.11 (adiada ou cedo) fica numa seção curta sob `cache_mutex`, que contém a **decisão** e a **escrita** juntas:
+   - **adiada (R1, `GPUFencingThread`):** fora do lock, como hoje, o teste de `IsInvalidated` (retorno sem acumular), o de
+     `IsFinalValueSynced` e a acumulação do streamer (`GetAmendValue`/`SetAccumulationValue`, `query_cache.h:280-281`: a
+     acumulação avança mesmo se a escrita for suprimida, [D] de 7.5.12); dentro do lock, testa `IsRewritten` e
+     `IsInvalidated` de novo e escreve só se nenhum dos dois estiver marcado. Depois, `pending_unregister` como hoje.
+   - **cedo (R2, final na criação, produtora):** dentro do lock, procura X em `cached_queries`; se houver entrada, marca o
+     report dela `IsRewritten` **e apaga a entrada**; depois escreve. Fora do lock, `Free` como hoje.
+   Nas duas ordens possíveis o valor mais novo fica em X: R1 entra primeiro, escreve, e R2 sobrescreve; R2 entra primeiro,
+   marca R1, e R1 vê a marca e não escreve. Nenhuma seção espera GPU nem fence; a `GPUFencingThread` só segura
+   `cache_mutex` (item conferido acima).
+2. **`flags` com leitura e escrita atômicas.** `QueryBase::flags` passa a ter `|=` como RMW atômico (acq_rel) e leitura
+   acquire, mantendo a forma `flags |= Bit` / `True(flags & Bit)` nos chamadores (a forma do invólucro é decisão local do
+   codador). Isso tira a corrida de dados acima e dá a ordem entre o valor escrito pelo streamer e o `IsFinalValueSynced`
+   lido pela operação. Sozinho não fecha o intervalo decisão/escrita (7.5.12); o item 1 fecha.
+3. **Substitui a frase "sem apagar a entrada" de 7.5.11 (B1).** A publicação cedo apaga a entrada de X. Motivo: o mapa é
+   índice de "quem responde por X", não dono do report (`pending_unregister` guarda a `QueryLocation`; `UnregisterPending`
+   já tolera entrada ausente, `query_cache.h:347-355`). Com a entrada apagada, `SemiFlushQueryDirty` e o condicional não
+   veem mais R1 e leem a memória, que tem o valor de R2; R1 continua retido pelas filas do streamer até o Pop e é liberado
+   pelo `UnregisterPending` normal. A invalidação de endereço posterior não precisa alcançar R1: ele já não escreve.
+
+**O que não muda:** gatilho e dono do B2 (variante adiada da coalescida); ordem Pop → operações → `UnregisterPending`;
+retirada por identidade; reports só do caminho normal (ordenados pelo fencing; também entram na seção do item 1, sem mudar o
+resultado); limites 256/8; redução serial; drivers especiais. Payload cedo sem report registrado em X continua sem lock além
+de uma consulta vazia ao mapa.
+
+**Custo declarado:** um `lock` sem disputa por publicação cedo (a coalescência existe porque alguns jogos fazem uma por
+dispatch, `fence_manager.h:77-80`) e um por operação adiada; RMW atômico em cada `flags |=`. Entra no A/B do 7.5 (7.5.7
+item 5), com a FE (Payload cedo frequente) e o Bananza.
+
+**Testes (acrescentados aos de 7.5.9 e 7.5.11):**
+- **Entrelaçamento de 7.5.12, determinístico:** R1 parado **dentro** da seção depois da decisão (gancho de teste), R2 tenta
+  publicar em outra thread e precisa esperar; ao soltar R1, o valor final em X é o de R2. E a ordem inversa (R2 primeiro;
+  R1 retoma e não escreve). Mutação que tire a decisão de R1 de dentro do lock (decisão antes, escrita depois) derruba por
+  asserção. Rodar também sob TSan.
+- **Mapa:** depois de R2 cedo, `FlushRegion` em X não reescreve o valor de R1 (mutação: não apagar a entrada derruba), o
+  condicional não acha R1, e `UnregisterPending` de R1 não apaga uma entrada mais nova registrada em X depois.
+- **Acumulação:** R1 suprimido ainda avança o acumulador (mutação: pular a acumulação quando suprimido derruba).
+- **Onde:** a seção (decisão, escrita, marca/apagar) num helper de cabeçalho sem Vulkan, testável no harness de contratos
+  ou num harness próprio; o gancho de teste não existe no build normal (sem custo nem ramo no caminho de produção).
+
+**Pergunta ao revisor (só este delta):** a seção comum sob `cache_mutex`, as `flags` atômicas e a entrada apagada na
+publicação cedo fecham o 7.5-B1 sem [B] novo? Se sim, 7.5.7 + 7.5.9 + 7.5.11 + 7.5.13 é o desenho fechado.
+

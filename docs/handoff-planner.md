@@ -51,8 +51,8 @@ Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, 
 1. S12-B1 (CSMTEST sobrescreve a própria guarda): pedido S12.3 ao codador.
 2. MSVC-B1 (`tools/msvc-check` dá "checked" em falha do compilador e em arquivo só com remoções): pedido no README da ferramenta, ao
    codador. Até fechar, linha de `msvc-check` com 0 achados não prova que o arquivo compilou.
-3. 7.5-B1 (7.5.12: `IsRewritten` não serializa decisão e escrita do callback com a publicação nova): com o planejador, redesenho
-   da sincronização no delta 7.5.13. 7.5.7 + 7.5.9 continuam sem liberação.
+3. 7.5-B1 (7.5.12: `IsRewritten` não serializa decisão e escrita do callback com a publicação nova): delta 7.5.13 escrito,
+   com o revisor. 7.5.7 + 7.5.9 continuam sem liberação.
 
 ## 5. Decisões vigentes
 
