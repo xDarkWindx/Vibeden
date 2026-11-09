@@ -2592,7 +2592,8 @@ Só o 7.5-B1. O B2 (7.5.11) fica como aprovado em 7.5.12; o resto de 7.5.7 + 7.5
 que substitui uma frase do B1 de 7.5.11.
 
 **Conferido por leitura (árvore acima):**
-- As operações adiadas rodam na `GPUFencingThread` sem lock (`fence_manager.h:247-266`); a publicação cedo roda na thread
+- As operações adiadas rodam na `GPUFencingThread` sem lock (`fence_manager.h:241-269`), ou na própria produtora quando o
+  backend não checa fences de forma assíncrona (`TryReleasePendingFences`, `:222-234`, chamado fora de `cache_mutex`); a publicação cedo roda na thread
   produtora, dentro de `SignalFenceCoalesced` (`fence_manager.h:81-96`, `vk_rasterizer.cpp:1281-1283`). É o entrelaçamento
   de 7.5.12: R1 decide, R2 marca e publica, R1 escreve o antigo.
 - `cache_mutex` já é tomado na `GPUFencingThread`: `UnregisterPending` (`query_cache.h:339`) é uma operação de fence
