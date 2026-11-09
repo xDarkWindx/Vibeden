@@ -1282,6 +1282,10 @@ void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     fence_manager.SignalFenceCoalesced(std::move(func));
 }
 
+void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
+    fence_manager.SignalFenceCoalescedDeferred(std::move(func));
+}
+
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
     fence_manager.SyncOperation(std::move(func));
 }

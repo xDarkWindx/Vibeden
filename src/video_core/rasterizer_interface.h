@@ -95,6 +95,14 @@ public:
         SignalFence(std::move(func));
     }
 
+    /// Like SignalFenceCoalesced, but the operation never runs before a fence has completed: with the
+    /// relaxed fence behaviour the backend keeps it until a fence covers it (a list end, GPU thread
+    /// idleness or any later fence) instead of running it at once. For reports whose value only exists
+    /// after the GPU is done. Without a backend that coalesces, it is a plain fence.
+    virtual void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
+        SignalFence(std::move(func));
+    }
+
     /// Send an operation to be done after a certain amount of flushes.
     virtual void SyncOperation(std::function<void()>&& func) = 0;
 

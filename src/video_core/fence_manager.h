@@ -95,6 +95,24 @@ public:
         ++coalesced_count;
     }
 
+    /// Like SignalFenceCoalesced for an operation that must not run before a fence has completed
+    /// (a report whose value only exists after the GPU is done). With the relaxed behaviour the
+    /// operation is appended to the uncommitted operations, which the next fence takes and runs after
+    /// its completion and Pop, and the pending-coalesced mark is set so that the triggers the
+    /// coalescing already has (end of list, GPU thread idleness, any later fence) create that fence.
+    /// Nothing waits here and no lock is taken: same owner and thread as SignalFenceCoalesced. With
+    /// the delayed behaviour every fence is already regular and the operation rides on its own.
+    void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
+        const bool delay_fence = Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+        if (delay_fence) {
+            SignalFence(std::move(func));
+            return;
+        }
+        uncommitted_operations.emplace_back(std::move(func));
+        coalesced_pending = true;
+        ++coalesced_count;
+    }
+
     /// Creates the fence that covers pending coalesced signals, if any.
     void FlushCoalesced() {
         if (coalesced_pending) {

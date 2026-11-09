@@ -116,6 +116,7 @@ public:
     void ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) override;
     void SignalFence(std::function<void()>&& func) override;
     void SignalFenceCoalesced(std::function<void()>&& func) override;
+    void SignalFenceCoalescedDeferred(std::function<void()>&& func) override;
     void FlushCommandsBatched() override;
     void OnGpuThreadIdle() override;
     void SyncOperation(std::function<void()>&& func) override;
