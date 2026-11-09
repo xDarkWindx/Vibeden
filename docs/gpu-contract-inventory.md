@@ -1427,6 +1427,11 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
   diferentes, sem a árvore de chamadas). O custo de W que sobra visível nas threads do jogo é `RtlBackoff` + `CollectOne`, ~4,6% das
   amostras do processo (a thread #40356, a segunda mais ocupada, tem 13,6%; a divisão por thread não está na captura). Categorias do
   processo: 44,9% runtime, 42,1% "outro" (hipótese: código do JIT, sem módulo), 12,1% kernel.
+  **Limite desta leitura (observação do usuário, 2026-11-09; build saudável, a confirmar qual; sem log citado):** ligar
+  `EDEN_BACK_THREAD_STATS` quase não muda o FPS do FE (20–21 sem, 19–21 com). O bloco do diagnóstico gasta CPU nas threads do jogo,
+  que têm folga; o quadro é limitado pela trás. Então F7 retira os 28,8% como evidência do custo de W, **não** aponta o diagnóstico
+  como causa da regressão, e o A/B com `base` nos dois braços continua válido. No `dd4242c`, com milhões de peças seguradas por
+  segundo, o custo do bloco em FPS não foi medido.
 
 **Conclusão que orienta o desenho.** São dois problemas com remédios diferentes:
 - **R, leitura:** o alcance largo é correto e não precisa encolher. O custo vem de três estruturas que cobram pelo tamanho da faixa.
