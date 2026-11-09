@@ -5,16 +5,18 @@ rodadas de 2026-11-07 a 2026-11-09, está na última seção dele. Consulte só 
 
 ## 0. Cabeçalho
 
-- Papel: planejador. Escrito em 2026-11-09 sobre `dfd0c53` do `dev`, no enxugamento dos handoffs (`AGENTS.md` 10).
+- Papel: planejador. Atualizado em 2026-11-09 sobre `964c661` do `dev` (pedido O1.5 e remoções mecânicas do lote).
 - `main` em `8c35f3f` (marco do T1, 2026-11-08). O `dev` está mais de 200 commits à frente, sem marco vencido desde então.
 
 ## 1. Estado em três linhas
 
 - **Pronto, aprovado no diff e esperando Windows:** S3/S4/S5, S9 famílias 1–3, S10 (S10.1 a S10.6), S11 (HMMA compacto, S11.2),
   7.9.2/7.9.3 com C1/C2 (7.9.7), O1c, O1g, K1, A3/A4, G1.1. Lista do que cada um precisa mostrar na seção 3.
-- **Em curso:** nada com codador. Prontos sem dono: V1 e C1 (`game-notes.md`), S12 (`native-shader-gaps.md`). O C1 tem desenho
+- **Entregue, sem parecer:** S12 (`7b5c176`, `d8af647`, `2711c32`; relato S12.1: LDC.IS, CSMTEST como concessão, TEX.B 2D com referência).
+- **Em curso:** nada com codador. O1.5 entregue (`b30b187`, relato O1.6: o teste do K1 agora compila; o caso é opt-in e só roda no
+  Windows). Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
   curto e passa pelo revisor antes do prompt (`AGENTS.md` 2).
-- **Próximo:** corrigir o teste K1 que não compila (seção 6, primeira linha); lote Windows (seção 3); fila do revisor (seção 4); decidir os [D] do S11.2 (seção 6); desenho do fim de vídeo e
+- **Próximo:** lote Windows (seção 3); fila do revisor (seção 4); decidir os [D] do S11.2 (seção 6); desenho do fim de vídeo e
   reinício (V-d, V-e, V-f de `video-plan.md`) depois da rodada do Bananza no tutorial.
 
 ## 2. Leia antes de agir
@@ -40,16 +42,20 @@ validou, para esta lista encolher.
 | O1g | A/B gav1, ffmpeg/Cpu, ffmpeg/Gpu no vídeo do Ocarina e do Bananza; o braço Gpu deve cair em gav1 com o pacote atual | O1g.1 |
 | EOS | Bananza no tutorial com e sem `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, `Service.AM:Debug` | `video-plan.md` |
 | G1.1 | `tests.exe "[audio-sink]"`; FE e Bananza com áudio normal (o jogo já passou da queda na rodada 4) | `game-notes.md` G1.2 |
+| `eb1ebc0`, `964c661` | compila; FE com `EDEN_BACK_THREAD_STATS=1`: a linha "Guest CPU writes" sem o campo "held without asking" | `validation-log.md` 2026-11-09 |
+| O1.5 | `tests.exe "[k1-kernel]"` (opt-in, pedir explicitamente) compila e passa | `ocarina-plan.md` O1.6 |
 | K1, A3/A4 | gates de O1.3/O1.4 e 13.18/13.20; A/B FE com `cmd` desligado contra `489357f` | `ocarina-plan.md`, `gpu-produced-data-plan.md` |
 
 ## 4. Fila do revisor
 
 1. `bffb524` (S6, relato S6.1): sem parecer próprio.
-2. `b7453ec` (mecânica do planejador: estreitamento para o MSVC): sem revisão de lote.
+2. Mecânicas do planejador, revisão de lote: `b7453ec` (estreitamento para o MSVC); `eb1ebc0` (remove `EDEN_CPU_WRITE_PAGES`;
+   o caminho padrão de uma página fica, a estatística das 16 páginas continua sob `BackStats`); `964c661` (remove
+   `EDEN_NATIVE_SKIP_HASH`, O1h). Linha no `validation-log.md` de 2026-11-09.
 3. Delta 7.5.11 (resposta aos [B] de 7.5.10), antes de o 7.5.7 + 7.5.9 ir ao codador B.
 4. S7-B1: resposta em `ocarina-plan.md` O0.13.11 (grau do S7.1 corrigido).
-
-O O1h (`94c92ed`, `96185b7`) não entra na fila: ver seção 6.
+5. S12 (relato S12.1), peça nova.
+6. O1.5 `b30b187` (relato O1.6), localizada: revisão do diff.
 
 ## 5. Decisões vigentes
 
@@ -74,8 +80,7 @@ O O1h (`94c92ed`, `96185b7`) não entra na fila: ver seção 6.
 
 | Item | Prioridade e estado | Fonte |
 | --- | --- | --- |
-| **`src/tests/core/address_arbiter_kernel.cpp:38` e `:92` não compilam:** `table.entries[1].Store(...)` chama um método não const pelo `operator[]` const do `SparseLargeVector` (`sparse_large_vector.h:155`). Achado pelo `tools/msvc-check` (verificado por leitura); o arquivo (`029ca23`, K1) nunca passou pelo MSVC | **alta:** o `tests.exe` do próximo lote quebra aqui. Pedido `ocarina-plan.md` O1.5 enviado ao codador (2026-11-09) | `validation-log.md` 2026-11-09, msvc-check |
-| **O1h:** `EDEN_NATIVE_SKIP_HASH` tinha destino "apagar quando o S7 fechar", e o S7 fechou quanto à causa (teto de 8 MiB) | remoção mecânica no próximo lote; não vale revisar o O1h, só a remoção. O S11.1 cita a chave só para mandar deixá-la ausente | `env-switches.md`, O0.13.10 |
+| **`src/tests/core/address_arbiter_kernel.cpp:38` e `:92` não compilam:** `table.entries[1].Store(...)` chama um método não const pelo `operator[]` const do `SparseLargeVector` (`sparse_large_vector.h:155`). Achado pelo `tools/msvc-check` (verificado por leitura); o arquivo (`029ca23`, K1) nunca passou pelo MSVC | entregue em `b30b187` (O1.6); sai da lista depois do `tests.exe` no Windows | `validation-log.md` 2026-11-09, msvc-check |
 | [D] do S11.2: `Workgroup` listado na interface do `OpEntryPoint` com SPIR-V 1.3 (`spirv_emit_context.cpp:654`), preexistente | decidir pedido localizado | S11.2 |
 | [D] do S11.2: anchor `gather-half-order-swapped` com zero ocorrências; o runner S10 completo não reproduz | decidir pedido mecânico | S10.5, S11.2 |
 | Medida integral do SPIR-V de `c2f00`/`dda00` | pendente: o zip não traz QMD/cbuf | S11.1 |
@@ -91,7 +96,6 @@ O O1h (`94c92ed`, `96185b7`) não entra na fila: ver seção 6.
 | Leituras de memória não mapeada (`device_memory_manager.inc:514`) no FE e no Bananza | preexistente; investigar depois | zips `...232922`, `...235302` |
 | O log descarta o que chega antes de `Log::Initialize` (`logging.cpp:427`) | localizada | `history/coder-2026-11.md` 9.3 |
 | Custo do escritor a 4 B; G residual abaixo de 4 B | medição; declarado | `t4-coherence-fix-plan.md` 4.1 |
-| `EDEN_CPU_WRITE_PAGES` ainda no código, rejeitado | remoção mecânica | `l4-policy-design.md` |
 | G4 `[udp-local]`; `svc_generator.py` fora de sincronia; renome (instalação nova e portátil) | baixa | `test-suite-health.md` T1.7, `ocarina-plan.md` O1.2 |
 | Pokopia: carregamento de ~66 s; `gpu_accuracy: High` no Bananza com travadas | observação | `history/planner-2026-11.md` 4.1 |
 

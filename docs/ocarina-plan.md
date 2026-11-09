@@ -976,6 +976,11 @@ aponta o programa que escreve a faixa; se só os três juntos devolvem, é a cad
 - **Para o Windows:** o roteiro de O1h (cinco rodadas na tela de título). Conferir em cada log a linha de aviso da chave e as
   linhas `skipped by EDEN_NATIVE_SKIP_HASH` esperadas (1, 1, 1 ou 3).
 
+### O1h.2 Removido (planejador, 2026-11-09)
+
+A chave saiu do código em `964c661` (mecânica), pelo destino registrado: o S7 fechou quanto à causa (O0.13.10). Registro em
+`env-switches.md`, seção "Removidas".
+
 ### O0.13.6 Captura com RenderDoc antes do O1h (planejador, 2026-11-09; pergunta do usuário)
 
 Caminho mais genérico e sem código: **captura de quadro com RenderDoc** no Windows (AGENTS 8, passo 3: conteúdo antes e depois de

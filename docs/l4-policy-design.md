@@ -37,7 +37,7 @@ Leituras de `EDEN_*` no código de produção (`getenv`):
 | `EDEN_NX2_RESETFIX` | `renderer_vulkan/vk_rasterizer.cpp` | a confirmar |
 | `EDEN_NX2_VDEC_EOS_RELEASE_NOW` | `core/hle/service/am/service/native_video_decoder.cpp` | a confirmar |
 | `EDEN_NO_HEAP_REUSE` | `texture_cache/compact_texture_table.h` | ferramenta de investigação |
-| `EDEN_CPU_WRITE_PAGES` | `core/memory.cpp` | experimento **rejeitado** (`env-switches.md`); destino a decidir |
+| `EDEN_CPU_WRITE_PAGES` | `core/memory.cpp` | experimento **rejeitado** (`env-switches.md`); **removido** em `eb1ebc0` (2026-11-09) |
 | `EDEN_BACK_THREAD_STATS`, `EDEN_TEXTURE_TABLE_STATS`, `EDEN_LIST_DIAG*` | vários | diagnóstico, não política |
 | `EDEN_WINDOW_TITLE` | frontend SDL | interno do frontend |
 
@@ -145,7 +145,7 @@ padrão muda, o `EDEN_GPU_HIGH_PARTS` e o preset `accurate` não são tocados, a
 | `EDEN_NX2_VDEC_EOS_RELEASE_NOW` | a confirmar: comportamento de HLE de vídeo | **desligado**; primeiro caractere ≠ `0` liga (inclui texto qualquer) | `native_video_decoder.cpp:702-705`, `static` | o decodificador | processo | onda 2, com destino |
 | `EDEN_GPU_HIGH_PARTS` | partes do nível High | máscara decimal ou `0x`; **0**; ilegível = 0 | `accuracy_parts.h:23-27`, `static` | `IsHighAccuracyPart` (a cada uso), `HighAccuracyPartsMask` | processo, mas combinada com um nível lido **a cada uso** | fora: 3.5 (5.3) |
 | `EDEN_NO_HEAP_REUSE` | ferramenta de investigação | **ausente**: reaproveita; **presente com qualquer valor** desliga | `compact_texture_table.h:26`, `static` | tabela de texturas | processo | fica como está; aparece em `observed` |
-| `EDEN_CPU_WRITE_PAGES` | experimento **rejeitado** (`env-switches.md`) | `1` a 64, **1** | `memory.cpp:823-837`, `static` | `memory.cpp` (escritas seguradas) | processo | **remover** (5.9) |
+| `EDEN_CPU_WRITE_PAGES` | experimento **rejeitado** (`env-switches.md`) | `1` a 64, **1** | `memory.cpp:823-837`, `static` | `memory.cpp` (escritas seguradas) | processo | **removido** em `eb1ebc0` (5.9) |
 
 **Diagnóstico e interno (não são políticas)**
 
