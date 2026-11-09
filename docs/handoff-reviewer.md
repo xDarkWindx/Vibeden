@@ -5,28 +5,35 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Última rodada sobre `114be4a`: S10.2/S10.3 e deltas S10-B1/7.9-C1/C2.
-  Parecer `a13ac77`; código de produção não alterado.
+- Papel: revisor. Última rodada sobre `4b927a0`: deltas S10-B1/B2/B3, S11 contra desenho e G1.1.
+  Parecer `59de435`; código de produção não alterado.
 
 ## 1. Estado
 
-- **Pedido atual concluído em rodada única sobre `114be4a`, parecer `a13ac77`. Três [B] juntos:**
-  `native-shader-gaps.md` **S10.4**: S10-B2, TEX não escalar atribui ao NAK o layout 4+1 em vez de
-  coordenadas/metadados 3+2; S10-B3, H_AND aplica acumulador e horizontal/negação na ordem contrária
-  à semântica NAK e o teste repete a implementação; **S10-B1 continua**, pois a segunda SHFL da mesma
-  leitura Default encontra o marcador 0xDEADBEEF e é recusada como centroid. Os controles antigos
-  sem sample_mode também podem ser afetados com escala ativa. Voltar só esses deltas e o que tocarem.
+- **Pedido atual concluído sobre 4b927a0, parecer 59de435: nenhum [B] novo.** S10-B1/B2/B3
+  encerrados nos deltas 91e8ebc/1f9c7fe/c626385, parecer S10.6. S11 0456721 aprovado por leitura
+  contra hmma-design.md, parecer S11.2: helper único com K por argumento aceito; medição integral
+  c2f00/dda00 e custo/runtime Windows continuam pendentes, sem aceite medido do padrão.
+  G1.1 bc26ca3 aprovado por leitura em game-notes.md G1.3; pool mapper/Update reais não executados.
+- **Verificação atual:** só leitura independente de produção/adjacente/desenho/testes/receitas/relatos,
+  diff check. Nenhum teste redundante repetido, nenhuma execução nova de IR/SPIR-V/GPU ou sanitizers.
+  Seis SIGSEGV e seis hidden sem fixture não são verdes. [D]: anchor gather-half-order-swapped
+  ausente no runner completo; Workgroup na interface SPIR-V 1.3 é defeito preexistente para pedido
+  próprio do planejador. Gates de imagens/cache/custo S11.1 preservados. O1h e S6 reconferido
+  permanecem fila separada, sem parecer novo nesta rodada.
+- **Estado anterior S10.4 substituído por S10.6:** os três bloqueantes daquela rodada estão encerrados;
+  as evidências/parecer original continuam no plano e no histórico, sem reabrir o lote inteiro.
 - **7.9-C1/C2 encerrados no delta `398ccca`**, sem [B] novo; inventário **7.9.7**. Validação larga de
   criação/união antes de estreitar, rollback de Picked e padding conferidos; queued após filtro, copied
   após interseção viva e dispatches nativos registrados no mesmo relatório. Inferência NVN preservada.
   A/B, memória, imagem e riscos dos pools/T4 continuam; não reabrir todo o 7.9 por rotina.
-- **Verificação atual:** leitura dos 16 commits de código, relato S10.3 e adjacente; fontes Mesa NAK
+- **Verificação da rodada anterior:** leitura dos 16 commits de código, relato S10.3 e adjacente; fontes Mesa NAK
   fixadas em `06751eb48c6e9cd361721663f79886b4a5825a00` e Eglantine `78743f3`. O2 do lowering real
   confirma TEX LOD R19/offset R20 em vez de R20/R21 e aceite H_AND/AND/P1. Python booleana: 10/24
   divergências H_AND; trace da condição mostra a recusa da segunda SHFL Default. Cache helpers O2:
   oito fits perto de 4 GiB e duas recusas antigas. Não executou passe IR/GPU; sem corpus/harness
   completo/mutantes/sanitizers/pacotes/MSVC/Vulkan/GL/jogo/A-B. Contagens recebidas são relatos.
-- **[D] atuais:** gather passa slots de offsets de 8 bits ao extrator comum de 6, domínio efetivo
+- **[D] da rodada anterior:** gather passa slots de offsets de 8 bits ao extrator comum de 6, domínio efetivo
   ainda sem prova; três anchors antigos de compare HSETP2 não existem no runner final, que falha
   fechado, não conta kill. Parada por escopo de task/mesh e reconvergência aceita sem portar no-op;
   não prova que toda correção futura de barreira precise sair do lowering. 79/85 não prova valor.
@@ -189,8 +196,8 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-Pedido atual encerrado: `native-shader-gaps.md` **S10.2–S10.4**, `history/coder-s10-2-validation.md`,
-`gpu-contract-inventory.md` **7.9.5–7.9.7**; resumo em `history/reviewer-2026-11.md` **21**.
+Pedido atual encerrado: native-shader-gaps.md **S10.5/S10.6 e S11.1/S11.2**, hmma-design.md,
+history/coder-s11-deltas-validation.md e game-notes.md **G1.2/G1.3**.
 Para o delta, ler esses pareceres e apenas os caminhos tocados pela correção. S7-B1 é fila anterior,
 `history/review-queue-2026-11-08.md` **7**, não foi reavaliado nesta rodada.
 
@@ -204,13 +211,10 @@ quando voltarem a ser tarefa; não reler/reabrir os marcos encerrados por hábit
 
 ## 3. Próximo passo
 
-Pedido atual: corrigir S10-B2/B3 com oráculos independentes de layout TEX e H_AND, e S10-B1 para
-visitas repetidas da leitura Default marcada. Aceite ou recusa explícita das formas sem prova, nunca
-verde que repita uma suposição do emissor. Voltar só esses deltas e o que tocarem; se uma solução
-mudar contrato/escopo, aplicar os gatilhos de AGENTS 2. 7.9-C1/C2 encerrados, sem repetição da revisão
-completa. Consolidar gates Windows no lote do usuário após os ajustes; nenhuma imagem, driver,
-orçamento ou marco novo foi aprovado aqui. Os critérios de saída e as recusas deixadas fora não
-autorizam task/mesh nem no-op de reconvergência.
+Pedido atual encerrado: consolidar os gates Windows já definidos, sem repetir a revisão dos três
+[B] encerrados. Planejador decidir pedido próprio para a interface Workgroup em SPIR-V 1.3 e
+reparo do anchor gather; registrar como pendentes as medidas integrais de shaders e o A/B S11.
+O1h e S6 reconferido aguardam revisão própria, não receberam aceite automático por este lote.
 
 Fila anterior S7-B1: ajustar o grau da evidência e comparar endereço/valor/cardinalidade, com sensibilidade a
 destino permutado/store omitido ou duplicado. S9/O1g têm bloqueantes anteriores encerrados; não repetir
