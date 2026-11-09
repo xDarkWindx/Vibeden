@@ -42,6 +42,24 @@ namespace {
 namespace IR = Shader::IR;
 using Native = Shader::Ampere::Instruction;
 
+// Independent truth tables from NAK OpHSetP2's contract (Mesa 06751eb48c6e9cd361721663f79886b4a5825a00, ir.rs).
+// The table encodes (output A in bit 0, output B in bit 1); it does not call or reproduce the frontend's IR recipe.
+std::pair<bool,bool> HalfPredicateOracle(bool low, bool high, bool accumulator, bool horizontal, u32 combine) {
+    static constexpr u8 horizontal_outputs[3][2][4] = {
+        {{0,0,0,0},{2,2,2,1}}, // AND: accumulator false always clears BOTH outputs
+        {{2,2,2,1},{3,3,3,3}}, // OR
+        {{2,2,2,1},{1,1,1,2}}, // XOR
+    };
+    if (horizontal) {
+        const u8 outputs=horizontal_outputs[combine][accumulator][(u32{low}<<1)|u32{high}];
+        return {(outputs&1)!=0,(outputs&2)!=0};
+    }
+    static constexpr u8 bit_tables[3]={0x8,0xe,0x6}; // AND/OR/XOR indexed by (comparison,accumulator)
+    const auto lookup=[&](bool comparison){return ((bit_tables[combine]>>((u32{comparison}<<1)|u32{accumulator}))&1)!=0;};
+    return {lookup(low),lookup(high)};
+}
+
+
 class EmptyEnvironment : public Shader::Environment {
 public:
     bool HasNativeRegisterCopies() const override { return true; }
@@ -11592,10 +11610,9 @@ TEST_CASE("Native packed half predicates combine with an input predicate, a comb
         machine.predicates = {true, input_predicate, true, true, true, false, true};
         auto expected = machine.predicates;
         const bool pred = input_predicate != negate_input;
-        const auto join = [&](bool compare) { return combine == 0 ? (compare && pred) : combine == 1 ? (compare || pred) : (compare != pred); };
-        const bool lhs = join(greater(low, low_threshold)), rhs = join(greater(low, high_threshold));
-        expected[2] = h_and ? (lhs && rhs) : lhs;
-        expected[3] = h_and ? !(lhs && rhs) : rhs;
+        const auto outputs = HalfPredicateOracle(greater(low, low_threshold),greater(low, high_threshold),pred,h_and,combine);
+        expected[2] = outputs.first;
+        expected[3] = outputs.second;
         machine.Execute(block);
         REQUIRE(machine.predicates == expected);
     }
@@ -12012,4 +12029,47 @@ TEST_CASE("Native TEX general fallback refuses other scalar metadata and dimensi
     }
     const std::array<Native,2> scalar_with_offsets{{{{0x10047b60,0x50800814,0x019e11ff,0}},VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(scalar_with_offsets));
+}
+
+TEST_CASE("Half predicate H_AND matches independent truth tables on legacy and native forms including aliases", "[native-shader]") {
+    SECTION("the reviewer's literal word: both compares true, accumulator false, AND gives false false") {
+        const std::array<Native,2> p{{{{0x0f007434,0x30002e66,0x00b44880,0}},VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;IR::Block block{pool};TranslateScalarNative(p,block);
+        ScalarNativeMachine m;m.regs[15]=0x3c003c00;m.predicates={true,false,true,true,true,true,true};
+        m.Execute(block);
+        REQUIRE_FALSE(m.predicates[2]);
+        REQUIRE_FALSE(m.predicates[3]);
+        REQUIRE_FALSE(m.predicates[1]);
+        REQUIRE(HalfPredicateOracle(true,true,false,true,0)==std::pair<bool,bool>{false,false});
+    }
+    SECTION("24 horizontal truth combinations plus per-half controls, polarities and output aliases") {
+        class LegacyEnvironment:public EmptyEnvironment {public:bool HasNativeRegisterCopies()const override{return false;}} env;
+        for(u32 form=0;form<3;++form) for(u32 combine=0;combine<3;++combine) for(bool horizontal:{false,true})
+        for(bool negate:{false,true}) for(u32 accumulator:{0U,1U,4U}) {
+            Shader::ObjectPool<IR::Inst> pool;IR::Block block{pool};
+            if(form==0) {
+                // Direct Maxwell register instruction, no native lowering or native environment.
+                Shader::Maxwell::TranslatorVisitor visitor{env,block};
+                visitor.HSETP2_reg(0x5d20000000000000ULL | 1 | (u64{15}<<8) | (u64{20}<<20) |
+                    (u64{4}<<35) | (u64{accumulator}<<39) | (u64{negate}<<42) | (u64{combine}<<45) | (u64{horizontal}<<49));
+            } else {
+                const u32 flags=(combine<<5)|(u32{horizontal}<<7)|(4U<<12)|(1U<<20)|(accumulator<<23)|(u32{negate}<<26);
+                const Native word{{form==1?0x0f007234U:0x0f007434U,form==1?20U:0x38003800U,flags,0}};
+                const std::array<Native,2> p{{word,VertexTransform.back()}};TranslateScalarNative(p,block);
+            }
+            for(u32 comparisons=0;comparisons<4;++comparisons) for(bool initial:{false,true}) {
+                const bool low=(comparisons&2)!=0, high=(comparisons&1)!=0;
+                ScalarNativeMachine m;m.regs.fill(0x12345678);
+                m.regs[15]=(low?0x3c00U:0U)|((high?0x3c00U:0U)<<16);
+                m.regs[20]=0x38003800;m.predicates={true,false,true,false,true,false,true};m.predicates[accumulator]=initial;
+                auto expected=m.predicates;const auto original=m.regs;
+                const auto outputs=HalfPredicateOracle(low,high,initial!=negate,horizontal,combine);
+                expected[0]=outputs.first;expected[1]=outputs.second;
+                m.Execute(block);
+                INFO("form="<<form<<" combine="<<combine<<" H_AND="<<horizontal<<" comparisons="<<comparisons<<" acc="<<initial<<" negate="<<negate<<" alias="<<accumulator);
+                REQUIRE(m.predicates==expected);
+                for(u32 r=0;r<240;++r) REQUIRE(m.regs[r]==original[r]);
+            }
+        }
+    }
 }

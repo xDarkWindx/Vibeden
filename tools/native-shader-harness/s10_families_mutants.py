@@ -75,10 +75,10 @@ FAMILIES = {
    'redux-signed-sum-accepted': ('(signed_order && !minimum && !maximum) || native_predicate != 7)', 'native_predicate != 7)'),
    'redux-max-as-min': ('(u64{7} << 39) | (u64{maximum} << 42));', '(u64{7} << 39));'),
  }}),
- 'half-predicate-compare': ('Native packed half predicate*', {L: {
-   'hsetp-compare-fixed-geu': ('(u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));', '(u64{14} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));'),
-   'hsetp-compare-field-refused': ('constexpr u32 variable = (0x3fU << 17) | (3U << 10) | (0xfU << 12);', 'constexpr u32 variable = (0x3fU << 17) | (3U << 10);'),
-   'hsetp-compare-ordering-flipped': ('(u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));', '(u64{insn.Bits(76, 4) ^ 8U} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));'),
+ 'half-predicate-compare': ('Native packed half predicate*,Half predicate H_AND*', {L: {
+   'hsetp-compare-fixed-geu': ('(u64{a.reg} << 8) | (u64{b.reg} << 20) |\n                 (u64{insn.Bits(76, 4)} << 35)','(u64{a.reg} << 8) | (u64{b.reg} << 20) |\n                 (u64{14} << 35)'),
+   'hsetp-compare-field-refused': ('if (insn.Bits(16, 8) || (insn.words[2] & ~0x07fefce0U) ||', 'if (insn.Bits(76, 4) != 14 || insn.Bits(16, 8) || (insn.words[2] & ~0x07fefce0U) ||'),
+   'hsetp-compare-ordering-flipped': ('(u64{a.reg} << 8) | (u64{b.reg} << 20) |\n                 (u64{insn.Bits(76, 4)} << 35)','(u64{a.reg} << 8) | (u64{b.reg} << 20) |\n                 (u64{insn.Bits(76, 4) ^ 8U} << 35)'),
  }}),
  'global-store-zero': ('Native wide global stores*', {L: {
    'stg-rz-word-reads-other-register': ('(data == 255 ? 255U : data + word) |', '(data == 255 ? 254U - word : data + word) |'),
@@ -98,7 +98,7 @@ FAMILIES = {
    # No data-count mutant: the lowering already requires a 64/128-bit destination to be 2/4-aligned, so the whole operand
    # always sits in one quartet and the count cannot change the rewrite (an equivalent mutant, checked, not skipped).
  }}),
- 'half-predicate-combine': ('Native packed half predicates combine*,Native packed half predicates still*', {L: {
+ 'half-predicate-combine': ('Native packed half predicates combine*,Native packed half predicates still*,Half predicate H_AND*', {L: {
    'hsetp-input-predicate-fixed': ('(u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |\n                 (u64{insn.Bits(69, 2)} << 45)', '(u64{7} << 39) |\n                 (u64{insn.Bits(69, 2)} << 45)'),
    'hsetp-combine-dropped': ('(u64{insn.Bits(69, 2)} << 45) | (u64{a.swizzle} << 47)', '(u64{a.swizzle} << 47)'),
  }}),

@@ -54,17 +54,15 @@ void HSETP2(TranslatorVisitor& v, u64 insn, const IR::U32& src_b, bool neg_b, bo
     }
     const IR::U1 cmp_result_lhs{FloatingPointCompare(v.ir, lhs_a, lhs_b, compare_op, control)};
     const IR::U1 cmp_result_rhs{FloatingPointCompare(v.ir, rhs_a, rhs_b, compare_op, control)};
-    const IR::U1 bop_result_lhs{PredicateCombine(v.ir, cmp_result_lhs, pred, hsetp2.bop)};
-    const IR::U1 bop_result_rhs{PredicateCombine(v.ir, cmp_result_rhs, pred, hsetp2.bop)};
-
-    if (h_and) {
-        auto result = v.ir.LogicalAnd(bop_result_lhs, bop_result_rhs);
-        v.ir.SetPred(hsetp2.dest_pred_a, result);
-        v.ir.SetPred(hsetp2.dest_pred_b, v.ir.LogicalNot(result));
-    } else {
-        v.ir.SetPred(hsetp2.dest_pred_a, bop_result_lhs);
-        v.ir.SetPred(hsetp2.dest_pred_b, bop_result_rhs);
-    }
+    // Horizontal H_AND and its complementary comparison precede the accumulator combine. See Mesa NAK
+    // 06751eb48c6e9cd361721663f79886b4a5825a00, OpHSetP2 (ir.rs). In particular true/true AND false gives false/false.
+    const IR::U1 lhs{h_and ? v.ir.LogicalAnd(cmp_result_lhs, cmp_result_rhs) : cmp_result_lhs};
+    const IR::U1 rhs{h_and ? v.ir.LogicalNot(lhs) : cmp_result_rhs};
+    // Snapshot both results before either predicate write, including when the accumulator aliases an output.
+    const IR::U1 result_a{PredicateCombine(v.ir, lhs, pred, hsetp2.bop)};
+    const IR::U1 result_b{PredicateCombine(v.ir, rhs, pred, hsetp2.bop)};
+    v.ir.SetPred(hsetp2.dest_pred_a, result_a);
+    v.ir.SetPred(hsetp2.dest_pred_b, result_b);
 }
 } // Anonymous namespace
 
