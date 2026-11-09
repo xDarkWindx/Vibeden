@@ -5,17 +5,35 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 0. Cabeçalho
 
-- Papel: revisor. Última rodada sobre `f313866`: contrato 7.9 e deltas S9/O1g/S7.
-  Parecer `7c008dc`; código de produção não alterado.
+- Papel: revisor. Última rodada sobre `25a5642`: diffs S10.1 e 7.9.3 contra fechamento 7.9.2.
+  Parecer `f6130ee`; código de produção não alterado.
 
 ## 1. Estado
 
-- **Pedido atual concluído em rodada única sobre `f313866`. Três [B] juntos:**
+- **Pedido atual concluído em rodada única sobre `25a5642`. Três [B] juntos**, parecer `f6130ee`:
+  `native-shader-gaps.md` **S10.1.1**: S10-B1, escala de resolução recria PositionX/Y sem centroid e
+  o marcador de shuffle sobrescreve a localização. `gpu-contract-inventory.md` **7.9.4**: 7.9-C1,
+  descriptor perto de 4 GiB arredonda para 4 GiB no cache e wanted_size u32 vira zero; 7.9-C2,
+  bytes baixados exigidos em 7.9.2 não são observados pelos contadores de tamanho de binding.
+  **SGXT `2984bc2` aprovado por leitura**, sem [B]. IPA e cache voltam apenas nesses deltas e no que tocarem.
+- **Verificação atual:** GCC 14.2/O2: dez formas IPA Default com lowering idêntico ao pai de `6b10273`,
+  dez centroid aceitas, incluindo XY; helper/alinhamento reais reproduzem wanted_size=0 em leitura e
+  escrita perto de 4 GiB, controle de 15,8 MiB íntegro. Python estrutural/aritmético, sem executar passe
+  IR. Diffs/relatos/consumidores conferidos; sem repetir corpus/harness completo/mutantes/sanitizers,
+  módulos/glslang, sem pacotes/MSVC/Vulkan/GL/jogo/A-B. Execuções recebidas não viram execuções próprias.
+- **[D] atuais:** fold de W compara só atributo, mas FMUL no_contraction e recusa de IPA.MUL nativa
+  impedem o contraexemplo comum atual (suspeita retirada como bloqueante); resguardar ampliação futura.
+  Consulta limitada de continuidade preserva bytes, mas pode contar recorte falso na fronteira exata;
+  leitura do limite do dispositivo por chamada aceita. Dispatches podem usar WorkOutcomes existente,
+  não o contador de chunks do worker; downloads continuam faltando. Driver centroid, build dos templates,
+  A/B/memória e riscos dos pools/T4 continuam nos gates anteriores. S10.2 não foi revisado.
+
+- **Rodada anterior sobre `f313866` (7.9 fechado depois em 7.9.2). Três [B] juntos:**
   `gpu-contract-inventory.md` **7.9.1** (7.9-B1: limite sobre tamanho final alinhado, sem overflow;
   7.9-B2: recuo escrito com teto arbitrário viola alcance R1) e
   `history/review-queue-2026-11-08.md` **7** (S7-B1: matcher ignora endereço, cardinalidade e reutiliza matches).
-  7.9 aguarda fechamento do planejador; não implementar pelo rascunho atual. Retorno só dos deltas nos
-  gatilhos de AGENTS 2. Causa da faixa confirmada pelo experimento do usuário em O0.13.10 permanece;
+  A espera por fechamento de 7.9 foi superada por 7.9.2; o diff tem o parecer atual 7.9.4 acima.
+  Retorno só dos deltas nos gatilhos de AGENTS 2. Causa da faixa confirmada pelo experimento do usuário em O0.13.10 permanece;
   isso não valida globalmente o tradutor. Nenhuma alteração de produção.
 - **S9-B1 e O1g-B1 encerrados por leitura** (`b1a32f1`, `8a46981`, relato `8ff7d15` S9.2).
   Substitui o estado pendente desses dois bloqueantes abaixo. Parecer na fila 7; gates Windows O1g mantidos.
@@ -148,8 +166,10 @@ Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, c
 
 ## 2. Leitura para continuar
 
-Pedido atual encerrado: `gpu-contract-inventory.md` **7.9/7.9.1**, `ocarina-plan.md` **O0.13.9–O0.13.10**,
-`history/review-queue-2026-11-08.md` **7**, `native-shader-gaps.md` **S7.1/S9.2** e `tools/native-s7-probe/`.
+Pedido atual encerrado: `native-shader-gaps.md` **S10.1/S10.1.1**, `history/coder-s10-validation.md`,
+`gpu-contract-inventory.md` **7.9.2–7.9.4**; resumo em `history/reviewer-2026-11.md` **20**.
+Para o delta, ler esses pareceres e apenas os caminhos tocados pela correção. S7-B1 é fila anterior,
+`history/review-queue-2026-11-08.md` **7**, não foi reavaliado nesta rodada.
 
 
 `AGENTS.md`; este handoff; `ocarina-plan.md` **O1.4/O1.3/O1.2** para os gates do K1;
@@ -161,10 +181,15 @@ quando voltarem a ser tarefa; não reler/reabrir os marcos encerrados por hábit
 
 ## 3. Próximo passo
 
-Pedido atual: planejador fechar os dois [B] de 7.9; codador ajustar S7-B1 e o grau da evidência,
-com comparação independente de endereço/valor e sensibilidade a destino permutado/store omitido ou duplicado.
-Não repetir a revisão completa de S9/O1g; os bloqueantes anteriores estão encerrados. Consolidar gates
-Windows O1g/S9 já descritos, mantendo gav1 até o A/B. Não implementar 7.9 antes do fechamento válido.
+Pedido atual: corrigir S10-B1 e 7.9-C1/C2 conforme os pareceres, com teste sensível nos caminhos reais.
+Se for proposto alterar requisito fechado, o planejador registra a alteração e aplica os gatilhos de AGENTS 2;
+as três decisões locais foram avaliadas em 7.9.4, não há aceite tácito da omissão de downloads.
+Voltar só esses deltas e o que tocarem. Consolidar os gates Windows de shaders/cache no lote já combinado
+pelo usuário; nenhum aceite de imagem, driver, orçamento ou marco novo foi dado aqui.
+
+Fila anterior S7-B1: ajustar o grau da evidência e comparar endereço/valor/cardinalidade, com sensibilidade a
+destino permutado/store omitido ou duplicado. S9/O1g têm bloqueantes anteriores encerrados; não repetir
+essas revisões completas. Gates O1g/S9 mantidos, inclusive gav1 até o A/B.
 
 
 Fila anterior, independente desses lotes:
