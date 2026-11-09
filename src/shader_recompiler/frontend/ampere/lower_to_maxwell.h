@@ -2246,14 +2246,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      250 + component);
             break;
         }
-        case 0xf60: { // Scalar 2D or cube sample with a uniform bindless descriptor handle.
+        case 0xf60: { // Scalar 2D, array-2D or cube sample with a uniform bindless descriptor handle.
             const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8);
             const u32 handle = uniform_register(insn.Bits(40, 6));
             const u32 mask = insn.Bits(72, 4), count = std::popcount(mask), second = insn.Bits(64, 8);
             const u32 sample_lod = insn.Bits(87, 3);
-            const bool cube = insn.Bits(61, 3) == 3;
-            if ((insn.words[1] & ~0x3fffU) != (cube ? 0x70000000U : 0x30000000U) || sample_lod > 1 ||
-                (cube && ((a & 1) || a + 1 >= reserved_register)) ||
+            // Dimension 1 packs (x | y), 3 packs (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
+            // type for each is 2, 6 and 3. The operand pair is (Ra, Ra + 1) for the two wider forms.
+            const u32 dimension = insn.Bits(61, 3);
+            const bool cube = dimension == 3, array = dimension == 5;
+            const u32 form_bits = cube ? 0x70000000U : array ? 0xb0000000U : 0x30000000U;
+            if ((insn.words[1] & ~0x3fffU) != form_bits || (dimension != 1 && !cube && !array) || sample_lod > 1 ||
+                ((cube || array) && ((cube && (a & 1)) || a + 1 >= reserved_register)) ||
                 (insn.words[2] & ~(0x04000000U | 0x00800000U | 0xfffU)) != 0x081e0000 || !mask ||
                 handle == ~0U || a >= reserved_register || b >= reserved_register || dest >= reserved_register ||
                 (count > 1 && ((dest & 1) || dest + 1 >= reserved_register)) ||
@@ -2263,10 +2267,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const auto copy = [&](u32 target, u32 source) {
                 emit(0x5c98000000000000ULL | predicate | target | (u64{15} << 39) | (u64{source} << 20));
             };
-            copy(250, a); copy(251, cube ? a + 1 : b);
-            if (cube) copy(252, b);
+            copy(250, a); copy(251, cube || array ? a + 1 : b);
+            if (cube || array) copy(252, b);
+            const u32 texture_type = cube ? 6U : array ? 3U : 2U;
             emit(0xde80000000000000ULL | predicate | 250 | (u64{250} << 8) |
-                 (u64{handle} << 20) | (u64{cube ? 6U : 2U} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
+                 (u64{handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
                  (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
             for (u32 component = 0; component < count; ++component)
                 copy(component < 2 ? static_cast<u32>(dest) + component : second + component - 2,

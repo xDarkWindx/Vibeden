@@ -10979,3 +10979,59 @@ TEST_CASE("Native attribute loads refuse shadow ranges that cross a quartet boun
     for (u32 reg = 0; reg < 200; ++reg)
         if (reg < first || reg >= first + components) REQUIRE(machine.regs[reg] == before[reg]);
 }
+
+
+TEST_CASE("Native uniform-handle array sampling keeps layer x y operands and the uniform handle", "[native-shader]") {
+    // Real word 18172f60 b0000821 089e01ff (Ocarina 1155bba200@2e0): dest R23, layer/x R24/R25, y R33, handle UR8, LZ.
+    const u32 lod = GENERATE(0U, 1U);
+    const u32 handle_ur = GENERATE(8U, 12U);
+    const u32 mask = GENERATE(1U, 3U);
+    const u32 dest = mask == 3 ? 22U : 23U;
+    const std::array<Native, 2> input{{
+        {{0x18002f60U | (dest << 16), 0xb0000021U | (handle_ur << 8),
+          (0x081e01ffU & ~0xf00U) | (lod << 23) | (mask << 8), 0}},
+        VertexTransform.back(),
+    }};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    std::vector<u32> channels;
+    u32 samples{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BindlessImageSampleImplicitLod ||
+            inst.GetOpcode() == IR::Opcode::BindlessImageSampleExplicitLod) {
+            ++samples;
+            REQUIRE(inst.GetOpcode() == (lod ? IR::Opcode::BindlessImageSampleExplicitLod
+                                             : IR::Opcode::BindlessImageSampleImplicitLod));
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::ColorArray2D);
+            REQUIRE(inst.Arg(0).Inst()->Arg(0).Reg() == IR::Reg{216 + handle_ur});
+            const auto* coords = inst.Arg(1).Inst();
+            REQUIRE(coords->GetOpcode() == IR::Opcode::CompositeConstructF32x3);
+            // Maxwell ARRAY_2D keeps the layer in the first register as an integer; x and y follow it.
+            for (u32 i = 0; i < 2; ++i)
+                REQUIRE(coords->Arg(i).Inst()->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{251 + i});
+            const auto* layer = coords->Arg(2).Inst();
+            REQUIRE(layer->GetOpcode() == IR::Opcode::ConvertF32U16);
+            REQUIRE(layer->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{250});
+            if (lod) REQUIRE(inst.Arg(2).F32() == 0.0f);
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+        if (inst.GetOpcode() == IR::Opcode::CompositeExtractF32x4) channels.push_back(inst.Arg(1).U32());
+    }
+    REQUIRE(samples == 1);
+    // Layer first, then x, then y: three distinct sources land in R250..R252 in that order.
+    REQUIRE(copies[0] == std::pair<u32, u32>{250, 24});
+    REQUIRE(copies[1] == std::pair<u32, u32>{251, 25});
+    REQUIRE(copies[2] == std::pair<u32, u32>{252, 33});
+    REQUIRE(channels.size() == (mask == 3 ? 2U : 1U));
+    REQUIRE(copies.back() == std::pair<u32, u32>{23U, mask == 3 ? 251U : 250U});
+}
+
+TEST_CASE("Native uniform-handle sampling refuses array operands beyond the reserve", "[native-shader]") {
+    const u32 layer = GENERATE(223U, 255U);
+    const std::array<Native, 2> input{{{{0x18172f60U | (layer << 24), 0xb0000821U, 0x089e01ff, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE_FALSE(lowered);
+}
