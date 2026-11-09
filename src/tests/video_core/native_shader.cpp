@@ -12073,3 +12073,34 @@ TEST_CASE("Half predicate H_AND matches independent truth tables on legacy and n
         }
     }
 }
+
+
+TEST_CASE("Native indexed constant load .IS takes the buffer from the high half of Ra plus the offset", "[native-shader]") {
+    // Real word 00067b82 00000200 00008a00 (Kirby Air Riders 11cc243400@40): R6:R7 = LDC.IS.64 c[0][R0 + 8].
+    // Oracle (not the lowering): Maxwell's IS mode, load_constant.cpp Slot(): address = Ra + offset, buffer = bank + (address >> 16),
+    // byte offset = address & 0xffff. The encoding bits (78-79, numbering 0/.il/.is/.isl) were checked against Mesa NAK sm70_encode.rs.
+    const u32 bank = GENERATE(0U, 3U);
+    const u32 ra = GENERATE(0U, 4U, 0x00010008U, 0x0002fff8U);
+    const u32 width = GENERATE(4U, 5U);
+    const std::array<Native, 2> input{{{{0x00067b82, 0x00000200U | (bank << 22), 0x00008000U | (width << 9), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    ScalarNativeMachine machine;
+    machine.regs[0] = ra;
+    const u32 address = ra + 8;
+    const u64 segmented = (u64{bank + (address >> 16)} << 32) | (address & 0xffff);
+    const u64 linear = (u64{bank} << 32) | address; // where the plain mode would read
+    machine.constants[segmented] = 0xa1b2c3d4U; machine.constants[segmented + 4] = 0x0badf00dU;
+    if (linear != segmented) { machine.constants[linear] = 0x11111111U; machine.constants[linear + 4] = 0x22222222U; }
+    machine.Execute(block);
+    REQUIRE(machine.regs[6] == 0xa1b2c3d4U);
+    if (width == 5) REQUIRE(machine.regs[7] == 0x0badf00dU);
+    REQUIRE(machine.regs[0] == ra);
+}
+
+TEST_CASE("Native indexed constant load keeps refusing the linear modes", "[native-shader]") {
+    const u32 mode = GENERATE(1U, 3U);
+    const std::array<Native, 2> input{{{{0x00067b82, 0x00000200, 0x00000a00U | (mode << 14), 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
