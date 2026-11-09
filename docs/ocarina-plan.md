@@ -978,3 +978,29 @@ buffer/BDA com ferramenta presa (interferência declarada).
   o evento que escreve a imagem. Contrato: `gpu-contract-inventory.md` (buffer escrito pela GPU lido como textura), E2 de O0.13.2.
 - **Próximo passo (usuário):** "Next Frame" no Frame Debugger até um quadro em que a imagem tenha revisão > 0, e ver o evento que a
   escreve (cópia de buffer para imagem, com as regiões, ou dispatch).
+
+### O0.13.9 Lista de eventos do quadro #819 e a causa provável: teto de 8 MiB do ponteiro nativo (planejador, 2026-11-09)
+
+Fonte: `events.csv` exportado do Nsight (295 eventos). Verificado na lista:
+- **Entrada do vídeo inteira:** eventos 31 e 34 são `vkCmdCopyBufferToImage` do NV12 (luma 1920 × 1080 e croma 960 × 540, uma região
+  cada, imagem toda). O serviço de vídeo entrega o quadro completo; E1 (layout NV12) e a gravação da CPU ficam sem evidência contra.
+- **Cadeia de compute** (eventos 44–129): `60×270`, **`900`** (= 60 × 15 tiles: é o `bd700`, como no S7.1), `720`, `97`, `70`, `60`,
+  `60`, `85`, `8100`, `720`, `5400`, `80×180` (2560 × 1440 em grupos 32 × 8, a escala para 1440p). Depois os draws 161 e 184; o 184
+  amostra a imagem `…a06d0` (2560 × 1440, `B10G11R11_UFLOAT`). O render pass 25 limpa o framebuffer 2560 × 1440 (`…541d0`).
+
+**Causa provável (cálculo, fecha com três números independentes):**
+- O `bd700` grava por `STG` com passo de linha **`0x3c00` = 15.360 = 1920 × 8 B** (RGBA16F) e **`0x10E000` por linha de tiles** (= 72 × 0x3c00;
+  medido pelo codador no IR, S7.1). O buffer de saída tem 1080 × 15.360 = **15,8 MiB**.
+- O binding de ponteiro nativo é limitado a **8 MiB** (`storage_buffer_size.h:17`; `buffer_cache.h:2426-2432`). Gravações além do
+  binding são descartadas pelo Vulkan sem erro. 8 MiB / 15.360 = **546 linhas** de 1080 = **50,6%** gravadas, 49,4% perdidas.
+- A borda medida fica em ~51% (±1%) e **dentro** da linha 7 de tiles (504–576) que o S7.1 apontou: 546 cai nela. A metade perdida
+  aparece em cima porque o vídeo é desenhado com o eixo vertical invertido (hipótese; a conta independe do lado).
+- Com os três programas recusados (`85d624a`) nada gravava nesse buffer e a imagem ficava certa (por outro caminho do jogo, não
+  investigado).
+O estudo já tinha apontado o mesmo teto (`ocarina-lichii-adaptation-study.md` 3, Lichii `b7219542`, "alcance de pools").
+Também é falha silenciosa (AGENTS 5.1): o recorte do binding não deixa linha nem contador.
+
+**Experimento para confirmar (usuário, braço `Pai`, só local):** trocar `8 * 1024 * 1024` por `32 * 1024 * 1024` em
+`storage_buffer_size.h:17`, compilar e abrir a tela de título. Faixa some: causa confirmada. Não vai ao `dev`: o conserto é
+**contrato de cache** (dimensionar o binding nativo pela faixa mapeada e pelo limite do dispositivo, com custo de faixa marcada como
+escrita, downloads e rastreio), desenho próprio a seguir, com linha de log quando o recorte acontecer.
