@@ -12,7 +12,7 @@ rodadas de 2026-11-07 a 2026-11-09, está na última seção dele. Consulte só 
 
 - **Pronto, aprovado no diff e esperando Windows:** S3/S4/S5, S9 famílias 1–3, S10 (S10.1 a S10.6), S11 (HMMA compacto, S11.2),
   7.9.2/7.9.3 com C1/C2 (7.9.7), O1c, O1g, K1, A3/A4, G1.1. Lista do que cada um precisa mostrar na seção 3.
-- **Em curso:** revisor no C1 (seção 4). S12-B1 e MSVC-B1 encerrados (`482703c`). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
+- **Em curso:** nada com o revisor; lote Windows em curso (seção 3), roteiro dado ao usuário em 2026-11-09. `main` depois do Ocarina, do `tests.exe` e do A/B do 7.5. S12-B1 e MSVC-B1 encerrados (`482703c`). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
   curto e passa pelo revisor antes do prompt (`AGENTS.md` 2).
 - **Próximo:** lote Windows (seção 3); fila do revisor (seção 4); decidir os [D] do S11.2 (seção 6); desenho do fim de vídeo e
   reinício (V-d, V-e, V-f de `video-plan.md`) depois da rodada do Bananza no tutorial.
@@ -43,12 +43,13 @@ validou, para esta lista encolher.
 | `eb1ebc0`, `964c661` | compila; FE com `EDEN_BACK_THREAD_STATS=1`: a linha "Guest CPU writes" sem o campo "held without asking" | `validation-log.md` 2026-11-09 |
 | O1.5 | `tests.exe "[k1-kernel]"` (opt-in, pedir explicitamente) compila e passa | `ocarina-plan.md` O1.6 |
 | 7.5 | triagem FE e Bananza com `EDEN_QUERY_SEGMENT_VALUES=1` (absolutos CPU/GPU, sem `Query report value not synchronized`); depois A/B FE e Bananza contra `a99d42c` com o diagnóstico desligado, incluindo cena com pouca oclusão e a espera forçada global | `gpu-contract-inventory.md` 7.5.18 |
+| V1, C1 | Mario Tennis e Kirby passam dos ~41 s ou o log nomeia o codec recusado; StarFox passa do `LDSMAX`; FE e Bananza sem mudança | `game-notes.md` V1.3, C1.3 |
 | K1, A3/A4 | gates de O1.3/O1.4 e 13.18/13.20; A/B FE com `cmd` desligado contra `489357f` | `ocarina-plan.md`, `gpu-produced-data-plan.md` |
 
 ## 4. Fila do revisor
 
-Novos (2026-11-09): V1 com [V1-B1] (V1.2: nem toda recusa do `Configure` loga em Warning; conferido, a saída final é
-`LOG_DEBUG`), delta com o codador (relato V1.3). C1 entregue (`0ab4ef4`, relato C1.3), revisão do diff pendente.
+Novos (2026-11-09): V1 aprovado (V1.2 e delta `bfcb7f4`, parecer `16ee9e1`); C1 aprovado (C1.4, `acbbe0e`; nove mutações
+válidas). Os dois esperam só o Windows (seção 3).
 
 Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, `964c661`), LDC.IS e TEX.B do S12, S7-B1
 (retirada da evidência) aprovados. Três [B] abertos:
