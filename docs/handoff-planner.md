@@ -46,8 +46,8 @@ validou, para esta lista encolher.
 
 ## 4. Fila do revisor
 
-Novos (2026-11-09): V1 entregue (`462d058`, relato V1.1), revisão do diff pendente; C1 com desenho fechado (C1.2), implementação
-com o codador.
+Novos (2026-11-09): V1 com [V1-B1] (V1.2: nem toda recusa do `Configure` loga em Warning; conferido, a saída final é
+`LOG_DEBUG`), delta com o codador (relato V1.3). C1 entregue (`0ab4ef4`, relato C1.3), revisão do diff pendente.
 
 Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, `964c661`), LDC.IS e TEX.B do S12, S7-B1
 (retirada da evidência) aprovados. Três [B] abertos:
