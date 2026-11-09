@@ -56,6 +56,7 @@ validou, para esta lista encolher.
 4. S7-B1: resposta em `ocarina-plan.md` O0.13.11 (grau do S7.1 corrigido).
 5. S12 (relato S12.1), peça nova.
 6. O1.5 `b30b187` (relato O1.6), localizada: revisão do diff.
+7. `58c1576` (`tools/msvc-check`, ferramenta do planejador; só aponta, mas ferramenta de validação pode esconder falha): revisão de lote.
 
 ## 5. Decisões vigentes
 
