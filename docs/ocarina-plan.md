@@ -1082,3 +1082,9 @@ da cadeia (binding ou cópia); (b) diferença numérica da rede (arredondamento 
 captura Nsight numa cena escura e comparar os valores dos pixels das duas metades na saída do `bd700` e da rede. Prioridade depois da
 queda.
 
+### O0.15.2 Confirmação parcial (usuário, 2026-11-09)
+
+Sem o cache de pipelines em disco: a abertura demorou mas **abriu**; o save carregou e, **minutos depois** (compilando), caiu com a
+mesma falha (`nvoglv64.dll`, leitura de `0x10`; mesmo deslocamento baixo `…d1b9`). Coerente com O0.15: a queda vem de um shader da cena
+do jogo compilado depois do save, não do cache. S11 liberado.
+

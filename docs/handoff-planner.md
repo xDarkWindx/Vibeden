@@ -87,6 +87,11 @@ critério de saída em `native-shader-gaps.md` S10.2. Revisor: diff de S10.1 e 7
 de resolução): vai ao codador A **dentro do S10.2**, primeiro commit, por ser o mesmo código. [B] 7.9-C1/C2: decisão em
 `gpu-contract-inventory.md` 7.9.5, ao codador B. Revisor recebe só os deltas.
 
+**2026-11-09, noite:** queda do driver ao compilar a cena do Ocarina, provável HMMA inline gigante (O0.15, O0.15.2): **S11 liberado**.
+Parecer `a13ac77`: 7.9-C1/C2 encerrados; [B] S10-B1 (segue: segunda SHFL vê `0xDEADBEEF`, afeta Maxwell legado com escala),
+S10-B2 (TEX: R19/R20 contra R20/R21), S10-B3 (H_AND na ordem errada) aceitos. Ordem ao codador: S10-B1, S11, S10-B2, S10-B3, uma
+entrega com um commit cada.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
