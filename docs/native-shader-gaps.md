@@ -412,6 +412,27 @@ rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as 
   ela continuar preta com a rejeição sumida, é shader traduzido errado (não rejeição): parar e reportar com os endereços
   dos shaders que rodam no log.
 
+### S6.1 Relato (codador, 2026-11-09; base `3ed27f9`; `bffb524`)
+
+- **Feito:** `0x810` (operandos 16, 24, 64) e `0x210` (16, 24, 32, 64) entram em `PrepareRegisterPressure`
+  (`register_pressure.h`, junto de `0x819` e `0x211`). O `0x210` passou no teste, então foi incluído (a condição do pedido).
+- **Teste novo** `Native IADD3 shadows registers above the reserve` (5 formas × o IR real, `allow_register_spills = true`, UIMAD em
+  UR16 baixando a reserva para R200): a palavra do log `98ce7810 00000020 07ffe0ff` (R206 = R152 + 0x20), fontes acima da
+  reserva com terceiro somando, forma abaixo da reserva com overflow, `0x210` com fontes abaixo e todas acima. Confere o valor do
+  destino na sombra, as fontes e todos os registradores abaixo e acima da reserva intactos.
+- **Teste existente alterado:** `Native extended uniform reserve stops at the lowest register the program uses` codificava a
+  recusa da palavra com spills (`206 < reserva arredondada`); agora a expectativa é `spills || 206 < reserva`. Sem spills a
+  recusa continua; com spills a palavra é sombreada, que é o pedido. Nenhum outro caso mudou.
+- **Mutações** (cada uma derruba o caso novo por asserção): tirar `0x810` da lista (2 falhas), tirar `0x210` (2), tirar o
+  operando 64 do `0x810` (1); controle sem mutação passa (1280 asserções).
+- **Regressão:** todos os 302 casos `[native-shader]` rodados um a um contra o binário do baseline (`3ed27f9`): resultados
+  idênticos, exceto o caso novo (ausente no baseline) e o caso alterado, que passa nos dois; os 9 que falham ou caem na nuvem
+  (símbolos omitidos do link) são os mesmos nos dois. `native-shader-harness/run.sh`: 3 casos/61 asserções.
+- **Não rodou:** MSVC, `tests.exe`, o Ocarina (o dump de 135 recusados e o programa `0x296c8c7500` não estão nesta sessão, então
+  a medida do `native-lowering-diff` e a palavra seguinte do programa não foram vistas; o log só informa a primeira rejeição).
+- **Windows:** o Ocarina sem `native register shadowing mode` no log; se aparecer outra recusa, é a próxima rodada. A metade de
+  cima do vídeo não é critério aqui (S7).
+
 ### S5.2 Delta do B2: reserva e valores (codador, 2026-11-08)
 
 Base `56eb2f5` (inclui o pedido `6d2711f`); teste/mutações `ce076b7`. Revisar só o B2 da seção 3 da fila e este delta.

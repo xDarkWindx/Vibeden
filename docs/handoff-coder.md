@@ -9,7 +9,8 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 1. Estado
 
-- **Entrega atual: os dois [B] do parecer (base `0021fce`):** S9-B1 `b1a32f1` (recusa de faixa multi-registrador que cruza quartet acima da reserva) e
+- **Entregas de 2026-11-09 (base `6e28cc6`):** O1h (`94c92ed`, `96185b7`, relato `3ed27f9`: `EDEN_NATIVE_SKIP_HASH` e os três hashes, `ocarina-plan.md` O1h.1) e S6 (`bffb524`, relato `native-shader-gaps.md` S6.1). Pendentes: Windows (cinco rodadas do O1h; `tests.exe "[native-shader]"`), revisão do S6. S7: ver `native-shader-gaps.md` S7.1 (`tools/native-s7-probe`).
+- **Entrega anterior: os dois [B] do parecer (base `0021fce`):** S9-B1 `b1a32f1` (recusa de faixa multi-registrador que cruza quartet acima da reserva) e
   O1g-B1 `8a46981` (macro de teste só com `ffmpeg-ci-av1`). Relato, mutações e limites em `native-shader-gaps.md` **S9.2**. Pendente: delta ao revisor;
   Windows `tests.exe "[native-shader]" "[native-av1]"` e um configure com FFmpeg de sistema. Famílias 1–3 do S9 não foram reabertas.
 - **Entrega atual: S9 (pacote do PR #87 do Fritchii), famílias 1 a 3**, base `fea7d5a`: `9b00ca8` (ISETP.EX), `852f0f9` (F2I negado), `7c0f97d`
