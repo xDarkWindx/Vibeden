@@ -2,7 +2,7 @@
 
 ## 0. Cabeçalho
 
-Papel: revisor. Rodada de 2026-11-09 sobre `8afad4f`, parecer `6e437e5`.
+Papel: revisor. Rodada de 2026-11-09 sobre `d3558c1`, parecer do delta de desenho em 7.5.14.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
 ## 1. Estado e fila aberta
@@ -10,10 +10,6 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 - **S12-B1**, `native-shader-gaps.md` S12.2: CSMTEST com guarda alias da primeira saída
   pode deixar a segunda saída viva, contrariando até a concessão falso. Voltar só esse delta
   e o que tocar; LDC.IS/TEX.B DC não precisam voltar sem alteração nova.
-- **7.5-B1 continua**, `gpu-contract-inventory.md` 7.5.12: marca IsRewritten não serializa
-  callback e publicação cedo. Fechar check/write entre GPUFencingThread e produtor;
-  o cenário de R1 já decidido antes de R2 escrever deve preservar R2. B2 atendido no desenho.
-  **Não liberar 7.5.7 + 7.5.9 + 7.5.11 ao codador ainda.** Não reabrir o restante do mecanismo.
 - **MSVC-B1**, `tools/msvc-check/README.md` Review: falha de driver/sinal sem diagnóstico
   reconhecido vira checked sem achados; deletion-only pode ser checked sem compilação.
   Retorno só do classificador/cobertura e dos consumidores tocados. Não tomar zero achados
@@ -33,7 +29,7 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 | S10/S11 | native-shader-gaps.md S10.6/S11.2 |
 | G1 cleanup | game-notes.md G1.3 |
 | 7.9 | gpu-contract-inventory.md 7.9.7 |
-| 7.5 | gpu-contract-inventory.md 7.5.10/7.5.12 |
+| 7.5 | gpu-contract-inventory.md 7.5.14 (desenho liberado: 7.5.7/7.5.9/7.5.11/7.5.13) |
 | A3/A4 | gpu-produced-data-plan.md 13.20 |
 | L4 | l4-policy-design.md 5.16–5.20 |
 | T4 | t4-coherence-fix-plan.md 10.7/10.9/11.7 |

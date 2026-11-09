@@ -2656,3 +2656,37 @@ item 5), com a FE (Payload cedo frequente) e o Bananza.
 **Pergunta ao revisor (só este delta):** a seção comum sob `cache_mutex`, as `flags` atômicas e a entrada apagada na
 publicação cedo fecham o 7.5-B1 sem [B] novo? Se sim, 7.5.7 + 7.5.9 + 7.5.11 + 7.5.13 é o desenho fechado.
 
+
+
+#### 7.5.14 Parecer do delta 7.5.13 sobre `d3558c1` (revisor, 2026-11-09)
+
+**Sim: aprovado, 7.5-B1 encerrado no desenho, sem [B] novo neste delta.** A seção comum
+sob cache_mutex serializa decisão e escrita com a marca/remoção/publicação cedo: R1
+publica antes de R2, ou vê a supressão depois de R2. Flags atômicas removem a disputa
+sobre o campo e fornecem publicação release/acquire do valor sincronizado, sem serem
+usadas como substituto da exclusão. Preservar acumulação fora da decisão de suprimir
+memória e a retirada posterior por QueryLocation atende a ressalva de 7.5.12.
+
+O item 3 substitui corretamente a retenção da entrada proposta em 7.5.11. Conferidos
+SemiFlushQueryDirty/FlushRegion, consulta do condicional e UnregisterPending: retirar
+R1 do índice de X impede sua republicação por FlushRegion, mas não o libera das filas;
+a retirada já tolera entrada ausente e não apaga uma identidade nova. O achado de
+SemiFlushQueryDirty veio da investigação do planejador fora do texto de 7.5.12 e está
+incluído nesta revisão do mecanismo novo, não foi descartado por ser adjacente.
+
+Conferidos também os dois executores de operações de fence, o lock de registro/IterateCache,
+a ausência de espera de GPU/fence dentro da seção proposta e a posição de
+RequestGuestHostSync fora dela. Não identifiquei ciclo novo no protocolo descrito.
+A ordem Pop → operações → UnregisterPending e o gatilho B2 continuam os já fechados.
+Os testes determinísticos previstos distinguem decisão fora do lock, ordem inversa,
+entrada antiga remanescente, retirada de identidade nova e acumulação suprimida.
+
+**Conclusão de escopo:** 7.5.7 + 7.5.9 + 7.5.11, com a substituição expressa do item 3
+por 7.5.13, podem seguir como desenho fechado ao codador. Isto não aprova implementação
+inexistente nem antecipa os resultados dos testes, TSan, valores CPU/GPU e A/B previstos.
+
+**Verificação:** somente leitura independente do delta e dos pontos reais citados em
+query_cache.h/query_cache_base.h, QueryBase, streamers e FenceManager. Nenhum código,
+compilação, harness, sonda executável, mutante, sanitizer, MSVC/Vulkan/jogo/A-B; não havia
+execução prévia a repetir nem suspeita restante que exigisse teste nesta revisão de desenho.
+Não reabri o mecanismo restante de 7.5. Diff check documental limpo.
