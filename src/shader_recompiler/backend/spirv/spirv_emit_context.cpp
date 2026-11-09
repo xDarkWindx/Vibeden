@@ -1688,6 +1688,7 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         }
         const bool is_integer = input_type == AttributeType::SignedInt ||
                                 input_type == AttributeType::UnsignedInt;
+        input_generics[index].flat = is_integer || info.interpolation[index] == Interpolation::Flat;
         if (is_integer) {
             Decorate(id, spv::Decoration::Flat);
         } else {

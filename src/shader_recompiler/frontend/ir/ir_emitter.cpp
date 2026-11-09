@@ -293,8 +293,8 @@ F32 IREmitter::GetAttribute(IR::Attribute attribute) {
     return GetAttribute(attribute, Imm32(0));
 }
 
-F32 IREmitter::GetAttribute(IR::Attribute attribute, const U32& vertex) {
-    return Inst<F32>(Opcode::GetAttribute, attribute, vertex);
+F32 IREmitter::GetAttribute(IR::Attribute attribute, const U32& vertex, AttributeSample sample) {
+    return Inst<F32>(Opcode::GetAttribute, Flags{sample}, attribute, vertex);
 }
 
 U32 IREmitter::GetAttributeU32(IR::Attribute attribute) {

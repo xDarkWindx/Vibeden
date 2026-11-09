@@ -156,6 +156,7 @@ struct InputGenericInfo {
     Id pointer_type;
     Id component_type;
     InputGenericLoadOp load_op;
+    bool flat{};
 };
 
 struct GenericElementInfo {

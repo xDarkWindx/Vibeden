@@ -12,6 +12,9 @@
 
 namespace Shader::IR {
 
+// Sampling location of a floating-point fragment input read. Zero preserves existing attribute loads.
+enum class AttributeSample : u32 { Default, Centroid };
+
 enum class FmzMode : u8 {
     DontCare, // Not specified for this instruction
     FTZ,      // Flush denorms to zero, NAN is propagated (D3D11, NVN, GL, VK)

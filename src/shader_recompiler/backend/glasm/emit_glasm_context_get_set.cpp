@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "shader_recompiler/frontend/ir/modifiers.h"
 #include <string_view>
 
 #include "shader_recompiler/backend/glasm/emit_glasm_instructions.h"
@@ -89,6 +90,8 @@ void EmitGetCbufU32x2(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding
 }
 
 void EmitGetAttribute(EmitContext& ctx, IR::Inst& inst, IR::Attribute attr, ScalarU32 vertex) {
+    if (inst.Flags<IR::AttributeSample>() == IR::AttributeSample::Centroid)
+        throw NotImplementedException("Centroid interpolation in GLASM");
     const u32 element{static_cast<u32>(attr) % 4};
     const char swizzle{"xyzw"[element]};
     if (IR::IsGeneric(attr)) {

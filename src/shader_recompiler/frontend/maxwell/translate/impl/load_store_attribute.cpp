@@ -164,8 +164,15 @@ void TranslatorVisitor::IPA(u64 insn) {
     // }
     const bool is_indexed{ipa.idx != 0 && ipa.index_reg != IR::Reg::RZ};
     const IR::Attribute attribute{ipa.attribute};
-    IR::F32 value{is_indexed ? ir.GetAttributeIndexed(X(ipa.index_reg))
-                             : ir.GetAttribute(attribute)};
+    // The new location-carrying path belongs to native lowering; retain legacy Maxwell's existing behavior.
+    const auto sample = env.HasNativeRegisterCopies() && ipa.sample_mode == SampleMode::Centroid ?
+        IR::AttributeSample::Centroid : IR::AttributeSample::Default;
+    if (is_indexed && sample != IR::AttributeSample::Default)
+        throw NotImplementedException("Indexed IPA centroid interpolation");
+    const auto read_attribute = [&](IR::Attribute attr) {
+        return ir.GetAttribute(attr, ir.Imm32(0), sample);
+    };
+    IR::F32 value{is_indexed ? ir.GetAttributeIndexed(X(ipa.index_reg)) : read_attribute(attribute)};
     const bool is_legacy{IR::IsLegacyAttribute(attribute)};
     if (IR::IsGeneric(attribute) || is_legacy) {
         bool is_perspective{is_legacy &&
@@ -185,7 +192,8 @@ void TranslatorVisitor::IPA(u64 insn) {
                              effective_imap == Shader::PixelImap::Unused;
         }
         if (is_perspective) {
-            const IR::F32 position_w{ir.GetAttribute(IR::Attribute::PositionW)};
+            // Cancelling perspective must use reciprocal W at the same location as the varying.
+            const IR::F32 position_w{read_attribute(IR::Attribute::PositionW)};
             value = ir.FPMul(value, position_w);
         }
     }

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "shader_recompiler/frontend/ir/modifiers.h"
 #include <string_view>
 
 #include "shader_recompiler/backend/glsl/emit_glsl_instructions.h"
@@ -186,6 +187,9 @@ void EmitGetCbufU32x2(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding
 
 void EmitGetAttribute(EmitContext& ctx, IR::Inst& inst, IR::Attribute attr,
                       std::string_view vertex) {
+    const bool centroid = inst.Flags<IR::AttributeSample>() == IR::AttributeSample::Centroid;
+    if (centroid && ctx.stage != Stage::Fragment)
+        throw NotImplementedException("Centroid interpolation outside a fragment input");
     const u32 element{static_cast<u32>(attr) % 4};
     const char swizzle{"xyzw"[element]};
     if (IR::IsGeneric(attr)) {
@@ -198,7 +202,10 @@ void EmitGetAttribute(EmitContext& ctx, IR::Inst& inst, IR::Attribute attr,
             }
             return;
         }
-        ctx.AddF32("{}=in_attr{}{}.{};", inst, index, InputVertexIndex(ctx, vertex), swizzle);
+        if (centroid && ctx.info.interpolation[index] != Interpolation::Flat)
+            ctx.AddF32("{}=interpolateAtCentroid(in_attr{}{}).{};", inst, index, InputVertexIndex(ctx, vertex), swizzle);
+        else
+            ctx.AddF32("{}=in_attr{}{}.{};", inst, index, InputVertexIndex(ctx, vertex), swizzle);
         return;
     }
     switch (attr) {
@@ -214,11 +221,13 @@ void EmitGetAttribute(EmitContext& ctx, IR::Inst& inst, IR::Attribute attr,
     case IR::Attribute::PositionW: {
         const bool is_array{IsInputArray(ctx.stage)};
         const auto input_decorator{is_array ? fmt::format("gl_in[{}].", vertex) : ""};
+        if (centroid) throw NotImplementedException("Centroid builtin input in GLSL");
         ctx.AddF32("{}={}{}.{};", inst, input_decorator, ctx.position_name, swizzle);
         break;
     }
     case IR::Attribute::PointSpriteS:
     case IR::Attribute::PointSpriteT:
+        if (centroid) throw NotImplementedException("Centroid builtin input in GLSL");
         ctx.AddF32("{}=gl_PointCoord.{};", inst, swizzle);
         break;
     case IR::Attribute::TessellationEvaluationPointU:

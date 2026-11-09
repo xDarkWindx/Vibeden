@@ -390,7 +390,7 @@ struct ScalarNativeMachine {
     std::array<u32, IR::NUM_REGS> regs{};
     std::array<bool, 7> predicates{};
     std::unordered_map<u64, u32> constants, global, shared, local;
-    std::unordered_map<u32, u32> attributes;
+    std::unordered_map<u32, u32> attributes, centroid_attributes;
     u32 workgroup_barriers{}, device_barriers{}, shared_memory_barriers{};
     bool carry{}, zero{}, sign{}, overflow{};
     void Execute(IR::Block& block) {
@@ -409,7 +409,8 @@ struct ScalarNativeMachine {
             u64 result{};
             switch (inst.GetOpcode()) {
             case IR::Opcode::GetAttribute: case IR::Opcode::GetAttributeU32:
-                result = attributes.at(static_cast<u32>(inst.Arg(0).Attribute())); break;
+                result = (inst.Flags<IR::AttributeSample>() == IR::AttributeSample::Centroid ? centroid_attributes : attributes)
+                    .at(static_cast<u32>(inst.Arg(0).Attribute())); break;
             case IR::Opcode::SetAttribute:
                 attributes[static_cast<u32>(inst.Arg(0).Attribute())] = static_cast<u32>(arg(1)); break;
             case IR::Opcode::BitCastF32U32: case IR::Opcode::BitCastU32F32: result = arg(0); break;
@@ -4824,6 +4825,98 @@ TEST_CASE("Native half FMA absolute source clears each half sign before broadcas
     }
 }
 
+
+TEST_CASE("Native IPA centroid preserves the varying and reciprocal W sampling location", "[native-shader]") {
+    // Real dump words: 115a4fc900@8f0 reads PositionW into R34; 115a4fc900@b90 reads attribute 84 into R35.
+    // The variants change only sampling (center/centroid), input map and constant mode.
+    for (u32 attribute : {31U, 84U}) for (bool centroid : {false, true})
+        for (const auto imap : {Shader::PixelImap::Constant, Shader::PixelImap::ScreenLinear, Shader::PixelImap::Perspective}) {
+            const u32 mode = (centroid ? 1U : 0U) | (imap == Shader::PixelImap::Constant ? 4U : 0U);
+            const std::array<Native, 2> input{{
+                {{(attribute == 31 ? 34U : 35U) << 16 | 0x7326U, 255, 0x000e0000U | (mode << 12) | attribute, 0x000e6200}},
+                VertexTransform.back()}};
+            class IpaEnvironment : public EmptyEnvironment {
+            public:
+                explicit IpaEnvironment(Shader::PixelImap imap) {
+                    sph.ps.imap_generic_vector[13].raw = static_cast<u8>(imap) * 0x55;
+                }
+            } env{imap};
+            const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+            REQUIRE(lowered);
+            Shader::ObjectPool<IR::Inst> pool;
+            IR::Block block{pool};
+            Shader::Maxwell::TranslatorVisitor visitor{env, block};
+            visitor.IPA(lowered.instructions.front());
+            ScalarNativeMachine machine;
+            const auto bits = [](float x) { return std::bit_cast<u32>(x); };
+            for (u32 attr = 0; attr < 128; ++attr) {
+                machine.attributes[attr] = bits(99.0f);
+                machine.centroid_attributes[attr] = bits(101.0f);
+            }
+            machine.attributes[31] = bits(0.5f);
+            machine.centroid_attributes[31] = bits(0.25f);
+            machine.attributes[84] = bits(4.0f);
+            machine.centroid_attributes[84] = bits(imap == Shader::PixelImap::Constant ? 4.0f : 12.0f);
+            // Different neighbouring attribute values expose a changed attribute index.
+            machine.attributes[85] = bits(99.0f);
+            machine.centroid_attributes[85] = bits(101.0f);
+            machine.Execute(block);
+            const float expected = attribute == 31 ? (centroid ? 0.25f : 0.5f) :
+                imap == Shader::PixelImap::Constant ? 4.0f :
+                imap == Shader::PixelImap::Perspective ? (centroid ? 3.0f : 2.0f) : (centroid ? 12.0f : 4.0f);
+            REQUIRE(machine.regs[attribute == 31 ? 34 : 35] == bits(expected));
+            u32 reads{};
+            for (const auto& inst : block.Instructions()) if (inst.GetOpcode() == IR::Opcode::GetAttribute) {
+                REQUIRE(inst.Flags<IR::AttributeSample>() == (centroid ? IR::AttributeSample::Centroid : IR::AttributeSample::Default));
+                ++reads;
+            }
+            REQUIRE(reads == (attribute == 84 && imap == Shader::PixelImap::Perspective ? 2 : 1));
+        }
+}
+
+TEST_CASE("Native IPA location extension leaves legacy Maxwell attribute reads unchanged", "[native-shader]") {
+    const std::array<Native, 2> input{{{{0x00237326,255,0x000e1054,0x000e6200}},VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    class LegacyEnvironment : public EmptyEnvironment {
+    public:
+        bool HasNativeRegisterCopies() const override { return false; }
+    } env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    Shader::Maxwell::TranslatorVisitor visitor{env,block};
+    visitor.IPA(lowered.instructions.front());
+    ScalarNativeMachine machine;
+    for (u32 attr = 0; attr < 128; ++attr) {
+        machine.attributes[attr] = std::bit_cast<u32>(99.0f);
+        machine.centroid_attributes[attr] = std::bit_cast<u32>(101.0f);
+    }
+    machine.centroid_attributes[84] = std::bit_cast<u32>(12.0f);
+    machine.centroid_attributes[31] = std::bit_cast<u32>(0.25f);
+    machine.attributes[84] = std::bit_cast<u32>(4.0f);
+    machine.attributes[31] = std::bit_cast<u32>(0.5f);
+    machine.Execute(block);
+    REQUIRE(machine.regs[35] == std::bit_cast<u32>(2.0f));
+    for (auto& inst : block.Instructions()) if (inst.GetOpcode() == IR::Opcode::GetAttribute)
+        REQUIRE(inst.Flags<IR::AttributeSample>() == IR::AttributeSample::Default);
+}
+
+TEST_CASE("Native IPA keeps offset sample modes and extra operands refused", "[native-shader]") {
+    const std::array<Native, 2> original{{{{0x00237326, 255, 0x000e1054, 0x000e6200}}, VertexTransform.back()}};
+    for (u32 sample : {2U, 3U, 8U}) {
+        auto input = original;
+        input[0].words[2] = (input[0].words[2] & ~0xf000U) | (sample << 12);
+        const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.error == "native IPA interpolation mode");
+    }
+    auto input = original;
+    input[0].words[1] = 2; // the multiplier/extra operand is not part of IPA.PASS
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    input = original;
+    input[0].words[2] &= ~(7U << 17); // predicate destination is not PT
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
 
 TEST_CASE("Native constant interpolation retains attribute and flat input behavior", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x00047326, 255, 0x000e403c, 0}}, VertexTransform.back()}};
