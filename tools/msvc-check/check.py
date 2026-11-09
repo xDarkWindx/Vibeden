@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""clang approximation of the MSVC warnings the project builds as errors, limited to changed lines.
+
+Called by run.sh. For each changed C++ file under src/ (a .cpp directly, a header through a one-line translation unit),
+run clang -fsyntax-only with the warnings that correspond to the MSVC /we list and report the diagnostics that land on
+changed lines. A file that clang cannot parse (missing dependency, generated header, platform code) is reported as
+"partial" or "not checked" with the reason: nothing is dropped in silence. Exit 1 when there is a finding.
+"""
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+# clang flag -> the MSVC warning it stands in for. -Wshadow-uncaptured-local (a lambda parameter or local that hides
+# an outer local the lambda does not capture) is left out: MSVC accepts it, and lower_to_maxwell.h has such lines. Only diagnostics carrying one of these flags (or a plain error on a
+# changed line) are findings; other clang warnings are not part of the MSVC build and are ignored on purpose.
+FLAG_TO_MSVC = {
+    "-Wshadow": "C4456/C4457/C4458/C4459",
+    "-Wshadow-field": "C4458",
+    "-Wshadow-field-in-constructor": "C4457",
+    "-Wshadow-field-in-constructor-modified": "C4457",
+    "-Wsign-compare": "C4388/C4389",
+    "-Wshorten-64-to-32": "C4244",
+    "-Wimplicit-int-conversion": "C4244/C4242",
+    "-Wimplicit-float-conversion": "C4244",
+    "-Wfloat-conversion": "C4244",
+    "-Wswitch": "C4062",
+    "-Wunused-variable": "C4189",
+    "-Wunused-but-set-variable": "C4189",
+    "-Wunused-function": "C4505/C5245",
+    "-Wunused-lambda-capture": "C5233",
+    "-Wunused-value": "C4555",
+    "-Wcomma": "C4547/C4549",
+    "-Wnon-virtual-dtor": "C4265",
+    "-Wdelete-non-abstract-non-virtual-dtor": "C4265",
+    "-Wreorder-ctor": "C5038",
+}
+# C4244/C4242 are errors only in these targets (src/*/CMakeLists.txt). A conversion finding in a .cpp elsewhere is
+# printed as information; in a header it counts, since the header may be compiled by one of these targets.
+CONVERSION_TARGETS = ("src/video_core/", "src/audio_core/", "src/core/", "src/hid_core/")
+CONVERSION_FLAGS = {"-Wshorten-64-to-32", "-Wimplicit-int-conversion", "-Wimplicit-float-conversion",
+                    "-Wfloat-conversion"}
+
+CLANG_FLAGS = ["-std=c++20", "-fsyntax-only", "-fno-color-diagnostics", "-ferror-limit=0", "-DFMT_HEADER_ONLY",
+               "-Wno-everything", "-Wshadow-all", "-Wsign-compare", "-Wshorten-64-to-32",
+               "-Wimplicit-int-conversion", "-Wimplicit-float-conversion", "-Wfloat-conversion", "-Wswitch",
+               "-Wunused-variable", "-Wunused-but-set-variable", "-Wunused-function", "-Wunused-lambda-capture",
+               "-Wunused-value", "-Wcomma", "-Wnon-virtual-dtor", "-Wdelete-non-abstract-non-virtual-dtor",
+               "-Wreorder-ctor"]
+
+DIAG = re.compile(r"^(?P<path>[^:\s][^:]*):(?P<line>\d+):(?P<col>\d+): (?P<kind>fatal error|error|warning): "
+                  r"(?P<msg>.*?)(?: \[(?P<flag>-W[^,\]]+)[^\]]*\])?$")
+MISSING = re.compile(r"'([^']+)' file not found")
+SOURCES = (".cpp", ".cc")
+HEADERS = (".h", ".hpp")
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
+
+
+def changed_lines(root, base, path):
+    """Added or modified line numbers of path in the working tree relative to base."""
+    lines = set()
+    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", git(root, "diff", "-U0", "--no-color", base,
+                                                                            "--", path), re.M):
+        start, count = int(m.group(1)), int(m.group(2) or "1")
+        lines.update(range(start, start + count))
+    return lines
+
+
+def changed_files(root, base):
+    tracked = git(root, "diff", "--name-only", "--diff-filter=AMR", base, "--", "src").split()
+    untracked = git(root, "ls-files", "--others", "--exclude-standard", "--", "src").split()
+    return sorted(set(tracked) | set(untracked)), set(untracked)
+
+
+def source_line(path, number):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for i, text in enumerate(f, 1):
+                if i == number:
+                    return text
+    except OSError:
+        pass
+    return ""
+
+
+def check(root, include, path, wanted):
+    """Returns (status, reason, findings, info). status: checked | partial | not checked."""
+    full = os.path.join(root, path)
+    includes = ["-I", os.path.join(root, "src"), "-I", include, "-I", os.path.join(root, "externals")]
+    if path.endswith(HEADERS):
+        tu = tempfile.NamedTemporaryFile("w", suffix=".cpp", delete=False)
+        tu.write(f'#include "{full}"\n')
+        tu.close()
+        cmd = ["clang++", *CLANG_FLAGS, *includes, tu.name]
+    else:
+        tu = None
+        cmd = ["clang++", *CLANG_FLAGS, *includes, full]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True).stderr
+    finally:
+        if tu:
+            os.unlink(tu.name)
+    findings, info, other_errors, missing = [], [], [], None
+    for raw in out.splitlines():
+        m = DIAG.match(raw)
+        if not m:
+            continue
+        diag_path = os.path.realpath(m["path"])
+        on_changed = diag_path == os.path.realpath(full) and (wanted is None or int(m["line"]) in wanted)
+        if m["kind"] == "fatal error":
+            mm = MISSING.search(m["msg"])
+            missing = mm.group(1) if mm else m["msg"]
+            continue
+        if m["kind"] == "error":
+            (findings if on_changed else other_errors).append(f"{path}:{m['line']}: error: {m['msg']}")
+            continue
+        flag = m["flag"]
+        if not on_changed or flag not in FLAG_TO_MSVC:
+            continue
+        if flag == "-Wshadow" and ("type alias" in m["msg"] or "typedef" in m["msg"]):
+            continue  # MSVC has no counterpart: native_shader.cpp builds with a local hiding a namespace alias
+        if flag == "-Wshadow-field" and "static " in source_line(full, int(m["line"])):
+            continue  # a static member function has no object: MSVC built nx2_audio_services.h:464 with this
+        text = f"{path}:{m['line']}: {FLAG_TO_MSVC[flag]} ({flag}): {m['msg']}"
+        if flag in CONVERSION_FLAGS and path.endswith(SOURCES) and not path.startswith(CONVERSION_TARGETS):
+            info.append(text)
+        else:
+            findings.append(text)
+    findings, info = list(dict.fromkeys(findings)), list(dict.fromkeys(info))
+    if missing:
+        return "not checked" if not findings else "partial", f"missing {missing}", findings, info
+    if other_errors:
+        return "partial", f"{len(other_errors)} error(s) outside the changed lines, first: {other_errors[0]}", \
+            findings, info
+    return "checked", "", findings, info
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--include", required=True)
+    ap.add_argument("base", help="base commit; changed lines are those of the working tree relative to it")
+    ap.add_argument("--all-lines", action="store_true", help="report on every line of the files, not only changed")
+    ap.add_argument("--verbose", action="store_true", help="also list the informational C4244 lines")
+    ap.add_argument("files", nargs="*", help="limit to these paths (relative to the repository root)")
+    a = ap.parse_args()
+
+    files, untracked = changed_files(a.root, a.base)
+    if a.files:
+        files = [f for f in a.files]
+    # .inc and friends are C++ that compiles only inside its includer; other files (CMake, docs, scripts) are out of scope.
+    skipped = [f for f in files if f.endswith((".inc", ".ipp", ".tcc", ".def"))]
+    ignored = [f for f in files if not f.endswith(SOURCES + HEADERS) and f not in skipped]
+    files = [f for f in files if f.endswith(SOURCES + HEADERS) and os.path.exists(os.path.join(a.root, f))]
+
+    def job(path):
+        wanted = None if (a.all_lines or path in untracked) else changed_lines(a.root, a.base, path)
+        if wanted is not None and not wanted:
+            return path, ("checked", "no added lines", [], [])
+        return path, check(a.root, a.include, path, wanted)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+        results = sorted(pool.map(job, files))
+
+    counts = {"checked": 0, "partial": 0, "not checked": len(skipped)}
+    total = 0
+    infos = 0
+    for path, (status, reason, findings, info) in results:
+        counts[status] += 1
+        total += len(findings)
+        if status != "checked":
+            print(f"[{status}] {path}: {reason}")
+        for f in findings:
+            print(f"FINDING {f}")
+        infos += len(info)
+        for f in info if a.verbose else []:
+            print(f"info (C4244 is not an error in this target) {f}")
+    for f in skipped:
+        print(f"[not checked] {f}: compiles only inside its includer; check the includer")
+    print(f"msvc-check: {len(results) + len(skipped)} file(s): {counts['checked']} checked, {counts['partial']} "
+          f"partial, {counts['not checked']} not checked; {total} finding(s); {len(ignored)} non-C++ file(s) out of scope; {infos} informational C4244 line(s)"
+          f"{'' if a.verbose or not infos else ' (--verbose lists them)'}")
+    return 1 if total else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
