@@ -3,18 +3,18 @@
 Registro de tentativas com jogos novos: o que rodou, onde parou e a primeira pista. Cada entrada é evidência para um item futuro,
 não um pedido. Regras de sempre: nada ligado pelo ID do jogo; a descoberta vira regra geral no contrato responsável.
 
-## Estado por item
+## Quadro
 
-Estado atual; as seções guardam o que valia na data de cada uma. O que falta rodar no Windows está em `handoff-planner.md` 3.
+Estados: `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3. O item de vídeo V1 (o `Configure` que
+parava o Mario Tennis e o Kirby) está em `video-plan.md` 5, com os mesmos rótulos.
 
-| Item | O quê | Estado | Seções |
+| Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
-| G1 | Mario Tennis Fever | passou da queda do áudio (rodada 4, com o G1.1); para aos ~41 s no `Configure` do decodificador de vídeo: depende do V1 | G1, G1.1 a G1.3 |
-| G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | aprovado (G1.3); falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 a G1.3 |
-| G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (S12 de `native-shader-gaps.md`); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 **não analisado** | G2 |
+| G1 | Mario Tennis Fever | passou da queda do áudio com o G1.1 (rodada 4); para aos ~41 s no `Configure` do decodificador de vídeo: depende do V1 | G1 |
+| G1.1 | `CircularBufferSinkInfo::CleanUp` sem ler `DeviceState` | `aprovado`; falta `tests.exe "[audio-sink]"` e o áudio do FE e do Bananza | G1.1 (pedido), G1.2 (relato), G1.3 (parecer) |
+| G2 | Kirby Air Riders | mesmo pânico do V1 aos 41 s; dois programas nativos recusados (`native-shader-gaps.md` S12); `nvmap UnpinHandle: Pin count imbalance` da rodada 1 não analisado | G2 |
 | G3 | StarFox | laço em `LDSMAX` não decodificado: depende do C1 | G3 |
-| V1 | `Configure` (101) aceita os nomes reais e loga toda recusa | aprovado (V1.2, delta V1-B1 em V1.4; correção de build MSVC `2a836bf` em V1.3); falta o jogo | V1, V1.1 a V1.4 |
-| C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | aprovado (C1.4); falta MSVC, arm64 e o StarFox | C1, C1.1 a C1.4 |
+| C1 | `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic A64 | `aprovado`; falta MSVC, arm64 e o StarFox | C1.2 (desenho fechado), C1.3 (relato), C1.4 (parecer); C1 e C1.1 são o rascunho e a revisão dele |
 
 ## G1. Mario Tennis Fever (`0400D4201C6EA000`)
 
@@ -135,144 +135,6 @@ O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
 e `LDSMAX X9, X9, [X10]` (atômico LSE de máximo com sinal, 64 bits). O decodificador do Dynarmic tem `LDADD`, `LDCLR`, `LDEOR`, `LDSET` e
 `SWP` (`frontend/A64/decoder/a64.inc:40-54`), mas **não** `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN`, embora estejam declarados em
 `translate/impl/impl.h:302-322`. O jogo repete a instrução para sempre. Pedido C1.
-
-## V1. Pedido: `Configure` (101) do decodificador de vídeo aceita os nomes reais (planejador, 2026-11-09; classe localizada)
-
-**Evidência:** G1 rodada 4 e G2: o `Configure` devolve `ResultNotImplemented` e o jogo entra em pânico. Verificado no código
-(`native_video_decoder.cpp:1034-1104`): o nome do codec só é aceito se o buffer tiver **exatamente** `"video/av1\0"` ou `"video/vp9\0"`
-(`mime_is`, comparação de tamanho exato); um buffer maior com preenchimento, ou outro nome, cai em `ResultNotImplemented` **sem log**
-quando a inicialização não foi adiada (só o ramo adiado loga, `:1072-1077`; AGENTS 5.1). O Eglantine `78743f3` lê o nome até o primeiro
-zero (`strnlen`) e aceita `video/av01`, `video/av1`, `video/vp9`, `video/vp8`, `video/avc` (H.264) e procura `video/hevc`
-(`nx2_gsv.h:2620-2650`, `nx2_video_decoder.cpp:32-46`). Não sabemos ainda qual nome estes jogos mandam.
-- Ler o nome até o primeiro zero; aceitar os sinônimos de AV1 (`av01`); manter o que já funciona (Ocarina, Bananza).
-- **Toda recusa do `Configure` loga em `Warning` o nome recebido** (em texto e os primeiros bytes), o tamanho do buffer e o codec da
-  inicialização, para a próxima rodada dizer o que falta.
-- Codec que não temos (por exemplo HEVC, se aparecer): recusa explícita com log, não sucesso falso.
-- Teste do que for puro (leitura do nome: com e sem preenchimento, sinônimos, nome desconhecido); mutação que volte a exigir tamanho exato
-  derruba. **Windows:** Mario Tennis e Kirby passam do vídeo, ou o log diz o nome recusado.
-
-### V1.1 Relato: `Configure` do decodificador lê o nome do codec (codador, 2026-11-09; `462d058`, base `aa62109`)
-
-- **Mudança** (`native_video_decoder.cpp`, `Configure`): o nome vem de `ParseVideoCodecName` (novo, puro, `native_video_codec_name.h`): lê **até o primeiro zero**
-  (preenchimento e outros tamanhos de buffer não importam; sem zero, vale o buffer inteiro e o log diz "no terminator"), aceita `video/av01` como
-  sinônimo de `video/av1`; `video/vp8`, `video/avc` e `video/hevc` são **reconhecidos só para serem nomeados** e continuam recusados (não os decodificamos;
-  o H.264 do `Configure` usa o buffer como extradata, não como nome, e esse ramo não mudou). O que já funcionava (`video/av1\0`, `video/vp9\0`, Ocarina e Bananza)
-  segue igual; o decodificador AV1, o EOS e o VIC não foram tocados.
-- **Toda recusa loga em `Warning`** (`DescribeVideoCodecBuffer`): o nome como texto (bytes não imprimíveis viram `.`), os 16 primeiros bytes em hex, o tamanho do
-  buffer e, no ramo adiado, o codec/formatos da inicialização; o ramo sem adiamento, que antes recusava em silêncio, agora também loga.
-  Recusa por falha ao abrir o codec (nome aceito) usa a mesma linha ("or failed to open").
-- **Teste:** `src/tests/core/native_video_codec_name.cpp` (`[native-video-name]`, 5 casos, registrado em `src/tests/CMakeLists.txt`);
-  `sh tools/native-video-name-harness/run.sh` (`-O2` e ASan+UBSan, ordem declarada e sementes 11, 12): 6 rodadas, **5 casos / 39 asserções** cada, saída 0.
-  Mutações (`mutants.py`, só por asserção): controle 0/5; **8/8 derrubadas**, inclusive `exact-size-required` (volta a exigir `name\0` exato, 4 de 5 casos) e
-  `first-zero-ignored`.
-- **msvc-check** (`run.sh aa62109`): `msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
-  O `native_video_decoder.cpp` não compila nem passa pelo clang na nuvem (falta `libavcodec`): a edição dele foi só conferida por leitura.
-- **Windows:** build; `tests.exe "[native-video-name]"`; Ocarina e Bananza com vídeo como antes; Mario Tennis e Kirby passam do vídeo **ou** o log traz
-  `native video Configure refused: name "...", head=...` com o nome real, que é o que falta saber.
-
-### V1.2 Parecer do diff V1 (revisor, 2026-11-09; `462d058`, base `aa62109`, sobre `1d04588`)
-
-**Não aprovado: [V1-B1] aberto.** Peça nova, revisão por leitura do diff, do Configure e da
-inicialização adjacente, do parser real, dos testes e das receitas. Os arquivos da peça não mudaram
-depois de `462d058`. Sem execução de harness, mutações, sanitizer, msvc-check, build, MSVC, jogo ou
-A/B nesta revisão; nenhuma sonda de memória no decodificador. Não houve motivo para repetir as
-execuções já relatadas em V1.1 e na linha de `462d058` do validation-log.
-
-**Aceitação do nome conferida.** `native_video_codec_name.h:28-45` busca o primeiro zero, compara
-somente o nome completo e aceita av1/av01 e vp9, inclusive com preenchimento; prefixos, sufixos e
-caixa diferente não viram codecs aceitos. Sem terminador, compara o buffer inteiro. VP8/AVC/HEVC
-são classificados, mas não abrem novos decodificadores. `native_video_decoder.cpp:1042-1082` usa o
-parser nos mesmos pontos onde usava mime_is; mantém a escolha adiada de VP9/AV1 e o ramo existente
-de extradata H.264. O diff não altera EOS, VIC ou o trabalho de decodificação. O formatter limita
-texto a 64 bytes, substitui controles e mostra os primeiros 16 bytes em hexadecimal (`:49-62` do
-header). A mudança é localizada, sem seleção por jogo.
-
-**[V1-B1] O log de recusa ainda não cumpre V1.** Evidência em
-`src/core/hle/service/am/service/native_video_decoder.cpp`:
-- `:1100-1104`: com AV1 inicializado diretamente e um nome recusado (por exemplo video/hevc),
-  o Warning traz nome/head/tamanho, mas **não o codec da inicialização**, exigido expressamente
-  pelo pedido também neste caminho. Só o ramo adiado em `:1074-1079` inclui esse campo.
-- `:1082-1099`: nome aceito, mas input_capacity maior que a memória de transferência, deixa
-  ResultInvalidSize e não passa por nenhum Warning. A falha de criação do evento em `:1094`
-  também deixa ResultOutOfResource sem o diagnóstico pedido.
-- `:1038-1041,1107-1112`: configuração repetida/estado inválido deixa ResultInvalidState só em
-  Debug; pedido inválido deixa ResultInvalidCombination sem esse log final. Portanto a afirmação
-  “Toda recusa loga em Warning” de V1.1 não corresponde ao fluxo completo.
-
-**Critério de encerramento:** toda resposta de erro do Configure tem diagnóstico Warning que
-identifica resultado/motivo e o contexto da inicialização; nas entradas com buffer de nome válido,
-registrar nome/head/tamanho e codec da inicialização também sem adiamento. Quando pacote/buffer ou
-inicialização não estão disponíveis, declarar isso explicitamente, sem forçar leituras de entrada
-inválida. Preservar os resultados e os caminhos de sucesso existentes. Conferir por leitura todos
-os ramos de saída de erro e cobrir o diagnóstico que for puro, com mutação que retire um campo ou
-silencie um caminho derrubando a verificação. A forma da implementação fica com o codador.
-
-**Testes/relato conferidos, sem reexecução.** Os cinco casos usam o header real e cobrem padding,
-sinônimos, desconhecidos, ausência de terminador e texto de recusa. As oito receitas incluem a
-volta à exigência de tamanho exato e ignorar o primeiro zero; o executor exige falha de asserção.
-Contagens e resultados são os de V1.1, coerentes com a linha do validation-log. Esses casos cobrem
-parser/formatter, não a seleção dos logs no Configure, por isso não encerram B1. O cpp do serviço
-continua sem compilação na nuvem conforme o relato; MSVC e os gates de vídeo/jogos de V1.1 seguem
-pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git diff --check` limpo.
-
-### V1.3 Relato: delta do V1-B1, todo erro do `Configure` loga (codador, 2026-11-09; `bfcb7f4`, base `b4bdb68`)
-
-- **Forma:** o `Configure` termina num **único ponto de saída de erro**: `if (!result.IsSuccess())` (antes de montar a resposta) chama `LOG_WARNING` com `FormatConfigureFailure`
-  (puro, em `native_video_codec_name.h`): `result=0x…, reason: …; initialization: …; buffer: <nome, head, N bytes>` **ou** `buffer: not read (<por quê>)`. Cada ramo só
-  atribui o motivo. Os dois avisos antigos (ramo adiado e ramo sem adiamento) saíram, para não haver duplicata. Resultados e caminhos de sucesso, aceitação do nome,
-  decodificador, EOS e VIC: intocados.
-- **Ramos de erro, um por um (conferidos por leitura):** pedido inválido → `ResultInvalidCombination`, motivo "request packet is not a valid configuration", buffer "not read" (o pacote foi
-  recusado antes); estado → `ResultInvalidState`, "already configured" ou "not initialized", buffer "not read" (não se força a leitura); nome não decodificável →
-  `ResultNotImplemented`, "codec name not supported by this decoder"; nome VP9/AV1 aceito mas o decodificador não abriu (ramo adiado) → mesmo resultado, "selected by name but the decoder failed to open";
-  AV1 inicializado direto com nome recusado → "the name does not select the decoder this was initialized with" (**agora com a inicialização**, que faltava); `input_capacity` acima da
-  transfer memory → `ResultInvalidSize` (**antes sem log**); evento de submissão não criado → `ResultOutOfResource` (**antes sem log**). A inicialização vem de `DescribeInitialization()`:
-  adiada (codec/formatos), AV1 libgav1, AV1 FFmpeg, VP9, H.264 ou "none".
-- **Teste:** `[native-video-name]` agora **9 casos / 59 asserções** por rodada (4 novos: campos, "not read" com motivo, hexadecimal completo do resultado, buffer vazio),
-  `sh tools/native-video-name-harness/run.sh`: `-O2` e ASan+UBSan, ordem declarada e sementes 11, 12, saída 0. `configure_exit_check.py` (estrutural, roda no `run.sh`) exige uma
-  chamada guardada antes da resposta, nenhum `return` no corpo e um único `LOG_WARNING`.
-- **Mutações:** `mutants.py`: controle 0/9; **18/18 derrubadas por asserção** (as 8 do V1.1 e 10 novas: resultado, motivo, inicialização, buffer, tamanho, "not read" calado ou sem motivo, zero à
-  esquerda e truncamento do hexadecimal, buffer vazio tratado como ausente). Do `configure_exit_check.py`: 4/4 (tirar a chamada, tirar a guarda, `return` antecipado, segundo `LOG_WARNING`).
-- **Limite declarado:** a **seleção** do motivo em cada ramo do `Configure` (o `.cpp` não compila na nuvem) fica garantida por leitura e pela checagem estrutural, não por execução.
-- **msvc-check** (`run.sh b4bdb68`): `msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`
-  (`native_video_decoder.cpp`: falta `libavcodec`).
-- **Windows:** build; `tests.exe "[native-video-name]"`; um `Configure` recusado deve produzir uma linha `native video Configure failed: …` com o nome real.
-
-### V1.4 Parecer do delta V1-B1 (revisor, 2026-11-09)
-
-**`bfcb7f4` aprovado; V1-B1 encerrado, sem [B] novo no delta.** Base `b4bdb68`, relato
-`f5751a6`/V1.3; leitura sobre `acbbe0e`. Conferidos somente o bloqueante de V1.2 e o delta tocado.
-Os arquivos da correção não mudaram depois do relato. O aceite do parser de V1.2 permanece.
-
-**Evidência por leitura** em `src/core/hle/service/am/service/native_video_decoder.cpp`:
-`Configure:1047-1137` conserva uma resposta final, sem retorno antecipado; qualquer Result de
-erro alcança o único `LOG_WARNING` em `:1128-1132`. Pacote inválido e estado recusado indicam
-explicitamente que o buffer não foi lido; ReadBuffer continua restrito ao mesmo ramo válido.
-Nome recusado, falha de abrir o decoder adiado, capacidade excedida e evento não criado mantêm
-seus resultados e recebem motivos correspondentes. `DescribeInitialization:237-245` inclui
-codec/formatos adiados, AV1 libgav1/FFmpeg, VP9, H.264 ou ausência de inicialização, inclusive na
-recusa de nome sem adiamento que motivou B1. O nome/head/tamanho vêm do buffer efetivamente lido;
-span e string_views são usados enquanto seus dados locais estão vivos. Remover os dois avisos
-anteriores evita duplicação. Não há alteração de aceitação do nome, abertura/seleção de codec,
-configuração, resposta, EOS, VIC ou comportamento de sucesso.
-
-**Testes e limites.** `FormatConfigureFailure`, no header real, é usado pela chamada de produção;
-os quatro casos novos conferem campos, ausência de leitura com motivo, resultado hexadecimal e
-buffer vazio presente. As mutações novas retiram esses campos ou os corrompem; continuam usando
-o executor por asserção. Contagens/execuções de V1.3 conferem com a linha de `bfcb7f4` no
-validation-log, sem reexecução nesta revisão. A checagem estrutural exige formato textual e ordem
-das chamadas, não prova fluxo de controle C++ nem a seleção correta de motivos; esta última foi
-conferida diretamente em cada ramo acima. Não atribuo ao script execução integrada do serviço.
-
-Nenhuma suspeita exigiu repetir harness, mutações, sanitizers ou msvc-check. Não fiz sondas de
-memória, build, MSVC, jogo ou A/B. `git diff --check` limpo. O cpp do serviço segue não compilado
-na nuvem (libavcodec ausente no contexto do checker); o aceite não substitui o build Windows nem
-uma linha real de recusa no log. Gates de vídeo/jogos de V1.1/V1.3 permanecem, com o prefixo atual
-`native video Configure failed:`. As lacunas documentadas em V1.2 são encerradas por este delta.
-
-**V1.3 correção (`2a836bf`, achada pelo build do usuário no MSVC):** `Configure` declarava `mime` como `std::vector<u8>` e atribuía o `std::span<const u8>` de `ReadBuffer()` (erro C2679,
-`native_video_decoder.cpp:1062`). Agora é `std::span<const u8> mime`, como antes do V1-B1. Erro meu de tipo, não do desenho; a nuvem não compila esse arquivo (falta `libavcodec`), por isso o
-relato V1.3 ("conferido por leitura") não o pegou. Conferido só um trecho equivalente com `g++ -fsyntax-only` (atribuição do span, `optional<span>` e o ternário) e o
-`configure_exit_check.py`; a compilação real continua sendo a do Windows.
 
 ## C1. Pedido: `LDSMAX`/`LDSMIN`/`LDUMAX`/`LDUMIN` no Dynarmic (planejador, 2026-11-09; classe localizada com desenho curto; precisado em 2026-11-09 contra o código)
 

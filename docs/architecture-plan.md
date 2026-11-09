@@ -311,10 +311,35 @@ replay completo pode esperar; a captura localiza o passe, mas não prova que a o
 MCP do Lichii (#111) é um adaptador de operações de inspeção: o trabalho do renderer vai para a thread dona, com limites
 e resposta explícita quando não puder executar, nunca por outro caminho de acesso aos caches.
 
-## 5. Ordem de implementação (revisada)
+## 5. Ordem de implementação
 
-Cada passo entra sozinho, com A/B no FE (praça e palácio, draws/s com estatísticas desligadas) e sem mudar
-o padrão antes de medir.
+### 5.0 Ordem vigente (consolidada em 2026-11-09)
+
+Uma lista só, juntando a tabela original desta seção, o rumo de 5.1, a ordem de 5.2.2 e as duas decisões do usuário de
+2026-11-09. Onde esta lista e as subseções divergirem, vale esta; as subseções continuam sendo a fonte das condições e das
+evidências de cada passo. Estados: `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3.
+
+| # | Passo | Estado | Condições e detalhe |
+| --- | --- | --- | --- |
+| 1 | Endurecimento da memória segurada: D1, T4.0, T4.1, grão de 4 B (O1), T4.2, T4.3 | `encerrado`; o 4 B é mitigação, não garantia exata | 5.1; `t4-coherence-fix-plan.md` |
+| 2 | L4 mínima: registro de políticas, onda 1 | `encerrado` (marco em `l4-policy-design.md` 5.20). Onda 2 (chaves que ainda são `getenv` direto): `aberto`. Roteiro do agente (4.1): só a versão curta, `AGENTS.md` 8 | 5.1 |
+| 3 | Defeitos que não esperam a arquitetura: 7.7 (downloads não coerentes), observação de A2 e do dono do `Composite` (7.8, passo 1), 7.5 (oclusão) | 7.7 `encerrado`; diagnóstico do 7.8 `encerrado`, mudança do dono `aberto`; 7.5 `aprovado` | 5.1 (tabela de defeitos), 5.2 A1 e A2; `gpu-contract-inventory.md` 7.0 |
+| 4 | A3 + A4 numa fatia: command list em diagnóstico num consumidor real (protótipo 13.2) | `aprovado` | 5.2.1 item 2, 5.2.2 item 3; `gpu-produced-data-plan.md` 13 |
+| 5 | **Jogos que param hoje**, um subsistema por jogo, cada correção como regra geral com teste: Mario Tennis e Kirby (V1), StarFox (C1), Ocarina (O5), Kirby (`nvmap`), VIC e apresentação (VIC-B1 a VIC-B8) | V1 e C1 `aprovado`; O5 `aberto`, é o trabalho em curso; `nvmap` e VIC `aberto` | decisão do usuário, 5.2.2; `game-notes.md`, `ocarina-plan.md`, `video-plan.md` |
+| 6 | B7: perfil de frente, trás, worker e threads do jogo, nos três jogos | FE feito (`back-thread-split-plan.md` 3.23); Bananza e Pokopia `aberto` | 5.2 B7 |
+| 7 | **Primeira fatia da pipeline nova:** pacote de draw na mesma thread, preservando submissões | `aberto`; começa depois do passo 5 | 5.2.2 item 4; `future-optimizations-plan.md` 2 |
+| 8 | Concorrência e substituição do legado, por consumidor | `aberto`; só depois de ownership, progresso, lifetime e falha cobertos nos caminhos migrados | 5.2.2 item 5 |
+| 9 | L5 mínima: migrar o reset indireto do Bananza sem mudar o comportamento | `aberto`; independente, pode entrar antes se for pequena | 5.1 item 4 |
+| 10 | Ensaios de compilação (B1: LTO, AVX2, PGO, clang-cl) | `parado` até o fim do projeto, depois da pipeline nova | decisão do usuário, 5.2.2 |
+| — | Opcionais, só com medição que justifique: A5 (filtro de páginas), B2 (afinidade), B3 e B4 (chave, ids, slots), B5 (HLE de macro), B6 (agrupar métodos), A6 (captura) | `aberto` | 5.2 (tabelas A e B), 5.2.1 |
+
+O que derrubaria esta ordem: o perfil (passo 6) mostrar o limite fora da thread de trás; um jogo do passo 5 revelar uma regra
+que a fatia do passo 7 precisa generalizar de outro jeito.
+
+### 5.0.1 Tabela original (2026-11-05), superada por 5.0
+
+Fica como registro do raciocínio inicial. Cada passo entrava sozinho, com A/B no FE (praça e palácio, draws/s com estatísticas
+desligadas) e sem mudar o padrão antes de medir.
 
 | # | Passo | Risco para o FE |
 | --- | --- | --- |
@@ -338,9 +363,8 @@ da seção 0 sempre para depois.
 **O marco:** um agente consegue reproduzir o defeito, consultar as políticas efetivas, fazer uma investigação curta e
 localizar a mudança num contrato ou num handler, sem precisar conhecer todos os caches.
 
-**Estado (2026-11-07):** passo 1 concluído (grão de 4 B padrão); passo 2 com a onda 1 implementada, em validação
-(`l4-policy-design.md` 5.16); passos 3 e 4 não começaram. O roteiro do agente (4.1) ainda não é doc próprio: o
-`AGENTS.md` 8 traz a versão curta.
+**Estado:** em 5.0 (os passos 1 e 2 desta lista estão encerrados; o 3 é o A3/A4; o 4 não começou). O roteiro do agente
+(4.1) ainda não é doc próprio: o `AGENTS.md` 8 traz a versão curta.
 
 **Ordem:**
 1. Concluir o O1 experimental (`held_write_grain`), sem fazer dele requisito para declarar a memória correta.
@@ -490,7 +514,7 @@ Referências abaixo relativas a `src/`, conferidas em `12a4de5`.
    evidência de uso/ganho, não prova nem requisito de generalidade; uma macro de um só jogo também pode ser válida.
 8. **B6 não pode compactar qualquer sequência para seu último estado.** O primeiro desenho deve preservar métodos
    e ordem, inclusive draw adiado antes da escrita, dispatch, clear, leitura de macro, query, fence, troca de canal
-   e ponto de publicação. Ver `back-thread-phase3-design.md` 2.2. Não esperar um draw para publicar trabalho de um
+   e ponto de publicação. Ver `future-optimizations-plan.md` 2.2. Não esperar um draw para publicar trabalho de um
    produtor de que outro canal já depende. Testar sequência sem draw, fila cheia, espera e encerramento. Só eliminar
    escritas com prova de ausência de efeitos e leitores intermediários; isso é separado de agrupar transporte.
 

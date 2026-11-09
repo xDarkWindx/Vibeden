@@ -3,44 +3,49 @@
 ## Project docs (Portuguese; rules for agents in [AGENTS.md](../AGENTS.md))
 
 Como ler: `AGENTS.md` inteiro, o handoff do seu papel e depois só a linha da tarefa (`AGENTS.md` 9). O **estado atual** de cada
-item está no quadro do topo do doc dele ("Estado por item", "Ordem e estado", "Resumo normativo"); as seções abaixo do quadro são
-o registro datado (pedido, relato, parecer) e não se reescrevem. O que falta rodar no Windows fica num lugar só:
+item está no quadro do topo do doc dele, com os estados de `handoff-template.md` 2; abaixo vêm o que vale hoje por assunto e as seções
+datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, com os mesmos rótulos. O que falta rodar no Windows fica num lugar só:
 `handoff-planner.md` 3.
 
 ### Estado e regras
 
 | Doc | O que é | Estado |
 | --- | --- | --- |
-| `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md` | estado atual de cada papel (modelo em `handoff-template.md`) | vivos |
+| `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md` | estado atual de cada papel | vivos |
+| `handoff-template.md` | modelos de handoff e de passagem entre papéis; vocabulário fechado de estados | vivo |
 | `history/validation-log.md` | uma linha por entrega e por rodada: o que rodou e o que não rodou em cada commit | vivo, só se acrescenta |
 | `env-switches.md` | todas as variáveis `EDEN_*`, o que o log mostra de cada uma, regras da L4 | vivo |
-| `architecture-plan.md` | rumo: contratos (2.2), camadas L0 a L6 (3), ordem vigente (5.2.2), orçamento (12.1) | vivo |
+| `architecture-plan.md` | rumo: contratos (2.2), camadas L0 a L6 (3), **ordem vigente (5.0)**, orçamento (12.1) | vivo |
 
 ### Itens em andamento
 
-| Doc | O que é | Estado (detalhe no topo de cada um) |
+| Doc | O que é | Estado (detalhe no quadro do topo de cada um) |
 | --- | --- | --- |
-| `ocarina-plan.md` | Ocarina: rodadas de evidência (O0.x) e itens O1 a O4 | em curso: queda no driver ao criar um pipeline gráfico (O0.17.1) |
-| `native-shader-gaps.md` | lacunas do tradutor de shaders nativos, S1 a S12 | S3 a S12 aprovados à espera do Windows; S2 aberto |
-| `hmma-design.md` | desenho do HMMA compacto (S11) | implementado e aprovado; falta o A/B |
-| `game-notes.md` | outros jogos (Mario Tennis, Kirby, StarFox) e os itens V1 e C1 | V1 e C1 aprovados à espera do Windows |
-| `video-plan.md` | vídeo do Switch 2: inventário V-a a V-h e plano | desenho do fim de stream (V-d, V-e, V-f) por fazer |
-| `gpu-contract-inventory.md` | consumidores, produtores e achados 7.1 a 7.9 dos contratos (quadro em 7.0) | 7.5 e 7.9 à espera do Windows; 7.1 e 7.8 abertos |
-| `gpu-produced-data-plan.md` | command lists escritas pela GPU; A3/A4 em 13.x | A3/A4 aprovados à espera do Windows; rota NI esperando o fechamento de 13.14 |
-| `t4-coherence-fix-plan.md` | escritas seguradas, T4.0 a T4.3 | T4.3 fechado; abertos A, H1-b e o resíduo de storage |
+| `ocarina-plan.md` | Ocarina: quadro, estado por assunto, evidência da queda do driver, K1 e áudio | O5 `aberto`: queda no driver ao criar um pipeline gráfico |
+| `video-plan.md` | doc único do vídeo do Switch 2: cadeia, sintomas V-a a V-h, V1, AV1 (O1e, O1g), fim de stream, VIC-B1 a VIC-B8 | V1 e O1g `aprovado`; fim de stream e VIC `aberto` |
+| `native-shader-gaps.md` | tradutor de shaders nativos: famílias já tratadas (consolidado) e os itens vivos S2, S10 a S12 | S10 a S12 `aprovado`; S2 `aberto` |
+| `hmma-design.md` | desenho do HMMA compacto (S11) | `aprovado`; falta o A/B |
+| `game-notes.md` | outros jogos (Mario Tennis, Kirby, StarFox), G1.1 e C1 | G1.1 e C1 `aprovado` |
+| `gpu-contract-inventory.md` | consumidores, produtores e achados 7.1 a 7.9 dos contratos (quadro em 7.0) | 7.5 e 7.9 `aprovado`; 7.1 e 7.8 `aberto` |
+| `gpu-produced-data-plan.md` | command lists escritas pela GPU; A3/A4 na seção 13 | A3/A4 `aprovado`; consumidor da 4.2 não começou |
+| `t4-coherence-fix-plan.md` | escritas seguradas, T4.0 a T4.3 | T4.3 `encerrado`; abertos A, H1-b e o resíduo de storage |
 
 ### Referência (itens fechados ou parados)
 
 | Doc | O que é | Estado |
 | --- | --- | --- |
-| `l4-policy-design.md` | registro de políticas (L4) | onda 1 com marco vencido (5.20); onda 2 sem pedido |
-| `list-diag-design.md` | diagnóstico `EDEN_LIST_DIAG` (contrato da sessão na seção 12) | pronto; T3b e T3c não implementados |
-| `frame-stats-design.md` | CSV de quadros (FrameStats) | pronto |
-| `test-suite-health.md` | suíte `tests.exe` completa e o T1 | T1 fechado (T1.9); G4 `[udp-local]` aberto, baixa |
-| `back-thread-split-plan.md`, `back-thread-phase3-design.md` | desempenho da thread de trás no FE: rodadas e opções B, C, C0 | parado; ver o resumo do topo antes de retomar |
-| `future-optimizations-plan.md` | requisitos do pacote de draw, sets por banco e bindless; fontes externas (9) | referência para o item 4 de `architecture-plan.md` 5.2.2 |
+| `l4-policy-design.md` | registro de políticas (L4) | onda 1 `encerrado` (5.20); onda 2 sem pedido |
+| `list-diag-design.md` | diagnóstico `EDEN_LIST_DIAG` (contrato da sessão na seção 12) | `encerrado`; T3b e T3c não implementados |
+| `frame-stats-design.md` | CSV de quadros (FrameStats) | `encerrado` |
+| `test-suite-health.md` | suíte `tests.exe` completa e o T1 | T1 `encerrado` (T1.9); G4 `[udp-local]` aberto, baixa |
+| `back-thread-split-plan.md` | desempenho da thread de trás no FE: fase 0 e rodadas de medida | `parado`; ver o resumo do topo |
+| `future-optimizations-plan.md` | próxima etapa de desempenho: opções B, C0 e C (requisitos, desenho, portões); fontes externas (9) | `parado`; é a leitura do passo 7 de `architecture-plan.md` 5.0 |
 | `implementation-plan-audit.md`, `ocarina-lichii-adaptation-study.md` | critérios por tipo de trabalho; mecanismos do Lichii para o Ocarina | referência (2026-11-07) |
-| `history/` | handoffs antigos, pareceres e relatos por item, a recomendação de modelo retirada, docs da era eden-fefw | só consulta |
+| `history/` | registros `*-record.md` (seções movidas dos docs de item, mesmos rótulos), handoffs antigos, pareceres e relatos, docs da era eden-fefw | só consulta |
+
+**Docs citados pelo código** (`grep -rn 'docs/' src tools`): `list-diag-design.md` e `t4-coherence-fix-plan.md` (dezenas de
+citações com número de seção), e seções pontuais do inventário, do plano de arquitetura e do plano de command lists. Por isso
+esses não foram reorganizados: mover ou renumerar ali quebra a citação (`AGENTS.md` 10).
 
 Ferramentas: Windows (build, deploy, perfis) em [tools/windows/README.md](../tools/windows/README.md); harnesses da nuvem em
 `AGENTS.md` 6 e [tools/README.md](../tools/README.md).

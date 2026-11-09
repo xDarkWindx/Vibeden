@@ -1,5 +1,14 @@
 # Plano: dados que a GPU produz (Bananza) sem custo para o Fortune's Weave
 
+**Estado (2026-11-09).** Seções 0 a 8: o plano (primeiro diagnóstico, depois o consumidor de command lists), com três
+revisões (9 a 11). O que já saiu dele: o harness de contratos no modelo (`tools/gpu-contract-harness`, seção 11), o diagnóstico
+`EDEN_LIST_DIAG` (`list-diag-design.md`) e a fatia A3/A4 em diagnóstico (seção 13: `aprovado`; falta o Windows,
+`handoff-planner.md` 3). A seção 12 são os requisitos que este plano passou ao T4 (`t4-coherence-fix-plan.md`;
+`gpu-contract-inventory.md` 7.1). Não começaram: o harness com `DmaPusher` e puller reais, a espera real do acquire de
+syncpoint, o consumidor da 4.2 e a decisão sobre o `6d3dd9a` (seção 5, passos 4 a 7). A releitura de macro continua opt-in
+(`EDEN_NX2_MACRO_REFRESH`). **Leitura da seção 13:** o desenho fechado é 13.13, que manda ler 13.1 a 13.10 com as decisões
+dele; 13.15 fecha a rota NI de 13.14; relatos em 13.16 e 13.19; pareceres em 13.18 e 13.20 (delta aprovado, sem [B]).
+
 Escrito em 2026-11-05 sobre `6d3dd9a` (branch `claude/peaceful-sagan-f9xjx7`). Nenhum jogo foi rodado para
 este plano: tudo vem da leitura do código deste fork, do Eglantine (`Djihads80/Eglantine`, `nx2` em `e736dfd`)
 e do Lichii (`zortos293/Lichii`, `nx2` em `8813b44`).

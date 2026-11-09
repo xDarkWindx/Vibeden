@@ -1,55 +1,51 @@
-# Handoff do codador
+# Handoff: codador
 
-Estado atual e ponteiros. O histórico está em `docs/history/coder-2026-11.md` (o handoff completo até `dfd0c53`, com todas
-as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t3.md`, `docs/history/coder-*-mutants.md` e
-`docs/history/coder-*-validation.md`. Consulte só quando o prompt pedir.
+Atualizado: 2026-11-09 · `dev` em `46d57e9` (último código: `2a836bf`) · `main` em `8c35f3f` (marco do T1)
 
-## 0. Cabeçalho
+## 1. Agora
 
-- Papel: codador. Atualizado em 2026-11-09 sobre `aa54ca0` (última entrega de código: `2a836bf`, correção de build do V1-B1).
-  Branch `dev`; `tempo` intocado.
+- Em curso: nenhum.
+- Próximo passo: esperar o prompt do planejador (`handoff-template.md` 4.1) · quem: codador · pronto quando: entrega no modelo 4.2.
+- Depois, em ordem: nenhum.
+- Bloqueio: nenhum.
 
-## 1. Estado
+## 2. Leia antes de agir
 
-- **Nada em curso e nada à espera de parecer.** O próximo pedido vem do planejador.
-- **Entregas aprovadas que esperam o Windows** (lista e roteiro em `handoff-planner.md` 3; relato de cada uma no quadro do topo
-  do doc do item): 7.5 (`gpu-contract-inventory.md` 7.5.17), V1 e C1 (`game-notes.md` V1.3, C1.3), S3 a S12
-  (`native-shader-gaps.md`), 7.9 (7.9.3, 7.9.6), G1.1, O1c, O1g, K1 e O1.5 (`ocarina-plan.md`), A3/A4
-  (`gpu-produced-data-plan.md` 13).
-- **Sem revisão ainda:** `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu; V1.3).
-- **Concessões declaradas que continuam valendo:** CSMTEST com destino vivo vale falso (hipótese, S12.4). O `msvc-check` sai
-  com 3 se o clang falhar: isso não é "0 achados".
-- **Fatos que valem para a próxima entrega no tradutor:** `native_shader.cpp` inteiro no `ir_suite.sh` tem seis SIGSEGV
-  (casos que alcançam código não ligado) e seis casos ocultos sem fixture, preexistentes (S10.5); compare caso a caso contra a
-  base. O corpus de 85 programas está em 79 aceitos (referência 68); aceitar não prova imagem.
-- **Testes do Dynarmic na nuvem:** rodam com CMake próprio (xbyak e fmt 10 baixados à parte); receita em `game-notes.md` C1.3.
+- A seção que o prompt citar, e só ela.
+- `handoff-template.md` 4.2: forma da entrega (relato junto das seções do item, linha do quadro, linha do `validation-log.md`).
 
-## 2. Como trabalhar
+## 3. Aguardando validação
 
-- `AGENTS.md` 2 define a classe da mudança e o fluxo. Comece com `git fetch origin dev`, traga o commit do prompt e faça
-  push no `dev`.
-- Faça só o que o prompt pede e pare no fim, com os hashes.
-- Quando o prompt pedir só o desenho, não escreva código. Item que pede desenho só começa depois do desenho revisado.
-- Commits pequenos e independentes, um por assunto.
+nenhum (o lote Windows está em `handoff-planner.md` 3).
 
-## 3. O que a entrega traz
+## 4. Passagens em aberto
 
-- Os hashes.
-- Os harnesses que cobrem a mudança (`AGENTS.md` 6), com a contagem de casos de cada execução.
-- Cada mutação feita: o caso que a derrubou, ou que nenhum derrubou. Mutação que não compilou não conta; refaça.
-- O que não compilou na nuvem, por arquivo.
-- O que só o build do usuário confirma.
-- O relato entra **junto das outras seções do mesmo item** e a linha do item no quadro do topo do doc é atualizada no mesmo
-  commit (`AGENTS.md` 10).
-- Os números ficam no relato do doc do item (o detalhe por caso, se for grande, em `docs/history/coder-*-validation.md`);
-  a linha do `validation-log.md` e este handoff só apontam para ele.
+- Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no
+  próximo lote mecânico.
 
-## 4. Armadilhas
+## 5. Decisões vigentes
 
-- Rode os harnesses como `sh tools/.../run.sh`; desde `d2026cf` eles param na primeira falha.
-- Um harness que reaproveita o binário de uma build que falhou dá resultado falso: apague o binário antes.
-- Mensagens de log emitidas antes de `Log::Initialize` se perdem (o `System` é construído antes, nos dois frontends).
-- Um `[!shouldfail]` documenta um defeito conhecido: não o apague. O harness de uploads não tem nenhum desde o T4.3.
-  `mutants.sh` roda cada caso sozinho (vírgula no nome precisa de `\\,` no Catch2); o `echo` do dash expande `\n`, use `printf`.
-- Teste de um grão específico fixa o grão; os demais usam `TestGrain()`.
-- Trabalho em paralelo com outro codador: `git pull --rebase origin dev` antes do push.
+| Decisão | O que a derrubaria | Fonte |
+| --- | --- | --- |
+| `CSMTEST` com destino vivo vale falso (concessão declarada, hipótese) | evidência da ISA | `native-shader-gaps.md` S12.4, S12.5 |
+| `msvc-check` com saída 3 (clang falhou) não é "0 achados" | — | `tools/msvc-check/README.md` |
+
+## 6. Aberto
+
+nenhum (a fila é do planejador).
+
+## 7. Retirado
+
+nenhum.
+
+## 8. Armadilhas desta tarefa
+
+- Harness: rode como `sh tools/.../run.sh` (param na primeira falha); apague o binário de uma build que falhou antes de rodar
+  de novo, senão o resultado é falso.
+- `mutants.sh` roda cada caso sozinho: vírgula no nome precisa de `\\,` no Catch2; no dash use `printf`, o `echo` expande `\n`.
+- Mutação que não compilou não conta: refaça. Teste de um grão específico fixa o grão; os demais usam `TestGrain()`.
+- Tradutor nativo: `native_shader.cpp` inteiro no `ir_suite.sh` tem seis SIGSEGV e seis casos ocultos sem fixture,
+  preexistentes (`native-shader-gaps.md` S10.5); compare caso a caso contra a base. Aceitar um programa não prova a imagem.
+- Testes do Dynarmic na nuvem pedem CMake próprio, com xbyak e fmt 10 baixados à parte (`game-notes.md` C1.3).
+- Log emitido antes de `Log::Initialize` se perde (o `System` é construído antes, nos dois frontends).
+- Com outro codador em paralelo: `git pull --rebase origin dev` antes do push.

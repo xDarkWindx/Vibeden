@@ -12,7 +12,7 @@ das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do q
 - **Medido no Vibeden (2026-11-06/07, `history/planner-2026-11.md` 4.1; perfil completo em 3.23):** FE em 10,85 µs da trás por draw, 82,9%
   ocupada, ~3.740 draws por quadro, 20,5 FPS; numa GPU bem mais forte, os mesmos +5% da CPU. Para 30 FPS, o trabalho
   da trás por quadro precisa cair ~28%.
-- **Próxima etapa:** as opções estruturais B, C e C0 estão em `docs/back-thread-phase3-design.md`; os requisitos de
+- **Próxima etapa:** as opções estruturais B, C0 e C (desenho, requisitos e portões) estão em `docs/future-optimizations-plan.md`; os requisitos de
   contrato delas em `docs/future-optimizations-plan.md` e os critérios em `docs/implementation-plan-audit.md`.
   As seções 3.7 a 3.22 são o registro das rodadas e não são refeitas.
 

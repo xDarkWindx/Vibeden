@@ -1,73 +1,197 @@
-# Modelo de handoff (troca de contexto)
+# Modelos de handoff e de passagem
 
-Copie este modelo para `docs/handoff-<papel>.md` (por exemplo `handoff-planner.md`, `handoff-coder.md`) ou para o doc
-de uma tarefa. Um handoff é o **estado** e os **ponteiros** (registros de rodadas e revisões vão para `docs/history/` ou para o plano do item): quem chega lê `AGENTS.md`, depois este arquivo, depois só o
-que ele mandar ler. Não repita o conteúdo de outros docs; aponte para a seção. O estado de cada item fica no quadro do topo do doc
-do item; o handoff aponta para ele. Toda afirmação diz o grau (verificado,
-medido ou hipótese) e o commit em que vale.
+Leia só o modelo que vai preencher. Cada modelo é um bloco para copiar; `<...>` é campo obrigatório. As regras de fluxo estão em
+`AGENTS.md` 2 e 10; aqui fica só a forma.
 
-Atualize-o **antes** de parar: no fim de uma tarefa, quando o contexto estiver perto do limite, ou quando o papel ou o
-assunto mudar. O que está desatualizado é pior que o que não existe: marque como **retirado**, com o motivo, em vez de
-apagar. Item encerrado sai do handoff no mesmo commit que o encerra (o registro fica no doc do item ou em
-`docs/history/`).
+## 1. Regras de escrita (valem para todos os modelos)
 
----
+1. **Só o que o próximo precisa para agir:** estado, com quem está a bola, próxima ação, ponteiros. Sem narrativa, sem histórico,
+   sem justificativa que já está no doc do item.
+2. **Um fato, um lugar.** Estado do item: quadro do topo do doc do item. Pendência de Windows: `handoff-planner.md` 3. Contagens e
+   medidas: relato ou parecer no doc do item. O que rodou por commit: `history/validation-log.md`. Os outros textos apontam.
+3. **Uma linha por item.** Frase com sujeito e verbo, sem "ver acima", "idem", "como dito" nem pronome sem referente.
+4. **Campo vazio se escreve `nenhum`.** Campo omitido é erro de preenchimento, não "vazio".
+5. **Identificadores, sempre na mesma forma:**
+   - commit: 7 caracteres entre crases (`` `46d57e9` ``); faixa `` `base..head` ``;
+   - seção: `` `doc.md` X.Y `` (sem `docs/`); código: arquivo e símbolo (`puller.cpp`, `DrainBack`), linha só em seção datada;
+   - bloqueante e deixa: `<item>-B<n>` e `<item>-D<n>`, numerados por item, nunca renumerados; achado tardio leva `(tardio)`;
+   - data `AAAA-MM-DD`; contagem `N casos / M asserções`; zip de logs pelo nome do arquivo.
+6. **Afirmação técnica leva o grau** (`AGENTS.md` 5.4): `(verificado)`, `(medido)` ou `(hipótese)`. Ponteiro e estado não levam.
+7. **Estado só com as palavras da seção 2.**
+8. **Tamanho:** handoff do codador e do revisor, até 40 linhas; do planejador, até 110. Prompt e pedido, até 12 linhas. Passou
+   disso, o excesso é conteúdo do doc do item.
 
-## 0. Cabeçalho
+## 2. Estados de um item (vocabulário fechado)
 
-- **Papel:** planejador / revisor / codador / outro
-- **Escrito em:** AAAA-MM-DD, sobre o commit `<sha>` do branch `<branch>` de `<repo>`
-- **Para quem:** quem continua (nova conversa do mesmo papel, outro papel, o usuário)
+| Estado | Significa | A bola está com |
+| --- | --- | --- |
+| `aberto` | conhecido, sem pedido | planejador |
+| `em desenho` | rascunho escrito ou em revisão; ainda não há desenho fechado | autor do rascunho ou revisor (dizer qual) |
+| `desenho fechado` | fechamento commitado, sem prompt enviado | planejador |
+| `em implementação` | prompt enviado | codador |
+| `entregue` | relato commitado, sem parecer | revisor |
+| `bloqueado` | parecer com [B] aberto (citar os ids) | codador, ou planejador se contestar |
+| `aprovado` | parecer sem [B] aberto; falta validação (Windows, jogo, A/B) | usuário; o que falta está em `handoff-planner.md` 3 |
+| `encerrado` | nada pendente (validado, ou não pede validação) | ninguém; sai do handoff |
+| `parado` | deixado de lado de propósito; dizer o que o retoma | ninguém |
+| `retirado` | item ou conclusão que caiu; dizer o motivo | ninguém |
 
-## 1. Estado em três linhas
+Qualificador permitido depois do estado, separado por ponto e vírgula: o que falta ou o motivo, numa frase
+(`aprovado; falta o A/B`). Não combine dois estados.
 
-O que está pronto, o que está em curso e o próximo passo. Se alguém só ler isto, não deve errar o próximo passo.
+## 3. Handoff do papel (`handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md`)
+
+A numeração das seções é fixa: outros docs citam `handoff-planner.md` 3 e 6.
+
+```markdown
+# Handoff: <papel>
+
+Atualizado: <AAAA-MM-DD> · `dev` em `<sha>` · `main` em `<sha>` (<marco>)
+
+## 1. Agora
+
+- Em curso: <item> · com <papel ou usuário> · volta: <o que se espera de volta>. | nenhum
+- Próximo passo: <uma ação> · quem: <papel> · pronto quando: <critério verificável>.
+- Depois, em ordem: <itens, separados por ponto e vírgula>. | nenhum
+- Bloqueio: <o que impede e de quem depende>. | nenhum
 
 ## 2. Leia antes de agir
 
-Lista curta e em ordem: `AGENTS.md`, este arquivo, e as seções exatas (`doc.md` seção X) necessárias para o próximo
-passo. Nada além do necessário.
+- `<doc.md>` <seção>: <por quê, em meia linha>.        (máximo 5 linhas; `AGENTS.md` e este arquivo não entram)
 
-## 3. Pronto, esperando validação
+## 3. Aguardando validação
 
-Só ponteiros: item, o que a validação precisa mostrar, seção do relato. Nada de lista de commits feitos nem de contagens (o
-handoff não é diário, `AGENTS.md` 10): o relato fica no doc do item e a linha do que rodou em `history/validation-log.md`.
-No handoff do planejador esta seção é o lote Windows, e é o único lugar dessas pendências.
-
-| Item | O que mostrar | Onde está o relato |
+| Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| nome | harness, jogo ou A/B que falta | `doc.md` seção X |
+| <id> | <harness, jogo ou A/B, e o que conta como passou> | `<doc.md>` <seção> |
 
-## 4. Em curso
+## 4. Passagens em aberto
 
-O que foi pedido a quem (codador, revisor, usuário), em que estado está e o que se espera de volta. Inclua o prompt
-mandado, ou aponte para ele.
+- Para <papel>: <item> · `<sha>` · espera: <relato | parecer | rodada>. | nenhum
 
-## 5. Próximos passos, em ordem
+## 5. Decisões vigentes
 
-1. Passo, quem faz, critério de pronto.
-2. ...
+| Decisão | O que a derrubaria | Fonte |
+| --- | --- | --- |
 
-## 6. Decisões tomadas
+## 6. Aberto
 
-| Decisão | Evidência | O que a derrubaria | Onde está registrada |
-| --- | --- | --- | --- |
+| Item | Prioridade | Fonte |
+| --- | --- | --- |
 
-## 7. Aberto
+## 7. Retirado
 
-Defeitos conhecidos, pendências e perguntas ao usuário, cada um com dono e prioridade. Diga o que **não** está
-resolvido, para ninguém declarar como resolvido.
+| Conclusão | Por que caiu |
+| --- | --- |
 
-## 8. Retirado
+## 8. Armadilhas desta tarefa
 
-Conclusões que caíram, com o motivo e onde estavam. Não apagar.
+- <o que já fez alguém errar aqui>.
+```
 
-## 9. Armadilhas desta tarefa
+Regras do handoff:
 
-Só as desta tarefa; as gerais ficam em `AGENTS.md` 11 e não se repetem aqui. O que já fez alguém errar aqui (comando, arquivo com CRLF, chave temporária ativa, log que engana).
+- **Seção 1** é a única obrigatória por inteiro: quem ler só ela não erra o próximo passo. Um "próximo passo" só; o resto vai em
+  "Depois".
+- **Seção 3** existe só no handoff do planejador (é o lote Windows, lugar único dessas pendências). Nos outros: `nenhum`.
+- **Seção 5** guarda só decisão que muda o que o próximo faz; a evidência fica na fonte, não se copia.
+- **Seção 6** é o que não tem pedido nem dono. Item que ganhou pedido sai daqui e passa a valer o quadro do doc dele.
+- **Seção 7**: no máximo 5 linhas, as mais recentes; as demais ficam no doc do item.
+- **Seção 8**: só as desta tarefa. As gerais estão em `AGENTS.md` 11.
+- **Não entram:** lista de commits feitos, contagens, texto de parecer, "entrega anterior", como rodar os harnesses
+  (`AGENTS.md` 6).
+- Item que muda para `encerrado` sai do handoff no mesmo commit.
 
-## 10. Como verificar
+## 4. Passagens entre papéis
 
-Os comandos exatos para reproduzir o estado: harness, mutantes, benchmark, e o que só o build do usuário confirma.
+O usuário leva a mensagem. A mensagem é curta porque o conteúdo está no repositório; ela não repete o doc.
 
-Seção sem conteúdo pode ser omitida; a numeração das que ficam pode ser corrida (os três handoffs atuais fazem isso).
+### 4.1 Prompt ao codador (planejador)
+
+```text
+Papel: codador. Traga `<sha>` do `dev`.
+Item: <id>, <título em até 8 palavras>.
+Classe: <mecânica | localizada | contrato>, porque <motivo em uma frase>.
+Especificação: `<doc.md>` <seção>.
+Não fazer: <lista> | nada além do que a seção pede.
+Pare: no fim da entrega; ou antes, se achar <condição do item> ou lacuna de contrato (`AGENTS.md` 2).
+Resposta: modelo 4.2.
+```
+
+### 4.2 Entrega do codador
+
+O relato é uma subseção no doc do item, junto das outras do mesmo item; a mensagem ao planejador é o bloco abaixo. No mesmo
+commit do relato: a linha do item no quadro do doc (estado `entregue`), a linha do `validation-log.md` e o `handoff-coder.md`.
+
+```text
+Item: <id>. Commits: `<base..head>` (<n> commits). Relato: `<doc.md>` <seção>.
+Harnesses: <nome>: <N casos / M asserções>, <builds>; <...>.
+Mutações: <k de k derrubadas por asserção; controle 0 de N> | nenhuma (sem teste novo ou mudado).
+msvc-check: <linha final>.
+Não compilou na nuvem: <arquivos> | nenhum.
+Só o Windows confirma: <o quê>.
+Lacunas locais decididas: <nome, lugar, forma> | nenhuma.
+Parei por: fim da entrega | lacuna de contrato em `<arquivo>`, `<símbolo>`: <qual>.
+```
+
+Título da subseção: `### <id>.<n> Relato: <o que mudou> (codador, <data>; `<base..head>`)`.
+
+### 4.3 Pedido ao revisor (planejador)
+
+```text
+Papel: revisor. Traga `<sha>` do `dev`.
+Peça: <id>, <desenho | diff>; <nova | delta de <id>-B<n>>.
+Faixa: `<base..head>`. Classe: <mecânica | localizada | contrato>.
+Desenho ou fechamento: `<doc.md>` <seção>. Relato: `<doc.md>` <seção> | não há (desenho).
+Já rodou, não repetir: `validation-log.md`, linha de <data> com `<sha>`.
+Mecânicas desde o último lote: `<sha>`, `<sha>` | nenhuma.
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```
+
+### 4.4 Parecer do revisor
+
+Subseção no doc do item, junto das outras do mesmo item. No mesmo commit: a linha do item no quadro (estado `aprovado` ou
+`bloqueado`), a linha do `validation-log.md` e o `handoff-reviewer.md`.
+
+```markdown
+### <id>.<n> Parecer do <desenho | diff | delta de <id>-B<n>> sobre `<sha>` (revisor, <data>)
+
+**Veredito:** <aprovado | bloqueado>. [B] abertos: <ids> | nenhum.
+
+- **[B] <id>-B<n>:** <invariante ou requisito violado>. Evidência: <arquivo, símbolo, caso>. Fecha quando: <condição verificável>.
+- **[D] <id>-D<n>:** <hipótese, ponto cego ou risco>. Alternativa: <o que caberia>.
+- **Fora do diff:** <achado, como foi encontrado, [B] ou [D]> | nada.
+
+**Rodou:** <o quê, com contagem> | só leitura. **Não rodou:** <o quê e por quê>.
+```
+
+Um [B] diz o que o fecha; sem isso, quem corrige não sabe quando parar. Um [D] não volta ao revisor.
+
+### 4.5 Desenho fechado (planejador)
+
+Subseção que substitui o rascunho e os ajustes; é a única que o codador lê.
+
+```markdown
+### <id>.<n> Desenho fechado (planejador, <data>; sobre `<sha>`)
+
+- **Problema (verificado):** <fato, com arquivo e símbolo>.
+- **Mecanismo:** <o que muda, em passos numerados>.
+- **Dono, thread e lifetime:** <quem cria, quem usa, em que thread, quando morre> | não muda.
+- **Não muda:** <caminhos, padrões e contratos que ficam como estão>.
+- **Testes:** <caso, o que prova, a mutação que o derruba>.
+- **Medidas e validação:** <harness; Windows: jogo e o que mostrar; A/B se houver custo>.
+- **Deixas do revisor:** <id>-D<n>: <incorporada | descartada>, <motivo e grau>.
+- **Pare se:** <condição que devolve o item ao planejador>.
+```
+
+### 4.6 Rodada no Windows (planejador ao usuário) e a linha do registro
+
+```text
+Build: `dev` em `<sha>`, Release. Braço pai (só se houver A/B): `vibeden.ps1 pai -Commit <sha>`.
+1. <item>: <perfil e jogo ou filtro do tests.exe> · passa se: <o que o log ou a tela mostram>.
+2. <...>
+Envie: o zip de `logs -Pack`.
+```
+
+Depois da análise, o planejador acrescenta a linha em `history/validation-log.md` (colunas no topo do arquivo), dizendo quais itens
+da seção 3 do handoff a rodada validou, e tira esses itens da seção 3 no mesmo commit.

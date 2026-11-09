@@ -1,7 +1,9 @@
-# Vídeo do Switch 2: inventário e plano (planejador, 2026-11-09)
+# Vídeo do Switch 2: inventário e plano
 
-Pedido do usuário: parar de tratar vídeo sintoma a sintoma. Aqui ficam todos os defeitos de vídeo conhecidos, a cadeia inteira e a ordem
-para fechá-la com testes que protejam o resto.
+Pedido do usuário (2026-11-09): parar de tratar vídeo sintoma a sintoma. Este é o doc único do vídeo: a cadeia, todos os defeitos
+conhecidos, a ordem para fechá-los e as seções dos itens de vídeo, que antes estavam em `game-notes.md` (V1) e em
+`ocarina-plan.md` (O0.12, O1e, O1g), com os mesmos rótulos. Estados: `handoff-template.md` 2. O que falta rodar no Windows:
+`handoff-planner.md` 3.
 
 ## 1. Por que "só tocar vídeo" dá tanto problema
 
@@ -17,33 +19,343 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
    tradutor nativo e pelos caches (O0.13).
 6. **Apresentação**: o jogo compõe o vídeo na cena.
 
-## 2. Inventário
+## 2. Quadro
 
-| # | Sintoma | Jogo | Elo | Estado | Fonte |
+### 2.1 Sintomas
+
+| # | Sintoma | Jogo | Elo | Estado | Onde |
 | --- | --- | --- | --- | --- | --- |
-| V-a | Templo (vídeo) | FE | 1 | **resolvido no eden-fefw**; o registro está só no git e nos comentários: `0b1ba0d` (2026-10-31, suporte NS2 e FE), clipe de seleção de personagem com Flush/Start em laço (`native_video_decoder.cpp:1008-1020`, `db1bbf8`), imagens devolvidas sem terem saído (`:795-803`, `e75ce0c`) | git |
-| V-b | Metade de cima preta | Ocarina | 5 (binding de 8 MiB) | **resolvido** pelo 7.9 | `ocarina-plan.md` O0.13.10 |
-| V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5? | aberto, hipóteses (a)/(b) | O0.15.1 |
-| V-d | Vídeo do tutorial no canto (soco) travava; destravado, toca **uma vez só** em vez de repetir | Bananza | 1 (fim de stream, Flush e reenvio) | aberto. Histórico no git: `8a5a9c6` (descartar trabalho em curso no Flush; o painel tocava uma vez), `e8674d5` (H.264 termina no último quadro, sem quadro vazio extra), `24b29c8` (decodificar à frente; reiniciar o laço com as duas imagens cheias travava), `d03d95d` (`EOS_RELEASE_NOW`: o painel girava devolvendo imagens depois do fim). Comentários em `native_video_decoder.cpp:296-306,680-686,764-775,948-958`. Falta saber se a repetição falha com a chave, sem ela, ou nos dois | relato do usuário, 2026-11-09 |
-| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 (EOS) | contornado por chave `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` (opt-in) | O0.9 |
-| V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | aberto (desempenho); a linha de log sai em `native_video_decoder.cpp`, ramo `idle_releases` | `handoff-planner.md` 6 |
-| V-g | `Configure` recusa o nome do codec; jogo entra em pânico | Mario Tennis, Kirby | 1 | pedido **V1** | `game-notes.md` V1 |
-| V-h | Decodificação AV1 lenta (13–22 ms/quadro com gav1) | Ocarina | 2 | O1g entregue, A/B pendente | O1g |
+| V-a | Templo (vídeo) | FE | 1 | `encerrado`; resolvido no eden-fefw, o registro está só no git e nos comentários do serviço (`0b1ba0d`; laço Flush/Start do clipe de seleção de personagem, `db1bbf8`; imagens devolvidas sem terem saído, `e75ce0c`) | git |
+| V-b | Metade de cima preta | Ocarina | 5 | `encerrado`; binding de 8 MiB, conserto no 7.9 | `ocarina-plan.md` O0.13.9, O0.13.10 |
+| V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5 (hipótese) | `aberto`; hipóteses (a) e (b) | `ocarina-plan.md` O0.15.1 |
+| V-d | Vídeo do tutorial (painel do soco) toca uma vez só em vez de repetir | Bananza | 1 | `aberto`; entra no item "fim de stream" | seção 4 |
+| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 | `aberto`; contornado pela chave opt-in `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`; entra no item "fim de stream" | seção 4 |
+| V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | `aberto` (desempenho); entra no item "fim de stream" | seção 4 |
+| V-g | `Configure` recusa o nome do codec e o jogo entra em pânico | Mario Tennis, Kirby | 1 | tratado pelo V1 | seção 5 |
+| V-h | Decodificação AV1 lenta (13 a 29 ms por quadro com o gav1), congeladas na abertura | Ocarina | 2 | tratado pelo O1g | seção 6 |
+
+### 2.2 Itens
+
+| Item | O quê | Estado | Onde |
+| --- | --- | --- | --- |
+| V1 | `Configure` (101) lê o nome real do codec e loga toda recusa | `aprovado`; falta o jogo (Mario Tennis, Kirby) | seção 5: V1 (pedido), V1.1, V1.3 (relatos), V1.2, V1.4 (pareceres) |
+| O1g | AV1 pelo FFmpeg (dav1d, ou hardware com `nvdec_emulation = Gpu`), escolhido por `EDEN_NX2_AV1_DECODER` | `aprovado`; falta o A/B gav1 × ffmpeg, que decide o padrão e apaga a chave | seção 6: O1g, O1g.0 (pedido), O1g.1 (relato); delta O1g-B1 em `native-shader-gaps.md` S9.2 |
+| O1e | Threads do libgav1 | `parado`; plano B se o O1g não resolver | seção 6: O1e |
+| Fim de stream e reinício | V-d, V-e e V-f num desenho só | `aberto`; espera a rodada do Bananza no tutorial | seções 3 e 4 |
+| Banco de prova do serviço na nuvem | teste que conduz o protocolo inteiro com um vídeo real pequeno | `aberto` | seção 3, passo 4 |
+| VIC-B1 a VIC-B8, VIC-D1 | defeitos de correção do VIC e da apresentação, preexistentes, achados por leitura e sonda | `aberto`; prioritários pela regra "crítico continua crítico" (`AGENTS.md` 2), sem pedido | seção 7 |
 
 ## 3. Plano
 
-1. **Registro:** V-a e V-d estão agora ligados ao histórico do git. Para V-d falta uma rodada do Bananza no tutorial, com e sem
-   `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, com `Service.AM:Debug` no filtro, para ver a sequência Flush/Start/Submit/Release no fim do primeiro laço.
-2. **V1** (já pedido) destrava dois jogos e passa a logar toda recusa do `Configure`.
-3. **Fim de stream e reinício (V-d, V-e, V-f) como um item só, com desenho** (AGENTS 2): os três tocam o mesmo trecho (EOS, Flush, Stop,
-   reabrir, imagem ociosa). Comparar com o Eglantine, que trata os mesmos jogos. Objetivo: tirar a chave `EOS_RELEASE_NOW` e tornar o
-   comportamento certo o padrão, com A/B.
-4. **Banco de prova do serviço na nuvem:** um teste que conduz o serviço com um vídeo AV1/H.264/VP9 real pequeno por toda a sequência do
-   protocolo (configurar, enviar, receber imagens, fim, repetir), conferindo fences, imagens e o laço. Hoje cada defeito só aparece no
-   Windows, no jogo; com o banco, o laço do Bananza e o EOS do Ocarina viram casos.
-5. V-c e V-h seguem nos itens que já existem.
+1. **Rodada do Bananza no tutorial** (usuário): com e sem `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, com `Service.AM:Debug` no filtro,
+   para ver a sequência Flush/Start/Submit/Release no fim do primeiro laço. É a evidência que falta para o desenho do passo 2.
+2. **Fim de stream e reinício (V-d, V-e, V-f) como um item só, com desenho** (`AGENTS.md` 2): os três tocam o mesmo trecho (EOS,
+   Flush, Stop, reabrir, imagem ociosa); a evidência está reunida na seção 4. Comparar com o Eglantine, que trata os mesmos jogos.
+   Objetivo: tirar a chave `EOS_RELEASE_NOW` e tornar o comportamento certo o padrão, com A/B.
+3. **VIC-B1 a VIC-B8:** abrir como pedidos por contrato (layout e swizzle; conversão NV12; composição; desentrelaçamento;
+   apresentação Vulkan e OpenGL; mapeamento do pool), cada um com o caso que falha antes e passa depois (seção 7).
+4. **Banco de prova do serviço na nuvem:** um teste que conduz o serviço com um vídeo AV1/H.264/VP9 real pequeno por toda a
+   sequência do protocolo (configurar, enviar, receber imagens, fim, repetir), conferindo fences, imagens e o laço. Hoje cada
+   defeito só aparece no Windows, no jogo; com o banco, o laço do Bananza e o EOS do Ocarina viram casos.
+5. V-c segue em `ocarina-plan.md` O0.15.1; o A/B do O1g e o jogo do V1 estão no lote Windows.
 
-## VIC e apresentação: achados do revisor (2026-11-09)
+## 4. Serviço: fim de stream e reinício (V-d, V-e, V-f): evidência reunida para o desenho
+
+Tudo aqui é do mesmo trecho do serviço: o tratamento da liberação de imagem (comando de Release) em
+`native_video_decoder.cpp`, nos ramos `release_now && stream_ended && idle_stream` e `idle_releases`.
+
+| Fato | Grau | Fonte |
+| --- | --- | --- |
+| Ocarina, fim do vídeo de abertura, sem a chave: 60 FPS, 120 draws/s, 0 dispatches/s; o jogo devolve a imagem 7 cerca de 2,9 milhões de vezes com a mesma fence | verificado no log, uma rodada | registro do Ocarina, O0.9 |
+| Ocarina com `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`: o jogo prossegue | verificado pelo usuário, uma rodada | O0.9 |
+| Bananza, depois do vídeo: o jogo devolve a imagem ociosa ~41 mil vezes/s até sair (1,36 milhão em 33 s); cada devolução chama `PumpOutput`; custo de CPU não medido | medido no log, uma rodada | `history/planner-2026-11.md` (zip `...235302`) |
+| Bananza, painel do tutorial: travava; destravado, toca uma vez só. Não se sabe se a repetição falha com a chave, sem ela, ou nos dois | relato do usuário, 2026-11-09 | — |
+| Com a chave, depois do fim do stream uma liberação completa na hora e a fence passa a ser o valor atual do syncpoint; a sequência recomeça dali | verificado no código | comentário do ramo `release_now` |
+| Sem a chave, uma imagem já disponível devolvida de novo recebe a fence que já tinha (um valor novo abriria um buraco na sequência e congelava o jogo); é o caso do Yoshi e do laço Flush/Start do FE | verificado no código | comentário do ramo `idle_releases` |
+| Histórico das tentativas no Bananza: `8a5a9c6` (descartar trabalho em curso no Flush; o painel tocava uma vez), `e8674d5` (H.264 termina no último quadro, sem quadro vazio extra), `24b29c8` (decodificar à frente; reiniciar o laço com as duas imagens cheias travava), `d03d95d` (`EOS_RELEASE_NOW`) | git | mensagens dos commits |
+| A chave é opt-in; virar padrão é mudança de comportamento e pede validação no Ocarina e no Bananza | regra (`AGENTS.md` 4) | — |
+
+## 5. Serviço: `Configure` e o nome do codec (V1)
+
+### V1. Pedido: `Configure` (101) do decodificador de vídeo aceita os nomes reais (planejador, 2026-11-09; classe localizada)
+
+**Evidência:** G1 rodada 4 e G2: o `Configure` devolve `ResultNotImplemented` e o jogo entra em pânico. Verificado no código
+(`native_video_decoder.cpp:1034-1104`): o nome do codec só é aceito se o buffer tiver **exatamente** `"video/av1\0"` ou `"video/vp9\0"`
+(`mime_is`, comparação de tamanho exato); um buffer maior com preenchimento, ou outro nome, cai em `ResultNotImplemented` **sem log**
+quando a inicialização não foi adiada (só o ramo adiado loga, `:1072-1077`; AGENTS 5.1). O Eglantine `78743f3` lê o nome até o primeiro
+zero (`strnlen`) e aceita `video/av01`, `video/av1`, `video/vp9`, `video/vp8`, `video/avc` (H.264) e procura `video/hevc`
+(`nx2_gsv.h:2620-2650`, `nx2_video_decoder.cpp:32-46`). Não sabemos ainda qual nome estes jogos mandam.
+- Ler o nome até o primeiro zero; aceitar os sinônimos de AV1 (`av01`); manter o que já funciona (Ocarina, Bananza).
+- **Toda recusa do `Configure` loga em `Warning` o nome recebido** (em texto e os primeiros bytes), o tamanho do buffer e o codec da
+  inicialização, para a próxima rodada dizer o que falta.
+- Codec que não temos (por exemplo HEVC, se aparecer): recusa explícita com log, não sucesso falso.
+- Teste do que for puro (leitura do nome: com e sem preenchimento, sinônimos, nome desconhecido); mutação que volte a exigir tamanho exato
+  derruba. **Windows:** Mario Tennis e Kirby passam do vídeo, ou o log diz o nome recusado.
+
+### V1.1 Relato: `Configure` do decodificador lê o nome do codec (codador, 2026-11-09; `462d058`, base `aa62109`)
+
+- **Mudança** (`native_video_decoder.cpp`, `Configure`): o nome vem de `ParseVideoCodecName` (novo, puro, `native_video_codec_name.h`): lê **até o primeiro zero**
+  (preenchimento e outros tamanhos de buffer não importam; sem zero, vale o buffer inteiro e o log diz "no terminator"), aceita `video/av01` como
+  sinônimo de `video/av1`; `video/vp8`, `video/avc` e `video/hevc` são **reconhecidos só para serem nomeados** e continuam recusados (não os decodificamos;
+  o H.264 do `Configure` usa o buffer como extradata, não como nome, e esse ramo não mudou). O que já funcionava (`video/av1\0`, `video/vp9\0`, Ocarina e Bananza)
+  segue igual; o decodificador AV1, o EOS e o VIC não foram tocados.
+- **Toda recusa loga em `Warning`** (`DescribeVideoCodecBuffer`): o nome como texto (bytes não imprimíveis viram `.`), os 16 primeiros bytes em hex, o tamanho do
+  buffer e, no ramo adiado, o codec/formatos da inicialização; o ramo sem adiamento, que antes recusava em silêncio, agora também loga.
+  Recusa por falha ao abrir o codec (nome aceito) usa a mesma linha ("or failed to open").
+- **Teste:** `src/tests/core/native_video_codec_name.cpp` (`[native-video-name]`, 5 casos, registrado em `src/tests/CMakeLists.txt`);
+  `sh tools/native-video-name-harness/run.sh` (`-O2` e ASan+UBSan, ordem declarada e sementes 11, 12): 6 rodadas, **5 casos / 39 asserções** cada, saída 0.
+  Mutações (`mutants.py`, só por asserção): controle 0/5; **8/8 derrubadas**, inclusive `exact-size-required` (volta a exigir `name\0` exato, 4 de 5 casos) e
+  `first-zero-ignored`.
+- **msvc-check** (`run.sh aa62109`): `msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 1 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+  O `native_video_decoder.cpp` não compila nem passa pelo clang na nuvem (falta `libavcodec`): a edição dele foi só conferida por leitura.
+- **Windows:** build; `tests.exe "[native-video-name]"`; Ocarina e Bananza com vídeo como antes; Mario Tennis e Kirby passam do vídeo **ou** o log traz
+  `native video Configure refused: name "...", head=...` com o nome real, que é o que falta saber.
+
+### V1.2 Parecer do diff V1 (revisor, 2026-11-09; `462d058`, base `aa62109`, sobre `1d04588`)
+
+**Não aprovado: [V1-B1] aberto.** Peça nova, revisão por leitura do diff, do Configure e da
+inicialização adjacente, do parser real, dos testes e das receitas. Os arquivos da peça não mudaram
+depois de `462d058`. Sem execução de harness, mutações, sanitizer, msvc-check, build, MSVC, jogo ou
+A/B nesta revisão; nenhuma sonda de memória no decodificador. Não houve motivo para repetir as
+execuções já relatadas em V1.1 e na linha de `462d058` do validation-log.
+
+**Aceitação do nome conferida.** `native_video_codec_name.h:28-45` busca o primeiro zero, compara
+somente o nome completo e aceita av1/av01 e vp9, inclusive com preenchimento; prefixos, sufixos e
+caixa diferente não viram codecs aceitos. Sem terminador, compara o buffer inteiro. VP8/AVC/HEVC
+são classificados, mas não abrem novos decodificadores. `native_video_decoder.cpp:1042-1082` usa o
+parser nos mesmos pontos onde usava mime_is; mantém a escolha adiada de VP9/AV1 e o ramo existente
+de extradata H.264. O diff não altera EOS, VIC ou o trabalho de decodificação. O formatter limita
+texto a 64 bytes, substitui controles e mostra os primeiros 16 bytes em hexadecimal (`:49-62` do
+header). A mudança é localizada, sem seleção por jogo.
+
+**[V1-B1] O log de recusa ainda não cumpre V1.** Evidência em
+`src/core/hle/service/am/service/native_video_decoder.cpp`:
+- `:1100-1104`: com AV1 inicializado diretamente e um nome recusado (por exemplo video/hevc),
+  o Warning traz nome/head/tamanho, mas **não o codec da inicialização**, exigido expressamente
+  pelo pedido também neste caminho. Só o ramo adiado em `:1074-1079` inclui esse campo.
+- `:1082-1099`: nome aceito, mas input_capacity maior que a memória de transferência, deixa
+  ResultInvalidSize e não passa por nenhum Warning. A falha de criação do evento em `:1094`
+  também deixa ResultOutOfResource sem o diagnóstico pedido.
+- `:1038-1041,1107-1112`: configuração repetida/estado inválido deixa ResultInvalidState só em
+  Debug; pedido inválido deixa ResultInvalidCombination sem esse log final. Portanto a afirmação
+  “Toda recusa loga em Warning” de V1.1 não corresponde ao fluxo completo.
+
+**Critério de encerramento:** toda resposta de erro do Configure tem diagnóstico Warning que
+identifica resultado/motivo e o contexto da inicialização; nas entradas com buffer de nome válido,
+registrar nome/head/tamanho e codec da inicialização também sem adiamento. Quando pacote/buffer ou
+inicialização não estão disponíveis, declarar isso explicitamente, sem forçar leituras de entrada
+inválida. Preservar os resultados e os caminhos de sucesso existentes. Conferir por leitura todos
+os ramos de saída de erro e cobrir o diagnóstico que for puro, com mutação que retire um campo ou
+silencie um caminho derrubando a verificação. A forma da implementação fica com o codador.
+
+**Testes/relato conferidos, sem reexecução.** Os cinco casos usam o header real e cobrem padding,
+sinônimos, desconhecidos, ausência de terminador e texto de recusa. As oito receitas incluem a
+volta à exigência de tamanho exato e ignorar o primeiro zero; o executor exige falha de asserção.
+Contagens e resultados são os de V1.1, coerentes com a linha do validation-log. Esses casos cobrem
+parser/formatter, não a seleção dos logs no Configure, por isso não encerram B1. O cpp do serviço
+continua sem compilação na nuvem conforme o relato; MSVC e os gates de vídeo/jogos de V1.1 seguem
+pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git diff --check` limpo.
+
+### V1.3 Relato: delta do V1-B1, todo erro do `Configure` loga (codador, 2026-11-09; `bfcb7f4`, base `b4bdb68`)
+
+- **Forma:** o `Configure` termina num **único ponto de saída de erro**: `if (!result.IsSuccess())` (antes de montar a resposta) chama `LOG_WARNING` com `FormatConfigureFailure`
+  (puro, em `native_video_codec_name.h`): `result=0x…, reason: …; initialization: …; buffer: <nome, head, N bytes>` **ou** `buffer: not read (<por quê>)`. Cada ramo só
+  atribui o motivo. Os dois avisos antigos (ramo adiado e ramo sem adiamento) saíram, para não haver duplicata. Resultados e caminhos de sucesso, aceitação do nome,
+  decodificador, EOS e VIC: intocados.
+- **Ramos de erro, um por um (conferidos por leitura):** pedido inválido → `ResultInvalidCombination`, motivo "request packet is not a valid configuration", buffer "not read" (o pacote foi
+  recusado antes); estado → `ResultInvalidState`, "already configured" ou "not initialized", buffer "not read" (não se força a leitura); nome não decodificável →
+  `ResultNotImplemented`, "codec name not supported by this decoder"; nome VP9/AV1 aceito mas o decodificador não abriu (ramo adiado) → mesmo resultado, "selected by name but the decoder failed to open";
+  AV1 inicializado direto com nome recusado → "the name does not select the decoder this was initialized with" (**agora com a inicialização**, que faltava); `input_capacity` acima da
+  transfer memory → `ResultInvalidSize` (**antes sem log**); evento de submissão não criado → `ResultOutOfResource` (**antes sem log**). A inicialização vem de `DescribeInitialization()`:
+  adiada (codec/formatos), AV1 libgav1, AV1 FFmpeg, VP9, H.264 ou "none".
+- **Teste:** `[native-video-name]` agora **9 casos / 59 asserções** por rodada (4 novos: campos, "not read" com motivo, hexadecimal completo do resultado, buffer vazio),
+  `sh tools/native-video-name-harness/run.sh`: `-O2` e ASan+UBSan, ordem declarada e sementes 11, 12, saída 0. `configure_exit_check.py` (estrutural, roda no `run.sh`) exige uma
+  chamada guardada antes da resposta, nenhum `return` no corpo e um único `LOG_WARNING`.
+- **Mutações:** `mutants.py`: controle 0/9; **18/18 derrubadas por asserção** (as 8 do V1.1 e 10 novas: resultado, motivo, inicialização, buffer, tamanho, "not read" calado ou sem motivo, zero à
+  esquerda e truncamento do hexadecimal, buffer vazio tratado como ausente). Do `configure_exit_check.py`: 4/4 (tirar a chamada, tirar a guarda, `return` antecipado, segundo `LOG_WARNING`).
+- **Limite declarado:** a **seleção** do motivo em cada ramo do `Configure` (o `.cpp` não compila na nuvem) fica garantida por leitura e pela checagem estrutural, não por execução.
+- **msvc-check** (`run.sh b4bdb68`): `msvc-check: 3 file(s): 2 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`
+  (`native_video_decoder.cpp`: falta `libavcodec`).
+- **Windows:** build; `tests.exe "[native-video-name]"`; um `Configure` recusado deve produzir uma linha `native video Configure failed: …` com o nome real.
+
+### V1.4 Parecer do delta V1-B1 (revisor, 2026-11-09)
+
+**`bfcb7f4` aprovado; V1-B1 encerrado, sem [B] novo no delta.** Base `b4bdb68`, relato
+`f5751a6`/V1.3; leitura sobre `acbbe0e`. Conferidos somente o bloqueante de V1.2 e o delta tocado.
+Os arquivos da correção não mudaram depois do relato. O aceite do parser de V1.2 permanece.
+
+**Evidência por leitura** em `src/core/hle/service/am/service/native_video_decoder.cpp`:
+`Configure:1047-1137` conserva uma resposta final, sem retorno antecipado; qualquer Result de
+erro alcança o único `LOG_WARNING` em `:1128-1132`. Pacote inválido e estado recusado indicam
+explicitamente que o buffer não foi lido; ReadBuffer continua restrito ao mesmo ramo válido.
+Nome recusado, falha de abrir o decoder adiado, capacidade excedida e evento não criado mantêm
+seus resultados e recebem motivos correspondentes. `DescribeInitialization:237-245` inclui
+codec/formatos adiados, AV1 libgav1/FFmpeg, VP9, H.264 ou ausência de inicialização, inclusive na
+recusa de nome sem adiamento que motivou B1. O nome/head/tamanho vêm do buffer efetivamente lido;
+span e string_views são usados enquanto seus dados locais estão vivos. Remover os dois avisos
+anteriores evita duplicação. Não há alteração de aceitação do nome, abertura/seleção de codec,
+configuração, resposta, EOS, VIC ou comportamento de sucesso.
+
+**Testes e limites.** `FormatConfigureFailure`, no header real, é usado pela chamada de produção;
+os quatro casos novos conferem campos, ausência de leitura com motivo, resultado hexadecimal e
+buffer vazio presente. As mutações novas retiram esses campos ou os corrompem; continuam usando
+o executor por asserção. Contagens/execuções de V1.3 conferem com a linha de `bfcb7f4` no
+validation-log, sem reexecução nesta revisão. A checagem estrutural exige formato textual e ordem
+das chamadas, não prova fluxo de controle C++ nem a seleção correta de motivos; esta última foi
+conferida diretamente em cada ramo acima. Não atribuo ao script execução integrada do serviço.
+
+Nenhuma suspeita exigiu repetir harness, mutações, sanitizers ou msvc-check. Não fiz sondas de
+memória, build, MSVC, jogo ou A/B. `git diff --check` limpo. O cpp do serviço segue não compilado
+na nuvem (libavcodec ausente no contexto do checker); o aceite não substitui o build Windows nem
+uma linha real de recusa no log. Gates de vídeo/jogos de V1.1/V1.3 permanecem, com o prefixo atual
+`native video Configure failed:`. As lacunas documentadas em V1.2 são encerradas por este delta.
+
+**V1.3 correção (`2a836bf`, achada pelo build do usuário no MSVC):** `Configure` declarava `mime` como `std::vector<u8>` e atribuía o `std::span<const u8>` de `ReadBuffer()` (erro C2679,
+`native_video_decoder.cpp:1062`). Agora é `std::span<const u8> mime`, como antes do V1-B1. Erro meu de tipo, não do desenho; a nuvem não compila esse arquivo (falta `libavcodec`), por isso o
+relato V1.3 ("conferido por leitura") não o pegou. Conferido só um trecho equivalente com `g++ -fsyntax-only` (atribuição do span, `optional<span>` e o ternário) e o
+`configure_exit_check.py`; a compilação real continua sendo a do Windows.
+
+## 6. Decodificação AV1 (O0.12, O1e, O1g)
+
+### O0.12 Vídeo: metade preta e stuttering nos forks (planejador, 2026-11-08, só leitura)
+
+**Stuttering do vídeo (hipótese forte, por leitura):** o Vibeden decodifica o AV1 dos vídeos do Switch 2 com o libgav1
+em software, 4 threads (`native_video_decoder.cpp:998-999,1136-1137`), e o log mostra 15–29 ms por quadro em ciclos
+(O0.6). Eglantine `78743f3` e Fritchii `f66ea63` decodificam pelo **FFmpeg com libdav1d**
+(`video_core/host1x/nx2_video_decoder.cpp`, 258/282 linhas) e, com `nvdec_emulation = Gpu`, pela **decodificação em
+hardware** do FFmpeg (`HardwareContext`). Para isso trocam o pacote FFmpeg do Windows por um com AV1
+(`externals/ffmpeg/CMakeLists.txt:181-188` de lá: `ffmpeg-ci-av1`, `Takoroka/ffmpeg-av1` versão `9.0.2-av1-1` no
+`cpmfile.json`); o nosso FFmpeg só habilita h264/vp8/vp9 (`externals/ffmpeg/CMakeLists.txt:268-270`). O dav1d é bem mais
+rápido que o libgav1, e o hardware tira a decodificação da CPU: é a diferença mais provável para o vídeo travar aqui e
+não lá. O pedido O1e (threads do libgav1) fica como plano B; o caminho dos forks vira O1g.
+
+**Metade preta do vídeo:** os forks não ajudam por leitura, porque a causa (S7) está em três shaders cujos programas
+ainda não temos (só o `9657d6d` os grava). O PR #87 (S8.1, S9) tem formas que tocam o mesmo tipo de código (IMAD uniforme
+com imediato no somando, sombras de registradores altos), mas não há como afirmar que resolve sem os programas. Evidência
+barata: rodar o mesmo vídeo num build do Fritchii ou do Eglantine e ver se a metade de cima aparece; se aparecer, a
+tradução deles desses três shaders serve de referência direta.
+
+### O1e. Pedido: decodificador AV1 do vídeo de abertura (planejador, 2026-11-08; classe localizada, com A/B)
+
+O log já imprime o tempo por quadro (`Native video 1920x1080: ... decode N ms`, a cada 60 quadros); é a métrica do A/B.
+1. Ler `DecodeAv1`, `DecodeWorker` e `libgav1::DecoderSettings` **da versão vendida** (as opções existentes, `threads`,
+   se há modo de quadros em paralelo e o que ele exige; não há fonte do libgav1 na árvore da nuvem, então a leitura é do
+   cabeçalho que o build do usuário usa, `externals/libgav1`).
+2. Chave temporária (AGENTS 4/5.7) que escolhe `settings.threads` (hoje 4) e, se existir, o modo de quadros em paralelo, só
+   na inicialização do decodificador, com a configuração efetiva escrita no log na mesma linha de abertura do decodificador;
+   registrada em `docs/env-switches.md` com destino (apagar depois do A/B). Padrão inalterado.
+3. Nada de mudar o padrão sem A/B medido (AGENTS 4): o coder entrega a chave e o roteiro; o usuário roda 3 configurações
+   alternadas (padrão, 8 threads, modo paralelo se houver) na mesma cena e o planejador compara "decode ms" por janela e o FrameStats.
+4. **Não fazer:** mexer em `MaximumDecodedAhead`, no caminho H.264/VP9 ou no convertedor; parar e reportar se a decodificação
+   rodar na thread do convidado de um jeito que a chave não alcance.
+
+### O1g. Proposta: AV1 pelo FFmpeg com dav1d (e hardware opcional), como nos forks
+
+Classe localizada, com A/B de "decode ms" e do FrameStats no vídeo de abertura do Ocarina, mais o Bananza (que também
+toca vídeo). Partes: pacote FFmpeg com AV1 (porte do bloco de build do Eglantine: pacote independente, só o decodificador
+de vídeo o usa, cabe na exceção de porte em bloco do AGENTS 4), e o decodificador AV1 do serviço nativo usando o FFmpeg em
+vez do libgav1, com o libgav1 como alternativa por chave declarada até o A/B decidir. **Aprovado pelo usuário
+(2026-11-08), para um segundo codador em paralelo com o S9.**
+
+### O1g.0 Pedido (planejador, 2026-11-08; classe localizada, com A/B)
+
+**Fatos (verificado):** o AV1 do serviço nativo decodifica com libgav1 no worker (`native_video_decoder.cpp:339-391`,
+`DecodeAv1`/`DecodeWorker`, `settings.threads = 4` em `:998-999,1136-1137`); o FFmpeg local só tem h264/vp8/vp9
+(`externals/ffmpeg/CMakeLists.txt:268-270`) e o pacote `ffmpeg-ci` (`:181`). Os invólucros do FFmpeg já existem
+(`video_core/host1x/ffmpeg.h`: `Decoder`, `DecoderContext`, `HardwareContext`). Referência: Eglantine `78743f3`
+(`video_core/host1x/nx2_video_decoder.cpp`, `externals/ffmpeg/CMakeLists.txt:181-188`, `cpmfile.json` `ffmpeg-ci-av1` e
+`ffmpeg-ci-av1-mingw`).
+
+1. **Pacote FFmpeg com AV1:** porte em bloco do trecho de build do Eglantine (pacote `Takoroka/ffmpeg-av1` `9.0.2-av1-1`,
+   escolhido para MSVC/Linux amd64; os outros alvos ficam no `ffmpeg-ci`), citando a origem. Conferir que h264/vp8/vp9 e o
+   `HardwareContext` continuam disponíveis no pacote novo (o FE e o Bananza usam o caminho h264/VIC).
+2. **Decodificador AV1 pelo FFmpeg** no serviço nativo, adaptando o `nx2_video_decoder.cpp` de referência à nossa
+   interface (`DecodeAv1` devolve um `DecodedFrame` para o conversor existente): software (dav1d) por padrão desse
+   caminho, hardware quando `nvdec_emulation = Gpu` (como nos forks). Atenção ao comentário de lá sobre o `swscale` do FFmpeg
+   6.1 zerar a crominância numa cópia NV12→NV12.
+3. **Chave temporária** `EDEN_NX2_AV1_DECODER=gav1|ffmpeg` (AGENTS 4/5.7), lida na abertura do decodificador, escrita no
+   log na mesma linha de abertura, registrada em `docs/env-switches.md` com destino (apagar depois do A/B). **Padrão
+   inalterado (`gav1`)** até o A/B; o A/B decide se o padrão vira `ffmpeg`.
+4. **Nada falha em silêncio:** decodificador ausente no pacote, falha de abertura ou de hardware vira linha de log e cai
+   no libgav1 de forma visível, nunca tela preta silenciosa. **Esclarecimento (planejador, 2026-11-08, pergunta do
+   codador):** o fallback automático vale **só na abertura** do backend. Uma falha de decodificação depois de já ter
+   decodificado parte do vídeo não troca de decodificador (o libgav1 novo não teria os quadros de referência): vira erro
+   explícito pelo caminho de erro de decodificação que já existe (`decode_error`), com linha de log, sem continuar com
+   referências vazias. Retomar num próximo quadro-chave fica fora deste item.
+5. **Nuvem:** o que der para compilar (o pacote é baixado no build; se a rede da sessão não deixar, declarar). Testes do
+   que for puro (conversão de formato, se houver lógica nova).
+6. **Não fazer:** mexer no tradutor de shaders, no `aud:u`, no caminho h264/VP9 do VIC, ou no `MaximumDecodedAhead`; editar
+   `native-shader-gaps.md` (o outro codador está nele). Relato em O1g.1 neste arquivo; linha no `validation-log.md` com
+   `git pull --rebase` antes do push (dois codadores no `dev`).
+
+**Validação no Windows:** build; vídeo de abertura do Ocarina e o vídeo do Bananza com estatística ligada, em três
+configurações alternadas: `gav1`, `ffmpeg` com `nvdec_emulation = Cpu`, `ffmpeg` com `Gpu`. Comparar o "decode ms" por
+janela de 60 quadros, o FrameStats (p99, 1% low) e a imagem do vídeo (cores e crominância).
+
+### O1g.1 Entrega (codador, 2026-11-08)
+
+**Commits:** pacote `5849f24`; backend/integração/chave `1f9ee8c`; testes `c364262`. Contrato O1g.0 de `97608db` com
+fallback fechado em `718a07e`. Referência Eglantine `78743f3`, lida num clone esparso em rascunho; adaptação própria do
+backend, **porte em bloco da seleção de pacote** com origem no comentário/commit. MSVC/Linux amd64 usam
+`Takoroka/ffmpeg-av1` `9.0.2-av1-1`; outros alvos mantêm o pacote anterior (a entrada MinGW foi lida, não portada,
+conforme o recorte de O1g.0). Padrão **gav1** intacto.
+
+**Encaixe:** `EDEN_NX2_AV1_DECODER=gav1|ffmpeg`, só na abertura, registrada em `env-switches.md`, com destino de remoção
+após o A/B. Configuração inválida gera erro e abre gav1; ausência/open/hardware indisponível gera aviso e fallback
+visível. A linha `Native AV1 opened` identifica requested/effective, Cpu/Gpu, decoder e threads do gav1. Falha depois
+da abertura **não** troca de backend: log e Result alimentam o `decode_error` existente. Não há retomada em keyframe.
+
+`NativeAv1Decoder` usa dav1d no modo CPU; no modo GPU exige um decoder AV1 que anuncie hardware e um dispositivo
+aberto, sem fallback silencioso para software. Usa as APIs FFmpeg diretamente para distinguir EAGAIN/EOF/erro e
+preservar `opaque_ref` na transferência GPU; o wrapper compartilhado `ReceiveFrame` não separa esses desfechos e sua
+cópia GPU perde propriedades. Por isso ele e o caminho H.264/VP9 do VIC ficaram intocados. O novo adaptador entrega
+os três planos Y/Cb/Cr já esperados pelo `DecodedFrame`: copia YUV420 e desentrelaça NV12 sem swscale (evita a perda
+de crominância comentada na referência). Tags de cor, identidade e timestamp são preservados; formatos sem suporte
+são erro. Converter/PumpOutput, dono das threads, `MaximumDecodedAhead` e `aud:u` não foram modificados. Alocação e
+reset continuam no dono existente, com worker parado/join ou após Quiesce. O padrão gav1 acrescenta leitura da chave
+na abertura e uma escolha de ponteiro por DecodeAv1; não se declara custo zero.
+
+**Verificado na nuvem:** objetos completos GCC de `native_av1_decoder.cpp`, `native_video_decoder.cpp` e do wrapper
+`host1x/ffmpeg.cpp` inalterado, com headers reais (gav1 da revisão vendida). Backend FFmpeg ligado/executado com o
+pacote real. Harness `-O2`/ASan+UBSan, seeds 1/11/12: **6 casos/227 asserções ×6**; **8/8 mutações** por asserção,
+controle **0/6** e executor **10/10 em cada um de três grupos**; sonda separada que oculta o decoder VIC derruba
+o caso de compatibilidade por REQUIRE, sem crash; diff check limpo. Vídeo real sintético de três quadros:
+bytes Y/Cb/Cr, metadados, EOS, reset e erro; adaptador com padding/stride negativo/dimensões ímpares. Detalhes, casos
+por mutação, comandos, checksums e limites em `history/coder-o1g-validation.md`. apt-get não teve permissão de dpkg;
+foram usadas dependências locais. **Nenhum download FFmpeg foi bloqueado**; Linux/Windows e checksums baixaram.
+
+**Limitação importante do pacote pedido:** Linux enumera AV1 **só libdav1d**, sem hw config AV1. H264/VP8/VP9 e seus
+hw configs permanecem. No archive Windows há dav1d e os decoders/NVDEC H264/VP8/VP9, mas não encontrei decoder/hwaccel
+AV1 de hardware. Portanto, com esse pacote, `ffmpeg + Gpu` deve registrar hardware indisponível e **effective=gav1**;
+isso valida fallback, **não mede AV1/GPU**. Não mudei a versão do pacote fora do pedido. Confirmar em MSVC; se o log
+não mostrar decoder hardware efetivo, o terceiro braço depende de um pacote com AV1 hardware, em outro pedido.
+
+**Windows pendente:** link/build MSVC e `tests.exe "[native-av1]"`; IPC/serviço/worker reais, conversor existente com os
+planos novos, Flush/Stop/reabrir vídeo e encerrar emulação, Ocarina/Bananza e regressão do vídeo H264/VIC do FE. Não
+reconstruí FFmpeg nem liguei o emulador na nuvem; não rodei GPU, jogos ou A/B; libs do pacote não foram instrumentadas,
+LSan desligado. Não se afirma ganho de tempo, nem correção da metade preta (a investigação dos shaders é separada).
+
+**Roteiro A/B no mesmo build/hash, com `EDEN_BACK_THREAD_STATS=1` e demais chaves idênticas:**
+
+| Configuração | Chave | NVDEC | Linha efetiva esperada |
+| --- | --- | --- | --- |
+| A | `EDEN_NX2_AV1_DECODER=gav1` | CPU | `effective=gav1`, threads=4 |
+| B | `EDEN_NX2_AV1_DECODER=ffmpeg` | CPU | `effective=ffmpeg`, libdav1d software |
+| C | `EDEN_NX2_AV1_DECODER=ffmpeg` | GPU | `effective=ffmpeg`, decoder `hardware:...`; com o pacote atual, esperar fallback gav1 |
+
+1. Reiniciar o processo por configuração. Rodar o mesmo trecho do vídeo de abertura do Ocarina e do vídeo do Bananza;
+   manter cena, resolução, precisão e EOS_RELEASE_NOW iguais. Conferir a abertura efetiva no log antes de medir.
+2. C com fallback não conta como braço GPU: guardar o log do fallback e comparar só A/B. Se hardware efetivo existir,
+   alternar A/B/C/C/B/A; senão A/B/B/A. Mesma janela do vídeo, descartando a primeira janela de 60 quadros de aquecimento.
+3. Comparar as cinco janelas seguintes de `Native video ... decode ... ms` (60 quadros cada), p99 e 1% low do
+   FrameStats/CSV na mesma cena; se o clipe for curto, declarar quantas janelas existem. Registrar variação entre
+   repetições; melhora da média sem cauda/imagem correta não decide padrão.
+4. Conferir cores, crominância, imagem inteira, fim/reinício do vídeo, Flush/Stop e fechamento da emulação. Preservar
+   `.info`, logs e CSV em `logs -Pack`, com configuração efetiva e hash. O A/B decide o padrão; até lá permanece gav1.
+
+## 7. VIC e apresentação: achados do revisor (2026-11-09)
+
+Citados nos outros docs como **VIC-B1 a VIC-B8** e **VIC-D1**. Estado de todos: `aberto` (nenhum tem pedido).
 
 Varredura sobre `1d764f1`, após ler o AGENTS atualizado. São **defeitos de correção do emulador**,
 preexistentes, encontrados por leitura dos produtores, dimensões, alocações e consumidores. Não são

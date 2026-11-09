@@ -228,12 +228,12 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |
 | `nx2-audio-harness` (`run.sh`, `lifecycle.sh`) | áudio do Switch 2: anel do `audsmx:u` e ciclo de vida | `ocarina-plan.md` O1c |
 | `audio-sink-harness` | `CircularBufferSinkInfo::CleanUp` | `game-notes.md` G1.1 |
-| `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `ocarina-plan.md` O1g; `game-notes.md` V1 |
+| `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `video-plan.md` O1g e V1 |
 | `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
 | `qmd-harness` (só `mutants.sh`, sem `run.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
 
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`
-  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 2).
+  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
   serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
@@ -313,52 +313,47 @@ o que for usar:
 | Escritas seguradas, grão, T4 | `docs/t4-coherence-fix-plan.md`, resumo no topo e a seção citada |
 | Diagnóstico `EDEN_LIST_DIAG` | `docs/list-diag-design.md`, resumo no topo e seção 12 |
 | FrameStats | `docs/frame-stats-design.md` |
-| Desempenho da thread de trás | `docs/back-thread-split-plan.md` (resumo do topo), `docs/back-thread-phase3-design.md`, `docs/future-optimizations-plan.md` (9: fontes externas) |
+| Desempenho da thread de trás | `docs/architecture-plan.md` 5.0, `docs/back-thread-split-plan.md` (resumo do topo), `docs/future-optimizations-plan.md` (opções B, C0 e C; 9: fontes externas) |
 | Command lists produzidas pela GPU | `docs/gpu-produced-data-plan.md` |
 | Queries e oclusão; binding de storage nativo; dono do `Composite` | `docs/gpu-contract-inventory.md` 7.0 e depois 7.5, 7.9 ou 7.8 |
 | Políticas e L4 | `docs/architecture-plan.md` 5.1 e `docs/l4-policy-design.md` |
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
-| Ocarina: ordem e desenhos | `docs/ocarina-plan.md` |
+| Ocarina: estado por assunto, K1, áudio | `docs/ocarina-plan.md` |
+| Ordem do projeto e próximo passo | `docs/architecture-plan.md` 5.0 e `docs/handoff-planner.md` 1 |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
 | Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
-| Tradução de shaders nativos | `docs/native-shader-gaps.md`; HMMA: `docs/hmma-design.md` |
-| Outro jogo (não FE, Bananza, Pokopia, Ocarina); itens V1 e C1 | `docs/game-notes.md` |
-| Vídeo do Switch 2 (decodificador, EOS, laço, pós-processamento) | `docs/video-plan.md` |
-| Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
+| Tradução de shaders nativos | `docs/native-shader-gaps.md` (quadro e "Famílias já tratadas"); HMMA: `docs/hmma-design.md` |
+| Outro jogo (não FE, Bananza, Pokopia, Ocarina); item C1 | `docs/game-notes.md` |
+| Vídeo do Switch 2 (serviço, `Configure`, AV1, fim de stream, VIC, apresentação) | `docs/video-plan.md` |
+| Histórico de uma decisão | `docs/history/` (registros `*-record.md` das seções movidas, handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
 
-## 10. Handoff
+## 10. Handoff, passagens e organização dos docs
 
-- Cada papel mantém um handoff no formato de `docs/handoff-template.md`: `docs/handoff-planner.md`, `docs/handoff-coder.md`
-  e `docs/handoff-reviewer.md`.
-- O handoff tem **só o estado atual e ponteiros**: o que está pronto, em curso e o próximo passo; decisões vigentes; itens
-  abertos; o que foi retirado. Registros de rodadas e de revisões vão para `docs/history/` ou para o plano do item.
-- **O handoff não é diário.** Decisão e análise vão para o doc do item no momento em que acontecem; o handoff muda no fim
-  da sessão ou quando o assunto muda.
-- **Cada número num lugar só:** contagens e medidas ficam no relato ou parecer do doc do item; `validation-log.md`,
-  handoff e pedidos apontam para a seção.
-- **Doc de item: quadro de estado no topo, registro datado embaixo.** O doc que acompanha vários itens (`ocarina-plan.md`,
-  `native-shader-gaps.md`, `game-notes.md`, `gpu-contract-inventory.md` 7.0) tem um quadro com uma linha por item: estado
-  atual e seções. Quem muda o estado de um item (pedido, relato, parecer, rodada) atualiza a linha no mesmo commit. As
-  seções são o registro: não se reescrevem, o título não carrega estado ("aberto", "pedido ao codador") e a seção nova
-  entra **junto das outras do mesmo item**, não no fim do arquivo. Pendência de Windows não se repete no quadro: fica em
-  `handoff-planner.md` 3.
-- **Parecer e relato moram no doc do item**, não em doc de referência (`env-switches.md`, `AGENTS.md`); sem doc de item,
-  vão para `docs/history/`.
-- **Referência a código:** em texto vivo (este arquivo, handoffs, quadros de estado) cite arquivo e função ou símbolo; a
-  linha serve nas seções datadas, que dizem o commit em que foi lida. Linha em texto vivo envelhece sem ninguém notar.
-- **Item encerrado sai do handoff** no mesmo commit que o encerra: o registro fica no doc do item ou em `docs/history/`.
-  "Entrega anterior" e "rodada anterior" não se acumulam no handoff.
-- Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. A atualização
-  entra no último commit da sessão, que pode ser o mesmo do relato ou do parecer.
-- **Prompt ao codador:** o commit a trazer (o do fechamento, para contrato), a classe e o motivo, a seção do doc que
-  especifica o trabalho (sem repeti-la), o que não fazer, onde parar.
-- **Resposta do codador:** hashes, harnesses, mutações, a linha final do `tools/msvc-check`, o que não compilou na nuvem.
-- **Pedido ao revisor:** base e commits; classe; o que é peça nova e o que é delta (de qual [B]); o desenho ou fechamento
-  e o relato da entrega; a linha do `validation-log.md` com o que já rodou, para não ser repetido; as mudanças
-  mecânicas commitadas desde o último lote revisado.
-- **Parecer do revisor:** subseção no doc do item com [B] e [D], o que rodou e o que não rodou, achados de fora do diff
-  marcados como tais; a resposta é o commit do parecer.
+**Forma:** `docs/handoff-template.md` tem os modelos (handoff do papel, prompt ao codador, entrega, pedido ao revisor, parecer,
+desenho fechado, rodada no Windows), as regras de escrita e o **vocabulário fechado de estados** de um item. Leia o modelo antes
+de preencher; não invente campo, estado nem formato.
+
+- Cada papel mantém `docs/handoff-planner.md`, `docs/handoff-coder.md` ou `docs/handoff-reviewer.md`, com **só o estado atual e
+  ponteiros**. Não é diário: decisão e análise vão para o doc do item quando acontecem.
+- Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. A atualização entra no
+  último commit da sessão. Item que passa a `encerrado` sai do handoff nesse commit.
+- **Um fato, um lugar:** estado do item no quadro do topo do doc dele; pendência de Windows em `handoff-planner.md` 3; contagens
+  e medidas no relato ou parecer; o que rodou por commit em `history/validation-log.md`. O resto aponta.
+- **Doc de item** (`ocarina-plan.md`, `video-plan.md`, `native-shader-gaps.md`, `game-notes.md`,
+  `gpu-contract-inventory.md` 7): quadro no topo, com uma linha por item (estado e onde ler). Quem muda o estado atualiza a
+  linha no mesmo commit. Seção nova entra **junto das outras do mesmo item**; o título não carrega estado.
+- **Parecer e relato moram no doc do item**, não em doc de referência; sem doc de item, vão para `docs/history/`.
+- **Consolidar por assunto técnico (planejador, ao fechar um item ou um fio de investigação):**
+  1. escreva no doc um parágrafo consolidado do que vale hoje sobre o assunto, com grau e o rótulo da evidência;
+  2. mantenha no doc o problema, o desenho fechado, o último relato e o último parecer;
+  3. mova o que eles substituíram (rascunhos, rodadas, revisões intermediárias, hipóteses que caíram) para
+     `docs/history/<doc>-record.md`, **sem mudar texto nem rótulo**, e diga no topo do doc quais rótulos estão lá;
+  4. seções de docs diferentes sobre o mesmo assunto vão para um doc só (como o vídeo, em `video-plan.md`).
+- **Antes de mover ou renumerar uma seção:** `grep -rn 'docs/<doc>' src tools`. Seção citada em comentário de código fica
+  onde está, ou o doc precisa dizer onde o rótulo foi parar; o planejador não edita código para acertar citação.
+- **Referência a código:** em texto vivo (este arquivo, handoffs, quadros, parágrafos consolidados) cite arquivo e função ou
+  símbolo; a linha serve nas seções datadas, que dizem o commit em que foi lida.
 
 ## 11. Armadilhas
 
