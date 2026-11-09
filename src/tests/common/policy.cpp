@@ -418,7 +418,7 @@ TEST_CASE("policy messages: rejected alias stays ERROR with a Policy override", 
     }
 }
 
-TEST_CASE("policy messages: observed raw includes rejected implemented experiment",
+TEST_CASE("policy messages: observed raw flags the removed experiment",
           "[policy-pure]") {
     const Env env{{"EDEN_GPU_SPLIT", "x"},
                   {"EDEN_FLUSH_DRAWS", "256"},
@@ -430,7 +430,7 @@ TEST_CASE("policy messages: observed raw includes rejected implemented experimen
           M::Message{M::Level::Info,
                      "[Policy] observed (raw values, effect not interpreted; not owned by "
                      "registry): EDEN_GPU_SPLIT=x, EDEN_FLUSH_DRAWS=256, EDEN_CPU_WRITE_PAGES=8 "
-                     "(rejected experiment; still implemented outside registry)"});
+                     "(removed rejected experiment; no effect)"});
 }
 
 TEST_CASE("policy messages: raw empty and trailing space keep observation order", "[policy-pure]") {

@@ -731,38 +731,28 @@ struct Memory::Impl {
             // we should let the compiler just do it's thing...
             if (current_area.last_address != subaddress) {
                 namespace BackStats = VideoCommon::BackStats;
-                // EDEN_CPU_WRITE_PAGES: the core's last held pages, not only the last one, are
-                // held without asking again (the same contract as last_address, which is never
-                // reset either: a held write is applied before the next submission, through
-                // OnCachedWrites, whether or not the GPU still owns the page then).
-                const u32 pages = CpuWritePages();
-                if (pages > 1 || BackStats::Enabled()) {
-                    // Remembered pages hold only until this core's held writes are applied
-                    // (InvalidateGPUCache at each command list, or a fence): asked again after
-                    // that, so a page the GPU stopped owning, or that now backs a texture or a
-                    // shader, is not held past one application.
+                // Statistics only: would one of this core's last 16 held pages have been held again
+                // without asking (the rejected EDEN_CPU_WRITE_PAGES experiment, removed;
+                // docs/back-thread-split-plan.md 3.13)? Remembered pages hold only until this
+                // core's held writes are applied (InvalidateGPUCache at each command list, or a
+                // fence), so the count does not include pages the GPU stopped owning since.
+                bool remembered = false;
+                if (BackStats::Enabled()) {
                     current_area.ForgetBefore(gpu_dirty_managers[core].GatherEpoch());
+                    remembered = current_area.Remembers(subaddress);
                 }
-                const bool remembered = (pages > 1 || BackStats::Enabled()) &&
-                                        current_area.Remembers(subaddress);
-                if (pages > 1 && remembered) {
-                    current_area.last_address = subaddress;
-                    if (BackStats::Enabled()) {
-                        BackStats::Add(BackStats::shared.cpu_write_skipped, 1);
-                    }
-                } else {
-                    // Short circuit the need to check for address/size
-                    auto const do_collection = (address != 0 && size != 0)
-                        && system.GPU().OnCPUWrite(address, size);
-                    if (!do_collection) {
-                        return;
-                    }
-                    current_area.last_address = subaddress;
-                    if (BackStats::Enabled() && remembered) {
+                // Short circuit the need to check for address/size
+                auto const do_collection = (address != 0 && size != 0)
+                    && system.GPU().OnCPUWrite(address, size);
+                if (!do_collection) {
+                    return;
+                }
+                current_area.last_address = subaddress;
+                if (BackStats::Enabled()) {
+                    if (remembered) {
                         BackStats::Add(BackStats::shared.cpu_write_would_hit, 1);
-                    }
-                    if ((pages > 1 || BackStats::Enabled()) && !remembered) {
-                        current_area.Remember(subaddress, pages > 1 ? pages : 16);
+                    } else {
+                        current_area.Remember(subaddress);
                     }
                 }
             }
@@ -788,8 +778,9 @@ struct Memory::Impl {
 
     struct GPUDirtyState {
         PAddr last_address;
-        /// Recently held pages (EDEN_CPU_WRITE_PAGES, and the statistics), round robin.
-        std::array<PAddr, 64> recent{};
+        /// Recently held pages, for the statistics only (BackStats), round robin.
+        static constexpr u32 RecentPages = 16;
+        std::array<PAddr, RecentPages> recent{};
         u32 filled{};
         u32 next{};
         u64 epoch{}; ///< GPUDirtyMemoryManager::GatherEpoch the recent pages were held in
@@ -811,31 +802,15 @@ struct Memory::Impl {
             return false;
         }
 
-        void Remember(PAddr page, u32 capacity) {
-            if (filled < capacity) {
+        void Remember(PAddr page) {
+            if (filled < RecentPages) {
                 recent[filled++] = page;
                 return;
             }
             recent[next] = page;
-            next = next + 1 < capacity ? next + 1 : 0;
+            next = next + 1 < RecentPages ? next + 1 : 0;
         }
     };
-
-    /// EDEN_CPU_WRITE_PAGES=N (1-64, default 1): how many of a core's last held pages are held
-    /// again without asking the GPU caches (1: only the last one, as before).
-    static u32 CpuWritePages() {
-        static const u32 pages = [] {
-            const char* const value = std::getenv("EDEN_CPU_WRITE_PAGES");
-            const long parsed = value != nullptr ? std::strtol(value, nullptr, 10) : 1;
-            const u32 result = parsed < 1 ? 1U : parsed > 64 ? 64U : static_cast<u32>(parsed);
-            if (result != 1) {
-                LOG_INFO(HW_Memory, "EDEN_CPU_WRITE_PAGES={}: held guest writes remember {} pages per core",
-                         result, result);
-            }
-            return result;
-        }();
-        return pages;
-    }
 
     void InvalidateGPUMemory(u8* p, size_t size) {
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;

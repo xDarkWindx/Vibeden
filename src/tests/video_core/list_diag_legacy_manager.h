@@ -52,7 +52,7 @@ public:
     }
 
     /// Bumped by every Gather: what a writer remembered about pages it collected before is stale
-    /// once their writes were applied (core/memory.cpp, EDEN_CPU_WRITE_PAGES).
+    /// once their writes were applied (core/memory.cpp, the held-page statistics).
     [[nodiscard]] u64 GatherEpoch() const {
         return gather_epoch.load(std::memory_order_relaxed);
     }

@@ -240,7 +240,6 @@ struct Shared {
     std::atomic<u64> cpu_write_held{};         ///< GPU-modified: held until the next submission
     std::atomic<u64> cpu_write_written{};      ///< Marked CPU-modified (the texture cache is told)
     std::atomic<u64> cpu_write_would_hit{};    ///< Held, on one of the core's last 16 held pages
-    std::atomic<u64> cpu_write_skipped{};      ///< Held without asking (EDEN_CPU_WRITE_PAGES)
     // BufferCache::IsRegionGpuModified (under the buffer cache lock, any thread).
     // Calls the front queues around command lists (any thread runs them without the split).
     std::atomic<u64> list_start{};   ///< GPU::InvalidateGPUCache: applying held guest writes

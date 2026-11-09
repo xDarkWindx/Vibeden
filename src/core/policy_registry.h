@@ -173,7 +173,7 @@ inline std::vector<Machine::Message> Describe(const Snapshot& snapshot, const Ob
             first = false;
             text += name + "=" + raw;
             if (name == "EDEN_CPU_WRITE_PAGES") {
-                text += " (rejected experiment; still implemented outside registry)";
+                text += " (removed rejected experiment; no effect)";
             }
         }
         lines.push_back({Machine::Level::Info, std::move(text)});

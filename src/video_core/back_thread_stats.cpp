@@ -356,10 +356,8 @@ void Report() {
     const u64 written = Take(shared.cpu_write_written);
     LOG_INFO(Render_Vulkan,
              "Guest CPU writes to cached pages: buffer cache answered unregistered {:.0f}/s, held "
-             "{:.0f}/s, written {:.0f}/s; held on one of the core's last 16 held pages {:.0f}/s; held "
-             "without asking (EDEN_CPU_WRITE_PAGES) {:.0f}/s",
-             per_s(unregistered), per_s(held), per_s(written), per_s(Take(shared.cpu_write_would_hit)),
-             per_s(Take(shared.cpu_write_skipped)));
+             "{:.0f}/s, written {:.0f}/s; held on one of the core's last 16 held pages {:.0f}/s",
+             per_s(unregistered), per_s(held), per_s(written), per_s(Take(shared.cpu_write_would_hit)));
     {
         // Two different things (docs/t4-coherence-fix-plan.md, 9.4): the PERMISSION is what CanReorderUpload said at its
         // two callers; the EFFECT is the path CopyBuffer took (the upload_cmdbuf only for the stream buffer AND the permission).
