@@ -11675,3 +11675,30 @@ TEST_CASE("Native register shadowing covers IABS, S2R, SEL immediate and registe
         for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != 172 && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
     }
 }
+
+
+TEST_CASE("Native LOP3 with a predicate output keeps the table, the three sources and P = (result != 0)", "[native-shader]") {
+    // Real word 06087212 000000ff 0780fa07 (Ocarina 1148db9400@1750): R8 = LUT 0xfa(R6, RZ, R7), P0 = (R8 != 0).
+    const u32 lut = GENERATE(0xfaU, 0x96U, 0x1eU);
+    const u32 predicate_out = GENERATE(0U, 3U, 7U); // 7 is PT: no output
+    const std::array<Native, 2> input{{{{0x06087212, 0x00000002, 0x07800007U | (lut << 8) | (predicate_out << 17), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (const u32 a : {0U, 0x0f0f0f0fU, 0xffffffffU}) for (const u32 b : {0U, 0x33333333U, 0xffffffffU}) for (const u32 c : {0U, 0x55555555U, 0xffffffffU}) {
+        ScalarNativeMachine machine;
+        machine.regs.fill(0x12345678);
+        machine.regs[6] = a; machine.regs[2] = b; machine.regs[7] = c;
+        machine.predicates = {true, true, true, false, true, true, true};
+        auto expected = machine.predicates;
+        u32 result = 0;
+        for (u32 bit = 0; bit < 32; ++bit) {
+            const u32 index = (((a >> bit) & 1) << 2) | (((b >> bit) & 1) << 1) | ((c >> bit) & 1);
+            result |= ((lut >> index) & 1) << bit; // table bit order: A=0xf0, B=0xcc, C=0xaa
+        }
+        if (predicate_out != 7) expected[predicate_out] = result != 0;
+        machine.Execute(block);
+        REQUIRE(machine.regs[8] == result);
+        REQUIRE(machine.predicates == expected);
+    }
+}

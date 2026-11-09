@@ -105,6 +105,10 @@ FAMILIES = {
  'uniform-reduction-operation': ('Native uniform global reduction*,Native uniform signed*', {L: {
    'red-uniform-add-only': ('if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255 &&', 'if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255 &&'),
  }}),
+ 'lop3-predicate-output': ('Native LOP3 with*', {L: {
+   'lop3-predicate-discarded': ('(u64{insn.Bits(64, 8)} << 39) | (u64{pred_target} << 48));', '(u64{insn.Bits(64, 8)} << 39) | (u64{7} << 48));'),
+   'lop3-predicate-refused': ('if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 &&\n                !(opcode == 0x212', 'if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 && insn.Bits(81, 3) == 7 &&\n                !(opcode == 0x212'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

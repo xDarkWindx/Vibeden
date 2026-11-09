@@ -3157,7 +3157,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 lut = insn.Bits(72, 8);
             const bool bounded_lut = lut == 0xc0 || lut == 0xfc || lut == 0xf8 || lut == 0x48 || lut == 0xe2 || lut == 0xfe ||
                 lut == 0xc8 || lut == 0x78 || lut == 0x3c || lut == 0x30 || lut == 0xf4 || lut == 4 || lut == 0x0c;
-            if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 && insn.Bits(81, 3) == 7 &&
+            if (!bounded_lut && !insn.Bits(80, 1) && insn.Bits(87, 4) == 15 &&
                 !(opcode == 0x212 && insn.Bits(40, 24))) {
                 // [merge-lop3-generic] Any other truth table maps one-to-one onto the Maxwell three-input
                 // LOP3.LUT, which uses the same operand-to-table-bit order (A=0xf0, B=0xcc, C=0xaa).
@@ -3172,8 +3172,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                         return fail(index, "native constant logic operand");
                     b = materialize(2, 0, 251, false, false);
                 }
+                // Bits 81-83 name the predicate that receives (result != 0); PT (7) discards it.
+                const u32 pred_target = insn.Bits(81, 3);
                 emit(0x5be0000000000000ULL | predicate | dest | (u64{insn.Bits(24, 8)} << 8) |
-                     (u64{b} << 20) | (u64{lut} << 28) | (u64{insn.Bits(64, 8)} << 39) | (u64{7} << 48));
+                     (u64{b} << 20) | (u64{lut} << 28) | (u64{pred_target == 7 ? 0U : 3U} << 36) |
+                     (u64{insn.Bits(64, 8)} << 39) | (u64{pred_target} << 48));
                 break;
             }
             if (!bounded_lut || insn.Bits(80, 1) ||
