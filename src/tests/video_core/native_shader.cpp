@@ -11035,3 +11035,52 @@ TEST_CASE("Native uniform-handle sampling refuses array operands beyond the rese
     const auto lowered = Shader::Ampere::LowerToMaxwell(input);
     REQUIRE_FALSE(lowered);
 }
+
+
+TEST_CASE("Native FRND through a constant buffer keeps its bank offset rounding mode and operand modifiers", "[native-shader]") {
+    // Real word 00077b07 01403000 00205000 (Ocarina 114fc8de00@100): R7 = FRND.FLOOR(c[5][0xc0]).
+    const u32 mode = GENERATE(0U, 1U, 2U, 3U);
+    const u32 bank = GENERATE(5U, 17U);
+    const u32 offset = GENERATE(0xc0U, 0x4U);
+    const u32 modifier = GENERATE(0U, 1U, 2U); // none, |abs| (bit 62), -neg (bit 63)
+    const std::array<Native, 2> input{{
+        {{0x00077b07, 0x00000000U | (offset << 6) | (bank << 22) | (modifier == 1 ? 1U << 30 : 0U) | (modifier == 2 ? 1U << 31 : 0U),
+          0x00201000U | (mode << 14), 0}},
+        VertexTransform.back(),
+    }};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const std::array<IR::Opcode, 4> expected{IR::Opcode::FPRoundEven32, IR::Opcode::FPFloor32, IR::Opcode::FPCeil32,
+                                             IR::Opcode::FPTrunc32};
+    u32 rounds{}, loads{};
+    std::vector<u32> writes;
+    bool absolute{}, negate{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == expected[mode]) ++rounds;
+        if (inst.GetOpcode() == IR::Opcode::GetCbufF32) {
+            ++loads;
+            REQUIRE(inst.Arg(0).U32() == bank);
+            REQUIRE(inst.Arg(1).U32() == offset);
+        }
+        absolute |= inst.GetOpcode() == IR::Opcode::FPAbs32;
+        negate |= inst.GetOpcode() == IR::Opcode::FPNeg32;
+        if (inst.GetOpcode() == IR::Opcode::SetRegister) writes.push_back(static_cast<u32>(inst.Arg(0).Reg()));
+    }
+    REQUIRE(rounds == 1);
+    REQUIRE(loads == 1);
+    REQUIRE(absolute == (modifier == 1));
+    REQUIRE(negate == (modifier == 2));
+    REQUIRE(writes == std::vector<u32>{7});
+}
+
+TEST_CASE("Native FRND through a constant buffer refuses an unaligned address and an unknown format", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U);
+    // 0: word offset not a multiple of 4; 1: not the F32 -> F32 format; 2: a reserved high bit (bit 86) set.
+    const std::array<Native, 2> input{{
+        {{0x00077b07, bad == 0 ? (0xc2U << 6) : (0xc0U << 6),
+          bad == 1 ? 0x00005000U : bad == 2 ? 0x00605000U : 0x00205000U, 0}},
+        VertexTransform.back(),
+    }};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}

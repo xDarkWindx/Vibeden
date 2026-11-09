@@ -23,6 +23,14 @@ FAMILIES = {
                            'copy(251, a); copy(250, cube || array ? a + 1 : b);\n            if (cube || array) copy(252, b);'),
    'uh-array-guard-dropped': ('((cube || array) && ((cube && (a & 1)) || a + 1 >= reserved_register))', '((cube || array) && ((cube && (a & 1))))'),
  }}),
+ 'frnd-cbuf': ('Native FRND*', {L: {
+   'frnd-cbuf-not-lowered': ('case 0x307: case 0xb07: {', 'case 0x307: case 0xbff: {'),
+   'frnd-cbuf-register-source': ('(opcode == 0xb07 ? cbuf() : u64{insn.Bits(32, 8)} << 20)', '(u64{insn.Bits(32, 8)} << 20)'),
+   'frnd-cbuf-mode-dropped': ('(u64{8 + insn.Bits(78, 2)} << 39) |', '(u64{8 + insn.Bits(78, 1)} << 39) |'),
+   'frnd-cbuf-neg-abs-swapped': ('(u64{insn.Bits(63, 1)} << 45) |\n                 (u64{insn.Bits(62, 1)} << 49));\n            break;\n        }\n        case 0x321:', '(u64{insn.Bits(62, 1)} << 45) |\n                 (u64{insn.Bits(63, 1)} << 49));\n            break;\n        }\n        case 0x321:'),
+   'frnd-cbuf-address-guard-dropped': ('if (opcode == 0xb07 && !valid_cbuf()) return fail(index, "native constant buffer address");', ''),
+   'frnd-format-guard-dropped': ('insn.Bits(86, 6)) return fail(index, "native floating round format");\n            if (opcode == 0xb07', 'false) return fail(index, "native floating round format");\n            if (opcode == 0xb07'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
