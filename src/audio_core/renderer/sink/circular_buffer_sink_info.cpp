@@ -3,7 +3,6 @@
 
 #include "audio_core/renderer/memory/pool_mapper.h"
 #include "audio_core/renderer/sink/circular_buffer_sink_info.h"
-#include "audio_core/renderer/upsampler/upsampler_manager.h"
 
 namespace AudioCore::Renderer {
 
@@ -17,13 +16,11 @@ CircularBufferSinkInfo::CircularBufferSinkInfo() {
 }
 
 void CircularBufferSinkInfo::CleanUp() {
-    auto state_{reinterpret_cast<DeviceState*>(state.data())};
-
-    if (state_->upsampler_info) {
-        state_->upsampler_info->manager->Free(state_->upsampler_info);
-        state_->upsampler_info = nullptr;
-    }
-
+    // The state of this sink is a CircularBufferState, not a DeviceState: its first words are buffer
+    // positions, so reading them as an upsampler pointer dereferences garbage (G1). Only the device
+    // sink owns an upsampler. The AddressInfo in the state is a non-owning view of a memory pool
+    // (no reference count, no mapping to release; see PoolMapper::TryAttachBuffer), so there is
+    // nothing else to give back.
     parameter.fill(0);
     type = Type::Invalid;
 }

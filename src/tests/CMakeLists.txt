@@ -22,6 +22,7 @@ add_executable(tests
     common/unique_function.cpp
     core/core_timing.cpp
     core/audio_revision.cpp
+    core/audio_sink_cleanup.cpp
     core/nx2_sysmix_ring.cpp
     core/vfs_file_limit.cpp
     core/address_arbiter_kernel.cpp
