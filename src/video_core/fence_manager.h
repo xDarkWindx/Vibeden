@@ -17,6 +17,7 @@
 #include <thread>
 #include <queue>
 
+#include "video_core/fence_shutdown.h"
 #include "video_core/back_thread_stats.h"
 #include "common/common_types.h"
 #include "common/settings.h"
@@ -207,9 +208,7 @@ protected:
 
     virtual ~FenceManager() {
         if constexpr (can_async_check) {
-            fence_thread.request_stop();
-            cv.notify_all();
-            fence_thread.join();
+            StopFenceThread(fence_thread, guard, cv);
         }
     }
 

@@ -15,7 +15,8 @@ for build in o2 asan tsan; do
     esac
     rm -f "${out:?}/fence-${build:?}"
     ${CXX:-g++} -std=c++20 -Wall -Wextra -Wno-unused-parameter -pthread $flags -I "$here/stub" -I "$root/src" \
-        "$root/src/tests/video_core/fence_manager_deferred.cpp" -lCatch2Main -lCatch2 -o "$out/fence-$build"
+        "$root/src/tests/video_core/fence_manager_deferred.cpp" \
+        "$root/src/tests/video_core/fence_shutdown.cpp" -lCatch2Main -lCatch2 -o "$out/fence-$build"
     echo "== fence $build, declared order"
     "$out/fence-$build" '[fence-deferred]'
     for seed in 11 12; do
