@@ -4826,6 +4826,52 @@ TEST_CASE("Native half FMA absolute source clears each half sign before broadcas
 }
 
 
+TEST_CASE("Native SGXT retains signed low bits unsigned masks aliases and shadow values", "[native-shader]") {
+    // Real words: 114ecc8400@14b0 U32 R123,R111,1; 115d82fc00@f20 S32 R22,R20,1.
+    struct Form { u32 destination, source, mode; };
+    for (const Form form : {Form{123,111,0},Form{22,20,0x200},Form{20,20,0x200},Form{22,255,0x200},
+                            Form{206,210,0},Form{206,210,0x200},Form{210,210,0x200}}) {
+        for (u32 width : {0U,1U,2U,7U,8U,16U,31U,32U}) {
+            const bool shadow = form.destination >= 200 || (form.source >= 200 && form.source != 255);
+            const std::array<Native,3> input{{
+                {{0x041078a4,5,0x0f8e023f,0}}, // UR16 lowers the reserve to R200.
+                {{(form.source<<24)|(form.destination<<16)|0x781aU,width,form.mode,0x000fe400}},
+                VertexTransform.back()}};
+            Shader::ObjectPool<IR::Inst> pool; IR::Block block{pool};
+            TranslateScalarNative(input,block,shadow);
+            for (u32 value : {0U,1U,2U,3U,0x80U,0x8000U,0x7fffffffU,0x80000000U,0xffffffffU}) {
+                ScalarNativeMachine machine;
+                for (u32 r=0;r<IR::NUM_REGS;++r) machine.regs[r] = r * 0x10101U + 0x1234U;
+                const auto slot = [](u32 r) {return r >= 200 && r < 255 ? r+256 : r;};
+                if (form.source != 255) machine.regs[slot(form.source)] = value;
+                const auto before = machine.regs;
+                const u32 source = form.source == 255 ? 0 : value;
+                const u32 mask = width == 32 ? 0xffffffffU : width == 0 ? 0 : (1U<<width)-1;
+                u32 expected = source & mask;
+                if (form.mode && width && width < 32 && (expected & (1U<<(width-1)))) expected |= ~mask;
+                machine.Execute(block);
+                REQUIRE(machine.regs[slot(form.destination)] == expected);
+                for (u32 r=0;r<200;++r) if (r != form.destination) REQUIRE(machine.regs[r] == before[r]);
+                for (u32 r=200;r<255;++r) if (r != form.destination) REQUIRE(machine.regs[r+256] == before[r+256]);
+            }
+        }
+    }
+}
+
+TEST_CASE("Native SGXT keeps unsupported sizes modifiers and zero destinations refused", "[native-shader]") {
+    const std::array<Native,2> valid{{{{0x1416781a,1,0x200,0x000fe400}},VertexTransform.back()}};
+    for (u32 width : {33U,0xffffffffU}) {
+        auto input=valid; input[0].words[1]=width;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    }
+    for (u32 bit : {0x100U,0x800U}) {
+        auto input=valid; input[0].words[2] |= bit;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    }
+    auto input=valid; input[0].words[0]=(input[0].words[0]&~0xff0000U)|0xff0000U;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
 TEST_CASE("Native IPA centroid preserves the varying and reciprocal W sampling location", "[native-shader]") {
     // Real dump words: 115a4fc900@8f0 reads PositionW into R34; 115a4fc900@b90 reads attribute 84 into R35.
     // The variants change only sampling (center/centroid), input map and constant mode.

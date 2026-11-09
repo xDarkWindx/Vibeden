@@ -38,6 +38,7 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16); operand(24); operand(64); break;
     case 0x211: case 0x210:
         operand(16); operand(24); operand(32); operand(64); break;
+    case 0x81a: operand(16); operand(24); break; // SGXT has one scalar source, no third register.
     case 0xa11:
         operand(16); operand(24); operand(64); break;
     case 0x225: case 0x625: case 0x825:
