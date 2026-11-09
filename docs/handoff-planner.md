@@ -75,6 +75,11 @@ deltas S9-B1/O1g-B1 (se ainda abertos), O1h, S6, IPA, `0x81a`, `0xb07` (O0.13.4)
 confirmado com 32 MiB no braço Pai. O1h cancelado. **Contrato 7.9 fechado em 7.9.2** (`0425dac`; B1/B2 do parecer `7c008dc` aceitos), para um segundo codador. S7.1 rebaixado (O0.13.11; sonda só volta corrigida). Cena 3D: codador
 faz S6 e depois **S10** (`native-shader-gaps.md`: IPA, `0x81a`, `0xb07`, handle uniforme, swizzled add), parando a cada duas famílias.
 
+**S10.1 entregue (2026-11-09):** S6 `bffb524`, IPA `6b10273`, SGXT/`0x81a` `2984bc2`; corpus de 85 programas: aceitos 4 → 22
+(referência 68). A IPA mexe no IR comum e no backend SPIR-V (centroid), então muda tradução também em FE/Bananza/Pokopia: pede
+revisão localizada com esse foco e conferência visual nos três. Famílias 3–5 (`0xb07`, handle uniforme, swizzled add) esperam a
+rodada Windows. 7.9.2 com o codador B.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
