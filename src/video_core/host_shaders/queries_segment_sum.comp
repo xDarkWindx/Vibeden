@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#version 450
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) readonly buffer Input { uvec2 samples[]; };
+layout(std430, binding = 1) writeonly buffer Snapshot { uvec2 absolute_value; };
+layout(std430, binding = 2) buffer Carry { uvec2 carry; };
+layout(push_constant) uniform Params { uint count; uint reset_epoch; };
+void main() {
+    uvec2 total = reset_epoch != 0u ? uvec2(0u) : carry;
+    for (uint i = 0u; i < count; ++i) {
+        uint low = total.x + samples[i].x;
+        total.y += samples[i].y + uint(low < total.x);
+        total.x = low;
+    }
+    carry = total;
+    absolute_value = total;
+}

@@ -188,6 +188,11 @@ template <typename Traits>
 QueryCacheBase<Traits>::~QueryCacheBase() = default;
 
 template <typename Traits>
+void QueryCacheBase<Traits>::PrepareCounter(QueryType counter_type) {
+    impl->streamers[static_cast<size_t>(counter_type)]->PrepareCounter();
+}
+
+template <typename Traits>
 void QueryCacheBase<Traits>::CounterEnable(QueryType counter_type, bool is_enabled) {
     size_t index = static_cast<size_t>(counter_type);
     StreamerInterface* streamer = impl->streamers[index];
@@ -448,6 +453,10 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
     }
     const ComparisonMode mode = static_cast<ComparisonMode>(regs.render_enable.mode);
     const GPUVAddr address = regs.render_enable.Address();
+    if (mode == ComparisonMode::Conditional || mode == ComparisonMode::IfEqual ||
+        mode == ComparisonMode::IfNotEqual) {
+        NotifyWFI(); // Snapshot the query before either the GPU or exact CPU conditional consumes it.
+    }
     switch (mode) {
     case ComparisonMode::True:
         impl->runtime.EndHostConditionalRendering();

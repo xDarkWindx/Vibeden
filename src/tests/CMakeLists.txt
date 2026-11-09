@@ -41,6 +41,8 @@ add_executable(tests
     video_core/native_hmma.cpp
     video_core/hmma_spirv_interpreter.h
     video_core/native_interpolation.cpp
+    video_core/fence_shutdown.cpp
+    video_core/query_segments.cpp
     video_core/native_shader.cpp
     video_core/native_av1.cpp
     video_core/native_swizzle.cpp

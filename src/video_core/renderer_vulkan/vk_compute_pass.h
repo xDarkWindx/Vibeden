@@ -104,6 +104,17 @@ private:
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
 };
 
+class QueriesSegmentSumPass final : public ComputePass {
+public:
+    explicit QueriesSegmentSumPass(const Device& device_, Scheduler& scheduler_,
+                                  DescriptorPool& descriptor_pool_,
+                                  ComputePassDescriptorQueue& queue_);
+    void Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samples, u32 count, bool reset_epoch);
+private:
+    Scheduler& scheduler;
+    ComputePassDescriptorQueue& queue;
+};
+
 class QueriesPrefixScanPass final : public ComputePass {
 public:
     explicit QueriesPrefixScanPass(const Device& device_, Scheduler& scheduler_,

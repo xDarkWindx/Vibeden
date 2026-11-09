@@ -467,7 +467,7 @@ void Scheduler::InvalidateState() {
 }
 
 void Scheduler::EndPendingOperations() {
-    query_cache->CounterReset(VideoCommon::QueryType::ZPassPixelCount64);
+    query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
     EndRenderPass();
 }
 

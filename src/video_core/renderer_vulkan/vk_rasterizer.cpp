@@ -531,6 +531,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         submitted = true;
         return;
     }
+    query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
     const BackStats::DrawLockHold lock_hold;
     locked = true;
@@ -664,6 +665,7 @@ void RasterizerVulkan::DrawTexture() {
     // The engine's accumulated writes reach the caches first, as for the other draws.
     gpu_memory->FlushCaching();
 
+    query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     std::scoped_lock l{texture_cache.mutex};
     texture_cache.SynchronizeDescriptors(false);
     texture_cache.UpdateRenderTargets(false);
@@ -718,6 +720,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
         return;
     }
 
+    query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     std::scoped_lock lock{texture_cache.mutex};
     texture_cache.UpdateRenderTargets(true);
     const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();

@@ -91,6 +91,8 @@ public:
         return result;
     }
 
+    void PrepareCounter(QueryType counter_type);
+
     void CounterEnable(QueryType counter_type, bool is_enabled);
 
     void CounterReset(QueryType counter_type);

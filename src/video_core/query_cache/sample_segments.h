@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+namespace VideoCommon::Samples {
+inline constexpr std::size_t MaxSlices = 256;
+inline constexpr std::size_t MaxPackets = 8;
+
+struct Span {
+    std::size_t bank;
+    std::uint64_t generation;
+    std::size_t first;
+    std::size_t count;
+    std::size_t offset;
+};
+
+// Immutable after Seal, except for the result and completion flags. CPU completion publishes the
+// absolute value before IsFinalValueSynced; publication completion releases the ring slot last.
+struct Packet {
+    std::uint64_t epoch;
+    std::uint64_t end;
+    std::size_t buffer;
+    std::size_t count;
+    std::vector<Span> spans;
+    std::optional<std::size_t> report;
+    std::uint64_t absolute{};
+    std::atomic<bool> cpu_done{};
+    std::atomic<bool> gpu_done{};
+    std::atomic<bool> published{};
+
+    std::size_t ReportOffset() const { return 0; }
+
+    bool Retirable() const {
+        return cpu_done.load(std::memory_order_acquire) &&
+               gpu_done.load(std::memory_order_acquire) && published.load(std::memory_order_acquire);
+    }
+};
+
+// Producer-owned accounting, used directly by SamplesStreamer. No physical-bank sort, endpoint
+// arithmetic, or mutable report prefix. The adapter owns query refs, Vulkan recording and fencing.
+inline void ValidateGeneration(const Span& span, std::uint64_t generation) {
+    if (span.generation != generation) throw std::logic_error("recycled sample bank generation");
+}
+
+class Ledger {
+public:
+    void Begin(std::size_t bank, std::uint64_t generation, std::size_t slot) {
+        if (active || slices == MaxSlices || packets.size() == MaxPackets) {
+            throw std::logic_error("sample slice reserved without pressure preparation");
+        }
+        active = true;
+        if (!tail.empty() && tail.back().bank == bank && tail.back().generation == generation &&
+            tail.back().first + tail.back().count == slot) {
+            ++tail.back().count;
+        } else {
+            tail.push_back({bank, generation, slot, 1, slices});
+        }
+        ++slices;
+        ++position;
+    }
+
+    void Pause() { active = false; }
+    bool Active() const { return active; }
+    std::size_t Slices() const { return slices; }
+    std::size_t InFlight() const { return packets.size(); }
+    const auto& Tail() const { return tail; }
+    const auto& Packets() const { return packets; }
+
+    std::shared_ptr<Packet> Seal(std::optional<std::size_t> report = {}) {
+        Retire();
+        if (active || packets.size() == MaxPackets) {
+            throw std::logic_error("sample checkpoint active or packet budget exhausted");
+        }
+        std::size_t buffer = 0;
+        for (; buffer < MaxPackets; ++buffer) {
+            bool used = false;
+            for (const auto& packet : packets) used |= packet->buffer == buffer;
+            if (!used) break;
+        }
+        auto packet = std::make_shared<Packet>();
+        packet->epoch = epoch;
+        packet->end = position;
+        packet->buffer = buffer;
+        packet->count = static_cast<std::size_t>(position - cursor);
+        packet->spans = std::move(tail);
+        packet->report = report;
+        packets.push_back(packet);
+        tail.clear();
+        slices = 0;
+        cursor = position;
+        return packet;
+    }
+
+    // The adapter drops the unconsumed tail's refs first. Old sealed packets remain immutable.
+    void Reset() {
+        if (active) throw std::logic_error("sample reset with an active query");
+        tail.clear();
+        slices = 0;
+        cursor = position;
+        ++epoch;
+    }
+
+    void Retire() {
+        while (!packets.empty() && packets.front()->Retirable()) packets.pop_front();
+    }
+    std::uint64_t Cursor() const { return cursor; }
+
+private:
+    std::uint64_t epoch{1};
+    std::uint64_t position{};
+    std::uint64_t cursor{};
+    std::size_t slices{};
+    bool active{};
+    std::vector<Span> tail;
+    std::deque<std::shared_ptr<Packet>> packets;
+};
+
+// Fencing-owned, or synchronously used after submission on the three CPU-only drivers. Both uses
+// are serialized by the adapter. Reports and tail checkpoints take exactly the same path.
+class Totals {
+public:
+    template <typename Read>
+    std::uint64_t Complete(const Packet& packet, Read&& read) {
+        if (packet.epoch != epoch) {
+            epoch = packet.epoch;
+            total = 0;
+        }
+        for (const auto& span : packet.spans) {
+            for (std::size_t i = 0; i < span.count; ++i) total += read(span, i);
+        }
+        return total;
+    }
+private:
+    std::uint64_t epoch{};
+    std::uint64_t total{};
+};
+} // namespace VideoCommon::Samples
+
+namespace VideoCommon::Samples {
+// Commit MUST enqueue Pop and the publication-completion operation and submit their GPU work
+// before Wait. Shared with the progress harness; never called with a cache or fence lock held.
+template <typename Commit, typename Wait>
+void DrainPackets(Ledger& ledger, Commit&& commit, Wait&& wait) {
+    ledger.Retire();
+    if (!ledger.InFlight()) return;
+    auto last = ledger.Packets().back();
+    commit();
+    wait(*last);
+    ledger.Retire();
+}
+
+template <typename Pause, typename Checkpoint, typename Drain>
+void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
+    ledger.Retire();
+    if (ledger.InFlight() == MaxPackets) drain();
+    if (ledger.Slices() == MaxSlices) {
+        pause();
+        checkpoint();
+        if (ledger.InFlight() == MaxPackets) drain();
+    }
+}
+} // namespace VideoCommon::Samples

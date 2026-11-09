@@ -8,6 +8,7 @@
 
 #include <deque>
 #include <optional>
+#include <mutex>
 #include <vector>
 
 #include "common/assert.h"
@@ -23,6 +24,9 @@ public:
     virtual ~StreamerInterface() = default;
 
     virtual QueryBase* GetQuery(size_t id) = 0;
+
+    /// Resource pressure may wait; call before taking cache locks, never from submission.
+    virtual void PrepareCounter() {}
 
     virtual void StartCounter() {
         /* Do Nothing */
