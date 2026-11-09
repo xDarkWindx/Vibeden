@@ -907,3 +907,32 @@ desligar um passe). Não é conserto nem escolha de comportamento, por isso fica
 **Windows (usuário):** tela de título do Ocarina, cinco rodadas, uma captura cada: sem a chave; só `bd700`; só `c2f00`; só `dda00`;
 os três (controle: deve igualar o `85d624a`). Conferir no log a linha de skip. Leitura: a rodada isolada que devolve a imagem inteira
 aponta o programa que escreve a faixa; se só os três juntos devolvem, é a cadeia (a entrada de um vem da saída de outro).
+
+### O1h.1 Relato da entrega (codador, 2026-11-09; base `6e28cc6`; `94c92ed` parser e teste, `96185b7` chave e registro)
+
+- **Feito (itens 1 a 5):** `EDEN_NATIVE_SKIP_HASH=<hex>[,<hex>...]`, lida uma vez em `LowerNativeCode` (`shader_environment.cpp`,
+  logo depois de `NativeProgramKey`, vale em qualquer `EDEN_NATIVE_FRONTEND`). O hash é `CityHash64` de `native` inteiro, os mesmos
+  bytes do dump de recusados, sem o sal. Programa listado lança `Shader::RuntimeError` antes de qualquer tradução, o que cai no
+  caminho de recusa existente (`kepler_compute.cpp:193-200`, dispatch pulado e contado); linha de log por programa, uma vez
+  (`hash=… base=… skipped by EDEN_NATIVE_SKIP_HASH`), mais um aviso na leitura da chave. Token inválido: erro no log e a chave
+  inteira fica desligada (tudo ou nada, para um erro de digitação não pular só parte). Parser puro em
+  `shader_recompiler/frontend/ampere/skip_hash.h`. Registro em `env-switches.md`, destino: apagar quando o S7 fechar.
+- **Hashes (item 3), calculados com o `common/cityhash.cpp` do repositório sobre os três `.bin` do usuário:**
+
+  | Programa | Bytes | `EDEN_NATIVE_SKIP_HASH` |
+  | --- | --- | --- |
+  | `…bd700` (`rejected_at_4330`) | 22160 | `a7a1c39d6c026f56` |
+  | `…c2f00` (`rejected_at_2830`) | 11472 | `64cc781f7815f2bf` |
+  | `…dda00` (`rejected_at_3ec0`) | 18752 | `d8d579bebf2877ba` |
+
+  Os três juntos: `a7a1c39d6c026f56,64cc781f7815f2bf,d8d579bebf2877ba`. **Suposição a conferir no log:** o dump grava o `native`
+  capturado, e o hash do build novo é do mesmo vetor; se a captura tiver outro tamanho, a linha de skip não aparece e o hash
+  impresso no log de recusa do programa (`Native shader … skipped`) deve ser usado no lugar.
+- **Verificado na nuvem:** `ir_suite.sh 'Native skip-hash*'`: 1 caso, 25 asserções. Mutações (cada uma derruba o caso por asserção):
+  `hash << 4` → `<< 3` (1 falha), sem limpar a lista no erro (1), limite de 16 → 17 dígitos (1); sem mutação, passa.
+  `shader_environment.cpp`: só `g++ -fsyntax-only` (sem erro); não foi compilado nem ligado.
+- **Não compilou/rodou na nuvem:** `shader_environment.cpp` (build do usuário é a primeira compilação real), o caminho de recusa
+  com a chave, e o jogo. Nenhuma instrumentação no caminho quente: a comparação ocorre uma vez por programa na tradução, e com a
+  chave desligada resta só o `static const` já inicializado e um `empty()`.
+- **Para o Windows:** o roteiro de O1h (cinco rodadas na tela de título). Conferir em cada log a linha de aviso da chave e as
+  linhas `skipped by EDEN_NATIVE_SKIP_HASH` esperadas (1, 1, 1 ou 3).
