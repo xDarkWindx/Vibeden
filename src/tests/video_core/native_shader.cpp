@@ -11459,3 +11459,80 @@ TEST_CASE("Native wide global stores keep refusing misaligned data registers", "
     const std::array<Native, 2> input{{{{0x00007386, 3, 0x0010a100U | (width << 9), 0}}, VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native register shadowing covers FSEL immediate, high multiply immediate and register-pair LDG", "[native-shader]") {
+    // Real words (each rejected with "register shadowing mode" before): 92eb7808 3f800000 05800000 (FSEL R235 = !P3 ? R146 : 1.0f),
+    // d0017827 38e38e39 078e00ff (R1 = high(R208 * 0x38e38e39)), e4e47381 00000000 001ead00 (LDG.128 R228..R231, [R228.64]).
+    // UR16 lowers the program's reserve to R200, so R208 and R228 live in the shadow bank (slot register + 256).
+    const auto slot = [](u32 r) { return r >= 200 && r < 255 ? r + 256 : r; };
+    // Guest registers are raw R0..R199 and the shadow slots (R200..R254 + 256); the uniform mirrors (UR16 is written by the
+    // leading word) and the lowering's scratch registers sit in between and are not guest state.
+    const auto untouched = [](u32 r) { return r < 200 || (r >= 456 && r < 511); };
+    const auto program = [](Native word) {
+        return std::array<Native, 3>{{{{0x041078a4, 5, 0x0f8e023f, 0}}, word, VertexTransform.back()}};
+    };
+    SECTION("FSEL with an immediate") {
+        const bool predicate = GENERATE(false, true);
+        const u32 value = GENERATE(0x40490fdbU, 0x80000000U);
+        const auto input = program({{0x92eb7808, 0x3f800000, 0x05800000, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        ScalarNativeMachine machine;
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) machine.regs[r] = r * 0x10101U + 0x1234U;
+        machine.regs[slot(146)] = value;
+        machine.predicates[3] = predicate;
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[slot(235)] == (predicate ? 0x3f800000U : value)); // bit 90 negates P3
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != slot(235) && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+    SECTION("high multiply with an immediate") {
+        const u32 value = GENERATE(0U, 1U, 0x38e38e39U, 0x80000000U, 0xffffffffU);
+        const auto input = program({{0xd0017827, 0x38e38e39, 0x078e00ff, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        ScalarNativeMachine machine;
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) machine.regs[r] = r * 0x10101U + 0x1234U;
+        machine.regs[slot(208)] = value;
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[1] == static_cast<u32>((u64{value} * 0x38e38e39U) >> 32));
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != 1 && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+    SECTION("LDG through a register address pair above the reserve") {
+        const u32 width = GENERATE(4U, 5U);
+        const auto input = program({{0xe4e47381, 0, 0x001e8100U | (width << 9), 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        ScalarNativeMachine machine;
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) machine.regs[r] = r * 0x10101U + 0x1234U;
+        machine.regs[slot(228)] = 0x00002000; machine.regs[slot(229)] = 0x21;
+        machine.global[0x2100002000ULL] = 0xaaaa0001U;
+        machine.global[0x2100002004ULL] = 0xbbbb0002U;
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[slot(228)] == 0xaaaa0001U);
+        REQUIRE(machine.regs[slot(229)] == (width == 5 ? 0xbbbb0002U : before[slot(229)]));
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != slot(228) && r != slot(229) && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+    SECTION("the 128-bit LDG word itself") {
+        const auto input = program({{0xe4e47381, 0, 0x001ead00, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        u32 loads{};
+        for (const auto& inst : block.Instructions()) loads += inst.GetOpcode() == IR::Opcode::LoadGlobal128;
+        REQUIRE(loads == 1);
+    }
+    SECTION("no spills: the same words stay refused, as for the other shadowed forms") {
+        for (const Native word : {Native{{0x92eb7808, 0x3f800000, 0x05800000, 0}}, Native{{0xd0017827, 0x38e38e39, 0x078e00ff, 0}},
+                                  Native{{0xe4e47381, 0, 0x001ead00, 0}}}) {
+            const auto input = program(word);
+            REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input, {}, false));
+        }
+    }
+}

@@ -39,6 +39,14 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
     case 0x211: case 0x210:
         operand(16); operand(24); operand(32); operand(64); break;
     case 0x81a: operand(16); operand(24); break; // SGXT has one scalar source, no third register.
+    // S10.2: FSEL with an immediate (0x808, Ocarina 92eb7808: R235 = sel(R146, 1.0)), the high product with an immediate
+    // multiplier (0x827, 296cac7500: R1 = hi(R208 * imm)) and LDG with a register address pair (0x381, 114ecc8400: R228
+    // loaded through R228:R229). Dest/Ra fields as the other single-source forms; the LDG data width follows bits 73-75.
+    case 0x808: case 0x827: operand(16); operand(24); break;
+    case 0x381: {
+        const u32 width = input.Bits(73, 3), count = width == 6 ? 4 : width == 5 ? 2 : 1;
+        operand(16, count); operand(24, 2); break;
+    }
     case 0xa11:
         operand(16); operand(24); operand(64); break;
     case 0x225: case 0x625: case 0x825:
