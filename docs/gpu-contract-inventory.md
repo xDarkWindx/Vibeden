@@ -1346,6 +1346,12 @@ nativos/s, **210 a 254 MiB por binding escrito**, crescendo com o tempo, "read" 
 downloads em 4,4·10¹² MiB/s. Junto, a espera no lock do `OnCPUWrite` dobra (0,54 → 1,08 s/s): cada binding escrito marca centenas de MiB
 como modificados pela GPU, e as escritas da CPU do jogo nessa faixa passam a ser seguradas.
 
+**Perfil de CPU do usuário (Visual Studio, mesma build e jogo, só capturas de tela):** `Memory::Impl::HandleRasterizerWrite`
+(lambda interna) com 36,5% do total e 28,8% de CPU própria, chamado por `Write32` (34,5%); `RtlBackoff` entre as principais (espera
+ativa de lock); `WordManager::ForEachModifiedRange` dentro de `BufferCache::SynchronizeBuffer` com 4%. Coerente com o acima: as
+escritas da CPU do jogo caem em páginas marcadas como modificadas pela GPU e disputam o lock com a thread de trás, que varre faixas
+enormes por draw.
+
 **Conclusão (medida, uma rodada; a causa aponta o 7.9 pelo nome da linha, não por A/B):** "o alcance contíguo inteiro" do 7.9.2 cobre,
 no FE, a alocação inteira (heap) do jogo, e o custo por draw escala com ela. É o "o que derrubaria" da decisão do 7.9 (memória e custo
 fora do orçamento). O risco declarado em 7.9.2 (o tamanho inferido cobre o pool vizinho) se confirmou como custo. **Próximo:** desenho
