@@ -7,7 +7,8 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` mais a consolidação dos docs dest
 - Em curso: lote Windows · com o usuário · volta: zip de `logs -Pack` por item da seção 3. As rodadas 1 e 2 (`fc6d5b8`) só
   mostraram que o build compila.
 - Próximo passo (2026-11-09, rodada 3): dois achados que bloqueiam o `main`: (1) regressão do FE pelo 7.9 (`gpu-contract-inventory.md`
-  7.9.8), desenho do planejador para limitar o binding nativo; (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
+  7.9.8): **desenho entregue em 7.9.9** (D1: contabilidade de faixa proporcional à atividade; D2: alcance escrito provado no IR; chaves
+  de medida que separam leitura de escrita), falta a revisão e depois o pedido ao codador; (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
   emulação depois do save (O0.18.3), falta o dump do processo travado · quem: planejador e usuário.
 - Depois, em ordem: resto do lote, que não depende do Ocarina; decidir S10-D e S11-D (seção 6); abrir os pedidos VIC-B1 a
   VIC-B8; desenho do fim de stream (`video-plan.md` 3, passo 2), depois da rodada do Bananza no tutorial.
@@ -46,6 +47,7 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: lote Windows · `dev` · espera: rodada.
+- Para o revisor: desenho 7.9.9 (contrato) · espera: parecer e indicação de modelo/esforço.
 - Para o revisor: mecânica do planejador (as duas chaves de experimento em `kObservedNames`, este commit);
   correção de build `2a836bf` (V1.3) e as duas reorganizações de docs de 2026-11-09 (`46d57e9` e este commit,
   só documentos; mudam regras do `AGENTS.md` 10 e o `handoff-template.md`) · espera: parecer no próximo lote.
@@ -60,7 +62,7 @@ item sai daqui no mesmo commit.
 | Releitura de macro do Switch 2 continua opt-in | solução genérica | `gpu-produced-data-plan.md`, estado do topo |
 | Medir em `Release`, nos dois braços | — | `src/CMakeLists.txt` (`CMAKE_CONFIGURATION_TYPES`) |
 | Ordem do trabalho: jogos que param antes do pacote de draw; ensaios de compilação no fim | pedido do usuário; perfil com o limite fora da trás | `architecture-plan.md` 5.0 |
-| Binding de ponteiro nativo até o limite do host, sem o teto de 8 MiB | A/B ou memória fora do orçamento | `gpu-contract-inventory.md` 7.9.2 |
+| Binding de ponteiro nativo até o limite do host, sem o teto de 8 MiB; o custo se resolve na contabilidade e no alcance escrito, não com teto | D1 sem recuperar `stage buffers`; braço de escrita a 8 MiB sem ganho; memória fora do orçamento | `gpu-contract-inventory.md` 7.9.2, 7.9.9 |
 | HMMA compacto como padrão; inline só sob guarda de predicado | custo na GPU no A/B do S11 | `hmma-design.md`; `native-shader-gaps.md` S11.1 |
 
 ## 6. Aberto
@@ -93,6 +95,7 @@ item sai daqui no mesmo commit.
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "No FE cada binding nativo **escrito** tem 210 a 254 MiB" | o rótulo é a média de todos os bindings; o escrito é ~34 MiB por dispatch e o que cresce é o lido (7.9.9 F1) |
 | "A queda do driver no Ocarina vem do compute de 8 MB do HMMA" | com o S11 o compute encolheu e a queda continuou; ela está num pipeline gráfico (O0.17.1) |
 | "A metade preta do vídeo do Ocarina vem dos shaders rejeitados ou da reserva do S5" | a causa é o teto de 8 MiB do binding de ponteiro nativo (O0.13.10) |
 | "As congeladas do Ocarina vêm das rejeições" | a rejeição já era memoizada e os atrasos começam antes dela |

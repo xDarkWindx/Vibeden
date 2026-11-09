@@ -1130,7 +1130,8 @@ Build `738c32d`, `Release`, estatística ligada; zip `vibeden-logs-20261107-2353
 O0.13.10): o binding por ponteiro nativo era recortado a 8 MiB e o Vulkan descartava em silêncio o que passava dele. O desenho
 fechado (7.9.2) liga o alcance contíguo inteiro até o limite do host, com contador e linha de log quando houver recorte; o
 ramo NVN não muda. Entrega em 7.9.3, delta dos bloqueantes 7.9-C1 e 7.9-C2 em 7.9.6, parecer final em 7.9.7. Risco declarado
-em 7.9.2: o tamanho inferido pode cobrir o pool vizinho (liga-se ao problema A, 7.1). Falta: A/B e medida de memória. O
+em 7.9.2: o tamanho inferido pode cobrir o pool vizinho (liga-se ao problema A, 7.1). **Regressão no FE medida (7.9.8); desenho do
+conserto em 7.9.9, à espera de revisão.** Falta: A/B e medida de memória. O
 rascunho (opções A, B e C), o parecer 7.9.1, o 7.9.4 e a resposta 7.9.5 estão no registro.
 
 #### 7.9.2 Desenho fechado (planejador, 2026-11-09; substitui o rascunho 7.9 e responde a 7.9.1)
@@ -1357,6 +1358,101 @@ no FE, a alocação inteira (heap) do jogo, e o custo por draw escala com ela. �
 fora do orçamento). O risco declarado em 7.9.2 (o tamanho inferido cobre o pool vizinho) se confirmou como custo. **Próximo:** desenho
 (planejador) para limitar o binding nativo ao que o programa alcança, sem voltar a cortar o caso do Ocarina (15,8 MiB); um braço de
 confirmação barato é o mesmo `dev` com o binding nativo limitado a 32 MiB e contador de corte.
+
+#### 7.9.9 Desenho: alcance provado pelo programa, custo pela atividade (planejador, 2026-11-09; classe contrato; espera revisão)
+
+**Releitura do zip `vibeden-logs-20261109-185452` (`Main_base_dd4242c`, FE) e das três capturas do perfil. Corrige 7.9.8 em dois pontos.**
+
+- **F1 (medido, mesma partida; retira "210 a 254 MiB por binding escrito").** O rótulo é `KiB per bound binding`: (escrito + lido) ÷
+  bindings, a média de **todos**. Escrito ÷ dispatches nativos dá 35,0 / 33,8 / 33,7 / 33,8 MiB nos quatro relatórios da praça
+  (22,5 a 25,8 MiB antes dela): **um binding escrito por dispatch de compute, ~34 MiB, constante**. O que cresce é o lido: ~22 mil
+  bindings/s com ~270 MiB cada (2,88 → 6,08 · 10⁶ MiB/s). Hipótese: os 34 MiB são a registração de 33,86 MiB que o jogo declara em
+  38,0 s (F4); não há contagem de bindings escritos no relatório para conferir.
+- **F2 (medido): `stage buffers` é linear no tamanho lido.** Quatro relatórios: 12,7 / 19,0 / 22,4 / 25,0% contra 2,88 / 4,65 / 5,50 /
+  6,08 · 10⁶ MiB/s; reta 1,6% + 3,84% por 10⁶ MiB/s, resíduo ≤ 0,5 ponto. São ~38 ns por MiB ligado: custo de **contabilidade
+  proporcional ao tamanho da faixa**, não ao que mudou. Onde (verificado): `UsageTracker::Track` preenche um bit por 64 B
+  (`usage_tracker.h:45-77`; 250 MiB = 64 mil palavras) e a memória de 16 faixas recentes não acerta com ponteiros diferentes;
+  `ForEachModifiedRange` lê e regrava três palavras por 256 KiB mesmo limpas (`word_manager.h:154-203`, chamado de
+  `SynchronizeBuffer`, `buffer_cache.h:2023`). Microbench na nuvem (g++ -O2, 20 mil chamadas, uma máquina, duas rodadas): `Track`
+  0,16 µs a 8 MiB, 1,6 µs a 34 MiB, **11 µs a 250 MiB**; a varredura simples 0,04 / 0,17 / 0,6 a 0,9 µs. O perfil concorda:
+  `memset repstos` 2,8% e `ForEachModifiedRange` 3,3% de CPU própria.
+- **F3 (medido; causa em parte hipótese): escritas seguradas.** 4,3 a 4,7 milhões de `Write32` segurados/s (20 MB/s), 65 a 92 mil
+  trocas de página/s, espera no lock do `OnCPUWrite` 0,54 → 1,08 s/s. A espera sobe enquanto as seguradas **caem** (92 → 65 mil/s) e o
+  volume escrito cai: o que sobe é o tempo em que a trás segura o lock (`draw lock held` 31,3 → 42,8%), efeito de F2. **Interferência
+  do diagnóstico (AGENTS 5.9):** o perfil `base` liga `EDEN_BACK_THREAD_STATS=1` e o bloco sob `Enabled()` roda por peça segurada dentro
+  da própria lambda (`memory.cpp:761-773`); os 28,8% de CPU própria da lambda incluem esse bloco. Quanto é do diagnóstico: não medido.
+  Falta também o número de seguradas do FE antes do 7.9 (o zip não tem FE no braço `Pai`).
+- **F4 (medido): o jogo declara as alocações de GPU.** `SetGpuMemoryAttribute` (`svc_memory.cpp:141-156`, bit 0x20 ligado ao
+  registrar e desligado ao destruir): 2701 regiões vivas no FE (4,2 GiB), 2544 delas abaixo de 4 MiB, as maiores com 1008 e 496 MiB;
+  no outro log do zip (`Pai_base_aa6cfdb`), 3801 regiões e 1675 pares vizinhos colados. É a identidade de alocação que o parecer 7.9.1
+  pediu para não confundir com continuidade de dispositivo. Limita a coalescência entre pools; **não** limita o alcance dentro de um
+  pool de 1 GiB.
+- **F5 (defeito, a conferir):** `buffer downloads queued` marca ~4,4 · 10¹² MiB/s, perto de 2⁶⁴ B por janela: alguma parcela `end - start`
+  de `QueueDownload` (`buffer_cache_base.h:594-599`) sai negativa. O mesmo par alimenta `uncommitted_gpu_modified_ranges.Add`. Item
+  localizado próprio, com teste; o contador não serve de evidência até lá.
+
+**Conclusão que orienta o desenho.** São dois problemas com remédios diferentes:
+- **R, leitura:** o alcance largo é correto e não precisa encolher. O custo vem de três estruturas que cobram pelo tamanho da faixa.
+  Remédio: cobrar pela atividade, com resposta idêntica (D1). Não muda contrato de coerência.
+- **W, escrita:** marcar 34 MiB como modificados pela GPU a cada dispatch põe toda escrita da CPU do jogo nesse pool no caminho
+  segurado. Isso só se resolve sabendo o que o programa escreve. Remédio: o alcance escrito provado no IR (D2). Sem teto por custo
+  (7.9-B2 continua valendo).
+
+**D1. Contabilidade de faixa proporcional à atividade (exata; mesma resposta de hoje).**
+1. `UsageTracker` em dois níveis: um bit de resumo por palavra "inteira usada". `Track` grava máscara só nas duas palavras de borda e
+   liga bits de resumo no miolo (250 MiB: 16 palavras de resumo no lugar de 64 mil); `IsUsed` consulta o resumo antes do miolo;
+   `Reset` limpa os dois níveis pela mesma janela suja. A memória das 16 faixas recentes fica.
+2. `WordManager`: máscara de 16 bits por gerenciador (16 palavras de 256 KiB, `memory_tracker_base.h:26-32`), bit ligado se
+   `cpu | untracked` da palavra não é zero, mantida em todo ponto que escreve essas palavras. `ForEachModifiedRange(CPU, clear)` pula
+   palavra com bit desligado: nela a limpeza já é no-op e não há faixa a emitir. Gerenciador com máscara zero sai em O(1), sem o
+   `std::vector` por chamada.
+3. `MarkRegionAsGpuModified` repetido sobre faixa já marcada: mesma técnica ("palavra inteira marcada"), **só se** o braço de medida
+   mostrar que pesa (2 mil/s × 136 palavras hoje).
+- **Prova de exatidão:** teste diferencial contra a implementação plana (sequências aleatórias de `Track`/`IsUsed`/`Reset` e de
+  marcar/limpar/varrer, com sementes fixas) em `usage-tracker-bench` e `list-diag-harness`, que já compilam essas estruturas.
+  Mutações: não ligar o resumo na borda; não limpar o resumo no `Reset`; não religar o bit quando `untracked` volta; pular palavra
+  com `untracked` ligado e `cpu` desligado.
+- **Efeito esperado (hipótese, de F2):** `stage buffers` volta ao intercepto (~1,6%), o lock da trás é segurado menos tempo e a espera
+  do `OnCPUWrite` cai junto. Custo com tudo desligado: uma palavra de resumo a mais por operação de faixa.
+- **O que não resolve:** o buffer do host cresce até o pool (memória) e toda página do pool fica rastreada. No FE as escritas da CPU
+  fora do caminho segurado são ~900/s, então o rastreamento em si não aparece; a memória do cache de buffers continua por medir.
+
+**D2. Alcance escrito provado pelo programa.**
+1. `GlobalMemoryToStorageBufferPass` calcula, por descritor, o intervalo de offsets de escrita `[w_ini, w_fim)` e o de leitura, relativo
+   ao ponteiro, ou **ilimitado**. Análise de intervalo sobre o endereço baixo, sem estouro em `u32` (estourou: ilimitado):
+   imediato; `IAdd32`; multiplicação e deslocamento por imediato; `BitwiseAnd32` com máscara imediata; `ShiftRightLogical32` e
+   `BitFieldUExtract` com imediatos; valor vindo de carga de 8 ou 16 bits; `SelectU32` e `Phi` pelo envelope (ciclo: ilimitado);
+   id local de invocação limitado pelo tamanho do grupo. Qualquer outro opcode, offset negativo, ponteiro que aparece mais de uma vez ou
+   acesso com vários candidatos (`native_runtime_bounds`): ilimitado. A largura do acesso entra no fim. `JoinStorageInfo` une pelo envelope.
+2. `StorageBufferDescriptor` ganha os dois intervalos; `Binding` ganha a subfaixa escrita. `NativeStorageBinding`: se leitura e escrita
+   são limitadas, a janela ligada é `min(alcance contíguo, maior fim)`; se a escrita é limitada, `MarkWrittenBuffer` recebe só
+   `[w_ini, w_fim)` cortado à janela. Ilimitado: comportamento de hoje, contado (`native storage write reach unbounded`) e com uma linha
+   de log **por programa**, na construção, dizendo o opcode que impediu a prova. Ramo NVN intacto.
+3. **Passo 0, antes de usar o resultado:** só a análise e a linha por programa. Uma rodada do FE e uma do Ocarina dizem se os programas
+   quentes têm escrita limitada. Se o do FE for ilimitado por índice vindo do id global, acrescenta-se o símbolo da grade do dispatch
+   (limite conhecido no QMD); se for por dado lido, D2 não alcança e abre-se o item C (faixa relatada pelo shader), com desenho próprio.
+- **Risco:** uma prova errada deixa escrita da GPU sem marca, em silêncio. Mitigação: regra conservadora (só o que está na lista prova),
+  testes do IR por opcode com acesso no último byte, e mutações (ignorar a largura; tratar ilimitado como limitado; ignorar um ramo do
+  `Phi`; somar sem checar estouro). O cache de pipelines em disco: conferir se guarda `Info` ou retraduz (se guarda, versão nova).
+
+**Medida que separa R de W (experimento declarado; chaves apagadas depois do A/B):** `EDEN_NATIVE_SSBO_READ_CAP_MIB` e
+`EDEN_NATIVE_SSBO_WRITE_CAP_MIB`, lidas uma vez, impressas na linha de políticas, com contador de corte. Substituem o braço único de
+32 MiB proposto em 7.9.8, que cortaria o lido e quase não tocaria os 34 MiB escritos. No mesmo build de D1, FE com
+`EDEN_BACK_THREAD_STATS=1`: (a) sem chave; (b) leitura a 8 MiB; (c) escrita a 8 MiB. (a) contra (b) mede o que sobrou de R depois de D1;
+(a) contra (c) mede W, com as seguradas/s de cada braço. Um perfil do Visual Studio **sem** `EDEN_BACK_THREAD_STATS` fecha F3.
+Acrescentar ao relatório a contagem de bindings nativos escritos e lidos, separados (fecha a hipótese de F1).
+
+**Fora deste desenho, com destino:** limitar o passeio contíguo à registração do jogo (F4) resolve a coalescência declarada em 7.9.2
+e o crescimento do buffer do host entre pools; pede um mapa de intervalos próprio no SVC (os blocos do kernel fundem vizinhos) e
+tradução de endereço de dispositivo para o do processo. Candidato a 7.9.10 se a memória medida pedir. F5 é item localizado.
+
+**Ordem:** (1) D1 + chaves de medida + contadores separados, um build; (2) passo 0 de D2 no mesmo build se couber; (3) D2 conforme o
+passo 0. **Aceite:** FE dentro de 5% dos 10,85 µs de trás por draw de antes do lote, duas rodadas alternadas por braço; Ocarina com a
+tela de título inteira e zero recortes; Bananza sem regressão demonstrada. **O que derrubaria:** D1 com resposta diferente da plana em
+qualquer semente; `stage buffers` não voltar com D1 (F2 seria correlação sem causa); braço (c) sem ganho (W não seria o alcance escrito);
+divergência de dado com D2 ligado.
+**Não compila na nuvem:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`. Compilam: `usage_tracker.h`, `word_manager.h`,
+`memory_tracker_base.h`, o passe do IR.
 
 ### Pendências de localização
 
