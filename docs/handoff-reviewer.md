@@ -2,14 +2,16 @@
 
 ## 0. Cabeçalho
 
-Papel: revisor. Rodada de 2026-11-09 sobre `aa33c67`, desenho C1 de `01cef3f`; parecer em game-notes.md C1.1.
+Papel: revisor. Rodada de 2026-11-09 sobre `1d04588`, diff V1 de `462d058`; parecer em game-notes.md V1.2.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
 ## 1. Fila e validações pendentes
 
-- **C1: desenho aprovado, sem [B]**, por leitura. Planejador fecha C1 tratando D1–D3 de C1.1
-  (assinaturas W/X, extensão/testemunhas e regressão do helper comum); só depois vai ao codador.
-  Nenhuma implementação ou execução C1 nesta rodada. Retorno só nos gatilhos de AGENTS 2.
+- **V1-B1 aberto:** diagnóstico de recusa incompleto; critérios/evidência em game-notes.md V1.2.
+  Codador corrige; retorno só do bloqueante e do delta tocado. Parser aceito por leitura.
+  Windows e compilação do cpp do serviço seguem pendentes conforme V1.1.
+- **C1:** desenho fechado pelo planejador em game-notes.md C1.2, incorporando D1–D3 de C1.1;
+  implementação encaminhada ao codador em `1d04588`. Nenhuma execução C1 revista nesta rodada.
 
 - Gates de Windows/custo pendentes dos itens anteriores permanecem nos respectivos docs;
   não repetir testes já relatados. [k1-kernel] é opt-in e ainda não foi executado.
@@ -18,7 +20,8 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 
 | Item | Doc e seção |
 | --- | --- |
-| C1 | game-notes.md C1/C1.1; fechamento do planejador ainda pendente |
+| V1 | game-notes.md V1.1/V1.2; V1-B1 aberto |
+| C1 | game-notes.md C1.1/C1.2; desenho fechado |
 | S6 | native-shader-gaps.md S6.2 |
 | S12 | native-shader-gaps.md S12.5 |
 | MSVC-B1 | tools/msvc-check/README.md, Delta review on 602d86f |

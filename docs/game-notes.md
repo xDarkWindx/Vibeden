@@ -264,3 +264,49 @@ O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
 - **Windows:** build; `tests.exe "[native-video-name]"`; Ocarina e Bananza com vídeo como antes; Mario Tennis e Kirby passam do vídeo **ou** o log traz
   `native video Configure refused: name "...", head=...` com o nome real, que é o que falta saber.
 
+
+
+### V1.2 Parecer do diff V1 (revisor, 2026-11-09; `462d058`, base `aa62109`, sobre `1d04588`)
+
+**Não aprovado: [V1-B1] aberto.** Peça nova, revisão por leitura do diff, do Configure e da
+inicialização adjacente, do parser real, dos testes e das receitas. Os arquivos da peça não mudaram
+depois de `462d058`. Sem execução de harness, mutações, sanitizer, msvc-check, build, MSVC, jogo ou
+A/B nesta revisão; nenhuma sonda de memória no decodificador. Não houve motivo para repetir as
+execuções já relatadas em V1.1 e na linha de `462d058` do validation-log.
+
+**Aceitação do nome conferida.** `native_video_codec_name.h:28-45` busca o primeiro zero, compara
+somente o nome completo e aceita av1/av01 e vp9, inclusive com preenchimento; prefixos, sufixos e
+caixa diferente não viram codecs aceitos. Sem terminador, compara o buffer inteiro. VP8/AVC/HEVC
+são classificados, mas não abrem novos decodificadores. `native_video_decoder.cpp:1042-1082` usa o
+parser nos mesmos pontos onde usava mime_is; mantém a escolha adiada de VP9/AV1 e o ramo existente
+de extradata H.264. O diff não altera EOS, VIC ou o trabalho de decodificação. O formatter limita
+texto a 64 bytes, substitui controles e mostra os primeiros 16 bytes em hexadecimal (`:49-62` do
+header). A mudança é localizada, sem seleção por jogo.
+
+**[V1-B1] O log de recusa ainda não cumpre V1.** Evidência em
+`src/core/hle/service/am/service/native_video_decoder.cpp`:
+- `:1100-1104`: com AV1 inicializado diretamente e um nome recusado (por exemplo video/hevc),
+  o Warning traz nome/head/tamanho, mas **não o codec da inicialização**, exigido expressamente
+  pelo pedido também neste caminho. Só o ramo adiado em `:1074-1079` inclui esse campo.
+- `:1082-1099`: nome aceito, mas input_capacity maior que a memória de transferência, deixa
+  ResultInvalidSize e não passa por nenhum Warning. A falha de criação do evento em `:1094`
+  também deixa ResultOutOfResource sem o diagnóstico pedido.
+- `:1038-1041,1107-1112`: configuração repetida/estado inválido deixa ResultInvalidState só em
+  Debug; pedido inválido deixa ResultInvalidCombination sem esse log final. Portanto a afirmação
+  “Toda recusa loga em Warning” de V1.1 não corresponde ao fluxo completo.
+
+**Critério de encerramento:** toda resposta de erro do Configure tem diagnóstico Warning que
+identifica resultado/motivo e o contexto da inicialização; nas entradas com buffer de nome válido,
+registrar nome/head/tamanho e codec da inicialização também sem adiamento. Quando pacote/buffer ou
+inicialização não estão disponíveis, declarar isso explicitamente, sem forçar leituras de entrada
+inválida. Preservar os resultados e os caminhos de sucesso existentes. Conferir por leitura todos
+os ramos de saída de erro e cobrir o diagnóstico que for puro, com mutação que retire um campo ou
+silencie um caminho derrubando a verificação. A forma da implementação fica com o codador.
+
+**Testes/relato conferidos, sem reexecução.** Os cinco casos usam o header real e cobrem padding,
+sinônimos, desconhecidos, ausência de terminador e texto de recusa. As oito receitas incluem a
+volta à exigência de tamanho exato e ignorar o primeiro zero; o executor exige falha de asserção.
+Contagens e resultados são os de V1.1, coerentes com a linha do validation-log. Esses casos cobrem
+parser/formatter, não a seleção dos logs no Configure, por isso não encerram B1. O cpp do serviço
+continua sem compilação na nuvem conforme o relato; MSVC e os gates de vídeo/jogos de V1.1 seguem
+pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git diff --check` limpo.
