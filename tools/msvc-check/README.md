@@ -56,3 +56,30 @@ of a static member function hiding an inherited member (`nx2_audio_services.h:46
 Headers of fmt, Vulkan, VMA, sirit and SPIRV-Headers are fetched once into `MSVC_CHECK_OUT` (default
 `${TMPDIR:-/tmp}/msvc-check`), pinned to `cpmfile.json`; Boost and Catch2 come from the system (`apt-get install -y
 libboost-dev catch2`).
+
+
+## Review on 8afad4f (2026-11-09)
+
+**[B] MSVC-B1: a compiler failure can be reported as checked/clean.** check() ignores
+subprocess.returncode and recognizes only path:line:column diagnostics. A driver error
+(`clang++: error: unknown argument: ...`) or a process killed by SIGSEGV with empty stderr
+returns `checked`, no findings. An isolated Python probe mocked these two subprocess
+results; both returned that tuple, while a mapped changed-line error was detected.
+This is a new classifier probe, not a rerun of the reported calibration.
+The no-added-lines fast path also labels deletion-only files checked without parsing;
+removing a brace can break an otherwise unchanged line. No compile result exists there.
+
+Before approval, every nonzero/signal compiler outcome must prevent a checked/clean
+classification, even without recognized diagnostics; report the reason/coverage and
+propagate tool failure distinctly from a valid zero-finding result. Classify deletion-only
+coverage honestly or parse it. Add sensitivity cases for driver errors, signals, unparsed
+failures and deletion-only breakage; keep a successful compilation control.
+
+**[D]** Partial and not checked counts are already separated and visibly printed; their
+zero exit is documented as zero findings, not proof of a successful MSVC build. Keep
+that distinction in consumers. Changed-line filtering intentionally misses errors in
+unchanged consumers, header instantiations and deleted lines; do not call this global
+build validation. The mapping omits C4826 and cannot reproduce all MSVC diagnostics;
+calibration explicitly documents other misses. No redundant calibration, dependency
+installation, sanitizer or MSVC build was run by the reviewer. Review of warning flags,
+line filtering, classifiers and summary plus the targeted subprocess probe only.

@@ -1272,3 +1272,41 @@ CSM com outro seletor, DC com LOD ou half continuam recusados, com teste).
 **Não rodei:** MSVC/Vulkan/GPU/jogo/A-B, sanitizers; só `lower_to_maxwell.h` e o arquivo de teste mudaram.
 **Windows (no próximo lote):** `tests.exe "[native-shader]"`; Kirby Air Riders e Ocarina (recusas por motivo), com atenção a CSMTEST: se o jogo sair cedo
 onde as referências assumem falso, a concessão está errada. Fora, como pedido: barreira `0x942` e ISBERD task/mesh.
+
+
+### S6.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
+
+**bffb524 aprovado por leitura, sem [B].** Os operandos 16/24/64 do imediato e
+16/24/32/64 do registrador coincidem com os consumidos pelo lowering IADD3. A tabela
+existente salva/restaura os quartetos emprestados e mantém os valores nativos nas sombras;
+não muda a reserva. Conferidos o caso real R206 e fontes/destinos distintos, preservação
+dos outros registradores e recusa sem spills. O ajuste do negativo antigo corresponde ao
+novo suporte, não elimina a checagem de valor. Mutações/regressão e reconferência das linhas
+de bffb524 no validation-log são relatos conferidos, não repetidos. **[D]** não prova todos
+os shaders nem hardware; gates Windows do relato permanecem. Só leitura e diff check.
+
+### S12.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
+
+**LDC.IS e TEX.B DC aprovados por leitura; CSMTEST ajustar: um [B], abaixo.**
+7b5c176 conserva mode=0, transporta mode=2 ao LDC Maxwell e recusa 1/3. Conferidos
+Slot(IS), soma antes de separar índice/offset, carry, largura e decoys do teste; numeração
+confrontada com OpLdc do NAK já disponível. 2711c32 transporta handle/[offset]/referência
+em Rb, conta o word adicional na guarda de faixa e põe DC; os testes distinguem fontes.
+
+- **[B] S12-B1 — duas saídas de CSMTEST podem mudar a própria guarda entre as escritas.**
+  O novo caso 0x80d aceita guarda de execução arbitrária e emite um PSETP por saída com
+  a mesma guarda. Entrada `0000080d 80000000 03906000`, P0=P1=true: o primeiro PSETP
+  executa sob P0 e escreve P0=false; o segundo, também sob P0, não executa, deixando
+  P1=true. Mesmo a concessão declarada exige false nas duas saídas da instrução que
+  passou sua guarda original. Sonda C++20/GCC/O0 no header real confirma aceite e os
+  dois PSETP sob P0; execução estreita das guardas/escritas confirma (false,true).
+  Não é execução IR/GPU. Os casos novos só usam guarda PT, portanto não pegam alias
+  com a guarda. Para encerrar: preservar a decisão original para as duas saídas ou
+  recusar explicitamente as formas sem suporte; cobrir guarda verdadeira/falsa,
+  polaridade e alias com ambas as saídas, sem converter guardas falsas em execução.
+
+**[D]** CSMTEST vivo=false continua hipótese/concessão autorizada no pedido, não ISA
+provada nem lógica exata; ambos PT não testam o caminho vivo. O relatório de corpus,
+caso a caso, mutações e msvc-check de S12.1 foi conferido, sem reexecução redundante.
+Sem MSVC, GPU/jogo/A-B, sanitizers ou corpus novos. O aprofundamento acima decorreu
+somente da suspeita de sobrescrever uma guarda ainda usada pela sequência.

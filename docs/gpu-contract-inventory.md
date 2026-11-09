@@ -1392,6 +1392,35 @@ R2), mais variantes com reescrita e invalidação; mutação que deixe a publica
 
 **Pergunta ao revisor (só este delta):** os dois mecanismos acima fecham B1 e B2 sem [B] novo? Se sim, 7.5.7 + 7.5.9 +
 7.5.11 é o desenho fechado.
+#### 7.5.12 Parecer do delta 7.5.11 sobre `8afad4f` (revisor, 2026-11-09)
+
+**B2 atendido no desenho; B1 ainda aberto, um [B] do delta. Não liberar implementação
+7.5.7 + 7.5.9 ainda.** A variante coalescida adiada marca pendência e enfileira, sem
+executar cedo; FlushCoalesced no idle e a fence regular dão gatilho independente de
+comando guest futuro. Preservar Commit/conclusão/Pop/retirada e o teste isolado pedido.
+
+- **[B] 7.5-B1 continua — testar IsRewritten não serializa decisão e publicação.**
+  FenceManager::ReleaseThreadFunc roda operações na GPUFencingThread, depois de Pop,
+  sem cache_mutex (`fence_manager.h:244-266`). A publicação cedo ocorre na thread
+  produtora. O delta põe cache_mutex só na consulta/marca do report antigo e não fecha
+  a exclusão entre essa publicação e o callback: R1 testa IsRewritten=false; R2 marca
+  R1 e publica o Payload novo; R1 termina escrevendo o valor antigo. A checagem pode
+  inclusive disputar o campo flags não atômico de QueryBase. Tornar só a flag atômica
+  não resolve o intervalo check/write. Encontrado seguindo o novo teste de flag até
+  seu consumidor real; é interação do delta, não revisão geral de 7.5.
+  Para encerrar: fechar sincronização da decisão e da escrita entre ambos os caminhos,
+  incluindo publicação cedo, sem esperar GPU segurando locks e sem perder acumulação
+  do streamer/retirada por identidade. Acrescentar o entrelaçamento com R1 parado após
+  a decisão e R2 publicando antes da retomada; o valor novo deve vencer. O teste serial
+  em que R2 marca antes de R1 começar não distingue esse erro. A revisão não escolhe
+  qual mecanismo de exclusão/ordem adotar.
+
+**[D]** supressão de memória não deve suprimir o avanço do acumulador nem a liberação
+retida; já exigidos pelo restante do contrato. Os demais mecanismos/caps não foram
+reabertos. Verificação por leitura de desenho, QueryBase, CounterReport, callbacks e
+fencing; entrelaçamento deduzido, sem sonda concorrente, harness, mutantes/sanitizers,
+Vulkan/MSVC/jogo/A-B. Nenhum teste anterior repetido.
+
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
 - **Código (verificado pelo planejador).** No `CollectOne` (`core/gpu_dirty_memory_manager.h`), o caminho do `guard` faz

@@ -89,3 +89,21 @@ de depender da linha antiga. Até lá, o anúncio recomenda a forma `EDEN_POLICY
 Perfis de validação e A/B: `l4-policy-design.md` 5.10 e resultado em 5.15. Copiar o novo
 `tools/windows/vibeden.ps1` para `E:\GitRepos\vibeden-tools` para guardar todas as linhas `[Policy]`
 com timestamps, na ordem, no `.info`; o log continua sendo a referência.
+
+
+## Parecer do lote mecânico sobre `8afad4f` (revisor, 2026-11-09)
+
+**b7453ec, eb1ebc0 e 964c661 aprovados por leitura, sem [B].** Os casts do gather
+estreitam valores de máscara/contagem limitados a quatro, sem mudar a seleção.
+Em memory.cpp, substituir pages=1 no pai elimina exatamente o ramo pages>1 removido:
+last_address, chamada OnCPUWrite, retorno sem coleta e marcação mantêm a ordem.
+Com BackStats ligado, ForgetBefore/Remembers/Remember conservam o anel de 16 e o
+contador would_hit; desligado, o anel não roda. A chave continua observada como sem
+efeito; só o contador exclusivo do experimento saiu. Remoção de skip-hash acompanha
+call site, parser, include, CMake e caso exclusivamente seu; o caminho sem a chave
+continua. Parecer de O1h.2 é da remoção, não aprovação retroativa do diagnóstico antigo.
+
+Relatos de policy-harness e aproximação MSVC conferidos no validation-log, não
+repetidos. **[D]** memory.cpp não compilado nesta revisão nem pelo relato na nuvem;
+Windows e a linha de estatísticas permanecem como validação. Só leitura/diff check,
+sem harness/mutantes/sanitizers/jogo/A-B novos.

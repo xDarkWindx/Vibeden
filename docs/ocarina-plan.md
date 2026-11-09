@@ -1072,6 +1072,15 @@ O "128/128" do `c2f00` e a conferência de ponteiros de S7.1 **não valem como e
 passando). Retirado como prova de tradução correta. A causa da faixa (O0.13.10) tem evidência independente e não muda. A sonda só
 volta a ser usada depois de corrigida (destino e valor por saída, cardinalidade, mutações de permutar/omitir/duplicar store).
 
+### Parecer do delta S7-B1 de O0.13.11 (revisor, 2026-11-09; `8afad4f`)
+
+**Aprovada a retirada da evidência, sem [B] novo nesse delta.** O texto invalida
+explicitamente tanto 128/128 quanto a conferência de ponteiros; conserva a causa da
+faixa somente pela evidência independente e impede reutilizar a sonda antes do reparo.
+Isso resolve o grau do relato, não corrige nem aprova s7_probe.cpp: destino, cardinalidade
+e sensibilidade continuam requisitos para voltar a usá-lo. Só leitura, sem repetir
+sonda/dumps/testes. Nenhuma nova prova de tradução correta foi produzida.
+
 ## O0.14 Rodada em `3151150`: fechamento ao carregar o save da floresta (usuário roda, planejador analisa; 2026-11-09)
 
 Build `3151150` (S10.1 + 7.9.3 + C1/C2; **sem** o S10.2, que entrou depois em `6363d85`). Log `20261109-075805_Main_ocarina_3151150`.
@@ -1138,4 +1147,16 @@ Verificado: 58 FPS até o save; depois quadros de **2 a 17 s** (0,2 FPS) e 21 `N
 do compute gigante (O0.15). Recusas restantes: barreira com cancelamento (2), amostragem bindless 2D (1, vai ao S12), ISBERD de task/mesh (1).
 Também: `format_lookup_table.cpp:279` assert para formato 0 com componentes 2/2/2/2 (3 vezes) e `IGeneralService` comando 101 sem
 implementação (porta `IGeneralService`, cmd_buf `…0x49434653`). Não analisados ainda.
+
+
+
+## O1.7 Parecer do diff O1.5 sobre `8afad4f` (revisor, 2026-11-09)
+
+**b30b187 aprovado por leitura, sem [B].** CommitRegion recebe intervalo [1,2),
+comprometendo a página do índice 1 antes do GetUnchecked mutável. O Store e o unmap
+final usam a mesma entrada, backing e lifetime do teste anterior; não muda K1 nem
+SparseLargeVector. Conferidos a implementação do intervalo e os usos na produção.
+A calibração e a sonda de O1.6 são relatos, não execução própria. **[D]** [k1-kernel]
+nunca rodou: o aceite é do conserto da compilação, não de integração/timer/espera.
+Windows opt-in e mutação K1 continuam pendentes. Sem testes/build redundantes.
 
