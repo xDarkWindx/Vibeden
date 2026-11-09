@@ -1,6 +1,6 @@
 # S10-B1, S11, S10-B2 e S10-B3 — entrega sobre d2346cc
 
-Ordem e commits de código: **dd6222d** (B1), **10f327a** (S11), **605b280** (B2), **2eac676** (B3).
+Ordem e commits de código: **91e8ebc** (B1), **0456721** (S11), **1f9c7fe** (B2), **c626385** (B3).
 Uma mudança por item; nenhum arquivo do buffer cache, regra por jogo ou branch tempo alterado.
 Relatos normativos em `native-shader-gaps.md` S10.5 e S11.1; revisão independente e Windows pendentes.
 
@@ -33,7 +33,7 @@ guarda anterior: **1/1 caso derruba por REQUIRE**, controle 0/1, executor 10/10.
 Adaptação do Eglantine 78743f3: pseudo-instrução interna, opcode IR TensorMulAdd e uma função SPIR-V compartilhada
 por programa. A profundidade é argumento da mesma função, inclusive se o programa contém K=8 e K=16. Nenhuma seleção
 por título, flag DLSS ou variável EDEN_NX2_TENSOR foi importada. PT usa compacto; instrução com guarda mantém inline.
-Flags do shader declaram lane ID e shuffle. Perfil sem SPIR-V 1.3, estágio com subgroup, subgroup de pelo menos 32
+Flags do shader declaram lane ID e shuffle. Perfil sem SPIR-V 1.3, sem estágio com subgroup, sem garantia de exatamente 32 lanes
 ou com shuffle quebrado recusa explicitamente; GLSL/GLASM também recusam o compacto com mensagem.
 
 O teste IR compara **bits** compacto/inline para .1688/.16816, C e RZ e alias de D com A/B/C. Mantidos os testes
@@ -41,13 +41,15 @@ antigos denso/identidade e os fragments medidos no hardware. O interpretador de 
 não é a única prova do backend: `native_hmma.cpp` executa **as instruções SPIR-V emitidas**, incluindo loop, variáveis,
 shuffle, FMA e conversões, num interpretador de teste com 32 lanes e operações não reconhecidas recusadas. Oráculo
 externo ao emissor: produto de matrizes densas por linha/coluna, entradas distintas, f32 FMA e arredondamento a cada
-K=8. Doze combinações: duas profundidades, C/zero, três seeds. O bit/lane de A/B e o arredondamento são mutados no
-**emissor real**, não no interpretador. Não é execução em GPU.
+K=8. Trinta e duas combinações: duas profundidades, C/zero, três seeds finitas e cinco padrões especiais
+(subnormais, infinitos, NaN, overflow a infinito e cancelamento sensível à ordem). A convenção de NaN do teste é
+0xfe01, a mesma EncodeTestHalf da referência existente; não é garantia de payload de NaN no driver. Os fragments
+A/B, o bit de lane, o arredondamento e a ordem das somas são mutados no **emissor real**, não no interpretador. Não é execução em GPU.
 
-- IR + rescaling: **6 casos/1.008.324 asserções**. O novo caso compacto/inline tem 247.552 asserções.
-- Backend + medida: **3 casos/447.640 asserções**, com escrita dos módulos. Só valor/recusas: 2/772 sem as 12
-  asserções de escrita. **Quatro módulos** passaram no spirv-val Vulkan 1.2: dois numéricos SPIR-V 1.3 e dois da
-  medida SPIR-V 1.5. Subgroup 32 e vote/shuffle habilitados na medida, como no perfil alvo.
+- IR + rescaling: **6 casos/2.246.084 asserções**. O novo caso compacto/inline tem 1.485.312 asserções.
+- Backend + medida: **4 casos/592.924 asserções**, com escrita dos módulos. Só valor/recusas: 2/2054 sem as 32
+  asserções de escrita. **Oito módulos** passaram no spirv-val Vulkan 1.2: dois numéricos SPIR-V 1.3 e seis de
+  medida SPIR-V 1.5 (dois sintéticos e quatro das projeções capturadas). Subgroup 32 e vote/shuffle habilitados na medida, como no perfil alvo.
 - `inline_words.cpp`: quatro combinações K=8/K=16 × C/RZ. O cabeçalho d2346cc com PT e o atual com P0, normalizado
   somente o campo de predicado para PT, produzem as **mesmas palavras Maxwell**, comparadas integralmente.
 - Salt nativo 2→3 neste item (e 4/5 em B2/B3). `GenericEnvironment::Analyze` mistura o salt no hash e
@@ -64,6 +66,24 @@ escritas finais em shared. Mesmo SSA/remoção de identidade/DCE e emissor compl
 
 Redução de **99,30%** no arquivo desta fixture. Não mede tempo de compilação do driver ou execução na GPU e não prova
 que a queda foi curada. Receitas e limites em `tools/native-hmma-harness/README.md`.
+
+O desenho `hmma-design.md` (394b98a) chegou durante a execução e foi conferido antes do push. Variante local:
+um helper com profundidade constante por chamada atende os dois formatos, em vez de dois helpers separados.
+Mantém opacidade no IR, ordem e arredondamento; recusa perfis max=16/64 ou com possibilidade de warp maior,
+além de estágio/SPIR-V/shuffle incompatíveis. Sem ABI de host/thread/memória nova.
+
+Os raws de c2f00/dda00 estão no zip, mas não há QMD/cbuf/contexto de memória para medir os shaders **inteiros**.
+Também foi medida a projeção de **cada HMMA real**, com operandos originais e sinks shared que mantêm todos vivos:
+
+| Projeção de HMMA do raw | Instruções HMMA | Inline (B) | Compacto (B) |
+| --- | ---: | ---: | ---: |
+| 296cac2f00 | 36 | 543.744 | 19.036 |
+| 296cadda00 | 144 | 2.170.368 | 59.356 |
+
+Esses são trechos com entradas/sinks de teste, sem o controle de fluxo/acessos originais. Não são os tamanhos dos
+shaders integrais solicitados no desenho; essa medição permanece pendente de contexto/captura no Windows.
+A fixture de projeção recebeu ConstantPropagationPass após SSA, como no frontend real, para eliminar GetRegister(RZ),
+com identity removal/DCE em seguida; a tentativa intermediária sem esse passe parou com erro explícito, não contou verde.
 
 ## B2 — TEX por ISA, não por um total de valores
 
@@ -102,8 +122,8 @@ as famílias selecionadas foram reexecutadas, sem repetir o lote S10 inteiro.
 
 Executor comum: protocolo 42/42, **10/10 controles em cada um dos sete grupos**. Controles sem mutação:
 B1 0/1; HMMA backend 0/2; HMMA lower 0/1; TEX 0/12; H_AND CPP 0/1; compare 0/5; combine 0/3.
-**21/21** mutações finais compilaram e foram derrubadas; crash, exceção inesperada, build falho e seleção vazia não
-contam. A mutação intermediária de dimensão do TEX, registrada acima, sobreviveu e não conta nesses 21;
+**22/22** mutações finais compilaram e foram derrubadas; crash, exceção inesperada, build falho e seleção vazia não
+contam. A mutação intermediária de dimensão do TEX, registrada acima, sobreviveu e não conta nesses 22;
 nenhum erro de ferramenta foi contado como kill.
 
 | Item / ID | Casos que derrubam / selecionados |
@@ -111,6 +131,7 @@ nenhum erro de ferramenta foi contado como kill.
 | B1 repeated-default-refused | 1/1 (shared/independent Default) |
 | S11 hmma-a-b-fragments-swapped | 1/2 (valor do SPIR-V) |
 | S11 hmma-intermediate-rounding-dropped | 1/2 (valor do SPIR-V) |
+| S11 hmma-summation-order-reversed | 1/2 (valor do SPIR-V, cancelamento) |
 | S11 hmma-row-lane-bit-dropped | 1/2 (valor do SPIR-V) |
 | S11 hmma-subgroup-refusal-dropped | 1/2 (recusas do perfil) |
 | S11 hmma-compact-default-disabled | 1/1 (compacto/inline) |
@@ -157,7 +178,7 @@ não comparar com o log de 71. Aceitação não prova valor nem imagem.
 - Com perfil **SPIR-V 1.3**, a fixture de medida com shared memory encontra erro real de spirv-val: o backend lista
   Workgroup entre as interfaces de OpEntryPoint, permitidas aí só Input/Output antes de 1.4.
   `spirv_emit_context.cpp:654` inclui shared_memory_u32 incondicionalmente; isso já existe em d2346cc. Não corrigido;
-  a medição final usa o perfil 1.5 declarado acima e os quatro módulos finais validam. Não é diagnóstico da queda do jogo.
+  a medição final usa o perfil 1.5 declarado acima e os oito módulos finais validam. Não é diagnóstico da queda do jogo.
 - Sonda textual dos 66 anchors do runner S10 final: **65 únicos; gather-half-order-swapped tem zero** já na base
   d2346cc. Não alterado nem contado como execução; o lote inteiro ainda para fechado nesse ponto. D3 (largura do
   offset de gather) continua sem prova/alteração. As famílias deste delta são executáveis e foram executadas.

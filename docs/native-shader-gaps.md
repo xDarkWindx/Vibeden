@@ -1076,7 +1076,7 @@ Retorno apenas S10-B1/B2/B3 e o que os deltas tocarem, sem reabrir o lote inteir
 
 ### S10.5 Entrega dos deltas B1/B2/B3 (codador, 2026-11-09; base `d2346cc`)
 
-**Ordem pedida:** B1 **`dd6222d`**, S11 **`10f327a`** (relato S11.1), B2 **`605b280`**, B3 **`2eac676`**.
+**Ordem pedida:** B1 **`91e8ebc`**, S11 **`0456721`** (relato S11.1), B2 **`1f9c7fe`**, B3 **`c626385`**.
 Um commit de código por item. Evidência por caso/mutação e limites em `history/coder-s11-deltas-validation.md`.
 Sem buffer cache, branch `tempo`, regra por jogo ou ampliação das famílias restantes.
 
@@ -1131,7 +1131,7 @@ igual; FE e Bananza abrindo (Bananza usa HMMA também).
 
 ### S11.1 Entrega: HMMA compacto como padrão geral (codador, 2026-11-09)
 
-**Commit `10f327a`**, após B1 `dd6222d`, sobre o pedido de `d2346cc`. Adaptação própria da referência Eglantine
+**Commit `0456721`**, após B1 `91e8ebc`, sobre o pedido de `d2346cc`. Adaptação própria da referência Eglantine
 `78743f3`, sem portar seleção por jogo/DLSS/EDEN_NX2_TENSOR. Todo HMMA suportado sem guarda usa uma chamada à
 **mesma função por programa**; K=8/K=16 são argumento dessa função. A forma com guarda de predicado mantém a expansão
 inline. Novo pseudo-op interno/IR e emissão SPIR-V, com declaração de lane ID e shuffle. GLSL/GLASM recusam o compacto
@@ -1139,18 +1139,26 @@ com mensagem explícita; perfis SPIR-V/subgroup incompatíveis também recusam. 
 cache foi alterada. Salt nativo incrementado para não restaurar a expansão antiga do cache (chega a 5 após B2/B3).
 
 **Valor:** compacto e expansão dão os mesmos bits em .1688/.16816, C/RZ e alias D=A/B/C; preservados os testes de
-matriz densa/identidade e os fragments medidos no hardware. **6 casos/1.008.324 asserções** junto aos controles de
+matriz densa/identidade e os fragments medidos no hardware. **6 casos/2.246.084 asserções** junto aos controles de
 escala. Além do interpretador IR, um teste executa as **instruções SPIR-V realmente emitidas** por Sirit em 32 lanes,
-contra o oráculo independente de matriz densa com FMA f32 e half a cada oito produtos. Backend + medida: **3/447.640**;
-sem I/O/medida, valor/recusas são 2/772. **6/6 mutações**: A/B, arredondamento intermediário, lane, recusa de perfil,
+contra o oráculo independente de matriz densa com FMA f32 e half a cada oito produtos. Backend + medida: **4/592.924**;
+sem I/O/medida, valor/recusas são 2/2054. Inclui subnormais, infinitos, NaN (convenção CPU de teste 0xfe01),
+overflow half e sequência que distingue a ordem das somas; perfis 16/64 ou sem garantia de 32 lanes recusam. **7/7 mutações**: A/B, arredondamento intermediário, ordem das somas, lane, recusa de perfil,
 padrão compacto e proibição de compacto sob guarda; controles 0/2 e 0/1, executor comum 10/10 em cada grupo.
 
 **Tamanho medido:** programa sintético com **372 HMMA K=16**, acumulador dependente e inputs por lane, mesmo
 SSA/identity removal/DCE e backend completo: **8.325.652 → 57.936 bytes** (**−99,30%**). Antes: uma função main,
 sem calls/loop; depois: main + um helper, 372 calls e um loop. A expansão retida coincide palavra a palavra com
-`d2346cc` em K=8/16 e C/RZ, normalizado só o predicado. Não é medida do c2f00/dda00 nem do tempo do driver.
-Quatro módulos reais (dois de valor e dois de tamanho) passaram em **spirv-val Vulkan 1.2**; os de medida usam
+`d2346cc` em K=8/16 e C/RZ, normalizado só o predicado. Não é medida de shader capturado completo nem do tempo do driver.
+Oito módulos reais (dois de valor e seis de tamanho) passaram em **spirv-val Vulkan 1.2**; os de medida usam
 SPIR-V 1.5. Código/receitas em `tools/native-hmma-harness/README.md`; detalhes no histórico da entrega.
+
+**Complemento ao desenho recebido em voo (`hmma-design.md`, 394b98a):** mantido um helper com profundidade
+por argumento para os dois formatos, em vez de um por formato; mesma ordem e pontos de arredondamento, com guardas
+de perfil estritas. Projeções dos HMMA reais de c2f00 (36) e dda00 (144): **543.744→19.036 B** e
+**2.170.368→59.356 B**, respectivamente. Inputs/sinks de teste mantêm todos os HMMA vivos; não incluem os acessos e
+controle de fluxo originais. A medição de SPIR-V **integral** desses shaders fica pendente: os raws existem, mas o
+zip não traz QMD/cbuf/contexto de memória. Detalhe no histórico; sem inventar esse contexto.
 
 **Compilou na nuvem:** frontend/IR e backend SPIR-V completos com Sirit; GLSL/GLASM dispatcher/emissor de recusa
 em análise sintática. **Não compilou/rodou por inteiro:** emulador e renderers Vulkan/OpenGL, consumidor runtime
@@ -1165,7 +1173,7 @@ neste item; perfil 1.5 declarado e validado na medição final. Não foi atribu�
 **Windows:** build e `tests.exe "[native-shader]"`; Ocarina na abertura e em Kokiri Forest sem queda, título igual;
 FE e Bananza abrindo (também usa HMMA), mais os gates de S10.5. Exercitar com `EDEN_NATIVE_SKIP_HASH` ausente para não
 suprimir os programas que se pretende validar; guardar imagem, `.info` e `logs -Pack`. Para isolar custo de S11,
-os braços são `dd6222d` e `10f327a`, mesma configuração/cena, com caches nativos da versão efetiva. O A/B ainda não foi
+os braços são `91e8ebc` e `0456721`, mesma configuração/cena, com caches nativos da versão efetiva. O A/B ainda não foi
 feito. Parada nesta entrega; só revisão/rodada Windows antes de atribuir causa ou avançar outro item.
 
 ## S12. Pedido: formas novas dos jogos de 2026-11-09 (planejador; classe localizada por família)

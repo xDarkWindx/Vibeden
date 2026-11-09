@@ -5,11 +5,22 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 0. Cabeçalho
 
-- Papel: codador. Atualizado em 2026-11-09; S10.2 (codador A) sobre `3151150`, branch `dev`; `tempo` intocado. O delta 7.9-C1/C2 abaixo é do codador B.
+- Papel: codador. Atualizado em 2026-11-09; S10-B1/S11/S10-B2/S10-B3 sobre `d2346cc`, branch `dev`; `tempo` intocado.
 
 ## 1. Estado
 
-- **Entrega atual (codador A): S10.2 + S10-B1**, base `3151150`, 16 commits (`0370b8c` … `d4f5de3`, S10-B1 `0c3b65f`): corpus de 85 programas,
+- **Entrega atual:** na ordem pedida, **`91e8ebc` B1**, **`0456721` S11**, **`1f9c7fe` B2**, **`c626385` B3**.
+  Relatos `native-shader-gaps.md` **S10.5/S11.1**; detalhe `history/coder-s11-deltas-validation.md`; uma linha no
+  validation-log. Default compartilhado por duas SHFL preservado; HMMA compacto geral com inline sob guarda;
+  TEX usa R20/R21 na disposição capturada e mantém escalar 2+2; H_AND correto antes do acumulador, tabela independente.
+- **Medido:** 22/22 mutações finais por asserção; oito módulos SPIR-V validados; fixture 372 HMMA **8.325.652→57.936 B**.
+  Comparação por caso não muda nenhum estado antigo; seis SIGSEGV do harness parcial e seis hidden sem fixtures
+  continuam fora dos verdes. Corpus 85 mantém 79 aceitos; sem prova de imagem/cura do crash/custo na GPU.
+- **Parada/próximo:** revisão só dos três deltas e S11, e um lote Windows (build MSVC/tests.exe, Ocarina abertura,
+  título e Kokiri Forest, FE/Bananza/Pokopia abrindo); roteiros/limites em S10.5/S11.1. Sem buffer cache/tempo alterados.
+  SPIR-V 1.3 com Workgroup na interface e anchor gather desatualizado foram relatados fora do recorte; não corrigidos.
+
+- **Entrega anterior (codador A): S10.2 + S10-B1**, base `3151150`, 16 commits (`0370b8c` … `d4f5de3`, S10-B1 `0c3b65f`): corpus de 85 programas,
   **22 → 79 aceitos** (Eglantine e Lichii: 68). Sobraram dois motivos fora do tradutor: ISBERD de task/mesh (1 programa) e o cancelamento
   de barreira (5; prova de reconvergência vs no-op das referências). Relato **S10.3** em `native-shader-gaps.md`, evidência em
   `history/coder-s10-2-validation.md`, uma linha no validation-log. `ir_suite.sh` caso a caso contra a base: 312 → 344 casos, nenhum da base
@@ -19,7 +30,7 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
   Pontos para o revisor: o TEX geral só vale com offsets ou 3D LL (restrito de propósito); uma asserção do gather mudou (declarado);
   S10-B1 ficou como último commit por conflito de arquivo de teste, não por dependência.
 
-- **Entrega atual: delta 7.9-C1/C2**, conforme `gpu-contract-inventory.md` **7.9.5**, sobre `4222af7`:
+- **Entrega anterior: delta 7.9-C1/C2**, conforme `gpu-contract-inventory.md` **7.9.5**, sobre `4222af7`:
   implementação/harness `398ccca`; relato **7.9.6**. Limite nativo desconta a página de cache nos dois lados;
   criação/união validam u64 antes do u32 e recusam união irrepresentável, sem deixar buffers Picked.
   Contadores distinguem binding, pedidos pós-filtro de download, cópia no PopAsyncBuffers e dispatch nativo registrado.
@@ -242,7 +253,10 @@ do T1 ao T3 em `docs/history/coder-t1-t3.md` e as mutações por item em `docs/h
 
 ## 2. Como trabalhar
 
-- Para continuar o delta atual: `AGENTS.md`, este handoff e `gpu-contract-inventory.md` **7.9.5/7.9.6**.
+- Para continuar esta entrega: `AGENTS.md`, este handoff e `native-shader-gaps.md` **S10.5/S11.1**;
+  aguardar revisão/rodada Windows antes de atribuir a cura da queda ou abrir outro item.
+
+- Para o delta 7.9 anterior: `AGENTS.md`, este handoff e `gpu-contract-inventory.md` **7.9.5/7.9.6**.
 - Para o S10 anterior: `AGENTS.md`, este handoff, `native-shader-gaps.md` **S10/S10.1** e
   `history/coder-s10-validation.md`; aguardar o log/imagem do Windows antes da próxima dupla de famílias.
 - A rota NI anterior continua aguardando fechamento atualizado de `gpu-produced-data-plan.md` 13.14;
