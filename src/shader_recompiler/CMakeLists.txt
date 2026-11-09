@@ -82,6 +82,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/visitor.cpp
     frontend/ampere/visitor.h
     frontend/ampere/program_override.h
+    frontend/ampere/skip_hash.h
     frontend/ampere/program_address_map.h
     frontend/maxwell/control_flow.cpp
     frontend/maxwell/control_flow.h

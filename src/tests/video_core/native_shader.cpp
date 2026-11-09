@@ -24,6 +24,7 @@
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/ampere/trap_guards.h"
 #include "shader_recompiler/frontend/ampere/program_override.h"
+#include "shader_recompiler/frontend/ampere/skip_hash.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -632,6 +633,29 @@ void ExecutePredicatedScalarNative(std::span<const Native> input, ScalarNativeMa
         machine.Execute(block);
     }
 }
+}
+
+
+TEST_CASE("Native skip-hash list parses hex tokens and rejects the whole key on a bad one", "[native-shader]") {
+    using Shader::Ampere::ParseSkipHashList;
+    const auto off = ParseSkipHashList(nullptr);
+    REQUIRE(off.hashes.empty());
+    REQUIRE(off.error.empty());
+    REQUIRE(ParseSkipHashList("").error.empty());
+    const auto one = ParseSkipHashList("0123456789abcdef");
+    REQUIRE(one.error.empty());
+    REQUIRE(one.hashes == std::vector<u64>{0x0123456789abcdefULL});
+    const auto many = ParseSkipHashList(" 0xFF ,a, FFFFFFFFFFFFFFFF");
+    REQUIRE(many.error.empty());
+    REQUIRE(many.hashes == std::vector<u64>{0xffULL, 0xaULL, ~0ULL});
+    REQUIRE(many.Contains(0xaULL));
+    REQUIRE_FALSE(many.Contains(0xbULL));
+    for (const char* bad : {",", "1,,2", "1,", "xyz", "1,g2", "0x", "10000000000000000", "1 2"}) {
+        INFO(bad);
+        const auto list = ParseSkipHashList(bad);
+        REQUIRE_FALSE(list.error.empty());
+        REQUIRE(list.hashes.empty()); // all or nothing: a typo must not skip a subset
+    }
 }
 
 
