@@ -11838,3 +11838,46 @@ TEST_CASE("Resolution scaling refuses a centroid fragment position read through 
         REQUIRE_NOTHROW(Shader::Optimization::RescalingPass(program)); // the default location keeps working
     }
 }
+
+TEST_CASE("Resolution scaling preserves repeated shuffles of shared and independent Default Maxwell reads", "[native-shader]") {
+    const bool shared = GENERATE(false, true);
+    class LegacyEnvironment : public EmptyEnvironment {
+    public:
+        bool HasNativeRegisterCopies() const override { return false; }
+    } env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    // Real legacy Maxwell IPA, bypassing native lowering. The active scaling path calls RescalingPass below.
+    visitor.IPA(0xe000000000000000ULL | (u64{static_cast<u32>(IR::Attribute::PositionX)} << 30) | (u64{255} << 20));
+    visitor.IPA(0xe000000000000000ULL | 1 | (u64{static_cast<u32>(IR::Attribute::PositionY)} << 30) | (u64{255} << 20));
+    std::vector<IR::Inst*> attributes;
+    for (auto& inst : block.Instructions()) if (inst.GetOpcode() == IR::Opcode::GetAttribute) attributes.push_back(&inst);
+    REQUIRE(attributes.size() == 2);
+    IR::IREmitter ir{block};
+    for (u32 i = 0; i < 2; ++i) {
+        const IR::U32 input = ir.BitCast<IR::U32>(IR::F32{IR::Value{attributes[shared ? 0 : i]}});
+        const IR::U32 result = ir.ShuffleButterfly(input, ir.Imm32(i + 1), ir.Imm32(0x1f), ir.Imm32(0));
+        ir.SetReg(static_cast<IR::Reg>(i + 2), result);
+    }
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.post_order_blocks.push_back(&block);
+    bool accepted = true;
+    try { Shader::Optimization::RescalingPass(program); }
+    catch (const Shader::NotImplementedException&) { accepted = false; }
+    REQUIRE(accepted);
+    u32 shuffles = 0, up_scales = 0, marked = 0;
+    for (const auto& inst : block.Instructions()) {
+        shuffles += inst.GetOpcode() == IR::Opcode::ShuffleButterfly;
+        up_scales += inst.GetOpcode() == IR::Opcode::FPRecip32;
+        if (inst.GetOpcode() == IR::Opcode::GetAttribute) {
+            const u32 flags = inst.Flags<u32>();
+            REQUIRE((flags == 0 || flags == 0xDEADBEEF));
+            marked += flags == 0xDEADBEEF;
+        }
+    }
+    REQUIRE(shuffles == 2);
+    REQUIRE(up_scales == 2);
+    REQUIRE(marked == (shared ? 1 : 2));
+}

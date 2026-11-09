@@ -60,7 +60,9 @@ void VisitMark(IR::Block& block, IR::Inst& inst) {
             case IR::Attribute::PositionY:
                 // The 0xDEADBEEF marker below replaces the instruction's flags, which also carry the sampling
                 // location (S10-B1): a centroid read would silently become a center read. Refuse it instead.
-                if (bitcast_inst->Flags<IR::AttributeSample>() != IR::AttributeSample::Default) {
+                // A repeated SHFL can revisit an already marked Default read; the marker is not a sample location.
+                if (bitcast_inst->Flags<u32>() != 0xDEADBEEF &&
+                    bitcast_inst->Flags<IR::AttributeSample>() != IR::AttributeSample::Default) {
                     throw NotImplementedException(
                         "Centroid fragment position read through a shuffle with resolution scaling");
                 }
