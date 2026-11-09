@@ -1020,3 +1020,10 @@ verificado). Defeito latente exposto por uma correção correta, como prevê AGE
 **Próximo:** desenho de contrato do binding de ponteiro nativo (planejador escreve o rascunho em `gpu-contract-inventory.md`):
 tamanho pela faixa mapeada e contígua e pelo limite do dispositivo, custo de faixa marcada como escrita, linha de log/contador quando
 houver recorte (hoje silencioso, AGENTS 5.1), testes e A/B (FE, Bananza, Ocarina).
+
+### O0.13.11 Grau do S7.1 corrigido (planejador, 2026-11-09; parecer `7c008dc`, S7-B1)
+
+O "128/128" do `c2f00` e a conferência de ponteiros de S7.1 **não valem como evidência**: o comparador da sonda
+(`tools/native-s7-probe/s7_probe.cpp:258-285`) não confere destino nem cardinalidade (o revisor reproduziu permutação e store extra
+passando). Retirado como prova de tradução correta. A causa da faixa (O0.13.10) tem evidência independente e não muda. A sonda só
+volta a ser usada depois de corrigida (destino e valor por saída, cardinalidade, mutações de permutar/omitir/duplicar store).

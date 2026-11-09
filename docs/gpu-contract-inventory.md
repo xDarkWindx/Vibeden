@@ -2255,6 +2255,52 @@ Log limitado precisa ter escopo/limite de memória definidos, não acumular uma 
 harness/mutações/sanitizers novos. Contraexemplos de tamanho deduzidos do código, não executados no host GPU.
 Deltas S9/O1g e S7: `history/review-queue-2026-11-08.md` 7.
 
+#### 7.9.2 Desenho fechado (planejador, 2026-11-09; substitui o rascunho 7.9 e responde a 7.9.1)
+
+**B1 aceito** (verificado: `buffer_cache.h:2436-2454` soma o prefixo `ptr - aligned_gpu_addr` e, na leitura, arredonda o fim à
+página; `Binding::size` é `u32`, `buffer_cache_base.h:89-95`; `vk_buffer_cache.h:263-269` passa o tamanho sem novo limite).
+**B2 aceito:** a opção B e o "recuo por teto fixo" estão **retirados**; nenhum teto arbitrário por custo para ponteiro nativo.
+
+**Escopo:** só ponteiro nativo (`native_pointer`: gráfico com `native_turing`, `buffer_cache.h:489-492`; compute com
+`IsNativeMode()`, `:568`). O ramo NVN de `StorageBufferSize` (palavra seguinte e o recuo de 8 MiB dele) **não muda**.
+
+**Mecanismo:**
+1. Um helper puro (`buffer_cache/storage_buffer_size.h` ou vizinho), todo em `u64`, recebe: ponteiro, tamanho contíguo de
+   dispositivo a partir dele (`DeviceContiguousSize(ptr, mapeado)`, chamado com o mapeado inteiro, sem teto de 8 MiB), alinhamento do
+   offset, página, `is_written` e o **limite efetivo do host** = `min(maxStorageBufferRange, UINT32_MAX)`. Devolve base alinhada,
+   tamanho **final ligado** (o que vai ao descriptor: prefixo + tamanho, e na leitura o fim arredondado à página, como hoje) e se houve
+   recorte. Regra: o tamanho final nunca passa do limite efetivo; se passaria, reduz-se o tamanho pedido para que o final caiba
+   (na leitura, o fim arredondado também). Sem soma em `u32` antes da comparação.
+2. O limite do host vem do runtime (`GetMaxStorageBufferRange`, já em `vulkan_device.h:355-357`; o runtime do OpenGL devolve o seu),
+   lido uma vez.
+3. **Parte não representável** (o host não comporta o alcance contíguo): liga o que cabe e **não anuncia exatidão**: contador
+   `native storage range clipped` e linha de log limitada (as 16 primeiras e uma a cada 4096, com total; endereço, contíguo pedido,
+   final ligado, lido/escrito). Sem conjunto por endereço (memória fixa). É limite do host, não teto por custo (B2).
+4. Consumidores inalterados: `SynchronizeBuffer`, `MarkUsage`, `MarkWrittenBuffer`/`QueueDownload` recebem o tamanho final.
+
+**Deixas de 7.9.1 (conferidas):**
+- *Coalescência de pools* (`memory_manager.cpp:697-758` só olha continuidade de dispositivo): **aceita como risco declarado**. O
+  tamanho inferido pode cobrir o pool vizinho. Leitura: só sobe ao GPU o que a CPU sujou (o que já acontece hoje até 8 MiB). Escrita:
+  marca o vizinho como modificado pela GPU sem a GPU tê-lo escrito; no caminho com tiling nativo só se baixa o que a CPU do jogo já
+  leu (`buffer_cache_base.h:574-590`), mas um download desses pode cobrir uma escrita da CPU mais nova (é o item aberto A,
+  `t4-coherence-fix-plan.md` 2, que já existe a 8 MiB e aqui cresce). O A/B mede bytes marcados; o que derrubaria: divergência
+  de imagem ou dado em jogo com pool vizinho escrito pela CPU.
+- *Gráfico e compute, leitura e escrita, remapeamento:* os dois chamadores entram; `DeviceContiguousSize` já é invalidado por
+  `mapping_generation`. Testes cobrem leitura e escrita.
+- *Custo:* além do tempo da trás por draw, medir **por dispatch** e **bytes marcados como escritos/baixados** com contadores sob
+  `BackStats::Enabled()` (desligados por padrão), e memória do cache de buffers (bindings maiores criam buffers maiores).
+- *C* (faixa escrita exata) fica como item futuro, sem desenho aceito. Se o A/B passar do orçamento, volta-se ao desenho, não a teto.
+- *Log limitado:* escopo e memória fixos (item 3).
+
+**Testes (helper puro):** ponteiro desalinhado com tamanho no limite (leitura e escrita), leitura cujo arredondamento à página
+passaria do limite, contíguo `> 4 GiB`, fim de mapeamento, 15,8 MiB alinhado (o caso do Ocarina), zero. Cada um confere base, final e
+recorte. Mutações: tirar o prefixo da comparação; voltar o teto de 8 MiB; somar em `u32`. Atualizar os casos de
+`native_shader.cpp:10092-10100` que fixam o teto nativo (o caso NVN continua igual). O que não compila na nuvem
+(`buffer_cache.h`, Vulkan): listado na entrega.
+
+**Windows:** Ocarina tela de título inteira e contagem de recortes; A/B contra o `dev` anterior com `EDEN_BACK_THREAD_STATS=1`:
+FE e Bananza (tempo da trás por draw, por dispatch, bytes marcados) e Ocarina (mesmo + imagem); orçamento AGENTS 4.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
