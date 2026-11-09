@@ -43,8 +43,10 @@ também verifica, e o revisor recebe a entrega completa.
 - **Delta antes de codar** (desenho): quando o planejador contesta um [B] (o revisor responde só esse ponto) ou quando o
   fechamento traz mecanismo, dono ou thread, contrato ou escopo que o revisor não viu. O codador que esbarrar nisso
   durante a implementação para e reporta.
-- **Limite:** um [B] que continua aberto depois da revisão do delta não ganha terceira rodada entre os papéis: o
-  planejador leva os dois lados ao usuário, que decide.
+- **Limite, para divergência:** um [B] contestado que continua aberto depois da revisão do delta não ganha terceira
+  rodada entre os papéis: o planejador leva os dois lados ao usuário, que decide. Correção incompleta, sem divergência,
+  volta como delta; se reincidir, o planejador revê o pedido (critério, teste que não pega o caso) antes de mandar de
+  novo.
 
 **Desenho da classe contrato, em rodada única:**
 
@@ -115,7 +117,8 @@ padrão (4).
 - **Histórico para voltar atrás:** testar menos exige saber depois o que rodou em cada commit.
   - Cada entrega e cada rodada no Windows acrescentam uma linha em `docs/history/validation-log.md` (só se acrescenta,
     nunca se reescreve): commit, item, o que rodou (harness e contagem, jogo, A/B), **o que não rodou e por quê**, e
-    onde está o detalhe (seção do doc, nome do zip de logs).
+    onde está o detalhe (seção do doc, nome do zip de logs). A linha da rodada do usuário é do planejador, no mesmo
+    commit da análise, e diz quais itens pendentes de Windows a rodada validou.
   - Commits pequenos, cada um compilável e com um efeito só, para que `git bisect` aponte um culpado.
   - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro.
 
@@ -298,15 +301,20 @@ o que for usar:
   e `docs/handoff-reviewer.md`.
 - O handoff tem **só o estado atual e ponteiros**: o que está pronto, em curso e o próximo passo; decisões vigentes; itens
   abertos; o que foi retirado. Registros de rodadas e de revisões vão para `docs/history/` ou para o plano do item.
+- **O handoff não é diário.** Decisão e análise vão para o doc do item no momento em que acontecem; o handoff muda no fim
+  da sessão ou quando o assunto muda.
+- **Cada número num lugar só:** contagens e medidas ficam no relato ou parecer do doc do item; `validation-log.md`,
+  handoff e pedidos apontam para a seção.
 - **Item encerrado sai do handoff** no mesmo commit que o encerra: o registro fica no doc do item ou em `docs/history/`.
   "Entrega anterior" e "rodada anterior" não se acumulam no handoff.
-- Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. O commit do
-  handoff é o último da sessão.
+- Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. A atualização
+  entra no último commit da sessão, que pode ser o mesmo do relato ou do parecer.
 - **Prompt ao codador:** o commit a trazer (o do fechamento, para contrato), a classe e o motivo, a seção do doc que
   especifica o trabalho (sem repeti-la), o que não fazer, onde parar.
 - **Resposta do codador:** hashes, harnesses, mutações, o que não compilou na nuvem.
 - **Pedido ao revisor:** base e commits; classe; o que é peça nova e o que é delta (de qual [B]); o desenho ou fechamento
-  e o relato da entrega; a linha do `validation-log.md` com o que já rodou, para não ser repetido.
+  e o relato da entrega; a linha do `validation-log.md` com o que já rodou, para não ser repetido; as mudanças
+  mecânicas commitadas desde o último lote revisado.
 - **Parecer do revisor:** subseção no doc do item com [B] e [D], o que rodou e o que não rodou, achados de fora do diff
   marcados como tais; a resposta é o commit do parecer.
 
