@@ -2422,16 +2422,11 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     }
 
     const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
-    const u64 following_word = native_pointer ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
-    u32 size = StorageBufferSize(mapped_size, following_word, native_pointer);
-    if (native_pointer && size) {
-        // A bare pointer's size is a guess (up to 8 MiB of mapped GPU VA). NVN buffers live in one
-        // memory pool, which is one device-contiguous allocation, so the guess must not run into
-        // the next pool: a binding spanning two device ranges forces a whole-range gather/scatter
-        // around every dispatch.
-        size = static_cast<u32>(gpu_memory->DeviceContiguousSize(gpu_addr, size));
+    if (native_pointer) {
+        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size);
     }
-
+    const u64 following_word = gpu_memory->Read<u64>(ssbo_addr + 8);
+    u32 size = static_cast<u32>(StorageBufferSize(mapped_size, following_word, false));
     // Alignment only applies to the offset of the buffer
     const u32 alignment = runtime.GetStorageBufferAlignment();
     const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
@@ -2459,6 +2454,60 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         .buffer_id = BufferId{},
     };
     return binding;
+}
+
+// Inventory 7.9.2: a native pointer binds as much of its device-contiguous allocation as the host can represent. The
+// request to DeviceContiguousSize is bounded by the host limit (a longer reach could not be bound anyway, and the walk
+// is proportional to it); more mapped than that is reported as a clip, not hidden.
+template <class P>
+Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
+                                             u64 mapped_size) const {
+    const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange());
+    const u64 wanted = StorageBufferSize(mapped_size, 0, true);
+    const u64 request = (std::min)(wanted, limit);
+    const u64 contiguous = wanted ? gpu_memory->DeviceContiguousSize(gpu_addr, request) : 0;
+
+    // Alignment only applies to the offset of the buffer
+    const u32 alignment = runtime.GetStorageBufferAlignment();
+    const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
+    const std::optional<DAddr> aligned_device_addr = gpu_memory->GpuToCpuAddress(aligned_gpu_addr);
+    if (!aligned_device_addr || contiguous == 0) {
+        LOG_DEBUG(HW_GPU, "Failed to find storage buffer for cbuf index {}", cbuf_index);
+        return NULL_BINDING;
+    }
+    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+    ASSERT_MSG(device_addr, "Unaligned storage buffer address not found for cbuf index {}", cbuf_index);
+
+    const u64 gpu_prefix = gpu_addr - aligned_gpu_addr;
+    const u64 device_prefix = *device_addr >= *aligned_device_addr ? *device_addr - *aligned_device_addr : gpu_prefix;
+    const auto range = VideoCommon::FitNativeStorageRange(contiguous, wanted > request && contiguous >= request,
+                                                          gpu_prefix, device_prefix, *device_addr,
+                                                          Core::DEVICE_PAGESIZE, is_written, limit);
+    if (range.clipped) {
+        const u64 total = ++VideoCommon::native_storage_range_clipped;
+        if (VideoCommon::ShouldLogNativeStorageClip(total)) {
+            LOG_WARNING(HW_GPU,
+                        "native storage range clipped (total {}): gpu_addr={:#x} mapped={:#x} contiguous={:#x} "
+                        "bound={:#x} limit={:#x} {}",
+                        total, gpu_addr, mapped_size, contiguous, range.binding_size, limit,
+                        is_written ? "written" : "read");
+        }
+    }
+    if (range.size == 0) {
+        return NULL_BINDING;
+    }
+    if (VideoCommon::BackStats::Enabled()) {
+        namespace BackStats = VideoCommon::BackStats;
+        BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
+        BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
+                       range.binding_size);
+    }
+    return Binding{
+        .device_addr = *aligned_device_addr,
+        .gpu_addr = aligned_gpu_addr,
+        .size = static_cast<u32>(range.binding_size),
+        .buffer_id = BufferId{},
+    };
 }
 
 template <class P>

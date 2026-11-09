@@ -10232,12 +10232,80 @@ TEST_CASE("Native global pointers do not infer buffer length from adjacent const
     }
     REQUIRE(VideoCommon::StorageBufferSize(0, 266, true) == 0);
     REQUIRE(VideoCommon::StorageBufferSize(128, 266, true) == 128);
-    REQUIRE(VideoCommon::StorageBufferSize(u64{1} << 32, 266, true) == 8 * 1024 * 1024);
+    // 7.9.2: a native pointer wants its whole mapped allocation (no 8 MiB ceiling); only the host limit narrows it.
+    REQUIRE(VideoCommon::StorageBufferSize(u64{1} << 32, 266, true) == u64{1} << 32);
+    REQUIRE(VideoCommon::StorageBufferSize(1920 * 1080 * 8, 0, true) == 1920u * 1080u * 8u); // 15.8 MiB, Ocarina bd700
+    // The NVN branch and its fallback are unchanged.
+    REQUIRE(VideoCommon::StorageBufferSize(u64{1} << 32, 0, false) == 8 * 1024 * 1024);
+    REQUIRE(VideoCommon::StorageBufferSize(u64{1} << 32, u64{1} << 32, false) == 8 * 1024 * 1024);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 266, false) == 266);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 0, false) == mapped);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, mapped + 1, false) == mapped);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 0x8110000000, false) == mapped);
 }
+
+TEST_CASE("Native storage ranges fit the host limit with prefix and page rounding in 64 bits", "[native-gpu][storage-ranges]") {
+    using VideoCommon::FitNativeStorageRange;
+    constexpr u64 limit = 0xffffffffULL, page = 0x1000;
+    REQUIRE(VideoCommon::EffectiveStorageRangeLimit(u64{1} << 40) == limit);
+    REQUIRE(VideoCommon::EffectiveStorageRangeLimit(u64{1} << 27) == u64{1} << 27);
+    for (const bool written : {false, true}) {
+        INFO("written=" << written);
+        // The Ocarina case: 1920 x 1080 x 8 B, aligned pointer, no clip.
+        constexpr u64 image = 1920ULL * 1080 * 8;
+        auto r = FitNativeStorageRange(image, false, 0, 0, 0x10000000, page, written, limit);
+        REQUIRE(r.size == image);
+        REQUIRE(r.binding_size == image);
+        REQUIRE_FALSE(r.clipped);
+        // Zero stays zero and is not a clip.
+        r = FitNativeStorageRange(0, false, 0x40, 0x40, 0x10000040, page, written, limit);
+        REQUIRE(r.size == 0);
+        REQUIRE(r.binding_size == 0);
+        REQUIRE_FALSE(r.clipped);
+        // Contiguous beyond 4 GiB: bound to the host limit, flagged.
+        r = FitNativeStorageRange(u64{6} << 30, true, 0, 0, 0x100000000ULL, page, written, limit);
+        REQUIRE(r.binding_size <= limit);
+        REQUIRE(r.clipped);
+        REQUIRE(r.size == (written ? limit : 0xfffff000ULL));
+        // Unaligned pointer with a size at the limit: the prefix counts, the FINAL size fits, and one more byte would not.
+        r = FitNativeStorageRange(limit, false, 0x40, 0x40, 0x10000040, page, written, limit);
+        REQUIRE(r.clipped);
+        REQUIRE(r.binding_size <= limit);
+        // Maximal: one more page of reach, unfitted (no limit), would pass the host limit.
+        REQUIRE(FitNativeStorageRange(r.size + page, false, 0x40, 0x40, 0x10000040, page, written, ~u64{0}).binding_size > limit);
+        REQUIRE(r.size <= limit - 0x40);
+        // The prefix alone past the limit leaves nothing.
+        r = FitNativeStorageRange(100, false, limit + 1, limit + 1, 0x1000, page, written, limit);
+        REQUIRE(r.size == 0);
+        REQUIRE(r.binding_size == 0);
+        REQUIRE(r.clipped);
+        // A reach cut at the request is reported even when what was bound fits.
+        r = FitNativeStorageRange(0x1000, true, 0, 0, 0x2000, page, written, limit);
+        REQUIRE(r.clipped);
+        REQUIRE(r.size == 0x1000);
+    }
+    // End of a mapping: a read rounds the end to the page, a write keeps the exact size.
+    auto r = FitNativeStorageRange(100, false, 0x20, 0x20, 0x1f80, page, false, limit);
+    REQUIRE(r.binding_size == 0x20 + 0x80);
+    r = FitNativeStorageRange(100, false, 0x20, 0x20, 0x1f80, page, true, limit);
+    REQUIRE(r.binding_size == 0x20 + 100);
+    // A read whose page rounding alone would pass the limit shrinks until the rounded end fits.
+    r = FitNativeStorageRange(limit - 0x100, false, 0, 0x100, 0x10000100, page, false, limit);
+    REQUIRE(r.clipped);
+    REQUIRE(r.binding_size <= limit);
+    REQUIRE((0x10000100 + r.size) % page == 0);
+    // A small device limit (e.g. a host with 128 MiB) clips the 15.8 MiB image only when it must.
+    r = FitNativeStorageRange(1920ULL * 1080 * 8, false, 0, 0, 0x10000000, page, true, u64{8} << 20);
+    REQUIRE(r.clipped);
+    REQUIRE(r.size == u64{8} << 20);
+    // Log gate: the first 16 clips, then one in 4096.
+    for (u64 total = 1; total <= 16; ++total) REQUIRE(VideoCommon::ShouldLogNativeStorageClip(total));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageClip(17));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageClip(4096));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageClip(4097));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageClip(8192));
+}
+
 
 TEST_CASE("Native raw storage pointers do not inherit NVN descriptor spacing", "[native-shader]") {
     const u32 pointer_offset = GENERATE(0x168U, 0x178U, 0x198U, 0x208U, 0x258U, 0x2d8U);

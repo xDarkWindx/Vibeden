@@ -273,6 +273,9 @@ struct Shared {
     std::atomic<u64> copy_in_order_other_n{}, copy_in_order_other_bytes{};
     /// T4.3 M2: begin barriers really recorded into an upload command buffer (counted on the worker, not at the claim of the producer).
     std::atomic<u64> upload_begin_barriers{};
+    /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
+    /// MarkWrittenBuffer marks and QueueDownload sees).
+    std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
     std::atomic<u64> gpu_modified_queries{};
     std::atomic<u64> gpu_modified_true{};
     std::atomic<u64> gpu_modified_one_page{}; ///< Queries within one 4 KiB page

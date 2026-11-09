@@ -10,6 +10,7 @@
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
 
 namespace VideoCommon::BackStats {
@@ -191,6 +192,18 @@ void Report() {
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_one_page)) * 100.0 /
                                    static_cast<double>(gm_queries)
                              : 0.0);
+
+    {
+        const u64 native_bindings = Take(shared.native_ssbo_bindings);
+        const u64 native_written = Take(shared.native_ssbo_written_bytes);
+        const u64 native_read = Take(shared.native_ssbo_read_bytes);
+        LOG_INFO(Render_Vulkan,
+                 "Native storage bindings (7.9.2): {:.0f}/s, written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
+                 "read {:.2f} MiB/s; clipped so far {}",
+                 per_s(native_bindings), per_s(native_written) / (1024.0 * 1024.0),
+                 avg(native_written + native_read, native_bindings) / 1024.0, per_s(native_read) / (1024.0 * 1024.0),
+                 native_storage_range_clipped.load(std::memory_order_relaxed));
+    }
 
     const auto wait_text = [&](const char* name, WaitCounters& counters) {
         const u64 count = Take(counters.count);

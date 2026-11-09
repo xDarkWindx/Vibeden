@@ -3,18 +3,75 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <limits>
 #include "common/common_types.h"
 
 namespace VideoCommon {
 
-inline u32 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_pointer) {
+/// Size wanted for a storage binding. An NVN descriptor keeps its length word when plausible and otherwise falls back to
+/// min(mapped, 8 MiB) (unchanged). A native pointer has no length: the program may touch anything in the allocation, so
+/// the answer is the whole mapped size, and the host limit alone narrows it (FitNativeStorageRange, inventory 7.9.2).
+inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_pointer) {
     // Native global addresses are bare pointers. Adjacent constants may be
     // texture handles or dimensions, rather than an NVN descriptor length.
-    if (!native_pointer && following_word != 0 && following_word <= mapped_size &&
-        (following_word >> 32) == 0) {
-        return static_cast<u32>(following_word);
+    if (native_pointer) {
+        return mapped_size;
     }
-    return static_cast<u32>((std::min)(mapped_size, u64{8 * 1024 * 1024}));
+    if (following_word != 0 && following_word <= mapped_size && (following_word >> 32) == 0) {
+        return following_word;
+    }
+    return (std::min)(mapped_size, u64{8 * 1024 * 1024});
+}
+
+/// What the host can bind in one descriptor: min(maxStorageBufferRange, UINT32_MAX), since Binding::size is a u32.
+inline u64 EffectiveStorageRangeLimit(u64 max_storage_buffer_range) {
+    return (std::min)(max_storage_buffer_range, u64{(std::numeric_limits<u32>::max)()});
+}
+
+struct NativeStorageRange {
+    u64 size{};         ///< Bytes from the pointer that stay inside the bound range
+    u64 binding_size{}; ///< Final descriptor size: prefix + size, and on a read the end rounded up to the page
+    bool clipped{};     ///< The host cannot represent the contiguous reach the program may use
+};
+
+/// Fits a native storage binding into the host limit. Everything is u64; nothing is summed in u32 before comparing.
+/// `size` is the device-contiguous size from the pointer, `reach_exceeds_request` says the walk that produced it was cut at
+/// the request (more was mapped). `gpu_prefix` is pointer - aligned pointer (what a written binding adds), `device_prefix`
+/// the same in device addresses (what a read binding adds, as the end is rounded to `page` from `device_addr`).
+/// A range that does not fit is reduced so the FINAL size fits, and flagged: the caller must not claim an exact binding.
+inline NativeStorageRange FitNativeStorageRange(u64 size, bool reach_exceeds_request, u64 gpu_prefix, u64 device_prefix,
+                                                u64 device_addr, u64 page, bool is_written, u64 limit) {
+    NativeStorageRange range{.size = size, .clipped = reach_exceeds_request};
+    const auto align_up = [page](u64 value) { return (value + page - 1) / page * page; };
+    const auto final_size = [&](u64 bytes) -> u64 {
+        if (bytes == 0) return 0;
+        return is_written ? gpu_prefix + bytes : device_prefix + align_up(device_addr + bytes) - device_addr;
+    };
+    if (final_size(range.size) > limit) {
+        range.clipped = true;
+        const u64 prefix = is_written ? gpu_prefix : device_prefix;
+        if (limit <= prefix) {
+            range.size = 0;
+        } else if (is_written) {
+            range.size = limit - prefix;
+        } else {
+            // Largest size whose rounded end still fits: dev + size <= AlignDown(limit - prefix + dev, page).
+            const u64 top = (limit - prefix + device_addr) / page * page;
+            range.size = top > device_addr ? top - device_addr : 0;
+        }
+        range.size = (std::min)(range.size, size);
+    }
+    range.binding_size = final_size(range.size);
+    return range;
+}
+
+/// Total of native storage bindings the host could not represent (the log below is limited by it, with fixed memory).
+inline std::atomic<u64> native_storage_range_clipped{};
+
+/// The first 16 clips and then one in 4096 are logged (with the running total).
+inline bool ShouldLogNativeStorageClip(u64 total) {
+    return total <= 16 || total % 4096 == 0;
 }
 
 } // namespace VideoCommon

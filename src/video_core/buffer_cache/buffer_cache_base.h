@@ -512,6 +512,9 @@ private:
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                                                bool is_written, bool native_pointer) const;
 
+    [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
+                                               u64 mapped_size) const;
+
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);
 

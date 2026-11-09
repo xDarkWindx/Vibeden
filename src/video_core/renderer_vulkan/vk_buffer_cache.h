@@ -134,6 +134,9 @@ public:
 
     u32 GetStorageBufferAlignment() const;
 
+    /// maxStorageBufferRange; the cache narrows it to what a u32 Binding::size can hold.
+    u64 GetMaxStorageBufferRange() const;
+
     [[nodiscard]] StagingBufferRef UploadStagingBuffer(size_t size);
 
     [[nodiscard]] StagingBufferRef DownloadStagingBuffer(size_t size, bool deferred = false);

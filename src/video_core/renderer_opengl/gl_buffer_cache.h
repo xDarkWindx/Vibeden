@@ -214,6 +214,16 @@ public:
         return static_cast<u32>(device.GetShaderStorageBufferAlignment());
     }
 
+    /// GL_MAX_SHADER_STORAGE_BLOCK_SIZE, read once; 128 MiB is the minimum the specification guarantees.
+    u64 GetMaxStorageBufferRange() const {
+        static const u64 range = [] {
+            GLint64 value = 0;
+            glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &value);
+            return value > 0 ? static_cast<u64>(value) : u64{128} * 1024 * 1024;
+        }();
+        return range;
+    }
+
 private:
     static constexpr std::array PABO_LUT{
         GL_VERTEX_PROGRAM_PARAMETER_BUFFER_NV,          GL_TESS_CONTROL_PROGRAM_PARAMETER_BUFFER_NV,
