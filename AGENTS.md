@@ -29,6 +29,12 @@ também verifica, e o revisor recebe a entrega completa.
 
 - **Pelo menos uma vez:** nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no
   lote; código feito antes do desenho (ou sem ele) é revisado junto com o desenho na revisão do diff.
+- **Plano e desenho contra a meta e a arquitetura:** ao revisar um plano ou desenho, o revisor confere, além da correção
+  local, se ele serve à meta de `docs/architecture-plan.md` 0 (descoberta vira regra geral, mudança localizada, efeitos
+  conhecidos, teste que protege o resto) e se encaixa na arquitetura geral (2.2: contrato responsável, camadas, política
+  ou consumidor de estrutura existente). Remendo que funciona mas espalha mudança, contorna o contrato responsável, cria
+  estrutura paralela ou depende de jogo é [B] quando viola uma regra das seções 1 e 4; senão [D], com a alternativa
+  que caberia na arquitetura.
 - **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Um [B] achado depois, numa rodada de
   delta, sobre algo que já estava na peça, **continua [B]**, marcado "tardio" no parecer: entra no mesmo ciclo de delta,
   sem reabrir a revisão da peça inteira, e conta para o limite abaixo.
