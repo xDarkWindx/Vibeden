@@ -959,3 +959,20 @@ O uso de *descriptor buffer* e *buffer device address* pelo emulador (`vulkan_de
 que as ferramentas têm dificuldade de reproduzir. **O O1h sai da espera** e segue em paralelo: não depende de ferramenta externa e
 serve para qualquer jogo. Se as ferramentas continuarem falhando, item seguinte candidato: opção de depuração que desliga descriptor
 buffer/BDA com ferramenta presa (interferência declarada).
+
+### O0.13.8 Captura no Nsight Frame Debugger (usuário, 2026-11-09; quadro #819 na tela de título)
+
+- Quadro com 295 eventos e **7 draws**; o vídeo entra pelo `vkCmdDrawIndexed` 184 (6 índices, um retângulo); depois dele o alvo
+  já tem o vídeo com a faixa. Os draws 239–276 são a apresentação do emulador (viewport 1280 × 720).
+- **A textura que o 184 amostra já tem a faixa** (verificado na captura): imagem `0x…a0886a00d0`, **2560 × 1440**,
+  `A8B8G8R8_SRGB`, 15,7 MB (= 2560 × 4 × 1536: block-linear com blocos de 128 linhas), **revisão 0, evento 0**: nenhum comando
+  Vulkan deste quadro a escreveu; o conteúdo vem de antes (upload do cache de texturas ou quadro anterior). Linhas de cima pretas
+  (~51%), de baixo com o vídeo. Logo **o draw não é o culpado; quem preenche essa imagem é**.
+- **Hipótese principal (planejador):** o vídeo 1920 × 1080 vira 2560 × 1440 pela "rede" (`c2f00`/`dda00`, escala), que grava por `STG`
+  na memória do convidado que é a própria textura; o cache de texturas depois copia dessa memória para a imagem Vulkan. Se só parte
+  da faixa for vista como escrita pela GPU (faixa marcada pelo binding de storage) e o resto vier da RAM do convidado (vazia, preta),
+  sai exatamente uma faixa reta. Pista numérica: o binding de ponteiro nativo é limitado a **8 MiB** (`storage_buffer_size.h:10-19`)
+  e a imagem tem 15,7 MB; a parte preta tem ~8 MB. Não fecha exato e a ordem (de cima preto) ainda não se explica; é hipótese até ver
+  o evento que escreve a imagem. Contrato: `gpu-contract-inventory.md` (buffer escrito pela GPU lido como textura), E2 de O0.13.2.
+- **Próximo passo (usuário):** "Next Frame" no Frame Debugger até um quadro em que a imagem tenha revisão > 0, e ver o evento que a
+  escreve (cópia de buffer para imagem, com as regiões, ou dispatch).
