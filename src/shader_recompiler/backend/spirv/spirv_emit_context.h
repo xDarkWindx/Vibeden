@@ -383,6 +383,8 @@ public:
     std::vector<Id> interfaces;
     std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
 
+    Id software_matrix_function{}; ///< Shared software HMMA loop (S11), both K=8 and K=16.
+
     Id load_const_func_u8{};
     Id load_const_func_u16{};
     Id load_const_func_u32{};

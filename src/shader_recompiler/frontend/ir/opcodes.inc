@@ -590,3 +590,6 @@ OPCODE(DPdxFine,                                            F32,            F32,
 OPCODE(DPdyFine,                                            F32,            F32,                                                                            )
 OPCODE(DPdxCoarse,                                          F32,            F32,                                                                            )
 OPCODE(DPdyCoarse,                                          F32,            F32,                                                                            )
+
+// Internal compact software HMMA, depth (8/16) in flags.
+OPCODE(TensorMulAdd, U32x2, U32x4, U32x2, U32x2,)

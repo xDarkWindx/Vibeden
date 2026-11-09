@@ -281,3 +281,6 @@ INST(VADD,         "VADD",           "0010 00-- ---- ----")
 INST(TEX,          "TEX",            "1100 0--- ---- ----")
 INST(LD,           "LD",             "100- ---- ---- ----")
 INST(ST,           "ST",             "101- ---- ---- ----")
+
+// Internal software HMMA pseudo-op (Eglantine 78743f3 encoding), not a native Maxwell instruction.
+INST(TENSOR_MUL_ADD, "TENSOR_MUL_ADD", "0101 1101 0011 0---")

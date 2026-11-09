@@ -38,6 +38,8 @@ add_executable(tests
     core/internal_network/network.cpp
     video_core/native_semaphore.cpp
     video_core/command_list_diag.cpp
+    video_core/native_hmma.cpp
+    video_core/hmma_spirv_interpreter.h
     video_core/native_interpolation.cpp
     video_core/native_shader.cpp
     video_core/native_av1.cpp

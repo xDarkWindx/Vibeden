@@ -256,6 +256,7 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
                        std::array<std::array<bool, 7>, 32>& predicates,
                        const std::unordered_map<u32, u32>* shared = nullptr) {
     std::unordered_map<const IR::Inst*, Warp> values;
+    std::unordered_map<const IR::Inst*, std::array<Warp, 4>> vectors;
     const auto get = [&](const IR::Value& value) -> Warp {
         if (!value.IsImmediate()) return values.at(value.Inst());
         Warp result;
@@ -266,11 +267,38 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
     for (const auto& inst : block.Instructions()) {
         std::array<Warp, 4> args{};
         for (size_t i = 0; i < inst.NumArgs(); ++i) {
-            if (inst.Arg(i).Type() != IR::Type::Reg && inst.Arg(i).Type() != IR::Type::Pred)
+            if (inst.Arg(i).Type() != IR::Type::Reg && inst.Arg(i).Type() != IR::Type::Pred &&
+                inst.Arg(i).Type() != IR::Type::U32x2 && inst.Arg(i).Type() != IR::Type::U32x4)
                 args[i] = get(inst.Arg(i));
         }
         Warp result{};
         const auto op = inst.GetOpcode();
+        if (op == IR::Opcode::CompositeConstructU32x2 || op == IR::Opcode::CompositeConstructU32x4) {
+            vectors.emplace(&inst, args);
+            continue;
+        }
+        if (op == IR::Opcode::TensorMulAdd) {
+            // Test interpreter for the IR contract. The backend's emitted SPIR-V is executed independently by the S11 harness.
+            REQUIRE(active == 0xffffffffU);
+            const auto& a = vectors.at(inst.Arg(0).Inst());
+            const auto& b = vectors.at(inst.Arg(1).Inst());
+            const auto& c = vectors.at(inst.Arg(2).Inst());
+            auto& out = vectors[&inst];
+            for (u32 lane = 0; lane < 32; ++lane) for (u32 row = 0; row < 2; ++row) {
+                for (u32 col = 0; col < 2; ++col) {
+                    float sum = static_cast<float>(DecodeTestHalf(static_cast<u16>(c[row][lane] >> (col * 16))));
+                    for (u32 k = 0; k < inst.Flags<u32>(); ++k) {
+                        const u32 av = a[(k / 8) * 2 + row][(lane / 4) * 4 + (k % 8) / 2];
+                        const u32 bv = b[k / 8][(lane % 4) * 8 + (k % 8) / 2 + col * 4];
+                        sum = std::fma(static_cast<float>(DecodeTestHalf(static_cast<u16>(av >> ((k & 1) * 16)))),
+                                       static_cast<float>(DecodeTestHalf(static_cast<u16>(bv >> ((k & 1) * 16)))), sum);
+                        if ((k & 7) == 7) sum = static_cast<float>(DecodeTestHalf(EncodeTestHalf(sum)));
+                    }
+                    out[row][lane] |= u32{EncodeTestHalf(sum)} << (col * 16);
+                }
+            }
+            continue;
+        }
         if (op == IR::Opcode::SubgroupBallot || op == IR::Opcode::VoteAny || op == IR::Opcode::VoteAll) {
             u32 mask = 0;
             for (u32 lane = 0; lane < 32; ++lane)
@@ -288,6 +316,8 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
                 case IR::Opcode::SetPred:
                     if (active & (1U << lane)) predicates[lane][static_cast<u32>(inst.Arg(0).Pred())] = b != 0;
                     break;
+                case IR::Opcode::CompositeExtractU32x2:
+                    result[lane] = vectors.at(inst.Arg(0).Inst()).at(b)[lane]; break;
                 case IR::Opcode::LaneId: result[lane] = lane; break;
                 case IR::Opcode::LoadSharedU32:
                     REQUIRE(shared != nullptr);
@@ -2684,6 +2714,7 @@ TEST_CASE("Native warp uniform transfers use the first selected active lane and 
         case Opcode::IADD_reg: visitor.IADD_reg(word); break;
         case Opcode::LOP_reg: visitor.LOP_reg(word); break;
         case Opcode::FLO_reg: visitor.FLO_reg(word); break;
+        case Opcode::TENSOR_MUL_ADD: visitor.TENSOR_MUL_ADD(word); break;
         case Opcode::SHFL: visitor.SHFL(word); break;
         case Opcode::SEL_reg: visitor.SEL_reg(word); break;
         case Opcode::EXIT: break;
@@ -11880,4 +11911,50 @@ TEST_CASE("Resolution scaling preserves repeated shuffles of shared and independ
     REQUIRE(shuffles == 2);
     REQUIRE(up_scales == 2);
     REQUIRE(marked == (shared ? 1 : 2));
+}
+
+TEST_CASE("Native compact HMMA is bit equal to inline expansion for both depths and accumulators", "[native-shader]") {
+    const u32 depth = GENERATE(8U, 16U);
+    const u32 pattern = GENERATE(0U,1U,2U,3U,4U,5U);
+    const bool zero_c = GENERATE(false, true);
+    const u32 destination = GENERATE(8U, 16U, 24U, 32U); // include aliases with all three inputs
+    const std::array<Native, 2> compact{{{{0x0800723cU | (destination << 16),16,(depth == 16 ? 0x800U : 0U) | (zero_c ? 255U : 24U),0}}, VertexTransform.back()}};
+    auto expanded = compact;
+    expanded[0].words[0] &= ~0x7000U; // P0 true in every lane: select the retained guarded inline lowering
+    const auto lower_compact = Shader::Ampere::LowerToMaxwell(compact);
+    const auto lower_expanded = Shader::Ampere::LowerToMaxwell(expanded);
+    REQUIRE(lower_compact);
+    REQUIRE(lower_expanded);
+    REQUIRE(Shader::Maxwell::Decode(lower_compact.instructions.front()) == Shader::Maxwell::Opcode::TENSOR_MUL_ADD);
+    for (u64 word : lower_expanded.instructions) REQUIRE(Shader::Maxwell::Decode(word) != Shader::Maxwell::Opcode::TENSOR_MUL_ADD);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block compact_block{pool}, inline_block{pool};
+    TranslateScalarNative(compact,compact_block);
+    TranslateScalarNative(expanded,inline_block);
+    std::array<std::array<u32, IR::NUM_REGS>,32> input{};
+    for (u32 lane=0;lane<32;++lane) for (u32 reg=8;reg<26;++reg) {
+        const double low = (int((lane*29+reg*13)%137)-68)*0.00917;
+        const double high = (int((lane*17+reg*19)%149)-74)*0.00731;
+        input[lane][reg] = EncodeTestHalf(low) | (u32{EncodeTestHalf(high)}<<16);
+    }
+    if(pattern) for(u32 lane=0;lane<32;++lane) {
+        const auto pack=[](float x,float y){return u32{EncodeTestHalf(x)}|(u32{EncodeTestHalf(y)}<<16);};
+        const auto a=[&](u32 k)->float {return pattern==1?static_cast<float>(DecodeTestHalf(u16(1+(lane+k)%7))):
+            pattern==2?INFINITY:pattern==3?static_cast<float>(DecodeTestHalf(0x7e01)):pattern==4?65504.f:
+            k==0?65504.f:k==1?1.f:k==2?-65504.f:k==3?1.f:0.f;};
+        const auto b=[&](u32 k)->float {return pattern==5?((k==0||k==2)?65504.f:(k==1||k==3)?1.f:0.f):pattern==4?2.f:1.f;};
+        for(u32 f=0;f<4;++f) {const u32 k=(lane%4)*2+(f/2)*8;input[lane][8+f]=pack(a(k),a(k+1));}
+        for(u32 f=0;f<2;++f) {const u32 k=(lane%4)*2+f*8;input[lane][16+f]=pack(b(k),b(k+1));input[lane][24+f]=0;}
+    }
+    auto c=input,e=input;
+    std::array<std::array<bool,7>,32> cp{},ep{};
+    for (auto& lane:cp) lane[0]=true;
+    ep=cp;
+    ExecuteNativeWarp(compact_block,0xffffffff,c,cp);
+    ExecuteNativeWarp(inline_block,0xffffffff,e,ep);
+    for (u32 lane=0;lane<32;++lane) for (u32 reg=0;reg<240;++reg) {
+        REQUIRE(c[lane][reg]==e[lane][reg]);
+        if (reg!=destination && reg!=destination+1) REQUIRE(c[lane][reg]==input[lane][reg]);
+    }
+    REQUIRE(cp==ep);
 }

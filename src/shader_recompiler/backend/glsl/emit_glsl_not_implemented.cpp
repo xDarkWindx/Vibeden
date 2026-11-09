@@ -97,4 +97,8 @@ void EmitGetInBoundsFromOp(EmitContext& ctx) {
     NotImplemented();
 }
 
+void EmitTensorMulAdd(EmitContext&, IR::Inst&, const IR::Value&, const IR::Value&, const IR::Value&) {
+    throw NotImplementedException("Compact software HMMA is unsupported by this backend");
+}
+
 } // namespace Shader::Backend::GLSL

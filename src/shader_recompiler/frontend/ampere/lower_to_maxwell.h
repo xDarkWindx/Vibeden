@@ -815,10 +815,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 mode = insn.words[2] & ~0xffU;
             const u32 depth = mode == 0 ? 8U : 16U;
             const u32 a_count = depth / 4, b_count = depth / 8;
-            if (native_predicate != 7 || (mode != 0 && mode != 0x800) || (insn.words[1] & ~0xffU) ||
+            if ((mode != 0 && mode != 0x800) || (insn.words[1] & ~0xffU) ||
                 (dest & 1) || dest + 2 > reserved_register || (a & (a_count - 1)) || a + a_count > reserved_register ||
                 (b & (b_count - 1)) || b + b_count > reserved_register || (c != 255 && ((c & 1) || c + 2 > reserved_register)))
                 return fail(index, "native half matrix multiply mode");
+            if (native_predicate == 7) {
+                // Adapted from Eglantine 78743f3: internal pseudo-op, not a Maxwell ISA instruction. One shared
+                // software loop per program avoids expanding every HMMA into hundreds of instructions. A guarded
+                // HMMA retains the inline path: the shared shuffle function requires converged participating lanes.
+                emit(0x5d30000000000000ULL | predicate | dest | (u64{a} << 8) | (u64{b} << 20) |
+                     (u64{c} << 39) | (u64{1} << 48) | (u64{depth == 8} << 49));
+                break;
+            }
             const auto add = [&](u32 target, u32 lhs, u32 rhs) {
                 emit(0x5c10000000000000ULL | predicate | target | (u64{lhs} << 8) | (u64{rhs} << 20));
             };
