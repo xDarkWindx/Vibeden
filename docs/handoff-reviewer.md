@@ -1,57 +1,52 @@
 # Handoff do revisor
 
-Estado atual e ponteiros. O registro de cada revisão (evidências, sondagens, contagens) está em
-`docs/history/reviewer-2026-11.md`; o handoff completo até `dfd0c53` está na seção 22 dele.
-
 ## 0. Cabeçalho
 
-- Papel: revisor. Escrito em 2026-11-09 sobre `dfd0c53`, no enxugamento dos handoffs feito pelo planejador (`AGENTS.md` 10);
-  nenhum parecer mudou. Última rodada: parecer `59de435` sobre `4b927a0`.
+Papel: revisor. Rodada de 2026-11-09 sobre `8afad4f`, parecer `6e437e5`.
+Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
-## 1. Estado
+## 1. Estado e fila aberta
 
-- **Última rodada encerrada sem [B]:** S10-B1/B2/B3 (`native-shader-gaps.md` S10.6), S11 contra `hmma-design.md` (S11.2),
-  G1.1 (`game-notes.md` G1.3).
-- **Fila, sem parecer** (a ordem e o motivo estão em `handoff-planner.md` 4):
-  1. S6 `bffb524` (S6.1);
-  2. `b7453ec`, mecânica do planejador;
-  3. delta 7.5.11, antes de o 7.5.7 + 7.5.9 ir ao codador;
-  4. S7-B1: resposta do planejador em `ocarina-plan.md` O0.13.11.
-- **[D] que continuam valendo:** gather passa offsets de 8 bits ao extrator comum de 6 (domínio sem prova); 79 de 85 aceitos
-  não prova valor; medida integral de `c2f00`/`dda00` e custo do S11 pendentes; `Workgroup` na interface SPIR-V 1.3 e o anchor
-  `gather-half-order-swapped` aguardam decisão do planejador.
+- **S12-B1**, `native-shader-gaps.md` S12.2: CSMTEST com guarda alias da primeira saída
+  pode deixar a segunda saída viva, contrariando até a concessão falso. Voltar só esse delta
+  e o que tocar; LDC.IS/TEX.B DC não precisam voltar sem alteração nova.
+- **7.5-B1 continua**, `gpu-contract-inventory.md` 7.5.12: marca IsRewritten não serializa
+  callback e publicação cedo. Fechar check/write entre GPUFencingThread e produtor;
+  o cenário de R1 já decidido antes de R2 escrever deve preservar R2. B2 atendido no desenho.
+  **Não liberar 7.5.7 + 7.5.9 + 7.5.11 ao codador ainda.** Não reabrir o restante do mecanismo.
+- **MSVC-B1**, `tools/msvc-check/README.md` Review: falha de driver/sinal sem diagnóstico
+  reconhecido vira checked sem achados; deletion-only pode ser checked sem compilação.
+  Retorno só do classificador/cobertura e dos consumidores tocados. Não tomar zero achados
+  ou not checked como aprovação de build. Mapa de avisos continua aproximação.
+- Gates de Windows/custo pendentes dos itens anteriores permanecem nos respectivos docs;
+  não repetir testes já relatados. [k1-kernel] é opt-in e ainda não foi executado.
 
-## 2. Pareceres vigentes por item
+## 2. Pareceres para consultar quando o item voltar
 
-Ler só quando o item voltar como delta ou como base de outro; não reabrir por hábito.
-
-| Item | Parecer |
+| Item | Doc e seção |
 | --- | --- |
-| S10, S11 | `native-shader-gaps.md` S10.1.1, S10.4, S10.6, S11.2 |
-| S1 | S1.5 |
-| S3, S4, S5, O1c, S9, O1g, S7 | `history/review-queue-2026-11-08.md` (S9 e O1g: 6 e 7; S7-B1: 7) |
-| 7.9 | `gpu-contract-inventory.md` 7.9.1, 7.9.4, 7.9.7 |
-| 7.5 | 7.5.10 |
-| 7.8, 7.7 | 7.8.4; 7.7.7 |
-| K1 | `ocarina-plan.md` O1.4 |
-| A3/A4 | `gpu-produced-data-plan.md` 13.20 (deixas de 13.18) |
-| L4 | `l4-policy-design.md` 5.16 a 5.20 |
-| T4.3, T4.2 | `t4-coherence-fix-plan.md` 11.7 (desenho 11.5.11); 10.7 e 10.9 (desenho 10.5.13) |
-| T1/G3 | `e574c9e` |
-| Renome, CI Linux | `history/reviewer-2026-11.md` 1 e 10 |
+| S6 | native-shader-gaps.md S6.2 |
+| S12 | native-shader-gaps.md S12.2 |
+| K1/O1.5 | ocarina-plan.md O1.4/O1.7 |
+| S7, retirada de evidência | parecer após O0.13.11; sonda não autorizada para uso sem reparo |
+| Mecânicas b7453ec/eb1ebc0/964c661 | env-switches.md, parecer do lote sobre 8afad4f |
+| S10/S11 | native-shader-gaps.md S10.6/S11.2 |
+| G1 cleanup | game-notes.md G1.3 |
+| 7.9 | gpu-contract-inventory.md 7.9.7 |
+| 7.5 | gpu-contract-inventory.md 7.5.10/7.5.12 |
+| A3/A4 | gpu-produced-data-plan.md 13.20 |
+| L4 | l4-policy-design.md 5.16–5.20 |
+| T4 | t4-coherence-fix-plan.md 10.7/10.9/11.7 |
 
-Documentos do revisor em vigor: `implementation-plan-audit.md` (A1–A7 e a tabela de critérios),
-`ocarina-lichii-adaptation-study.md`.
+Pareceres anteriores completos e handoff arquivado: history/reviewer-2026-11.md.
+Não reabrir itens encerrados por associação a um lote novo.
 
-## 3. Decisões que valem para as próximas revisões
+## 3. Deixas e regras vigentes
 
-- `AGENTS.md` 2, revisto em 2026-11-09: todo desenho e todo código passam por uma revisão; não repetir teste já rodado e
-  relatado; testar a fundo e investigar fora do diff quando algo não cheirar bem; ambiente local livre, sem commitar código.
-- `Composite`/scheduler: dono em aberto; H2a na mesma submissão continua hipótese. Qualquer mudança no dono do scheduler passa
-  por esse item antes.
-- Exigir receitas de emissão usadas na produção, oráculos independentes e autotestes das dependências; a gravação Vulkan real
-  continua com limite de leitura e build declarado.
-- Uma rodada por braço é triagem; aceite pede repetição alternada quando o resultado decide algo.
-- O legado é referência diferencial, não prova de correção; capturas que mudam sincronização têm classe de contrato.
-- `OnCPUWrite` também muda rastreio; bitmap não retira sozinho seu lock. Os 80% antigos de macro no ring incluem draws; não
-  estimar ganho de HLE por esse total (`architecture-plan.md` 5.2.2).
+- Gather: largura de offsets e anchor gather-half-order-swapped continuam deixas do planejador.
+- S11: medidas integrais c2f00/dda00, custo, cache e driver permanecem nos gates S11.2;
+  Workgroup na interface SPIR-V 1.3 é achado preexistente para pedido próprio.
+- AGENTS 2: todos os [B] da peça juntos; retorno só [B] e o delta tocado. Crítico fora do
+  diff tem tratamento pela consequência; não commitar código de investigação.
+- AGENTS 10: contagens num lugar só, handoff não é diário; itens encerrados saem da fila.
+- Composite/scheduler: dono continua aberto, não inferir sincronização de uma submissão.
