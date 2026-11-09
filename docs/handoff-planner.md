@@ -46,7 +46,8 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: lote Windows · `dev` · espera: rodada.
-- Para o revisor: correção de build `2a836bf` (V1.3) e as duas reorganizações de docs de 2026-11-09 (`46d57e9` e este commit,
+- Para o revisor: mecânica do planejador (as duas chaves de experimento em `kObservedNames`, este commit);
+  correção de build `2a836bf` (V1.3) e as duas reorganizações de docs de 2026-11-09 (`46d57e9` e este commit,
   só documentos; mudam regras do `AGENTS.md` 10 e o `handoff-template.md`) · espera: parecer no próximo lote.
 
 ## 5. Decisões vigentes
@@ -83,7 +84,6 @@ item sai daqui no mesmo commit.
 | Leituras de memória não mapeada ("Unmapped Device ReadBlock") no FE e no Bananza | preexistente | zips `...232922`, `...235302` |
 | O log descarta o que chega antes de `Log::Initialize` | localizada | `history/coder-2026-11.md` 9.3 |
 | Custo do escritor a 4 B; G residual abaixo de 4 B | medição; declarado | `t4-coherence-fix-plan.md` 4.1 |
-| `EDEN_NX2_AV1_DECODER` e `EDEN_QUERY_SEGMENT_VALUES` fora de `kObservedNames` | mecânica; decidir antes dos A/B do O1g e do 7.5 | `env-switches.md`, topo |
 | Comentários do código citam seções que foram para `history/` (`native-shader-gaps.md` S1, S1.3, S4, S7.1) | mecânica, baixa; o doc aponta o registro | `AGENTS.md` 10 |
 | `tools/qmd-harness` sem `run.sh` nem README | mecânica, baixa | `AGENTS.md` 6 |
 | G4 `[udp-local]`; `svc_generator.py` fora de sincronia; renome (instalação nova e portátil) | baixa | `test-suite-health.md` T1.7; `ocarina-plan.md` O1.2 |

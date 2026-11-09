@@ -6,11 +6,11 @@ diagnóstico da fase de bring-up foi removido (capturas, traces, profilers, expe
 citam essas variáveis estão em `docs/history/`.
 
 **O que o log mostra de cada uma.** As duas políticas da L4 saem na linha `[Policy] effective`. A linha `[Policy] observed`
-mostra o valor cru, sem interpretar, só das doze chaves de `kObservedNames` (`core/policy_registry.h`): `EDEN_GPU_SPLIT`,
+mostra o valor cru, sem interpretar, só das catorze chaves de `kObservedNames` (`core/policy_registry.h`): `EDEN_GPU_SPLIT`,
 `EDEN_GPU_HIGH_PARTS`, `EDEN_NX2_MACRO_REFRESH`, `EDEN_FLUSH_DRAWS`, `EDEN_MME_JIT`, `EDEN_NATIVE_FRONTEND`,
-`EDEN_INLINE_DEFER`, `EDEN_NX2_RESETFIX`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW`, `EDEN_NO_HEAP_REUSE`, `EDEN_TEXTURE_TABLE_STATS` e a
-removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_NX2_AV1_DECODER` e `EDEN_QUERY_SEGMENT_VALUES` (cada uma loga a
-própria configuração efetiva quando o caminho roda), `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
+`EDEN_INLINE_DEFER`, `EDEN_NX2_RESETFIX`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW`, `EDEN_NO_HEAP_REUSE`, `EDEN_TEXTURE_TABLE_STATS`,
+`EDEN_NX2_AV1_DECODER`, `EDEN_QUERY_SEGMENT_VALUES` (as duas também logam a própria configuração efetiva quando o caminho roda) e a
+removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
 `EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil.
 
 ### Políticas (L4, onda 1)

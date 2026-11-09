@@ -107,7 +107,7 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return snapshot;
 }
 
-inline constexpr std::array<std::string_view, 12> kObservedNames{{
+inline constexpr std::array<std::string_view, 14> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
@@ -120,6 +120,10 @@ inline constexpr std::array<std::string_view, 12> kObservedNames{{
     "EDEN_NO_HEAP_REUSE",
     "EDEN_CPU_WRITE_PAGES",
     "EDEN_TEXTURE_TABLE_STATS",
+    // Their own effective line appears only when the path runs; listing them here puts the raw
+    // value in the start-of-game line too, so every A/B log says which arm it was.
+    "EDEN_NX2_AV1_DECODER",
+    "EDEN_QUERY_SEGMENT_VALUES",
 }};
 using Observed = std::vector<std::pair<std::string, std::string>>;
 
