@@ -1594,7 +1594,7 @@ TEST_CASE("Native texture gathers preserve coordinates component and split resul
     REQUIRE(writes == std::vector<u32>{4, 5, 6, 7});
     REQUIRE(channels == std::vector<u32>{0, 1, 2, 3});
     auto invalid = input;
-    invalid[0].words[2] |= 1U << 12;
+    invalid[0].words[2] |= 1U << 16; // bit 80 stays unsupported (bit 76, a texel offset word, is a gather form since S10.2)
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
 }
 
@@ -9711,7 +9711,7 @@ TEST_CASE("Native partial gathers respect the extended uniform shadow boundary",
         case 1: invalid[1].words[1] = (invalid[1].words[1] & ~0xffU) | 182U; break;
         case 2: invalid[1].words[0] = (invalid[1].words[0] & ~0x00ff0000U) | (182U << 16); break;
         case 3: invalid[1].words[2] = 0x001e07b6; break;
-        case 4: invalid[1].words[2] |= 0x4000; break; // Depth mode remains unsupported.
+        case 4: invalid[1].words[2] |= 0x10000; break; // Bit 80 remains unsupported (the depth form, bit 78, is lowered since S10.2).
         }
         REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
     }
@@ -11232,5 +11232,103 @@ TEST_CASE("Native texel fetch with texel offsets refuses what TLDS cannot encode
     const u32 bad = GENERATE(0U, 1U, 2U);
     // 0: odd coordinate register; 1: no offset register (RZ is not an offset source); 2: 1D texture with offsets.
     const std::array<Native, 2> input{{{{bad == 0 ? 0x05047b66U : 0x04047b66U, bad == 1 ? 0x300000ffU : bad == 2 ? 0x10000c02U : 0x30000c02U, 0x049e18ffU, 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
+
+// Follows the first argument of a single-input IR chain (bit casts, conversions) down to the register read, if any.
+static const IR::Inst* RegisterRead(IR::Value value) {
+    for (u32 depth = 0; depth < 6 && !value.IsImmediate(); ++depth) {
+        const IR::Inst* inst = value.InstRecursive();
+        if (inst->GetOpcode() == IR::Opcode::GetRegister) return inst;
+        if (inst->NumArgs() == 0) return nullptr;
+        value = inst->Arg(0);
+    }
+    return nullptr;
+}
+
+
+TEST_CASE("Native gather with a depth reference keeps coordinates reference component and split results", "[native-shader]") {
+    // Real word 180c7b63 30800e1c 001e4f0e (Ocarina 11496d8200@1650): coordinates R24/R25, reference R28, split R12/R13 + R14/R15.
+    const u32 component = GENERATE(0U, 3U);
+    const u32 reference = GENERATE(28U, 40U);
+    const std::array<Native, 2> input{{{{0x180c7b63, 0x30800e00U | reference, 0x001e4f0eU | (component << 23), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    u32 gathers{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BoundImageGatherDref) {
+            ++gathers;
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().type.Value() == Shader::TextureType::Color2D);
+            REQUIRE(inst.Flags<IR::TextureInstInfo>().gather_component.Value() == component);
+            const IR::Inst* value = RegisterRead(inst.Arg(4));
+            REQUIRE(value != nullptr);
+            REQUIRE(value->Arg(0).Reg() == IR::Reg{246});
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    }
+    REQUIRE(gathers == 1);
+    REQUIRE(copies == std::vector<std::pair<u32, u32>>{{250, 24}, {251, 25}, {246, reference}, {12, 250}, {13, 251}, {14, 252}, {15, 253}});
+}
+
+TEST_CASE("Native gather with per-pixel offsets and half results packs pairs in the destinations", "[native-shader]") {
+    // Real word 0a0c7b63 30003000 001eaf0d (Ocarina 1148dd5300@340): offsets R0/R1, results packed into R12 and R13.
+    const u32 offsets = GENERATE(0U, 6U);
+    const std::array<Native, 2> input{{{{0x0a0c7b63, 0x30003000U | offsets, 0x001eaf0dU, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    // Each pair is two F2F (first value to R246, second to R247) and one ISCADD with the second value in the high half.
+    std::vector<std::pair<u32, u32>> narrowing;
+    std::vector<std::array<u32, 4>> packs;
+    for (const u64 word : lowered.instructions) {
+        if ((word >> 48) == 0x5ca8) narrowing.emplace_back(word & 0xff, (word >> 20) & 0xff);
+        if ((word >> 48) == 0x5c18 && (word & 0xff) != 250) packs.push_back({static_cast<u32>(word & 0xff), static_cast<u32>((word >> 8) & 0xff), static_cast<u32>((word >> 20) & 0xff), static_cast<u32>((word >> 39) & 0x1f)});
+    }
+    REQUIRE(narrowing == std::vector<std::pair<u32, u32>>{{246, 250}, {247, 251}, {246, 252}, {247, 253}});
+    REQUIRE(packs == std::vector<std::array<u32, 4>>{{12, 247, 246, 16}, {13, 247, 246, 16}});
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    std::vector<std::pair<u32, u32>> copies;
+    std::vector<u32> writes;
+    u32 gathers{};
+    std::set<u32> narrowed;
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::BoundImageGather) {
+            ++gathers;
+            REQUIRE(inst.Arg(2).Inst() != nullptr); // first per-pixel offset
+            REQUIRE(inst.Arg(3).Inst() != nullptr); // second per-pixel offset
+        }
+        if (inst.GetOpcode() == IR::Opcode::ConvertF16F32) {
+            const IR::Inst* value = RegisterRead(inst.Arg(0));
+            if (value) narrowed.insert(static_cast<u32>(value->Arg(0).Reg()));
+        }
+        if (inst.GetOpcode() == IR::Opcode::SetRegister) writes.push_back(static_cast<u32>(inst.Arg(0).Reg()));
+        if (inst.GetOpcode() == IR::Opcode::SetRegister && inst.Arg(1).Inst()->GetOpcode() == IR::Opcode::GetRegister)
+            copies.emplace_back(static_cast<u32>(inst.Arg(0).Reg()), static_cast<u32>(inst.Arg(1).Inst()->Arg(0).Reg()));
+    }
+    REQUIRE(gathers == 1);
+    REQUIRE(narrowed == std::set<u32>{250, 251, 252, 253}); // each component narrowed from the scratch results
+    REQUIRE(copies.size() >= 4);
+    REQUIRE(copies[0] == std::pair<u32, u32>{250, 10});
+    REQUIRE(copies[1] == std::pair<u32, u32>{251, 11});
+    REQUIRE(copies[2] == std::pair<u32, u32>{246, offsets});
+    REQUIRE(copies[3] == std::pair<u32, u32>{247, offsets + 1});
+    REQUIRE(std::count(writes.begin(), writes.end(), 12U) == 1);
+    REQUIRE(std::count(writes.begin(), writes.end(), 13U) == 1);
+}
+
+TEST_CASE("Native gather with offsets or half results refuses what TLD4 cannot encode", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U, 3U);
+    // 0: offset mode 3; 1: offsets without a source register; 2: half results into one register but four components;
+    // 3: half results of a 2D array.
+    std::array<Native, 2> input{{{{0x0a0c7b63, 0x30003000, 0x001eaf0dU, 0}}, VertexTransform.back()}};
+    if (bad == 0) input[0].words[2] = 0x001e3f0dU;
+    if (bad == 1) input[0].words[1] = 0x300030ffU;
+    if (bad == 2) input[0].words[2] = 0x001e8fffU;
+    if (bad == 3) input[0].words[1] = 0xb0003000U;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }

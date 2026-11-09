@@ -2094,6 +2094,61 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                          250 + component);
                 break;
             }
+            if (insn.Bits(76, 4) && !insn.Bits(80, 1)) {
+                // Gather with texel offsets (bits 76-77: 1 one packed offset word, 2 per-pixel offsets in two words),
+                // a depth reference (bit 78) or half results (bit 79), 2D or 2D array. Ra holds the coordinates
+                // (the array index first); with offsets or a reference Rb holds those after them, otherwise the
+                // coordinate list splits evenly across Ra and Rb. Maxwell TLD4 takes the same lists.
+                const bool array_gather = insn.Bits(61, 3) == 5;
+                const u32 offset_mode = insn.Bits(76, 2);
+                const bool depth = insn.Bits(78, 1) != 0, half_results = insn.Bits(79, 1) != 0;
+                const u32 coordinates = array_gather ? 3U : 2U;
+                const u32 meta = (offset_mode == 1 ? 1U : offset_mode == 2 ? 2U : 0U) + (depth ? 1U : 0U);
+                const u32 in_a = meta ? coordinates : (coordinates + 1) / 2;
+                const u32 in_b = meta ? meta : coordinates - in_a;
+                const u32 source_a = insn.Bits(24, 8), source_b = insn.Bits(32, 8);
+                // R246..R253 are lowering scratch: every register this form names has to sit below them.
+                const u32 scratch = 246;
+                if ((insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 || (half_results && array_gather) ||
+                    insn.Bits(59, 1) || !insn.Bits(60, 1) || insn.Bits(81, 3) != 7 || insn.Bits(89, 1) ||
+                    insn.Bits(91, 1) || !mask || binding >= 18 || offset > 0x1fff ||
+                    (offset_mode && source_b == 255) ||
+                    (source_a != 255 && source_a + in_a > std::min(scratch, reserved_register)) ||
+                    (source_b != 255 && source_b + in_b > std::min(scratch, reserved_register)) ||
+                    (dest != 255 && dest + count > scratch) || (second != 255 && second + (count > 2 ? count - 2 : 0) > scratch) ||
+                    (half_results && (dest == 255 || (second == 255 && count > 2))))
+                    return fail(index, "native texture gather mode");
+                if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding)
+                    return fail(index, "native texture descriptor buffer conflict");
+                result.required_texture_buffer = binding;
+                const auto element = [](u32 base, u32 delta) { return base == 255 ? 255U : base + delta; };
+                const auto copy = [&](u32 target, u32 source) {
+                    emit(0x5c98000000000000ULL | predicate | target | (u64{15} << 39) | (u64{source} << 20));
+                };
+                for (u32 i = 0; i < coordinates; ++i)
+                    copy(250 + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));
+                for (u32 i = 0; i < meta; ++i) copy(246 + i, element(source_b, i));
+                emit(0xc800000000000000ULL | predicate | 250 | (u64{250} << 8) |
+                     (u64{meta ? 246U : 255U} << 20) | (u64{array_gather ? 3U : 2U} << 28) | (u64{mask} << 31) |
+                     (u64{offset} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51) |
+                     (u64{offset_mode} << 54) | (u64{insn.Bits(87, 2)} << 56));
+                if (half_results) {
+                    // Pairs of components as halves, the second value in the high half (F2F twice, then ISCADD).
+                    const auto pack = [&](u32 target, u32 low, u32 high) {
+                        emit(0x5ca8000000000000ULL | predicate | 246 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
+                        emit(0x5ca8000000000000ULL | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
+                        emit(0x5c18000000000000ULL | predicate | target | (u64{247} << 8) | (u64{246} << 20) | (u64{16} << 39));
+                    };
+                    pack(dest, 250, count > 1 ? 251U : 255U);
+                    if (count > 2) pack(second, 252, count > 3 ? 253U : 255U);
+                    break;
+                }
+                for (u32 component = 0; component < count; ++component) {
+                    const u32 target = (second == 255 || component < 2) ? element(dest, component) : second + component - 2;
+                    if (target != 255) copy(target, 250 + component);
+                }
+                break;
+            }
             if (insn.Bits(59, 1) || !insn.Bits(60, 1) || insn.Bits(61, 3) != 1 ||
                 !mask || insn.Bits(76, 5) || insn.Bits(81, 3) != 7 ||
                 insn.Bits(89, 1) || insn.Bits(91, 1) || binding >= 18 || offset > 0x1fff ||

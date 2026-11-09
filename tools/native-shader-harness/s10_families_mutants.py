@@ -55,6 +55,18 @@ FAMILIES = {
    'tld-offset-odd-pair-accepted': ('(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||', '(offsets && (dimension != 1 || source_a >= 254 || source_b == 255)) ||'),
    'tld-offset-rz-accepted': ('(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||', '(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254)) ||'),
  }}),
+ 'gather-general': ('Native gather*,Native texture gathers*', {L: {
+   'gather-depth-flag-dropped': ('(u64{offset} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51) |\n                     (u64{offset_mode} << 54)', '(u64{offset} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{7} << 51) |\n                     (u64{offset_mode} << 54)'),
+   'gather-offset-mode-dropped': ('(u64{offset_mode} << 54) | (u64{insn.Bits(87, 2)} << 56));\n                if (half_results)', '(u64{insn.Bits(87, 2)} << 56));\n                if (half_results)'),
+   'gather-meta-source-lost': ('for (u32 i = 0; i < meta; ++i) copy(246 + i, element(source_b, i));', 'for (u32 i = 1; i < meta; ++i) copy(246 + i, element(source_b, i));'),
+   'gather-coordinate-split-swapped': ('copy(250 + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));', 'copy(250 + i, i < in_a ? element(source_b, i) : element(source_a, i - in_a));'),
+   'gather-half-order-swapped': ('pack(dest, 250, count > 1 ? 251U : 255U);', 'pack(dest, count > 1 ? 251U : 255U, 250);'),
+   'gather-half-second-pair-lost': ('if (count > 2) pack(second, 252, count > 3 ? 253U : 255U);', ''),
+   'gather-half-array-accepted': ('(half_results && array_gather) ||', ''),
+   'gather-offset-mode-3-accepted': ('(insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 ||', '(insn.Bits(61, 3) != 1 && !array_gather) ||'),
+   'gather-offset-source-rz-accepted': ('(offset_mode && source_b == 255) ||\n                    (source_a != 255 && source_a + in_a', '(source_a != 255 && source_a + in_a'),
+   'gather-half-single-dest-accepted': ('(half_results && (dest == 255 || (second == 255 && count > 2))))', '(half_results && (dest == 255)))'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
