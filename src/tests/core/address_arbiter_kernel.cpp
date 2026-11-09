@@ -35,8 +35,11 @@ TEST_CASE("K1 kernel waits preserve timeout signal and termination", "[.][k1-ker
         auto& process = GetCurrentProcess(kernel);
         auto& table = process.GetPageTable().GetImpl();
         table.Resize(32, 12);
-        table.entries[1].Store(false, Common::PageType::Memory, 0,
-                              reinterpret_cast<uintptr_t>(backing.data()) - 0x1000);
+        // operator[] of the sparse table is const-only; production commits the region and writes through
+        // GetUnchecked (core/memory.cpp ProtectRegion/WalkBlock).
+        table.entries.CommitRegion(1, 2);
+        table.entries.GetUnchecked(1).Store(false, Common::PageType::Memory, 0,
+                                            reinterpret_cast<uintptr_t>(backing.data()) - 0x1000);
         process.GetMemory().SetCurrentPageTable(process);
         const u64 word = 0x1234567800000001ULL;
         std::memcpy(backing.data(), &word, sizeof(word));
@@ -89,7 +92,7 @@ TEST_CASE("K1 kernel waits preserve timeout signal and termination", "[.][k1-ker
             queued.push_back(observed);
             results.push_back(result);
         }
-        table.entries[1].Store(false, Common::PageType::Unmapped, 0, 0);
+        table.entries.GetUnchecked(1).Store(false, Common::PageType::Unmapped, 0, 0);
     });
     process_thread.join();
     kernel.Shutdown();
