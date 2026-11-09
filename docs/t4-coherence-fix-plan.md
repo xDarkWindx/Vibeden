@@ -1724,7 +1724,7 @@ temporariamente de **Sonnet 5.5 medium para high** nesta implementação. O dese
 há integração do gate com o cmdbuf real do worker, capturas/lifetime, associação de tick e testes/mutações que
 precisam distinguir mecanismos independentes. São riscos concretos de erro silencioso; a sugestão não decorre
 apenas da classe "contrato". **Alternativa de cota:** GPT-6.1 Sol high em velocidade Standard, conforme a pesquisa
-guardada em `model-selection.md`. **Escalar:** se uma contradição exigir alterar o desenho ou persistir falha
+guardada em `history/model-selection.md`. **Escalar:** se uma contradição exigir alterar o desenho ou persistir falha
 sem causa, voltar ao planejador/revisor; Opus 5.5 high pode apoiar essa investigação. Isso não atribui os erros
 anteriores a medium, não impõe troca e não altera o aceite; o usuário continua escolhendo. Sonnet medium
 permanece como seu padrão para outras implementações mais diretas.

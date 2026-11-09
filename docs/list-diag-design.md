@@ -5,7 +5,7 @@
 - uma sessão por partida, com o trabalho vinculado à sessão em que começou;
 - um anúncio só, emitido em `GPU::Start`, com nível (Error para configuração inválida, que desliga tudo);
 - a configuração como instantâneo por sessão.
-Validada no Windows (lote 2, `handoff-planner.md` 3), e o fluxo do `blkcmp` extraído (12.5) também (build `dbf5895`,
+Validada no Windows (lote 2; registro em `history/planner-2026-11.md`), e o fluxo do `blkcmp` extraído (12.5) também (build `dbf5895`,
 `history/planner-2026-11.md` 4). Partes não implementadas:
 T3b (`list`) e T3c (produtores estrangeiros). Resultados das rodadas: 8.4 a 8.7; o grão de 4 B não deixou faixa em
 risco no `blkcmp` (`history/planner-2026-11.md` 4.1). As seções 1 a 11 são o desenho e a história do T3; a 12 é o

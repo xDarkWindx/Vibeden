@@ -5,7 +5,28 @@ Uma rejeição de compute pula o dispatch inteiro (`kepler_compute.cpp:192,320`)
 imagem. Entra aqui cada padrão novo achado no log, com jogo, cena aproximada, palavras da instrução e contagem.
 Correção sempre como regra geral da codificação, com caso em `src/tests/video_core/native_shader.cpp`, nunca por jogo.
 
-## S1. `RED` (0x98e) com ponteiro uniforme e tipo diferente de U32 (implementado em `4eb543a`; falta `tests.exe` e o FE)
+## Estado por item
+
+Este quadro é o estado atual; os títulos e o texto das seções guardam o que valia na data de cada uma. As seções de um item ficam
+juntas, na ordem em que foram escritas. O que falta rodar no Windows está em `handoff-planner.md` 3, e os pareceres do lote 1
+(S3, S5, S9) em `history/reviewer-2026-11.md`.
+
+| Item | O quê | Estado | Seções |
+| --- | --- | --- | --- |
+| S1 | `RED` com ponteiro uniforme e tipo diferente de U32 | encerrado: aprovado e validado no Windows (`tests.exe "[red-type]"`, FE sem a rejeição; efeito visual não comparado) | S1.1 a S1.5 |
+| S2 | `INC`/`DEC` de `RED`/`ATOM` viram leitura no recompilador Maxwell | **aberto**, prioridade baixa; pedido localizado pronto, sem dono | S2.1, S2.2 |
+| S3 | forma uniforme `0x8a5` | aprovado (lote 1); falta o Windows | S3.1, S3.2 |
+| S4 | rejeição repetida a cada dispatch | **retirado**: a rejeição já era memoizada; os contadores ficaram | S4.1, S4.2 |
+| S5 | paridade das formas uniformes e da reserva com o Eglantine | aprovado (lote 1); falta o Windows | S5.1, S5.2; regressão e conserto em `ocarina-plan.md` O0.7 |
+| S6 | `IADD3` com imediato sem cópia de sombra | aprovado; falta o Windows | S6.1, S6.2 |
+| S7 | os três programas de vídeo do Ocarina | investigação encerrada: a causa da metade preta é o teto de 8 MiB do binding (`ocarina-plan.md` O0.13.10, `gpu-contract-inventory.md` 7.9); grau do S7.1 corrigido em O0.13.11; a sonda `tools/native-s7-probe` não vale como evidência sem reparo | S7, S7.1 |
+| S8 | medida de paridade com o Eglantine e o Fritchii | referência; originou S9 e S10 | S8, S8.1 |
+| S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | aprovado (S9-B1 fechado no delta); falta o Windows | S9.1, S9.2 |
+| S10 | famílias da cena 3D do Ocarina | aprovado (S10.6); falta o Windows; [D] do anchor `gather-half-order-swapped` com o planejador | S10.1 a S10.6 |
+| S11 | HMMA compacto (`hmma-design.md`) | aprovado (S11.2); faltam o Windows e o A/B; a queda do driver no Ocarina **não** vinha deste compute (O0.17.1) | S11.1, S11.2 |
+| S12 | formas novas dos jogos de 2026-11-09 | aprovado (S12.5), com a concessão do `CSMTEST` declarada; falta o Windows; ficam de fora a barreira `0x942` e o ISBERD de task/mesh | S12.1 a S12.5 |
+
+## S1. `RED` (0x98e) com ponteiro uniforme e tipo diferente de U32
 
 - **Achado (verificado no log, 2026-11-08):** FE, build `738c32d`, zip `vibeden-logs-20261107-235302`, aos 68,9–70,0 s:
   `Native compute shader rejected: Native shader at 0x19a2865000, instruction 0x80: native global reduction mode
@@ -79,14 +100,6 @@ independentes para a codificação, com o limite SM89/NAK declarado. Não repeti
 e U64 por uma simples leitura (`AtomOpNotApplicable`, `atomic_operations_global_memory.cpp:115-121`, usado em `:184`),
 embora o IR tenha `GlobalAtomicInc/Dec` (`ir_emitter.h:281-282`). O tradutor nativo já aceitava `RED.INC/DEC` U32
 (`[merge-red-ops]`); com o S1 aceita também S32. O resultado é um atômico descartado em silêncio (AGENTS 5.1).
-
-## S2. `RED`/`ATOM` `INC`/`DEC` inteiros viram leitura no recompilador Maxwell (aberto)
-
-- **Fato (verificado por leitura):** ver S1.2. Vale para qualquer shader Maxwell que use `INC`/`DEC`, não só os nativos.
-  Nenhum log mostrou ainda um shader com `RED.INC/DEC` (não há contador).
-- **Decisão pendente (planejador, antes de pedir):** implementar `INC`/`DEC` com o IR existente, conferindo a semântica
-  de volta ao zero do hardware contra o backend SPIR-V; ou rejeitar de forma explícita no tradutor nativo e contar
-  no recompilador. Até lá, prioridade baixa: sem evidência de uso.
 
 ### S1.3 Revisão localizada (revisor, 2026-11-08, árvore `c21c7bb`)
 
@@ -175,7 +188,7 @@ mutantes/sanitizers ou rodadas, pois não surgiu suspeita concreta. `git diff --
 cena da rejeição F32. Nenhum jogo/MSVC/A/B nesta revisão; não há novo pedido de jogo por esse delta
 isolado nem requisito de concluir S2 para aceitar a guarda.
 
-### S1.5 Validação no Windows (usuário roda, planejador analisa; 2026-11-08)
+### S1.5 (segunda) Validação no Windows (usuário roda, planejador analisa; 2026-11-08)
 
 Build `9ca9341` (inclui `29f34a6`); zip `vibeden-logs-20261108-003452`. MSVC `tests.exe "[red-type]"`: 3 casos / 61
 asserções passam. FE, 200 s andando a partir do save, estatística ligada: **0** `native global reduction mode`,
@@ -183,6 +196,14 @@ asserções passam. FE, 200 s andando a partir do save, estatística ligada: **0
 relatórios de `Work outcomes`. **Limite:** o log não identifica o shader `0x19a2865000` traduzido; é ausência da
 rejeição na sessão (que passou do ponto dos ~69 s da rodada anterior), não confirmação de que esse shader rodou nem
 de que o efeito ficou correto. Efeito visual não comparado.
+
+## S2. `RED`/`ATOM` `INC`/`DEC` inteiros viram leitura no recompilador Maxwell
+
+- **Fato (verificado por leitura):** ver S1.2. Vale para qualquer shader Maxwell que use `INC`/`DEC`, não só os nativos.
+  Nenhum log mostrou ainda um shader com `RED.INC/DEC` (não há contador).
+- **Decisão pendente (planejador, antes de pedir):** implementar `INC`/`DEC` com o IR existente, conferindo a semântica
+  de volta ao zero do hardware contra o backend SPIR-V; ou rejeitar de forma explícita no tradutor nativo e contar
+  no recompilador. Até lá, prioridade baixa: sem evidência de uso.
 
 ### S2.1 Leitura para a decisão (planejador, 2026-11-08, só leitura)
 
@@ -206,7 +227,7 @@ mudar. Testes no `ir_suite` (IR com `GlobalAtomicInc32`/`Dec32`) e um caso de se
 mutação que volte a trocar por leitura. Windows: `tests.exe` e o FE e o Bananza abrindo (sem A/B: tradução uma vez
 por shader).
 
-## S3. Forma uniforme `0x8a5` (`UIMAD.WIDE.U32` com imediato) rejeitada (aberto, pedido ao codador)
+## S3. Forma uniforme `0x8a5` (`UIMAD.WIDE.U32` com imediato) rejeitada
 
 - **Achado (verificado no log, 2026-11-08):** Ocarina, build `7c6b6b5`, log `eden_log.txt` avulso: `unsupported native
   opcode`, sempre `0x8a5` com o imediato `0x88888889` (constante mágica de divisão por 15), em 7 shaders de compute
@@ -223,17 +244,6 @@ por shader).
   Teste em `native_shader.cpp` com a palavra do log (`060478a5 88888889 0f8e003f 002fc600`), provado no IR (o par alto e
   baixo do produto mais o somando), mais a rejeição que continuar valendo; mutação que troque o mapeamento. Harness:
   `ir_suite.sh` e os mutantes de IR.
-
-## S4. Rejeição de shader nativo repetida a cada dispatch (aberto, pedido ao codador)
-
-- **Achado:** as 26.624 rejeições de S3 são ~500 por segundo do **mesmo** punhado de shaders. Cada uma passa por
-  `rasterizer->DispatchCompute()` até o `Shader::Exception` (`kepler_compute.cpp:319-330`). Hipótese forte para as
-  congeladas periódicas do Ocarina (O0.3): o trabalho de traduzir e rejeitar o shader é refeito a cada dispatch.
-- **Pedido (classe localizada):** confirmar no código onde a exceção nasce (o `compute_cache` em
-  `vk_pipeline_cache.cpp:630-636` guarda a chave antes de criar o pipeline, então a repetição deve vir de antes, por
-  exemplo da montagem do `ShaderInfo`/tradução nativa) e guardar a rejeição por identidade do programa, para que um
-  shader rejeitado não seja traduzido de novo; o dispatch continua pulado e contado (nada em silêncio). Teste do que for
-  puro; Windows: o Ocarina sem S3 aplicado mostraria a diferença, mas basta conferir que as congeladas somem com S3+S4.
 
 ### S3.1 Entrega (codador, 2026-11-08; base `fec2741`, commit `f58d273`)
 
@@ -254,6 +264,40 @@ por shader).
 - **Windows:** o Ocarina deve deixar de logar `unsupported native opcode ... 0x8a5` para os 7 shaders; se aparecer
   outro opcode, é o próximo item. FE e Bananza abrindo (o bloco de reescrita é compartilhado; sem A/B, tradução
   única por shader).
+
+### S3.2 Delta do B1: par UR62:UR63 (codador, 2026-11-08)
+
+Base `d951724`; revisar só o B1 da seção 2 da fila e o que este delta toca. O somando e o destino do `0x8a5`
+passam a mapear ambas as metades a partir do par uniforme original: UR62 é R182, UR63 é RZ. A metade alta do somando
+lê zero; a metade alta do destino é calculada em scratch R240 e descartada (mantendo o cálculo de carry, quando
+pedido). As formas vetoriais conservam o mapeamento consecutivo. Não se ampliou a aceitação de outra forma.
+
+**Valor errado anterior:** `a=0`, UR62=0, R183=`0xdeadbeef`, somando UR62:UR63 e destino UR4:UR5 produziam
+`0xdeadbeef00000000`, em vez de zero. Como destino UR62:UR63, o resultado alto sobrescrevia R183 indevidamente.
+O teste versionado `Native uniform wide immediate pairs map UR63 to zero independently of R183` executa o IR real:
+fontes UR8:UR9/UR62:UR63, destinos UR4:UR5/UR62:UR63, alias, zeros/valores distintos/overflow, R183 contaminado e
+RZ contaminado no avaliador; com e sem spills. Confere valor de ambas as saídas observáveis e fontes preservadas.
+
+**Nuvem:** `ir_suite.sh 'Native uniform wide*'`: **4 casos/3325 asserções**; regressão adjacente uniforme/escalar/
+reserva/gather: **54/20216**; `Native wide*,Native immediate wide*,Native integer multiply*`: **6/549064**;
+puro `native-shader-harness/run.sh`: **3/61**. IR `-O0`, puro `-O1`, mesma configuração local de S5.2.
+Correção/teste `f9c8d98`. `ir_mutants.py uniform-wide-source-high-consecutive uniform-wide-dest-high-consecutive`:
+**2/2** compiladas e derrubadas por asserção, cada uma só pelo caso novo; controle **0/20**, executor **10/10**.
+As mutações restauram separadamente a leitura de R183 como metade alta e a escrita consecutiva no destino.
+
+**Limites:** sem novo sanitizer, suíte inteira, MSVC, jogo ou A/B; custo no tradutor fora da execução por draw.
+Build Windows e `tests.exe "[native-shader]"` pendentes; gates visuais anteriores preservados, sem alegar cura do Ocarina.
+
+## S4. Rejeição de shader nativo repetida a cada dispatch (retirado, S4.2)
+
+- **Achado:** as 26.624 rejeições de S3 são ~500 por segundo do **mesmo** punhado de shaders. Cada uma passa por
+  `rasterizer->DispatchCompute()` até o `Shader::Exception` (`kepler_compute.cpp:319-330`). Hipótese forte para as
+  congeladas periódicas do Ocarina (O0.3): o trabalho de traduzir e rejeitar o shader é refeito a cada dispatch.
+- **Pedido (classe localizada):** confirmar no código onde a exceção nasce (o `compute_cache` em
+  `vk_pipeline_cache.cpp:630-636` guarda a chave antes de criar o pipeline, então a repetição deve vir de antes, por
+  exemplo da montagem do `ShaderInfo`/tradução nativa) e guardar a rejeição por identidade do programa, para que um
+  shader rejeitado não seja traduzido de novo; o dispatch continua pulado e contado (nada em silêncio). Teste do que for
+  puro; Windows: o Ocarina sem S3 aplicado mostraria a diferença, mas basta conferir que as congeladas somem com S3+S4.
 
 ### S4.1 Entrega (codador, 2026-11-08; commit `4b3aba0`): hipótese **não confirmada**, diagnóstico acrescentado
 
@@ -285,7 +329,15 @@ S3 e decide pelo efeito. Se as congeladas sumirem e não houver rejeição, S4 f
 S3, o suspeito passa a ser outro (o `FlushWork`/`FlushCaching` por dispatch rejeitado de S4.1 só vale se ainda houver
 rejeição), e investiga-se a partir do log novo.
 
-## S5. Paridade das formas uniformes e da reserva de registradores com o Eglantine (pedido ao codador)
+### S4.2 (segunda) Encerramento (planejador, 2026-11-08, rodada O0.6)
+
+**S4 retirada.** O log de `91e913a` fecha a conta: o memo funciona (a linha de diagnóstico mostra 2 gravados e 2 apagados por
+escrita em duas sessões) e as congeladas não dependem das rejeições (ver `ocarina-plan.md` O0.6: atrasos começam antes da
+primeira rejeição; p99 igual com 21.504 e com 6.144 dispatches pulados; thread de trás 14% ocupada). O custo por dispatch
+rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as congeladas e não tem pedido. Os contadores do S4 ficam
+(diagnóstico em caminho lento).
+
+## S5. Paridade das formas uniformes e da reserva de registradores com o Eglantine
 
 **Evidência (Ocarina, build `9657d6d`, log avulso com encerramento, 2026-11-08):** depois do S3, 4 shaders ainda rejeitados,
 **21.504 dispatches pulados** em ~60 s e as mesmas congeladas (máximo de 83–100 ms, 1% low 11–14 FPS):
@@ -382,15 +434,34 @@ legítima); FE, Bananza e Pokopia **abrindo e uns segundos jogando** (o tradutor
 shader com uniforme estendido mudou); sem A/B. Procurar no log de cada um `native uniform bank register`,
 `native register shadowing mode` e `scratch registers`: não devem aparecer onde não apareciam.
 
-### S4.2 Encerramento (planejador, 2026-11-08, rodada O0.6)
+### S5.2 Delta do B2: reserva e valores (codador, 2026-11-08)
 
-**S4 retirada.** O log de `91e913a` fecha a conta: o memo funciona (a linha de diagnóstico mostra 2 gravados e 2 apagados por
-escrita em duas sessões) e as congeladas não dependem das rejeições (ver `ocarina-plan.md` O0.6: atrasos começam antes da
-primeira rejeição; p99 igual com 21.504 e com 6.144 dispatches pulados; thread de trás 14% ocupada). O custo por dispatch
-rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as congeladas e não tem pedido. Os contadores do S4 ficam
-(diagnóstico em caminho lento).
+Base `56eb2f5` (inclui o pedido `6d2711f`); teste/mutações `ce076b7`. Revisar só o B2 da seção 3 da fila e este delta.
+**Investigação antes da cobertura:** o `||` em `LowerToMaxwellPass` pula `c`; com UR16/UR48, a primeira reserva é R200,
+mas `uniform_register(48)` anota R168 em `uniform_floor_needed`. O fim da instrução recusa e limpa a tradução parcial;
+o wrapper refaz o código original com floor R168, inclusive `PrepareRegisterPressure` e suas cópias. Não encontrei
+tradução final errada causada pelo curto-circuito/segunda passada: para `UR4 = UR16*7+UR48`, UR16=3 e UR48=5, sai **26**,
+e não um valor do registrador geral que compartilha o número R168. Nenhuma mudança de produção foi necessária.
+Mantido o caminho real de retry; não se elimina a lacuna do scan escondendo a necessidade da segunda passada.
+A afirmação anterior de scan completo foi retirada acima. O0.11 já registra que o braço sem a reserva também ficou preto;
+este teste não é diagnóstico visual dos shaders reais do jogo.
 
-## S6. `IADD3` com imediato sem cópia de sombra (aberto, pedido ao codador; classe localizada; origem: O0.6)
+**Versionado:** `Native extended uniform reserve retries skipped sources and preserves shadow values`, no arquivo
+`src/tests/video_core/native_shader.cpp`, passa por lowering/decoder/tradutor reais e executa o IR. Fontes UR16/UR32,
+UR16/UR48 e UR32/UR48, com e sem spills; confere a recusa da primeira passada, resultado 26 antes/depois de acesso
+nativo junto à fronteira, fontes intactas, resultado nativo independente na sombra e restauração dos quartets emprestados.
+
+**Nuvem:** `ir_suite.sh 'Native extended uniform reserve*'`: **3 casos/1062 asserções**;
+regressão `Native uniform*,Native scalar*,Native extended uniform reserve*,Native partial gathers*`: **53/19830**;
+`native-shader-harness/run.sh`: **3/61**. IR em `-O0`, puro em `-O1`; Catch2 3.7.1/GCC 14, dependências locais fora do git,
+link local `-no-pie` para o harness de símbolos omitidos. `ir_mutants.py reserve-no-retry reserve-shadow-not-restored`:
+**2/2** compilados e derrubados por CHECK/REQUIRE, cada um só pelo caso novo; controle **0/19**, executor **10/10**.
+Não se contou falha de build ou de loader como kill.
+
+**Limites:** sem sanitizer novo, suíte inteira, MSVC, emulador, jogo ou A/B (delta só de cobertura; regressão adjacente
+executada). O build e os gates Windows anteriores do S5 permanecem; nenhuma confirmação visual alegada. `tempo` intocado.
+
+## S6. `IADD3` com imediato sem cópia de sombra (classe localizada; origem: O0.6)
 
 - **Evidência (log `91e913a`):** `Native shader at 0x296c8c7500, instruction 0x60: native register shadowing mode
   [98ce7810 00000020 07ffe0ff 044fe200]` (e `0x296c0c7500`); 6.144 dispatches pulados em ~110 s. A palavra é
@@ -433,55 +504,16 @@ rejeitado (`FlushWork`/`FlushCaching`, S4.1) não é mais suspeito de causar as 
 - **Windows:** o Ocarina sem `native register shadowing mode` no log; se aparecer outra recusa, é a próxima rodada. A metade de
   cima do vídeo não é critério aqui (S7).
 
-### S5.2 Delta do B2: reserva e valores (codador, 2026-11-08)
+### S6.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
 
-Base `56eb2f5` (inclui o pedido `6d2711f`); teste/mutações `ce076b7`. Revisar só o B2 da seção 3 da fila e este delta.
-**Investigação antes da cobertura:** o `||` em `LowerToMaxwellPass` pula `c`; com UR16/UR48, a primeira reserva é R200,
-mas `uniform_register(48)` anota R168 em `uniform_floor_needed`. O fim da instrução recusa e limpa a tradução parcial;
-o wrapper refaz o código original com floor R168, inclusive `PrepareRegisterPressure` e suas cópias. Não encontrei
-tradução final errada causada pelo curto-circuito/segunda passada: para `UR4 = UR16*7+UR48`, UR16=3 e UR48=5, sai **26**,
-e não um valor do registrador geral que compartilha o número R168. Nenhuma mudança de produção foi necessária.
-Mantido o caminho real de retry; não se elimina a lacuna do scan escondendo a necessidade da segunda passada.
-A afirmação anterior de scan completo foi retirada acima. O0.11 já registra que o braço sem a reserva também ficou preto;
-este teste não é diagnóstico visual dos shaders reais do jogo.
-
-**Versionado:** `Native extended uniform reserve retries skipped sources and preserves shadow values`, no arquivo
-`src/tests/video_core/native_shader.cpp`, passa por lowering/decoder/tradutor reais e executa o IR. Fontes UR16/UR32,
-UR16/UR48 e UR32/UR48, com e sem spills; confere a recusa da primeira passada, resultado 26 antes/depois de acesso
-nativo junto à fronteira, fontes intactas, resultado nativo independente na sombra e restauração dos quartets emprestados.
-
-**Nuvem:** `ir_suite.sh 'Native extended uniform reserve*'`: **3 casos/1062 asserções**;
-regressão `Native uniform*,Native scalar*,Native extended uniform reserve*,Native partial gathers*`: **53/19830**;
-`native-shader-harness/run.sh`: **3/61**. IR em `-O0`, puro em `-O1`; Catch2 3.7.1/GCC 14, dependências locais fora do git,
-link local `-no-pie` para o harness de símbolos omitidos. `ir_mutants.py reserve-no-retry reserve-shadow-not-restored`:
-**2/2** compilados e derrubados por CHECK/REQUIRE, cada um só pelo caso novo; controle **0/19**, executor **10/10**.
-Não se contou falha de build ou de loader como kill.
-
-**Limites:** sem sanitizer novo, suíte inteira, MSVC, emulador, jogo ou A/B (delta só de cobertura; regressão adjacente
-executada). O build e os gates Windows anteriores do S5 permanecem; nenhuma confirmação visual alegada. `tempo` intocado.
-
-### S3.2 Delta do B1: par UR62:UR63 (codador, 2026-11-08)
-
-Base `d951724`; revisar só o B1 da seção 2 da fila e o que este delta toca. O somando e o destino do `0x8a5`
-passam a mapear ambas as metades a partir do par uniforme original: UR62 é R182, UR63 é RZ. A metade alta do somando
-lê zero; a metade alta do destino é calculada em scratch R240 e descartada (mantendo o cálculo de carry, quando
-pedido). As formas vetoriais conservam o mapeamento consecutivo. Não se ampliou a aceitação de outra forma.
-
-**Valor errado anterior:** `a=0`, UR62=0, R183=`0xdeadbeef`, somando UR62:UR63 e destino UR4:UR5 produziam
-`0xdeadbeef00000000`, em vez de zero. Como destino UR62:UR63, o resultado alto sobrescrevia R183 indevidamente.
-O teste versionado `Native uniform wide immediate pairs map UR63 to zero independently of R183` executa o IR real:
-fontes UR8:UR9/UR62:UR63, destinos UR4:UR5/UR62:UR63, alias, zeros/valores distintos/overflow, R183 contaminado e
-RZ contaminado no avaliador; com e sem spills. Confere valor de ambas as saídas observáveis e fontes preservadas.
-
-**Nuvem:** `ir_suite.sh 'Native uniform wide*'`: **4 casos/3325 asserções**; regressão adjacente uniforme/escalar/
-reserva/gather: **54/20216**; `Native wide*,Native immediate wide*,Native integer multiply*`: **6/549064**;
-puro `native-shader-harness/run.sh`: **3/61**. IR `-O0`, puro `-O1`, mesma configuração local de S5.2.
-Correção/teste `f9c8d98`. `ir_mutants.py uniform-wide-source-high-consecutive uniform-wide-dest-high-consecutive`:
-**2/2** compiladas e derrubadas por asserção, cada uma só pelo caso novo; controle **0/20**, executor **10/10**.
-As mutações restauram separadamente a leitura de R183 como metade alta e a escrita consecutiva no destino.
-
-**Limites:** sem novo sanitizer, suíte inteira, MSVC, jogo ou A/B; custo no tradutor fora da execução por draw.
-Build Windows e `tests.exe "[native-shader]"` pendentes; gates visuais anteriores preservados, sem alegar cura do Ocarina.
+**bffb524 aprovado por leitura, sem [B].** Os operandos 16/24/64 do imediato e
+16/24/32/64 do registrador coincidem com os consumidos pelo lowering IADD3. A tabela
+existente salva/restaura os quartetos emprestados e mantém os valores nativos nas sombras;
+não muda a reserva. Conferidos o caso real R206 e fontes/destinos distintos, preservação
+dos outros registradores e recusa sem spills. O ajuste do negativo antigo corresponde ao
+novo suporte, não elimina a checagem de valor. Mutações/regressão e reconferência das linhas
+de bffb524 no validation-log são relatos conferidos, não repetidos. **[D]** não prova todos
+os shaders nem hardware; gates Windows do relato permanecem. Só leitura e diff check.
 
 ## S7. Os três programas de O0.11 (`…bd700`, `…c2f00`, `…dda00`): investigação bloqueada, o zip não os contém (codador, 2026-11-08)
 
@@ -505,7 +537,7 @@ existe.** Nenhum código de produção, teste ou tradutor foi alterado.
 - **Não concluído, sem grau:** não há causa para a metade preta; H1 de O0.11 segue hipótese. Os 135 programas do zip só
   alimentariam esta investigação se um deles fosse um dos três, o que a varredura exclui.
 
-## S7.1 Relato: os três programas de vídeo, lidos e executados no IR (codador, 2026-11-08; base `1ed4a8f`)
+### S7.1 Relato: os três programas de vídeo, lidos e executados no IR (codador, 2026-11-08; base `1ed4a8f`)
 
 Entrada: os três `.bin` do usuário (`…296cabd700_rejected_at_4330` 1.385 instruções, `…296cac2f00_rejected_at_2830` 717,
 `…296cadda00_rejected_at_3ec0` 1.172). Pedido: o que cada um lê e escreve, contra o layout NV12 do serviço
@@ -514,7 +546,7 @@ antigo ao fim, veredito E1/E2/E3. **Nenhum código de produção, teste ou tradu
 investigação e fora do `tests.exe`: `tools/native-s7-probe/` (executor de 32 lanes sobre o `LowerToMaxwell` e o
 frontend reais; as fontes e o `run.sh` estão lá, os `.bin` não).
 
-### Veredito
+#### Veredito
 
 - **Primeira divergência: não encontrada nos programas.** Nenhum dos três mostra, no que foi executado, um endereço, um valor
   ou uma cobertura que dependa da metade da imagem. Isso **não** isenta a tradução do prólogo (ver limites).
@@ -535,7 +567,7 @@ frontend reais; as fontes e o `run.sh` estão lá, os `.bin` não).
   `UR4 = UR4 × UR6 + 0x3c00` (o multiplicador é o campo `64–71`: `0f8e0208` e `0f8e0206`), não `UR4 × UR4`; só o `bd700`
   (`0f8e020e`) é `UR14 = UR4 × UR14 + 0x3c00`.
 
-### O que cada programa lê e escreve (verificado nos bytes)
+#### O que cada programa lê e escreve (verificado nos bytes)
 
 | | bd700 | c2f00 | dda00 |
 | --- | --- | --- | --- |
@@ -559,14 +591,14 @@ frontend reais; as fontes e o `run.sh` estão lá, os `.bin` não).
   para LEA: `lower_to_maxwell.h:349`), `UR10 = UR11 + 0x7810`, `UR10 += UR14`, `UR11 = UR15 + CC`; cada `STG` é
   `[UR + R68/R69]` com o deslocamento de 32 bits em `R68`/`R69`.
 
-### Observação sobre a borda de ~51% (hipótese, medida do usuário ±1%)
+#### Observação sobre a borda de ~51% (hipótese, medida do usuário ±1%)
 
 Em O0.13.3 a borda fica em ~50,7% da altura (±1%), ou seja, linha ≈ 547 ± 10 de 1080. Os tiles do `bd700` terminam em linhas
 múltiplas de 72 (504 = 46,7%, 576 = 53,3%): **uma causa alinhada a tile (workgroups não despachados ou saltados) ficaria a
 4–6 pontos da borda medida**. Uma causa por linha de pixel ou por byte do pool em torno da linha 540 (`2048 × 540 = 0x10E000`,
 a metade da luma) cabe na medida. É indício contra "dispatch parcial", não prova; depende de a medida ser tão boa quanto dito.
 
-### Limites e interferência desta investigação (AGENTS 5.9)
+#### Limites e interferência desta investigação (AGENTS 5.9)
 
 - **Só o trecho `0x2830`–`0x2c90` do `c2f00` tem oráculo independente.** O prólogo dos três (onde estão as 19 leituras, as
   divisões por 9/15/72 por multiplicação mágica e `F2I.U32.TRUNC` de `i × 1/72`) foi lowering+IR **sem** oráculo nativo:
@@ -577,7 +609,7 @@ a metade da luma) cabe na medida. É indício contra "dispatch parcial", não pr
   executados; pela leitura, `@P0 CALL +0x10` sai para o `EXIT` e o `BRA` fecha o laço em `0x1630`.
 - **Eglantine `78743f3`: não comparado nesta rodada.** O handoff do codador já registra que ele recusa o `HMMA`.
 
-### O que derrubaria e o que decidiria
+#### O que derrubaria e o que decidiria
 
 - A conclusão "sem divergência no trecho" cai se um oráculo nativo do prólogo (ou a referência do `bd700`/`dda00`) divergir do IR.
 - Para escolher entre E1 e E2 sem mais código de tradução: (1) uma linha de log, desligada por padrão, com o tipo de pool,
@@ -729,7 +761,7 @@ testes) segue intacto. O temporário de predicado é salvo/restaurado por `P2R`/
 **Windows:** `tests.exe "[native-shader]"` (4 casos novos, 2 ajustados); Ocarina com a contagem de shaders recusados no log (esperado: poucos a menos;
 a maior parte ainda para em IPA/`0x81a`/texturas); FE, Bananza e Pokopia abrindo. Não rodei jogo; nada de MSVC (todo o tradutor é header-only e compilou com GCC).
 
-## S9.2 Deltas dos bloqueantes do parecer (codador, 2026-11-08; base `0021fce`; `b1a32f1` S9-B1, `8a46981` O1g-B1)
+### S9.2 Deltas dos bloqueantes do parecer (codador, 2026-11-08; base `0021fce`; `b1a32f1` S9-B1, `8a46981` O1g-B1)
 
 **S9-B1 (`register_pressure.h`).** Em `PrepareRegisterPressure`, um operando com `count > 1` que cruza fronteira de quartet com algum
 componente `>= reserved` agora dá `valid = false` ("native register shadowing mode"). Vale para todas as formas multi-registrador
@@ -902,7 +934,6 @@ Programa que nenhuma referência aceita (inclusive os 17 "sem EXIT" do Eglantine
 
 **Entrega:** relato S10.3 com a tabela de aceitação por família (antes → depois, contra as duas referências), a lista do que ficou e
 por quê, `ir_suite.sh` caso a caso contra a base, `native-shader-harness`, e uma linha no `validation-log.md`.
-
 
 ### S10.3 Relato da entrega S10.2 (codador A, 2026-11-09; base `3151150` = `dev` depois do parecer; 16 commits)
 
@@ -1109,6 +1140,27 @@ emulador/link completo, GPU/jogo/A-B na nuvem. O anchor preexistente de gather-h
 ocorrências (fora do recorte), portanto o runner S10 completo não foi declarado reproduzido. Largura dos offsets de
 gather/D3 não foi alterada nem provada. Nenhuma cura da cena 3D ou de queda foi alegada.
 
+### S10.6 Parecer dos deltas sobre `4b927a0` (revisor, 2026-11-09)
+
+**S10-B1/B2/B3 encerrados**, revisão somente dos bloqueantes e adjacente nos commits
+`91e8ebc`, `1f9c7fe`, `c626385`, contra S10.4 e relato S10.5.
+B1 distingue explicitamente 0xDEADBEEF da localização; preserva visitas repetidas Default e a recusa
+centroid no shuffle. B2 usa coordenadas em Ra e metadados Rb/Rb+1 no não escalar, conserva o controle
+escalar 2+2 e restringe o fallback às duas formas 3D LL provadas. Valores literais distintos do teste
+protegem R19/R20/R21, sem repetir o cálculo do emissor. B3 forma horizontal e complemento antes do
+acumulador e calcula ambas as saídas antes de qualquer escrita, inclusive alias; a tabela independente
+cobre também o frontend Maxwell legado e a forma nativa em registradores, tocados pela correção comum.
+
+**[D] Ferramenta:** os três anchors de compare anteriores foram reparados e as famílias do delta foram
+executadas segundo o relato. O anchor gather-half-order-swapped continua ausente; o runner completo
+não é reproduzível até esse reparo, mas falha fechado e não foi anunciado como rodada verde. Isso não
+bloqueia estes deltas nem encerra a dúvida anterior sobre largura de offsets de gather.
+
+**Verificação:** leitura de diffs, consumidores, casos, mutações e histórico, sem repetir execuções.
+Os números de S10.5 são relatos conferidos: 350→355 nomes, 338→343 verdes, seis SIGSEGV e seis hidden
+sem fixture permanecem excluídos. Nenhuma suspeita nova justificou repetir testes/sanitizers/corpus.
+Sem MSVC, GPU/jogo/A-B nesta revisão. Código de produção intacto; gates Windows preservados.
+
 ## S11. Pedido: forma compacta do HMMA (planejador, 2026-11-09; classe localizada; liberar depois da confirmação do usuário)
 
 **Evidência:** `ocarina-plan.md` O0.15: compute de 8,2 MB (394 mil instruções numa função) gravado antes da queda do driver; a
@@ -1127,7 +1179,6 @@ e fica testada.
 - **Não fazer:** mudar a semântica do HMMA, ligar por jogo/"DLSS", mexer no buffer cache.
 **Parar** com relato S11.1 e linha no `validation-log.md`. **Windows:** Ocarina na abertura e na Kokiri Forest sem queda; tela de título
 igual; FE e Bananza abrindo (Bananza usa HMMA também).
-
 
 ### S11.1 Entrega: HMMA compacto como padrão geral (codador, 2026-11-09)
 
@@ -1176,40 +1227,6 @@ suprimir os programas que se pretende validar; guardar imagem, `.info` e `logs -
 os braços são `91e8ebc` e `0456721`, mesma configuração/cena, com caches nativos da versão efetiva. O A/B ainda não foi
 feito. Parada nesta entrega; só revisão/rodada Windows antes de atribuir causa ou avançar outro item.
 
-## S12. Pedido: formas novas dos jogos de 2026-11-09 (planejador; classe localizada por família)
-
-**Evidência:** `dump_jogos.zip` e logs de `4e593c8`/`b7453ec` (`game-notes.md` G2; `ocarina-plan.md` O0.16). Recusas novas, com a palavra:
-- Kirby Air Riders: `native indexed constant load mode` `[00067b82 00000200 00008a00 000e7000]` (dump `040077201be50000_native_11cc243400_rejected_at_40.bin`);
-  `unsupported native opcode` `0x80d` `[0000780d c4321111 03fe0000 000fe200]` (dump `…11cc5fc300_rejected_at_410.bin`).
-- Ocarina: `native bindless 2D sample mode` `[225d7361 38000014 041e41ff 00014200]`.
-- **Fora (critério 2 do S10.2, pede desenho próprio):** `native barrier cancellation exit path` (`0x942`) e `native geometry ISBERD mode` de
-  task/mesh, que continuam aparecendo no Ocarina.
-**Como no S10.2:** um commit por família, teste de valor com a palavra real, mutação, `tools/native-lowering-diff` contra Eglantine e Lichii
-sobre os dumps, `ir_suite.sh` caso a caso. Os `.bin` não estão no git: o usuário anexa `dump_jogos.zip` à sessão.
-
-
-
-### S10.6 Parecer dos deltas sobre `4b927a0` (revisor, 2026-11-09)
-
-**S10-B1/B2/B3 encerrados**, revisão somente dos bloqueantes e adjacente nos commits
-`91e8ebc`, `1f9c7fe`, `c626385`, contra S10.4 e relato S10.5.
-B1 distingue explicitamente 0xDEADBEEF da localização; preserva visitas repetidas Default e a recusa
-centroid no shuffle. B2 usa coordenadas em Ra e metadados Rb/Rb+1 no não escalar, conserva o controle
-escalar 2+2 e restringe o fallback às duas formas 3D LL provadas. Valores literais distintos do teste
-protegem R19/R20/R21, sem repetir o cálculo do emissor. B3 forma horizontal e complemento antes do
-acumulador e calcula ambas as saídas antes de qualquer escrita, inclusive alias; a tabela independente
-cobre também o frontend Maxwell legado e a forma nativa em registradores, tocados pela correção comum.
-
-**[D] Ferramenta:** os três anchors de compare anteriores foram reparados e as famílias do delta foram
-executadas segundo o relato. O anchor gather-half-order-swapped continua ausente; o runner completo
-não é reproduzível até esse reparo, mas falha fechado e não foi anunciado como rodada verde. Isso não
-bloqueia estes deltas nem encerra a dúvida anterior sobre largura de offsets de gather.
-
-**Verificação:** leitura de diffs, consumidores, casos, mutações e histórico, sem repetir execuções.
-Os números de S10.5 são relatos conferidos: 350→355 nomes, 338→343 verdes, seis SIGSEGV e seis hidden
-sem fixture permanecem excluídos. Nenhuma suspeita nova justificou repetir testes/sanitizers/corpus.
-Sem MSVC, GPU/jogo/A-B nesta revisão. Código de produção intacto; gates Windows preservados.
-
 ### S11.2 Parecer contra `hmma-design.md` sobre `4b927a0` (revisor, 2026-11-09)
 
 **Diff `0456721` aprovado por leitura, sem [B] novo; validação Windows/custo pendente.** Conferido o
@@ -1247,6 +1264,17 @@ Nenhum teste novo executado pelo revisor: leitura independente da produção/tes
 contagens, diff check. Sem suspeita concreta restante para aprofundar; sem produção alterada. O1h e
 S6 reconferido permanecem fila separada, sem parecer novo por associação a este lote.
 
+## S12. Pedido: formas novas dos jogos de 2026-11-09 (planejador; classe localizada por família)
+
+**Evidência:** `dump_jogos.zip` e logs de `4e593c8`/`b7453ec` (`game-notes.md` G2; `ocarina-plan.md` O0.16). Recusas novas, com a palavra:
+- Kirby Air Riders: `native indexed constant load mode` `[00067b82 00000200 00008a00 000e7000]` (dump `040077201be50000_native_11cc243400_rejected_at_40.bin`);
+  `unsupported native opcode` `0x80d` `[0000780d c4321111 03fe0000 000fe200]` (dump `…11cc5fc300_rejected_at_410.bin`).
+- Ocarina: `native bindless 2D sample mode` `[225d7361 38000014 041e41ff 00014200]`.
+- **Fora (critério 2 do S10.2, pede desenho próprio):** `native barrier cancellation exit path` (`0x942`) e `native geometry ISBERD mode` de
+  task/mesh, que continuam aparecendo no Ocarina.
+**Como no S10.2:** um commit por família, teste de valor com a palavra real, mutação, `tools/native-lowering-diff` contra Eglantine e Lichii
+sobre os dumps, `ir_suite.sh` caso a caso. Os `.bin` não estão no git: o usuário anexa `dump_jogos.zip` à sessão.
+
 ### S12.1 Entrega (codador, 2026-11-09; base `e6c8e05`; três famílias)
 
 **Commits:** LDC `.IS` **`7b5c176`**, CSMTEST **`d8af647`**, TEX.B 2D com referência **`2711c32`**. Um por família. Mutações em
@@ -1272,18 +1300,6 @@ CSM com outro seletor, DC com LOD ou half continuam recusados, com teste).
 **Não rodei:** MSVC/Vulkan/GPU/jogo/A-B, sanitizers; só `lower_to_maxwell.h` e o arquivo de teste mudaram.
 **Windows (no próximo lote):** `tests.exe "[native-shader]"`; Kirby Air Riders e Ocarina (recusas por motivo), com atenção a CSMTEST: se o jogo sair cedo
 onde as referências assumem falso, a concessão está errada. Fora, como pedido: barreira `0x942` e ISBERD task/mesh.
-
-
-### S6.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
-
-**bffb524 aprovado por leitura, sem [B].** Os operandos 16/24/64 do imediato e
-16/24/32/64 do registrador coincidem com os consumidos pelo lowering IADD3. A tabela
-existente salva/restaura os quartetos emprestados e mantém os valores nativos nas sombras;
-não muda a reserva. Conferidos o caso real R206 e fontes/destinos distintos, preservação
-dos outros registradores e recusa sem spills. O ajuste do negativo antigo corresponde ao
-novo suporte, não elimina a checagem de valor. Mutações/regressão e reconferência das linhas
-de bffb524 no validation-log são relatos conferidos, não repetidos. **[D]** não prova todos
-os shaders nem hardware; gates Windows do relato permanecem. Só leitura e diff check.
 
 ### S12.2 Parecer sobre `8afad4f` (revisor, 2026-11-09)
 
@@ -1345,7 +1361,6 @@ duas saídas; mutação que reverta a correção e derrube o caso de alias.
   mudou**, os mesmos **6** não verdes (5 SIGSEGV + ballot 134).
 - **msvc-check** (`run.sh 5a1511c`, depois do commit do MSVC-B1): `2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
 - **Não rodei:** MSVC, Vulkan, GPU, jogo, sanitizers. A concessão do CSMTEST (vivo = falso) segue hipótese declarada.
-
 
 ### S12.5 Parecer do delta S12-B1 sobre `602d86f` (revisor, 2026-11-09)
 

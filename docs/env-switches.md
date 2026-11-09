@@ -1,10 +1,17 @@
 # Variáveis de ambiente
 
-Lista conferida contra os `getenv` de `src/` em 2026-11-07 (`grep -rhoE '"EDEN_[A-Z0-9_]+"' src`). Desde 2026-11-03 o
-fork não segue mais upstream, e o código de diagnóstico da fase de bring-up foi removido (capturas `EDEN_NATIVE_*`,
-traces, profilers, experimentos A/B); as notas antigas que ainda citam essas variáveis estão em `docs/history/`.
-Toda variável nova entra aqui no mesmo commit que a lê. As que não são da L4 aparecem cruas na linha `[Policy] observed`
-(`core/policy_registry.h`, `kObservedNames`), sem interpretação.
+Lista conferida contra o código em 2026-11-09 (`grep -rhoE '"EDEN_[A-Z0-9_]+"' src`, mais os `getenv` de `src/`). Toda variável
+nova entra aqui no mesmo commit que a lê (`AGENTS.md` 4). Desde 2026-11-03 o fork não segue mais upstream, e o código de
+diagnóstico da fase de bring-up foi removido (capturas, traces, profilers, experimentos A/B antigos); as notas antigas que ainda
+citam essas variáveis estão em `docs/history/`.
+
+**O que o log mostra de cada uma.** As duas políticas da L4 saem na linha `[Policy] effective`. A linha `[Policy] observed`
+mostra o valor cru, sem interpretar, só das doze chaves de `kObservedNames` (`core/policy_registry.h`): `EDEN_GPU_SPLIT`,
+`EDEN_GPU_HIGH_PARTS`, `EDEN_NX2_MACRO_REFRESH`, `EDEN_FLUSH_DRAWS`, `EDEN_MME_JIT`, `EDEN_NATIVE_FRONTEND`,
+`EDEN_INLINE_DEFER`, `EDEN_NX2_RESETFIX`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW`, `EDEN_NO_HEAP_REUSE`, `EDEN_TEXTURE_TABLE_STATS` e a
+removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_NX2_AV1_DECODER` e `EDEN_QUERY_SEGMENT_VALUES` (cada uma loga a
+própria configuração efetiva quando o caminho roda), `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
+`EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil.
 
 ### Políticas (L4, onda 1)
 
@@ -53,8 +60,12 @@ Toda variável nova entra aqui no mesmo commit que a lê. As que não são da L4
 | `EDEN_CPU_WRITE_PAGES=N` | 2026-11-09, mecânica: experimento rejeitado (o jogo "parece 10 FPS", `back-thread-split-plan.md` 3.13); o padrão (N = 1) é o código que ficou. A estatística "held on one of the core's last 16 held pages" continua sob `EDEN_BACK_THREAD_STATS`. |
 | `EDEN_NATIVE_SKIP_HASH=<hex>,...` | 2026-11-09, mecânica: diagnóstico O1h com destino "apagar quando o S7 fechar"; o S7 fechou quanto à causa (teto de 8 MiB, `ocarina-plan.md` O0.13.10). Não era observada pela L4. |
 
-Os testes em `src/tests/video_core/native_shader.cpp` ainda leem `EDEN_NATIVE_SHADER_FIXTURES` e afins (opcionais,
-só para rodar os testes com fixtures).
+### Só nos testes (não mudam o emulador)
+
+`src/tests/video_core/native_shader.cpp` lê `EDEN_NATIVE_SHADER_FIXTURES` (pasta de fixtures; sem ela os casos que dependem de
+fixture não rodam), `EDEN_NATIVE_DESCRIPTOR_REPORT`, `EDEN_NATIVE_ARITHMETIC_REPORT` (caminho de um relatório a gravar) e
+`EDEN_NATIVE_SPIRV_CHECK`. Os harnesses usam nomes sem o prefixo `EDEN_` (`LIST_DIAG_FORCE_MUTANT`, `POLICY_EXPECT_*`,
+`NATIVE_HMMA_SPIRV_OUT`, `NATIVE_IPA_SPIRV_OUT`), descritos no `run.sh` ou no README de cada um.
 
 ## L4, onda 1
 
@@ -90,21 +101,3 @@ de depender da linha antiga. Até lá, o anúncio recomenda a forma `EDEN_POLICY
 Perfis de validação e A/B: `l4-policy-design.md` 5.10 e resultado em 5.15. Copiar o novo
 `tools/windows/vibeden.ps1` para `E:\GitRepos\vibeden-tools` para guardar todas as linhas `[Policy]`
 com timestamps, na ordem, no `.info`; o log continua sendo a referência.
-
-
-## Parecer do lote mecânico sobre `8afad4f` (revisor, 2026-11-09)
-
-**b7453ec, eb1ebc0 e 964c661 aprovados por leitura, sem [B].** Os casts do gather
-estreitam valores de máscara/contagem limitados a quatro, sem mudar a seleção.
-Em memory.cpp, substituir pages=1 no pai elimina exatamente o ramo pages>1 removido:
-last_address, chamada OnCPUWrite, retorno sem coleta e marcação mantêm a ordem.
-Com BackStats ligado, ForgetBefore/Remembers/Remember conservam o anel de 16 e o
-contador would_hit; desligado, o anel não roda. A chave continua observada como sem
-efeito; só o contador exclusivo do experimento saiu. Remoção de skip-hash acompanha
-call site, parser, include, CMake e caso exclusivamente seu; o caminho sem a chave
-continua. Parecer de O1h.2 é da remoção, não aprovação retroativa do diagnóstico antigo.
-
-Relatos de policy-harness e aproximação MSVC conferidos no validation-log, não
-repetidos. **[D]** memory.cpp não compilado nesta revisão nem pelo relato na nuvem;
-Windows e a linha de estatísticas permanecem como validação. Só leitura/diff check,
-sem harness/mutantes/sanitizers/jogo/A-B novos.

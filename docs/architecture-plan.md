@@ -403,7 +403,7 @@ com ganho que mude a meta.
 
 Contexto: o FE é limitado pela CPU, na thread de trás (10,85 µs por draw, ~83% ocupada, 20,5 FPS; para 30 FPS, −28% de
 trabalho por quadro; `back-thread-split-plan.md`, resumo). O usuário propõe reescrever a pipeline que gargala,
-desacoplada do código legado depois de testada (`handoff-planner.md` 4). **Parecer: direção aceita com os ajustes
+desacoplada do código legado depois de testada (handoff do planejador da época, hoje em `history/planner-2026-11.md`). **Parecer: direção aceita com os ajustes
 abaixo; ainda não é desenho aprovado para implementar a reescrita.** A meta de desempenho é uma estimativa dos
 docs, não uma previsão de ganho. Graus: leitura local conferida nesta revisão; números antigos atribuídos aos
 docs e aos autores; ganhos novos são **hipóteses**. Não houve execução de jogo nem releitura dos patches externos.
@@ -535,12 +535,11 @@ sem framework genérico primeiro. (3) B1/B2 podem correr como ensaios isolados, 
 necessariamente uma build e um A/B cada. (4) B5 pode ser geral por identidade/semântica do programa, sem seleção por
 título; recorrência entre jogos não substitui prova.
 
-**Implementação sugerida:** este roteiro não fecha os desenhos de contrato. Para LTO isolado, após especificar os
-alvos e verificações, considerar Terra com esforço médio; escalar se aparecer incompatibilidade de toolchain ou
-diferença numérica. Para instrumentação localizada com critérios fechados, manter Sonnet medium. Para A3/A4,
-suspensão, HLE e batching, primeiro fechar o desenho; pela concorrência/lifetime e limites do teste fora do Vulkan,
-a previsão é Sonnet high, com Sol high como alternativa. Nova decisão de arquitetura volta ao planejador/revisor
-(`model-selection.md`); capacidade maior não substitui evidência.
+**Implementação sugerida (retirada em 2026-11-08):** este roteiro não fecha os desenhos de contrato. A indicação de modelo e
+esforço por item que estava aqui saiu junto com a recomendação de modelo (`history/model-selection.md`; o texto original está no
+git, em `aa54ca0:docs/architecture-plan.md`). O que continua valendo dela: LTO isolado só depois de especificar alvos e
+verificações; A3/A4, suspensão, HLE e batching só com o desenho fechado; nova decisão de arquitetura volta ao planejador e ao
+revisor; capacidade maior não substitui evidência.
 
 **Retirado desta proposta:** "o lock só consulta" (também altera rastreio); "filtro conserta a disputa" (ganho
 depende da carga e do protocolo); "80% do ring é custo da macro" (inclui draws); "estados sempre recalculados"

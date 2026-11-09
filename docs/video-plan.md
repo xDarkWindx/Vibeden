@@ -26,7 +26,7 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 | V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5? | aberto, hipóteses (a)/(b) | O0.15.1 |
 | V-d | Vídeo do tutorial no canto (soco) travava; destravado, toca **uma vez só** em vez de repetir | Bananza | 1 (fim de stream, Flush e reenvio) | aberto. Histórico no git: `8a5a9c6` (descartar trabalho em curso no Flush; o painel tocava uma vez), `e8674d5` (H.264 termina no último quadro, sem quadro vazio extra), `24b29c8` (decodificar à frente; reiniciar o laço com as duas imagens cheias travava), `d03d95d` (`EOS_RELEASE_NOW`: o painel girava devolvendo imagens depois do fim). Comentários em `native_video_decoder.cpp:296-306,680-686,764-775,948-958`. Falta saber se a repetição falha com a chave, sem ela, ou nos dois | relato do usuário, 2026-11-09 |
 | V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 (EOS) | contornado por chave `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` (opt-in) | O0.9 |
-| V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | aberto (desempenho) | `handoff-planner.md` 6 |
+| V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | aberto (desempenho); a linha de log sai em `native_video_decoder.cpp`, ramo `idle_releases` | `handoff-planner.md` 6 |
 | V-g | `Configure` recusa o nome do codec; jogo entra em pânico | Mario Tennis, Kirby | 1 | pedido **V1** | `game-notes.md` V1 |
 | V-h | Decodificação AV1 lenta (13–22 ms/quadro com gav1) | Ocarina | 2 | O1g entregue, A/B pendente | O1g |
 

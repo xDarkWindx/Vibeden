@@ -1,10 +1,10 @@
 # L4 mínima: registro de políticas (pedido de desenho)
 
-**Resumo normativo (2026-11-07).** Desenho aprovado em 5.14; onda 1 implementada, resultado em 5.15.
-**Revisão do diff em 5.16, sobre `3166661`: produção aceita por leitura no escopo; entrega completa
-pendente de R1/R2 no harness.** Depois seguem MSVC e A/B. O `logic_error` de metadados é aceito, sem exigir
-checagem em compilação nesta onda. Só documentação alterada nesta revisão.
-O rumo está em `architecture-plan.md` 3.5 e 5.1 (passo 2).
+**Resumo normativo (2026-11-07; corrigido em 2026-11-09).** **Marco da onda 1 vencido (5.20).** Desenho aprovado em 5.14;
+onda 1 implementada (5.15: `held_write_grain` e `held_write_merge`); diff revisado em 5.16, com os deltas R1/R2/R3 fechados
+em 5.18 a 5.20; MSVC e A/B em 5.17. O `logic_error` de metadados é aceito, sem exigir checagem em compilação nesta onda.
+Uso e regras das variáveis: `env-switches.md`. O rumo está em `architecture-plan.md` 3.5 e 5.1 (passo 2). A onda 2 (migrar
+as chaves de 5.9 que ainda são `getenv` direto) não tem pedido.
 
 **Classe: contrato.** A L4 não muda nenhum padrão, mas passa a ser a fonte de configuração dos caminhos reais, e um erro de
 resolução troca o comportamento em silêncio. Pelo `AGENTS.md` 2 (na dúvida, a classe de cima), o fluxo é: desenho revisado,
@@ -561,7 +561,7 @@ texto/perfis; não criar novas passagens entre agentes só para separá-los.
 **Escalar para Sol high/Standard ou Sonnet high** se houver falha sem causa após isolamento, problema
 persistente de instanciação/lifetime ou divergência entre registro e consumidor. Uma contradição que exija
 mudar mecanismo/escopo volta ao planejador/revisor, não se resolve só elevando esforço. É recomendação
-operacional, não garantia de capacidade ou economia de franquia; pesquisa já guardada em `model-selection.md`,
+operacional, não garantia de capacidade ou economia de franquia; pesquisa já guardada em `history/model-selection.md`,
 sem novo benchmark nesta revisão. Nenhuma configuração/modelo foi trocado automaticamente.
 
 ### 5.15 Resultado da onda 1 (codador, 2026-11-07)

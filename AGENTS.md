@@ -144,7 +144,8 @@ padrão (4).
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
 - Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código. A
-  exceção é o registro histórico `docs/model-selection.md` (recomendação de modelo retirada em 2026-11-08).
+  exceção é o registro histórico `docs/history/model-selection.md` (recomendação de modelo retirada em 2026-11-08);
+  seções datadas de parecer que já citavam modelo ficam como estão, sem texto novo.
 - Preservar CRLF nos arquivos que o usam (por exemplo `src/video_core/texture_cache/texture_cache.h`).
 - O histórico veio do eden-fefw (arquivado): os SHAs citados nos docs existem aqui.
 
@@ -171,7 +172,8 @@ padrão (4).
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).
 - Na frente do split não se consultam caches nem o scheduler, nem depois de espera parcial. Exceção: depois de um
-  `DrainBack` completo, a frente usa o rasterizador até mandar mais trabalho (`puller.cpp:179-180`).
+  `DrainBack` completo, a frente usa o rasterizador até mandar mais trabalho (`puller.cpp`, `ProcessSemaphoreAcquire`, comentário antes do
+  `DrainBack(DrainSemaphoreAcquire)`).
 - Antes de mexer num cache, ache o contrato responsável (`docs/gpu-contract-inventory.md`, `docs/architecture-plan.md`
   2.2) e diga quais caminhos a mudança afeta.
 - Chave nova só como experimento declarado, com destino. Escolha de comportamento nova entra na L4 (`EDEN_POLICY`,
@@ -215,8 +217,24 @@ padrão (4).
 | Build MSVC, aproximação | `sh tools/msvc-check/run.sh <base>` (clang, Python 3; `apt-get install -y libboost-dev catch2`) | linha final com verificados, parciais, não verificados e achados; 0 achados. Pega a maioria dos erros que só o MSVC dava (`tools/msvc-check/README.md`: mapa, calibração, o que não vê) |
 | Reordenação de uploads (T4.2, T4.3) | `sh tools/upload-reorder-harness/run.sh` (precisa de `catch2`); `sh tools/upload-reorder-harness/mutants.sh` | `-O2` e ASan+UBSan, em ordem declarada e aleatória (sementes 11 e 12); nenhum caso tem `[!shouldfail]` desde o T4.3 (o `run.sh` diz "none"); `mutants.sh`: cada mutação derruba casos, o controle sem mutação não derruba nenhum; saída 0 |
 
-- Os demais `tools/*-harness` (áudio, AV1, storage, QMD, memória e outros) têm `run.sh` e, quando houver, `mutants.sh`;
-  o README da pasta ou o doc do item diz o que cobrem. Harness novo entra nesta tabela quando a área vira recorrente.
+Harnesses de um item só (rode quando a entrega tocar o código coberto; contagens no relato do item):
+
+| Harness (`tools/...`) | Cobre | Item |
+| --- | --- | --- |
+| `query-segments-harness` (`run.sh`, `gpu.sh`, `mutants.py`), `query-publication-harness` (`run.sh`, `fence.sh`, `mutants.py`) | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `gpu-contract-inventory.md` 7.5 |
+| `storage-cache-harness` | binding de storage por ponteiro nativo | 7.9 |
+| `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `gpu-produced-data-plan.md` 13 |
+| `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `test-suite-health.md` |
+| `address-arbiter-harness` | K1: helpers e wrappers de SVC da arbitragem | `ocarina-plan.md` O1 |
+| `nx2-audio-harness` (`run.sh`, `lifecycle.sh`) | áudio do Switch 2: anel do `audsmx:u` e ciclo de vida | `ocarina-plan.md` O1c |
+| `audio-sink-harness` | `CircularBufferSinkInfo::CleanUp` | `game-notes.md` G1.1 |
+| `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `ocarina-plan.md` O1g; `game-notes.md` V1 |
+| `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
+| `qmd-harness` (só `mutants.sh`, sem `run.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
+
+- Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`
+  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 2).
+- Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
   serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
   Se o sistema for só de leitura, monte numa pasta local, como fez o lote 3 (`docs/history/coder-lot3-validation.md`:
@@ -240,8 +258,9 @@ padrão (4).
   | `E:\GitRepos\Vibeden-pai` | segunda árvore (`ParentSource`, `-Tree Pai`), para o braço antigo de um A/B; o commit é fixado à mão |
   | `E:\GitRepos\vibeden-tools` | cópia do `vibeden.ps1` e do `vibeden.local.psd1`, fora das árvores para sobreviver a checkouts; **não é repositório git** |
 
-  Para fixar o braço antigo: `git -C E:\GitRepos\Vibeden-pai checkout <commit>`, depois `build -Tree Pai` e
-  `deploy -Tree Pai`. O `update`/`all` só avança a árvore principal. Um `vibeden.ps1` novo no repositório só chega ao
+  Para fixar o braço antigo: `vibeden.ps1 pai -Commit <hash>` (busca, faz o checkout destacado, compila e instala como
+  `vibeden-pai.exe`; `tools/windows/README.md`). À mão: `git -C E:\GitRepos\Vibeden-pai checkout <commit>`, depois
+  `build -Tree Pai` e `deploy -Tree Pai`. O `update`/`all` só avança a árvore principal. Um `vibeden.ps1` novo no repositório só chega ao
   `vibeden-tools` quando o usuário o copia.
 - O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
   `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis) e o CSV de quadros. Peça o zip
@@ -287,12 +306,16 @@ o que for usar:
 
 | Tarefa | Leia |
 | --- | --- |
+| Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
+| Saber o que rodou num commit | `docs/history/validation-log.md` |
+| Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |
 | Mexer num cache ou na coerência | `docs/gpu-contract-inventory.md` (o contrato responsável) e `docs/architecture-plan.md` 2.2 |
 | Escritas seguradas, grão, T4 | `docs/t4-coherence-fix-plan.md`, resumo no topo e a seção citada |
 | Diagnóstico `EDEN_LIST_DIAG` | `docs/list-diag-design.md`, resumo no topo e seção 12 |
 | FrameStats | `docs/frame-stats-design.md` |
 | Desempenho da thread de trás | `docs/back-thread-split-plan.md` (resumo do topo), `docs/back-thread-phase3-design.md`, `docs/future-optimizations-plan.md` (9: fontes externas) |
 | Command lists produzidas pela GPU | `docs/gpu-produced-data-plan.md` |
+| Queries e oclusão; binding de storage nativo; dono do `Composite` | `docs/gpu-contract-inventory.md` 7.0 e depois 7.5, 7.9 ou 7.8 |
 | Políticas e L4 | `docs/architecture-plan.md` 5.1 e `docs/l4-policy-design.md` |
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
@@ -300,7 +323,7 @@ o que for usar:
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |
 | Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
 | Tradução de shaders nativos | `docs/native-shader-gaps.md`; HMMA: `docs/hmma-design.md` |
-| Outro jogo (não FE, Bananza, Pokopia, Ocarina) | `docs/game-notes.md` |
+| Outro jogo (não FE, Bananza, Pokopia, Ocarina); itens V1 e C1 | `docs/game-notes.md` |
 | Vídeo do Switch 2 (decodificador, EOS, laço, pós-processamento) | `docs/video-plan.md` |
 | Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
 
@@ -314,6 +337,16 @@ o que for usar:
   da sessão ou quando o assunto muda.
 - **Cada número num lugar só:** contagens e medidas ficam no relato ou parecer do doc do item; `validation-log.md`,
   handoff e pedidos apontam para a seção.
+- **Doc de item: quadro de estado no topo, registro datado embaixo.** O doc que acompanha vários itens (`ocarina-plan.md`,
+  `native-shader-gaps.md`, `game-notes.md`, `gpu-contract-inventory.md` 7.0) tem um quadro com uma linha por item: estado
+  atual e seções. Quem muda o estado de um item (pedido, relato, parecer, rodada) atualiza a linha no mesmo commit. As
+  seções são o registro: não se reescrevem, o título não carrega estado ("aberto", "pedido ao codador") e a seção nova
+  entra **junto das outras do mesmo item**, não no fim do arquivo. Pendência de Windows não se repete no quadro: fica em
+  `handoff-planner.md` 3.
+- **Parecer e relato moram no doc do item**, não em doc de referência (`env-switches.md`, `AGENTS.md`); sem doc de item,
+  vão para `docs/history/`.
+- **Referência a código:** em texto vivo (este arquivo, handoffs, quadros de estado) cite arquivo e função ou símbolo; a
+  linha serve nas seções datadas, que dizem o commit em que foi lida. Linha em texto vivo envelhece sem ninguém notar.
 - **Item encerrado sai do handoff** no mesmo commit que o encerra: o registro fica no doc do item ou em `docs/history/`.
   "Entrega anterior" e "rodada anterior" não se acumulam no handoff.
 - Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. A atualização

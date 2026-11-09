@@ -1442,3 +1442,20 @@ nem tratar boot do Ocarina como já demonstrado. Retorno A3/A4 só por delta nov
 - O legado é referência diferencial, não prova de correção; capturas que mudam sincronização têm classe de contrato.
 - `OnCPUWrite` também muda rastreio; bitmap não retira sozinho seu lock. Os 80% antigos de macro no ring incluem
   draws; não estimar ganho de HLE por esse total. Premissas retiradas registradas em `architecture-plan.md` 5.2.2.
+
+## Parecer do lote mecânico sobre `8afad4f` (revisor, 2026-11-09; movido de `env-switches.md` em 2026-11-09)
+
+**b7453ec, eb1ebc0 e 964c661 aprovados por leitura, sem [B].** Os casts do gather
+estreitam valores de máscara/contagem limitados a quatro, sem mudar a seleção.
+Em memory.cpp, substituir pages=1 no pai elimina exatamente o ramo pages>1 removido:
+last_address, chamada OnCPUWrite, retorno sem coleta e marcação mantêm a ordem.
+Com BackStats ligado, ForgetBefore/Remembers/Remember conservam o anel de 16 e o
+contador would_hit; desligado, o anel não roda. A chave continua observada como sem
+efeito; só o contador exclusivo do experimento saiu. Remoção de skip-hash acompanha
+call site, parser, include, CMake e caso exclusivamente seu; o caminho sem a chave
+continua. Parecer de O1h.2 é da remoção, não aprovação retroativa do diagnóstico antigo.
+
+Relatos de policy-harness e aproximação MSVC conferidos no validation-log, não
+repetidos. **[D]** memory.cpp não compilado nesta revisão nem pelo relato na nuvem;
+Windows e a linha de estatísticas permanecem como validação. Só leitura/diff check,
+sem harness/mutantes/sanitizers/jogo/A-B novos.

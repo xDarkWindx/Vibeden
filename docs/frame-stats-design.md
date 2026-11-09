@@ -2,13 +2,13 @@
 
 **Estado:** implementado (`9554617`, cola corrigida em `534c146`) e validado no Windows (2026-11-07: `csv=OK`, FPS do
 CSV igual à contagem de quadros do log com diferença de até 0,01). Liga com `EDEN_BACK_THREAD_STATS=1`. Este é o
-desenho aprovado (revisão 3, `7e67bec`), movido de `docs/handoff-coder.md` 8 para ser a fonte única. As revisões estão
+desenho aprovado (revisão 3, `7e67bec`), movido da seção 8 do handoff do codador da época (hoje em `docs/history/coder-2026-11.md`) para ser a fonte única; por isso as subseções abaixo se chamam 8.x. As revisões estão
 em `docs/history/coder-2026-11.md` e `docs/history/planner-2026-11.md` 4.2.
 
 ## Cadência de conclusão do Composite no log, para o A/B (desenho, revisão 3; sem código)
 
 Primeira versão: `a2783b2`; revisão 2: `107c8bb`. Esta é a revisão 3, sobre `46fd45b`, com os seis pedidos da segunda revisão do revisor e a proposta do
-planejador para o C3 (`handoff-planner.md` 4.2): **a sessão pertence à instância de `Tegra::GPU`**, não é global. Graus:
+planejador para o C3 (handoff do planejador da época, `history/planner-2026-11.md` 4.2): **a sessão pertence à instância de `Tegra::GPU`**, não é global. Graus:
 **verificado** = lido no código (`arquivo:linha` em `55b5046`); **hipótese** = não medido nem conferido. **Todo custo e todo tempo
 citados abaixo são hipótese até a primeira medição.** Nenhum código até o OK. Fora do escopo, por pedido: resumo da sessão inteira, thread
 de gravação, cobertura de crash (o processo morto perde o CSV e a janela parcial; a falta da linha `sessao N` no log é o sinal).

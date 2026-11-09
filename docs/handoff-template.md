@@ -2,7 +2,8 @@
 
 Copie este modelo para `docs/handoff-<papel>.md` (por exemplo `handoff-planner.md`, `handoff-coder.md`) ou para o doc
 de uma tarefa. Um handoff é o **estado** e os **ponteiros** (registros de rodadas e revisões vão para `docs/history/` ou para o plano do item): quem chega lê `AGENTS.md`, depois este arquivo, depois só o
-que ele mandar ler. Não repita o conteúdo de outros docs; aponte para a seção. Toda afirmação diz o grau (verificado,
+que ele mandar ler. Não repita o conteúdo de outros docs; aponte para a seção. O estado de cada item fica no quadro do topo do doc
+do item; o handoff aponta para ele. Toda afirmação diz o grau (verificado,
 medido ou hipótese) e o commit em que vale.
 
 Atualize-o **antes** de parar: no fim de uma tarefa, quando o contexto estiver perto do limite, ou quando o papel ou o
@@ -27,11 +28,15 @@ O que está pronto, o que está em curso e o próximo passo. Se alguém só ler 
 Lista curta e em ordem: `AGENTS.md`, este arquivo, e as seções exatas (`doc.md` seção X) necessárias para o próximo
 passo. Nada além do necessário.
 
-## 3. Feito desde o último handoff
+## 3. Pronto, esperando validação
 
-| Commit | O quê | Verificado como |
+Só ponteiros: item, o que a validação precisa mostrar, seção do relato. Nada de lista de commits feitos nem de contagens (o
+handoff não é diário, `AGENTS.md` 10): o relato fica no doc do item e a linha do que rodou em `history/validation-log.md`.
+No handoff do planejador esta seção é o lote Windows, e é o único lugar dessas pendências.
+
+| Item | O que mostrar | Onde está o relato |
 | --- | --- | --- |
-| `<sha>` | uma linha | harness X (casos, resultado), mutação Y derrubou N casos, rodada do usuário Z |
+| nome | harness, jogo ou A/B que falta | `doc.md` seção X |
 
 ## 4. Em curso
 
@@ -59,8 +64,10 @@ Conclusões que caíram, com o motivo e onde estavam. Não apagar.
 
 ## 9. Armadilhas desta tarefa
 
-O que já fez alguém errar aqui (comando, arquivo com CRLF, chave temporária ativa, log que engana).
+Só as desta tarefa; as gerais ficam em `AGENTS.md` 11 e não se repetem aqui. O que já fez alguém errar aqui (comando, arquivo com CRLF, chave temporária ativa, log que engana).
 
 ## 10. Como verificar
 
 Os comandos exatos para reproduzir o estado: harness, mutantes, benchmark, e o que só o build do usuário confirma.
+
+Seção sem conteúdo pode ser omitida; a numeração das que ficam pode ser corrida (os três handoffs atuais fazem isso).

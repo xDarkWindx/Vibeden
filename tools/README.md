@@ -2,6 +2,23 @@
 
 Tools for Eden and other subprojects. When adding new scripts please use `#!/bin/sh -e` or `#!/usr/bin/env <interpreter>` (for `.py`, `.rb`, or `.perl`). Keep scripts POSIX compliant (i.e not require hard `bash` to run, just plain old `sh`).
 
+## Vibeden: cloud verification
+
+Rules, commands and expected results are in [AGENTS.md](../AGENTS.md), section 6. Every harness builds the **real** production
+headers or sources named in its `run.sh` header against small stand-ins, with Catch2; read the case count of each run.
+
+- Recurring harnesses: `list-diag-harness`, `frame-stats-harness`, `gpu-contract-harness`, `policy-harness`,
+  `native-shader-harness`, `native-hmma-harness`, `upload-reorder-harness`, `usage-tracker-bench` (microbenchmark).
+- Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
+  `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
+  `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness` (mutations only).
+- `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
+- Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`.
+- `common`: shared pieces of the harnesses (the mutation executor).
+- [Windows build, deploy and profiles](./windows/README.md) (`vibeden.ps1`).
+
+The sections below are inherited from Eden and not maintained here.
+
 ## Third-Party
 
 - [CPMUtil Scripts](./cpm)

@@ -3,6 +3,8 @@
 ## 0. Cabeçalho
 
 Papel: revisor. Rodada de 2026-11-09 sobre `acbbe0e`, delta V1-B1 `bfcb7f4`; parecer V1.4.
+Fila vazia em `aa54ca0`. Docs reorganizados em 2026-11-09 (planejador): seções de um item juntas e quadro de estado
+no topo; os números das seções não mudaram.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
 ## 1. Fila e validações pendentes
@@ -29,8 +31,8 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 | S12 | native-shader-gaps.md S12.5 |
 | MSVC-B1 | tools/msvc-check/README.md, Delta review on 602d86f |
 | K1/O1.5 | ocarina-plan.md O1.4/O1.7 |
-| S7, retirada de evidência | parecer após O0.13.11; sonda não autorizada para uso sem reparo |
-| Mecânicas b7453ec/eb1ebc0/964c661 | env-switches.md, parecer do lote sobre 8afad4f |
+| S7, retirada de evidência | ocarina-plan.md, parecer logo depois de O0.13.11; sonda `tools/native-s7-probe` não autorizada para uso sem reparo |
+| Mecânicas b7453ec/eb1ebc0/964c661 | history/reviewer-2026-11.md, última seção (parecer do lote sobre 8afad4f, movido de env-switches.md) |
 | S10/S11 | native-shader-gaps.md S10.6/S11.2 |
 | G1 cleanup | game-notes.md G1.3 |
 | 7.9 | gpu-contract-inventory.md 7.9.7 |
@@ -50,4 +52,6 @@ Não reabrir itens encerrados por associação a um lote novo.
 - AGENTS 2: todos os [B] da peça juntos; retorno só [B] e o delta tocado. Crítico fora do
   diff tem tratamento pela consequência; não commitar código de investigação.
 - AGENTS 10: contagens num lugar só, handoff não é diário; itens encerrados saem da fila.
+  O parecer entra junto das seções do item e atualiza a linha do item no quadro do topo do doc.
+- Sem revisão: correção de build `2a836bf` (V1.3), para o próximo lote mecânico; a reorganização dos docs.
 - Composite/scheduler: dono continua aberto, não inferir sincronização de uma submissão.
