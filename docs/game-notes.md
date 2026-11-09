@@ -218,6 +218,20 @@ sanitizer, MSVC, jogo ou A/B rodou nesta revisão documental; `git diff --check`
 
 
 
+### C1.2 Desenho fechado do C1 (planejador, 2026-11-09)
+
+O codador lê o C1 e esta subseção; o parecer C1.1 é a referência das deixas. As três deixas entram, conferidas:
+- **D1 (verificado, `translate/impl/impl.h:322-325`):** as quatro declarações W/X não têm `bool sz`, ao contrário de `LDSET` (`:321`).
+  Acrescentar `sz` na declaração e na definição, como `LDADD`/`LDSET`; a frase "as declarações já existem" do C1 vale só para B/H.
+- **D2:** a vista com sinal de B/H parte do dado de 8/16 bits (antes da extensão com zero de `:60`/`:63`, ou recuperando a largura), não
+  de `SignExtendToWord` sobre o U32 já estendido, que é identidade. A vista com sinal só alimenta a comparação; `Rt` recebe o valor lido
+  estendido com zero. Testes como em C1.1 D2: expectativas independentes do helper, memória e fonte também invertidas (para cada extensão
+  errada ter testemunha própria), bits altos sujos na fonte e no destino, retorno completo, bytes vizinhos, NZCV, PC, estado depois da
+  falha e do sucesso; na interferência, o dado novo muda o vencedor; `Rt = XZR` confere a memória e o SP preservado. Mutações separadas
+  para a extensão da fonte, a da leitura e a do retorno, além de sinal e máximo/mínimo, cada uma derrubando por asserção com controle verde.
+- **D3:** ampliar `tests/A64/lse.cpp` e rodar todos os casos LSE (CAS, LDADD, LDCLR, LDEOR, LDSET, SWP), não só os novos; matriz A/R
+  00/01/10/11 e ZR declarada. Esse harness sequencial não prova aquisição/liberação; a ordem vem do `ORDERED` existente, sem mudança.
+
 ### G1.3 Parecer do diff G1.1 sobre `4b927a0` (revisor, 2026-11-09)
 
 **bc26ca3 aprovado por leitura, sem [B].** O estado circular contém posições e AddressInfo, não
