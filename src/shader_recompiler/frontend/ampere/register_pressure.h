@@ -38,11 +38,15 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16); operand(24); operand(64); break;
     case 0x211: case 0x210:
         operand(16); operand(24); operand(32); operand(64); break;
+    case 0x224: // IMAD, all-register form (d2ac7224: R172 = R210 * R172 + RZ)
+        operand(16); operand(24); operand(32); operand(64); break;
     case 0x81a: operand(16); operand(24); break; // SGXT has one scalar source, no third register.
     // S10.2: FSEL with an immediate (0x808, Ocarina 92eb7808: R235 = sel(R146, 1.0)), the high product with an immediate
     // multiplier (0x827, 296cac7500: R1 = hi(R208 * imm)) and LDG with a register address pair (0x381, 114ecc8400: R228
     // loaded through R228:R229). Dest/Ra fields as the other single-source forms; the LDG data width follows bits 73-75.
-    case 0x808: case 0x827: operand(16); operand(24); break;
+    case 0x807: case 0x808: case 0x827: operand(16); operand(24); break; // 0x807: SEL with an immediate (ffd27807: R210)
+    case 0x919: operand(16); break; // S2R (00c87919: R200 = SR 0); the destination is its only register
+    case 0x213: operand(16); operand(32); break; // IABS with a register source (001a7213 000000ce: R26 = |R206|)
     case 0x381: {
         const u32 width = input.Bits(73, 3), count = width == 6 ? 4 : width == 5 ? 2 : 1;
         operand(16, count); operand(24, 2); break;

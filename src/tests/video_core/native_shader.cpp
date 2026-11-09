@@ -11608,3 +11608,70 @@ TEST_CASE("Native uniform signed reduction lowers to an S32 atomic minimum", "[n
     for (const auto& inst : block.Instructions()) atomics += inst.GetOpcode() == IR::Opcode::GlobalAtomicSMin32;
     REQUIRE(atomics == 1);
 }
+
+
+TEST_CASE("Native register shadowing covers IABS, S2R, SEL immediate and register IMAD", "[native-shader]") {
+    // Real words: 001a7213 000000ce 00000000 (R26 = |R206|), 00c87919 00000000 00000000 (R200 = SR_LANEID),
+    // ffd27807 00000001 07000000 (R210 = !P6 ? RZ : 1), d2ac7224 000000ac 078e02ff (R172 = R210 * R172 + RZ).
+    const auto slot = [](u32 r) { return r >= 200 && r < 255 ? r + 256 : r; };
+    const auto untouched = [](u32 r) { return r < 200 || (r >= 456 && r < 511); };
+    const auto program = [](Native word) {
+        return std::array<Native, 3>{{{{0x041078a4, 5, 0x0f8e023f, 0}}, word, VertexTransform.back()}};
+    };
+    const auto machine_for = [&]() {
+        ScalarNativeMachine machine;
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) machine.regs[r] = r * 0x10101U + 0x1234U;
+        return machine;
+    };
+    SECTION("IABS") {
+        const u32 value = GENERATE(0U, 5U, 0xfffffffbU, 0x80000000U, 0x7fffffffU);
+        const auto input = program({{0x001a7213, 0x000000ce, 0, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        auto machine = machine_for();
+        machine.regs[slot(206)] = value;
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[26] == (static_cast<s32>(value) < 0 && value != 0x80000000U ? 0U - value : value));
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != 26 && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+    SECTION("S2R into the shadow bank") {
+        const auto input = program({{0x00c87919, 0, 0, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        u32 reads{};
+        for (const auto& inst : block.Instructions()) reads += inst.GetOpcode() == IR::Opcode::LaneId;
+        REQUIRE(reads == 1);
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input, {}, false)); // no shadow bank without spills
+    }
+    SECTION("SEL with an immediate") {
+        const bool p6 = GENERATE(false, true);
+        const auto input = program({{0xffd27807, 1, 0x07000000, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        auto machine = machine_for();
+        machine.predicates[6] = p6;
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[slot(210)] == (p6 ? 1U : 0U)); // bit 90 negates P6: !P6 selects RZ, P6 the immediate
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != slot(210) && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+    SECTION("register IMAD") {
+        const u32 a = GENERATE(0U, 3U, 0xffffffffU, 0x10001U);
+        const auto input = program({{0xd2ac7224, 0xac, 0x078e02ff, 0}});
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        auto machine = machine_for();
+        machine.regs[slot(210)] = a;
+        const u32 b = machine.regs[172];
+        const auto before = machine.regs;
+        machine.Execute(block);
+        REQUIRE(machine.regs[172] == a * b);
+        REQUIRE(machine.regs[slot(210)] == a);
+        for (u32 r = 0; r < IR::NUM_REGS; ++r) if (r != 172 && untouched(r)) REQUIRE(machine.regs[r] == before[r]);
+    }
+}

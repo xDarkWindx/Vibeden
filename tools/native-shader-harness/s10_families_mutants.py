@@ -88,10 +88,13 @@ FAMILIES = {
                                     '(data + (1U << (width - 4)) > reserved_register))))\n                return fail(index, "native global store width/register range");\n            if (sized_store'),
  }}),
  'register-shadowing': ('Native register shadowing covers*', {'register_pressure.h': {
-   'shadow-fsel-imm-dropped': ('    case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x827: operand(16); operand(24); break;'),
-   'shadow-high-multiply-dropped': ('    case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x808: operand(16); operand(24); break;'),
-   'shadow-destination-dropped': ('    case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x808: case 0x827: operand(24); break;'),
+   'shadow-fsel-imm-dropped': ('    case 0x807: case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x807: case 0x827: operand(16); operand(24); break;'),
+   'shadow-sel-imm-dropped': ('    case 0x807: case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x808: case 0x827: operand(16); operand(24); break;'),
+   'shadow-high-multiply-dropped': ('    case 0x807: case 0x808: case 0x827: operand(16); operand(24); break;', '    case 0x807: case 0x808: operand(16); operand(24); break;'),
    'shadow-ldg-dropped': ('    case 0x381: {', '    case 0x3810: {'),
+   'shadow-iabs-dropped': ('    case 0x213: operand(16); operand(32); break;', '    case 0x2130: operand(16); operand(32); break;'),
+   'shadow-s2r-dropped': ('    case 0x919: operand(16); break;', '    case 0x9190: operand(16); break;'),
+   'shadow-imad-dropped': ('    case 0x224: // IMAD, all-register form', '    case 0x2240: // IMAD, all-register form'),
    # No data-count mutant: the lowering already requires a 64/128-bit destination to be 2/4-aligned, so the whole operand
    # always sits in one quartet and the count cannot change the rewrite (an equivalent mutant, checked, not skipped).
  }}),
