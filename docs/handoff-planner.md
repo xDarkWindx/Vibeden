@@ -80,6 +80,9 @@ faz S6 e depois **S10** (`native-shader-gaps.md`: IPA, `0x81a`, `0xb07`, handle 
 revisão localizada com esse foco e conferência visual nos três. Famílias 3–5 (`0xb07`, handle uniforme, swizzled add) esperam a
 rodada Windows. 7.9.2 com o codador B.
 
+**2026-11-09, tarde:** 7.9.3 entregue (`4eb1959`, relato `7e728a5`); S10.2 pedido (`62a8f86`): todas as famílias restantes numa entrega,
+critério de saída em `native-shader-gaps.md` S10.2. Revisor: diff de S10.1 e 7.9.3 em paralelo. Windows só depois do S10.3, num lote.
+
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
 **Riscos:** (a) S9 sem relato/revisão acumula tradução não validada num tradutor compartilhado: exigir S9.1 antes da
