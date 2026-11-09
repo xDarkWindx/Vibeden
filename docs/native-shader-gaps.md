@@ -1187,3 +1187,62 @@ feito. Parada nesta entrega; só revisão/rodada Windows antes de atribuir causa
 **Como no S10.2:** um commit por família, teste de valor com a palavra real, mutação, `tools/native-lowering-diff` contra Eglantine e Lichii
 sobre os dumps, `ir_suite.sh` caso a caso. Os `.bin` não estão no git: o usuário anexa `dump_jogos.zip` à sessão.
 
+
+
+### S10.6 Parecer dos deltas sobre `4b927a0` (revisor, 2026-11-09)
+
+**S10-B1/B2/B3 encerrados**, revisão somente dos bloqueantes e adjacente nos commits
+`91e8ebc`, `1f9c7fe`, `c626385`, contra S10.4 e relato S10.5.
+B1 distingue explicitamente 0xDEADBEEF da localização; preserva visitas repetidas Default e a recusa
+centroid no shuffle. B2 usa coordenadas em Ra e metadados Rb/Rb+1 no não escalar, conserva o controle
+escalar 2+2 e restringe o fallback às duas formas 3D LL provadas. Valores literais distintos do teste
+protegem R19/R20/R21, sem repetir o cálculo do emissor. B3 forma horizontal e complemento antes do
+acumulador e calcula ambas as saídas antes de qualquer escrita, inclusive alias; a tabela independente
+cobre também o frontend Maxwell legado e a forma nativa em registradores, tocados pela correção comum.
+
+**[D] Ferramenta:** os três anchors de compare anteriores foram reparados e as famílias do delta foram
+executadas segundo o relato. O anchor gather-half-order-swapped continua ausente; o runner completo
+não é reproduzível até esse reparo, mas falha fechado e não foi anunciado como rodada verde. Isso não
+bloqueia estes deltas nem encerra a dúvida anterior sobre largura de offsets de gather.
+
+**Verificação:** leitura de diffs, consumidores, casos, mutações e histórico, sem repetir execuções.
+Os números de S10.5 são relatos conferidos: 350→355 nomes, 338→343 verdes, seis SIGSEGV e seis hidden
+sem fixture permanecem excluídos. Nenhuma suspeita nova justificou repetir testes/sanitizers/corpus.
+Sem MSVC, GPU/jogo/A-B nesta revisão. Código de produção intacto; gates Windows preservados.
+
+### S11.2 Parecer contra `hmma-design.md` sobre `4b927a0` (revisor, 2026-11-09)
+
+**Diff `0456721` aprovado por leitura, sem [B] novo; validação Windows/custo pendente.** Conferido o
+mecanismo inteiro contra o desenho recebido durante a execução, além de S11.1 e do histórico:
+pseudo-op reservado decodificado com guarda de ambiente nativo, IR opaco tipado, snapshots de A/B/C
+antes das escritas de D, coleta de uso de lane/shuffle, função definida antes de main, perfil e backends
+incompatíveis recusados e salt invalidando o cache nativo. O HMMA com guarda usa inline; o compacto
+sem guarda usa shuffle com a pré-condição de subgrupo. Não se introduz recurso de memória/thread novo.
+
+**Variação local aceita:** um helper com profundidade constante por chamada, em vez de um por formato.
+O laço pair < K/2, a seleção dos fragments e o arredondamento em cada quarto par implementam K=8/16
+na mesma ordem; DontInline e DontUnroll estão presentes. A diferença não altera os formatos suportados
+nem a ABI do host, dono ou sincronização. Não há razão verificada para exigir duas funções; o custo
+dinâmico de branch/chamada ainda precisa da medição prevista, sem inferir velocidade pelo tamanho.
+
+O backend conserva as somas sequenciais em f32, com produtos half exatamente representáveis, e faz
+arredondamento RTE a half a cada oito produtos, incluindo o ponto intermediário de K=16. A prova
+recebida não se limita ao interpretador IR: interpreta as instruções SPIR-V emitidas contra matriz
+densa independente, com mutações no emissor, formatos/C/RZ e padrões especiais. A convenção de NaN
+do teste não garante payload no driver. Não executei novamente os testes nem os módulos validados.
+
+- **[D] Medição incompleta explicitada:** 372 HMMA sintéticos 8.325.652→57.936 B e as projeções dos
+  raws sustentam redução estrutural, não medem o SPIR-V integral de c2f00/dda00 exigido no desenho.
+  Esse gate continua pendente de QMD/cbuf/contexto real, sem inventar a captura. Não atribuir cura
+  da queda ou custo de GPU ao resultado sintético. Medir compilação/imagem e A/B Bananza nos braços
+  91e8ebc/0456721, como no roteiro existente; mudança de padrão ainda não tem aceite medido.
+- **[D] SPIR-V 1.3:** Workgroup indevidamente listado no EntryPoint é preexistente no contexto comum,
+  não foi corrigido nem mascarado: módulos de medida usam 1.5 declarado. Encaminhar ao planejador
+  como pedido próprio; a recusa de perfil do helper não equivale a resolver esse defeito comum.
+- **[D] Validação de runtime:** full emulador/MSVC, pipelines, driver, cache efetivo e desempenho ficam
+  nos gates S11.1. Os seis SIGSEGV e seis hidden sem fixture continuam fora dos verdes; não exigem
+  repetir o harness parcial para aceitar estaticamente o delta.
+
+Nenhum teste novo executado pelo revisor: leitura independente da produção/testes/receitas, relato e
+contagens, diff check. Sem suspeita concreta restante para aprofundar; sem produção alterada. O1h e
+S6 reconferido permanecem fila separada, sem parecer novo por associação a este lote.

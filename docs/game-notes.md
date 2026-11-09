@@ -138,3 +138,17 @@ zero (`strnlen`) e aceita `video/av01`, `video/av1`, `video/vp9`, `video/vp8`, `
   larguras 8/16/32/64, `Rt = XZR`, `Rs = Rt`; mutação que troque com/sem sinal ou máx/mín derruba.
 - **Windows:** StarFox passa do ponto; FE e Bananza sem mudança.
 
+
+
+### G1.3 Parecer do diff G1.1 sobre `4b927a0` (revisor, 2026-11-09)
+
+**bc26ca3 aprovado por leitura, sem [B].** O estado circular contém posições e AddressInfo, não
+DeviceState/upsampler. CleanUp deixa de interpretar posições como ponteiro, preservando parâmetros
+zerados e tipo Invalid. DeviceSinkInfo continua liberando seu próprio upsampler. PoolMapper::TryAttachBuffer
+configura uma vista do pool, sem aquisição com contagem a desfazer; os mapeamentos pertencem ao pool.
+A reconstrução do sink refaz estado/AddressInfo. Não foi identificada liberação removida indevidamente.
+Casos cobrem cleanup repetido, posições não zero, troca de tipos e preservação/liberação do upsampler
+pelo dono correto. O stub PoolMapper do harness não valida Update nem o mapper real; esse limite é
+explícito. ASan/UBSan/mutação e a rodada Windows de G1.2 são relatos, não reexecuções desta revisão;
+sem repetir testes redundantes. Nenhuma compilação de pool_mapper.cpp nem jogo nesta revisão.
+O aceite é do defeito de cleanup, não dos outros problemas de G1/vídeo.
