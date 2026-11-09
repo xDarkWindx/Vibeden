@@ -95,6 +95,10 @@ FAMILIES = {
    # No data-count mutant: the lowering already requires a 64/128-bit destination to be 2/4-aligned, so the whole operand
    # always sits in one quartet and the count cannot change the rewrite (an equivalent mutant, checked, not skipped).
  }}),
+ 'half-predicate-combine': ('Native packed half predicates combine*,Native packed half predicates still*', {L: {
+   'hsetp-input-predicate-fixed': ('(u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |\n                 (u64{insn.Bits(69, 2)} << 45)', '(u64{7} << 39) |\n                 (u64{insn.Bits(69, 2)} << 45)'),
+   'hsetp-combine-dropped': ('(u64{insn.Bits(69, 2)} << 45) | (u64{a.swizzle} << 47)', '(u64{a.swizzle} << 47)'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

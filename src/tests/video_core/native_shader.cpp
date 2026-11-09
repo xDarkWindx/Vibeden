@@ -11536,3 +11536,50 @@ TEST_CASE("Native register shadowing covers FSEL immediate, high multiply immedi
         }
     }
 }
+
+
+TEST_CASE("Native packed half predicates combine with an input predicate, a combine operation and H_AND", "[native-shader]") {
+    // Real word 0f007434 2e662e66 00f44820 (Ocarina 1148db9400@a30): HSETP2.GT.OR P2, PT = R15.H0_H0 > imm, P1.
+    const u32 combine = GENERATE(0U, 1U, 2U);        // AND, OR, XOR
+    const bool h_and = GENERATE(false, true);
+    const bool negate_input = GENERATE(false, true);
+    const std::array<Native, 2> input{{{{0x0f007434, 0x30002e66U,
+        0x00004800U | (combine << 5) | (u32{h_and} << 7) | (2U << 17) | (3U << 20) | (1U << 23) | (u32{negate_input} << 26), 0}},
+        VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const float low_threshold = DecodeTestHalf(0x2e66), high_threshold = DecodeTestHalf(0x3000);
+    const auto greater = [](u16 value, float threshold) {
+        const float x = DecodeTestHalf(value);
+        return !std::isnan(x) && x > threshold;
+    };
+    for (u16 low : {u16{0}, u16{0x2e67}, u16{0x3001}, u16{0x7e01}}) for (bool input_predicate : {false, true}) {
+        ScalarNativeMachine machine;
+        machine.regs.fill(0x12345678);
+        machine.regs[15] = low | (u32{0x0001} << 16); // swizzle H0_H0: the high half is not read
+        machine.predicates = {true, input_predicate, true, true, true, false, true};
+        auto expected = machine.predicates;
+        const bool pred = input_predicate != negate_input;
+        const auto join = [&](bool compare) { return combine == 0 ? (compare && pred) : combine == 1 ? (compare || pred) : (compare != pred); };
+        const bool lhs = join(greater(low, low_threshold)), rhs = join(greater(low, high_threshold));
+        expected[2] = h_and ? (lhs && rhs) : lhs;
+        expected[3] = h_and ? !(lhs && rhs) : rhs;
+        machine.Execute(block);
+        REQUIRE(machine.predicates == expected);
+    }
+}
+
+
+TEST_CASE("Native packed half predicates still refuse operand modifiers and reserved fields", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U, 3U, 4U);
+    // 0: bits 64-68 (a dead field); 1: A negate (72); 2: A abs (73); 3: a destination in the destination field; 4: FTZ (80).
+    std::array<Native, 2> input{{{{0x0f007434, 0x2e662e66, 0x00f44820, 0}}, VertexTransform.back()}};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input));
+    if (bad == 0) input[0].words[2] |= 1U;
+    if (bad == 1) input[0].words[2] |= 1U << 8;
+    if (bad == 2) input[0].words[2] |= 1U << 9;
+    if (bad == 3) input[0].words[0] |= 1U << 16;
+    if (bad == 4) input[0].words[2] |= 1U << 16;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
