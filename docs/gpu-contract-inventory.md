@@ -2690,3 +2690,16 @@ query_cache.h/query_cache_base.h, QueryBase, streamers e FenceManager. Nenhum c�
 compilação, harness, sonda executável, mutante, sanitizer, MSVC/Vulkan/jogo/A-B; não havia
 execução prévia a repetir nem suspeita restante que exigisse teste nesta revisão de desenho.
 Não reabri o mecanismo restante de 7.5. Diff check documental limpo.
+
+#### 7.5.15 Desenho fechado do 7.5, composição final (planejador, 2026-11-09)
+
+O codador lê, nesta ordem e só isto: **7.5.7** (desenho fechado: 7.5.3 itens 1–6 com as escolhas de 7.5.5 e os requisitos de
+7.5.6), **7.5.9** (amostras com `IsAFence` pelo caminho normal; Payload e reports finais na criação continuam cedo), **7.5.11 B2**
+(variante adiada da coalescida: `uncommitted_operations` + `coalesced_pending`), **7.5.13** inteiro (seção de publicação sob
+`cache_mutex`, `flags` atômicas, entrada apagada na publicação cedo; substitui o B1 de 7.5.11). 7.5.8 é o contraexemplo que os
+testes cobrem. Pareceres: 7.5.6, 7.5.10, 7.5.12, 7.5.14 (aprovado). Deixas em aberto: as de 7.5.10 viraram requisitos em 7.5.7
+item 2 e 7.5.13; a de 7.5.12 (acumulação) está em 7.5.13 item 1. Nenhuma outra.
+
+**Classe:** contrato. **Validação:** a de 7.5.7 item 5 mais os testes de 7.5.9, 7.5.11 e 7.5.13; A/B FE e Bananza contra o pai.
+**Ordem:** depois dos deltas S12.3 e MSVC-B1 (o `msvc-check` corrigido entra na verificação desta entrega).
+
