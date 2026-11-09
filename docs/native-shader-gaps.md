@@ -757,3 +757,26 @@ se existir, deve ser bem formada (`pix_fmt != NONE`). Sem skip genérico. Produ�
   fechado sem erro **falha**; sem config de hardware passa. Com macro: fechado falha; sem config de hardware falha; codec ausente falha. **Não verificado:** o ramo
   com macro e dav1d realmente abrindo (decodificar o clipe) nem a ligação CMake (as três variáveis) num configure real; ficam para o build do Windows
   (`tests.exe "[native-av1]"` com o pacote AV1, e uma configuração com FFmpeg de sistema, que não deve falhar por dav1d/hw).
+
+## S10. Pedido: famílias do tradutor para a cena 3D do Ocarina (planejador, 2026-11-09; classe localizada por família)
+
+**Evidência:** log de `f5cb965` (`ocarina-plan.md` O0.13.4): 71 programas recusados; ~9,4 mil draws/s e ~860 dispatches/s caem;
+cena 3D preta. Por programa: IPA 28, opcode não suportado 20 (`0x81a`, `0xb07`), amostragem com handle uniforme 9, swizzled add 3,
+sombra (`0x810`, é o S6) 3, outros 8.
+
+**Ordem:** S6 primeiro (pedido aberto acima). Depois, uma família por commit: (1) `native IPA interpolation mode`; (2) `0x81a`;
+(3) `0xb07`; (4) `native uniform-handle texture sample mode`; (5) `native swizzled add mode`. Referência de leitura: Eglantine
+`78743f3` (ou o fork do usuário `xDarkWindx/Eglantine-fook`), por família, adaptado ao nosso arquivo (porte em bloco não se aplica,
+AGENTS 4 condição 2). **Não portar** do Eglantine o que liga comportamento por jogo ou por "DLSS" (`kepler_compute.h` de lá,
+`EmulatesNativeTensorPrograms`).
+
+**Por família, como no S9:** mudança só no caso da forma (`lower_to_maxwell.h`, `register_pressure.h`, e o backend se a forma
+pedir); `tools/native-lowering-diff` antes e depois sobre o dump do S8 (e sobre o `user\dump` novo, se o usuário mandar), com o número
+no relato; teste no IR com palavra real e valores que distingam operandos (para IPA: modo de interpolação, perspectiva, centroid/
+amostra e o atributo lido); mutação que derruba; `ir_suite.sh` caso a caso contra a base; `native-shader-harness`.
+
+**Parar** ao fim de cada duas famílias, com relato (S10.1, S10.2...) e linha no `validation-log.md`, para o usuário rodar o Ocarina e
+mandar a contagem de recusas por motivo do log (é o medidor da cena 3D).
+
+**Windows por rodada:** `tests.exe "[native-shader]"`; Ocarina na cena do jogo (Kokiri Forest) com o log; FE, Bananza e Pokopia abrindo
+(o tradutor é comum; sem A/B, tradução uma vez por shader).

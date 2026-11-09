@@ -221,8 +221,11 @@ ausente começa por draw, argumentos, shader e oclusão.
 Ferramentas: `EDEN_BACK_THREAD_STATS=1` (estatísticas e CSV de quadros); `EDEN_LIST_DIAG=pop,blk[,blkcmp]` (coerência das
 escritas seguradas, `docs/list-diag-design.md`); `EDEN_POLICY` e a linha `[Policy] effective` do log (configuração
 efetiva; `held_write_grain=legacy-64` é o grão antigo; o padrão de 4 B é uma mitigação: G abaixo de 4 B ou desalinhado
-continua); `EDEN_NX2_MACRO_REFRESH=1` (releitura de macro do Switch 2). Lista completa em `docs/env-switches.md`. Ainda
-não existem: o relatório de saúde, o verificador por amostragem, a captura de frame.
+continua); `EDEN_NX2_MACRO_REFRESH=1` (releitura de macro do Switch 2). Lista completa em `docs/env-switches.md`. Captura de quadro: **NVIDIA Nsight Graphics, Frame Debugger
+ao vivo** (validado em 2026-11-09 no Ocarina; desligar "Coherent Memory Write Watches" nas opções Vulkan e o cache de pipelines em
+disco do emulador para abrir; o replay de arquivo, no Nsight e no RenderDoc, falha com os endereços de GPU do descriptor buffer;
+interferência: serializa o quadro). A lista de eventos exportada (`events.csv`) basta para o planejador seguir a ordem. Ainda não
+existem: o relatório de saúde, o verificador por amostragem.
 
 ## 9. Leitura por tarefa
 

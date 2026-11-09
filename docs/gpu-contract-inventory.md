@@ -2173,6 +2173,51 @@ registro das execuções ficam em `history/validation-log.md`; não há gate adi
 | Ritmo e duração do frame na apresentação | `nvdisp_disp0::Composite` (`nvdrv/devices/nvdisp_disp0.cpp:101-105`): `ReportFrameInterval`, `SpeedLimiter::DoSpeedLimiting`, `PerfStats::EndSystemFrame`/`BeginSystemFrame`; `core/perf_stats.cpp:131-138` |
 | Fatias de tempo de GPU do applet | `IWindowController::SetAppletGpuTimeSlice` é um stub (`am/service/window_controller.cpp:79-82`); `SetGpuTimeSliceBoost` em `am/service/applet_common_functions.cpp:87` (corpo não aberto) |
 
+### 7.9 Rascunho: tamanho do binding de storage por ponteiro nativo (planejador, 2026-11-09; classe contrato, rodada única)
+
+**Origem e evidência:** `ocarina-plan.md` O0.13.9–O0.13.10. O programa de vídeo `bd700` do Ocarina grava 1920 × 1080 × 8 B
+(15,8 MiB) por um ponteiro nativo; o binding é recortado a 8 MiB e o Vulkan descarta o resto sem erro (metade da imagem preta).
+Confirmado com o teto em 32 MiB num build local (usuário, uma rodada). O Eglantine `78743f3` relata o mesmo teto em leituras de pools
+(instâncias de grama do Ocarina 12–18 MiB depois da base, `buffer_cache.h` de lá, `StorageBufferBinding`), que deve aparecer quando
+a cena 3D rodar.
+
+**Estado atual (verificado):**
+- `StorageBufferSize` (`buffer_cache/storage_buffer_size.h:10-18`): ponteiro nativo → `min(mapeado, 8 MiB)`; ponteiro NVN → a palavra
+  seguinte, se plausível, senão `min(mapeado, 8 MiB)`. Testes em `src/tests/video_core/native_shader.cpp:10092-10100` fixam o teto.
+- `StorageBufferBinding` (`buffer_cache.h:2416-2460`): o nativo é ainda limitado à faixa contígua de dispositivo
+  (`DeviceContiguousSize`, `memory_manager.cpp:736-758`, cache por `mapping_generation`), para não cair no caminho multi-faixa.
+  Binding escrito usa o tamanho exato; lido, arredondado à página. **Nenhum log quando há recorte** (AGENTS 5.1).
+- Consumidores do tamanho (`buffer_cache.h:1260-1290` gráfico; compute análogo): `SynchronizeBuffer` (upload do que a CPU sujou na
+  faixa), `MarkUsage`, e para escrito `MarkWrittenBuffer` (`:1745-1756`): marca a faixa inteira como modificada pela GPU, entra em
+  `gpu_modified_ranges` e em `QueueDownload`. Com tiling nativo (Switch 2) `AsyncBufferDownloads()` é falso
+  (`buffer_cache_base.h:574-590`) e só baixa o que a CPU do jogo já leu (`cpu_read_ranges`); nos outros jogos baixa a faixa marcada.
+- Quem passa `native_pointer`: gráfico com `native_turing` (`:489-492`), compute com `IsNativeMode()` (`:568`).
+
+**Requisitos (para a revisão rotular):**
+- R1. Todo acesso que o programa faz dentro da alocação contígua mapeada a partir do ponteiro chega à memória; um recorte que sobrar é
+  **visível** (linha de log limitada ou contador, com endereço, tamanho mapeado e tamanho ligado).
+- R2. O que a GPU escreve é marcado como escrito (sem perder coerência do T4/`MarkWrittenBuffer`); o custo da marcação e do download
+  fica medido e dentro do orçamento (AGENTS 4: 5% por item).
+- R3. Limites do host: `maxStorageBufferRange` (`vulkan_device.h:355-357`), tamanho em `u32`, alinhamento do offset.
+- R4. Regra geral, sem nome de jogo; nada depende de reconhecer "DLSS" ou um programa (o Eglantine liga por cadeia DLSS e por jogo:
+  não portar isso).
+
+**Opções (o fechamento escolhe):**
+- **A. Teto pelo mapeamento:** nativo → `DeviceContiguousSize(ptr, min(mapeado, maxStorageBufferRange))`, lido e escrito; log quando
+  ainda recortar. Simples; risco de custo em jogos com muitos bindings escritos grandes (o Eglantine relata Hyrule Warriors lento
+  ao fazer isso para todo despacho nativo; nosso caminho de download difere, ver acima), medir.
+- **B. Separar lido e escrito:** lido como A; escrito com teto maior que hoje (p. ex. 64 MiB) e log quando recortar. Limita o pior caso
+  da marcação; ainda pode recortar (visível).
+- **C. Faixa escrita precisa:** o shader registra o mínimo e o máximo gravados por binding e o cache marca só isso depois do dispatch.
+  Exato e barato no download, mas pede leitura pós-dispatch e mexe no compilador: item próprio, só se A/B custarem demais.
+**Recomendação do planejador:** A, com log, A/B medido; B como recuo se o A/B passar do orçamento.
+
+**Testes:** `StorageBufferSize` (casos atuais mais 15,8 MiB nativo, `> 4 GiB` mapeado, limite do dispositivo); binding escrito de
+15,8 MiB marca a faixa inteira; fronteira de `DeviceContiguousSize` continua cortando; log uma vez por binding recortado. Mutação:
+voltar o teto de 8 MiB derruba o caso de 15,8 MiB.
+**Windows:** Ocarina (tela de título inteira, contagem de recortes no log), A/B de tempo da trás por draw no FE e no Bananza e no
+Ocarina (contra o `dev` atual), e um jogo sem tiling nativo se houver no perfil.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
