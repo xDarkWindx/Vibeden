@@ -1478,30 +1478,42 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             restore_predicate();
             break;
         }
-        case 0x3c4: { // REDUX.SUM/OR/MIN/MAX.U32 over the actual active lanes.
+        case 0x3c4: { // REDUX.SUM/OR/MIN/MAX over the actual active lanes; bit 73 orders MIN/MAX as signed.
             const u32 source = insn.Bits(24, 8);
-            if (dest >= 63 || insn.words[1] || (insn.words[2] != 0xc000 && insn.words[2] != 0x4000 && insn.words[2] != 0x10000 && insn.words[2] != 0x14000) || native_predicate != 7)
+            const u32 mode = insn.words[2] & ~0x200U;
+            const bool minimum = mode == 0x10000, maximum = mode == 0x14000;
+            const bool signed_order = insn.Bits(73, 1) != 0;
+            if (dest >= 63 || insn.words[1] || (mode != 0xc000 && mode != 0x4000 && !minimum && !maximum) ||
+                (signed_order && !minimum && !maximum) || native_predicate != 7)
                 return fail(index, "native warp sum mode");
+            const u32 target = uniform_register(static_cast<u32>(dest));
             emit(0x50d8000000070000ULL | 250 | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
-            mov_imm(uniform_register(static_cast<u32>(dest)), insn.words[2] == 0x10000 ? 0xffffffffU : 0U);
+            mov_imm(target, minimum ? 0xffffffffU : 0U);
+            // A signed order is the unsigned one over values with the sign bit flipped: flip each lane's value on the way
+            // in (so the inactive lanes' neutral element below stays 0 / ~0) and the result on the way out.
+            const auto flip = [&](u32 reg) {
+                emit(0x0400000000070000ULL | reg | (u64{reg} << 8) | (u64{0x80000000U} << 20) | (u64{2} << 53));
+            };
             for (u32 lane = 0; lane < 32; ++lane) {
                 emit(0xef10000000070000ULL | 251 | (u64{source} << 8) | (u64{lane} << 20) |
                     (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+                if (signed_order) flip(251);
                 emit(0x3828000000070000ULL | 252 | (u64{250} << 8) | (u64{lane} << 20));
                 emit(0x0400000000070000ULL | 252 | (u64{252} << 8) | (u64{1} << 20));
                 emit(0x5c10000000070000ULL | 252 | (u64{255} << 8) | (u64{252} << 20) | (u64{1} << 48));
                 emit(0x5c40000000070000ULL | 251 | (u64{251} << 8) | (u64{252} << 20) |
-                     (insn.words[2] == 0x10000 ? (u64{1} << 40) | (u64{1} << 41) : 0) | (u64{7} << 48));
-                if (insn.words[2] == 0x4000) {
-                    emit(0x5c40000000070000ULL | (uniform_register(static_cast<u32>(dest))) | (u64{uniform_register(static_cast<u32>(dest))} << 8) |
+                     (minimum ? (u64{1} << 40) | (u64{1} << 41) : 0) | (u64{7} << 48));
+                if (mode == 0x4000) {
+                    emit(0x5c40000000070000ULL | target | (u64{target} << 8) |
                          (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
-                } else if (insn.words[2] == 0x10000 || insn.words[2] == 0x14000) {
-                    emit(0x5c20000000070000ULL | (uniform_register(static_cast<u32>(dest))) | (u64{uniform_register(static_cast<u32>(dest))} << 8) |
-                         (u64{251} << 20) | (u64{7} << 39) | (u64{insn.words[2] == 0x14000} << 42));
+                } else if (minimum || maximum) {
+                    emit(0x5c20000000070000ULL | target | (u64{target} << 8) |
+                         (u64{251} << 20) | (u64{7} << 39) | (u64{maximum} << 42));
                 } else {
-                    emit(0x5c10000000070000ULL | (uniform_register(static_cast<u32>(dest))) | (u64{uniform_register(static_cast<u32>(dest))} << 8) | (u64{251} << 20));
+                    emit(0x5c10000000070000ULL | target | (u64{target} << 8) | (u64{251} << 20));
                 }
             }
+            if (signed_order) flip(target);
             break;
         }
         case 0xf8c: { // ATOMS.POPC.INC.32 with no returned value: one increment per active lane.

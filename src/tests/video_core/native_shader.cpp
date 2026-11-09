@@ -307,6 +307,7 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
                 case IR::Opcode::SelectU32: case IR::Opcode::SelectU1: result[lane] = a ? b : c; break;
                 case IR::Opcode::BitwiseAnd32: result[lane] = a & b; break;
                 case IR::Opcode::BitwiseOr32: result[lane] = a | b; break;
+                case IR::Opcode::BitwiseXor32: result[lane] = a ^ b; break; // signed REDUX flips the sign bit (S10.2)
                 case IR::Opcode::BitwiseNot32: result[lane] = ~a; break;
                 case IR::Opcode::UMin32: result[lane] = std::min(a, b); break;
                 case IR::Opcode::UMax32: result[lane] = std::max(a, b); break;
@@ -11330,5 +11331,41 @@ TEST_CASE("Native gather with offsets or half results refuses what TLD4 cannot e
     if (bad == 1) input[0].words[1] = 0x300030ffU;
     if (bad == 2) input[0].words[2] = 0x001e8fffU;
     if (bad == 3) input[0].words[1] = 0xb0003000U;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
+
+TEST_CASE("Native warp signed minimum and maximum order lanes as signed values", "[native-shader]") {
+    // Real word 000573c4 00000000 00010200 (Ocarina 114946e800@260): REDUX.MIN.S32 UR5 = min over the active lanes of R5... of R0.
+    const bool maximum = GENERATE(false, true);
+    const std::array<Native, 2> input{{{{0x030573c4, 0, maximum ? 0x00014200U : 0x00010200U, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 active : {1U, 0x80000000U, 0x80000001U, 0x55555555U, 0xaaaaaaaaU, 0xffffffffU}) {
+        std::array<std::array<u32, IR::NUM_REGS>, 32> registers{};
+        std::array<std::array<bool, 7>, 32> predicates{};
+        s32 reduced = maximum ? std::numeric_limits<s32>::min() : std::numeric_limits<s32>::max();
+        for (u32 lane = 0; lane < 32; ++lane) {
+            // Both signs and magnitudes, so a signed and an unsigned ordering disagree on most pairs.
+            registers[lane][3] = (lane * 0x9e3779b9U) ^ ((lane & 1) ? 0x80000000U : 0U);
+            registers[lane][221] = 0xcafebeef;
+            if (active & (1U << lane)) {
+                const s32 value = static_cast<s32>(registers[lane][3]);
+                reduced = maximum ? std::max(reduced, value) : std::min(reduced, value);
+            }
+            for (u32 p = 0; p < 7; ++p) predicates[lane][p] = ((lane + p) & 1) != 0;
+        }
+        const auto original = predicates;
+        ExecuteNativeWarp(block, active, registers, predicates);
+        REQUIRE(predicates == original);
+        for (u32 lane = 0; lane < 32; ++lane)
+            REQUIRE(registers[lane][221] == ((active & (1U << lane)) ? static_cast<u32>(reduced) : 0xcafebeefU));
+    }
+}
+
+TEST_CASE("Native warp signed ordering stays refused for sum and OR", "[native-shader]") {
+    const u32 mode = GENERATE(0xc000U, 0x4000U);
+    const std::array<Native, 2> input{{{{0x030573c4, 0, mode | 0x200U, 0}}, VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }

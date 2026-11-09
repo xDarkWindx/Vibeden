@@ -67,6 +67,14 @@ FAMILIES = {
    'gather-offset-source-rz-accepted': ('(offset_mode && source_b == 255) ||\n                    (source_a != 255 && source_a + in_a', '(source_a != 255 && source_a + in_a'),
    'gather-half-single-dest-accepted': ('(half_results && (dest == 255 || (second == 255 && count > 2))))', '(half_results && (dest == 255)))'),
  }}),
+ 'warp-signed-extrema': ('Native warp s*,Native warp sum*', {L: {
+   'redux-signed-ignored': ('const bool signed_order = insn.Bits(73, 1) != 0;\n            if (dest >= 63 || insn.words[1] ||', 'const bool signed_order = false;\n            if (dest >= 63 || insn.words[1] ||'),
+   'redux-flip-in-dropped': ('if (signed_order) flip(251);', ''),
+   'redux-flip-out-dropped': ('if (signed_order) flip(target);\n            break;', 'break;'),
+   'redux-flip-wrong-bit': ('(u64{0x80000000U} << 20) | (u64{2} << 53));\n            };', '(u64{0x40000000U} << 20) | (u64{2} << 53));\n            };'),
+   'redux-signed-sum-accepted': ('(signed_order && !minimum && !maximum) || native_predicate != 7)', 'native_predicate != 7)'),
+   'redux-max-as-min': ('(u64{7} << 39) | (u64{maximum} << 42));', '(u64{7} << 39));'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
