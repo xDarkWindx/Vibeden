@@ -315,7 +315,7 @@ se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica reti
 
 ### O0.18.2 Relato do experimento (codador, 2026-11-09; branch `tempo` sobre `5762f71`; **não é entrega**, não vai ao `dev`)
 
-**ATENÇÃO: os dois commits NÃO estão no `origin/tempo`.** O `origin/tempo` já tem outro braço (`ccbfeed`, "A/B arm: current dev without the S5 extended uniform reserve change", +1 commit sobre um `dev` antigo) e o push dos braços P/G foi recusado (`stale info`); não forcei para não apagar esse braço. Os hashes abaixo existem só no clone local da sessão até o usuário decidir (outro nome de branch, ou liberar o `tempo`).
+**Publicado no branch `tempo-o018`** (autorizado pelo usuário para este experimento; o `origin/tempo`, com o braço A/B `ccbfeed`, não foi tocado): `aa6cfdb` (P) e `a61beda` (G) estão no remoto. Na rodada, `-Commit <hash>` aponta para esses hashes.
 
 - **Braço P: `aa6cfdb`.** Só o caso `PositionX..W` de `EmitGetAttribute` usa `OpLoad` mesmo com centroid; os genéricos seguem com `OpInterpolateAtCentroid`.
 - **Braço G: `a61beda`** (sobre P). A lambda `load` devolve sempre `OpLoad`: nenhum `OpInterpolateAtCentroid` sai.
