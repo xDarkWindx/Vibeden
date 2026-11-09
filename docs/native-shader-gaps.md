@@ -1246,3 +1246,29 @@ do teste não garante payload no driver. Não executei novamente os testes nem o
 Nenhum teste novo executado pelo revisor: leitura independente da produção/testes/receitas, relato e
 contagens, diff check. Sem suspeita concreta restante para aprofundar; sem produção alterada. O1h e
 S6 reconferido permanecem fila separada, sem parecer novo por associação a este lote.
+
+### S12.1 Entrega (codador, 2026-11-09; base `e6c8e05`; três famílias)
+
+**Commits:** LDC `.IS` **`7b5c176`**, CSMTEST **`d8af647`**, TEX.B 2D com referência **`2711c32`**. Um por família. Mutações em
+`tools/native-shader-harness/s12_mutants.py` (bateria única no fim, uma que desliga a forma e uma que troca/descarta um operando).
+
+**Dump:** `dump_jogos.zip` trouxe só os dois programas do Kirby Air Riders (`11cc243400`, `11cc5fc300`); a palavra do Ocarina
+(`225d7361 38000014 041e41ff`) vem do pedido, sem `.bin`. Eglantine `78743f3` e Lichii `nx2` (`0ab7736`, mais novo que o do S10.3) aceitam
+os dois programas; aqui **0/2 → 2/2** (`tools/native-lowering-diff`). Sem o corpus de 85 (não anexado nesta sessão): a regressão é só o
+caso a caso do `ir_suite.sh`.
+
+| Família | Palavra real | Evidência da semântica (grau) |
+| --- | --- | --- |
+| LDC `.IS` | `00067b82 00000200 00008a00` | campo 78-79 com a numeração do SM70 (NAK `sm70_encode.rs` OpLdc: 0, .il 1, .is 2, .isl 3) e do campo 44 do LDC Maxwell: **verificado**; semântica do IS = `load_constant.cpp` do Maxwell (buffer = índice + (Ra+off)>>16): lida, não rodada em hardware. `.IL/.ISL` continuam recusados (o frontend Maxwell também lança). |
+| CSMTEST | `0000780d 80000000 03f06000` (P0) e `… c4321111 03fe0000` (PT,PT) | PT nos dois destinos: NOP, exato. **Destino vivo = falso é CONCESSÃO DECLARADA, hipótese**: nem o NAK nem a tabela ISA documentam; as duas referências fazem o mesmo; é uma condição para retirar. Seletor 0 / 0x6000, predicado de entrada PT e sem campos de registrador; o resto recusa. |
+| TEX.B 2D DC | `225d7361 38000014 041e41ff` | ordem de Rb (handle, [offset], referência) = meta do TEX.B Maxwell e `src1` do NAK (`nak_nir_lower_tex.c`: handle, lod, offset, z_cmpr): **verificado por leitura de duas fontes**; sem LOD nem half. |
+
+**Cuidado com os erros do S10.4/S10.5:** nenhum oráculo foi escrito a partir do lowering. LDC: `bank + (Ra+off)>>16` e `& 0xffff`, com decoys onde o
+modo comum leria; TEX: registradores distintos para Ra, handle, offset e referência. Nenhuma generalização além das palavras (mode 1/3 do LDC,
+CSM com outro seletor, DC com LOD ou half continuam recusados, com teste).
+
+**Rodado (nuvem):** `ir_suite.sh` caso a caso, base `e6c8e05` × final: **349 → 354** casos, **nenhum caso da base mudou**, os 5 novos passam, os mesmos
+**6** não verdes (5 SIGSEGV + ballot 134). Mutações: **6/6** por asserção, controles 0/3, 0/2, 0/2. `tools/msvc-check/run.sh e6c8e05`: 2 arquivos, 0 achados.
+**Não rodei:** MSVC/Vulkan/GPU/jogo/A-B, sanitizers; só `lower_to_maxwell.h` e o arquivo de teste mudaram.
+**Windows (no próximo lote):** `tests.exe "[native-shader]"`; Kirby Air Riders e Ocarina (recusas por motivo), com atenção a CSMTEST: se o jogo sair cedo
+onde as referências assumem falso, a concessão está errada. Fora, como pedido: barreira `0x942` e ISBERD task/mesh.

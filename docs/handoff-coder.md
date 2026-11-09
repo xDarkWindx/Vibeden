@@ -11,6 +11,10 @@ as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t
 
 ## 1. Estado
 
+- **Entrega atual: S12 (LDC.IS, CSMTEST, TEX.B 2D com referência)**, `7b5c176`, `d8af647`, `2711c32` sobre `e6c8e05`; relato **S12.1** em
+  `native-shader-gaps.md`. Mutações 6/6, `ir_suite.sh` caso a caso sem troca de estado, `msvc-check` limpo. **Concessão declarada:** CSMTEST com
+  destino vivo vale falso (hipótese, uma condição). Falta o parecer e o Windows. Fora: barreira `0x942` e ISBERD.
+
 - **Última entrega:** S10-B1 `91e8ebc`, S11 `0456721`, S10-B2 `1f9c7fe`, S10-B3 `c626385` (relatos `native-shader-gaps.md`
   S10.5 e S11.1). **Aprovada** no parecer `59de435` (S10.6, S11.2), sem [B]. Falta o Windows (fim do S11.1).
 - **Nada em curso.** O próximo pedido vem do planejador.
