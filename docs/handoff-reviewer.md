@@ -2,10 +2,14 @@
 
 ## 0. Cabeçalho
 
-Papel: revisor. Rodada de 2026-11-09 sobre `602d86f`, deltas S12-B1/MSVC-B1; pareceres S12.5 e README do msvc-check.
+Papel: revisor. Rodada de 2026-11-09 sobre `aa33c67`, desenho C1 de `01cef3f`; parecer em game-notes.md C1.1.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
 ## 1. Fila e validações pendentes
+
+- **C1: desenho aprovado, sem [B]**, por leitura. Planejador fecha C1 tratando D1–D3 de C1.1
+  (assinaturas W/X, extensão/testemunhas e regressão do helper comum); só depois vai ao codador.
+  Nenhuma implementação ou execução C1 nesta rodada. Retorno só nos gatilhos de AGENTS 2.
 
 - Gates de Windows/custo pendentes dos itens anteriores permanecem nos respectivos docs;
   não repetir testes já relatados. [k1-kernel] é opt-in e ainda não foi executado.
@@ -14,6 +18,7 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 
 | Item | Doc e seção |
 | --- | --- |
+| C1 | game-notes.md C1/C1.1; fechamento do planejador ainda pendente |
 | S6 | native-shader-gaps.md S6.2 |
 | S12 | native-shader-gaps.md S12.5 |
 | MSVC-B1 | tools/msvc-check/README.md, Delta review on 602d86f |
