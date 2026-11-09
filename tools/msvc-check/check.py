@@ -6,7 +6,9 @@
 Called by run.sh. For each changed C++ file under src/ (a .cpp directly, a header through a one-line translation unit),
 run clang -fsyntax-only with the warnings that correspond to the MSVC /we list and report the diagnostics that land on
 changed lines. A file that clang cannot parse (missing dependency, generated header, platform code) is reported as
-"partial" or "not checked" with the reason: nothing is dropped in silence. Exit 1 when there is a finding.
+"partial" or "not checked" with the reason: nothing is dropped in silence. A compiler run that exits nonzero (or dies from a
+signal) without a diagnostic this script recognizes is "failed", never "checked": it makes the run exit 3, whatever else it
+found. Exit 1 when there is a finding and no failure, 0 otherwise.
 """
 import argparse
 import concurrent.futures
@@ -91,8 +93,11 @@ def source_line(path, number):
     return ""
 
 
-def check(root, include, path, wanted):
-    """Returns (status, reason, findings, info). status: checked | partial | not checked."""
+def check(root, include, path, wanted, deletion_only=False):
+    """Returns (status, reason, findings, info). status: checked | partial | not checked | failed.
+
+    deletion_only: the file has removed lines and no added ones; it is compiled and an error on any line is a finding
+    (a removed brace breaks lines that did not change), warnings are not reported (no line was added)."""
     full = os.path.join(root, path)
     includes = ["-I", os.path.join(root, "src"), "-I", include, "-I", os.path.join(root, "externals")]
     if path.endswith(HEADERS):
@@ -104,7 +109,11 @@ def check(root, include, path, wanted):
         tu = None
         cmd = ["clang++", *CLANG_FLAGS, *includes, full]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True).stderr
+        try:
+            run = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError as e:
+            return "failed", f"could not run clang++: {e}", [], []
+        out = run.stderr
     finally:
         if tu:
             os.unlink(tu.name)
@@ -114,13 +123,14 @@ def check(root, include, path, wanted):
         if not m:
             continue
         diag_path = os.path.realpath(m["path"])
-        on_changed = diag_path == os.path.realpath(full) and (wanted is None or int(m["line"]) in wanted)
+        in_file = diag_path == os.path.realpath(full)
+        on_changed = in_file and (wanted is None or int(m["line"]) in wanted)
         if m["kind"] == "fatal error":
             mm = MISSING.search(m["msg"])
             missing = mm.group(1) if mm else m["msg"]
             continue
         if m["kind"] == "error":
-            (findings if on_changed else other_errors).append(f"{path}:{m['line']}: error: {m['msg']}")
+            (findings if on_changed or (deletion_only and in_file) else other_errors).append(f"{path}:{m['line']}: error: {m['msg']}")
             continue
         flag = m["flag"]
         if not on_changed or flag not in FLAG_TO_MSVC:
@@ -135,6 +145,15 @@ def check(root, include, path, wanted):
         else:
             findings.append(text)
     findings, info = list(dict.fromkeys(findings)), list(dict.fromkeys(info))
+    if run.returncode != 0 and not (findings or other_errors or missing):
+        # A driver error ("clang++: error: unknown argument"), a crash (negative code = signal) or output this parser
+        # does not know: no verdict exists for the file, so it must not look checked.
+        if run.returncode < 0:
+            why = f"clang++ killed by signal {-run.returncode}"
+        else:
+            why = f"clang++ exited with {run.returncode}"
+        first = next((l for l in out.splitlines() if l.strip()), "no output")
+        return "failed", f"{why}, no recognized diagnostic, first stderr line: {first}", findings, info
     if missing:
         return "not checked" if not findings else "partial", f"missing {missing}", findings, info
     if other_errors:
@@ -164,13 +183,14 @@ def main():
     def job(path):
         wanted = None if (a.all_lines or path in untracked) else changed_lines(a.root, a.base, path)
         if wanted is not None and not wanted:
-            return path, ("checked", "no added lines", [], [])
+            # Deletion-only (or mode-only) change: compile it. A removed brace breaks lines that did not change.
+            return path, check(a.root, a.include, path, wanted, deletion_only=True)
         return path, check(a.root, a.include, path, wanted)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         results = sorted(pool.map(job, files))
 
-    counts = {"checked": 0, "partial": 0, "not checked": len(skipped)}
+    counts = {"checked": 0, "partial": 0, "not checked": len(skipped), "failed": 0}
     total = 0
     infos = 0
     for path, (status, reason, findings, info) in results:
@@ -178,6 +198,8 @@ def main():
         total += len(findings)
         if status != "checked":
             print(f"[{status}] {path}: {reason}")
+        elif reason:
+            print(f"[checked] {path}: {reason}")
         for f in findings:
             print(f"FINDING {f}")
         infos += len(info)
@@ -186,8 +208,11 @@ def main():
     for f in skipped:
         print(f"[not checked] {f}: compiles only inside its includer; check the includer")
     print(f"msvc-check: {len(results) + len(skipped)} file(s): {counts['checked']} checked, {counts['partial']} "
-          f"partial, {counts['not checked']} not checked; {total} finding(s); {len(ignored)} non-C++ file(s) out of scope; {infos} informational C4244 line(s)"
+          f"partial, {counts['not checked']} not checked, {counts['failed']} failed; {total} finding(s); {len(ignored)} non-C++ file(s) out of scope; {infos} informational C4244 line(s)"
           f"{'' if a.verbose or not infos else ' (--verbose lists them)'}")
+    if counts["failed"]:
+        print(f"msvc-check: TOOL FAILURE in {counts['failed']} file(s): no verdict, this is not a clean run", file=sys.stderr)
+        return 3
     return 1 if total else 0
 
 

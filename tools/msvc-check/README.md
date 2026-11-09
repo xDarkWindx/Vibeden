@@ -9,7 +9,7 @@ sh tools/msvc-check/run.sh <base-commit>                 # changed lines of the 
 sh tools/msvc-check/run.sh <base> --all-lines -- <file>  # every line of the given files
 ```
 
-The last line is the result: files checked, partial, not checked, findings. Exit 1 when there is a finding. About 20 s
+The last line is the result: files checked, partial, not checked, findings. Exit 1 when there is a finding, 3 when a compiler run failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
 for a usual delivery and 1 min for the 88 files changed between `main` and `dev` at `389d379`, on 4 cores.
 
 ## Mapping
@@ -98,3 +98,26 @@ control that stays `checked`. Rerun the calibration of the "Calibration" section
 
 **Do not:** change the warning map or the changed-line filter (the [D] of the review stay as documented). **Stop** with a report
 section here and the `validation-log.md` line.
+
+## MSVC-B1 closure (coder, 2026-11-09; base `5a1511c`)
+
+- **Failure is its own status.** `check()` now reads the clang exit code. A nonzero exit or a signal (negative code) with no
+  diagnostic the script recognizes (no finding, no error outside the changed lines, no missing include) is `[failed] <file>:
+  <reason>`, with the first stderr line; a clang that cannot be started is `failed` too. The summary line has a new
+  `N failed` field, and the run **exits 3** (0 = clean, 1 = findings and no failure, 3 = at least one failed file, even with
+  findings; argparse usage errors keep Python's 2). A nonzero exit that comes with recognized diagnostics keeps its old
+  classification (finding, `partial` or `not checked`).
+- **Deletion-only files are compiled.** A file with removed lines and no added ones is no longer `checked` without a compile:
+  it is compiled and **an error on any line of the file is a finding** (choice: a removed brace breaks lines that did not
+  change; warnings are not reported, no line was added). Not covered, as before: an error in an unchanged consumer or header
+  instantiation caused by the deleted line.
+- **Sensitivity** (`python3 -I tools/msvc-check/selftest.py [check.py]`, fake `clang++` plus real clang): driver error
+  (`clang++: error: unknown argument`), SIGSEGV with empty stderr, nonzero exit with unparsed output, nonzero exit with no output
+  (each -> `failed`); a recognized error on a changed line stays a finding; the whole run with a crashing compiler exits 3;
+  clean control stays `checked`, exit 0; deletion-only removed brace -> finding, exit 1. **9 cases pass with this version; the
+  `5a1511c` `check.py` fails 6 of them** (the four failure cases, the exit-3 case, the removed brace) and passes the three controls.
+- **Calibration rerun** (the six fixes above, parent and fix, `--all-lines`, new script): no count changed. Parents caught: `b7453ec`
+  (2 lines), `86aec48`, `61c20f6`; not caught: `dfa08ed`, `29259db`, `19a3237` (as documented); every fix clean; every file `checked`,
+  0 failed. Warning map and changed-line filter untouched.
+- **Does not change** the [D] of the review: a zero exit is zero findings, not a proven MSVC build.
+
