@@ -2722,3 +2722,130 @@ item 2 e 7.5.13; a de 7.5.12 (acumulação) está em 7.5.13 item 1. Nenhuma outr
 **NÃO feito: o mecanismo de segmentos do 7.5.3 (itens 1 a 6 de 7.5.7).** Parei antes de: contabilidade pura de segmentos/épocas/cursor, redução serial GPU (shader novo), pacotes e limites 256/8 com aposentadoria, caminho CPU dos três drivers especiais, a substituição do `Reset` na submissão por pausa e os testes e mutações próprios desses itens (7.5.7 item 5, mutantes de 7.5.3). **Motivo, verificado:** o adaptador é a reescrita do `SamplesStreamer` em `vk_query_cache.cpp` (1709 linhas, acoplado a `vk_scheduler`, `vk_compute_pass`, bancos e buffers) mais um shader de compute novo e a barreira correspondente; **nem a sintaxe desse arquivo se confere na nuvem** (`msvc-check`: `vk_query_cache.cpp` `not checked`, falta `vulkan_wayland.h`) e não há compilador de shader (`glslangValidator` ausente). Isso entregaria um caminho de GPU inteiro sem nenhuma compilação nem execução, em cima do que hoje funciona na NVIDIA (AGENTS 1: "uma correção não verificada, não"). Uma contabilidade pura sozinha ficaria sem uso na produção, o que o desenho veda (7.5.3: "o streamer deve usar essas decisões"). **Não é lacuna de contrato** (nenhuma decisão de thread, dono, lifetime ou escopo ficou em aberto); é limite de verificação. **Pergunta ao planejador:** (a) autorizar a entrega em duas etapas, a contabilidade pura com testes e mutantes primeiro (verificável aqui) e o adaptador Vulkan + shader em seguida, verificado só pelo build do usuário, ou (b) outro corte.
 
 **Efeito do que foi entregue, e o que o Windows precisa mostrar.** Muda o padrão para reports de amostras com `IsAFence` em fence relaxada (o padrão do usuário: `gpu_accuracy=Low`, comportamento de fence padrão): passam a ser registrados, a receber invalidação/reescrita e a ser publicados com o valor final na ordem do fencing, em vez de "valor não sincronizado" e ID reutilizável. Custo declarado (7.5.13): um `lock` sem disputa por publicação cedo e por operação adiada, RMW atômico por `flags |=`. **Windows:** build (`query_cache.h` instanciado com os traits Vulkan, `fence_manager.h`, `vk_rasterizer.*` e o virtual novo nunca compilaram com as dependências reais), `tests.exe`, e o A/B de FE e Bananza contra o pai (7.5.7 item 5), com atenção ao Payload cedo frequente da FE e ao log `Query report value not synchronized` (não deve mais aparecer para amostras com fence). Os testes dos harnesses não estão registrados em `src/tests/CMakeLists.txt` (usam stand-ins que só existem na nuvem).
+
+#### 7.5.17 Segmentos integrados e verificação Vulkan na nuvem (codador, 2026-11-09)
+
+**Estado:** implementação do mecanismo restante de 7.5.15 entregue para revisão; Windows/jogo/A-B pendentes.
+Sincronização inicial em `e4195b1`; rebase sobre `a99d42c` (só documentos desde a sincronização). Não é a etapa de
+contabilidade sem consumidor discutida em 7.5.16: o `SamplesStreamer` usa o ledger, spans, cursor, épocas,
+slots de snapshot e protocolo de pressão testados. Classe contrato, pelo fechamento 7.5.15.
+
+| Commit | Efeito |
+| --- | --- |
+| `8728875` | Corrige perda de notificação ao encerrar o fencing; helper `fence_shutdown.h` e regressão determinística. Achado ao executar o novo harness, explicado abaixo. |
+| `03e78fa` | Publicação não reescreve `query.value` quando amend é zero: snapshots de amostras já são absolutos ao liberar o flag final. Evita inclusive a escrita `+= 0` concorrente com `SemiFlush`. Acumulação e decisão/escrita sob `cache_mutex` continuam como 7.5.13. |
+| `f4f46c9` | Ledger de segmentos integrado, redução serial, orçamento e aposentadoria, caminho CPU especial, pausa na submissão, testes/harness e diagnóstico de valores. |
+| `3599d2e` | A operação que conclui `WaitPendingFences(true)` é sempre adiada, mesmo com fence relaxada. Necessário para o consumidor CPU não voltar antes do Pop. |
+
+**Mecanismo e caminhos afetados (verificado no código).** `query_cache/sample_segments.h` produz spans em ordem
+lógica `(banco, geração, início, quantidade, offset)`, checkpoints com cursor e snapshot de época. Report fecha o
+segmento antes da cauda posterior; WFI sela também trabalho sem report. Report vazio ocupa um pacote e conserva o
+absoluto; reset abandona só a cauda sem consumidor e muda de época. Submissão em `Scheduler::EndPendingOperations`
+apenas pausa. O `SamplesStreamer` não usa mais a corrente por `next_bank`, `ApplyBanksWideOp`, endpoint físico,
+`amend_value` mutável ou os dois prefix scans. Os scans continuam no repositório, fora desse caminho.
+
+O shader `queries_segment_sum.comp` soma serialmente pares de palavras de 32 bits, incluindo carry entre palavras,
+com resultado u64 modular, sem exigir shaderInt64/subgrupos. Cada pacote tem buffer cru e snapshot próprio; carry é
+reutilizado em ordem de gravação e resetado pela mudança de época. Dependências de leitura **e** escrita cercam
+query-copy → redução → consumidor e o reuso. CPU lê exatamente os mesmos spans depois da conclusão, encadeia totais
+por época, escreve o absoluto e só então libera `IsFinalValueSynced`. Snapshots antigos não recebem a cauda seguinte.
+
+A produtora possui ledger/recursos; fencing possui a conclusão normal. No caminho CPU especial, a produtora pode
+concluir a soma após `Finish`, serializada com Pop por `completion_mutex`; a confirmação GPU do pacote fica para
+Pop, após também concluir o upload ao consumidor. Bancos têm endereços estáveis, geração conferida e referências
+cuja última retirada usa release; o acquire de zero na reciclagem observa as leituras CPU terminadas. Query IDs
+ficam no protocolo existente de registro/publicação/`UnregisterPending`; depois da publicação não retêm slots.
+Nenhum dono/thread novo, nenhuma consulta na frente do split, nenhuma mudança no buffer cache ou tradutor nativo.
+
+**Limites e esperas.** Mantidos **256 fatias por segmento / 8 pacotes em voo**, incluindo épocas anteriores,
+reports vazios e espera de publicação CPU. Há **10 pools fixos de 256 queries** (capacidade física 2560), evitando
+crescimento inclusive por resets que descartam caudas. Buffers privados GPU: oito pares de 2048 B crus + 8 B de
+snapshot e um carry de 8 B: **16456 B úteis**, antes de alinhamento/alocação VMA. Metadados em voo limitados aos
+pacotes e à cauda limitada; nenhuma tabela de épocas cresce com os resets. Falha de alocação/limite/geração vira
+erro explícito; pressão nunca é reset lógico.
+
+`PrepareCounter` roda em `PrepareDraw`, `DrawTexture` e `Clear` **antes** dos locks de caches. A pressão pausa/sela,
+cria fence regular, cujo Commit enfileira Pop e uma operação de aposentadoria **depois** das publicações e do
+`UnregisterPending`, submete, e espera essa operação já enfileirada. A versão conservadora espera o último pacote
+do lote comprometido, liberando também os anteriores. Não espera callback futuro nem chama Flush de dentro de
+SubmitExecution. Esgotar pools com slots descartados pode acrescentar `Finish` antes da próxima reserva. Mesmo
+sem oclusão usada há preparação por draw elegível e a alocação fixa inicial; com reports há dispatch por checkpoint,
+inclusive vazio, e pressão pode acrescentar submit/espera. Custo real ainda não medido.
+
+**Qualcomm proprietário / ARM proprietário / Turnip.** Sem CopyQueryPoolResults/redução GPU: WFI submete/espera,
+obtém o absoluto CPU e o sobe pelo `SyncValues` existente. O consumidor condicional sela o checkpoint antes da
+consulta; nos três drivers, ambas as entradas do condicional recusam aceleração e seguem a leitura CPU sincronizada.
+O execute-on desses drivers foi retirado; a concessão independente da Intel não mudou. Reports de amostras,
+inclusive vazios, não são finais na criação e permanecem no fencing normal/adiado; Payload cedo permanece como
+7.5.13. Precisão individual continua a da flag High vigente. **Não validado nesses três hardwares.**
+
+**Diagnóstico de valores:** `EDEN_QUERY_SEGMENT_VALUES=0|1`, desligado por padrão e registrado em
+`env-switches.md`; destino: retirar após o A/B do item. Com ele, cada checkpoint GPU copia seu snapshot para download
+adiado, invalida a memória antes da leitura, loga época/posição/fatias/CPU/GPU/precisão e recusa divergência explícita.
+Retém até oito refs de download; o pool de staging mantém seu próprio cache de alocações. Nos drivers especiais
+loga somente CPU (`backend=cpu-only`), sem inventar medida GPU. Não acrescenta espera de GPU própria ao caminho
+normal, mas acrescenta cópia, invalidação e logs: desligar na medição de custo. **As linhas do emulador ainda não
+foram observadas num jogo**; o teste Vulkan abaixo executa o shader com entradas sintéticas.
+
+**Compilação que desbloqueou 7.5.16.** Ferramentas/dependências reais extraídas localmente: README de
+`tools/query-segments-harness`. O glslang e o spirv-val já existiam nas ferramentas locais; os headers Wayland/Xlib
+faltantes são do mesmo tag Vulkan-Headers usado pelo projeto. Clang também foi disponibilizado localmente. Não se
+substituíram APIs Vulkan/FFmpeg por stubs para compilar os arquivos de produção.
+`cloud_compile.sh` gerou os headers de shaders reais e produziu objetos GCC de **`vk_query_cache.cpp`,
+`vk_compute_pass.cpp`, `vk_scheduler.cpp`, `vk_rasterizer.cpp`**, incluindo a instanciação do query cache com traits
+Vulkan no rasterizador. Só apareceu o aviso preexistente de `nodiscard` numa função void em `macro.h:177`.
+Não configurei/linkei o executável completo nem compilei `tests.exe`/MSVC; os ramos Windows não foram compilados.
+Nenhum dos arquivos C++ alterados ficou sem checagem de sintaxe nesta entrega. O harness de fencing usa stand-ins
+explicitamente e é compilado com seu contexto próprio, não equivale a executar o adaptador Vulkan.
+
+**Execuções finais (nuvem; detalhe reproduzível nos scripts versionados).**
+
+| Execução | Resultado |
+| --- | --- |
+| `tools/query-segments-harness/run.sh`, O2, ASan+UBSan e TSan, ordem declarada e sementes 11/12 | Ledger/valores: **11 casos / 18796 asserções** por rodada. Progresso com `fence_manager.h` real e stand-ins: **3 casos / 19 asserções** por rodada. Sem aviso dos sanitizers. |
+| `tools/query-segments-harness/gpu.sh`; glslang + spirv-val, Vulkan 1.1 | **2 casos / 21203 asserções**; dispositivo efetivo `llvmpipe (LLVM 19.1.7, 256 bits)`, Mesa lavapipe. Shader de produção executado; não são draws reais de oclusão nem o adaptador completo. |
+| `tools/query-publication-harness/run.sh`, mesmas builds/ordens | Publicação: **11 casos**, **846–891 asserções** por rodada (laços concorrentes). Sem aviso TSan. O helper foi alterado, por isso os testes da publicação foram refeitos. |
+| `tools/query-publication-harness/fence.sh`, builds/ordens acima, após os consertos finais de fencing | **6 casos / 21 asserções** por rodada; inclui a regressão determinística de encerramento. |
+| Sondagem da espera intermitente | `strace` capturou principal no futex de join e fencing na condição; após o conserto, **300 execuções** dos casos de pressão então existentes passaram. A regressão determinística também verifica o protocolo sem depender da frequência desse entrelaçamento. |
+| MSVC aproximado, `sh tools/msvc-check/run.sh e4195b1` | `msvc-check: 15 file(s): 15 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 3 non-C++ file(s) out of scope; 0 informational C4244 line(s)` |
+
+Os casos cobrem ordem reciclada `1:255→0:0`, bancos parciais, geração inválida recusada, fronteiras 256/257 e
+2048/2049 com partições distintas, R1/cauda/WFI, carry de fatia única, reports vazios/repetidos, overflow, reset/zero,
+conclusão atrasada, retenção independente CPU/GPU/publicação e pressão sem report/com várias épocas. A soma de
+referência é alimentada por eventos/valores, sem usar o redutor ou Totals para calcular o esperado. Reescrita,
+invalidação e publicação continuam cobertas pelo harness do helper real. Dois testes puros novos também entram
+em `tests.exe`: `query_segments.cpp` e `fence_shutdown.cpp`; os testes com stand-ins ficam nos harnesses.
+
+**Mutações:** todas compiladas e derrubadas por asserção normal, pelo executor comum; sinais, exceções inesperadas,
+falha de compilação/validação e seleção vazia nunca contam. Controles sem mutação: 0/11 no ledger, 0/3 no progresso,
+0/11 na publicação e 0/1 no encerramento. Controles de protocolo do executor classificados corretamente.
+
+- `query-segments-harness/mutants.py`: **19**. Ordem física, endpoint antigo e cursor não avançado caem no caso de
+  spans reciclados; cauda perdida/dupla e raw CPU sem carry no caso R1/cauda; reset na época antiga no caso de
+  conclusão atrasada; free sem CPU/GPU/publicação no caso das três fases; geração reciclada aceita no caso de
+  recusa; cap zerando no caso sem reports/várias épocas; omitir Commit, esperar antes dele e não drenar o orçamento
+  no caso da próxima reserva. `forced-release-runs-early` cai no consumidor com Pop atrasado. Na GLSL, raw sem carry,
+  perda do overflow baixo e reset ignorado caem no caso de snapshots/cauda/reset executado em Vulkan.
+- `query-publication-harness/mutants.py`: **11** da publicação (as dez anteriores mais
+  `absolute-final-written-again`); a nova cai em `Final absolute sample is not written again by publication`.
+  As anteriores continuam derrubadas pelos casos de entrelaçamento, mapa, invalidação e acumulação.
+- `shutdown-stop-outside-guard`: **1**, cai em `Fence shutdown cannot notify between a false predicate and wait`.
+  O caso resgata a thread da versão quebrada e falha por CHECK, sem contar travamento/timeout como mutante morto.
+
+**Achados fora do mecanismo de segmentos, corrigidos em commits separados.** O destrutor de `FenceManager`
+notificava sem serializar o predicado de parada com a transição para wait: podia perder a notificação e nunca
+terminar o join. Agora request_stop acontece sob o guard existente; nenhuma espera GPU é acrescentada ali. Ao
+seguir `RequestGuestHostSync` até o consumidor CPU, verificou-se que `WaitPendingFences(true)` passava sua operação
+para `SignalFence` no modo relaxado, que a executava cedo: a espera podia voltar antes do Pop. O parâmetro interno
+`force_delay` mantém essa operação após Commit/conclusão/Pop, preservando a concessão normal de semáforos relaxados.
+São correções de implementação dos contratos já declarados de encerramento/espera, sem dono/thread novo; entram
+expressamente no diff para revisão, não como trabalho silencioso de outra área.
+
+**Próximo passo / Windows.** Revisar o lote completo contra 7.5.15 e os dois consertos de fencing acima; build
+Release/MSVC e `tests.exe` (`[query-segments]`, `[fence-shutdown]` e suíte usual). Triagem FE e Bananza com
+`EDEN_QUERY_SEGMENT_VALUES=1`: conferir absolutos CPU/GPU e ausência de `Query report value not synchronized`,
+sem tratar precisão Low como contagem exata de pixels. Em seguida desligar esse diagnóstico e medir A/B contra
+`a99d42c` (pai deste lote, mesmo código C++ de `e4195b1`), com BackStats nos dois braços e cenas/janelas de AGENTS 7;
+incluir custo de novos checkpoints/submits/esperas e dos reports vazios, imagem e fechamento da sessão. Ocarina
+quando bootar, procurando os flashes brancos citados em 7.5.5. NVIDIA/Windows não valida os três drivers especiais.
+Não há resultado de jogo nem A/B medido nesta entrega.
