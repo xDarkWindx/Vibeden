@@ -11583,3 +11583,28 @@ TEST_CASE("Native packed half predicates still refuse operand modifiers and rese
     if (bad == 4) input[0].words[2] |= 1U << 16;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
 }
+
+
+TEST_CASE("Native uniform global reduction keeps its operation field", "[native-shader]") {
+    // Real word ff00098e 00000001 0c90e304 (Ocarina 114946e800@290) is RED.E.MIN.S32 [UR4], R1: operation 1 in bits 87-89.
+    const u32 operation = GENERATE(0U, 1U, 2U);
+    const std::array<Native, 2> input{{{{0xff00798eU, 0, 0x0c10e104U | (operation << 23), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    ScalarNativeMachine machine;
+    machine.regs[220] = 0x1000; machine.regs[221] = 0x21; machine.regs[0] = 17;
+    machine.global[0x2100001000ULL] = 20;
+    machine.Execute(block);
+    REQUIRE(machine.global.at(0x2100001000ULL) == (operation == 0 ? 37U : operation == 1 ? 17U : 20U));
+}
+
+TEST_CASE("Native uniform signed reduction lowers to an S32 atomic minimum", "[native-shader]") {
+    const std::array<Native, 2> input{{{{0xff00098eU, 0x00000001, 0x0c90e304U, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 atomics{};
+    for (const auto& inst : block.Instructions()) atomics += inst.GetOpcode() == IR::Opcode::GlobalAtomicSMin32;
+    REQUIRE(atomics == 1);
+}

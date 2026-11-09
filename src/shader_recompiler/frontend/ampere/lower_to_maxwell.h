@@ -1438,7 +1438,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const s32 red_offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
             if (red_offset < -0x80000 || red_offset > 0x7ffff)
                 return fail(index, "native global reduction mode");
-            if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255 &&
+            if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255 &&
                 insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
                 const u32 uniform = uniform_register(insn.Bits(64, 8));
                 for (u32 word = 0; word < 2; ++word)

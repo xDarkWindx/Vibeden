@@ -99,6 +99,9 @@ FAMILIES = {
    'hsetp-input-predicate-fixed': ('(u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |\n                 (u64{insn.Bits(69, 2)} << 45)', '(u64{7} << 39) |\n                 (u64{insn.Bits(69, 2)} << 45)'),
    'hsetp-combine-dropped': ('(u64{insn.Bits(69, 2)} << 45) | (u64{a.swizzle} << 47)', '(u64{a.swizzle} << 47)'),
  }}),
+ 'uniform-reduction-operation': ('Native uniform global reduction*,Native uniform signed*', {L: {
+   'red-uniform-add-only': ('if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255 &&', 'if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255 &&'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
