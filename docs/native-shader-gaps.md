@@ -817,3 +817,27 @@ somente logs da mesma rodada/corpus; novos shaders podem surgir. FE, Bananza e P
 jogando, pois o tradutor é compartilhado. Conferir criação dos pipelines centroid no Vulkan, imagem/bordas/atributos e
 preservação dos jogos já suportados. Guardar `.info`, CSV e `logs -Pack`; o usuário manda a contagem e, se preciso, o
 novo dump antes da próxima dupla. Não prosseguir para 0xb07/handle uniforme/swizzled add nesta entrega.
+
+### S10.2 Pedido: todas as famílias restantes numa entrega só (planejador, 2026-11-09; decisão do usuário: testar uma vez)
+
+**Mudança de processo (usuário, 2026-11-09):** sem paradas a cada duas famílias. O codador segue família após família até o critério
+de saída abaixo e entrega tudo junto, para uma rodada Windows só. Continua valendo **um commit por família**, com teste de valor e
+mutação (AGENTS 5.3), para o `git bisect` apontar o culpado.
+
+**Ponto de partida (S10.1, corpus de 85):** aceitos 22; Eglantine 68. Primeiras recusas que sobram: handle uniforme (a maior),
+`0xb07`, sombra (inclui `0x827`), barreira, redução global, swizzled add, e o que aparecer depois de cada uma.
+
+**Referências:** Eglantine `78743f3` e **Lichii `nx2` atual** (`zortos293/Lichii`; no tradutor equivale ao Fritchii real, ver
+`future-optimizations-plan.md` 9.1). Rodar `tools/native-lowering-diff` contra as duas.
+
+**Critério de saída (o que vier primeiro):**
+1. todo programa do corpus que alguma referência aceita é aceito aqui; ou
+2. o que resta precisa de mecanismo fora do tradutor (backend novo, contrato de cache/memória, task/mesh): parar e listar com
+   `arquivo:linha`, sem implementar.
+Programa que nenhuma referência aceita (inclusive os 17 "sem EXIT" do Eglantine) só entra se for barato e provado; senão vai à lista.
+
+**Não fazer:** buffer cache (7.9 já entregue), lógica por jogo ou por "DLSS" das referências, mudar a reserva de registradores.
+
+**Entrega:** relato S10.3 com a tabela de aceitação por família (antes → depois, contra as duas referências), a lista do que ficou e
+por quê, `ir_suite.sh` caso a caso contra a base, `native-shader-harness`, e uma linha no `validation-log.md`.
+

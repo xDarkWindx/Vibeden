@@ -306,3 +306,20 @@ Clones parciais (`--filter=blob:none`) de `zortos293/Lichii`, `Frizti/Lichii` e 
 Fritchii real; a conclusão "empatado com o Eglantine" vale para aquela data, não para hoje. Para comparar o tradutor, usar o Lichii
 `nx2` atual (equivale ao Fritchii nesse arquivo). As escolhas por título do Fritchii (configurações impostas, patches por jogo) não
 servem de modelo (AGENTS 4); os mecanismos genéricos (pré-compilação, fallback de mesh, pools) são leitura útil, item a item.
+
+**Aproveitável de forma genérica (candidatos; cada um lido no código e desenhado como item próprio, nada portado em bloco):**
+
+| Fonte | Mecanismo | Para quê aqui | Prioridade |
+| --- | --- | --- | --- |
+| Fritchii `nx2_precompile`, #896 | pré-compilação de pipelines por receita gravada, em segundo plano, com chave nativa canônica | travadas na primeira vez; importar/exportar cache por jogo, sem lista embutida no código | depois que o tradutor estabilizar (o sal do tradutor invalida o cache a cada mudança) |
+| Lichii #949, #979 | aquisição de semáforo sem drenar, descriptor replay em draws de delta | custo da thread de trás (FE) | desempenho, após a cena 3D |
+| Lichii #984 | gerações de tradução por `DeviceMemoryManager` | coerência com vários espaços de endereço | ler ao mexer no gerenciador de memória |
+| Lichii #947 | endurecer leitores de PFS0/RomFS/NCA/XCI | arquivo malformado não derruba o processo | baixa, localizada |
+| Lichii #975, #951 | traces de travada e de memória sob chave | diagnóstico (substitui parte do "relatório de saúde" que não existe) | média |
+| Lichii #961 | aparar páginas do convidado todas zeradas | memória do host | baixa |
+| Lichii #1016 | thread do HostTiming dorme no SO entre eventos | CPU ociosa | baixa, medir |
+| zortos #430/#569/#642/#841 | task/mesh por compute sem `VK_EXT_mesh_shader` | portabilidade (GTX 10); a RTX do usuário tem a extensão | baixa |
+| Fritchii, bibliotecas de shader (GPL) por fabricante | padrão por driver, não por jogo | compilação de pipelines | junto da pré-compilação |
+
+Fora (AGENTS 4): configurações impostas por título (`frizti_settings`), patches embutidos por jogo (Max Resolution, Occlusion Off,
+backoff do poll do OoT), atualizador e marca.
