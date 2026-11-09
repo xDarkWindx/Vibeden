@@ -274,6 +274,27 @@ obter o SPIR-V desses programas.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
+### O0.18.1 Conferência e pedido do experimento (planejador, 2026-11-09)
+
+**Conferido (verificado por leitura):** `emit_spirv_context_get_set.cpp:311-317` (lambda `load`) e `:347-355`: com `AttributeSample::Centroid`
+num fragment shader, a leitura de `PositionX..W` passa ao `OpInterpolateAtCentroid` um ponteiro de componente de `input_position`, que no
+fragment é o builtin `FragCoord`. Ajuste ao raciocínio de O0.18 (hipótese, de memória da especificação): o GLSL aceita seleção de
+componente em `interpolateAt*` desde a 4.40, mas não aceita builtin como `gl_FragCoord`; o caminho mais estranho para um compilador de
+driver é o **builtin**, não o componente.
+
+**Pedido ao codador (experimento, fora do `dev`; classe: diagnóstico descartável, sem revisão, não é entrega):** no branch `tempo`, criado a
+partir do `dev` atual, dois commits em sequência:
+1. **Braço P:** só no caso `PositionX..W` de `EmitGetAttribute`, carga normal (`OpLoad`) mesmo com centroid; os genéricos ficam como estão.
+   Uma linha de log `Warning`, limitada a uma vez por processo, dizendo que o experimento está ativo (para o log da rodada provar o braço).
+2. **Braço G**, sobre o P: a lambda `load` devolve sempre `OpLoad` (nenhum `OpInterpolateAtCentroid`), com a mesma linha de log.
+Cada commit compila (`msvc-check` sobre o diff) e diz no relato o hash. Sem teste novo (é um braço de rodada); não mexer em mais nada.
+Relato curto aqui em O0.18.2 (no `dev`, só o doc): hashes do `tempo`, e o roteiro da rodada abaixo.
+
+**Rodada do usuário:** `vibeden.ps1 pai -Commit <hash do braço P>`; apagar o cache de shaders do Ocarina (`user\shader\0400486024DEC000`,
+guardando uma cópia); `run -Profile base -Tree Pai` até a cena 3D e o save. Se não cair: a causa é o builtin (o conserto vai com desenho
+curto: posição centroid sem `InterpolateAt*`, genéricos com a decoração `Centroid` ou o vetor inteiro). Se cair: repetir com o braço G;
+se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica retirado e o caminho volta ao dump (`key.unique_hashes`).
+
 ### O1.2 Desenho fechado do K1 (planejador, 2026-11-08, árvore `22f653a`)
 
 Substitui O1 com as deixas de O1.1. Classe contrato. Sem [B] na revisão; não volta ao revisor antes de codar, salvo o

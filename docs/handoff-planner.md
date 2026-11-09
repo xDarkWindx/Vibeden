@@ -67,7 +67,7 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| O5: queda no driver da NVIDIA ao criar um pipeline gráfico | **alta**, é o próximo passo; há um teste de uma rodada em O0.18 | `ocarina-plan.md`, "Cena 3D e queda do driver", O0.18 |
+| O5: queda no driver da NVIDIA ao criar um pipeline gráfico | **alta**; experimento P/G pedido ao codador no `tempo` (O0.18.1), depois rodada do usuário | `ocarina-plan.md`, "Cena 3D e queda do driver", O0.18 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
 | 7.1, problema A (download antigo sobre escrita pendente); H1-b (`ObtainCPUBuffer` sem marca); resíduo do T4.3 | contrato; sem data | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |
