@@ -24,7 +24,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | — | `aberto`; investigação em curso, é o próximo passo | "Cena 3D e queda do driver", abaixo; O0.14 a O0.17.1 |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | — | `aberto`; causa provável achada (centroid no `FragCoord`, O0.18.3), falta o conserto com desenho curto | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.3 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -324,6 +324,21 @@ se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica reti
   Nada foi compilado nem executado além disso (sem build do emulador, sem jogo).
 - **Roteiro da rodada:** o de O0.18.1 acima (`vibeden.ps1 pai -Commit aa6cfdb`, apagar `user\shader\0400486024DEC000` guardando cópia, `run -Profile base -Tree Pai` até a cena 3D e o save;
   se cair, repetir com `a61beda`).
+
+### O0.18.3 Rodada do braço P (usuário, 2026-11-09; `20261109-184610_Pai_base_aa6cfdb`, zip `vibeden-logs-20261109-185452`)
+
+- **Medido (duas partidas no braço P, uma rodada cada):** o log confirma o braço (`O0.18.1 experiment ACTIVE (arm P)`, 13,37 s). Com o
+  cache de shaders apagado, a abertura compilou tudo sem a queda do driver; na segunda partida, com o cache feito, a abertura foi normal
+  (relato do usuário). A queda de O5 não se repetiu em duas partidas que antes caíam sempre na carga: **evidência forte, não prova**, de
+  que a causa é o `OpInterpolateAtCentroid` sobre o builtin `FragCoord`. O braço G não foi preciso.
+- **Novo: travamento total depois do save (verificado no log).** Até 127,4 s o jogo roda a 58-59 FPS (FrameStats #21). Aos 128,9-129,7 s:
+  quatro `Native compute pipeline unavailable`, uma recusa por barreira com cancelamento e o ISBERD; o último log útil é de 129,76 s.
+  Depois disso **nada** até o usuário fechar aos 208 s: nem o relatório de 4 s da thread de trás, nem FrameStats, nem SVC da CPU. Toda a
+  emulação parou; o pânico de 208 s é efeito do fechamento forçado (`SetTerminateResult` no `ForceStop`). Em O0.16, antes do lote, o
+  jogo seguia depois do save com quadros de 2 a 17 s. **Hipótese:** uma espera que nunca volta, introduzida pelo lote; a candidata é a
+  espera forçada que agora espera de verdade (`3599d2e`, 7.5.18: alcance global) diante de trabalho recusado. **Para decidir:** um dump
+  do processo travado (Gerenciador de Tarefas, "Criar arquivo de despejo") mostra onde cada thread está parada.
+- O braço `a99d42c` (pai do lote 7.5, sem o braço P) caiu na carga dos shaders, como esperado: não serve para isolar o 7.5 no Ocarina.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 

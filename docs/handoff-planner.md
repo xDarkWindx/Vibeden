@@ -6,9 +6,9 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` mais a consolidação dos docs dest
 
 - Em curso: lote Windows · com o usuário · volta: zip de `logs -Pack` por item da seção 3. As rodadas 1 e 2 (`fc6d5b8`) só
   mostraram que o build compila.
-- Próximo passo: Ocarina, item O5: identificar o pipeline gráfico que derruba o driver (`key.unique_hashes` no dump) e obter o
-  SPIR-V dos programas dele · quem: planejador, com o dump do usuário · pronto quando: o programa estiver nomeado em
-  `ocarina-plan.md`, "Cena 3D e queda do driver".
+- Próximo passo (2026-11-09, rodada 3): dois achados que bloqueiam o `main`: (1) regressão do FE pelo 7.9 (`gpu-contract-inventory.md`
+  7.9.8), desenho do planejador para limitar o binding nativo; (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
+  emulação depois do save (O0.18.3), falta o dump do processo travado · quem: planejador e usuário.
 - Depois, em ordem: resto do lote, que não depende do Ocarina; decidir S10-D e S11-D (seção 6); abrir os pedidos VIC-B1 a
   VIC-B8; desenho do fim de stream (`video-plan.md` 3, passo 2), depois da rodada do Bananza no tutorial.
 - Bloqueio: nenhum.

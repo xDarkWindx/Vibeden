@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; faltam o A/B e a medida de memória | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aberto`: regressão medida no FE (metade do desempenho, 7.9.8); pede desenho | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1335,6 +1335,22 @@ o custo da marcação, nem estabelecem a causa da queda ao carregar o save. A/B 
 **Verificação própria:** leitura mais sonda C++20/GCC 14.2 O2 dos helpers/alinhamento, oito fits e duas
 recusas; sem multi-GiB de alocação, template completo, driver, MSVC/Vulkan/GL, jogo/A-B ou nova execução
 de harness/mutantes/sanitizers. Sem alteração de produção. S10.2/S10-B1 têm parecer separado, S10.4.
+
+#### 7.9.8 Regressão no FE (planejador, 2026-11-09; `20261109-185446_Main_base_dd4242c`, zip `vibeden-logs-20261109-185452`)
+
+**Medido (uma partida, `EDEN_BACK_THREAD_STATS=1`, praça do FE, relatórios de 46 a 58 s):** draws/s caem de 43,4 mil para 33,6 mil
+enquanto a thread de trás fica em ~77% ocupada; o custo por draw do `prepare draw` sobe de 10,95 para 17,59 µs em 12 s (referência
+antes do lote: 10,85 µs de **toda** a trás por draw; agora 17,4 a 23,2 µs). O trecho que cresce é `stage buffers` (12,7% → 25,0% do
+tempo); `queries` fica em 0,1% (o 7.5 não aparece aqui). A linha `Native storage bindings (7.9.2)` mostra o motivo: ~24 mil bindings
+nativos/s, **210 a 254 MiB por binding escrito**, crescendo com o tempo, "read" de 4,6 a 6,1 TB/s em tamanho de binding e a fila de
+downloads em 4,4·10¹² MiB/s. Junto, a espera no lock do `OnCPUWrite` dobra (0,54 → 1,08 s/s): cada binding escrito marca centenas de MiB
+como modificados pela GPU, e as escritas da CPU do jogo nessa faixa passam a ser seguradas.
+
+**Conclusão (medida, uma rodada; a causa aponta o 7.9 pelo nome da linha, não por A/B):** "o alcance contíguo inteiro" do 7.9.2 cobre,
+no FE, a alocação inteira (heap) do jogo, e o custo por draw escala com ela. É o "o que derrubaria" da decisão do 7.9 (memória e custo
+fora do orçamento). O risco declarado em 7.9.2 (o tamanho inferido cobre o pool vizinho) se confirmou como custo. **Próximo:** desenho
+(planejador) para limitar o binding nativo ao que o programa alcança, sem voltar a cortar o caso do Ocarina (15,8 MiB); um braço de
+confirmação barato é o mesmo `dev` com o binding nativo limitado a 32 MiB e contador de corte.
 
 ### Pendências de localização
 
