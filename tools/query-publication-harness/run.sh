@@ -23,4 +23,5 @@ for build in o2 asan tsan; do
         "$out/$build" '[query-publication]' --order rand --rng-seed "$seed"
     done
 done
+sh "$root/tools/query-publication-harness/fence.sh"
 echo "query-publication-harness: all runs passed"

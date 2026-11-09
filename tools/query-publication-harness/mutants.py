@@ -56,12 +56,46 @@ GROUPS = {
                                 "bits.store(bits.load(std::memory_order_relaxed) | static_cast<u32>(value), std::memory_order_relaxed);"),
     },
 }
+# The fence manager, with the stand-ins of stub/: (header, test file, tag, mutations).
+FENCE_TEST = ROOT / "src/tests/video_core/fence_manager_deferred.cpp"
+FENCE_REL = "video_core/fence_manager.h"
+DEFERRED = """        uncommitted_operations.emplace_back(std::move(func));
+        coalesced_pending = true;
+        ++coalesced_count;
+    }
+
+    /// Creates the fence that covers pending coalesced signals, if any."""
+FENCE_MUTATIONS = {
+    # The sample is queued but nothing makes a fence for it: it is never published.
+    "deferred-not-marked-pending": (DEFERRED, DEFERRED.replace("        coalesced_pending = true;\n", "")),
+    # The operation runs before any fence, as SignalFenceCoalesced does.
+    "deferred-runs-now": (DEFERRED, DEFERRED.replace("uncommitted_operations.emplace_back(std::move(func));", "func();")),
+    "deferred-count-not-advanced": (DEFERRED, DEFERRED.replace("        ++coalesced_count;\n", "")),
+    # With the delayed behaviour the operation must ride a fence of its own.
+    "deferred-delayed-not-fenced": ("""        if (delay_fence) {
+            SignalFence(std::move(func));
+            return;
+        }
+        uncommitted_operations.emplace_back(std::move(func));""", """        if (false) {
+            SignalFence(std::move(func));
+            return;
+        }
+        uncommitted_operations.emplace_back(std::move(func));"""),
+}
 if __name__ == "__main__":
     names = set(sys.argv[1:])
-    known = {m for g in GROUPS.values() for m in g}
+    known = {m for g in GROUPS.values() for m in g} | set(FENCE_MUTATIONS)
     if names - known:
         print(f"EXECUTOR ERROR: unknown: {names - known}", file=sys.stderr)
         raise SystemExit(2)
+    sel = [m for m in FENCE_MUTATIONS if not names or m in names]
+    if sel:
+        code = header_mutants.main(ROOT, ROOT / "src" / FENCE_REL, FENCE_REL, FENCE_TEST, "[fence-deferred]", FENCE_MUTATIONS,
+                                   OUT / "fence_manager", "7.5.11 fence_manager.h", sel,
+                                   warnings=["-Wall", "-Wextra", "-Wno-unused-parameter"], compile_args=["-O2"],
+                                   extra_includes=[HERE / "stub"])
+        if code:
+            raise SystemExit(code)
     for rel, mutations in GROUPS.items():
         sel = [m for m in mutations if not names or m in names]
         if not sel:
