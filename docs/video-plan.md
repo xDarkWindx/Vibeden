@@ -21,10 +21,10 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 
 | # | Sintoma | Jogo | Elo | Estado | Fonte |
 | --- | --- | --- | --- | --- | --- |
-| V-a | Templo com problema de vídeo | FE | ? | **sem registro nos docs**: descrever (cena, sintoma, build) | relato do usuário, 2026-11-09 |
+| V-a | Templo (vídeo) | FE | 1 | **resolvido no eden-fefw**; o registro está só no git e nos comentários: `0b1ba0d` (2026-10-31, suporte NS2 e FE), clipe de seleção de personagem com Flush/Start em laço (`native_video_decoder.cpp:1008-1020`, `db1bbf8`), imagens devolvidas sem terem saído (`:795-803`, `e75ce0c`) | git |
 | V-b | Metade de cima preta | Ocarina | 5 (binding de 8 MiB) | **resolvido** pelo 7.9 | `ocarina-plan.md` O0.13.10 |
 | V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5? | aberto, hipóteses (a)/(b) | O0.15.1 |
-| V-d | Tutorial não repete em laço | Bananza | 1 (fim de stream/reinício)? | **sem registro**: descrever | relato do usuário |
+| V-d | Vídeo do tutorial no canto (soco) travava; destravado, toca **uma vez só** em vez de repetir | Bananza | 1 (fim de stream, Flush e reenvio) | aberto. Histórico no git: `8a5a9c6` (descartar trabalho em curso no Flush; o painel tocava uma vez), `e8674d5` (H.264 termina no último quadro, sem quadro vazio extra), `24b29c8` (decodificar à frente; reiniciar o laço com as duas imagens cheias travava), `d03d95d` (`EOS_RELEASE_NOW`: o painel girava devolvendo imagens depois do fim). Comentários em `native_video_decoder.cpp:296-306,680-686,764-775,948-958`. Falta saber se a repetição falha com a chave, sem ela, ou nos dois | relato do usuário, 2026-11-09 |
 | V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 (EOS) | contornado por chave `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` (opt-in) | O0.9 |
 | V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | aberto (desempenho) | `handoff-planner.md` 6 |
 | V-g | `Configure` recusa o nome do codec; jogo entra em pânico | Mario Tennis, Kirby | 1 | pedido **V1** | `game-notes.md` V1 |
@@ -32,7 +32,8 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 
 ## 3. Plano
 
-1. **Primeiro, os relatos sem registro (V-a, V-d):** cena, o que aparece, o que deveria aparecer, build e log. Sem isso não há causa.
+1. **Registro:** V-a e V-d estão agora ligados ao histórico do git. Para V-d falta uma rodada do Bananza no tutorial, com e sem
+   `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, com `Service.AM:Debug` no filtro, para ver a sequência Flush/Start/Submit/Release no fim do primeiro laço.
 2. **V1** (já pedido) destrava dois jogos e passa a logar toda recusa do `Configure`.
 3. **Fim de stream e reinício (V-d, V-e, V-f) como um item só, com desenho** (AGENTS 2): os três tocam o mesmo trecho (EOS, Flush, Stop,
    reabrir, imagem ociosa). Comparar com o Eglantine, que trata os mesmos jogos. Objetivo: tirar a chave `EOS_RELEASE_NOW` e tornar o
