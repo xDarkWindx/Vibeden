@@ -19,7 +19,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 | Papel | Faz | Não faz |
 | --- | --- | --- |
 | Planejador | Decide o quê e em que ordem; confere no código as afirmações de todos, inclusive as deixas do revisor contra restrições globais (sincronização externa de bibliotecas, threads donas, ordem de destruição); testa só de forma superficial, e a fundo só com suspeita (seção "Quando testar" abaixo); analisa logs; mantém os docs como fonte única; fecha o desenho no doc; escreve prompts que apontam para o commit do fechamento; implementa mudanças **mecânicas** | Mudanças das outras duas classes; repetir no prompt o que está no doc; descartar um bloqueante sem contra-evidência |
-| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente, com liberdade para investigar fora do escopo do diff atrás de falhas que decorram dele e para testar a fundo quando algo não cheirar bem; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo (ver "Quando testar") |
+| Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente, com liberdade para investigar fora do escopo do diff atrás de falhas que decorram dele e para testar a fundo quando algo não cheirar bem; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo (ver "Quando testar"); alterar código, salvo mudança rápida ou erro crítico que trave o fluxo ou o emulador (ver "Quando testar") |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
@@ -86,8 +86,14 @@ padrão (4).
   - **Pode investigar fora do escopo** do desenho e do diff revisados (consumidores, chamadores, caminhos vizinhos,
     outros jogos, outros backends) à procura de falhas que decorram desse código ou desenho. Um achado fora do escopo
     entra no parecer com o rótulo de sempre ([B] se houver invariante ou requisito verificável com evidência, senão
-    [D]), dizendo que veio de fora do diff e como foi encontrado. Investigar não autoriza alterar código de produção nem
-    reabrir desenho fechado (continuam valendo os gatilhos desta seção).
+    [D]), dizendo que veio de fora do diff e como foi encontrado. Investigar não autoriza reabrir desenho fechado
+    (continuam valendo os gatilhos desta seção).
+  - **Não altera código; quem altera é o codador.** O achado vai no parecer e o codador corrige. Exceção, só em dois
+    casos: (a) mudança rápida e óbvia (poucas linhas, sem escolha de desenho, sem contrato novo de thread, dono ou
+    lifetime); (b) erro crítico que trava o fluxo ou o emulador (build quebrado, crash na partida, teste que impede a
+    rodada). Na exceção, o revisor faz um commit próprio, mínimo e compilável, com o motivo no commit, e o parecer diz o
+    que mudou, por que não esperou o codador e o que foi verificado. O codador confere esse commit na próxima entrega.
+    Na dúvida sobre ser rápido ou crítico, não altera: reporta.
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
