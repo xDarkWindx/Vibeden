@@ -72,7 +72,8 @@ por hash, diagnóstico; **liberado** em paralelo às capturas, O0.13.7) para sab
 deltas S9-B1/O1g-B1 (se ainda abertos), O1h, S6, IPA, `0x81a`, `0xb07` (O0.13.4).
 
 **Metade preta resolvida quanto à causa (O0.13.10):** teto de 8 MiB do binding de ponteiro nativo (`storage_buffer_size.h:17`),
-confirmado com 32 MiB no braço Pai. O1h cancelado. Próximo do planejador: rascunho de contrato do binding nativo.
+confirmado com 32 MiB no braço Pai. O1h cancelado. **Rascunho do contrato em `gpu-contract-inventory.md` 7.9** (`6a765d2`), com o revisor. Cena 3D: codador
+faz S6 e depois **S10** (`native-shader-gaps.md`: IPA, `0x81a`, `0xb07`, handle uniforme, swizzled add), parando a cada duas famílias.
 
 **Regras para não sobrepor erros:** S6 e S9 mexem em `lower_to_maxwell.h`/`register_pressure.h`: um codador só nesse
 arquivo por vez; O1g (vídeo) e 7.5 (GPU) não tocam nele. Nenhuma chave de O1g/EOS vira padrão sem o A/B do item 2/3.
