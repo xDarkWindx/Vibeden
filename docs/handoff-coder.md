@@ -11,6 +11,8 @@ as entregas anteriores, está na última seção dele), `docs/history/coder-t1-t
 
 ## 1. Estado
 
+- **Entrega mais recente: O1.5** (`b30b187` sobre `a536b23`): `address_arbiter_kernel.cpp` compila (escrita por `CommitRegion` + `GetUnchecked`), msvc-check 0 achados; relato **O1.6** em `ocarina-plan.md`. Mutação do K1 por execução impossível na nuvem (caso `[.]` com `Core::System`): fica para o `tests.exe` do Windows. Nada em curso.
+
 - **Entrega atual: S12 (LDC.IS, CSMTEST, TEX.B 2D com referência)**, `7b5c176`, `d8af647`, `2711c32` sobre `e6c8e05`; relato **S12.1** em
   `native-shader-gaps.md`. Mutações 6/6, `ir_suite.sh` caso a caso sem troca de estado, `msvc-check` limpo. **Concessão declarada:** CSMTEST com
   destino vivo vale falso (hipótese, uma condição). Falta o parecer e o Windows. Fora: barreira `0x942` e ISBERD.

@@ -316,6 +316,26 @@ mesmo padrão (`entries[...]` seguido de escrita) nos outros testes e listar, se
 **Não fazer:** mexer na produção do K1 nem nos outros testes. **Parar** na entrega, com relato O1.6 neste arquivo e a linha no
 `validation-log.md`.
 
+## O1.6 Relato: o teste de integração do K1 compila (codador, 2026-11-09; `b30b187`, base `a536b23`)
+
+- **Mudança** (`address_arbiter_kernel.cpp:38` e `:92`, só teste): `table.entries.CommitRegion(1, 2)` e depois
+  `table.entries.GetUnchecked(1).Store(...)`, a via mutável que a produção usa (`memory.cpp:110`, `:256`). `sparse_large_vector.h`,
+  `page_table.h` e a produção do K1 intocados; a interface do `SparseLargeVector` não precisou mudar.
+- **msvc-check** (`sh tools/msvc-check/run.sh a536b23`): `1 file(s): 1 checked, 0 partial, 0 not checked; 0 finding(s)`. Controle: com o
+  arquivo antigo, `--all-lines` dá 2 achados (`:38` e `:92`, "'this' argument ... has type 'const ...PageEntryData'").
+- **Sonda da via de escrita** (verificado, nuvem, fora do repositório): `PageTable::Resize(32, 12)`, `CommitRegion(1, 2)`,
+  `GetUnchecked(1).Store(false, Memory, 0, ptr - 0x1000)`, leitura por `entries[1].PointerTypeBlock()` devolve `Memory` e o ponteiro certo
+  (com `logging.h` e alocação de páginas substituídos por stubs; `page_table.cpp` real).
+- **Mutação do K1: não feita, não é possível na nuvem.** O caso é `[.]` (opt-in) e precisa de `Core::System`, kernel e timers
+  reais, que não compilam aqui; ele nunca rodou. Por leitura (hipótese, não execução): sem o tipo 3 aceito pelo validador da produção
+  (`a140e7d`), a primeira chamada com `WaitIfEqual64` e valor igual (`results[1]`) não devolveria `ResultTimedOut`, e
+  `REQUIRE(results[1] == ResultTimedOut)` falharia. A mutação executada fica para o `tests.exe` do Windows
+  (`tests.exe "[k1-kernel]"`, caso opt-in explícito).
+- **Mesmo padrão em outros testes:** busca por `entries[...]` seguido de `Store`/`MarkRasterizerCached`/`MarkDebug` e por usos de
+  `PageTable`/`SparseLargeVector` em `src/tests`: nenhum outro. (`entries[0].…` em `policy.cpp` e `staging_invalidate.cpp` são
+  outros tipos.) Nada mais corrigido.
+- **Não rodou:** o caso `[k1-kernel]` (nuvem), MSVC/`tests.exe`, Ocarina.
+
 ## O1c. Pedido: áudio do Switch 2 (`auddmg:u`, `audsmx:u`) (planejador, 2026-11-08)
 
 **Achado nas fontes de referência (lido, não executado):** Eglantine `78743f3` e Fritchii `f66ea63` têm
