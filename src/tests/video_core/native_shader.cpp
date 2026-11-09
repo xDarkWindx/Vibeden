@@ -7394,7 +7394,7 @@ TEST_CASE("Native uniform immediate multiply-add honors its uniform execution pr
 TEST_CASE("Native extended uniform reserve stops at the lowest register the program uses", "[native-shader]") {
     // IADD3 R206 = R152 + 0x20 (the Ocarina word 98ce7810 that was rejected with "register shadowing mode") next to a
     // UIMAD that writes UR[uniform] (S5). UR16..UR31 are R200..R215: the program reserves down to the lowest of them it
-    // names, not down to R168. R206 is UR22 itself, so only a program that names UR22 or a lower register must refuse it.
+    // names, not down to R168. R206 is UR22 itself, so without spills a program that names UR22 or a lower register must refuse it.
     const u32 uniform = GENERATE(16U, 21U, 22U, 23U, 24U, 28U, 31U, 32U, 48U);
     const bool spills = GENERATE(false, true); // the emulator lowers with spills (shader_environment.cpp), which round the reserve down to 4
     const std::array<Native, 3> input{{
@@ -7405,7 +7405,8 @@ TEST_CASE("Native extended uniform reserve stops at the lowest register the prog
     const u32 lowest_register = 216 - (uniform / 16) * 16 + uniform % 16;
     const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, spills);
     INFO("uniform=" << uniform << " spills=" << spills << " error=" << lowered.error);
-    REQUIRE(static_cast<bool>(lowered) == (206 < (spills ? lowest_register & ~3U : lowest_register)));
+    // S6: with spills the word is shadowed (R206 lives in the shadow bank), so only the no-spill lowering still refuses it.
+    REQUIRE(static_cast<bool>(lowered) == (spills || 206 < lowest_register));
 }
 
 TEST_CASE("Native extended uniform reserve keeps the register values of the Ocarina word", "[native-shader]") {
@@ -10656,6 +10657,44 @@ TEST_CASE("Native float arithmetic and attribute loads shadow registers above th
     for (u32 reg = 0; reg < 200; ++reg) REQUIRE(machine.regs[reg] == before[reg]);
 }
 
+
+// S6: IADD3 naming registers above the reserve. 0x810 is the Ocarina word 98ce7810 (R206 = R152 + 0x20) that was refused with
+// "register shadowing mode"; 0x210 is the register-source twin. A UIMAD naming UR16 drops the reserve to R200, so R206 and
+// R210..R213 live in the shadow bank; distinct sources tell Ra, Rb and Rc apart and the registers below the reserve must
+// come back unchanged.
+TEST_CASE("Native IADD3 shadows registers above the reserve", "[native-shader]") {
+    struct Form { u32 opcode, destination, a, b_or_immediate, c; };
+    const std::array<Form, 5> forms{{
+        {0x810, 206, 152, 0x20, 255},   // the log word
+        {0x810, 206, 210, 0x20, 212},   // sources above the reserve, with a third addend
+        {0x810, 152, 153, 0x7fffffff, 154}, // below the reserve, wraps: nothing to shadow
+        {0x210, 206, 152, 153, 154},
+        {0x210, 210, 211, 212, 213},
+    }};
+    const auto form = forms[GENERATE(0U, 1U, 2U, 3U, 4U)];
+    const std::array<Native, 3> input{{
+        {{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}, // UR16 = UR4 * 5: the reserve drops to R200
+        {{(form.a << 24) | (form.destination << 16) | form.opcode | 0x7000U, form.b_or_immediate,
+          0x07ffe000U | form.c, 0x044fe200}},
+        VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+    ScalarNativeMachine machine;
+    for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = 0x1000U * (reg + 1) + 0x111;
+    for (u32 reg = 200; reg < 255; ++reg) machine.regs[256 + reg] = 0x01000000U * (reg % 7 + 1) + reg * 0x10001U;
+    machine.regs[216 + 4] = 1; // UR4
+    const auto before = machine.regs;
+    const auto read = [&](u32 reg) { return reg == 255 ? 0U : reg >= 200 ? before[256 + reg] : before[reg]; };
+    const u32 b = form.opcode == 0x810 ? form.b_or_immediate : read(form.b_or_immediate);
+    const u32 expected = read(form.a) + b + read(form.c);
+    machine.Execute(block);
+    REQUIRE((form.destination >= 200 ? machine.regs[256 + form.destination] : machine.regs[form.destination]) == expected);
+    for (u32 reg = 0; reg < 200; ++reg)
+        if (reg != form.destination) REQUIRE(machine.regs[reg] == before[reg]);
+    for (u32 reg = 200; reg < 255; ++reg)
+        if (reg != form.destination) REQUIRE(machine.regs[256 + reg] == before[256 + reg]);
+}
 
 // S9 family 1: the compare sequence keeps the instruction's execution guard (the save/restore around it is unconditional by
 // design, the compares and the PSETP are not). A false guard leaves every predicate as it was.

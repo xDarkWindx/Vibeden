@@ -32,9 +32,11 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16); operand(24); operand(64); break;
     case 0x230: case 0x231:
         operand(16); operand(24); operand(32); operand(64); break;
-    case 0x819:
+    // S6: IADD3 with an immediate (0x810, Ocarina word 98ce7810: R206 = R152 + 0x20) and with a register (0x210), same
+    // field layout as 0x812/0x824 and 0x211.
+    case 0x819: case 0x810:
         operand(16); operand(24); operand(64); break;
-    case 0x211:
+    case 0x211: case 0x210:
         operand(16); operand(24); operand(32); operand(64); break;
     case 0xa11:
         operand(16); operand(24); operand(64); break;
