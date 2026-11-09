@@ -1427,11 +1427,26 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
   diferentes, sem a árvore de chamadas). O custo de W que sobra visível nas threads do jogo é `RtlBackoff` + `CollectOne`, ~4,6% das
   amostras do processo (a thread #40356, a segunda mais ocupada, tem 13,6%; a divisão por thread não está na captura). Categorias do
   processo: 44,9% runtime, 42,1% "outro" (hipótese: código do JIT, sem módulo), 12,1% kernel.
-  **Limite desta leitura (observação do usuário, 2026-11-09; build saudável, a confirmar qual; sem log citado):** ligar
-  `EDEN_BACK_THREAD_STATS` quase não muda o FPS do FE (20–21 sem, 19–21 com). O bloco do diagnóstico gasta CPU nas threads do jogo,
-  que têm folga; o quadro é limitado pela trás. Então F7 retira os 28,8% como evidência do custo de W, **não** aponta o diagnóstico
-  como causa da regressão, e o A/B com `base` nos dois braços continua válido. No `dd4242c`, com milhões de peças seguradas por
-  segundo, o custo do bloco em FPS não foi medido.
+  **Limite desta leitura:** ver F8; o diagnóstico não é a causa da regressão.
+- **F8 (medido, zip `vibeden-logs-20261109-193644`, uma partida por célula; FPS pela contagem de `queued for display` em janelas de
+  2 s, com a cena estável).** Os quatro logs do zip dão os dois braços com e sem `EDEN_BACK_THREAD_STATS`:
+
+  | Braço | sem stats (`play`) | com stats (`base`) |
+  | --- | --- | --- |
+  | `c95aa82` (pai) | 20,0–21,5 FPS | 19,0–21,0 FPS |
+  | `dd4242c` | 10,5–11,5 FPS, **estável por 20 s** | 9–11 caindo até 7,5–8,5 FPS em 40 s |
+
+  - **O diagnóstico custa pouco no build saudável** (≤ ~0,5 FPS; bate com o que o usuário observa em qualquer build anterior) e
+    **custa mais no `dd4242c`** (~11 contra ~8,5 FPS no fim; as duas partidas têm durações diferentes, então parte da diferença pode
+    ser tempo de cena). A regressão sem stats é de ~20,5 para ~11 FPS (−46%); os números com stats do 7.9.8 a exageram.
+  - **Sem stats o `dd4242c` estabiliza** em ~11 FPS. O "subindo" de 7.9.8 e F2 vale para a partida com stats; se o tamanho lido tem
+    teto continua sem medida direta (o relatório só existe com stats).
+  - **W medido (fecha o número que faltava em F3):** peças seguradas do FE no pai 0,96–1,10 milhão/s (4,5–5,2 MB/s); no `dd4242c`
+    4,0–4,4 milhões/s (18–19,6 MB/s). Por quadro: ~49 mil contra ~490 mil, **~10 vezes**. O alcance escrito do 7.9 pôs no caminho
+    segurado dez vezes mais escritas da CPU do jogo por quadro; é a evidência direta de W e do alvo de D2.
+  - **Retirado de 7.9.8 e F3:** "a espera no lock do `OnCPUWrite` dobra (0,54 → 1,08 s/s)" como efeito do 7.9. O pai já tem
+    0,90–1,05 s/s na cena estável; o `dd4242c` tem 0,5–1,35 s/s. Em valor absoluto não distingue os braços; por quadro são ~49 ms
+    contra ~150 ms.
 
 **Conclusão que orienta o desenho.** São dois problemas com remédios diferentes:
 - **R, leitura:** o alcance largo é correto e não precisa encolher. O custo vem de três estruturas que cobram pelo tamanho da faixa.
