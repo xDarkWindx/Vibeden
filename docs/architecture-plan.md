@@ -496,6 +496,9 @@ Referências abaixo relativas a `src/`, conferidas em `12a4de5`.
 
 #### 5.2.2 Ordem revisada e respostas ao planejador
 
+**Decisão do usuário (2026-11-09):** os ensaios de compilação (B1: LTO, AVX2, PGO, clang-cl) vão para o **fim do projeto**,
+depois da pipeline nova; não entram antes do pacote de draw nem junto do B7. O item 1 abaixo vale sem eles.
+
 1. **Manter o marco da L4:** R1/R2 e validação Windows continuam próprios. Em paralelo, B7 e ensaios isolados B1/B2
    podem começar antes de fechar a L4, com mesmo commit e configurações de execução nos dois braços. Não misturar
    troca de compilador/afinidade com o A/B da L4. Começar por LTO isolado, preservando opções de ponto flutuante;
