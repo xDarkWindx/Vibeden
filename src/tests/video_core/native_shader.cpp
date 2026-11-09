@@ -441,6 +441,24 @@ struct ScalarNativeMachine {
                 result = std::isnan(a) || std::isnan(b) || a >= b;
                 break;
             }
+            // Half comparisons (S10.2): Ord* is false and Unord* true when either operand is NaN.
+#define TEST_HALF_COMPARE(name, nan_result, expression) \
+            case IR::Opcode::name: { \
+                const float a = DecodeTestHalf(static_cast<u16>(arg(0))), b = DecodeTestHalf(static_cast<u16>(arg(1))); \
+                result = (std::isnan(a) || std::isnan(b)) ? nan_result : (expression); \
+                break; \
+            }
+            TEST_HALF_COMPARE(FPOrdEqual16, false, a == b)
+            TEST_HALF_COMPARE(FPOrdNotEqual16, false, a != b)
+            TEST_HALF_COMPARE(FPUnordNotEqual16, true, a != b)
+            TEST_HALF_COMPARE(FPOrdLessThan16, false, a < b)
+            TEST_HALF_COMPARE(FPUnordLessThan16, true, a < b)
+            TEST_HALF_COMPARE(FPOrdGreaterThan16, false, a > b)
+            TEST_HALF_COMPARE(FPUnordGreaterThan16, true, a > b)
+            TEST_HALF_COMPARE(FPOrdLessThanEqual16, false, a <= b)
+            TEST_HALF_COMPARE(FPUnordLessThanEqual16, true, a <= b)
+            TEST_HALF_COMPARE(FPOrdGreaterThanEqual16, false, a >= b)
+#undef TEST_HALF_COMPARE
             case IR::Opcode::FPUnordEqual16: {
                 const double a = DecodeTestHalf(static_cast<u16>(arg(0))), b = DecodeTestHalf(static_cast<u16>(arg(1)));
                 result = std::isnan(a) || std::isnan(b) || a == b;
@@ -11368,4 +11386,48 @@ TEST_CASE("Native warp signed ordering stays refused for sum and OR", "[native-s
     const u32 mode = GENERATE(0xc000U, 0x4000U);
     const std::array<Native, 2> input{{{{0x030573c4, 0, mode | 0x200U, 0}}, VertexTransform.back()}};
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
+
+
+TEST_CASE("Native packed half predicates apply the compare operation encoded in the word", "[native-shader]") {
+    // Real word 0f007434 2e662e66 03904000 (Ocarina 1148db9400@a20): HSETP2.GT.AND P0, P1 = R15.H0 > 0.1, R15.H1 > 0.1.
+    // Compare numbering as Maxwell's: 1 LT, 2 EQ, 3 LE, 4 GT, 5 NE, 6 GE, 9 LTU, 10 EQU, 11 LEU, 12 GTU, 13 NEU, 14 GEU.
+    const u32 compare = GENERATE(1U, 2U, 3U, 4U, 5U, 6U, 9U, 10U, 11U, 12U, 13U, 14U);
+    const std::array<Native, 2> input{{{{0x0f007434, 0x2e662e66, 0x03800000U | (compare << 12) | (0U << 17) | (1U << 20), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const std::array<u16, 9> halves{0, 0x8000, 0x2e65, 0x2e66, 0x2e67, 0x7c00, 0xfc00, 0x7e01, 0xfe01};
+    const float threshold = DecodeTestHalf(0x2e66);
+    const auto test = [&](u16 value) {
+        const float x = DecodeTestHalf(value);
+        const bool unordered = std::isnan(x);
+        switch (compare) {
+        case 1: return !unordered && x < threshold;
+        case 2: return !unordered && x == threshold;
+        case 3: return !unordered && x <= threshold;
+        case 4: return !unordered && x > threshold;
+        case 5: return !unordered && x != threshold;
+        case 6: return !unordered && x >= threshold;
+        case 9: return unordered || x < threshold;
+        case 10: return unordered || x == threshold;
+        case 11: return unordered || x <= threshold;
+        case 12: return unordered || x > threshold;
+        case 13: return unordered || x != threshold;
+        default: return unordered || x >= threshold;
+        }
+    };
+    for (u16 low : halves) for (u16 high : halves) {
+        ScalarNativeMachine machine;
+        machine.regs.fill(0x12345678);
+        machine.regs[15] = low | (u32{high} << 16);
+        machine.predicates = {true, true, true, false, true, false, true};
+        const auto original = machine.regs;
+        auto expected = machine.predicates;
+        expected[0] = test(low);
+        expected[1] = test(high);
+        machine.Execute(block);
+        REQUIRE(machine.predicates == expected);
+        for (u32 reg = 0; reg < 240; ++reg) REQUIRE(machine.regs[reg] == original[reg]);
+    }
 }

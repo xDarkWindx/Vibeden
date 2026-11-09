@@ -75,6 +75,11 @@ FAMILIES = {
    'redux-signed-sum-accepted': ('(signed_order && !minimum && !maximum) || native_predicate != 7)', 'native_predicate != 7)'),
    'redux-max-as-min': ('(u64{7} << 39) | (u64{maximum} << 42));', '(u64{7} << 39));'),
  }}),
+ 'half-predicate-compare': ('Native packed half predicate*', {L: {
+   'hsetp-compare-fixed-geu': ('(u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));', '(u64{14} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));'),
+   'hsetp-compare-field-refused': ('constexpr u32 variable = (0x3fU << 17) | (3U << 10) | (0xfU << 12);', 'constexpr u32 variable = (0x3fU << 17) | (3U << 10);'),
+   'hsetp-compare-ordering-flipped': ('(u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));', '(u64{insn.Bits(76, 4) ^ 8U} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

@@ -655,15 +655,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{insn.Bits(74, 2)} << 47) | (u64{insn.Bits(71, 1)} << 49));
             break;
         }
-        case 0x434: { // HSETP2.GEU.AND, packed immediate and independent half predicates.
-            constexpr u32 variable = (0x3fU << 17) | (3U << 10);
-            if (insn.Bits(16, 8) || (insn.words[2] & ~variable) != 0x0380e000U ||
+        case 0x434: { // HSETP2.<compare>.AND, packed immediate and independent half predicates.
+            // The compare (bits 76-79) uses Maxwell's numbering, as in the register form above.
+            constexpr u32 variable = (0x3fU << 17) | (3U << 10) | (0xfU << 12);
+            if (insn.Bits(16, 8) || (insn.words[2] & ~variable) != 0x03800000U ||
                 (insn.Bits(74, 2) != 0 && insn.Bits(74, 2) != 2))
                 return fail(index, "native packed half predicate mode");
             const auto a = half_source(0), b = half_source(2);
             emit(0x5d20000000000000ULL | predicate | (u64{insn.Bits(81, 3)} << 3) |
                  insn.Bits(84, 3) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
-                 (u64{14} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));
+                 (u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));
             break;
         }
         case 0x233: case 0x433: case 0x633: { // HSET2, packed half comparisons and predicate combination.
