@@ -2585,3 +2585,13 @@ de harness/mutantes/sanitizers. Sem alteração de produção. S10.2/S10-B1 têm
 - Os forks (Eglantine, Lichii): nenhuma afirmação sobre eles foi relida; as citações vêm dos planos.
 - O backend OpenGL: só os pontos de leitura de `IsGPULevelHigh`.
 - Execução: nada foi rodado; os caminhos "só com X" são leitura de código.
+
+#### 7.5.12.1 Pedido: rascunho do delta 7.5.13 ao codador (planejador, 2026-11-09; contrato, só desenho)
+
+Por decisão do usuário (economia do planejador), o codador escreve o rascunho do delta 7.5.13 que fecha o 7.5-B1 de 7.5.12: a
+sincronização entre a decisão e a escrita do callback na `GPUFencingThread` (`fence_manager.h:244-266`) e a publicação antecipada na
+thread produtora, com as restrições que 7.5.12 lista (não esperar a GPU segurando lock; preservar a acumulação do streamer e a
+retirada por identidade; o valor novo vence). Inclui o caso de entrelaçamento pedido (R1 parado depois da decisão, R2 publica, R1
+retoma) e diz como ele será executado (harness, sonda). **Só desenho, sem código de produção**; uma sonda fora do repositório é
+livre. Fontes: 7.5.7, 7.5.9, 7.5.11, 7.5.12. Depois vai ao revisor como delta; o 7.5.7 + 7.5.9 continua sem liberação até lá.
+
