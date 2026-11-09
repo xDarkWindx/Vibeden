@@ -415,9 +415,15 @@ void RasterizerOpenGL::DispatchCompute() {
             buffer_cache.ObtainBuffer(*indirect_address, 12, sync_info, post_op);
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, buffer->Handle());
         glDispatchComputeIndirect(static_cast<GLintptr>(offset));
+        if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_dispatches, 1);
+        }
         return;
     }
     glDispatchCompute(qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z);
+    if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_dispatches, 1);
+    }
     ++num_queued_commands;
     has_written_global_memory |= pipeline->WritesGlobalMemory();
 }

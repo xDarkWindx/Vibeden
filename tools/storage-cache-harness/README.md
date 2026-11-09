@@ -1,0 +1,26 @@
+# Storage cache blockers 7.9-C1/C2
+
+Run `sh tools/storage-cache-harness/run.sh` with Catch2 3, Boost and fmt 10 headers available.
+`FMT_INCLUDE` selects the fmt include directory; `STORAGE_CACHE_OUT` selects the build directory.
+Run `python3 tools/storage-cache-harness/mutants.py` for assertion-only mutations through the common executor.
+
+`extract.py` reads the working tree afresh and compiles the actual `NativeStorageBinding`, `CreateBuffer`,
+`ResolveOverlaps`, `JoinOverlap`, `QueueDownload`, `PopAsyncBuffers`, report block and rasterizer dispatch counters.
+The page constants, `BufferBase::Offset`, usage tracker, range sets, size helpers and statistics fields are real.
+The fake sinks allocate only metadata/usage tracking, record copies and guest bytes, and replace driver calls and
+logging. There is no multi-GiB allocation, GPU execution, scheduler, real fence completion or guest CPU race here.
+The dispatch fixtures compile the Vulkan outcome callback and the direct/indirect OpenGL recording fragments,
+not the complete rasterizers. The report fixture compiles the actual format and exchange/reset arguments,
+not the whole four-second reporting loop. The full BufferCache templates and renderers still need MSVC validation.
+
+The harness runs optimized and ASan+UBSan builds, each with statistics off/on and random seeds 1, 11 and 12.
+Mutants use fresh extracted recipes and header copies, never edit production, run each case separately and reject
+crashes, exceptions, empty selections and build errors as evidence of a kill. Off-gate mutants run with statistics
+unset; the other mutants run with statistics on. Every group calibrates the real Catch2 exit protocol.
+
+The native descriptor limit reserves the worst cache-page prefix and suffix from UINT32_MAX. A mandatory overlap
+union can still exceed u32; it is refused explicitly, leaves previous buffers reusable, and is never truncated.
+Queue bytes count spans submitted after the CPU-read filter, before coalescing (repeated requests count again).
+Copied bytes count actual live intersections written to guest memory by PopAsyncBuffers. These are all buffer
+ranges, not exclusively native SSBOs; synchronous downloads are outside this async-copy counter. Native dispatches
+count recorded native commands, including indirect commands, not attempts rejected before recording or GPU completion.

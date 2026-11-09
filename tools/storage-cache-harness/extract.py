@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Compile the actual cache recipes with fake allocation/driver sinks, never a copied decision.
+The complete BufferCache/rasterizers still require the emulator build. Fail closed on missing anchors.
+"""
+from pathlib import Path
+import sys
+ROOT = Path(__file__).resolve().parents[2]
+
+def block(source, anchor):
+    start = source.index(anchor)
+    brace = source.index('{', start)
+    level = 1
+    end = brace + 1
+    while level:
+        level += (source[end] == '{') - (source[end] == '}')
+        end += 1
+    return source[start:end]
+
+def generate(root=ROOT):
+    cache = (root/'src/video_core/buffer_cache/buffer_cache.h').read_text()
+    base = (root/'src/video_core/buffer_cache/buffer_cache_base.h').read_text()
+    stats = (root/'src/video_core/back_thread_stats.cpp').read_text()
+    vk = (root/'src/video_core/renderer_vulkan/vk_rasterizer.cpp').read_text()
+    gl = (root/'src/video_core/renderer_opengl/gl_rasterizer.cpp').read_text()
+    result = []
+    pages = base[base.index('#ifdef YUZU_LEGACY\n    static constexpr u32 CACHING_PAGEBITS'):]
+    pages = pages[:pages.index('\n', pages.index('static constexpr u64 CACHING_PAGESIZE'))]
+    result.append(pages.replace('static constexpr', 'inline constexpr'))
+    result.append('template<class P> class BufferCache;')
+    result.append((ROOT/'tools/storage-cache-harness/fakes.h').read_text())
+    for anchor in ['typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps',
+                   'void BufferCache<P>::JoinOverlap', 'BufferId BufferCache<P>::CreateBuffer',
+                   'void BufferCache<P>::PopAsyncBuffers', 'Binding BufferCache<P>::NativeStorageBinding']:
+        result.append('template<class P>\n' + block(cache, anchor))
+    result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
+    # The whole report block, including counter exchange and real format arguments.
+    pos = stats.index('const u64 native_bindings = Take(')
+    result.append('inline void ReportStorage(double seconds) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
+                  'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
+                  'const auto avg = [](u64 n, u64 d) { return d ? double(n)/d : 0.; };\n'
+                  + block(stats[stats.rfind('{', 0, pos):], '{') + '\n}')
+    vk = vk[vk.index('void RasterizerVulkan::DispatchCompute()'):]
+    result.append('inline void VkOutcome(VideoCommon::WorkOutcomes::Event event, Engine& engine) {\n'
+                  'namespace BackStats = VideoCommon::BackStats; using WorkEvent = VideoCommon::WorkOutcomes::Event;\n'
+                  'auto* kepler_compute = &engine; bool outcome_noted = false; const int command_work_begin = 0;\n'
+                  + block(vk, 'const auto note_outcome =') + '; note_outcome(event); (void)outcome_noted;\n}')
+    gl = gl[gl.index('void RasterizerOpenGL::DispatchCompute()'):]
+    indirect = gl[gl.index('        glDispatchComputeIndirect('):gl.index('        return;', gl.index('        glDispatchComputeIndirect('))]
+    direct = gl[gl.index('    glDispatchCompute(qmd.'):gl.index('    ++num_queued_commands;', gl.index('    glDispatchCompute(qmd.'))]
+    result.append('inline void GlRecorded(bool indirect, Engine& engine) { auto* kepler_compute=&engine; int offset=0;\n'
+                  'struct {u32 grid_dim_x=1,grid_dim_y=1,grid_dim_z=1;} qmd;\n'
+                  'if (indirect) {\n' + indirect + '\n} else {\n' + direct + '\n}\n}')
+    return '\n'.join(result)
+
+if __name__ == '__main__':
+    Path(sys.argv[1]).write_text(generate())

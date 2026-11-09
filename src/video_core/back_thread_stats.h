@@ -274,8 +274,13 @@ struct Shared {
     /// T4.3 M2: begin barriers really recorded into an upload command buffer (counted on the worker, not at the claim of the producer).
     std::atomic<u64> upload_begin_barriers{};
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
-    /// MarkWrittenBuffer marks and QueueDownload sees).
+    /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
+    /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
+    /// in PopAsyncBuffers after its live-range intersection. All buffer downloads, not just native SSBOs.
+    std::atomic<u64> buffer_download_queued_bytes{}, buffer_download_copied_bytes{};
+    /// Native compute commands recorded (not GPU completion); denominator in the same report window.
+    std::atomic<u64> native_dispatches{};
     std::atomic<u64> gpu_modified_queries{};
     std::atomic<u64> gpu_modified_true{};
     std::atomic<u64> gpu_modified_one_page{}; ///< Queries within one 4 KiB page

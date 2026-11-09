@@ -30,6 +30,7 @@
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "video_core/buffer_cache/buffer_base.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
@@ -585,10 +586,16 @@ private:
     void QueueDownload(DAddr addr, u64 size) {
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(addr, size);
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);
+            }
             return;
         }
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
             uncommitted_gpu_modified_ranges.Add(start, end - start);
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);
+            }
         });
     }
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;

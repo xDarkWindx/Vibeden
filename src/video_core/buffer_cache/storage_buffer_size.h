@@ -24,9 +24,13 @@ inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_po
     return (std::min)(mapped_size, u64{8 * 1024 * 1024});
 }
 
-/// What the host can bind in one descriptor: min(maxStorageBufferRange, UINT32_MAX), since Binding::size is a u32.
-inline u64 EffectiveStorageRangeLimit(u64 max_storage_buffer_range) {
-    return (std::min)(max_storage_buffer_range, u64{(std::numeric_limits<u32>::max)()});
+/// The descriptor and the cache allocation must both fit u32. Cache creation rounds BOTH ends to cache pages;
+/// reserve the worst prefix and suffix before fitting the native descriptor (inventory 7.9.5 C1).
+/// A page of one is useful when only the descriptor representation is being queried.
+inline u64 EffectiveStorageRangeLimit(u64 max_storage_buffer_range, u64 cache_page = 1) {
+    const u64 padding = 2 * (cache_page - 1);
+    const u64 cache_limit = u64{(std::numeric_limits<u32>::max)()} - padding;
+    return (std::min)(max_storage_buffer_range, cache_limit);
 }
 
 struct NativeStorageRange {

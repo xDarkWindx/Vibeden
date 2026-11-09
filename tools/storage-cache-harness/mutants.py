@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Assertion-only common executor; mutate copies of the real helpers/extracted method bodies."""
+from pathlib import Path
+import os
+import sys
+sys.dont_write_bytecode=True
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'tools/common'))
+import header_mutants
+from extract import generate
+OUT=Path(os.environ.get('STORAGE_CACHE_MUTANTS_OUT','/tmp/storage-cache-mutants'))
+OUT.mkdir(parents=True,exist_ok=True)
+recipes=OUT/'input'/'recipes.h'
+recipes.parent.mkdir(parents=True,exist_ok=True)
+recipes.write_text(generate())
+GROUPS=[
+ (ROOT/'src/video_core/buffer_cache/storage_buffer_size.h','video_core/buffer_cache/storage_buffer_size.h', {
+   'cache-padding-removed': ('const u64 padding = 2 * (cache_page - 1);','const u64 padding = 0 * cache_page;'),
+ }),
+ (ROOT/'src/video_core/buffer_cache/cache_buffer_size.h','video_core/buffer_cache/cache_buffer_size.h', {
+   'cache-narrowing-restored': ('if (end < begin || size == 0 || size > (std::numeric_limits<u32>::max)()) {','if (false) {'),
+ }),
+ (recipes,'recipes.h', {
+   'native-cache-page-omitted': ('EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE)', 'EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange())'),
+   'union-narrowing-restored': ('size = VideoCommon::CheckedCacheBufferRange(overlap.begin, overlap.end).size;', 'size = static_cast<u32>(overlap.end - overlap.begin);'),
+   'refused-union-left-picked': ('slot_buffers[id].Unpick();', '(void)id;'),
+   'queue-filter-ignored': ('cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {', 'Common::RangeSet<DAddr> all; all.Add(addr,size); all.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {'),
+   'queue-filtered-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);', '(void)start;'),
+   'queue-full-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);', '(void)size;'),
+   'queue-off-gate-removed': ('if (VideoCommon::BackStats::Enabled()) {\n                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);', 'if (true) {\n                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);'),
+   'copied-count-uses-published-span': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);', 'VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, copy.size);'),
+   'copied-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);', '(void)start;'),
+   'copied-off-gate-removed': ('if (VideoCommon::BackStats::Enabled()) {\n                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);', 'if (true) {\n                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);'),
+   'vk-rejected-dispatch-counted': ('event == WorkEvent::DispatchRecorded && kepler_compute->IsNativeMode()', 'kepler_compute->IsNativeMode()'),
+   'vk-legacy-dispatch-counted': ('event == WorkEvent::DispatchRecorded && kepler_compute->IsNativeMode()', 'event == WorkEvent::DispatchRecorded && (kepler_compute->IsNativeMode(), true)'),
+   'gl-direct-counter-dropped': ('glDispatchCompute(qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z);\n    if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {', 'glDispatchCompute(qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z);\n    if (false) {'),
+   'gl-indirect-counter-dropped': ('glDispatchComputeIndirect(static_cast<GLintptr>(offset));\n        if (VideoCommon::BackStats::Enabled() && kepler_compute->IsNativeMode()) {', 'glDispatchComputeIndirect(static_cast<GLintptr>(offset));\n        if (false) {'),
+   'report-queued-omitted': ('const u64 queued = Take(shared.buffer_download_queued_bytes);', 'const u64 queued = 0;'),
+   'report-copied-omitted': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = 0;'),
+   'report-native-dispatches-omitted': ('const u64 native_dispatches = Take(shared.native_dispatches);', 'const u64 native_dispatches = 0;'),
+   'report-counters-not-reset': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = shared.buffer_download_copied_bytes.load();'),
+ }),
+]
+if __name__=='__main__':
+    names={name for _,_,group in GROUPS for name in group}
+    if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
+    # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
+    off_names={'queue-off-gate-removed','copied-off-gate-removed'}
+    for mode in ('off','on'):
+        if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
+        else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)
+        for index,(header,rel,group) in enumerate(GROUPS):
+            selected={name:mutation for name,mutation in group.items() if (name in off_names)==(mode=='off')}
+            if sys.argv[1:]: selected={name:m for name,m in selected.items() if name in sys.argv[1:]}
+            if not selected: continue
+            code=header_mutants.main(ROOT,header,rel,ROOT/'tools/storage-cache-harness/cases.cpp','[storage-cache]',selected,
+                OUT/mode/str(index),'storage cache '+mode,[],
+                warnings=['-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-tautological-compare','-DFMT_HEADER_ONLY'],
+                extra_includes=[recipes.parent,Path(os.environ.get('FMT_INCLUDE','/tmp/native-ir/fmtinc'))],compile_args=['-O1'])
+            if code: raise SystemExit(code)

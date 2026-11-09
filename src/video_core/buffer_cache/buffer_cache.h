@@ -20,6 +20,7 @@
 #include "shader_recompiler/exception.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
+#include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
@@ -736,6 +737,9 @@ void BufferCache<P>::PopAsyncBuffers() {
             VideoCommon::ListDiag::NotePopHook(start, end, &read_mapped_memory[start - device_addr]);
             device_memory.WriteBlockUnsafe(start, &read_mapped_memory[start - device_addr],
                                            end - start);
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);
+            }
         });
         async_downloads.Subtract(device_addr, copy.size, [&](DAddr start, DAddr end) {
             gpu_modified_ranges.Subtract(start, end - start);
@@ -1920,11 +1924,19 @@ void BufferCache<P>::JoinOverlap(BufferId new_buffer_id, BufferId overlap_id,
 template <class P>
 BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size,
                                       bool sparse_compatible) {
-    DAddr device_addr_end = Common::AlignUp(device_addr + wanted_size, CACHING_PAGESIZE);
-    device_addr = Common::AlignDown(device_addr, CACHING_PAGESIZE);
-    wanted_size = static_cast<u32>(device_addr_end - device_addr);
-    const OverlapResult overlap = ResolveOverlaps(device_addr, wanted_size);
-    const u32 size = static_cast<u32>(overlap.end - overlap.begin);
+    const auto requested = VideoCommon::AlignedCacheBufferRange(device_addr, wanted_size, CACHING_PAGESIZE);
+    const OverlapResult overlap = ResolveOverlaps(requested.begin, requested.size);
+    u32 size;
+    try {
+        size = VideoCommon::CheckedCacheBufferRange(overlap.begin, overlap.end).size;
+    } catch (const std::overflow_error&) {
+        // ResolveOverlaps picked these buffers; a refused union must leave the old cache intact and reusable.
+        for (const BufferId id : overlap.ids) {
+            slot_buffers[id].Unpick();
+        }
+        LOG_ERROR(HW_GPU, "Buffer cache overlap cannot be represented: begin={:#x} end={:#x}", overlap.begin, overlap.end);
+        throw Shader::RuntimeError("Buffer cache overlap exceeds supported 32-bit range");
+    }
     const BufferId new_buffer_id =
         slot_buffers.insert(runtime, overlap.begin, size, sparse_compatible);
     auto& new_buffer = slot_buffers[new_buffer_id];
@@ -2462,7 +2474,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
 template <class P>
 Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
                                              u64 mapped_size) const {
-    const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange());
+    const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE);
     const u64 wanted = StorageBufferSize(mapped_size, 0, true);
     const u64 request = (std::min)(wanted, limit);
     const u64 contiguous = wanted ? gpu_memory->DeviceContiguousSize(gpu_addr, request) : 0;

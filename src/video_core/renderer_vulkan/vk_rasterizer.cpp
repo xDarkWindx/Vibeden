@@ -908,6 +908,9 @@ void RasterizerVulkan::DispatchCompute() {
         VideoCommon::CmdDiag::Outcome(event == WorkEvent::DrawRecorded || event == WorkEvent::DispatchRecorded, command_work_begin);
         if (BackStats::Enabled()) {
             BackStats::NoteWorkOutcome(event);
+            if (event == WorkEvent::DispatchRecorded && kepler_compute->IsNativeMode()) {
+                BackStats::Add(BackStats::shared.native_dispatches, 1);
+            }
             outcome_noted = true;
         }
     };
