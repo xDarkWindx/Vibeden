@@ -353,3 +353,74 @@ pendentes. Nenhum achado de memória ou fora do escopo foi acrescentado. `git di
   (`native_video_decoder.cpp`: falta `libavcodec`).
 - **Windows:** build; `tests.exe "[native-video-name]"`; um `Configure` recusado deve produzir uma linha `native video Configure failed: …` com o nome real.
 
+
+
+
+### C1.4 Parecer do diff C1 (revisor, 2026-11-09)
+
+**`0ab4ef4` aprovado por leitura, sem [B]**, contra C1/C1.2 e as deixas de C1.1.
+Base `1d04588`, entrega/encaminhamento até `b4bdb68`; árvore desta revisão `d214f3c`.
+Os quatro arquivos Dynarmic da peça não mudaram depois da entrega. Aceite do diff; MSVC/Windows,
+backend arm64 e gates de jogo continuam pendentes conforme C1.3. Não é marco validado no Windows.
+
+**Mecanismo conferido.** Em `src/dynarmic/src/dynarmic/frontend/A64/`, as 12 entradas de
+`decoder/a64.inc:52-63` têm opc 100/101/110/111, o3=0 e size B/H/1z; não substituem entradas
+antigas nem invadem SWP. As quatro assinaturas W/X recebem sz e os 12 visitors encaminham a
+largura/operação correta ao helper comum. `translate/impl/load_store_exclusive.cpp:60-65,85-106`
+conserva os dados U8/U16 antes de estender; só SMAX/SMIN usam a vista com sinal, dos dois operandos.
+W/X usam os min/max de 32/64 bits correspondentes. A escrita B/H é truncada e Rt recebe o dado
+antigo com zero, sem confundir retorno e vencedor. Min/max do backend x64 usam condições signed e
+unsigned correspondentes (`backend/x64/emit_x64_data_processing.cpp:1600-1695`).
+
+Captura de endereço/fonte/destino, falha do store, restauração do destino completo, nova tentativa
+na mesma PC, NZCV e ClearExclusive permanecem no mesmo helper. A seleção ORDERED continua A||R:
+a ordenação conservadora de C1.1/C1.2 foi preservada, inclusive quando a arquitetura ignora acquire
+com Rt=ZR. ZR descarta só o retorno; SP só é base quando Rn=31. Não há mudança de monitor nem
+algoritmo paralelo ou regra por jogo.
+
+**LSE antigas intactas, por comparação do diff.** Os casos Add/Set/Clear/Xor/Swap, os visitors
+antigos, CAS e LDAPR não foram alterados. A extração de raw_operand/raw_observed dá às formas
+antigas as mesmas expressões IR de ZeroExtend, ExclusiveMem e largura que tinham antes; os novos
+casos signed não emitem extensões no caminho antigo. Os casos de teste antigos também não mudaram.
+A regressão relatada roda o arquivo LSE inteiro. Rn=Rt não é dimensão da matriz nova (Rn é X0 e
+Rt é X1/X2/ZR), mas o caso antigo `observed LDSETL retries with a destination that is also its
+address` (`tests/A64/lse.cpp:355-384`) cobre o mesmo helper, com e sem escrita intermediária,
+restauração do endereço na falha e retorno após sucesso. Aceito essa cobertura compartilhada para
+esse requisito: os visitors min/max não têm caminho próprio de tratamento de endereço/destino.
+
+**Testes de C1.2 conferidos por leitura.** O caso gerado cobre as quatro famílias, B/H/W/X, A/R
+completo, fonte/destino distintos, Rs=Rt e Rt=ZR, pares invertidos e extremos, bits altos sujos,
+retorno completo, memória vizinha dos dois lados, NZCV/SP/PC e estado após falha/sucesso. O oráculo
+compara valores mascarados e sinal na largura, sem chamar o tradutor ou emissor. A escolha do dado
+intermediário busca mudar o vencedor; quando a fonte já é o extremo, o retorno antigo ainda exige
+releitura. As nove mutações normais de C1.3 distinguem sinal, max/min, extensão isolada da fonte,
+da leitura e do retorno. Contagens conferem com a linha de `0ab4ef4` no validation-log e o relato;
+não são execuções novas do revisor. O harness sequencial não prova ordenação concorrente.
+
+**[D1] Veredito da décima mutação: não conta como kill por asserção.** O relato diz que trocar o
+padrão de LDUMAXB pelo de LDUMINB termina em SIGSEGV/139, mesmo após uma asserção. A regra do
+executor comum (`tools/common/catch2_executor.py`, controle `failed CHECK then signal`) recusa
+exatamente essa combinação. Portanto o aceite usa **nove kills normais**, não dez; a décima é uma
+execução com erro, honestamente distinguida em C1.3. Para creditar uma mutação de decoder, precisa
+outra execução/caso que termine normalmente com falha de asserção e controle verde, sem depender
+de sinal, erro de link ou UNREACHABLE do ambiente de teste. Isso não bloqueia esta entrega: C1.2
+exige as mutações semânticas/da extensão, já atendidas pelas nove; não exige uma décima de decoder.
+As entradas novas e sua seleção positiva são conferidas pelo diff e pelo JIT do controle relatado.
+
+**[D2] Veredito de compilação: GCC real, sem cobertura MSVC.** `msvc-check` executado com quatro
+not checked e zero checked não é uma aprovação de compilação, apesar de zero achados. C1.3 declara
+o limite corretamente. O CMake externo compilou o JIT x64 real e o lse.cpp com GCC; o link com
+`--unresolved-symbols=ignore-all` e common reduzido restringe a evidência aos caminhos executados,
+não demonstra link do emulador nem funcionamento de rotas de erro. Não atribuí o SIGSEGV a uma causa
+específica sem prova. Não há suspeita de sintaxe MSVC no diff que justifique repetir o GCC ou o
+checker que não o alcança. O build Windows é gate pendente; o teste Dynarmic é dynarmic_tests com
+DYNARMIC_TESTS, não se presume incluído em tests.exe do emulador. Um script/CMake reproduzível
+versionado para esse recorte ajudaria a próxima execução; o CMake desta sessão ficou fora do git.
+
+**Verificação e limites.** Li diff, fechamento, adjacente/helper/IR/backend x64, casos, callback de
+exceção do testenv e regra de classificação, relato C1.3 e validation-log. Nenhuma nova execução:
+sem harness, mutação, sanitizer, sonda, build, msvc-check, MSVC, arm64, jogo ou A/B. Não repeti as
+rodadas do codador sem suspeita; o resultado com sinal foi excluído pela própria evidência relatada.
+`git diff --check` limpo. Windows: compilar, executar a seleção LSE do alvo Dynarmic quando disponível,
+StarFox ultrapassar as instruções observadas e FE/Bananza como controles. A mudança permanece
+localizada no consumidor A64 do helper existente, conforme o desenho aprovado e architecture-plan 0.
