@@ -252,6 +252,7 @@ Sempre: este arquivo e o handoff do seu papel (seção 1 a 3 dele). Depois, só 
 | Suíte `tests.exe`, falhas e o T1 | `docs/test-suite-health.md` |
 | Tradução de shaders nativos | `docs/native-shader-gaps.md` |
 | Outro jogo (não FE, Bananza, Pokopia, Ocarina) | `docs/game-notes.md` |
+| Vídeo do Switch 2 (decodificador, EOS, laço, pós-processamento) | `docs/video-plan.md` |
 | Histórico de uma decisão | `docs/history/` (handoffs antigos, mutações por item, docs da era eden-fefw), só quando a dúvida pedir |
 
 ## 10. Handoff
