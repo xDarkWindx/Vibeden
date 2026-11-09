@@ -128,3 +128,5 @@ Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; 
 
 
 | 2026-11-09 | `0ab4ef4` (base `1d04588`, encaminhado em `b4bdb68`, revisão sobre `d214f3c`) | C1: diff aprovado, sem [B]; mutação com sinal excluída do crédito | revisor | leitura de diff/fechamento/helper/decoder/backend x64, testes/relato e classificador; diff check | nenhuma execução repetida, sem sonda/build/harness/mutação/sanitizer/MSVC/arm64/jogo/A-B; contagens e execução GCC do codador em C1.3, limite do checker mantido | `game-notes.md` C1.4 |
+
+| 2026-11-09 | `bfcb7f4` (base `b4bdb68`, relato `f5751a6`, revisão sobre `acbbe0e`) | delta V1-B1 aprovado e bloqueante encerrado | revisor | leitura dos ramos de erro, diagnóstico/formatter, testes/receitas e relato; diff check | nenhuma execução repetida ou sonda; sem build/MSVC/jogo/A-B; contagens e execuções em V1.3, cpp do serviço sem compilação na nuvem | `game-notes.md` V1.4 |

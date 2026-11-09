@@ -2,7 +2,7 @@
 
 ## 0. Cabeçalho
 
-Papel: revisor. Rodada de 2026-11-09 sobre `d214f3c`, diff C1 `0ab4ef4` (pedido `b4bdb68`); parecer C1.4.
+Papel: revisor. Rodada de 2026-11-09 sobre `acbbe0e`, delta V1-B1 `bfcb7f4`; parecer V1.4.
 Somente documentos alterados; execuções e omissões no validation-log, detalhes nos pareceres.
 
 ## 1. Fila e validações pendentes
@@ -11,14 +11,11 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
   Gates Windows/hardware/A-B ainda pendentes em 7.5.17/7.5.18; medir também preparação por draw sem
   oclusão e efeito global da espera forçada. Sem marco vencido. Nenhuma execução repetida nesta revisão.
 
-- **V1-B1 aberto:** diagnóstico de recusa incompleto; critérios/evidência em game-notes.md V1.2.
-  Delta relatado em game-notes.md V1.3 (`bfcb7f4`, relato `f5751a6`), ainda sem revisão;
-  retorno só do bloqueante e do delta tocado. Parser aceito por leitura.
-  Windows e compilação do cpp do serviço seguem pendentes conforme V1.1.
 - **C1: diff aprovado, sem [B]**; gates MSVC/Windows e jogos pendentes em game-notes.md C1.3/C1.4.
   Mutação de decoder com SIGSEGV não conta como kill normal; as mutações exigidas pelo fechamento
   têm testemunhas normais. Limites do build GCC e do checker sem cobertura em C1.4 D1/D2.
 
+- V1-B1 encerrado: gates Windows/vídeo de V1.1/V1.3 permanecem, com parecer em V1.4.
 - Gates de Windows/custo pendentes dos itens anteriores permanecem nos respectivos docs;
   não repetir testes já relatados. [k1-kernel] é opt-in e ainda não foi executado.
 
@@ -26,7 +23,7 @@ Somente documentos alterados; execuções e omissões no validation-log, detalhe
 
 | Item | Doc e seção |
 | --- | --- |
-| V1 | game-notes.md V1.1/V1.2; V1-B1 aberto |
+| V1 | game-notes.md V1.4 (V1-B1 encerrado), V1.3 (relato/gates) |
 | C1 | game-notes.md C1.4 (diff aprovado), C1.2 (fechamento), C1.3 (relato/gates) |
 | S6 | native-shader-gaps.md S6.2 |
 | S12 | native-shader-gaps.md S12.5 |

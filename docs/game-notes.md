@@ -424,3 +424,36 @@ rodadas do codador sem suspeita; o resultado com sinal foi excluído pela própr
 `git diff --check` limpo. Windows: compilar, executar a seleção LSE do alvo Dynarmic quando disponível,
 StarFox ultrapassar as instruções observadas e FE/Bananza como controles. A mudança permanece
 localizada no consumidor A64 do helper existente, conforme o desenho aprovado e architecture-plan 0.
+
+
+### V1.4 Parecer do delta V1-B1 (revisor, 2026-11-09)
+
+**`bfcb7f4` aprovado; V1-B1 encerrado, sem [B] novo no delta.** Base `b4bdb68`, relato
+`f5751a6`/V1.3; leitura sobre `acbbe0e`. Conferidos somente o bloqueante de V1.2 e o delta tocado.
+Os arquivos da correção não mudaram depois do relato. O aceite do parser de V1.2 permanece.
+
+**Evidência por leitura** em `src/core/hle/service/am/service/native_video_decoder.cpp`:
+`Configure:1047-1137` conserva uma resposta final, sem retorno antecipado; qualquer Result de
+erro alcança o único `LOG_WARNING` em `:1128-1132`. Pacote inválido e estado recusado indicam
+explicitamente que o buffer não foi lido; ReadBuffer continua restrito ao mesmo ramo válido.
+Nome recusado, falha de abrir o decoder adiado, capacidade excedida e evento não criado mantêm
+seus resultados e recebem motivos correspondentes. `DescribeInitialization:237-245` inclui
+codec/formatos adiados, AV1 libgav1/FFmpeg, VP9, H.264 ou ausência de inicialização, inclusive na
+recusa de nome sem adiamento que motivou B1. O nome/head/tamanho vêm do buffer efetivamente lido;
+span e string_views são usados enquanto seus dados locais estão vivos. Remover os dois avisos
+anteriores evita duplicação. Não há alteração de aceitação do nome, abertura/seleção de codec,
+configuração, resposta, EOS, VIC ou comportamento de sucesso.
+
+**Testes e limites.** `FormatConfigureFailure`, no header real, é usado pela chamada de produção;
+os quatro casos novos conferem campos, ausência de leitura com motivo, resultado hexadecimal e
+buffer vazio presente. As mutações novas retiram esses campos ou os corrompem; continuam usando
+o executor por asserção. Contagens/execuções de V1.3 conferem com a linha de `bfcb7f4` no
+validation-log, sem reexecução nesta revisão. A checagem estrutural exige formato textual e ordem
+das chamadas, não prova fluxo de controle C++ nem a seleção correta de motivos; esta última foi
+conferida diretamente em cada ramo acima. Não atribuo ao script execução integrada do serviço.
+
+Nenhuma suspeita exigiu repetir harness, mutações, sanitizers ou msvc-check. Não fiz sondas de
+memória, build, MSVC, jogo ou A/B. `git diff --check` limpo. O cpp do serviço segue não compilado
+na nuvem (libavcodec ausente no contexto do checker); o aceite não substitui o build Windows nem
+uma linha real de recusa no log. Gates de vídeo/jogos de V1.1/V1.3 permanecem, com o prefixo atual
+`native video Configure failed:`. As lacunas documentadas em V1.2 são encerradas por este delta.
