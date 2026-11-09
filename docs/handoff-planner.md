@@ -12,7 +12,7 @@ rodadas de 2026-11-07 a 2026-11-09, está na última seção dele. Consulte só 
 
 - **Pronto, aprovado no diff e esperando Windows:** S3/S4/S5, S9 famílias 1–3, S10 (S10.1 a S10.6), S11 (HMMA compacto, S11.2),
   7.9.2/7.9.3 com C1/C2 (7.9.7), O1c, O1g, K1, A3/A4, G1.1. Lista do que cada um precisa mostrar na seção 3.
-- **Em curso:** codador nos deltas S12.3 e MSVC-B1 (seção 4). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
+- **Em curso:** codador na implementação do 7.5 (7.5.15); revisor nos deltas S12.4 e MSVC-B1 (seção 4). O1.5 aprovado; o caso `[k1-kernel]` só roda no Windows. Prontos sem dono: V1 e C1 (`game-notes.md`). O C1 tem desenho
   curto e passa pelo revisor antes do prompt (`AGENTS.md` 2).
 - **Próximo:** lote Windows (seção 3); fila do revisor (seção 4); decidir os [D] do S11.2 (seção 6); desenho do fim de vídeo e
   reinício (V-d, V-e, V-f de `video-plan.md`) depois da rodada do Bananza no tutorial.
@@ -48,10 +48,10 @@ validou, para esta lista encolher.
 
 Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, `964c661`), LDC.IS e TEX.B do S12, S7-B1
 (retirada da evidência) aprovados. Três [B] abertos:
-1. S12-B1 (CSMTEST sobrescreve a própria guarda): pedido S12.3 ao codador.
-2. MSVC-B1 (`tools/msvc-check` dá "checked" em falha do compilador e em arquivo só com remoções): pedido no README da ferramenta, ao
-   codador. Até fechar, linha de `msvc-check` com 0 achados não prova que o arquivo compilou.
-3. 7.5-B1 encerrado (7.5.14). Desenho do 7.5 fechado em 7.5.15; prompt ao codador depois de S12.3 e MSVC-B1. 7.5.7 + 7.5.9 continuam sem liberação.
+1. S12-B1 (CSMTEST sobrescreve a própria guarda): entregue em `de9a4b4` (relato S12.4); delta com o revisor.
+2. MSVC-B1 (`tools/msvc-check` dava "checked" em falha do compilador e em arquivo só com remoções): entregue em `f2a081b` (README,
+   "MSVC-B1 closure"; status `failed`, saída 3, selftest 9 casos); delta com o revisor.
+3. 7.5-B1 encerrado (7.5.14). Desenho do 7.5 fechado em 7.5.15; implementação com o codador. 7.5.7 + 7.5.9 continuam sem liberação.
 
 ## 5. Decisões vigentes
 
@@ -84,7 +84,7 @@ Rodada `6e437e5` (sete peças): S6, O1.5, lote mecânico (`b7453ec`, `eb1ebc0`, 
 | Validações Windows de 2026-11-09 sem linha no `validation-log.md` | registradas como retroativas no commit deste enxugamento | `validation-log.md` |
 | `Composite` fora da thread que grava (`native_video_decoder.cpp:129`, `cdma_pusher.cpp:111`); pool e scheduler sem trava | hipótese com aviso sempre ligado; precondição de qualquer mudança no dono do scheduler | `gpu-contract-inventory.md` 7.8 |
 | Ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl`; a GPU é destruída antes do `Host1x` | latente, hipótese | `frame-stats-design.md` 8.4 |
-| 7.5: contador de oclusão zerado a cada submissão | desenho fechado (7.5.15), pronto para o codador depois de S12.3 e MSVC-B1 | `gpu-contract-inventory.md` 7.5.15 |
+| 7.5: contador de oclusão zerado a cada submissão | desenho fechado (7.5.15), em implementação | `gpu-contract-inventory.md` 7.5.15 |
 | A: download antigo sobre escrita pendente; H1-b: `ObtainCPUBuffer` sem marca; resíduo do T4.3 | contrato, proposta T4.3b, hipótese | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |
 | Rota NI do puller | esperar fechamento atualizado de 13.14; não implementar pelo rascunho | `gpu-produced-data-plan.md` 13.14 |
 | S2: `INC`/`DEC` de `RED`/`ATOM` viram leitura no recompilador Maxwell | baixa; pronto para pedido localizado | S2.1 |
