@@ -2301,6 +2301,47 @@ recorte. Mutações: tirar o prefixo da comparação; voltar o teto de 8 MiB; so
 **Windows:** Ocarina tela de título inteira e contagem de recortes; A/B contra o `dev` anterior com `EDEN_BACK_THREAD_STATS=1`:
 FE e Bananza (tempo da trás por draw, por dispatch, bytes marcados) e Ocarina (mesmo + imagem); orçamento AGENTS 4.
 
+#### 7.9.3 Relato da entrega (codador, 2026-11-09; base `c95aa82`)
+
+**Feito, como no desenho fechado 7.9.2:**
+- `storage_buffer_size.h`: `StorageBufferSize` devolve `u64`; o ramo NVN (palavra seguinte, recuo de 8 MiB) não mudou; o nativo devolve o
+  mapeado inteiro. Helper puro `FitNativeStorageRange` (tudo em `u64`; devolve tamanho, tamanho final do descriptor e se houve recorte),
+  `EffectiveStorageRangeLimit` (= `min(maxStorageBufferRange, UINT32_MAX)`), contador `native_storage_range_clipped` e o portão do log
+  (`ShouldLogNativeStorageClip`: os 16 primeiros e um a cada 4096, memória fixa).
+- `buffer_cache.h`: `StorageBufferBinding` entrega o nativo a `NativeStorageBinding` (novo, `buffer_cache_base.h`), que pede
+  `DeviceContiguousSize` e ajusta ao limite do host contando prefixo e, na leitura, o fim arredondado à página. Recorte: contador e
+  `LOG_WARNING "native storage range clipped (total N): gpu_addr mapped contiguous bound limit read|written"`. Tamanho final zero vira
+  `NULL_BINDING`, como antes. Consumidores (`SynchronizeBuffer`, `MarkUsage`, `MarkWrittenBuffer`, `QueueDownload`) intactos.
+- Runtimes: `GetMaxStorageBufferRange` em `vk_buffer_cache.{h,cpp}` (`device.GetMaxStorageBufferRange()`) e em `gl_buffer_cache.h`
+  (`GL_MAX_SHADER_STORAGE_BLOCK_SIZE`, lido uma vez; 128 MiB, o mínimo da especificação, se a consulta falhar).
+- Contadores sob `BackStats::Enabled()`: `native_ssbo_bindings`, `native_ssbo_written_bytes`, `native_ssbo_read_bytes`, e uma linha
+  `Native storage bindings (7.9.2)` no relatório (por segundo, KiB por binding, recortes até agora).
+
+**Decisões locais (não são lacuna de contrato; registro para o fechamento):**
+1. O pedido a `DeviceContiguousSize` é `min(mapeado, limite efetivo)` e não "o mapeado inteiro" do texto: um alcance maior que o limite não
+   se liga de qualquer jeito, e o passeio de `WalkContiguousRun` (`memory_manager.cpp:710-733`) é proporcional ao pedido. Para não perder a
+   informação, o recorte é marcado quando o mapeado excede o pedido e o contíguo chegou até ele. O resultado final é o mesmo do texto.
+2. O limite do host é lido do runtime a cada chamada (um campo de `VkPhysicalDeviceLimits`), não guardado num membro; equivale a "lido uma vez".
+3. Os bytes "marcados como escritos" são contados na criação do binding (tamanho final); os baixados (`QueueDownload`) não ganharam contador
+   próprio, e não há contador por dispatch (só por binding e por segundo). O A/B por dispatch precisa vir do tempo da trás e do relatório existente.
+
+**Verificado na nuvem:** `ir_suite.sh 'Native global pointers do not infer*,Native storage ranges fit*'`: 2 casos, 80 asserções (caso atual
+atualizado: nativo `1<<32` passa a dar `1<<32`, 15,8 MiB, e o ramo NVN conferido igual); `'[storage-ranges]'`: 4 casos, 103 asserções. Caso novo:
+Ocarina alinhado (leitura e escrita), zero, contíguo > 4 GiB, ponteiro desalinhado no limite (final cabe e uma página a mais não caberia),
+prefixo além do limite, alcance cortado no pedido, fim de mapeamento (leitura arredondada, escrita exata), arredondamento de leitura que
+sozinho passaria do limite, limite pequeno, portão do log. **Mutações** (cada uma derruba o caso novo/atualizado por asserção): prefixo fora da
+comparação, teto de 8 MiB de volta, soma em `u32`, arredondamento de leitura removido; controle sem mutação passa.
+
+**Não compilou nem rodou na nuvem:** `buffer_cache.h` (templates, `NativeStorageBinding` nunca instanciado aqui), `vk_buffer_cache.{h,cpp}`
+(sem cabeçalhos Vulkan), `gl_buffer_cache.h`; `back_thread_stats.cpp` só `-fsyntax-only` (sem erro). Nenhum jogo, A/B ou build MSVC.
+
+**Riscos que o A/B e o log devem mostrar (não medidos):** buffers maiores no cache (memória); consumidores com `u32` (`buffer.MarkUsage(offset, size)`
+com `offset + size` perto de 4 GiB) não foram auditados, e só importam para bindings de ordem de GiB; a coalescência de pools e o item A de
+`t4-coherence-fix-plan.md` 2 continuam como declarado em 7.9.2.
+
+**Windows:** Ocarina (título inteiro, linhas `native storage range clipped`, deve ser nenhuma no `bd700`); A/B contra o `dev` anterior com
+`EDEN_BACK_THREAD_STATS=1` (FE, Bananza, Ocarina: tempo da trás por draw, a linha `Native storage bindings`, memória do cache de buffers).
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
