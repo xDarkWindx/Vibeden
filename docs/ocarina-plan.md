@@ -59,7 +59,7 @@ não estão mais neste arquivo estão no registro.
 - **O que achou a causa:** a lista de eventos do quadro no Nsight Frame Debugger ao vivo (O0.13.8, O0.13.9; `AGENTS.md` 8).
 - **Não vale como evidência:** o "128/128" e a conferência de ponteiros do S7.1 (O0.13.11; a sonda `tools/native-s7-probe` só
   volta a ser usada depois de corrigida).
-- **Resíduo aberto:** nas cenas escuras a faixa que era preta fica um pouco mais clara (O0.15.1; `video-plan.md` V-c).
+- **Resíduo aberto:** nas cenas escuras a faixa que era preta fica um pouco mais clara (O0.15.1, palpite em O0.15.3; `video-plan.md` V-c).
 
 ### Fim do vídeo de abertura (`aberto`, segue no vídeo)
 
@@ -216,6 +216,26 @@ mais clara** que a de baixo. Só registrado; hipóteses: (a) a parte acima de 8 
 da cadeia (binding ou cópia); (b) diferença numérica da rede (arredondamento FP16 do HMMA, que o S7.1 não exercitou). Para separar:
 captura Nsight numa cena escura e comparar os valores dos pixels das duas metades na saída do `bd700` e da rede. Prioridade depois da
 queda.
+
+### O0.15.3 Palpite para o brilho residual: um segundo teto de 8 MiB (planejador, 2026-11-09; leitura rápida, **hipótese**, nada rodado)
+
+Complementa O0.15.1. A diferença fica exatamente onde o binding antigo cortava, então a causa depende do endereço; isso
+enfraquece a hipótese (b) de O0.15.1 (arredondamento do HMMA), que afetaria a imagem inteira.
+
+- **Palpite principal:** o 7.9 só vale para ponteiro nativo. Em `StorageBufferSize` (`buffer_cache/storage_buffer_size.h`), o
+  ramo que não é ponteiro nativo continua em `min(mapeado, 8 MiB)` quando a palavra seguinte não parece um tamanho, sem log nem
+  contador. Se um passe posterior da cadeia ligar o mesmo buffer de 15,8 MiB por esse ramo, ele lê zero acima de 8 MiB; um termo
+  zerado numa etapa que subtrai ou mistura daria a metade levemente mais clara. É a forma concreta da hipótese (a) de O0.15.1.
+- **Palpite secundário:** dado velho acima de 8 MiB. O 7.9 marca ~19 MiB como escritos pela GPU e os downloads ficam em zero
+  (O0.14); um passe temporal que leia o próprio resultado anterior pela memória do jogo veria conteúdo atrasado nessa parte.
+  Menos provável: tenderia a aparecer também em movimento.
+- **Derruba o principal:** a diferença continuar com o teto do ramo não nativo em 32 MiB.
+- **Teste rápido (braço local, não vai ao `dev`):** trocar o `8 * 1024 * 1024` do ramo não nativo por 32 MiB e abrir uma cena
+  escura do vídeo. Com o Nsight: comparar um pixel de cada metade na saída de cada passe de compute; o primeiro passe em que
+  divergem é o culpado, e um binding de storage de `0x800000` nele confirma.
+- **Conserto rápido:** o recorte do ramo não nativo passa a contar e logar, como o nativo (`AGENTS.md` 5.1).
+- **Conserto elegante (classe contrato, cache):** descobrir por que esse passe não é classificado como ponteiro nativo (estágio
+  gráfico sem `native_turing`, ou descritor NVN com tamanho ilegível) e corrigir a classificação, em vez de subir o teto.
 
 ### O0.15.2 Confirmação parcial (usuário, 2026-11-09)
 
