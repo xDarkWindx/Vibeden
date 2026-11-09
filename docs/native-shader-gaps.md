@@ -780,3 +780,40 @@ mandar a contagem de recusas por motivo do log (é o medidor da cena 3D).
 
 **Windows por rodada:** `tests.exe "[native-shader]"`; Ocarina na cena do jogo (Kokiri Forest) com o log; FE, Bananza e Pokopia abrindo
 (o tradutor é comum; sem A/B, tradução uma vez por shader).
+
+### S10.1 Entrega: S6 conferido, IPA e 0x81a (codador; base `f313866`)
+
+**Hashes:** S6 já era `bffb524` (sem reimplementação); IPA **`6b10273`**; SGXT **`2984bc2`**. Uma família por commit,
+adaptação própria da referência Eglantine `78743f3`; sem importar lógica por jogo/DLSS. Parada aqui: famílias 3–5 não
+foram implementadas e buffer cache/7.9 não foi tocado. A documentação remota do fechamento 7.9 foi preservada pelo rebase.
+
+**Corpus desta sessão:** `dump ocarina.zip` enviado pelo usuário, **85** programas nativos recusados, não os 135 históricos
+(arquivo antigo não estava disponível). Mesma ferramenta/opções nas três medições; detalhes, digest, palavras reais,
+casos por mutação e resultados por etapa em `history/coder-s10-validation.md`. Não igualar estes números aos do log f5cb965.
+
+| Entrega | Aceitos antes → depois | Primeira recusa / valor protegido |
+| --- | --- | --- |
+| S6 já presente | 4 → 4, numa retirada contrafactual de 0x810/0x210 | quatro programas avançam com S6; o 296cac7500 sai de @60 para 0x827 @190, outra forma ainda recusada |
+| 1. IPA 0x326 PASS/CONSTANT | 4 → 4 | IPA **32 → 0**; varying/PositionW no centro e centroid, Constant/ScreenLinear/Perspective, atributo certo |
+| 2. 0x81a SGXT | **4 → 22** | 23 recusas 0x81a desaparecem: 18 programas aceitos inteiros, cinco avançam para outro bloqueio; máscara/extensão com sinal, alias, RZ e sombras |
+
+**IPA precisou ir além de aceitar o campo:** o frontend Maxwell antigo ignorava sample_mode. A localização agora
+atravessa o IR e a correção de perspectiva lê W na mesma localização; flags novas só no ambiente nativo, com teste
+que preserva o comportamento legado. Vulkan emite `OpInterpolateAtCentroid`, inclusive para FragCoord.w, sem variar
+interfaces entre estágios. Quatro módulos reais passaram no spirv-val Vulkan 1.0. Flat não é reinterpolado.
+GLSL aceita o varying vetorial, mas **recusa explicitamente builtins centroid** (o compilador GLSL não os aceita);
+GLASM recusa centroid nativo. Sem fingir suporte nesses backends. Vulkan/driver ainda precisa ser confirmado no Windows.
+
+**Nuvem:** S6 **1/1280**, mutação de retirada conjunta **1/1**, controle 0/1. IPA/front **4/69**; backend real
+**2/539** e quatro módulos validados; **11/11 mutações**, controle 0/4 (front) e 0/2 (backend). SGXT **2/128581**, **7/7
+mutações**, controle 0/2. Todos os kills por CHECK/REQUIRE, executor comum 10/10 por grupo. Regressão inteira caso a caso:
+302 → 305 → 307 casos; os 297 antigos que passavam continuam, os cinco SIGSEGV do harness parcial continuam idênticos;
+mais 3 casos novos da IPA e 2 do SGXT passam. **Não** são 307 casos verdes; os dois testes backend novos rodam separados.
+Puro 3/61 após cada família. Sem sanitizer novo, MSVC, GPU, jogo ou A/B; nenhuma imagem corrigida foi alegada.
+
+**Próxima rodada Windows:** build e `tests.exe "[native-shader]"`; Ocarina em Kokiri Forest, log com shaders recusados por
+motivo/primeira palavra e imagem. Esperado: saírem IPA e 0x81a; aparecer recusa posterior não desfaz o avanço. Comparar
+somente logs da mesma rodada/corpus; novos shaders podem surgir. FE, Bananza e Pokopia abrindo e alguns segundos
+jogando, pois o tradutor é compartilhado. Conferir criação dos pipelines centroid no Vulkan, imagem/bordas/atributos e
+preservação dos jogos já suportados. Guardar `.info`, CSV e `logs -Pack`; o usuário manda a contagem e, se preciso, o
+novo dump antes da próxima dupla. Não prosseguir para 0xb07/handle uniforme/swizzled add nesta entrega.
