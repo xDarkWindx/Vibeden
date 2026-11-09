@@ -2419,6 +2419,19 @@ truncamento. Não instancia o template, não cria buffer GPU, não demonstra dev
 Testes/contagens 7.9.3 conferidos por leitura, não repetidos; sem mutantes/sanitizers/harness completo,
 MSVC/Vulkan/OpenGL, jogo/A-B. Nenhuma alteração de produção. Retorno só 7.9-C1/C2 e o que o delta tocar.
 
+#### 7.9.5 Planejador sobre 7.9-C1/C2 (2026-11-09; os dois conferidos no código)
+
+- **C1 aceito** (verificado: `buffer_cache.h:1922-1925`, `CreateBuffer` alinha início e fim à página de cache e estreita para `u32`).
+  O limite efetivo de 7.9.2 passa a valer também para essa aritmética: o tamanho final ligado deve sobreviver a
+  `CreateBuffer`/`ResolveOverlaps`/`MarkUsage` sem dar a volta, isto é, o limite efetivo desconta o alinhamento de página de cache dos
+  dois lados (o codador escolhe a forma: limite reduzido ou cálculo largo nesses pontos). Teste com o helper e o alinhamento reais, para
+  leitura e escrita, perto de 4 GiB; mutação que volte o estreitamento derruba.
+- **C2 aceito:** a 3ª decisão local de 7.9.3 é **retirada**. Exigência de 7.9.2 mantida: contadores sob `BackStats::Enabled()` de
+  **bytes efetivamente postos para download** (`QueueDownload`, depois do filtro de `cpu_read_ranges`) e **bytes baixados** (cópia em
+  `PopAsyncBuffers`), mais **dispatches nativos** no mesmo relatório, para dividir por dispatch. Custo desligado: só a checagem do portão.
+- Deixas do parecer (recorte falso na contagem; fold de W) ficam registradas, sem mudança.
+Volta ao revisor só o delta (C1, C2 e o que tocarem).
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
