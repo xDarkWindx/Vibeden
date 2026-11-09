@@ -964,7 +964,9 @@ buffer/BDA com ferramenta presa (interferência declarada).
 
 - Quadro com 295 eventos e **7 draws**; o vídeo entra pelo `vkCmdDrawIndexed` 184 (6 índices, um retângulo); depois dele o alvo
   já tem o vídeo com a faixa. Os draws 239–276 são a apresentação do emulador (viewport 1280 × 720).
-- **A textura que o 184 amostra já tem a faixa** (verificado na captura): imagem `0x…a0886a00d0`, **2560 × 1440**,
+- ~~**A textura que o 184 amostra já tem a faixa**~~ **retirado** (export do API Inspector do evento 184, 2026-11-09: o FS amostra
+  **outra** imagem, `0x…a0886a06d0`, view `B10G11R11_UFLOAT`, binding 1, sampler linear/clamp; a imagem abaixo não é a entrada do 184,
+  e o papel dela no quadro é desconhecido). Registro original: imagem `0x…a0886a00d0`, **2560 × 1440**,
   `A8B8G8R8_SRGB`, 15,7 MB (= 2560 × 4 × 1536: block-linear com blocos de 128 linhas), **revisão 0, evento 0**: nenhum comando
   Vulkan deste quadro a escreveu; o conteúdo vem de antes (upload do cache de texturas ou quadro anterior). Linhas de cima pretas
   (~51%), de baixo com o vídeo. Logo **o draw não é o culpado; quem preenche essa imagem é**.
