@@ -1853,7 +1853,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const bool narrow = !sized_store && width < 4;
             if (narrow && data != 255 && data >= reserved_register)
                 return fail(index, "native global store width/register range");
-            if (!sized_store && !narrow && (width > 6 || (data == 255 ? width != 4 :
+            // RZ as data stores zeros of any width: each word reads RZ (the loop below), nothing to align or range-check.
+            if (!sized_store && !narrow && (width > 6 || (data != 255 &&
                 ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > reserved_register))))
                 return fail(index, "native global store width/register range");
             if (sized_store && width == 5 && ((data & 1) || data + 2 > reserved_register))
@@ -1889,7 +1890,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (displacement > 0x7fffff - static_cast<s32>((words - 1) * 4))
                 return fail(index, "native global store displacement range");
             for (u32 word = 0; word < words; ++word)
-                emit(0xeed8000000000000ULL | predicate | (data + word) |
+                emit(0xeed8000000000000ULL | predicate | (data == 255 ? 255U : data + word) |
                      (u64{address} << 8) | (u64{static_cast<u32>(displacement + word * 4) & 0xffffffU} << 20) |
                      (u64{extended} << 45) | (u64{4} << 48));
             }

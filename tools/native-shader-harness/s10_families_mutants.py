@@ -80,6 +80,13 @@ FAMILIES = {
    'hsetp-compare-field-refused': ('constexpr u32 variable = (0x3fU << 17) | (3U << 10) | (0xfU << 12);', 'constexpr u32 variable = (0x3fU << 17) | (3U << 10);'),
    'hsetp-compare-ordering-flipped': ('(u64{insn.Bits(76, 4)} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));', '(u64{insn.Bits(76, 4) ^ 8U} << 35) | (u64{7} << 39) | (u64{a.swizzle} << 47));'),
  }}),
+ 'global-store-zero': ('Native wide global stores*', {L: {
+   'stg-rz-word-reads-other-register': ('(data == 255 ? 255U : data + word) |', '(data == 255 ? 254U - word : data + word) |'),
+   'stg-rz-wide-refused': ('if (!sized_store && !narrow && (width > 6 || (data != 255 &&\n                ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > reserved_register))))',
+                           'if (!sized_store && !narrow && (width > 6 || (data == 255 ? width != 4 :\n                ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > reserved_register))))'),
+   'stg-misaligned-data-accepted': ('((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > reserved_register))))\n                return fail(index, "native global store width/register range");\n            if (sized_store',
+                                    '(data + (1U << (width - 4)) > reserved_register))))\n                return fail(index, "native global store width/register range");\n            if (sized_store'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

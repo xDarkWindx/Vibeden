@@ -11431,3 +11431,31 @@ TEST_CASE("Native packed half predicates apply the compare operation encoded in 
         for (u32 reg = 0; reg < 240; ++reg) REQUIRE(machine.regs[reg] == original[reg]);
     }
 }
+
+
+TEST_CASE("Native wide global stores of RZ write zero words and nothing else", "[native-shader]") {
+    // Real word 00007386 000000ff 0010ad00 (Ocarina 11493a4b00@160): STG.E.128 [R0.64], RZ.
+    const u32 width = GENERATE(4U, 5U, 6U);
+    const s32 displacement = GENERATE(0, 16, -32);
+    const std::array<Native, 2> input{{{{0x00007386, 0xffU | ((static_cast<u32>(displacement) & 0xffffffU) << 8),
+                                          0x0010a100U | (width << 9), 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u32 words = 1U << (width - 4);
+    ScalarNativeMachine machine;
+    machine.regs.fill(0x12345678);
+    machine.regs[0] = 0x00001000; machine.regs[1] = 0x21;
+    const auto before = machine.regs;
+    machine.Execute(block);
+    const u64 base = 0x2100001000ULL + static_cast<s64>(displacement);
+    REQUIRE(machine.global.size() == words);
+    for (u32 i = 0; i < words; ++i) REQUIRE(machine.global.at(base + i * 4) == 0U);
+    for (u32 reg = 0; reg < 240; ++reg) REQUIRE(machine.regs[reg] == before[reg]); // no scratch zero-fill leaks into guest registers
+}
+
+TEST_CASE("Native wide global stores keep refusing misaligned data registers", "[native-shader]") {
+    const u32 width = GENERATE(5U, 6U);
+    const std::array<Native, 2> input{{{{0x00007386, 3, 0x0010a100U | (width << 9), 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}
