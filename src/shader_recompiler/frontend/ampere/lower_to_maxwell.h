@@ -2133,13 +2133,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             constexpr std::array<u32, 8> rg_masks{1, 2, 4, 8, 3, 9, 10, 12};
             constexpr std::array<u32, 5> rgba_masks{7, 11, 13, 14, 15};
             u32 swizzle = ~0U;
+            // Bit 76: a texel offset in Rb after the (x, y) pair, 2D only; Maxwell TLDS 2D.LZ.AOFFI (encoding 4).
+            const bool offsets = insn.Bits(76, 1) != 0;
             if (split) {
                 for (u32 i = 0; i < rgba_masks.size(); ++i) if (rgba_masks[i] == mask) swizzle = i;
             } else {
                 for (u32 i = 0; i < rg_masks.size(); ++i) if (rg_masks[i] == mask) swizzle = i;
             }
             if (!insn.Bits(60, 1) || (dimension != 0 && dimension != 1 && !array && !volume) ||
-                swizzle == ~0U || insn.Bits(76, 3) || insn.Bits(80, 1) ||
+                swizzle == ~0U || insn.Bits(77, 2) || insn.Bits(80, 1) ||
+                (offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||
                 insn.Bits(81, 3) != 7 || insn.Bits(87, 3) != 1 ||
                 insn.Bits(59, 1) ||
                 insn.Bits(40, 14) > 0x1fff || insn.Bits(54, 5) >= 18 ||
@@ -2151,6 +2154,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             const u32 binding = insn.Bits(54, 5);
             if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding) {
+                if (offsets) return fail(index, "native texture descriptor buffer conflict");
                 const auto copy = [&](u32 target, u32 source) {
                     emit(0x5c98000000000000ULL | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
@@ -2178,7 +2182,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit((0xda00000000000000ULL ^ (u64{insn.Bits(79, 1)} << 59)) | predicate | dest | (u64{source_a} << 8) |
                  (u64{source_b} << 20) | (u64{insn.Bits(64, 8)} << 28) |
                  (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
-                 (u64{swizzle} << 50) | (u64{array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53));
+                 (u64{swizzle} << 50) | (u64{offsets ? 4U : array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53));
             break;
         }
         case 0xfae: { // LDGSTS.E.BYPASS.128, completed synchronously with zero fill.

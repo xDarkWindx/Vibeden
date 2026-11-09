@@ -11194,3 +11194,43 @@ TEST_CASE("Native global F32 reduction with an offset lowers to one atomic add o
     }
     REQUIRE(atomics == 1);
 }
+
+
+TEST_CASE("Native texel fetch with texel offsets keeps the coordinate pair and the offset register", "[native-shader]") {
+    // Real word 04047b66 30000c02 049e18ff (Ocarina 114946e800@1f0): R4 = TLD.LZ.AOFFI (R4, R5), offsets in R2.
+    const u32 coordinates = GENERATE(4U, 8U);
+    const u32 offset_register = GENERATE(2U, 11U);
+    const std::array<Native, 2> input{{{{0x00047b66U | (coordinates << 24), 0x30000c00U | offset_register, 0x049e18ffU, 0}}, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    u32 fetches{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::BoundImageFetch) continue;
+        ++fetches;
+        REQUIRE(inst.Flags<IR::TextureInstInfo>().type == Shader::TextureType::Color2D);
+        const auto* coords = inst.Arg(1).Inst();
+        REQUIRE(coords->GetOpcode() == IR::Opcode::CompositeConstructU32x2);
+        REQUIRE(coords->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{coordinates});
+        REQUIRE(coords->Arg(1).Inst()->Arg(0).Reg() == IR::Reg{coordinates + 1});
+        const auto* offsets = inst.Arg(2).Inst();
+        REQUIRE(offsets->GetOpcode() == IR::Opcode::CompositeConstructU32x2);
+        for (u32 i = 0; i < 2; ++i) {
+            const auto* field = offsets->Arg(i).Inst();
+            REQUIRE(field->GetOpcode() == IR::Opcode::BitFieldSExtract);
+            REQUIRE(field->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{offset_register});
+            REQUIRE(field->Arg(1).U32() == i * 4);
+            REQUIRE(field->Arg(2).U32() == 4);
+        }
+    }
+    REQUIRE(fetches == 1);
+}
+
+TEST_CASE("Native texel fetch with texel offsets refuses what TLDS cannot encode", "[native-shader]") {
+    const u32 bad = GENERATE(0U, 1U, 2U);
+    // 0: odd coordinate register; 1: no offset register (RZ is not an offset source); 2: 1D texture with offsets.
+    const std::array<Native, 2> input{{{{bad == 0 ? 0x05047b66U : 0x04047b66U, bad == 1 ? 0x300000ffU : bad == 2 ? 0x10000c02U : 0x30000c02U, 0x049e18ffU, 0}}, VertexTransform.back()}};
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+}

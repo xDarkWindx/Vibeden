@@ -48,6 +48,13 @@ FAMILIES = {
    'red-offset-range-dropped': ('if (red_offset < -0x80000 || red_offset > 0x7ffff)\n                return fail(index, "native global reduction mode");', ''),
    'red-offset-range-off-by-one': ('red_offset > 0x7ffff)', 'red_offset > 0x80000)'),
  }}),
+ 'texel-fetch-offsets': ('Native texel fetch with*', {L: {
+   'tld-offset-flag-ignored': ('const bool offsets = insn.Bits(76, 1) != 0;\n            if (split) {', 'const bool offsets = false;\n            if (split) {'),
+   'tld-offset-encoding-lost': ('(u64{offsets ? 4U : array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53)', '(u64{array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53)'),
+   'tld-offset-3d-accepted': ('(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||', '(offsets && ((source_a & 1) || source_a >= 254 || source_b == 255)) ||'),
+   'tld-offset-odd-pair-accepted': ('(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||', '(offsets && (dimension != 1 || source_a >= 254 || source_b == 255)) ||'),
+   'tld-offset-rz-accepted': ('(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||', '(offsets && (dimension != 1 || (source_a & 1) || source_a >= 254)) ||'),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
