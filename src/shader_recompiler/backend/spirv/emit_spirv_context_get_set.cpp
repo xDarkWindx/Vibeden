@@ -308,11 +308,21 @@ Id EmitGetCbufU32x2(EmitContext& ctx, const IR::Value& binding, const IR::Value&
 }
 
 Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id vertex) {
-    const auto load = [&](Id type, Id pointer, bool flat = false) {
+    // `builtin` is a read of FragCoord or PointCoord. Vulkan has no centroid location for them (the
+    // Centroid decoration is ignored on FragCoord) and glslang refuses interpolateAt* on both, so no
+    // reference compiler emits that form; the NVIDIA driver crashes creating a pipeline that has it.
+    // Such a read is a plain load, counted in the context so that EmitSPIRV can report it. The stage
+    // refusal stays ahead of this branch: outside a fragment input a centroid read has no meaning.
+    const auto load = [&](Id type, Id pointer, bool flat = false, bool builtin = false) {
         if (inst->Flags<IR::AttributeSample>() != IR::AttributeSample::Centroid || flat)
             return ctx.OpLoad(type, pointer);
         if (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value)
             throw NotImplementedException("Centroid interpolation outside a floating-point fragment input");
+        if (builtin) {
+            ++(attr == IR::Attribute::PositionW ? ctx.centroid_position_w_loads
+                                                : ctx.centroid_builtin_loads);
+            return ctx.OpLoad(type, pointer);
+        }
         ctx.AddCapability(spv::Capability::InterpolationFunction);
         return ctx.OpInterpolateAtCentroid(type, pointer);
     };
@@ -354,7 +364,8 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id ver
             ctx.need_input_position_indirect
                 ? AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.u32_zero_value,
                               ctx.Const(element))
-                : AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.Const(element)));
+                : AttrPointer(ctx, ctx.input_f32, vertex, ctx.input_position, ctx.Const(element)),
+            false, true);
     case IR::Attribute::InstanceId:
         if (ctx.profile.support_vertex_instance_id) {
             return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.instance_id));
@@ -381,10 +392,10 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id ver
                             ctx.f32_zero_value);
     case IR::Attribute::PointSpriteS:
         return load(ctx.F32[1],
-                          ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.u32_zero_value));
+                    ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.u32_zero_value), false, true);
     case IR::Attribute::PointSpriteT:
-        return load(ctx.F32[1],
-                          ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.Const(1U)));
+        return load(ctx.F32[1], ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.Const(1U)),
+                    false, true);
     case IR::Attribute::TessellationEvaluationPointU:
         return load(ctx.F32[1],
                           ctx.OpAccessChain(ctx.input_f32, ctx.tess_coord, ctx.u32_zero_value));

@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <span>
 #include <tuple>
 #include <type_traits>
@@ -554,6 +555,27 @@ void RewriteOpcodes(std::vector<u32>& code, std::span<const std::pair<u32, spv::
         offset += word_count;
     }
 }
+
+/// Centroid reads of FragCoord or PointCoord are emitted as loads at the fragment center (see
+/// EmitGetAttribute). That is a declared approximation, so it is counted and logged: the first 32
+/// modules that have one and then one in 1024, with the running totals. The log lives here and not in
+/// the emitter because the interpolation harness links the emitter without the logger.
+void NoteCentroidBuiltinLoads(const EmitContext& ctx) {
+    if (ctx.centroid_position_w_loads == 0 && ctx.centroid_builtin_loads == 0) {
+        return;
+    }
+    static std::atomic<u64> modules{}, position_w{}, other{};
+    const u64 total_w = position_w += ctx.centroid_position_w_loads;
+    const u64 total_other = other += ctx.centroid_builtin_loads;
+    const u64 count = ++modules;
+    if (count <= 32 || count % 1024 == 0) {
+        LOG_WARNING(Shader_SPIRV,
+                    "Centroid reads of fragment builtins taken at the fragment center: this module "
+                    "PositionW {} other {}; modules {}, totals PositionW {} other {}",
+                    ctx.centroid_position_w_loads, ctx.centroid_builtin_loads, count, total_w,
+                    total_other);
+    }
+}
 } // Anonymous namespace
 
 std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info, IR::Program& program, Bindings& bindings) {
@@ -571,6 +593,7 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     PatchPhiNodes(program, ctx);
     std::vector<u32> code{ctx.Assemble()};
     RewriteOpcodes(code, ctx.opcode_rewrites);
+    NoteCentroidBuiltinLoads(ctx);
     return code;
 }
 

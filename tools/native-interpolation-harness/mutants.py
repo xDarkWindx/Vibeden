@@ -28,6 +28,12 @@ GROUPS = [
  }),
  ('shader_recompiler/backend/spirv/emit_spirv_context_get_set.cpp', True, {
    'ipa-backend-centroid-load-dropped': ('return ctx.OpInterpolateAtCentroid(type, pointer);', 'return ctx.OpLoad(type, pointer);'),
+   # O0.19.2: a centroid read of a builtin is a counted load, behind the stage refusal.
+   'ipa-position-interpolated-again': ('ctx.Const(element)),\n            false, true);', 'ctx.Const(element)),\n            false, false);'),
+   'ipa-pointcoord-interpolated-again': ('ctx.point_coord, ctx.u32_zero_value), false, true);', 'ctx.point_coord, ctx.u32_zero_value), false, false);'),
+   'ipa-builtin-load-uncounted': ('++(attr == IR::Attribute::PositionW ? ctx.centroid_position_w_loads\n                                                : ctx.centroid_builtin_loads);', ''),
+   'ipa-capability-on-any-centroid': ('        if (builtin) {\n', '        ctx.AddCapability(spv::Capability::InterpolationFunction);\n        if (builtin) {\n'),
+   'ipa-stage-check-after-builtin': ('if (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value)', 'if (!builtin && (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value))'),
  }),
  ('shader_recompiler/backend/spirv/spirv_emit_context.cpp', True, {
    'ipa-flat-input-interpolated': ('input_generics[index].flat = is_integer || info.interpolation[index] == Interpolation::Flat;', 'input_generics[index].flat = false;'),

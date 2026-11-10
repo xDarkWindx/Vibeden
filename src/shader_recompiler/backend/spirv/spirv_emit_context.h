@@ -368,6 +368,14 @@ public:
     Id input_position{};
     std::array<InputGenericInfo, 32> input_generics{};
 
+    /// Centroid reads of a fragment builtin that this module takes at the fragment center, because
+    /// FragCoord and PointCoord have no centroid location (EmitGetAttribute). EmitSPIRV reports them,
+    /// so the approximation is never silent. The W of the position is counted apart: the perspective
+    /// cancel reads it at the same location as the varying it scales, which keeps that varying at its
+    /// centroid, while the other reads can only differ under multisample rasterization.
+    u32 centroid_position_w_loads{};
+    u32 centroid_builtin_loads{};
+
     Id output_point_size{};
     Id output_position{};
     std::array<std::array<GenericElementInfo, 4>, 32> output_generics{};

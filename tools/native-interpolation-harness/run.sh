@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Real GetAttribute SPIR-V emission, including builtin FragCoord.w, with the vendored Sirit API.
+# Real GetAttribute SPIR-V emission, including the builtins FragCoord and PointCoord, with the vendored Sirit API.
 # Like native-shader-harness/ir_suite.sh, this omits the emulator/logger: reaching an omitted symbol fails the process.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -35,7 +35,7 @@ ${CXX:-g++} -std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I "$ir/fmtinc" -I "$ir/spvi
 NATIVE_IPA_SPIRV_OUT="$out/modules" "$out/ipa" '[native-interpolation]'
 if [ -n "${SPIRV_VAL:-}" ]; then
     for file in "$out"/modules/*.spv; do "$SPIRV_VAL" --target-env vulkan1.0 "$file"; done
-    echo 'native interpolation: four real backend modules validated for Vulkan 1.0'
+    echo "native interpolation: $(ls "$out"/modules/*.spv | wc -l) real backend modules validated for Vulkan 1.0"
 else
     echo 'native interpolation: SPIRV_VAL unset; external validation not run'
 fi
