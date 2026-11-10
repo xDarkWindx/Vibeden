@@ -12,7 +12,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
-| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `entregue`; relato M6.1 |
+| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `aprovado`; parecer M6.2, falta a linha no log do Windows |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
@@ -208,6 +208,18 @@ Deixas 7.9-D10 e 7.9-D11, fechadas em `gpu-contract-inventory.md` 7.9.22. **Só 
   `msvc-check 62ce93b`: 3 verificados, 0 achados; e `--all-lines` nos dois `vk_buffer_cache.cpp`/`back_thread_stats.cpp`: 0.
 - Não compilou na nuvem: `back_thread_stats.cpp` (o `msvc-check` o analisa; a linha foi extraída e formatada no harness com
   fmt 10). Só o Windows confirma a linha `Native storage windows` num log real.
+
+### M6.2 Parecer do diff sobre `90d5cbc` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Faixa `62ce93b..90d5cbc`.
+
+Conferência de fidelidade e evidências em `gpu-contract-inventory.md` 7.9.29, parecer conjunto com o delta de 7.9-B4.
+`SynchronizeAndMarkStorageBinding` conta o resto pulado sob `BackStats::Enabled()`; `Report` exibe e zera os contadores;
+a guarda de várias faixas recebe o texto pedido (verificado por leitura). **[D] M6-D1:** a mutação de troca muda a categoria
+do contador, não troca os dois novos; evidência, motivo para não bloquear e alternativa em 7.9.29. Fora do diff: nada novo.
+
+**Rodou:** só leitura e conferência estática, conforme 7.9.29. **Não rodou:** as validações de M6.1, já registradas e
+coerentes; build MSVC e linha no log real dependem do Windows (`handoff-planner.md` 3).
 
 ## M7. O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste
 

@@ -5,12 +5,10 @@ Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre
 ## 1. Agora
 
 - Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: parecer do delta de 7.9-B4 (7.9.25 e 7.9.28) e do M6 (M6.1) · quem: revisor · pronto quando: parecer
-  commitado; sem [B], 7.9 passa a `aprovado` e só a rodada segura o `main`.
+- Próximo passo: analisar a rodada do Windows quando chegar · quem: planejador · pronto quando: registro da rodada e decisão do usuário sobre o padrão de cada janela (7.9.22); janelas e M6 aprovados em 7.9.29.
 - Em paralelo: alcance escrito provado (7.9.26), com o codador; quando o relato chegar, vai ao revisor como diff.
-- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com
-  os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
-- Bloqueio: 7.9-B4 (complemento entregue em 7.9.28; falta o parecer do delta); impede o `main`, não a rodada.
+- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
+- Bloqueio: nenhum [B] aberto das janelas; 7.9-B4 fechado em 7.9.29; `main` espera a rodada e a revisão do código novo do alcance provado.
 
 ## 2. Leia antes de agir
 
@@ -27,7 +25,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **7.9, janelas (A/B)** | FE na praça, `base`: `dev` sem chave ≥ ~19 FPS; com `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` e `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0` de volta aos ~11; pai `c95aa82`; duas partidas alternadas no que decidir. Ocarina sem chave: vídeo e título inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando ou atrasado. Bananza e Pokopia abrindo. Linha `[NativeStorage] windows` em cada log | `gpu-contract-inventory.md` 7.9.20 |
+| **7.9, janelas (A/B)** | FE na praça, `base`: `dev` sem chave ≥ ~19 FPS; com `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` e `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0` de volta aos ~11; pai `c95aa82`; duas partidas alternadas no que decidir. Ocarina sem chave: vídeo e título inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando ou atrasado. Bananza e Pokopia abrindo. Linha `[NativeStorage] windows` em cada log; `Native storage windows` com puladas e guarda `expected 0` (M6) | `gpu-contract-inventory.md` 7.9.20 e 7.9.29; `history/mechanical-lot-2026-11-10.md` M6.1 |
 | **O5** | `tests.exe "[native-interpolation]"`; Ocarina passa da carga com o `vulkan.bin` atual e de novo com o cache refeito; linha `Centroid reads of fragment builtins`; total dessa linha em FE, Bananza e Pokopia (zero dispensa o A/B) | `ocarina-plan.md` O0.19.2, O0.19.3 |
 | **7.5, delta de 7.5-B2** | build; FE `base`: linha `Sample segments (7.5.23)`, trecho `query prepare`, fences e submits por quadro contra 7.5.20; zero linhas `Query work born inside a fence commit`; Ocarina depois do save (se travar, dump do processo); triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |
@@ -50,9 +48,8 @@ item sai daqui no mesmo commit.
 - Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
 - Para o codador: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26, classe contrato) · espera: relato. M5 parado
   até a rodada.
-- Para o revisor: delta de 7.9-B4 (`d2bcf66..30e493f` e `314a7d3..99d241c`; relatos 7.9.25 e 7.9.28) e M6
-  (`62ce93b..90d5cbc`; relato M6.1), num pedido só · espera: parecer.
-- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
+- Para o revisor: diff do alcance escrito provado quando o relato chegar; janelas e M6 aprovados, fonte `gpu-contract-inventory.md` 7.9.29. M6-D1 (mutação de troca e relato) com o planejador, sem volta ao revisor.
+- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
 

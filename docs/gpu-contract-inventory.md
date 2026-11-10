@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4: entrega em 7.9.25, incompleta (a marca nos dois `BindHost*` segue sem teste), complemento entregue em 7.9.28 (espera o delta do revisor); não impede a rodada do Windows, impede o `main`. Exceção de `AGENTS.md` 4.1 e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `desenho fechado` em 7.9.26 (7.9-B5 e D14 a D17 incorporados), sem prompt enviado; espera 7.9.27 e M6 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18 a 7.9.22, 7.9.24, 7.9.25, 7.9.26, 7.9.27, 7.9.28; 7.9.23 (rascunho) foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado, falta a rodada do Windows de `handoff-planner.md` 3. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado com o codador, desenho 7.9.26; o diff terá revisão própria | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.29; 7.9.23 foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3146,6 +3146,96 @@ nenhum harness compila. Correção incompleta, sem divergência: volta ao codado
   no compute) e ligue `size`. Fechar isso pede extrair os `BindHost*` inteiros; fica para o revisor julgar no delta.
 - **Não compilou na nuvem:** `buffer_cache.h` como template do emulador (o harness compila o método extraído, não o `BufferCache`
   real); o build do usuário é a primeira compilação com o `Buffer` do Vulkan. **Só o Windows confirma:** o build.
+
+#### 7.9.29 Parecer do delta de 7.9-B4 e do diff de M6 sobre `5ac98fa` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos nesta peça: nenhum. **7.9-B4 fechado; M6 aprovado; M1-D1 atendida.** Classe localizada.
+Faixas do pedido: `d2bcf66..30e493f` (implementação efetiva `ec5e32a..30e493f`, rebase declarado em 7.9.25),
+`314a7d3..99d241c` (complemento de 7.9-B4) e `62ce93b..90d5cbc` (M6). Fechamentos: 7.9.21 e 7.9.27;
+pedido/relato de M6 em `history/mechanical-lot-2026-11-10.md`. Não reabre a revisão das janelas nem a exceção de 7.9.22.
+
+**7.9-B4 (verificado por leitura):**
+
+- `storage_buffer_size.h`, `PlanNativeStorageUse`, concentra a decisão real: `mark_size == 0` e `sync_size == 0`
+  significam tamanho todo; as demais janelas são limitadas por `size`; `used` permanece `size`. O resto chama
+  `FarSyncRecord::Claim` com `frame_tick` e offsets relativos ao buffer, começando depois de `sync_now`.
+  O registro continua por buffer; restos contidos não repetem, cruzados são unidos e disjuntos substituem o registro.
+- `buffer_cache.h`, `SynchronizeAndMarkStorageBinding`, executa o plano: sincroniza a janela e o resto solicitado,
+  registra `MarkUsage` com `use.used`, depois marca `use.mark` apenas se `is_written`, passando `needs_sync`.
+  `tools/storage-cache-harness/extract.py`, `generate`, extrai esse corpo de produção; `fakes.h` só fornece os dados
+  e registra as chamadas/argumentos. A decisão não foi copiada para o falso. A declaração compartilhada em
+  `buffer_cache_base.h` acompanha o nome e os parâmetros novos.
+- `tools/storage-cache-harness/cases.cpp`, casos `Storage binding synchronizes its window now and the rest once per
+  frame per buffer` e `Storage binding records its use and its write mark after the synchronization`, conferem faixas,
+  quadro seguinte, buffer novo, ausência de resto, marca menor que o ligado, marca zero, condição de escrita, passagem
+  de `needs_sync` e ordem `S S U M` (sem escrita, `S S U`). `native_shader.cpp`, caso
+  `Native storage use plans the window now and the rest once per frame, and marks only the mark window`, cobre também
+  restos cruzados/disjuntos e as janelas independentes pelo helper real.
+- `tools/storage-cache-harness/mutants.py`, `GROUPS`, altera os corpos extraídos: não pedir o resto, pedi-lo em todo uso,
+  sincronizar desde o endereço errado, usar o tamanho ligado na janela, compartilhar o registro entre buffers,
+  marcar `use.used`, usar a marca no `MarkUsage`, ignorar `is_written` e fixar `needs_sync`. As mutações de
+  `storage_caps_mutants.py` alteram o helper de produção. Assim, as partes que faltavam em 7.9.21 estão nos alvos
+  compilados, e não apenas em campos devolvidos que o cache poderia ignorar.
+- **Resíduo de 7.9.27/28 aceito por leitura:** os dois `BindHost*StorageBuffers` inteiros continuam fora do harness.
+  Conferi em `buffer_cache.h`: o gráfico chama `SynchronizeAndMarkStorageBinding(buffer, binding, is_written, false)`;
+  compute chama com `true`; ambos conservam `size = binding.size` nos dois ramos de `runtime.Bind*StorageBuffer`.
+  Não resta uma conta independente de marca ou de uso nesses chamadores. A sequência de efeitos permanece sincronizar
+  → uso → marca → binding; `BindMultiRangeStorage` preserva seu caminho anterior. A alteração interna de calcular
+  `Claim` no plano antes da primeira sincronização não acrescenta espera nem muda o produtor: `SynchronizeBuffer` faz
+  uploads, sem consumir/alterar `far_sync` nem avançar `frame_tick`. Não identifiquei mudança de dono ou lifetime.
+  Este aceite não declara cobertura automática dos literais dos chamadores; o diff deles continua sendo a evidência.
+
+**M6 (verificado por leitura):**
+
+- `buffer_cache.h`, `SynchronizeAndMarkStorageBinding`, conta pulada somente no ramo sem `sync_rest_size`, com resto
+  existente (`use.sync_now != binding.size`) e `BackStats::Enabled()`: uma ocorrência e `binding.size - use.sync_now`
+  bytes. Não conta a primeira sincronização do resto, janela que cobre tudo ou `sync_size == 0`. `PlanNativeStorageUse`
+  e as chamadas de sincronizar/usar/marcar não mudam em M6; nenhum campo novo de estado no `Buffer` ou no `Binding`.
+- `back_thread_stats.h`, `Shared`, ganha os dois atômicos; `back_thread_stats.cpp`, `Report`, usa `Take` nos dois,
+  apresenta ocorrências/s e MiB/s, explica o ligado e não marcado como a diferença para `written`, e descreve a guarda
+  de várias faixas com `expected 0`. O comentário de `BindMultiRangeStorage` e o do contador abandonam a hipótese
+  retirada de que ponteiros vizinhos formariam várias faixas. Fora das estatísticas, não há nova atualização de contador;
+  permanece a verificação de habilitação do ramo diagnóstico.
+- `extract.py`, `generate`, inclui a própria instrução `LOG_INFO` de janelas em `ReportWindows`, sem redefinir formato
+  nem argumentos. `cases.cpp` confere valores formatados, texto da guarda e zeragem dos dois contadores. O caso da
+  sincronização usa também 16 MiB com janela de 4 MiB: os 12 MiB pulados distinguem o resto da janela, resolvendo a
+  sobrevivente declarada em M6.1. As nove mutações novas atingem o método/relatório reais extraídos; o gate removido
+  roda com stats off, e as mutações de valores com stats on. Não há afirmação de runner completo verde após a correção:
+  o relato e o registro distinguem a execução interrompida e os nomes executados depois.
+
+**Mecânica de M1-D1 (verificado):** `5ac98fa` retira o `.pyc` versionado, acrescenta `__pycache__/` e `*.pyc` ao
+`.gitignore` e inclui em M1.1 a correção datada do relato. `git ls-files` não retorna bytecode. A linha histórica antiga
+foi preservada; o registro deste parecer documenta a conclusão da limpeza. Sem alteração de lógica dos harnesses.
+
+- **[D] M6-D1: a mutação de troca não é a descrita no pedido/relato.** `tools/storage-cache-harness/mutants.py`,
+  `GROUPS`, entrada `skipped-counters-swapped`, troca
+  `native_ssbo_skipped_syncs` por `native_ssbo_far_syncs`; não troca `native_ssbo_skipped_syncs` com
+  `native_ssbo_skipped_bytes`, os dois contadores novos de M6. O pedido dizia "uma mutação que os troque" e M6.1 diz
+  "os dois contadores trocados". É divergência de fidelidade da evidência (verificada no diff), não defeito dos
+  contadores: o caso real exige separadamente uma ocorrência e 8 MiB, depois mais 12 MiB; por dedução, trocar os dois
+  valores também violaria essas asserções. As mutações de omitir cada contador e errar os bytes já foram derrubadas.
+  A divergência não mascara a falha dos contadores no caso existente, por isso não é [B]. Alternativa: nomear a mutação atual como troca de
+  categoria, acrescentar a troca literal dos dois contadores novos, executá-la por asserção e corrigir o relato e o
+  registro por acréscimo. A troca literal não foi executada nesta revisão.
+- Próximos ids do 7.9 preservados: 7.9-B6 e 7.9-D18; próximo do M6: M6-D2.
+- **Fora do diff:** nada novo. O alcance escrito provado (7.9.26) e o binding com cbuf desabilitado seguem nos itens
+  próprios. O comentário antigo de "at most one frame late" no método não amplia a garantia: vale a precisão já
+  registrada em 7.9.22 (até a apresentação; sem apresentação, sem limite de tempo).
+
+**Rodou:** só leitura dos diffs, pedidos, relatos e caminhos vizinhos; conferência estática dos alvos de extração,
+dos chamadores e do inventário de mutações; `git diff --check` dos documentos. Nenhum harness ou mutante executado.
+**Contagens conferidas, não repetidas:** 7.9.25: oito casos / 224 asserções de `[storage-ranges]`, 33 mutações puras,
+controle 0 de 8; cache em 12 execuções, oito casos / 182–183 asserções, 42 mutações, controle 0 de 8.
+7.9.28: nove casos / 196–197 asserções em 12 execuções; mutações 3 stats off + 43 stats on, controle 0 de 9;
+`[storage-ranges]` e suas mutações continuam 8 / 224 e 33. M6: dez casos / 214–215 asserções em 12 execuções;
+nove novas mutações derrubadas por asserção e controle 0 de 10, com correção da sobrevivente e execução nominal da
+cauda declaradas. Inventário estático: 42 mutações em `30e493f`, 46 em `99d241c`, 55 em `90d5cbc` (4 off + 51 on).
+`msvc-check` relatado: 7.9.25 dois verificados / 0 achados; complemento três / 0; M6 três / 0, mais `--all-lines` nos
+dois arquivos indicado em M6.1, 0 achados. Contagens e limites batem com as três linhas de 2026-11-10 do registro.
+**Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados (sem inconsistência que justifique repetição);
+runner completo de M6 após o ajuste do caso (a cobertura da cauda foi relatada por nome); build MSVC do cache real e
+linha de janelas num log real (Windows). As janelas ainda exigem a rodada de jogo/A/B de `handoff-planner.md` 3;
+fechar 7.9-B4 não valida o padrão de 8 MiB nem autoriza sozinho avançar o `main`.
 
 ### Pendências de localização
 
