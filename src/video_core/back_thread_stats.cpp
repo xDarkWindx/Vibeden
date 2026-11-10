@@ -33,7 +33,7 @@ std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
-    "flush work",     "flush caching", "pipeline",      "lock wait",      "setup",
+    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
     "storage bind",   "handles",       "resolve",       "bind stage",     "buffers",
     "stage buffers",  "push images",   "post configure", "desc compare",  "desc allocate",
     "desc write",     "desc assign",   "desc record",   "dynamic states", "queries",
@@ -216,6 +216,15 @@ void Report() {
                  native_storage_range_clipped.load(std::memory_order_relaxed), per_s(native_dispatches),
                  per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0));
     }
+
+    LOG_INFO(Render_Vulkan,
+             "Sample segments (7.5.23): packets from reports {:.0f}/s, from the 256-slice limit {:.0f}/s, from "
+             "the bank block {:.0f}/s; drains with 8 in flight {:.0f}/s, after the 256-slice seal {:.0f}/s, "
+             "before a report {:.0f}/s, in the bank block {:.0f}/s; PrepareCounter {:.0f} us/s",
+             per_s(Take(shared.sample_packets_report)), per_s(Take(shared.sample_packets_pressure)),
+             per_s(Take(shared.sample_packets_banks)), per_s(Take(shared.sample_drains_budget)),
+             per_s(Take(shared.sample_drains_after_seal)), per_s(Take(shared.sample_drains_report)),
+             per_s(Take(shared.sample_drains_banks)), us_per_s(Take(shared.sample_prepare)));
 
     const auto wait_text = [&](const char* name, WaitCounters& counters) {
         const u64 count = Take(counters.count);

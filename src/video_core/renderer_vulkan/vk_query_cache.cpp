@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <string_view>
@@ -18,6 +19,7 @@
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "common/bit_util.h"
 #include "common/common_types.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/query_cache/query_cache.h"
@@ -199,12 +201,29 @@ public:
 
     // Called by draw entry points BEFORE taking either cache lock. No wait is allowed in StartCounter.
     void PrepareCounter() override {
-        VideoCommon::Samples::Prepare(ledger, [this] { PauseCounter(); },
-                                     [this] { Checkpoint(); }, [this] { Drain(); });
+        namespace BackStats = VideoCommon::BackStats;
+        // Statistics only: which of Prepare's two drains ran (with 8 in flight, or after its own seal).
+        bool sealed_by_limit = false;
+        VideoCommon::Samples::Prepare(
+            ledger, [this] { PauseCounter(); },
+            [this, &sealed_by_limit] {
+                sealed_by_limit = true;
+                Count(BackStats::shared.sample_packets_pressure);
+                Checkpoint();
+            },
+            [this, &sealed_by_limit] {
+                Count(sealed_by_limit ? BackStats::shared.sample_drains_after_seal
+                                      : BackStats::shared.sample_drains_budget);
+                Drain();
+            });
         // Resets can abandon slots without creating packets. Bound their physical pools too.
         if (current_bank && current_bank->IsClosed() && !bank_pool[next_bank]->IsDead()) {
             PauseCounter();
-            if (ledger.Slices()) Checkpoint();
+            if (ledger.Slices()) {
+                Count(BackStats::shared.sample_packets_banks);
+                Checkpoint();
+            }
+            Count(BackStats::shared.sample_drains_banks);
             Drain();
             scheduler.Finish();
         }
@@ -253,7 +272,11 @@ public:
                         [[maybe_unused]] std::optional<u32> subreport) override {
         PauseCounter();
         ledger.Retire();
-        if (ledger.InFlight() == VideoCommon::Samples::MaxPackets) Drain();
+        if (ledger.InFlight() == VideoCommon::Samples::MaxPackets) {
+            Count(VideoCommon::BackStats::shared.sample_drains_report);
+            Drain();
+        }
+        Count(VideoCommon::BackStats::shared.sample_packets_report);
         const auto index = BuildQuery();
         auto* query = GetQuery(index);
         query->guest_address = address;
@@ -323,6 +346,12 @@ public:
     }
 
 private:
+    /// One event of the sample statistics (off unless EDEN_BACK_THREAD_STATS).
+    static void Count(std::atomic<u64>& counter) {
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(counter, 1);
+        }
+    }
     vk::Buffer CreateBuffer(size_t size) {
         const VkBufferCreateInfo ci{
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,

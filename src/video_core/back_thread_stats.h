@@ -63,6 +63,7 @@ enum Draw : u32 {
     FlushWork,     ///< FlushWork (dispatching to the worker, flushing every 4096 draws)
     FlushCaching,  ///< gpu_memory->FlushCaching (accumulated invalidations)
     Pipeline,      ///< pipeline_cache.CurrentGraphicsPipeline
+    QueryPrepare,  ///< query_cache.PrepareCounter: sample pressure (seal, drain) before the cache locks
     LockWait,      ///< Acquiring buffer_cache.mutex + texture_cache.mutex
     Setup,         ///< ConfigureImpl: VPRS, SynchronizeDescriptors, uniform buffer state
     StorageBind,   ///< ConfigureImpl: binding storage buffers
@@ -275,6 +276,12 @@ struct Shared {
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
     /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
+    // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
+    // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
+    std::atomic<u64> sample_packets_report{}, sample_packets_pressure{}, sample_packets_banks{};
+    std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
+    std::atomic<u64> sample_drains_banks{};
+    std::atomic<u64> sample_prepare{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side, and how many each experiment ceiling cut.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     std::atomic<u64> native_ssbo_write_cap_cuts{}, native_ssbo_read_cap_cuts{};
