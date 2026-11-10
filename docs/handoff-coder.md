@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do relato S13.16 (último código: `abe8179`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.33 (último código: `f976522`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. S13b entregue (`33d4fc5..abe8179`, relato `native-shader-gaps.md` S13.16); espera a revisão do diff e o Windows. Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Próximo passo: nenhum item em curso. 7.5-D2 passo 1 entregue (`7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33); espera a revisão do diff e o Windows; o passo 2 (7.5.32) vai por prompt à parte. S13b entregue (`33d4fc5..abe8179`, relato `native-shader-gaps.md` S13.16); espera a revisão do diff e o Windows. Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato S13.16 (último código: `ab
 
 ## 3. Aguardando validação
 
+- 7.5-D2 passo 1 (`7a2499b..f976522`): build; Ocarina andando (drenos por segundo, `PrepareCounter`, FPS) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.33).
 - Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
   chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0` no FE; Ocarina (`gpu-contract-inventory.md` 7.9.31).
 - S13b (`33d4fc5..abe8179`): build; linha `[BufferTexture] ... null descriptor`; Ocarina andando e FE (`native-shader-gaps.md` S13.16).
@@ -25,6 +26,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato S13.16 (último código: `ab
 
 ## 4. Passagens em aberto
 
+- Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
   contra o desenho fechado 7.9.26.
 - Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no

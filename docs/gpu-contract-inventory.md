@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1752,6 +1752,54 @@ que os dois possam ser medidos um contra o outro (o passo 1 sozinho roda na árv
 - **Pare se:** o jogo precisar do valor de um report antes da sincronização seguinte e o caminho de hoje o entregava (um
   consumidor que lê sem passar por `NotifyWFI`); a reavaliação depois do dreno pedir um lock novo; o redutor não puder
   gravar 257 valores num dispatch.
+
+#### 7.5.33 Relato: passo 1, anel de 64 pacotes (codador, 2026-11-10; `7a2499b..f976522`)
+
+Pedido: 7.5.29, classe contrato. Um commit de código (`f976522`). Nada do passo 2 (7.5.32) e nenhuma regra de selo mudou.
+
+- **`MaxPackets` 8 → 64** (`sample_segments.h`). O que o `vk_query_cache.cpp` dimensiona por ele acompanha sem tocar no arquivo:
+  `MaxBanks = MaxPackets + 2` (66 bancos de 256 queries), `buffers` e `downloads` (64 cada). A capacidade de um banco (256) não mudou.
+- **Máscara no `Ledger`** (`used`, 64 bits): `Seal` pega o lugar livre mais baixo (`std::countr_one`), marca o bit e,
+  se a máscara estiver cheia com orçamento livre, lança `logic_error` (invariante; o orçamento de pacotes é conferido antes).
+  O bit só é limpo em `Retire`, ao tirar o pacote da frente, isto é, com `Packet::Retirable` (CPU, GPU e publicação). `static_assert`
+  de que `MaxPackets <= 64`.
+- **Pare se (conferido):** nenhum caminho de produção depende de `MaxPackets` caber em menos de 64 (índices são `size_t`;
+  `buffers`, `downloads`, `bank_pool` são `std::array` dimensionados pela constante: `vk_query_cache.cpp:155, 474, 483, 487`;
+  `vk_compute_pass.cpp` só usa `MaxSlices`). A capacidade de um banco não mudou. O harness de progresso não travou.
+  **Um limite escondido pelo 8 achei no harness da GPU, não na produção:** `tools/query-segments-harness/gpu.cpp` modela
+  o snapshot do pacote `b` em `b * 256` de um buffer fixo de 2048 bytes (o streamer tem um buffer por lugar,
+  `vk_query_cache.cpp:201-203`). Com 64 lugares dava SIGSEGV. O buffer passa a ter `max(2048, MaxPackets * 256)` bytes. Lacuna local, sem contrato.
+- **Casos que dependiam de 8** (`query_segments.cpp`, `progress.cpp`): passam a usar a constante. O caso de pressão sem reports
+  rodava 9000 slices (35 pacotes) e deixaria de drenar; agora roda `2 * MaxPackets * MaxSlices + 1000`. O caso do "nono pacote"
+  virou "pacote além do anel".
+- **Casos novos:** (a) dreno exatamente com o anel cheio e não com 63 (estendi o caso do orçamento, `Prepare` com 63 não
+  drena); (b) `Sample ring slots go back only after the three conditions and are reused`: lugar de pacote com CPU e GPU prontos e
+  sem publicação não é entregue a um selo novo, mesmo com o anel meio vazio; 64 em voo têm 64 lugares distintos; o 65º é
+  recusado; sai em ordem; os dois lugares devolvidos são os mais baixos livres e reusados; (c) `Sample in-flight packets never share a ring
+  slot...`: 20 000 selos com conclusão fora de ordem de um subconjunto aleatório, cada um conferindo que nenhum lugar é
+  de dois pacotes. O `Seal` que deve passar é capturado e afirmado como resultado não vazio, não como exceção: o executor de
+  mutações não conta exceção escapada como derrubada por asserção.
+
+**Medido (eu, uma rodada cada).**
+- `tools/query-segments-harness/run.sh`: `-O2`, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12 (9 execuções):
+  13 casos / 1 410 691 asserções por execução (a soma varia só com o gerador aleatório do caso novo); progresso: 7 casos / 40.
+  `gpu.sh` (lavapipe, llvmpipe LLVM 20.1.2): 2 casos / 21 203, igual à base.
+- `mutants.py`: **25 de 25 derrubadas por asserção** (eram 21), controle 0 de 13. Quatro novas:
+  `drain-with-ring-at-63`, `slot-mask-not-marked-at-seal`, `slot-mask-not-released`, `slot-freed-before-publication`. A
+  última só cai com o anel meio vazio (com o anel cheio o orçamento de pacotes lança antes da máscara): por isso o
+  primeiro bloco do caso (b). Os pedidos "dreno nunca" e "lugar devolvido antes de `published`" já eram cobertos por
+  `packet-budget-not-drained` e `free-before-publication`, mais a nova `slot-freed-before-publication` (a máscara, não a retirada).
+- `query-publication-harness`: `run.sh` (9 × 6 casos / 21) e `fence.sh` (as 6 rodadas, 11 casos / 846 a 911) passam. O
+  `mutants.py` de lá derruba 16 (1 + 4 + 11) e **`flags-or-not-atomic` sobrevive**; **conferido na base `7a2499b`: sobrevive igual**,
+  então não é desta entrega (esse harness nem inclui `sample_segments.h`). Fica registrado como item aberto do harness.
+- `msvc-check 7a2499b`: 2 verificados, 0 achados; `--all-lines -- vk_query_cache.cpp`: 1 verificado, 0 achados.
+
+**Não compilou na nuvem:** `vk_query_cache.cpp` (o `msvc-check` analisou a sintaxe; ele só mudou de tamanho de arrays, sem edição).
+**Só o Windows confirma (7.5.29):** Ocarina andando ~30 s, perfil `base`, `tools/perf-report` com a janela dita: drenos por segundo
+(hipótese: de ~2 400 para ~300), fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem com
+`EDEN_QUERY_SEGMENT_VALUES=1` (zero divergência); FE na praça contra a âncora (`perf-ledger.md` 2: o saldo não piora).
+**Custo declarado (não medido):** 66 pools de 256 queries (2 KiB de resultados cada na CPU) e 64 pares de buffers de dispositivo
+(2 KiB `samples` + 8 B `snapshot`) criados uma vez na construção do streamer; ordem de centenas de KiB.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
