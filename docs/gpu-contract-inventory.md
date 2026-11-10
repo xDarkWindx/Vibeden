@@ -1953,6 +1953,13 @@ Nota para o planejador, continuação de 7.9.15. `dev` `c41d8ef`, stats ligado, 
   7.5-B2, um `Mark` próprio para o `PrepareCounter` e um contador de `Drain`, sob `BackStats::Enabled()`: sem isso o custo do 7.5
   continua escondido no span do lock.
 
+#### 7.9.17 Bisect do usuário (2026-11-10)
+
+O usuário testou cerca de dez commits no FE e fechou o par: `c95aa82` limpo, `4eb1959` sujo. `4eb1959` é o commit do 7.9.2 e
+`c95aa82` é o pai direto dele (verificado no git). **Medido pelo usuário, relato sem logs.** Fecha por A/B a atribuição que 7.9.8
+fazia pelo nome da linha: a regressão do FE entra inteira nesse commit. O revisor tinha desviado para o custo do 7.5 (7.5.20),
+que é secundário (~1 FPS, não provado) e não deve disputar prioridade com este item.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
