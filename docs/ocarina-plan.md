@@ -732,7 +732,7 @@ fragment builtins` aparece (15 módulos, total `PositionW` 51, demais 0). A imag
 com os objetos como silhuetas bege; interface certa.
 
 - **Reprodução (`AGENTS.md` 8, passo 1):** build `90c3bae`, `Release`, Vulkan, `gpu_accuracy=Low`, NVIDIA; cena logo depois
-  de carregar o save; o braço da imagem enviada não foi dito.
+  de carregar o save; a cena sai igual nos dois braços (usuário, 2026-11-10). Logs em `docs/logs/2026-11-10-janelas-90c3bae/`.
 - **O que os logs mostram na entrada da cena (verificado, igual nos dois braços):**
 
   | Sinal | `base` | `win0` | Onde nasce |

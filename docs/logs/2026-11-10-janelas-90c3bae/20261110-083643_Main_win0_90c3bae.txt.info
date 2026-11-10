@@ -1,0 +1,18 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=win0
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    90c3baebb4f9dfba73f4e90f9d4d8337c6a8d49f
+# Branch:    dev
+# Subject:   vibeden.ps1 example: keep the end-of-stream release profile as an A/B arm
+# Built:     2026-11-10 08:29:31
+# Deployed:  2026-11-10 08:29:33 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0
+# EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0
+# [  33.631551] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process)
+# [  33.631587] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] observed (raw values, effect not interpreted; not owned by registry): EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0, EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0
+# [  33.631596] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [  33.631604] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-10-08-36_semtitulo_04007EF01F8AE000_s1.csv -> 20261110-083643_Main_win0_90c3bae.txt.frametimes1.csv
+#

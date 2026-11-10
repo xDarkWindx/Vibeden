@@ -3260,15 +3260,17 @@ referência é a de 7.9.18 (19,4–20,1 FPS, medida ontem). Método de `AGENTS.m
 - **Ocarina (`20261110-084219` `base`, `20261110-084023` `win0`):** os dois braços passam do vídeo, do título e da carga
   e chegam à cena 3D (17 a 19 mil draws/s, 28–30 FPS); `native storage range clipped` zero nos dois; nenhuma linha de
   `nvoglv64`. O usuário relata "tudo nos conformes" até ali. A cena sai **lavada, quase branca** (imagem do usuário); os
-  dois logs têm as mesmas recusas, nas mesmas quantidades, então a janela não é a causa (verificado nos logs; a igualdade
-  da imagem entre os braços fica por confirmar pelo usuário). Análise em `ocarina-plan.md` O0.20.
+  dois logs têm as mesmas recusas, nas mesmas quantidades, então a janela não é a causa (verificado nos logs; **o usuário confirmou em 2026-11-10 que a cena sai branca
+  nos dois braços**). Logs em `docs/logs/2026-11-10-janelas-90c3bae/`. Análise em `ocarina-plan.md` O0.20.
 - **Não rodou:** pai no mesmo dia; segunda partida por braço; Bananza e Pokopia; `tests.exe`; a medida de memória.
 - **Defeito de diagnóstico visto (aberto, `handoff-planner.md` 6):** no FE, nos dois braços, a linha `Native storage
   bindings` diz "buffer downloads queued ... 4.382.336.584.391 MiB/s", ~2^64 bytes por relatório: um contador dando a
   volta. No Ocarina o campo é plausível (0 a 696 MiB/s). Número impossível num relatório é falha de `AGENTS.md` 5.1.
 - **Decisão que a rodada pede ao usuário (7.9.22):** confirmar ou não 8 MiB como padrão de cada janela. O planejador
   recomenda confirmar as duas: é o único braço que cumpre a meta do FE, e o Ocarina não distingue os braços no log. A
-  confirmação não dispensa a segunda partida alternada com o pai antes do `main`.
+  confirmação não dispensa repetir o A/B antes do `main`: duas partidas do FE, alternadas, do `dev` sem chave contra o
+  pai `c95aa82` (`vibeden.ps1 pai -Commit c95aa82`), porque a referência do pai é de outro dia e cada braço só tem uma
+  partida.
 - **Consequências:** M5 liberado (`history/mechanical-lot-2026-11-10.md`); o plano B (tetos a 8 MiB) não é necessário.
 
 ### Pendências de localização

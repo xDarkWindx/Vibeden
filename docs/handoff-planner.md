@@ -26,7 +26,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **7.9, janelas (A/B)** | feito em 7.9.30 (FE `base` 18,8–20,0 FPS, `win0` ~12; Ocarina na cena 3D nos dois braços). Falta: duas partidas alternadas com o pai `c95aa82` antes do `main`; Bananza e Pokopia abrindo; o usuário dizer se a cena lavada do Ocarina é igual com as janelas em `0` | `gpu-contract-inventory.md` 7.9.30 |
+| **7.9, janelas (A/B)** | feito em 7.9.30 (FE `base` 18,8–20,0 FPS, `win0` ~12; Ocarina na cena 3D nos dois braços). Falta: duas partidas alternadas com o pai `c95aa82` antes do `main`; Bananza e Pokopia abrindo (`vibeden.ps1 pai -Commit c95aa82`); a cena lavada do Ocarina é igual nos dois braços (usuário) | `gpu-contract-inventory.md` 7.9.30 |
 | **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
 | **7.5, delta de 7.5-B2** | linhas presentes e zero `Query work born inside a fence commit` no FE e no Ocarina; o Ocarina passa do save (7.9.30). Falta: comparar fences e submits por quadro com 7.5.20 e a triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |

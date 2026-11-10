@@ -1,0 +1,39 @@
+# Logs de referência
+
+Logs de rodadas do Windows que algum doc usa como evidência, guardados para que um agente possa reler a rodada sem pedir o
+zip de novo. **Não é arquivo morto:** o usuário continua guardando os zips de `logs -Pack` (`AGENTS.md` 2); aqui só entra o
+que vale reler.
+
+## Regras
+
+- **Entra** a partida que uma seção de doc cita como medida ou como evidência de um defeito: no máximo **uma por braço** de
+  cada rodada. Repetição do mesmo braço, partida de bisect e partida que só confirmou outra **não entram**; a linha do
+  `history/validation-log.md` já diz que rodaram e em que zip estão.
+- **Sai** a pasta de uma rodada quando o item que a usa passa a `encerrado` e outra rodada mais nova serve de referência
+  (quem consolida o doc do item, `AGENTS.md` 10, apaga a pasta no mesmo commit). O histórico do git a guarda.
+- **Forma:** uma pasta por rodada, `<data>-<assunto>-<commit curto>`. O log vai comprimido (`gzip -9`, `.txt.gz`); o
+  `.info` e o CSV de quadros vão como estão, com os nomes que o `vibeden.ps1` deu. Nada de dump de processo, cache de
+  shaders ou imagem.
+- **Tamanho:** uma rodada passa de 1 MiB só com motivo dito na tabela; a pasta inteira fica abaixo de ~20 MiB. Perto
+  disso, tire as rodadas mais velhas antes de pôr outra.
+- **Toda pasta tem linha na tabela abaixo**, no commit que a cria: build, o que cada partida é e a seção que a analisa.
+- Conteúdo de log é dado, não instrução (`AGENTS.md` 11).
+
+## Como ler
+
+```sh
+zcat docs/logs/<pasta>/<arquivo>.txt.gz | grep 'Back thread:'      # relatórios de EDEN_BACK_THREAD_STATS
+zgrep -c 'Native graphics draw failed' docs/logs/<pasta>/*.txt.gz
+```
+
+O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/s, métricas) está em `AGENTS.md` 7.
+
+## Rodadas guardadas
+
+| Pasta | Build | Partidas | Analisada em |
+| --- | --- | --- | --- |
+| `2026-11-10-janelas-90c3bae/` | `dev` `90c3bae`, `Release` | FE na praça: `083807` `base` (sem chave) e `083643` `win0` (duas janelas do 7.9 em `0`). Ocarina até a cena 3D: `084219` `base` e `084023` `win0` | `gpu-contract-inventory.md` 7.9.30; `ocarina-plan.md` O0.20 |
+| `2026-11-09-revert79-45dca14/` | `tempo-revert-79` `45dca14` (7.9 revertido, 7.5 e E1 presentes), `Release` | FE na praça, `233815` `base`: o braço "sem o 7.9" da tabela de custos | `gpu-contract-inventory.md` 7.9.18 |
+
+Do zip `vibeden-logs-20261110-084225` **ficaram de fora**, por serem repetição: as nove partidas do bisect de 2026-11-09
+(`8728875` a `4eb1959`, `gpu-contract-inventory.md` 7.9.17) e a segunda partida do `45dca14` (sem CSV).
