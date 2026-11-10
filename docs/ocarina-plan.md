@@ -790,6 +790,12 @@ Relato do usuário, uma partida, sem o zip de logs. O build `23ae305` tem o S13,
   4,9 GB é o que o nosso FE usava na véspera. Logo os ~9 GB a mais são **do nosso caminho no Ocarina**, não um piso do
   jogo nem do emulador: deixa de ser "sem referência" e vira defeito a localizar (se cresce sem parar ou se estabiliza
   ainda não se sabe). A CPU baixa do nosso lado, a 1 FPS, é coerente com uma thread só no limite.
+- **Segunda leitura (usuário, 2026-11-10, build `fe5aea3`, com as correções do passo 2; sem log):** o tempo em preto
+  "não mudou muito", ~2 minutos, numa abertura que não era a primeira; a barra não mostra shader em construção; o
+  processo em **14,6 GB**, 26% de CPU e 4,5% de GPU; contador em 0 FPS no instante da imagem. **A hipótese (a), compilação
+  da primeira partida, perde força:** a espera se repete com o cache já gravado e a GPU está ociosa. As correções do
+  passo 2 não mudaram nem a espera nem a memória, o que afasta também o passo 2 como causa dos dois. Sobra o que entrou
+  com o S13 e o S13b (tabelas de descritores e decodificação por par) ou algo anterior no caminho do Ocarina; só o log diz.
 - **O que falta para analisar:** o zip de `logs -Pack` dessa partida; uma segunda partida igual, para ver se os 3
   minutos se repetem com o cache de pipelines já em disco; o FPS depois de um minuto na cena; a memória do processo ao
   longo da partida (sobe sem parar, ou estabiliza).
