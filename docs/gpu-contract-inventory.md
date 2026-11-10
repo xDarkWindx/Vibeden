@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); rodadas lidas em 7.9.14 e 7.9.15 (W confirmado pelo braço de escrita a 8 MiB: ~11,9 para ~17,8 FPS; sobra ~11% sem dono); falta a análise do planejador e abrir a E2 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14, 7.9.15 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); rodadas lidas em 7.9.14 a 7.9.16 (alcance escrito ~6 FPS, lido ~1 FPS, ~1 FPS fora do 7.9); falta a análise do planejador e abrir a E2 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14, 7.9.15, 7.9.16 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1890,6 +1890,37 @@ Nota para o planejador, continuação de 7.9.14. Uma partida do `dev` `c41d8ef` 
 - **Braço que separa, sem build novo:** as **duas** chaves a 8 (`EDEN_NATIVE_SSBO_READ_CAP_MIB=8` e `..._WRITE_CAP_MIB=8`). O
   `dev` passa a cortar o binding como o pai fazia: se igualar o pai, a sobra é do lado lido do 7.9; se continuar ~11% abaixo, é
   do resto do lote e o 7.9 sai da lista.
+
+#### 7.9.16 Leitura do revisor: braço com os dois tetos a 8 MiB (2026-11-10; segundo `eden_log.txt` e `frametimes_2026-11-09-22-29_..._s1.csv`)
+
+Nota para o planejador, continuação de 7.9.15. `dev` `c41d8ef`, stats ligado, as duas chaves a 8 (confirmado no log:
+`experiment ceilings: read 8 MiB, written 8 MiB` e `[Policy] observed`). Relatório de 54,1 s; FPS do CSV, janelas de 5 s.
+**Medido, uma partida por braço; o ruído entre partidas não foi medido.**
+
+| | Pai | escrita e leitura a 8 | só escrita a 8 | `dev` base |
+| --- | --- | --- | --- | --- |
+| FPS | 19,4–20,1 | 18,4–19,1 | 17,1–18,0 | 11,6–11,9 |
+| `busy` da trás por draw | 11,1 µs | 13,1 µs | 13,6 µs | 15,5 µs |
+| `lock wait` da trás (% do tempo) | 3,4% | 16,9% | 16,2% | 11,1% |
+| `clear` | 0,3% | 3,5% | 3,2% | 6,0% |
+| `compute` por dispatch | 10,0 µs | 9,7 µs | 17,5 µs | 16,7 µs |
+| `written` por segundo | 12,2 mil | 11,3 mil | 18,7 mil | 1,2 mil |
+| fences/s; submits/s | 308; 849 | 428; 1.073 | — | 279; 678 |
+
+- **Divisão da perda (medido, uma partida cada):** alcance escrito ~6 FPS (11,9 → 17,8); alcance lido ~1 FPS (17,8 → 18,9); resto
+  do lote, fora do 7.9, ~1 FPS (18,9 contra ~20).
+- **Lado lido do 7.9:** com o teto de leitura, `compute` por dispatch e `written` voltam ao nível do pai. O custo lido que sobrou
+  depois da E1 está no dispatch de compute (+7,8 µs cada) e nas escritas não seguradas (+65%). **Retira** o S11 como candidato
+  ao `compute` (7.9.15). Cerca de 6% num item: no limite do orçamento de `AGENTS.md` 4; a decisão é do planejador.
+- **O resto não é do 7.9:** com os dois tetos o `dev` corta como o pai, e `lock wait` (16,9% contra 3,4%) e `clear` continuam
+  altos. **Verificado em `vk_rasterizer.cpp`, `PrepareDraw`:** `query_cache.PrepareCounter` fica entre `Mark(Pipeline)` e
+  `Mark(LockWait)`, então o tempo dele é contado como "lock wait"; o `Clear` ganhou a mesma chamada. **Hipótese:** o custo é do
+  7.5, pelo `Drain` de pressão (um fence e uma espera bloqueante pela thread de fencing): há 39% mais fences, 26% mais submits e
+  a thread de fencing espera 77% mais (`Wait(tick) on other threads` 230 contra 130 ms/s). O span não separa `PrepareCounter` do
+  lock, então isto não está provado.
+- **Para o A/B do 7.5 (já pendente em `handoff-planner.md` 3):** é ele que confirma. Vale pedir ao codador, junto do delta de
+  7.5-B2, um `Mark` próprio para o `PrepareCounter` e um contador de `Drain`, sob `BackStats::Enabled()`: sem isso o custo do 7.5
+  continua escondido no span do lock.
 
 ### Pendências de localização
 
