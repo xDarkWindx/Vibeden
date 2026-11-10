@@ -534,7 +534,9 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     LOG_INFO(Render_Vulkan, "[BufferTexture] handles {}, null descriptor {} (array and depth-compare forms {})",
              host_info.support_buffer_texture_handles ? "supported" : "unsupported",
              host_info.support_null_descriptor ? "present" : "absent",
-             host_info.support_null_descriptor ? "accepted" : "refused");
+             // Both are needed: a device with the null descriptor and no handle support accepts neither.
+             host_info.support_buffer_texture_handles && host_info.support_null_descriptor ? "accepted"
+                                                                                           : "refused");
 
     if (device.GetMaxVertexInputAttributes() < Maxwell::NumVertexAttributes) {
         LOG_WARNING(Render_Vulkan, "maxVertexInputAttributes is too low: {} < {}",
