@@ -12,6 +12,7 @@
 
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ir/type.h"
+#include "shader_recompiler/storage_write_extent.h"
 #include "shader_recompiler/varying_state.h"
 
 #include <boost/container/small_vector.hpp>
@@ -172,6 +173,11 @@ struct StorageBufferDescriptor {
     u32 cbuf_offset;
     u32 count;
     bool is_written;
+    /// Inventory 7.9.26: how far the program's stores reach behind the pointer, why that is or is not known, and for
+    /// NotAffine the first opcode the proof refused (zero otherwise). Decided by GlobalMemoryToStorageBufferPass.
+    StorageWriteExtent write_extent{};
+    StorageWriteProof write_proof{StorageWriteProof::NotWritten};
+    u32 write_proof_detail{};
 
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
