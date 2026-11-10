@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `em desenho`, com o revisor: rascunho do codador em S13.25 (handle resolvido por draw quando o índice é uniforme; leitura do Fritchii), respostas do planejador em S13.26 | S13.21 a S13.26; `ocarina-plan.md` O0.22 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `em desenho`, com o planejador para o fechamento: rascunho do codador em S13.25 (handle resolvido por draw quando o índice é uniforme; leitura do Fritchii), respostas do planejador em S13.26, parecer S13.27 sem [B] (deixas S13c-D1 a D5; a forma A, 54 programas do dump, fica fora) | S13.21 a S13.27; `ocarina-plan.md` O0.22 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1872,3 +1872,82 @@ SPIR-V e o cache de texturas não mudam**. Vai ao revisor com estas respostas do
   dois endereços); e que a identidade do descritor com `index_program` não multiplica descritores além do limite por
   estágio num programa com muitos usos.
 - **Classe:** contrato (muda o que o `Info` leva do tradutor ao pipeline e como o handle é lido por draw).
+
+### S13.27 Parecer do desenho do S13c sobre `2b723dc` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O mecanismo (programa só do índice, um elemento por descritor, registro lido
+por draw) serve à prioridade e cabe na estrutura: consome a prova de `buffer_texture.h` e a tabela compacta, sem tocar o
+backend SPIR-V nem a interface com o cache de texturas. O fechamento decide as deixas abaixo. **Duas afirmações da
+medida (S13.23 e S13.24) não batem com o log** e uma premissa do rascunho só vale por medida, não por construção.
+
+**Medido (eu, sonda fora do repositório sobre o dump `docs/dumps/2026-11-10-ocarina-cena3d`, tradutor real até o
+`TexturePass`, `Tracker::FindForUse` e `UniformExpression` reais; 868 arquivos, 152 programas com uso de tabela, 1.114
+usos):**
+
+| | Usos | Programas |
+| --- | --- | --- |
+| índice passa em `UniformExpression` | 614 (todos os `uniform-wrapper`; os 86 de `address-select` incluídos) | 98 com todos os usos, 13 com parte |
+| índice não passa | 500, todos da forma A (`next-record`), todos `SampleDrefImplicitLod` de `Color2D` com profundidade | 54 (41 só com forma A, 13 mistos) |
+| descritores de um elemento por programa todo uniforme | 1, 2 ou 3 (20, 25 e 53 programas) | 98 |
+| maior expressão de índice | 7 nós | |
+
+A forma A lê o índice de uma lista dentro de um laço: `LoadStorage32(... Phi(#0, IAdd32(Phi, #1)) ...) + 1`, com o
+endereço da lista vindo de outro `Phi` de loads. É índice por iteração e por pixel, não por draw. Raiz `cb0+1312`, passo
+96, a mesma raiz de usos de passo 32.
+
+**Respostas ao planejador (S13.26):**
+- **Pergunta 1, programa só do índice: de acordo.** A sonda dá 614 de 614 nos usos da forma B. O plano reserva (o
+  bytecode do handle inteiro do fork) **não resolve a forma A**: o fork recusa laço, e o índice dela é um contador de laço.
+- **Risco do endereço contra o índice na forma B2 (verificado em `buffer_texture.h`, `FindSelectedAddress`):** o índice
+  que o `Tracker` devolve é `Select(c, registro_p, registro_q)` com a **mesma** condição `c` do endereço, os dois braços
+  no mesmo campo (`arms[0]->offset == arms[1]->offset`) e o viés já somado em cada braço; `base + campo + índice × passo`
+  é o endereço escolhido. A condição é subexpressão do endereço provado, logo uniforme. Vale enquanto o interpretador
+  somar em 32 bits com volta, como o IR.
+- **Risco de multiplicar descritores:** medido acima, 1 a 3 por programa; longe de qualquer limite.
+- **Pergunta 2, teto de 16.384: de acordo**, com a ressalva de S13c-D2.
+- **Pergunta 3, tabela compacta de um elemento: de acordo como primeiro passo**, com S13c-D3.
+- **Pergunta 4, cbuf não ligado lê zero, contado: de acordo, e há motivo de correção.** Um cbuf desligado é ligado no
+  host como o buffer nulo (verificado em `vk_buffer_cache.cpp`, `null_buffer`), então zero é o que o shader calcula hoje
+  no caminho de tabela (conteúdo zero: hipótese). Recusar o draw daria resultado diferente do de hoje.
+
+- **[D] S13c-D1 (evidência, para corrigir no doc):** verificado no log `20261110-182916`. (a) S13.23 diz "zero
+  `Unresolved`": há **10** linhas `Unresolved buffer-backed texture expression Phi after 0 references` (a primeira aos
+  101,97 s). (b) S13.24 diz que nenhuma linha tem `next-record`: há **uma**, `program refused ... next-record 1` aos
+  63,43 s, seguida de `Buffer-backed texture array bounds or descriptor limits`. Ou seja, uma forma A apareceu e **já é
+  recusada hoje** pela conferência de tamanho, antes de qualquer teto. (c) "o índice é uniforme por construção na forma
+  B" (S13.25, 3.1) não decorre do código: o ramo `Select(VoteAny(true), x, _)` do `Tracker` marca `FormUniformWrapper`
+  sem prova, e um `Phi` ou `Select` de handles dá índice não uniforme com a mesma marca. O que protege é a condição (a)
+  avaliada por uso, e a medida acima.
+- **[D] S13c-D2 (escopo): o S13c não cobre a forma A, e o fechamento precisa dizer isso com os números.** São 54
+  programas do dump, todos os usos de comparação de profundidade (as sombras). Hoje pelo menos um é recusado em jogo (D1
+  (b)); com o teto continuam recusados. Alternativa: abrir a forma A como item próprio, ordenado pelo efeito na imagem
+  depois do S13c, e a mensagem `array bounds or descriptor limits` passar a dizer tamanho, passo, contagem e limite (hoje
+  não diz qual das quatro condições falhou; `AGENTS.md` 5.6), no mesmo commit que mexe nessas linhas.
+- **[D] S13c-D3 (custo por draw, sem medida no Ocarina):** verificado por leitura. A decodificação de hoje monta um
+  `BufferTextureHandles` novo e o move sobre o guardado (`buffer_handles`): com um registro que muda a cada draw isso são
+  alocações por descritor e por draw e a perda das entradas escritas. E os bancos reaproveitados
+  (`TryReuseViewBank`, `StoreViewBank` e os de sampler) foram feitos para bancos grandes e estáveis; um banco de um
+  elemento que muda a cada draw erra sempre e paga a captura. Alternativa: decodificar no lugar, como `cbuf_handles`, e
+  não refazer a tabela quando o par (TIC, TSC, excluído) é o do draw anterior; blocos de um elemento fora dos bancos.
+  Medida pedida no Ocarina andando: spans `handles`, `resolve` e `push images` e o `prepare draw` por draw, contra os
+  26,6 µs de `8dc7044` (antes do S13b, partida `092024`, com o `query prepare` incluído).
+- **[D] S13c-D4 (contrato de erro da resolução por draw):** o rascunho diz "confere" para índice fora do tamanho atual,
+  registro não mapeado e handle fora dos limites, sem dizer o resultado; pelo código de hoje seria `RuntimeError` e o
+  draw cai. No registro único o handle é resolvido mesmo quando o shader não chega a amostrar (uso guardado por desvio),
+  o que a tabela nunca fez. Alternativa: o critério da pergunta 4 para os três casos (view nula do tipo, contador e linha
+  limitada), e o fechamento escrever o resultado de cada um, porque o codador não pode decidir (`AGENTS.md` 2).
+- **[D] S13c-D5 (semântica do interpretador e pontos cegos):** (a) deslocamento de 32 ou mais e campo de bits fora da
+  palavra não têm resultado definido no SPIR-V; o interpretador deve seguir o que o dobrador de constantes do tradutor
+  faz, e o teste "pelos três meios" cobrir esses casos. (b) Com 7 nós no maior índice, `Tee`/`Load` e o orçamento de
+  4.096 não têm uso medido: podem ficar de fora. (c) `JoinTextureInfo` (vértice A com B) junta descritores sem renumerar
+  `index_program`: recusar ou renumerar, com caso. (d) As palavras de cbuf do índice são lidas da memória do jogo sem
+  download, como os handles comuns de hoje; se um cbuf for escrito pela GPU o índice diverge do que a tabela calculava.
+  Declarar, com contador se for barato.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura de S13.22 a S13.26, de `buffer_texture.h` inteiro, do `MakeInst` e da identidade do descritor em
+`texture_pass.cpp`, do bind em `vk_graphics_pipeline.cpp` e `pipeline_helper.h`, de `compact_texture_table.h` e do log
+da medida; a sonda acima (motivo: a premissa "por construção" não batia com o `Tracker`), que reproduz as contagens já
+registradas em S13.3 e S13.11 (111 programas com `uniform-wrapper`; 500 usos com profundidade em 54 programas).
+**Não rodou:** nenhum harness nem mutação (desenho sem código); o Fritchii não foi relido (grau herdado do rascunho);
+a sonda lê cbuf como zero, logo não diz o tamanho das tabelas por raiz.
