@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `entregue`; janela de 8 MiB para marcar e sincronizar, ligada por padrão como mitigação (`8b57186`); sem parecer do desenho nem do diff; falta a rodada do Windows, que é o A/B; próximo degrau: alcance escrito provado (porte do Lichii) | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 (a ligação janela → marcar/sincronizar não tem teste), parecer 7.9.21; o [B] não impede a rodada do Windows (o A/B), impede o `main`; próximo degrau: alcance escrito provado (porte do Lichii) | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -2541,6 +2541,154 @@ pai `c95aa82`; duas partidas alternadas no braço que decidir. Passa se o `dev` 
 da marca: a saída é subir a janela de marca ou trocar a fonte pela extensão provada); objeto um quadro atrasado com a
 janela de sincronização (a saída é `0` nesse lado e aceitar ~1 FPS no FE); FE longe de 18,4–19,1 (ligar largo teria
 custo próprio).
+
+#### 7.9.21 Parecer do desenho e do diff sobre `9f770a6` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.9-B4. Faixa `861b580..9f770a6` (três commits; código em `8b57186` e `9f770a6`),
+desenho e relato em 7.9.18 a 7.9.20, lida em `a3837a1`. O mecanismo está certo e cabe na arquitetura: três papéis do
+tamanho separados no `Binding`, função pura da janela ao lado de `FitNativeStorageRange`, registro por `Buffer` na thread
+dona; nada por jogo; o caminho exato continua selecionável (chaves em `0`). O que bloqueia é a ligação entre a janela e as
+chamadas de marcar e sincronizar, que nenhum teste exerce. Lido com `AGENTS.md` 4.1 (`a3837a1`, posterior à faixa), que o
+pedido manda considerar. Respostas às cinco perguntas primeiro, todas em `src/video_core/buffer_cache/`; graus: verificado
+por leitura, salvo onde diz outra coisa.
+
+- **Pergunta 1, o que apaga uma gravação da GPU além da janela de marca.** Além da janela a gravação existe só no buffer do
+  host: não entra em `gpu_modified_ranges` nem no bit GPU do `memory_tracker`, nem na fila de download (`MarkWrittenBuffer`).
+  - `SynchronizeBuffer` (`buffer_cache.h`): **reenvia da memória do jogo.** Sobe o que o `memory_tracker` dá como
+    modificado pela CPU (`ForEachUploadRange`), descontando só `gpu_modified_ranges`, que não cobre a parte além da janela. Com
+    página de 4 KiB (`word_manager.h`, `BYTES_PER_PAGE = DEVICE_PAGESIZE`), basta um byte escrito numa página para a página
+    inteira subir sobre o que a GPU gravou nela. Quem marca essas páginas como da CPU: escrita do jogo (`OnCPUWrite` não
+    segura, porque a página não é GPU; vai a `WriteMemory`), `CachedWriteMemory` (inclusive o inline do I2M, que com a marca
+    do 7.9.2 ia direto ao buffer por `InlineMemoryImplementation`), invalidação do rasterizador e o `DeleteBuffer` do despejo.
+    Também `DMACopy`, que chama `SynchronizeBuffer` na origem antes de copiar.
+  - `CreateBuffer`: **copia.** O buffer novo é zerado e cada antigo entra por `JoinOverlap`; o que não estava em buffer
+    nenhum sobe da memória do jogo, como antes.
+  - `JoinOverlap`: **copia** (`runtime.CopyBuffer` do buffer inteiro; `DeleteBuffer(overlap, true)` não marca CPU). A
+    gravação sobrevive à junção.
+  - `ResolveOverlaps`: não toca conteúdo; só escolhe e alarga (`stream leap`). A área nova sobe da memória do jogo, que ali
+    não tinha gravação da GPU.
+  - Despejo, `RunGarbageCollector` → `DownloadBufferMemory` → `DeleteBuffer(id, false)`: **reenvia da memória do jogo.**
+    `DownloadBufferMemory` baixa só o que é GPU no `memory_tracker` e em `gpu_modified_ranges`, então a parte além da janela
+    não volta à memória do jogo; `DeleteBuffer` marca o buffer inteiro como CPU, e o buffer recriado sobe a memória antiga.
+    Só alcança buffer sem uso por 60 a 120 quadros.
+  - Fora da lista, `DMACopy`: copia no host (o destino recebe a gravação), mas o espelho de `gpu_modified_ranges` não leva
+    nada da parte além da janela; o destino fica sem marca e sujeito ao primeiro item.
+  - Consequência que a tabela de 7.9.19 diz pela metade: a gravação além da janela **nunca chega à memória do jogo**. Quem lê
+    a memória do jogo (a CPU, o upload de uma imagem do cache de texturas que alie esse endereço, o `tmp` final da
+    `DMACopy`) vê o valor antigo. Os consumidores do `bd700` que o O0.13.9 lista são dispatches de compute (os da cadeia
+    depois do `900`), que leem pelo buffer do host; para eles a janela é inócua por esta leitura (hipótese até a rodada, como
+    o "o que derrubaria" de 7.9.20 já diz).
+- **Pergunta 2, `SynchronizeStorageBinding` e `FarSyncRecord::Claim`: dentro de um `frame_tick`, nenhum byte é pulado; o
+  limite de "um quadro" é o da apresentação, não de tempo.**
+  - `Claim` só responde "não" para `[from, to)` contido no intervalo gravado com o mesmo `tick`. O intervalo gravado é sempre
+    união de faixas sincronizadas inteiras nesse `tick` (une só faixas que se tocam ou se cruzam; uma disjunta substitui).
+  - Dois bindings no mesmo buffer: restos que se cruzam viram a união; restos disjuntos alternados se substituem e cada uso
+    sincroniza de novo. Pula nada; custa (7.9-D12).
+  - Buffer recriado no meio do quadro: o `Buffer` novo nasce com `tick = ~0` e sincroniza no primeiro uso. O conteúdo veio
+    por `JoinOverlap`, então também não perde.
+  - O que o desenho chama "um quadro" é `frame_tick`, avançado só em `BufferCache::TickFrame`, chamado só no fim de
+    `RendererVulkan::Composite` (`rasterizer.TickFrame()`). Sem apresentação, o resto além da janela não volta a ser
+    sincronizado: o atraso não tem limite de tempo. Dentro do quadro, o que a CPU escreve depois do primeiro uso só chega no
+    quadro seguinte. Num anel escrito aos poucos, isso é ler a volta anterior, não só "atrasado" (7.9-D9).
+- **Pergunta 3, `mark_size` e `sync_size` coerentes: sim.** Os dois nascem em `NativeStorageBinding` junto com `size` e
+  `device_addr`. Nenhum dos outros escritores muda esses campos: `UpdateStorageBuffers` e `UpdateComputeStorageBuffers` mexem
+  só em `buffer_id`; `PrepareGroupedStorage` em `buffer_id` e nos `segment_*`; `ResolveMultiRangeStorage` só nos
+  `segment_*`; `DeleteBuffer` só em `buffer_id`. `Bind*StorageBuffer` substitui o `Binding` inteiro, e o binding não nativo
+  sai com os dois em zero ("o tamanho todo"). Os usos ainda fazem `min` com `size`. Nuance sem efeito prático: o prefixo
+  da janela segue o `is_written` da criação (`gpu_prefix` ou `device_prefix`). Um binding usado como escrito com a máscara
+  acumulada ou deixado velho (ver "Fora do diff") marca com o outro prefixo, diferença menor que o alinhamento de storage.
+- **Pergunta 4, quando um binding nativo cai em `BindMultiRangeStorage` por `PrepareGroupedStorage`: pela leitura, não
+  deveria cair.** O limite que 7.9.20 diz ter achado não se sustenta assim:
+  - Um binding nativo é contíguo no dispositivo desde o próprio início (`DeviceContiguousSize`). `VirtualRangeCache::Query`
+    corta segmentos exatamente nas descontinuidades de dispositivo (`GetSubmappedRangeImpl` divide quando o endereço de
+    dispositivo não continua). Sozinho, ele dá um segmento.
+  - `GroupStorageRanges` (`storage_range_groups.h`) só agrupa faixas que se cruzam: `address >= end` abre grupo novo, então
+    dois ponteiros vizinhos que só se tocam não formam grupo. Duas faixas nativas que se cruzam compartilham as páginas do
+    cruzamento, logo o mesmo deslocamento GPU→dispositivo, e a união é contígua: um segmento.
+  - No lote nativo (`BeginStorageBatch` com `native_turing` ou `IsNativeMode()`), os bindings vêm do mesmo sinalizador por
+    `StorageBufferBinding`, então todos são nativos.
+  - Sobram duas rotas, ambas hipótese: (a) os dois critérios de contiguidade divergirem (o cache `contiguous_runs`, por
+    geração, contra o `VirtualRangeCache`, com invalidação adiada); (b) um binding velho não nativo deixado pelo
+    `return` de `BindComputeStorageBuffer` quando o cbuf não está habilitado ("Fora do diff").
+  - O contador de `9f770a6` deve ficar em zero. Se não ficar, é uma dessas duas, não "vizinhos no endereço da GPU" (7.9-D11).
+    `ResolveMultiRangeStorage` (lote não nativo) também não pega um binding nativo: com um segmento sai em `found->size() < 2`.
+- **Pergunta 5, regras (decisão do usuário):** os dois relaxamentos (padrão mudado antes do A/B; dado lido pelo shader até
+  um quadro atrasado) estão hoje sob `AGENTS.md` 4.1, que cita este item como primeiro caso. Conferi as obrigações de 4.1:
+  - evidência da encruzilhada: 7.9.18, tabela de braços, FE contra Ocarina, um caminho bom para cada;
+  - mecanismo exato e quando: alcance provado, 7.9.20, Lichii `StoreExtentAnalysis`;
+  - o que fica relaxado e para quem: tabela de 7.9.19, incompleta (7.9-D8 e 7.9-D9);
+  - padrão e motivo: 7.9.20;
+  - volta ao exato, selecionável: chaves em `0`, conferido em `NativeStorageWindow` e no caso do harness;
+  - linha de log com o valor efetivo: `[NativeStorage] windows`, sempre emitida no construtor do cache;
+  - contador de quando age: parcial (7.9-D10);
+  - o que derrubaria: 7.9.20;
+  - `handoff-planner.md` 5: presente;
+  - subseção própria no doc do item: não há; as obrigações estão espalhadas em 7.9.18 a 7.9.20 (forma).
+
+  Nenhuma obrigação falta de todo; o que falta é precisão, por isso [D]. O choque com a regra não é [B] (`AGENTS.md` 2 e
+  4.1); a confirmação depois da rodada é do usuário (7.9-D13).
+- **[B] 7.9-B4: a ligação entre a janela e as chamadas de marcar e sincronizar não tem teste.** O rascunho 7.9.19 pedia "a
+  decisão quanto ligar, marcar, sincronizar agora e uma vez por quadro como função pura usada pelos dois `BindHost*`", com
+  casos dos pares de valores e de dois bindings no mesmo buffer, e as mutações "marcar o tamanho ligado", "sincronizar o
+  resto a cada uso", "nunca sincronizar o resto" e "`MarkUsage` encolher junto". O fechamento 7.9.20 tirou isso sem pôr na
+  tabela "O que mudou" (só em "Não rodou"). Evidência: nenhum teste nem harness compila `SynchronizeStorageBinding`, `BindHostGraphicsStorageBuffers` ou `BindHostComputeStorageBuffers`
+  (busca por esses nomes em `src/tests` e `tools`; as âncoras de `tools/storage-cache-harness/extract.py` são
+  `ResolveOverlaps`, `JoinOverlap`, `CreateBuffer`, `PopAsyncBuffers` e `NativeStorageBinding`). Por construção, sobrevivem
+  a todo teste da nuvem:
+  - `if (now == size) return;` → `return;` (o resto nunca mais é sincronizado: o atraso de um quadro vira permanente, sem
+    linha nem contador que mude);
+  - ignorar o `Claim` (volta o custo do 7.9.2 só no lado lido);
+  - `mark` → `size` num dos dois `BindHost*` (volta o custo do lado escrito num dos dois motores).
+
+  Os testes que entraram cobrem as peças puras (`NativeStorageWindow`, `FarSyncRecord`, `NativeStorageBinding`), não a
+  costura, e o relaxamento declarado depende dela (`AGENTS.md` 5.1 e "o rótulo segue a consequência"). Fecha quando:
+  - a decisão sai dos dois `BindHost*` para uma forma que um harness compile: uma função pura em `storage_buffer_size.h` que
+    devolva marca, faixa de agora e faixa do resto para um `Binding` e um `FarSyncRecord`, usada pelos dois; ou
+    `SynchronizeStorageBinding` e a conta da marca extraídas pelo `storage-cache-harness`, com `SynchronizeBuffer` e
+    `MarkWrittenBuffer` falsos que registram as faixas;
+  - casos: janela agora e resto no primeiro uso; resto não repetido no mesmo `frame_tick` e repetido no seguinte; dois
+    bindings no mesmo buffer com restos cruzados e disjuntos; `Buffer` novo (registro novo) sincroniza de novo;
+    `sync_size == 0` e `mark_size == 0` dão o tamanho todo; marca igual à janela e `MarkUsage` com o tamanho ligado;
+  - as quatro mutações acima, mais "`MarkUsage` com a marca", cada uma derrubada por asserção, controle 0.
+
+  Não impede a rodada do Windows (é o A/B, e o código está certo pela leitura); impede o `main`.
+- **[D] 7.9-D8 (o que a janela de marca relaxa, dito por inteiro):** trocar "não chega à CPU do jogo" por "não chega à
+  memória do jogo". Listar quem a apaga (escrita da CPU, inline do I2M e invalidação, por página de 4 KiB; despejo) e quem
+  não a vê (CPU, cache de texturas que alie o endereço, a cópia em memória do jogo da `DMACopy`). É a precisão que 4.1 pede
+  em "o que fica relaxado e para quem".
+- **[D] 7.9-D9 (o limite do atraso):** escrever "até a próxima apresentação (`TickFrame` no `Composite`); sem apresentação,
+  sem limite; dentro do quadro, o que a CPU escreve depois do primeiro uso só chega no quadro seguinte". O "objeto um quadro
+  atrasado" do "o que derrubaria" passa a incluir "dado de anel da volta anterior". Alternativa, se aparecer: limitar também
+  por número de usos ou por tempo, além do `frame_tick`.
+- **[D] 7.9-D10 (contador de quando o relaxamento age):** `native_ssbo_far_syncs` conta as sincronizações feitas, não as
+  puladas, e as puladas são o relaxamento do lado lido. Alternativa barata: contar `Claim == false`, com bytes, no mesmo
+  `if`. No lado escrito, os bytes ligados e não marcados saem de `native_ssbo_written_bytes - native_ssbo_marked_bytes`;
+  vale dizer isso na linha.
+- **[D] 7.9-D11 (o "limite achado" de 7.9.20):** o mecanismo descrito ("dois ponteiros em faixas vizinhas") não forma
+  grupo de vários segmentos (pergunta 4). Corrigir o texto e o comentário em `BindMultiRangeStorage`, e manter o contador
+  como guarda das duas rotas que sobram. O "Pare se" de 7.9.19 ("um binding nativo cair no caminho de várias faixas") não
+  disparou.
+- **[D] 7.9-D12 (restos disjuntos alternados no mesmo buffer):** o `FarSyncRecord` guarda uma faixa. Dois bindings com
+  restos disjuntos usados alternadamente sincronizam o resto a cada uso: correto, mas é o custo do 7.9.2 para aquele buffer.
+  O contador mostra (mais de uma sincronização por buffer e quadro). Alternativa, se o FE mostrar: duas a quatro faixas por
+  buffer.
+- **[D] 7.9-D13 (regras; decisão do usuário):** padrão mudado no `dev` antes do A/B e dado lido pelo shader relaxado. Cabem em
+  4.1 com as obrigações cumpridas, exceto a precisão de D8 a D10; falta a subseção própria que 4.1 pede (hoje espalhada em
+  7.9.18 a 7.9.20). `env-switches.md` cita "7.9.19 e 7.9.21" para as chaves; o certo era 7.9.20 (7.9.21 é este parecer).
+  Mecânico.
+- **Fora do diff:** [D] `BindComputeStorageBuffer` liga o bit em `enabled_compute_storage_buffers` (e em `written_*`) antes do
+  `return` "cbuf index is not enabled". O dispatch usa então o `Binding` deixado pelo dispatch anterior naquele índice, com
+  outro ponteiro, outra janela e, se vier de outro modo, sem ser nativo. Preexistente e independente do diff; achado ao
+  procurar os escritores do `Binding` (pergunta 3). Pedido ao planejador.
+
+**Rodou:** leitura do diff, dos caminhos das perguntas e de `virtual_range_cache.h`, `storage_range_groups.h`,
+`memory_manager.cpp` (`GetSubmappedRangeImpl`, `DeviceContiguousSize`), `renderer_vulkan.cpp` (`Composite`) e
+`vk_rasterizer.cpp` (`TickFrame`, `BeginStorageBatch`). `msvc-check 8b57186 --all-lines` sobre `9f770a6`, porque esse
+commit não tem linha no `validation-log.md` nem registro de verificação: `3 file(s): 3 checked, 0 partial, 0 not checked, 0
+failed; 0 finding(s)` (precisou de `libboost-dev`).
+**Não rodou:** os harnesses e as mutações de `861b580..8b57186` (relatados com contagem em 7.9.20 e na linha do registro, que
+batem); sondas das mutações de 7.9-B4 (sobrevivem por construção: nenhum alvo compila aquelas linhas); sanitizers (sem
+suspeita de memória); build MSVC real, jogo e A/B (Windows).
 
 ### Pendências de localização
 
