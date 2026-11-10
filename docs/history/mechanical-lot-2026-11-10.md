@@ -66,7 +66,7 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - **Verificação:** rodar o `run.sh` e o `mutants.sh` e pôr as contagens no relato.
 - **Pare se:** os casos não compilarem sozinhos (dependência além de Catch2 e do cabeçalho).
 
-### M2.1 Relato: `run.sh` e README do qmd-harness (codador, 2026-11-10; `c2dde0a..HEAD`)
+### M2.1 Relato: `run.sh` e README do qmd-harness (codador, 2026-11-10; `c2dde0a..a3d025a`)
 
 - **Feito:** `tools/qmd-harness/run.sh` (compila `native_semaphore.cpp` sozinho, `-O2` e ASan+UBSan, ordem declarada e
   sementes 11 e 12; `-Wall -Wextra -Werror`); `README.md` (13 linhas); linha do harness em `AGENTS.md` 6 e em
