@@ -8525,21 +8525,22 @@ TEST_CASE("A Phi of two handles keeps the forms of every input", "[native-shader
     REQUIRE(tracker.Forms().shift_product == 1);
 }
 
-TEST_CASE("A bare first-lane broadcast of a uniform handle is the handle", "[native-shader][buffer-texture-forms]") {
+TEST_CASE("Either half of the uniform wrapper alone is counted and keeps its own proof", "[native-shader][buffer-texture-forms]") {
+    // 0: the first-lane broadcast alone, which needs the uniformity proof. 1: Select(VoteAny(true), x, _) alone, exact
+    // whatever the index is.
+    const bool vote_only = GENERATE(false, true);
     const bool uniform = GENERATE(false, true);
     HandleBuilder h;
     const IR::U32 index = uniform ? h.UniformIndex() : IR::U32{h.ir.GetReg(IR::Reg::R1)};
     const IR::U32 loaded{h.ir.CompositeExtract(
         h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(16U))), 0)};
-    const IR::U32 handle = h.Broadcast(loaded, h.FirstLane());
+    const IR::U32 handle = vote_only ? h.Wrapped(loaded, h.ir.VoteAny(h.ir.Imm1(true))) : h.Broadcast(loaded, h.FirstLane());
     auto tracker = h.MakeTracker();
     const auto source = tracker.Find(handle);
-    REQUIRE(source.has_value() == uniform);
-    if (!uniform) {
-        REQUIRE(tracker.Forms().refused_non_uniform == 1);
-        return;
-    }
-    // No Select around it: the broadcast alone is what is counted as the uniform wrapper.
+    const bool expected = vote_only || uniform;
+    REQUIRE(source.has_value() == expected);
+    REQUIRE(tracker.Forms().refused_non_uniform == ((!vote_only && !uniform) ? 1U : 0U));
+    if (!expected) return;
     REQUIRE((source->forms & Shader::Optimization::FormUniformWrapper) != 0);
     REQUIRE(tracker.Forms().uniform_wrapper == 1);
     REQUIRE(source->index.Resolve() == index.Resolve());
@@ -8562,7 +8563,7 @@ TEST_CASE("A select between two addresses of one array and field selects the rec
     if (mode == 3) second = shifted(24U);
     if (mode == 4) first = h.ir.Imm32(20U);
     if (mode == 5) second = h.ir.Imm32(48U);
-    if (mode == 6) first = h.ir.Imm32(18U);
+    if (mode == 6) { first = h.ir.Imm32(18U); second = shifted(18U); } // the same misaligned field on both arms
     if (mode == 7) { first = shifted(16U); second = shifted(32U + 16U); }
     if (mode == 8) first = h.ir.Imm32(48U);
     if (mode == 9) first = h.ir.Imm32(32U * 0x10000U + 16U);
