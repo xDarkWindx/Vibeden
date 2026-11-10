@@ -36,6 +36,47 @@ struct BufferTextureAddress {
 };
 
 namespace BufferTexture {
+/// What the buffer-backed path does with a sampling form (docs/native-shader-gaps.md S13.11 and S13.15).
+enum class SampleSupport {
+    Accepted,            ///< Sampled from the table
+    NeedsNullDescriptor, ///< Sampled only where the host has nullDescriptor (a slot of another type binds a typed null)
+    Refused,             ///< Not on the table
+};
+
+/// The declared table of (operation, type, depth) the buffer-backed path samples. Rows:
+/// - SampleImplicitLod and SampleExplicitLod of Color2D or ColorCube without depth: always (the forms before S13b);
+/// - the same of ColorArray2D without depth, and SampleDrefImplicitLod and SampleDrefExplicitLod of Color2D with depth:
+///   only with nullDescriptor. A record whose view cannot serve the form binds a null view of the descriptor's type,
+///   which only the null descriptor provides as such (without it the stand-in is a 2D color image, S13b-B1);
+/// - everything else, a Dref of an array included, is refused.
+inline SampleSupport Support(IR::Opcode op, TextureType type, bool is_depth, bool null_descriptor) {
+    bool sample{}, dref{};
+    switch (op) {
+    case IR::Opcode::BindlessImageSampleImplicitLod:
+    case IR::Opcode::BindlessImageSampleExplicitLod:
+        sample = true;
+        break;
+    case IR::Opcode::BindlessImageSampleDrefImplicitLod:
+    case IR::Opcode::BindlessImageSampleDrefExplicitLod:
+        dref = true;
+        break;
+    default:
+        return SampleSupport::Refused;
+    }
+    bool needs_null{};
+    if (sample && !is_depth && (type == TextureType::Color2D || type == TextureType::ColorCube)) {
+        needs_null = false;
+    } else if (sample && !is_depth && type == TextureType::ColorArray2D) {
+        needs_null = true;
+    } else if (dref && is_depth && type == TextureType::Color2D) {
+        needs_null = true;
+    } else {
+        return SampleSupport::Refused;
+    }
+    if (needs_null && !null_descriptor) return SampleSupport::NeedsNullDescriptor;
+    return SampleSupport::Accepted;
+}
+
 inline std::optional<u32> Constant(IR::Value value) {
     value = value.Resolve();
     if (!value.IsImmediate() || value.Type() != IR::Type::U32) return {};

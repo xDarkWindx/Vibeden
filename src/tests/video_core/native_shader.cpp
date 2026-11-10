@@ -8745,6 +8745,159 @@ TEST_CASE("The pass samples the next record when the handle field lies past the 
     }
 }
 
+namespace {
+// S13.11: one buffer-backed sampling form, run through TexturePass with or without the null descriptor. Returns the
+// message of the refusal, or "" with the descriptors in `program`.
+enum class S13bForm {
+    SampleImplicit, SampleExplicit, DrefImplicit, DrefExplicit, Gather, GatherDref, Fetch, Gradient, QueryHeight,
+};
+struct S13bRun {
+    std::string refusal;
+    std::vector<Shader::TextureDescriptor> descriptors;
+};
+S13bRun RunS13bForms(std::span<const std::tuple<S13bForm, Shader::TextureType, bool>> forms, bool null_descriptor) {
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            if (offset == 0x518) return 960; // ten records of 96 bytes
+            REQUIRE(offset == 0x51c);
+            return 0;
+        }
+    } env;
+    HandleBuilder h;
+    auto& ir = h.ir;
+    const IR::U32 index = ir.GetReg(IR::Reg::R1);
+    const IR::U32 handle{ir.CompositeExtract(h.Load(ir.IAdd(ir.IMul(index, ir.Imm32(96U)), ir.Imm32(8U))), 0)};
+    for (const auto& [form, type, depth] : forms) {
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(type);
+        flags.is_depth.Assign(depth ? 1 : 0);
+        const auto f = ir.Imm32(0.5f);
+        const IR::Value coords = type == Shader::TextureType::ColorArray2D || type == Shader::TextureType::Color3D ||
+                                         type == Shader::TextureType::ColorCube
+                                     ? IR::Value{ir.CompositeConstruct(f, f, f)}
+                                     : type == Shader::TextureType::ColorArrayCube
+                                     ? IR::Value{ir.CompositeConstruct(f, f, f, f)}
+                                     : IR::Value{ir.CompositeConstruct(f, f)};
+        switch (form) {
+        case S13bForm::SampleImplicit: ir.Reference(ir.ImageSampleImplicitLod(handle, coords, {}, {}, {}, flags)); break;
+        case S13bForm::SampleExplicit: ir.Reference(ir.ImageSampleExplicitLod(handle, coords, f, {}, flags)); break;
+        case S13bForm::DrefImplicit: ir.Reference(ir.ImageSampleDrefImplicitLod(handle, coords, f, {}, {}, {}, flags)); break;
+        case S13bForm::DrefExplicit: ir.Reference(ir.ImageSampleDrefExplicitLod(handle, coords, f, f, {}, flags)); break;
+        case S13bForm::Gather: ir.Reference(ir.ImageGather(handle, coords, {}, {}, flags)); break;
+        case S13bForm::GatherDref: ir.Reference(ir.ImageGatherDref(handle, coords, {}, {}, f, flags)); break;
+        case S13bForm::Fetch:
+            ir.Reference(ir.ImageFetch(handle, ir.CompositeConstruct(ir.Imm32(0U), ir.Imm32(0U)), {}, ir.Imm32(0U), {}, flags));
+            break;
+        case S13bForm::Gradient:
+            ir.Reference(ir.ImageGradient(handle, coords, ir.CompositeConstruct(f, f, f, f), {}, {}, flags));
+            break;
+        case S13bForm::QueryHeight:
+            ir.SetReg(IR::Reg::R5, IR::U32{ir.CompositeExtract(
+                ir.ImageQueryDimension(handle, ir.Imm32(0U), ir.Imm1(true)), 1)});
+            break;
+        }
+    }
+    h.program.stage = Shader::Stage::Fragment;
+    h.program.blocks.push_back(&h.block);
+    h.program.post_order_blocks.push_back(&h.block);
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.support_buffer_texture_handles = true;
+    host.support_null_descriptor = null_descriptor;
+    S13bRun run;
+    try {
+        Shader::Optimization::TexturePass(env, h.program, host);
+    } catch (const Shader::NotImplementedException& error) {
+        run.refusal = error.what();
+        REQUIRE(!run.refusal.empty());
+        return run;
+    }
+    run.descriptors.assign(h.program.info.texture_descriptors.begin(), h.program.info.texture_descriptors.end());
+    return run;
+}
+} // Anonymous namespace
+
+TEST_CASE("Buffer-backed array and depth-compare sampling need the null descriptor", "[native-shader][buffer-texture-forms]") {
+    using Shader::TextureType;
+    const bool null_descriptor = GENERATE(false, true);
+    // The pairs S13b adds: each alone samples with the null descriptor and is refused by its own message without it.
+    const auto [form, type, depth] = GENERATE(table<S13bForm, TextureType, bool>({
+        {S13bForm::SampleImplicit, TextureType::ColorArray2D, false},
+        {S13bForm::SampleExplicit, TextureType::ColorArray2D, false},
+        {S13bForm::DrefImplicit, TextureType::Color2D, true},
+        {S13bForm::DrefExplicit, TextureType::Color2D, true},
+    }));
+    const std::array forms{std::tuple{form, type, depth}};
+    const auto run = RunS13bForms(forms, null_descriptor);
+    if (!null_descriptor) {
+        REQUIRE(run.refusal.find("needs the null descriptor") != std::string::npos);
+        REQUIRE(run.descriptors.empty());
+        return;
+    }
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.descriptors.size() == 1);
+    REQUIRE(run.descriptors.front().type == type);
+    REQUIRE(run.descriptors.front().is_depth == depth);
+    REQUIRE(run.descriptors.front().buffer_source.enabled);
+    REQUIRE(run.descriptors.front().count == 10);
+}
+
+TEST_CASE("Buffer-backed sampling makes one descriptor per type and depth pair", "[native-shader][buffer-texture-forms]") {
+    using Shader::TextureType;
+    const std::array forms{
+        std::tuple{S13bForm::SampleImplicit, TextureType::Color2D, false},
+        std::tuple{S13bForm::SampleImplicit, TextureType::ColorArray2D, false},
+        std::tuple{S13bForm::SampleExplicit, TextureType::ColorArray2D, false},
+        std::tuple{S13bForm::DrefImplicit, TextureType::Color2D, true},
+        std::tuple{S13bForm::DrefExplicit, TextureType::Color2D, true},
+    };
+    const auto run = RunS13bForms(forms, true);
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.descriptors.size() == 3);
+    const auto has = [&](TextureType type, bool depth) {
+        return std::ranges::count_if(run.descriptors, [&](const auto& desc) {
+            return desc.type == type && desc.is_depth == depth && desc.buffer_source.enabled;
+        }) == 1;
+    };
+    REQUIRE(has(TextureType::Color2D, false));
+    REQUIRE(has(TextureType::ColorArray2D, false));
+    REQUIRE(has(TextureType::Color2D, true));
+    // Without the capability the forms before S13b still sample, and the first S13b form refuses the program.
+    const std::array before{std::tuple{S13bForm::SampleImplicit, TextureType::Color2D, false},
+                            std::tuple{S13bForm::SampleExplicit, TextureType::ColorCube, false}};
+    const auto old = RunS13bForms(before, false);
+    REQUIRE(old.refusal.empty());
+    REQUIRE(old.descriptors.size() == 2);
+    REQUIRE(RunS13bForms(forms, false).refusal.find("needs the null descriptor") != std::string::npos);
+}
+
+TEST_CASE("Buffer-backed forms off the S13b table stay refused with the null descriptor", "[native-shader][buffer-texture-forms]") {
+    using Shader::TextureType;
+    const bool null_descriptor = GENERATE(false, true);
+    const auto [form, type, depth, message] = GENERATE(table<S13bForm, TextureType, bool, const char*>({
+        {S13bForm::DrefImplicit, TextureType::ColorArray2D, true, "operation or type"},
+        {S13bForm::DrefExplicit, TextureType::ColorArray2D, true, "operation or type"},
+        {S13bForm::DrefImplicit, TextureType::Color2D, false, "operation or type"},
+        {S13bForm::SampleImplicit, TextureType::Color2D, true, "operation or type"},
+        {S13bForm::SampleImplicit, TextureType::ColorArray2D, true, "operation or type"},
+        {S13bForm::SampleImplicit, TextureType::Color3D, false, "operation or type"},
+        {S13bForm::SampleImplicit, TextureType::ColorArrayCube, false, "operation or type"},
+        {S13bForm::DrefImplicit, TextureType::ColorCube, true, "operation or type"},
+        {S13bForm::Gather, TextureType::Color2D, false, "operation or type"},
+        {S13bForm::GatherDref, TextureType::Color2D, true, "operation or type"},
+        {S13bForm::Fetch, TextureType::Color2D, false, "operation or type"},
+        {S13bForm::Gradient, TextureType::Color2D, false, "operation or type"},
+        {S13bForm::QueryHeight, TextureType::Color2D, false, "queries beyond width"},
+    }));
+    const std::array forms{std::tuple{form, type, depth}};
+    const auto run = RunS13bForms(forms, null_descriptor);
+    INFO("form " << static_cast<int>(form) << " type " << static_cast<int>(type) << " depth " << depth << " refusal: " << run.refusal);
+    REQUIRE(run.refusal.find(message) != std::string::npos);
+    REQUIRE(run.refusal.find("needs the null descriptor") == std::string::npos);
+}
+
 TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and the view's aspect", "[native-shader][buffer-texture-view]") {
     using VideoCommon::BufferTextureView;
     using VideoCommon::ViewAspect;

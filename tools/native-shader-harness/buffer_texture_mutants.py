@@ -61,6 +61,12 @@ MUTATIONS = {
     'select-arms-swapped': ('ir.Select(IR::U1{select->Arg(0)}, first, second)', 'ir.Select(IR::U1{select->Arg(0)}, second, first)'),
     'select-arm-bias-dropped': ('            if (!arm.index_bias) return arm.base_index;\n            const IR::U32 sum', '            return arm.base_index;\n            const IR::U32 sum'),
     'select-flag-dropped': ('arms[0]->forms | arms[1]->forms | FormAddressSelect;', 'arms[0]->forms | arms[1]->forms;'),
+    # S13b: the declared table of sampling forms (docs/native-shader-gaps.md S13.11).
+    'support-capability-ignored': ('if (needs_null && !null_descriptor) return SampleSupport::NeedsNullDescriptor;', '(void)null_descriptor;'),
+    'support-array-dref-accepted': ('} else if (dref && is_depth && type == TextureType::Color2D) {', '} else if (dref && is_depth && (type == TextureType::Color2D || type == TextureType::ColorArray2D)) {'),
+    'support-array-without-null': ('type == TextureType::ColorArray2D) {\n        needs_null = true;', 'type == TextureType::ColorArray2D) {\n        needs_null = false;'),
+    'support-dref-depth-unchecked': ('} else if (dref && is_depth && type', '} else if (dref && type'),
+    'support-sample-depth-accepted': ('if (sample && !is_depth && (type == TextureType::Color2D', 'if (sample && (type == TextureType::Color2D'),
     # Forms of merged choices and the counts.
     'select-merge-forms-dropped': ('                    result->forms |= b->forms;', '                    (void)b;'),
     'phi-merge-forms-dropped': ('                if (result) for (const auto& input : inputs) result->forms |= input.forms;', '                (void)0;'),

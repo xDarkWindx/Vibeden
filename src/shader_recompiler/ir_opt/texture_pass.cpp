@@ -557,10 +557,19 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
                 }
                 flags.type.Assign(TextureType::Color2D);
                 inst.SetFlags(flags);
-            } else if ((inst.GetOpcode() != IR::Opcode::BindlessImageSampleImplicitLod &&
-                        inst.GetOpcode() != IR::Opcode::BindlessImageSampleExplicitLod) ||
-                       (flags.type != TextureType::Color2D && flags.type != TextureType::ColorCube) || flags.is_depth)
-                throw NotImplementedException("Buffer-backed texture operation or type");
+            } else {
+                switch (BufferTexture::Support(inst.GetOpcode(), flags.type, flags.is_depth != 0,
+                                               host_info.support_null_descriptor)) {
+                case BufferTexture::SampleSupport::Accepted:
+                    break;
+                case BufferTexture::SampleSupport::NeedsNullDescriptor:
+                    throw NotImplementedException("Buffer-backed texture {} of type {}{} needs the null descriptor",
+                                                  IR::NameOf(inst.GetOpcode()), static_cast<u32>(flags.type.Value()),
+                                                  flags.is_depth ? " with depth" : "");
+                case BufferTexture::SampleSupport::Refused:
+                    throw NotImplementedException("Buffer-backed texture operation or type");
+                }
+            }
             if (source->cbuf_index >= Info::MAX_CBUFS || source->cbuf_offset > 0xfff0)
                 throw NotImplementedException("Buffer-backed texture root descriptor bounds");
             const u32 size = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 8);

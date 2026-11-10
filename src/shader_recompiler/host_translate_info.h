@@ -41,6 +41,9 @@ struct HostTranslateInfo {
                                         ///< control flow
     bool single_lane_geometry_subgroups{};
     bool support_buffer_texture_handles{};
+    /// The host binds a typed null view (Vulkan nullDescriptor). Buffer-backed array and depth-compare sampling need it
+    /// (docs/native-shader-gaps.md S13.11): a table slot whose view cannot serve the form binds that null view.
+    bool support_null_descriptor{};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {
