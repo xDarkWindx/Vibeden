@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1520,3 +1520,63 @@ achados. Vai à revisão no próximo lote. O custo (S13b-D1) continua por medir,
 usa a conjunção de suporte a handles e `nullDescriptor`, coerente com `MakeInst`.
 **Fora do diff:** nada. **Rodou:** só leitura e `git diff --check`. **Não rodou:** análise de sintaxe já registrada
 (1 verificado, 0 achados), sem repetição; build e linha real continuam no lote Windows.
+
+### S13.21 Parecer de exame de rotina do caminho quente sobre `4a442d6` (revisor, 2026-11-10)
+
+**Veredito:** S13 e S13b continuam `aprovado`. [B] abertos: nenhum. Nenhum erro crítico novo nas áreas lidas. Duas
+deixas, a primeira de **prioridade alta**: é a candidata mais forte, pela leitura, ao 1 FPS e à memória de
+`ocarina-plan.md` O0.22, e o primeiro log do Ocarina com S13b a confirma ou derruba sem partida extra.
+Pedido do usuário: auditoria de rotina do caminho quente, sem testes pesados. Alcance e método em
+`history/audit-2026-11-10.md` 5.
+
+- **[D] S13b-D5: o bind de uma tabela de texturas em buffer custa, por draw, na proporção do tamanho da tabela, e o
+  S13b leva a maioria dos draws do Ocarina para esse caminho.** Verificado por leitura em `4a442d6`:
+  1. **Por descritor, a cada draw** (`vk_graphics_pipeline.cpp`, `ConfigureImpl`, `read_handle` com índice 0 e
+     `buffer_handles`): dois `Read<u64>` da raiz, `IsFullyMappedRange`, `GetSubmappedRange`, um
+     `buffer_cache.DownloadMemory` por faixa, `ReadBlockUnsafe` da tabela inteira (`span`) e a comparação byte a byte com
+     a cópia guardada. A guarda `buffer_texture_desc != &desc` não reaproveita nada entre descritores da mesma tabela, e o
+     S13b cria um descritor por par (tipo, profundidade) e por estágio: tudo se repete para cada um.
+  2. **Por draw:** `views` e `samplers` são zerados até `num_image_elements` e `num_textures` (soma de todos os `count`),
+     mesmo com os blocos compactos sem expandir; `PushImageDescriptors` copia `count` entradas de 24 B por descritor
+     para a fila (`AddEntries`), no melhor caso.
+  3. **Na máquina do usuário esses layouts vão pelo caminho `set`** (medido nos logs de `8dc7044`: `buffer 0/s`; passam
+     do limite de push). `ConfigureDraw` compara e copia a carga inteira e, no worker, pega um conjunto novo e grava
+     **todas** as entradas (`UpdateDescriptorSet`) sempre que uma entrada qualquer muda (basta o deslocamento de um
+     buffer uniforme) ou o pipeline volta a ser ligado. Não há reaproveitamento entre draws nem entre pipelines, embora a
+     tabela seja a mesma.
+  4. **Memória que cresce com a tabela:** cada conjunto vivo leva todas as entradas, e o `DescriptorAllocator` de cada
+     pipeline cresce de 16 em 16 até cobrir os draws entre dois ticks concluídos e não encolhe; cada par (pipeline,
+     descritor) guarda a sua cópia da tabela (`BufferTextureHandles`: bytes, handles, tabela compacta e as entradas
+     escritas); a fila de entradas cresce até 8 fatias de 2 milhões de entradas (384 MiB).
+  5. **`count` só tem o limite do dispositivo** (`texture_pass.cpp`: `size / stride` contra os máximos de amostradores
+     do conjunto); o passo no Ocarina é 96 B e o tamanho da tabela não está em nenhum log.
+  - **Medido (usuário, `2026-11-10-pai-alcance-8dc7044`, um relatório por partida):** no FE o caminho pega 38 draws/s
+    de 10,9 mil, com ~57 KB de carga por draw (~2,4 mil entradas), e os downloads da tabela custam 21 a 65 µs cada (29 a
+    57/s). No Ocarina antes do S13b: `set` 164/s e nenhum download de tabela.
+  - **Hipótese:** com 129 de 152 programas passando a usar a tabela, isso vira o custo dominante por draw do Ocarina
+    (1 FPS a ~2,8 mil draws por quadro são ~350 µs por draw) e a origem de boa parte dos ~9 GB. Não é [B] porque o custo
+    não está atribuído: uma partida, sem log, num build com o passo 2 de 7.5-D2 ainda aberto e sem cache de pipelines.
+    Atribuído e acima do orçamento, passa a [B] contra o S13b como padrão (`AGENTS.md` 2 e 4).
+  - **O que decide, no primeiro log com `EDEN_BACK_THREAD_STATS=1`:** linha `Back thread descriptors` (`set` por
+    segundo; KB copiados, comparados e atribuídos por draw: dividir por 24 B dá as entradas); `Back thread tables and
+    ranges` (downloads da tabela por segundo e µs de cada; elementos por tabela); spans `handles`, `resolve`, `push
+    images`, `desc compare`, `desc record`; `Vulkan worker: busy`; `WaitWorker`; e as linhas `Descriptor payload grown`
+    e `Payload overflow`.
+  - **Alternativa, do mais barato ao que resolve:** (a) validar, baixar e ler a tabela uma vez por draw e por tabela, não
+    por descritor (localizada); (b) uma decodificação por conteúdo da tabela, partilhada entre descritores e pipelines
+    (tira o item 4 e a comparação repetida); (c) os arrays da tabela num conjunto próprio, escrito uma vez por versão da
+    tabela e dos bancos e só ligado nos draws seguintes: é o que tira o custo por draw, e é desenho de classe contrato
+    (muda o layout e o SPIR-V emitido). Antes de desenhar (c), ver como o Fritchii liga essa tabela (43 FPS na mesma sala,
+    `ocarina-plan.md` O0.22; `AGENTS.md` 4, forks primeiro).
+- **[D] S13b-D6 (deduzido, sem ocorrência):** `UpdateDescriptorQueue::Acquire` dobra a fatia uma vez por chamada e
+  recomeça do início; se um único draw pedir mais entradas do que a fatia já dobrada, o `ASSERT_MSG` só grava a linha e
+  as escritas passam do fim da fatia (na última das 8, do fim do vetor). Pede um draw com mais de ~1 milhão de entradas,
+  que o limite de `texture_pass.cpp` permite num dispositivo que anuncie esse máximo e nenhuma tabela conhecida tem.
+  Alternativa: recusar o programa cuja soma de entradas não cabe na fatia máxima, com a mensagem contada como as outras.
+- **Fora do diff:** nada crítico. Com as estatísticas ligadas, o laço da thread de trás lê o relógio uma vez por entrada
+  do anel (`BackLoopImpl`); no Ocarina são ~2,1 milhões de entradas por segundo, logo a medida pesa mais lá do que os
+  ~0,5 FPS medidos no FE (hipótese, não medido).
+
+**Rodou:** só leitura do código e dos logs de referência (`docs/logs/2026-11-10-pai-alcance-8dc7044`, partidas `091218`
+e `092024`); nenhum harness, mutação ou sonda. **Não rodou:** nada que meça o Ocarina com S13b (não há log desse build);
+o tempo do `UpdateDescriptorSet` e a memória dos conjuntos são do driver e só o Windows mostra.
