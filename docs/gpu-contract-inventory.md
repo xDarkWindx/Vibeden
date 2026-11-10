@@ -2044,6 +2044,83 @@ dos braços que têm os segmentos do 7.5 (7.5.20): `lock wait` 17,2%, `clear` 3,
 quadro). Leitura: revertido o 7.9 o FPS volta ao do pai dentro de ~0,5 FPS, diferença que uma partida por braço não resolve; a
 trás continua ~13% mais cara por draw, fora do 7.9. Ocarina não foi rodado neste branch.
 
+#### 7.9.18 Análise das rodadas e rascunho: o alcance do binding nativo passa a vir do programa (planejador, 2026-11-10; sobre `1025807`; classe contrato; **rascunho incompleto de propósito: faltam dois fatos, pedidos na rodada do fim**)
+
+**Análise do planejador sobre 7.9.14 a 7.9.17 (conferidas as leituras do revisor; números dele, uma partida por braço).**
+
+| Braço (FE na praça, `base`) | FPS | O que isola |
+| --- | --- | --- |
+| `c95aa82` (pai, sem 7.9 nem 7.5) | 19,4–20,1 | referência |
+| `45dca14` (`tempo-revert-79`: 7.9 revertido, 7.5 e E1-A/B presentes) | 19,0–19,6 | 7.5 e o resto do lote: ~0,5 |
+| `c41d8ef`, leitura e escrita a 8 MiB | 18,4–19,1 | o que o 7.9 custa mesmo cortado: ~0,5, dentro do ruído não medido |
+| `c41d8ef`, só escrita a 8 MiB | 17,1–18,0 | alcance lido: ~1,2 |
+| `c41d8ef`, sem chave (o `dev` de hoje) | 11,6–11,9 | alcance escrito: ~6 |
+
+- Pela tabela de decisão de 7.9.11: o `dev` está fora do aceite e, com a escrita a 8 MiB, continua fora (17,1–18,0 contra
+  19,4–20,1 do pai, cerca de −11%). O braço só de leitura não rodou; o de dois tetos (18,4–19,1) mostra que o resto é o lado
+  lido, mais ~0,5 de fora do 7.9. A tabela não previa a soma: **são os dois lados**. A E2 de 7.9.11, só de escrita, não basta
+  para o aceite; o lado lido custa ~6%, acima do orçamento de 5% por item (`AGENTS.md` 4).
+- **Decisão vigente derrubada** (`handoff-planner.md` 5, "o custo se resolve na contabilidade e no alcance escrito, não com
+  teto"): a parte "na contabilidade" caiu, a E1 fez o que prometia e o FPS não mudou (7.9.14). O que sobra é o **alcance**, dos
+  dois lados.
+- **Por que nenhum teto serve como regra (verificado e medido):** o FE precisa de alcance pequeno dos dois lados; o `bd700`
+  grava 15,8 MiB (O0.13.9), e 16 MiB deixa 188 KiB de folga, que qualquer prefixo de alinhamento ou mudança de resolução
+  come. Um teto é um palpite por jogo. Pode servir de mitigação declarada se a medida abaixo mostrar folga; não é o conserto.
+
+**O problema, dito de uma vez.** Um ponteiro nativo não tem tamanho. O 7.9.2 liga e marca "tudo o que o ponteiro poderia
+alcançar"; o custo do FE vem de tratar como lido e como escrito o que o programa nunca toca: ~270 MiB lidos por draw e ~34 MiB
+escritos por dispatch. O que falta ao cache é o **alcance do programa**: de que offset a que offset, a partir do ponteiro,
+aquele programa lê e escreve naquele draw ou dispatch.
+
+**Direção (rascunho; mecanismo em três fontes, da mais forte para a mais fraca).**
+
+| Fonte do alcance | Exatidão | Quando vale | Estado |
+| --- | --- | --- | --- |
+| **Provado:** intervalo de offsets calculado no IR, com folhas resolvidas no bind (imediatos, palavras de cbuf lidas na hora, id de invocação limitado pela grade do dispatch) | exato | o endereço é ponteiro mais expressão de folhas conhecidas | E2 de 7.9.11, estendida ao lado lido e às folhas de tempo de bind; regras no registro ("D2") |
+| **Observado:** o próprio shader acumula o maior offset tocado e o relata; o cache liga o observado e detecta quando um programa passa dele | exato enquanto o observado vale; uma ultrapassagem é detectada, contada e corrigida no uso seguinte, não é silenciosa | qualquer programa, inclusive com offset vindo de dado lido | sem desenho; pede binding de relato nos pipelines nativos e leitura na conclusão do fence |
+| **Conservador:** o alcance contíguo do 7.9.2 | exato, caro | sempre; é o ponto de partida e o recuo | no `dev` |
+
+- O binding e a marca de escrita usam `min(contíguo, alcance)`; o resto do cache não muda. Sem alcance conhecido, vale o
+  conservador, contado e com linha de log por programa dizendo o que impediu a prova.
+- Uma escolha entre fontes entra como política da L4 (`core/policy_registry.h`), com o padrão decidido por A/B, não como
+  `getenv` nem por jogo.
+- **Não é para o codador ainda.** Qual fonte basta depende da forma dos programas quentes do FE, que ninguém leu.
+
+**Fatos que faltam, e por que decidem.**
+
+1. **A forma das escritas e leituras dos programas quentes do FE.** Se o endereço for "ponteiro + offset de cbuf + índice de
+   invocação × passo", a fonte provada resolve o FE com exatidão e pouco código. Se o offset vier de dado lido de outro buffer
+   (`LoadGlobal`), a prova não alcança e o caminho é o observado, que é maior. O `bd700` do Ocarina tem cadeia de ponteiro com
+   produto de registradores (`history/native-shader-gaps-record.md` S7.1) e provavelmente fica no conservador, o que para ele
+   está certo e não custa.
+2. **Como o custo do FE varia com o tamanho, dos dois lados** (a medida que o pedido de 2026-11-10 já apontava): diz onde, dentro
+   dos 34 MiB e dos 270 MiB, o jogo escreve, e se existe teto com folga para servir de mitigação enquanto o desenho fecha.
+
+**Rodada que colhe os dois (build atual do `dev`, sem código novo do 7.9):**
+
+1. FE na praça, `EDEN_BACK_THREAD_STATS=1`, uma partida cada: `EDEN_NATIVE_SSBO_WRITE_CAP_MIB=16`; `=32`; e
+   `EDEN_NATIVE_SSBO_WRITE_CAP_MIB=8` com `EDEN_NATIVE_SSBO_READ_CAP_MIB=32`. Conferir no log a linha `[NativeStorage]
+   experiment ceilings`.
+2. FE com o cache de shaders do jogo fora do lugar (renomear `user\shader\04007EF01F8AE000`, guardando) e "dump guest shaders"
+   ligado na aba de depuração (`dump_guest_shaders`): entrar na praça, esperar ~30 s, fechar. Enviar a pasta `user\dump` em
+   zip. O dump só sai quando o pipeline é criado na partida, por isso o cache em disco precisa estar fora.
+3. O mesmo dump no Ocarina, até a tela de título, depois que o conserto de O0.19 estiver no build.
+
+| Resultado do item 1 | Consequência |
+| --- | --- |
+| escrita a 32 MiB perto da de 8 MiB (≥ ~17) | existe mitigação declarada com folga para o `bd700`: teto de escrita de 32 MiB como valor de política, enquanto o alcance provado não chega |
+| só a de 16 MiB perto da de 8 MiB | sem folga para o `bd700`; teto não vira padrão |
+| nenhuma | o jogo escreve logo depois do ponteiro; só o alcance do programa resolve |
+| leitura a 32 MiB perto da de 8 MiB | o lado lido também admite teto como mitigação; conferir o Ocarina na cena 3D antes |
+
+**Enquanto o desenho não fecha: que build usar.** FE: o `dev` com `EDEN_NATIVE_SSBO_READ_CAP_MIB=8` e
+`EDEN_NATIVE_SSBO_WRITE_CAP_MIB=8` no perfil do jogo (18,4–19,1 FPS medidos), ou o `tempo-revert-79` (`45dca14`, 19,0–19,6).
+Ocarina: o `dev` sem as chaves, depois do conserto de O0.19. As chaves são o experimento da E1-C, com destino; não são entrega.
+
+**O que derrubaria a direção:** o FE com alcance exato dos dois lados continuar abaixo do aceite (o custo não seria o
+alcance; os braços com teto dizem que é); um programa quente do FE com escrita real além de 8 MiB (o teto do pai já estaria
+cortando dado, e o jogo roda certo com ele há semanas, o que é indício e não prova).
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
