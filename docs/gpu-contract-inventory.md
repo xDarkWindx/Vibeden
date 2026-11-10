@@ -358,11 +358,11 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; faltam a triagem com `EDEN_QUERY_SEGMENT_VALUES=1` e o A/B | 7.5, 7.5.15, 7.5.17, 7.5.18 |
+| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio): espera forçada contra fence stub pode não voltar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `entregue`; etapa E1 (E1-A, E1-B, E1-C) do conserto da regressão do FE (7.9.8), relato 7.9.12 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); falta a rodada do Windows com a tabela de decisão de 7.9.11 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -941,6 +941,59 @@ não foram convertidos em prova integrada. Sem suspeita que exigisse nova execu�
 mutantes/sanitizers, shader/Vulkan, build/MSVC, jogo ou A/B. Nenhuma sonda nem código de investigação.
 A solução permanece no contrato de queries/fencing e no dono de gravação, sem regra por jogo ou
 consulta na frente concorrente do split, coerente com architecture-plan.md 0/2.2.
+
+#### 7.5.19 Parecer do delta tardio sobre `c41d8ef`: espera forçada contra fence stub (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B2 (tardio).
+
+Achado na auditoria de `history/audit-2026-11-10.md`, fora de um diff em revisão. **Retira** de 7.5.18 a frase "Drain cria fence
+regular antes de esperar published" e o "Não identifiquei ciclo novo" do veredito 1: os dois valem só quando o pacote já está em
+`pending_flush` **antes** do `SignalFence`.
+
+- **[B] 7.5-B2 (tardio): uma espera pela thread de fencing pode nunca voltar (deadlock).** Requisito violado: `Complete` só lê
+  resultado de query depois de o trabalho da GPU ter sido submetido (comentário de `SamplesStreamer::Complete`: "Called after
+  fence completion"), e 7.5.18 item 1 (a espera forçada não cria ciclo). Evidência, verificada por leitura sobre `c41d8ef`:
+  1. `FenceManager::SignalFence` calcula `should_flush = ShouldFlush()` **antes** de `CommitAsyncFlushes()`. Para as amostras,
+     `ShouldFlush` só vê `pending_flush` (`SamplesStreamer::HasUnsyncedQueries`).
+  2. `QueryCacheBase::CommitAsyncFlushes` começa por `NotifyWFI`; com fatias abertas (`ledger.Slices() != 0`, isto é, qualquer draw
+     com o contador de oclusão ligado desde o último checkpoint) `PresyncWrites` grava o `EndQuery` e faz `Checkpoint()`: o pacote
+     da cauda entra em `pending_flush` **dentro** do commit e é levado por este mesmo fence (`PushUnsyncedQueries`).
+  3. Se nenhum cache tinha flush pendente no passo 1, o fence nasce stub (`CreateFence(!should_flush)`): `InnerFence::Queue` não
+     faz `Flush` e o `if (should_flush) rasterizer.FlushCommands()` não roda. Nada no caminho do commit submete (os dois
+     `scheduler.Finish()` de `vk_query_cache.cpp` são do banco abandonado e dos drivers só-CPU).
+  4. A thread de fencing não espera o fence stub e vai direto a `PopAsyncFlushes` → `PopUnsyncedQueries` → `Complete` →
+     `SamplesQueryBank::Sync`: `GetQueryResults` com `VK_QUERY_RESULT_WAIT_BIT` sobre queries cujo `EndQuery` ainda está no
+     command buffer **não submetido**. Ela fica parada ali até alguém submeter.
+  5. Quem espera por ela sem submeter fica parado para sempre: `WaitPendingFences(true)` (o `wait_cv` de `3599d2e`; chamado pelo
+     `ReleaseFences(true)` do acquire nativo que não está pronto, `puller.cpp`, e pelos `ReleaseFences()` dos outros acquires, do
+     `FenceOperation::Acquire` e do `RequestGuestHostSync`) e o `Drain` quando o último pacote já foi levado por um fence stub
+     anterior (`published.wait`). A frente não volta, então não há `OnGpuThreadIdle` nem fim de lista que submeta.
+  - **Sonda (rodou, 2026-11-10; não commitada):** `progress.cpp` com o `FenceManager` real e o substituto de query na ordem da
+    produção (cauda selada dentro de `CommitAsyncFlushes`; `PopAsyncFlushes` só volta depois de um flush): com uma fatia aberta e
+    nenhum report, `WaitPendingFences(true)` cria fence **stub**, o `Pop` bloqueia e a espera não volta em 300 ms (1 caso, as 2
+    asserções falham como previsto). O harness atual não pega porque o substituto sela **antes** do `SignalFence`
+    (`Query::Seal` → `pending`), ordem que a produção só tem nos reports.
+  - **Alcance:** todo jogo com oclusão ligada; fora do modo High a espera só passou a existir com `3599d2e`, em High o ciclo existe
+    desde o 7.5. Sem a espera forçada o efeito é atraso: as operações do fence stub (inclusive o `IncrementHost` de um
+    `SignalSyncPoint`) ficam atrás do `GetQueryResults` até o próximo flush por lote ou por ociosidade (hipótese de custo, não medido).
+  - **Ocarina (hipótese):** o travamento total de `ocarina-plan.md` O0.18.3 tem esta forma: trabalho nativo recusado deixa um
+    acquire sem ficar pronto, que cai no `ReleaseFences(true)`. O dump do processo confirma ou derruba: thread de fencing dentro
+    de `vkGetQueryPoolResults`, thread da GPU no `condition_variable::wait` de `WaitPendingFences`.
+  - **Fecha quando:** (a) nenhum fence que leve pacote de amostras selado no próprio commit pode nascer stub (ou `Complete` deixa
+    de depender de submissão que ninguém fez); (b) o harness de progresso reproduz a ordem da produção (selar dentro do commit) e
+    tem um caso de `WaitPendingFences(true)` e um de `Drain` com cauda aberta e sem report, que falham sem a correção, com mutação;
+    (c) o custo entra no A/B do 7.5 se a correção criar fences reais onde havia stubs.
+  - **Diff sugerido (uma das formas que cumprem; a escolha é do planejador):** `SamplesStreamer::HasUnsyncedQueries` devolver
+    `!pending_flush.empty() || ledger.Slices() != 0`. Verificado por leitura: depois do `NotifyWFI` as fatias são zero, então a
+    máscara do commit não muda; `ShouldFlush` passa a ver a cauda. Custo: cada fence com cauda aberta vira um `vkQueueSubmit`
+    (o motivo de existir o fence coalescido); precisa de medida.
+- **[D] 7.5-D1:** `Ledger::Seal` lança `std::logic_error` se um `SignalFence` chegar com oito pacotes em voo e fatias abertas
+  (`PresyncWrites` → `Checkpoint` sem `Drain` antes). Não achei sequência que chegue lá (todo `StartCounter` passa por
+  `PrepareCounter`), mas a garantia é só essa ordem de chamadas. Alternativa: `PresyncWrites` drenar como `WriteCounter` faz, ou um
+  caso do harness que fixe a ordem.
+
+**Rodou:** a sonda acima (`-O1 -g`, 1 caso / 2 asserções, falha prevista). **Não rodou:** os harnesses do 7.5 (relatados em 7.5.17,
+sem mudança de código desde então); Vulkan real, jogo e dump (dependem do Windows).
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
@@ -1721,6 +1774,47 @@ inválido; o A/B da tabela de decisão de 7.9.11.
   `memory_tracker_base.h`).
 - O `command-list-harness` não compila com o fmt 9 do apt (`fmt::format_string` sem `get`); rodei com
   `CXX="g++ -isystem <fmt 10>"`, usando os cabeçalhos que o `ir_suite.sh` baixa. Preexistente, fora desta entrega.
+
+#### 7.9.13 Parecer do diff sobre `4963cde` (E1-A, E1-B, E1-C) (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+Fidelidade a 7.9.11 conferida por leitura de `26b96e3..4963cde`:
+
+- **E1-A (verificado, `word_manager.h`):** os únicos pontos que ligam bit de `CPU` ou `Untracked` são `ChangeRegionState` com
+  `enable` e tipo `CPU`/`CachedCPU` e `FlushCachedWrites`; os dois sobem o `cpu_hint`. Com as duas faixas em zero o corpo de
+  `ForEachModifiedRange(CPU, clear)` não muda palavra, não emite faixa e não chama o rastreador. O recálculo cobre as `num_words`
+  palavras. `memory_tracker_base.h` não passa `Untracked` (7.9-D3 mantida como "pare se").
+- **E1-B (verificado, `usage_tracker.h`):** o argumento de 7.9-B3 fecha nos três casos (consulta que começa depois, em cima ou
+  antes da borda `a`); `Reset` zera `pages` e `full` pela mesma faixa suja; `SetFull` não tem shift indefinido.
+- **E1-C (verificado):** sem chave `wanted == uncapped`; as chaves estão em `kObservedNames` e em `env-switches.md` com destino.
+- **[D] 7.9-D5:** valor inválido das chaves lança `std::invalid_argument` no construtor do `BufferCache` e ninguém a pega
+  (`CreateGPU` só pega `runtime_error`, como o relato diz): o processo cai sem linha no log, contra `AGENTS.md` 5.1. Igual ao
+  precedente `EDEN_QUERY_SEGMENT_VALUES`. Alternativa: `LOG_CRITICAL` antes de lançar, nos dois; as chaves da E1-C morrem no A/B.
+- **[D] 7.9-D6 (hipótese de custo que a E1 não toca; não pede rodada nova):** o binding lido de ~270 MiB tem dois custos
+  proporcionais à **atividade** do jogo na faixa, não ao tamanho, e por isso fora de E1-A e E1-B:
+  1. *Rearme do rastreio.* `SynchronizeBuffer` limpa os bits de CPU da faixa e volta a rastrear as páginas (`ForEachModifiedRange`
+     → `UpdatePagesCachedBatch`); a escrita seguinte do jogo em cada uma cai no caminho lento (`HandleRasterizerWrite` →
+     `OnCPUWrite` sob `buffer_cache.mutex` → `WriteMemory`, que desrastreia), e o draw seguinte sobe a página inteira e rearma. Com
+     ~22 mil draws/s, toda página do heap escrita entre dois draws paga isso (verificado por leitura; volume não medido).
+  2. *Upload sempre em ordem.* `MarkUsage` marca a faixa inteira como usada a cada draw, então `CanReorderUpload` é falso para
+     qualquer upload nesse buffer até o `Reset` do quadro: cada página suja vira cópia em ordem, com
+     `RequestOutsideRenderPassOperationContext` e duas barreiras (verificado em `upload_reorder_flow.h`, `CanReorderUpload`, e
+     `vk_buffer_cache.cpp`, `CopyBuffer`).
+  As linhas que já existem respondem na rodada da tabela de 7.9.11, sem braço novo: "Guest CPU writes" (`written` contra `held`),
+  a permissão de reordenar (`reorder can/cannot`) e os caminhos de cópia, pai contra `dev` e contra `ssbo-r8`. Se `dev` ficar
+  fora do aceite com `ssbo-r8` dentro, é aqui que eu olharia antes de um perfil novo.
+- **[D] 7.9-D7:** `UsageTracker::Reset` ainda zera `pages` pela faixa suja inteira (~550 KiB por quadro com 270 MiB) e o laço
+  do miolo do `IsUsed` continua proporcional à consulta. Declarado em 7.9.11 e desprezível hoje; só anoto para não reaparecer
+  como surpresa num perfil.
+- **Fora do diff:** F5 (`buffer downloads queued` perto de 2⁶⁴). Sondei `Common::RangeSet::ForEachInRange` (2 milhões de operações
+  aleatórias): com tamanho maior que zero nunca devolve faixa invertida; com **tamanho zero** o `boost::icl` assere em debug e, em
+  release, devolve faixas de tamanho zero. Não explica F5 (segue aberto), mas consulta de tamanho zero é comportamento
+  indefinido da biblioteca: [D] para quem pegar o item F5.
+
+**Rodou:** só leitura do diff, mais a sonda do `RangeSet` (fora do repositório, `-O1`, com e sem `NDEBUG`). **Não rodou:** os
+harnesses e mutações da E1 (relatados em 7.9.12 e na linha de `26b96e3..4963cde` do `validation-log.md`, contagens conferidas
+no relato; código sem mudança desde então); `buffer_cache.h` não compila na nuvem; Windows e A/B pendentes.
 
 ### Pendências de localização
 
