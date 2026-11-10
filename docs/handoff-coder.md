@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.34 (último código: `3af9926`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.38 (último código: `d789fb1`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. 7.5-D2 passos 1 e 2 entregues (`7a2499b..f976522`, relato 7.5.33; `2261a3f..3af9926`, relato 7.5.34, `gpu-contract-inventory.md`); esperam a revisão do diff e o Windows, em três braços. S13b entregue (`33d4fc5..abe8179`, relato `native-shader-gaps.md` S13.16); espera a revisão do diff e o Windows. Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Próximo passo: nenhum item em curso. 7.5-D2 passo 1 entregue (`7a2499b..f976522`, relato 7.5.33, aprovado em 7.5.36) e passo 2 com as correções de 7.5-B7 a B10 entregues (`85b827e..d789fb1`, relato 7.5.38; o passo original em `2261a3f..3af9926`, 7.5.34), `gpu-contract-inventory.md`; esperam a revisão do delta e o Windows, em três braços. 7.5-B11 é item aberto do planejador, não tocado.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,7 +17,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.34 (último código: `3a
 
 ## 3. Aguardando validação
 
-- 7.5-D2 passo 2 (`2261a3f..3af9926`): build; Ocarina andando em três braços (antes, só o passo 1, os dois); `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE; FE na praça contra a âncora; imagem sem objeto sumindo ou piscando (`gpu-contract-inventory.md` 7.5.34).
+- 7.5-D2 passo 2 (`2261a3f..3af9926` e correções `85b827e..d789fb1`): build (`renderer_vulkan/query_value_copy.h` entrou no CMake); Ocarina andando em três braços (antes, só o passo 1, os dois), com o contador de pacotes por região que cruza; `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE; FE na praça contra a âncora; imagem sem objeto sumindo ou piscando (`gpu-contract-inventory.md` 7.5.34 e 7.5.38).
 - 7.5-D2 passo 1 (`7a2499b..f976522`): build; Ocarina andando (drenos por segundo, `PrepareCounter`, FPS) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.33).
 - Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
   chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0` no FE; Ocarina (`gpu-contract-inventory.md` 7.9.31).
@@ -27,7 +27,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.34 (último código: `3a
 
 ## 4. Passagens em aberto
 
-- Para o revisor: 7.5-D2 passo 2, `2261a3f..3af9926`, relato `gpu-contract-inventory.md` 7.5.34 · espera: revisão do diff contra 7.5.32 (conferir: `Presync` não sela com o anel cheio, a reavaliação depois do dreno, `ReportsToSync`, e que o adaptador não compilou na nuvem).
+- Para o revisor: 7.5-D2 passo 2, correções de 7.5-B7 a B10, `85b827e..d789fb1`, relato `gpu-contract-inventory.md` 7.5.38 · espera: revisão do delta contra 7.5.37, 7.5.40 e 7.5.42 (conferir: o invariante "cauda com report implica lugar livre" e a lista de caminhos de selo; a barreira por cópia em `query_value_copy.h` e que o `SyncValues` real a usa; a terceira mutação de B7, só pelas já existentes; o que o adaptador não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
   contra o desenho fechado 7.9.26.
