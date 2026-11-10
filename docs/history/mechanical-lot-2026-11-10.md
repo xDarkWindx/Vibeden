@@ -13,7 +13,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `entregue` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | mecânica | `desenho fechado` |
-| M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `desenho fechado` |
+| M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `entregue` |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
 `sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados quando o item toca `src/`; relato curto numa subseção
@@ -203,3 +203,18 @@ Deixas O5-D8 e O5-D9, fechadas em `ocarina-plan.md` O0.19.5. Dois commits: o do 
 - **Se uma mutação nova sobreviver:** não afrouxar; relatar com o caso que deveria pegá-la.
 - **Pare se:** a leitura de `PositionX` centroid for recusada antes de chegar ao emissor (`RescalingPass`, `VisitMark`):
   relatar o caminho, sem contornar.
+
+### M7.1 Relato: comentário do O5 e casos PositionX/PointSpriteT (codador, 2026-11-10; `b951a00..635ddfe`)
+
+- `9214cc6` (mecânico): os comentários de `EmitGetAttribute` e de `spirv_emit_context.h` agora dizem que o `FragCoord` não
+  tem localização centroid e que o glslang recusa `interpolateAt*` nos dois builtins. Nenhuma linha de código.
+- `635ddfe` (localizada): o caso de posição lê também `PositionX` (com centroid: `centroid_builtin_loads == 1`,
+  `centroid_position_w_loads == 1`, duas leituras de `FragCoord`; sem centroid, os dois contadores em 0). Mutações novas
+  em `mutants.py`: `ipa-position-x-counted-as-w` (cai no caso de posição) e `ipa-pointcoord-t-interpolated-again` (cai no
+  caso de `PointCoord`). Cada uma casou uma vez e caiu por asserção; controle 0 de 4.
+- Medido (eu, uma rodada): `native-interpolation-harness/run.sh`: 4 casos, 827 asserções, passou; `mutants.py` completo:
+  grupo do emissor SPIR-V com 8 aplicadas e derrubadas (eram 6), `spirv_emit_context.cpp` 1, GLSL 2; controle 0 de 4.
+  `msvc-check b951a00`: 3 verificados, 0 achados.
+- Não rodou: `SPIRV_VAL` (sem spirv-val no ambiente); nenhum jogo (teste e comentário). Ambiente: Sirit v1.0.5 clonado
+  em pasta de rascunho; `spirv.hpp` copiado do pacote `spirv-headers` para o `spvinc` do harness (o `ir_suite.sh` só baixa
+  o `spirv.hpp11`; fora do repositório).

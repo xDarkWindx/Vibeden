@@ -30,6 +30,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `49
 - Para o revisor (revisão agrupada do lote): M2, relato `history/mechanical-lot-2026-11-10.md` M2.1.
 - Para o revisor (revisão agrupada do lote): M3, relato `history/mechanical-lot-2026-11-10.md` M3.1.
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
+- Para o revisor (revisão agrupada do lote): M7, `b951a00..635ddfe`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
 
 ## 5. Decisões vigentes
 
