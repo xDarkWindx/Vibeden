@@ -8525,6 +8525,26 @@ TEST_CASE("A Phi of two handles keeps the forms of every input", "[native-shader
     REQUIRE(tracker.Forms().shift_product == 1);
 }
 
+TEST_CASE("A bare first-lane broadcast of a uniform handle is the handle", "[native-shader][buffer-texture-forms]") {
+    const bool uniform = GENERATE(false, true);
+    HandleBuilder h;
+    const IR::U32 index = uniform ? h.UniformIndex() : IR::U32{h.ir.GetReg(IR::Reg::R1)};
+    const IR::U32 loaded{h.ir.CompositeExtract(
+        h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(16U))), 0)};
+    const IR::U32 handle = h.Broadcast(loaded, h.FirstLane());
+    auto tracker = h.MakeTracker();
+    const auto source = tracker.Find(handle);
+    REQUIRE(source.has_value() == uniform);
+    if (!uniform) {
+        REQUIRE(tracker.Forms().refused_non_uniform == 1);
+        return;
+    }
+    // No Select around it: the broadcast alone is what is counted as the uniform wrapper.
+    REQUIRE((source->forms & Shader::Optimization::FormUniformWrapper) != 0);
+    REQUIRE(tracker.Forms().uniform_wrapper == 1);
+    REQUIRE(source->index.Resolve() == index.Resolve());
+}
+
 TEST_CASE("A select between two addresses of one array and field selects the record index", "[native-shader][buffer-texture-forms]") {
     namespace BT = Shader::Optimization::BufferTexture;
     // 0: constant arm first. 1: constant arm second. 2: two products of different strides. 3: other field in the second arm.
