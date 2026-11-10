@@ -1629,12 +1629,12 @@ Visual Studio tirado pelo usuário na mesma cena. A hipótese de S13.21 (S13b-D5
   `GraphicsPipeline::ConfigureImpl`: a lambda que decodifica a tabela (16,8%), `PushImageDescriptors` (6,2%),
   `CompactTextureTable::Build` (3,0%), mais `memcpy` e `memset`.
 - **Tempos do usuário:** música aos 2:23, primeiros quadros visíveis aos 2:46; memória de 5 para **15 GB**, onde
-  estabiliza. Logo é custo fixo e não vazamento: cada par (pipeline, descritor) guarda a sua cópia de uma tabela de
-  17 MB com os handles e as entradas (S13.21, item 4).
+  estabiliza. Logo é custo fixo e não vazamento: cada par (pipeline, descritor) guarda a sua cópia da tabela, com os
+  handles e as entradas de 180 mil elementos (S13.21, item 4).
 - **Causa (verificado no log e em `texture_pass.cpp`, `MakeInst`):** o número de elementos do descritor é
   `tamanho ÷ passo` do buffer que o programa indexa. No FE isso é uma lista de luzes de ~2,4 mil entradas. No Ocarina é
-  um buffer de **17,3 MB de registros de 96 bytes** (materiais ou instâncias), do qual cada draw usa **um** registro. O
-  caminho de tabela liga os 180 mil.
+  um buffer de **180.225 registros** (materiais ou instâncias), do qual cada draw usa **um** registro. O caminho de
+  tabela liga os 180 mil.
 - **O que isso derruba:** "ligar a tabela inteira" como modelo geral do S13b. Serve quando a tabela é pequena e o índice
   varia por pixel (FE); não serve quando a tabela é o buffer de materiais do jogo.
 - **O que o S13 já provou e resolve isto:** nas formas B e B2 (111 e 86 programas de 152) o índice depende **só de
@@ -1656,3 +1656,25 @@ Visual Studio tirado pelo usuário na mesma cena. A hipótese de S13.21 (S13b-D5
   (quantos dos 152 programas passam a ter descritor de um elemento). Com revisão antes de codar.
 - **O que derrubaria:** o índice das formas B e B2 mudar dentro do draw (a prova de uniformidade estaria errada); ou o
   registro lido na CPU divergir do que a GPU vê (buffer escrito por compute no mesmo quadro sem download).
+
+### S13.24 Conferência da S13.23 contra o log, e uma correção (planejador, 2026-11-10; mesma partida `20261110-182916`)
+
+O usuário pediu confirmação antes de o rascunho ir ao codador. Conferido no log e no código:
+
+- **Todos os programas desta partida são da forma B.** As 170 linhas `[BufferTexture] handles resolved` têm
+  `uniform-wrapper` e `shift-product` (937 usos no total); 133 têm também `address-select` (B2); **nenhuma** tem
+  `next-record` (a forma A não apareceu nesta cena) e **nenhuma** tem recusa por falta de prova. Ou seja: em todo
+  programa que desenhou aqui o índice é uniforme no draw, e a direção de S13.23 cobre todos.
+- **A tabela não muda entre os draws:** `bytes same as the last download 100%` em todos os relatórios da cena, sempre com
+  180.225 elementos. Ler o registro na CPU a cada draw é seguro nesta cena (o risco de S13.23, "registro escrito pela
+  GPU no mesmo quadro", não ocorreu aqui; o desenho ainda tem de tratá-lo).
+- **A conta das entradas fecha:** `reserve` vai de 540.694 a 540.708 nas 2.422 linhas de `Payload overflow`; três
+  descritores de 180.225 são 540.675, e sobram 19 a 33 entradas dos outros recursos do draw.
+- **A causa no código:** `texture_pass.cpp`, `MakeInst`, `addr.count = size / source->stride`, limitado só pelos máximos
+  do dispositivo.
+- **Correção ao que escrevi em S13.23 (retirado):** "17,3 MB de registros de 96 bytes". O passo de 96 é o da forma A, que
+  não aparece nesta partida; na forma B o produto é `índice << 5`, isto é, registros de **32 bytes**, e 180.225 deles
+  são ~5,5 MiB. O número de elementos, que é o que custa, está certo; o tamanho em bytes estava errado. O texto de
+  S13.23 foi acertado no mesmo commit.
+- **O que não foi conferido:** que o registro lido na CPU dá a mesma textura que o caminho de tabela escolhe (só a
+  implementação e a imagem dizem); o comportamento da forma A (54 programas do dump, nenhum nesta cena).
