@@ -98,6 +98,9 @@ struct Binding {
     u32 segment_offset{};
     u32 segment_size{};
     bool segment_written{};
+    /// Native storage bindings only (inventory 7.9.19), from the start of the binding; zero is the whole size.
+    u32 mark_size{}; ///< What a written binding marks as written by the GPU
+    u32 sync_size{}; ///< What is synchronized on every use; the rest once per frame
 };
 
 struct MultiRangeSegment {
@@ -496,6 +499,10 @@ private:
     void TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept;
 
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
+
+    /// Synchronizes a storage binding before a use: all of it, or for a native binding with a window that window
+    /// now and the rest once per frame (inventory 7.9.19).
+    void SynchronizeStorageBinding(Buffer& buffer, const Binding& binding);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);

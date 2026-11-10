@@ -39,7 +39,14 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
     // Experiment keys of inventory 7.9.11 (E1-C), read once here; an invalid value throws (std::invalid_argument).
     native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
-                                                             std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"));
+                                                             std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"),
+                                                             std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
+                                                             std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"));
+    // Always logged: the windows are on without any key (inventory 7.9.19), and a log must say what ran.
+    LOG_INFO(HW_GPU,
+             "[NativeStorage] windows behind a native pointer: marked as written by the GPU {} MiB, synchronized on "
+             "every use {} MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach",
+             native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
     if (native_storage_caps.read_bytes != 0 || native_storage_caps.written_bytes != 0) {
         LOG_INFO(HW_GPU,
                  "[NativeStorage] experiment ceilings: read {} MiB, written {} MiB (0 = none); native storage "
@@ -1282,13 +1289,15 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeBuffer(buffer, binding.device_addr, size);
+        SynchronizeStorageBinding(buffer, binding);
 
         const u32 offset = buffer.Offset(binding.device_addr);
         buffer.MarkUsage(offset, size);
 
         if (is_written) {
-            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+            // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size.
+            const u32 mark = binding.mark_size != 0 ? (std::min)(binding.mark_size, size) : size;
+            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, mark);
         }
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -1422,13 +1431,15 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeBuffer(buffer, binding.device_addr, size);
+        SynchronizeStorageBinding(buffer, binding);
 
         const u32 offset = buffer.Offset(binding.device_addr);
         buffer.MarkUsage(offset, size);
 
         if (is_written) {
-            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size, true);
+            // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size.
+            const u32 mark = binding.mark_size != 0 ? (std::min)(binding.mark_size, size) : size;
+            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, mark, true);
         }
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -2006,6 +2017,25 @@ void BufferCache<P>::TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
 }
 
 template <class P>
+void BufferCache<P>::SynchronizeStorageBinding(Buffer& buffer, const Binding& binding) {
+    const u32 size = binding.size;
+    const u32 now = binding.sync_size != 0 ? (std::min)(binding.sync_size, size) : size;
+    SynchronizeBuffer(buffer, binding.device_addr, now);
+    if (now == size) {
+        return;
+    }
+    // Inventory 7.9.19: what a native binding binds past its window is synchronized on its first use of each frame.
+    // Until then the shader reads CPU data there as of that synchronization: at most one frame late.
+    const u64 offset = buffer.Offset(binding.device_addr);
+    if (buffer.far_sync.Claim(frame_tick, offset + now, offset + size)) {
+        SynchronizeBuffer(buffer, binding.device_addr + now, size - now);
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
+        }
+    }
+}
+
+template <class P>
 bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size) {
 #ifdef __ANDROID__
     const bool use_optimized_vertex_buffers = Settings::values.use_optimized_vertex_buffers.GetValue();
@@ -2530,11 +2560,20 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
         BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
                        range.binding_size);
     }
+    // Inventory 7.9.19: the binding keeps its reach; the mark and the per-use synchronization cover a window.
+    const u64 prefix = is_written ? gpu_prefix : device_prefix;
+    const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.mark_window_bytes);
+    const u64 sync_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.sync_window_bytes);
+    if (is_written && VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);
+    }
     return Binding{
         .device_addr = *aligned_device_addr,
         .gpu_addr = aligned_gpu_addr,
         .size = static_cast<u32>(range.binding_size),
         .buffer_id = BufferId{},
+        .mark_size = static_cast<u32>(mark_size),
+        .sync_size = static_cast<u32>(sync_size),
     };
 }
 

@@ -276,6 +276,9 @@ struct Shared {
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
     /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
+    /// Inventory 7.9.19: bytes written native bindings mark (their window), and once-per-frame synchronizations
+    /// of what native bindings bind past their window.
+    std::atomic<u64> native_ssbo_marked_bytes{}, native_ssbo_far_syncs{};
     // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
     // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
     std::atomic<u64> sample_packets_report{}, sample_packets_pressure{}, sample_packets_banks{};

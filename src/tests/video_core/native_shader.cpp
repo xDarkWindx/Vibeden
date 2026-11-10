@@ -10343,6 +10343,98 @@ TEST_CASE("Native storage experiment ceilings parse strictly and cut only their 
     REQUIRE(CapNativeStorageSize(8 * MiB + 1, both, false) == 8 * MiB);
 }
 
+// Inventory 7.9.19: a native binding keeps its whole reach; what it marks as written and what it synchronizes on every
+// use is a window behind the pointer. The window is on without any key.
+TEST_CASE("Native storage windows cover the prefix and 8 MiB by default and never more than the binding", "[native-gpu][storage-ranges]") {
+    using VideoCommon::NativeStorageCaps;
+    using VideoCommon::NativeStorageWindow;
+    using VideoCommon::ParseNativeStorageWindowMiB;
+    using VideoCommon::ReadNativeStorageCaps;
+    constexpr u64 MiB = u64{1} << 20;
+    // Default: both windows are 8 MiB and no ceiling cuts the binding.
+    const NativeStorageCaps none = ReadNativeStorageCaps(nullptr, nullptr);
+    REQUIRE(none.mark_window_bytes == 8 * MiB);
+    REQUIRE(none.sync_window_bytes == 8 * MiB);
+    REQUIRE(none.read_bytes == 0);
+    REQUIRE(none.written_bytes == 0);
+    // Each key sets its own window; zero turns that window off; the ceilings are untouched.
+    // Zero is a value here, unlike in a ceiling key. Checked through a flag so that a refusal fails this assertion
+    // instead of escaping as an exception.
+    const bool accepts_zero = [] {
+        try {
+            return ParseNativeStorageWindowMiB("K", "0") == 0;
+        } catch (const std::invalid_argument&) {
+            return false;
+        }
+    }();
+    REQUIRE(accepts_zero);
+    const NativeStorageCaps mark_off = ReadNativeStorageCaps(nullptr, nullptr, "0", nullptr);
+    REQUIRE(mark_off.mark_window_bytes == 0);
+    REQUIRE(mark_off.sync_window_bytes == 8 * MiB);
+    const NativeStorageCaps sync_32 = ReadNativeStorageCaps(nullptr, nullptr, nullptr, "32");
+    REQUIRE(sync_32.mark_window_bytes == 8 * MiB);
+    REQUIRE(sync_32.sync_window_bytes == 32 * MiB);
+    REQUIRE(sync_32.read_bytes == 0);
+    REQUIRE(ParseNativeStorageWindowMiB("K", "0") == 0);
+    REQUIRE(ParseNativeStorageWindowMiB("K", "16") == 16 * MiB);
+    for (const char* invalid : {"", "00", "4096", "-1", "8M", "x"}) {
+        INFO("text '" << invalid << "'");
+        REQUIRE_THROWS_AS(ParseNativeStorageWindowMiB("K", invalid), std::invalid_argument);
+    }
+    try {
+        (void)ReadNativeStorageCaps(nullptr, nullptr, "8", "x");
+        FAIL("an invalid synchronization window was accepted");
+    } catch (const std::invalid_argument& error) {
+        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB") != std::string_view::npos);
+    }
+    try {
+        (void)ReadNativeStorageCaps(nullptr, nullptr, "x", "8");
+        FAIL("an invalid mark window was accepted");
+    } catch (const std::invalid_argument& error) {
+        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB") != std::string_view::npos);
+    }
+    // The Ocarina video program: 15.8 MiB bound from an aligned pointer; the window is the first 8 MiB.
+    constexpr u64 ocarina = u64{1080} * 15360;
+    REQUIRE(NativeStorageWindow(ocarina, 0, 8 * MiB) == 8 * MiB);
+    // An unaligned pointer: the prefix is part of the binding and of the window.
+    REQUIRE(NativeStorageWindow(34 * MiB + 48, 48, 8 * MiB) == 8 * MiB + 48);
+    // A reach shorter than the window: the window is the whole binding, never more.
+    REQUIRE(NativeStorageWindow(64 * 1024 + 48, 48, 8 * MiB) == 64 * 1024 + 48);
+    REQUIRE(NativeStorageWindow(8 * MiB, 0, 8 * MiB) == 8 * MiB);
+    REQUIRE(NativeStorageWindow(8 * MiB + 1, 0, 8 * MiB) == 8 * MiB);
+    // No window: the whole bound size, as in 7.9.2. An empty binding stays empty.
+    REQUIRE(NativeStorageWindow(270 * MiB, 48, 0) == 270 * MiB);
+    REQUIRE(NativeStorageWindow(0, 0, 8 * MiB) == 0);
+}
+
+TEST_CASE("Far synchronization record skips only bytes already synchronized whole in the same frame", "[native-gpu][storage-ranges]") {
+    VideoCommon::FarSyncRecord record;
+    // The first use of a frame synchronizes; the same range again in that frame does not.
+    REQUIRE(record.Claim(0, 100, 200));
+    REQUIRE_FALSE(record.Claim(0, 100, 200));
+    REQUIRE_FALSE(record.Claim(0, 120, 180));
+    // A range that sticks out is synchronized, and the union is then covered.
+    REQUIRE(record.Claim(0, 150, 300));
+    REQUIRE_FALSE(record.Claim(0, 100, 300));
+    REQUIRE(record.Claim(0, 50, 100)); // touches the covered range on the left
+    REQUIRE_FALSE(record.Claim(0, 50, 300));
+    // A disjoint range must never make the gap between the two count as covered.
+    REQUIRE(record.Claim(0, 1000, 1100));
+    REQUIRE(record.Claim(0, 400, 900));
+    // A new frame synchronizes again, whatever was covered before.
+    VideoCommon::FarSyncRecord frames;
+    REQUIRE(frames.Claim(7, 100, 200));
+    REQUIRE(frames.Claim(8, 100, 200));
+    REQUIRE_FALSE(frames.Claim(8, 100, 200));
+    REQUIRE(frames.Claim(7, 100, 200)); // any other tick is another frame
+    // Frame zero is a frame like the others, and an empty range has nothing to synchronize.
+    VideoCommon::FarSyncRecord first;
+    REQUIRE(first.Claim(0, 0, 4096));
+    REQUIRE_FALSE(first.Claim(0, 0, 4096));
+    REQUIRE_FALSE(first.Claim(1, 10, 10));
+    REQUIRE_FALSE(first.Claim(1, 20, 10));
+}
+
 TEST_CASE("Native storage ranges fit the host limit with prefix and page rounding in 64 bits", "[native-gpu][storage-ranges]") {
     using VideoCommon::FitNativeStorageRange;
     constexpr u64 limit = 0xffffffffULL, page = 0x1000;

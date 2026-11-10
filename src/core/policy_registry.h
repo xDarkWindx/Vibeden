@@ -107,7 +107,7 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return snapshot;
 }
 
-inline constexpr std::array<std::string_view, 16> kObservedNames{{
+inline constexpr std::array<std::string_view, 18> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
@@ -127,6 +127,9 @@ inline constexpr std::array<std::string_view, 16> kObservedNames{{
     // Experiment of docs/gpu-contract-inventory.md 7.9.11 (E1-C); to be deleted after its A/B.
     "EDEN_NATIVE_SSBO_READ_CAP_MIB",
     "EDEN_NATIVE_SSBO_WRITE_CAP_MIB",
+    // Windows of docs/gpu-contract-inventory.md 7.9.19: on by default, these keys change or turn them off.
+    "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB",
+    "EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB",
 }};
 using Observed = std::vector<std::pair<std::string, std::string>>;
 

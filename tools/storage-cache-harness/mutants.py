@@ -46,6 +46,12 @@ GROUPS=[
    'native-cap-off-gate-removed': ('if (wanted != uncapped && VideoCommon::BackStats::Enabled()) {', 'if (wanted != uncapped) {'),
    'native-side-counter-dropped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', '(void)is_written;'),
    'native-side-counter-swapped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', 'BackStats::Add(is_written ? BackStats::shared.native_ssbo_read_bindings : BackStats::shared.native_ssbo_written_bindings, 1);'),
+   # Inventory 7.9.19: the windows a native binding carries.
+   'native-mark-window-is-the-reach': ('.mark_size = static_cast<u32>(mark_size),', '.mark_size = static_cast<u32>(range.binding_size),'),
+   'native-sync-window-is-the-reach': ('.sync_size = static_cast<u32>(sync_size),', '.sync_size = static_cast<u32>(sync_size + (range.binding_size - sync_size)),'),
+   'native-window-without-prefix': ('const u64 prefix = is_written ? gpu_prefix : device_prefix;', 'const u64 prefix = 0 * (gpu_prefix + device_prefix);'),
+   'native-windows-swapped': ('const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.mark_window_bytes);', 'const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.sync_window_bytes);'),
+   'native-marked-bytes-count-reads': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);', 'if (VideoCommon::BackStats::Enabled()) {\n        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);'),
    'report-written-bindings-omitted': ('const u64 written_bindings = Take(shared.native_ssbo_written_bindings);', 'const u64 written_bindings = 0;'),
    'report-read-bindings-omitted': ('const u64 read_bindings = Take(shared.native_ssbo_read_bindings);', 'const u64 read_bindings = 0;'),
    'report-write-cuts-omitted': ('const u64 write_cap_cuts = Take(shared.native_ssbo_write_cap_cuts);', 'const u64 write_cap_cuts = 0;'),

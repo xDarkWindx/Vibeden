@@ -51,7 +51,7 @@ inline int gl_calls=0;
 inline void glDispatchComputeIndirect(GLintptr) { ++gl_calls; }
 inline void glDispatchCompute(u32,u32,u32) { ++gl_calls; }
 
-struct Binding { DAddr device_addr{}; GPUVAddr gpu_addr{}; u32 size{}; BufferId buffer_id{}; };
+struct Binding { DAddr device_addr{}; GPUVAddr gpu_addr{}; u32 size{}; BufferId buffer_id{}; u32 mark_size{}; u32 sync_size{}; };
 inline constexpr Binding NULL_BINDING{};
 struct FakeGpu {
     u64 DeviceContiguousSize(GPUVAddr,u64 request) const { return (std::min)(u64{6}<<30,request); }

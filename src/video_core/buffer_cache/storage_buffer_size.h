@@ -33,6 +33,9 @@ inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_po
 struct NativeStorageCaps {
     u64 read_bytes{};
     u64 written_bytes{};
+    /// Windows of inventory 7.9.19, in bytes behind the pointer; zero is "no window", the whole bound size as in 7.9.2.
+    u64 mark_window_bytes{8 * 1024 * 1024};
+    u64 sync_window_bytes{8 * 1024 * 1024};
 };
 
 /// The text of one key, in MiB: decimal digits only, 1 to 4095. Anything else throws, naming the key: an invalid option
@@ -53,8 +56,27 @@ inline u64 ParseNativeStorageCapMiB(std::string_view name, std::string_view text
 inline constexpr std::string_view NATIVE_STORAGE_READ_CAP_NAME = "EDEN_NATIVE_SSBO_READ_CAP_MIB";
 inline constexpr std::string_view NATIVE_STORAGE_WRITE_CAP_NAME = "EDEN_NATIVE_SSBO_WRITE_CAP_MIB";
 
-/// The two keys as the environment gives them; null is "not defined".
-inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char* written_text) {
+/// Inventory 7.9.19. A native binding plays three roles with what used to be one size: what the shader can address,
+/// what is marked as written by the GPU, and what is synchronized on every use. Only the first has to be the whole
+/// reach of 7.9.2 (the Ocarina video program writes 15.8 MiB behind its pointer); the other two cost per draw and per
+/// guest write on everything they cover, which is what took the FE from ~20 to ~11 FPS. So the binding stays wide and
+/// the other two cover a window behind the pointer: 8 MiB, what the parent of 7.9 bound. This is a declared mitigation
+/// (user, 2026-11-10), on by default: past the window a GPU write stays in the host buffer for later GPU uses but is
+/// not delivered to the guest CPU, and CPU data there reaches the shader with up to one frame of delay. The two keys
+/// below set each window in MiB (0 = no window, the exact behaviour of 7.9.2) for the A/B; their destination is an L4
+/// policy, or removal once the reach a program really uses is known (7.9.18).
+inline constexpr std::string_view NATIVE_STORAGE_MARK_WINDOW_NAME = "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB";
+inline constexpr std::string_view NATIVE_STORAGE_SYNC_WINDOW_NAME = "EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB";
+
+/// The text of a window key, in MiB: "0" (no window) or what a ceiling key accepts, 1 to 4095.
+inline u64 ParseNativeStorageWindowMiB(std::string_view name, std::string_view text) {
+    return text == "0" ? u64{0} : ParseNativeStorageCapMiB(name, text);
+}
+
+/// The keys as the environment gives them; null is "not defined" (no ceiling; the default window).
+inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char* written_text,
+                                               const char* mark_window_text = nullptr,
+                                               const char* sync_window_text = nullptr) {
     NativeStorageCaps caps;
     if (read_text != nullptr) {
         caps.read_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_READ_CAP_NAME, read_text);
@@ -62,8 +84,48 @@ inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char
     if (written_text != nullptr) {
         caps.written_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_WRITE_CAP_NAME, written_text);
     }
+    if (mark_window_text != nullptr) {
+        caps.mark_window_bytes = ParseNativeStorageWindowMiB(NATIVE_STORAGE_MARK_WINDOW_NAME, mark_window_text);
+    }
+    if (sync_window_text != nullptr) {
+        caps.sync_window_bytes = ParseNativeStorageWindowMiB(NATIVE_STORAGE_SYNC_WINDOW_NAME, sync_window_text);
+    }
     return caps;
 }
+
+/// Size, from the start of a native binding, of its window: the alignment prefix plus `window` bytes behind the
+/// pointer, never more than what is bound. A window of zero is the whole bound size.
+[[nodiscard]] constexpr u64 NativeStorageWindow(u64 binding_size, u64 prefix, u64 window) {
+    if (window == 0) {
+        return binding_size;
+    }
+    return (std::min)(binding_size, prefix + window);
+}
+
+/// The part of a buffer that already had its once-per-frame synchronization: the bytes native bindings bind past
+/// their window. Claim says whether [from, to) still has to be synchronized in frame `now`, and records that it was.
+/// It answers "no" only for bytes inside a range synchronized whole in this frame, so nothing is ever skipped: two
+/// ranges that overlap or touch become their union, and a disjoint one replaces the record (the old range may then be
+/// synchronized again in the same frame, which costs a clean walk and loses nothing).
+struct FarSyncRecord {
+    u64 tick{~u64{0}};
+    u64 begin{};
+    u64 end{};
+
+    [[nodiscard]] constexpr bool Claim(u64 now, u64 from, u64 to) {
+        if (from >= to) {
+            return false;
+        }
+        if (tick == now && from >= begin && to <= end) {
+            return false;
+        }
+        const bool joins = tick == now && from <= end && to >= begin;
+        begin = joins ? (std::min)(begin, from) : from;
+        end = joins ? (std::max)(end, to) : to;
+        tick = now;
+        return true;
+    }
+};
 
 /// What a native binding asks for under the ceiling of its side.
 inline u64 CapNativeStorageSize(u64 wanted, const NativeStorageCaps& caps, bool is_written) {

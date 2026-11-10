@@ -175,6 +175,51 @@ TEST_CASE("Native dispatch denominator counts recorded native Vulkan and GL comm
     if (!BS::Enabled()) REQUIRE(engine.checks==0); // off: gate only, no native-mode query
 }
 
+TEST_CASE("A native binding keeps its reach and carries the windows it marks and synchronizes", "[storage-cache]") {
+    // Inventory 7.9.19: the real NativeStorageBinding. The size bound is the whole reach; the mark and the per-use
+    // synchronization are windows behind the pointer, on by default.
+    namespace BS=VideoCommon::BackStats;
+    constexpr u64 MiB=u64{1}<<20;
+    const u64 on=BS::Enabled()?1:0;
+    const DAddr aligned=0x100000000ULL;
+    BufferCache<int> cache;
+    for (const bool written : {false,true}) {
+        const auto binding=cache.NativeStorageBinding(aligned,0,written,u64{34}<<20);
+        REQUIRE(binding.size==34*MiB);
+        REQUIRE(binding.mark_size==8*MiB);
+        REQUIRE(binding.sync_size==8*MiB);
+    }
+    // An unaligned pointer: the prefix is inside both windows.
+    {
+        const auto binding=cache.NativeStorageBinding(aligned+48,0,true,u64{34}<<20);
+        const u64 prefix=binding.size-34*MiB;
+        REQUIRE(prefix>0);
+        REQUIRE(binding.mark_size==prefix+8*MiB);
+        REQUIRE(binding.sync_size==prefix+8*MiB);
+    }
+    // A reach under the window: the windows are the whole binding.
+    {
+        const auto binding=cache.NativeStorageBinding(aligned,0,true,u64{1}<<20);
+        REQUIRE(binding.size==1*MiB);
+        REQUIRE(binding.mark_size==1*MiB);
+        REQUIRE(binding.sync_size==1*MiB);
+    }
+    // Only a written binding counts marked bytes, and it counts the window, not the reach.
+    BS::shared.native_ssbo_marked_bytes=0;
+    (void)cache.NativeStorageBinding(aligned,0,false,u64{34}<<20);
+    REQUIRE(BS::shared.native_ssbo_marked_bytes==0);
+    (void)cache.NativeStorageBinding(aligned,0,true,u64{34}<<20);
+    REQUIRE(BS::shared.native_ssbo_marked_bytes==on*8*MiB);
+    // The keys set each window on its own; zero is the whole bound size, as 7.9.2.
+    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps(nullptr,nullptr,"0","16");
+    {
+        const auto binding=cache.NativeStorageBinding(aligned,0,true,u64{34}<<20);
+        REQUIRE(binding.size==34*MiB);
+        REQUIRE(binding.mark_size==34*MiB);
+        REQUIRE(binding.sync_size==16*MiB);
+    }
+}
+
 TEST_CASE("Experiment ceilings cut the native request of their side and count the cut", "[storage-cache]") {
     // Inventory 7.9.11 (E1-C): the real NativeStorageBinding with the ceilings set as the constructor would.
     namespace BS=VideoCommon::BackStats;

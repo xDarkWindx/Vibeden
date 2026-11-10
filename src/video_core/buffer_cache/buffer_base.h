@@ -14,6 +14,7 @@
 #include "common/alignment.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/word_manager.h"
 
 namespace VideoCommon {
@@ -102,6 +103,10 @@ public:
     }
 
     DAddr cpu_addr_cached = 0;
+
+    /// Bytes of native storage bindings past their window that were already synchronized in the current frame
+    /// (inventory 7.9.19). Written and read only by the thread that owns the cache, under its lock.
+    FarSyncRecord far_sync;
 
     /// Returns the offset relative to the given CPU address
     /// @pre IsInBounds returns true

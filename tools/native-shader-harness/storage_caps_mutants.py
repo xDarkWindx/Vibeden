@@ -30,6 +30,18 @@ MUTATIONS = {
     'parse-accepts-empty': ('bool valid = !text.empty() && text.size() <= 4;', 'bool valid = text.size() <= 4; if (text.empty()) return 0;'),
     'parse-unit-dropped': ('return value << 20;', 'return value;'),
     'read-key-fills-written': ('caps.read_bytes = ParseNativeStorageCapMiB(', 'caps.written_bytes = ParseNativeStorageCapMiB('),
+    # Windows of 7.9.19.
+    'window-forgets-the-prefix': ('return (std::min)(binding_size, prefix + window);', 'return (std::min)(binding_size, window);'),
+    'window-exceeds-the-binding': ('return (std::min)(binding_size, prefix + window);', 'return prefix + window;'),
+    'window-zero-is-empty': ('    if (window == 0) {\n        return binding_size;', '    if (window == 0) {\n        return 0;'),
+    'mark-window-off-by-default': ('u64 mark_window_bytes{8 * 1024 * 1024};', 'u64 mark_window_bytes{};'),
+    'sync-window-off-by-default': ('u64 sync_window_bytes{8 * 1024 * 1024};', 'u64 sync_window_bytes{};'),
+    'window-keys-swapped': ('caps.mark_window_bytes = ParseNativeStorageWindowMiB(', 'caps.sync_window_bytes = ParseNativeStorageWindowMiB('),
+    'window-zero-refused': ('return text == "0" ? u64{0} : ParseNativeStorageCapMiB(name, text);', 'return ParseNativeStorageCapMiB(name, text);'),
+    'far-sync-on-every-use': ('        if (tick == now && from >= begin && to <= end) {\n            return false;', '        if (false) {\n            return false;'),
+    'far-sync-forgets-the-frame': ('        if (tick == now && from >= begin && to <= end) {', '        if (from >= begin && to <= end) {'),
+    'far-sync-covers-the-gap': ('const bool joins = tick == now && from <= end && to >= begin;', 'const bool joins = tick == now;'),
+    'far-sync-empty-range-claimed': ('        if (from >= to) {\n            return false;', '        if (from > to) {\n            return false;'),
 }
 
 if __name__ == '__main__':

@@ -11,7 +11,8 @@ mostra o valor cru, sem interpretar, só das dezesseis chaves de `kObservedNames
 `EDEN_INLINE_DEFER`, `EDEN_NX2_RESETFIX`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW`, `EDEN_NO_HEAP_REUSE`, `EDEN_TEXTURE_TABLE_STATS`,
 `EDEN_NX2_AV1_DECODER`, `EDEN_QUERY_SEGMENT_VALUES` (as duas também logam a própria configuração efetiva quando o caminho roda),
 `EDEN_NATIVE_SSBO_READ_CAP_MIB`, `EDEN_NATIVE_SSBO_WRITE_CAP_MIB` (com alguma definida, o cache de buffers loga
-`[NativeStorage] experiment ceilings`) e a removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
+`[NativeStorage] experiment ceilings`), `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB`, `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB` (o cache de buffers
+loga sempre `[NativeStorage] windows`, com ou sem as chaves) e a removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
 `EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil.
 
 ### Políticas (L4, onda 1)
@@ -44,6 +45,7 @@ mostra o valor cru, sem interpretar, só das dezesseis chaves de `kObservedNames
 | --- | --- |
 | `EDEN_INLINE_DEFER=1/2` | Desligado; não ganhou no saldo (`back-thread-split-plan.md` 3.20). Um upload inline sem dados da GPU na região adia para o próximo `FlushCaching` a invalidação dos caches de buffer e shader (`1`, seguro) ou também a de texturas (`2`, como no PokeDinner, com risco documentado). Destino a decidir. |
 | `EDEN_NATIVE_SSBO_READ_CAP_MIB=N`, `EDEN_NATIVE_SSBO_WRITE_CAP_MIB=N` | Medida da E1 (`gpu-contract-inventory.md` 7.9.11, E1-C). Inteiro de 1 a 4095 (MiB), lidas uma vez na construção do `BufferCache`; valor inválido lança `std::invalid_argument` na criação do renderizador. Limitam o que um binding de storage nativo pede, do lado lido ou do escrito. **Interferência:** com teto o binding volta a ser cortado como antes do 7.9.2 (o defeito do Ocarina) e o corte não sai como `native storage range clipped`; só para medir no FE. Com `EDEN_BACK_THREAD_STATS`, a linha `Native storage bindings` conta os cortes por lado. Sem as chaves, nenhum caminho muda. **Destino:** apagar depois do A/B do 7.9.11. |
+| `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=N`, `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=N` | Janelas do binding de storage por ponteiro nativo (`gpu-contract-inventory.md` 7.9.19 e 7.9.21). **Padrão sem chave: 8 MiB nas duas**, mitigação declarada (usuário, 2026-11-10): o binding continua ligado até o alcance do 7.9.2, mas só a janela a partir do ponteiro é marcada como escrita pela GPU (`MARK`) e sincronizada a cada uso (`SYNC`; o resto, uma vez por quadro). `N` de 1 a 4095 muda a janela; **`0` desliga** e volta ao 7.9.2 exato (é o braço do A/B). Valor inválido lança `std::invalid_argument` na criação do renderizador. **O que a janela relaxa:** além dela, a gravação da GPU fica no buffer do host e não chega à CPU do jogo, e o dado da CPU chega ao shader com até um quadro de atraso. Com `EDEN_BACK_THREAD_STATS`, a linha `Native storage windows`. **Destino:** virar política da L4, ou sair quando o alcance provado ou observado do programa entrar (7.9.18). |
 
 ### Diagnóstico (desligado por padrão)
 
