@@ -531,12 +531,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
-    LOG_INFO(Render_Vulkan, "[BufferTexture] handles {}, null descriptor {} (array and depth-compare forms {})",
+    LOG_INFO(Render_Vulkan, "[BufferTexture] handles {}, null descriptor {} (array and depth-compare forms {}); a table "
+             "whose record index is not the same for the whole draw is refused above {} elements (one-record handles have no cap)",
              host_info.support_buffer_texture_handles ? "supported" : "unsupported",
              host_info.support_null_descriptor ? "present" : "absent",
              // Both are needed: a device with the null descriptor and no handle support accepts neither.
              host_info.support_buffer_texture_handles && host_info.support_null_descriptor ? "accepted"
-                                                                                           : "refused");
+                                                                                           : "refused",
+             host_info.max_buffer_texture_elements);
 
     if (device.GetMaxVertexInputAttributes() < Maxwell::NumVertexAttributes) {
         LOG_WARNING(Render_Vulkan, "maxVertexInputAttributes is too low: {} < {}",

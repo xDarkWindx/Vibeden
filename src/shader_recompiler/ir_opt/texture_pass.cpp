@@ -11,6 +11,8 @@
 #include <tuple>
 #include <limits>
 #include <boost/container/small_vector.hpp>
+#include <fmt/format.h>
+#include <string>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -537,7 +539,7 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     };
 }
 
-TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info, u32& buffer_references, BufferTexture::Tracker& buffer_tracker) {
+TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, IR::Inst& inst, const HostTranslateInfo& host_info, u32& buffer_references, u32& single_records, BufferTexture::Tracker& buffer_tracker) {
     ConstBufferAddr addr{};
     if (IsBindless(inst)) {
         if (const auto source = buffer_tracker.FindForUse(inst.Arg(0), block)) {
@@ -572,16 +574,58 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             }
             if (source->cbuf_index >= Info::MAX_CBUFS || source->cbuf_offset > 0xfff0)
                 throw NotImplementedException("Buffer-backed texture root descriptor bounds");
-            const u32 size = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 8);
-            if (!size || ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 12) ||
-                size % source->stride || size / source->stride > host_info.max_per_stage_descriptor_sampled_images ||
-                size / source->stride > host_info.max_descriptor_set_sampled_images ||
-                size / source->stride > host_info.max_descriptor_set_samplers)
-                throw NotImplementedException("Buffer-backed texture array bounds or descriptor limits");
             addr.index = source->cbuf_index;
             addr.offset = source->cbuf_offset;
+            // S13c (native-shader-gaps.md S13.28): when the record index is made of constants and constant buffer words
+            // it is the same for the whole draw, so the descriptor is one element and the pipeline reads the one record
+            // the draw uses. The decision is by use, by UniformExpression of the index (the form mark of the Tracker is not
+            // the proof) and by the size of its program; whatever else is a table, under a cap.
+            u32 uniform_budget = 4096;
+            std::vector<u32> index_code;
+            u32 index_nodes = 0;
+            if (BufferTexture::UniformExpression(source->index, uniform_budget) &&
+                BufferTexture::BuildIndexProgram(source->index, index_code, index_nodes)) {
+                auto& programs = program.info.index_programs;
+                auto it = std::ranges::find(programs, index_code);
+                if (it == programs.end()) it = programs.insert(programs.end(), std::move(index_code));
+                addr.index_program = static_cast<u32>(it - programs.begin());
+                addr.count = 1;
+                // The size of the table is read at the draw, and is not part of what names the descriptor.
+                addr.buffer_source = {source->offset, source->stride, 0, true, query};
+                addr.buffer_source.exclusions = buffer_tracker.Exclusions(*source, block,
+                    [&](u32 bank, u32 offset) -> std::optional<u32> { return ReadCbufCached(env, bank, offset); });
+                ++buffer_references;
+                ++single_records;
+                return TextureInst{addr, &inst, block};
+            }
+            const u32 size = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 8);
+            const u32 size_high = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 12);
+            const u32 elements = source->stride ? size / source->stride : 0;
+            const char* refusal = nullptr;
+            u32 limit = 0;
+            if (!size) refusal = "the size word is zero";
+            else if (size_high) refusal = "the size does not fit in 32 bits";
+            else if (!source->stride || size % source->stride) refusal = "the size is not a multiple of the stride";
+            else if (elements > host_info.max_buffer_texture_elements) {
+                refusal = "above the cap of table elements";
+                limit = host_info.max_buffer_texture_elements;
+            } else if (elements > host_info.max_per_stage_descriptor_sampled_images) {
+                refusal = "above the per-stage sampled image limit";
+                limit = host_info.max_per_stage_descriptor_sampled_images;
+            } else if (elements > host_info.max_descriptor_set_sampled_images) {
+                refusal = "above the descriptor set sampled image limit";
+                limit = host_info.max_descriptor_set_sampled_images;
+            } else if (elements > host_info.max_descriptor_set_samplers) {
+                refusal = "above the descriptor set sampler limit";
+                limit = host_info.max_descriptor_set_samplers;
+            }
+            if (refusal) {
+                throw NotImplementedException("Buffer-backed texture array bounds or descriptor limits: table size {} bytes, stride {}, {} elements ({}{}); the record index is not the same for the whole draw",
+                                              size, source->stride, elements, refusal,
+                                              limit ? fmt::format(", limit {}", limit) : std::string{});
+            }
             addr.dynamic_offset = source->index;
-            addr.count = size / source->stride;
+            addr.count = elements;
             addr.buffer_source = {source->offset, source->stride, size, true, query};
             addr.buffer_source.exclusions = buffer_tracker.Exclusions(*source, block,
                 [&](u32 bank, u32 offset) -> std::optional<u32> { return ReadCbufCached(env, bank, offset); });
@@ -700,7 +744,7 @@ public:
                    desc.secondary_cbuf_offset == existing.secondary_cbuf_offset &&
                    desc.secondary_shift_left == existing.secondary_shift_left &&
                    desc.count == existing.count && desc.size_shift == existing.size_shift &&
-                   source == existing_source;
+                   desc.index_program == existing.index_program && source == existing_source;
         })};
         // A shared descriptor may exclude only records excluded by every use.
         for (auto& exclusion : texture_descriptors[index].buffer_source.exclusions) {
@@ -809,16 +853,18 @@ void PatchTexelFetch(IR::Block& block, IR::Inst& inst, TexturePixelFormat pixel_
 }
 
 /// S13.2: the forms of buffer-backed handles that acted in this program, once per program and only when one did.
-void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, const char* outcome) {
+void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, u32 buffer_references, u32 single_records,
+                              const char* outcome) {
     const auto& forms = tracker.Forms();
-    if (!forms.Any()) {
+    if (!forms.Any() && !buffer_references) {
         return;
     }
     LOG_INFO(Shader,
              "[BufferTexture] {}: handle uses resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
-             "address-select {}; uniform wrappers refused for lack of a proof {}",
+             "address-select {}; uniform wrappers refused for lack of a proof {}; {} of {} uses are one record read for "
+             "each draw (S13c), the rest tables",
              outcome, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
-             forms.refused_non_uniform);
+             forms.refused_non_uniform, single_records, buffer_references);
 }
 } // Anonymous namespace
 
@@ -829,6 +875,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     env.track_cache.clear();
     TextureInstVector to_replace;
     u32 buffer_references{};
+    u32 single_records{};
     BufferTexture::Tracker buffer_tracker{program};
     for (IR::Block* const block : program.post_order_blocks) {
         env.track_cache.clear();
@@ -837,14 +884,14 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 continue;
             }
             try {
-                to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, buffer_tracker));
+                to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, single_records, buffer_tracker));
             } catch (...) {
-                ReportBufferTextureForms(buffer_tracker, "program refused");
+                ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "program refused");
                 throw;
             }
         }
     }
-    ReportBufferTextureForms(buffer_tracker, "handles resolved");
+    ReportBufferTextureForms(buffer_tracker, buffer_references, single_records, "handles resolved");
     // Sort instructions to visit textures by constant buffer index, then by offset
     std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;
@@ -995,6 +1042,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     .count = count,
                     .size_shift = size_shift,
                     .buffer_source = cbuf.buffer_source,
+                    .index_program = cbuf.index_program,
                 });
                 flags.is_integer.Assign(is_integer ? 1 : 0);
             }
@@ -1048,8 +1096,17 @@ void JoinTextureInfo(Info& base, Info& source) {
     for (auto& desc : source.image_buffer_descriptors) {
         descriptors.Add(desc);
     }
-    for (auto& desc : source.texture_descriptors) {
-        descriptors.Add(desc);
+    for (const auto& desc : source.texture_descriptors) {
+        // The index program of a one-element buffer-backed descriptor is numbered in its own Info: it goes into the base
+        // (once, whatever its number there) and the copy of the descriptor names it by the base's number (S13.28).
+        TextureDescriptor joined = desc;
+        if (desc.index_program != ~0U) {
+            const auto& code = source.index_programs.at(desc.index_program);
+            auto it = std::ranges::find(base.index_programs, code);
+            if (it == base.index_programs.end()) it = base.index_programs.insert(base.index_programs.end(), code);
+            joined.index_program = static_cast<u32>(it - base.index_programs.begin());
+        }
+        descriptors.Add(joined);
     }
     for (auto& desc : source.image_descriptors) {
         descriptors.Add(desc);

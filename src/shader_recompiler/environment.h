@@ -69,6 +69,7 @@ struct ConstBufferAddr {
     u32 count;
     bool has_secondary;
     BufferTextureSource buffer_source{};
+    u32 index_program{~0U}; ///< see TextureDescriptor::index_program
 };
 
 class Environment {

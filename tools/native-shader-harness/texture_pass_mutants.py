@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check of what TexturePass decides for a buffer-backed texture handle (docs/native-shader-gaps.md S13.28): one
+record read for each draw when the index is uniform, the cap and the message of a table, the identity of the descriptor and
+the renumbering of the index programs when two vertex programs are joined. texture_pass.cpp is mutated on a copy (the
+directory of a mutant comes before src/ on the include path, as for buffer_texture_mutants.py) and the
+[buffer-texture-index] cases of native_shader.cpp run against it, one case at a time.
+
+Usage: python3 texture_pass_mutants.py [mutation-name...]   (builds the IR objects through ir_suite.sh first)"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+import header_mutants  # noqa: E402
+IR = Path(os.environ.get('NATIVE_IR_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-ir'))
+OUT = Path(os.environ.get('NATIVE_TEXTURE_PASS_MUTANTS_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-texture-pass-mutants'))
+FILE_REL = 'shader_recompiler/ir_opt/texture_pass.cpp'
+PASS_OBJECT = 'src_shader_recompiler_ir_opt_texture_pass.cpp.o'
+SPEC = '[buffer-texture-index]'
+
+# Each pattern must occur exactly once in the file.
+MUTATIONS = {
+    'one-record-never': ('            if (BufferTexture::UniformExpression(source->index, uniform_budget) &&', '            if (false && BufferTexture::UniformExpression(source->index, uniform_budget) &&'),
+    'one-record-count-two': ('                addr.count = 1;\n                // The size of the table', '                addr.count = 2;\n                // The size of the table'),
+    'one-record-size-in-identity': ('addr.buffer_source = {source->offset, source->stride, 0, true, query};', 'addr.buffer_source = {source->offset, source->stride, 1, true, query};'),
+    'one-record-program-not-shared': ('                auto it = std::ranges::find(programs, index_code);\n                if (it == programs.end()) it = programs.insert(programs.end(), std::move(index_code));',
+                                      '                auto it = programs.insert(programs.end(), std::move(index_code));'),
+    'one-record-program-never-added': ('if (it == programs.end()) it = programs.insert(programs.end(), std::move(index_code));', 'if (it == programs.end()) it = programs.begin();'),
+    'identity-ignores-the-program': ('desc.index_program == existing.index_program && source == existing_source;', 'source == existing_source;'),
+    'descriptor-drops-the-program': ('.index_program = cbuf.index_program,', '.index_program = ~0U,'),
+    'cap-ignored': ('            else if (elements > host_info.max_buffer_texture_elements) {', '            else if (false) {'),
+    'cap-one-too-many': ('            else if (elements > host_info.max_buffer_texture_elements) {', '            else if (elements > host_info.max_buffer_texture_elements + 1) {'),
+    'cap-one-too-few': ('            else if (elements > host_info.max_buffer_texture_elements) {', '            else if (elements >= host_info.max_buffer_texture_elements) {'),
+    'refusal-without-the-limit': ('limit ? fmt::format(", limit {}", limit) : std::string{});', 'std::string{});'),
+    'refusal-without-the-condition': ('size, source->stride, elements, refusal,', 'size, source->stride, elements, "",'),
+    'size-word-not-checked': ('            if (!size) refusal = "the size word is zero";\n            else if (size_high)', '            if (false) refusal = "the size word is zero";\n            else if (size_high)'),
+    'join-not-renumbered': ('joined.index_program = static_cast<u32>(it - base.index_programs.begin());', 'joined.index_program = desc.index_program;'),
+    'join-program-never-added': ('if (it == base.index_programs.end()) it = base.index_programs.insert(base.index_programs.end(), code);', 'if (it == base.index_programs.end()) it = base.index_programs.begin();'),
+    'join-unknown-program-guessed': ('const auto& code = source.index_programs.at(desc.index_program);', 'const auto& code = [&]() -> const std::vector<u32>& { static const std::vector<u32> none; return desc.index_program < source.index_programs.size() ? source.index_programs[desc.index_program] : none; }();'),
+}
+
+if __name__ == '__main__':
+    build = subprocess.run(['sh', str(HERE / 'ir_suite.sh')], env={**os.environ, 'NATIVE_IR_BUILD_ONLY': '1'})
+    if build.returncode:
+        print('EXECUTOR ERROR: the IR objects do not build; no mutation result is valid', file=sys.stderr)
+        raise SystemExit(2)
+    objects = sorted(str(p) for p in (IR / 'obj').glob('*.o'))
+    without_pass = [o for o in objects if Path(o).name != PASS_OBJECT]
+    if not objects or len(without_pass) != len(objects) - 1:
+        print('EXECUTOR ERROR: the IR objects or the object of TexturePass are not where expected', file=sys.stderr)
+        raise SystemExit(2)
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS)
+    if unknown:
+        print('unknown mutation: ' + ', '.join(sorted(unknown)), file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(header_mutants.main(
+        ROOT, ROOT / 'src' / FILE_REL, FILE_REL, ROOT / 'src/tests/video_core/native_shader.cpp', SPEC, MUTATIONS, OUT,
+        'texture pass mutants', argv, warnings=['-w', '-DFMT_HEADER_ONLY'],
+        extra_includes=[IR / 'fmtinc', IR / 'spvinc'], compile_args=['-O0', '-g0'],
+        link_args=[str(HERE / 'texture_pass_unit.cpp'), *without_pass, '-Wl,--unresolved-symbols=ignore-all']))

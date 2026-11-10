@@ -41,6 +41,10 @@ struct HostTranslateInfo {
                                         ///< control flow
     bool single_lane_geometry_subgroups{};
     bool support_buffer_texture_handles{};
+    /// The most elements a buffer-backed texture table may have when its record index is not the same for the whole
+    /// draw (docs/native-shader-gaps.md S13.28); a bigger one is refused and counted. The Fortune's Weave tables have
+    /// about 2.4 thousand, the Ocarina one 180 thousand.
+    u32 max_buffer_texture_elements{16384};
     /// The host binds a typed null view (Vulkan nullDescriptor). Buffer-backed array and depth-compare sampling need it
     /// (docs/native-shader-gaps.md S13.11): a table slot whose view cannot serve the form binds that null view.
     bool support_null_descriptor{};

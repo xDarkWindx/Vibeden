@@ -3612,23 +3612,38 @@ TEST_CASE("Buffer-backed texture arrays retain record indices and root descripto
     if (failure == 2) env.high = 1;
     if (failure == 3) host.max_per_stage_descriptor_sampled_images = 255;
     if (failure == 4) host.support_buffer_texture_handles = false;
-    if (failure) {
+    // S13c: a constant index is the same for the whole draw, so it is one record read at each draw and the size of the
+    // table (read here as a failing word, a size that is not a multiple, a limit) is not looked at.
+    const bool refused = failure == 4 || (!constant_index && failure != 0);
+    if (refused) {
         REQUIRE_THROWS_AS(Shader::Optimization::TexturePass(env, program, host), Shader::NotImplementedException);
     } else {
         REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, program, host));
         REQUIRE(program.info.texture_descriptors.size() == 1);
         const auto& desc = program.info.texture_descriptors.front();
-        REQUIRE(desc.count == 256);
         REQUIRE(desc.cbuf_index == 0);
         REQUIRE(desc.cbuf_offset == 0x510);
         REQUIRE(desc.buffer_source.enabled);
         REQUIRE(desc.buffer_source.offset == 152);
         REQUIRE(desc.buffer_source.stride == 160);
-        REQUIRE(desc.buffer_source.size == 40960);
         REQUIRE(desc.buffer_source.width_query == query);
-        for (const auto& inst : block.Instructions()) {
-            if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod || inst.GetOpcode() == IR::Opcode::ImageQueryDimensions)
-                REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+        if (constant_index) {
+            REQUIRE(desc.count == 1);
+            REQUIRE(desc.index_program == 0);
+            REQUIRE(program.info.index_programs.size() == 1);
+            REQUIRE(desc.buffer_source.size == 0);
+            for (const auto& inst : block.Instructions()) {
+                if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod || inst.GetOpcode() == IR::Opcode::ImageQueryDimensions)
+                    REQUIRE(inst.Arg(0).IsEmpty());
+            }
+        } else {
+            REQUIRE(desc.count == 256);
+            REQUIRE(desc.index_program == ~0U);
+            REQUIRE(desc.buffer_source.size == 40960);
+            for (const auto& inst : block.Instructions()) {
+                if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod || inst.GetOpcode() == IR::Opcode::ImageQueryDimensions)
+                    REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+            }
         }
     }
 }
@@ -9139,6 +9154,216 @@ TEST_CASE("An index program that is malformed or leaves no value evaluates to no
     }
     CHECK_FALSE(Shader::EvaluateIndexProgram(overflow, zero).has_value());                                         // overflow
     CHECK(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 41, op(IndexOp::Immediate), 1, op(IndexOp::Add)}, zero) == 42U);
+}
+
+// ---- S13c, the decision in TexturePass (docs/native-shader-gaps.md S13.28).
+
+namespace {
+struct OneRecordRun {
+    std::string refusal;
+    Shader::Info info;
+};
+// A fragment program that samples, once for each entry of `indexes`, the record that the expression names: the handle of
+// a table with 32-byte records and the field at byte 8, as the Ocarina programs read it. `table_size` is the size word
+// of the root; `configure` adjusts the host.
+OneRecordRun RunOneRecord(const std::vector<std::function<IR::U32(HandleBuilder&)>>& indexes, u32 table_size,
+                          const std::function<void(Shader::HostTranslateInfo&)>& configure = {}) {
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 size{};
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            if (offset == 0x518) return size;
+            REQUIRE(offset == 0x51c);
+            return 0;
+        }
+    } env;
+    env.size = table_size;
+    HandleBuilder h;
+    for (const auto& make_index : indexes) {
+        const IR::U32 index = make_index(h);
+        const IR::U32 handle{h.ir.CompositeExtract(
+            h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(8U))), 0)};
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(Shader::TextureType::Color2D);
+        h.ir.Reference(h.ir.ImageSampleExplicitLod(handle, h.ir.CompositeConstruct(h.ir.Imm32(0.0f), h.ir.Imm32(1.0f)),
+                                                    h.ir.Imm32(0.0f), {}, flags));
+    }
+    h.program.stage = Shader::Stage::Fragment;
+    h.program.blocks.push_back(&h.block);
+    h.program.post_order_blocks.push_back(&h.block);
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.support_buffer_texture_handles = true;
+    if (configure) configure(host);
+    OneRecordRun run;
+    try {
+        Shader::Optimization::TexturePass(env, h.program, host);
+    } catch (const Shader::NotImplementedException& error) {
+        run.refusal = error.what();
+        REQUIRE_FALSE(run.refusal.empty());
+    }
+    run.info = h.program.info;
+    return run;
+}
+IR::U32 UniformRecord(HandleBuilder& h) { return h.UniformIndex(); }
+IR::U32 OtherUniformRecord(HandleBuilder& h) {
+    return h.ir.IAdd(h.ir.BitwiseAnd(h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(140U)), h.ir.Imm32(0xffU)), h.ir.Imm32(3U));
+}
+IR::U32 VaryingRecord(HandleBuilder& h) { return h.ir.GetReg(IR::Reg::R1); }
+void BigHost(Shader::HostTranslateInfo& host) {
+    host.max_per_stage_descriptor_sampled_images = host.max_descriptor_set_sampled_images =
+        host.max_descriptor_set_samplers = host.max_per_stage_resources = 100000;
+}
+} // namespace
+
+TEST_CASE("A record index of constants and constant buffer words is one record read for each draw", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // 180.225 records of 32 bytes: the Ocarina table. The uniform use does not look at the size at all.
+    const auto run = RunOneRecord({UniformRecord}, 180225U * 32U);
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.info.texture_descriptors.size() == 1);
+    const auto& desc = run.info.texture_descriptors.front();
+    CHECK(desc.count == 1);
+    CHECK(desc.index_program == 0);
+    REQUIRE(run.info.index_programs.size() == 1);
+    CHECK_FALSE(run.info.index_programs.front().empty());
+    CHECK(desc.buffer_source.enabled);
+    CHECK(desc.buffer_source.size == 0);
+    CHECK(desc.buffer_source.stride == 32);
+    CHECK(desc.buffer_source.offset == 8);
+    CHECK(desc.cbuf_index == 0);
+    CHECK(desc.cbuf_offset == 0x510);
+}
+
+TEST_CASE("A record index that changes inside the draw stays a table", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto run = RunOneRecord({VaryingRecord}, 100U * 32U);
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.info.texture_descriptors.size() == 1);
+    const auto& desc = run.info.texture_descriptors.front();
+    CHECK(desc.count == 100);
+    CHECK(desc.index_program == ~0U);
+    CHECK(desc.buffer_source.size == 100U * 32U);
+    CHECK(run.info.index_programs.empty());
+}
+
+TEST_CASE("One record and a table in one program are two descriptors", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto run = RunOneRecord({UniformRecord, VaryingRecord}, 100U * 32U);
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.info.texture_descriptors.size() == 2);
+    u32 singles = 0, tables = 0;
+    for (const auto& desc : run.info.texture_descriptors) {
+        if (desc.index_program != ~0U) { ++singles; CHECK(desc.count == 1); }
+        else { ++tables; CHECK(desc.count == 100); }
+    }
+    CHECK(singles == 1);
+    CHECK(tables == 1);
+}
+
+TEST_CASE("Uses with the same record index share a descriptor and a program, other indexes do not", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto run = RunOneRecord({UniformRecord, UniformRecord, OtherUniformRecord, UniformRecord}, 100U * 32U);
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.index_programs.size() == 2);
+    REQUIRE(run.info.texture_descriptors.size() == 2);
+    CHECK(run.info.texture_descriptors[0].index_program != run.info.texture_descriptors[1].index_program);
+    for (const auto& desc : run.info.texture_descriptors) CHECK(desc.count == 1);
+}
+
+TEST_CASE("A table above the cap is refused with the numbers and a record read for each draw is not", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // 20.000 records: above the cap of 16.384.
+    auto run = RunOneRecord({VaryingRecord}, 20000U * 32U, BigHost);
+    REQUIRE_FALSE(run.refusal.empty());
+    INFO(run.refusal);
+    CHECK(run.refusal.find("array bounds or descriptor limits") != std::string::npos);
+    CHECK(run.refusal.find("20000 elements") != std::string::npos);
+    CHECK(run.refusal.find("stride 32") != std::string::npos);
+    CHECK(run.refusal.find("640000 bytes") != std::string::npos);
+    CHECK(run.refusal.find("cap of table elements") != std::string::npos);
+    CHECK(run.refusal.find("limit 16384") != std::string::npos);
+    // Exactly at the cap it is a table; one above it is not.
+    run = RunOneRecord({VaryingRecord}, 16384U * 32U, BigHost);
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 16384);
+    run = RunOneRecord({VaryingRecord}, 16385U * 32U, BigHost);
+    CHECK_FALSE(run.refusal.empty());
+    // The cap is the host's: a higher one takes the same table.
+    run = RunOneRecord({VaryingRecord}, 20000U * 32U, [](Shader::HostTranslateInfo& host) {
+        BigHost(host);
+        host.max_buffer_texture_elements = 20000;
+    });
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 20000);
+    // The same size with a uniform index is one record and passes.
+    run = RunOneRecord({UniformRecord}, 20000U * 32U, BigHost);
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 1);
+}
+
+TEST_CASE("A table refusal says which condition failed", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto says = [](u32 size, const std::function<void(Shader::HostTranslateInfo&)>& configure, const char* text) {
+        const auto run = RunOneRecord({VaryingRecord}, size, configure);
+        INFO(run.refusal);
+        CHECK(run.refusal.find(text) != std::string::npos);
+    };
+    says(0U, {}, "the size word is zero");
+    says(32U * 10U + 4U, {}, "not a multiple of the stride");
+    says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_per_stage_descriptor_sampled_images = 1000; }, "per-stage sampled image limit");
+    says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_descriptor_set_sampled_images = 1000; }, "descriptor set sampled image limit");
+    says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_descriptor_set_samplers = 1000; }, "descriptor set sampler limit");
+}
+
+TEST_CASE("A record index with too many nodes falls to the table", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto chain = [](u32 words) {
+        return [words](HandleBuilder& h) {
+            IR::U32 sum = h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(136U));
+            for (u32 i = 1; i < words; ++i) sum = h.ir.IAdd(sum, h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(136U + 4 * (i % 3))));
+            return sum;
+        };
+    };
+    auto run = RunOneRecord({chain(32)}, 100U * 32U); // 32 reads and 31 sums: 63 nodes
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 1);
+    run = RunOneRecord({chain(33)}, 100U * 32U); // 65 nodes: a table, of the size of the root
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 100);
+    CHECK(run.info.index_programs.empty());
+}
+
+TEST_CASE("Joining the texture info of two vertex programs renumbers the index programs", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    using Shader::IndexOp;
+    const auto program = [](u32 value) { return std::vector<u32>{static_cast<u32>(IndexOp::Immediate), value}; };
+    const auto descriptor = [](u32 index_program, u32 cbuf_offset) {
+        Shader::TextureDescriptor desc{};
+        desc.type = Shader::TextureType::Color2D;
+        desc.cbuf_index = 0;
+        desc.cbuf_offset = cbuf_offset;
+        desc.count = 1;
+        desc.buffer_source = {8, 32, 0, true, false};
+        desc.index_program = index_program;
+        return desc;
+    };
+    Shader::Info base, source;
+    base.index_programs = {program(1), program(2)};
+    base.texture_descriptors.push_back(descriptor(1, 0x510));            // names program(2)
+    source.index_programs = {program(7), program(2), program(1)};
+    source.texture_descriptors.push_back(descriptor(0, 0x510));          // program(7): new
+    source.texture_descriptors.push_back(descriptor(1, 0x510));          // program(2): the base's descriptor
+    source.texture_descriptors.push_back(descriptor(2, 0x520));          // program(1): another root, new descriptor
+    Shader::Optimization::JoinTextureInfo(base, source);
+    // The programs: the base's two, and only program(7) is new.
+    REQUIRE(base.index_programs.size() == 3);
+    CHECK(base.index_programs[2] == program(7));
+    // Each descriptor names the program it was built with, by the base's numbering.
+    REQUIRE(base.texture_descriptors.size() == 3);
+    for (const auto& desc : base.texture_descriptors) {
+        REQUIRE(desc.index_program < base.index_programs.size());
+    }
+    CHECK(base.index_programs[base.texture_descriptors[0].index_program] == program(2));
+    CHECK(base.index_programs[base.texture_descriptors[1].index_program] == program(7));
+    CHECK(base.index_programs[base.texture_descriptors[2].index_program] == program(1));
+    // A descriptor that names no program of its source is refused, not guessed.
+    Shader::Info broken;
+    broken.texture_descriptors.push_back(descriptor(5, 0x540));
+    CHECK_THROWS(Shader::Optimization::JoinTextureInfo(base, broken));
 }
 
 // ---- S13c, the record read for each draw (video_core/texture_cache/buffer_texture_record.h, S13.28 item 5).
