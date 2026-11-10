@@ -10,7 +10,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `entregue` |
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `entregue` |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `entregue` |
-| M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
+| M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `entregue` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | mecânica | `desenho fechado` |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `desenho fechado` |
@@ -124,6 +124,25 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
   pegá-la; isso vira pedido novo.
 - **Verificação:** o runner completo do S10 com a contagem de mutações por família e o controle 0, no relato.
 - **Pare se:** o empacotamento não existir mais em forma nenhuma (a família mudou de mecanismo).
+
+### M4.1 Relato: âncora do `gather-half-order-swapped` (codador, 2026-11-10; `b951a00..e1f1c97`)
+
+- **Feito:** a linha de empacotamento do gather em `lower_to_maxwell.h` hoje é
+  `pack(static_cast<u32>(dest), 250, count > 1 ? 251U : 255U);` (o `dest` ganhou o `static_cast`). Âncora e troca de
+  `tools/native-shader-harness/s10_families_mutants.py` reescritas para ela; a troca continua a mesma mutação (as duas
+  metades invertidas). Só a mutação mudou; nenhum teste nem o header.
+- **Resultado:** a mutação casa **uma** vez e cai por **asserção** em 1 de 4 casos do grupo (`Native gather with per-pixel
+  offsets and half results packs pairs in the destinations`); controle sem mutação 0 de 4; 10 controles do executor
+  classificados certo. Não sobreviveu.
+- **Runner completo do S10** (`python3 -I tools/native-shader-harness/s10_families_mutants.py`, 24 min, saída 0), mutações
+  aplicadas, compiladas e derrubadas por família: `uniform-handle-array` 4, `frnd-cbuf` 6, `uniform-shift` 8,
+  `global-reduction-offset` 4, `texel-fetch-offsets` 5, `gather-general` 10, `warp-signed-extrema` 6,
+  `half-predicate-compare` 3, `global-store-zero` 3, `register-shadowing` 7, `half-predicate-combine` 2,
+  `uniform-reduction-operation` 1, `lop3-predicate-output` 2, `general-texture-sample` 5 (66 no total); todos os controles
+  sem mutação 0.
+- **Não rodou:** `msvc-check` (nenhum arquivo de `src/` mudou); Windows (ferramenta de evidência, não pede).
+- A primeira tentativa do runner completo foi encerrada pelo limite de tempo de 10 min do ambiente; a contagem acima é da
+  segunda, completa.
 
 ## M5. Apagar as chaves de teto da E1-C (**só depois da rodada do Windows das janelas**)
 
