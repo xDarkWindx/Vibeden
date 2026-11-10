@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); rodadas lidas em 7.9.14 a 7.9.16 (alcance escrito ~6 FPS, lido ~1 FPS, ~1 FPS fora do 7.9); falta a análise do planejador e abrir a E2 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14, 7.9.15, 7.9.16 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `entregue`; janela de 8 MiB para marcar e sincronizar, ligada por padrão como mitigação (`8b57186`); sem parecer do desenho nem do diff; falta a rodada do Windows, que é o A/B; próximo degrau: alcance escrito provado (porte do Lichii) | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -2390,6 +2390,71 @@ valores de política, desligados, para um A/B numa rodada.
   sincronizar).
 - **Pare se:** um binding nativo cair no caminho de várias faixas; a janela pedir estado fora do `Binding` e do `Buffer`;
   ou aparecer leitura do registro do `Buffer` fora da thread dona do cache.
+
+#### 7.9.20 Fechamento e relato: a janela entra ligada, como mitigação; o alcance provado é o próximo degrau (planejador, 2026-11-10; `861b580..8b57186`)
+
+**A peça não tem parecer.** O revisor do rascunho 7.9.19 foi derrubado pelo limite de uso da conta no meio da revisão, sem
+commit. O usuário autorizou, na mesma noite, seguir sem esperar ("em último caso pode usar de hacks menos elegantes",
+2026-11-10). Desenho e código vão juntos à revisão do diff (`AGENTS.md` 2), que continua devida antes do `main`.
+
+**O que mudou em relação ao rascunho 7.9.19, e por quê.**
+
+| Rascunho | O que entrou | Motivo |
+| --- | --- | --- |
+| duas políticas da L4, desligadas | duas chaves do experimento da E1-C (`EDEN_NATIVE_SSBO_MARK_WINDOW_MIB`, `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB`), **ligadas por padrão em 8 MiB**; `0` volta ao 7.9.2 | a meta do usuário é FE e Ocarina no mesmo build sem chave; a L4 pedia entradas, linha `[Policy] effective` e harness novos, e a E1-C já tinha leitura, registro e teste. Destino das chaves: política da L4, ou sair quando o alcance do programa entrar |
+| lado lido só com decisão do usuário | lado lido ligado junto | a mesma autorização; continua sendo relaxamento de dado lido pelo shader, fora da concessão de `AGENTS.md` 4 como está escrita. **Fica registrado como exceção a confirmar pelo usuário depois da rodada** |
+| padrão só depois do A/B | padrão antes do A/B | idem; a rodada abaixo é o A/B (padrão contra as duas chaves em `0`), e nada vai ao `main` antes dela |
+
+**O que a pesquisa nos forks acrescentou (lido no código por um agente, 2026-11-10; `zortos293/Lichii`, branch `nx2`, topo
+`d2eaae4`).** A mesma separação existe lá para a escrita de compute: `BindHostComputeStorageBuffers` marca
+`min(tamanho, prefixo + extensão)` e liga e sincroniza o tamanho inteiro. A extensão vem de uma prova no IR
+(`StoreExtentAnalysis` em `global_memory_to_storage_buffer_pass.cpp`, tipo `StorageWriteExtent` em
+`storage_write_extent.h`; PR #816, merge `ee155a55`): limite superior do offset de cada store, afim em
+`gl_LocalInvocationID` e `gl_WorkGroupID` com passos constantes não negativos, resolvido no dispatch com `block_dim` e
+`grid_dim` do QMD; qualquer coisa fora disso (valor carregado, outra palavra de cbuf, índice de laço, escrita global não
+rastreada, vários candidatos) deixa a marca no binding inteiro. O motivo declarado no PR é a forma do FE: ~130 dispatches
+de skinning por quadro, cada um gravando dezenas de KiB, com a marca cobrindo dado da CPU. Nenhum fork tem alcance de
+leitura; todos usam teto por tipo de ponteiro (8 MiB para ponteiro nativo, mais para ponteiro de tabela). **Consequência:**
+a fonte "provada" de 7.9.18 tem implementação de referência para o lado escrito, e a janela desta entrega é o lugar onde
+ela entra (`mark_size` do `Binding`). É o próximo pedido ao codador, como porte próprio com a origem citada; o nosso IR tem
+os dois opcodes (`LocalInvocationId`, `WorkgroupId`). Que os programas quentes do FE sejam afins é hipótese.
+
+**Relato (implementado pelo planejador, pela autorização acima).**
+
+- **Feito (`8b57186`):** `storage_buffer_size.h` ganhou `NativeStorageWindow`, `ParseNativeStorageWindowMiB`, os dois
+  campos de janela em `NativeStorageCaps` e `FarSyncRecord`; `Binding` ganhou `mark_size` e `sync_size`;
+  `NativeStorageBinding` os preenche; `BindHostGraphicsStorageBuffers` e `BindHostComputeStorageBuffers` marcam a janela e
+  chamam `SynchronizeStorageBinding`, que sincroniza a janela a cada uso e o resto uma vez por quadro e por faixa do
+  buffer (`BufferBase::far_sync`, pelo `frame_tick` do cache); `Buffer::MarkUsage` continua com o tamanho ligado. O cache
+  loga sempre `[NativeStorage] windows behind a native pointer`. Sob `EDEN_BACK_THREAD_STATS`, a linha `Native storage
+  windows (7.9.19)`. As duas chaves entraram em `kObservedNames` e em `env-switches.md`.
+- **Rodou (nuvem, GCC):** `ir_suite.sh '[storage-ranges]'`: 7 casos / 184 asserções (dois casos novos).
+  `storage_caps_mutants.py`: 21 de 21 por asserção (10 antigas, 11 novas), controle 0 de 7. `storage-cache-harness/run.sh`
+  (compila o `NativeStorageBinding` real): 12 execuções, 7 casos / 170 a 171 asserções (um caso novo); cinco mutações
+  novas do binding no `mutants.py` dele: 5 de 5, controle 0 de 7. `policy-harness/run.sh`: saída 0 (38 casos / 304
+  asserções mais os cenários). `msvc-check 861b580`: `8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0
+  finding(s)`; e, com `--all-lines`, as unidades que instanciam o cache (`vk_buffer_cache.cpp`, `vk_rasterizer.cpp`,
+  `vk_compute_pipeline.cpp`, `vk_graphics_pipeline.cpp`, `buffer_cache.cpp`, `back_thread_stats.cpp`,
+  `vk_query_cache.cpp`): 7 verificadas, 0 achados; `gl_buffer_cache.cpp` não verificado (falta `glad`).
+- **Não rodou:** as outras 30 mutações do `storage-cache-harness` e as do `policy-harness` (código delas sem mudança);
+  sanitizers além dos que o `storage-cache-harness` já roda; nenhum teste de `SynchronizeStorageBinding` nem dos dois
+  `BindHost*`, que só existem dentro dos gabaritos do cache: **a ligação entre a janela e as chamadas de marcar e
+  sincronizar não tem teste na nuvem**, só a análise do `msvc-check`. Build MSVC, jogo e A/B: Windows.
+- **Lacunas locais decididas:** a janela vale também para a sincronização do binding escrito; um resto que estende ou
+  toca a faixa já sincronizada no quadro é sincronizado inteiro de novo, e um disjunto substitui o registro (nunca pula
+  byte; pode repetir uma varredura limpa).
+
+**Rodada do Windows (é o A/B desta mudança).** FE na praça, `base`: `dev` sem chave; `dev` com as duas janelas em `0`;
+pai `c95aa82`; duas partidas alternadas no braço que decidir. Passa se o `dev` sem chave ficar em ≥ ~19 FPS e o braço em
+`0` reproduzir os ~11. Ocarina sem chave: vídeo de abertura e título inteiros, zero `native storage range clipped`, cena
+3D sem objeto faltando nem atrasado; se algo quebrar, repetir com `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0` e depois com
+`EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` para dizer qual janela foi. Bananza e Pokopia abrindo. Conferir a linha
+`[NativeStorage] windows` em cada log.
+
+**O que derrubaria:** o vídeo do Ocarina cortado ou parado com a janela de marca (algum consumidor do `bd700` dependeria
+da marca: a saída é subir a janela de marca ou trocar a fonte pela extensão provada); objeto um quadro atrasado com a
+janela de sincronização (a saída é `0` nesse lado e aceitar ~1 FPS no FE); FE longe de 18,4–19,1 (ligar largo teria
+custo próprio).
 
 ### Pendências de localização
 

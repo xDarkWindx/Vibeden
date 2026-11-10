@@ -1,21 +1,16 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-09 · `dev` em `46d57e9` mais a consolidação dos docs deste commit · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit deste handoff, sobre `8b57186` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: lote Windows · com o usuário · volta: zip de `logs -Pack` por item da seção 3. As rodadas 1 e 2 (`fc6d5b8`) só
-  mostraram que o build compila.
-- Próximo passo (2026-11-09, rodada 3): dois achados que bloqueiam o `main`: (1) regressão do FE pelo 7.9 (`gpu-contract-inventory.md`
-  7.9.8; ~20,5 para ~11 FPS sem stats): **desenho fechado em 7.9.11** (E1-A `WordManager`, E1-B `UsageTracker`, E1-C chaves de
-  medida; parecer 7.9.10 com 7.9-B3 resolvido no fechamento), falta enviar o prompt da E1 ao codador, a revisão do diff e a rodada
-  do Windows com a tabela de decisão de 7.9.11;
-  (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
-  emulação depois do save (O0.18.3), falta o dump do processo travado · quem: planejador e usuário.
-- Depois, em ordem: resto do lote, que não depende do Ocarina; decidir S10-D e S11-D (seção 6); abrir os pedidos VIC-B1 a
-  VIC-B8; desenho do fim de stream (`video-plan.md` 3, passo 2), depois da rodada do Bananza no tutorial.
-- Bloqueio: nenhum.
-- Próximo `main`: quando Ocarina, `tests.exe` e o A/B do 7.5 estiverem validados.
+- Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
+- Próximo passo: pedir ao revisor o lote da noite (diff do O5; diff do delta do 7.5; desenho e diff do 7.9, que não têm
+  parecer) · quem: planejador · pronto quando: três pareceres commitados.
+- Depois, em ordem: analisar a rodada e decidir os padrões do 7.9 (janela de marca, janela de sincronização); pedido ao codador
+  do alcance escrito provado (`gpu-contract-inventory.md` 7.9.20, porte próprio do Lichii), com desenho curto revisado antes;
+  7.5-D2 com os contadores novos; resto do lote antigo; S10-D e S11-D; VIC-B1 a VIC-B8; fim de stream.
+- Bloqueio: nenhum. O `main` espera os três pareceres e a rodada.
 
 ## 2. Leia antes de agir
 
@@ -32,11 +27,14 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **7.9, janelas (A/B)** | FE na praça, `base`: `dev` sem chave ≥ ~19 FPS; com `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` e `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0` de volta aos ~11; pai `c95aa82`; duas partidas alternadas no que decidir. Ocarina sem chave: vídeo e título inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando ou atrasado. Bananza e Pokopia abrindo. Linha `[NativeStorage] windows` em cada log | `gpu-contract-inventory.md` 7.9.20 |
+| **O5** | `tests.exe "[native-interpolation]"`; Ocarina passa da carga com o `vulkan.bin` atual e de novo com o cache refeito; linha `Centroid reads of fragment builtins`; total dessa linha em FE, Bananza e Pokopia (zero dispensa o A/B) | `ocarina-plan.md` O0.19.2, O0.19.3 |
+| **7.5, delta de 7.5-B2** | build; FE `base`: linha `Sample segments (7.5.23)`, trecho `query prepare`, fences e submits por quadro contra 7.5.20; zero linhas `Query work born inside a fence commit`; Ocarina depois do save (se travar, dump do processo); triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |
 | S3, S5, S6, S9, S12, O1c | sem roteiro próprio: a linha acima e a rodada do Ocarina (boot com áudio, recusas por motivo) | `history/native-shader-gaps-record.md`; `native-shader-gaps.md` S12.4; `ocarina-plan.md` O1c.1 |
 | S10, S11 | Ocarina: abertura, título igual, Kokiri Forest sem queda do driver, recusas por motivo; FE, Bananza e Pokopia abrindo | `native-shader-gaps.md` S10.5, S11.1 |
 | S11, A/B | `91e8ebc` contra `0456721`, mesma cena e configuração | S11.1 |
-| 7.9 | A/B e memória | `gpu-contract-inventory.md` 7.9.6, 7.9.7 |
+| 7.9, memória e fatos | memória do processo com as janelas; dump dos programas do FE (`dump_guest_shaders`, cache de shaders fora do lugar) para o alcance provado | `gpu-contract-inventory.md` 7.9.18 |
 | O1g | A/B gav1, ffmpeg/Cpu e ffmpeg/Gpu no vídeo do Ocarina e do Bananza; o braço Gpu deve cair em gav1 com o pacote atual | `video-plan.md` O1g.1 |
 | Fim de stream (evidência) | Bananza no tutorial com e sem `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, filtro `Service.AM:Debug` | `video-plan.md` 3 e 4 |
 | G1.1 | `tests.exe "[audio-sink]"`; FE e Bananza com áudio normal | `game-notes.md` G1.2 |
@@ -48,11 +46,12 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: lote Windows · `dev` · espera: rodada.
-- Para o codador: 7.9.9-E1 (contrato), desenho fechado 7.9.11 · espera: o usuário levar o prompt.
-- Para o revisor: mecânica do planejador (as duas chaves de experimento em `kObservedNames`, este commit);
-  correção de build `2a836bf` (V1.3) e as duas reorganizações de docs de 2026-11-09 (`46d57e9` e este commit,
-  só documentos; mudam regras do `AGENTS.md` 10 e o `handoff-template.md`) · espera: parecer no próximo lote.
+- Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
+- Para o revisor: diff do O5 (`a5980c2..09ad43f`, desenho O0.19.2) · espera: parecer.
+- Para o revisor: diff do delta do 7.5 (`70fb303..12089f7`, desenho 7.5.23; três desvios declarados em 7.5.24) · espera: parecer.
+- Para o revisor: 7.9, desenho e diff juntos (`861b580..8b57186`; 7.9.18 a 7.9.20) · espera: parecer; a peça nunca foi revista.
+- Para o revisor: mecânicas e docs desde `3b008ef` (as duas chaves em `kObservedNames` de 2026-11-09, `2a836bf`, as
+  reorganizações de docs, `12089f7`) · espera: parecer no mesmo lote.
 
 ## 5. Decisões vigentes
 
@@ -64,44 +63,40 @@ item sai daqui no mesmo commit.
 | Releitura de macro do Switch 2 continua opt-in | solução genérica | `gpu-produced-data-plan.md`, estado do topo |
 | Medir em `Release`, nos dois braços | — | `src/CMakeLists.txt` (`CMAKE_CONFIGURATION_TYPES`) |
 | Ordem do trabalho: jogos que param antes do pacote de draw; ensaios de compilação no fim | pedido do usuário; perfil com o limite fora da trás | `architecture-plan.md` 5.0 |
-| Binding de ponteiro nativo até o limite do host, sem o teto de 8 MiB; o custo se resolve na contabilidade e no alcance escrito, não com teto | D1 sem recuperar `stage buffers`; braço de escrita a 8 MiB sem ganho; memória fora do orçamento | `gpu-contract-inventory.md` 7.9.2, 7.9.9 |
+| Binding de ponteiro nativo ligado até o limite do host; marca de escrita e sincronização por janela de 8 MiB, ligadas por padrão como mitigação autorizada pelo usuário (2026-11-10); a janela de sincronização é exceção à regra 4 do `AGENTS.md`, a confirmar por ele depois da rodada | vídeo do Ocarina cortado ou objeto atrasado com as janelas; FE longe de 18,4–19,1 FPS; o alcance provado ou observado do programa substituir a janela | `gpu-contract-inventory.md` 7.9.18 a 7.9.20 |
 | HMMA compacto como padrão; inline só sob guarda de predicado | custo na GPU no A/B do S11 | `hmma-design.md`; `native-shader-gaps.md` S11.1 |
 
 ## 6. Aberto
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| O5: queda no driver da NVIDIA ao criar um pipeline gráfico | **alta**; experimento P/G pedido ao codador no `tempo` (O0.18.1), depois rodada do usuário | `ocarina-plan.md`, "Cena 3D e queda do driver", O0.18 |
+| 7.9, alcance escrito provado no IR (porte próprio do `zortos293/Lichii` #816): substitui a janela de marca por valor exato | **alta**; desenho curto e revisão antes do codador | `gpu-contract-inventory.md` 7.9.20 |
+| 7.9, alcance lido: nenhum fork resolve; fonte "observada" sem desenho | média; depende da rodada das janelas | `gpu-contract-inventory.md` 7.9.18 |
+| Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
+| `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
+| Chaves da E1-C (`EDEN_NATIVE_SSBO_READ_CAP_MIB`, `..._WRITE_CAP_MIB`): apagar depois da rodada das janelas | mecânica | `env-switches.md` |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
 | 7.1, problema A (download antigo sobre escrita pendente); H1-b (`ObtainCPUBuffer` sem marca); resíduo do T4.3 | contrato; sem data | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |
-| 7.8: mudar o dono do `Composite` | precondição de mexer no dono do scheduler | `gpu-contract-inventory.md` 7.8 |
-| Ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl`; a GPU morre antes do `Host1x` (hipótese) | latente | `frame-stats-design.md` 8.4 |
+| 7.8: mudar o dono do `Composite` (precondição de mexer no dono do scheduler); ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl`, e a GPU morre antes do `Host1x` (hipótese) | sem desenho; latente | `gpu-contract-inventory.md` 7.8; `frame-stats-design.md` 8.4 |
 | S11-D: `Workgroup` na interface do `OpEntryPoint` com SPIR-V 1.3, preexistente | decidir pedido localizado | `native-shader-gaps.md` S11.2 |
 | S10-D: anchor `gather-half-order-swapped` com zero ocorrências | decidir pedido mecânico | `native-shader-gaps.md` S10.5, S11.2 |
-| Medida integral do SPIR-V de `c2f00` e `dda00` (o zip não traz QMD nem cbuf) | baixa | `native-shader-gaps.md` S11.1 |
 | Barreira com cancelamento (`0x942`) e ISBERD de task/mesh | pedem desenho próprio | `native-shader-gaps.md` S12; `ocarina-plan.md` O0.16 |
-| S2: `INC`/`DEC` de `RED`/`ATOM` viram leitura no recompilador Maxwell | baixa; pedido pronto | `native-shader-gaps.md` S2.2 |
-| Rota NI do puller como rota observada | não implementar pelo rascunho | `gpu-produced-data-plan.md` 13.14, 13.15 |
-| Kirby: `nvmap UnpinHandle: Pin count imbalance` | palpite de leitura, sem log | `game-notes.md` G2.1 |
-| Observações dos logs do Ocarina sem item (nifm 101, assert de formato 0, e outras) | não analisadas | `ocarina-plan.md`, "Observações dos logs sem item" |
-| Leituras de memória não mapeada ("Unmapped Device ReadBlock") no FE e no Bananza | preexistente | zips `...232922`, `...235302` |
+| Observações de log sem item: as do Ocarina (nifm 101, assert de formato 0, e outras) e as leituras de memória não mapeada ("Unmapped Device ReadBlock") no FE e no Bananza | não analisadas; preexistentes | `ocarina-plan.md`, "Observações dos logs sem item"; zips `...232922`, `...235302` |
 | O log descarta o que chega antes de `Log::Initialize` (dica: inicializar antes de construir o `System`, ou um buffer de mensagens precoces despejado na inicialização) | localizada | `history/coder-2026-11.md` 9.3 |
 | Custo do escritor a 4 B; G residual abaixo de 4 B | medição; declarado | `t4-coherence-fix-plan.md` 4.1 |
-| Comentários do código citam seções que foram para `history/` (`native-shader-gaps.md` S1, S1.3, S4, S7.1) | mecânica, baixa; o doc aponta o registro | `AGENTS.md` 10 |
-| `tools/qmd-harness` sem `run.sh` nem README | mecânica, baixa | `AGENTS.md` 6 |
-| G4 `[udp-local]`; `svc_generator.py` fora de sincronia; renome (instalação nova e portátil) | baixa | `test-suite-health.md` T1.7; `ocarina-plan.md` O1.2 |
-| Pokopia: carregamento de ~66 s; Bananza com `gpu_accuracy: High` tem travadas | observação | `history/planner-2026-11.md` 4.1 |
+| Mecânicas baixas: comentários do código que citam seções movidas para `history/` (S1, S1.3, S4, S7.1); `tools/qmd-harness` sem `run.sh` nem README; G4 `[udp-local]`; `svc_generator.py` fora de sincronia; renome (instalação nova e portátil) | baixa | `AGENTS.md` 6 e 10; `test-suite-health.md` T1.7; `ocarina-plan.md` O1.2 |
+| Observações e itens de baixa prioridade sem pedido: S2 (`INC`/`DEC` de `RED`/`ATOM`, pedido pronto); medida integral do SPIR-V de `c2f00` e `dda00`; rota NI do puller (não implementar pelo rascunho); Kirby `Pin count imbalance`; Pokopia com carga de ~66 s e Bananza com travadas em `High` | baixa | `native-shader-gaps.md` S2.2, S11.1; `gpu-produced-data-plan.md` 13.14; `game-notes.md` G2.1; `history/planner-2026-11.md` 4.1 |
 
 ## 7. Retirado
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "O custo do 7.9 se resolve na contabilidade e no alcance escrito" | a E1 tirou a contabilidade do perfil e o FPS não mudou; o custo é o alcance, dos dois lados (7.9.14, 7.9.18) |
+| "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor e o conserto do centroid nunca esteve no `dev`; a queda era o O5 (O0.18.4) |
+| "Vulkan emite `OpInterpolateAtCentroid`, inclusive para FragCoord.w" como comportamento certo (S10.1) | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
+| "O WFI sela também a cauda sem report" (7.5.3 item 1) | ninguém consome o pacote, e selado no commit ele viaja num fence stub (7.5.23) |
 | "No FE cada binding nativo **escrito** tem 210 a 254 MiB" | o rótulo é a média de todos os bindings; o escrito é ~34 MiB por dispatch e o que cresce é o lido (7.9.9 F1) |
-| "A queda do driver no Ocarina vem do compute de 8 MB do HMMA" | com o S11 o compute encolheu e a queda continuou; ela está num pipeline gráfico (O0.17.1) |
-| "A metade preta do vídeo do Ocarina vem dos shaders rejeitados ou da reserva do S5" | a causa é o teto de 8 MiB do binding de ponteiro nativo (O0.13.10) |
-| "As congeladas do Ocarina vêm das rejeições" | a rejeição já era memoizada e os atrasos começam antes dela |
-| "O grão de 4 B custa −6,9% no FE" | não se repetiu em rodadas alternadas |
 
 ## 8. Armadilhas desta tarefa
 
@@ -111,3 +106,5 @@ item sai daqui no mesmo commit.
 - A primeira partida de uma build nova compila shaders: compare a segunda. No Ocarina, sem o cache de pipelines em disco a
   abertura demora e a queda vem minutos depois.
 - `semtitulo` no nome do CSV de quadros: o jogo foi carregado pelo `main`, sem NACP.
+- Vários agentes em segundo plano ao mesmo tempo esgotam o limite de uso da conta e morrem sem commit: um de cada vez.
+- Para o `msvc-check` instanciar os gabaritos do cache, passar as unidades do Vulkan com `--all-lines -- <arquivos>`.
