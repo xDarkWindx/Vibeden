@@ -1967,6 +1967,13 @@ ordem `4963cde`, `3d253c7`, `398ccca`, `4eb1959`. As três primeiras só saem po
 (3 casos / 35 asserções). Não rodou: build do Windows e jogo. Efeito esperado: FE perto do pai; vídeo do Ocarina de novo com a
 metade preta (hipótese). O `tools/storage-cache-harness` some no branch e o `AGENTS.md` 6 ainda o cita lá.
 
+**Rodada do branch (usuário, 2026-11-10; `20261109-233815_Pai_base_45dca14`, log, `.info` e CSV enviados soltos; uma partida, medido):**
+compila no MSVC e roda. FE na praça, perfil `base`: 19,0–19,6 FPS (pai `c95aa82` 19,4–20,1; dois tetos 18,4–19,1; `dev` base
+11,6–11,9). Peças seguradas 937 mil/s (nível do pai). A trás fica em 12,6 µs por draw contra 11,1 do pai, com a mesma assinatura
+dos braços que têm os segmentos do 7.5 (7.5.20): `lock wait` 17,2%, `clear` 3,4%, 439 fences/s e 1.114 submits/s (22,6 e 57 por
+quadro). Leitura: revertido o 7.9 o FPS volta ao do pai dentro de ~0,5 FPS, diferença que uma partida por braço não resolve; a
+trás continua ~13% mais cara por draw, fora do 7.9. Ocarina não foi rodado neste branch.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
