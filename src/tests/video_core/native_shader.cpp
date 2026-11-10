@@ -10,13 +10,17 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <span>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <spirv/unified1/spirv.hpp11>
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
+#include "video_core/texture_cache/buffer_texture_view.h"
 #include "video_core/shader_environment.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "shader_recompiler/environment.h"
@@ -8739,6 +8743,49 @@ TEST_CASE("The pass samples the next record when the handle field lies past the 
         REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
         REQUIRE(Shader::Optimization::BufferTexture::Constant(sum->Arg(1)) == 1U);
     }
+}
+
+TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and the view's aspect", "[native-shader][buffer-texture-view]") {
+    using VideoCommon::BufferTextureView;
+    using VideoCommon::ViewAspect;
+    // Named cases of S13.11 and S13.15 first, then the whole matrix against the rule written out.
+    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty = false) {
+        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare});
+    };
+    // An empty record binds the null view without counting as a refusal.
+    REQUIRE(select(false, false, false, ViewAspect::None, false, true) == BufferTextureView::NullEmpty);
+    REQUIRE(select(true, true, false, ViewAspect::Depth, true, true) == BufferTextureView::NullEmpty);
+    // A cube view in an array descriptor has no ColorArray2D handle.
+    REQUIRE(select(false, false, false, ViewAspect::Color, false) == BufferTextureView::NullNoHandle);
+    // Depth with comparison support: the view. Without it: null.
+    REQUIRE(select(true, true, false, ViewAspect::Depth, true) == BufferTextureView::Use);
+    REQUIRE(select(true, true, false, ViewAspect::Depth, false) == BufferTextureView::NullNoDepthCompare);
+    // Color in a depth descriptor, and the stencil view of a combined format (S13b-D3), even if the format compares.
+    REQUIRE(select(true, true, false, ViewAspect::Color, true) == BufferTextureView::NullNotDepth);
+    REQUIRE(select(true, true, false, ViewAspect::Stencil, true) == BufferTextureView::NullNotDepth);
+    REQUIRE(select(true, true, false, ViewAspect::DepthStencil, true) == BufferTextureView::NullNotDepth);
+    // No aspect (the null view, a buffer view).
+    REQUIRE(select(true, true, false, ViewAspect::None, true) == BufferTextureView::NullNotDepth);
+    // Color descriptors keep what they had before S13b: any aspect, comparison support irrelevant.
+    REQUIRE(select(false, true, false, ViewAspect::Color, false) == BufferTextureView::Use);
+    REQUIRE(select(false, true, false, ViewAspect::Depth, false) == BufferTextureView::Use);
+    REQUIRE(select(false, true, true, ViewAspect::Color, false) == BufferTextureView::NullInteger);
+
+    constexpr std::array aspects{ViewAspect::None, ViewAspect::Color, ViewAspect::Depth, ViewAspect::Stencil,
+                                 ViewAspect::DepthStencil};
+    u32 cases{};
+    for (const bool empty : {false, true}) for (const bool depth : {false, true}) for (const bool handle : {false, true})
+    for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true}) {
+        const bool use = !empty && handle && !integer && (!depth || (aspect == ViewAspect::Depth && compare));
+        const auto chosen = select(depth, handle, integer, aspect, compare, empty);
+        INFO("empty " << empty << " depth " << depth << " handle " << handle << " integer " << integer << " aspect "
+             << static_cast<int>(aspect) << " compare " << compare);
+        REQUIRE((chosen == BufferTextureView::Use) == use);
+        REQUIRE((chosen == BufferTextureView::NullEmpty) == empty);
+        REQUIRE(std::string_view{VideoCommon::BufferTextureViewName(chosen)} != "unknown");
+        ++cases;
+    }
+    REQUIRE(cases == 160);
 }
 
 TEST_CASE("Buffer texture descriptors retain field and query identity", "[native-shader]") {

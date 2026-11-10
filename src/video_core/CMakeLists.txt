@@ -259,6 +259,7 @@ add_library(video_core STATIC
     texture_cache/accelerated_swizzle.h
     texture_cache/decode_bc.cpp
     texture_cache/decode_bc.h
+    texture_cache/buffer_texture_view.h
     texture_cache/compact_texture_table.h
     texture_cache/texture_bank_reuse.h
     texture_cache/descriptor_table.h

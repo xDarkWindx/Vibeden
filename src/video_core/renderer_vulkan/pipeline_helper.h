@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/surface.h"
+#include "video_core/texture_cache/buffer_texture_view.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/texture_cache/lookup_memo.h"
 #include "video_core/texture_cache/types.h"
@@ -358,6 +359,16 @@ public:
 };
 
 /// A draw's compact texture tables (see compact_texture_table.h), in binding order.
+/// The aspect of ImageView::ViewAspectMask as the buffer-backed view selection names it.
+inline VideoCommon::ViewAspect ToViewAspect(VkImageAspectFlags mask) {
+    constexpr VkImageAspectFlags depth_stencil = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    if (mask == VK_IMAGE_ASPECT_DEPTH_BIT) return VideoCommon::ViewAspect::Depth;
+    if (mask == VK_IMAGE_ASPECT_STENCIL_BIT) return VideoCommon::ViewAspect::Stencil;
+    if (mask == depth_stencil) return VideoCommon::ViewAspect::DepthStencil;
+    if (mask == VK_IMAGE_ASPECT_COLOR_BIT) return VideoCommon::ViewAspect::Color;
+    return VideoCommon::ViewAspect::None;
+}
+
 struct CompactTextureBinding {
     std::span<const VideoCommon::CompactTextureBlock> blocks;
     const VideoCommon::ImageViewInOut* views_base{};
@@ -392,23 +403,37 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                                       u32 guest_index) -> SampledImage {
             ImageView& image_view{texture_cache.GetImageView(image_view_id)};
             VkImageView vk_image_view{image_view.Handle(desc.type)};
-            if (desc.buffer_source.enabled && image_view_id != VideoCommon::NULL_IMAGE_VIEW_ID &&
-                (VideoCore::Surface::IsPixelFormatInteger(image_view.format) || vk_image_view == VK_NULL_HANDLE)) {
+            if (desc.buffer_source.enabled) {
                 // Every record of the table is bound, including ones this instruction cannot
                 // sample (FE light lists: a point-light cube slot can hold a single-layer 2D).
                 // Hardware samples such a slot as undefined data; a typed null view keeps the
                 // draw instead of dropping it (that dropped the battle floor until a restart).
-                static u32 warnings{};
-                if (warnings < 16) {
-                    ++warnings;
-                    LOG_WARNING(Render_Vulkan,
-                        "Buffer-backed texture entry {} (CB{}+{:#x}, field {:#x}) has format {}, expected type {}, view available {}, texture index {}, guest type {}, {}x{} layers {}; sampling a null view",
-                        index, desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset,
-                        static_cast<u32>(image_view.format), static_cast<u32>(desc.type), vk_image_view != VK_NULL_HANDLE,
-                        guest_index, static_cast<u32>(image_view.type), image_view.size.width,
-                        image_view.size.height, image_view.range.extent.layers);
+                // The selection is SelectBufferTextureView (native-shader-gaps.md S13.11, S13.15).
+                const VideoCommon::BufferTextureView choice = VideoCommon::SelectBufferTextureView({
+                    .descriptor_depth = desc.is_depth,
+                    .empty_slot = image_view_id == VideoCommon::NULL_IMAGE_VIEW_ID,
+                    .has_handle = vk_image_view != VK_NULL_HANDLE,
+                    .integer_format = VideoCore::Surface::IsPixelFormatInteger(image_view.format),
+                    .aspect = ToViewAspect(image_view.ViewAspectMask()),
+                    .supports_depth_compare = image_view.SupportsDepthComparison(),
+                });
+                if (choice != VideoCommon::BufferTextureView::Use &&
+                    choice != VideoCommon::BufferTextureView::NullEmpty) {
+                    static u32 warnings{};
+                    if (warnings < 16) {
+                        ++warnings;
+                        LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture entry {} (CB{}+{:#x}, field {:#x}) has format {}, expected type {}{}, view available {}, aspect {:#x}, texture index {}, guest type {}, {}x{} layers {}; sampling a null view ({})",
+                            index, desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset,
+                            static_cast<u32>(image_view.format), static_cast<u32>(desc.type),
+                            desc.is_depth ? " with depth" : "", vk_image_view != VK_NULL_HANDLE,
+                            static_cast<u32>(image_view.ViewAspectMask()), guest_index,
+                            static_cast<u32>(image_view.type), image_view.size.width,
+                            image_view.size.height, image_view.range.extent.layers,
+                            VideoCommon::BufferTextureViewName(choice));
+                    }
                 }
-                vk_image_view = VK_NULL_HANDLE;
+                if (choice != VideoCommon::BufferTextureView::Use) vk_image_view = VK_NULL_HANDLE;
             }
             if (vk_image_view == VK_NULL_HANDLE) {
                 const VkImageView null_image_view{texture_cache.GetImageView(VideoCommon::NULL_IMAGE_VIEW_ID).Handle(desc.type)};
