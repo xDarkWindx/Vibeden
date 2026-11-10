@@ -1251,6 +1251,11 @@ bool BufferCache<P>::BindMultiRangeStorage(const Binding& binding, bool is_writt
         }
         const bool grouped = binding.segment_size != 0;
         is_written |= grouped && binding.segment_written;
+        // A native binding whose group spans several physical ranges is synchronized and marked whole here: the
+        // windows of inventory 7.9.19 only reach the single-range path. Counted, so a log says when that happens.
+        if (binding.sync_size != 0 && VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_multi_range, 1);
+        }
         const u64 key = (static_cast<u64>(gpu_memory->GetID()) << 48) ^ (binding.gpu_addr - binding.segment_offset);
         runtime.ResetMultiRange();
         for (u32 index = 0; index < binding.segment_count; ++index) {
