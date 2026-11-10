@@ -181,6 +181,13 @@ padrão (4).
   disso num jogo real não fica como padrão a esse custo: entra a forma mais barata que roda, como mitigação declarada
   (4.1), e o exato continua selecionável. Custo não transforma um caminho relaxado em exato: o doc e o log o chamam pelo
   nome.
+- **O orçamento é cumulativo contra uma âncora fixa (usuário, 2026-11-10: "custo dentro do orçamento vezes custo dentro
+  do orçamento é como juros compostos").** `docs/perf-ledger.md` guarda, por jogo de referência, a âncora (commit, data,
+  tempo de quadro) e o **saldo** do `dev` contra ela. Todo item com custo medido lança a sua linha lá, no commit da
+  análise. Tetos, em tempo de quadro: 5% por item e 10% no saldo. Com o saldo acima de 10% num jogo, nenhum item que custe
+  nele vai ao `main` antes de o saldo voltar. A âncora só sobe: um `dev` validado mais rápido passa a ser a âncora, e ganho
+  não vira folga para gastar depois. Quando uma correção muda o trabalho da cena (draws por quadro), a âncora é medida de
+  novo e a troca fica registrada. Só o usuário rebaixa uma âncora.
 - Comandos só em modo exato (command lists, parâmetros de macro, argumentos indiretos). Modo relaxado só para dado lido
   pela CPU do jogo, como concessão declarada (exceção: 4.1).
 - Uma política ou mitigação seleciona um comportamento que funciona, e pode ser a entrega enquanto o mecanismo exato não
@@ -289,6 +296,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
 | `qmd-harness` (`run.sh`, `mutants.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
 
+- Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
@@ -326,11 +334,20 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
   `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
-- **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes.
-- **Métricas, nesta ordem de resolução:**
-  1. tempo da thread de trás por draw (`busy` ÷ draws/s): ruído de ~0,3% a 0,5%; vale também com FPS limitado;
-  2. draws/s: ruído de ~1% no FE, até 16% no Bananza;
-  3. FPS, p99 e 1% low, do CSV de quadros na mesma janela.
+- **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes. Cena
+  que não chega a isso (Ocarina): janela dita em segundos do log.
+- **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
+  avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
+- **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3):**
+  1. **tempo de quadro e FPS, do CSV de quadros na janela**, com os **draws por quadro** como prova de que as partidas
+     são comparáveis (no FE, ±0,2%). É o que decide e o que vai para o saldo. Ruído entre partidas no FE: ±0,5%;
+  2. **repartição por quadro:** trás ocupada, espera pelo jogo (`front waiting for guest submissions`), espera da frente
+     pela trás, espera das threads do jogo pelos locks dos caches. Diz **onde** o quadro piorou;
+  3. **tempo da thread de trás por draw** (`busy` ÷ draws/s): localiza dentro da trás e só vale quando ela é o limite. É
+     **cego a custo nas threads do jogo** (com as janelas do 7.9 em `0` o FE perde 35% do FPS e ele não se mexe). Entre
+     partidas, ±0,5% na média dos cinco relatórios; um relatório solto varia 3 a 4%.
+- `1% low` e `p99` das janelas de 5 s são um quadro só: não decidem nada. Mediana e p95 da janela inteira servem.
+- As estatísticas custam até ~0,5 FPS no FE saudável. Perto do limite de uma meta, confirme com uma partida no perfil `play`.
 - Uma rodada por configuração é triagem. Repita, alternando os braços, quando o resultado for inesperado ou decidir algo.
 - O diagnóstico tem uma sessão por partida (validado em 2026-11-07): parar a emulação e carregar outra partida no mesmo
   processo começa uma sessão nova, sem estado da anterior.
@@ -367,6 +384,7 @@ o que for usar:
 | --- | --- |
 | Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
+| Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem | `docs/perf-ledger.md` |
 | Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` |
 | Reler o log de uma rodada do Windows | `docs/logs/README.md` (só as partidas de referência; regras do que entra) |
 | Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |

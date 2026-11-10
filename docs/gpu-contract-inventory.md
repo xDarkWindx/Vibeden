@@ -3586,6 +3586,10 @@ FE na praça, `Release`, `EDEN_BACK_THREAD_STATS=1`, método de `AGENTS.md` 7 (c
   (7.9.22) continua pendente; com a prova, a janela de marca só age nos bindings sem prova.
 - **O Ocarina desta rodada** (queda de FPS ao andar) está em 7.5.26: o custo é do 7.5, não do 7.9.
 - Logs em `docs/logs/2026-11-10-pai-alcance-8dc7044/`.
+- **Correção (planejador, 2026-11-10, depois da auditoria de `perf-ledger.md` 3):** o "+2,8%" acima é só o tempo da
+  thread de trás por draw. Em tempo de quadro o `dev` está **4,1% mais lento que o pai (−4,0% em FPS: 19,42 contra
+  20,22)**: 1,2 ms a mais por quadro na trás e 0,9 ms fora dela. Continua dentro de 5%, por pouco. O ganho da prova, pela
+  mesma conta, é de +3,8% em FPS.
 
 ### Pendências de localização
 

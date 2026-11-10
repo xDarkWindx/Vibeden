@@ -1,0 +1,125 @@
+# Desempenho: âncoras, saldo do orçamento e confiabilidade das medidas
+
+Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe sobre as métricas. Regra em `AGENTS.md` 4
+(orçamento cumulativo) e 7 (método). Números tirados com `tools/perf-report/perf_report.py` dos logs de `docs/logs/`.
+
+| # | Item | Estado | Onde |
+| --- | --- | --- | --- |
+| L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
+| L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
+| L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
+| P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
+| P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
+| P3 | `other busy` da thread de trás, repartido | `aberto`; localizada; **é o segundo maior custo do Ocarina** | seção 4 |
+| P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
+| P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
+| P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código | seção 4 |
+
+## 1. Por que este doc existe (usuário, 2026-11-10)
+
+"Custo dentro do orçamento vezes custo dentro do orçamento é como juros compostos." Cada item do projeto foi medido contra
+o **pai dele**, e cada um passou. Ninguém somava. A praça do FE estava em 20–21 FPS "há várias rodadas"
+(`back-thread-split-plan.md`), a âncora de hoje dá 20,2 e o `dev` dá 19,4. Daqui em diante o custo de um item é lançado
+contra uma **âncora fixa** e o que conta é o saldo.
+
+## 2. Âncoras e saldo
+
+**Regras (resumo; o texto que vale é o de `AGENTS.md` 4):** a unidade é tempo de quadro (ou FPS) na cena e no perfil da
+âncora, com os draws por quadro iguais; teto de 5% por item e de 10% no saldo; a âncora só sobe (um `dev` validado mais
+rápido passa a ser a âncora); quando uma correção muda o trabalho da cena (draws por quadro), a âncora é medida de novo e a
+troca fica registrada aqui; só o usuário rebaixa uma âncora.
+
+### FE, praça, perfil `base` (com `EDEN_BACK_THREAD_STATS=1`)
+
+Âncora: **`c95aa82`**, medida em 2026-11-10, duas partidas alternadas com o `dev` (`docs/logs/2026-11-10-pai-alcance-8dc7044/`
+e o zip `vibeden-logs-20261110-092030`). O que veio antes dela não tem medida comparável no mesmo dia; a conta começa aqui.
+
+| Estado | FPS (duas partidas) | Quadro médio | Draws por quadro | Trás ocupada por quadro | Espera pelo jogo por quadro | Saldo |
+| --- | --- | --- | --- | --- | --- | --- |
+| âncora `c95aa82` | 20,28 · 20,15 | 49,5 ms | 3.765–3.776 | 41,0 ms | 8,6 ms | — |
+| `dev` `8dc7044` | 19,52 · 19,32 | 51,5 ms | 3.773–3.774 | 42,2 ms | 9,5 ms | **−4,0% em FPS** (+4,1% em tempo de quadro) |
+
+Lançamentos entre a âncora e o `dev` (o que tem medida própria):
+
+| Item | Medida | Contra quê | Grau |
+| --- | --- | --- | --- |
+| alcance escrito provado (7.9.26) | **+3,8% em FPS** (19,42 contra 18,71) | o mesmo `dev` com a prova ignorada | medido, uma partida no braço sem prova |
+| o resto do lote junto (7.5, 7.9 com janelas, E1, S10 a S12, O5) | −7,5% em FPS (18,71 contra 20,22) | âncora | medido, por diferença; **nenhum desses itens tem lançamento próprio no mesmo dia** |
+| 7.5 e o resto do lote sem o 7.9 | ~−2,5% (19,0–19,6 contra 19,4–20,1) | pai, em 2026-11-09 | medido, uma partida, outro dia (`gpu-contract-inventory.md` 7.9.18) |
+
+Leitura: o saldo está em 4,0% dos 10%. Sem o ganho do alcance provado estaria em 7,5%. O lote passou porque cada peça foi
+olhada sozinha; é o efeito de que o usuário fala.
+
+### Ocarina, cena 3D depois do save, andando
+
+Sem âncora de FPS: o caminho andado não se repete entre partidas, e o pai `c95aa82` não chega à cena. O que se registra são
+razões que não dependem do caminho, do `dev` `8dc7044` (`20261110-092024`, janela de 124 a 148 s, 6,85 FPS):
+
+| Razão | Valor |
+| --- | --- |
+| trás ocupada | 95,5% do tempo; 139 de 146 ms por quadro |
+| trás por draw | 52,4 µs (no FE, 11,2 µs) |
+| `PrepareCounter` (segmentos de oclusão) | 41,7% do tempo; 60,9 ms por quadro; ~23 µs por pacote, um pacote por draw |
+| `other busy` (métodos fora de draws, sem repartição) | 34,0% do tempo; ~50 ms por quadro |
+| draws recusados por falta de pipeline | 27% dos draws |
+
+### Bananza e Pokopia
+
+Nenhuma medida por este método. Antes de qualquer item que custe no caminho deles, uma partida de âncora.
+
+## 3. As métricas são confiáveis? (auditoria de 2026-11-10; sete partidas do FE e duas do Ocarina)
+
+**O que se confirmou (medido):**
+
+- **Contadores independentes batem.** No FE, o tempo em que a thread de trás não está ocupada, por quadro, é igual ao tempo
+  em que a frente espera o jogo mandar trabalho (9,5 e 9,5 ms no `dev`; 8,6 e 8,7 ms na âncora; 35,9 e 35,9 ms com as
+  janelas em `0`). No Ocarina, o span `query prepare` e o cronômetro `PrepareCounter` dão o mesmo número (41,8% e 41,7%).
+- **O FPS do CSV bate com as linhas `[FrameStats]`** nas janelas estacionárias (diferença abaixo de 1%).
+- **A cena do FE é reproduzível:** 3.764 a 3.776 draws por quadro em seis partidas de dois builds (±0,2%).
+- **Ruído entre partidas (duas por braço):** FPS ±0,5%; tempo da trás por draw ±0,5%.
+
+**O que estava errado no método, não nos contadores:**
+
+1. **A métrica principal é cega fora da thread de trás.** `AGENTS.md` 7 punha "tempo da trás por draw" em primeiro. Com as
+   janelas em `0` o FE cai de 19,3 para 12,6 FPS e essa métrica **não se mexe** (11,43 contra 11,38 µs): a perda inteira
+   está na espera pelo jogo (35,9 contra 9,5 ms por quadro), que o log já imprimia e o método não lia. Na comparação com a
+   âncora ela mostrou +2,8% quando o quadro piorou 4,1%: 1,2 ms na trás e 0,9 ms fora dela.
+   **Correção em `gpu-contract-inventory.md` 7.9.34:** o `dev` está a −4,0% da âncora, não a −2,8%.
+2. **"Ruído de 0,3% a 0,5%" não vale por relatório.** Dentro de uma partida os cinco relatórios variam 3 a 4%, sempre com
+   a mesma forma (a cena tem um ciclo de ~20 s). Vale a média dos cinco, ou a comparação relatório a relatório na mesma
+   posição; nunca um relatório solto.
+3. **Janela que não é estacionária passava sem aviso.** Na partida com as janelas em `0` o custo por draw sobe 26% do
+   primeiro ao quinto relatório. A ferramenta agora marca isso.
+4. **`1% low` e `p99` das janelas de 5 s não servem para decidir:** com ~100 quadros por janela, são um quadro só. Na
+   janela inteira de 20 s (~390 quadros) a mediana e o p95 servem.
+5. **A meta do usuário é medida com as estatísticas ligadas.** Elas custam até ~0,5 FPS no FE saudável e mais num build
+   doente (`gpu-contract-inventory.md` 7.9.8, F8). Perto do limite da meta, vale uma partida no perfil `play`.
+
+**O que os números de hoje dizem sobre os gargalos (medido; a interpretação é hipótese onde indicado):**
+
+- **FE na praça:** de um quadro de 51,5 ms, a thread de trás é o limite em 42 ms (82%) e o jogo em 9,5 ms. As threads do
+  jogo somam ~44 ms por quadro **esperando os locks dos caches** em `OnCPUWrite` (~135 mil aquisições por segundo, ~6,5 µs
+  cada), na âncora e no `dev`. Hipótese: parte dos 9,5 ms "do jogo" é o jogo parado nesse lock. Só a repartição por
+  thread (P2) ou um perfil (P6) dizem.
+- **Ocarina andando:** a thread de trás é o limite em 95% do quadro. Os dois maiores custos são os segmentos de oclusão
+  (61 ms por quadro) e o `other busy` (50 ms por quadro), que **não tem repartição nenhuma**. Atacar só o primeiro deixa
+  o segundo como novo teto.
+- **GPU:** nada no log mede o tempo da GPU. O worker do Vulkan fica 20% ocupado nos dois jogos, o que sugere folga, mas
+  é indício (P6).
+
+## 4. O que falta medir para localizar gargalos
+
+Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENTS.md` 4).
+
+- **P6, sem código, pedido ao usuário (uma vez por jogo):** uma captura do perfil de CPU (o mesmo perfilador de F8) no FE
+  na praça e no Ocarina andando, com o perfil `play`; e o uso da GPU no gerenciador de tarefas nessas duas cenas. Responde
+  de uma vez "o que é o `other busy`" e "qual thread do jogo é o limite", e diz se P2 e P3 valem o código.
+- **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
+  a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
+  Só formatação de contadores que já existem mais a contagem de `OnPresent`.
+- **P3, repartir o `other busy`:** tempo dos métodos fora de draws por classe (escrita de registrador, execução de macro,
+  `TickWork`, sincronizações), sob `BackStats::Enabled()`.
+- **P2, espera por thread:** além da soma, a thread que mais esperou os locks dos caches no intervalo e quanto.
+- **P4, modo só de quadros:** CSV e `[FrameStats]` sem os carimbos dos spans, para medir o FPS que o jogador vê e o custo
+  das próprias estatísticas em cada build.
+- **P5:** o contador que dá ~2^64; número impossível tira a confiança do relatório inteiro (`AGENTS.md` 5.1).

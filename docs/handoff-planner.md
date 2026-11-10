@@ -49,7 +49,8 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: nada pendente. Decide se o marco do 7.9 vai ao `main` agora.
+- Para o usuário: perfil de CPU e uso da GPU, FE na praça e Ocarina andando, perfil `play` (`perf-ledger.md` 4, P6); decide
+  se o marco do 7.9 vai ao `main` agora.
 - Para o codador: M5 (`history/mechanical-lot-2026-11-10.md`; agora remove também `EDEN_NATIVE_SSBO_MARK_EXTENT`) · espera: relato.
 - Para o revisor: nada em aberto. Alcance escrito provado aprovado (7.9.33); M6-D1 com o planejador, sem volta.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
@@ -65,6 +66,7 @@ item sai daqui no mesmo commit.
 | Medir em `Release`, nos dois braços | — | `src/CMakeLists.txt` (`CMAKE_CONFIGURATION_TYPES`) |
 | Ordem do trabalho: jogos que param antes do pacote de draw; ensaios de compilação no fim | pedido do usuário; perfil com o limite fora da trás | `architecture-plan.md` 5.0 |
 | Binding de ponteiro nativo ligado até o limite do host; marca e sincronização por janela de 8 MiB como padrão, **confirmado pelo usuário em 2026-11-10**; a marca usa o alcance escrito provado quando existe | vídeo do Ocarina cortado ou dado atrasado visível com as janelas; FE fora do orçamento contra o pai | `gpu-contract-inventory.md` 7.9.22, 7.9.30, 7.9.34 |
+| Orçamento de desempenho cumulativo contra âncora fixa; a métrica que decide é o tempo de quadro, não o tempo da trás por draw (usuário e auditoria de 2026-11-10) | — | `AGENTS.md` 4 e 7; `perf-ledger.md` |
 | **Velocidade e compatibilidade vencem arquitetura rígida** (usuário, 2026-11-10): mitigação declarada é decisão do planejador; na dúvida entre exato e lento e relaxado e rápido, o rápido | pedido do usuário | `AGENTS.md` 1, 4 e 4.1 |
 | HMMA compacto como padrão; inline só sob guarda de predicado | custo na GPU no A/B do S11 | `hmma-design.md`; `native-shader-gaps.md` S11.1 |
 
@@ -80,6 +82,7 @@ item sai daqui no mesmo commit.
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
 | **Ocarina, cena 3D lavada (O6):** 27% dos draws recusados ao andar; a maior família é a S13 (handle de textura de tabela escolhido por seleção) | **alta** (meta 2); dump em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | `ocarina-plan.md` O0.20; `native-shader-gaps.md` S13 |
+| Medição: P1 a P6 (relatório por quadro, espera por thread, repartir o `other busy`, modo só de quadros, perfil de CPU do usuário) | **alta para P6 e P3** (o `other busy` é o segundo custo do Ocarina, sem repartição); o resto média | `perf-ledger.md` 4 |
 | Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
