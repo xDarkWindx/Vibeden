@@ -51,12 +51,16 @@
         blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
 
-        # Arms of the open A/B runs (docs/handoff-planner.md 3). Each one moves to the commented list below once its
-        # A/B is done. A variable that only a triage or a one-off check needs gets no profile here: add it locally.
+        # Arms of the open or expected A/B runs (docs/handoff-planner.md 3): variables that change behavior. Each one
+        # moves to the commented list below once its A/B is done. A diagnostic that only a triage needs (segment
+        # values, the cmd list diagnostic) is not an arm and gets no profile here: add it locally.
         # Native storage windows off: the exact 7.9.2 behavior, the other arm of the windows A/B (inventory 7.9.20).
         win0     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NATIVE_SSBO_MARK_WINDOW_MIB = '0'; EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB = '0' }
         # AV1 through ffmpeg instead of the default gav1 (video-plan.md O1g; Cpu or Gpu follows the emulator setting).
         av1ff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_AV1_DECODER = 'ffmpeg' }
+        # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4): the "with"
+        # arm of the end-of-stream comparison, and of an A/B if it becomes the default.
+        eosnow   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
 
         # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
         # commented once its run is done, so the everyday list stays short.
