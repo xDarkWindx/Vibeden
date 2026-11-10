@@ -279,7 +279,12 @@ struct Shared {
     /// Inventory 7.9.19: bytes written native bindings mark (their window), and once-per-frame synchronizations
     /// of what native bindings bind past their window.
     std::atomic<u64> native_ssbo_marked_bytes{}, native_ssbo_far_syncs{};
-    std::atomic<u64> native_ssbo_multi_range{}; ///< Native bindings bound through several physical ranges (no window)
+    /// Native bindings bound through several physical ranges. A native binding should not get there (inventory 7.9.21
+    /// question 4, 7.9.22), so this is a guard: expected 0.
+    std::atomic<u64> native_ssbo_multi_range{};
+    /// Inventory 7.9.22 (M6): uses where a native binding had a part past its window and did not synchronize it on this use
+    /// (the once-per-frame claim was already taken): how many, and how many bytes (`size - sync_now`). The read-side relaxation acting.
+    std::atomic<u64> native_ssbo_skipped_syncs{}, native_ssbo_skipped_bytes{};
     // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
     // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
     std::atomic<u64> sample_packets_report{}, sample_packets_pressure{}, sample_packets_banks{};

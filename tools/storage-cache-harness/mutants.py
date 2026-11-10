@@ -64,6 +64,16 @@ GROUPS=[
    'sync-window-is-bound-size': ('SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);', 'SynchronizeBuffer(buffer, binding.device_addr, binding.size);'),
    'sync-record-shared-by-all-buffers': ('        buffer.far_sync);', '        []() -> VideoCommon::FarSyncRecord& { static VideoCommon::FarSyncRecord shared_record; return shared_record; }());'),
    'sync-far-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);', '(void)0;'),
+   # Inventory 7.9.22 (M6): the skipped synchronizations.
+   'skipped-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);', '(void)0;'),
+   'skipped-bytes-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, binding.size - use.sync_now);', '(void)0;'),
+   'skipped-bytes-are-window': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, binding.size - use.sync_now);', 'VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, use.sync_now);'),
+   'skipped-off-gate-removed': ('} else if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {', '} else if (use.sync_now != binding.size) {'),
+   'skipped-counters-swapped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);', 'VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);'),
+   'skipped-counted-without-rest': ('} else if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {', '} else if (VideoCommon::BackStats::Enabled()) {'),
+   'report-skipped-omitted': ('per_s(Take(shared.native_ssbo_skipped_syncs))', '0.0'),
+   'report-skipped-bytes-omitted': ('per_s(Take(shared.native_ssbo_skipped_bytes)) / (1024.0 * 1024.0)', '0.0'),
+   'report-skipped-not-reset': ('per_s(Take(shared.native_ssbo_skipped_syncs))', 'per_s(shared.native_ssbo_skipped_syncs.load())'),
    # Inventory 7.9.28: the use and the write mark inside the method.
    'mark-is-bound-size': ('MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync);', 'MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.used, needs_sync);'),
    'usage-is-mark': ('buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used);', 'buffer.MarkUsage(buffer.Offset(binding.device_addr), use.mark);'),
@@ -76,7 +86,7 @@ if __name__=='__main__':
     names={name for _,_,group in GROUPS for name in group}
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
-    off_names={'queue-off-gate-removed','copied-off-gate-removed','native-cap-off-gate-removed'}
+    off_names={'queue-off-gate-removed','copied-off-gate-removed','native-cap-off-gate-removed','skipped-off-gate-removed'}
     for mode in ('off','on'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
         else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)

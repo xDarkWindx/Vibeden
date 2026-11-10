@@ -1257,8 +1257,9 @@ bool BufferCache<P>::BindMultiRangeStorage(const Binding& binding, bool is_writt
         }
         const bool grouped = binding.segment_size != 0;
         is_written |= grouped && binding.segment_written;
-        // A native binding whose group spans several physical ranges is synchronized and marked whole here: the
-        // windows of inventory 7.9.19 only reach the single-range path. Counted, so a log says when that happens.
+        // The counter is a guard. A native binding should not get here (inventory 7.9.21 question 4, and 7.9.22): the
+        // windows of inventory 7.9.19 only reach the single-range path, so a native binding is synchronized and marked
+        // whole here. A value other than zero points to diverging contiguity criteria or to an old non-native binding.
         if (binding.sync_size != 0 && VideoCommon::BackStats::Enabled()) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_multi_range, 1);
         }
@@ -2027,6 +2028,10 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
         if (VideoCommon::BackStats::Enabled()) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
         }
+    } else if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {
+        // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, binding.size - use.sync_now);
     }
     buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used);
     if (is_written) {

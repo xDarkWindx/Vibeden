@@ -40,6 +40,11 @@ def generate(root=ROOT):
                   'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
                   'const auto avg = [](u64 n, u64 d) { return d ? double(n)/d : 0.; };\n'
                   + block(stats[stats.rfind('{', 0, pos):], '{') + '\n}')
+    # The windows line (7.9.19, M6) is the statement after that block: LOG_INFO up to the next one.
+    win = stats[stats.index('LOG_INFO(Render_Vulkan,\n             "Native storage windows'):]
+    win = win[:win.index('LOG_INFO(', 1)].rstrip()
+    result.append('inline void ReportWindows(double seconds) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
+                  'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n' + win + '\n}')
     vk = vk[vk.index('void RasterizerVulkan::DispatchCompute()'):]
     result.append('inline void VkOutcome(VideoCommon::WorkOutcomes::Event event, Engine& engine) {\n'
                   'namespace BackStats = VideoCommon::BackStats; using WorkEvent = VideoCommon::WorkOutcomes::Event;\n'

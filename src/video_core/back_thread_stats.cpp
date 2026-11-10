@@ -218,11 +218,16 @@ void Report() {
     }
 
     LOG_INFO(Render_Vulkan,
-             "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s; synchronizations of the part past "
-             "the window {:.0f}/s (at most one per buffer range and frame); native bindings through several "
-             "physical ranges, where no window applies, {:.0f}/s",
+             "Native storage windows (7.9.19): written bindings mark {:.2f} MiB/s (bound and not marked is "
+             "'written' of the line above minus this); synchronizations of the part past the window {:.0f}/s (at "
+             "most one per buffer range and frame); skipped because that part was not synchronized on the use "
+             "{:.0f}/s, {:.2f} MiB/s; native bindings through several physical ranges, where no window applies "
+             "(guard, expected 0; other than 0 means diverging contiguity criteria or an old non-native binding) "
+             "{:.0f}/s",
              per_s(Take(shared.native_ssbo_marked_bytes)) / (1024.0 * 1024.0),
-             per_s(Take(shared.native_ssbo_far_syncs)), per_s(Take(shared.native_ssbo_multi_range)));
+             per_s(Take(shared.native_ssbo_far_syncs)), per_s(Take(shared.native_ssbo_skipped_syncs)),
+             per_s(Take(shared.native_ssbo_skipped_bytes)) / (1024.0 * 1024.0),
+             per_s(Take(shared.native_ssbo_multi_range)));
     LOG_INFO(Render_Vulkan,
              "Sample segments (7.5.23): packets from reports {:.0f}/s, from the 256-slice limit {:.0f}/s, from "
              "the bank block {:.0f}/s; drains with 8 in flight {:.0f}/s, after the 256-slice seal {:.0f}/s, "

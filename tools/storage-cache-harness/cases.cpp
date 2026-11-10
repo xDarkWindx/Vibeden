@@ -296,6 +296,8 @@ TEST_CASE("Storage binding synchronizes its window now and the rest once per fra
     constexpr u32 MiB=1U<<20;
     const u64 on=BS::Enabled()?1:0;
     BS::shared.native_ssbo_far_syncs=0;
+    BS::shared.native_ssbo_skipped_syncs=0;
+    BS::shared.native_ssbo_skipped_bytes=0;
     BufferCache<int> cache;
     const DAddr base=0x100000000ULL;
     const BufferId id=cache.slot_buffers.insert(cache.runtime,base,u64{64}<<20,false);
@@ -310,17 +312,24 @@ TEST_CASE("Storage binding synchronizes its window now and the rest once per fra
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB},{base+8*MiB,8*MiB}});
     REQUIRE(use.used==16*MiB);
     REQUIRE(BS::shared.native_ssbo_far_syncs==on);
-    // Same frame: only the window; the rest is not asked for again and the counter does not move.
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==0);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==0);
+    // Same frame: only the window; the rest is not asked for again and the counter does not move. The skip is counted
+    // (M6): once, with the bytes of the part that was not synchronized.
     cache.synchronized.clear();
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB}});
     REQUIRE(BS::shared.native_ssbo_far_syncs==on);
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==on);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==on*8*MiB);
     // Next frame: the rest again.
     cache.synchronized.clear();
     cache.frame_tick=4;
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB},{base+8*MiB,8*MiB}});
     REQUIRE(BS::shared.native_ssbo_far_syncs==2*on);
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==on);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==on*8*MiB);
     // A second binding of the same buffer with a crossing rest pays only for what extends the record: [12, 20) MiB.
     cache.synchronized.clear();
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(base+4*MiB,16*MiB,8*MiB),false,false);
@@ -333,13 +342,44 @@ TEST_CASE("Storage binding synchronizes its window now and the rest once per fra
     other_binding.buffer_id=other_id;
     cache.SynchronizeAndMarkStorageBinding(other,other_binding,false,false);
     REQUIRE(cache.synchronized.size()==2);
+    // A window that is not half the binding: the skipped bytes are `size - sync_now` (12 MiB), not the window (4 MiB).
+    cache.frame_tick=5;
+    const u64 skipped_before=BS::shared.native_ssbo_skipped_bytes;
+    cache.SynchronizeAndMarkStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,4*MiB),false,false);
+    cache.SynchronizeAndMarkStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,4*MiB),false,false);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==skipped_before+on*12*MiB);
     // No window: the whole size now, no rest, no claim.
     cache.synchronized.clear();
     BS::shared.native_ssbo_far_syncs=0;
+    BS::shared.native_ssbo_skipped_syncs=0;
+    BS::shared.native_ssbo_skipped_bytes=0;
     use=cache.SynchronizeAndMarkStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,0),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base+(u64{1}<<30),16*MiB}});
     REQUIRE(use.sync_rest_size==0);
     REQUIRE(BS::shared.native_ssbo_far_syncs==0);
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==0);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==0);
+    // A window that covers the whole binding has no rest: nothing skipped either.
+    cache.SynchronizeAndMarkStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,32*MiB),false,false);
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==0);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==0);
+}
+
+TEST_CASE("Storage windows report carries the skipped synchronizations and the guard text", "[storage-cache]") {
+    namespace BS=VideoCommon::BackStats;
+    BS::shared.native_ssbo_marked_bytes=8*1024*1024;
+    BS::shared.native_ssbo_far_syncs=12;
+    BS::shared.native_ssbo_skipped_syncs=20;
+    BS::shared.native_ssbo_skipped_bytes=16*1024*1024;
+    BS::shared.native_ssbo_multi_range=0;
+    ReportWindows(4);
+    REQUIRE(report.find("mark 2.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("window 3/s")!=std::string::npos);
+    REQUIRE(report.find("use 5/s, 4.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("expected 0")!=std::string::npos);
+    REQUIRE(report.find("'written' of the line above")!=std::string::npos);
+    REQUIRE(BS::shared.native_ssbo_skipped_syncs==0);
+    REQUIRE(BS::shared.native_ssbo_skipped_bytes==0);
 }
 
 TEST_CASE("Storage binding records its use and its write mark after the synchronization", "[storage-cache]") {
