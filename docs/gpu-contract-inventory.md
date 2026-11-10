@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `entregue`; delta de 7.5-B2 e 7.5-B3 no `dev` (`740fa48`, `27b5f85`, `a0e7d2d`): nenhuma sincronização sela a cauda; falta a revisão do diff e a rodada do Windows; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24 |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; falta a rodada do Windows de `handoff-planner.md` 3; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1305,6 +1305,85 @@ pelo limite de uso da conta e o trabalho dele se perdeu). **A revisão do diff c
   mutação derruba o caso (1), como previsto. (2) A guarda não tem contador no relatório: a linha de erro, que não depende
   de `EDEN_BACK_THREAD_STATS`, é a evidência (zero linhas no log); o contador pediria ligar `query_cache.h` às
   estatísticas só para repetir a linha. (3) Nenhum caso de valores precisou ser reescrito: nenhum afirmava o selo no WFI.
+
+#### 7.5.25 Parecer do diff sobre `12089f7`
+
+Revisor, 2026-11-10. Faixa `70fb303..12089f7`; delta de 7.5-B2 e 7.5-B3, classe contrato, contra o fechamento 7.5.23.
+Leitura trazida pelo `dev`, que contém `c2dde0a`; conclusões de código abaixo sobre `12089f7` (verificadas por leitura).
+
+**Veredito:** aprovado. [B] abertos: nenhum. **7.5-B2 (tardio) e 7.5-B3 fechados.** O delta adota 7.5-D3: não existe mais
+motivo de sincronização a propagar nem selo de WFI a testar. Não reabre o restante da entrega; 7.5-D2 e a validação do Windows
+continuam pendentes nos lugares já indicados.
+
+1. **Quem chama `Checkpoint` (verificado):** em `src/video_core/renderer_vulkan/vk_query_cache.cpp`,
+   `SamplesStreamer::PrepareCounter` fornece o callback de selo a `Samples::Prepare` (pressão por 256 fatias) e chama
+   diretamente no bloco dos bancos; `SamplesStreamer::WriteCounter` chama com o índice do report. Há ainda uma referência
+   sintática em `SamplesStreamer::PresyncWrites`, no callback passado a `Samples::Presync`, mas esse helper
+   (`src/video_core/query_cache/sample_segments.h`, `Presync`) só executa `pause()` e nunca invoca o callback de selo.
+   **Nenhum chamador que executa `Checkpoint` é alcançável dentro de `QueryCacheBase::CommitAsyncFlushes`**
+   (`src/video_core/query_cache/query_cache.h`): `NotifyWFI` alcança o presync, as barreiras e os `SyncWrites`; os demais
+   passos publicam/empurram o lote existente. Pausar/encerrar o render pass e o `Finish` do ramo só-CPU não preparam draw
+   nem escrevem report. Portanto o pacote já está em `pending_flush` quando `FenceManager::SignalFence`
+   (`src/video_core/fence_manager.h`) decide se vai submeter, fechando o ciclo de 7.5.19.
+2. **Mesmas duas funções (verificado): sim.** `SamplesStreamer::HasPendingSync` chama `Samples::SyncPending`, e
+   `SamplesStreamer::PresyncWrites` chama `Samples::Presync` (`vk_query_cache.cpp`); o segundo preserva depois o ramo
+   só-CPU. Em `tools/query-segments-harness/progress.cpp`, `Query::Sync` chama os mesmos `SyncPending` e `Presync`
+   reais de `sample_segments.h`. `Query::CommitAsyncFlushes` chama `Sync` antes de mover o lote, e outro streamer
+   pendente faz o presync rodar mesmo sem sync pendente nas amostras, como `QueryCacheBase::NotifyWFI`.
+   `Query::PopAsyncFlushes` espera a posição submetida por `Query::Flush`, que `Manager::QueueFence` só chama para fence
+   real. O substituto ainda modela caches e GPU; já não redefine as duas regras que o delta corrige.
+3. **As duas mutações são de produção (verificado): sim, cada uma.** Em
+   `tools/query-segments-harness/mutants.py`, `SYNC_MUTATIONS['sync-seals-open-tail']` altera `Samples::Presync` para
+   executar `seal()` quando há fatias; `SYNC_MUTATIONS['open-tail-counts-as-pending-sync']` altera `Samples::SyncPending`
+   para contar a cauda. `HEADER` aponta a `src/video_core/query_cache/sample_segments.h`, passado a
+   `tools/common/header_mutants.py`, `main`/`build`: uma cópia mutada desse cabeçalho precede `src` no include path.
+   `progress.cpp` é a unidade compilada contra ela, não o alvo da substituição. O executor exige casamento único e
+   falha normal de asserção. As contagens de 7.5.24 batem com a linha de 2026-11-10 do `validation-log.md`:
+   duas novas mutações derrubadas, respectivamente 2 de 7 e 1 de 7 casos, controle 0 de 7. Isso fecha 7.5-B3.
+4. **Três desvios de 7.5.24:**
+   - **(1) Sim.** `progress.cpp`, caso `A fence over an open tail leaves nothing for a later drain to wait on`, põe
+     `Query::other_streamer_pending` antes do fence. É a precondição que faz `Query::Sync` executar o presync; sem ela,
+     a mutação isolada do selo fica inalcançável. O fence continua stub (outro streamer tem sync, não pacote de amostra
+     para flush), e a sequência fatia → fence → `Rig::Drain` continua reproduzindo o ciclo. O caso de espera forçada
+     sem outro pendente permanece separado e derruba a mutação de `SyncPending`.
+   - **(2) Sim.** `query_cache.h`, `QueryCacheBase::CommitAsyncFlushes`, mantém `total` atômico e emite `LOG_ERROR`
+     nos primeiros 32 eventos e depois a cada 1024, com máscara e total acumulado, independentemente de BackStats.
+     Falta o contador no relatório de `back_thread_stats.cpp`, `Report`, mas o critério de ausência de eventos continua
+     verificável por zero linhas de erro num log completo. Não mascara violação nem muda o fence. Não é prova já medida:
+     a conferência do log real continua devida no Windows.
+   - **(3) Sim.** `src/tests/video_core/query_segments.cpp`, casos `Sample reports freeze before tail and one slice adds carry`
+     e `Sample old epochs complete after reset without changing snapshots`, exercitam `Ledger::Seal` e `Totals::Complete`
+     diretamente; não afirmam que WFI sela. Logo não havia asserção antiga a reescrever. Os casos novos de `progress.cpp`
+     protegem a regra de sync; a triagem CPU/GPU de reports em WFI/condicional continua no Windows, conforme 7.5.23.
+5. **Falso alarme nos outros streamers (verificado): não nos caminhos atuais.** A guarda de `query_cache.h`,
+   `QueryCacheBase::CommitAsyncFlushes`, testa `mask & ~before`, ambos obtidos por `HasUnsyncedQueries`; não testa
+   `HasPendingSync` nem escrita de comandos em geral.
+   - Em `vk_query_cache.cpp`, `TFBCounterStreamer::SyncWrites` fecha o contador, copia os valores dos reports e limpa
+     `pending_sync`; `CloseCounter`/`FlushEndTFB` não acrescentam `pending_flush_queries`. Quem acrescenta é
+     `TFBCounterStreamer::WriteCounter`, antes do commit. A fila que `HasUnsyncedQueries` consulta já era visível.
+   - Em `vk_query_cache.cpp`, `PrimitivesSucceededStreamer` herda o `SyncWrites` vazio de
+     `src/video_core/query_cache/query_stream.h`, `StreamerInterface::SyncWrites`. Sua fila de flush é preenchida por
+     `PrimitivesSucceededStreamer::WriteCounter`, inclusive a eventual dependência de TFB, antes do commit.
+   - Em `query_cache.h`, `GuestStreamer::SyncWrites` envia os valores e esvazia `pending_sync`; herda
+     `StreamerInterface::HasUnsyncedQueries`, que retorna falso. Payload pendente pode disparar `NotifyWFI`, mas não
+     acende um bit novo de flush. `vk_query_cache.cpp`, `QueryCacheRuntime::SyncValues`/`Barriers`, grava cópias e
+     barreiras sem criar reports nos streamers.
+
+**Fidelidade restante (verificado):** `vk_query_cache.cpp`, `SamplesStreamer::Count`, guarda as contagens por
+`BackStats::Enabled`; `vk_rasterizer.cpp`, `PrepareDraw`, `Clear` e `DrawTexture`, usam `ScopedSharedTime` para o preparo,
+e `PrepareDraw` separa o trecho `QueryPrepare` do `LockWait`. `back_thread_stats.cpp`, `Report`, apresenta origens e
+drenagens. Com estatísticas desligadas permanecem as verificações de habilitação e a guarda de máscara por fence;
+o A/B segue devido, sem inferir custo zero. `tools/msvc-check/run.sh`, laço dos cabeçalhos Vulkan, só amplia os includes
+fixados à mesma versão. Nenhuma mudança em dono, thread, lifetime, limites, `fence_manager.h` ou `query_stream.h`.
+
+- **[D] novos:** nenhum; próximos ids preservados: 7.5-B4 e 7.5-D7.
+- **Fora do diff:** nada novo. Os dois submits por fence real de 7.5.22 continuam com o planejador.
+
+**Rodou:** só leitura do diff, fechamento, relato, registro, chamadores e caminhos vizinhos; `git diff --check` dos documentos.
+**Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados em 7.5.24 e no registro (contagens coerentes,
+sem suspeita que justifique repetição); `gpu.sh`, mutações do shader, `cloud_compile.sh` e `query-publication-harness`
+pelos motivos já declarados em 7.5.24; build MSVC, jogo, triagem de valores e A/B dependem do Windows
+(`handoff-planner.md` 3). Esta aprovação não declara cumprida essa validação.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
