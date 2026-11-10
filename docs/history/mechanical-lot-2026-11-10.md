@@ -12,6 +12,8 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `entregue` |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
+| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | mecânica | `desenho fechado` |
+| M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `desenho fechado` |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
 `sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados quando o item toca `src/`; relato curto numa subseção
@@ -132,3 +134,53 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage_caps_mutants.py`, `storage-cache-harness` (`run.sh` e
   `mutants.py`), `policy-harness/run.sh`, `msvc-check` com as unidades do Vulkan.
 - **Pare se:** o planejador ainda não tiver marcado este item como liberado no quadro acima.
+
+## M6. Janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas
+
+Deixas 7.9-D10 e 7.9-D11, fechadas em `gpu-contract-inventory.md` 7.9.22. **Só depois de 7.9-B4 entregue** (mexe nas
+mesmas linhas de `SynchronizeStorageBinding`); se o 7.9-B4 tiver movido a decisão para uma função pura, o contador fica
+no chamador, não na função.
+
+- **Problema (verificado em `0d4d056`):** em `SynchronizeStorageBinding` (`buffer_cache.h`),
+  `native_ssbo_far_syncs` conta as sincronizações do resto que foram **feitas**; as **puladas** (`far_sync.Claim`
+  devolve falso) são o relaxamento do lado lido agindo e não têm contador (`AGENTS.md` 4.1). O comentário de
+  `BindMultiRangeStorage` diz que um binding nativo cujo grupo atravessa várias faixas cai ali; o parecer 7.9.21
+  (pergunta 4) mostra que isso não acontece por vizinhança de ponteiros.
+- **Pedido:**
+  1. dois contadores novos em `back_thread_stats.h`, somados sob `BackStats::Enabled()` no ramo em que o `Claim`
+     devolve falso: quantas vezes e quantos bytes (`size - now`);
+  2. na linha `Native storage windows` (`back_thread_stats.cpp`): acrescentar as puladas por segundo e os MiB/s
+     pulados, e dizer que o ligado e não marcado é o `written` da linha `Native storage bindings` menos o marcado;
+  3. trocar o comentário de `BindMultiRangeStorage` por: o contador é guarda; um binding nativo não deveria chegar
+     ali (`docs/gpu-contract-inventory.md` 7.9.21, pergunta 4, e 7.9.22), e um valor diferente de zero aponta para
+     critérios de contiguidade divergentes ou para um binding velho não nativo. Ajustar o texto da linha do relatório
+     no mesmo sentido ("expected 0").
+- **Não muda:** o que é sincronizado ou marcado; nada fora de `BackStats::Enabled()`.
+- **Verificação:** `sh tools/storage-cache-harness/run.sh`; `msvc-check` com
+  `--all-lines -- src/video_core/renderer_vulkan/vk_buffer_cache.cpp src/video_core/back_thread_stats.cpp`. A linha
+  nova só o Windows confirma.
+- **Pare se:** 7.9-B4 ainda não estiver no `dev`; ou o contador pedir estado novo no `Buffer` ou no `Binding`.
+
+## M7. O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste
+
+Deixas O5-D8 e O5-D9, fechadas em `ocarina-plan.md` O0.19.5. Dois commits: o do comentário (mecânico) e o do teste
+(localizado: mexe em ferramenta de evidência).
+
+- **Pedido 1 (comentário):** em `EmitGetAttribute` (`emit_spirv_context_get_set.cpp`) e no comentário dos contadores
+  de `spirv_emit_context.h`, trocar a afirmação de que o Vulkan não tem posição centroid para `FragCoord` **e**
+  `PointCoord` por: `FragCoord` não tem localização centroid, e o glslang recusa `interpolateAt*` nos dois builtins.
+  Nenhuma linha de código.
+- **Pedido 2 (teste, `src/tests/video_core/native_interpolation.cpp` e
+  `tools/native-interpolation-harness/mutants.py`):**
+  1. no caso de posição, uma leitura centroid de `PositionX` além da de `PositionW`: `centroid_builtin_loads == 1`
+     com centroid e 0 sem, `centroid_position_w_loads` continua 1 e 0;
+  2. mutação nova que troca `attr == PositionW` por `attr == PositionW || attr == PositionX` na classificação;
+  3. mutação nova igual à `ipa-pointcoord-interpolated-again`, sobre `PointSpriteT`.
+
+  Cada mutação nova casa **uma** vez e cai por **asserção**; controle 0.
+- **Não muda:** o emissor (fora dos comentários); os outros casos e mutações.
+- **Verificação:** `sh tools/native-interpolation-harness/run.sh` (contagem de casos e asserções no relato) e o
+  `mutants.py` do harness com as oito mutações do emissor; `msvc-check` sobre o diff.
+- **Se uma mutação nova sobreviver:** não afrouxar; relatar com o caso que deveria pegá-la.
+- **Pare se:** a leitura de `PositionX` centroid for recusada antes de chegar ao emissor (`RescalingPass`, `VisitMark`):
+  relatar o caminho, sem contornar.

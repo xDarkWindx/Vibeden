@@ -24,7 +24,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; falta a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4 |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; falta a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -709,6 +709,17 @@ do emissor, controle 0 de 4, `native-hmma-harness` 4 casos, `msvc-check` 4 verif
 que o relato diverge do diff; o diff lido não mudou depois do relato, que cita `09ad43f`); driver, Ocarina e os outros jogos
 (Windows). O que o aprovado não cobre: que a queda do driver some (rodada do Windows, `handoff-planner.md` 3) e que a
 aproximação seja inócua nos programas reais (hipótese do cancelamento de perspectiva, O0.19.2).
+
+### O0.19.5 Fechamento das deixas do parecer O0.19.4 (planejador, 2026-11-10; sobre `0d4d056`)
+
+Nenhuma volta ao revisor (`AGENTS.md` 2: só [B] volta). O que pede código está em
+`history/mechanical-lot-2026-11-10.md`, M7.
+
+| Deixa | Decisão | Motivo e grau |
+| --- | --- | --- |
+| O5-D7 (limitador copiado) | descartada por ora | o parecer aceita a quarta cópia; um helper tocaria três arquivos fora do item. A quinta não nasce como cópia: o próximo uso (`gpu-contract-inventory.md` 7.9.23, item 5) pede o limitador como função pura. Migrar as quatro cópias vira pedido mecânico quando esse helper existir |
+| O5-D8 (comentário mais forte que o grau) | incorporada | os comentários de `EmitGetAttribute` e de `spirv_emit_context.h` passam a dizer o que tem fonte: a especificação só fala do `FragCoord`; para o `PointCoord` é o glslang que recusa a forma. Mecânica, M7. Grau: o do parecer e de O0.19.1 O5-D6; não reli as fontes |
+| O5-D9 (lacunas finas de teste) | incorporada | leitura centroid de `PositionX` no caso de posição (contador das demais leituras 1) com a mutação que troca a classificação, e mutação própria para `PointSpriteT`. Localizada (ferramenta de evidência), M7. Efeito do que falta hoje: só a linha de log; o SPIR-V não muda (verificado pelo revisor por leitura) |
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
