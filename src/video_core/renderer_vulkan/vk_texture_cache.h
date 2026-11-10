@@ -446,6 +446,12 @@ public:
         return supports_depth_comparison;
     }
 
+    /// The aspect this view was created with (ImageViewAspectMask of its info): depth, stencil or color. Zero for a buffer
+    /// view and for the null view, which have no image aspect.
+    [[nodiscard]] VkImageAspectFlags ViewAspectMask() const noexcept {
+        return view_aspect_mask;
+    }
+
     [[nodiscard]] bool RequiresBorderColorFormat() const noexcept {
         return requires_border_color_format;
     }
@@ -495,6 +501,7 @@ private:
     u32 buffer_size = 0;
 
     VkComponentMapping swizzle_mapping{};
+    VkImageAspectFlags view_aspect_mask = 0;
 
     bool supports_depth_comparison = false;
     bool requires_border_color_format = false;
