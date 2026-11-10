@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `parado` em S13.13: o aspecto da view efetiva não chega a `make_sampled` sem mudar o `ImageView` ("Pare se" de S13.11); desenho fechado em S13.11 | S13.11, S13.13; rascunho e deltas em S13.4, S13.5, S13.9 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `desenho fechado`: S13.11 com a emenda S13.15 (o `ImageView` guarda o aspecto; responde à parada S13.13); sem prompt enviado | S13.11, S13.15; parada em S13.13 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1329,3 +1329,26 @@ Não houve mudança de código após `3e6c734` na árvore lida.
 AGENTS 11; `git diff --check` nos documentos.
 **Não rodou:** harnesses, mutações, sonda e compilação já relatados em `3e6c734`, sem divergência que justifique
 repetição. Nenhum jogo ou validação Vulkan. A linha `handles resolved` num log real continua pendente do Windows.
+
+### S13.15 Emenda ao desenho fechado do S13b: o `ImageView` guarda o aspecto com que foi criado (planejador, 2026-11-10; sobre `705f557`)
+
+Resposta à parada S13.13 (conferida no código: `vk_texture_cache.cpp`, primeiro construtor de `ImageView`, calcula
+`aspect_mask = ImageViewAspectMask(info)` numa variável local; `vk_texture_cache.h`, a classe não o guarda). **Vale junto
+com S13.11; onde as duas divergem, vale esta.** Não volta ao revisor antes de codar: é a alternativa que o próprio parecer
+S13.10 sugeriu em S13b-D3 ("aproveitar a informação da criação da view"), e a revisão do diff a confere.
+
+- **Decisão:** o `ImageView` do Vulkan ganha um membro com o aspecto que o construtor já calcula, por valor, e um
+  acessor `const`. Os construtores que criam view de imagem o preenchem com o valor calculado; o da view nula e o de
+  buffer deixam zero ("sem aspecto"). **A view nula não muda de comportamento:** só ganha o campo zerado.
+- **Regra de profundidade na função pura (substitui o item 3 de S13.11 nesse ponto):** um descritor com profundidade usa
+  a view do registro **se e só se** o aspecto guardado é exatamente profundidade **e** `SupportsDepthComparison()` é
+  verdadeiro. O segundo já existe no `ImageView` e é o recurso de formato que a regra do Vulkan exige
+  (`VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT`, lido em `vk_texture_cache.cpp` no mesmo construtor). Fora
+  disso, nulo, contado pelo aviso existente. As entradas da função pura passam a ser: tipo e profundidade do descritor,
+  "tem handle do tipo", "formato inteiro", aspecto guardado e "suporta comparação de profundidade".
+- **Testes a mais na matriz:** profundidade com suporte (usa); profundidade sem suporte (nulo); stencil de formato
+  combinado (nulo); aspecto zero (nulo). Mutações: suporte ignorado; aspecto ignorado.
+- **Não muda:** o que cada construtor cria; o substituto da view nula; o OpenGL (`gl_texture_cache` não entra: a
+  capacidade fica falsa lá e as formas novas não são aceitas).
+- **Pare se:** algum construtor não tiver o aspecto calculado no ponto em que cria a view (teria de recalcular); ou o
+  campo novo mudar o tamanho de algo que é copiado em caminho quente de forma medível (dizer no relato).

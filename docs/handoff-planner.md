@@ -4,8 +4,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: delta do S13-B1 (`native-shader-gaps.md` S13.8) e, em seguida, o S13b (desenho fechado em S13.11) · com o
-  codador · volta: relato de cada um.
+- Em curso: S13b (`native-shader-gaps.md` S13.11 com a emenda S13.15) · com o codador · volta: relato. S13 aprovado (S13.14).
 - Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
   relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,7 +51,7 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: delta do S13-B1 (`native-shader-gaps.md` S13.8) e depois o S13b (S13.11); 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
+- Para o codador: S13b (S13.11 e S13.15); 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
 - Para o revisor: nada em aberto (delta do S13b aprovado, S13.10). Os diffs do S13-B1, do S13b e dos dois passos de 7.5-D2
   quando chegarem.
