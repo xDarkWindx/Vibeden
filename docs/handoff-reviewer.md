@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-10 · `dev` no commit do parecer S13.10, sobre `b1321b4` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do parecer S13.14, sobre `70b8c0c` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: fechamento do desenho S13b · com planejador · desenho aprovado em S13.10.
-- Próximo passo: fechar S13b com decisão sobre D3; S13-B1 continua aguardando correção e revisão de delta.
-- Bloqueio: S13-B1 no diff S13; nenhum aberto no desenho S13b (B1 fechado pela restrição a nullDescriptor).
+- Em curso: S13b parado pelo codador em S13.13 · com planejador · aguarda decisão sobre o aspecto da view.
+- Próximo passo: planejador tratar a parada; S13 aprovado em S13.14, B1 fechado e D1 atendida.
+- Bloqueio: nenhum no diff S13; parada S13b não avaliada como delta de desenho nesta rodada.
 ## 2. Leia antes de agir
-- `native-shader-gaps.md` S13.6/S13.10: próximos ids S13-B2/D2 e S13b-B2/D4; não repetir a faixa `86f066f..cc91280`.
+- `native-shader-gaps.md` S13.14/S13.10: próximos ids S13-B2/D2 e S13b-B2/D4; não repetir a faixa `86f066f..cc91280`.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; validação Windows conforme lote.
@@ -16,7 +16,7 @@ Atualizado: 2026-11-10 · `dev` no commit do parecer S13.10, sobre `b1321b4` · 
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: S13b-D3 (S13.10); D1/D2 decididas em S13.9 e S13-D1 incorporada no pedido S13.8.
+- Para planejador: parada S13b em S13.13; D1/D2/D3 incorporadas em S13.11, execução parou antes de codar.
 - Para planejador: 7.5-D10/D11 continuam no fechamento do passo 2 (7.5.31).
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
 - Para usuário: 7.9 alcance escrito aprovado · `559a45b` · espera: rodada; parecer em `gpu-contract-inventory.md` 7.9.33.

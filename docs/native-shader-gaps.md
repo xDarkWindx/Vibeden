@@ -24,7 +24,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `entregue`: delta de S13-B1 (e S13-D1) em `3e6c734`, relato S13.12, espera a revisão do delta; parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `parado` em S13.13: o aspecto da view efetiva não chega a `make_sampled` sem mudar o `ImageView` ("Pare se" de S13.11); desenho fechado em S13.11 | S13.11, S13.13; rascunho e deltas em S13.4, S13.5, S13.9 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -1293,3 +1293,39 @@ Parei antes de codar, na primeira condição do "Pare se" de S13.11. Nenhum comm
   (`vk_texture_cache.h:403-408`; o da view nula e o de buffer teriam de declarar o seu valor, e a view nula está na lista
   do "não muda"). Muda o `ImageView`, então é decisão de desenho.
 - **Rodou:** nada além de leitura. Sem harness, mutação ou `msvc-check` (nenhum código).
+
+
+### S13.14 Parecer do delta de S13-B1 sobre `70b8c0c` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum no S13. **S13-B1 fechado; S13-D1 atendida.**
+Faixa: `1d6198b..3e6c734`, contra S13.8 e relato S13.12. Leitura em `68b27ad`, cujo acréscimo após o
+commit solicitado é apenas o relato da parada S13b (S13.13), fora desta revisão.
+
+`Tracker::IndexInsertPoint` escolhe a primeira instrução não-Phi quando o handle é Phi. Assim, `Materialize`
+insere a soma depois da sequência inicial completa, incluindo o Phi de índices criado por `FindRaw`, e antes
+quanto necessário dos usos de textura. Para os loads de `FindForUse` e B2, preserva a inserção anterior ao load.
+O Phi de índices não mudou de lugar. O resultado respeita `ValidatePhiNodes` e a coleta dos Phi iniciais em
+`PatchPhiNodes`; a correção não altera o índice calculado nem os descritores.
+
+O teste novo chama `TexturePass` e DCE reais, mantém o Phi do handle e outro Phi vivos, exercita índices iguais
+e diferentes, confere a ordem em todos os blocos e chama `VerificationPass`. Também confere a soma de 1,
+os operandos do Phi de índices, uma única amostra e campo 16. As mutações `bias-among-phi` e
+`index-insert-ignores-phi` recolocam exatamente a ordem defeituosa e, conforme o registro, caem por asserção
+no caso novo. A ressalva do relato sobre não testar separadamente a posição do Phi de índices não deixa
+S13-B1 descoberto: a asserção geral de ordem e o verificador cobrem a invariante requerida.
+
+A linha `handles resolved` substitui `program accepted` no mesmo ponto do passe e resolve S13-D1 sem prometer
+sucesso nas etapas seguintes. Contagens do relato conferidas com o registro e o diff: 11/457, vizinhos 16/895,
+38/38 mutações, controle 0/11; sonda 868, 716 ok, zero `Unresolved`, demais recusas preservadas; MSVC-check 3/0.
+Não houve mudança de código após `3e6c734` na árvore lida.
+
+- **Mecânica `70b8c0c`:** aprovada por leitura. A armadilha de `AGENTS.md` 11 distingue histórico raso de perda
+  de commits por meio de fetch do histórico e teste de ancestralidade, preservando o branch local em vez de
+  recomendar reset destrutivo. O `--unshallow` aplica-se ao clone raso descrito no texto.
+- **Fora do diff:** nada novo. A parada de S13b em S13.13 segue com o planejador; não foi avaliada como delta
+  de desenho neste parecer.
+
+**Rodou:** só leitura do diff, chamadores, verificador/backend, teste, mutações, relato e registro; mecânica
+AGENTS 11; `git diff --check` nos documentos.
+**Não rodou:** harnesses, mutações, sonda e compilação já relatados em `3e6c734`, sem divergência que justifique
+repetição. Nenhum jogo ou validação Vulkan. A linha `handles resolved` num log real continua pendente do Windows.
