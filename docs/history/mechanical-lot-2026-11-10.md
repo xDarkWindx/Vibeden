@@ -11,7 +11,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `aprovado`; parecer Lote.1 |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
-| M5 | apagar as chaves de teto da E1-C | mecânica | `desenho fechado`; **liberado** pela rodada de 2026-11-10 (`gpu-contract-inventory.md` 7.9.30); só depois de o alcance escrito provado (7.9.26) estar no `dev`, porque mexe nos mesmos arquivos |
+| M5 | apagar as chaves de teto da E1-C e a chave do A/B da prova | mecânica | `entregue`; relato M5.1 |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `aprovado`; parecer M6.2, falta a linha no log do Windows |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
@@ -160,6 +160,31 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage_caps_mutants.py`, `storage-cache-harness` (`run.sh` e
   `mutants.py`), `policy-harness/run.sh`, `msvc-check` com as unidades do Vulkan.
 - **Pare se:** o relato do alcance escrito provado (`gpu-contract-inventory.md` 7.9.26) ainda não estiver no `dev`.
+
+### M5.1 Relato: chaves de teto e `EDEN_NATIVE_SSBO_MARK_EXTENT` apagadas (codador, 2026-11-10; `af2932e..6793577`)
+
+- Dois commits: a remoção (`3c0c39c`) e a retirada de uma mutação do harness (`6793577`). Saíram as três chaves
+  (`EDEN_NATIVE_SSBO_READ_CAP_MIB`, `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`, `EDEN_NATIVE_SSBO_MARK_EXTENT`): leitura e `getenv` no
+  construtor do `BufferCache`, os campos `read_bytes`, `written_bytes` e `mark_by_extent` de `NativeStorageCaps`,
+  `CapNativeStorageSize`, `ParseNativeStorageSwitch` e os nomes, os contadores `native_ssbo_*_cap_cuts` e o trecho do
+  relatório, as duas linhas de log (`experiment ceilings` e o texto "that extent / the window" de `[NativeStorage] windows`,
+  que agora diz sempre "that extent"), as entradas de `kObservedNames` (19 para 16), as linhas de `env-switches.md`, o
+  perfil `ext0` e os casos e mutações que só existiam por elas. `ReadNativeStorageCaps` ficou com os dois argumentos de janela.
+- Comportamento sem chave: igual. `NativeStorageBinding` usa `StorageBufferSize(...)` direto (era `uncapped == wanted`);
+  `PlanNativeStorageMark` marca sempre a prova resolvida. As chaves de janela não foram tocadas.
+- Testes: o caso dos tetos virou "window keys parse strictly in MiB" (só o parser, que as janelas ainda usam); o caso
+  "Experiment ceilings cut..." do `storage-cache-harness` virou "Native bindings count their side and are bound whole"
+  (perde os cortes, mantém a contagem por lado e os bytes a 270 MiB).
+- Medido (eu, uma rodada): `ir_suite.sh '[storage-ranges]'` 10 casos / 749 asserções; `storage_caps_mutants.py` 40 de 40
+  derrubadas, controle 0 (eram 49; 9 só existiam pelas chaves); `storage-cache-harness/run.sh` 12 execuções, 11 casos /
+  237–238 asserções; `mutants.py` 76 de 76, controle 0 de 11 (saíram 5 do teto/relatório). `policy-harness/run.sh` passou.
+  `msvc-check af2932e`: 6 verificados, 0 achados; `--all-lines` em `vk_buffer_cache.cpp`, `vk_rasterizer.cpp` e
+  `back_thread_stats.cpp`: 0 achados.
+- Mutação retirada: `extent-counted-with-key-off` só distinguia `mark.by_extent` de `state == Resolved`, que sem a chave são a
+  mesma condição (mutante equivalente). Sobreviveu na primeira execução e foi apagada, não afrouxada.
+- Não compilou na nuvem: `back_thread_stats.cpp`, `vk_*` (o `msvc-check` os analisa). Só o Windows confirma a linha
+  `[NativeStorage] windows` nova e a linha `Native storage bindings` sem o trecho dos cortes. Nenhum jogo (sem mudança de
+  comportamento sem chave). Perfis de usuário com as chaves apagadas passam a receber o aviso do `run` de variável não lida.
 
 ## M6. Janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas
 
