@@ -12,7 +12,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
-| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `desenho fechado`; espera `gpu-contract-inventory.md` 7.9.27 |
+| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `entregue`; relato M6.1 |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
@@ -181,6 +181,30 @@ Deixas 7.9-D10 e 7.9-D11, fechadas em `gpu-contract-inventory.md` 7.9.22. **Só 
   `--all-lines -- src/video_core/renderer_vulkan/vk_buffer_cache.cpp src/video_core/back_thread_stats.cpp`. A linha
   nova só o Windows confirma.
 - **Pare se:** o complemento 7.9.27 ainda não estiver no `dev`; ou o contador pedir estado novo no `Buffer` ou no `Binding`.
+
+### M6.1 Relato: sincronizações puladas contadas e guarda das várias faixas (codador, 2026-11-10; `62ce93b..90d5cbc`)
+
+- Um commit (`90d5cbc`). `SynchronizeAndMarkStorageBinding` (`buffer_cache.h`): quando o resto existe e não foi sincronizado
+  neste uso (`sync_rest_size == 0` e `sync_now != binding.size`), soma sob `BackStats::Enabled()` os dois contadores novos de
+  `back_thread_stats.h`, `native_ssbo_skipped_syncs` (vezes) e `native_ssbo_skipped_bytes` (`size - sync_now`). Sem estado novo
+  no `Buffer` nem no `Binding`; `PlanNativeStorageUse` não mudou.
+- Linha `Native storage windows` (`back_thread_stats.cpp`): acrescenta as puladas por segundo e os MiB/s pulados, diz que o
+  ligado e não marcado é o `written` da linha `Native storage bindings` menos o marcado, e trata o contador das várias faixas
+  como guarda ("expected 0", valor diferente de zero = critérios de contiguidade divergentes ou binding velho não nativo). O
+  comentário de `BindMultiRangeStorage` e o do campo seguem o mesmo texto (7.9.21 pergunta 4 e 7.9.22).
+- Harness: o caso de `SynchronizeAndMarkStorageBinding` confere também os dois contadores (zero na primeira vez, 1 e 8 MiB na
+  segunda no mesmo quadro, sem mudar sem resto nem com janela que cobre tudo, e um caso 16 MiB/janela 4 MiB que separa
+  `size - sync_now` da janela). Caso novo para a linha de janelas, cuja extração entrou em `extract.py` (`ReportWindows`:
+  antes o harness só via a linha dos bindings).
+- Medido (eu, uma rodada): `storage-cache-harness/run.sh`: 12 execuções, 10 casos, 214 asserções (stats desligado: 215 com a
+  de gate); eram 9 casos / 196–197. `mutants.py`: 9 mutações novas (contador de vezes e de bytes caídos, bytes = janela, os dois
+  contadores trocados, contado sem resto, gate de stats removido, e três do relatório: omitido, bytes omitidos, sem zerar),
+  cada uma cai por asserção em 1 caso; controle 0 de 10. **Uma sobreviveu na primeira rodada** (`skipped-bytes-are-window`:
+  o caso usava janela de metade, `size - sync_now == sync_now`); não afrouxei a mutação, assimetrizei o caso e ela caiu.
+  O `mutants.py` inteiro rodou até essa sobrevivente; as mutações dela em diante (7.9.28, 5) rodei por nome, todas caíram.
+  `msvc-check 62ce93b`: 3 verificados, 0 achados; e `--all-lines` nos dois `vk_buffer_cache.cpp`/`back_thread_stats.cpp`: 0.
+- Não compilou na nuvem: `back_thread_stats.cpp` (o `msvc-check` o analisa; a linha foi extraída e formatada no harness com
+  fmt 10). Só o Windows confirma a linha `Native storage windows` num log real.
 
 ## M7. O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste
 
