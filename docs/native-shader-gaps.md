@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `aberto`; **alta**; **confirmado** em S13.23 (0,3 FPS, 7 ms por draw, 15 GB); direção: handle resolvido por draw quando o índice é uniforme; rascunho pedido ao codador | S13.21, S13.22, S13.23; `ocarina-plan.md` O0.22 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `rascunho` (S13.25, sem código, espera revisão); **alta**; **confirmado** em S13.23 (0,3 FPS, 7 ms por draw, 15 GB); direção: handle resolvido por draw quando o índice é uniforme; rascunho entregue em S13.25 | S13.21, S13.22, S13.23, S13.25; `ocarina-plan.md` O0.22 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1678,3 +1678,169 @@ O usuário pediu confirmação antes de o rascunho ir ao codador. Conferido no l
   S13.23 foi acertado no mesmo commit.
 - **O que não foi conferido:** que o registro lido na CPU dá a mesma textura que o caminho de tabela escolhe (só a
   implementação e a imagem dizem); o comportamento da forma A (54 programas do dump, nenhum nesta cena).
+
+### S13.25 Rascunho de desenho do S13c: handle de tabela em buffer resolvido por draw quando o índice é uniforme (codador, 2026-11-10; sobre `5dc4596`; leitura de `Frizti/Fritchii` `f66ea63`; classe contrato; **só rascunho, sem código; espera revisão**)
+
+Responde a S13.22 (leitura do Fritchii) e S13.23 (o pedido). Lido o código de cada afirmação nesta sessão; os `arquivo:linha` do nosso
+código são de `5dc4596`, os do Fritchii de `f66ea63` (o clone raso só tem esse commit, branch `nx2`). **`zortos293/lichii` não foi relido
+agora**: S13.1 já registrou o mesmo mecanismo nele (`093e264`), grau herdado. Não é desenho fechado.
+
+#### 1. Leitura: como o Fritchii leva um handle de storage ao draw (verificado)
+
+- **Quem constrói o programa.** `src/shader_recompiler/ir_opt/texture_pass.cpp`, `MakeInst` (≈ l. 925-985): se o rastreio de cbuf
+  (`TrackCached`) falha, a expressão inteira do handle vira um bytecode por `BuildHandleProgram`/`BuildHandleNode` (l. 443-770), com
+  orçamento de 4096 nós. Ops (`HandleOp`, `shader_info.h` l. 394-410): `Immediate`, `Cbuf`, `CbufDynamic`, `Storage`, aritmética e lógica de
+  32 bits, comparações, `Select`, `Tee`/`Load` (subexpressão compartilhada, até 256 espaços). Lê `LoadStorage32/64/128`, `GetCbufU32(x2)` e
+  `CompositeExtractU32x2`. `ShuffleIndex`, `VoteAny` e `VoteAll` viram identidade (comentário: "a value made uniform (R2UR)"), sem prova;
+  `Phi` escolhe a entrada definida (ou a embaralhada); `BitFieldUExtract/SExtract/Insert` e `UClamp/SClamp` são expandidos. Falha
+  (laço, opcode fora da lista) cai na busca antiga e, sem ela, lança com o opcode e o orçamento. Programas iguais são um só
+  (`std::ranges::find(programs, code)`).
+- **O que o `Info` leva.** `Info::handle_programs` (`std::vector<std::vector<u32>>`, `shader_info.h` l. 378) e, em **cada** descritor
+  (`TextureDescriptor`, `TextureBufferDescriptor`, `ImageDescriptor`, `ImageBufferDescriptor`), `u32 handle_program{~0U}`; o
+  `ConstBufferAddr` também (`environment.h` l. 69). O descritor tem `count = 1`, e a identidade dele inclui o programa (`desc.handle_program ==
+  existing.handle_program`, l. 1031-1073).
+- **Quem avalia, e com que leitura.** `src/video_core/shader_handle_program.h`, `EvaluateTextureHandle`, chamado de
+  `vk_graphics_pipeline.cpp` (l. 427-433, lambda `read_handle`), `vk_compute_pipeline.cpp` (l. 361-364) e os dois do OpenGL
+  (`gl_graphics_pipeline.cpp` l. 312, `gl_compute_pipeline.cpp` l. 109). O interpretador é `Shader::EvaluateHandleProgram`
+  (`shader_info.h` l. 411-490): pilha de 64 e **256 espaços zerados a cada chamada** (`std::array<u32,64> stack{}`, `std::array<u32,256>
+  slots{}`). `Cbuf`: `gpu_memory.Read<u32>(cbufs[i].address + offset)`, 0 se o cbuf não está ligado. `Storage`: lê o ponteiro de base
+  (`gpu_memory.Read<u64>(cbuf + descriptor.cbuf_offset)`) e depois `gpu_memory.Read<u32>(base + offset)`, 0 se a base é 0.
+  O resultado é o **handle cru** (TIC, TSC); `TexturePair(raw, via_header_index)` o divide.
+- **Quantas texturas por draw.** Uma por **descritor**, e um descritor por (programa, tipo da instrução): `read_handle(desc, 0)`, depois o
+  caminho comum `add_view({handle.first}); add_sampler(handle.second)` (l. 793-797 do nosso, igual no deles). Só o que o draw usa; nunca a tabela.
+  O tipo vem da instrução (`handle_program_types`, l. 1214-1240), e sem descritor de TIC assume `Color2D` e formato não inteiro
+  (`ReadTextureTypeCached`, l. 353-364).
+- **Layout.** Descritor comum de uma imagem amostrada (sem array): `DescType(count = 1)` devolve o ponteiro simples; nada de índice não
+  uniforme.
+- **O que é guardado entre draws.** **Nada**: nenhum cache de handle, de leitura nem de tabela; `Info::handle_programs` é imutável.
+- **O que custa por draw (estimativa, hipótese).** Por descritor: o zeramento de ~1,3 KiB, o interpretador, uma leitura de memória por palavra de
+  cbuf, uma de 8 bytes e uma de 4. **Sem validação**: não confere se a faixa está mapeada, nem os limites `tex_header.limit` e
+  `tex_sampler.limit`, nem baixa memória escrita pela GPU (lê direto de `gpu_memory`, a visão da CPU).
+- **Teste do fork.** `src/tests/video_core/texture_handles.cpp` (6 casos: descritor estático contra calculado, o cache de formato, um
+  cbuf indexado por storage, a Phi que falha). Nada de tabela compacta, de exclusão ou de FE.
+
+#### 2. Comparação com o nosso
+
+| | Fritchii | Vibeden hoje (S13/S13b) |
+| --- | --- | --- |
+| o que o tradutor guarda | a expressão **do handle** inteira (bytecode) | o **endereço** do registro: `BufferTextureAddress` (`buffer_texture.h`), com `index` como valor de IR, e `BufferTextureSource{offset, stride, size, exclusions}` no descritor (`shader_info.h` l. 224) |
+| prova de uniformidade | nenhuma (identidade para `ShuffleIndex`/`VoteAny`) | `UniformLoad`/`UniformExpression` (`buffer_texture.h` l. 279) e o `Tracker` (S13.3) |
+| elementos do descritor | 1 | `size / stride` (`texture_pass.cpp` l. 584, `MakeInst`: 180.225 no Ocarina) |
+| índice em tempo de execução | calculado na CPU, dentro do bytecode | `addr.dynamic_offset = source->index` (l. 583) vira o índice do array não uniforme no SPIR-V (l. 1010) |
+| leitura do registro | 4 bytes, sem conferência | `read_handle` (`vk_graphics_pipeline.cpp` l. 507-551): confere raiz, tamanho e faixa inteira mapeada, `DownloadMemory` da **tabela inteira**, `ReadBlockUnsafe` do trecho, `TexturePair` e os limites das tabelas |
+| ligação | 1 `add_view` e 1 `add_sampler` | `buffer_handles` + `add_compact_block` (l. 575-615 e 786-791): decodifica os 180 mil, monta a `CompactTextureTable`, reserva 3 × 180.225 entradas (`PushImageDescriptors`, `pipeline_helper.h` l. 380) |
+| guardado entre draws | nada | `BufferTextureHandles` (`vk_graphics_pipeline.h` l. 195), reusado se os bytes são iguais; no Ocarina é refeito 99 vezes por segundo, "100% changed" (S13.23) |
+| exclusões, vazio, view nula | não existem | `exclusions` e a seleção da view nula (S13b, `buffer_texture_view.h`) |
+| estágios e APIs | Vulkan e OpenGL, gráfico e compute | só Vulkan gráfico (`MakeInst`: "Buffer-backed textures on this renderer or shader stage") |
+
+**Medido no nosso log (S13.23, `20261110-182916`), que condiciona o desenho:** o `DownloadMemory` da tabela inteira custa **2 µs** por
+chamada (`handle table downloads` 99/s, 2 µs, de `Back thread tables and ranges`), porque a memória não é "GPU modified"
+(`DownloadBufferMemory` sai cedo com `total_size_bytes == 0`, `buffer_cache.h`). O custo de 7.145 µs por draw não está aí: está em
+decodificar a tabela e em montar os descritores.
+
+#### 3. Mecanismo proposto
+
+**3.1 Quando um uso vira "registro único".** Em `MakeInst`, depois de `FindForUse` achar a fonte, o uso é de registro único se,
+**juntas**: (a) `UniformExpression(source->index)` vale (só constantes, palavras de cbuf e a aritmética da lista de `buffer_texture.h`);
+(b) o programa de índice (3.2) cabe no orçamento; (c) o uso não é uma consulta além da largura (a regra de S13b continua).
+Para os usos da forma B (`FormUniformWrapper`), (a) vale por construção: o `UniformLoad` já provou o **endereço** uniforme e o índice é uma
+subexpressão dele. Para a forma A e para índice vindo de `Phi`/`GetReg`/`LoadStorage`, (a) falha e o uso cai em 3.6.
+
+**3.2 O que o `Info` leva.** Um programa **só do índice** (não do handle): `Info::index_programs` (vetor de vetores de `u32`, sem repetidos, como o
+`handle_programs` do fork) e `TextureDescriptor::index_program{~0U}`, mais o mesmo campo em `ConstBufferAddr`. Não mudo o
+`BufferTextureSource`: ele continua dizendo onde está o campo (`offset`, `stride`, `exclusions`), e a raiz (`cbuf_index`, `cbuf_offset`) continua
+no descritor. A razão de levar só o índice, e não o handle como o fork: o `Storage` do fork refaz, sem conferir, o que o `read_handle` nosso já
+faz conferindo (raiz, tamanho, faixa mapeada, limites, exclusão, view nula) e que a seleção de S13b precisa. O programa é portado do
+`BuildHandleProgram` do fork (**porte próprio**: toca o descritor, `AGENTS.md` 4; origem `Frizti/Fritchii` `f66ea63`) com as ops que
+`UniformExpression` aceita: `Immediate`, `Cbuf`, `CbufDynamic`, as de 32 bits, `Select`, comparações, `BitFieldUExtract/SExtract` e `Tee/Load`
+só quando uma subexpressão é usada mais de uma vez. **Sem `Storage`, sem `Phi`, sem identidade para `ShuffleIndex`.**
+O interpretador (`EvaluateIndexProgram`) é um cabeçalho puro novo em `shader_recompiler/`, com pilha e espaços **sem zerar** (só os usados).
+O dedupe do descritor (`TexturePass::Add`, `texture_pass.cpp`) passa a incluir `index_program`; usos com programas diferentes
+viram descritores diferentes, cada um com `count = 1`.
+
+**3.3 Quem avalia por draw, e com que leitura de cbuf.** `vk_graphics_pipeline.cpp`, `ConfigureImpl`, dentro de `config_stage`: um lambda novo
+(irmão de `buffer_handles`) para o descritor com `index_program != ~0U`, antes do ramo `desc.buffer_source.enabled && desc.count > 0`.
+Lê as palavras com o mesmo leitor com cache de página que o resto usa (`read_handle_word`, `vk_graphics_pipeline.cpp` l. 473: `cbufs[i].address + offset`), e **recusa com
+`RuntimeError`** se o cbuf não está ligado (não devolve 0 como o fork: nada falha em silêncio, `AGENTS.md` 5.1).
+
+**3.4 Como o registro é lido (inclusive memória escrita pela GPU).** Para o registro `r = índice`: `endereço = base + source.offset + r × source.stride`
+(`base` e o tamanho **atual** lidos da raiz a cada draw). Confere `r × stride + offset + 4 <= tamanho atual`, `IsFullyMappedRange` **só do
+registro**, e baixa **só os bytes do registro** com `buffer_cache.DownloadMemory(device_address, 4)` (o mesmo mecanismo de hoje, em faixa
+menor; se o registro foi escrito pela GPU, o `DownloadBufferMemory` baixa e espera, como hoje). `ReadBlockUnsafe` do registro,
+`TexturePair`, e os mesmos limites `tex_header.limit` e `tex_sampler.limit`. Exclusão: `source.exclusions` aplicadas à palavra do registro
+único; se casa, a ligação é a de elemento excluído (view nula, a regra existente da `CompactTextureTable`). Duas consequências boas:
+**o draw deixa de cair com "array changed"** quando a tabela cresce (o tamanho só limita o registro lido), e `source.size` sai da identidade do
+descritor no modo único (fica 0), para que um pipeline não seja refeito por tamanho de tabela.
+
+**3.5 O que muda no descritor e no SPIR-V.** `count = 1`; `texture_pass.cpp` l. 1013 (`else`: `inst->SetArg(0, IR::Value{})`) já é o ramo
+de um descritor comum, e `DescType(count = 1)` (`spirv_emit_context.cpp` l. 442) devolve o ponteiro simples. **Nenhuma mudança no backend
+SPIR-V.** O índice não uniforme (`dynamic_offset`, o `nonuniformEXT` do array) some desses usos, o que também alivia o shader. A ligação
+usa a `CompactTextureTable` de **um elemento** (`Build` com um par e o flag de excluído) e `add_compact_block(table, 1)`: reaproveita a
+resolução de sampler, a seleção da view nula de S13b (`desc.buffer_source.enabled` continua verdadeiro) e o `FillImageViews`, **sem tocar em
+`compact_texture_table.h`, em `BufferTextureSource` nem na interface com o cache de texturas**.
+
+**3.6 O teto da tabela inteira e a forma A.** O que não é registro único continua tabela, com um **teto de elementos**:
+`HostTranslateInfo::max_buffer_texture_elements`; acima dele o programa lança "Buffer-backed texture table of N elements above the cap" e
+a recusa é contada (linha `[BufferTexture]`), como as outras. O valor é decisão do planejador com dados: o FE usa tabelas de ~2,4 mil
+entradas (S13.23), então o teto tem de ficar acima disso; **hipótese de partida: 16.384**, a revisar com a sonda do FE. Isso cobre S13b-D6
+(a soma das entradas), que passa a olhar `Σ count` com o teto. A forma A (54 programas do dump, nenhum nesta cena) usa
+`next-record`; seu índice é registro único quando (a) vale. A sonda diz quantos.
+
+**3.7 Como as outras partes se comportam.** Compute e OpenGL: **sem mudança** (a recusa de S13b fica). O cache de pipelines em disco guarda o
+código e recompila: sem formato novo de arquivo. `ImageQueryDimension` (consulta de largura, `width_query`): a mesma regra, com o mesmo
+programa. A tabela de S13b (pares aceitos, `buffer_texture_view.h`) **não muda**.
+
+#### 4. Estimativa do porte (hipótese)
+
+| Arquivo | Muda | Tamanho |
+| --- | --- | --- |
+| `shader_recompiler/handle_program.h` (novo) | ops e `EvaluateIndexProgram` | ~120 linhas |
+| `ir_opt/buffer_texture.h` | `BuildIndexProgram` (porte do `BuildHandleNode` limitado) | ~150 |
+| `ir_opt/texture_pass.cpp` | `MakeInst` (decisão, `count = 1`, sem o limite `size / stride`), `Add` (identidade), `index_programs` | ~60 |
+| `shader_info.h`, `environment.h` | `index_programs`, `index_program` no descritor e no `ConstBufferAddr` | ~10 |
+| `vk_graphics_pipeline.cpp` | o lambda do registro único | ~70 |
+| `native_shader.cpp`, harness, sonda | casos, mutações, contagem | ~400 |
+
+Interface que muda: **a do `Info` e do descritor** (o tradutor ao pipeline). **Não** muda a do cache de texturas, a `CompactTextureTable` nem o
+backend SPIR-V. **Ganham:** o Ocarina (de 540.702 entradas e 3 MB por draw para ~3 descritores de um elemento); o FE perde nada se
+as tabelas dele de ~2,4 mil ficam em tabela (a compacta continua), e ganha onde o índice é uniforme. **Perdem:** nada que o FE use hoje, se a
+sonda confirmar que as tabelas dele não são de índice uniforme *(hipótese: conferir)*; um caso de compacta de um elemento deixa de ser
+exercido pelo Ocarina.
+
+#### 5. Testes e medidas
+
+- **Unidade (`native_shader.cpp`, `ir_suite.sh`):** o `TexturePass` com índice uniforme gera descritor de **um** elemento e `index_program`; com
+  índice não uniforme (`GetReg`) continua tabela; acima do teto lança; programas iguais dedupam, diferentes não; o interpretador contra uma
+  avaliação independente em C++ por operação, e a mesma expressão pelos três meios (programa, `UniformExpression` e o IR); orçamento estourado
+  recusa e conta. Mutações, por asserção: `UniformExpression` ignorada; índice errado por um (bias); `Cbuf` com offset errado; `Select`
+  com os braços trocados; teto ignorado; descritor com o tamanho antigo.
+- **Bind (função pura extraída, como S13b):** o cálculo `endereço`/limite/exclusão do registro único; casos com tabela que cresce, índice
+  fora do tamanho atual, exclusão, cbuf não ligado.
+- **A sonda** (`native-texture-handle-probe`), **com a decisão da tabela**, mostra por programa dos 152: **(1)** quantos passam a registro único
+  em **todos** os usos, em alguns, em nenhum; **(2)** o histograma do motivo de não ser único (o primeiro opcode não uniforme: `Phi`,
+  `GetReg`, `LoadStorage`, `ShuffleIndex`...); **(3)** os descritores por programa depois (distintos por (tipo, profundidade, programa))
+  e o maior, contra `max_per_stage_descriptor_sampled_images`; **(4)** o tamanho do programa de índice (nós) e quantos usam `Tee`;
+  **(5)** quantos usos ainda precisariam de tabela e de que tamanho (para fixar o teto). **Esperado (hipótese):** todos os usos com
+  `uniform-wrapper` (111 programas em S13.3, e os 170 desta cena, S13.24) passam a registro único; a forma A é a incógnita.
+- **Windows (depois do código):** Ocarina andando, o "100% changed" some, `Payload overflow` em zero, o tempo da thread de trás por
+  draw de 7.145 µs para o que sobrar, **a imagem igual** à de `fe5aea3` (o conserto é por cima do S13b), FPS e a memória (de 15 GB para
+  o que sobrar). FE na praça contra a âncora e o número de descritores amostrados. **Custo por draw (hipótese a medir):** por descritor,
+  as leituras de cbuf, a de 8 bytes da raiz, o `IsFullyMappedRange` e o `DownloadMemory` do registro (~2 µs na medida de hoje para a tabela
+  inteira); com ~3 a 6 descritores por draw, da ordem de 10 µs por draw contra 7.145 µs.
+
+#### 6. Riscos, o que derrubaria e perguntas para a revisão
+
+- **O que derrubaria o desenho:** o índice das formas B e B2 mudar dentro do draw (a prova de uniformidade estaria errada); a sonda
+  mostrar que o índice da maioria dos usos **não** passa em `UniformExpression` (o programa só do índice não bastaria; voltaria a haver o bytecode
+  do handle como no fork); ou o registro lido na CPU divergir do que a GPU vê (escrito por compute no mesmo quadro: o
+  `DownloadMemory` do registro cobre, mas se isso acontecer por draw o `runtime.Finish()` dele seria pago por draw; hoje a medida diz
+  zero downloads com dado, `handle table downloads` 99/s a 2 µs).
+- **Risco de aparência:** o handle do registro único vem de um `TexturePair` lido na CPU, o mesmo que a tabela escolheria no índice daquele
+  draw. **Só a implementação e a imagem confirmam que dá a mesma textura** (S13.24 já registra isso como não conferido).
+- **Ordem entre cbuf e storage:** o cbuf do draw é lido no `ConfigureImpl`, antes de qualquer escrita da GPU no mesmo draw: igual ao
+  `read_handle` de hoje.
+- **Perguntas para a revisão.** (1) Programa só do índice, ou o do handle inteiro como no fork? (a escolha aqui é a primeira, por manter a
+  validação e a seleção de S13b; custa um porte menor, mas exige o `UniformExpression` valer.) (2) O teto de 16.384 como ponto de partida, ou
+  só recusar o que a sonda mostrar ser maior que o FE? (3) A ligação por `CompactTextureTable` de um elemento, ou um caminho direto sem
+  tabela (mais código, menos reaproveitamento)? (4) Recusar o cbuf não ligado em vez de ler zero como o fork.
+- **Não faz parte:** compute, OpenGL, os pares de S13b, a profundidade de Dref de array.

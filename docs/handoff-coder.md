@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.38 (último código: `d789fb1`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do rascunho S13.25 (último código: `d789fb1`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. 7.5-D2 passo 1 entregue (`7a2499b..f976522`, relato 7.5.33, aprovado em 7.5.36) e passo 2 com as correções de 7.5-B7 a B10 entregues (`85b827e..d789fb1`, relato 7.5.38; o passo original em `2261a3f..3af9926`, 7.5.34), `gpu-contract-inventory.md`; esperam a revisão do delta e o Windows, em três braços. 7.5-B11 é item aberto do planejador, não tocado.
+- Próximo passo: nenhum item em curso. S13c: leitura do Fritchii e rascunho de desenho entregues, sem código (`native-shader-gaps.md` S13.25); espera a revisão e o fechamento do planejador. Antes disso: 7.5-D2. 7.5-D2 passo 1 entregue (`7a2499b..f976522`, relato 7.5.33, aprovado em 7.5.36) e passo 2 com as correções de 7.5-B7 a B10 entregues (`85b827e..d789fb1`, relato 7.5.38; o passo original em `2261a3f..3af9926`, 7.5.34), `gpu-contract-inventory.md`; esperam a revisão do delta e o Windows, em três braços. 7.5-B11 é item aberto do planejador, não tocado.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -27,6 +27,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.5.38 (último código: `d7
 
 ## 4. Passagens em aberto
 
+- Para o revisor: S13c, rascunho de desenho `native-shader-gaps.md` S13.25 (handle resolvido por draw quando o índice é uniforme; leitura do Fritchii `f66ea63`) · espera: revisão do rascunho antes de codar (`AGENTS.md` 2).
 - Para o revisor: 7.5-D2 passo 2, correções de 7.5-B7 a B10, `85b827e..d789fb1`, relato `gpu-contract-inventory.md` 7.5.38 · espera: revisão do delta contra 7.5.37, 7.5.40 e 7.5.42 (conferir: o invariante "cauda com report implica lugar livre" e a lista de caminhos de selo; a barreira por cópia em `query_value_copy.h` e que o `SyncValues` real a usa; a terceira mutação de B7, só pelas já existentes; o que o adaptador não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
