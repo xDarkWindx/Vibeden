@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 (delta do desenho para B8, B9 e B10, com o revisor; B11 vira item aberto) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2003,6 +2003,7 @@ confirmou). O passo 1 está aprovado e não muda. **O codador lê esta seção e
 - **7.5-B8, problema (verificado pelo revisor em `ReportsToSync`, `SamplesStreamer::SyncWrites` e
   `QueryCacheRuntime::SyncValues`):** dois reports não pulados em `A` e `A + 4` viram duas regiões de 8 bytes que se
   sobrepõem **no mesmo** `CopyBuffer`, o que a regra do Vulkan proíbe; deduplicar pelo endereço inicial não cobre isso.
+- **Substituído por 7.5.40 (os lotes dependiam de ordem entre comandos sem barreira, 7.5-B9); não codar esta parte.**
 - **7.5-B8, decisão: lotes de regiões disjuntas, na ordem dos reports.** `ReportsToSync` passa a devolver **lotes**: os
   reports são percorridos na ordem; um report cuja região `[endereço, endereço + tamanho)` cruza alguma região já posta
   no lote corrente **fecha o lote** e abre outro. `SyncWrites` emite um `SyncValues` por lote, em ordem. Isso preserva o
@@ -2085,6 +2086,54 @@ redutor, lifetime dos pacotes, publicação, sincronização e consumidor condic
 `git diff --check` nos documentos. Nenhum código de produção foi alterado.
 **Não rodou:** testes, mutações, compilação, validação Vulkan ou jogos. Não foram repetidas as rodadas já registradas.
 As duas sondas anteriores de B7/B8 estão em 7.5.36 e não constituem reprodução executada de B9/B10/B11.
+
+#### 7.5.40 Delta do desenho: 7.5-B8, B9 e B10 por uma regra só; 7.5-B11 vira item (planejador, 2026-11-10; sobre `93ce3a5`; volta ao revisor como delta)
+
+7.5-B9 e 7.5-B10 são aceitos. **Esta seção substitui a parte de 7.5-B8 de 7.5.37 (os "lotes" saem); a parte de 7.5-B7 de
+7.5.37 continua valendo e pode ser codada já**, em commit próprio. O que está aqui só vai ao codador depois do parecer.
+
+- **Por que os lotes caem (7.5-B9, verificado em `vk_query_cache.cpp`, fim de `QueryCacheRuntime::SyncValues`):** o
+  `CopyBuffer` é gravado sem barreira; dois comandos seguidos para regiões que se cruzam ficam com um conflito de
+  escrita sobre escrita, e a ordem de gravação não garante quem vence. Os lotes dependiam disso.
+- **Decisão, em três partes:**
+  1. **Um pacote nunca leva duas regiões de destino que se cruzem parcialmente.** `PrepareReport` (o `WriteCounter`),
+     antes de registrar um report, compara a região dele, `[endereço, endereço + largura)`, com as dos reports da
+     cauda. Região **idêntica**: nada a fazer; o report antigo já fica fora da escrita (o `IsRewritten` de
+     `CounterReport` e, como defesa, a regra "o mais recente grava" de `ReportsToSync`, agora por endereço **e**
+     largura). Cruzamento **parcial**: o report **sela a cauda antes de entrar**, pelo caminho da lista cheia (dreno se
+     o anel estiver cheio, `Checkpoint`, reavaliação depois do dreno), com contador próprio na linha `Sample segments`.
+     Resultado: um comando de cópia por pacote, com regiões disjuntas, e nenhuma dependência de ordem dentro dele.
+  2. **Dependência de memória entre comandos de cópia (7.5-B9):** `QueryCacheRuntime::SyncValues` grava, antes do seu
+     `CopyBuffer`, uma barreira de memória de escrita de transferência para escrita de transferência. Vale para todo
+     chamador (amostras, TFB, primitivas) e cobre pacotes sucessivos e streamers que escrevem no mesmo destino. É a
+     lacuna que já existia quando cada report era um comando.
+  3. **Largura do report (7.5-B10, preexistente; verificado pelo revisor em `SamplesStreamer::SyncWrites` e em
+     `query_cache.h`, `CounterReport`):** a escrita host passa a ter 8 bytes com timestamp e 4 sem, nas duas rotas (GPU
+     e `cpu_only`), como a publicação na memória do jogo já faz. O valor continua em `snapshot[k]`, de 8 em 8 bytes; a
+     cópia leva os 4 bytes baixos. A comparação de regiões da parte 1 usa essa largura.
+- **7.5-B11 (preexistente e independente, verificado pelo revisor em `vk_query_cache.cpp`,
+  `HostConditionalRenderingCompareValues`):** com dois operandos que são queries ainda não publicadas, `IfEqual` e
+  `IfNotEqual` encerram o render condicional do host e devolvem "tratado", e o draw sai sem comparação. **Vira item
+  aberto**, ordenado pelo efeito em jogo (`AGENTS.md` 1 e 2): crítico só deduzido, sem ocorrência medida. Sobe de
+  prioridade se o log do Ocarina mostrar esses dois modos em uso (falta um contador por modo; entra no pedido do item).
+- **Custo (hipótese, a medir nos três braços de 7.5.32):** uma barreira por comando de cópia de valores, que agora é
+  por pacote; um selo a mais só quando o jogo grava reports a 4 bytes um do outro. Se o Ocarina mostrar muitos selos
+  por cruzamento parcial, o contador diz e a regra é revista.
+- **Testes:**
+  - parte 1, no harness de segmentos: endereços iguais (um pacote, uma escrita), disjuntos (um pacote, duas), `A` e
+    `A + 4` com largura 8 (dois pacotes), `A` com 8 e `A + 4` com 4 (dois pacotes), `A` com 4 e `A + 4` com 4 (um
+    pacote: não se cruzam), com um report pulado no meio; os bytes finais de uma memória simulada iguais à aplicação um
+    a um; mutações: cruzamento testado só pelo endereço inicial; largura fixa de 8 na comparação; selo sem a
+    reavaliação depois do dreno;
+  - parte 2: a gravação do comando de cópia passa a ser alcançável por um harness (forma à escolha: o trecho que grava
+    a barreira e a cópia extraído para uma função testável com um gravador falso de comandos); a asserção confere a
+    barreira antes da cópia e a mutação que a remove tem de cair;
+  - parte 3: sentinela em `A + 4` preservada por um report curto, nas duas rotas, e report longo gravando 8 bytes;
+    mutação: largura fixa de 8.
+- **Não muda:** o passo 1; a correção de 7.5-B7 (7.5.37); os valores publicados; o redutor.
+- **Pare se:** a largura do report não estiver disponível em `WriteCounter` (o `has_timestamp` chega lá hoje); a
+  barreira em `SyncValues` conflitar com as que `NotifyWFI` já grava em volta; o endereço do report puder mudar entre o
+  registro e o selo.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
