@@ -88,6 +88,11 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
 | o resto do lote junto (7.5, 7.9 com janelas, E1, S10 a S12, O5) | −7,5% em FPS (18,71 contra 20,22) | âncora | medido, por diferença; **nenhum desses itens tem lançamento próprio no mesmo dia** |
 | 7.5 e o resto do lote sem o 7.9 | ~−2,5% (19,0–19,6 contra 19,4–20,1) | pai, em 2026-11-09 | medido, uma partida, outro dia (`gpu-contract-inventory.md` 7.9.18) |
 
+**Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 na praça do FE marca **15 FPS** (quadro de
+68,5 ms) na mesma máquina; o nosso `dev` faz ~19,4 e a âncora ~20,2. Uma leitura do contador da janela, sem os nossos
+contadores e sem garantia de mesmo ponto da praça: serve de ordem de grandeza. Diz que as otimizações deles (seção 6)
+foram medidas no Ocarina e não se transferem sozinhas para o FE, e que o nosso caminho do FE já está à frente.
+
 Leitura: o saldo está em 4,0% dos 10%. Sem o ganho do alcance provado estaria em 7,5%. O lote passou porque cada peça foi
 olhada sozinha; é o efeito de que o usuário fala.
 
