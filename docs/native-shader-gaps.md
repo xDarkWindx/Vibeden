@@ -961,3 +961,31 @@ FE só para ver que abre e que o número de descritores amostrados não muda.
 1. O vazio de profundidade (item 2): view nula colorida com sampler de comparação é aceitável para o primeiro corte, ou o desenho já pede uma view nula de profundidade?
 2. Um descritor por (tipo, profundidade): o limite agregado de imagens amostradas basta para as tabelas do Ocarina (contagens por tabela estão nos logs de Windows, não no dump)?
 3. Fica a via dos forks só como destino registrado, ou o planejador quer a estimativa de porte e de custo por draw feita agora?
+
+### S13.5 Conferência do planejador sobre S13.3 e S13.4, e o que vai ao revisor (2026-11-10; sobre `7ecb29d`)
+
+Leitura do relato, do rascunho e do `git diff --stat` de `86f066f..cc91280`; nenhum teste repetido (as contagens do relato
+e da linha do `validation-log.md` batem; sem suspeita que peça teste profundo).
+
+- **S13 (as três formas):** entrega fiel a S13.2. As quatro mutações que sobreviveram na construção foram resolvidas
+  reforçando o teste, não afrouxando a mutação. A sonda confirma o previsto: zero handles sem resolver, 129 programas
+  agora parando em operação ou tipo. **Vai à revisão do diff.**
+- **Forma dos commits (a não repetir):** os quatro commits de código entraram no `dev` com "work in progress" no título,
+  e os três últimos são acertos de teste do primeiro. O histórico compartilhado não se reescreve; fica registrado que
+  `AGENTS.md` 2 pede commits compiláveis de um efeito só, com título que diga o efeito.
+- **S13b (rascunho S13.4):** o achado que muda o custo é que **nenhum arquivo do cache de texturas precisa mudar**: a
+  view `ColorArray2D` já é criada para toda TIC 2D e a comparação de profundidade vem do sampler do registro. O trabalho
+  fica em `texture_pass.cpp` (a lista de pares operação, tipo e profundidade aceitos). Respostas do planejador às três
+  perguntas, para o revisor conferir:
+  1. **Vazio de profundidade:** não aceitar a view nula colorida com sampler de comparação. Amostrar com comparação uma
+     view cujo formato não tem o recurso de comparação de profundidade é uso inválido no Vulkan (grau: lembrança da
+     especificação, a conferir pelo revisor), e a queda do driver do O5 veio justamente de uma forma inválida que o
+     `spirv-val` aceitava. O primeiro corte já usa uma view nula de formato de profundidade para descritor com
+     `is_depth`. Isso toca o cache num ponto pequeno; se o revisor mostrar que não é inválido, sai do escopo.
+  2. **Limite agregado de imagens amostradas:** só o Windows diz. Entra na rodada como contagem obrigatória; se
+     estourar, a recusa já é contada (`Buffer-backed texture aggregate descriptor limits`).
+  3. **Via dos forks (programas de handle por draw):** fica como destino registrado, sem estimativa agora. A nossa via
+     resolve os 129 programas da amostra sem custo novo por draw; a deles custa um interpretador por uso por draw numa
+     cena que já está no limite da thread de trás.
+- **Classe do S13b:** localizada, com desenho (muda a geração de código de vários programas; `AGENTS.md` 2). Depois do
+  parecer, o planejador fecha e sai o prompt.

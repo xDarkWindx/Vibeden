@@ -4,8 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13, as três formas do handle (`native-shader-gaps.md` S13.2) e depois o rascunho do S13b (profundidade e
-  array no caminho em buffer, que é o que faz os draws existirem) · com o codador · volta: relato e rascunho.
+- Em curso: revisão do diff do S13 (`native-shader-gaps.md` S13.3) e do rascunho do S13b (S13.4, com as respostas do
+  planejador em S13.5) · com o revisor · volta: parecer; daí o planejador fecha o S13b e sai o prompt.
 - Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
   relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,9 +52,10 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: S13.2 (as três formas) e, em seguida, o rascunho do S13b, sem código; e 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
+- Para o codador: 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
-- Para o revisor: nada em aberto; delta do passo 2 aprovado (7.5.31). Os diffs dos dois passos e do S13 quando chegarem.
+- Para o revisor: S13, diff `86f066f..cc91280` (relato S13.3), e o rascunho do S13b (S13.4 e S13.5), num pedido só · espera:
+  parecer. Os diffs dos dois passos de 7.5-D2 quando chegarem.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
