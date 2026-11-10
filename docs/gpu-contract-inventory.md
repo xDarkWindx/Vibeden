@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2024,6 +2024,67 @@ confirmou). O passo 1 está aprovado e não muda. **O codador lê esta seção e
 - **Pare se:** algum caminho de selo não consumir a cauda inteira (o invariante do item 2 não valeria); o dreno em
   `PrepareReport` puder rodar dentro de um commit de fence ou com lock de cache; ou `SyncValues` não puder ser chamado
   mais de uma vez por pacote.
+
+#### 7.5.39 Parecer de exame de rotina sobre `08a0bde` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado o desenho de correção de B8 em 7.5.37 enquanto não contemplar 7.5-B9 e a largura de B10.
+[B] abertos deste exame: **7.5-B9, 7.5-B10 e 7.5-B11**; B7/B8 continuam conforme 7.5.36/37.
+B11 é crítico preexistente independente, para ordenação pelo planejador, sem retirar a aprovação do passo 1.
+
+Em exame de rotina das entregas e desenhos commitados no `dev` em 2026-11-10, foi constatado o seguinte ao
+seguir causas, consequências e código adjacente. Este parecer registra achados por leitura, não uma ocorrência
+medida em jogo. Os números 7.5.38 ficam reservados para o relato já pedido em 7.5.37.
+
+- **[B] 7.5-B9:** dividir cópias sobrepostas em comandos sucessivos não estabelece a dependência de memória
+  necessária para que a escrita posterior vença. Evidência: 7.5.37 manda emitir `SyncValues` por lote “em ordem”;
+  `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1634-1639`) grava `CopyBuffer` sem barreira entre chamadas.
+  `Scheduler::RequestOutsideRenderPassOperationContext` apenas encerra o render pass. `NotifyWFI` envolve o conjunto
+  de `SyncWrites` em barreiras antes/depois, sem dependência entre as escritas internas. Dois lotes destinados a
+  `[A,A+8)` e `[A+4,A+12)` deixam um conflito de escrita (WAW); ordem de submissão dos comandos não garante ordem
+  das escritas conflitantes no Vulkan. O teste de memória simulada proposto já as executa em sequência na CPU e
+  não verifica essa propriedade da GPU.
+  **Fecha quando:** o desenho e a implementação estabelecem dependência de memória entre as cópias conflitantes
+  (por exemplo, transferência/escrita → transferência/escrita), preservando os bytes finais na ordem dos reports.
+  Verificar também conflitos entre pacotes e streamers que partilham o destino, e não só dentro de um pacote;
+  o teste precisa alcançar a emissão da dependência e detectar sua remoção. A lacuna do adaptador é preexistente,
+  mas o novo desenho de B8 depende diretamente dela: bloquear a solução proposta não é repetir B8.
+- **[B] 7.5-B10 (tardio, preexistente):** a sincronização host de amostras escreve 8 bytes mesmo para um report
+  curto de 4 bytes. Evidência: `SamplesStreamer::WriteCounter` guarda `HasTimestamp`, mas `SyncWrites`
+  (`vk_query_cache.cpp:349-351`) passa sempre `sizeof(u64)` às duas rotas, GPU e CPU-only. O contrato do caminho
+  de publicação distingue os formatos: `Maxwell3D::ProcessQueryGet` deriva `HasTimeout` de `short_query`;
+  `QueryCacheBase::CounterReport` grava 8 bytes com timestamp e 4 sem ele (`query_cache.h:281-288`), assim como
+  `SemiFlushQueryDirty`. Exemplo: report curto de valor 5 em A, com uma variável/sentinela em A+4; a sincronização
+  host sobrescreve a sentinela com os 32 bits superiores do contador. A publicação posterior de apenas 4 bytes na
+  memória guest não restaura o conteúdo adjacente do buffer host. Um consumidor GPU pode ler o valor errado mesmo
+  com um único report, sem B8. Conferido na base `2261a3f`: o tamanho fixo de 8 já existia antes do passo 2.
+  **Fecha quando:** a largura da escrita host acompanha o formato de cada report, preservando o passo de 8 bytes
+  entre entradas do snapshot; testar sentinela em A+4 para report curto nas duas rotas e report longo de 8 bytes.
+  O loteamento de B8 deve usar essa largura efetiva, não tamanho 8 fixo. Achado fora do diff, exposto ao conferir
+  as regiões reais emitidas pelo adaptador; não é uma regressão atribuída a `3af9926`.
+- **[B] 7.5-B11 (tardio, preexistente independente):** `IfEqual`/`IfNotEqual` pode desenhar sem comparar,
+  inclusive em High, quando os operandos são queries pendentes. Evidência:
+  `HostConditionalRenderingCompareValues` (`vk_query_cache.cpp:1450-1452`) faz `is_in_qc=true` para uma query
+  encontrada e, por isso, `is_in_bc=false`. Com duas queries ainda não publicadas, `qc_dirty=true`; não ocorre
+  o fallback inicial nem o caso de um operando externo zero. Mesmo em High, chega ao ramo `1491-1493`, que
+  chama `EndHostConditionalRendering()` e retorna `true`. `Maxwell3D::ProcessQueryCondition`
+  (`maxwell_3d.cpp:603-606`) interpreta esse retorno como tratamento pelo host, coloca `execute_on=true` e
+  dispensa a comparação CPU. Exemplo: queries não nulas com valores 1 e 2 em `IfEqual` deveriam impedir o draw;
+  queries iguais em `IfNotEqual` também. Nesse caminho, ambos os draws são permitidos sem condicional host.
+  O ramo vem da base anterior às entregas de hoje (blame no ancestral `1098cea`); E10 do inventário descreve
+  concessões fora de High, mas não demonstra correção desse ramo em High.
+  **Fecha quando:** esse caminho compara os operandos sincronizados, ou retorna ao fallback CPU com os valores
+  prontos antes da decisão. Testar condições verdadeiras/falsas nos dois modos, com duas queries pendentes,
+  High e capacidade de renderização condicional, verificando a decisão efetiva de executar o draw. O planejador
+  deve abrir/ordenar a correção pelo efeito em jogo; não há ocorrência medida que permita atribuir sintomas atuais.
+- **Fora do diff:** B10/B11 são achados preexistentes encontrados ao seguir os consumidores/publicação.
+  B9 afeta o desenho novo de 7.5.37 e pede conferência dos usos antigos do mesmo adaptador. Não reabre os demais
+  itens já aprovados; o exame não equivale a uma auditoria integral de todos os backends.
+
+**Rodou:** só leitura ampliada do histórico do dia, desenhos/relatos, ligação de recursos, prova de alcance escrito,
+redutor, lifetime dos pacotes, publicação, sincronização e consumidor condicional; comparação com a base e blame;
+`git diff --check` nos documentos. Nenhum código de produção foi alterado.
+**Não rodou:** testes, mutações, compilação, validação Vulkan ou jogos. Não foram repetidas as rodadas já registradas.
+As duas sondas anteriores de B7/B8 estão em 7.5.36 e não constituem reprodução executada de B9/B10/B11.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
