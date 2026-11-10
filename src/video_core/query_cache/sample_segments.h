@@ -233,16 +233,22 @@ void DrainPackets(Ledger& ledger, Commit&& commit, Wait&& wait) {
 
 /// The samples' share of a synchronization: it ends the active slice and seals the tail if, and only
 /// if, the tail has a report (inventory 7.5.32). A tail without one is left open: nothing consumes its
-/// packet, and it would be sealed inside a fence commit already decided to be a stub (7.5.19). With the
-/// ring full there is no slot to seal into: the report waits for the drain that is the reason of the
-/// full ring, and its caller seals it afterwards (inventory 7.5.32 item 5). `seal` is the one the
-/// streamer makes (Checkpoint), taken here so that this rule is executed, and mutated, by the progress
-/// harness through the same call.
+/// packet, and it would be sealed inside a fence commit already decided to be a stub (7.5.19).
+/// Invariant (7.5-B7, inventory 7.5.37): a tail with a report implies a free slot in the ring, because a report is
+/// only registered after PrepareReport drained a full ring and every seal consumes the whole tail. A tail with a
+/// report and a full ring is therefore a defect, refused here with an exception and never skipped in silence:
+/// skipping it would leave the report unsealed for a consumer that reads its value (the conditional render) or
+/// for a fence that publishes its operation. `seal` is the one the streamer makes (Checkpoint), taken here so that
+/// this rule is executed, and mutated, by the progress harness through the same call.
 template <typename Pause, typename Seal>
 void Presync(Ledger& ledger, Pause&& pause, Seal&& seal) {
     pause();
     ledger.Retire();
-    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();
+    if (!ledger.TailHasReport()) return;
+    if (ledger.InFlight() >= MaxPackets) {
+        throw std::logic_error("sample tail holds a report with the packet ring full (7.5-B7 invariant)");
+    }
+    seal();
 }
 
 /// What SyncWrites does with the reports of one sealed packet (inventory 7.5.32 item 6). A report whose query was
@@ -270,17 +276,21 @@ std::vector<ReportWrite> ReportsToSync(const Packet& packet, Skip&& skip, Addres
     return result;
 }
 
-/// WriteCounter, before the report is registered: ends the active slice, and seals only when the tail
-/// already holds MaxReports (inventory 7.5.32 item 4), through the pressure path: drain first if the ring
-/// is full, then look at the tail again, because the commit of that drain can have sealed it itself.
+/// WriteCounter, before the report is registered: ends the active slice and reserves the report's place
+/// (7.5-B7, inventory 7.5.37). A full ring is drained FIRST, as the WriteCounter did before the reports stopped
+/// sealing (same place, no lock, outside any fence commit): the ring then has a free slot, and the invariant "a
+/// tail with a report implies a free slot" holds for the seal that comes after. A tail already holding MaxReports
+/// seals first (inventory 7.5.32 item 4), which can fill the ring again, so the slot is reserved again after it.
+/// The tail is looked at again after each drain: the commit of a drain can have sealed it itself.
 /// The caller registers the report with Ledger::AddReport afterwards.
 template <typename Pause, typename Checkpoint, typename Drain>
 void PrepareReport(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
     pause();
     ledger.Retire();
+    if (ledger.InFlight() == MaxPackets) drain();
     if (ledger.ReportsFull()) {
+        checkpoint();
         if (ledger.InFlight() == MaxPackets) drain();
-        if (ledger.ReportsFull()) checkpoint();
     }
 }
 

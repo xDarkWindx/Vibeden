@@ -11,6 +11,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -47,15 +48,23 @@ struct Query {
     size_t sealed_in_sync{}; // packets without a report born inside a synchronization: must stay zero
     size_t sealed_in_sync_all{}; // every packet born inside a synchronization
     size_t reports_made{};
+    size_t report_drains{};
+    std::function<void()> drain_hook;
     bool in_sync{};
 
     bool ShouldWaitAsyncFlushes() const { return true; }
     /// SamplesStreamer::HasUnsyncedQueries, by the production helper: a packet not yet pushed, or a report on the
     /// tail (the commit seals it into this fence, inventory 7.5.32). Asked before the commit.
     bool HasUncommittedFlushes() const { return FlushPending(ledger, !pending.empty()); }
-    /// SamplesStreamer::WriteCounter: the report joins the open tail; it does not seal.
+    /// SamplesStreamer::WriteCounter, by the production helper: the active slice ends, a full ring is drained FIRST
+    /// (7.5-B7: the report's place is reserved), and the report joins the open tail; it does not seal. The drain is the
+    /// one the streamer runs (a real fence and the wait for its publication), set by the rig.
     void Report() {
-        ledger.Pause();
+        PrepareReport(ledger, [this] { ledger.Pause(); }, [this] { Seal(false); }, [this] {
+            if (!drain_hook) throw std::logic_error("a report found the ring full and no drain was provided");
+            ++report_drains;
+            drain_hook();
+        });
         ledger.AddReport(reports_made++);
     }
     /// SamplesStreamer::Checkpoint: the end of query and the copies are recorded, not submitted. `report` adds one
@@ -191,6 +200,7 @@ struct Rig {
     Cache texture, buffer;
     Query query;
     Manager manager{gpu, texture, buffer, query, true};
+    Rig() { query.drain_hook = [this] { Drain(); }; }
     void Slice(size_t slot) {
         query.ledger.Begin(0, 1, slot);
         query.ledger.Pause();
@@ -200,18 +210,24 @@ struct Rig {
     template <typename Work>
     bool ReturnsWithoutRescue(Work&& work) {
         std::atomic<bool> returned{};
+        std::atomic<bool> threw{};
         std::jthread waiter([&] {
-            work();
+            // A refusal (the ledger's invariants throw) is a failed assertion of the case, never a terminate.
+            try {
+                work();
+            } catch (const std::logic_error&) {
+                threw.store(true, std::memory_order_release);
+            }
             returned.store(true, std::memory_order_release);
         });
         for (int i = 0; i < 300 && !returned.load(std::memory_order_acquire); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        const bool before = returned.load(std::memory_order_acquire);
+        const bool before = returned.load(std::memory_order_acquire) && !threw.load(std::memory_order_acquire);
         query.flushed.store(~uint64_t{0}, std::memory_order_release);
         query.flushed.notify_all();
         waiter.join();
-        return before;
+        return before && !threw.load(std::memory_order_acquire);
     }
     void Drain() {
         DrainPackets(query.ledger, [&] { manager.SignalFence([] {}); },
@@ -400,23 +416,73 @@ TEST_CASE("The forced release over a tail with a report returns", "[query-segmen
     CHECK(rig.query.last_value.load(std::memory_order_acquire) == 2);
 }
 
-TEST_CASE("A drain with the ring full and a report on the tail returns and leaves the tail for its caller", "[query-segments-progress]") {
-    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
-    Rig rig;
+// 7.5-B7. 64 times (report, wait for idle) with the publication delayed (no fence runs), then a report with no draw.
+// With the ring full the report must drain first, or the synchronization after it finds a tail with a report and no
+// slot to seal into: the consumer would read the previous value, or a fence would publish the report without its value.
+namespace {
+void FillRingWithReportsAndWaits(Rig& rig) {
     for (size_t i = 0; i < MaxPackets; ++i) {
-        rig.Slice(i);
-        rig.query.Seal(false);
+        rig.Slice(i % 16);
+        rig.query.Report();
+        rig.query.Sync(); // NotifyWFI: seals the report into a packet of its own; nothing is published
     }
     REQUIRE(rig.query.ledger.InFlight() == MaxPackets);
-    rig.query.Report();
-    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
-    CHECK(rig.query.ledger.InFlight() == 0);
-    // The commit of the drain could not seal into a full ring: the report is still on the tail, sealed later.
+    REQUIRE_FALSE(rig.query.ledger.TailHasReport());
+    REQUIRE(rig.query.report_drains == 0);
+}
+} // namespace
+
+TEST_CASE("A report with the ring full drains first and a wait for idle then seals it", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    FillRingWithReportsAndWaits(rig);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.query.Report(); })); // the 65th, no draw
+    CHECK(rig.query.report_drains == 1);                          // drained BEFORE the report was registered
     CHECK(rig.query.ledger.TailHasReport());
-    CHECK(rig.query.sealed_in_sync_all == 0);
-    rig.manager.SignalFence([] {});
+    CHECK(rig.query.ledger.InFlight() < MaxPackets);
+    // The consumer of the conditional render: NotifyWFI. It must seal the report, not refuse it or skip it.
+    bool refused = false;
+    try {
+        rig.query.Sync();
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    CHECK_FALSE(refused);
     CHECK_FALSE(rig.query.ledger.TailHasReport());
-    CHECK(rig.query.ledger.InFlight() == 1);
+    REQUIRE(rig.query.ledger.InFlight() >= 1);
+    CHECK(rig.query.ledger.Packets().back()->reports.size() == 1);
+    CHECK(rig.query.ledger.Packets().back()->count == 0); // no draw: position 0, the carry of the epoch
+    // The fence that follows publishes the operation with the final value: the 64 slices of the epoch.
+    try {
+        rig.manager.SignalFence([] {});
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    CHECK_FALSE(refused);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
+    CHECK(rig.query.last_value.load(std::memory_order_acquire) == MaxPackets);
+}
+
+TEST_CASE("A report with the ring full and a fence over it publishes the report with its final value", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    FillRingWithReportsAndWaits(rig);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.query.Report(); }));
+    CHECK(rig.query.report_drains == 1);
+    // The fence commit is the synchronization: it seals the tail into a real fence, and the operation of the report
+    // finishes with the value the 64 slices add up to.
+    bool refused = false;
+    try {
+        rig.manager.SignalFence([] {});
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    CHECK_FALSE(refused);
+    CHECK(rig.manager.real_fences >= 2);
+    CHECK(rig.query.sealed_in_sync == 0);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
+    CHECK(rig.query.last_value.load(std::memory_order_acquire) == MaxPackets);
+    CHECK(rig.query.ledger.InFlight() == 0);
 }
 
 TEST_CASE("A wait for idle or the conditional consumer seals a tail with a report", "[query-segments-progress]") {

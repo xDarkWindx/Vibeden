@@ -55,11 +55,13 @@ epoch = 'Sample old epochs complete after reset without changing snapshots'
 retire = 'Sample retirement requires all three completion phases'
 budget = 'Sample full packet budget is drained before another reservation'
 slots = 'Sample ring slots go back only after the three conditions and are reused'
-syncseal = 'Sample synchronization seals only a tail with a report and never into a full ring'
+syncseal = 'Sample synchronization seals only a tail with a report and refuses a full ring'
 resetcase = 'Sample reset seals a tail with reports first and keeps its values'
-d11 = 'Sample reset with a full ring and reports seals the tail exactly once'
+d11 = 'Sample reset whose drain seals the tail does not seal it twice'
 endslice = 'Sample a report ends the active slice before it registers'
 budgetreport = 'Sample the report after the budget seals the full tail first'
+reserve = 'Sample a report drains a full ring before it is registered'
+lastslot = 'Sample a full report list sealed into the last free slot reserves the next one'
 writes = 'Sample report writes skip rewritten and invalidated reports and keep the later of one address'
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
@@ -78,14 +80,17 @@ mutations = [
     ('free-before-publication', 'published.load(std::memory_order_acquire)', 'true', retire),
     ('recycled-generation-accepted', 'span.generation != generation', 'false',
      'Sample generation mismatch is an explicit refusal'),
-    ('cap-resets-total', '        checkpoint();', '        ledger.Reset();',
+    ('cap-resets-total', '        pause();\n        checkpoint();', '        pause();\n        ledger.Reset();',
      'Sample pressure progresses without reports and across many epochs'),
     ('no-commit-before-wait', '    commit();', '    /* commit omitted */', budget),
     ('wait-before-commit', '    commit();\n    wait(*last);', '    wait(*last);\n    commit();', budget),
     ('packet-budget-not-drained', 'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();',
      'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (false) drain();', budget),
-    ('report-budget-not-drained', '    if (ledger.ReportsFull()) {\n        if (ledger.InFlight() == MaxPackets) drain();',
-     '    if (ledger.ReportsFull()) {\n        if (false) drain();', budgetreport),
+    # 7.5-B7: the report's place is reserved before it is accepted.
+    ('report-no-drain-at-full-ring', '    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();',
+     '    if (false) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();', reserve),
+    ('report-list-seal-leaves-ring-full', '        checkpoint();\n        if (ledger.InFlight() == MaxPackets) drain();\n    }\n}',
+     '        checkpoint();\n    }\n}', lastslot),
     ('reset-not-drained', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() == MaxPackets) drain();',
      '    if (!ledger.TailHasReport()) return;\n    if (false) drain();', d11),
     # Inventory 7.5.29: the 64-slot ring and its mask.
@@ -94,10 +99,11 @@ mutations = [
     ('slot-mask-not-marked-at-seal', '        used |= std::uint64_t{1} << buffer;\n', '        /* slot not marked */\n', slots),
     ('slot-mask-not-released', '            used &= ~(std::uint64_t{1} << packets.front()->buffer);\n', '            /* slot kept */\n', slots),
     # Inventory 7.5.32: the report takes its place in a packet when something seals the tail.
-    ('sync-seals-every-tail', '    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
-     '    if (ledger.InFlight() < MaxPackets) seal();', syncseal),
-    ('sync-seals-into-full-ring', '    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
-     '    if (ledger.TailHasReport()) seal();', syncseal),
+    ('sync-seals-every-tail', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() >= MaxPackets) {',
+     '    if (false) return;\n    if (ledger.InFlight() >= MaxPackets) {', syncseal),
+    ('sync-seals-into-full-ring', '    if (ledger.InFlight() >= MaxPackets) {\n        throw', '    if (false) {\n        throw', syncseal),
+    ('sync-skips-the-seal-in-silence', '        throw std::logic_error("sample tail holds a report with the packet ring full (7.5-B7 invariant)");',
+     '        return;', syncseal),
     ('report-open-not-sync-pending',
      'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
      'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;', syncseal),
@@ -108,10 +114,9 @@ mutations = [
      '    return;\n    if (ledger.InFlight() == MaxPackets) drain();', resetcase),
     ('reset-keeps-carry', '            epoch = packet.epoch;\n            total = 0;', '            epoch = packet.epoch;', resetcase),
     ('reset-seals-twice-after-drain', '    if (ledger.TailHasReport()) checkpoint();', '    checkpoint();', d11),
-    ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.ReportsFull()) {',
-     '    ledger.Retire();\n    if (ledger.ReportsFull()) {', endslice),
-    ('report-budget-ignored', '    if (ledger.ReportsFull()) {\n        if (ledger.InFlight() == MaxPackets) drain();',
-     '    if (false) {\n        if (ledger.InFlight() == MaxPackets) drain();', budgetreport),
+    ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {',
+     '    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {', endslice),
+    ('report-budget-ignored', '    if (ledger.ReportsFull()) {\n        checkpoint();', '    if (false) {\n        checkpoint();', budgetreport),
     ('report-write-overlap-kept', '            result[it->second].write = false;', '            (void)it;', writes),
     ('report-write-skip-ignored', '        if (skip(report)) continue;', '        (void)skip;', writes),
     ('slot-freed-before-publication', '    void Retire() {\n',
@@ -139,8 +144,11 @@ if fence_result:
 # what the code did before, one at a time; the stand-in of progress.cpp calls them in the production order.
 SYNC_MUTATIONS = {
     # 7.5.32 replaced "no synchronization seals" by "seals only a tail with a report".
-    'sync-seals-open-tail': ('    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
-                             '    if (ledger.Slices() && ledger.InFlight() < MaxPackets) seal();'),
+    'sync-seals-open-tail': ('    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() >= MaxPackets) {',
+                             '    if (!ledger.Slices() && !ledger.TailHasReport()) return;\n    if (ledger.InFlight() >= MaxPackets) {'),
+    # 7.5-B7: with the ring full a report drains first (PrepareReport) and a wait for idle never meets it unsealed.
+    'report-no-drain-at-full-ring': ('    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();',
+                                     '    if (false) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();'),
     'open-tail-counts-as-pending-sync': (
         'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
         'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.Slices() != 0;'),

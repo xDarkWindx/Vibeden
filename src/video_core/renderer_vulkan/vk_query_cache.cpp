@@ -285,8 +285,10 @@ public:
 
     size_t WriteCounter(DAddr address, bool has_timestamp, [[maybe_unused]] u32 value,
                         [[maybe_unused]] std::optional<u32> subreport) override {
-        // The report does not seal (inventory 7.5.32): it ends the active slice and joins the open tail. Only
-        // a tail already holding MaxReports seals first, through the pressure path (drain with a full ring).
+        // The report does not seal (inventory 7.5.32): it ends the active slice and joins the open tail. Its place is
+        // reserved first (7.5-B7, 7.5.37): a full ring is drained here, outside any fence commit and with no lock, so a
+        // tail with a report always has a free slot for the seal that follows. A tail already holding MaxReports seals
+        // before the report joins (and the ring is made room for again).
         VideoCommon::Samples::PrepareReport(
             ledger, [this] { PauseCounter(); },
             [this] {
@@ -315,7 +317,8 @@ public:
     void PresyncWrites() override {
         // A synchronization seals the tail if, and only if, it has a report (inventory 7.5.32, which replaces
         // 7.5.23's "no synchronization seals"): a tail without one is left open. HasUnsyncedQueries said so
-        // before the commit, so the fence this runs in is real.
+        // before the commit, so the fence this runs in is real. A tail with a report and a full ring cannot arise
+        // (WriteCounter reserved the slot); if it does, Presync throws instead of skipping the seal (7.5-B7).
         VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] {
             Count(VideoCommon::BackStats::shared.sample_packets_sync);
             Checkpoint();

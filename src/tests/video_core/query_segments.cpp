@@ -498,27 +498,64 @@ TEST_CASE("Sample the report after the budget seals the full tail first", "[quer
         CHECK(sealed == 0); // up to MaxReports, no report seals
     }
     CHECK(f.ledger.TailReports() == MaxReports);
-    // The 258th report: the tail is full, so it seals first, and then joins the new tail.
+    // The 258th report: the tail is full, so it seals first, and then joins the new tail. The ring has room.
     REQUIRE(TryRegister(f.ledger, MaxReports, checkpoint, drain));
     CHECK(sealed == 1);
     CHECK(drained == 0);
     CHECK(f.ledger.TailReports() == 1);
     REQUIRE(f.ledger.Packets().size() == 1);
     CHECK(f.ledger.Packets().front()->reports.size() == MaxReports);
-    // With the ring full the pressure drains first, and looks at the tail again afterwards.
-    for (size_t round = 1; f.ledger.InFlight() < MaxPackets; ++round) {
-        for (size_t i = f.ledger.TailReports(); i < MaxReports; ++i) REQUIRE(TryRegister(f.ledger, 1000 * round + i, checkpoint, drain));
+}
+
+// 7.5-B7: the place of the report is reserved before it is accepted. A full ring is drained first.
+TEST_CASE("Sample a report drains a full ring before it is registered", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    for (size_t i = 0; i < MaxPackets; ++i) {
+        f.Slice(i, 1, 0, 1);
         f.ledger.Seal();
-        ++sealed;
     }
-    CHECK(f.ledger.InFlight() == MaxPackets);
-    const size_t before = sealed;
-    for (size_t i = 0; i < MaxReports; ++i) REQUIRE(TryRegister(f.ledger, 5000 + i, checkpoint, drain));
+    REQUIRE(f.ledger.InFlight() == MaxPackets);
+    size_t sealed = 0, drained = 0;
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+    const auto drain = [&] { ++drained; f.Drain(); };
+    REQUIRE(TryRegister(f.ledger, 1, checkpoint, drain));
+    CHECK(drained == 1);          // before the report, not after
+    CHECK(sealed == 0);
+    CHECK(f.ledger.InFlight() < MaxPackets); // the invariant: a tail with a report has a free slot
+    CHECK(f.ledger.TailHasReport());
+    // The synchronization that follows seals it, and the value is the epoch total.
+    bool refused = false;
+    try {
+        Presync(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); });
+    } catch (const std::logic_error&) {
+        refused = true; // a report that did not reserve its place meets the invariant here
+    }
+    REQUIRE_FALSE(refused);
+    REQUIRE(f.ledger.Packets().size() == 1);
+    CHECK(f.Complete(*f.ledger.Packets().front()) == MaxPackets);
+    CHECK(f.ledger.Packets().front()->reports.at(0).absolute == MaxPackets);
+}
+
+TEST_CASE("Sample a full report list sealed into the last free slot reserves the next one", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    for (size_t i = 0; i + 1 < MaxPackets; ++i) {
+        f.Slice(i, 1, 0, 1);
+        f.ledger.Seal();
+    }
+    size_t sealed = 0, drained = 0;
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+    const auto drain = [&] { ++drained; f.Drain(); };
+    for (size_t i = 0; i < MaxReports; ++i) REQUIRE(TryRegister(f.ledger, i, checkpoint, drain));
+    REQUIRE(f.ledger.InFlight() == MaxPackets - 1);
     CHECK(drained == 0);
+    // The next report seals the full list into the last slot, which fills the ring: it drains before registering.
     REQUIRE(TryRegister(f.ledger, 9000, checkpoint, drain));
-    CHECK(drained == 1);      // the ring was full
-    CHECK(sealed == before + 1); // and the tail was sealed once, after the drain
+    CHECK(sealed == 1);
+    CHECK(drained == 1);
     CHECK(f.ledger.TailReports() == 1);
+    CHECK(f.ledger.InFlight() < MaxPackets);
 }
 
 TEST_CASE("Sample a report ends the active slice before it registers", "[query-segments]") {
@@ -592,47 +629,42 @@ TEST_CASE("Sample reset with a previous packet in flight does not drain", "[quer
     CHECK(f.ledger.Packets().back()->reports.at(0).absolute == 7);
 }
 
-// 7.5-D11: the drain that makes room for the seal runs a fence commit, and the commit can seal the tail itself.
-TEST_CASE("Sample reset with a full ring and reports seals the tail exactly once", "[query-segments]") {
-    for (const bool commit_seals : {false, true}) {
-        Fixture f;
-        f.ledger.Reset();
-        for (size_t i = 0; i < MaxPackets; ++i) {
-            f.Slice(i, 1, 0, 1);
-            f.ledger.Seal(i);
-        }
-        REQUIRE(f.ledger.InFlight() == MaxPackets);
-        f.ledger.AddReport(500); // no slice can open with the ring full: the tail holds the report
-        size_t sealed_by_helper = 0, sealed_by_commit = 0, drained = 0;
-        const auto checkpoint = [&] { f.ledger.Seal(); ++sealed_by_helper; };
-        bool refused = false; // a seal into the full ring is refused: the helper must drain first
-        try {
+// 7.5-D11, kept as a defence: the drain that makes room for the seal runs a fence commit, and the commit can seal
+// the tail itself. With 7.5-B7 a tail with a report and a full ring cannot arise, so the state is built here by hand,
+// with the fencing thread freeing a slot between the helper's look at the ring and the commit.
+TEST_CASE("Sample reset whose drain seals the tail does not seal it twice", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    for (size_t i = 0; i < MaxPackets; ++i) {
+        f.Slice(i, 1, 0, 1);
+        f.ledger.Seal(i);
+    }
+    REQUIRE(f.ledger.InFlight() == MaxPackets);
+    f.ledger.AddReport(500); // constructed by hand: production never registers a report with the ring full
+    size_t sealed_by_helper = 0, sealed_by_commit = 0, drained = 0;
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed_by_helper; };
+    bool refused = false; // a seal into the full ring is refused: the helper must drain first
+    try {
         SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, checkpoint, [&] {
             ++drained;
-            // The commit of the drain's fence: its synchronization is the production Presync. With a full ring it
-            // cannot seal. With a slot freed in between (the fencing thread publishes the oldest packet) it can.
-            if (commit_seals) {
-                f.Done(*f.ledger.Packets().front());
-            }
+            // The commit of the drain's fence: its synchronization is the production Presync. The fencing thread
+            // has published the oldest packet, so a slot is free and the commit seals the tail.
+            f.Done(*f.ledger.Packets().front());
             Presync(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); ++sealed_by_commit; });
-            // The wait for the last packet, then its publication: every packet is done and retired.
             f.Drain();
         });
-        } catch (const std::logic_error&) {
-            refused = true;
-        }
-        REQUIRE_FALSE(refused);
-        CHECK(drained == 1);
-        CHECK(sealed_by_commit == (commit_seals ? 1U : 0U));
-        CHECK(sealed_by_helper == (commit_seals ? 0U : 1U));
-        CHECK(f.ledger.TailReports() == 0);
-        // The tail went into a packet exactly once, by the commit or by the helper, never by both.
-        CHECK(sealed_by_commit + sealed_by_helper == 1);
-        REQUIRE(TryReset(f.ledger));
+    } catch (const std::logic_error&) {
+        refused = true;
     }
+    REQUIRE_FALSE(refused);
+    CHECK(drained == 1);
+    CHECK(sealed_by_commit == 1);
+    CHECK(sealed_by_helper == 0);
+    CHECK(f.ledger.TailReports() == 0);
+    REQUIRE(TryReset(f.ledger));
 }
 
-TEST_CASE("Sample synchronization seals only a tail with a report and never into a full ring", "[query-segments]") {
+TEST_CASE("Sample synchronization seals only a tail with a report and refuses a full ring", "[query-segments]") {
     Fixture f;
     f.ledger.Reset();
     size_t sealed = 0;
@@ -654,18 +686,14 @@ TEST_CASE("Sample synchronization seals only a tail with a report and never into
     // A sealed packet not yet pushed is work too, tail or not.
     CHECK(SyncPending(f.ledger, true));
     CHECK(FlushPending(f.ledger, true));
-    // With the ring full, the report waits.
+    // 7.5-B7: a report with the ring full is a defect, refused and not skipped. The tail keeps the report.
     Fixture g;
     g.ledger.Reset();
     for (size_t i = 0; i < MaxPackets; ++i) g.ledger.Seal(i);
-    g.ledger.AddReport(9);
-    bool refused = false;
-    try {
-        Presync(g.ledger, [&] { g.ledger.Pause(); }, [&] { g.ledger.Seal(); });
-    } catch (const std::logic_error&) {
-        refused = true; // a seal into a full ring would be refused: Presync must not attempt it
-    }
-    CHECK_FALSE(refused);
+    g.ledger.AddReport(9); // by hand: PrepareReport would have drained first
+    size_t attempts = 0;
+    CHECK_THROWS_AS(Presync(g.ledger, [&] { g.ledger.Pause(); }, [&] { ++attempts; g.ledger.Seal(); }), std::logic_error);
+    CHECK(attempts == 0);
     CHECK(g.ledger.TailHasReport());
     CHECK(g.ledger.InFlight() == MaxPackets);
 }
