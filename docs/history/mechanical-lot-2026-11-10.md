@@ -7,13 +7,13 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 
 | # | Item | Classe | Estado |
 | --- | --- | --- | --- |
-| M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `entregue` |
-| M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `entregue` |
-| M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `entregue` |
-| M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `entregue` |
+| M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `aprovado`; parecer Lote.1 |
+| M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `aprovado`; parecer Lote.1 |
+| M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
+| M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `desenho fechado`; espera `gpu-contract-inventory.md` 7.9.27 |
-| M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `entregue` |
+| M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
 `sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados quando o item toca `src/`; relato curto numa subseção
@@ -220,3 +220,80 @@ Deixas O5-D8 e O5-D9, fechadas em `ocarina-plan.md` O0.19.5. Dois commits: o do 
 - Não rodou: `SPIRV_VAL` (sem spirv-val no ambiente); nenhum jogo (teste e comentário). Ambiente: Sirit v1.0.5 clonado
   em pasta de rascunho; `spirv.hpp` copiado do pacote `spirv-headers` para o `spvinc` do harness (o `ir_suite.sh` só baixa
   o `spirv.hpp11`; fora do repositório).
+
+## Lote.1 Parecer do diff sobre `314a7d3` (revisor, 2026-11-10)
+
+**Veredito:** aprovado para M1, M2, M3, M4 e M7. [B] abertos neste lote: nenhum. Fidelidade conferida contra o pedido
+individual e o relato M<n>.1, nas cinco faixas do prompt; classes mecânica (M1 a M3) e localizada (M4 e M7).
+M5 continua parado; M6 continua esperando o complemento de 7.9-B4. A aprovação deste lote não fecha 7.9-B4 nem valida jogo.
+
+**Conferência por item (verificado por leitura sobre `314a7d3` e pelos diffs indicados):**
+
+- **M1, `3e4ff57..be070df`:** os cinco arquivos de texto só mudam comentários/docstring. Em
+  `lower_to_maxwell.h`, `LowerToMaxwellPass`, S1.3 passa ao registro e S2 fica no doc vivo; em `shader_cache.cpp`,
+  `NoteRejectionEvent`, S4 passa ao registro; também conferem S1 do bloco RED de `native_shader.cpp`, S1 da docstring de
+  `tools/native-shader-harness/mutants.py` e S7.1 de `s7_probe.cpp`. Os títulos de destino existem em
+  `history/native-shader-gaps-record.md`, e S2 existe em `native-shader-gaps.md`. Nenhuma lógica mudou nesses textos.
+  Há um sexto arquivo binário fora do pedido e não declarado no relato: M1-D1, abaixo.
+- **M2, `c2dde0a..a3d025a`:** `tools/qmd-harness/run.sh`, laços `mode`/`order`, compila o arquivo real
+  `native_semaphore.cpp` com `-O2` e ASan+UBSan e roda `[native-gpu]` em ordem declarada e sementes 11 e 12. O filtro
+  seleciona os 12 casos existentes, sem `[!shouldfail]`; inclui semaphore e VPRS, como declarado. Falha de build sai com
+  2; falha de execução imprime o resumo, preserva `status=1` e segue as outras execuções, sem converter falha em sucesso.
+  Catch2 fornece a contagem impressa. `README.md` tem 14 linhas na árvore (dentro do limite de 15; o relato diz 13),
+  dependências e limites claros; índices em `AGENTS.md` 6 e `tools/README.md` atualizados. `native_qmd.h`, os testes e as
+  quatro mutações anteriores não mudaram.
+- **M3, `963ccb7..c6feb60`:** em `buffer_cache.h`, `BufferCache<P>::BufferCache`, e em `vk_query_cache.cpp`,
+  `SamplesStreamer::SamplesStreamer`, o `catch (const std::invalid_argument&)` emite `LOG_CRITICAL` com `error.what()`
+  e relança com `throw;`. `ReadNativeStorageCaps` e a validação de `EDEN_QUERY_SEGMENT_VALUES` preservam os valores
+  aceitos e a exceção; as funções puras não ganharam logger. Os harnesses não exercitam esses construtores, como o
+  relato declara. Sintaxe foi relatada; presença da linha num log real continua pendente no Windows.
+- **M4, `b951a00..e1f1c97`:** `s10_families_mutants.py`, `FAMILIES['gather-general']`, acrescenta o mesmo
+  `static_cast<u32>(dest)` à âncora e à troca de `gather-half-order-swapped`. O destino não muda; os argumentos
+  `250` e `count > 1 ? 251U : 255U` trocam de ordem, preservando a mutação original. A âncora ocorre uma vez em
+  `lower_to_maxwell.h`, `LowerToMaxwellPass`, no bloco `half_results`. O runner continua usando
+  `header_mutants.main` (casamento único, classificação por asserção). Nenhum teste ou emissor foi ajustado para matar
+  a mutação. O inventário estático soma as mesmas 14 famílias / 66 mutações de M4.1.
+- **M7, `b951a00..ce99082`:** em `emit_spirv_context_get_set.cpp`, `EmitGetAttribute`, e nos contadores de
+  `spirv_emit_context.h`, só comentários mudaram: a regra normativa de `FragCoord` está separada da recusa dos dois
+  builtins pelo glslang, como O0.19.5 pede. Em `native_interpolation.cpp`, o caso de posição acrescenta `PositionX`,
+  exige duas cargas de `FragCoord`, mantém W em 1/0 e passa a exigir o contador das demais leituras em 1/0 com/sem
+  centroid; preserva os testes de capability e ausência de interpolação de builtins. O caso de `PointCoord` já lia S e T;
+  não precisava outra leitura de T. Em `mutants.py`, `GROUPS` do emissor SPIR-V ganha a classificação X como W e a
+  interpolação indevida de T, cada âncora com uma ocorrência. Oito mutações nesse grupo, sem afrouxar as anteriores.
+  A faixa acumulada contém também M4 e documentos de pareceres já registrados; não são mudanças ocultas do M7.
+
+**Mecânicas e docs desde `3b008ef` (verificado por leitura do histórico e dos textos pertinentes):**
+
+- `AGENTS.md` 4.1, `a3837a1`, formaliza a decisão do usuário: exige evidência da encruzilhada, mantém o exato
+  selecionável, proíbe exceção por jogo e relaxamento de comandos, e conserva medida antes do `main`. A aplicação às
+  janelas está explicitada em `gpu-contract-inventory.md` 7.9.22 e refletida em `env-switches.md`; não transforma
+  o relaxamento em exatidão nem dispensa 7.9-B4. Nenhuma objeção nova de fidelidade.
+- Índices, relatos, registros de rodadas, prompts e handoffs apontam para as seções dos itens; os prompts históricos
+  continuam sendo registros datados. A retirada em `native-shader-gaps.md` S10.2 registra o resultado superado de
+  `FragCoord.w`; O0.19.5 fecha as deixas do O5, e M7 cumpre D8/D9. D7 foi descartada com motivo e destino para o helper.
+- Os mecanismos de O5, 7.5 e das janelas já têm os pareceres O0.19.4, 7.5.25 e 7.9.21; não foram reaprovados por
+  associação ao lote. O relato parcial 7.9.25 e o complemento 7.9.27 mantêm 7.9-B4 aberto: o delta do código aguarda
+  7.9.28 e não faz parte deste parecer. M5/M6 respeitam essas dependências no quadro.
+- `gpu-contract-inventory.md` 7.9.26 incorpora as condições de teste de 7.9-B5 (adaptador real, QMD variável, indireto,
+  mutações do chamador) e as decisões de D14 a D17. **7.9-B5 atendido no desenho**, conferido contra 7.9.24; o código
+  ainda será revisto no diff. O snapshot em `reference/` continua explicitamente não conferido por hash. Esta leitura
+  de fidelidade dos documentos não é validação da prova implementada nem reanálise de logs dos jogos.
+
+- **[D] M1-D1:** `be070df` acrescenta `tools/native-shader-harness/__pycache__/mutants.cpython-313.pyc` (2586 bytes),
+  além dos cinco arquivos de texto. É produto de `py_compile`, fora de "só texto de comentário e docstring"; o relato
+  M1.1 e sua linha histórica dizem cinco arquivos e só comentários, omitindo o binário (verificado no diff e em
+  `git ls-files`). Não altera a lógica fonte revisada nem mascara caso; não bloqueia pela consequência. Alternativa:
+  pedir ao codador a retirada do artefato, prevenir novo bytecode versionado e acrescentar a correção do relato/registro,
+  preservando a linha antiga do `validation-log.md`. O revisor não removeu arquivo de ferramenta nesta entrega.
+- **Fora do diff:** nada novo. 7.9-B4 e o binding com cbuf desabilitado continuam nos itens próprios.
+
+**Rodou:** só leitura; comparação de pedidos, diffs e relatos; conferência estática das âncoras de M4/M7, das 14 famílias /
+66 mutações do S10 e dos 12 casos `[native-gpu]`; `git diff --check` dos documentos. Nenhum runner foi executado.
+**Contagens conferidas, não repetidas:** M1 `msvc-check` 3 verificados / 0 achados; M2 seis execuções de 12 casos /
+8865 asserções, quatro mutações por asserção e controle 0 de 12, dez controles do executor, caminho de falha forçada com
+saída 1; M3 12 execuções de 7 casos / 170–171 asserções e `msvc-check` 2 verificados / 0 achados; M4 66 mutações por
+asserção, controles 0, a âncora corrigida derrubada em 1 de 4; M7 4 casos / 827 asserções, emissor 8 de 8 por asserção,
+controle 0 de 4, `msvc-check` 3 verificados / 0 achados. Relatos e linhas de 2026-11-10 das faixas batem nesses resultados.
+**Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados (sem suspeita que justifique repetição);
+`SPIRV_VAL` do M7 (ausência já declarada, sem mudança do emissor); build MSVC e log real de M3 (Windows); jogos/A/B
+(nenhum comportamento de jogo novo neste lote; as pendências dos itens 7.5, 7.9 e O5 continuam em `handoff-planner.md` 3).

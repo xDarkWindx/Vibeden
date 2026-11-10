@@ -5,12 +5,9 @@ Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre
 ## 1. Agora
 
 - Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: relato 7.9.28
-  no `dev`; aí o delta de 7.9-B4 vai ao revisor e o M6 e o 7.9.26 podem sair, um por vez.
-- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com
-  os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
-- Chegaram desde `b951a00`: M4 e M7 entregues, 7.9-B4 entregue pela metade (7.9.25), parecer do rascunho do alcance
-  provado (7.9.24, só 7.9-B5, incorporado no fechamento 7.9.26). O zip da rodada ainda não voltou.
+- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: relato 7.9.28 no `dev`; aí o delta de 7.9-B4 vai ao revisor e o M6 e o 7.9.26 podem sair, um por vez.
+- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
+- Chegaram desde `b951a00`: M4 e M7 aprovados no parecer Lote.1 do lote mecânico, 7.9-B4 entregue pela metade (7.9.25), parecer do rascunho do alcance provado (7.9.24, só 7.9-B5, incorporado no fechamento 7.9.26). O zip da rodada ainda não voltou.
 - Bloqueio: 7.9-B4 (falta o complemento 7.9.27 e o parecer do delta); impede o `main`, não a rodada.
 
 ## 2. Leia antes de agir
@@ -44,15 +41,13 @@ item sai daqui no mesmo commit.
 | 7.5 | triagem FE e Bananza com `EDEN_QUERY_SEGMENT_VALUES=1` (absolutos CPU e GPU, sem `Query report value not synchronized`); depois A/B FE e Bananza contra `a99d42c` com o diagnóstico desligado, com cena de pouca oclusão e a espera forçada global | `gpu-contract-inventory.md` 7.5.17, 7.5.18 |
 | V1, C1 | Mario Tennis e Kirby passam dos ~41 s ou o log nomeia o codec recusado; StarFox passa do `LDSMAX`; FE e Bananza sem mudança | `video-plan.md` V1.3; `game-notes.md` C1.3 |
 | A3/A4 | gates de 13.18 e 13.20; A/B FE com `cmd` desligado contra `489357f` | `gpu-produced-data-plan.md` 13 |
+| M3, chave inválida | confirmar `LOG_CRITICAL` com o nome da chave antes do aborto em `BufferCache` e `SamplesStreamer` | `history/mechanical-lot-2026-11-10.md` M3.1 e Lote.1 |
 
 ## 4. Passagens em aberto
 
 - Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
-- Para o codador, **nesta ordem, um por vez** (mesmos arquivos): complemento de 7.9-B4 (`gpu-contract-inventory.md`
-  7.9.27); M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (7.9.26, classe contrato: codador forte) ·
-  espera: relato por item. M5 parado até a rodada.
-- Para o revisor: lote mecânico agrupado (M1 a M4 e M7 entregues), `AGENTS.md` 4.1 (`a3837a1`) e as mecânicas e docs desde
-  `3b008ef` · espera: parecer agrupado. Pode sair já. O delta de 7.9-B4 (7.9.25 mais 7.9.28) só depois do complemento.
+- Para o codador, **nesta ordem, um por vez** (mesmos arquivos): complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27); M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (7.9.26, classe contrato: codador forte) · espera: relato por item. M5 parado até a rodada.
+- Para planejador: M1-D1, limpeza do bytecode e correção do relato · fonte: `history/mechanical-lot-2026-11-10.md` Lote.1. Lote M1–M4/M7 aprovado; o delta de 7.9-B4 só vai ao revisor depois do complemento 7.9.28.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26.
 
 ## 5. Decisões vigentes
