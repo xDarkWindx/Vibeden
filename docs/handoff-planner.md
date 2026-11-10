@@ -41,6 +41,7 @@ item sai daqui no mesmo commit.
 | 7.5 | triagem FE e Bananza com `EDEN_QUERY_SEGMENT_VALUES=1` (absolutos CPU e GPU, sem `Query report value not synchronized`); depois A/B FE e Bananza contra `a99d42c` com o diagnóstico desligado, com cena de pouca oclusão e a espera forçada global | `gpu-contract-inventory.md` 7.5.17, 7.5.18 |
 | V1, C1 | Mario Tennis e Kirby passam dos ~41 s ou o log nomeia o codec recusado; StarFox passa do `LDSMAX`; FE e Bananza sem mudança | `video-plan.md` V1.3; `game-notes.md` C1.3 |
 | A3/A4 | gates de 13.18 e 13.20; A/B FE com `cmd` desligado contra `489357f` | `gpu-produced-data-plan.md` 13 |
+| `vibeden.ps1`, usabilidade | primeira execução no Windows (a nuvem não tem PowerShell): copiar o script para `vibeden-tools`; `status` com perfis numerados e as notas de cópia defasada e de perfis faltando; `run` mostra o commit e avisa de uma `EDEN_*` que o código não lê (testar com um nome errado; sem aviso nos perfis do exemplo); menu 4 aceita número; `deploy` com o emulador aberto recusa com mensagem clara | `validation-log.md`, 2026-11-10 |
 | M3, chave inválida | confirmar `LOG_CRITICAL` com o nome da chave antes do aborto em `BufferCache` e `SamplesStreamer` | `history/mechanical-lot-2026-11-10.md` M3.1 e Lote.1 |
 
 ## 4. Passagens em aberto
@@ -102,6 +103,7 @@ item sai daqui no mesmo commit.
 
 - A linha de versão do log é gerada na configuração do CMake; o `vibeden.ps1` reconfigura a cada build.
 - O `vibeden.ps1` roda de uma cópia fora das árvores; perfis novos do exemplo não chegam sozinhos ao `vibeden.local.psd1`.
+  O `status` (e o menu) avisa quando a cópia difere do script da árvore e quais perfis do exemplo faltam no config local.
 - `vibeden.ps1 tests` usa `TestBuildDir` e `TestFilter` do config; um `vibeden.local.psd1` antigo cai nos padrões.
 - A primeira partida de uma build nova compila shaders: compare a segunda. No Ocarina, sem o cache de pipelines em disco a
   abertura demora e a queda vem minutos depois.
