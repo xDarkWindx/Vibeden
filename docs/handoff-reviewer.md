@@ -13,7 +13,6 @@ Atualizado: 2026-11-10 · `dev` revisto em `3b008ef` · `main` em `8c35f3f` (mar
 
 ## 3. Aguardando validação
 Nenhuma entrega nova de código nesta revisão; lote Windows em `handoff-planner.md` 3.
-
 ## 4. Passagens em aberto
 - Para planejador: 7.5-B2 (tardio) · `c41d8ef` · espera: delta de desenho e pedido ao codador.
 - Para planejador: 7.9-D5, 7.9-D7 e 7.5-D1 · `c41d8ef` · espera: decisão no fechamento, sem volta ao revisor.
