@@ -42,6 +42,20 @@ MUTATIONS = {
     'far-sync-forgets-the-frame': ('        if (tick == now && from >= begin && to <= end) {', '        if (from >= begin && to <= end) {'),
     'far-sync-covers-the-gap': ('const bool joins = tick == now && from <= end && to >= begin;', 'const bool joins = tick == now;'),
     'far-sync-empty-range-claimed': ('        if (from >= to) {\n            return false;', '        if (from > to) {\n            return false;'),
+    # Inventory 7.9.22 (7.9-B4): PlanNativeStorageUse, the decision both BindHost*StorageBuffers share.
+    'use-mark-is-bound-size': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = size;'),
+    'use-mark-zero-is-empty': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = mark_size != 0 ? (std::min)(mark_size, size) : 0;'),
+    'use-mark-grows-the-binding': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = mark_size != 0 ? mark_size : size;'),
+    'use-usage-shrinks-with-sync-window': ('use.used = size;', 'use.used = sync_size != 0 ? (std::min)(sync_size, size) : size;'),
+    'use-usage-with-mark': ('use.used = size;', 'use.used = use.mark;'),
+    'use-rest-every-use': ('if (use.sync_now != size && far_sync.Claim(frame_tick, offset + use.sync_now, offset + size)) {',
+                           'if (use.sync_now != size && (far_sync.Claim(frame_tick, offset + use.sync_now, offset + size) || true)) {'),
+    'use-rest-never': ('if (use.sync_now != size && far_sync.Claim(', 'if (false && far_sync.Claim('),
+    'use-rest-claims-from-start': ('far_sync.Claim(frame_tick, offset + use.sync_now, offset + size)', 'far_sync.Claim(frame_tick, offset, offset + size)'),
+    'use-rest-size-is-whole': ('use.sync_rest_size = size - use.sync_now;', 'use.sync_rest_size = size;'),
+    'use-sync-zero-is-empty': ('use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;', 'use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : 0;'),
+    'use-sync-window-ignored': ('use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;', 'use.sync_now = size;'),
+    'use-tick-ignored': ('far_sync.Claim(frame_tick, offset + use.sync_now', 'far_sync.Claim(0, offset + use.sync_now'),
 }
 
 if __name__ == '__main__':

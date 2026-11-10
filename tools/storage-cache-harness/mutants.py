@@ -57,6 +57,14 @@ GROUPS=[
    'report-write-cuts-omitted': ('const u64 write_cap_cuts = Take(shared.native_ssbo_write_cap_cuts);', 'const u64 write_cap_cuts = 0;'),
    'report-read-cuts-not-reset': ('const u64 read_cap_cuts = Take(shared.native_ssbo_read_cap_cuts);', 'const u64 read_cap_cuts = shared.native_ssbo_read_cap_cuts.load();'),
    'report-counters-not-reset': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = shared.buffer_download_copied_bytes.load();'),
+   # Inventory 7.9.22 (7.9-B4): the wiring of SynchronizeStorageBinding around PlanNativeStorageUse.
+   'sync-rest-from-binding-start': ('SynchronizeBuffer(buffer, binding.device_addr + use.sync_now, use.sync_rest_size);', 'SynchronizeBuffer(buffer, binding.device_addr, use.sync_rest_size);'),
+   'sync-rest-never-asked': ('if (use.sync_rest_size != 0) {', 'if (false) {'),
+   'sync-rest-every-use': ('if (use.sync_rest_size != 0) {', 'if (true) {'),
+   'sync-window-is-bound-size': ('SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);', 'SynchronizeBuffer(buffer, binding.device_addr, binding.size);'),
+   'sync-record-shared-by-all-buffers': ('        buffer.far_sync);', '        []() -> VideoCommon::FarSyncRecord& { static VideoCommon::FarSyncRecord shared_record; return shared_record; }());'),
+   'sync-far-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);', '(void)0;'),
+   'sync-returns-no-plan': ('    return use;\n}', '    return {};\n}'),
  }),
 ]
 if __name__=='__main__':

@@ -127,6 +127,29 @@ struct FarSyncRecord {
     }
 };
 
+/// What one use of a storage binding does with its windows (inventory 7.9.19, 7.9.22). `size`, `mark_size` and `sync_size`
+/// are the fields of the Binding (zero window = the whole size) and `offset` is the binding's offset in its buffer.
+/// All ranges start at the binding's own start. Pure, so the decision that the two BindHost*StorageBuffers share is
+/// tested without the cache; the Claim on `far_sync` is the only state it changes.
+struct NativeStorageUse {
+    u32 mark{};           ///< Bytes a written binding marks as written by the GPU
+    u32 used{};           ///< Bytes MarkUsage records: the whole binding, whatever the windows
+    u32 sync_now{};       ///< Bytes synchronized on this use
+    u32 sync_rest_size{}; ///< Bytes from `sync_now` synchronized as well because this is their first use in the frame; 0 = none
+};
+
+[[nodiscard]] constexpr NativeStorageUse PlanNativeStorageUse(u32 size, u32 mark_size, u32 sync_size, u64 offset,
+                                                              u64 frame_tick, FarSyncRecord& far_sync) {
+    NativeStorageUse use;
+    use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;
+    use.used = size;
+    use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;
+    if (use.sync_now != size && far_sync.Claim(frame_tick, offset + use.sync_now, offset + size)) {
+        use.sync_rest_size = size - use.sync_now;
+    }
+    return use;
+}
+
 /// What a native binding asks for under the ceiling of its side.
 inline u64 CapNativeStorageSize(u64 wanted, const NativeStorageCaps& caps, bool is_written) {
     const u64 cap = is_written ? caps.written_bytes : caps.read_bytes;

@@ -502,7 +502,7 @@ private:
 
     /// Synchronizes a storage binding before a use: all of it, or for a native binding with a window that window
     /// now and the rest once per frame (inventory 7.9.19).
-    void SynchronizeStorageBinding(Buffer& buffer, const Binding& binding);
+    VideoCommon::NativeStorageUse SynchronizeStorageBinding(Buffer& buffer, const Binding& binding);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);

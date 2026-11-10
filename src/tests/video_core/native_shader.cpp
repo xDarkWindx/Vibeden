@@ -10435,6 +10435,83 @@ TEST_CASE("Far synchronization record skips only bytes already synchronized whol
     REQUIRE_FALSE(first.Claim(1, 20, 10));
 }
 
+// Inventory 7.9.22 (7.9-B4): the decision the two BindHost*StorageBuffers share, as one pure function.
+TEST_CASE("Native storage use plans the window now and the rest once per frame, and marks only the mark window",
+          "[native-gpu][storage-ranges]") {
+    using VideoCommon::FarSyncRecord;
+    using VideoCommon::NativeStorageUse;
+    using VideoCommon::PlanNativeStorageUse;
+    constexpr u32 MiB = 1U << 20;
+    constexpr u32 size = 16 * MiB;
+    // Window now, the rest on the first use; the mark is the mark window and MarkUsage keeps the whole binding.
+    FarSyncRecord record;
+    NativeStorageUse use = PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 5, record);
+    REQUIRE(use.mark == 8 * MiB);
+    REQUIRE(use.used == size);
+    REQUIRE(use.sync_now == 8 * MiB);
+    REQUIRE(use.sync_rest_size == 8 * MiB);
+    // The mark and the synchronization windows are independent.
+    use = PlanNativeStorageUse(size, 2 * MiB, 8 * MiB, 0, 6, record);
+    REQUIRE(use.mark == 2 * MiB);
+    REQUIRE(use.sync_now == 8 * MiB);
+    use = PlanNativeStorageUse(size, 8 * MiB, 4 * MiB, 0, 7, record);
+    REQUIRE(use.mark == 8 * MiB);
+    REQUIRE(use.sync_now == 4 * MiB);
+    REQUIRE(use.sync_rest_size == 12 * MiB);
+    // The rest is not repeated in the same frame and is repeated in the next one; the window is every time.
+    record = FarSyncRecord{};
+    REQUIRE(PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 1, record).sync_rest_size == 8 * MiB);
+    use = PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 1, record);
+    REQUIRE(use.sync_rest_size == 0);
+    REQUIRE(use.sync_now == 8 * MiB);
+    REQUIRE(use.used == size);
+    REQUIRE(PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 2, record).sync_rest_size == 8 * MiB);
+    REQUIRE(PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 2, record).sync_rest_size == 0);
+    // Two bindings in one buffer share its record. Rests that cross become their union: the second one only pays for
+    // what the first did not cover. Offsets are the binding's offset in the buffer.
+    record = FarSyncRecord{};
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 0, 3, record).sync_rest_size == 8 * MiB); // rest [8, 16)
+    use = PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 4 * MiB, 3, record);                        // rest [12, 20)
+    REQUIRE(use.sync_rest_size == 8 * MiB); // reaches 20 MiB, past the recorded 16: synchronized
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 0, 3, record).sync_rest_size == 0); // [8, 16) inside [8, 20)
+    REQUIRE(PlanNativeStorageUse(8 * MiB, 4 * MiB, 4 * MiB, 8 * MiB, 3, record).sync_rest_size == 0); // [12, 16) inside
+    // The record covers what was synchronized as a rest, not the window: a second binding whose rest lies inside the
+    // first one's window is not covered by it and is synchronized.
+    record = FarSyncRecord{};
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 0, 3, record).sync_rest_size == 8 * MiB);  // rest [8, 16)
+    REQUIRE(PlanNativeStorageUse(12 * MiB, 4 * MiB, 4 * MiB, 0, 3, record).sync_rest_size == 8 * MiB);  // rest [4, 12)
+    // A disjoint rest replaces the record, so the first one is synchronized again (correct, never skipped).
+    record = FarSyncRecord{};
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 0, 4, record).sync_rest_size == 8 * MiB);      // [8, 16)
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 32 * MiB, 4, record).sync_rest_size == 8 * MiB); // [40, 48)
+    REQUIRE(PlanNativeStorageUse(16 * MiB, 8 * MiB, 8 * MiB, 0, 4, record).sync_rest_size == 8 * MiB);      // again
+    // A new Buffer starts with a new record: its first use synchronizes the rest again in the same frame.
+    FarSyncRecord fresh;
+    REQUIRE(PlanNativeStorageUse(size, 8 * MiB, 8 * MiB, 0, 4, fresh).sync_rest_size == 8 * MiB);
+    // No window is the whole size on both sides, and nothing is left for the once-per-frame pass.
+    record = FarSyncRecord{};
+    use = PlanNativeStorageUse(size, 0, 0, 0, 9, record);
+    REQUIRE(use.mark == size);
+    REQUIRE(use.used == size);
+    REQUIRE(use.sync_now == size);
+    REQUIRE(use.sync_rest_size == 0);
+    REQUIRE(record.tick == ~u64{0}); // not even a claim was made
+    use = PlanNativeStorageUse(size, 0, 8 * MiB, 0, 9, record);
+    REQUIRE(use.mark == size);
+    REQUIRE(use.sync_now == 8 * MiB);
+    // A window larger than the binding is the binding.
+    use = PlanNativeStorageUse(64 * 1024, 8 * MiB, 8 * MiB, 0, 9, record);
+    REQUIRE(use.mark == 64 * 1024);
+    REQUIRE(use.sync_now == 64 * 1024);
+    REQUIRE(use.sync_rest_size == 0);
+    // An empty binding plans nothing.
+    use = PlanNativeStorageUse(0, 8 * MiB, 8 * MiB, 0, 9, record);
+    REQUIRE(use.mark == 0);
+    REQUIRE(use.used == 0);
+    REQUIRE(use.sync_now == 0);
+    REQUIRE(use.sync_rest_size == 0);
+}
+
 TEST_CASE("Native storage ranges fit the host limit with prefix and page rounding in 64 bits", "[native-gpu][storage-ranges]") {
     using VideoCommon::FitNativeStorageRange;
     constexpr u64 limit = 0xffffffffULL, page = 0x1000;

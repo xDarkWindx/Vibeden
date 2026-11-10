@@ -1300,15 +1300,14 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeStorageBinding(buffer, binding);
+        const VideoCommon::NativeStorageUse use = SynchronizeStorageBinding(buffer, binding);
 
         const u32 offset = buffer.Offset(binding.device_addr);
-        buffer.MarkUsage(offset, size);
+        buffer.MarkUsage(offset, use.used);
 
         if (is_written) {
             // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size.
-            const u32 mark = binding.mark_size != 0 ? (std::min)(binding.mark_size, size) : size;
-            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, mark);
+            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark);
         }
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -1442,15 +1441,14 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeStorageBinding(buffer, binding);
+        const VideoCommon::NativeStorageUse use = SynchronizeStorageBinding(buffer, binding);
 
         const u32 offset = buffer.Offset(binding.device_addr);
-        buffer.MarkUsage(offset, size);
+        buffer.MarkUsage(offset, use.used);
 
         if (is_written) {
             // A native binding marks its window, not all it binds (inventory 7.9.19); zero is the whole size.
-            const u32 mark = binding.mark_size != 0 ? (std::min)(binding.mark_size, size) : size;
-            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, mark, true);
+            MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, true);
         }
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -2028,22 +2026,21 @@ void BufferCache<P>::TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
 }
 
 template <class P>
-void BufferCache<P>::SynchronizeStorageBinding(Buffer& buffer, const Binding& binding) {
-    const u32 size = binding.size;
-    const u32 now = binding.sync_size != 0 ? (std::min)(binding.sync_size, size) : size;
-    SynchronizeBuffer(buffer, binding.device_addr, now);
-    if (now == size) {
-        return;
-    }
+VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeStorageBinding(Buffer& buffer, const Binding& binding) {
     // Inventory 7.9.19: what a native binding binds past its window is synchronized on its first use of each frame.
-    // Until then the shader reads CPU data there as of that synchronization: at most one frame late.
-    const u64 offset = buffer.Offset(binding.device_addr);
-    if (buffer.far_sync.Claim(frame_tick, offset + now, offset + size)) {
-        SynchronizeBuffer(buffer, binding.device_addr + now, size - now);
+    // Until then the shader reads CPU data there as of that synchronization: at most one frame late. The decision
+    // (marks, windows, the once-per-frame claim) is VideoCommon::PlanNativeStorageUse, tested in 7.9.22.
+    const VideoCommon::NativeStorageUse use = VideoCommon::PlanNativeStorageUse(
+        binding.size, binding.mark_size, binding.sync_size, buffer.Offset(binding.device_addr), frame_tick,
+        buffer.far_sync);
+    SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);
+    if (use.sync_rest_size != 0) {
+        SynchronizeBuffer(buffer, binding.device_addr + use.sync_now, use.sync_rest_size);
         if (VideoCommon::BackStats::Enabled()) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
         }
     }
+    return use;
 }
 
 template <class P>
