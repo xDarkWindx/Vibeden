@@ -1,0 +1,15 @@
+# native-texture-handle-probe
+
+Investigation tool (not a harness, asserts nothing) for `docs/native-shader-gaps.md` S13: it translates the `.ash` programs of a
+`dump_guest_shaders` dump with the real translator and prints, per outcome of `TexturePass`, how many programs end there; then,
+for every bindless texture use whose handle `BufferTexture::Tracker::FindForUse` cannot resolve, the **shape** of the handle
+expression (opcodes only; cbuf banks and offsets, constants and shared nodes are shown), grouped by family. It also lists the
+operations the buffer-backed path refuses (`MakeInst`) once the handle does resolve.
+
+`sh tools/native-texture-handle-probe/run.sh [dump dir]` (default: the S13 dump). `DEPTH=12` for deeper shapes, `FILTER=<hash>`
+for one program. The translator runs on the code of the `.ash` behind a zeroed 0x50-byte header, with every cbuf word reading 0
+(the dump has none): that is enough for the handle shapes, and not for the array-bounds check (`Buffer-backed texture array
+bounds`), which reports a false refusal here. `Settings::values` and the logger are stubs (`stubs.cpp`), everything off.
+
+Interference: `translate_copy.cpp` is generated from `translate_program.cpp` each run (cut before `TexturePass`); a change to the
+pass order there is picked up on the next run.

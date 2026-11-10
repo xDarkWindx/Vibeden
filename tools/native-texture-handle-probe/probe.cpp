@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Investigation tool for S13 (docs/native-shader-gaps.md): translates dumped .ash programs with the real translator and
+// reports the TexturePass outcome and, for each handle the Tracker cannot resolve, the shape of its expression. Not a
+// harness: it asserts nothing. Cbuf values read as zero (the dump has none), which only matters for the array-bounds check.
+#include <cstdio>
+#include <cstdlib>
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#include "common/settings.h"
+#include "shader_recompiler/environment.h"
+#include "shader_recompiler/frontend/ampere/program_address_map.h"
+#include "shader_recompiler/frontend/ir/basic_block.h"
+#include "shader_recompiler/frontend/ir/ir_emitter.h"
+#include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "shader_recompiler/frontend/maxwell/translate_program.h"
+#include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/ir_opt/passes.h"
+#include "shader_recompiler/ir_opt/buffer_texture.h"
+#include "shader_recompiler/object_pool.h"
+using namespace Shader;
+IR::Program TranslateUpToTexture(ObjectPool<IR::Inst>&, ObjectPool<IR::Block>&, Environment&, Maxwell::Flow::CFG&, const HostTranslateInfo&);
+class Env final : public Environment {
+public:
+    Env(std::vector<u64> c, Stage s) : code(std::move(c)) { stage = s; start_address = 0; is_proprietary_driver = true; }
+    bool HasNativeRegisterCopies() const override { return Ampere::HasNativeAddressMap(code); }
+    u64 ReadInstruction(u32 a) override { return code.at(a / 8); }
+    u32 TranslateProgramAddress(u32 a) const override { if (!Ampere::HasNativeAddressMap(code)) return a; auto t = Ampere::NativeProgramAddress(code, a); if (!t) throw std::logic_error("bad target"); return *t; }
+    u32 ReadCbufValue(u32 b, u32 o) override { reads.insert({b, o}); return 0; }
+    TextureType ReadTextureType(u32) override { return TextureType::Color2D; }
+    TexturePixelFormat ReadTexturePixelFormat(u32) override { return {}; }
+    bool IsTexturePixelFormatInteger(u32) override { return false; }
+    u32 ReadViewportTransformState() override { return 1; }
+    u32 TextureBoundBuffer() const override { return 2; }
+    u32 LocalMemorySize() const override { return 0; }
+    u32 SharedMemorySize() const override { return 0; }
+    std::array<u32, 3> WorkgroupSize() const override { return {}; }
+    bool HasHLEMacroState() const override { return false; }
+    std::optional<ReplaceConstant> GetReplaceConstBuffer(u32, u32) override { return {}; }
+    void Dump(u64, u64) override {}
+    std::vector<u64> code;
+    std::set<std::pair<u32,u32>> reads;
+};
+static std::string Shape(IR::Value v, int depth, std::set<const IR::Inst*>& seen) {
+    v = v.Resolve();
+    if (v.IsImmediate()) return v.Type() == IR::Type::U32 ? "#" + std::to_string(v.U32()) : (v.Type() == IR::Type::U1 ? (v.U1() ? "true" : "false") : "imm");
+    auto* i = v.InstRecursive();
+    std::string s{IR::NameOf(i->GetOpcode())};
+    if (depth <= 0) return s + "(..)";
+    if (!seen.insert(i).second && i->GetOpcode() != IR::Opcode::GetCbufU32) return s + "(*)";
+    if (i->GetOpcode() == IR::Opcode::GetCbufU32) return s + "(" + Shape(i->Arg(0), 0, seen) + "," + Shape(i->Arg(1), 0, seen) + ")";
+    if (i->GetOpcode() == IR::Opcode::GetCbufU32x2) return s + "(" + Shape(i->Arg(0), 0, seen) + "," + Shape(i->Arg(1), 0, seen) + ")";
+    s += "(";
+    for (size_t a = 0; a < i->NumArgs(); ++a) { if (a) s += ","; s += Shape(i->Arg(a), depth - 1, seen); }
+    return s + ")";
+}
+int main(int argc, char** argv) {
+    bool verbose = argc > 2 && std::strcmp(argv[2], "-v") == 0;
+    std::map<std::string, int> outcomes, shapes;
+    std::map<std::string,int> unsup; std::map<std::string, std::set<std::string>> unsup_prog; std::map<std::string, std::string> example; std::map<std::string, std::set<std::string>> fam;
+    int total = 0;
+    std::vector<std::filesystem::path> files;
+    for (auto& e : std::filesystem::directory_iterator(argv[1])) {
+        auto n = e.path().filename().string();
+        if (std::getenv("FILTER") && n.find(std::getenv("FILTER")) == std::string::npos) continue;
+        if (n.size() > 7 && (n.ends_with("_fs.ash") || n.ends_with("_vs.ash"))) files.push_back(e.path());
+    }
+    std::sort(files.begin(), files.end());
+    for (auto& p : files) {
+        auto n = p.filename().string();
+        Stage stage = n.ends_with("_fs.ash") ? Stage::Fragment : Stage::VertexB;
+        std::ifstream f(p, std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
+        std::vector<u64> code(0x50 / 8);
+        size_t words = bytes.size() / 8;
+        size_t at = code.size();
+        code.resize(at + words);
+        std::memcpy(code.data() + at, bytes.data(), words * 8);
+        Env env{code, stage};
+        ObjectPool<Maxwell::Flow::Block> flow_pool; ObjectPool<IR::Inst> inst_pool; ObjectPool<IR::Block> block_pool;
+        HostTranslateInfo host;
+        host.support_int64 = host.support_float64 = host.support_float16 = true;
+        host.support_buffer_texture_handles = true;
+        host.min_ssbo_alignment = 16;
+        ++total;
+        try {
+            Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+            auto program = Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            outcomes["ok"]++;
+        } catch (const std::exception& e) {
+            std::string m = e.what();
+            std::string key = m.substr(0, m.find(" after "));
+            if (key.size() > 90) key.resize(90);
+            outcomes[key]++;
+            if (m.find("Unresolved buffer-backed") != std::string::npos || m.find("Buffer-backed texture") != std::string::npos) {
+                // second run, up to the texture pass, to get the shape
+                ObjectPool<Maxwell::Flow::Block> flow2; ObjectPool<IR::Inst> ip2; ObjectPool<IR::Block> bp2;
+                Env env2{code, stage};
+                try {
+                    Maxwell::Flow::CFG cfg2{env2, flow2, 0x50};
+                    // replicate TranslateProgram up to GlobalMemoryToStorageBufferPass
+                    
+                    auto program = TranslateUpToTexture(ip2, bp2, env2, cfg2, host);
+                    Optimization::BufferTexture::Tracker tracker{program};
+                    for (auto* block : program.blocks) for (auto& inst : block->Instructions()) {
+                        switch (inst.GetOpcode()) {
+                        case IR::Opcode::BindlessImageSampleImplicitLod: case IR::Opcode::BindlessImageSampleExplicitLod:
+                        case IR::Opcode::BindlessImageSampleDrefImplicitLod: case IR::Opcode::BindlessImageSampleDrefExplicitLod:
+                        case IR::Opcode::BindlessImageGather: case IR::Opcode::BindlessImageGatherDref:
+                        case IR::Opcode::BindlessImageFetch: case IR::Opcode::BindlessImageQueryDimensions:
+                        case IR::Opcode::BindlessImageQueryLod: case IR::Opcode::BindlessImageGradient: break;
+                        default: continue;
+                        }
+                        if (tracker.FindForUse(inst.Arg(0), block)) {
+                            auto fl = inst.Flags<IR::TextureInstInfo>();
+                            bool okop = inst.GetOpcode() == IR::Opcode::BindlessImageSampleImplicitLod || inst.GetOpcode() == IR::Opcode::BindlessImageSampleExplicitLod;
+                            bool query = inst.GetOpcode() == IR::Opcode::BindlessImageQueryDimensions;
+                            bool oktype = (fl.type == TextureType::Color2D || fl.type == TextureType::ColorCube) && !fl.is_depth.Value();
+                            if (!(query || (okop && oktype))) {
+                                std::string k = std::string(IR::NameOf(inst.GetOpcode())) + " type=" + std::to_string((int)fl.type.Value()) + (fl.is_depth.Value() ? " depth" : "") + (fl.has_lod_clamp.Value() ? " lodclamp" : "");
+                                unsup[k]++; unsup_prog[k].insert(n);
+                            }
+                            continue;
+                        }
+                        if (!Optimization::BufferTexture::ContainsLoadedHandle(inst.Arg(0))) continue;
+                        std::set<const IR::Inst*> seen;
+                        auto s = Shape(inst.Arg(0), std::getenv("DEPTH") ? std::atoi(std::getenv("DEPTH")) : 6, seen);
+                        shapes[s]++; { std::string k = s.find(",SelectU32(INotEqual(BitwiseAnd32(GetCbufU32(..),#3221225472)") != std::string::npos ? "B2 select of two addresses inside the load address" : s.rfind("SelectU32(VoteAny(true),ShuffleIndex",0)==0 ? "B select(vote_any(true), shuffle(first active lane, load))" : s.rfind("SelectU32(VoteAny",0)==0 ? "B? other vote" : s.rfind("CompositeExtractU32x4(LoadStorage128",0)==0 ? "A load128 component, direct" : s.rfind("Phi(",0)==0 ? "A phi" : "other " + s.substr(0,30); fam[k].insert(n); }
+                        if (!example.count(s)) example[s] = n;
+                        if (verbose) std::printf("%s %s\n", n.c_str(), s.c_str());
+                    }
+                } catch (const std::exception& e2) { outcomes[std::string("probe-error: ") + e2.what()]++; }
+            }
+        }
+    }
+    std::printf("programs: %d\n", total);
+    for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
+    std::printf("== operations the buffer-backed path refuses after the handle resolves (uses, programs)\n"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
+    std::printf("== families (programs)\n"); for (auto& [k, v] : fam) std::printf("%5zu  %s\n", v.size(), k.c_str());
+    std::printf("== distinct unresolved handle shapes (per use)\n");
+    for (auto& [k, v] : shapes) std::printf("%5d  [%s] %s\n", v, example[k].c_str(), k.c_str());
+}

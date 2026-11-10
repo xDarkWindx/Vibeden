@@ -24,7 +24,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório; pedido de investigação e porte em S13, `desenho fechado` (sem prompt enviado) | S13; `ocarina-plan.md` O0.20; `docs/dumps/README.md` |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; passos 1 e 2 entregues em S13.1 (três formas lidas, nenhum fork porta sem mudar a interface do cache; o desenho é do planejador); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -755,3 +755,71 @@ falta de pipeline (`ocarina-plan.md` O0.20 e O0.21). Quem investiga é o **codad
   trabalho da cena: a âncora do Ocarina é medida de novo (`perf-ledger.md` 2).
 - **Pare se:** a correção pedir mudar o passe de storage, o `Track` do ponteiro ou a interface com o cache de texturas
   (`compact_texture_table.h`); ou a forma depender de dado que só existe em execução.
+
+### S13.1 Relato: passos 1 e 2, as três formas do handle e o que vem depois (codador, 2026-11-10; sobre `e6058f1`)
+
+Parei no fim do passo 2, como o pedido manda: nenhum fork resolve a forma sem mudar a interface com o cache de texturas.
+Nenhum commit de código do tradutor; entrou a sonda de investigação `tools/native-texture-handle-probe` (README, `run.sh`,
+27 s) para reproduzir tudo abaixo a partir do dump do repositório.
+
+- **Passo 1, reprodução na nuvem (medido, 1 rodada, determinística).** A sonda traduz os 868 `.ash` de vs e fs do dump pelo
+  tradutor real, na sequência de `TranslateProgram`, atrás de um cabeçalho de 0x50 bytes zerado e com todo cbuf lido como 0.
+  Resultado: **716 passam; 152 lançam** `Unresolved buffer-backed texture expression` (raiz `SelectU32` 98, `CompositeExtractU32x4`
+  53, `Phi` 1). Não bate com a lista do log (`SelectU32` 128, `Phi` 8, `CompositeExtractU32x2` 1): o dump junta as partidas de
+  dois dias e o log é de uma; a raiz que cada programa lança é a do primeiro uso. Para ver todas as formas, a sonda reabre
+  cada programa que falhou, para antes do `TexturePass` e lista **todo** uso de handle que o `FindForUse` não resolve.
+- **As formas (verificado pela sonda; programas = programas com pelo menos um uso da forma, as famílias se sobrepõem):**
+
+  | Família | Programas | Forma | Hipótese do pedido |
+  | --- | --- | --- | --- |
+  | A | 54 (+1 com `Phi`) | `CompositeExtractU32x4(LoadStorage128(binding, ptr + idx*96 + 96 - alinhado), 0)`: tabela de passo 96, campo no deslocamento **96** | (e), outra forma do endereço: `Track` exige `offset < stride` (`buffer_texture.h`, fim de `Track`), e 96 não é menor que 96 |
+  | B | 111 | `SelectU32(VoteAny(true), ShuffleIndex(CompositeExtractU32x2(LoadStorage64(...), 0), FindUMsb32(ballot & -ballot), 31, 0), reserva)`; o endereço é `ptr + (idx << 5) + 16 ou 24`, com `idx = Select(cbuf4[136] & 0xC0000000 != 0x80000000, 0, (cbuf4[136] & 0xFFFFF) + cbuf5[748])` | (a) parcialmente: o lado carregado é tabela e a reserva não é (`UndefU32`, handle de cbuf, constante ou cadeia de `Phi`); e (e): o produto é um `ShiftLeftLogical32`, que `Multiply` não reconhece |
+  | B2 | 86 | como B, com o `+16` dobrado dentro de uma seleção entre dois endereços: `relative = Select(c, 16, (idx << 5) + 16)` | (e) |
+
+  Leitura da B (verificado no IR): `VoteAny` de um `true` imediato vale sempre verdadeiro numa lane que executa, então a
+  seleção é o lado do `ShuffleIndex`; o `ShuffleIndex` a partir da primeira lane ativa (`FindUMsb32(ballot & -ballot)`) é o
+  "readfirstlane" do compilador (o mesmo que o fork chama de R2UR) e o índice só depende de cbuf e constantes, logo é uniforme
+  no warp: o `ShuffleIndex` é a identidade **provável** por construção. A reserva nunca roda. As hipóteses (b), (c) e (d) não
+  aparecem: com o experimento abaixo todos os loads resolvem pela `Track`, que já exige `LoadStorage*`, `count == 1` e
+  descritor sem `is_written`.
+- **Experimento de diagnóstico (cópia do cabeçalho no scratch, nada commitado).** Com quatro alterações juntas (`offset >=
+  stride` aceito; `Find` atravessa `ShuffleIndex` e `Select(VoteAny(true), x, _)`; `Multiply` aceita `<< k`; a seleção de
+  endereço de B2 resolvida por um dos braços, só para contar) **todos** os handles da amostra resolvem, e os 152 programas
+  mudam de causa: **129** passam a lançar `Buffer-backed texture operation or type is not implemented` e 23 `array bounds or
+  descriptor limits` (esta é artefato da sonda: o cbuf lido é 0 e o tamanho da tabela sai 0). Aplicadas em sequência: só a primeira
+  resolve A; B precisa das três seguintes.
+- **O que isso muda no escopo (verificado, `texture_pass.cpp`, `MakeInst`):** o caminho em buffer só aceita `SampleImplicitLod`
+  e `SampleExplicitLod` de `Color2D` ou `ColorCube`, sem profundidade, mais `QueryDimensions` de largura. Depois que o handle
+  resolve, os usos recusados são: `SampleDrefImplicitLod` **com profundidade** (500 usos, 54 programas), `SampleImplicitLod`
+  de **`ColorArray2D`** (378 usos, 63 programas) e `SampleExplicitLod` de `ColorArray2D` (150 usos, 25 programas). Ou seja,
+  **resolver o handle (S13) sozinho não faz esses draws existirem**: a falha só troca de mensagem. Os logs atuais não mostram
+  essa segunda parede porque cada programa lança na primeira. Acrescentar profundidade e array ao caminho em buffer mexe em
+  `BufferTextureSource` e no consumidor em `compact_texture_table.h` (a interface com o cache de texturas): fora do que
+  este pedido autoriza. Proponho como item à parte (S13b).
+- **Passo 2, forks (verificado por leitura nos `nx2` de hoje: `zortos293/lichii` `093e264`, `Eglantine-Community/Eglantine`
+  `78743f3`, `Frizti/Lichii` e `Frizti/Fritchii` `f66ea63`).** Nenhum tem `buffer_texture.h`, o `Tracker` nem a mensagem (a busca
+  só acerta `renderer_opengl/present/layer.*`). Resolvem o handle vindo de storage por **programas de handle**
+  (`texture_pass.cpp`, `BuildHandleProgram`/`BuildHandleNode`, `HandleOp::Storage`, `Info::handle_programs`, campo
+  `handle_program` do `ConstBufferAddr`): a expressão inteira do handle vira um bytecode avaliado por draw no lado do cache.
+  Ali `ShuffleIndex`, `VoteAny` e `VoteAll` são lidos como identidade ("a value made uniform (R2UR): the same in every lane"),
+  `Phi` escolhe a entrada definida ou a embaralhada e `SelectU32` vira `Op::Select`. Isto confirma a leitura de B, mas o
+  mecanismo muda a interface com o cache (o handle passa a ser calculado por draw) e é um desenho outro que o nosso
+  `BufferTextureSource`: não é porte direto.
+- **Proposta para o desenho (grau: hipótese, o experimento só mostra que resolve, não que a imagem sai certa):** três
+  mudanças no `Tracker`, que ficam em `buffer_texture.h` e não tocam o passe de storage nem a interface com o cache:
+  1. **A, exata:** quando `offset >= stride`, o índice vira `index + offset / stride` e o campo `offset % stride` (um `IAdd32`
+     emitido como no ramo do `SelectU32`). Limite a declarar: o índice `+1` pode passar da tabela, e a verificação de
+     `size / stride` do `MakeInst` não o vê.
+  2. **B, exata quando provada:** atravessar `Select(VoteAny(true), x, _)` para `x` (exato: a lane que executa está ativa) e
+     `ShuffleIndex(v, primeira lane ativa)` para `v`, **só se** o endereço de `v` depende apenas de `GetCbufU32`, constantes e
+     aritmética (uniforme no warp, prova por varredura da expressão). Sem a prova, recusa como hoje. Mais `ShiftLeftLogical32`
+     como produto em `Multiply`.
+  3. **B2, exata:** seleção entre dois endereços com o mesmo passo e o mesmo campo vira índice `Select(c, i_a, i_b)` (como o
+     ramo de `SelectU32` já faz com dois `Track`); um braço constante é o índice 0 com o campo dobrado.
+  Contagem e log por programa quando uma delas age (4.1 pede o relaxado declarado; aqui só 1 tem limite). Testes: um caso por
+  forma em `native_shader.cpp` com o IR montado à mão, mutação que derruba cada um, e a sonda como medida de efeito.
+- **Pedidos ao planejador:** (1) fechar o desenho das três mudanças, ou mandá-las como localizadas já com este relato; (2)
+  decidir se S13b (profundidade e array no caminho em buffer) entra, já que sem ele a imagem não muda para 129 dos 152
+  programas; (3) como o dump não traz cbufs, o limite de tabela (`size / stride`) só se valida no Windows.
+- **Só o Windows confirma:** nada foi mudado no tradutor; a sonda não prova imagem. Quando as formas entrarem: contagem de
+  `Unresolved buffer-backed texture expression` e de `Buffer-backed texture operation or type` por tipo, e a cena.
