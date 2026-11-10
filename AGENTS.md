@@ -7,12 +7,23 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 
 - Emulador experimental derivado do Eden (e do yuzu), mantido por um usuário só, com agentes.
 - Jogo de referência: **Fire Emblem: Fortune's Weave** (FE, `04007EF01F8AE000`). Segundo perfil: **Donkey Kong Bananza**
-  (`040074A01BF12000`, até a caverna). Terceiro, leve e limitado a 60 FPS: **Pokopia** (`0400A3A01EE4C000`).
+  (`040074A01BF12000`, até a caverna). Terceiro, leve e limitado a 60 FPS: **Pokopia** (`0400A3A01EE4C000`). Quarto, nativo
+  do Switch 2 e o mais exigente em compatibilidade: **The Legend of Zelda: Ocarina of Time (64-bit)** (Ocarina,
+  `0400486024DEC000`, cena 3D depois do save).
 - Máquina do usuário: Windows, Ryzen 7 5700X, RTX 5060 Ti 16 GB, MSVC. **A nuvem não roda o jogo.**
-- **Objetivo** (`docs/architecture-plan.md` 0 e 5.1): incorporar um jogo novo ou uma correção portada com mudança
-  localizada, efeito conhecido e testes que protejam o resto. Um comportamento novo entra como **política** ou como
-  **consumidor** de uma estrutura existente, nunca como estrutura espalhada.
-- **Base forte antes de velocidade.** Uma regressão pequena e medida é aceitável; uma correção não verificada, não.
+- **Prioridade (usuário, 2026-11-10): velocidade e compatibilidade vencem arquitetura rígida.** "Não adianta ter uma
+  coisa linda no papel que não roda jogos." O projeto se mede por jogo que abre, mostra a imagem certa e roda rápido. A
+  arquitetura é o meio de manter esse ganho quando o próximo jogo entra, não um fim. Quando as duas se chocam, ganha o
+  que faz o jogo rodar, de forma declarada (seção 4.1).
+- **Ordem do trabalho que decorre disso:** (1) o que impede um jogo de referência de abrir ou de chegar ao jogo;
+  (2) imagem ou som errados; (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza,
+  diagnóstico e estrutura. Um item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual.
+- **Direção de estrutura** (`docs/architecture-plan.md` 0 e 5.1): incorporar um jogo novo ou uma correção portada com
+  mudança localizada, efeito conhecido e testes que protejam o resto. Um comportamento novo entra de preferência como
+  **política** ou como **consumidor** de uma estrutura existente. Um atalho fora disso é aceitável quando é o que faz o
+  jogo rodar, declarado como mitigação (4.1), com o destino dito.
+- **O que continua de base:** uma correção não verificada não entra; uma regressão pequena e medida é aceitável; nada
+  falha em silêncio (seção 5).
 
 ## 2. Papéis e fluxo
 
@@ -29,19 +40,23 @@ também verifica, e o revisor recebe a entrega completa.
 
 - **Pelo menos uma vez:** nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no
   lote; código feito antes do desenho (ou sem ele) é revisado junto com o desenho na revisão do diff.
-- **Plano e desenho contra a meta e a arquitetura:** ao revisar um plano ou desenho, o revisor confere, além da correção
-  local, se ele serve à meta de `docs/architecture-plan.md` 0 (descoberta vira regra geral, mudança localizada, efeitos
-  conhecidos, teste que protege o resto) e se encaixa na arquitetura geral (2.2: contrato responsável, camadas, política
-  ou consumidor de estrutura existente). Remendo que funciona mas espalha mudança, contorna o contrato responsável, cria
-  estrutura paralela ou depende de jogo é [B] quando viola uma regra das seções 1 e 4; senão [D], com a alternativa
-  que caberia na arquitetura. Uma exceção aberta pela seção 4.1, com as obrigações cumpridas, não é [B] só pela regra.
+- **Plano e desenho contra a prioridade e a arquitetura:** ao revisar um plano ou desenho, o revisor confere, além da
+  correção local, primeiro se ele serve à prioridade da seção 1 (o jogo roda, certo e rápido) e depois se encaixa na
+  arquitetura (`docs/architecture-plan.md` 0 e 2.2: contrato responsável, camadas, política ou consumidor de estrutura
+  existente). Remendo que funciona mas espalha mudança, contorna o contrato responsável ou cria estrutura paralela é
+  **[D]**, com a alternativa que caberia na arquitetura e o custo de manter o remendo. É [B] só quando viola o que a
+  seção 4.1 diz que nenhuma exceção relaxa, ou quando falta uma das obrigações de 4.1.
+- **Custo é achado de primeira classe:** custo medido acima do orçamento da seção 4 num jogo de referência é [B], como
+  um defeito de correção. Caminho por draw, por report ou por dispatch sem medida no jogo que mais passa por ele é [D]
+  com o pedido da medida.
 - **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Um [B] achado depois, numa rodada de
   delta, sobre algo que já estava na peça, **continua [B]**, marcado "tardio" no parecer: entra no mesmo ciclo de delta,
   sem reabrir a revisão da peça inteira, e conta para o limite abaixo.
 - **Crítico continua crítico, dentro ou fora do escopo:** um defeito crítico achado fora do diff (resultado errado,
-  crash, corrupção, invariante violada) é [B]. Bloqueia a entrega quando o diff o causa, depende dele ou o expõe; se
-  for preexistente e independente do diff, o planejador o abre como item prioritário antes do próximo. Defeito
-  preexistente que não é crítico entra como [D] ou vira pedido ao planejador.
+  crash, corrupção, invariante violada) é [B]. Bloqueia a entrega quando o diff o causa, depende dele ou o expõe. Se for
+  preexistente e independente do diff, o planejador o abre como item e o ordena pelo efeito em jogo (seção 1): com
+  ocorrência medida ou provável num jogo de referência, antes do próximo; só deduzido, entra na fila atrás do que impede
+  jogo de rodar, com o risco dito. Defeito preexistente que não é crítico entra como [D] ou vira pedido ao planejador.
 - **O rótulo segue a consequência:** ressalva que deixa passar falha ou comportamento incorreto (por exemplo, teste
   que passa com e sem a correção) é [B]; texto e forma podem esperar como [D].
 - **Só [B] volta ao revisor**, e só como delta (o bloqueante e o que a correção toca), não a entrega inteira. [D] não
@@ -69,6 +84,11 @@ também verifica, e o revisor recebe a entrega completa.
 (muda a geração de código de vários jogos, cria opcode ou mecanismo novo no compilador, mexe em caminho comum) ganha um desenho
 curto no repositório antes do prompt: problema verificado, mecanismo, o que não muda, testes e medidas. O planejador escreve; o
 desenho passa por uma rodada de revisão (como acima, só os [B] voltam) antes do prompt, e a do diff confere a fidelidade a ele. Exemplo: `docs/hmma-design.md`.
+
+**Caminho curto para compatibilidade (usuário, 2026-11-10).** Lacuna que impede um jogo de rodar e que um fork de referência
+(seção 4) já resolve (instrução de shader, serviço, SVC, formato) vai direto ao codador como porte, sem rodada de desenho: o
+pedido cita a origem, o que o jogo mostra hoje e o teste esperado; a revisão é a do diff. Volta a pedir desenho quando o
+porte muda contrato, dono, thread ou o padrão de um caminho que outros jogos usam.
 
 **A classe é definida pelo efeito da mudança, não pelo tamanho.** Script de validação, teste e diagnóstico podem esconder
 falhas; ser pequeno ou desligado por padrão não basta para ser mecânico. Na dúvida, use a classe de cima. O prompt
@@ -154,21 +174,24 @@ padrão (4).
 
 - Nunca ligar uma correção pelo nome ou pelo ID do jogo. Uma descoberta vira regra geral do hardware, no contrato
   responsável, com teste.
-- Nunca mudar um padrão de comportamento sem A/B medido (exceção: 4.1).
-- Segurança e generalidade antes de desempenho, com orçamento: até 5% por item e 10% no total, medido
-  (`docs/architecture-plan.md` 12.1). Custo não transforma um caminho incorreto em exato.
+- Um padrão de comportamento muda com A/B medido. No `dev` ele pode mudar antes, quando é o que faz um jogo rodar ou
+  cumprir a meta de velocidade; o A/B fica devido antes do `main` (4.1).
+- **Orçamento de desempenho, nos dois sentidos** (`docs/architecture-plan.md` 12.1): um item pode custar até 5% e a
+  soma até 10%, medido **em cada jogo de referência que passa pelo caminho**, não só no FE. Um mecanismo exato que passa
+  disso num jogo real não fica como padrão a esse custo: entra a forma mais barata que roda, como mitigação declarada
+  (4.1), e o exato continua selecionável. Custo não transforma um caminho relaxado em exato: o doc e o log o chamam pelo
+  nome.
 - Comandos só em modo exato (command lists, parâmetros de macro, argumentos indiretos). Modo relaxado só para dado lido
   pela CPU do jogo, como concessão declarada (exceção: 4.1).
-- Uma política seleciona um comportamento que funciona; não substitui o conserto do mecanismo.
-- Por padrão, não portar commits de outros forks em bloco: cada item é lido no código, portado como mudança própria e
-  medido. **Exceção (usuário, 2026-11-08):** o porte em bloco é permitido quando as três condições valem juntas:
-  (1) portar do nosso jeito não é prioridade; (2) o bloco se acopla sem interferir na arquitetura (não muda contrato,
-  dono, thread ou padrão de nenhum caminho existente); (3) o bloco é praticamente independente (por exemplo, um serviço
-  que não existe aqui). O commit e o arquivo citam a origem (repositório e SHA), o relato diz que foi porte em bloco e
-  o que ficou como suposição da referência, e a validação de sempre vale (testes do que for puro, Windows). Forks
-  de referência, só leitura: `zortos293/lichii`, `Frizti/Lichii`, `Frizti/Fritchii`, `Djihads80/eglantine`,
-  `Eglantine-Community/Eglantine` (os dois últimos acrescentados em 2026-11-08: primeira consulta para serviço, SVC ou
-  comportamento do Switch 2 que falte aqui)
+- Uma política ou mitigação seleciona um comportamento que funciona, e pode ser a entrega enquanto o mecanismo exato não
+  existe. O mecanismo exato só entra na fila quando a mitigação falha num jogo real ou custa acima do orçamento.
+- **Forks de referência primeiro (usuário, 2026-11-08 e 2026-11-10).** Antes de desenhar do zero o que impede um jogo de
+  rodar, procure nos forks; se um deles resolve, portar é a primeira opção. **Porte próprio** (lido no código e escrito
+  do nosso jeito) quando toca contrato, dono, thread ou padrão de um caminho existente. **Porte em bloco** quando o bloco
+  se acopla sem interferir na arquitetura e é praticamente independente (por exemplo, um serviço que não existe aqui).
+  Nos dois casos o commit e o arquivo citam a origem (repositório e SHA), o relato diz o que ficou como suposição da
+  referência, e a validação de sempre vale (testes do que for puro, Windows). Forks de referência, só leitura:
+  `zortos293/lichii`, `Frizti/Lichii`, `Frizti/Fritchii`, `Djihads80/eglantine`, `Eglantine-Community/Eglantine`
   (`docs/future-optimizations-plan.md` 9).
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).
@@ -184,33 +207,38 @@ padrão (4).
   e mesmo assim medida.
 - Prefira uma correção pequena e comprovada no cache, com teste, a esperar uma interface nova.
 
-### 4.1 Encruzilhadas: exceção declarada às regras acima (usuário, 2026-11-10)
+### 4.1 Mitigações declaradas e encruzilhadas (usuário, 2026-11-10)
 
-As regras da seção 4 são o padrão, não uma camisa de força. Quando o projeto está **claramente numa encruzilhada**, a
-rigidez cede, de forma declarada.
+As regras da seção 4 são o padrão, não uma camisa de força. Quando a forma exata ou a forma arquitetada não faz o jogo
+rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se cobra dela é rastro, não pureza.
 
-- **É encruzilhada quando as três valem, com evidência citada:** (1) dois objetivos legítimos se chocam de forma medida
-  (por exemplo, um jogo precisa do comportamento A e outro perde desempenho ou imagem com ele); (2) o mecanismo exato que
-  serviria aos dois não existe a curto prazo, e o doc diz qual seria; (3) cada caminho funciona para algum caso real.
-  Preferência, pressa ou custo de implementar, sozinhos, não fazem uma encruzilhada.
-- **Formas de resolver, nesta ordem de preferência:**
+- **Cabe uma mitigação quando, com evidência citada (log, medida, imagem):** (1) ela faz um jogo de referência abrir,
+  mostrar a imagem certa ou cumprir a meta de velocidade; (2) o mecanismo exato não existe a curto prazo, ou existe e
+  custa acima do orçamento num jogo real, e o doc diz qual seria. Pressa ou custo de implementar, sozinhos, não bastam.
+- **É encruzilhada quando, além disso, a mitigação piora outro jogo de forma medida.** Aí a escolha tem de ser feita por
+  jogo sem citar o jogo, nesta ordem de preferência:
   1. **escolha automática** por propriedade observável do programa, do hardware emulado, do driver ou de uma medida em
      execução, com o critério escrito e contado;
   2. **política ou chave** (L4 quando for comportamento duradouro; chave de experimento com destino quando for provisório);
   3. **opção do emulador**, quando a escolha é do jogador e não há critério automático defensável.
-- **O que uma exceção pode relaxar:** exatidão de dado lido pelo shader ou pela CPU do jogo; a ordem "A/B antes de mudar o
-  padrão" (o padrão pode mudar no `dev` com o A/B devido antes do `main`); a exigência de L4 para uma escolha provisória.
-- **O que nenhuma exceção relaxa:** nada se liga pelo nome ou pelo ID do jogo, nem a escolha automática; comandos
-  (command lists, parâmetros de macro, argumentos indiretos) continuam exatos; nada falha em silêncio (seção 5); o `main`
-  só recebe o que foi medido.
-- **Obrigações de quem abre a exceção (no doc do item, numa subseção própria):** a evidência da encruzilhada; o que fica
-  relaxado e para quem; o padrão escolhido e por quê; como voltar ao comportamento exato, que **continua selecionável**;
-  a linha de log com o valor efetivo e, onde couber, um contador de quando o relaxamento age; o caminho exato que ela
-  substitui e o que a derrubaria. Entra também em `handoff-planner.md` 5.
-- **Quem decide:** o planejador propõe; o revisor confere a evidência e as obrigações (falta de qualquer uma é [B]) e
-  rotula como [D] o que for só o choque com a regra; **o usuário decide**. Autorização dada antes vale para o caso citado,
-  não para os seguintes.
-- **Primeiro caso:** as janelas do binding de storage nativo (`docs/gpu-contract-inventory.md` 7.9.19 e 7.9.20).
+- **O que uma mitigação pode relaxar:** exatidão de dado lido pelo shader ou pela CPU do jogo; a ordem "A/B antes de mudar
+  o padrão" (o padrão muda no `dev` com o A/B devido antes do `main`); a exigência de L4 para uma escolha provisória; a
+  forma (caminho paralelo ou atalho fora do contrato responsável, com o destino dito).
+- **O que nenhuma relaxa:** nada se liga pelo nome ou pelo ID do jogo, nem a escolha automática; comandos (command lists,
+  parâmetros de macro, argumentos indiretos) continuam exatos; nada falha em silêncio (seção 5); o `main` só recebe o
+  que foi medido; código novo tem teste que falha sem ele (5.3).
+- **Obrigações de quem a abre (no doc do item, numa subseção própria):** a evidência; o que fica relaxado e para quem; o
+  padrão escolhido e por quê; como voltar ao comportamento exato, que **continua selecionável** enquanto existir; a linha
+  de log com o valor efetivo e, onde couber, um contador de quando o relaxamento age; o que a derrubaria. Entra também em
+  `handoff-planner.md` 5.
+- **Quem decide:** o planejador decide e registra; o revisor confere a evidência e as obrigações (falta de qualquer uma
+  é [B]) e rotula como [D] o que for só o choque com uma regra; o usuário é avisado no relato da sessão e pode derrubar.
+  **Na dúvida entre exato e lento e relaxado e rápido, o padrão é o rápido.** Só volta ao usuário como pergunta quando:
+  (a) a mitigação pode perder ou corromper dado persistente do jogador (save, configuração); (b) ela piora de forma
+  medida um jogo que hoje roda e não há escolha automática; (c) há duas mitigações e a escolha é de gosto (imagem contra
+  velocidade).
+- **Casos:** as janelas do binding de storage nativo (`docs/gpu-contract-inventory.md` 7.9.22), padrão de 8 MiB
+  confirmado pelo usuário em 2026-11-10.
 
 ## 5. Contra erros difíceis de rastrear
 
@@ -294,7 +322,9 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 - O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
   `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis) e o CSV de quadros. Peça o zip
   de `logs -Pack`.
-- Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; fechar pelo menu.
+- Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **andando**
+  pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
+  `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
 - **Alinhamento:** o primeiro relatório acima de 40 mil draws/s é o início da cena; descarte-o e use os 5 seguintes.
 - **Métricas, nesta ordem de resolução:**

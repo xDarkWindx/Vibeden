@@ -5,13 +5,13 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 ## 1. Agora
 
 - Em curso: leitura do caminho de um report de oclusão para o rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.26) · com o
-  planejador · volta: rascunho de desenho, com revisão antes do codador.
-- Próximo passo: o usuário confirma (ou não) 8 MiB como padrão de cada janela (7.9.22; rodadas em 7.9.30 e 7.9.34) · quem:
-  usuário · pronto quando: a decisão entra na seção 5 e em 7.9.22.
-- Depois, em ordem: 7.9-B6 (crítico, preexistente; 7.9.33), desenho curto; S13 com o dump (`ocarina-plan.md` O0.20,
-  `docs/dumps/`); M5; os dois `vkQueueSubmit` por fence real (entra no desenho de 7.5-D2); `clip_distance_written`; S11-D.
-- Bloqueio: 7.9-B6 aberto (independente das entregas aprovadas). O `main` espera a decisão das janelas; o A/B contra o pai
-  está feito (7.9.34).
+  planejador · volta: rascunho de desenho, com revisão antes do codador. Pela diretriz de 2026-11-10 pode sair como mitigação.
+- Próximo passo: S13 com o dump (`ocarina-plan.md` O0.20, `docs/dumps/`): ler a forma, procurar nos forks, e mandar como
+  porte pelo caminho curto de `AGENTS.md` 2 se algum resolver · quem: planejador · pronto quando: pedido ao codador no `dev`.
+- Depois, em ordem (`AGENTS.md` 1): barreira `0x942` e ISBERD (recusas do Ocarina); 7.9-B6 (crítico só deduzido, sem
+  ocorrência em jogo); M5; `clip_distance_written`; S11-D.
+- Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 (janelas confirmadas, A/B feito, pareceres sem [B]
+  nas entregas); 7.9-B6 é preexistente e não entrou por elas.
 
 ## 2. Leia antes de agir
 
@@ -28,7 +28,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"`; a decisão do usuário sobre o padrão das janelas | `gpu-contract-inventory.md` 7.9.34 |
+| **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
 | **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
 | **7.5, delta de 7.5-B2** | linhas presentes e zero `Query work born inside a fence commit` no FE e no Ocarina; o Ocarina passa do save (7.9.30). Falta: comparar fences e submits por quadro com 7.5.20 e a triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |
@@ -49,7 +49,7 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: decisão do padrão de cada janela (7.9.22) · espera: a resposta.
+- Para o usuário: nada pendente. Decide se o marco do 7.9 vai ao `main` agora.
 - Para o codador: M5 (`history/mechanical-lot-2026-11-10.md`; agora remove também `EDEN_NATIVE_SSBO_MARK_EXTENT`) · espera: relato.
 - Para o revisor: nada em aberto. Alcance escrito provado aprovado (7.9.33); M6-D1 com o planejador, sem volta.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
@@ -64,14 +64,15 @@ item sai daqui no mesmo commit.
 | Releitura de macro do Switch 2 continua opt-in | solução genérica | `gpu-produced-data-plan.md`, estado do topo |
 | Medir em `Release`, nos dois braços | — | `src/CMakeLists.txt` (`CMAKE_CONFIGURATION_TYPES`) |
 | Ordem do trabalho: jogos que param antes do pacote de draw; ensaios de compilação no fim | pedido do usuário; perfil com o limite fora da trás | `architecture-plan.md` 5.0 |
-| Binding de ponteiro nativo ligado até o limite do host; marca de escrita e sincronização por janela de 8 MiB, ligadas por padrão como mitigação autorizada pelo usuário (2026-11-10); a janela de sincronização é exceção à regra 4 do `AGENTS.md`, a confirmar por ele depois da rodada | vídeo do Ocarina cortado ou objeto atrasado com as janelas; FE longe de 18,4–19,1 FPS; o alcance provado ou observado do programa substituir a janela | `gpu-contract-inventory.md` 7.9.22 (obrigações de `AGENTS.md` 4.1 num lugar só), 7.9.18 a 7.9.20 |
+| Binding de ponteiro nativo ligado até o limite do host; marca e sincronização por janela de 8 MiB como padrão, **confirmado pelo usuário em 2026-11-10**; a marca usa o alcance escrito provado quando existe | vídeo do Ocarina cortado ou dado atrasado visível com as janelas; FE fora do orçamento contra o pai | `gpu-contract-inventory.md` 7.9.22, 7.9.30, 7.9.34 |
+| **Velocidade e compatibilidade vencem arquitetura rígida** (usuário, 2026-11-10): mitigação declarada é decisão do planejador; na dúvida entre exato e lento e relaxado e rápido, o rápido | pedido do usuário | `AGENTS.md` 1, 4 e 4.1 |
 | HMMA compacto como padrão; inline só sob guarda de predicado | custo na GPU no A/B do S11 | `hmma-design.md`; `native-shader-gaps.md` S11.1 |
 
 ## 6. Aberto
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | **alta**; contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
+| 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
 | 7.5-D2 / O7: no Ocarina um pacote de segmentos por draw leva até 44% da thread de trás; ~7 FPS ao andar | **alta** (meta 2); contrato; leitura do caminho antes do rascunho | `gpu-contract-inventory.md` 7.5.26; `ocarina-plan.md` O0.21 |
 | 7.9, segundo passo da prova: `BitFieldUExtract` (metades de 16 bits), `Phi`, `SelectU32`; motivo dominante dos descritores sem prova no FE e no Ocarina | média; só com custo medido nos 480 bindings/s que ficam na janela | `gpu-contract-inventory.md` 7.9.34 |
 | 7.9, alcance lido: nenhum fork resolve; fonte "observada" sem desenho | média; depende da rodada das janelas | `gpu-contract-inventory.md` 7.9.18 |

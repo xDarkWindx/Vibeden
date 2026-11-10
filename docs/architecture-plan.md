@@ -47,6 +47,12 @@ Três requisitos, nas palavras do usuário:
   dos problemas antes que eles aconteçam, porque eles vão acontecer. O desempenho continua medido em todo
   passo, contra um **orçamento** explícito (seção 12.1), e não contra "zero regressão".
 
+**Revisto pelo usuário em 2026-11-10 (`AGENTS.md` 1 e 4.1): velocidade e compatibilidade vencem arquitetura rígida.**
+A meta e os três requisitos acima continuam como direção, não como condição de entrada: o projeto se mede por jogo que
+abre, mostra a imagem certa e roda rápido. "Segura antes de rápida" deixa de valer quando o custo passa do orçamento num
+jogo real ou quando a forma segura impede um jogo de rodar; nesses casos entra uma mitigação declarada, e o mecanismo
+exato só volta à fila se a mitigação falhar num jogo ou custar demais.
+
 ## 1. De onde vem a troca constante (verificado neste fork e nos forks)
 
 | Origem | Exemplos | Natureza |
@@ -683,6 +689,10 @@ Proposta, para o usuário confirmar ou mudar: cada item de segurança pode custa
 praça e no palácio do FE, e a soma dos itens até **10%**, sempre medido e registrado no doc do item. Acima
 disso, a decisão é do usuário. Com a praça em ~21 FPS e o FPS em degraus (30/24/22/20), 5% de draws/s pode
 aparecer como a perda de um degrau em parte dos frames; o número observado também é registrado.
+
+**Desde 2026-11-10 (`AGENTS.md` 4):** o orçamento vale nos dois sentidos e em cada jogo de referência que passa pelo
+caminho, não só no FE. Um mecanismo exato que o estoura num jogo real não fica como padrão a esse custo (primeiro caso
+medido: os segmentos de oclusão no Ocarina, `gpu-contract-inventory.md` 7.5.26).
 
 ### 12.2 Mecanismos
 

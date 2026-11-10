@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -1409,6 +1409,10 @@ partida de 7.9.30, `20261110-084219`, são do mesmo tamanho no trecho parado: 29
 - **7.5-D2 muda de tamanho:** era uma deixa de custo de ~5% medida no FE (7.5.20). Num jogo que pede um report de
   oclusão por draw, o desenho de 7.5.23 (o report sela o pacote) custa quase metade da thread que limita o jogo. **Passa
   a item de prioridade alta**, classe contrato, com desenho e revisão antes do codador.
+- **O que a diretriz de 2026-11-10 muda aqui (`AGENTS.md` 4 e 4.1):** o custo está muito acima do orçamento num jogo
+  de referência, então a forma exata de hoje não fica como padrão a esse custo. O desenho pode propor uma forma mais
+  barata como padrão (por exemplo, agrupar reports num pacote, ou responder de forma aproximada quando o jogo pede um
+  report por draw), declarada como mitigação, com o exato selecionável.
 - **O que não se sabe (hipóteses):** quanto dos 23 µs é o selo em si, o `Drain`, ou submits e fences que o pacote força;
   se o jogo lê cada report antes do draw seguinte (então o custo tem piso) ou só no fim do quadro (então os pacotes podem
   ser agrupados); quanto do FPS volta com esse custo zerado, já que `other busy` e os drenos da frente continuam.
@@ -2771,8 +2775,9 @@ como problema, mecanismo e relato. Não muda código: o que as deixas pedem de c
 - **O que a derrubaria:** vídeo do Ocarina cortado ou parado com a janela de marca; objeto atrasado, ou dado de anel da
   volta anterior, com a janela de sincronização; FE longe de 18,4–19,1 FPS; o alcance do programa substituir a janela
   (7.9.23 para a marca).
-- **Decisão que falta, do usuário, depois da rodada:** confirmar ou não o padrão de cada janela. A autorização dada vale
-  para a rodada; a confirmação é por janela, com o A/B na mão (`handoff-planner.md` 3).
+- **Decisão do usuário (2026-11-10, com as rodadas de 7.9.30 e 7.9.34): 8 MiB fica como padrão das duas janelas.** Veio
+  junto com a diretriz "velocidade e compatibilidade vencem arquitetura rígida" (`AGENTS.md` 1 e 4.1). As chaves em `0`
+  continuam selecionando o comportamento exato.
 
 **Deixas do parecer 7.9.21.**
 
