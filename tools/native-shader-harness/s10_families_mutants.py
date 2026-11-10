@@ -60,7 +60,7 @@ FAMILIES = {
    'gather-offset-mode-dropped': ('(u64{offset_mode} << 54) | (u64{insn.Bits(87, 2)} << 56));\n                if (half_results)', '(u64{insn.Bits(87, 2)} << 56));\n                if (half_results)'),
    'gather-meta-source-lost': ('for (u32 i = 0; i < meta; ++i) copy(246 + i, element(source_b, i));', 'for (u32 i = 1; i < meta; ++i) copy(246 + i, element(source_b, i));'),
    'gather-coordinate-split-swapped': ('copy(250 + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));', 'copy(250 + i, i < in_a ? element(source_b, i) : element(source_a, i - in_a));'),
-   'gather-half-order-swapped': ('pack(dest, 250, count > 1 ? 251U : 255U);', 'pack(dest, count > 1 ? 251U : 255U, 250);'),
+   'gather-half-order-swapped': ('pack(static_cast<u32>(dest), 250, count > 1 ? 251U : 255U);', 'pack(static_cast<u32>(dest), count > 1 ? 251U : 255U, 250);'),
    'gather-half-second-pair-lost': ('if (count > 2) pack(second, 252, count > 3 ? 253U : 255U);', ''),
    'gather-half-array-accepted': ('(half_results && array_gather) ||', ''),
    'gather-offset-mode-3-accepted': ('(insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 ||', '(insn.Bits(61, 3) != 1 && !array_gather) ||'),
