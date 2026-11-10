@@ -30,6 +30,7 @@ public:
     explicit UsageTracker(size_t size) {
         const size_t num_pages = (size >> BUFFER_PAGE_SHIFT) + 1;
         pages.resize(num_pages, 0ULL);
+        full.resize((num_pages >> 6) + 1, 0ULL);
     }
 
     void Reset() noexcept {
@@ -37,6 +38,7 @@ public:
         // Only the pages tracked since the last reset can be set.
         if (dirty_begin < dirty_end) {
             std::fill(pages.begin() + dirty_begin, pages.begin() + dirty_end, 0ULL);
+            std::fill(full.begin() + (dirty_begin >> 6), full.begin() + ((dirty_end - 1) >> 6) + 1, 0ULL);
         }
         dirty_begin = (std::numeric_limits<size_t>::max)();
         dirty_end = 0;
@@ -69,10 +71,10 @@ public:
             pages[first] |= first_mask & last_mask;
             return;
         }
-        // A mask only on the first and the last word; the words in between are whole, with no branch per word.
+        // A mask only on the first and the last word; the words in between are whole and go to the summary, one bit
+        // each, so a range of hundreds of MiB costs what its two edges cost plus a few words of `full`.
         pages[first] |= first_mask;
-        std::fill(pages.begin() + static_cast<std::ptrdiff_t>(first) + 1,
-                  pages.begin() + static_cast<std::ptrdiff_t>(last), ~u64{0});
+        SetFull(first + 1, last);
         pages[last] |= last_mask;
     }
 
@@ -88,10 +90,14 @@ public:
         const size_t last = static_cast<size_t>(blocks.last_page);
         const u64 first_mask = FirstMask(blocks);
         const u64 last_mask = LastMask(blocks, last);
+        // Only the first word asks the summary. A bit of `full` on a word w comes from a Track whose edges a < w < b
+        // wrote a non-empty mask to pages[a]. A query that reaches w either starts after a, and then its first word is
+        // one of the whole words of that Track (IsFull answers); or starts on a, and the two suffix masks meet in
+        // pages[a]; or starts before a, and the loop over the middle finds pages[a] != 0. Reset clears both together.
         if (first == last) {
-            return (pages[first] & first_mask & last_mask) != 0;
+            return IsFull(first) || (pages[first] & first_mask & last_mask) != 0;
         }
-        if ((pages[first] & first_mask) != 0) {
+        if (IsFull(first) || (pages[first] & first_mask) != 0) {
             return true;
         }
         for (size_t page = first + 1; page < last; ++page) {
@@ -139,6 +145,29 @@ private:
         return ~u64{0} >> (63 - static_cast<unsigned>(blocks.last_block & 63));
     }
 
+    [[nodiscard]] bool IsFull(size_t word) const noexcept {
+        return ((full[word >> 6] >> (word & 63)) & 1) != 0;
+    }
+
+    /// Marks the words [begin, end) as whole; nothing when begin >= end.
+    void SetFull(size_t begin, size_t end) noexcept {
+        if (begin >= end) {
+            return;
+        }
+        const size_t first = begin >> 6;
+        const size_t last = (end - 1) >> 6;
+        const u64 first_mask = ~u64{0} << (begin & 63);
+        const u64 last_mask = ~u64{0} >> (63 - ((end - 1) & 63));
+        if (first == last) {
+            full[first] |= first_mask & last_mask;
+            return;
+        }
+        full[first] |= first_mask;
+        std::fill(full.begin() + static_cast<std::ptrdiff_t>(first) + 1,
+                  full.begin() + static_cast<std::ptrdiff_t>(last), ~u64{0});
+        full[last] |= last_mask;
+    }
+
     struct Range {
         u64 offset;
         u64 size;
@@ -146,6 +175,9 @@ private:
     static constexpr Range NO_RANGE{(std::numeric_limits<u64>::max)(), 0};
 
     std::vector<u64> pages;
+    /// One bit per word of `pages`: the word is whole (all its 64 blocks in use) without `pages` saying so. A block is
+    /// in use when its bit in `pages` is set OR the bit of its word here is set.
+    std::vector<u64> full;
     /// A draw can bind more than four ranges of one buffer (storage buffers carved from one pool):
     /// with too few slots each draw forgot the others and filled their pages again.
     std::array<Range, 16> recent = [] {

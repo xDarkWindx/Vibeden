@@ -37,6 +37,8 @@
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 
+#include "usage_tracker_flat.h"
+
 namespace {
 
 namespace UF = VideoCommon::UploadFlow;
@@ -2917,6 +2919,141 @@ TEST_CASE("upload reorder: random by families against the enumerated pairs and t
     if (iters >= 100) {
         CHECK(noise_uploads > 0); // the noise really emitted uploads
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// E1-B (docs/gpu-contract-inventory.md, 7.9.11): the whole words in the middle of a tracked range live in a summary, one bit per
+// word, instead of being filled. REAL: UsageTracker. The reference is the FROZEN tracker that fills every word (usage_tracker_flat.h).
+
+using Flat = VideoCommon::Tests::UsageTrackerFlat;
+constexpr u64 kWordBytes = 4096; // one 64-bit word of the tracker
+
+TEST_CASE("upload reorder: usage tracker, a word that is only in the summary is used until the reset", "[upload-reorder][usage-summary]") {
+    VideoCommon::UsageTracker tracker{16 * kWordBytes};
+    tracker.Track(0, 3 * kWordBytes); // words 0 and 2 are the edges; word 1 is whole
+    CHECK(tracker.IsUsed(kWordBytes, 1));
+    CHECK(tracker.IsUsed(kWordBytes + 64 * 5, 64));
+    CHECK(tracker.IsUsed(2 * kWordBytes - 1, 1));
+    CHECK_FALSE(tracker.IsUsed(3 * kWordBytes, 1));
+    tracker.Reset();
+    CHECK_FALSE(tracker.IsUsed(kWordBytes, 1));
+    CHECK_FALSE(tracker.IsUsed(0, 3 * kWordBytes));
+}
+
+TEST_CASE("upload reorder: usage tracker, a query of several words that starts on a word only in the summary", "[upload-reorder][usage-summary]") {
+    VideoCommon::UsageTracker tracker{16 * kWordBytes};
+    tracker.Track(0, 5 * kWordBytes); // words 1, 2 and 3 are whole
+    CHECK(tracker.IsUsed(kWordBytes + 100, kWordBytes));  // words 1 and 2: no edge of the Track in the query
+    CHECK(tracker.IsUsed(kWordBytes, 3 * kWordBytes - 1)); // words 1 to 3, with one in the middle
+    CHECK(tracker.IsUsed(3 * kWordBytes + 64, 4 * kWordBytes)); // starts whole, ends past the Track
+    CHECK_FALSE(tracker.IsUsed(5 * kWordBytes, 2 * kWordBytes));
+    tracker.Reset();
+    CHECK_FALSE(tracker.IsUsed(kWordBytes + 100, kWordBytes));
+    CHECK_FALSE(tracker.IsUsed(kWordBytes, 3 * kWordBytes - 1));
+}
+
+TEST_CASE("upload reorder: usage tracker, more than 64 whole words cross from one word of the summary to the next",
+          "[upload-reorder][usage-summary]") {
+    VideoCommon::UsageTracker tracker{200 * kWordBytes};
+    Flat flat{200 * kWordBytes};
+    const auto same = [&](u64 offset, u64 size) {
+        INFO("offset " << offset << " size " << size);
+        CHECK(tracker.IsUsed(offset, size) == flat.IsUsed(offset, size));
+        return tracker.IsUsed(offset, size);
+    };
+    const auto track = [&](u64 offset, u64 size) {
+        tracker.Track(offset, size);
+        flat.Track(offset, size);
+    };
+    track(100, 70 * kWordBytes); // edges on the words 0 and 70; 1 to 69 are whole
+    for (const u64 word : {u64{1}, u64{62}, u64{63}, u64{64}, u64{65}, u64{69}}) {
+        CHECK(same(word * kWordBytes, 1));
+        CHECK(same(word * kWordBytes + 4032, 64));
+    }
+    CHECK(same(63 * kWordBytes + 8, 2 * kWordBytes)); // words 63 to 65
+    CHECK_FALSE(same(70 * kWordBytes + 128, 64));      // the last word, past the last block
+    CHECK_FALSE(same(71 * kWordBytes, kWordBytes));
+    CHECK_FALSE(same(0, 64));                           // the first word, before the first block
+    tracker.Reset();
+    flat.Reset();
+    for (const u64 word : {u64{1}, u64{63}, u64{64}, u64{65}, u64{69}}) {
+        CHECK_FALSE(same(word * kWordBytes, 1));
+    }
+    // The whole words are exactly 1 to 64: the last bit of the first word of the summary and the first of the second.
+    track(64, 65 * kWordBytes);
+    CHECK(same(63 * kWordBytes, 1));
+    CHECK(same(64 * kWordBytes, 1));
+    CHECK(same(64 * kWordBytes + 4032, 64));
+    CHECK(same(65 * kWordBytes, 64));
+    CHECK_FALSE(same(65 * kWordBytes + 128, 64));
+    CHECK_FALSE(same(66 * kWordBytes, 1));
+    // The whole words start at 128, the first bit of the third word of the summary; 127 is the edge.
+    track(127 * kWordBytes + 2048, 10 * kWordBytes);
+    CHECK_FALSE(same(127 * kWordBytes, 2048));
+    CHECK(same(128 * kWordBytes, 1));
+    CHECK_FALSE(same(126 * kWordBytes, kWordBytes));
+}
+
+TEST_CASE("upload reorder: usage tracker, the summary answers what the tracker that fills every word answers (random)",
+          "[upload-reorder][usage-summary]") {
+    // Not multiples of 4 KiB on purpose; 0 has a single word, the largest ones several words of the summary.
+    static constexpr std::array<u64, 9> extents{0, 1, 4095, 4097, 100'003, 262'144 + 17, (1u << 20) + 123, (3u << 20) + 777, (5u << 20) + 4031};
+    u64 answers_true = 0;
+    u64 answers_false = 0;
+    for (const u32 seed : {1u, 2u, 3u, 5u, 8u, 13u}) {
+        std::mt19937_64 rng{seed};
+        for (const u64 extent : extents) {
+            VideoCommon::UsageTracker tracker{extent};
+            Flat flat{extent};
+            const auto pick = [&rng](u64 bound) { return bound == 0 ? u64{0} : rng() % bound; };
+            const auto range = [&]() -> std::pair<u64, u64> {
+                switch (pick(10)) {
+                case 0: // small
+                case 1:
+                    return {pick(extent + 1), 1 + pick(300)};
+                case 2: // large
+                    return {pick(extent + 1), 1 + pick(extent + 1)};
+                case 3: // aligned to 4 KiB
+                    return {pick(extent / kWordBytes + 2) * kWordBytes, (1 + pick(extent / kWordBytes + 2)) * kWordBytes};
+                case 4: { // a suffix up to the end of the extent
+                    const u64 offset = pick(extent + 1);
+                    return {offset, extent - offset};
+                }
+                case 5: // crosses the end of the extent
+                    return {extent - pick(extent + 1), 1 + pick(3 * kWordBytes)};
+                case 6: // past the extent
+                    return {extent + pick(3 * kWordBytes), 1 + pick(2 * kWordBytes)};
+                case 7: // a few words
+                    return {pick(extent + 1), 1 + pick(6 * kWordBytes)};
+                case 8: // tens of words: whole words of the summary, when the extent has them
+                    return {pick(extent + 1), 1 + pick(140 * kWordBytes)};
+                default: // empty, or as large as a size can be
+                    return {pick(extent + 1), pick(2) == 0 ? u64{0} : ~u64{0}};
+                }
+            };
+            for (int step = 0; step < 6000; ++step) {
+                const auto [offset, size] = range();
+                const u64 op = pick(100);
+                if (op < 12) {
+                    tracker.Track(offset, size);
+                    flat.Track(offset, size);
+                } else if (op < 16) {
+                    tracker.Reset();
+                    flat.Reset();
+                } else {
+                    const bool used = tracker.IsUsed(offset, size);
+                    if (used != flat.IsUsed(offset, size)) {
+                        INFO("seed " << seed << " extent " << extent << " step " << step << " offset " << offset << " size " << size);
+                        REQUIRE(used == flat.IsUsed(offset, size));
+                    }
+                    ++(used ? answers_true : answers_false);
+                }
+            }
+        }
+    }
+    // Both answers happen, in quantity: a tracker that says always the same would not pass by accident.
+    CHECK(answers_true > 20'000);
+    CHECK(answers_false > 20'000);
 }
 
 } // namespace

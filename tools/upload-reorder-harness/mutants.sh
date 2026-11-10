@@ -62,6 +62,11 @@ detector-memory-scope-widened|TEST|s/AccessScopeStages(bs.b.src_stage)/ExpandSrc
 detector-single-barrier-range|TEST|s/const bool mem = UnionCovers(covered, lo, hi);/bool mem = false; for (const auto\& cv : covered) { if (cv.first <= lo \&\& hi <= cv.second) { mem = true; } }/
 model-sync-clipped-to-request|TEST|s/const u64 lo = std::max<u64>(b.cpu_addr, pg << 12);/const u64 lo = std::max<u64>(req_lo, pg << 12);/;s/const u64 hi = std::min<u64>(b_end, (pg + 1) << 12);/const u64 hi = std::min<u64>(req_hi, (pg + 1) << 12);/
 model-gpu-not-subtracted|TEST|s/const auto is_gpu = \[\&\](u64 a) { return w.gpu_mod\[a\]; };/const auto is_gpu = [\&](u64 a) { (void)a; return false; };/
+summary-reset-keeps-full|TRK|/std::fill(full.begin() + (dirty_begin >> 6)/d
+summary-single-word-skips-full|TRK|s/return IsFull(first) || (pages\[first\] & first_mask & last_mask) != 0;/return (pages[first] \& first_mask \& last_mask) != 0;/
+summary-several-words-skip-full|TRK|s/if (IsFull(first) || (pages\[first\] & first_mask) != 0) {/if ((pages[first] \& first_mask) != 0) {/
+summary-whole-includes-last|TRK|s/SetFull(first + 1, last);/SetFull(first + 1, last + 1);/
+summary-whole-includes-first|TRK|s/SetFull(first + 1, last);/SetFull(first, last);/
 '
 
 only="$*"
