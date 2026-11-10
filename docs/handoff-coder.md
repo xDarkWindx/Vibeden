@@ -1,13 +1,13 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do relato S13.12 (último código: `3e6c734`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit da parada S13.13 (último código: `3e6c734`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. Delta de S13-B1 entregue (`3e6c734`, relato `native-shader-gaps.md` S13.12). O S13b tem desenho fechado (S13.11) e espera o prompt do planejador. Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Próximo passo: nenhum item em curso. S13b parado antes de codar, no "Pare se" de S13.11: o aspecto da view efetiva não chega a `make_sampled` sem mudar o `ImageView` (relato `native-shader-gaps.md` S13.13); a decisão é do planejador. Delta de S13-B1 entregue (`3e6c734`, S13.12). Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
 - Depois, em ordem: o que o planejador mandar.
-- Bloqueio: nenhum.
+- Bloqueio: S13b espera decisão sobre guardar o aspecto no `ImageView` (S13.13).
 
 ## 2. Leia antes de agir
 

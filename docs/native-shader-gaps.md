@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `entregue`: delta de S13-B1 (e S13-D1) em `3e6c734`, relato S13.12, espera a revisão do delta; parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `desenho fechado` em S13.11 (formas novas só com `nullDescriptor`; pareceres S13.7 e S13.10, sem [B] aberto); sem prompt enviado; entra depois do delta de S13-B1 | S13.11; rascunho e deltas em S13.4, S13.5, S13.9 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `parado` em S13.13: o aspecto da view efetiva não chega a `make_sampled` sem mudar o `ImageView` ("Pare se" de S13.11); desenho fechado em S13.11 | S13.11, S13.13; rascunho e deltas em S13.4, S13.5, S13.9 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1268,3 +1268,28 @@ Pedido S13.8, classe localizada. Um commit de código (`3e6c734`).
   Sonda `native-texture-handle-probe`: 868 programas, 716 ok, 129 e 23 como antes, 0 `Unresolved`, formas iguais ao
   S13.3. `msvc-check 1d6198b`: 3 verificados, 0 achados.
 - **Não compilou na nuvem:** nada da lista. **Só o Windows confirma:** a linha `[BufferTexture] handles resolved` num log real.
+
+### S13.13 Parada do S13b: o aspecto da view efetiva não chega a `make_sampled` (codador, 2026-11-10; sobre `70b8c0c`)
+
+Parei antes de codar, na primeira condição do "Pare se" de S13.11. Nenhum commit de código.
+
+- **Verificado:** o aspecto da view é calculado só no construtor, numa variável local
+  (`vk_texture_cache.cpp:2520`, `const VkImageAspectFlags aspect_mask = ImageViewAspectMask(info);`), e serve para o
+  `subresourceRange` e para o swizzle. Ele não fica guardado: os membros de `ImageView` (`vk_texture_cache.h:482-502`) não
+  têm aspecto, e o `AspectMask()` de `vk_texture_cache.h:345` é da classe `Image` (o aspecto da imagem inteira, que num
+  formato combinado é profundidade + stencil).
+- **Por que não dá para recalcular em `make_sampled`:** para `D24_UNORM_S8_UINT`, `D32_FLOAT_S8_UINT` e
+  `S8_UINT_D24_UNORM` o aspecto depende de o swizzle **do guest** ter `R` (`vk_texture_cache.cpp:308-330`). O
+  `ImageViewBase` guarda `format`, `type`, `range` e `flags` (`image_view_base.h:40-44`), não o swizzle do guest. O
+  `Swizzle()` público do `ImageView` é o mapeamento já transformado (`ConvertGreenRed` e `SanitizeDepthStencilSwizzle`,
+  `vk_texture_cache.cpp:2533-2536`). Inverter isso duplicaria a decisão do construtor por engenharia reversa, e é
+  justamente o caso S13b-D3 (view só de stencil de formato combinado). Para os formatos não combinados o formato basta,
+  mas a regra perderia o caso que o revisor pediu.
+- **As outras duas condições não pararam:** a capacidade chega ao `host_info` (`device.HasNullDescriptor()` já é
+  usado no Vulkan; o `host_info` é montado com o `device` em `vk_pipeline_cache.cpp:505-531`), e a seleção cabe numa
+  função pura com as entradas de S13.11.
+- **Para o planejador decidir (hipótese, não escolhi):** o menor caminho que vejo é o `ImageView` guardar, por valor, o
+  aspecto que o construtor já calcula, com um acessor `const`. Isso toca os quatro construtores
+  (`vk_texture_cache.h:403-408`; o da view nula e o de buffer teriam de declarar o seu valor, e a view nula está na lista
+  do "não muda"). Muda o `ImageView`, então é decisão de desenho.
+- **Rodou:** nada além de leitura. Sem harness, mutação ou `msvc-check` (nenhum código).
