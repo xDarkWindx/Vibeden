@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 e 7.5.28 (conserto de 7.5-D2: `bloqueado`, B4/B5/B6; com planejador) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1 em `desenho fechado`**: anel de 64 pacotes), 7.5.30 (delta do passo 2, com o revisor) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1560,6 +1560,77 @@ essa condição, não um dispatch incondicional. Isso não prova a nova implemen
 **Não rodou:** harnesses, mutações, compilação ou jogo: nenhum código deste desenho existe; não se repetiram as
 validações de M5. Windows e A/B permanecem devidos; nenhuma queda de custo foi medida nesta revisão.
 Próximos ids: 7.5-B7 e 7.5-D10.
+
+#### 7.5.29 Desenho fechado do passo 1: anel de 64 pacotes (planejador, 2026-11-10; sobre `e824966`)
+
+Fecha **só o passo 1** de 7.5.27. O parecer 7.5.28 não tem [B] contra ele (os três são do passo 2); a deixa 7.5-D8 está
+incorporada. Sem mecanismo que o revisor não tenha visto: segue ao codador sem delta. **O codador lê só esta seção.**
+Classe contrato (mexe no orçamento de um streamer com espera), mudança pequena.
+
+- **Problema (verificado em `vk_query_cache.cpp`, `SamplesStreamer`, e `sample_segments.h`; medido em 7.5.26):** um
+  pacote ocupa um de `MaxPackets = 8` lugares até estar com `cpu_done`, `gpu_done` e `published`. Com um report por draw,
+  a cada 8 reports `Drain` força um fence e bloqueia até a publicação: ~2.400 vezes por segundo no Ocarina, 44% da thread
+  de trás em `PrepareCounter`.
+- **Mecanismo:**
+  1. `VideoCommon::Samples::MaxPackets` passa de 8 para **64**. Tudo o que hoje se dimensiona por ele acompanha:
+     `buffers`, `downloads`, e `MaxBanks = MaxPackets + 2`.
+  2. `Ledger::Seal` deixa de procurar o lugar livre com dois laços (seriam 64 × 64 por selo, 19 mil vezes por segundo):
+     o `Ledger` guarda os lugares ocupados numa máscara de 64 bits. Um lugar só volta à máscara em `Retire`, isto é,
+     com as três condições de `Packet::Retirable`; nunca antes.
+  3. Nenhuma outra regra muda: quem sela, quando drena (com o anel cheio), o que `Drain` espera.
+- **Custo declarado (7.5-D8; verificado nos tamanhos):** de 10 para 66 query pools de 256 queries (`SamplesQueryBank`),
+  cada um com 2 KiB de resultados na CPU; de 8 para 64 pares de buffers de dispositivo (2 KiB de `samples` e 8 B de
+  `snapshot`); metadados na mesma proporção. Ordem de centenas de KiB. Criados uma vez, na construção do streamer.
+- **Dono, thread e lifetime:** não muda.
+- **Não muda:** o valor de nenhum report; a capacidade de cada banco (256); `MaxSlices`; as regras de selo de 7.5.23; a
+  espera forçada de 7.5.19; `cpu_only`.
+- **Testes (`tools/query-segments-harness`, `tools/query-publication-harness`):** os casos que hoje dependem de 8
+  passam a usar a constante; dreno exatamente com o anel cheio e não antes; lugar devolvido só depois de publicado, e
+  reutilizado; dois pacotes em voo nunca dividem lugar (com 64 selos seguidos e retiradas fora de ordem de publicação);
+  geração de banco continua validada. Mutações, por asserção, controle 0: lugar devolvido antes de `published`; máscara
+  que não marca o lugar no selo; dreno com o anel em 63; dreno nunca.
+- **Medidas e validação:** os dois harnesses com `run.sh`, `gpu.sh`/`fence.sh` e mutações; `msvc-check` com
+  `--all-lines -- src/video_core/renderer_vulkan/vk_query_cache.cpp`. **Windows:** Ocarina andando ~30 s, perfil `base`,
+  `tools/perf-report` com a janela dita: drenos por segundo, fences e submits por quadro, `PrepareCounter`, `other busy`,
+  FPS; triagem com `EDEN_QUERY_SEGMENT_VALUES=1` (zero divergência). FE na praça contra a âncora: o saldo de
+  `perf-ledger.md` 2 não pode piorar. Esperado (hipótese): drenos de ~2.400 para ~300 por segundo.
+- **Deixas do revisor:** 7.5-D8 incorporada (custo total acima; o "Pare se" é sobre a capacidade de cada banco, não o
+  número deles; lugar só volta depois das três condições). 7.5-D7 e 7.5-D9 são do passo 2 (7.5.30).
+- **Pare se:** algum caminho depender de `MaxPackets` caber em menos de 64 (índice de 3 bits, array fixo fora dos
+  citados); a capacidade de um banco tiver de mudar; o harness de progresso travar com 64 (seria um limite que o 8 escondia).
+
+#### 7.5.30 Delta do passo 2: respostas a 7.5-B4, B5 e B6 (planejador, 2026-11-10; sobre `e824966`; volta ao revisor como delta)
+
+Os três bloqueantes de 7.5.28 são aceitos; nenhum é contestado. Este é o texto que muda no passo 2 de 7.5.27; o resto do
+rascunho vale. **Não vai ao codador antes do parecer do delta, nem antes de o passo 1 ser medido** (se o passo 1 bastar
+para o Ocarina ficar jogável, o passo 2 espera a rodada de otimização).
+
+- **7.5-B4, o predicado de flush (verificado em `fence_manager.h`, `SignalFence` e `ShouldFlush`, e em `query_cache.h`,
+  `CommitAsyncFlushes` e `HasUncommittedFlushes`):** o fence decide se é stub por `HasUnsyncedQueries` **antes** do commit.
+  Então `SamplesStreamer::HasUnsyncedQueries` passa a ser "há pacote em `pending_flush` **ou há report na cauda
+  aberta**", e `HasPendingSync` o mesmo com `pending_sync`. Com isso, na ordem de `SignalFence`: `ShouldFlush` vê o report
+  aberto e o fence não é stub; `CommitAsyncFlushes` → `NotifyWFI` → `PresyncWrites` sela a cauda **porque ela tem report**;
+  o pacote nasce dentro do commit de um fence que já vai submeter. A guarda "born inside a fence commit" de
+  `CommitAsyncFlushes` continua coerente: a máscara de antes já tem o streamer. Cauda sem report: os dois predicados dão
+  falso e nada sela, como hoje. Teste com o `FenceManager` real (`query-publication-harness`, `fence.sh`): só report
+  aberto e nenhum outro cache pendente; `WaitPendingFences(true)`; `Drain`; WFI e o consumidor condicional. Mutação: o
+  report aberto fora de `HasUnsyncedQueries` tem de cair por asserção (com o resgate da espera do harness), não por travar.
+- **7.5-B5, `Reset` entre reports:** `ResetCounter` com report na cauda **sela primeiro** (o mesmo `Checkpoint` de
+  hoje, com dreno antes se o anel estiver cheio, como `WriteCounter` faz) e só então descarta e troca a época. A cauda
+  sem report é descartada como hoje. Um pacote continua com uma época só, e `Totals` e o `carry` não mudam. Custo: um
+  pacote por `Reset` que vem depois de um report, no máximo o de hoje. Casos: `draw(5), R1, Reset, draw(7), R2` publica 5
+  e 7; `Reset` sem draw; `Reset` com o pacote anterior ainda em voo. Mutações: `Reset` que apaga R1; `carry` de R1 em R2.
+- **7.5-B6, convenção de posições:** o `snapshot` de um pacote tem **`MaxSlices + 1` valores**. O valor 0 é a **entrada**
+  do pacote (o `carry` de entrada, ou zero quando o pacote abre uma época); o valor `k` é a entrada mais os `k` primeiros
+  slices. Um report guarda `k` = slices encerrados no pacote antes dele, de 0 a 256, e lê `snapshot[k]`
+  (`ReportOffset = k × 8`). Report antes do primeiro draw lê o valor 0; dois reports sem draw entre eles têm o mesmo
+  `k`. O `carry` de saída é `snapshot[count]`. O buffer de `snapshot` e o de `downloads` do diagnóstico crescem para
+  `(MaxSlices + 1) × 8` bytes. Na CPU, `Totals::Complete` dá os mesmos valores parciais. Casos CPU e GPU: report inicial
+  zero; report vazio depois de pacote com `carry` não zero; dois reports sem draw; último report com 256 slices.
+- **7.5-D7 incorporada:** orçamento de reports por pacote igual a `MaxSlices + 1`; ao atingi-lo, o report sela por
+  pressão, pelo mesmo caminho de hoje. **7.5-D9 incorporada:** casos com vários reports no mesmo endereço, um deles
+  invalidado ou reescrito, e com timestamp; o diagnóstico `EDEN_QUERY_SEGMENT_VALUES=1` compara CPU e GPU em cada posição
+  reportada.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
