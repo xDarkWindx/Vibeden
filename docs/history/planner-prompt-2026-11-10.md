@@ -21,7 +21,7 @@ Estado medido em 2026-11-10 (detalhe e tabelas em gpu-contract-inventory.md 7.9.
   45dca14), a 19,0-19,6. Pai limpo: 19,4-20,1. Uma partida por braço.
 - O 7.9 existe porque o programa de vídeo bd700 do Ocarina grava 15,8 MiB e o teto de 8 MiB cortava a imagem
   (ocarina-plan.md O0.13.10). Com 32 MiB a faixa preta sumiu (uma rodada, build local).
-- Ocarina no tempo-revert-79 caiu aos 8,5 s, na carga do cache de pipelines (log 20261109-234114_Pai_base_45dca14: 401 avisos
+- Ocarina no tempo-revert-79 caiu aos 8,5 s, na carga do cache de pipelines (log 20261109-234114_Pai_base_45dca14: 457 avisos
   "Storage buffer failed to track" e fim, sem [Policy], sem dump). É a assinatura de O0.17 e do item O5, ABERTO no dev: o conserto
   (centroid no FragCoord, braço P de O0.18) nunca entrou no dev. Hipótese do revisor: a queda é o O5, não efeito da reversão.
   O usuário suspeita que a reversão tirou uma correção; confira antes de assumir qualquer das duas.
