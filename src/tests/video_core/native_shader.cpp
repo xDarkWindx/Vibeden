@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -10286,6 +10288,59 @@ TEST_CASE("Native global pointers do not infer buffer length from adjacent const
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 0, false) == mapped);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, mapped + 1, false) == mapped);
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 0x8110000000, false) == mapped);
+}
+
+TEST_CASE("Native storage experiment ceilings parse strictly and cut only their own side", "[native-gpu][storage-ranges]") {
+    using VideoCommon::CapNativeStorageSize;
+    using VideoCommon::NativeStorageCaps;
+    using VideoCommon::ParseNativeStorageCapMiB;
+    using VideoCommon::ReadNativeStorageCaps;
+    constexpr u64 MiB = u64{1} << 20;
+    REQUIRE(ParseNativeStorageCapMiB("K", "1") == MiB);
+    REQUIRE(ParseNativeStorageCapMiB("K", "8") == 8 * MiB);
+    REQUIRE(ParseNativeStorageCapMiB("K", "4095") == 4095 * MiB);
+    REQUIRE(ParseNativeStorageCapMiB("K", "0008") == 8 * MiB);
+    for (const char* invalid : {"", "0", "0000", "4096", "9999", "10000", "-1", "+8", " 8", "8 ", "8M", "0x8", "1.5", "eight",
+                                "18446744073709551624" /* 2^64 + 8: a sum that wraps must not read as 8 */}) {
+        INFO("text '" << invalid << "'");
+        REQUIRE_THROWS_AS(ParseNativeStorageCapMiB("K", invalid), std::invalid_argument);
+    }
+    // The message names the key that was wrong.
+    try {
+        (void)ReadNativeStorageCaps("8", "0");
+        FAIL("an invalid written ceiling was accepted");
+    } catch (const std::invalid_argument& error) {
+        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_WRITE_CAP_MIB") != std::string_view::npos);
+    }
+    try {
+        (void)ReadNativeStorageCaps("x", "8");
+        FAIL("an invalid read ceiling was accepted");
+    } catch (const std::invalid_argument& error) {
+        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_READ_CAP_MIB") != std::string_view::npos);
+    }
+    // No key: nothing is cut, whatever the size.
+    const NativeStorageCaps none = ReadNativeStorageCaps(nullptr, nullptr);
+    REQUIRE(none.read_bytes == 0);
+    REQUIRE(none.written_bytes == 0);
+    for (const bool written : {false, true}) {
+        REQUIRE(CapNativeStorageSize(0, none, written) == 0);
+        REQUIRE(CapNativeStorageSize(270 * MiB, none, written) == 270 * MiB);
+        REQUIRE(CapNativeStorageSize(u64{6} << 30, none, written) == u64{6} << 30);
+    }
+    // Each key cuts its side and leaves the other alone.
+    const NativeStorageCaps read_only = ReadNativeStorageCaps("8", nullptr);
+    REQUIRE(CapNativeStorageSize(270 * MiB, read_only, false) == 8 * MiB);
+    REQUIRE(CapNativeStorageSize(270 * MiB, read_only, true) == 270 * MiB);
+    const NativeStorageCaps write_only = ReadNativeStorageCaps(nullptr, "16");
+    REQUIRE(CapNativeStorageSize(34 * MiB, write_only, true) == 16 * MiB);
+    REQUIRE(CapNativeStorageSize(34 * MiB, write_only, false) == 34 * MiB);
+    const NativeStorageCaps both = ReadNativeStorageCaps("8", "16");
+    REQUIRE(CapNativeStorageSize(34 * MiB, both, false) == 8 * MiB);
+    REQUIRE(CapNativeStorageSize(34 * MiB, both, true) == 16 * MiB);
+    // A ceiling never grows a binding, and one exactly at it is not cut.
+    REQUIRE(CapNativeStorageSize(4096, both, false) == 4096);
+    REQUIRE(CapNativeStorageSize(8 * MiB, both, false) == 8 * MiB);
+    REQUIRE(CapNativeStorageSize(8 * MiB + 1, both, false) == 8 * MiB);
 }
 
 TEST_CASE("Native storage ranges fit the host limit with prefix and page rounding in 64 bits", "[native-gpu][storage-ranges]") {

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check of the pure part of the native storage experiment ceilings (docs/gpu-contract-inventory.md 7.9.11,
+E1-C) on the shared assertion-only executor: storage_buffer_size.h is mutated on a copy and the [storage-ranges] cases
+of native_shader.cpp run against it. Goes away with the keys, after the A/B of that section.
+
+Usage: python3 storage_caps_mutants.py [mutation-name...]   (builds the IR objects through ir_suite.sh first)"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+import header_mutants  # noqa: E402
+IR = Path(os.environ.get('NATIVE_IR_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-ir'))
+OUT = Path(os.environ.get('NATIVE_STORAGE_CAPS_MUTANTS_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-storage-caps-mutants'))
+HEADER_REL = 'video_core/buffer_cache/storage_buffer_size.h'
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    'cap-ignored': ('return cap != 0 ? (std::min)(wanted, cap) : wanted;', 'return wanted + 0 * cap;'),
+    'cap-grows-the-binding': ('return cap != 0 ? (std::min)(wanted, cap) : wanted;', 'return cap != 0 ? cap : wanted;'),
+    'cap-sides-swapped': ('const u64 cap = is_written ? caps.written_bytes : caps.read_bytes;',
+                          'const u64 cap = is_written ? caps.read_bytes : caps.written_bytes;'),
+    'parse-accepts-zero': ('if (!valid || value < 1 || value > 4095) {', 'if (!valid || value > 4095) {'),
+    'parse-accepts-4096': ('if (!valid || value < 1 || value > 4095) {', 'if (!valid || value < 1 || value > 4096) {'),
+    'parse-accepts-letters': ("valid = valid && digit >= '0' && digit <= '9';", "valid = valid && digit >= '0';"),
+    'parse-accepts-long-text': ('bool valid = !text.empty() && text.size() <= 4;', 'bool valid = !text.empty();'),
+    'parse-accepts-empty': ('bool valid = !text.empty() && text.size() <= 4;', 'bool valid = text.size() <= 4; if (text.empty()) return 0;'),
+    'parse-unit-dropped': ('return value << 20;', 'return value;'),
+    'read-key-fills-written': ('caps.read_bytes = ParseNativeStorageCapMiB(', 'caps.written_bytes = ParseNativeStorageCapMiB('),
+}
+
+if __name__ == '__main__':
+    build = subprocess.run(['sh', str(ROOT / 'tools/native-shader-harness/ir_suite.sh')], env={**os.environ, 'NATIVE_IR_BUILD_ONLY': '1'})
+    if build.returncode:
+        print('EXECUTOR ERROR: the IR objects do not build; no mutation result is valid', file=sys.stderr)
+        raise SystemExit(2)
+    objects = sorted(str(p) for p in (IR / 'obj').glob('*.o'))
+    if not objects:
+        print('EXECUTOR ERROR: no IR objects after the build', file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(header_mutants.main(
+        ROOT, ROOT / 'src' / HEADER_REL, HEADER_REL, ROOT / 'src/tests/video_core/native_shader.cpp', '[storage-ranges]',
+        MUTATIONS, OUT, 'native storage ceilings mutants', sys.argv[1:], warnings=['-w', '-DFMT_HEADER_ONLY'],
+        extra_includes=[IR / 'fmtinc', IR / 'spvinc'], compile_args=['-O0', '-g0'],
+        link_args=[*objects, '-Wl,--unresolved-symbols=ignore-all']))

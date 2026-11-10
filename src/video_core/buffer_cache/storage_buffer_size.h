@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include "common/common_types.h"
 
 namespace VideoCommon {
@@ -22,6 +25,50 @@ inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_po
         return following_word;
     }
     return (std::min)(mapped_size, u64{8 * 1024 * 1024});
+}
+
+/// Experiment of inventory 7.9.11 (E1-C), to be deleted after its A/B: a ceiling, per side, on what a native storage
+/// binding asks for. Zero is "no ceiling", the state without the keys. With a ceiling the binding is cut again as it was
+/// before 7.9.2 (the defect that 7.9 fixed): it exists only to measure which side carries the cost.
+struct NativeStorageCaps {
+    u64 read_bytes{};
+    u64 written_bytes{};
+};
+
+/// The text of one key, in MiB: decimal digits only, 1 to 4095. Anything else throws, naming the key: an invalid option
+/// must not run as "no ceiling".
+inline u64 ParseNativeStorageCapMiB(std::string_view name, std::string_view text) {
+    u64 value = 0;
+    bool valid = !text.empty() && text.size() <= 4;
+    for (const char digit : text) {
+        valid = valid && digit >= '0' && digit <= '9';
+        value = value * 10 + static_cast<u64>(static_cast<unsigned char>(digit) - '0');
+    }
+    if (!valid || value < 1 || value > 4095) {
+        throw std::invalid_argument(std::string{name} + " accepts only an integer from 1 to 4095 (MiB)");
+    }
+    return value << 20;
+}
+
+inline constexpr std::string_view NATIVE_STORAGE_READ_CAP_NAME = "EDEN_NATIVE_SSBO_READ_CAP_MIB";
+inline constexpr std::string_view NATIVE_STORAGE_WRITE_CAP_NAME = "EDEN_NATIVE_SSBO_WRITE_CAP_MIB";
+
+/// The two keys as the environment gives them; null is "not defined".
+inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char* written_text) {
+    NativeStorageCaps caps;
+    if (read_text != nullptr) {
+        caps.read_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_READ_CAP_NAME, read_text);
+    }
+    if (written_text != nullptr) {
+        caps.written_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_WRITE_CAP_NAME, written_text);
+    }
+    return caps;
+}
+
+/// What a native binding asks for under the ceiling of its side.
+inline u64 CapNativeStorageSize(u64 wanted, const NativeStorageCaps& caps, bool is_written) {
+    const u64 cap = is_written ? caps.written_bytes : caps.read_bytes;
+    return cap != 0 ? (std::min)(wanted, cap) : wanted;
 }
 
 /// The descriptor and the cache allocation must both fit u32. Cache creation rounds BOTH ends to cache pages;
