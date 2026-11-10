@@ -8178,8 +8178,10 @@ TEST_CASE("Unanchored boolean Phi cycles do not become constants", "[native-shad
 }
 
 
-TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[native-shader]") {
+TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[native-shader][buffer-texture-forms]") {
     const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U);
+    // 1: the handle field lies one record past the stride (S13.2 form A): the specialization must keep the biased index.
+    const u32 records = GENERATE(0U, 1U);
     class RootEnvironment final : public EmptyEnvironment {
     public:
         u32 ReadCbufValue(u32 bank, u32 offset) override {
@@ -8203,7 +8205,7 @@ TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[n
     IR::IREmitter ir{root};
     const auto index = ir.GetReg(IR::Reg::R1);
     const auto pointer = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x510U));
-    const auto relative = ir.IAdd(ir.IMul(index, ir.Imm32(160U)), ir.Imm32(152U));
+    const auto relative = ir.IAdd(ir.IMul(index, ir.Imm32(160U)), ir.Imm32(152U + 160U * records));
     const auto offset = ir.ISub(ir.IAdd(pointer, relative), ir.BitwiseAnd(pointer, ir.Imm32(0xfffffff0U)));
     const auto load = root.PrependNewInst(root.end(), IR::Opcode::LoadStorage64, {ir.Imm32(0U), offset});
     const IR::U32 handle{ir.CompositeExtract(IR::Value{&*load}, 0)};
@@ -8246,8 +8248,17 @@ TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[n
     if (mode == 0 || mode == 5 || mode == 6) {
         REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, program, host));
         REQUIRE(program.info.texture_descriptors.size() == 1);
-        for (const auto& inst : sample.Instructions()) if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod)
-            REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+        for (const auto& inst : sample.Instructions()) if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod) {
+            if (records == 0) {
+                REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+                continue;
+            }
+            const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+            REQUIRE(sum);
+            REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
+            REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
+            REQUIRE(Shader::Optimization::BufferTexture::Constant(sum->Arg(1)) == records);
+        }
     } else {
         REQUIRE_THROWS_AS(Shader::Optimization::TexturePass(env, program, host), Shader::NotImplementedException);
     }
@@ -8292,6 +8303,323 @@ TEST_CASE("A repeated buffer handle keeps its original index through Phi", "[nat
     REQUIRE(source->index.Resolve() == index.Resolve());
 }
 
+
+// Inventory S13 (docs/native-shader-gaps.md S13.1, S13.2): the three forms of a buffer-backed handle that the Tracker did
+// not resolve in the Ocarina scene. Each case builds the IR by hand; the negatives are the shapes each rule must keep refusing.
+namespace {
+struct HandleBuilder {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    IR::Program program;
+    HandleBuilder() { program.info.storage_buffers_descriptors.push_back({0, 0x510, 1, false}); }
+    IR::U32 Pointer() { return ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x510U)); }
+    // The load of a handle at `relative` bytes from the root pointer, as the translator writes it.
+    IR::Value Load(IR::Value relative, IR::Opcode opcode = IR::Opcode::LoadStorage64) {
+        const auto pointer = Pointer();
+        const auto offset = ir.ISub(ir.IAdd(pointer, IR::U32{relative}), ir.BitwiseAnd(pointer, ir.Imm32(0xfffffff0U)));
+        const auto load = block.PrependNewInst(block.end(), opcode, {ir.Imm32(0U), offset});
+        return IR::Value{&*load};
+    }
+    // The compiler's index: only constant buffer words, so the same in every lane.
+    IR::U32 UniformIndex() {
+        const auto word = ir.GetCbuf(ir.Imm32(4U), ir.Imm32(136U));
+        return ir.IAdd(ir.BitwiseAnd(word, ir.Imm32(0xfffffU)), ir.GetCbuf(ir.Imm32(5U), ir.Imm32(748U)));
+    }
+    IR::U1 UniformCondition() {
+        const auto word = ir.GetCbuf(ir.Imm32(4U), ir.Imm32(136U));
+        return ir.INotEqual(ir.BitwiseAnd(word, ir.Imm32(0xc0000000U)), ir.Imm32(0x80000000U));
+    }
+    IR::U32 FirstLane(bool predicate_ballot = false, bool other_negated = false) {
+        const auto ballot = ir.SubgroupBallot(predicate_ballot ? ir.GetPred(IR::Pred::P0) : ir.Imm1(true));
+        const auto negated = other_negated ? ir.SubgroupBallot(ir.Imm1(true)) : ballot;
+        return ir.FindUMsb(ir.BitwiseAnd(ballot, IR::U32{ir.INeg(negated)}));
+    }
+    IR::U32 Broadcast(IR::U32 value, IR::U32 lane, u32 clamp = 31U, u32 segmentation = 0U) {
+        return ir.ShuffleIndex(value, lane, ir.Imm32(clamp), ir.Imm32(segmentation));
+    }
+    IR::U32 Wrapped(IR::U32 broadcast, IR::U1 condition) {
+        return IR::U32{ir.Select(condition, broadcast, ir.Imm32(0x4d2U))};
+    }
+    Shader::Optimization::BufferTexture::Tracker MakeTracker() {
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        return Shader::Optimization::BufferTexture::Tracker{program};
+    }
+    size_t Count(IR::Opcode opcode) {
+        size_t n = 0;
+        for (const auto& inst : block.Instructions()) n += inst.GetOpcode() == opcode;
+        return n;
+    }
+};
+} // namespace
+
+TEST_CASE("A handle field past the record reads the same field of a later record", "[native-shader][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    constexpr u32 stride = 96;
+    const u32 field = GENERATE(0U, 96U, 100U, 192U + 8U, 94U, 98U, 97U, 96U * 0x10000U, 96U * 0xffffU);
+    // 0: the usual shape, nothing to add. 96/100/200: the next records (A). 94 and 98 and 97: a field that does not fit the
+    // record or is not word aligned; they stay refused, as they were.
+    // 96 * 0x10000 is 65536 records past: past the limit of 0xffff records that the bias accepts.
+    const bool expected = field == 0 || field == 96 || field == 100 || field == 200 || field == 96U * 0xffffU;
+    HandleBuilder h;
+    const IR::U32 index = h.ir.GetReg(IR::Reg::R1);
+    const IR::U32 handle{h.ir.CompositeExtract(
+        h.Load(h.ir.IAdd(h.ir.IMul(index, h.ir.Imm32(stride)), h.ir.Imm32(field)), IR::Opcode::LoadStorage128), 0)};
+    const auto tracked = BT::Track(handle, h.program.info);
+    REQUIRE(tracked.has_value() == expected);
+    if (!expected) return;
+    REQUIRE(tracked->stride == stride);
+    REQUIRE(tracked->offset == field % stride);
+    REQUIRE(tracked->index_bias == field / stride);
+    REQUIRE(tracked->base_index.Resolve() == index.Resolve());
+    REQUIRE(((tracked->forms & Shader::Optimization::FormNextRecord) != 0) == (field >= stride));
+    auto tracker = h.MakeTracker();
+    const size_t adds_before = h.Count(IR::Opcode::IAdd32);
+    const auto source = tracker.Find(handle);
+    REQUIRE(source);
+    REQUIRE(source->base_index.Resolve() == index.Resolve());
+    if (field < stride) {
+        REQUIRE(source->index.Resolve() == index.Resolve());
+        REQUIRE(h.Count(IR::Opcode::IAdd32) == adds_before);
+        REQUIRE(tracker.Forms().next_record == 0);
+    } else {
+        // The consumer reads one index: base + records, emitted once in front of the handle.
+        const auto* sum = source->index.Resolve().TryInstRecursive();
+        REQUIRE(sum);
+        REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
+        REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
+        REQUIRE(BT::Constant(sum->Arg(1)) == field / stride);
+        REQUIRE(h.Count(IR::Opcode::IAdd32) == adds_before + 1);
+        (void)tracker.Find(handle); // a second use of the same handle does not emit again
+        REQUIRE(h.Count(IR::Opcode::IAdd32) == adds_before + 1);
+        REQUIRE(tracker.Forms().next_record == 2);
+    }
+}
+
+TEST_CASE("A shifted record index is a product with a power of two", "[native-shader][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    const u32 shift = GENERATE(1U, 2U, 5U, 16U, 17U);
+    HandleBuilder h;
+    const IR::U32 index = h.ir.GetReg(IR::Reg::R1);
+    const IR::U32 handle{h.ir.CompositeExtract(
+        h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(shift)), h.ir.Imm32(0U))), 0)};
+    const auto tracked = BT::Track(handle, h.program.info);
+    // 1 would be a stride of 2 (not word aligned) and 17 is out of the supported range: both stay refused.
+    REQUIRE(tracked.has_value() == (shift >= 2 && shift <= 16));
+    if (!tracked) return;
+    REQUIRE(tracked->stride == (1U << shift));
+    REQUIRE(tracked->index.Resolve() == index.Resolve());
+    REQUIRE((tracked->forms & Shader::Optimization::FormShiftProduct) != 0);
+}
+
+TEST_CASE("A first-lane broadcast of a uniform handle is the handle", "[native-shader][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    // 0: the shape of the Ocarina scene. 1: the index is a register (not uniform). 2: VoteAny of a predicate, not of true.
+    // 3: the lane is not the first active one. 4: the clamp is not a whole warp. 5: the address reads memory.
+    // 6: the segmentation mask is not zero. 7: the ballot is of a predicate, not of true. 8: the negated ballot is another one.
+    const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U);
+    const bool address_select = GENERATE(false, true);
+    INFO("mode " << mode << " address_select " << address_select);
+    HandleBuilder h;
+    IR::U32 index = mode == 1 ? IR::U32{h.ir.GetReg(IR::Reg::R1)} : h.UniformIndex();
+    IR::Value relative = h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(16U));
+    if (mode == 5) {
+        const auto first = h.Load(h.ir.IMul(h.ir.Imm32(1U), h.ir.Imm32(32U)), IR::Opcode::LoadStorage32);
+        index = IR::U32{first};
+        relative = h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(16U));
+    }
+    if (address_select) relative = h.ir.Select(h.UniformCondition(), h.ir.Imm32(16U), relative);
+    const IR::U32 loaded{h.ir.CompositeExtract(h.Load(relative), 0)};
+    const IR::U32 lane = mode == 3 ? h.ir.Imm32(0U) : h.FirstLane(mode == 7, mode == 8);
+    const IR::U32 broadcast = h.Broadcast(loaded, lane, mode == 4 ? 15U : 31U, mode == 6 ? 1U : 0U);
+    const IR::U1 vote = mode == 2 ? IR::U1{h.ir.GetPred(IR::Pred::P0)} : h.ir.VoteAny(h.ir.Imm1(true));
+    const IR::U32 handle = h.Wrapped(broadcast, vote);
+    auto tracker = h.MakeTracker();
+    const auto source = tracker.Find(handle);
+    REQUIRE(source.has_value() == (mode == 0));
+    if (mode != 0) {
+        REQUIRE(tracker.Forms().uniform_wrapper == 0);
+        // Only the broadcast whose index is not provably uniform counts as a refusal for lack of the proof.
+        REQUIRE(tracker.Forms().refused_non_uniform == ((mode == 1 || mode == 5) ? 1U : 0U));
+        return;
+    }
+    REQUIRE(source->stride == 32);
+    REQUIRE(source->offset == 16);
+    REQUIRE((source->forms & Shader::Optimization::FormUniformWrapper) != 0);
+    REQUIRE((source->forms & Shader::Optimization::FormShiftProduct) != 0);
+    REQUIRE(((source->forms & Shader::Optimization::FormAddressSelect) != 0) == address_select);
+    REQUIRE(tracker.Forms().uniform_wrapper == 1);
+    REQUIRE(tracker.Forms().shift_product == 1);
+    REQUIRE(tracker.Forms().refused_non_uniform == 0);
+    if (!address_select) {
+        REQUIRE(source->index.Resolve() == index.Resolve());
+    }
+}
+
+TEST_CASE("A select of two handles keeps the forms of both sides and the bias of each", "[native-shader][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    // 0: same array and field, the second side written with a shift. 1: the second side is a record later.
+    const bool other_record = GENERATE(false, true);
+    HandleBuilder h;
+    const IR::U32 first_index = h.ir.GetReg(IR::Reg::R1), second_index = h.ir.GetReg(IR::Reg::R2);
+    const IR::U32 first{h.ir.CompositeExtract(h.Load(h.ir.IAdd(h.ir.IMul(first_index, h.ir.Imm32(32U)), h.ir.Imm32(16U))), 0)};
+    const IR::U32 second{h.ir.CompositeExtract(
+        h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(second_index, h.ir.Imm32(5U)), h.ir.Imm32(other_record ? 48U : 16U))), 0)};
+    const IR::U32 handle{h.ir.Select(h.ir.GetPred(IR::Pred::P0), first, second)};
+    auto tracker = h.MakeTracker();
+    const auto source = tracker.Find(handle);
+    // Different biases are different records: the two sides are not one array position and the handle stays refused.
+    REQUIRE(source.has_value() == !other_record);
+    if (other_record) return;
+    REQUIRE((source->forms & Shader::Optimization::FormShiftProduct) != 0);
+    REQUIRE(tracker.Forms().shift_product == 1);
+    const auto* chosen = source->index.Resolve().TryInstRecursive();
+    REQUIRE(chosen);
+    REQUIRE(chosen->GetOpcode() == IR::Opcode::SelectU32);
+    REQUIRE(chosen->Arg(1).Resolve() == first_index.Resolve());
+    REQUIRE(chosen->Arg(2).Resolve() == second_index.Resolve());
+}
+
+TEST_CASE("A Phi of two handles keeps the forms of every input", "[native-shader][buffer-texture-forms]") {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block root{pool}, left{pool}, right{pool}, merge{pool}, sample{pool}, exit{pool};
+    root.AddBranch(&left);
+    root.AddBranch(&right);
+    left.AddBranch(&merge);
+    right.AddBranch(&merge);
+    merge.AddBranch(&sample);
+    merge.AddBranch(&exit);
+    sample.AddBranch(&exit);
+    IR::IREmitter ir{root};
+    const auto index = ir.GetReg(IR::Reg::R1);
+    const auto pointer = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x510U));
+    const auto load_handle = [&](IR::Value relative) {
+        const auto offset = ir.ISub(ir.IAdd(pointer, IR::U32{relative}), ir.BitwiseAnd(pointer, ir.Imm32(0xfffffff0U)));
+        const auto load = root.PrependNewInst(root.end(), IR::Opcode::LoadStorage64, {ir.Imm32(0U), offset});
+        return IR::U32{ir.CompositeExtract(IR::Value{&*load}, 0)};
+    };
+    // The first input is the plain product, the second one the same record written with a shift.
+    const auto first = load_handle(ir.IAdd(ir.IMul(index, ir.Imm32(32U)), ir.Imm32(16U)));
+    const auto second = load_handle(ir.IAdd(ir.ShiftLeftLogical(index, ir.Imm32(5U)), ir.Imm32(16U)));
+    const auto first_condition = ir.ConditionRef(ir.GetPred(IR::Pred::P0));
+    const auto phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+    phi->SetFlags(IR::Type::U32);
+    phi->AddPhiOperand(&left, first);
+    phi->AddPhiOperand(&right, second);
+    IR::IREmitter merge_ir{merge};
+    const auto second_condition = merge_ir.ConditionRef(merge_ir.INotEqual(IR::U32{IR::Value{&*phi}}, merge_ir.Imm32(0U)));
+    IR::Program program;
+    program.blocks = {&root, &left, &right, &merge, &sample, &exit};
+    program.info.storage_buffers_descriptors.push_back({0, 0x510, 1, false});
+    IR::AbstractSyntaxNode first_node, second_node;
+    first_node.type = second_node.type = IR::AbstractSyntaxNode::Type::If;
+    first_node.data.if_node = {first_condition, &left, &right};
+    second_node.data.if_node = {second_condition, &sample, &exit};
+    program.syntax_list = {first_node, second_node};
+    Shader::Optimization::BufferTexture::Tracker tracker{program};
+    const auto source = tracker.FindForUse(IR::Value{&*phi}, &sample);
+    REQUIRE(source);
+    REQUIRE(source->index.Resolve() == index.Resolve());
+    REQUIRE((source->forms & Shader::Optimization::FormShiftProduct) != 0);
+    REQUIRE(tracker.Forms().shift_product == 1);
+}
+
+TEST_CASE("A select between two addresses of one array and field selects the record index", "[native-shader][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    // 0: constant arm first. 1: constant arm second. 2: two products of different strides. 3: other field in the second arm.
+    // 4: the constant lands on another field. 5: both arms constant (no stride to read). 6: misaligned constant.
+    // 7: both arms are products of the same record, the second one a record later (arms with different biases).
+    // 8: the constant arm is a later record (48 = record 1, field 16). 9: the constant arm is past the record limit.
+    const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U);
+    INFO("mode " << mode);
+    HandleBuilder h;
+    const IR::U32 index = h.ir.GetReg(IR::Reg::R1);
+    const auto shifted = [&](u32 field) { return h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(field)); };
+    IR::Value first = h.ir.Imm32(16U), second = shifted(16U);
+    if (mode == 1) std::swap(first, second);
+    if (mode == 2) { first = shifted(16U); second = h.ir.IAdd(h.ir.IMul(index, h.ir.Imm32(48U)), h.ir.Imm32(16U)); }
+    if (mode == 3) second = shifted(24U);
+    if (mode == 4) first = h.ir.Imm32(20U);
+    if (mode == 5) second = h.ir.Imm32(48U);
+    if (mode == 6) first = h.ir.Imm32(18U);
+    if (mode == 7) { first = shifted(16U); second = shifted(32U + 16U); }
+    if (mode == 8) first = h.ir.Imm32(48U);
+    if (mode == 9) first = h.ir.Imm32(32U * 0x10000U + 16U);
+    const IR::U1 condition = h.UniformCondition();
+    const IR::U32 handle{h.ir.CompositeExtract(h.Load(h.ir.Select(condition, first, second)), 0)};
+    auto tracker = h.MakeTracker();
+    const auto source = tracker.Find(handle);
+    const bool expected = mode == 0 || mode == 1 || mode == 7 || mode == 8;
+    REQUIRE(source.has_value() == expected);
+    if (!expected) {
+        REQUIRE(tracker.Forms().address_select == 0);
+        return;
+    }
+    REQUIRE(source->stride == 32);
+    REQUIRE(source->offset == 16);
+    REQUIRE((source->forms & Shader::Optimization::FormAddressSelect) != 0);
+    REQUIRE(tracker.Forms().address_select == 1);
+    const auto* chosen = source->index.Resolve().TryInstRecursive();
+    REQUIRE(chosen);
+    REQUIRE(chosen->GetOpcode() == IR::Opcode::SelectU32);
+    REQUIRE(chosen->Arg(0).Resolve() == condition.Resolve());
+    if (mode == 7) {
+        // The second arm names record index + 1: its index is emitted, the first stays the bare index.
+        REQUIRE(chosen->Arg(1).Resolve() == index.Resolve());
+        const auto* next = chosen->Arg(2).Resolve().TryInstRecursive();
+        REQUIRE(next);
+        REQUIRE(next->GetOpcode() == IR::Opcode::IAdd32);
+    } else {
+        // The constant arm is record 0 at this stride and field.
+        const auto constant_side = mode == 1 ? 2U : 1U;
+        const auto other_side = mode == 1 ? 1U : 2U;
+        REQUIRE(BT::Constant(chosen->Arg(constant_side)) == (mode == 8 ? 1U : 0U));
+        REQUIRE(chosen->Arg(other_side).Resolve() == index.Resolve());
+    }
+}
+
+TEST_CASE("The pass samples the next record when the handle field lies past the stride", "[native-shader][buffer-texture-forms]") {
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            if (offset == 0x518) return 960; // ten records of 96 bytes
+            REQUIRE(offset == 0x51c);
+            return 0;
+        }
+    } env;
+    HandleBuilder h;
+    const IR::U32 index = h.ir.GetReg(IR::Reg::R1);
+    // Stride 96, field 96 + 8: the field at byte 8 of the next record.
+    const IR::U32 handle{h.ir.CompositeExtract(
+        h.Load(h.ir.IAdd(h.ir.IMul(index, h.ir.Imm32(96U)), h.ir.Imm32(104U)), IR::Opcode::LoadStorage128), 2)};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(Shader::TextureType::Color2D);
+    (void)h.ir.ImageSampleExplicitLod(handle, h.ir.CompositeConstruct(h.ir.Imm32(0.0f), h.ir.Imm32(1.0f)),
+                                      h.ir.Imm32(0.0f), {}, flags);
+    h.program.stage = Shader::Stage::Fragment;
+    h.program.blocks.push_back(&h.block);
+    h.program.post_order_blocks.push_back(&h.block);
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.support_buffer_texture_handles = true;
+    REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, h.program, host));
+    REQUIRE(h.program.info.texture_descriptors.size() == 1);
+    const auto& desc = h.program.info.texture_descriptors.front();
+    REQUIRE(desc.count == 10);
+    REQUIRE(desc.buffer_source.stride == 96);
+    // Component 2 of the vector is byte 8 (component * 4), so the field inside the record is 8 + 104 - 96.
+    REQUIRE(desc.buffer_source.offset == 16);
+    for (const auto& inst : h.block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::ImageSampleExplicitLod) continue;
+        const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+        REQUIRE(sum);
+        REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
+        REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
+        REQUIRE(Shader::Optimization::BufferTexture::Constant(sum->Arg(1)) == 1U);
+    }
+}
 
 TEST_CASE("Buffer texture descriptors retain field and query identity", "[native-shader]") {
     const bool different_field = GENERATE(false, true);
@@ -10960,8 +11288,11 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
 }
 
-TEST_CASE("Heterogeneous buffer texture records require a proven matching tag branch", "[native-shader]") {
+TEST_CASE("Heterogeneous buffer texture records require a proven matching tag branch", "[native-shader][buffer-texture-forms]") {
     const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U);
+    // S13.2 form A: the handle and the tag sit one record past the stride; a tag one record apart is another record.
+    const u32 records = GENERATE(0U, 1U);
+    const bool tag_other_record = GENERATE(false, true);
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block entry{pool}, root{pool}, sample{pool}, exit{pool};
     entry.AddBranch(&root);
@@ -10979,8 +11310,8 @@ TEST_CASE("Heterogeneous buffer texture records require a proven matching tag br
         const auto load = root.PrependNewInst(root.end(), opcode, {ir.Imm32(0U), offset});
         return IR::Value{&*load};
     };
-    const IR::U32 handle{ir.CompositeExtract(load_field(index, 152U, IR::Opcode::LoadStorage64), 0)};
-    IR::U32 tag{load_field(mode == 3 ? ir.GetReg(IR::Reg::R2) : index, 144U, IR::Opcode::LoadStorage32)};
+    const IR::U32 handle{ir.CompositeExtract(load_field(index, 152U + 160U * records, IR::Opcode::LoadStorage64), 0)};
+    IR::U32 tag{load_field(mode == 3 ? ir.GetReg(IR::Reg::R2) : index, 144U + 160U * (tag_other_record ? 1U - records : records), IR::Opcode::LoadStorage32)};
     if (mode == 2) tag = ir.BitwiseAnd(tag, ir.Imm32(7U));
     auto condition = mode == 1 ? ir.INotEqual(tag, ir.Imm32(1U)) : ir.IEqual(tag, ir.Imm32(1U));
     if (mode == 7) condition = ir.GetPred(IR::Pred::P0);
@@ -11006,6 +11337,10 @@ TEST_CASE("Heterogeneous buffer texture records require a proven matching tag br
             return offset == 0xf0 ? 0x100U : offset == 0xf4 ? 0x200U : 0x300U;
         });
     const auto count = std::ranges::count_if(exclusions, [](const auto& guard) { return guard.mask != 0; });
+    if (tag_other_record) {
+        REQUIRE(count == 0); // the tag of another record says nothing about this one
+        return;
+    }
     if (mode <= 2) {
         REQUIRE(count == 1);
         const auto& guard = exclusions[0];

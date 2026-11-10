@@ -13,12 +13,26 @@
 #include "shader_recompiler/ir_opt/control_flow_reachability.h"
 
 namespace Shader::Optimization {
+/// Which of the forms of inventory S13 (docs/native-shader-gaps.md S13.1, S13.2) a resolved handle needed. Kept in the
+/// address so the pass can count them: nothing the Tracker accepts beyond the original shapes is silent.
+enum BufferTextureForm : u32 {
+    FormShiftProduct = 1,   ///< The record index is multiplied by a power of two written as a left shift
+    FormNextRecord = 2,     ///< The field offset reaches into the following record(s): index + offset / stride
+    FormAddressSelect = 4,  ///< The load address is a select between two addresses of the same array and field
+    FormUniformWrapper = 8, ///< A Select(VoteAny(true), ...) and/or a first-lane ShuffleIndex around a uniform load
+};
+
 struct BufferTextureAddress {
     u32 cbuf_index;
     u32 cbuf_offset;
     u32 offset;
     u32 stride;
+    /// The record index the consumer uses. After the Tracker returns it, this includes `index_bias`.
     IR::U32 index;
+    /// The record index before `index_bias` is added. Two addresses name the same record when this and the bias match.
+    IR::U32 base_index;
+    u32 index_bias{};
+    u32 forms{};
 };
 
 namespace BufferTexture {
@@ -62,10 +76,16 @@ inline bool Half(IR::Value value, u32 position, IR::Value& source) {
     source = inst->Arg(0).Resolve();
     return true;
 }
-struct Product { IR::Value index; u32 stride; };
+struct Product { IR::Value index; u32 stride; bool shifted{}; };
 inline std::optional<Product> Multiply(IR::Value value) {
     const auto* inst = value.TryInstRecursive();
     if (!inst) return {};
+    if (inst->GetOpcode() == IR::Opcode::ShiftLeftLogical32) {
+        // index << k is index * (1 << k). The 16-bit split below is an IAdd of two products, never a lone shift.
+        const auto k = Constant(inst->Arg(1));
+        if (!k || *k < 2 || *k > 16) return {};
+        return Product{inst->Arg(0), 1U << *k, true};
+    }
     if (inst->GetOpcode() == IR::Opcode::IMul32) {
         if (const auto k = Constant(inst->Arg(1))) return Product{inst->Arg(0), *k};
         if (const auto k = Constant(inst->Arg(0))) return Product{inst->Arg(1), *k};
@@ -86,7 +106,16 @@ inline std::optional<Product> Multiply(IR::Value value) {
     return {};
 }
 
-inline std::optional<BufferTextureAddress> Track(IR::Value value, const Info& info) {
+/// What a handle load looks like up to its address: the descriptor it reads, the byte offset of the component inside the
+/// loaded vector, and the part of the address that is added to the root pointer (`relative`).
+struct LoadShape {
+    u32 cbuf_index;
+    u32 cbuf_offset;
+    u64 component;
+    IR::Value relative;
+};
+
+inline std::optional<LoadShape> ParseLoad(IR::Value value, const Info& info) {
     value = value.Resolve();
     auto* load = value.TryInstRecursive();
     u32 component{};
@@ -118,28 +147,143 @@ inline std::optional<BufferTextureAddress> Track(IR::Value value, const Info& in
     if (CbufLow(address->Arg(0), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(1);
     else if (CbufLow(address->Arg(1), buffer.cbuf_index, buffer.cbuf_offset)) relative = address->Arg(0);
     else return {};
-    u64 offset = component;
+    return LoadShape{buffer.cbuf_index, buffer.cbuf_offset, component, relative};
+}
+
+/// A field `total` bytes from the start of the record named by `index`. Past the end of the record it is the same field of a
+/// later record: index + total / stride, field total % stride. The bias only points beyond the last element of the table when
+/// the program itself reads outside it, which holds for any dynamic index (S13.2). A misaligned field is refused.
+inline std::optional<BufferTextureAddress> MakeAddress(const LoadShape& shape, IR::Value index, u32 stride, u64 total,
+                                                       u32 forms) {
+    if (!stride || (stride & 3)) return {};
+    u32 bias = 0;
+    u64 offset = total;
+    if (offset >= stride) {
+        if (offset & 3) return {};
+        const u64 records = offset / stride;
+        if (records > 0xffff) return {};
+        bias = static_cast<u32>(records);
+        offset %= stride;
+        forms |= FormNextRecord;
+    }
+    if (stride - offset < 4) return {};
+    return BufferTextureAddress{shape.cbuf_index, shape.cbuf_offset, static_cast<u32>(offset), stride,
+                                IR::U32{index}, IR::U32{index}, bias, forms};
+}
+
+/// `relative` as index * stride + field: the optional constant on the right is the field, the rest must be a product.
+inline std::optional<BufferTextureAddress> ResolveRelative(const LoadShape& shape, IR::Value relative) {
+    u64 offset = shape.component;
     const auto* add = relative.TryInstRecursive();
     if (add && add->GetOpcode() == IR::Opcode::IAdd32) {
         if (const auto right_constant = Constant(add->Arg(1))) { offset += *right_constant; relative = add->Arg(0); }
         else if (const auto left_constant = Constant(add->Arg(0))) { offset += *left_constant; relative = add->Arg(1); }
     }
     const auto product = Multiply(relative);
-    if (!product || !product->stride || (product->stride & 3) ||
-        offset >= product->stride || product->stride - offset < 4) return {};
-    return BufferTextureAddress{buffer.cbuf_index, buffer.cbuf_offset, static_cast<u32>(offset),
-                                product->stride, IR::U32{product->index}};
+    if (!product) return {};
+    return MakeAddress(shape, product->index, product->stride, offset, product->shifted ? FormShiftProduct : 0U);
+}
+
+inline std::optional<BufferTextureAddress> Track(IR::Value value, const Info& info) {
+    const auto shape = ParseLoad(value, info);
+    if (!shape) return {};
+    return ResolveRelative(*shape, shape->relative);
+}
+inline bool SameRecord(const BufferTextureAddress& field, const BufferTextureAddress& source) {
+    return field.cbuf_index == source.cbuf_index && field.cbuf_offset == source.cbuf_offset &&
+           field.stride == source.stride && field.base_index.Resolve() == source.base_index.Resolve() &&
+           field.index_bias == source.index_bias;
 }
 inline bool SameArray(const BufferTextureAddress& a, const BufferTextureAddress& b) {
     return a.cbuf_index == b.cbuf_index && a.cbuf_offset == b.cbuf_offset &&
-           a.offset == b.offset && a.stride == b.stride;
+           a.offset == b.offset && a.stride == b.stride && a.index_bias == b.index_bias;
+}
+
+/// How many handle uses each form of S13 acted on in one pass, and how many B wrappers were refused for lack of the
+/// uniformity proof. The pass reports them with the other counts of a program (nothing here is silent).
+struct FormCounts {
+    u32 next_record{}, uniform_wrapper{}, shift_product{}, address_select{}, refused_non_uniform{};
+    [[nodiscard]] bool Any() const {
+        return next_record || uniform_wrapper || shift_product || address_select || refused_non_uniform;
+    }
+};
+
+inline bool IsTrue(IR::Value value) {
+    value = value.Resolve();
+    return value.IsImmediate() && value.Type() == IR::Type::U1 && value.U1();
+}
+
+/// The lane operand of the compiler's read-first-lane: FindUMsb32(ballot & -ballot) with ballot = SubgroupBallot(true).
+/// The lowest set bit of the active mask, i.e. the first active lane; the clamp and segmentation mask are those of a
+/// whole-warp shuffle.
+inline bool FirstActiveBroadcast(const IR::Inst& shuffle) {
+    if (shuffle.GetOpcode() != IR::Opcode::ShuffleIndex || Constant(shuffle.Arg(2)) != 31U ||
+        Constant(shuffle.Arg(3)) != 0U) return false;
+    const auto* lane = shuffle.Arg(1).TryInstRecursive();
+    if (!lane || lane->GetOpcode() != IR::Opcode::FindUMsb32) return false;
+    const auto* conjunction = lane->Arg(0).TryInstRecursive();
+    if (!conjunction || conjunction->GetOpcode() != IR::Opcode::BitwiseAnd32) return false;
+    for (u32 side = 0; side < 2; ++side) {
+        const auto* ballot = conjunction->Arg(side).TryInstRecursive();
+        const auto* negation = conjunction->Arg(1 - side).TryInstRecursive();
+        if (ballot && negation && ballot->GetOpcode() == IR::Opcode::SubgroupBallot && IsTrue(ballot->Arg(0)) &&
+            negation->GetOpcode() == IR::Opcode::INeg32 && negation->Arg(0).TryInstRecursive() == ballot)
+            return true;
+    }
+    return false;
+}
+
+/// True when the value is the same in every lane because it is built only from constants and constant buffer words
+/// (which are one per draw). A scan of the expression: no loads, registers, attributes, Phi or lane operations.
+inline bool UniformExpression(IR::Value value, u32& budget, u32 depth = 0) {
+    value = value.Resolve();
+    if (value.IsImmediate()) return true;
+    const auto* inst = value.TryInstRecursive();
+    if (!inst || depth > 64 || !budget) return false;
+    --budget;
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::GetCbufU32: case IR::Opcode::GetCbufU32x2:
+    case IR::Opcode::CompositeExtractU32x2:
+    case IR::Opcode::IAdd32: case IR::Opcode::ISub32: case IR::Opcode::IMul32: case IR::Opcode::INeg32:
+    case IR::Opcode::BitwiseAnd32: case IR::Opcode::BitwiseOr32: case IR::Opcode::BitwiseXor32:
+    case IR::Opcode::BitwiseNot32: case IR::Opcode::ShiftLeftLogical32: case IR::Opcode::ShiftRightLogical32:
+    case IR::Opcode::ShiftRightArithmetic32: case IR::Opcode::BitFieldUExtract: case IR::Opcode::BitFieldSExtract:
+    case IR::Opcode::UMin32: case IR::Opcode::UMax32: case IR::Opcode::SMin32: case IR::Opcode::SMax32:
+    case IR::Opcode::SelectU32: case IR::Opcode::SelectU1:
+    case IR::Opcode::IEqual: case IR::Opcode::INotEqual:
+    case IR::Opcode::ULessThan: case IR::Opcode::ULessThanEqual: case IR::Opcode::UGreaterThan:
+    case IR::Opcode::UGreaterThanEqual: case IR::Opcode::SLessThan: case IR::Opcode::SLessThanEqual:
+    case IR::Opcode::SGreaterThan: case IR::Opcode::SGreaterThanEqual:
+    case IR::Opcode::LogicalAnd: case IR::Opcode::LogicalOr: case IR::Opcode::LogicalXor: case IR::Opcode::LogicalNot:
+        for (size_t i = 0; i < inst->NumArgs(); ++i)
+            if (!UniformExpression(inst->Arg(i), budget, depth + 1)) return false;
+        return true;
+    default:
+        return false;
+    }
 }
 
 class Tracker {
 public:
     explicit Tracker(IR::Program& program_) : program{program_}, index{program_} {}
 
+    /// The address of a handle, with its record index ready for the consumer (the bias of S13.2 form A added).
     std::optional<BufferTextureAddress> Find(IR::Value value) {
+        value = value.Resolve();
+        auto* inst = value.TryInstRecursive();
+        if (!inst) return {};
+        if (const auto found = final_cache.find(inst); found != final_cache.end()) return Counted(found->second);
+        auto result = FindRaw(value);
+        if (result) result = Materialize(inst, *result);
+        final_cache.emplace(inst, result);
+        return Counted(result);
+    }
+
+    [[nodiscard]] const FormCounts& Forms() const { return counts; }
+
+private:
+    /// The address as the tracked expression gives it: `index` and `base_index` are the same value, the bias is apart.
+    std::optional<BufferTextureAddress> FindRaw(IR::Value value) {
         value = value.Resolve();
         auto* inst = value.TryInstRecursive();
         if (!inst) return {};
@@ -147,40 +291,65 @@ public:
         if (active.size() >= 128 || !active.insert(inst).second) return {};
         auto result = Track(value, program.info);
         if (!result && (inst->GetOpcode() == IR::Opcode::BitCastU32F32 || inst->GetOpcode() == IR::Opcode::BitCastF32U32))
-            result = Find(inst->Arg(0));
+            result = FindRaw(inst->Arg(0));
         if (!result && inst->GetOpcode() == IR::Opcode::SelectU32) {
-            const auto a = Find(inst->Arg(1)), b = Find(inst->Arg(2));
+            const auto a = FindRaw(inst->Arg(1)), b = FindRaw(inst->Arg(2));
             if (a && b && SameArray(*a, *b)) {
                 if (auto* block = Owner(inst)) {
                     IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*inst)};
                     result = *a;
-                    if (a->index.Resolve() != b->index.Resolve()) {
-                        result->index = IR::U32{ir.Select(IR::U1{inst->Arg(0)}, a->index, b->index)};
+                    result->forms |= b->forms;
+                    if (a->base_index.Resolve() != b->base_index.Resolve()) {
+                        result->index = IR::U32{ir.Select(IR::U1{inst->Arg(0)}, a->base_index, b->base_index)};
+                        result->base_index = result->index;
                         index.AddInst(result->index.InstRecursive(), block);
                     }
                 }
             }
         }
+        // S13.2 form B. Select(VoteAny(true), x, _): the executing lane is active, so the condition holds and x is the
+        // value; the other side never runs. Exact, so it needs no proof.
+        if (!result && inst->GetOpcode() == IR::Opcode::SelectU32) {
+            const auto* condition = inst->Arg(0).TryInstRecursive();
+            if (condition && condition->GetOpcode() == IR::Opcode::VoteAny && IsTrue(condition->Arg(0))) {
+                result = FindRaw(inst->Arg(1));
+                if (result) result->forms |= FormUniformWrapper;
+            }
+        }
+        // S13.2 form B. The first-lane broadcast of a value is that value when every lane holds the same one. The proof is
+        // a scan of the load address (constants, constant buffer words and arithmetic only). Without it the shuffle stays
+        // an opaque operation and the handle is refused, as before, and counted.
+        if (!result && FirstActiveBroadcast(*inst)) {
+            if (UniformLoad(inst->Arg(0))) {
+                result = FindRaw(inst->Arg(0));
+                if (result) result->forms |= FormUniformWrapper;
+            } else {
+                ++counts.refused_non_uniform;
+            }
+        }
+        if (!result) result = FindSelectedAddress(inst);
         if (!result && inst->GetOpcode() == IR::Opcode::Phi && inst->NumArgs()) {
             std::vector<BufferTextureAddress> inputs;
             for (size_t i = 0; i < inst->NumArgs(); ++i) {
-                const auto input = Find(inst->Arg(i));
+                const auto input = FindRaw(inst->Arg(i));
                 if (!input || (!inputs.empty() && !SameArray(inputs.front(), *input))) break;
                 inputs.push_back(*input);
             }
             if (inputs.size() == inst->NumArgs()) {
                 if (std::ranges::all_of(inputs, [&](const auto& input) {
-                    return input.index.Resolve() == inputs.front().index.Resolve();
+                    return input.base_index.Resolve() == inputs.front().base_index.Resolve();
                 })) result = inputs.front();
                 else if (auto* block = Owner(inst)) {
                     auto phi = block->PrependNewInst(block->begin(), IR::Opcode::Phi);
                     index.AddInst(&*phi, block);
                     phi->SetFlags(IR::Type::U32);
                     for (size_t i = 0; i < inputs.size(); ++i)
-                        phi->AddPhiOperand(inst->PhiBlock(i), inputs[i].index);
+                        phi->AddPhiOperand(inst->PhiBlock(i), inputs[i].base_index);
                     result = inputs.front();
                     result->index = IR::U32{IR::Value{&*phi}};
+                    result->base_index = result->index;
                 }
+                if (result) for (const auto& input : inputs) result->forms |= input.forms;
             }
         }
         active.erase(inst);
@@ -188,9 +357,98 @@ public:
         return result;
     }
 
+    /// S13.2 form B2: the load address is Select(c, p, q) with p and q addresses of the same array and field (a constant
+    /// is record index 0 or the like at that stride and field). The record index is Select(c, index_p, index_q).
+    std::optional<BufferTextureAddress> FindSelectedAddress(IR::Inst* inst) {
+        const auto shape = ParseLoad(IR::Value{inst}, program.info);
+        if (!shape) return {};
+        const auto* select = shape->relative.TryInstRecursive();
+        if (!select || select->GetOpcode() != IR::Opcode::SelectU32) return {};
+        std::array<std::optional<BufferTextureAddress>, 2> arms;
+        std::array<std::optional<u32>, 2> constants;
+        u32 stride{};
+        for (u32 side = 0; side < 2; ++side) {
+            constants[side] = Constant(select->Arg(1 + side));
+            if (constants[side]) continue;
+            arms[side] = ResolveRelative(*shape, select->Arg(1 + side));
+            if (!arms[side] || (stride && stride != arms[side]->stride)) return {};
+            stride = arms[side]->stride;
+        }
+        if (!stride) return {};
+        for (u32 side = 0; side < 2; ++side) {
+            if (!constants[side]) continue;
+            const u64 total = shape->component + *constants[side];
+            const u64 record = total / stride;
+            if (record > 0xffff) return {};
+            const u64 field = total % stride;
+            if ((total & 3) || stride - field < 4) return {};
+            arms[side] = BufferTextureAddress{shape->cbuf_index, shape->cbuf_offset, static_cast<u32>(field), stride,
+                                              IR::U32{IR::Value{static_cast<u32>(record)}},
+                                              IR::U32{IR::Value{static_cast<u32>(record)}}, 0, 0};
+        }
+        if (arms[0]->offset != arms[1]->offset) return {};
+        auto* block = Owner(inst);
+        if (!block) return {};
+        IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*inst)};
+        const auto record_of = [&](const BufferTextureAddress& arm) {
+            if (!arm.index_bias) return arm.base_index;
+            const IR::U32 sum = ir.IAdd(arm.base_index, ir.Imm32(arm.index_bias));
+            index.AddInst(sum.InstRecursive(), block);
+            return sum;
+        };
+        const IR::U32 first = record_of(*arms[0]), second = record_of(*arms[1]);
+        BufferTextureAddress result = *arms[0];
+        result.index_bias = 0;
+        result.forms = arms[0]->forms | arms[1]->forms | FormAddressSelect;
+        result.index = first;
+        if (first.Resolve() != second.Resolve()) {
+            result.index = IR::U32{ir.Select(IR::U1{select->Arg(0)}, first, second)};
+            index.AddInst(result.index.InstRecursive(), block);
+        }
+        result.base_index = result.index;
+        return result;
+    }
+
+    /// The proof of form B: `value` is a load (or one component of one) whose address is built only from constants and
+    /// constant buffer words, so every lane reads the same word and a shuffle from any active lane returns it.
+    bool UniformLoad(IR::Value value) const {
+        const auto* load = value.Resolve().TryInstRecursive();
+        if (load && (load->GetOpcode() == IR::Opcode::CompositeExtractU32x2 ||
+                     load->GetOpcode() == IR::Opcode::CompositeExtractU32x4))
+            load = load->Arg(0).TryInstRecursive();
+        if (!load || (load->GetOpcode() != IR::Opcode::LoadStorage32 &&
+                      load->GetOpcode() != IR::Opcode::LoadStorage64 &&
+                      load->GetOpcode() != IR::Opcode::LoadStorage128)) return false;
+        u32 budget = 1024;
+        return UniformExpression(load->Arg(1), budget);
+    }
+
+    /// Adds the record bias in front of `at` (the handle instruction) so the consumer reads one index.
+    std::optional<BufferTextureAddress> Materialize(IR::Inst* at, BufferTextureAddress address) {
+        if (!address.index_bias) return address;
+        auto* block = Owner(at);
+        if (!block) return {};
+        IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*at)};
+        address.index = ir.IAdd(address.base_index, ir.Imm32(address.index_bias));
+        index.AddInst(address.index.InstRecursive(), block);
+        return address;
+    }
+
+    std::optional<BufferTextureAddress> Counted(const std::optional<BufferTextureAddress>& address) {
+        if (address) {
+            counts.next_record += (address->forms & FormNextRecord) != 0;
+            counts.uniform_wrapper += (address->forms & FormUniformWrapper) != 0;
+            counts.shift_product += (address->forms & FormShiftProduct) != 0;
+            counts.address_select += (address->forms & FormAddressSelect) != 0;
+        }
+        return address;
+    }
+
+public:
     std::optional<BufferTextureAddress> FindForUse(IR::Value value, const IR::Block* use) {
         if (const auto result = Find(value)) return result;
         std::optional<BufferTextureAddress> source;
+        IR::Inst* source_inst{};
         const IR::Block* root{};
         std::vector<std::pair<const IR::Block*, const IR::Block*>> invalid_edges;
         std::unordered_set<const IR::Inst*> visiting;
@@ -204,7 +462,8 @@ public:
             if (const auto origin = Track(current, program.info)) {
                 const auto* owner = Owner(inst);
                 if (!owner || (source && (!SameArray(*source, *origin) ||
-                    source->index.Resolve() != origin->index.Resolve() || root != owner))) return false;
+                    source->base_index.Resolve() != origin->base_index.Resolve() || root != owner))) return false;
+                if (!source) source_inst = inst;
                 source = *origin;
                 root = owner;
                 return true;
@@ -228,7 +487,7 @@ public:
         ControlFlowReachability paths{program, index, root, use};
         for (const auto& [from, to] : invalid_edges)
             if (!paths.ExcludesEdge(from, to)) return {};
-        return source;
+        return Counted(Materialize(source_inst, *source));
     }
 
     using CbufReader = std::function<std::optional<u32>(u32, u32)>;
@@ -254,9 +513,7 @@ public:
                 mask = *bits;
             }
             const auto field = Track(loaded, program.info);
-            if (!field || field->cbuf_index != source.cbuf_index ||
-                field->cbuf_offset != source.cbuf_offset || field->stride != source.stride ||
-                field->index.Resolve() != source.index.Resolve() || (*constant & ~mask)) continue;
+            if (!field || !SameRecord(*field, source) || (*constant & ~mask)) continue;
             const auto* owner = Owner(value.TryInstRecursive());
             if (!owner || ++candidates > 32) return result;
             ControlFlowReachability paths{program, index, owner, use};
@@ -274,9 +531,7 @@ public:
             const auto* inst = value.TryInstRecursive();
             if (!inst || depth > 32 || visited.size() >= 256 || !visited.insert(inst).second || count == result.size()) return;
             const auto field = Track(value, program.info);
-            if (field && field->cbuf_index == source.cbuf_index &&
-                field->cbuf_offset == source.cbuf_offset && field->stride == source.stride &&
-                field->index.Resolve() == source.index.Resolve()) {
+            if (field && SameRecord(*field, source)) {
                 const auto* owner = Owner(inst);
                 if (!owner) return;
                 for (u32 tag = 0; tag < 8 && count < result.size(); ++tag) {
@@ -347,7 +602,10 @@ private:
     /// Shared by Owner and the reachability proofs; lazily built, so mutable for const queries.
     mutable ProgramIndex index;
     std::unordered_map<const IR::Inst*, std::optional<BufferTextureAddress>> cache;
+    /// What Find hands out: `cache` with the record bias added, built once per handle instruction.
+    std::unordered_map<const IR::Inst*, std::optional<BufferTextureAddress>> final_cache;
     std::unordered_set<const IR::Inst*> active;
+    FormCounts counts;
 };
 
 inline bool ContainsLoadedHandle(IR::Value value) {

@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check of the buffer-backed texture handle forms (docs/native-shader-gaps.md S13.1 and S13.2) on the shared
+assertion-only executor: ir_opt/buffer_texture.h is mutated on a copy and the [buffer-texture-forms] cases of
+native_shader.cpp run against it, one case at a time. TexturePass includes the header and has inline members of the
+Tracker, so it is compiled from source against the mutated copy (texture_pass_unit.cpp) and its prebuilt object is left
+out of the link.
+
+Usage: python3 buffer_texture_mutants.py [mutation-name...]   (builds the IR objects through ir_suite.sh first)"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+import header_mutants  # noqa: E402
+IR = Path(os.environ.get('NATIVE_IR_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-ir'))
+OUT = Path(os.environ.get('NATIVE_BUFFER_TEXTURE_MUTANTS_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-buffer-texture-mutants'))
+HEADER_REL = 'shader_recompiler/ir_opt/buffer_texture.h'
+PASS_OBJECT = 'src_shader_recompiler_ir_opt_texture_pass.cpp.o'
+SPEC = '[buffer-texture-forms]'
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # Form A: the field past the stride.
+    'next-record-bias-dropped': ('bias = static_cast<u32>(records);', 'bias = 0;'),
+    'next-record-offset-kept': ('        offset %= stride;\n', '        (void)stride;\n'),
+    'next-record-misaligned-accepted': ('        if (offset & 3) return {};\n        const u64 records', '        const u64 records'),
+    'next-record-unbounded': ('if (records > 0xffff) return {};', 'if (false) return {};'),
+    'next-record-flag-dropped': ('        forms |= FormNextRecord;', '        (void)forms;'),
+    'bias-not-materialized': ('address.index = ir.IAdd(address.base_index, ir.Imm32(address.index_bias));', 'address.index = address.base_index;'),
+    'bias-emitted-per-use': ('found != final_cache.end()', 'false'),
+    'collect-bias-not-materialized': ('return Counted(Materialize(source_inst, *source));', 'return Counted(source);'),
+    'record-identity-ignores-bias': ('field.index_bias == source.index_bias;', 'true;'),
+    'array-identity-ignores-bias': ('a.stride == b.stride && a.index_bias == b.index_bias;', 'a.stride == b.stride;'),
+    # Shift as a product.
+    'shift-range-open': ('if (!k || *k < 2 || *k > 16) return {};', 'if (!k || *k < 2) return {};'),
+    'shift-stride-is-the-count': ('return Product{inst->Arg(0), 1U << *k, true};', 'return Product{inst->Arg(0), *k, true};'),
+    'shift-flag-dropped': ('product->shifted ? FormShiftProduct : 0U', '0U'),
+    # Form B: the uniform wrapper.
+    'vote-any-of-anything': ('condition->GetOpcode() == IR::Opcode::VoteAny && IsTrue(condition->Arg(0))', 'condition->GetOpcode() == IR::Opcode::VoteAny'),
+    'vote-wrapper-flag-dropped': ('result = FindRaw(inst->Arg(1));\n                if (result) result->forms |= FormUniformWrapper;', 'result = FindRaw(inst->Arg(1));'),
+    'shuffle-clamp-unchecked': ('Constant(shuffle.Arg(2)) != 31U ||', 'false ||'),
+    'shuffle-segmentation-unchecked': ('Constant(shuffle.Arg(3)) != 0U', 'false'),
+    'shuffle-ballot-unchecked': ('ballot->GetOpcode() == IR::Opcode::SubgroupBallot && IsTrue(ballot->Arg(0)) &&', 'ballot->GetOpcode() == IR::Opcode::SubgroupBallot &&'),
+    'shuffle-negation-unchecked': ('negation->Arg(0).TryInstRecursive() == ballot)', 'true)'),
+    'shuffle-uniformity-unproved': ('if (UniformLoad(inst->Arg(0))) {', 'if (true) {'),
+    'uniform-expression-accepts-anything': ('    default:\n        return false;\n    }\n}\n\nclass Tracker {', '    default:\n        return true;\n    }\n}\n\nclass Tracker {'),
+    'shuffle-wrapper-flag-dropped': ('result = FindRaw(inst->Arg(0));\n                if (result) result->forms |= FormUniformWrapper;', 'result = FindRaw(inst->Arg(0));'),
+    'refusal-not-counted': ('++counts.refused_non_uniform;', '(void)0;'),
+    # Form B2: the select between two addresses.
+    'select-offsets-unchecked': ('if (arms[0]->offset != arms[1]->offset) return {};', '(void)0;'),
+    'select-strides-unchecked': ('if (!arms[side] || (stride && stride != arms[side]->stride)) return {};', 'if (!arms[side]) return {};'),
+    'select-constant-misaligned': ('if ((total & 3) || stride - field < 4) return {};', 'if (stride - field < 4) return {};'),
+    'select-constant-unbounded': ('if (record > 0xffff) return {};', '(void)0;'),
+    'select-arms-swapped': ('ir.Select(IR::U1{select->Arg(0)}, first, second)', 'ir.Select(IR::U1{select->Arg(0)}, second, first)'),
+    'select-arm-bias-dropped': ('            if (!arm.index_bias) return arm.base_index;\n            const IR::U32 sum', '            return arm.base_index;\n            const IR::U32 sum'),
+    'select-flag-dropped': ('arms[0]->forms | arms[1]->forms | FormAddressSelect;', 'arms[0]->forms | arms[1]->forms;'),
+    # Forms of merged choices and the counts.
+    'select-merge-forms-dropped': ('                    result->forms |= b->forms;', '                    (void)b;'),
+    'phi-merge-forms-dropped': ('                if (result) for (const auto& input : inputs) result->forms |= input.forms;', '                (void)0;'),
+    'count-next-record-dropped': ('            counts.next_record += (address->forms & FormNextRecord) != 0;', '            (void)0;'),
+    'count-uniform-wrapper-dropped': ('            counts.uniform_wrapper += (address->forms & FormUniformWrapper) != 0;', '            (void)0;'),
+    'count-shift-product-dropped': ('            counts.shift_product += (address->forms & FormShiftProduct) != 0;', '            (void)0;'),
+    'count-address-select-dropped': ('            counts.address_select += (address->forms & FormAddressSelect) != 0;', '            (void)0;'),
+}
+
+if __name__ == '__main__':
+    build = subprocess.run(['sh', str(HERE / 'ir_suite.sh')], env={**os.environ, 'NATIVE_IR_BUILD_ONLY': '1'})
+    if build.returncode:
+        print('EXECUTOR ERROR: the IR objects do not build; no mutation result is valid', file=sys.stderr)
+        raise SystemExit(2)
+    objects = sorted(str(p) for p in (IR / 'obj').glob('*.o'))
+    without_pass = [o for o in objects if Path(o).name != PASS_OBJECT]
+    if not objects or len(without_pass) != len(objects) - 1:
+        print('EXECUTOR ERROR: the IR objects or the object of TexturePass are not where expected', file=sys.stderr)
+        raise SystemExit(2)
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS)
+    if unknown:
+        print('unknown mutation: ' + ', '.join(sorted(unknown)), file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(header_mutants.main(
+        ROOT, ROOT / 'src' / HEADER_REL, HEADER_REL, ROOT / 'src/tests/video_core/native_shader.cpp', SPEC, MUTATIONS, OUT,
+        'buffer texture forms mutants', argv, warnings=['-w', '-DFMT_HEADER_ONLY'],
+        extra_includes=[IR / 'fmtinc', IR / 'spvinc'], compile_args=['-O0', '-g0'],
+        link_args=[str(HERE / 'texture_pass_unit.cpp'), *without_pass, '-Wl,--unresolved-symbols=ignore-all']))

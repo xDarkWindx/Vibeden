@@ -12,6 +12,7 @@
 #include <limits>
 #include <boost/container/small_vector.hpp>
 
+#include "common/logging.h"
 #include "common/settings.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -580,8 +581,10 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         }
         if (BufferTexture::ContainsLoadedHandle(inst.Arg(0))) {
             const auto* root = inst.Arg(0).TryInstRecursive();
-            throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins)",
-                root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, buffer_tracker.ResolvedCount());
+            const auto& forms = buffer_tracker.Forms();
+            throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {})",
+                root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, buffer_tracker.ResolvedCount(),
+                forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform);
         }
         std::optional<ConstBufferAddr> track_addr;
         try {
@@ -795,6 +798,19 @@ void PatchTexelFetch(IR::Block& block, IR::Inst& inst, TexturePixelFormat pixel_
                               ir.FPMul(ir.ConvertSToF(32, 32, ir.BitCast<IR::U32>(w)), max_value));
     inst.ReplaceUsesWith(converted);
 }
+
+/// S13.2: the forms of buffer-backed handles that acted in this program, once per program and only when one did.
+void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, const char* outcome) {
+    const auto& forms = tracker.Forms();
+    if (!forms.Any()) {
+        return;
+    }
+    LOG_INFO(Shader,
+             "[BufferTexture] {}: handle uses resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
+             "address-select {}; uniform wrappers refused for lack of a proof {}",
+             outcome, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
+             forms.refused_non_uniform);
+}
 } // Anonymous namespace
 
 void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo& host_info) {
@@ -811,9 +827,15 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             if (!IsTextureInstruction(inst)) {
                 continue;
             }
-            to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, buffer_tracker));
+            try {
+                to_replace.push_back(MakeInst(env, program, block, inst, host_info, buffer_references, buffer_tracker));
+            } catch (...) {
+                ReportBufferTextureForms(buffer_tracker, "program refused");
+                throw;
+            }
         }
     }
+    ReportBufferTextureForms(buffer_tracker, "program accepted");
     // Sort instructions to visit textures by constant buffer index, then by offset
     std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;

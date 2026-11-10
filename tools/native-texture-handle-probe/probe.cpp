@@ -63,6 +63,7 @@ static std::string Shape(IR::Value v, int depth, std::set<const IR::Inst*>& seen
 int main(int argc, char** argv) {
     bool verbose = argc > 2 && std::strcmp(argv[2], "-v") == 0;
     std::map<std::string, int> outcomes, shapes;
+    int form_uses[5]{}, form_programs[5]{};
     std::map<std::string,int> unsup; std::map<std::string, std::set<std::string>> unsup_prog; std::map<std::string, std::string> example; std::map<std::string, std::set<std::string>> fam;
     int total = 0;
     std::vector<std::filesystem::path> files;
@@ -135,6 +136,14 @@ int main(int argc, char** argv) {
                         if (!example.count(s)) example[s] = n;
                         if (verbose) std::printf("%s %s\n", n.c_str(), s.c_str());
                     }
+                    {
+                        const auto& f = tracker.Forms();
+                        form_uses[0] += f.next_record; form_uses[1] += f.uniform_wrapper; form_uses[2] += f.shift_product;
+                        form_uses[3] += f.address_select; form_uses[4] += f.refused_non_uniform;
+                        form_programs[0] += f.next_record != 0; form_programs[1] += f.uniform_wrapper != 0;
+                        form_programs[2] += f.shift_product != 0; form_programs[3] += f.address_select != 0;
+                        form_programs[4] += f.refused_non_uniform != 0;
+                    }
                 } catch (const std::exception& e2) { outcomes[std::string("probe-error: ") + e2.what()]++; }
             }
         }
@@ -142,6 +151,8 @@ int main(int argc, char** argv) {
     std::printf("programs: %d\n", total);
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== operations the buffer-backed path refuses after the handle resolves (uses, programs)\n"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
+    std::printf("== forms that acted on the second look (uses, programs): next-record %d %d, uniform-wrapper %d %d, shift-product %d %d, address-select %d %d; wrappers refused without a proof %d %d\n",
+                form_uses[0], form_programs[0], form_uses[1], form_programs[1], form_uses[2], form_programs[2], form_uses[3], form_programs[3], form_uses[4], form_programs[4]);
     std::printf("== families (programs)\n"); for (auto& [k, v] : fam) std::printf("%5zu  %s\n", v.size(), k.c_str());
     std::printf("== distinct unresolved handle shapes (per use)\n");
     for (auto& [k, v] : shapes) std::printf("%5d  [%s] %s\n", v, example[k].c_str(), k.c_str());

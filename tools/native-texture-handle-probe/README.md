@@ -4,7 +4,8 @@ Investigation tool (not a harness, asserts nothing) for `docs/native-shader-gaps
 `dump_guest_shaders` dump with the real translator and prints, per outcome of `TexturePass`, how many programs end there; then,
 for every bindless texture use whose handle `BufferTexture::Tracker::FindForUse` cannot resolve, the **shape** of the handle
 expression (opcodes only; cbuf banks and offsets, constants and shared nodes are shown), grouped by family. It also lists the
-operations the buffer-backed path refuses (`MakeInst`) once the handle does resolve.
+operations the buffer-backed path refuses (`MakeInst`) once the handle does resolve. Since S13.2 it also prints how many handle uses each form of the Tracker acted on (next-record, uniform-wrapper,
+shift-product, address-select) and how many uniform wrappers were refused for lack of a proof.
 
 `sh tools/native-texture-handle-probe/run.sh [dump dir]` (default: the S13 dump). `DEPTH=12` for deeper shapes, `FILTER=<hash>`
 for one program. The translator runs on the code of the `.ash` behind a zeroed 0x50-byte header, with every cbuf word reading 0
