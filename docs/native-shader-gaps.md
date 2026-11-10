@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `rascunho` (S13.25, sem código, espera revisão); **alta**; **confirmado** em S13.23 (0,3 FPS, 7 ms por draw, 15 GB); direção: handle resolvido por draw quando o índice é uniforme; rascunho entregue em S13.25 | S13.21, S13.22, S13.23, S13.25; `ocarina-plan.md` O0.22 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `em desenho`, com o revisor: rascunho do codador em S13.25 (handle resolvido por draw quando o índice é uniforme; leitura do Fritchii), respostas do planejador em S13.26 | S13.21 a S13.26; `ocarina-plan.md` O0.22 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1844,3 +1844,31 @@ exercido pelo Ocarina.
   só recusar o que a sonda mostrar ser maior que o FE? (3) A ligação por `CompactTextureTable` de um elemento, ou um caminho direto sem
   tabela (mais código, menos reaproveitamento)? (4) Recusar o cbuf não ligado em vez de ler zero como o fork.
 - **Não faz parte:** compute, OpenGL, os pares de S13b, a profundidade de Dref de array.
+
+### S13.26 Conferência do planejador sobre o rascunho S13.25 e respostas às quatro perguntas (2026-11-10; sobre `8584609`)
+
+Leitura do rascunho; nada rodou (não há código). O rascunho responde ao pedido de S13.22 e S13.23, com a leitura do
+Fritchii e o mecanismo. O que ele acha de mais útil: **o download da tabela inteira já custa 2 µs** (a memória não é da
+GPU), então os 7 ms por draw estão em decodificar e montar descritores, e é isso que o registro único tira; e **o backend
+SPIR-V e o cache de texturas não mudam**. Vai ao revisor com estas respostas do planejador, para ele conferir:
+
+1. **Programa só do índice (não o do handle inteiro, como o fork).** Sim. Mantém a validação que já temos (raiz, tamanho,
+   faixa mapeada, limites, exclusão) e a seleção de view do S13b, e o porte é menor. Depende de `UniformExpression`
+   valer, e o log diz que vale em todos os 170 programas da cena (S13.24). Se a sonda mostrar o contrário para uma parte
+   relevante, o bytecode do handle inteiro do fork é o plano reserva, já lido.
+2. **Teto da tabela inteira: 16.384 elementos como ponto de partida.** Fica acima das ~2,4 mil do FE com folga e muito
+   abaixo das 180 mil do Ocarina. Acima dele o programa é recusado e contado. A sonda do dump e uma partida do FE dizem
+   se alguma tabela real fica entre os dois; se ficar, o teto sobe com esse dado.
+3. **Ligação por `CompactTextureTable` de um elemento.** Sim, pelo reaproveitamento (sampler, view nula, `FillImageViews`)
+   e por não tocar a interface com o cache. Condição: a montagem de uma tabela de um elemento por draw tem de ser
+   medida; se aparecer no span `handles`, o caminho direto sem tabela é o passo seguinte.
+4. **Cbuf não ligado: ler zero, contado e logado, em vez de recusar o draw.** Aqui divirjo do rascunho. Recusar derruba
+   o draw, que é o pior resultado para o jogo (`AGENTS.md` 1); ler zero é o que o fork faz e o que dá o registro 0. Não é
+   silencioso: contador e linha limitada por programa, e o doc declara que nesse caso a textura pode não ser a certa.
+   O revisor diz se há motivo de correção para recusar.
+
+- **Riscos que o planejador quer ver respondidos na revisão:** a prova de uniformidade é sobre o **endereço do load**;
+  conferir que avaliar só o **índice** na CPU reproduz o mesmo endereço em todos os caminhos da forma B2 (a seleção entre
+  dois endereços); e que a identidade do descritor com `index_program` não multiplica descritores além do limite por
+  estágio num programa com muitos usos.
+- **Classe:** contrato (muda o que o `Info` leva do tradutor ao pipeline e como o handle é lido por draw).
