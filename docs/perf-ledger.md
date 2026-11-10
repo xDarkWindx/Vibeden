@@ -215,3 +215,56 @@ Grau de tudo abaixo: **nota de versão colada pelo usuário, não lida no códig
 | leitura de arquivos do jogo deixava de ser limitada a 40 MB/s; limpeza de memória em segundo plano espera a carga | (sem PR citado) | tempo de carga; conferir se temos o mesmo limite |
 | dois objetos pulados no cemitério de Kakariko | #279, #1186, #1181 | recusas de programa; comparar com as nossas quando chegarmos lá |
 | "Preparing shaders" uma vez depois de mudar a tradução | — | a compilação em segundo plano com progresso que não temos |
+
+## 6. Otimizações do Fritchii e do Lichii candidatas a porte (levantamento de 2026-11-10)
+
+Levantado por um agente de pesquisa, só leitura. **Grau: mensagem completa e `--stat` de cada commit; nenhum corpo de diff
+foi aberto.** Mecanismo, funções e números são o que o commit diz. Lido: `Frizti/Fritchii`, branch `nx2` (`f66ea63`) e a tag
+`fritchii-v5.7` (`52317bf`, branch `oot-gather-fix`, 960 commits além do `nx2`); o `zortos293/lichii` só pelos portes. Os
+números são do Ocarina numa RTX 4080. Nenhum dos símbolos citados existe no nosso `src` (busca por nome; mecanismo
+equivalente com outro nome não foi comparado: o nosso split pode já cobrir os itens 9 e 16). Antes de portar qualquer um,
+ler o diff (`AGENTS.md` 4).
+
+| # | Commit | Mecanismo | Ganho citado | Porte | Bate com o quê nosso |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `f00e2692` (padrão em `5b970411`) | read-back assíncrono (núcleo do Lichii #1028): a thread da GPU só grava e submete as cópias; a thread do jogo espera o tick e escreve os bytes | 51,9 → 56,9 FPS em luta | grande, contrato | as esperas da trás por fence (7.5-D2, `Finish`) |
+| 2 | `3965ffbd`, `5944a098`, `ed74cb00` | reports e fences sem alocação por report (functor de 40 B, ids em FIFO, listas que mantêm a capacidade) | 45 → 50 em Castle Town, somado ao 3 | pequeno a médio | um report por draw no Ocarina (7.5.26) |
+| 3 | `c338269b` (padrão em `0d9dc6e3`) | `FlushCommands` não submete quando nada foi gravado desde o último flush | submits vazios 4.600 → 145 por segundo; 43,0 → 45,6 FPS | **pequeno** (+17 linhas) | **o nosso item aberto dos dois `vkQueueSubmit` por fence**; medimos 4.840 submits/s no Ocarina |
+| 4 | `e976a8b6` | a leitura de DMA de macro espera só os próprios reports, não todos os fences | 8 a 15% da trás ao andar; desligado por padrão lá | médio | os nossos 9 mil drenos/s de `macro memory` no Ocarina (7.5.26) |
+| 5 | `0d8c7444` | o puller pula o dreno de `FenceRelease` quando a trás não achou nada a liberar | ~2.350 drenos/s, ~280 ms/s da frente | médio | drenos da frente |
+| 6 | `561f87ab` e seguintes | handle de textura de storage buffer vira programa avaliado por draw | sem número | grande | **S13c, já em implementação, do nosso jeito** |
+| 7 | `25892ea1` | sequência de uploads em ordem vira um comando com um par de barreiras | 55,9 → 57,8 FPS; desligado por padrão | médio | reordenação de uploads (T4.2) |
+| 8 | `a34e72fe`, `e423d1bd`, `c737012e` | leituras e escritas do jogo em páginas nunca escritas pela GPU respondidas sem os mutexes dos caches | núcleos do jogo gastavam 16% nos mutexes | médio, contrato | **a espera de lock do FE: ~44 ms por quadro em `OnCPUWrite`** (seção 3) |
+| 9 | `9b8b6fdd` | escrita de registrador com o mesmo valor descartada cedo na frente | macro da frente 250 → 236 ms/s | pequeno | o `other busy` (P3) |
+| 10 | `9e8cb73e` e seguintes | páginas do banco de uniforms nativo comparadas só quando podem ter mudado | ~2,3 GB/s de `memcmp` evitados | médio | bindings nativos (7.9) |
+| 11 | `19c35831` | memo de binding de constant e storage buffer enquanto nada muda | sem número | médio | span `buffers` |
+| 12 | `bc83af56` | `GetDeviceMemoryUsage` reusado por 50 ms; `TickWork` testa um atômico antes do mutex | sem número | pequeno | — |
+| 13 | `0add1e56`, `41962232` | ticks do master semaphore em linhas de cache próprias; reset do banco de queries no worker | ~100 µs por banco na AMD, nada na NVIDIA | pequeno | — |
+| 14 | `f93124a6` (padrão em `6129793a`) | sem upload para depth target que é limpo em seguida; uma espera de GPU por quadro no coletor | 41,3 → 43,8 FPS | pequeno | — |
+| 15 | `8921f9ba` (padrão em `f549632a`) | render target substituído por outro de forma diferente morre em 60 quadros, sem download | VRAM 7,8–10,5 → 5,2–5,7 GB; 42,2 → 46,9 FPS | médio | memória |
+| 16 | `9479d8fa`, `e3d8e9c6` | a frente deixa de drenar a trás a cada entrada de command list | Bananza: 114 a 139 mil esperas/s | médio a grande | o nosso split; conferir se já temos |
+| 17 | `4f68b8a0`, `07b38b3c`, `1735a6fd` | pool de `VkImage` e realocação de render target | ~+3 FPS cada; ~2,4 GB de VRAM | grande | — |
+| 18 | `7d75f913` | staging de upload mantido; sem upload para imagem que uma cópia sobrescreve inteira | uploads seguravam o draw 2 a 68 ms | médio | — |
+| 19 | `a3baf8e3`, `a5de5055` | tradução de shader fora da thread da GPU para draws que podem ser pulados | sem número | grande | carga e engasgo |
+| 20 | `223819b3` e seguintes | pré-compilação de pipelines por receita e a tela "Preparing shaders" | ~0,7 s → 40–70 ms por shader novo | grande (~3.000 linhas) | carga |
+| 21 | `b0d0ff43`, `7147facb` | núcleos emulados ociosos compilam o que outro já compilou, 20 ms a cada 100 ms | recargas 1,64 → 1,34 s; sem o limite o boot piorou | médio | JIT |
+| 22 | `e1c7514d`, `28a71116` | desliga o ritmo de 40 MB/s na leitura de arquivos | dormia 36 a 151 ms em cargas | **pequeno** (+9) | conferir se herdamos |
+| 23 | `c43b2932` (teto em `5b970411`) | coletor de texturas limitado pelo commit do sistema; teto de 7.680 MiB | VRAM 10 → ~6 GB | pequeno | memória |
+| 24 | `5e8db75a` | timer de alta resolução na thread de timing (Windows) | relato de um jogador, 30–40 → 50 FPS | pequeno | — |
+| 25 | `45e164c1` e seguintes (Lichii #1199) | desmapeia todas as faixas de GPU da memória que o jogo destrói (correção) | sem número | pequeno a médio | áreas brancas ao mudar de área |
+
+**Avisos do levantamento:** o porte deles do #1028 é parcial; três padrões foram ligados e revertidos no mesmo dia sem
+motivo no commit (EXP24, EXP26, EXP28); o #72 (liberar fences com downloads) foi revertido; **EXP24 e EXP25 localizam um
+ponto no módulo `main` do Ocarina por build: são específicos do jogo e não entram aqui** (`AGENTS.md` 4).
+
+**Leitura do planejador, para a rodada de otimização (seção 5), depois do S13c:**
+
+1. **Item 3 primeiro:** +17 linhas, é o nosso item aberto dos submits vazios, e o nosso número (4.840 submits/s no
+   Ocarina) é igual ao deles de antes (4.600). Caminho curto de `AGENTS.md` 2.
+2. **Item 22:** +9 linhas; só conferir se temos o mesmo limite de leitura.
+3. **Itens 2, 4 e 5:** atacam o mesmo lugar do nosso 7.5-D2 (reports e drenos por draw). Ler antes de mexer de novo lá.
+4. **Item 8:** é a única pista externa para a espera de lock do FE, que é o maior custo não atacado do nosso jogo de
+   referência. Contrato; pede desenho.
+5. **Item 1:** o maior ganho citado e o maior porte. Só com os anteriores medidos.
+6. **Itens 19 e 20:** resolvem a carga, com a troca que o usuário observou (a cutscene inicial deles trava mais que a
+   nossa nos primeiros 30 s: pagam a compilação com o jogo rodando).
