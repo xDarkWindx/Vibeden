@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `entregue`, relato 7.9.31 (desenho 7.9.26); espera a revisão do diff e a rodada do Windows | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.31; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `entregue`, relato 7.9.31 (desenho 7.9.26); espera a revisão do diff e a rodada do Windows | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.32; 7.9.23 foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3400,6 +3400,28 @@ abaixo). Nada foi rodado em jogo: a nuvem não roda.
 - **O que derrubaria:** uma invocação cujo store caia além de `prefixo + alcance` dentro do ligado (o oráculo com uma forma
   nova); alinhamento do passe diferente do do cache num backend que receba a prova; um programa em que um store escreva num
   descritor sem estar em `to_replace` e sem contar como escrita global.
+
+#### 7.9.32 Conferência do planejador sobre o relato 7.9.31 e pontos para a revisão do diff (2026-11-10; sobre `58bb405`)
+
+Leitura do relato e do `git diff --stat` de `4727400..559a45b`; nenhum teste repetido (contagens do relato e da linha do
+`validation-log.md` batem entre si; sem suspeita que peça teste profundo do planejador). A entrega segue o fechamento
+7.9.26. Cinco pontos saem do que o fechamento descreve e **o revisor não os viu no desenho**; vão destacados no pedido:
+
+1. **Folha a mais:** a prova aceita, além de `GetCbufU32`, o elemento 0 de um `GetCbufU32x2` do descritor (a forma em par
+   que o `Track` nativo já aceita). O fechamento só fala em "a palavra de cbuf daquele descritor".
+2. **Constante em `u32` com volta e teste do bit alto**, no lugar de "constante final não negativa". O relato argumenta que
+   é a mesma conta do offset emitido; a solidez é o que o oráculo confere.
+3. **Arquivo de produção fora da lista do desenho:** `translate_program.cpp`, `AddNVNStorageBuffers`, grava o motivo
+   `GlobalWriteLeft` no descritor que marca escrito. Sem teste na nuvem (declarado).
+4. **Mutação sobrevivente retirada como equivalente:** `poisoned-buffer-proven-again`. O argumento está no relato; cabe ao
+   revisor aceitar a equivalência ou pedir o caso.
+5. **Harness mudou de natureza num ponto:** o `ir_suite.sh` passa a ligar `log_stub.cpp`, um logger que descarta. A regra
+   "caso que alcança código não ligado dá SIGSEGV" continua para o resto; `AGENTS.md` 6 foi ajustado neste commit.
+
+Também declarados no relato e a julgar no diff: as medidas são de antes do rebase (a diferença é só docs e `vibeden.ps1`);
+os testes estão todos no terceiro commit; a fiação de uma linha em `BindComputeStorageBuffer` e em
+`ComputePipeline::Configure` e a linha de log de `CreateComputePipeline` não têm harness; três itens do plano de testes
+não são alcançáveis como escritos (coeficiente 0 do ponteiro, ciclo sem `Phi`, fim fora de 32 bits).
 
 ### Pendências de localização
 
