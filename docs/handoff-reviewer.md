@@ -1,18 +1,18 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.28, sobre `84d3f30` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.31, sobre `e2992db` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: desenho 7.5-D2 · com planejador · volta: delta de 7.5-B4/B5/B6, parecer 7.5.28.
-- Próximo passo: fechar os contratos de submissão, Reset e snapshot vazio · quem: planejador · pronto quando: delta documentado.
+- Em curso: desenho 7.5-D2 · com planejador · volta: fechamento do passo 2 e decisão após medida do passo 1.
+- Próximo passo: fechar o passo 2 com decisão sobre D10/D11 · quem: planejador · pronto quando: fechamento registrado.
 - Depois, em ordem: lote Windows; demais itens conforme `handoff-planner.md`.
-- Bloqueio: 7.5-B4/B5/B6 no desenho; M5 e perf-report aprovados com deixas.
+- Bloqueio: nenhum no desenho: B4/B5/B6 fechados em 7.5.31; execução do passo 2 espera a medida do passo 1.
 ## 2. Leia antes de agir
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
-- `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; próximos ids 7.5-B4 e 7.5-D7.
+- `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; validação Windows conforme lote.
 - `history/mechanical-lot-2026-11-10.md` Lote.1 e M6.2: lote aprovado; M6-D1 com o planejador.
-- `gpu-contract-inventory.md` 7.5.28: bloqueantes do desenho; próximos ids 7.5-B7 e 7.5-D10.
+- `gpu-contract-inventory.md` 7.5.31: delta aprovado e deixas D10/D11; próximos ids 7.5-B7 e 7.5-D12.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto

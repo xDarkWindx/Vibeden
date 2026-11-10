@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1 em `desenho fechado`**: anel de 64 pacotes), 7.5.30 (delta do passo 2, com o revisor) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1 em `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (desenho do passo 2 `aprovado`, B4/B5/B6 fechados; com planejador para fechamento, execução condicionada à medida do passo 1) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1631,6 +1631,56 @@ para o Ocarina ficar jogável, o passo 2 espera a rodada de otimização).
   pressão, pelo mesmo caminho de hoje. **7.5-D9 incorporada:** casos com vários reports no mesmo endereço, um deles
   invalidado ou reescrito, e com timestamp; o diagnóstico `EDEN_QUERY_SEGMENT_VALUES=1` compara CPU e GPU em cada posição
   reportada.
+
+
+#### 7.5.31 Parecer do delta de 7.5-B4, B5 e B6 sobre `e2992db` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos neste desenho: nenhum. 7.5-B4, 7.5-B5 e 7.5-B6 fechados no desenho;
+a implementação e suas mutações ainda serão revisadas no diff.
+
+Escopo: somente o delta 7.5.30 e seus efeitos sobre 7.5.27. O passo 1 permanece fechado em 7.5.29; o passo 2 espera
+sua medida e o fechamento do planejador. Leitura na árvore `d4cc6a0`: o commit posterior ao solicitado trata do S13,
+sem alterar os caminhos examinados. Nenhuma mecânica nova incluída.
+
+- **7.5-B4 atendido (verificado por leitura):** o novo `HasUnsyncedQueries` inclui reports abertos antes de
+  `FenceManager::SignalFence` consultar `ShouldFlush`; `HasPendingSync` faz o presync selar esses reports no commit.
+  Em `query_cache.h`, `HasUncommittedFlushes` e a máscara `before` consultam o mesmo predicado. Assim, o pacote pode
+  nascer no commit sem aparecer como trabalho inesperado e sem viajar num fence stub. Pacotes já selados continuam
+  contados por `pending_flush`. Cauda sem report não provoca selo, inclusive quando outro streamer dispara o presync.
+  WFI e o consumidor condicional chamam `NotifyWFI`, portanto também tornam os reports disponíveis pelo caminho
+  existente; não precisam antecipar a publicação CPU. O teste e a mutação que retiram o report aberto da decisão
+  prévia são os critérios corretos para a implementação.
+- **7.5-B5 atendido (verificado por leitura):** selar antes do Reset conserva os spans e reports da época antiga no
+  pacote imutável; só a cauda sem report é descartada. `Ledger::Reset` troca a época, `Totals::Complete` zera ao trocar
+  a época do pacote e o redutor recebe `reset_epoch` quando ela muda. Isso representa R1=5 e R2=7 na sequência pedida,
+  sem exigir duas épocas num pacote. Os valores parciais de cada report ainda precisam ser produzidos por Complete,
+  como explicitado no item B6 do delta; preservar Totals significa preservar o acumulador entre pacotes, não deixar
+  sua API atual de um único resultado como a implementação final.
+- **7.5-B6 atendido (verificado por leitura):** as 257 posições separam entrada e resultados após cada slice.
+  `snapshot[0]` vale carry ou zero da época, `snapshot[k]` cobre k slices e a saída é `snapshot[count]`; o report vazio
+  não acessa elemento inexistente e o report depois do slice 256 cabe. Snapshot e download com 2056 bytes cobrem o
+  último `u64`, em offset 2048. O redutor precisa gravar a entrada também com count zero. CPU/GPU, carry não zero,
+  report repetido e limite de capacidade estão nos casos exigidos.
+- **7.5-D7/D9 incorporadas (verificado):** orçamento de 257 reports limita a lista mesmo sem draws; comparação por
+  posição reportada protege prefixos intermediários, e os casos de reescrita/invalidação/timestamp foram mantidos.
+- **[D] 7.5-D10:** o ponteiro de harness em 7.5.30 aponta `query-publication-harness/fence.sh`, que compila
+  `fence_manager_deferred.cpp` e `fence_shutdown.cpp`, não a simulação de presync/commit dos segmentos.
+  Evidência: os scripts atuais e `query-segments-harness/progress.cpp`. Alternativa: colocar os novos casos no
+  harness de progresso, executado por `query-segments-harness/run.sh`, usando decisões de produção para ambos os
+  predicados e o selo; conservar `fence.sh` como regressão adicional. O nome do script não substitui essa cobertura.
+- **[D] 7.5-D11:** o novo Drain no Reset merece caso de reentrada. (Verificado) `Drain` chama `SignalFence`, cujo
+  commit volta a `PresyncWrites`; com reports abertos, esse presync agora pode selar a própria cauda que Reset queria
+  selar. Alternativa: explicitar no fechamento o invariante que reserva capacidade para a cauda e reavaliar seu estado
+  após Drain, evitando selo duplicado ou tentativa de selar o anel cheio. Testar Reset junto ao limite, com reports
+  pendentes e publicação atrasada; não esperar segurando lock necessário ao fencing. Os chamadores diretos atuais
+  `RasterizerVulkan::ResetCounter` e `QueryCacheBase::CounterReset` não adquirem lock nesse caminho.
+- **Fora do diff:** nada novo. Não reabri o passo 1 nem os demais itens.
+
+**Rodou:** só leitura do delta, parecer anterior, predicados, Reset, redutor, consumidores e scripts dos harnesses;
+`git diff --check` documental. **Não rodou:** testes, mutações, build ou jogo, pois este delta é desenho e não há
+implementação nova a executar. Nenhum ganho de desempenho foi medido. A medida do passo 1 continua sendo condição
+para decidir a execução do passo 2; a aprovação não autoriza dispensar esse requisito.
+Próximos ids: 7.5-B7 e 7.5-D12.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
