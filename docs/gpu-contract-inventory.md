@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 (delta do desenho para B8, B9 e B10, com o revisor; B11 vira item aberto) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2134,6 +2134,48 @@ As duas sondas anteriores de B7/B8 estão em 7.5.36 e não constituem reproduç�
 - **Pare se:** a largura do report não estiver disponível em `WriteCounter` (o `has_timestamp` chega lá hoje); a
   barreira em `SyncValues` conflitar com as que `NotifyWFI` já grava em volta; o endereço do report puder mudar entre o
   registro e o selo.
+
+#### 7.5.41 Parecer do delta de 7.5-B8, B9 e B10 sobre `510d975` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos neste delta de desenho: nenhum.
+**7.5-B8/B9/B10 fechados no desenho**, pela regra de 7.5.40; a implementação ainda deve ser revista.
+Não aprova o diff do passo 2: B7 e a execução das correções continuam pendentes. B11 permanece preexistente
+independente, ordenado pelo planejador; sua correção não faz parte deste delta.
+
+A separação antes do registro resolve B8 sem depender da ordem das regiões dentro de um comando: regiões
+parcialmente sobrepostas ficam em pacotes diferentes; idênticas ficam sujeitas à supressão do report anterior,
+com a defesa por endereço e largura em `ReportsToSync`. O endereço chega a `WriteCounter` e não é alterado
+nesse caminho; `has_timestamp` também está disponível antes de criar a query. O selo consome a cauda inteira;
+a reavaliação após o dreno mantém a correção compatível com a reserva de lugar de B7 em 7.5.37.
+
+A barreira de memória transferência/escrita → transferência/escrita antes da cópia em `SyncValues` resolve a
+dependência que faltava em B9. O local é compartilhado pelos consumidores, cobrindo comandos de pacotes e streamers
+sucessivos, sem depender de render pass nem das barreiras externas de `NotifyWFI`. Estas não tornam a nova
+barreira conflitante por si: são escopos complementares. A revisão do diff deve conferir a gravação real.
+
+Para B10, 4 bytes sem timestamp e 8 com timestamp alinham o host à publicação de `CounterReport` e
+`SemiFlushQueryDirty`; o passo de 8 bytes do snapshot permanece correto. A comparação de intervalos usa a
+largura da escrita, permitindo dois reports curtos adjacentes sem selo desnecessário.
+
+- **[D] 7.5-D13:** no gravador falso proposto para B9, conferir também os estágios e máscaras de acesso de
+  origem/destino, além da posição da barreira. Uma barreira presente com escopo errado não prova a dependência.
+  Alternativa: mutar a remoção e também o escopo transferência/escrita; conferir que todos os comandos de cópia
+  emitidos pelo trecho real passam pela decisão testada, inclusive quando `SyncValues` agrupa vários destinos.
+- **Fora do diff:** nada novo. A ordenação de B11 como crítico preexistente deduzido está registrada em 7.5.40;
+  não se atribui a ele ocorrência em jogo. O alcance deste parecer é o delta B8/B9/B10, não uma nova auditoria.
+
+O mecanismo serve à correção de oclusão sem trocar o redutor nem criar outro dono para o resultado. Seu custo
+permanece hipótese: varredura dos intervalos da cauda, selos adicionais e barreira por cópia. O contador por
+cruzamento e a medida em três braços continuam necessários; aprovação do desenho não atesta orçamento.
+
+**Mecânica `3f4da35`:** já aprovada em S13.20, com S13b-D4 atendida. Não há mudança posterior nessa mecânica
+que exija repetir a revisão ou a análise de sintaxe registrada.
+
+**Rodou:** só leitura de 7.5.40, critérios de B8/B9/B10, entrada dos reports, selo/dreno, seleção e gravação das
+cópias no adaptador compartilhado; `git diff --check` nos documentos.
+**Não rodou:** nenhum teste, mutação, build, validação Vulkan ou jogo: delta de desenho sem implementação.
+As rodadas e sondas anteriores não foram repetidas. O codador verifica os casos e mutações pedidos em 7.5.40;
+o planejador decide D13 no fechamento, sem nova rodada de desenho por essa deixa.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
