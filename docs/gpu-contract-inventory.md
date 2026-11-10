@@ -1447,6 +1447,30 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
   - **Retirado de 7.9.8 e F3:** "a espera no lock do `OnCPUWrite` dobra (0,54 → 1,08 s/s)" como efeito do 7.9. O pai já tem
     0,90–1,05 s/s na cena estável; o `dd4242c` tem 0,5–1,35 s/s. Em valor absoluto não distingue os braços; por quadro são ~49 ms
     contra ~150 ms.
+- **F9 (medido, segunda captura do usuário, 2026-11-09 20:53–20:57; `dd4242c`, perfil `play`, sem stats; ~33 mil amostras; oito
+  capturas de tela com lista de funções por thread e vistas de chamadores).** Repete F6 dentro de 1 ponto e fecha as atribuições:
+  - **Thread de trás (28,8% do processo, 9515 amostras):** `ForEachModifiedRange` 27,2% inclusivo (corpo por palavra 22,3%, 18,6% de
+    CPU própria; `CollectChangedRanges` 3,6%); `UsageTracker::Track` 15,5%, chamado por `Buffer::MarkUsage`. **O `memset_repstos`
+    (13,7%) vem inteiro do `Track`** (1302 de 1302 na vista de chamadores): a hipótese de F6 está confirmada. As duas estruturas de D1
+    somam **42,6%**. Cadeia: `Maxwell3D::CallMethod` 84,7% → `PrepareDraw` 75,7% → `GraphicsPipeline::ConfigureImpl` 58,6% →
+    `BufferCache` 43,5%. O custo está nos **draws gráficos**; o compute inteiro (`KeplerCompute::CallMethod`) tem 9,5%.
+  - **`GpuToCpuAddress` (2,1%) atribuído:** chamado por `DeviceContiguousSize` (61 de 200), pelo cache de buffers (49 + 17),
+    `BindGraphicsUniformBuffer` (26) e `GetPointer` (22). É tradução por binding, espalhada; não é um problema próprio.
+  - **Outros dois custos que crescem com a faixa, fora de D1 (hipótese pela natureza da função, sem medida por tamanho):**
+    `DeviceContiguousSize` 2,3% (o passeio por binding de `NativeStorageBinding`) e `BufferCache::IsRegionGpuModified` 2,1%.
+    Somados a D1, ~47% da trás. Ficam para depois de D1: se sobrarem no perfil, entram como item 3 de D1.
+  - **Segunda thread (13,5%, 4457 amostras; uma thread do jogo):** `Write32` 23,3% → `HandleRasterizerWrite` 22,1% → lambda 14,3%,
+    com `CollectOne` 5,5% e `RtlpAcquireSRWLockExclusiveContended` 5,8% (`RtlBackoff` 3,8%). **Um quinto da CPU dessa thread é o
+    caminho segurado, sem stats.** É o custo de W nas threads do jogo, medido.
+  - **`RtlBackoff`: 814 amostras no processo (2,5%), todas vindas de `RtlpAcquireSRWLockExclusiveContended`**; só 167 estão na
+    segunda thread, o resto se espalha pelas outras threads do jogo. É disputa de um lock exclusivo (o `std::mutex` do MSVC é SRW).
+    Qual mutex: a captura não sobe mais um nível; a hipótese continua sendo o do cache de buffers no `OnCPUWrite` (F3).
+  - **Memória:** `vibeden.exe` com 5.436 MB no Gerenciador de Tarefas, nessa partida. Sem o número do pai e sem a memória dedicada
+    de GPU, ainda não é comparação.
+  - **Teto de D1 refeito (hipótese; substitui a conta em µs feita com números de stats ligado):** tirando os 42,6%, o tempo de CPU
+    da trás por quadro cai a 0,57; com a trás como limite, os ~11 FPS sem stats (F8) iriam a **no máximo ~19 FPS**, contra 20–21,5
+    do pai. O teto real é menor, porque o pai também gasta algo nessas duas estruturas. D1 recupera a maior parte; a diferença
+    até o aceite (5%) fica com W e com os dois custos acima.
 
 **Conclusão que orienta o desenho.** São dois problemas com remédios diferentes:
 - **R, leitura:** o alcance largo é correto e não precisa encolher. O custo vem de três estruturas que cobram pelo tamanho da faixa.
@@ -1506,7 +1530,7 @@ Studio do usuário, sem stats: as mesmas funções no topo (`ForEachModifiedRang
 `EDEN_BACK_THREAD_STATS=1`: (a) sem chave; (b) leitura a 8 MiB; (c) escrita a 8 MiB. (a) contra (b) mede o que sobrou de R depois de D1;
 (a) contra (c) mede W, com as seguradas/s de cada braço. Um perfil do Visual Studio **sem** `EDEN_BACK_THREAD_STATS` fecha F3.
 Acrescentar ao relatório a contagem de bindings nativos escritos e lidos, separados (fecha a hipótese de F1).
-**Do perfil (F6, F7), sem build novo:** a mesma captura aberta em "Abrir detalhes", vista de chamadores, para `memset_repstos`,
+**Do perfil (F6, F7), sem build novo (feito em F9, menos o nome do mutex e a memória do pai):** a mesma captura aberta em "Abrir detalhes", vista de chamadores, para `memset_repstos`,
 `GpuToCpuAddress` e `RtlBackoff`, e a lista de funções da thread do jogo mais ocupada. Fecha as três atribuições que hoje são hipótese
 (o `memset` é o `Track`; de onde vem o `GpuToCpuAddress`; qual lock gira no `RtlBackoff`). A captura de F6/F7 é de uma partida sem
 stats: os números dela não se comparam com as porcentagens dos relatórios de `EDEN_BACK_THREAD_STATS`.
