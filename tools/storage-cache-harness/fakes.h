@@ -4,10 +4,12 @@ struct BufferId {
     explicit operator bool() const { return index != 0; }
 };
 struct BufferCopy { size_t src_offset, dst_offset, size; };
+inline std::vector<char> call_order;   ///< S = SynchronizeBuffer, U = MarkUsage, M = MarkWrittenBuffer
 struct Buffer : VideoCommon::BufferBase {
     VideoCommon::UsageTracker tracker;
     Buffer(DAddr addr, u64 size) : BufferBase(addr,size), tracker(size) {}
-    void MarkUsage(u64 offset, u64 size) { tracker.Track(offset,size); }
+    std::vector<std::pair<u64,u64>> usages;   ///< Every MarkUsage, in call order (inventory 7.9.28)
+    void MarkUsage(u64 offset, u64 size) { call_order.push_back('U'); usages.emplace_back(offset,size); tracker.Track(offset,size); }
 };
 struct Runtime {
     int allocations=0, clears=0;
@@ -95,8 +97,15 @@ public:
     // Inventory 7.9.25: SynchronizeStorageBinding is the real method; the synchronizations it asks for are recorded.
     u64 frame_tick=0;
     std::vector<std::pair<DAddr,u32>> synchronized;
-    bool SynchronizeBuffer(Buffer&,DAddr addr,u32 size) { synchronized.emplace_back(addr,size); return true; }
-    VideoCommon::NativeStorageUse SynchronizeStorageBinding(Buffer&,const Binding&);
+    bool SynchronizeBuffer(Buffer&,DAddr addr,u32 size) { call_order.push_back('S'); synchronized.emplace_back(addr,size); return true; }
+    // Inventory 7.9.28: the use and the write mark are part of the real method; both fakes only record, in one order.
+    struct Written { BufferId id; DAddr addr; u32 size; bool needs_sync; };
+    std::vector<Written> written;
+    void MarkWrittenBuffer(BufferId id,DAddr addr,u32 size,bool needs_sync=false) {
+        call_order.push_back('M');
+        written.push_back({id,addr,size,needs_sync});
+    }
+    VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(Buffer&,const Binding&,bool is_written,bool needs_sync);
     void TouchBuffer(Buffer&,BufferId) {}
     void DeleteBuffer(BufferId id,bool) { slot_buffers.values[id.index].reset(); }
 };

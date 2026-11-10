@@ -31,7 +31,7 @@ def generate(root=ROOT):
     for anchor in ['typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps',
                    'void BufferCache<P>::JoinOverlap', 'BufferId BufferCache<P>::CreateBuffer',
                    'void BufferCache<P>::PopAsyncBuffers', 'Binding BufferCache<P>::NativeStorageBinding',
-                   'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeStorageBinding']:
+                   'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding']:
         result.append('template<class P>\n' + block(cache, anchor))
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
     # The whole report block, including counter exchange and real format arguments.

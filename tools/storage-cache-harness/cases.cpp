@@ -306,24 +306,24 @@ TEST_CASE("Storage binding synchronizes its window now and the rest once per fra
     using Range=std::pair<DAddr,u32>;
     // First use in a frame: the window, then the rest.
     cache.frame_tick=3;
-    auto use=cache.SynchronizeStorageBinding(buffer,binding(base,16*MiB,8*MiB));
+    auto use=cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB},{base+8*MiB,8*MiB}});
     REQUIRE(use.used==16*MiB);
     REQUIRE(BS::shared.native_ssbo_far_syncs==on);
     // Same frame: only the window; the rest is not asked for again and the counter does not move.
     cache.synchronized.clear();
-    cache.SynchronizeStorageBinding(buffer,binding(base,16*MiB,8*MiB));
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB}});
     REQUIRE(BS::shared.native_ssbo_far_syncs==on);
     // Next frame: the rest again.
     cache.synchronized.clear();
     cache.frame_tick=4;
-    cache.SynchronizeStorageBinding(buffer,binding(base,16*MiB,8*MiB));
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base,8*MiB},{base+8*MiB,8*MiB}});
     REQUIRE(BS::shared.native_ssbo_far_syncs==2*on);
     // A second binding of the same buffer with a crossing rest pays only for what extends the record: [12, 20) MiB.
     cache.synchronized.clear();
-    cache.SynchronizeStorageBinding(buffer,binding(base+4*MiB,16*MiB,8*MiB));
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base+4*MiB,16*MiB,8*MiB),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base+4*MiB,8*MiB},{base+12*MiB,8*MiB}});
     // A binding in another buffer has its own record and synchronizes in the same frame.
     const BufferId other_id=cache.slot_buffers.insert(cache.runtime,base+(u64{1}<<30),u64{64}<<20,false);
@@ -331,13 +331,54 @@ TEST_CASE("Storage binding synchronizes its window now and the rest once per fra
     cache.synchronized.clear();
     auto other_binding=binding(base+(u64{1}<<30),16*MiB,8*MiB);
     other_binding.buffer_id=other_id;
-    cache.SynchronizeStorageBinding(other,other_binding);
+    cache.SynchronizeAndMarkStorageBinding(other,other_binding,false,false);
     REQUIRE(cache.synchronized.size()==2);
     // No window: the whole size now, no rest, no claim.
     cache.synchronized.clear();
     BS::shared.native_ssbo_far_syncs=0;
-    use=cache.SynchronizeStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,0));
+    use=cache.SynchronizeAndMarkStorageBinding(other,binding(base+(u64{1}<<30),16*MiB,0),false,false);
     REQUIRE(cache.synchronized==std::vector<Range>{{base+(u64{1}<<30),16*MiB}});
     REQUIRE(use.sync_rest_size==0);
     REQUIRE(BS::shared.native_ssbo_far_syncs==0);
+}
+
+TEST_CASE("Storage binding records its use and its write mark after the synchronization", "[storage-cache]") {
+    // Inventory 7.9.28 (7.9-B4): MarkUsage and MarkWrittenBuffer are part of the real method that both BindHost*StorageBuffers
+    // call; the fakes only record. What this cannot see: that each BindHost* calls it with the right needs_sync literal.
+    constexpr u32 MiB=1U<<20;
+    BufferCache<int> cache;
+    const DAddr base=0x100000000ULL;
+    const BufferId id=cache.slot_buffers.insert(cache.runtime,base,u64{64}<<20,false);
+    Buffer& buffer=cache.slot_buffers[id];
+    const auto binding=[&](DAddr addr,u32 size,u32 mark) {
+        Binding b; b.device_addr=addr; b.size=size; b.buffer_id=id; b.mark_size=mark; b.sync_size=8*MiB; return b;
+    };
+    const auto reset=[&] { buffer.usages.clear(); cache.written.clear(); cache.synchronized.clear(); call_order.clear(); ++cache.frame_tick; };
+    // A new frame per sub-case, so that each one asks for its far synchronization again.
+    // Written, mark smaller than the bound size: the mark is the window, the use is all the binding binds.
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base+4*MiB,16*MiB,2*MiB),true,false);
+    REQUIRE(buffer.usages==std::vector<std::pair<u64,u64>>{{4*MiB,16*MiB}});
+    REQUIRE(cache.written.size()==1);
+    REQUIRE(cache.written[0].id.index==id.index);
+    REQUIRE(cache.written[0].addr==base+4*MiB);
+    REQUIRE(cache.written[0].size==2*MiB);
+    REQUIRE_FALSE(cache.written[0].needs_sync);
+    REQUIRE(call_order==std::vector<char>{'S','S','U','M'});
+    // Not written: the use is recorded and nothing is marked.
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,2*MiB),false,true);
+    REQUIRE(buffer.usages==std::vector<std::pair<u64,u64>>{{0,16*MiB}});
+    REQUIRE(cache.written.empty());
+    REQUIRE(call_order==std::vector<char>{'S','S','U'});
+    // needs_sync is handed over as given (compute passes true).
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,2*MiB),true,true);
+    REQUIRE(cache.written.size()==1);
+    REQUIRE(cache.written[0].needs_sync);
+    // No mark window: the whole size is marked.
+    reset();
+    cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,0),true,false);
+    REQUIRE(cache.written.size()==1);
+    REQUIRE(cache.written[0].size==16*MiB);
 }

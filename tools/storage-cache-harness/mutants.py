@@ -64,6 +64,11 @@ GROUPS=[
    'sync-window-is-bound-size': ('SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);', 'SynchronizeBuffer(buffer, binding.device_addr, binding.size);'),
    'sync-record-shared-by-all-buffers': ('        buffer.far_sync);', '        []() -> VideoCommon::FarSyncRecord& { static VideoCommon::FarSyncRecord shared_record; return shared_record; }());'),
    'sync-far-counter-dropped': ('VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);', '(void)0;'),
+   # Inventory 7.9.28: the use and the write mark inside the method.
+   'mark-is-bound-size': ('MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync);', 'MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.used, needs_sync);'),
+   'usage-is-mark': ('buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used);', 'buffer.MarkUsage(buffer.Offset(binding.device_addr), use.mark);'),
+   'mark-without-is-written': ('    if (is_written) {\n        // A native binding marks', '    if (true) {\n        // A native binding marks'),
+   'needs-sync-fixed': ('use.mark, needs_sync);', 'use.mark, false);'),
    'sync-returns-no-plan': ('    return use;\n}', '    return {};\n}'),
  }),
 ]
