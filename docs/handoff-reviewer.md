@@ -1,15 +1,15 @@
 # Handoff: revisor
-Atualizado: 2026-11-10 · `dev` no commit do parecer 7.9.21, sobre `a7dc763` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do parecer 7.9.24, sobre `71183a9` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: 7.9 · com planejador · volta: delta de 7.9-B4 (teste da costura janela → marcar/sincronizar), parecer 7.9.21.
-- Próximo passo: pedido ao codador para 7.9-B4 · quem: planejador · pronto quando: o delta chega ao revisor com casos e mutações do que 7.9-B4 pede. 7.5 aprovado, com o usuário (7.5.25).
+- Em curso: 7.9, alcance escrito provado · com planejador · volta: delta de 7.9-B5, parecer 7.9.24; mecanismo aceito, plano de testes bloqueado.
+- Próximo passo: fechar o teste QMD → resolução → Binding de 7.9-B5 · quem: planejador · pronto quando: o delta especifica o adaptador real e as mutações do parecer 7.9.24.
 - Depois, em ordem: `2a836bf` e as duas reorganizações de docs de 2026-11-09; segunda passada da auditoria, se pedida.
-- Bloqueio: 7.9-B4 bloqueia o `main` (não a rodada do Windows); nenhum [B] do 7.5 aberto.
+- Bloqueio: 7.9-B5 impede fechar o desenho novo; 7.9-B4 impede o `main`, não a rodada do Windows; 7.5 sem [B] aberto.
 
 ## 2. Leia antes de agir
 - `gpu-contract-inventory.md` 7.5.25: delta de 7.5-B2 e 7.5-B3 aprovado, três desvios aceitos; próximos ids 7.5-B4 e 7.5-D7.
-- `gpu-contract-inventory.md` 7.9.21: parecer das janelas; o que fecha 7.9-B4; 7.9-D8 a D13 com o planejador; respostas às perguntas 1 a 4.
+- `gpu-contract-inventory.md` 7.9.24: o que fecha 7.9-B5, D14 a D17; rascunho 7.9.23, contexto 7.9.22; 7.9-B4 segue em 7.9.21, D8 a D13 decididas em 7.9.22.
 - `ocarina-plan.md` O0.19.4: O5 aprovado; O5-D7 a O5-D9 com o planejador.
 - `history/audit-2026-11-10.md`: alcance da auditoria e pontos para o planejador.
 
@@ -17,7 +17,7 @@ Atualizado: 2026-11-10 · `dev` no commit do parecer 7.9.21, sobre `a7dc763` · 
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
 - Para usuário: 7.5 aprovado · `12089f7` · espera: rodada de `handoff-planner.md` 3; parecer em `gpu-contract-inventory.md` 7.5.25.
-- Para planejador: 7.9-B4 · `9f770a6` · espera: pedido ao codador; volta ao revisor como delta. 7.9-D8 a D13 e o achado de fora do diff (`BindComputeStorageBuffer` com cbuf desabilitado) não voltam.
+- Para planejador: 7.9-B5 · `b951a00` · espera: delta do desenho; D14 a D17 no fechamento, sem volta; próximos ids B6 e D18. 7.9-B4 espera delta do código, fonte 7.9.21.
 - Para planejador: O5-D7 a O5-D9 · `09ad43f` · espera: decisão no fechamento, sem volta ao revisor.
 - Para planejador: 7.9-D5 e 7.9-D7; 7.5-D2 e dois submits por fence real · espera: decisões e medidas; fontes em `gpu-contract-inventory.md` 7.5.22 a 7.5.25 e 7.9.13.
 ## 5. Decisões vigentes

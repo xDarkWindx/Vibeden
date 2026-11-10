@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 (a ligação janela → marcar/sincronizar não tem teste), parecer 7.9.21; o [B] não impede a rodada do Windows (o A/B), impede o `main`; a exceção de `AGENTS.md` 4.1 e as deixas D8 a D13 estão fechadas em 7.9.22; próximo degrau, `em desenho` com o revisor: alcance escrito provado, rascunho 7.9.23 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21, 7.9.22, 7.9.23 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 (janelas, parecer 7.9.21) impede o `main`, não a rodada do Windows; 7.9-B5 bloqueia o desenho do alcance escrito provado (7.9.24), com o planejador; mecanismo de 7.9.23 aceito, falta fechar o teste da resolução com o QMD real; exceção e deixas D8 a D13 em 7.9.22 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21, 7.9.22, 7.9.23, 7.9.24 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -2849,6 +2849,92 @@ conjuntos `unbounded_writes`/`untracked_writes`: o que entra é a prova, escrita
 - **Pare se:** o alinhamento usado em `StorageOffset` (`host_info.min_ssbo_alignment`) e o de `NativeStorageBinding`
   puderem divergir (o prefixo da marca deixaria de ser o do shader); `storage_buffers_descriptors` for serializado em
   disco; a prova pedir mudar o IR ou o `Track`; a resolução pedir estado guardado entre dispatches.
+
+#### 7.9.24 Parecer do desenho sobre `b951a00` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto nesta peça: **7.9-B5**. 7.9-B4 continua aberto, independente, no parecer 7.9.21.
+Peça nova: rascunho 7.9.23, alcance escrito provado, classe contrato; sem diff de implementação. Leitura sobre `b951a00`,
+trazido pelo `dev` (os dois commits posteriores até `71183a9` só tocam o lote mecânico e o runner do S10).
+
+**Mecanismo aceito (verificado por leitura do desenho e dos consumidores atuais):**
+
+- **Arquitetura:** cabe no contrato de memória de `architecture-plan.md` 0 e 2.2: o tradutor produz metadado conservador,
+  e o cache o consome na thread dona com o estado do dispatch; não há regra por jogo, estado aprendido nem nova estrutura
+  de coerência. A prova pode substituir a janela só no lado escrito e nos bindings que conseguir provar; a exceção de
+  7.9.22 continua no restante. Não é preciso trazer as operações inexatas da referência para esse primeiro passo.
+- **Solidez da forma afim:** `global_memory_to_storage_buffer_pass.cpp`, `StorageOffset`, subtrai a palavra baixa do
+  ponteiro alinhado em aritmética U32. Com coeficiente do ponteiro exatamente um, constante final não negativa e passos
+  não negativos, o offset emitido é `(prefixo + c + Σ passo·id) mod 2^32`; o valor matemático não negativo é um limite
+  superior. Somar a largura do store e limitar ao tamanho ligado cobre as gravações que o binding representa, mesmo
+  quando a soma modular dá a volta. Não exige que toda a expressão do endereço de 64 bits seja provada: a análise precisa
+  corresponder ao offset que `Replace` de fato emite. `Merge` por máximo de cada componente é conservador, sem prometer
+  o menor limite possível para stores com máximos diferentes. A aritmética do analisador e do `Resolve` precisa ser
+  verificada antes das operações para que o próprio cálculo não estoure (D15).
+- **Escrita sem substituir:** `spirv_emit_context.cpp`, `EmitContext::DefineGlobalMemoryFunctions` (ramo
+  `native_global_bounds`), escolhe a base mais próxima abaixo do endereço entre todos os descritores. Invalidar todas as
+  provas se qualquer escrita global ficar fora de `to_replace` é a condição conservadora certa; só invalidar os
+  candidatos daquela instrução não basta. `GlobalMemoryToStorageBufferPass` deve contabilizar também a saída de
+  `CollectStorageBuffers` por falha em `TrackLowAddress`, além da falha de `Track` e dos vários candidatos.
+- **Cache e persistência:** `vk_pipeline_cache.cpp`, `PipelineCache::LoadDiskResources`/`CreateComputePipeline`, recarrega
+  o ambiente e chama `TranslateProgram`, passando `program.info` ao `ComputePipeline`; não recarrega um vetor serializado
+  de `StorageBufferDescriptor`. Manter `CACHE_VERSION` é compatível com esse caminho. `vk_pipeline_cache.cpp`, construção
+  de `host_info`, e `vk_buffer_cache.cpp`, `BufferCacheRuntime::GetStorageBufferAlignment`, usam o alinhamento do mesmo
+  `Device`: não encontrei a divergência que acionaria o primeiro "Pare se". A resolução tem lugar no binder que roda a
+  cada `ComputePipeline::Configure`, não num valor calculado só ao traduzir ou criar pipeline.
+
+**Achados:**
+
+- **[B] 7.9-B5: o plano de testes não protege a seleção do QMD e do modo indireto usada na resolução.** Evidência
+  (verificado por leitura): 7.9.23 testa `Resolve` com arrays já montados e `NativeStorageBinding` com alcance já resolvido,
+  mas introduz entre eles uma decisão nova em `buffer_cache.h`, `BufferCache<P>::BindComputeStorageBuffer`: montar o bloco,
+  escolher a grade e omiti-la com `kepler_compute->GetIndirectComputeAddress()`. `tools/storage-cache-harness/extract.py`,
+  `generate`, extrai hoje `NativeStorageBinding`, não esse binder; o plano não acrescenta caso dessa montagem. A mutação
+  "indireto resolvido como grade 1" dentro de `Resolve` não testa um chamador que lhe passe uma grade fictícia de 1.
+  Contraexemplo deduzido, não executado: um store U32 em `p + 4 * WorkgroupId.x` resolve 4 bytes com grade 1; um indireto
+  que execute dois grupos grava até o byte 8, e deveria resultar desconhecido na CPU. O helper pode estar correto e todos
+  os casos previstos passarem se o chamador usar `{1,1,1}` para indiretos. Com `local_stride.x = 4`, passar bloco 1 onde o
+  QMD tem bloco 2 dá a mesma subestimação mesmo em dispatch direto. É falha potencial de coerência, não só de cobertura
+  estatística; o caminho novo não pode depender apenas de arrays que o teste monta por conta própria (`AGENTS.md` 5.3).
+  **Fecha quando:** o fechamento põe no harness o adaptador de produção que lê as dimensões e o estado de indireto e leva
+  a resolução até o `Binding` (por exemplo, extraindo `BindComputeStorageBuffer` com engine/runtime falsos), sem redeclarar
+  a decisão no substituto. Casos: mesmo programa e ponteiro em dois dispatches com blocos/grades diferentes; indireto com
+  passo de grupo (desconhecido, cai na janela) e indireto sem esse passo (prova local válida); direto conhecido maior que
+  a janela. Mutações no adaptador real: ignorar o indireto/passar grade 1 e usar dimensões fixas no lugar das do dispatch,
+  cada uma derruba caso por asserção, controle 0. Pode compartilhar a extração com 7.9-B4; não precisa de outro harness.
+  Este [B] é do desenho novo, não reabre o mecanismo aceito nem a entrega das janelas.
+- **[D] 7.9-D14: a origem arquivada não está autenticada pelo SHA declarado.** `reference/README.md` registra que os
+  arquivos foram baixados pelo branch e não conferidos por hash. O texto é útil para estudar a ideia, mas não prova que
+  `StoreExtentAnalysis` seja o conteúdo de `d2eaae4`/PR #816. Alternativa: antes do porte, conferir os arquivos com a origem
+  fixada pelo SHA completo e registrar a conferência; enquanto isso, citar como snapshot não verificado. A prova própria
+  é revisada por seus requisitos, não pela autoridade do fork.
+- **[D] 7.9-D15: reforçar as bordas aritméticas e a composição no oráculo.** `StorageOffset` usa módulo 2^32, e o rascunho
+  só explicita força bruta em blocos/grades pequenos. Alternativa: além desses casos, variar a palavra baixa do ponteiro
+  perto de `UINT32_MAX`, o prefixo de alinhamento, somas/produtos perto dos limites, deslocamentos 0/31 e inválidos,
+  subtrações com intermediário negativo e fim final válido, e coeficiente do ponteiro diferente de um. Comparar com o
+  offset U32 efetivo mais a largura, não só com a fórmula matemática usada para montar o IR. Cobrir também `JoinStorageInfo`
+  com lido+escrito nos dois sentidos, escrito+escrito e desconhecido: o plano nomeia o `Merge` puro, mas o join precisa
+  preservar o envenenamento e não deixar um descritor só lido apagar a prova do escrito. São pontos de atenção da
+  implementação; não identifiquei contraexemplo à regra afim exata proposta.
+- **[D] 7.9-D16: explicitar a compatibilidade do chamador OpenGL.** `gl_compute_pipeline.cpp`,
+  `ComputePipeline::Configure`, chama a mesma API de quatro argumentos de `BufferCache<P>::BindComputeStorageBuffer`.
+  O rascunho só cita a passagem de `write_extent` pelo Vulkan. Alternativa: declarar que OpenGL continua sem prova por
+  argumento opcional desconhecido, ou propagar também ali; a primeira forma preserva o escopo e o comportamento atual.
+  Conferir o chamador ao mudar a assinatura compartilhada.
+- **[D] 7.9-D17: o diagnóstico precisa permitir localizar o programa quente que não teve prova.** O item 5 promete uma
+  linha limitada por programa; sem hash e identificação do descritor, um motivo como `Phi` não permite ligar o resultado
+  ao dump do FE nem decidir o segundo passo. Alternativa: incluir identidade estável do programa e `(cbuf_index,
+  cbuf_offset)`, distinguir falha estática de resolução desconhecida por indireto/estouro, e manter os totais de bindings
+  sob BackStats mesmo quando o limitador suprimir a linha. Hipótese: os primeiros programas traduzidos podem consumir o
+  limite antes dos dispatches quentes; a rodada deve continuar interpretável nesse caso.
+- **Fora do diff:** nada novo. O binding antigo com cbuf desabilitado de 7.9.21 permanece com o planejador; não foi
+  reclassificado nesta revisão. Nenhuma proposta de código de produção foi aplicada.
+
+**Rodou:** só leitura do rascunho, contexto, referência e consumidores reais; conferência dos caminhos de tradução,
+cache em disco, alinhamento, resolução e marca; `git diff --check` dos documentos. Contraexemplos acima são deduções,
+não medições nem execuções de mutantes.
+**Não rodou:** harnesses, mutações, sanitizers, `msvc-check`, build MSVC, jogo e A/B: é desenho sem implementação;
+nenhum teste anterior foi repetido. A implementação deverá executar a validação de 7.9.23 com o acréscimo de 7.9-B5.
+Próximos ids: 7.9-B6 e 7.9-D18.
 
 ### Pendências de localização
 
