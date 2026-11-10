@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); primeira rodada lida em 7.9.14 (R resolvido, FPS igual, sobra W); falta o braço `ssbo-w8` e a análise do planejador | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); rodadas lidas em 7.9.14 e 7.9.15 (W confirmado pelo braço de escrita a 8 MiB: ~11,9 para ~17,8 FPS; sobra ~11% sem dono); falta a análise do planejador e abrir a E2 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14, 7.9.15 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1860,6 +1860,36 @@ cinco capturas do perfil do Visual Studio do `dev` **sem** stats. Tudo **medido,
 
 **Para a tabela de decisão de 7.9.11:** o `dev` está fora do aceite. Falta o braço `ssbo-w8`, que é o que confirma W e abre a E2;
 com os números acima, o `ssbo-r8` deixou de ser necessário para decidir (o lado lido já custa menos que no pai).
+
+#### 7.9.15 Leitura do revisor: braço de escrita a 8 MiB (2026-11-10; `eden_log.txt` e `frametimes_2026-11-09-22-24_..._s1.csv`, enviados soltos)
+
+Nota para o planejador, continuação de 7.9.14. Uma partida do `dev` `c41d8ef` com `EDEN_BACK_THREAD_STATS=1` e
+`EDEN_NATIVE_SSBO_WRITE_CAP_MIB=8` (confirmado no log: `[NativeStorage] experiment ceilings: read 0 MiB, written 8 MiB` e
+`[Policy] observed`), FE na praça. Relatório de 54,4 s; FPS do CSV em janelas de 5 s. **Medido, uma partida.**
+
+| Por quadro | Pai (7.9.14) | `dev` base (7.9.14) | `dev` escrita a 8 MiB |
+| --- | --- | --- | --- |
+| FPS | 19,4–20,1 | 11,6–11,9 | 17,1–18,0 |
+| draws/s; `busy` da trás | 74,4 mil; 82,8% | 44,3 mil; 68,8% | 67,2 mil; 91,2% |
+| peças seguradas | 48,9 mil | 491 mil | 49,3 mil |
+| `busy` da trás por draw | 11,1 µs | 15,5 µs | 13,6 µs |
+| `lock wait` da trás por draw | 0,46 µs | 2,5 µs | 2,4 µs |
+| `stage buffers` por draw | 0,91 µs | 0,72 µs | 0,91 µs |
+| `clear` | 0,15 ms | 5,0 ms | 1,8 ms |
+| `compute` por dispatch | 10,0 µs | 16,7 µs | 17,5 µs |
+| `written` (escritas não seguradas pelo caminho lento) | 608 | 97 | 1.055 |
+
+- **W confirmado (medido):** com a escrita cortada a 8 MiB as peças seguradas voltam ao nível do pai e o FPS sobe de ~11,9 para
+  ~17,8. Pela tabela de 7.9.11 isso abre a E2. O alcance escrito responde por ~6 dos ~8 FPS perdidos.
+- **Sobra ~11% (17,8 contra ~20), e a trás voltou a ser o limite** (91% ocupada, 13,6 µs por draw contra 11,1). O excesso por
+  draw é quase todo `lock wait` (+1,9 µs): a trás esperando o lock dos caches. Somam-se `clear` e `compute` por dispatch, que
+  não voltaram ao nível do pai.
+- **De quem é a sobra: não dá para dizer com estes braços.** O pai é anterior ao lote inteiro. Candidatos, todos hipótese: o lado
+  lido do 7.9 (`written` por quadro subiu 73% sobre o pai, o que reabre em parte o item 1 de 7.9-D6, que eu tinha retirado só
+  com o braço base); o 7.5 (`clear`); o S11 (`compute`).
+- **Braço que separa, sem build novo:** as **duas** chaves a 8 (`EDEN_NATIVE_SSBO_READ_CAP_MIB=8` e `..._WRITE_CAP_MIB=8`). O
+  `dev` passa a cortar o binding como o pai fazia: se igualar o pai, a sobra é do lado lido do 7.9; se continuar ~11% abaixo, é
+  do resto do lote e o 7.9 sai da lista.
 
 ### Pendências de localização
 

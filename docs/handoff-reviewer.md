@@ -16,7 +16,7 @@ Nenhuma entrega nova de código nesta revisão; lote Windows em `handoff-planner
 ## 4. Passagens em aberto
 - Para planejador: 7.5-B2 (tardio) · `c41d8ef` · espera: delta de desenho e pedido ao codador.
 - Para planejador: 7.9-D5, 7.9-D7 e 7.5-D1 · `c41d8ef` · espera: decisão no fechamento, sem volta ao revisor.
-- Para planejador: leitura da rodada `vibeden-logs-20261109-221626` em `gpu-contract-inventory.md` 7.9.14 · espera: análise, linha do registro e o braço `ssbo-w8`.
+- Para planejador: leituras das rodadas em `gpu-contract-inventory.md` 7.9.14 e 7.9.15 · espera: análise, linhas do registro, abrir a E2 e o braço com as duas chaves a 8.
 
 ## 5. Decisões vigentes
 | Decisão | O que a derrubaria | Fonte |
@@ -33,7 +33,7 @@ S10-D e S11-D com o planejador (`handoff-planner.md` 6); áreas não auditadas (
 ## 7. Retirado
 | Conclusão | Por que caiu |
 | --- | --- |
-| 7.9-D6, item 1 (rearme do rastreio como custo do lado lido) | `written` caiu de 12.155/s para 1.152/s no `dev` (7.9.14) |
+| 7.9-D6, item 1 (rearme do rastreio), retirado só para o braço base | lá `written` caiu (7.9.14); com a escrita a 8 MiB sobe 73% por quadro e volta a ser candidato (7.9.15) |
 | "Drain cria fence regular antes de esperar published" e "não identifiquei ciclo novo" (7.5.18) | só valem com o pacote em `pending_flush` antes do `SignalFence`; a cauda é selada dentro do commit (7.5.19) |
 
 ## 8. Armadilhas desta tarefa
