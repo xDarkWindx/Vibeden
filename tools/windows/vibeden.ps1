@@ -32,7 +32,7 @@
     .\vibeden.ps1 all
     .\vibeden.ps1 build -Tree Pai
     .\vibeden.ps1 pai -Commit 9657d6d
-    .\vibeden.ps1 run -Profile grain4
+    .\vibeden.ps1 run -Profile legacy64
     .\vibeden.ps1 run -Profile base -Tree Pai
     .\vibeden.ps1 logs -Pack
     .\vibeden.ps1 tests
@@ -110,6 +110,34 @@ function Get-GitInfo($dir) {
     $dirty = (& git -C $dir status --porcelain --untracked-files=no 2>$null)
     $info.Dirty = [bool]$dirty
     return $info
+}
+
+function Get-ProfileNames($cfg) {
+    return @($cfg.Profiles.Keys | Sort-Object)
+}
+
+# The EDEN_* names the emulator's source reads in a tree (the tests' own variables are left out), to catch a
+# mistyped or removed variable in a profile: the emulator would ignore it in silence. $null when it cannot tell.
+function Get-KnownVariables($dir) {
+    if (-not $dir -or -not (Test-Path $dir)) { return $null }
+    # Windows PowerShell turns a redirected stderr line of a native command into an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    # The quoted names are picked here, not by git: Windows PowerShell drops a double quote inside a native argument.
+    $lines = @(& git -C $dir grep -h -E 'EDEN_[A-Z0-9_]+' -- src ':(exclude)src/tests' 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $names = @($lines | ForEach-Object { [regex]::Matches("$_", '"(EDEN_[A-Z0-9_]+)"') } |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    if ($names.Count -eq 0) { return $null }
+    return $names
+}
+
+# The 'Commit:' value of a deployed executable's BUILD-INFO, or $null.
+function Get-DeployedCommit($cfg, $tree) {
+    $infoFile = Join-Path $cfg.Install "BUILD-INFO-$(Get-DeployedName $cfg $tree).txt"
+    if (-not (Test-Path $infoFile)) { return $null }
+    $line = Get-Content $infoFile | Where-Object { $_ -like 'Commit:*' } | Select-Object -First 1
+    if (-not $line) { return $null }
+    return ($line -replace '^Commit:\s*', '')
 }
 
 # ---------------------------------------------------------------------------------------------- build
@@ -267,6 +295,18 @@ function Invoke-Deploy($cfg, $tree) {
     New-Item -ItemType Directory -Force $install | Out-Null
     $name = Get-DeployedName $cfg $tree
 
+    # A running executable cannot be overwritten, and the copy would stop halfway with an unclear error. Main also
+    # replaces the shared runtime files, so any process started from the install folder blocks it; Pai only its own.
+    $prefix = $install.TrimEnd('\') + '\'
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+            ($tree -eq 'Main' -or $_.ProcessName -in @($name, "$name-cli"))
+        })
+    if ($running.Count -gt 0) {
+        $list = ($running | ForEach-Object { "$($_.ProcessName) (PID $($_.Id))" }) -join ', '
+        throw "Close the emulator before deploy: $list is running from $install."
+    }
+
     # The GUI and the CLI, whatever the build names them (eden.exe today, vibeden.exe once renamed).
     $gui = Find-BuiltExe $bin @('vibeden.exe', 'eden.exe')
     $cli = Find-BuiltExe $bin @('vibeden-cli.exe', 'eden-cli.exe')
@@ -306,9 +346,9 @@ function Invoke-Deploy($cfg, $tree) {
 # ---------------------------------------------------------------------------------------------- run
 
 function Invoke-Run($cfg, $tree, $profileName) {
-    if (-not $profileName) { throw "run needs -Profile <name>. Profiles: $($cfg.Profiles.Keys -join ', ')" }
+    if (-not $profileName) { throw "run needs -Profile <name>. Profiles: $((Get-ProfileNames $cfg) -join ', ')" }
     if (-not $cfg.Profiles.ContainsKey($profileName)) {
-        throw "Unknown profile '$profileName'. Profiles: $($cfg.Profiles.Keys -join ', ')"
+        throw "Unknown profile '$profileName'. Profiles: $((Get-ProfileNames $cfg) -join ', ')"
     }
     $vars = $cfg.Profiles[$profileName]
     $install = $cfg.Install
@@ -327,8 +367,30 @@ function Invoke-Run($cfg, $tree, $profileName) {
 
     $start = Get-Date
     Write-Host "Running $name.exe with profile '$profileName':" -ForegroundColor Cyan
+    $deployedCommit = Get-DeployedCommit $cfg $tree
+    if ($deployedCommit) { Write-Host "  build: $deployedCommit" }
+    else { Write-Host "  build: unknown (no BUILD-INFO-$name.txt; deploy with this script to record it)" -ForegroundColor Yellow }
     if ($vars.Count -eq 0) { Write-Host '  (no variables)' }
     foreach ($k in ($vars.Keys | Sort-Object)) { Write-Host "  $k=$($vars[$k])" }
+
+    # A variable the source does not read has no effect, and nothing in the emulator says so: warn here and in the
+    # .info. Only a warning: the tree may be on another commit than the deployed executable.
+    $notes = @()
+    $srcDir = if ($tree -eq 'Pai') { $cfg.ParentSource } else { $cfg.Source }
+    $edenVars = @($vars.Keys | Where-Object { $_ -like 'EDEN_*' } | Sort-Object)
+    if ($edenVars.Count -gt 0) {
+        $known = Get-KnownVariables $srcDir
+        if ($null -eq $known) {
+            $notes += "variable names not checked (no source tree or no git at '$srcDir')"
+        } else {
+            foreach ($k in $edenVars) {
+                if ($known -notcontains $k) {
+                    $notes += "$k is not read by the source of the $tree tree (mistyped, removed, or not in that commit yet): no effect"
+                }
+            }
+        }
+    }
+    foreach ($n in $notes) { Write-Host "  WARNING: $n" -ForegroundColor Yellow }
     try {
         if ($NoWait) {
             Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
@@ -339,16 +401,19 @@ function Invoke-Run($cfg, $tree, $profileName) {
         foreach ($k in $vars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
         foreach ($k in $saved.Keys) { Set-Item "Env:$k" $saved[$k] }
     }
-    if ($NoWait) { Write-Host 'Started without waiting: run "logs" after closing it to save the log.'; return }
+    if ($NoWait) {
+        Write-Host "Started without waiting: this run's log is NOT saved to logs\. After closing, copy $log by hand." -ForegroundColor Yellow
+        return
+    }
 
     if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
-        Save-RunLog $cfg $tree $profileName $log $start
+        Save-RunLog $cfg $tree $profileName $log $start $notes
     } else {
         Write-Host "No new log at $log." -ForegroundColor Yellow
     }
 }
 
-function Save-RunLog($cfg, $tree, $profileName, $log, $start) {
+function Save-RunLog($cfg, $tree, $profileName, $log, $start, $notes = @()) {
     # The deployed build, from its BUILD-INFO: the tree may be on another commit by now.
     $name = Get-DeployedName $cfg $tree
     $infoFile = Join-Path $cfg.Install "BUILD-INFO-$name.txt"
@@ -373,6 +438,7 @@ function Save-RunLog($cfg, $tree, $profileName, $log, $start) {
     if ($info.Count -gt 0) { foreach ($l in $info) { $header += "# $l" } }
     else { $header += "# WARNING: $infoFile not found; the build of this run is unknown" }
     foreach ($k in ($vars.Keys | Sort-Object)) { $header += "# $k=$($vars[$k])" }
+    foreach ($n in $notes) { $header += "# WARNING: $n" }
     # Read the copied log, not the profile: preserve every game, error and timestamp in order.
     # SimpleMatch is literal; bare [Policy] as a regex would match a character class.
     $policyLines = @(Select-String -Path $file -Pattern '[Policy]' -SimpleMatch |
@@ -469,12 +535,54 @@ function Show-Status($cfg) {
     }
     Write-Host "Install: $($cfg.Install)"
     Write-Host 'Profiles:'
-    foreach ($p in ($cfg.Profiles.Keys | Sort-Object)) {
+    $i = 0
+    foreach ($p in (Get-ProfileNames $cfg)) {
+        $i++
         $vars = $cfg.Profiles[$p]
         $text = ($vars.Keys | Sort-Object | ForEach-Object { "$_=$($vars[$_])" }) -join ' '
         if (-not $text) { $text = '(no variables)' }
-        Write-Host ("  {0,-12} {1}" -f $p, $text)
+        Write-Host ("  {0,2}) {1,-12} {2}" -f $i, $p, $text)
     }
+    Show-Staleness $cfg
+}
+
+# This script and the local config usually live outside the tree (a copy that survives checkouts), so they do not
+# follow the repository by themselves: say when the tree has a newer script or profiles the local config lacks.
+function Show-Staleness($cfg) {
+    $treeTools = Join-Path $cfg.Source 'tools\windows'
+    $treeScript = Join-Path $treeTools 'vibeden.ps1'
+    if ((Test-Path $treeScript) -and $PSCommandPath -and
+        ((Get-Item $treeScript).FullName -ne (Get-Item $PSCommandPath).FullName) -and
+        ((Get-FileHash $treeScript).Hash -ne (Get-FileHash $PSCommandPath).Hash)) {
+        Write-Host "NOTE: this script differs from $treeScript; copy it over $PSCommandPath to get the current one." -ForegroundColor Yellow
+    }
+    $example = Join-Path $treeTools 'vibeden.local.example.psd1'
+    if (-not (Test-Path $example)) { $example = Join-Path $PSScriptRoot 'vibeden.local.example.psd1' }
+    if (-not (Test-Path $example)) { return }
+    try {
+        $exampleProfiles = (Import-PowerShellDataFile $example).Profiles
+    } catch {
+        Write-Host "NOTE: cannot read $example ($($_.Exception.Message)); profiles not compared." -ForegroundColor Yellow
+        return
+    }
+    if (-not $exampleProfiles) { return }
+    $missing = @($exampleProfiles.Keys | Where-Object { -not $cfg.Profiles.ContainsKey($_) } | Sort-Object)
+    if ($missing.Count -gt 0) {
+        Write-Host "NOTE: profiles of $example that $($cfg.Path) lacks: $($missing -join ', ')" -ForegroundColor Yellow
+    }
+}
+
+# The menu's profile prompt: a name, or the number shown in the status above it.
+function Read-ProfileChoice($cfg) {
+    $names = @(Get-ProfileNames $cfg)
+    $answer = "$(Read-Host 'Profile (number or name)')".Trim()
+    if ($cfg.Profiles.ContainsKey($answer)) { return $answer }
+    if ($answer -match '^\d{1,4}$') {
+        $n = [int]$answer
+        if ($n -ge 1 -and $n -le $names.Count) { return $names[$n - 1] }
+        throw "No profile number $answer (1 to $($names.Count))."
+    }
+    return $answer
 }
 
 function Show-Menu($cfg) {
@@ -493,8 +601,8 @@ function Show-Menu($cfg) {
                 '1' { Invoke-Update $cfg; Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
                 '2' { Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
                 '3' { Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
-                '4' { Invoke-Run $cfg 'Main' (Read-Host 'Profile') }
-                '5' { Invoke-Run $cfg 'Pai' (Read-Host 'Profile') }
+                '4' { Invoke-Run $cfg 'Main' (Read-ProfileChoice $cfg) }
+                '5' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
                 '7' { $script:Pack = $true; Invoke-Logs $cfg }
                 '8' { Invoke-Tests $cfg 'Main' (Read-Host 'Filter (Enter = default)') }

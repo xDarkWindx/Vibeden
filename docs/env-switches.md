@@ -1,19 +1,22 @@
 # Variáveis de ambiente
 
-Lista conferida contra o código em 2026-11-09 (`grep -rhoE '"EDEN_[A-Z0-9_]+"' src`, mais os `getenv` de `src/`). Toda variável
+Lista conferida contra o código em 2026-11-10 (`grep -rhoE '"EDEN_[A-Z0-9_]+"' src`, mais os `getenv` de `src/`; nenhuma
+variável entrou ou saiu desde 2026-11-09). Toda variável
 nova entra aqui no mesmo commit que a lê (`AGENTS.md` 4). Desde 2026-11-03 o fork não segue mais upstream, e o código de
 diagnóstico da fase de bring-up foi removido (capturas, traces, profilers, experimentos A/B antigos); as notas antigas que ainda
 citam essas variáveis estão em `docs/history/`.
 
 **O que o log mostra de cada uma.** As duas políticas da L4 saem na linha `[Policy] effective`. A linha `[Policy] observed`
-mostra o valor cru, sem interpretar, só das dezesseis chaves de `kObservedNames` (`core/policy_registry.h`): `EDEN_GPU_SPLIT`,
+mostra o valor cru, sem interpretar, só das dezoito chaves de `kObservedNames` (`core/policy_registry.h`): `EDEN_GPU_SPLIT`,
 `EDEN_GPU_HIGH_PARTS`, `EDEN_NX2_MACRO_REFRESH`, `EDEN_FLUSH_DRAWS`, `EDEN_MME_JIT`, `EDEN_NATIVE_FRONTEND`,
 `EDEN_INLINE_DEFER`, `EDEN_NX2_RESETFIX`, `EDEN_NX2_VDEC_EOS_RELEASE_NOW`, `EDEN_NO_HEAP_REUSE`, `EDEN_TEXTURE_TABLE_STATS`,
 `EDEN_NX2_AV1_DECODER`, `EDEN_QUERY_SEGMENT_VALUES` (as duas também logam a própria configuração efetiva quando o caminho roda),
 `EDEN_NATIVE_SSBO_READ_CAP_MIB`, `EDEN_NATIVE_SSBO_WRITE_CAP_MIB` (com alguma definida, o cache de buffers loga
 `[NativeStorage] experiment ceilings`), `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB`, `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB` (o cache de buffers
 loga sempre `[NativeStorage] windows`, com ou sem as chaves) e a removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
-`EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil.
+`EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil. O `run` do script avisa
+(na tela e no `.info`) quando o perfil define uma `EDEN_*` que o código da árvore não lê; os perfis de exemplo de cada variável
+que uma rodada pendente usa estão em `tools/windows/vibeden.local.example.psd1`.
 
 ### Políticas (L4, onda 1)
 

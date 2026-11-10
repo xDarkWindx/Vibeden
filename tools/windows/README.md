@@ -23,7 +23,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | Command | What it does |
 | --- | --- |
 | `vibeden.ps1` | Interactive menu |
-| `vibeden.ps1 status` | Commit of each tree, deployed executables, profiles |
+| `vibeden.ps1 status` | Commit of each tree, deployed executables, numbered profiles. Also says when the script you are running differs from the one in the source tree (a copy in `vibeden-tools` does not update itself) and which profiles of the example your `vibeden.local.psd1` lacks |
 | `vibeden.ps1 all` | `git` fast-forward of the source tree to `origin/dev`, configure, build, deploy |
 | `vibeden.ps1 build` / `deploy` | Only that step (`build` always reconfigures CMake, so the version in the log is right) |
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
@@ -43,21 +43,32 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 - Copies the executable as `vibeden.exe` (and `vibeden-cli.exe`); the second tree as `vibeden-pai.exe`.
 - Keeps the PDBs with their original names in `symbols\<tree>\` (a renamed PDB no longer matches its executable).
 - Writes `BUILD-INFO-<name>.txt` with the commit, the branch and the dates.
+- Refuses to start while the emulator is running from the install folder (the main tree: any process started from
+  it, since the runtime files are shared; the second tree: only `vibeden-pai`), instead of failing halfway on a
+  locked file.
 - **Never touches the portable `user` folder.**
 
 ## What run does
 
 - Clears every `EDEN_*` variable of the PowerShell session, sets the profile's variables, starts the executable from the
   install folder, and restores the session's variables afterwards. A run never inherits a variable from an earlier one.
+- Prints the deployed build's commit and warns about every `EDEN_*` variable of the profile that the emulator's source
+  in that tree does not read (`git grep` of the quoted names under `src`, without `src/tests`): a mistyped or removed
+  name would otherwise be ignored in silence. It is only a warning (the tree can be on another commit than the
+  deployed executable), repeated in the `.info`.
 - When the emulator closes, copies `user\log\eden_log.txt` to `logs\<date>_<tree>_<profile>_<commit>.txt`, with a
-  `.info` file listing the tree, the commit and the variables. `-NoWait` starts it without waiting (then save the log
-  by hand).
-- Close the emulator between runs: the diagnostic still keeps state from one game session to the next in the same
-  process.
+  `.info` file listing the tree, the commit, the variables and the `[Policy]` lines of the log, and the frame CSVs of
+  the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
+- The diagnostic has one session per game session (validated 2026-11-07): loading another game in the same process
+  starts clean. The variables are still read once per process, so a different profile needs a new run.
+- In the menu, the profile prompt takes the name or the number shown in the list.
 
 ## Profiles
 
 In `vibeden.local.psd1`, under `Profiles`:
 ```powershell
-mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_DIRTY_GRAIN = '4' }
+mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
 ```
+The variables and their values are in `docs/env-switches.md`. The example file keeps three groups: everyday profiles,
+the open validations (one per variable that a pending Windows round needs) and, commented, the ones already done. A
+variable that leaves the code leaves the example in the same commit; `run` warns if a local profile still sets it.
