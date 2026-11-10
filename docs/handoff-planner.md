@@ -7,8 +7,9 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` mais a consolidação dos docs dest
 - Em curso: lote Windows · com o usuário · volta: zip de `logs -Pack` por item da seção 3. As rodadas 1 e 2 (`fc6d5b8`) só
   mostraram que o build compila.
 - Próximo passo (2026-11-09, rodada 3): dois achados que bloqueiam o `main`: (1) regressão do FE pelo 7.9 (`gpu-contract-inventory.md`
-  7.9.8; ~20,5 para ~11 FPS sem stats): **rascunho 7.9.9 reescrito em etapas** (E1-A `WordManager`, E1-B `UsageTracker`, E1-C chaves
-  de medida, E2 alcance escrito no shader; evidências F1 a F9 no registro), falta a revisão, o fechamento e o prompt da E1;
+  7.9.8; ~20,5 para ~11 FPS sem stats): **desenho fechado em 7.9.11** (E1-A `WordManager`, E1-B `UsageTracker`, E1-C chaves de
+  medida; parecer 7.9.10 com 7.9-B3 resolvido no fechamento), falta enviar o prompt da E1 ao codador, a revisão do diff e a rodada
+  do Windows com a tabela de decisão de 7.9.11;
   (2) o Ocarina no braço P não cai mais (O5 com causa provável) mas trava a
   emulação depois do save (O0.18.3), falta o dump do processo travado · quem: planejador e usuário.
 - Depois, em ordem: resto do lote, que não depende do Ocarina; decidir S10-D e S11-D (seção 6); abrir os pedidos VIC-B1 a
@@ -48,7 +49,7 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: lote Windows · `dev` · espera: rodada.
-- Para o revisor: rascunho 7.9.9 (contrato; peça nova, desenho) · espera: parecer.
+- Para o codador: 7.9.9-E1 (contrato), desenho fechado 7.9.11 · espera: o usuário levar o prompt.
 - Para o revisor: mecânica do planejador (as duas chaves de experimento em `kObservedNames`, este commit);
   correção de build `2a836bf` (V1.3) e as duas reorganizações de docs de 2026-11-09 (`46d57e9` e este commit,
   só documentos; mudam regras do `AGENTS.md` 10 e o `handoff-template.md`) · espera: parecer no próximo lote.

@@ -3,7 +3,7 @@
 Seções datadas que saíram de `docs/gpu-contract-inventory.md` na consolidação de 2026-11-09, **sem mudança de texto e com os
 mesmos números**: rascunhos, investigações, revisões e deltas que um desenho fechado, um relato ou um parecer posterior já
 substituíram. Uma citação antiga a `gpu-contract-inventory.md` 7.5.1 a 7.5.14, 7.5.16, 7.7.1 a 7.7.3, 7.7.5 a 7.7.10, 7.8.1,
-7.8.2, 7.8.4, 7.9 (rascunho), 7.9.1, 7.9.4, 7.9.5 ou 7.9.9 F1 a F9, D1 e D2 (primeira versão do 7.9.9, movida em 2026-11-10) vale aqui. O que vale hoje de cada achado está no próprio inventário, no
+7.8.2, 7.8.4, 7.9 (rascunho), 7.9.1, 7.9.4, 7.9.5 ou 7.9.9 F1 a F9, D1 e D2 (primeira versão do 7.9.9, movida em 2026-11-10) ou ao rascunho 7.9.9 em etapas (segunda versão, a que o parecer 7.9.10 leu em `3b1f8ea`, movida no fechamento 7.9.11) vale aqui. O que vale hoje de cada achado está no próprio inventário, no
 parágrafo "Estado consolidado" de cada um. Só consulta.
 
 #### 7.5.1 Rascunho do desenho (planejador, 2026-11-08, árvore `567944c`; classe contrato, rodada única)
@@ -1813,3 +1813,169 @@ qualquer semente; `stage buffers` não voltar com D1 (F2 seria correlação sem 
 divergência de dado com D2 ligado.
 **Não compila na nuvem:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`. Compilam: `usage_tracker.h`, `word_manager.h`,
 `memory_tracker_base.h`, o passe do IR.
+
+#### 7.9.9 Rascunho (segunda versão, em etapas): o custo do binding nativo deixa de crescer com o tamanho ligado (planejador, 2026-11-10; classe contrato; espera revisão)
+
+Substitui a primeira versão do 7.9.9. Ela e as evidências F1 a F9 estão, sem mudança de texto, em
+`history/gpu-contract-inventory-record.md`; uma citação antiga a "7.9.9 F<n>" vale lá. Lido e medido sobre `9344ef9`.
+
+**O que se sabe.**
+
+| Fato | Grau | Evidência |
+| --- | --- | --- |
+| FE na praça: pai `c95aa82` 20,0–21,5 FPS; `dd4242c` ~11 FPS, estável; com stats, 10,8 µs de trás por draw contra 20–27 µs | medido, uma partida por braço | F8, 7.9.8 |
+| Cada draw gráfico liga leituras de ~270 MiB (~22 mil bindings/s); cada dispatch de compute liga uma escrita de ~34 MiB | medido | F1 |
+| **R (leitura):** 42,6% da CPU da trás em duas estruturas que cobram pelo tamanho da faixa: `WordManager::ForEachModifiedRange` 27,2% (de `SynchronizeBuffer`) e `UsageTracker::Track` 15,5% (de `Buffer::MarkUsage`; o `memset` vem todo dele). O custo está nos draws gráficos; o compute tem 9,5% | medido, duas capturas do perfil, diferença ≤ 1 ponto | F6, F9 |
+| **W (escrita):** uma escrita da CPU do jogo é segurada quando a página está marcada como modificada pela GPU (`BufferCache::OnCPUWrite`: `memory_tracker.IsRegionGpuModified` verdadeiro devolve `true`). O binding escrito de 34 MiB marca o pool inteiro | verificado em `buffer_cache.h`, `OnCPUWrite`, sobre `9344ef9` | — |
+| W em números: peças seguradas por quadro ~49 mil no pai, ~490 mil no `dd4242c`; uma thread do jogo gasta 22,1% da CPU em `HandleRasterizerWrite` sem stats; `RtlBackoff` vem todo de `std::mutex` disputado (`_Mtx_unlock` acordando quem espera) | medido | F8, F9, captura de 2026-11-10 |
+| Memória do processo: 5.003 MB no pai, 5.436 MB no `dd4242c` (+434 MB) | medido, uma leitura por braço; memória de GPU não medida | capturas de 2026-11-09 e 2026-11-10 |
+| `EDEN_BACK_THREAD_STATS` custa ≤ ~0,5 FPS no build saudável e mais no `dd4242c`; não é a causa | medido | F8 |
+| `BufferCache::IsRegionGpuModified` (2,1% da trás) é uma consulta a `gpu_modified_ranges` por peça segurada aplicada: é custo de W, não cresce com a faixa. **Retira** a hipótese de F9 | verificado em `buffer_cache.h` | — |
+| Qual mutex as threads do jogo disputam | hipótese: o do cache de buffers | F3, F9 |
+| Contador `buffer downloads queued` sai perto de 2⁶⁴: defeito à parte (item localizado, fora daqui) | medido | F5 |
+
+**Problema.** Dois custos crescem com o tamanho do binding e não com o que aconteceu na memória: (R) a contabilidade por draw
+percorre a faixa inteira mesmo limpa; (W) a marca de escrita cobre o pool inteiro e segura as escritas da CPU do jogo nele.
+O alcance largo do 7.9.2 fica: sem teto por custo (7.9-B2).
+
+**Etapas. Cada uma é um prompt; a seguinte só se abre pela tabela de decisão.**
+
+| Etapa | O que é | Muda comportamento? |
+| --- | --- | --- |
+| E1-A | `WordManager`: sair cedo de gerenciador sem página suja | não (mesma resposta) |
+| E1-B | `UsageTracker`: miolo da faixa num resumo de um bit por palavra | não (mesma resposta) |
+| E1-C | chaves de medida e contagem separada de bindings | só com a chave definida |
+| E2 | alcance escrito provado no shader, primeiro só análise e log | não no passo 0 |
+
+##### E1-A. `WordManager`: gerenciador sem página suja sai em O(1)
+
+- **Arquivo:** `src/video_core/buffer_cache/word_manager.h`. Nenhum outro arquivo de produção.
+- **Estado novo:** um membro `bool cpu_hint = true;` no `WordManager`.
+- **Invariante I1:** `cpu_hint == false` implica que **todas** as palavras de `Span(Type::CPU)` e de `Span(Type::Untracked)` são
+  zero. `true` não promete nada (é o valor seguro).
+- **Onde ligar (`cpu_hint = true`), sem condição sobre a máscara:**
+  1. em `ChangeRegionState`, quando `enable` e `type` é `CPU` ou `CachedCPU` (são as linhas que fazem `|= mask` em
+     `state_words` e `untracked_words`);
+  2. em `FlushCachedWrites` (faz `|= cached_bits` em `untracked_words` e `cpu_words`).
+  O construtor já deixa `true` pelo valor inicial. Não há outro ponto que ligue bit nessas duas faixas (verificado: `grep` das
+  atribuições em `word_manager.h`; `memory_tracker_base.h` não toca `heap` nem `Span`).
+- **Saída cedo:** primeira instrução de `ForEachModifiedRange`: `if (clear && type == Type::CPU && !cpu_hint) return;`.
+- **Onde desligar:** só no fim de `ForEachModifiedRange`, quando `clear && type == Type::CPU`: faz o OU de **todas** as
+  `num_words` palavras de `CPU` e de `Untracked` (não só as da faixa pedida) e grava `cpu_hint = (ou != 0)`.
+- **Por que a resposta é a mesma (verificado por leitura):** com as duas palavras em zero, o corpo por palavra de
+  `ForEachModifiedRange(CPU, clear)` calcula `word == 0`, `CollectChangedRanges` não acrescenta faixa (`untracked & mask == 0`), os
+  três `&= ~...` não mudam nada e `IteratePages(0)` não chama `func`.
+- **Dono, thread e lifetime:** o `cpu_hint` só é lido e escrito dentro das funções do `WordManager` que já leem e escrevem as
+  palavras; vale a mesma sincronização delas. Nenhum lock novo, nenhum acesso novo entre threads.
+- **Não fazer:** máscara por palavra, mudança em `IterateWords`, mudança em `memory_tracker_base.h`, saída cedo para outro `type`
+  ou para `clear == false`.
+- **Teste novo** (em `src/tests/video_core/memory_tracker.cpp`, **antes** do caso `DeviceMemoryManager`, para o
+  `tools/memory-tracker-harness` pegar): dois `WordManager` do mesmo tipo e endereço, cada um com o seu rastreador falso.
+  Sequência aleatória com sementes fixas das operações que `memory_tracker_base.h` usa (`ChangeRegionState` com cada `Type` e
+  `enable`, `ForEachModifiedRange` com `CPU`/`GPU`/`CachedCPU` e `clear` sim/não, `FlushCachedWrites`, `IsRegionModified`,
+  `ModifiedRegion`), com faixas dentro, na borda e além do gerenciador. No gerenciador de **referência**, o teste grava
+  `cpu_hint = true` antes de cada chamada: isso força o caminho antigo. Depois de cada operação, exige iguais: as faixas emitidas,
+  os valores devolvidos, a lista de chamadas ao rastreador e o `heap` inteiro. Exige também que a saída cedo tenha acontecido pelo
+  menos uma vez (senão o teste não prova nada).
+- **Mutações (cada uma tem de derrubar o caso por asserção):** não ligar em `ChangeRegionState` para `CPU`; idem para
+  `CachedCPU`; não ligar em `FlushCachedWrites`; recalcular sem as palavras `Untracked`; recalcular só sobre a faixa pedida; sair
+  cedo sem olhar o `type`. **Não usar** "sair cedo sem olhar `clear`": é mutante equivalente (sem bit de CPU não há faixa a emitir).
+- **Efeito esperado (medido em protótipo fora do repositório, g++ -O2, 20 mil chamadas, duas rodadas, uma máquina):**
+  `ForEachUploadRange` sobre faixa limpa: 270 MiB de 8,2–9,2 µs para 0,34–0,35 µs; 34 MiB de 1,0 para 0,07–0,08 µs. Só pular a
+  palavra limpa, sem o estado, deu 3,5 µs: por isso o `bool`.
+- **Custo com a faixa suja ou sem binding largo:** uma leitura do `bool` por gerenciador visitado e, nos gerenciadores que
+  entraram no caminho lento, 32 leituras a mais no fim.
+
+##### E1-B. `UsageTracker`: o miolo vira um bit por palavra
+
+- **Arquivo:** `src/video_core/buffer_cache/usage_tracker.h`. Interface pública (`Track`, `IsUsed`, `Reset`) e contrato do
+  comentário do topo não mudam.
+- **Estado novo:** `std::vector<u64> full;` com um bit por palavra de `pages` (tamanho `(num_pages >> 6) + 1`).
+- **Invariante I2:** o bloco `b` da palavra `w` está em uso se o bit `w` de `full` está ligado **ou** o bit de `b` em `pages[w]`
+  está ligado.
+- **Ajudantes privados:** `IsFull(w)`; `SetFull(ini, fim)` e `AnyFull(ini, fim)` sobre o intervalo de palavras `[ini, fim)`, vazios
+  quando `ini >= fim`.
+- **`Track`:** igual a hoje, menos o `std::fill` do miolo, que vira `SetFull(first + 1, last)`. As palavras `first` e `last`
+  continuam recebendo a máscara em `pages`. A memória das 16 faixas recentes e `dirty_begin`/`dirty_end` não mudam.
+- **`IsUsed`:** onde hoje testa `pages[first]` com a máscara, testa antes `IsFull(first)`; antes do laço do miolo, devolve `true`
+  se `AnyFull(first + 1, last)` ou `IsFull(last)`; o laço e o teste de `pages[last]` ficam. No caso `first == last`:
+  `IsFull(first) || (pages[first] & first_mask & last_mask) != 0`.
+- **`Reset`:** dentro do `if (dirty_begin < dirty_end)` existente, zera também `full` de `dirty_begin >> 6` até
+  `((dirty_end - 1) >> 6)` inclusive.
+- **Dono, thread e lifetime:** não muda (o `full` vive e morre com `pages`).
+- **Não fazer:** mudar a granularidade de 64 B, a memória recente, quem chama `MarkUsage`, nem um terceiro nível.
+- **Teste novo** (em `src/tests/video_core/upload_reorder.cpp`, que o `tools/upload-reorder-harness` roda): congele o
+  `usage_tracker.h` de `9344ef9` como `src/tests/video_core/usage_tracker_flat.h`, classe `UsageTrackerFlat`, só para teste (o
+  precedente é `usage_tracker_legacy.h`). Sequência aleatória com sementes fixas de `Track`, `IsUsed` e `Reset` nos dois, com
+  extensões de zero a alguns MiB não múltiplas de 4 KiB e faixas pequenas, grandes, alinhadas a 4 KiB, sufixos até o fim e além da
+  extensão. Cada `IsUsed` tem de dar igual; exija respostas `true` e `false` em quantidade (as duas acontecem).
+- **Mutações:** `Reset` sem zerar `full`; `IsUsed` sem `IsFull(first)`; sem `IsFull(last)`; sem `AnyFull`; `SetFull(first + 1,
+  last + 1)`; `SetFull(first, last)`.
+- **Efeito esperado (protótipo fora do repositório, igual ao atual em 5,6 milhões de `IsUsed` com 40 sementes, também com
+  ASan+UBSan):** `Track` sem acerto na memória recente: 270 MiB de 12,1 µs para 1,0 µs; 34 MiB de 1,5 para 0,13 µs. Rode o
+  `tools/usage-tracker-bench` e relate.
+- **Custo sempre presente:** um bit por 4 KiB de buffer a mais de memória; uma ou duas leituras de `full` por `IsUsed`.
+
+##### E1-C. Medida: chaves de experimento e contagem separada (commits próprios; saem do lote sem prender E1-A e E1-B)
+
+- **Chaves:** `EDEN_NATIVE_SSBO_READ_CAP_MIB` e `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`, inteiro de 1 a 4095, lidas uma vez na
+  construção do `BufferCache`. Valor inválido: `std::invalid_argument`, como `EDEN_QUERY_SEGMENT_VALUES`
+  (`vk_query_cache.cpp`, construtor de `SamplesStreamer`). Com alguma definida, uma linha `LOG_INFO` com os dois valores.
+- **Efeito:** em `NativeStorageBinding`, `wanted` passa a `min(wanted, teto)` do lado correspondente (`is_written` escolhe), antes
+  do cálculo de `request`. Sem chave, nenhum caminho muda.
+- **Parte pura, com teste:** leitura do texto e o `min`, em `storage_buffer_size.h`, com casos junto dos `[storage-ranges]`.
+- **Contadores (sob `BackStats::Enabled()`):** bindings nativos escritos e lidos separados na linha `Native storage bindings`,
+  e quantos bindings cada chave cortou.
+- **Registro:** as duas chaves em `kObservedNames` (`core/policy_registry.h`) e em `docs/env-switches.md`, como experimento com
+  destino: **apagar depois do A/B desta seção**.
+- **Interferência declarada:** com teto, o binding volta a ser cortado como antes do 7.9 (o defeito do Ocarina). Só para medir
+  no FE, que roda com 8 MiB no pai.
+- **Pare se:** adaptar o `tools/storage-cache-harness` pedir mais que acrescentar o membro novo aos fakes.
+
+##### Rodada no Windows depois da E1 e decisão
+
+Build do `dev` com a E1; pai em `c95aa82`. Perfis novos no `vibeden.local.psd1`: `ssbo-r8` (`EDEN_BACK_THREAD_STATS=1` e
+leitura a 8) e `ssbo-w8` (idem, escrita a 8).
+
+1. `tests.exe` com os casos novos da E1-A e da E1-B.
+2. FE na praça, `base`: pai e `dev`, duas rodadas alternadas; depois `ssbo-r8` e `ssbo-w8`, uma cada. Uma partida `play` do `dev`
+   para o FPS sem stats.
+3. Ocarina, tela de título inteira, zero linhas `native storage range clipped`, sem chave.
+4. Bananza, `base`, contra o número do pai.
+
+**Aceite da E1:** FE com tempo de trás por draw dentro de 5% do pai; Ocarina e Bananza como acima.
+
+| Resultado no FE | Próximo |
+| --- | --- |
+| `dev` dentro de 5% do pai | 7.9 fecha sem E2; apagar as chaves; E2 fica como item aberto de coerência (problema A) |
+| `dev` fora, `ssbo-w8` dentro | o resto é W: abrir E2 |
+| `dev` e `ssbo-w8` fora, `ssbo-r8` dentro | sobrou custo de leitura: perfil novo (`DeviceContiguousSize` tinha 2,3%) e volta ao desenho |
+| os três fora | perfil novo e volta ao desenho |
+
+**Teto esperado da E1 (hipótese):** tirar os 42,6% leva os ~11 FPS a no máximo ~19; por isso a tabela já prevê a E2.
+
+##### E2. Alcance escrito provado no shader (direção; ganha fechamento próprio se a tabela pedir)
+
+- **Ideia:** em `GlobalMemoryToStorageBufferPass`, calcular por descritor o intervalo de offsets que o programa escreve, relativo
+  ao ponteiro, ou "ilimitado". `MarkWrittenBuffer` passa a receber só esse intervalo; ilimitado fica como hoje, contado e com uma
+  linha de log por programa dizendo o que impediu a prova.
+- **Ponto de entrada (verificado sobre `9344ef9`):** `CollectStorageBuffers`, onde a instrução entra em `info.to_replace`; o
+  offset é o de `StorageOffset` (endereço baixo mais imediato, menos o ponteiro alinhado). O ramo de vários candidatos
+  (`native_runtime_bounds`) é sempre ilimitado.
+- **Regras de prova, risco e mutações:** as da primeira versão (registro, "D2"), que continuam valendo como rascunho.
+- **Passo 0:** só a análise e a linha por programa, sem usar o resultado. Uma rodada do FE diz se o programa quente tem escrita
+  limitada. Se não tiver por depender de dado lido, a E2 não alcança e abre-se a faixa relatada pelo shader, com desenho próprio.
+- **Risco principal:** prova errada deixa escrita da GPU sem marca, em silêncio. Só o que está na lista de regras prova.
+
+**Fora deste desenho, com destino:** limitar o alcance à alocação que o jogo declara (`SetGpuMemoryAttribute`, F4): entra se a
+memória medida pedir (+434 MB hoje, sem a de GPU); repetição de `MarkRegionAsGpuModified` sobre faixa já marcada: só se o perfil
+depois da E1 mostrar; F5: item localizado.
+
+**Não muda em nenhuma etapa:** o ramo NVN; o alcance do 7.9.2 sem chave; W1 e P0; quem segura qual lock.
+**O que derrubaria:** resposta diferente da referência em qualquer semente (E1-A, E1-B); `ForEachModifiedRange` e `Track`
+continuarem no topo do perfil depois da E1 (R não seria a varredura); `ssbo-w8` sem ganho com `dev` fora do aceite (W não seria o
+alcance escrito).
+**Compilam na nuvem:** `word_manager.h`, `memory_tracker_base.h`, `usage_tracker.h`, `storage_buffer_size.h`, o passe do IR.
+**Não compilam:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`.
+**Pare se (todas as etapas):** aparecer leitura ou escrita do estado novo fora das funções listadas, acesso entre threads novo,
+ou um ponto que ligue bit de `CPU`/`Untracked` fora dos dois citados na E1-A.
