@@ -8,6 +8,7 @@ Atualizado: 2026-11-10 · `dev` no commit do parecer 7.9.33, sobre `8dc7044` · 
 - Depois, em ordem: lote Windows; `2a836bf` e reorganizações de 2026-11-09; segunda passada da auditoria, se pedida.
 - Bloqueio: nenhum da entrega do alcance escrito; 7.9-B6 é crítico independente fora do diff, para o planejador.
 ## 2. Leia antes de agir
+- `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.9.26 e 7.9.31: fechamento, relato e limites de cobertura; não repetir as rodadas registradas.
 - `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; próximos ids 7.5-B4 e 7.5-D7.

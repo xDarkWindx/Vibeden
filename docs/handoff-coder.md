@@ -12,6 +12,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.31 (último código: `55
 ## 2. Leia antes de agir
 
 - A seção que o prompt citar, e só ela.
+- `perf-ledger.md` 0, quando o item toca um caminho por draw, por report ou por dispatch: como se mede e como se escreve um custo.
 - `handoff-template.md` 4.2: forma da entrega (relato junto das seções do item, linha do quadro, linha do `validation-log.md`).
 
 ## 3. Aguardando validação

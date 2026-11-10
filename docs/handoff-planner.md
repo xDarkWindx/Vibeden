@@ -4,14 +4,15 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: leitura do caminho de um report de oclusão para o rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.26) · com o
-  planejador · volta: rascunho de desenho, com revisão antes do codador. Pela diretriz de 2026-11-10 pode sair como mitigação.
-- Próximo passo: S13 com o dump (`ocarina-plan.md` O0.20, `docs/dumps/`): ler a forma, procurar nos forks, e mandar como
-  porte pelo caminho curto de `AGENTS.md` 2 se algum resolver · quem: planejador · pronto quando: pedido ao codador no `dev`.
-- Depois, em ordem (`AGENTS.md` 1): barreira `0x942` e ISBERD (recusas do Ocarina); 7.9-B6 (crítico só deduzido, sem
-  ocorrência em jogo); M5; `clip_distance_written`; S11-D.
-- Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 (janelas confirmadas, A/B feito, pareceres sem [B]
-  nas entregas); 7.9-B6 é preexistente e não entrou por elas.
+- Em curso: S13 com o dump (`ocarina-plan.md` O0.20, `docs/dumps/`): ler a forma, procurar nos forks e mandar como porte pelo
+  caminho curto de `AGENTS.md` 2 se algum resolver · com o planejador · volta: pedido ao codador no `dev`.
+- Próximo passo: rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.26), pode sair como mitigação · quem: planejador ·
+  pronto quando: rascunho no `dev`, para revisão.
+- Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
+  7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
+  `perf-ledger.md` 5).
+- Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
+  abriram neste build).
 
 ## 2. Leia antes de agir
 
@@ -49,8 +50,8 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: perfil de CPU e uso da GPU, FE na praça e Ocarina andando, perfil `play` (`perf-ledger.md` 4, P6); decide
-  se o marco do 7.9 vai ao `main` agora.
+- Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
+  `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: M5 (`history/mechanical-lot-2026-11-10.md`; agora remove também `EDEN_NATIVE_SSBO_MARK_EXTENT`) · espera: relato.
 - Para o revisor: nada em aberto. Alcance escrito provado aprovado (7.9.33); M6-D1 com o planejador, sem volta.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).

@@ -130,6 +130,7 @@ Mutações: <k de k derrubadas por asserção; controle 0 de N> | nenhuma (sem t
 msvc-check: <linha final>.
 Não compilou na nuvem: <arquivos> | nenhum.
 Só o Windows confirma: <o quê>.
+Custo esperado: <nenhum caminho por draw, report ou dispatch tocado> | <qual caminho, em quais jogos de referência, e a medida que falta>.
 Lacunas locais decididas: <nome, lugar, forma> | nenhuma.
 Parei por: fim da entrega | lacuna de contrato em `<arquivo>`, `<símbolo>`: <qual>.
 ```
@@ -192,6 +193,9 @@ Build: `dev` em `<sha>`, Release. Braço pai (só se houver A/B): `vibeden.ps1 p
 2. <...>
 Envie: o zip de `logs -Pack`.
 ```
+
+Rodada de medida: o pedido diz jogo, cena e perfil de cada partida e quantas por braço. A análise segue `perf-ledger.md` 0
+(ferramenta, draws por quadro, tempo de quadro, repartição) e lança o resultado no saldo de `perf-ledger.md` 2 no mesmo commit.
 
 Depois da análise, o planejador acrescenta a linha em `history/validation-log.md` (colunas no topo do arquivo), dizendo quais itens
 da seção 3 do handoff a rodada validou, e tira esses itens da seção 3 no mesmo commit.

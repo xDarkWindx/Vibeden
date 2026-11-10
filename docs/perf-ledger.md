@@ -13,7 +13,48 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P3 | `other busy` da thread de trás, repartido | `aberto`; localizada; **é o segundo maior custo do Ocarina** | seção 4 |
 | P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
-| P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código | seção 4 |
+| P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4 |
+| R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
+
+## 0. Como usar as métricas (leia antes de afirmar qualquer custo ou ganho)
+
+Vale para os três papéis. O porquê de cada regra está na auditoria da seção 3.
+
+**Passo a passo, para toda rodada de medida:**
+
+1. **Confira a configuração no log**, não no nome do arquivo: commit, chaves, linhas `[Policy]` e a linha do item.
+2. **Rode a ferramenta** em cada partida: `python3 -I tools/perf-report/perf_report.py <log>[.gz]`. Cena abaixo de 40 mil
+   draws/s (Ocarina, Pokopia): `--from S --to S` com a janela em segundos do log, e diga a janela no relato.
+3. **Antes de comparar duas partidas, compare os draws por quadro.** Diferença acima de ~1% quer dizer cena diferente:
+   não compare FPS. Compare só razões (tempo por draw, por pacote, por dispatch) e diga que é isso.
+4. **Decida pelo tempo de quadro (ou FPS) do CSV.** É o número que vai para o saldo da seção 2.
+5. **Localize pela repartição por quadro:** trás ocupada, espera pelo jogo, espera da frente, espera de lock. Só então
+   desça ao tempo da trás por draw e aos spans, e só se a trás for o limite (ocupada acima de ~80% do quadro).
+6. **Lance o resultado no saldo** (seção 2), contra a âncora e não contra o commit anterior, no commit da análise.
+
+**Como escrever o resultado:**
+
+- Sempre com: build, jogo, cena, perfil, quantas partidas por braço, e o que não rodou.
+- "X% mais lento" é em tempo de quadro. Se o número for de outra métrica, diga qual ("+2,8% de tempo da trás por draw").
+- Uma partida por braço é triagem: escreva "uma partida". Diferença menor que ~1,5% com duas partidas por braço não
+  está demonstrada; escreva "não foi demonstrada diferença" (`AGENTS.md` 5.5), nunca "sem custo".
+- Ganho e custo do mesmo item em jogos diferentes vão os dois; um não paga o outro.
+
+**Erros que já aconteceram aqui (não repita):**
+
+| Erro | O que aconteceu | Regra |
+| --- | --- | --- |
+| julgar pelo tempo da trás por draw | o FE perdeu 35% do FPS com essa métrica parada; e ela deu +2,8% onde o quadro piorou 4,1% | passos 4 e 5 |
+| medir um caminho comum num jogo só | os segmentos de oclusão custavam ~5% no FE e custam 42% da thread no Ocarina | medir em cada jogo de referência que passa pelo caminho (`AGENTS.md` 4) |
+| medir contra o pai de cada item | cada item passou e o lote somou −7,5% | saldo contra âncora (seção 2) |
+| medir o Ocarina parado | 30 FPS parado, 7 andando: os draws por quadro quadruplicam | ponto de medida de `AGENTS.md` 7 |
+| ler um relatório solto | um relatório de 4 s varia 3 a 4% dentro da partida | média dos cinco, ou mesma posição |
+| usar `1% low` ou `p99` de uma janela de 5 s | é um quadro só | mediana e p95 da janela inteira |
+| comparar FPS com as estatísticas ligadas com FPS de jogador | as estatísticas custam até ~0,5 FPS no FE | perfil `play` quando a meta está no limite |
+| confiar num contador sem olhar a ordem de grandeza | `buffer downloads queued` dá ~2^64 bytes no FE | número impossível invalida a linha; reporte (P5) |
+
+**O que as métricas não veem hoje (não conclua nada sobre isto pelo log):** qual thread do jogo é o limite; o que há
+dentro do `other busy`; o tempo da GPU. Itens P2, P3 e P6 da seção 4.
 
 ## 1. Por que este doc existe (usuário, 2026-11-10)
 
@@ -67,6 +108,17 @@ razões que não dependem do caminho, do `dev` `8dc7044` (`20261110-092024`, jan
 
 Nenhuma medida por este método. Antes de qualquer item que custe no caminho deles, uma partida de âncora.
 
+### Partidas de comparação pedidas ao usuário (2026-11-10)
+
+Para separar "o emulador é o limite" de "esta cena é pesada": o usuário vai rodar o **FE num lugar tranquilo** e o
+**Pokopia** (leve, limitado a 60 FPS), perfil `base`, ~30 s parado em cada. O que se tira delas:
+
+- **FE tranquilo contra a praça:** se o tempo da trás por draw e a espera de lock por aquisição forem os mesmos, o custo
+  da praça é quantidade de trabalho (draws por quadro), não um caminho ruim específico dela.
+- **Pokopia:** com o FPS limitado, o que vale são as razões (trás por draw, ocupação, espera pelo jogo) e quanto sobra de
+  folga em cada thread. É também a primeira âncora do Pokopia.
+- Em cada uma, anotar o **uso da GPU** no gerenciador de tarefas (o log não mede a GPU).
+
 ## 3. As métricas são confiáveis? (auditoria de 2026-11-10; sete partidas do FE e duas do Ocarina)
 
 **O que se confirmou (medido):**
@@ -104,8 +156,9 @@ Nenhuma medida por este método. Antes de qualquer item que custe no caminho del
 - **Ocarina andando:** a thread de trás é o limite em 95% do quadro. Os dois maiores custos são os segmentos de oclusão
   (61 ms por quadro) e o `other busy` (50 ms por quadro), que **não tem repartição nenhuma**. Atacar só o primeiro deixa
   o segundo como novo teto.
-- **GPU:** nada no log mede o tempo da GPU. O worker do Vulkan fica 20% ocupado nos dois jogos, o que sugere folga, mas
-  é indício (P6).
+- **GPU:** nada no log mede o tempo da GPU. O worker do Vulkan fica 20% ocupado nos dois jogos. **Relato do usuário
+  (2026-11-10): o uso da GPU fica em ~70%, em todos os builds que ele olhou.** Não está saturada, mas não está ociosa: um
+  ganho grande na CPU pode esbarrar nela. Grau: observação do usuário, sem número por cena; falta medir por jogo (P6).
 
 ## 4. O que falta medir para localizar gargalos
 
@@ -123,3 +176,14 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
 - **P4, modo só de quadros:** CSV e `[FrameStats]` sem os carimbos dos spans, para medir o FPS que o jogador vê e o custo
   das próprias estatísticas em cada build.
 - **P5:** o contador que dá ~2^64; número impossível tira a confiança do relatório inteiro (`AGENTS.md` 5.1).
+
+## 5. Rodada de otimização (decisão do usuário, 2026-11-10)
+
+"Vamos fazer o Zelda rodar mais ou menos antes, e aí fazemos uma rodada de otimização." Até lá:
+
+- **Entra agora só o que faz o Ocarina rodar:** as recusas da cena 3D (S13, barreira `0x942`, ISBERD;
+  `ocarina-plan.md` O0.20) e o custo dos segmentos de oclusão (`gpu-contract-inventory.md` 7.5.26), porque a ~7 FPS o jogo
+  não está "rodando mais ou menos". Leitura do planejador; o usuário pode tirar o segundo daqui.
+- **Fica para a rodada:** P1 a P5, o `other busy`, a espera de lock do FE, os dois `vkQueueSubmit` por fence, e qualquer
+  ganho no FE. O saldo do FE (seção 2) continua valendo como teto enquanto isso.
+- **A rodada começa pelas medidas** (as partidas de comparação acima e P6), não por mudança de código.
