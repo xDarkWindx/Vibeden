@@ -24,7 +24,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `em implementação`; leitura centroid de builtin vira carga contada | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, parecer O0.19.1 |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `entregue`; conserto no `dev` (`09ad43f`), falta a revisão do diff e a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -602,6 +602,35 @@ o fechamento não traz mecanismo que o revisor não tenha visto, então segue ao
   `clip_distance_written` e o centroid do frontend Ampere direto viram itens abertos em `handoff-planner.md` 6.
 - **Pare se:** o conserto pedir mudança no IR, na interface entre estágios ou em arquivo de produção além de
   `emit_spirv_context_get_set.cpp`, `spirv_emit_context.h` e `emit_spirv.cpp`.
+
+### O0.19.3 Relato: leitura centroid de builtin vira carga contada (planejador no papel de codador, 2026-11-10; `a5980c2..09ad43f`)
+
+Implementado pelo planejador por autorização do usuário (2026-11-10, sessão noturna: o codador em segundo plano foi derrubado
+pelo limite de uso da conta com o conserto pela metade). **A revisão do diff continua devida** antes do `main`.
+
+- **Feito, como em O0.19.2:** `EmitGetAttribute` (`emit_spirv_context_get_set.cpp`) mantém a ordem carga comum, recusa de
+  estágio, ramo de builtin (carga contada), função de interpolação só no genérico; `EmitContext` ganhou
+  `centroid_position_w_loads` e `centroid_builtin_loads`; `EmitSPIRV` (`emit_spirv.cpp`, `NoteCentroidBuiltinLoads`) soma os
+  totais do processo e emite a linha `Centroid reads of fragment builtins taken at the fragment center` nos 32 primeiros
+  módulos e depois em um a cada 1024.
+- **Testes (`native_interpolation.cpp`):** o caso SPIR-V que afirmava o defeito foi reescrito e renomeado; entraram o caso
+  obrigatório do `PointCoord` (O5-B1) e o de estágio (`VertexB`, `Geometry`, `TessellationEval`). A conferência "nenhum
+  interpolante chega a variável `BuiltIn`" usa as decorações do módulo.
+- **Rodou (nuvem, GCC):** `native-interpolation-harness/run.sh`: 4 casos / 811 asserções; seis módulos aceitos pelo
+  `spirv-val --target-env vulkan1.0` (os quatro de antes mais `center-pointcoord` e `centroid-pointcoord`).
+  `mutants.py` do harness, as seis mutações do emissor: 6 de 6 derrubadas por asserção, controle 0 de 4, controles do
+  executor 10 de 10 (`ipa-backend-centroid-load-dropped` 1, `ipa-position-interpolated-again` 1,
+  `ipa-pointcoord-interpolated-again` 1, `ipa-builtin-load-uncounted` 2, `ipa-capability-on-any-centroid` 2,
+  `ipa-stage-check-after-builtin` 1). `native-hmma-harness/run.sh` (compila e executa `EmitSPIRV` sem o logger): 4 casos,
+  3 passam e 1 é pulado por falta do dump bruto, como previsto no README; 448.942 asserções.
+  `msvc-check a5980c2`: `4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+- **Não rodou:** os grupos de frontend e de IR do `mutants.py` e o `ir_suite.sh` (nenhum arquivo deles mudou); sanitizers
+  (o caso confere a forma do módulo); `tests.exe`, driver e jogo (Windows).
+- **Não compilou na nuvem:** nenhum dos três arquivos de produção ficou sem compilar (GCC nos dois harnesses).
+- **Só o Windows confirma:** a linha de log; o Ocarina passando da carga com o `vulkan.bin` atual e com o cache refeito;
+  o total da linha em FE, Bananza e Pokopia (zero dispensa o A/B). Roteiro em O0.19.2.
+- **Lacunas locais decididas:** nomes dos contadores e de `NoteCentroidBuiltinLoads`; a mensagem do `run.sh` passou a
+  contar os módulos em vez de dizer "four".
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
