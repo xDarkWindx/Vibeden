@@ -785,6 +785,11 @@ Relato do usuário, uma partida, sem o zip de logs. O build `23ae305` tem o S13,
   tabela por par de tipo e profundidade, S13b-D1) ou do passo 2 ainda sem correção; (c) a memória pode vir dos arrays de
   descritores, dos pipelines ou de algo anterior: **não há medida de memória de antes** (pendência antiga de
   `handoff-planner.md` 3), então "vazamento" ainda não se afirma.
+- **Comparação de memória (usuário, 2026-11-10, gerenciador de tarefas, uma leitura cada):** o Fritchii v5.7 na mesma
+  sala do Ocarina usa **4,9 GB** (e 65,8% de CPU); o nosso `23ae305` usava **14,1 GB** (e 22,9% de CPU). O usuário diz que
+  4,9 GB é o que o nosso FE usava na véspera. Logo os ~9 GB a mais são **do nosso caminho no Ocarina**, não um piso do
+  jogo nem do emulador: deixa de ser "sem referência" e vira defeito a localizar (se cresce sem parar ou se estabiliza
+  ainda não se sabe). A CPU baixa do nosso lado, a 1 FPS, é coerente com uma thread só no limite.
 - **O que falta para analisar:** o zip de `logs -Pack` dessa partida; uma segunda partida igual, para ver se os 3
   minutos se repetem com o cache de pipelines já em disco; o FPS depois de um minuto na cena; a memória do processo ao
   longo da partida (sobe sem parar, ou estabiliza).
