@@ -835,7 +835,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
         }
     }
-    ReportBufferTextureForms(buffer_tracker, "program accepted");
+    ReportBufferTextureForms(buffer_tracker, "handles resolved");
     // Sort instructions to visit textures by constant buffer index, then by offset
     std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;

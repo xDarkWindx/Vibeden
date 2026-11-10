@@ -32,6 +32,9 @@ MUTATIONS = {
     'next-record-flag-dropped': ('        forms |= FormNextRecord;', '        (void)forms;'),
     'bias-not-materialized': ('address.index = ir.IAdd(address.base_index, ir.Imm32(address.index_bias));', 'address.index = address.base_index;'),
     'bias-emitted-per-use': ('found != final_cache.end()', 'false'),
+    # S13-B1: the sum of the bias of a Phi handle goes after the leading Phi of the block, never among them.
+    'bias-among-phi': ('IR::IREmitter ir{*block, IndexInsertPoint(*block, at)};', 'IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*at)};'),
+    'index-insert-ignores-phi': ('if (IR::IsPhi(*at)) return', 'if (false) return'),
     'collect-bias-not-materialized': ('return Counted(Materialize(source_inst, *source));', 'return Counted(source);'),
     'record-identity-ignores-bias': ('field.index_bias == source.index_bias;', 'true;'),
     'array-identity-ignores-bias': ('a.stride == b.stride && a.index_bias == b.index_bias;', 'a.stride == b.stride;'),

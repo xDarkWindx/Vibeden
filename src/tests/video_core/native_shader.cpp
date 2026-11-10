@@ -8525,6 +8525,105 @@ TEST_CASE("A Phi of two handles keeps the forms of every input", "[native-shader
     REQUIRE(tracker.Forms().shift_product == 1);
 }
 
+TEST_CASE("The record bias of a Phi of handles never lands among the Phi of its block", "[native-shader][buffer-texture-forms]") {
+    // S13-B1. Field 48 at stride 32 is field 16 of the next record, so the index the consumer reads is index + 1. The
+    // handle is a Phi still used by a comparison after the pass, and the block has another live Phi in front of it.
+    // 0: both inputs read the same record index. 1: different indices, so the tracker adds a Phi of indices as well.
+    const bool different_index = GENERATE(false, true);
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            if (offset == 0x518) return 320; // ten records of 32 bytes
+            REQUIRE(offset == 0x51c);
+            return 0;
+        }
+    } env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block root{pool}, left{pool}, right{pool}, merge{pool}, exit{pool};
+    root.AddBranch(&left);
+    root.AddBranch(&right);
+    left.AddBranch(&merge);
+    right.AddBranch(&merge);
+    merge.AddBranch(&exit);
+    IR::IREmitter ir{root};
+    const auto first_index = ir.GetReg(IR::Reg::R1);
+    const auto second_index = different_index ? ir.GetReg(IR::Reg::R2) : first_index;
+    const auto other_value = ir.GetReg(IR::Reg::R3);
+    const auto pointer = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x510U));
+    const auto load_handle = [&](IR::U32 index) {
+        const auto relative = ir.IAdd(ir.IMul(index, ir.Imm32(32U)), ir.Imm32(48U));
+        const auto offset = ir.ISub(ir.IAdd(pointer, relative), ir.BitwiseAnd(pointer, ir.Imm32(0xfffffff0U)));
+        const auto load = root.PrependNewInst(root.end(), IR::Opcode::LoadStorage64, {ir.Imm32(0U), offset});
+        return IR::U32{ir.CompositeExtract(IR::Value{&*load}, 0)};
+    };
+    const auto first = load_handle(first_index);
+    const auto second = load_handle(second_index);
+    const auto branch = ir.ConditionRef(ir.GetPred(IR::Pred::P0));
+    const auto handle_phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+    handle_phi->SetFlags(IR::Type::U32);
+    handle_phi->AddPhiOperand(&left, first);
+    handle_phi->AddPhiOperand(&right, second);
+    const auto other_phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+    other_phi->SetFlags(IR::Type::U32);
+    other_phi->AddPhiOperand(&left, other_value);
+    other_phi->AddPhiOperand(&right, ir.Imm32(7U));
+    IR::IREmitter merge_ir{merge};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(Shader::TextureType::Color2D);
+    merge_ir.Reference(merge_ir.ImageSampleExplicitLod(IR::U32{IR::Value{&*handle_phi}},
+        merge_ir.CompositeConstruct(merge_ir.Imm32(0.0f), merge_ir.Imm32(1.0f)), merge_ir.Imm32(0.0f), {}, flags));
+    (void)merge_ir.ConditionRef(merge_ir.INotEqual(IR::U32{IR::Value{&*handle_phi}}, merge_ir.Imm32(0U)));
+    merge_ir.Reference(IR::Value{&*other_phi});
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.blocks = {&root, &left, &right, &merge, &exit};
+    program.post_order_blocks = {&exit, &merge, &right, &left, &root};
+    program.info.storage_buffers_descriptors.push_back({0, 0x510, 1, false});
+    IR::AbstractSyntaxNode node;
+    node.type = IR::AbstractSyntaxNode::Type::If;
+    node.data.if_node = {branch, &left, &right};
+    program.syntax_list = {node};
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.support_buffer_texture_handles = true;
+    REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, program, host));
+    Shader::Optimization::DeadCodeEliminationPass(program);
+    // Both Phi of the merge block are still live, so a sum among them would stay.
+    REQUIRE(handle_phi->HasUses());
+    REQUIRE(other_phi->HasUses());
+    for (const IR::Block* block : program.blocks) {
+        bool past_phi = false;
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (!IR::IsPhi(inst)) past_phi = true;
+            else REQUIRE_FALSE(past_phi);
+        }
+    }
+    REQUIRE_NOTHROW(Shader::Optimization::VerificationPass(program));
+    u32 samples{};
+    for (const IR::Inst& inst : merge.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::ImageSampleExplicitLod) continue;
+        ++samples;
+        const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+        REQUIRE(sum);
+        REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
+        REQUIRE(Shader::Optimization::BufferTexture::Constant(sum->Arg(1)) == 1U);
+        const auto* record = sum->Arg(0).Resolve().TryInstRecursive();
+        if (!different_index) {
+            REQUIRE(sum->Arg(0).Resolve() == first_index.Resolve());
+            continue;
+        }
+        // The Phi of indices the tracker made (its own position is not this case's subject).
+        REQUIRE(record);
+        REQUIRE(IR::IsPhi(*record));
+        REQUIRE(record->Arg(0).Resolve() == first_index.Resolve());
+        REQUIRE(record->Arg(1).Resolve() == second_index.Resolve());
+    }
+    REQUIRE(samples == 1);
+    REQUIRE(program.info.texture_descriptors.size() == 1);
+    REQUIRE(program.info.texture_descriptors.front().buffer_source.offset == 16);
+}
+
 TEST_CASE("Either half of the uniform wrapper alone is counted and keeps its own proof", "[native-shader][buffer-texture-forms]") {
     // 0: the first-lane broadcast alone, which needs the uniformity proof. 1: Select(VoteAny(true), x, _) alone, exact
     // whatever the index is.

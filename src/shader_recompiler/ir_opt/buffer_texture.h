@@ -389,7 +389,7 @@ private:
         if (arms[0]->offset != arms[1]->offset) return {};
         auto* block = Owner(inst);
         if (!block) return {};
-        IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*inst)};
+        IR::IREmitter ir{*block, IndexInsertPoint(*block, inst)};
         const auto record_of = [&](const BufferTextureAddress& arm) {
             if (!arm.index_bias) return arm.base_index;
             const IR::U32 sum = ir.IAdd(arm.base_index, ir.Imm32(arm.index_bias));
@@ -423,12 +423,22 @@ private:
         return UniformExpression(load->Arg(1), budget);
     }
 
-    /// Adds the record bias in front of `at` (the handle instruction) so the consumer reads one index.
+    /// Where an index computed for the value of `at` goes: in front of `at`, or, when `at` is a Phi, after the leading
+    /// Phi of its block. An ordinary instruction among the Phi is invalid IR (ValidatePhiNodes) and the SPIR-V backend
+    /// patches only the leading run of Phi (PatchPhiNodes), so the Phi after it would be lost (S13-B1). The new
+    /// instruction still dominates every non-Phi use of `at`, and its operands (the tracked index, or a Phi of
+    /// indices in this block) are defined before it.
+    static IR::Block::iterator IndexInsertPoint(IR::Block& block, IR::Inst* at) {
+        if (IR::IsPhi(*at)) return std::ranges::find_if_not(block.Instructions(), IR::IsPhi);
+        return IR::Block::InstructionList::s_iterator_to(*at);
+    }
+
+    /// Adds the record bias for the handle `at` so the consumer reads one index (placed by IndexInsertPoint).
     std::optional<BufferTextureAddress> Materialize(IR::Inst* at, BufferTextureAddress address) {
         if (!address.index_bias) return address;
         auto* block = Owner(at);
         if (!block) return {};
-        IR::IREmitter ir{*block, IR::Block::InstructionList::s_iterator_to(*at)};
+        IR::IREmitter ir{*block, IndexInsertPoint(*block, at)};
         address.index = ir.IAdd(address.base_index, ir.Imm32(address.index_bias));
         index.AddInst(address.index.InstRecursive(), block);
         return address;
