@@ -14,6 +14,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M5 | apagar as chaves de teto da E1-C e a chave do A/B da prova | mecânica | `aprovado`; parecer M5.2 |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `aprovado`; parecer M6.2, falta a linha no log do Windows |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
+| M8 | 7.5: o caso do fence identifica o report publicado; `LOG_CRITICAL` antes de relançar a recusa do `Ledger` | localizada | `desenho fechado` |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
 `sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados quando o item toca `src/`; relato curto numa subseção
@@ -402,3 +403,20 @@ controle 0 de 4, `msvc-check` 3 verificados / 0 achados. Relatos e linhas de 202
 **Não rodou:** harnesses, mutações, sanitizers e `msvc-check` já relatados (sem suspeita que justifique repetição);
 `SPIRV_VAL` do M7 (ausência já declarada, sem mudança do emissor); build MSVC e log real de M3 (Windows); jogos/A/B
 (nenhum comportamento de jogo novo neste lote; as pendências dos itens 7.5, 7.9 e O5 continuam em `handoff-planner.md` 3).
+
+## M8. 7.5: o caso do fence identifica o report publicado; a recusa do `Ledger` chega ao log
+
+Deixas 7.5-D14 e 7.5-D16 do parecer `gpu-contract-inventory.md` 7.5.43 (passo 2 de 7.5-D2 aprovado). Dois commits.
+
+- **Pedido 1 (7.5-D14, teste; `tools/query-segments-harness/progress.cpp`):** aplicar o diff sugerido no parecer: o dublê
+  guarda a query do report cuja operação rodou por último (`last_query`), e o caso "A report with the ring full and a
+  fence over it publishes the report with its final value" confere que foi o 65º report e que a cauda ficou sem report.
+  O revisor já verificou: passa no código atual (13 casos / 98 asserções) e, sem a correção de 7.5-B7, cai com `63 == 64`.
+  Conferir que `report-no-drain-at-full-ring` passa a cair também por essas asserções.
+- **Pedido 2 (7.5-D16, log; `vk_query_cache.cpp`):** em `PresyncWrites` e em `Checkpoint`, pegar o `std::logic_error` do
+  `Ledger`, emitir `LOG_CRITICAL` com o `what()` e relançar, como o construtor do `SamplesStreamer` já faz para a chave
+  inválida. O processo continua caindo; passa a dizer por quê.
+- **Não muda:** nenhuma regra de selo; nenhum valor.
+- **Verificação:** `query-segments-harness` (`run.sh`, `mutants.py`; precisa de `libvulkan-dev`); `msvc-check` com
+  `--all-lines -- src/video_core/renderer_vulkan/vk_query_cache.cpp`.
+- **Pare se:** o `catch` tiver de ficar dentro de um caminho com lock de fencing segurado.

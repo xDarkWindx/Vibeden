@@ -31,3 +31,6 @@ Debian clang-19/libclang-cpp19/libclang1-19/libclang-common-19-dev 19.1.7-3+b1, 
 x11proto-dev 2025.1-1, libxext-dev 1.3.4-1+b4, and mesa-vulkan-drivers 25.0.7-2+deb13u1.
 The two platform headers missing from msvc-check's fetch list are `vulkan_wayland.h` and
 `vulkan_xlib.h` from the same Vulkan-Headers tag. See the item report for results and Windows limits.
+
+Since the write-after-write barrier of the query value copies (inventory 7.5.38), `run.sh` also needs the Vulkan headers:
+`apt-get install -y catch2 libvulkan-dev`. Without them it fails to compile; it never reports zero cases.

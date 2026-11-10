@@ -301,7 +301,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
-  serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). Instale antes de começar a entrega.
+  serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). O `query-segments-harness` precisa também
+  de `libvulkan-dev` (os cabeçalhos do Vulkan, desde 7.5.38). Instale antes de começar a entrega.
   Se o sistema for só de leitura, monte numa pasta local, como fez o lote 3 (`docs/history/coder-lot3-validation.md`:
   Catch2 amalgamado oficial e os `.deb` do Boost e do fmt extraídos); nunca conte zero casos como rodada.
 - Leia a contagem de casos de cada execução, não só a linha final.
