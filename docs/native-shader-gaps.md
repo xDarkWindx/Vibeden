@@ -1512,3 +1512,11 @@ S13b aprovado em S13.18, sem [B]. **S13b-D4 incorporada**, como mecânica do pla
 `[BufferTexture] handles ..., null descriptor ... (array and depth-compare forms ...)` de `vk_pipeline_cache.cpp` só
 conclui "accepted" com as duas capacidades, como `MakeInst` exige. `msvc-check --all-lines` no arquivo: 1 verificado, 0
 achados. Vai à revisão no próximo lote. O custo (S13b-D1) continua por medir, no Ocarina andando.
+
+
+### S13.20 Parecer da mecânica S13b-D4 sobre `3f4da35` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. S13b-D4 atendida: a conclusão do log em `vk_pipeline_cache.cpp`
+usa a conjunção de suporte a handles e `nullDescriptor`, coerente com `MakeInst`.
+**Fora do diff:** nada. **Rodou:** só leitura e `git diff --check`. **Não rodou:** análise de sintaxe já registrada
+(1 verificado, 0 achados), sem repetição; build e linha real continuam no lote Windows.

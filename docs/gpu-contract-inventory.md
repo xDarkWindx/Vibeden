@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `entregue`, espera a revisão do diff e o Windows); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1913,6 +1913,67 @@ repetido (contagens dos relatos e das linhas do `validation-log.md` batem; sem s
   base `7a2499b` (relato 7.5.33). Preexistente; `handoff-planner.md` 6.
 - **Ferramenta de medida:** a linha de estatísticas passou a se chamar `Sample segments (7.5.32)` e ganhou reports por
   segundo e pacotes por origem; `tools/perf-report` continua lendo `PrepareCounter` e o span `query prepare`.
+
+#### 7.5.36 Parecer do diff sobre `d71ac38` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado para o passo 2 (`2261a3f..3af9926`). [B] abertos: **7.5-B7 e 7.5-B8**.
+**Passo 1 (`7a2499b..f976522`): aprovado**, sem [B], com Windows ainda devido.
+Revisados fechamentos 7.5.29/32, relatos 7.5.33/34 e pontos 7.5.35.
+
+- **[B] 7.5-B7:** WFI/consumidor e commit de fence podem deixar um report sem snapshot quando o anel está cheio.
+  Evidência: `Samples::Presync` só sela com `InFlight() < MaxPackets`; `PrepareReport` só drena se a lista de reports
+  estiver cheia. Sequência alcançável: 64 vezes report seguido de WFI, sem publicação concluída; o último WFI ocupa
+  o 64º lugar sem drenar. Um novo report **sem draw** entra na cauda; o próximo `NotifyWFI` chama `Presync` mas não
+  sela nem drena. `SyncWrites` só percorre `pending_sync`, que não contém esse report. Nenhum `PrepareCounter` é
+  necessário entre esses comandos. `AccelerateHostConditionalRendering` chama esse WFI e depois lê o buffer pelo
+  runtime: pode consumir o valor anterior. Se for um fence, `FlushPending` continua verdadeiro e o fence é real,
+  mas `PushUnsyncedQueries` pode levar um lote vazio; a operação de publicação de `CounterReport` roda sem o
+  `IsFinalValueSynced`, `FinishReport` retorna `NotFinal` e registra o erro em vez de publicar o valor. Um fence real
+  e a guarda “born inside” não garantem que o report foi incluído: a máscara antes/depois continua igual.
+  A sonda nova com os helpers reais confirmou report pendente fora de todo pacote após essa sincronização.
+  **Fecha quando:** todo consumidor recebe o snapshot mais recente e todo fence que cobre a operação de report
+  inclui seu trabalho antes da publicação, inclusive com o anel cheio; manter ausência de espera sob locks e
+  ausência de fencing recursivo. Testar no harness de progresso **sem dreno imposto pelo teste**, com 64 selos
+  por WFI, report sem draw e consumidor/fence em seguida, publicação atrasada e valor final verificável. As mutações
+  devem detectar report deixado na cauda e operação publicada antes de o valor ficar final.
+- **[B] 7.5-B8:** a deduplicação de `ReportsToSync` por endereço inicial não impede regiões de destino sobrepostas
+  no comando de cópia novo. Evidência: dois reports não pulados nos endereços `A` e `A+4` são ambos selecionados;
+  `SamplesStreamer::SyncWrites` usa tamanho 8 para ambos e `QueryCacheRuntime::SyncValues` agrupa a mesma página
+  num único `CopyBuffer`: `[A,A+8)` e `[A+4,A+12)` se sobrepõem. `ReportSemaphore::Address()` passa o endereço sem
+  impor alinhamento de 8/16, e o registro de reescrito em `CounterReport` compara só a chave inicial: não elimina
+  esse caso. Antes eram comandos separados, um por pacote/report. A sonda nova confirmou a seleção dos dois.
+  A regra [Vulkan, VUID-vkCmdCopyBuffer-pRegions-12482](https://docs.vulkan.org/spec/latest/chapters/copies.html#VUID-vkCmdCopyBuffer-pRegions-12482)
+  proíbe que uma posição de memória pertença a mais de uma região de destino no comando.
+  **Fecha quando:** a montagem dos comandos preserva a ordem e o resultado das escritas sobrepostas sem regiões
+  inválidas no mesmo comando (ou prova e aplica uma restrição válida dos endereços guest). Testar endereços iguais,
+  distintos disjuntos e parcialmente sobrepostos, incluindo pulado/reescrito, verificando regiões efetivamente
+  emitidas e os bytes finais; deduplicar só por chave não satisfaz a condição.
+- **[D] 7.5-D12:** o caminho comum de `SyncWrites` agora constrói mapa e vetores por pacote e percorre os reports;
+  a economia esperada de dispatches é uma hipótese até medir o jogo. Alternativa: manter a medida em três braços
+  de 7.5.32 e separar o custo por report/pacote do aumento de trabalho da cena; não há medida nova que demonstre
+  violação do orçamento. O passo 1 continua medível sozinho em `f976522`.
+- **Fora do diff:** `flags-or-not-atomic` continua uma lacuna preexistente do harness, conforme a contraprova na
+  base registrada em 7.5.33; sem atribuição a esta entrega. B7/B8 vêm do comportamento novo do passo 2.
+
+**Passo 1:** a máscara é marcada em `Seal`, liberada só em `Retire` após as três condições; o orçamento é
+conferido antes do deslocamento de bit, inclusive com os 64 lugares ocupados. Arrays e bancos acompanham a
+constante, e os testes cobrem lugar ainda não publicado e reutilização. Sem alteração da regra de selo nesse passo.
+
+**Demais pontos do passo 2:** prefixos CPU/GPU incluem a entrada e os 257 valores possíveis; os tamanhos de
+snapshot/download e descriptor range acompanham. `Reset` reavalia a cauda após o dreno sem lock novo, e levar
+slices posteriores ao último report não altera o prefixo publicado nem carrega o valor para a época nova.
+As decisões e mutações do harness de progresso são as de produção, mas o caso de anel cheio só verifica o dreno
+explícito e deixa a cauda para outro fence: não prova o consumidor do B7. O teste de `ReportsToSync` confere
+endereços iniciais distintos, sem conferir interseção de intervalos, deixando B8 descoberto.
+
+**Rodou:** leitura de ambos os diffs, consumidores, fencing, publicação, adaptador, redutor, testes/mutações e registro;
+sonda C++20 `-O2` contra `sample_segments.h` real, **2 cenários / 4 asserções**, confirmando as condições de B7/B8
+(não são testes aprovando correção); consulta da regra Vulkan em `copy_buffer_common.adoc` do KhronosGroup/Vulkan-Docs;
+`git diff --check` nas faixas e nos documentos. Contagens dos relatos conferidas, sem divergência.
+**Não rodou:** nenhum harness, sanitizer, mutação ou análise de sintaxe já registrado para `f976522`/`3af9926`;
+nenhum build Vulkan ou jogo. A sonda nova foi motivada pelos consumidores com anel cheio e pelas regiões parcialmente
+sobrepostas; não executou fencing ou GPU. Os bloqueios são deduzidos pela ligação com os consumidores reais,
+sem ocorrência atribuída aos jogos. Permanecem os limites de compilação e as medidas Windows de 7.5.33/34.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

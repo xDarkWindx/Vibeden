@@ -1,23 +1,23 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-10 · `dev` no commit do parecer S13.18, sobre `be2e2b5` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.36, sobre `d71ac38` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: S13b aprovado em S13.18 · com planejador/usuário para o lote Windows.
-- Próximo passo: decidir D4 e validar build, imagem, descritores e custo conforme S13.16 e o lote do planejador.
-- Bloqueio: nenhum no diff S13/S13b; validação Windows permanece devida antes do marco.
+- Em curso: 7.5-D2 passo 2 bloqueado em 7.5.36 · com planejador/codador · volta: delta B7/B8.
+- Próximo passo: corrigir report com anel cheio no WFI/fence e cópias parcialmente sobrepostas.
+- Bloqueio: 7.5-B7/B8 no passo 2; passo 1 aprovado separadamente, Windows devido.
 ## 2. Leia antes de agir
 - `native-shader-gaps.md` S13.14/S13.18: próximos ids S13-B2/D2 e S13b-B2/D5; não repetir a faixa `86f066f..cc91280`.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; validação Windows conforme lote.
 - `history/mechanical-lot-2026-11-10.md` Lote.1 e M6.2: lote aprovado; M6-D1 com o planejador.
-- `gpu-contract-inventory.md` 7.5.31: delta aprovado e deixas D10/D11; próximos ids 7.5-B7 e 7.5-D12.
+- `gpu-contract-inventory.md` 7.5.36: B7/B8 no passo 2; próximos ids 7.5-B9 e 7.5-D13.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: S13b-D4 (S13.18); emenda S13.15 e D2/D3 atendidas; custo D1 segue para medida.
-- Para planejador: 7.5-D10/D11 continuam no fechamento do passo 2 (7.5.31).
+- Para planejador: 7.5-D12 e deltas B7/B8 (7.5.36); S13b-D4 atendida e mecânica aprovada em S13.20.
+- Para usuário/planejador: medidas dos passos 1 e 2 de 7.5-D2 conforme 7.5.33/34, depois de fechar os bloqueios do passo 2.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
 - Para usuário: 7.9 alcance escrito aprovado · `559a45b` · espera: rodada; parecer em `gpu-contract-inventory.md` 7.9.33.
 - Para usuário: 7.5 aprovado · `12089f7` · espera: rodada de `handoff-planner.md` 3; parecer em 7.5.25.
