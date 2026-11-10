@@ -1,14 +1,14 @@
 # Handoff: revisor
-Atualizado: 2026-11-10 · `dev` em `a4ab8da`, revisto até `1025807` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` em `98411b5`, revisto até `09ad43f` (O5) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 - Em curso: 7.5 · com planejador · volta: fechamento do delta de 7.5-B2 com os testes de 7.5-B3, depois o diff.
 - Próximo passo: fechar o delta pelo parecer 7.5.22 · quem: planejador · pronto quando: o fechamento diz, para cada lugar do conserto, a mutação de produção que derruba um caso novo (ou adota 7.5-D3).
-- Depois, em ordem: rascunho 7.9.19 (espera revisão; 7.9.18 está incompleto de propósito); delta de O5-B1, quando o planejador fechar o desenho O0.19; diff do 7.5; `2a836bf` e as duas reorganizações de docs de 2026-11-09; segunda passada da auditoria, se pedida.
-- Bloqueio: 7.5-B2 (tardio) e 7.5-B3, com o planejador, bloqueiam o `main`; O5-B1, com o planejador, bloqueia o prompt do O5.
+- Depois, em ordem: rascunho 7.9.19 (espera revisão; 7.9.18 está incompleto de propósito); diff do 7.5; `2a836bf` e as duas reorganizações de docs de 2026-11-09; segunda passada da auditoria, se pedida.
+- Bloqueio: 7.5-B2 (tardio) e 7.5-B3, com o planejador, bloqueiam o `main`. O5 sem [B] (O0.19.4).
 
 ## 2. Leia antes de agir
-- `ocarina-plan.md` O0.19.1: parecer do desenho do O5; o que fecha O5-B1; O5-D1 a O5-D6 para conferir no diff.
+- `ocarina-plan.md` O0.19.4: parecer do diff do O5 (aprovado; [D] O5-D7 a O5-D9 com o planejador).
 - `gpu-contract-inventory.md` 7.5.22 (origem em 7.5.19): mecanismo do delta 7.5.21 aceito, o que fecha 7.5-B3 e quando o fechamento volta antes de codar.
 - `gpu-contract-inventory.md` 7.9.13: E1 aprovada; 7.9-D5 a D7 com o planejador.
 - `history/audit-2026-11-10.md`: alcance da auditoria, o que não foi lido e os quatro pontos para o planejador.
@@ -17,7 +17,7 @@ Atualizado: 2026-11-10 · `dev` em `a4ab8da`, revisto até `1025807` · `main` e
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
 - Para planejador: 7.5-B2 (tardio) e 7.5-B3 · `1025807` · espera: fechamento do delta e pedido ao codador; volta ao revisor antes de codar só com mecanismo fora de 7.5.22.
-- Para planejador: O5-B1 · `97d644a` · espera: fechamento; O5-D1 a O5-D6 e os dois achados de fora do diff não voltam ao revisor.
+- Para planejador: O5-D7 a O5-D9 · `09ad43f` · espera: decisão no fechamento do item, sem volta ao revisor; falta a rodada do Windows do O5.
 - Para planejador: 7.9-D5, 7.9-D7 e 7.5-D2 a 7.5-D6 (7.5.20 e 7.5.22: custo, regra sem motivo, guarda do commit, `PauseCounter`), mais os dois `vkQueueSubmit` por fence real (7.5.22, fora do diff) · `1025807` · espera: decisão no fechamento, sem volta ao revisor.
 - Para planejador: leituras das rodadas em `gpu-contract-inventory.md` 7.9.14 a 7.9.16 · espera: linhas do registro e abrir a E2 (a análise veio em 7.9.18, não lida nesta sessão; o span do `PrepareCounter` entrou em 7.5.21 item 4).
 ## 5. Decisões vigentes

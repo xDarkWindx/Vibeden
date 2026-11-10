@@ -24,7 +24,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `entregue`; conserto no `dev` (`09ad43f`), falta a revisão do diff e a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3 |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; falta a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -631,6 +631,84 @@ pelo limite de uso da conta com o conserto pela metade). **A revisão do diff co
   o total da linha em FE, Bananza e Pokopia (zero dispensa o A/B). Roteiro em O0.19.2.
 - **Lacunas locais decididas:** nomes dos contadores e de `NoteCentroidBuiltinLoads`; a mensagem do `run.sh` passou a
   contar os módulos em vez de dizer "four".
+
+### O0.19.4 Parecer do diff sobre `09ad43f` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O diff (`a5980c2..09ad43f`, seis arquivos, três de produção) cumpre o fechamento
+O0.19.2 e fecha O5-B1; os quatro pontos do pedido estão abaixo, cada um com arquivo e símbolo. Lido em `98411b5`, que contém
+`c2dde0a`; os arquivos da faixa não mudam entre os dois (`git diff c2dde0a HEAD` não os toca).
+
+- **Pergunta 1, ordem em `EmitGetAttribute` (`emit_spirv_context_get_set.cpp`, lambda `load`): confere (verificado por leitura).**
+  (1) `Flags<AttributeSample>() != Centroid || flat` devolve `OpLoad`; (2) `ctx.stage != Stage::Fragment || type != F32[1]`
+  lança `NotImplementedException`, **antes** de qualquer ramo de builtin; (3) `if (builtin)` incrementa
+  `centroid_position_w_loads` (quando `attr == PositionW`) ou `centroid_builtin_loads` e devolve `OpLoad`; (4) só depois
+  `AddCapability(InterpolationFunction)` e `OpInterpolateAtCentroid`, alcançado apenas pelo genérico. Os quatro chamadores com
+  `builtin = true` são `PositionX..W` e `PointSpriteS/T`; `TessellationEvaluationPoint*` fica sem a marca e continua
+  recusando fora do fragmento. Os dois arquivos de produção além do emissor são `spirv_emit_context.h` (dois `u32`) e
+  `emit_spirv.cpp`; o "Pare se" não disparou e IR, frontend, lowering, GLSL e GLASM não aparecem na faixa.
+- **Pergunta 2, `PointSpriteS/T` (fecha O5-B1): sim.** O caso "Native centroid SPIRV loads PointCoord without an interpolation
+  function" (`native_interpolation.cpp`) é incondicional (nenhuma cláusula "senão a lacuna vai no relato"; o relato diz que
+  entrou) e afirma, com e sem centroid: capacidade ausente, `interpolants` vazio, `LoadsOfBuiltin(PointCoord) == 2` pelas
+  decorações do módulo, `centroid_builtin_loads == 2` com centroid e 0 sem, `centroid_position_w_loads == 0`. A mutação
+  própria é `ipa-pointcoord-interpolated-again` (`tools/native-interpolation-harness/mutants.py`, grupo de
+  `emit_spirv_context_get_set.cpp`), que devolve a função de interpolação a `PointSpriteS`; pela leitura, ela deixa
+  `interpolants.size() == 1`, uma carga a menos e contador 1, e o relato a conta derrubada por asserção (1; evidência
+  recebida, `validation-log.md`). Fecha a condição que o O0.19.1 pôs ao O5-B1 (caso obrigatório, mutação própria, cláusula
+  condicional removida).
+- **Pergunta 3, deixas O5-D1 a O5-D6 que o fechamento diz "incorporada":**
+  - **D1:** decisão e alcance estão no fechamento (O0.19.2) e o cabeçalho explica o motivo da separação do W
+    (`spirv_emit_context.h`, comentário dos contadores). No diff, o efeito é o desenho: o W vira `OpLoad` e os dois W do
+    cancelamento de perspectiva são o mesmo valor. Está no diff (como código) e no doc (como decisão).
+  - **D2:** contador dividido em `centroid_position_w_loads` e `centroid_builtin_loads` (`EmitContext`); soma e linha em
+    `NoteCentroidBuiltinLoads` (`emit_spirv.cpp`) com o ritmo "32 primeiros, depois um a cada 1024", o mesmo de
+    `NoteRejectionEvent` (`shader_cache.cpp`); `native-hmma-harness` rodado (relato). Está no diff. Ver [D] O5-D7 sobre o
+    limitador ser uma cópia.
+  - **D3:** ordem do mecanismo, caso de estágio (`VertexB`, `Geometry`, `TessellationEval`, `REQUIRE_THROWS_AS`) e a mutação
+    `ipa-stage-check-after-builtin`. Está no diff.
+  - **D4:** roteiro do Windows (vulkan.bin atual na primeira partida, critério sem o travamento pós-save, total da linha por
+    jogo): é do fechamento, não do diff; chegou a `handoff-planner.md` 3 (linha do O5). Conferido lá.
+  - **D5:** `mutants.py` ampliado com as cinco mutações novas e a existente intacta; o caso antigo foi reescrito e renomeado
+    ("interpolates only the generic and loads the fragment position"); `run.sh` passou a contar os módulos em vez de dizer
+    "four"; a frase de S10.1 está marcada **Retirado** em `native-shader-gaps.md` e na tabela de retiradas de
+    `handoff-planner.md`; os caminhos afetados (OpenGL com SPIR-V) estão no fechamento. Está no diff e nos docs.
+  - **D6:** os graus estão no fechamento (spec só para `FragCoord`; glslang para os dois; `PointCoord` como hipótese de
+    alcance). Está no doc; o código repete a frase mais forte (ver [D] O5-D8).
+  - **Fora do diff** (`clip_distance_written` e o centroid do frontend Ampere direto): estão em `handoff-planner.md` 6, como
+    o fechamento diz.
+- **Pergunta 4, `NoteCentroidBuiltinLoads` (`emit_spirv.cpp`): só alcança o log com contador diferente de zero (verificado por
+  leitura).** A primeira instrução é `if (ctx.centroid_position_w_loads == 0 && ctx.centroid_builtin_loads == 0) return;`,
+  antes dos `static std::atomic` serem tocados e antes do `LOG_WARNING`. O único chamador é `EmitSPIRV`, depois de
+  `RewriteOpcodes`. Sem leitura centroid de builtin o custo é uma comparação por módulo, como o fechamento declara. O
+  `native-hmma-harness` liga com `-Wl,--unresolved-symbols=ignore-all`, então um módulo que chegasse à linha chamaria símbolo
+  nulo (SIGSEGV); 4 casos sem crash dizem que os módulos dele não chegam (os casos dele não leem centroid, então isso prova o
+  ramo de contadores zero e só ele). A linha em si, o ritmo e `Shader_SPIRV` só o Windows confirma. Aritmética conferida:
+  `position_w += x` e `++modules` devolvem o valor novo; o log mostra totais coerentes com o módulo que o emitiu, e a corrida
+  entre `count` e os totais é só de leitura para o log.
+- **[D] O5-D7 (limitador copiado):** o limitador é a quarta cópia do padrão "32, depois 1024" (`NoteRejectionEvent`,
+  `vk_rasterizer.cpp`, `kepler_compute.cpp`, agora `NoteCentroidBuiltinLoads`). O fechamento diz "o limitador que
+  `NoteRejectionEvent` já usa" (o padrão, não a função, que é local a `shader_cache.cpp`). Aceito: não há helper
+  compartilhado e criá-lo tocaria outros arquivos. Alternativa, no dia em que o padrão custar uma quinta cópia: um helper
+  `common/` de "log limitado".
+- **[D] O5-D8 (comentário mais forte que o grau):** o comentário em `EmitGetAttribute` e o do cabeçalho dizem que o Vulkan
+  não tem posição centroid para `FragCoord` **e** `PointCoord`. A frase da especificação é só do `FragCoord`; para o
+  `PointCoord` o grau é o do glslang (recusa a forma, `ParseHelper.cpp`) mais a hipótese de classe (O0.19.1 O5-D6; não li a
+  fonte de novo). Alternativa: "FragCoord has no centroid location and glslang refuses interpolateAt* on either builtin".
+- **[D] O5-D9 (lacunas finas de teste):** (1) a mutação do `PointCoord` altera só `PointSpriteS`; a de `PointSpriteT` é
+  coberta pelas mesmas asserções (a contagem de `interpolants` e de cargas), pela leitura, mas não tem mutação própria.
+  (2) Nenhum caso lê `PositionX/Y/Z` com centroid: a classificação "PositionW vs demais" só é exercida para W e para
+  `PointCoord`. Uma troca `attr == PositionW` por `attr == PositionW || attr == PositionX` passaria. Efeito: só a linha de
+  log (observabilidade); o SPIR-V não muda. Alternativa: uma leitura de `PositionX` no caso de posição, contador "outras" 1, e
+  a mutação correspondente. Nenhum dos dois volta ao revisor.
+- **Fora do diff:** nada novo. Os dois achados do O0.19.1 seguem em `handoff-planner.md` 6.
+
+**Rodou:** só leitura do diff, dos três arquivos de produção, do caso, do `mutants.py`, do `run.sh`, e conferência cruzada
+de fechamento, relato, quadro, `validation-log.md`, `handoff-planner.md` e `native-shader-gaps.md`. Contagens recebidas, não
+repetidas (relato e linha de `a5980c2..09ad43f` do `validation-log.md` batem entre si: 4 casos / 811 asserções, seis mutações
+do emissor, controle 0 de 4, `native-hmma-harness` 4 casos, `msvc-check` 4 verificados e 0 achados).
+**Não rodou:** harness, `mutants.py`, sanitizers e `msvc-check` (já rodados e relatados com contagem conferível, sem sinal de
+que o relato diverge do diff; o diff lido não mudou depois do relato, que cita `09ad43f`); driver, Ocarina e os outros jogos
+(Windows). O que o aprovado não cobre: que a queda do driver some (rodada do Windows, `handoff-planner.md` 3) e que a
+aproximação seja inócua nos programas reais (hipótese do cancelamento de perspectiva, O0.19.2).
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
