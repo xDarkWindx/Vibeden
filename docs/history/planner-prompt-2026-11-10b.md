@@ -30,7 +30,8 @@ Faça, nesta ordem:
 3. Com o zip da rodada: analisar pelo método de AGENTS.md 7, linha no validation-log, decidir com o usuário os padrões das
    duas janelas, liberar o M5 no quadro do lote. Se o FE não voltar, o plano B medido é as duas chaves de teto a 8 MiB.
 4. Desenho curto, com revisão antes do codador, do alcance escrito provado (porte próprio de zortos293/Lichii nx2 d2eaae4,
-   PR #816: StoreExtentAnalysis e storage_write_extent.h; resumo em 7.9.20). Ele troca a janela de marca por valor exato.
+   PR #816: StoreExtentAnalysis e storage_write_extent.h; resumo em 7.9.20; os arquivos de referência estão em
+   docs/reference/lichii-nx2-d2eaae4/, ver docs/reference/README.md). Ele troca a janela de marca por valor exato.
 5. Depois: 7.5-D2 com os contadores novos; os dois vkQueueSubmit por fence real; clip_distance_written; S11-D.
 
 Não faça: mandar ao main antes da rodada e de 7.9-B4 fechar; tratar parecer de modelo barato sobre o 7.9 como garantia;

@@ -41,6 +41,7 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 | `back-thread-split-plan.md` | desempenho da thread de trás no FE: fase 0 e rodadas de medida | `parado`; ver o resumo do topo |
 | `future-optimizations-plan.md` | próxima etapa de desempenho: opções B, C0 e C (requisitos, desenho, portões); fontes externas (9) | `parado`; é a leitura do passo 7 de `architecture-plan.md` 5.0 |
 | `implementation-plan-audit.md`, `ocarina-lichii-adaptation-study.md` | critérios por tipo de trabalho; mecanismos do Lichii para o Ocarina | referência (2026-11-07) |
+| `reference/` | biblioteca de consulta: cópias de arquivos de outros projetos, só para leitura (`reference/README.md`) | só consulta; nada é compilado |
 | `history/` | registros `*-record.md` (seções movidas dos docs de item, mesmos rótulos), handoffs antigos, pareceres e relatos, docs da era eden-fefw | só consulta |
 
 **Docs citados pelo código** (`grep -rn 'docs/' src tools`): `list-diag-design.md` e `t4-coherence-fix-plan.md` (dezenas de
