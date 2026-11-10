@@ -4,9 +4,9 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: nada com o planejador. S13 e S13b aprovados (`native-shader-gaps.md` S13.14, S13.18); esperam a rodada do Windows.
-- Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
-  relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
+- Em curso: revisão do diff dos dois passos de 7.5-D2 (`gpu-contract-inventory.md` 7.5.33, 7.5.34; pontos em 7.5.35) · com o
+  revisor · volta: parecer. S13 e S13b aprovados; tudo espera a rodada do Windows.
+- Próximo passo: rodada do Windows do Ocarina (imagem e três braços do custo de oclusão) · quem: usuário · pronto quando: zip.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -28,6 +28,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |
 | **S13 e S13b** | build; linha `[BufferTexture] handles supported, null descriptor present`; Ocarina andando ~30 s: imagem; contagem de `Unresolved buffer-backed texture expression` (zero), `operation or type`, `needs the null descriptor` (zero), `aggregate descriptor limits`, `sampling a null view` com motivo, `rejected (no pipeline ...)`; FE abrindo; âncora do Ocarina refeita | `native-shader-gaps.md` S13.16 |
 | **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
 | **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
@@ -52,9 +53,9 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
-  diferentes; um agente por vez por causa do limite da conta.
-- Para o revisor: nada em aberto. No próximo lote: a mecânica `3f4da35a` (S13.19) e os diffs dos dois passos de 7.5-D2.
+- Para o codador: nada em aberto.
+- Para o revisor: 7.5-D2, diffs `7a2499b..f976522` (passo 1) e `2261a3f..3af9926` (passo 2), relatos 7.5.33 e 7.5.34, pontos em
+  7.5.35; e a mecânica `3f4da35` (S13.19) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -87,6 +88,7 @@ item sai daqui no mesmo commit.
 | Medição: P1 a P6 (relatório por quadro, espera por thread, repartir o `other busy`, modo só de quadros, perfil de CPU do usuário) | **alta para P6 e P3** (o `other busy` é o segundo custo do Ocarina, sem repartição); o resto média | `perf-ledger.md` 4 |
 | Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
 | View nula substituta (dispositivo sem `nullDescriptor`) não tem a dimensão nem o array do descritor: todas as posições são criadas como 1D (preexistente) | baixa: não afeta a máquina do usuário; outros consumidores do substituto não auditados | `native-shader-gaps.md` S13.7 |
+| `query-publication-harness`: a mutação `flags-or-not-atomic` sobrevive (preexistente, vista na base `7a2499b`) | baixa; falta o caso que a derrube | `gpu-contract-inventory.md` 7.5.33 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |

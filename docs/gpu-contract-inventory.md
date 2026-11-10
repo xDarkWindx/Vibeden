@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `entregue`, espera a revisão do diff e o Windows) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `entregue`, espera a revisão do diff e o Windows); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1886,6 +1886,33 @@ passos, só o passo 1 (`f976522`, árvore Pai), os dois. `tools/perf-report` com
 `PrepareCounter`, `other busy`, FPS. Triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência; a linha traz
 `reports=N`). FE na praça contra a âncora. Imagem: nada que dependa de oclusão pode mudar (objeto sumindo ou piscando seria o sinal).
 Hipótese a derrubar: pacotes por segundo caem de ~19 mil para o número de fences; se o passo 2 não mostrar ganho sobre o passo 1, sai.
+
+#### 7.5.35 Conferência do planejador sobre os relatos 7.5.33 e 7.5.34, e pontos para a revisão do diff (2026-11-10; sobre `5ef1b20`)
+
+Leitura dos dois relatos, do `git diff --stat` de `7a2499b..3af9926` e de `Presync` em `sample_segments.h`; nenhum teste
+repetido (contagens dos relatos e das linhas do `validation-log.md` batem; sem suspeita que peça teste profundo).
+
+- **Passo 1 (`f976522`):** fiel a 7.5.29. O limite escondido pelo 8 apareceu só no harness da GPU, não na produção.
+- **Passo 2 (`3af9926`):** fiel a 7.5.32, num commit só (as peças dependem umas das outras; declarado). Os três "Pare
+  se" foram conferidos pelo codador por leitura.
+- **Para o revisor olhar primeiro (decisões locais que tocam o contrato):**
+  1. **`Presync` não sela com o anel cheio** (`TailHasReport() && InFlight() < MaxPackets`). É a leitura do item 5 de
+     7.5.32, mas abre um caso que o desenho não descreve: uma sincronização chamada por um **consumidor** (o render
+     condicional, por `NotifyWFI`) com o anel cheio não sela, e o valor do report ainda não existe no `snapshot`. O
+     relato diz que quem drenou reavalia; falta ver o que o consumidor lê nesse instante e se ele pode chegar ali
+     sem ter passado por um dreno.
+  2. **Fence real sem pacote:** com report na cauda e o anel cheio, `HasUnsyncedQueries` dá verdadeiro (fence não é
+     stub) e `Presync` não sela. Conferir que esse fence não deixa nada esperando e que a guarda "born inside a fence
+     commit" continua coerente.
+  3. **`ReportsToSync`:** entre dois reports do mesmo endereço num pacote, só o mais recente grava. Antes eram duas
+     cópias em sequência e a última vencia; o resultado é o mesmo, mas a regra é nova.
+  4. **`Reset` com report leva a cauda inteira ao pacote**, inclusive os slices depois do último report.
+  5. **Cobertura da nuvem:** `vk_compute_pass.cpp` não passou nem pela análise de sintaxe (faltam cabeçalhos gerados); a
+     mudança lá é o tamanho de um buffer. `vk_query_cache.cpp` e `back_thread_stats.cpp`, só sintaxe.
+- **Fora da entrega (item aberto):** a mutação `flags-or-not-atomic` do `query-publication-harness` sobrevive também na
+  base `7a2499b` (relato 7.5.33). Preexistente; `handoff-planner.md` 6.
+- **Ferramenta de medida:** a linha de estatísticas passou a se chamar `Sample segments (7.5.32)` e ganhou reports por
+  segundo e pacotes por origem; `tools/perf-report` continua lendo `PrepareCounter` e o span `query prepare`.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
