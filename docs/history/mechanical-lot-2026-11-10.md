@@ -9,7 +9,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | --- | --- | --- | --- |
 | M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `entregue` |
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `entregue` |
-| M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `desenho fechado` |
+| M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `entregue` |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
 
@@ -95,6 +95,19 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
   `--all-lines -- src/video_core/renderer_vulkan/vk_buffer_cache.cpp src/video_core/renderer_vulkan/vk_query_cache.cpp`.
   Só o Windows confirma a linha no log.
 - **Pare se:** o construtor de `BufferCache` for extraído pelo `storage-cache-harness` e a mudança pedir mexer nos fakes.
+
+### M3.1 Relato: `LOG_CRITICAL` antes de relançar (codador, 2026-11-10; `963ccb7..c6feb60`)
+
+- **Feito:** no construtor de `BufferCache` (`buffer_cache.h`) a chamada de `ReadNativeStorageCaps` e, no construtor de
+  `SamplesStreamer` (`vk_query_cache.cpp`), a leitura de `EDEN_QUERY_SEGMENT_VALUES` ficam dentro de `try`; o `catch` de
+  `std::invalid_argument` emite `LOG_CRITICAL` com `error.what()` (que nomeia a chave) e faz `throw;`. O que cada chave
+  aceita não mudou, o processo continua caindo, e `storage_buffer_size.h` ficou intacto.
+- **Verificação:** `storage-cache-harness/run.sh` com o fmt 10.2.1 do `ir_suite.sh` (o fmt 9 do apt não serve): 12 execuções,
+  7 casos / 170–171 asserções, todas passam. O harness não extrai o construtor de `BufferCache` (`extract.py` ancora outros
+  métodos), então não cobre a mudança e os fakes não foram tocados. `msvc-check --all-lines` nos dois `vk_*`: 2 verificados,
+  0 achados. Só o Windows confirma a linha no log com um valor inválido.
+- **Não compilam na nuvem:** `buffer_cache.h` (template, só pela sintaxe do `vk_buffer_cache.cpp`) e `vk_query_cache.cpp`
+  passaram no `msvc-check`, mas o build do usuário é a primeira compilação real.
 
 ## M4. Âncora `gather-half-order-swapped`
 
