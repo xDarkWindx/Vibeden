@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `em implementação`; delta de 7.5-B2 (tardio) e 7.5-B3 com desenho fechado em 7.5.23: nenhuma sincronização sela a cauda; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23 |
+| 7.5 | contador de oclusão zerado a cada submissão | `entregue`; delta de 7.5-B2 e 7.5-B3 no `dev` (`740fa48`, `27b5f85`, `a0e7d2d`): nenhuma sincronização sela a cauda; falta a revisão do diff e a rodada do Windows; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1271,6 +1271,40 @@ codador sem nova rodada (7.5.22, "Uma forma que cumpre"). Classe: contrato.
   do diff: os dois `vkQueueSubmit` por fence real viram item aberto em `handoff-planner.md` 6.
 - **Pare se:** o conserto pedir mudança em `fence_manager.h` ou em `query_stream.h`; ou aparecer consumidor de pacote sem
   report.
+
+#### 7.5.24 Relato: nenhuma sincronização sela a cauda (planejador no papel de codador, 2026-11-10; `70fb303..12089f7`)
+
+Implementado pelo planejador por autorização do usuário (2026-11-10, sessão noturna: o codador em segundo plano foi derrubado
+pelo limite de uso da conta e o trabalho dele se perdeu). **A revisão do diff continua devida** antes do `main`.
+
+| Commit | Efeito |
+| --- | --- |
+| `740fa48` | o conserto: `Samples::SyncPending` e `Samples::Presync` em `sample_segments.h`, usados por `SamplesStreamer::HasPendingSync` e `PresyncWrites`; `progress.cpp` na ordem da produção, com os casos novos; duas mutações no `mutants.py` |
+| `27b5f85` | a guarda de 7.5.23 item 4 em `QueryCacheBase::CommitAsyncFlushes` (`LOG_ERROR` limitado a 32 e depois um a cada 1024) |
+| `a0e7d2d` | a medida, sob `BackStats::Enabled()`: pacotes por origem, drenagens por lugar, tempo em `PrepareCounter` nos três chamadores e o trecho `query prepare` em `PrepareDraw`; linha `Sample segments (7.5.23)` no relatório |
+| `12089f7` | `msvc-check` passa a buscar `vulkan_wayland.h` e `vulkan_xlib.h`; com eles e os cabeçalhos de X11 e FFmpeg do sistema, `vk_query_cache.cpp` e `vk_rasterizer.cpp` deixam de sair como `not checked` |
+
+- **Rodou (nuvem, GCC):** `query-segments-harness/run.sh`, O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12: ledger
+  11 casos / 18.796 asserções e progresso 7 casos / 40 asserções por rodada, sem aviso dos sanitizers. `mutants.py` do
+  harness: as 15 do ledger e `forced-release-runs-early` continuam derrubadas; as duas novas caem por asserção
+  (`sync-seals-open-tail` derruba 2 de 7 casos, `open-tail-counts-as-pending-sync` 1 de 7); controles 0 de 11 e 0 de 7;
+  controles do executor 10 de 10. `msvc-check 70fb303`: `6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0
+  finding(s)`.
+- **Não rodou:** as três mutações do shader de redução e o `gpu.sh` (pedem lavapipe e glslang, que este ambiente não tem;
+  o shader não mudou, e o `mutants.py` termina com o erro "run gpu.sh before mutants.py" depois das partes acima);
+  `cloud_compile.sh` (mesmas dependências); `query-publication-harness` (`query_publication.h` e `fence_manager.h` sem
+  mudança); `tests.exe`, jogo e A/B (Windows).
+- **Não compilou na nuvem:** `vk_query_cache.cpp`, `vk_rasterizer.cpp`, `query_cache.h` e `back_thread_stats.cpp` só passaram
+  pela análise do `msvc-check` (clang, sem gerar objeto); o primeiro build de verdade é o do usuário.
+- **Só o Windows confirma:** o build; o FE com os números de 7.5.20 e a linha nova; a triagem de valores com
+  `EDEN_QUERY_SEGMENT_VALUES=1`; o Ocarina depois do save; zero linhas `Query work born inside a fence commit` no log.
+- **Lacunas locais decididas:** nomes `SyncPending` e `Presync`; `Presync` recebe o selo como argumento e não o chama,
+  para a regra ser executada e mutada pelo harness pela mesma chamada do streamer.
+- **Desvios do fechamento 7.5.23, para o revisor:** (1) a mutação do presync derruba os casos (2) e (3), e o caso (3) tem
+  outro streamer pendente antes do fence: sem isso a sincronização não roda e a mutação sozinha não o alcança; a outra
+  mutação derruba o caso (1), como previsto. (2) A guarda não tem contador no relatório: a linha de erro, que não depende
+  de `EDEN_BACK_THREAD_STATS`, é a evidência (zero linhas no log); o contador pediria ligar `query_cache.h` às
+  estatísticas só para repetir a linha. (3) Nenhum caso de valores precisou ser reescrito: nenhum afirmava o selo no WFI.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
