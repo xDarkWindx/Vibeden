@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `entregue` (relato S13.16, conferência S13.17): na sonda, zero recusa por operação com `nullDescriptor` (eram 129); espera a revisão do diff e a rodada do Windows | S13.11, S13.15, S13.16, S13.17 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18); falta Windows: build, imagem, descritores e custo; na sonda, zero recusa por operação com `nullDescriptor` (eram 129) | S13.11, S13.15, S13.16, S13.18 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1451,3 +1451,57 @@ compila); nenhum teste repetido (contagens do relato e do `validation-log.md` ba
   handle do tipo" responde por ele); (2) descritor sem profundidade continua aceitando view de profundidade ou stencil,
   como antes; (3) `vk_texture_cache.cpp`, `vk_pipeline_cache.cpp` e `pipeline_helper.h` só passaram pela análise de
   sintaxe.
+
+
+### S13.18 Parecer do diff sobre `be2e2b5` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Faixa `33d4fc5..abe8179`, contra S13.11 com a emenda S13.15;
+conferidos relato S13.16 e pontos S13.17. Sem mecânicas neste lote.
+
+A tabela `BufferTexture::Support` aceita exatamente os quatro pares novos com `support_null_descriptor`,
+preserva os pares antigos e recusa os demais; `MakeInst` mantém as restrições de renderer/estágio e os limites.
+A montagem Vulkan usa `Device::HasNullDescriptor()`; o campo começa falso nos demais consumidores.
+A substituição por instrução indexada preserva os argumentos das amostras, inclusive Dref e coordenada de array,
+e usa o caminho de emissão SPIR-V já existente para essas operações.
+
+A emenda foi aplicada no ponto responsável: `view_aspect_mask` recebe o mesmo valor usado para criar as views.
+O construtor delegado herda esse valor; buffer e nulo deixam zero. Não há mudança na criação nem no lifetime.
+`ToViewAspect` preserva a distinção entre profundidade, stencil e ambos, e `make_sampled` passa os dados reais
+à seleção pura. Dref só conserva a view com aspecto exatamente de profundidade e suporte de comparação;
+na rota habilitada o fallback permanece `VK_NULL_HANDLE`, sem alcançar a imagem substituta defeituosa.
+
+Os três pontos do planejador foram conferidos:
+- O tipo não precisa ser argumento adicional da função pura: `has_handle` vem de `image_view.Handle(desc.type)`.
+  Não há decisão posterior que necessite novamente do enum de tipo.
+- Sem profundidade, as regras permanecem as anteriores (vazio, formato inteiro e handle ausente), inclusive a
+  aceitação de outros aspectos. Isso não acrescenta uma restrição aos pares antigos. O TSC e `HandleFor` permanecem
+  conforme a decisão explícita de S13.11.
+- A ligação Vulkan foi conferida por leitura, não executada. A análise de sintaxe relatada não substitui o build
+  real nem a validação da imagem. Essa limitação permanece expressa como pendência do Windows.
+
+`Descriptors::Add` distingue tipo e profundidade; `buffer_handles` guarda o resultado por endereço do descritor,
+com tabela compacta própria. A memoização em `PushImageDescriptors` é reiniciada por descritor. Não se encontrou
+reuso da decisão de uma amostra comum para Dref ou de 2D para array por causa desta extensão.
+
+Testes e mutações cobrem os pares aceitos/recusados, capacidade desligada, separação dos descritores e matriz de
+160 entradas da seleção, incluindo stencil e suporte de comparação ausente. Contagens conferidas no registro:
+14/601, seleção 1/493, vizinhos 20/1532; mutações 43/43 e 9/9 por asserção, controles 0/14 e 0/1; análise de sintaxe
+9/0 e 2/0. Não há código posterior à faixa que invalide esses resultados. A sonda mostra zero recusa por operação
+com a capacidade, não 152 pipelines funcionais: os cbufs ausentes ainda impedem validar os limites reais.
+
+- **[D] S13b-D4:** o log de `PipelineCache` escolhe “array and depth-compare forms accepted” só por
+  `support_null_descriptor`, embora `MakeInst` também exija `support_buffer_texture_handles`. Com a primeira
+  capacidade verdadeira e a segunda falsa, a mesma linha diz handles unsupported e formas accepted. Alternativa:
+  usar a conjunção das capacidades para essa conclusão, ou dizer apenas que o requisito de nullDescriptor foi
+  atendido. A recusa real continua correta e visível; é precisão do diagnóstico, não bloqueante.
+- **Fora do diff:** nenhum achado novo independente. O substituto nulo preexistente continua fora da rota dos
+  pares novos, conforme o desenho aprovado.
+
+O custo segue não medido (S13b-D1): a seleção passa pelo binding e cada par pode acrescentar descritores e draws.
+Manter a medida de Ocarina andando com a âncora refeita e a conferência de descritores no FE; esta aprovação não
+atesta orçamento nem libera o marco de Windows. D2/D3 e a emenda foram atendidas na implementação lida.
+
+**Rodou:** só leitura do diff, fechamento/emenda, testes/mutações, construtores, binding, caches e emissão SPIR-V;
+conferência do registro; `git diff --check` da faixa e dos documentos.
+**Não rodou:** nenhuma repetição de harness, mutação, sonda ou msvc-check já registrados. Nenhum build real dos
+`vk_*`/`pipeline_helper.h`, validação Vulkan, jogo ou A/B; pendências de Windows são as de S13.16 e do lote do planejador.
