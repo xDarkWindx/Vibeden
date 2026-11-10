@@ -29,6 +29,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **S13 e S13b** | build; linha `[BufferTexture] handles supported, null descriptor present`; Ocarina andando ~30 s: imagem; contagem de `Unresolved buffer-backed texture expression` (zero), `operation or type`, `needs the null descriptor` (zero), `aggregate descriptor limits`, `sampling a null view` com motivo, `rejected (no pipeline ...)`; FE abrindo; âncora do Ocarina refeita | `native-shader-gaps.md` S13.16 |
 | **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
 | **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
 | **7.5, delta de 7.5-B2** | linhas presentes e zero `Query work born inside a fence commit` no FE e no Ocarina; o Ocarina passa do save (7.9.30). Falta: comparar fences e submits por quadro com 7.5.20 e a triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
