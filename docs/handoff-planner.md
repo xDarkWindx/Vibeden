@@ -1,16 +1,15 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-10 · `dev` no commit deste handoff, sobre `8b57186` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit deste handoff, sobre `d2bcf66` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: pedir ao revisor o lote da noite (diff do O5; diff do delta do 7.5; desenho e diff do 7.9, que não têm
-  parecer) · quem: planejador · pronto quando: três pareceres commitados.
-- Depois, em ordem: analisar a rodada e decidir os padrões do 7.9 (janela de marca, janela de sincronização); pedido ao codador
-  do alcance escrito provado (`gpu-contract-inventory.md` 7.9.20, porte próprio do Lichii), com desenho curto revisado antes;
-  7.5-D2 com os contadores novos; resto do lote antigo; S10-D e S11-D; VIC-B1 a VIC-B8; fim de stream.
-- Bloqueio: nenhum. O `main` espera os três pareceres e a rodada.
+- Próximo passo: fechar as deixas do 7.9 (7.9-D8 a D13) numa subseção única da exceção de `AGENTS.md` 4.1, e as três do O5
+  (O0.19.4) · quem: planejador · pronto quando: as duas subseções estão no `dev`.
+- Depois, em ordem: analisar a rodada e confirmar com o usuário os padrões das janelas; liberar o M5; desenho curto do
+  alcance escrito provado (`gpu-contract-inventory.md` 7.9.20); 7.5-D2 com os contadores novos; resto do lote antigo.
+- Bloqueio: 7.9-B4 (teste da ligação da janela), com um codador de menor custo; impede o `main`, não a rodada.
 
 ## 2. Leia antes de agir
 
@@ -47,11 +46,11 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
-- Para o revisor: diff do O5 (`a5980c2..09ad43f`, desenho O0.19.2) · espera: parecer.
-- Para o revisor: diff do delta do 7.5 (`70fb303..12089f7`, desenho 7.5.23; três desvios declarados em 7.5.24) · espera: parecer.
-- Para o revisor: 7.9, desenho e diff juntos (`861b580..8b57186`; 7.9.18 a 7.9.20) · espera: parecer; a peça nunca foi revista.
-- Para o codador (agentes de menor custo, um por item; o usuário leva o prompt): M1 a M4 de `history/mechanical-lot-2026-11-10.md` · espera: relato por item; M5 só depois da rodada.
-- Para o revisor: mecânicas e docs desde `3b008ef` (chaves em `kObservedNames`, `2a836bf`, reorganizações de docs, `12089f7`) · espera: parecer no mesmo lote.
+- Para o codador (agentes de menor custo; o usuário leva o prompt): 7.9-B4 (`gpu-contract-inventory.md` 7.9.21) e M4
+  (`history/mechanical-lot-2026-11-10.md`) · espera: relato por item. M5 parado até a rodada.
+- Para o revisor: lote mecânico (M1 a M3 entregues, M4 e 7.9-B4 quando chegarem), `AGENTS.md` 4.1 (`a3837a1`) e as
+  mecânicas e docs desde `3b008ef` · espera: parecer agrupado.
+- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21).
 
 ## 5. Decisões vigentes
 
