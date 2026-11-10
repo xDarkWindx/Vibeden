@@ -2936,7 +2936,7 @@ não medições nem execuções de mutantes.
 nenhum teste anterior foi repetido. A implementação deverá executar a validação de 7.9.23 com o acréscimo de 7.9-B5.
 Próximos ids: 7.9-B6 e 7.9-D18.
 
-#### 7.9.25 Relato: a ligação da janela com marcar e sincronizar ganha teste, 7.9-B4 (codador, 2026-11-10; `ec5e32a..HEAD`)
+#### 7.9.25 Relato: a ligação da janela com marcar e sincronizar ganha teste, 7.9-B4 (codador, 2026-11-10; `ec5e32a..30e493f`)
 
 Sobre `d2bcf66` (o prompt) e rebaseado em `ec5e32a`. Classe localizada. O número é 7.9.25 porque 7.9.22 a 7.9.24 já estavam
 tomados no `dev` quando a entrega saiu (o prompt dizia 7.9.22).
