@@ -362,7 +362,8 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `entregue`, relato 7.9.31 (desenho 7.9.26); espera a revisão do diff e a rodada do Windows | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.32; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); falta a rodada do Windows. 7.9-B6 é preexistente e independente desta entrega; planejamento prioritário em 7.9.33 | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.33; 7.9.23 foi substituído por 7.9.26 |
+| 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3422,6 +3423,94 @@ Também declarados no relato e a julgar no diff: as medidas são de antes do reb
 os testes estão todos no terceiro commit; a fiação de uma linha em `BindComputeStorageBuffer` e em
 `ComputePipeline::Configure` e a linha de log de `CreateComputePipeline` não têm harness; três itens do plano de testes
 não são alcançáveis como escritos (coeficiente 0 do ponteiro, ciclo sem `Phi`, fim fora de 32 bits).
+
+#### 7.9.33 Parecer do diff sobre `559a45b` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos da entrega: nenhum; 7.9-B5 fechado. 7.9-B6, abaixo, é crítico, preexistente e
+independente do diff: cabe ao planejador abri-lo como item prioritário antes do próximo, conforme `AGENTS.md` 2.
+A aprovação do alcance escrito não encerra a validação Windows de 7.9.26.
+
+Peça nova, classe contrato: `4727400..559a45b`, lida na árvore `8dc7044`, contra o fechamento 7.9.26 e o relato 7.9.31.
+As mudanças posteriores à faixa são só documentos; conferida também a mecânica de `AGENTS.md` 6 em `8dc7044`.
+
+**Fidelidade ao fechamento (verificado por leitura):**
+
+- O metadado pertence ao tradutor e é consumido pelo cache na thread dona, por dispatch. Serve ao contrato de memória de
+  `architecture-plan.md` 0 e 2.2, sem seleção por jogo nem estrutura paralela de coerência. `StoreExtentProver` não altera
+  instruções; a substituição e o alinhamento de `StorageOffset` permanecem iguais.
+- `StoreExtentProver::Prove` exige coeficiente do ponteiro um, início não negativo, largura do store e passos válidos;
+  toda operação aceita preserva a congruência módulo 2^32. `ResolveStorageWriteExtent` soma termos não negativos com
+  conferência antes do produto/soma. `MergeStorageWriteExtent` toma máximos e um desconhecido envenena; `JoinStorageInfo`
+  preserva a prova do escritor ao juntar um leitor. As três saídas de escrita global impedem toda prova, inclusive nos
+  descritores que só eram lidos. Isso protege o alcance, mas não resolve o `is_written` preexistente de B6.
+- `ComputeStorageBufferBinding` lê os seis campos do QMD atual e omite a grade no indireto; a prova local ainda vale sem
+  passo de grupo. `NativeStorageBinding` entrega `min(ligado, prefixo + alcance)` pela função pura, sem mudar sincronização,
+  tamanho ligado nem uso. `BindComputeStorageBuffer` chama o adaptador e `ComputePipeline::Configure` passa o alcance do
+  descritor. As duas fontes do alinhamento Vulkan são `Device::GetStorageBufferAlignment` (`vk_pipeline_cache.cpp`,
+  construção de `host_info`; `vk_buffer_cache.cpp`, `BufferCacheRuntime::GetStorageBufferAlignment`). OpenGL conserva o
+  parâmetro padrão desconhecido. Não encontrei uso de comparação/hash do descritor como chave.
+- **7.9-B5 fechado:** `storage-cache-harness/extract.py`, `generate`, extrai os três métodos reais até `Binding::mark_size`;
+  motor e memória falsos fornecem dados. O caso novo muda as dimensões entre dispatches e cobre indireto, alcance maior
+  que a janela e chave em zero. As quatro mutações obrigatórias do adaptador estão no executor e na rodada relatada.
+- A chave tem parser estrito, valor efetivo no log, registro em `kObservedNames` e destino em `env-switches.md`.
+  `NoteNativeStorageWriteProofs` conta mesmo após esgotar o orçamento; a chamada real em `CreateComputePipeline` leva hash,
+  descritor, motivo e opcode. Contadores de uso continuam sob `BackStats::Enabled()`. A resolução também roda no braço
+  `EDEN_NATIVE_SSBO_MARK_EXTENT=0`, como permite o custo declarado; o A/B mede a diferença da marca, não a ausência do adaptador.
+
+**Cinco pontos de 7.9.32 e resíduos aceitos (verificado por leitura):**
+
+1. O elemento zero de `GetCbufU32x2` só é aceito se banco e offset forem os do descritor; representa a mesma palavra baixa
+   que `StorageOffset` relê com `GetCbufU32`. O elemento alto é recusado e há teste/mutação para ele.
+2. A constante com volta em `u32` é válida: se o início final tem bit alto zero e os passos são não negativos, o offset
+   emitido é congruente a `prefixo + início + Σ passo·id`; o resíduo modular é no máximo essa soma matemática. O máximo
+   nos maiores IDs, mais a largura, limita todas as invocações. O oráculo avalia o operando emitido, inclusive ponteiros
+   perto de `UINT32_MAX`, em vez de recalcular a expressão do analisador. O limite pode ser conservador.
+3. `translate_program.cpp`, `AddNVNStorageBuffers`, só esvazia a prova quando marca escrito por escrita global restante;
+   não reduz nenhuma marca nem muda o IR. A ausência de teste dessa fiação é aceita por leitura, com build Windows devido.
+4. Retirar `poisoned-buffer-proven-again` é aceitável para o alcance: sem o salto, um store posterior provado cai no
+   `Merge` com desconhecido, que continua desconhecido; nunca volta a `Proven`. Outro fracasso pode trocar o motivo,
+   sem tornar a marca menor. A mutação `unproven-store-skipped` continua cobrindo o envenenamento obrigatório.
+5. O logger ligado pelo `ir_suite.sh` descarta só mensagens; não substitui a decisão do passe nem as asserções.
+   `AGENTS.md` 6 agora declara esse limite corretamente. Não conta como validação da linha real no emulador.
+
+Os três casos inalcançáveis como escritos no desenho têm justificativa coerente com o `Track` nativo: coeficiente zero
+não chega pelo subconjunto aceito, ciclo de SSA passa por `Phi` recusado, e início abaixo de 2^31 mais largura até 16 não
+estoura `u32`. Coeficiente dois, `Phi`, profundidade e estouro de passos continuam testados. A diferença de
+`5a1e50a..4727400` não toca produção/testes da entrega (documentos, logs, script Windows e remoção de `.pyc`); aceitas as
+rodadas anteriores ao rebase e a concentração dos testes no terceiro commit, com os ajustes finais descritos no relato.
+
+**Achados:**
+
+- **[B] 7.9-B6 — fora do diff, preexistente: uma escrita global pode atingir um descritor só lido sem marcar a escrita.**
+  Evidência (verificado em `8dc7044`, por leitura): `global_memory_to_storage_buffer_pass.cpp:515–521`,
+  `CollectStorageBuffers`, marca escritos só os candidatos encontrados daquela instrução; o descritor criado em `:1059`
+  conserva esse conjunto. Já `spirv_emit_context.cpp:974–989`, `EmitContext::DefineGlobalMemoryFunctions`, escolhe a base
+  mais próxima abaixo do endereço entre **todos** os descritores, sem filtrar `is_written`. A máscara do cache copia
+  `is_written` em `buffer_cache.h:578`; `SynchronizeAndMarkStorageBinding`, `:2040–2043`, só chama `MarkWrittenBuffer` com
+  essa máscara. Dar motivo `GlobalWriteLeft` e alcance vazio ao descritor só lido não muda a máscara.
+  **Contraexemplo deduzido, não executado:** três ponteiros no cbuf 1, em slots distintos, A=`0x100000`, B=`0x400000`,
+  C=`0x200000`, cada um em alocação de 4 KiB separada. O programa lê C (usa o valor) e escreve em
+  `Select(pred, A, B) + 0x100100`. O `Track` vê A/B, mantém o store global e ativa `native_global_bounds`; C entra só como
+  leitor. Quando A é escolhido, o endereço é `0x200100`: o backend escreve em C+`0x100`, dentro do ligado de C. As marcas
+  de A/B não cobrem C, e C não recebe marca. A memória do jogo fica desatualizada. `CheckCBufNVN` ignora banco diferente
+  de zero, então `AddNVNStorageBuffers` não promove C. Isso vale também com janelas em zero.
+  **Origem e consequência:** encontrado seguindo o requisito de envenenar todos os descritores até o roteador SPIR-V e
+  a máscara do cache. O mesmo coletor, roteador e máscara já existem em `4727400`; esta entrega não os muda e, com uma
+  escrita global restante, não usa alcance provado. Portanto não bloqueia este diff nem reabre o fechamento; é item
+  crítico independente para o planejador antes do próximo.
+  **Fecha quando:** todo destino que uma escrita global possa escolher receba a classificação e a marca de escrita
+  correspondentes, ou o roteamento impeça comprovadamente a escolha indevida, com caso de regressão de terceiro
+  descritor só lido e mutação por asserção; controle sem mutação verde. A solução deve preservar o endereço da escrita.
+- **[D]:** nenhuma nova. Os resíduos de fiação e de compilação ficam declarados acima e em 7.9.31.
+- **Fora do diff:** 7.9-B6, crítico independente, conforme a regra de `AGENTS.md` 2; nenhum outro achado.
+
+**Rodou:** só leitura do desenho, diff, consumidores, executores e registro; `git diff --check` dos documentos do parecer.
+**Não rodou:** nenhum harness, mutação, sanitizer ou `msvc-check` repetido. Conferidas no relato e no registro as
+contagens de 17 casos / 20636 asserções, 12 execuções de 11 casos / 252–253 asserções, mutações 13 + 37, 84 e 49, controles
+zero e 13 verificações de sintaxe sem achados. B6 é demonstração por leitura, sem novo executável ou rodada de jogo.
+`buffer_cache.h` completo e backends não foram compilados; `gl_compute_pipeline.cpp` segue sem conferência de sintaxe
+por falta de `glad`. MSVC, `tests.exe`, logs reais e FE/Ocarina com A/B continuam no lote de `handoff-planner.md` 3.
+Próximos ids: 7.9-B7 e 7.9-D18.
 
 ### Pendências de localização
 
