@@ -369,7 +369,8 @@ public:
     std::array<InputGenericInfo, 32> input_generics{};
 
     /// Centroid reads of a fragment builtin that this module takes at the fragment center, because
-    /// FragCoord and PointCoord have no centroid location (EmitGetAttribute). EmitSPIRV reports them,
+    /// FragCoord has no centroid location and glslang refuses interpolateAt* on FragCoord and
+    /// PointCoord alike (EmitGetAttribute). EmitSPIRV reports them,
     /// so the approximation is never silent. The W of the position is counted apart: the perspective
     /// cancel reads it at the same location as the varying it scales, which keeps that varying at its
     /// centroid, while the other reads can only differ under multisample rasterization.

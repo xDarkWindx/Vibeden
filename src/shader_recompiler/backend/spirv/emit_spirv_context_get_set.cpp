@@ -308,8 +308,8 @@ Id EmitGetCbufU32x2(EmitContext& ctx, const IR::Value& binding, const IR::Value&
 }
 
 Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id vertex) {
-    // `builtin` is a read of FragCoord or PointCoord. Vulkan has no centroid location for them (the
-    // Centroid decoration is ignored on FragCoord) and glslang refuses interpolateAt* on both, so no
+    // `builtin` is a read of FragCoord or PointCoord. FragCoord has no centroid location (the
+    // Centroid decoration is ignored on it) and glslang refuses interpolateAt* on both builtins, so no
     // reference compiler emits that form; the NVIDIA driver crashes creating a pipeline that has it.
     // Such a read is a plain load, counted in the context so that EmitSPIRV can report it. The stage
     // refusal stays ahead of this branch: outside a fragment input a centroid read has no meaning.
