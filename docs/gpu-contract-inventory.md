@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio): espera forçada contra fence stub pode não voltar; delta em rascunho (7.5.21), com o revisor; custo dos segmentos acima do orçamento na primeira leitura (7.5.20) | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.21 |
+| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio) e 7.5-B3: o mecanismo do delta 7.5.21 foi aceito (o commit do fence não sela a cauda), mas os testes pedidos passam com partes do conserto ausentes (7.5.22); com o planejador, para o fechamento; custo dos segmentos acima do orçamento na primeira leitura (7.5.20) | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.21, 7.5.22 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1095,6 +1095,116 @@ por isso volta ao revisor antes do codador (`AGENTS.md` 2, "Delta antes de codar
 - **O que derrubaria:** um consumidor de valor de amostras que dependa do selo no commit (leitura sem report, sem
   condicional e sem WFI); fences e submits por quadro iguais aos de hoje depois do delta (o custo não seria a pressão).
 - **Pare se:** o conserto pedir mudança em `fence_manager.h`, ou aparecer consumidor do pacote selado no commit.
+
+#### 7.5.22 Parecer do delta de 7.5-B2 sobre `1025807` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B2 (tardio), 7.5-B3.
+
+O mecanismo de 7.5.21 está aceito e é melhor que o diff que sugeri em 7.5.19, que fica **retirado**: aquele pagava um
+`Checkpoint` e um fence real (um ou dois `vkQueueSubmit`) em cada fence com cauda aberta, até ~15 por quadro no FE; este tira
+o trabalho. O que bloqueia é o plano de testes. Leitura sobre `1025807`; caminhos relativos a `src/video_core/`.
+
+**Conferido sem achado (verificado por leitura; as sondas estão em "Rodou"):**
+
+- **Ninguém consome o pacote selado no commit.** Um pacote de cauda tem `report` vazio: `SamplesStreamer::SyncWrites` o pula e
+  `Complete` só soma em `totals` e solta as referências. Quem lê valor lê um report, selado em `WriteCounter`:
+  `SemiFlushQueryDirty`, `IsQueryDirty` e `RequestGuestHostSync` (`query_cache/query_cache.h`) agem sobre queries registradas, e
+  os reports com `IsAFence` de 7.5.9 também; o condicional de um e de dois valores (`renderer_vulkan/vk_query_cache.cpp`) lê o
+  endereço do report no cache de buffers e, nos três drivers só-CPU, cai na leitura de CPU; o puller não lê valor de amostra,
+  só chega ao cache por `Query`, `WaitForIdle`, fences e `ReleaseFences`. A cadeia de totais não muda: as fatias que o commit
+  selava entram no pacote seguinte (mesma soma na CPU e no carry da GPU), e um reset as descarta, como já descartava a cauda.
+- **O item 3 vale.** `Checkpoint` só é chamado por `PrepareCounter`, `WriteCounter` e `PresyncWrites`, e os dois primeiros não
+  são alcançáveis entre o `ShouldFlush` e o `PushUnsyncedQueries` de `FenceManager::SignalFence` (os commits dos outros caches,
+  o `Flush` de `InnerFence::Queue` e o `func` no máximo pausam). Sem selo no `PresyncWrites` do commit, todo pacote está em
+  `pending_flush` antes do fence que o leva; um `Drain` com os oito já levados espera fences reais, cujo `Queue` já submeteu.
+- **Liveness.** `Slices() != 0` implica `InFlight() < MaxPackets` (`Ledger::Begin` recusa com oito, só `Seal` acrescenta pacote
+  e ele zera as fatias): o selo da espera do jogo sempre cabe, e o descarte de 7.5-D1 confere. Os limites continuam no
+  `Prepare` (256 fatias, oito pacotes) e no bloco dos bancos de `PrepareCounter`, que sela, drena e faz `Finish` antes da
+  reserva; a cauda segura no máximo dois bancos, e cada `StartCounter` vem depois de um `PrepareCounter`. Não achei caminho novo
+  para `logic_error` nem para "sample query bank budget exhausted before reservation".
+- **Só-CPU.** O ramo `cpu_only` de `PresyncWrites` deixa de fazer um `Finish` por fence com cauda aberta (hoje a cauda selada
+  entra em `pending_sync`). Muda a frequência, não a lógica.
+- **Arquitetura (`architecture-plan.md` 0 e 2.2).** A mudança fica no contrato de query, sem regra por jogo, estrutura paralela
+  nem consulta na frente do split, e tira uma espera em vez de acrescentar. Não contorna o contrato do fence, mas o deixa com
+  uma precondição que ninguém escreveu: o trabalho que o `Pop` vai esperar tem de aparecer em `HasUncommittedFlushes` antes do
+  commit (os caches de buffers e de texturas a cumprem; as amostras eram a exceção). É o 7.5-D4.
+
+**Achados:**
+
+- **[B] 7.5-B2 (tardio):** segue aberto até o diff. Evidência: 7.5.19. Fecha quando: o diff implementa o item 3 de 7.5.21 com
+  o selo fora também do `PresyncWrites` do commit (evidência 2 abaixo) e 7.5-B3 está fechado. O (c) de 7.5.19 perde o objeto:
+  este delta não cria fence real.
+- **[B] 7.5-B3: os casos e as mutações de 7.5.21 passam com partes do conserto ausentes** (`AGENTS.md` 5.3; o (b) de 7.5.19
+  pedia a ordem da produção). Evidência:
+  1. O conserto mora em três lugares: a regra pura; o motivo que `QueryCacheBase::CommitAsyncFlushes` passa; o uso do motivo
+     em `SamplesStreamer::HasPendingSync` **e** em `PresyncWrites`. `tools/query-segments-harness/progress.cpp` inclui só
+     `fence_manager.h` e `sample_segments.h`; `query_cache.h` e `vk_query_cache.cpp` não entram em harness nenhum (verificado).
+     Pelo (b) de 7.5.21 o substituto volta a redeclarar o commit e escreve ele mesmo o motivo. Um `CommitAsyncFlushes` que
+     continue chamando `NotifyWFI()`, a linha de hoje, passa em todos os casos novos; m1 só muda a regra.
+  2. Com o motivo honrado só em `HasPendingSync`, o único método que o item 2 nomeia, o defeito continua. `NotifyWFI` chama o
+     `PresyncWrites` de **todos** os streamers quando qualquer um tem sync pendente, e `GuestStreamer::WriteCounter` deixa
+     `pending_sync` não vazio a cada report de Payload (liberação de semáforo, `Puller::ProcessSemaphoreRelease`). As amostras
+     selam então dentro do commit de um fence stub. Sonda (rodou): nessa variante, com outro streamer pendente,
+     `WaitPendingFences(true)` não volta; sem outro streamer pendente a mesma variante passa. Os casos listados em 7.5.21 são
+     desse segundo tipo.
+  3. "`DrainPackets` com cauda aberta e nenhum report" passa com m1 quando há um pacote de pressão pendente: o fence nasce
+     real e leva junto a cauda selada no commit (sonda). A produção nunca drena com cauda aberta (invariante acima). A
+     sequência que m1 derruba é fatia aberta → `SignalFence` → `DrainPackets` (sonda: não volta com m1, volta com o delta).
+  4. m2 não cai por valor: o total de um report é o mesmo com e sem o selo da espera do jogo (em
+     `reset → A → R1 → B → WFI → C → R2`, R2 dá `A+B+C` nos dois). Só uma asserção de estrutura (fatias zeradas, um pacote a
+     mais) a derruba.
+  - **Fecha quando:** (a) cada um dos três lugares tem uma mutação **do código de produção**, não do substituto, que derruba
+    um caso novo por asserção: o harness executa a sequência de sync e de commit da produção em vez de copiá-la; (b) os casos
+    incluem a espera forçada com cauda aberta e sem report nas duas situações (nada mais pendente; outro streamer com sync
+    pendente) e fatia aberta → fence → `DrainPackets`; (c) o fechamento diz que asserção derruba m2, ou adota 7.5-D3 e m2 sai.
+  - **Uma forma que cumpre (a escolha é do planejador):** a sequência de `NotifyWFI` e de `CommitAsyncFlushes` num header
+    puro, gabarito sobre o tipo do streamer, como `query_publication.h` em 7.5.13, e o presync das amostras num helper de
+    `sample_segments.h`, como `Prepare` e `DrainPackets`. `query_stream.h` não serve direto ao harness: `common/assert.h` não
+    compila com o fmt do apt (verificado, `-fsyntax-only`). Se o fechamento seguir esta forma sem mudar ordem, dono nem
+    thread, ou adotar 7.5-D3, não precisa voltar antes de codar: confiro no diff.
+- **[D] 7.5-D3: o selo da espera do jogo também não tem consumidor.** `WaitForIdle` e o condicional precisam do `SyncWrites`
+  dos reports pendentes, não da cauda (mesma leitura do primeiro bullet; a evidência 4 acima é o sintoma). O motivo original
+  do selo no WFI (7.5.3 item 1) era retenção, que hoje é do `Prepare`. Alternativa: nenhuma sincronização sela a cauda; só
+  report e pressão selam. Sai o parâmetro de motivo (`query_stream.h`, `query_cache.h` e os outros streamers ficam como estão),
+  a mudança cabe em `HasPendingSync` e `PresyncWrites` das amostras, 7.5-D1 perde o objeto e o (a) de 7.5-B3 vira um helper e
+  uma mutação. Custo: a cauda vive até o próximo report, reset ou 256 fatias, o mesmo limite de hoje; o comportamento muda em
+  mais dois chamadores, que a triagem de valores cobre. A frase de 7.5.3 sai inteira, não pela metade.
+- **[D] 7.5-D4: "nenhum pacote nasce num commit" fica garantido só pela ordem das chamadas.** Se voltar, o sintoma é uma thread
+  parada, sem log (`AGENTS.md` 5.1); sem `hostQueryReset` pode ser um valor velho em vez de uma espera (hipótese, pela regra do
+  Vulkan para `WAIT` antes de o reset gravado executar; `SamplesQueryBank::Reset` tem os dois ramos). Alternativas:
+  (i) `QueryCacheBase::CommitAsyncFlushes` compara, por streamer, `HasUnsyncedQueries` antes e depois da sincronização e trata
+  trabalho novo como erro explícito (um laço a mais por fence); (ii) `SignalFence` decide o stub depois do commit: com o delta
+  não custa submissão, troca um deadlock futuro por custo e é testável no `fence_manager.h` real, mas mexe em caminho comum e
+  no "Pare se" de 7.5.21. Nos contadores do item 4, uma linha "commit" que tem de ler zero no log do Windows.
+- **[D] 7.5-D5: a hipótese de custo fecha só em parte com os números.** Itens 1 e 2: verificados por leitura. Item 3: uma
+  drenagem esvazia os oito (`InFlight() == 0` depois dela); é uma por oito pacotes, não por draw. Conta sobre a tabela de 7.5.20
+  (medido, uma partida por braço): +7 a +8 fences e +14 a +15 submits por quadro, dois submits por fence a mais. Um fence real
+  são dois submits quando `draw_counter` não é zero, um stub nenhum ("Fora do diff"). A leitura que fecha a conta (hipótese):
+  os fences a mais são reais, e um `Drain` só cria fence real com pacote em `pending_flush` (ou flush pendente nos outros
+  caches), onde um pacote selado no commit nunca está. Se são drenagens pelo limite de oito, pedem ≥ 56 pacotes por quadro; o
+  commit sela no máximo um por fence do jogo (~15). Pelo menos ~40 por quadro viriam de reports ou de pressão (reports de
+  oclusão em rajada, por exemplo) e continuam depois do delta. O delta tira até ~15 pacotes por quadro e a parada da thread de
+  fencing atrás de query não submetida; a expectativa de ~15 e ~42 pode não se cumprir. O "que derrubaria" precisa separar:
+  fences iguais depois do delta derrubam "o selo do commit é a causa", não "o custo é a pressão". Alternativa: contadores do
+  item 4 por origem do pacote (report, pressão, espera do jogo, commit) e por lugar da drenagem (`Prepare` por oito, `Prepare`
+  por 256, `WriteCounter`, bloco dos bancos), com fence stub ou real; o trecho próprio também em `DrawTexture`.
+- **[D] 7.5-D6: `PauseCounter` no `PresyncWrites` do commit pode ficar, e o fechamento deve dizer isso.** É redundante:
+  `Barriers(true)` encerra o render pass e `Scheduler::EndRenderPass` pausa; no ramo só-CPU o `Finish` pausa. Sem ele nada lê
+  query ativa, porque o commit deixa de copiar resultado. Efeito de manter: cada commit com sync pendente fecha uma fatia.
+- **Fora do diff:** [D], achado ao conferir os submits de 7.5-D5: todo fence real com draws pendentes faz dois `vkQueueSubmit`,
+  o segundo quase sempre com command buffer vazio. `InnerFence::Queue` faz `scheduler.Flush()` sem zerar `draw_counter`, e
+  `SignalFence` chama `RasterizerVulkan::FlushCommands` em seguida (verificado; vem do import do Eden, `1098cea`). Não é
+  crítico; pesa mais agora que o `Drain` cria fences reais. Fica como pedido ao planejador.
+
+**Rodou:** sonda nova, não commitada; suspeita: o substituto de (b) redeclara o commit, e os casos poderiam passar sem o
+conserto. `FenceManager` e `sample_segments.h` reais, substituto na ordem da produção (motivo de sincronização, outro streamer
+pendente, `Pop` que só volta depois de pedida a submissão), `-O1 -g` e TSan: 10 casos / 26 asserções; 3 casos falham como
+previsto (m1 na espera forçada; motivo só em `HasPendingSync` com outro streamer pendente; m1 em fatia → fence → `Drain`) e
+7 passam, entre eles o `Drain` literal com m1 e o `Drain` com oito reports já levados por fences reais. Sonda da invariante do
+ledger, ASan+UBSan: 8 milhões de eventos na ordem do streamer, nenhuma exceção, nenhum estado com fatia aberta e oito pacotes.
+`-fsyntax-only` de `query_stream.h`. **Não rodou:** os harnesses e mutações do 7.5 (relatados em 7.5.17, código sem mudança)
+e a sonda de 7.5.19 (relatada); o delta aplicado em `vk_query_cache.cpp` (é desenho; `cloud_compile.sh` pede Vulkan e FFmpeg);
+Vulkan real, jogo, dump e A/B (Windows).
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
