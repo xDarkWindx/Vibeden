@@ -166,6 +166,9 @@ casos por mutação e resultados por etapa em `history/coder-s10-validation.md`.
 atravessa o IR e a correção de perspectiva lê W na mesma localização; flags novas só no ambiente nativo, com teste
 que preserva o comportamento legado. Vulkan emite `OpInterpolateAtCentroid`, inclusive para FragCoord.w, sem variar
 interfaces entre estágios. Quatro módulos reais passaram no spirv-val Vulkan 1.0. Flat não é reinterpolado.
+**Retirado (2026-11-10, `ocarina-plan.md` O0.19.2):** "Vulkan emite `OpInterpolateAtCentroid`, inclusive para FragCoord.w" como
+comportamento correto. O Vulkan não tem `FragCoord` centroid, o glslang recusa a forma e o driver da NVIDIA cai ao criar o
+pipeline (O5); a leitura centroid de builtin passa a ser carga normal, contada.
 GLSL aceita o varying vetorial, mas **recusa explicitamente builtins centroid** (o compilador GLSL não os aceita);
 GLASM recusa centroid nativo. Sem fingir suporte nesses backends. Vulkan/driver ainda precisa ser confirmado no Windows.
 

@@ -24,7 +24,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `bloqueado`; O5-B1 no desenho (teste obrigatório do `PointCoord`), com o planejador | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; rascunho O0.19, parecer O0.19.1 |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `em implementação`; leitura centroid de builtin vira carga contada | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, parecer O0.19.1 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -67,7 +67,7 @@ não estão mais neste arquivo estão no registro.
   decodificador cerca de 2,9 milhões de vezes com a mesma fence; com a chave, prossegue (O0.9, verificado no log e pelo usuário).
   A chave é opt-in. Segue em `video-plan.md` (V-e, "Fim de stream e reinício").
 
-### Cena 3D e queda do driver (`aberto`; O5, próximo passo)
+### Cena 3D e queda do driver (O5; estado no quadro de itens)
 
 1. A cena do jogo abria preta, só com a interface, porque o tradutor recusava programas gráficos (71 programas distintos em
    `f5cb965`; um terço dos draws caía sem pipeline; O0.13.3, O0.13.4, medido, uma rodada). Tratado em `native-shader-gaps.md`
@@ -532,6 +532,76 @@ e S10.5); sanitizers (a sonda confere a forma do módulo, sem suspeita de memór
 commitado); `native-hmma-harness` (a correção local não tocou `emit_spirv.cpp`); driver, jogo e `tests.exe` (Windows).
 O Sirit v1.0.5 veio arquivo a arquivo pela tag (o proxy recusa o arquivo compactado), sem conferir o hash do
 `cpmfile.json`; `spirv-val` 2025.1 do `apt`.
+
+### O0.19.2 Desenho fechado do O5 (planejador, 2026-11-10; sobre `375d1a8`)
+
+Substitui o rascunho O0.19 e responde ao parecer O0.19.1. **O codador lê só esta seção.** O5-B1 aceito como o parecer pede;
+o fechamento não traz mecanismo que o revisor não tenha visto, então segue ao codador sem delta (`AGENTS.md` 2).
+
+- **Problema (verificado em `emit_spirv_context_get_set.cpp`, `EmitGetAttribute`, lambda `load`; medido pelo revisor na
+  desmontagem do módulo `centroid-smooth`):** uma leitura `IR::AttributeSample::Centroid` de `PositionX..W` ou de
+  `PointSpriteS/T` emite `OpInterpolateAtCentroid` sobre uma cadeia de acesso da variável do builtin `FragCoord` ou
+  `PointCoord`. O Vulkan não tem `FragCoord` centroid (`Vulkan-Docs`, `interfaces.adoc`), o glslang recusa a forma para os
+  dois builtins (`ParseHelper.cpp`, "first argument must be an interpolant"), o `spirv-val` a aceita, e o driver da NVIDIA
+  cai ao criar o pipeline (O0.17.1; braço P de O0.18.3, medido, duas partidas).
+- **Mecanismo, em `EmitGetAttribute`, nesta ordem:**
+  1. leitura não centroid, ou genérico flat: `OpLoad`, como hoje;
+  2. centroid fora do estágio de fragmento, ou de tipo que não é F32: a recusa de hoje ("Centroid interpolation outside a
+     floating-point fragment input"), **antes** de qualquer ramo de builtin;
+  3. centroid de entrada builtin (`PositionX..W`, `PointSpriteS/T`): `OpLoad`, contado no contexto;
+  4. centroid de genérico: `OpInterpolateAtCentroid` sobre o ponteiro de componente, como hoje. A capacidade
+     `InterpolationFunction` só é declarada aqui.
+- **Contagem e log (nada silencioso):** `EmitContext` (`spirv_emit_context.h`) ganha dois contadores públicos por módulo:
+  leituras centroid de `PositionW` baixadas para carga, e as demais (`PositionX/Y/Z`, `PointSpriteS/T`). `EmitSPIRV`
+  (`emit_spirv.cpp`), depois de montar o módulo, soma os dois em totais do processo (`std::atomic<u64>`) e, se o módulo
+  tiver algum, emite `LOG_WARNING(Shader_SPIRV, ...)` com os dois totais nos 32 primeiros módulos e depois em um a cada
+  1024: o limitador que `NoteRejectionEvent` (`shader_cache.cpp`) já usa. O log fica em `EmitSPIRV` porque o harness de
+  interpolação compila o emissor sem o logger.
+- **Decisão registrada (`AGENTS.md` 5.8):** a posição lida no centro do fragmento no lugar do centroid é concessão
+  declarada. Alcance (verificado por leitura, O5-D1): no cancelamento de perspectiva (`TranslatorVisitor::IPA`) o programa
+  multiplica `a × W` pelo recíproco do seu próprio `PositionW`; com as duas leituras virando o mesmo `OpLoad` o varying
+  sai no centroid, exato a menos de arredondamento. Aproximado fica o uso direto de posição ou de `PointCoord` centroid e
+  o programa que mistura localizações, e só com rasterização multisample. Recusar derrubaria os draws de quase todo
+  programa com varying centroid. **O que a derrubaria:** borda de geometria errada em alvo multisample. Saídas exatas, se
+  aparecer: varying extra com a posição de clip (muda a interface entre estágios) ou baricêntricas centroid por extensão
+  (hipótese, não testada). Que os programas do Ocarina sigam o padrão `(a × W) × rcp(W)` é hipótese.
+- **Dono, thread e lifetime:** os contadores do contexto vivem com a tradução; os totais do processo são atômicos, só
+  somados e lidos para o log, pelas threads que traduzem. Nenhum outro estado.
+- **Não muda:** IR, frontend e lowering; a recusa centroid fora do fragmento; a recusa de `RescalingPass` (`VisitMark`)
+  para posição centroid por shuffle, que tem de ficar (sem ela a leitura marcada sairia no centro sem contar); a leitura
+  centroid de genérico (o glslang emite a mesma forma para `interpolateAtCentroid(v.x)`); os backends GLSL e GLASM, que
+  continuam recusando; `CACHE_VERSION` (o SPIR-V é regerado em toda criação de pipeline, inclusive na carga do disco).
+- **Caminhos afetados:** todo programa nativo de fragmento com leitura centroid de posição ou de `PointCoord`, no Vulkan e
+  no OpenGL com SPIR-V (`gl_shader_cache.cpp` chama `EmitSPIRV`). Módulo sem essas leituras sai igual byte a byte (medido
+  pelo revisor nos módulos `center-*`).
+- **Testes (`tools/native-interpolation-harness`; `native_interpolation.cpp`; mutações no `mutants.py` do harness, não à mão):**
+  - o caso SPIR-V existente muda de nome (hoje afirma o defeito) e passa a conferir, nas quatro combinações: centroid e
+    não flat, exatamente um `InterpolateAtCentroid`, sobre o genérico; centroid e flat, nenhum, e capacidade ausente;
+    nenhum interpolante chega, pelas cadeias de acesso, a variável decorada `BuiltIn` (pelas decorações do módulo); a
+    leitura de `PositionW` é `OpLoad` de cadeia em `input_position`; contador de `PositionW` 1 com centroid e 0 sem;
+  - **caso obrigatório de `PointSpriteS/T` centroid** (fecha O5-B1): nenhum `InterpolateAt*`, capacidade ausente, duas
+    cargas de variável `BuiltIn PointCoord`, contador das demais leituras 2 com centroid e 0 sem;
+  - caso de estágio: leitura centroid de posição em `VertexB`, `Geometry` e `TessellationEval` lança a recusa;
+  - **mutações, cada uma derrubando por asserção, controle 0:** função de interpolação de volta à posição; de volta ao
+    `PointCoord`; contador sem incremento; capacidade declarada sempre que a flag for centroid; checagem de estágio depois
+    do ramo de builtin; e a existente `ipa-backend-centroid-load-dropped`, cujo padrão tem de continuar casando uma vez;
+  - módulos gravados passam no `spirv-val --target-env vulkan1.0` quando `SPIRV_VAL` estiver definido.
+- **Medidas e validação:** o harness acima; `tools/native-hmma-harness` (executa `EmitSPIRV` sem o logger: confere que
+  módulo com contadores zero não alcança a linha); `msvc-check`. A linha de log só o Windows confirma. **Windows:**
+  `tests.exe "[native-interpolation]"`; Ocarina, primeira partida **mantendo o `vulkan.bin` atual** (reprodução direta de
+  O0.17), segunda com o cache refeito: a carga completa nas duas, sem violação de acesso em `nvoglv64.dll`, e a linha da
+  aproximação com os totais. O travamento depois do save (O0.18.3) é outro defeito e não entra neste critério. FE, Bananza
+  e Pokopia abrindo, anotando o total da linha em cada um: zero quer dizer SPIR-V igual ao de antes e dispensa o A/B;
+  maior que zero põe o jogo na próxima medição. Custo com tudo igual (5.10): um desvio por leitura de atributo emitida e
+  uma comparação por módulo, só na tradução.
+- **Deixas do revisor:** O5-D1 incorporada (decisão e alcance acima; verificado por leitura). O5-D2 incorporada
+  (limitador existente, contador dividido, `native-hmma-harness`; verificado em `shader_cache.cpp`). O5-D3 incorporada
+  (ordem do mecanismo, "Não muda", caso e mutação). O5-D4 incorporada (roteiro do Windows). O5-D5 incorporada
+  (`mutants.py`, nome do caso, caminhos afetados; a frase de S10.1 fica marcada como retirada em `native-shader-gaps.md`
+  pelo planejador). O5-D6 incorporada (graus do `PointCoord` e do genérico por componente). Fora do diff:
+  `clip_distance_written` e o centroid do frontend Ampere direto viram itens abertos em `handoff-planner.md` 6.
+- **Pare se:** o conserto pedir mudança no IR, na interface entre estágios ou em arquivo de produção além de
+  `emit_spirv_context_get_set.cpp`, `spirv_emit_context.h` e `emit_spirv.cpp`.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
