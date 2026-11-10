@@ -157,8 +157,12 @@ public:
         return value;
     }
 private:
+    // The snapshot of packet slot `b` lives at b * 256 of buffers[1] (the production streamer has one
+    // buffer per slot): one 256-byte stride per ring slot, so the buffer grows with MaxPackets (7.5.29).
+    // buffers[0] holds the 256 inputs of one packet (2048 bytes) and shares the size.
+    static constexpr size_t BufferBytes = std::max<size_t>(2048, MaxPackets * 256);
     void Allocate(Buffer& buffer) {
-        const VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, 2048,
+        const VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, BufferBytes,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
         Vk(vkCreateBuffer(device, &ci, nullptr, &buffer.buffer));
         VkMemoryRequirements requirements;
@@ -174,7 +178,7 @@ private:
         Vk(vkAllocateMemory(device, &ai, nullptr, &buffer.memory));
         Vk(vkBindBufferMemory(device, buffer.buffer, buffer.memory, 0));
         Vk(vkMapMemory(device, buffer.memory, 0, VK_WHOLE_SIZE, 0, &buffer.mapped));
-        std::memset(buffer.mapped, 0xff, 2048);
+        std::memset(buffer.mapped, 0xff, BufferBytes);
     }
     VkInstance instance{};
     VkPhysicalDevice physical{};

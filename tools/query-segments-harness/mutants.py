@@ -54,6 +54,7 @@ tail = 'Sample reports freeze before tail and one slice adds carry'
 epoch = 'Sample old epochs complete after reset without changing snapshots'
 retire = 'Sample retirement requires all three completion phases'
 budget = 'Sample full packet budget is drained before another reservation'
+slots = 'Sample ring slots go back only after the three conditions and are reused'
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
      'packet->spans = std::move(tail); std::sort(packet->spans.begin(), packet->spans.end(), '
@@ -76,6 +77,14 @@ mutations = [
     ('wait-before-commit', '    commit();\n    wait(*last);', '    wait(*last);\n    commit();', budget),
     ('packet-budget-not-drained', 'if (ledger.InFlight() == MaxPackets) drain();',
      'if (false) drain();', budget),
+    # Inventory 7.5.29: the 64-slot ring and its mask.
+    ('drain-with-ring-at-63', 'if (ledger.InFlight() == MaxPackets) drain();',
+     'if (ledger.InFlight() == MaxPackets - 1) drain();', budget),
+    ('slot-mask-not-marked-at-seal', '        used |= std::uint64_t{1} << buffer;\n', '        /* slot not marked */\n', slots),
+    ('slot-mask-not-released', '            used &= ~(std::uint64_t{1} << packets.front()->buffer);\n', '            /* slot kept */\n', slots),
+    ('slot-freed-before-publication', '    void Retire() {\n',
+     '    void Retire() {\n        for (const auto& p : packets) {\n'
+     '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),
 ]
 for name, old, new, case in mutations:
     if old not in original:

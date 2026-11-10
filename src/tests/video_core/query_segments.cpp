@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <array>
+#include <deque>
+#include <memory>
+#include <vector>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -126,7 +129,8 @@ TEST_CASE("Sample pressure progresses without reports and across many epochs", "
     for (const bool reset : {false, true}) {
         Fixture f;
         size_t drains = 0;
-        for (size_t i = 0; i < 9000; ++i) {
+        // Enough slices to fill the ring twice without a single report (256 slices per packet).
+        for (size_t i = 0; i < 2 * MaxPackets * MaxSlices + 1000; ++i) {
             Prepare(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); }, [&] {
                 ++drains;
                 f.Drain();
@@ -137,7 +141,7 @@ TEST_CASE("Sample pressure progresses without reports and across many epochs", "
                 f.ledger.Reset();
                 f.oracle = 0;
             }
-            REQUIRE(f.ledger.InFlight() <= 8);
+            REQUIRE(f.ledger.InFlight() <= MaxPackets);
         }
         CHECK(drains > 0);
         f.Prepare();
@@ -147,9 +151,9 @@ TEST_CASE("Sample pressure progresses without reports and across many epochs", "
     }
 }
 
-TEST_CASE("Sample ninth packet waits only after commit Pop and publication", "[query-segments]") {
+TEST_CASE("Sample packet beyond the ring waits only after commit Pop and publication", "[query-segments]") {
     Fixture f;
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < MaxPackets; ++i) {
         f.Slice(i, 1, 0, 5);
         f.ledger.Seal(i);
     }
@@ -187,9 +191,9 @@ TEST_CASE("Sample ninth packet waits only after commit Pop and publication", "[q
         CHECK(published);
     });
     CHECK(f.ledger.InFlight() == 0);
-    f.Slice(9, 1, 0, 7);
-    auto ninth = f.ledger.Seal(9);
-    CHECK(f.Complete(*ninth) == 47);
+    f.Slice(MaxPackets + 1, 1, 0, 7);
+    auto next = f.ledger.Seal(MaxPackets + 1);
+    CHECK(f.Complete(*next) == 5 * MaxPackets + 7);
 }
 
 TEST_CASE("Sample ring retains GPU CPU and publication consumers independently", "[query-segments]") {
@@ -248,15 +252,100 @@ TEST_CASE("Sample retirement requires all three completion phases", "[query-segm
 TEST_CASE("Sample full packet budget is drained before another reservation", "[query-segments]") {
     Fixture f;
     REQUIRE(MaxSlices == 256);
-    REQUIRE(MaxPackets == 8);
-    for (size_t i = 0; i < 8; ++i) {
+    REQUIRE(MaxPackets == 64);
+    // One packet short of the ring: Prepare must not drain yet (7.5.29: drain exactly with the ring full).
+    for (size_t i = 0; i + 1 < MaxPackets; ++i) {
         f.Slice(i, 1, 0, 1);
         f.ledger.Seal(i);
     }
     f.Prepare();
+    REQUIRE(f.ledger.InFlight() == MaxPackets - 1);
+    f.Slice(MaxPackets - 1, 1, 0, 1);
+    f.ledger.Seal(MaxPackets - 1);
+    REQUIRE(f.ledger.InFlight() == MaxPackets);
+    f.Prepare();
     REQUIRE(f.ledger.InFlight() == 0);
     CHECK(f.ledger.Slices() == 0);
-    f.Slice(8, 1, 0, 2);
-    auto p = f.ledger.Seal(8);
-    CHECK(f.Complete(*p) == 10);
+    f.Slice(MaxPackets, 1, 0, 2);
+    auto p = f.ledger.Seal(MaxPackets);
+    CHECK(f.Complete(*p) == MaxPackets + 2);
+}
+
+TEST_CASE("Sample ring slots go back only after the three conditions and are reused", "[query-segments]") {
+    {
+        // With room left in the ring: CPU and GPU done, not yet published. The slot is still the packet's.
+        Ledger partial;
+        const auto held = partial.Seal(0);
+        held->cpu_done = held->gpu_done = true;
+        partial.Retire();
+        REQUIRE(partial.InFlight() == 1);
+        const auto other = partial.Seal(1);
+        CHECK(other->buffer != held->buffer);
+    }
+    Ledger ledger;
+    std::vector<std::shared_ptr<Packet>> packets;
+    for (size_t i = 0; i < MaxPackets; ++i) packets.push_back(ledger.Seal(i));
+    // 64 in flight: every slot owned once.
+    std::array<bool, MaxPackets> seen{};
+    for (const auto& p : packets) {
+        REQUIRE(p->buffer < MaxPackets);
+        CHECK_FALSE(seen[p->buffer]);
+        seen[p->buffer] = true;
+    }
+    CHECK_THROWS_AS(ledger.Seal(MaxPackets), std::logic_error);
+    // The second packet finishes everything, the first nothing: retirement is in order, nothing is freed.
+    packets[1]->cpu_done = packets[1]->gpu_done = packets[1]->published = true;
+    ledger.Retire();
+    CHECK(ledger.InFlight() == MaxPackets);
+    // The first has cpu and gpu done but is not published: its slot is not free.
+    packets[0]->cpu_done = packets[0]->gpu_done = true;
+    ledger.Retire();
+    CHECK(ledger.InFlight() == MaxPackets);
+    CHECK_THROWS_AS(ledger.Seal(MaxPackets), std::logic_error);
+    packets[0]->published = true;
+    ledger.Retire();
+    // Both left, in order; their slots are the lowest free ones, reused.
+    CHECK(ledger.InFlight() == MaxPackets - 2);
+    // A refusal is caught and asserted as an empty result: a leaked slot must fail an assertion, not escape.
+    const auto try_seal = [&](size_t report) -> std::shared_ptr<Packet> {
+        try { return ledger.Seal(report); } catch (const std::logic_error&) { return nullptr; }
+    };
+    const auto a = try_seal(MaxPackets);
+    REQUIRE(a);
+    const auto b = try_seal(MaxPackets + 1);
+    REQUIRE(b);
+    CHECK(a->buffer == packets[0]->buffer);
+    CHECK(b->buffer == packets[1]->buffer);
+}
+
+TEST_CASE("Sample in-flight packets never share a ring slot across many seals and retirements", "[query-segments]") {
+    Ledger ledger;
+    std::deque<std::shared_ptr<Packet>> live;
+    size_t state = 12345;
+    const auto next = [&] { return state = state * 6364136223846793005ULL + 1442695040888963407ULL; };
+    for (size_t i = 0; i < 20000; ++i) {
+        ledger.Retire();
+        if (ledger.InFlight() == MaxPackets) {
+            // Finish a random subset, out of order: only a finished head retires.
+            for (auto& p : ledger.Packets()) {
+                if ((next() >> 33) % 3 == 0) p->cpu_done = p->gpu_done = p->published = true;
+            }
+            ledger.Retire();
+            if (ledger.InFlight() == MaxPackets) {
+                for (auto& p : ledger.Packets()) p->cpu_done = p->gpu_done = p->published = true;
+                ledger.Retire();
+            }
+        }
+        ledger.Begin(0, 1, i % MaxSlices);
+        ledger.Pause();
+        std::shared_ptr<Packet> sealed;
+        try { sealed = ledger.Seal(i); } catch (const std::logic_error&) {}
+        REQUIRE(sealed);
+        std::array<bool, MaxPackets> owned{};
+        for (const auto& p : ledger.Packets()) {
+            REQUIRE(p->buffer < MaxPackets);
+            REQUIRE_FALSE(owned[p->buffer]);
+            owned[p->buffer] = true;
+        }
+    }
 }

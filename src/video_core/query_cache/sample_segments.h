@@ -3,6 +3,7 @@
 #pragma once
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -13,7 +14,12 @@
 
 namespace VideoCommon::Samples {
 inline constexpr std::size_t MaxSlices = 256;
-inline constexpr std::size_t MaxPackets = 8;
+// Packet ring slots. A packet holds one until it is cpu_done, gpu_done and published. A forced drain
+// happens only with the ring full, so this is also how many reports fit between two fence waits
+// (inventory 7.5.29). Everything sized by it (buffers, downloads, MaxBanks) follows; the Ledger keeps
+// the occupied slots in one 64-bit mask.
+inline constexpr std::size_t MaxPackets = 64;
+static_assert(MaxPackets <= 64, "Ledger::used is a 64-bit mask");
 
 struct Span {
     std::size_t bank;
@@ -80,12 +86,10 @@ public:
         if (active || packets.size() == MaxPackets) {
             throw std::logic_error("sample checkpoint active or packet budget exhausted");
         }
-        std::size_t buffer = 0;
-        for (; buffer < MaxPackets; ++buffer) {
-            bool used = false;
-            for (const auto& packet : packets) used |= packet->buffer == buffer;
-            if (!used) break;
-        }
+        // The lowest slot no in-flight packet owns. A slot is in the mask from here until Retire.
+        const auto buffer = static_cast<std::size_t>(std::countr_one(used));
+        if (buffer >= MaxPackets) throw std::logic_error("sample packet slot mask full with a free budget");
+        used |= std::uint64_t{1} << buffer;
         auto packet = std::make_shared<Packet>();
         packet->epoch = epoch;
         packet->end = position;
@@ -110,7 +114,11 @@ public:
     }
 
     void Retire() {
-        while (!packets.empty() && packets.front()->Retirable()) packets.pop_front();
+        while (!packets.empty() && packets.front()->Retirable()) {
+            // The slot goes back only here, with all three completion conditions met.
+            used &= ~(std::uint64_t{1} << packets.front()->buffer);
+            packets.pop_front();
+        }
     }
     std::uint64_t Cursor() const { return cursor; }
 
@@ -121,6 +129,7 @@ private:
     std::size_t slices{};
     bool active{};
     std::vector<Span> tail;
+    std::uint64_t used{}; // bit i: slot i belongs to a packet still in `packets`
     std::deque<std::shared_ptr<Packet>> packets;
 };
 

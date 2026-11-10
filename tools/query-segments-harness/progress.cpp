@@ -209,7 +209,7 @@ TEST_CASE("Sample pressure uses real Commit Pop operations without any report", 
     Cache texture, buffer;
     Query query;
     Manager manager{gpu, texture, buffer, query};
-    for (size_t epoch = 0; epoch < 8; ++epoch) {
+    for (size_t epoch = 0; epoch < MaxPackets; ++epoch) {
         for (size_t i = 0; i < 256; ++i) {
             query.ledger.Begin(epoch, 1, i);
             query.ledger.Pause();
@@ -238,7 +238,7 @@ TEST_CASE("Sample pressure uses real Commit Pop operations without any report", 
     });
     CHECK(waits == 1);
     CHECK(query.ledger.InFlight() == 0);
-    query.ledger.Begin(9, 1, 0); // ninth packet may now reserve, without a guest report/fence
+    query.ledger.Begin(MaxPackets + 1, 1, 0); // the packet beyond the ring may now reserve, without a guest report/fence
     query.ledger.Pause();
     CHECK(query.ledger.Slices() == 1);
 }
@@ -249,7 +249,7 @@ TEST_CASE("Sample pressure retires only after real report operations", "[query-s
     Cache texture, buffer;
     Query query;
     Manager manager{gpu, texture, buffer, query};
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < MaxPackets; ++i) {
         query.ledger.Begin(i, 1, 0);
         query.ledger.Pause();
         query.Seal(true);
@@ -260,7 +260,7 @@ TEST_CASE("Sample pressure retires only after real report operations", "[query-s
         CHECK_FALSE(last.published.load());
         manager.submitted->Complete();
         last.published.wait(false, std::memory_order_acquire);
-        CHECK(query.last_value.load(std::memory_order_acquire) == 8);
+        CHECK(query.last_value.load(std::memory_order_acquire) == MaxPackets);
     });
     CHECK(query.ledger.InFlight() == 0);
 }
