@@ -37,14 +37,11 @@ using Core::DEVICE_PAGESIZE;
 template <class P>
 BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, Runtime& runtime_)
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
-    // Experiment keys of inventory 7.9.11 (E1-C), read once here; an invalid value throws (std::invalid_argument).
+    // Window keys of inventory 7.9.19, read once here; an invalid value throws (std::invalid_argument).
     // Nobody catches it, so the process dies: log the reason (the message names the key) first, then rethrow.
     try {
-        native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
-                                                                 std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"),
-                                                                 std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
-                                                                 std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"),
-                                                                 std::getenv("EDEN_NATIVE_SSBO_MARK_EXTENT"));
+        native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
+                                                                 std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"));
     } catch (const std::invalid_argument& error) {
         LOG_CRITICAL(HW_GPU, "[NativeStorage] invalid environment key: {}", error.what());
         throw;
@@ -53,15 +50,8 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     LOG_INFO(HW_GPU,
              "[NativeStorage] windows behind a native pointer: marked as written by the GPU {} MiB, synchronized on "
              "every use {} MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach; a "
-             "written compute binding with a proven write extent marks {} (7.9.26)",
-             native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20,
-             native_storage_caps.mark_by_extent ? "that extent" : "the window (EDEN_NATIVE_SSBO_MARK_EXTENT=0)");
-    if (native_storage_caps.read_bytes != 0 || native_storage_caps.written_bytes != 0) {
-        LOG_INFO(HW_GPU,
-                 "[NativeStorage] experiment ceilings: read {} MiB, written {} MiB (0 = none); native storage "
-                 "bindings above them are cut, as before 7.9.2",
-                 native_storage_caps.read_bytes >> 20, native_storage_caps.written_bytes >> 20);
-    }
+             "written compute binding with a proven write extent marks that extent (7.9.26)",
+             native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -2549,13 +2539,7 @@ template <class P>
 Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
                                              const VideoCommon::NativeWriteReach& write_reach) const {
     const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE);
-    const u64 uncapped = StorageBufferSize(mapped_size, 0, true);
-    // Without the experiment keys of inventory 7.9.11 (E1-C) there is no ceiling and wanted == uncapped.
-    const u64 wanted = VideoCommon::CapNativeStorageSize(uncapped, native_storage_caps, is_written);
-    if (wanted != uncapped && VideoCommon::BackStats::Enabled()) {
-        namespace BackStats = VideoCommon::BackStats;
-        BackStats::Add(is_written ? BackStats::shared.native_ssbo_write_cap_cuts : BackStats::shared.native_ssbo_read_cap_cuts, 1);
-    }
+    const u64 wanted = StorageBufferSize(mapped_size, 0, true);
     const u64 request = (std::min)(wanted, limit);
     const u64 contiguous = wanted ? gpu_memory->DeviceContiguousSize(gpu_addr, request) : 0;
 

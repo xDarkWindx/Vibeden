@@ -212,7 +212,7 @@ TEST_CASE("A native binding keeps its reach and carries the windows it marks and
     (void)cache.NativeStorageBinding(aligned,0,true,u64{34}<<20);
     REQUIRE(BS::shared.native_ssbo_marked_bytes==on*8*MiB);
     // The keys set each window on its own; zero is the whole bound size, as 7.9.2.
-    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps(nullptr,nullptr,"0","16");
+    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps("0","16");
     {
         const auto binding=cache.NativeStorageBinding(aligned,0,true,u64{34}<<20);
         REQUIRE(binding.size==34*MiB);
@@ -221,46 +221,28 @@ TEST_CASE("A native binding keeps its reach and carries the windows it marks and
     }
 }
 
-TEST_CASE("Experiment ceilings cut the native request of their side and count the cut", "[storage-cache]") {
-    // Inventory 7.9.11 (E1-C): the real NativeStorageBinding with the ceilings set as the constructor would.
+TEST_CASE("Native bindings count their side and are bound whole without a ceiling", "[storage-cache]") {
+    // Inventory 7.9.2: the real NativeStorageBinding; since M5 there is no ceiling key, so a binding is never cut.
     namespace BS=VideoCommon::BackStats;
     constexpr u64 MiB=u64{1}<<20;
     const DAddr pointer=0x100000000ULL;
     const auto reset=[] {
-        for (auto* counter : {&BS::shared.native_ssbo_read_cap_cuts,&BS::shared.native_ssbo_write_cap_cuts,
-                              &BS::shared.native_ssbo_read_bindings,&BS::shared.native_ssbo_written_bindings,
+        for (auto* counter : {&BS::shared.native_ssbo_read_bindings,&BS::shared.native_ssbo_written_bindings,
                               &BS::shared.native_ssbo_bindings,&BS::shared.native_ssbo_read_bytes,
                               &BS::shared.native_ssbo_written_bytes}) *counter=0;
     };
     const u64 on=BS::Enabled()?1:0;
     reset();
     BufferCache<int> cache;
-    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps("8","16");
-    REQUIRE(cache.NativeStorageBinding(pointer,0,false,u64{6}<<30).size==8*MiB);
-    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
-    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==0);
+    REQUIRE(cache.NativeStorageBinding(pointer,0,false,270*MiB).size==270*MiB);
     REQUIRE(BS::shared.native_ssbo_read_bindings==on);
     REQUIRE(BS::shared.native_ssbo_written_bindings==0);
-    REQUIRE(cache.NativeStorageBinding(pointer,0,true,u64{6}<<30).size==16*MiB);
-    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
-    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==on);
+    REQUIRE(cache.NativeStorageBinding(pointer,0,true,270*MiB).size==270*MiB);
     REQUIRE(BS::shared.native_ssbo_read_bindings==on);
     REQUIRE(BS::shared.native_ssbo_written_bindings==on);
     REQUIRE(BS::shared.native_ssbo_bindings==2*on);
-    // An allocation under the ceiling is bound whole and is not a cut.
-    REQUIRE(cache.NativeStorageBinding(pointer,0,false,4*MiB).size==4*MiB);
-    REQUIRE(cache.NativeStorageBinding(pointer,0,true,16*MiB).size==16*MiB);
-    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
-    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==on);
-    // No key: no ceiling and no cut, at a size far above both.
-    reset();
-    BufferCache<int> plain;
-    REQUIRE(plain.NativeStorageBinding(pointer,0,false,270*MiB).size==270*MiB);
-    REQUIRE(plain.NativeStorageBinding(pointer,0,true,270*MiB).size==270*MiB);
-    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==0);
-    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==0);
-    REQUIRE(BS::shared.native_ssbo_read_bindings==on);
-    REQUIRE(BS::shared.native_ssbo_written_bindings==on);
+    REQUIRE(BS::shared.native_ssbo_read_bytes==on*270*MiB);
+    REQUIRE(BS::shared.native_ssbo_written_bytes==on*270*MiB);
     reset();
 }
 
@@ -274,17 +256,15 @@ TEST_CASE("Storage report takes all byte stages and native dispatches in one win
     BS::shared.native_dispatches=32;
     BS::shared.native_ssbo_written_bindings=12;
     BS::shared.native_ssbo_read_bindings=20;
-    BS::shared.native_ssbo_write_cap_cuts=4;
-    BS::shared.native_ssbo_read_cap_cuts=8;
     ReportStorage(4);
-    REQUIRE(report.find("(3/s written, 5/s read; cut by the experiment ceilings: 1/s written, 2/s read)")!=std::string::npos);
+    REQUIRE(report.find("(3/s written, 5/s read)")!=std::string::npos);
     REQUIRE(report.find("written 4.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("read 2.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 8/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 1.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.50 MiB/s")!=std::string::npos);
     ReportStorage(4);
-    REQUIRE(report.find("(0/s written, 0/s read; cut by the experiment ceilings: 0/s written, 0/s read)")!=std::string::npos);
+    REQUIRE(report.find("(0/s written, 0/s read)")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 0/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 0.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.00 MiB/s")!=std::string::npos);
@@ -518,15 +498,6 @@ TEST_CASE("A compute storage binding marks what its dispatch resolves from the p
     binding=cache.ComputeStorageBufferBinding(descriptor,0,false,image);
     REQUIRE(binding.mark_size==prefix+8*MiB);
     REQUIRE(counters()==std::array<u64,4>{0,0,0,0});
-    // The experiment key at 0: the proof is ignored, the mark is the window again and nothing counts as marked by it.
-    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps(nullptr,nullptr,nullptr,nullptr,"0");
-    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,image);
-    REQUIRE(binding.mark_size==prefix+8*MiB);
-    qmd={2,3,4,5,6,7};
-    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
-    REQUIRE(binding.mark_size==prefix+8*MiB);
-    REQUIRE(counters()==std::array<u64,4>{0,0,0,0});
-    cache.native_storage_caps={};
     // An NVN dispatch keeps its descriptor length and has no window and no mark of its own.
     cache.engine.native=false;
     cache.gpu.words[descriptor+8]=0x3000;

@@ -296,9 +296,8 @@ struct Shared {
     std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
     std::atomic<u64> sample_drains_banks{};
     std::atomic<u64> sample_prepare{};
-    /// Inventory 7.9.11 (E1-C): the same bindings split by side, and how many each experiment ceiling cut.
+    /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
-    std::atomic<u64> native_ssbo_write_cap_cuts{}, native_ssbo_read_cap_cuts{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
     /// in PopAsyncBuffers after its live-range intersection. All buffer downloads, not just native SSBOs.
     std::atomic<u64> buffer_download_queued_bytes{}, buffer_download_copied_bytes{};

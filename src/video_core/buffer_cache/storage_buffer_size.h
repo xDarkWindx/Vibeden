@@ -27,22 +27,15 @@ inline u64 StorageBufferSize(u64 mapped_size, u64 following_word, bool native_po
     return (std::min)(mapped_size, u64{8 * 1024 * 1024});
 }
 
-/// Experiment of inventory 7.9.11 (E1-C), to be deleted after its A/B: a ceiling, per side, on what a native storage
-/// binding asks for. Zero is "no ceiling", the state without the keys. With a ceiling the binding is cut again as it was
-/// before 7.9.2 (the defect that 7.9 fixed): it exists only to measure which side carries the cost.
+/// The windows of a native storage binding (inventory 7.9.19), read once from the environment.
 struct NativeStorageCaps {
-    u64 read_bytes{};
-    u64 written_bytes{};
     /// Windows of inventory 7.9.19, in bytes behind the pointer; zero is "no window", the whole bound size as in 7.9.2.
     u64 mark_window_bytes{8 * 1024 * 1024};
     u64 sync_window_bytes{8 * 1024 * 1024};
-    /// Inventory 7.9.26: a written binding with a resolved write reach marks that reach, not the mark window. False is
-    /// the A/B arm of the experiment key below: the proof is ignored and the mark is the window again.
-    bool mark_by_extent{true};
 };
 
 /// The text of one key, in MiB: decimal digits only, 1 to 4095. Anything else throws, naming the key: an invalid option
-/// must not run as "no ceiling".
+/// must not run as a default.
 inline u64 ParseNativeStorageCapMiB(std::string_view name, std::string_view text) {
     u64 value = 0;
     bool valid = !text.empty() && text.size() <= 4;
@@ -56,9 +49,6 @@ inline u64 ParseNativeStorageCapMiB(std::string_view name, std::string_view text
     return value << 20;
 }
 
-inline constexpr std::string_view NATIVE_STORAGE_READ_CAP_NAME = "EDEN_NATIVE_SSBO_READ_CAP_MIB";
-inline constexpr std::string_view NATIVE_STORAGE_WRITE_CAP_NAME = "EDEN_NATIVE_SSBO_WRITE_CAP_MIB";
-
 /// Inventory 7.9.19. A native binding plays three roles with what used to be one size: what the shader can address,
 /// what is marked as written by the GPU, and what is synchronized on every use. Only the first has to be the whole
 /// reach of 7.9.2 (the Ocarina video program writes 15.8 MiB behind its pointer); the other two cost per draw and per
@@ -71,44 +61,20 @@ inline constexpr std::string_view NATIVE_STORAGE_WRITE_CAP_NAME = "EDEN_NATIVE_S
 inline constexpr std::string_view NATIVE_STORAGE_MARK_WINDOW_NAME = "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB";
 inline constexpr std::string_view NATIVE_STORAGE_SYNC_WINDOW_NAME = "EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB";
 
-/// The text of a window key, in MiB: "0" (no window) or what a ceiling key accepts, 1 to 4095.
+/// The text of a window key, in MiB: "0" (no window) or what `ParseNativeStorageCapMiB` accepts, 1 to 4095.
 inline u64 ParseNativeStorageWindowMiB(std::string_view name, std::string_view text) {
     return text == "0" ? u64{0} : ParseNativeStorageCapMiB(name, text);
 }
 
-/// Experiment key of inventory 7.9.26, to be deleted after its A/B: "0" ignores the proven write extent (the mark is
-/// the window again), "1" is the state without the key. Not an L4 policy: marking the proven reach is the exact
-/// behaviour, not a lasting choice.
-inline constexpr std::string_view NATIVE_STORAGE_MARK_EXTENT_NAME = "EDEN_NATIVE_SSBO_MARK_EXTENT";
-
-/// The text of the key above: "0" or "1". Anything else throws, naming the key.
-inline bool ParseNativeStorageSwitch(std::string_view name, std::string_view text) {
-    if (text != "0" && text != "1") {
-        throw std::invalid_argument(std::string{name} + " accepts only 0 or 1");
-    }
-    return text == "1";
-}
-
-/// The keys as the environment gives them; null is "not defined" (no ceiling; the default window; mark by extent).
-inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char* written_text,
-                                               const char* mark_window_text = nullptr,
-                                               const char* sync_window_text = nullptr,
-                                               const char* mark_extent_text = nullptr) {
+/// The keys as the environment gives them; null is "not defined" (the default window).
+inline NativeStorageCaps ReadNativeStorageCaps(const char* mark_window_text = nullptr,
+                                               const char* sync_window_text = nullptr) {
     NativeStorageCaps caps;
-    if (read_text != nullptr) {
-        caps.read_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_READ_CAP_NAME, read_text);
-    }
-    if (written_text != nullptr) {
-        caps.written_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_WRITE_CAP_NAME, written_text);
-    }
     if (mark_window_text != nullptr) {
         caps.mark_window_bytes = ParseNativeStorageWindowMiB(NATIVE_STORAGE_MARK_WINDOW_NAME, mark_window_text);
     }
     if (sync_window_text != nullptr) {
         caps.sync_window_bytes = ParseNativeStorageWindowMiB(NATIVE_STORAGE_SYNC_WINDOW_NAME, sync_window_text);
-    }
-    if (mark_extent_text != nullptr) {
-        caps.mark_by_extent = ParseNativeStorageSwitch(NATIVE_STORAGE_MARK_EXTENT_NAME, mark_extent_text);
     }
     return caps;
 }
@@ -143,11 +109,11 @@ struct NativeStorageMark {
 };
 
 /// With a resolved reach: the alignment prefix plus the reach, never more than what is bound (the shader's offset
-/// counts from the aligned pointer, so a store ends at most at prefix + reach). Otherwise, or with the experiment key
-/// at 0, the mark window of 7.9.19. Nothing is summed before it is known to fit.
+/// counts from the aligned pointer, so a store ends at most at prefix + reach). Otherwise the mark window of 7.9.19.
+/// Nothing is summed before it is known to fit.
 [[nodiscard]] constexpr NativeStorageMark PlanNativeStorageMark(u64 binding_size, u64 prefix, const NativeStorageCaps& caps,
                                                                 const NativeWriteReach& reach) {
-    if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {
+    if (reach.state == NativeWriteReach::State::Resolved) {
         const u64 room = binding_size > prefix ? binding_size - prefix : 0;
         return {.size = reach.bytes < room ? prefix + reach.bytes : binding_size, .by_extent = true};
     }
@@ -200,12 +166,6 @@ struct NativeStorageUse {
         use.sync_rest_size = size - use.sync_now;
     }
     return use;
-}
-
-/// What a native binding asks for under the ceiling of its side.
-inline u64 CapNativeStorageSize(u64 wanted, const NativeStorageCaps& caps, bool is_written) {
-    const u64 cap = is_written ? caps.written_bytes : caps.read_bytes;
-    return cap != 0 ? (std::min)(wanted, cap) : wanted;
 }
 
 /// The descriptor and the cache allocation must both fit u32. Cache creation rounds BOTH ends to cache pages;

@@ -10125,7 +10125,6 @@ TEST_CASE("A written native binding marks its resolved write reach instead of th
     using State = NativeWriteReach::State;
     constexpr u64 MiB = u64{1} << 20;
     const NativeStorageCaps caps;
-    REQUIRE(caps.mark_by_extent);
     const u64 bound = 32 * MiB + 0x40;
     // Below the window: the prefix plus the reach, far less than the 8 MiB the window would mark.
     auto mark = PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 4096});
@@ -10159,31 +10158,6 @@ TEST_CASE("A written native binding marks its resolved write reach instead of th
     no_window.mark_window_bytes = 0;
     REQUIRE(PlanNativeStorageMark(bound, 0x40, no_window, {State::Unproven, 0}).size == bound);
     REQUIRE(PlanNativeStorageMark(bound, 0x40, no_window, {State::Resolved, 4096}).size == 0x40 + 4096);
-    // The experiment key at 0: the proof is ignored and the mark is the window again.
-    NativeStorageCaps off;
-    off.mark_by_extent = false;
-    mark = PlanNativeStorageMark(bound, 0x40, off, {State::Resolved, 4096});
-    REQUIRE(mark.size == 0x40 + 8 * MiB);
-    REQUIRE_FALSE(mark.by_extent);
-    mark = PlanNativeStorageMark(bound, 0x40, off, {State::Resolved, 16 * MiB});
-    REQUIRE(mark.size == 0x40 + 8 * MiB);
-    // The key: undefined and "1" mark by extent, "0" does not, anything else throws naming the key.
-    using VideoCommon::ReadNativeStorageCaps;
-    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr).mark_by_extent);
-    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "1").mark_by_extent);
-    REQUIRE_FALSE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_by_extent);
-    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_window_bytes == 8 * MiB);
-    const auto error_of = [](const char* text) -> std::string {
-        try {
-            (void)ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, text);
-        } catch (const std::invalid_argument& error) {
-            return error.what();
-        }
-        return "accepted";
-    };
-    for (const char* invalid : {"", "2", "00", "01", "on", "true", " 0", "0 ", "-1"}) {
-        REQUIRE(error_of(invalid).find("EDEN_NATIVE_SSBO_MARK_EXTENT") != std::string::npos);
-    }
 }
 
 TEST_CASE("Unproven written descriptors of a native program are counted and logged within a budget", "[native-gpu][storage-ranges]") {
@@ -11075,11 +11049,8 @@ TEST_CASE("Native global pointers do not infer buffer length from adjacent const
     REQUIRE(VideoCommon::StorageBufferSize(mapped, 0x8110000000, false) == mapped);
 }
 
-TEST_CASE("Native storage experiment ceilings parse strictly and cut only their own side", "[native-gpu][storage-ranges]") {
-    using VideoCommon::CapNativeStorageSize;
-    using VideoCommon::NativeStorageCaps;
+TEST_CASE("Native storage window keys parse strictly in MiB", "[native-gpu][storage-ranges]") {
     using VideoCommon::ParseNativeStorageCapMiB;
-    using VideoCommon::ReadNativeStorageCaps;
     constexpr u64 MiB = u64{1} << 20;
     REQUIRE(ParseNativeStorageCapMiB("K", "1") == MiB);
     REQUIRE(ParseNativeStorageCapMiB("K", "8") == 8 * MiB);
@@ -11090,42 +11061,6 @@ TEST_CASE("Native storage experiment ceilings parse strictly and cut only their 
         INFO("text '" << invalid << "'");
         REQUIRE_THROWS_AS(ParseNativeStorageCapMiB("K", invalid), std::invalid_argument);
     }
-    // The message names the key that was wrong.
-    try {
-        (void)ReadNativeStorageCaps("8", "0");
-        FAIL("an invalid written ceiling was accepted");
-    } catch (const std::invalid_argument& error) {
-        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_WRITE_CAP_MIB") != std::string_view::npos);
-    }
-    try {
-        (void)ReadNativeStorageCaps("x", "8");
-        FAIL("an invalid read ceiling was accepted");
-    } catch (const std::invalid_argument& error) {
-        REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_READ_CAP_MIB") != std::string_view::npos);
-    }
-    // No key: nothing is cut, whatever the size.
-    const NativeStorageCaps none = ReadNativeStorageCaps(nullptr, nullptr);
-    REQUIRE(none.read_bytes == 0);
-    REQUIRE(none.written_bytes == 0);
-    for (const bool written : {false, true}) {
-        REQUIRE(CapNativeStorageSize(0, none, written) == 0);
-        REQUIRE(CapNativeStorageSize(270 * MiB, none, written) == 270 * MiB);
-        REQUIRE(CapNativeStorageSize(u64{6} << 30, none, written) == u64{6} << 30);
-    }
-    // Each key cuts its side and leaves the other alone.
-    const NativeStorageCaps read_only = ReadNativeStorageCaps("8", nullptr);
-    REQUIRE(CapNativeStorageSize(270 * MiB, read_only, false) == 8 * MiB);
-    REQUIRE(CapNativeStorageSize(270 * MiB, read_only, true) == 270 * MiB);
-    const NativeStorageCaps write_only = ReadNativeStorageCaps(nullptr, "16");
-    REQUIRE(CapNativeStorageSize(34 * MiB, write_only, true) == 16 * MiB);
-    REQUIRE(CapNativeStorageSize(34 * MiB, write_only, false) == 34 * MiB);
-    const NativeStorageCaps both = ReadNativeStorageCaps("8", "16");
-    REQUIRE(CapNativeStorageSize(34 * MiB, both, false) == 8 * MiB);
-    REQUIRE(CapNativeStorageSize(34 * MiB, both, true) == 16 * MiB);
-    // A ceiling never grows a binding, and one exactly at it is not cut.
-    REQUIRE(CapNativeStorageSize(4096, both, false) == 4096);
-    REQUIRE(CapNativeStorageSize(8 * MiB, both, false) == 8 * MiB);
-    REQUIRE(CapNativeStorageSize(8 * MiB + 1, both, false) == 8 * MiB);
 }
 
 // Inventory 7.9.19: a native binding keeps its whole reach; what it marks as written and what it synchronizes on every
@@ -11136,14 +11071,12 @@ TEST_CASE("Native storage windows cover the prefix and 8 MiB by default and neve
     using VideoCommon::ParseNativeStorageWindowMiB;
     using VideoCommon::ReadNativeStorageCaps;
     constexpr u64 MiB = u64{1} << 20;
-    // Default: both windows are 8 MiB and no ceiling cuts the binding.
-    const NativeStorageCaps none = ReadNativeStorageCaps(nullptr, nullptr);
+    // Default: both windows are 8 MiB.
+    const NativeStorageCaps none = ReadNativeStorageCaps();
     REQUIRE(none.mark_window_bytes == 8 * MiB);
     REQUIRE(none.sync_window_bytes == 8 * MiB);
-    REQUIRE(none.read_bytes == 0);
-    REQUIRE(none.written_bytes == 0);
-    // Each key sets its own window; zero turns that window off; the ceilings are untouched.
-    // Zero is a value here, unlike in a ceiling key. Checked through a flag so that a refusal fails this assertion
+    // Each key sets its own window; zero turns that window off.
+    // Zero is a value here, unlike in `ParseNativeStorageCapMiB`. Checked through a flag so that a refusal fails this assertion
     // instead of escaping as an exception.
     const bool accepts_zero = [] {
         try {
@@ -11153,13 +11086,12 @@ TEST_CASE("Native storage windows cover the prefix and 8 MiB by default and neve
         }
     }();
     REQUIRE(accepts_zero);
-    const NativeStorageCaps mark_off = ReadNativeStorageCaps(nullptr, nullptr, "0", nullptr);
+    const NativeStorageCaps mark_off = ReadNativeStorageCaps("0", nullptr);
     REQUIRE(mark_off.mark_window_bytes == 0);
     REQUIRE(mark_off.sync_window_bytes == 8 * MiB);
-    const NativeStorageCaps sync_32 = ReadNativeStorageCaps(nullptr, nullptr, nullptr, "32");
+    const NativeStorageCaps sync_32 = ReadNativeStorageCaps(nullptr, "32");
     REQUIRE(sync_32.mark_window_bytes == 8 * MiB);
     REQUIRE(sync_32.sync_window_bytes == 32 * MiB);
-    REQUIRE(sync_32.read_bytes == 0);
     REQUIRE(ParseNativeStorageWindowMiB("K", "0") == 0);
     REQUIRE(ParseNativeStorageWindowMiB("K", "16") == 16 * MiB);
     for (const char* invalid : {"", "00", "4096", "-1", "8M", "x"}) {
@@ -11167,13 +11099,13 @@ TEST_CASE("Native storage windows cover the prefix and 8 MiB by default and neve
         REQUIRE_THROWS_AS(ParseNativeStorageWindowMiB("K", invalid), std::invalid_argument);
     }
     try {
-        (void)ReadNativeStorageCaps(nullptr, nullptr, "8", "x");
+        (void)ReadNativeStorageCaps("8", "x");
         FAIL("an invalid synchronization window was accepted");
     } catch (const std::invalid_argument& error) {
         REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB") != std::string_view::npos);
     }
     try {
-        (void)ReadNativeStorageCaps(nullptr, nullptr, "x", "8");
+        (void)ReadNativeStorageCaps("x", "8");
         FAIL("an invalid mark window was accepted");
     } catch (const std::invalid_argument& error) {
         REQUIRE(std::string_view{error.what()}.find("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB") != std::string_view::npos);
