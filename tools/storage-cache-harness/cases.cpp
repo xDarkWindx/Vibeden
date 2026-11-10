@@ -175,6 +175,49 @@ TEST_CASE("Native dispatch denominator counts recorded native Vulkan and GL comm
     if (!BS::Enabled()) REQUIRE(engine.checks==0); // off: gate only, no native-mode query
 }
 
+TEST_CASE("Experiment ceilings cut the native request of their side and count the cut", "[storage-cache]") {
+    // Inventory 7.9.11 (E1-C): the real NativeStorageBinding with the ceilings set as the constructor would.
+    namespace BS=VideoCommon::BackStats;
+    constexpr u64 MiB=u64{1}<<20;
+    const DAddr pointer=0x100000000ULL;
+    const auto reset=[] {
+        for (auto* counter : {&BS::shared.native_ssbo_read_cap_cuts,&BS::shared.native_ssbo_write_cap_cuts,
+                              &BS::shared.native_ssbo_read_bindings,&BS::shared.native_ssbo_written_bindings,
+                              &BS::shared.native_ssbo_bindings,&BS::shared.native_ssbo_read_bytes,
+                              &BS::shared.native_ssbo_written_bytes}) *counter=0;
+    };
+    const u64 on=BS::Enabled()?1:0;
+    reset();
+    BufferCache<int> cache;
+    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps("8","16");
+    REQUIRE(cache.NativeStorageBinding(pointer,0,false,u64{6}<<30).size==8*MiB);
+    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
+    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==0);
+    REQUIRE(BS::shared.native_ssbo_read_bindings==on);
+    REQUIRE(BS::shared.native_ssbo_written_bindings==0);
+    REQUIRE(cache.NativeStorageBinding(pointer,0,true,u64{6}<<30).size==16*MiB);
+    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
+    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==on);
+    REQUIRE(BS::shared.native_ssbo_read_bindings==on);
+    REQUIRE(BS::shared.native_ssbo_written_bindings==on);
+    REQUIRE(BS::shared.native_ssbo_bindings==2*on);
+    // An allocation under the ceiling is bound whole and is not a cut.
+    REQUIRE(cache.NativeStorageBinding(pointer,0,false,4*MiB).size==4*MiB);
+    REQUIRE(cache.NativeStorageBinding(pointer,0,true,16*MiB).size==16*MiB);
+    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==on);
+    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==on);
+    // No key: no ceiling and no cut, at a size far above both.
+    reset();
+    BufferCache<int> plain;
+    REQUIRE(plain.NativeStorageBinding(pointer,0,false,270*MiB).size==270*MiB);
+    REQUIRE(plain.NativeStorageBinding(pointer,0,true,270*MiB).size==270*MiB);
+    REQUIRE(BS::shared.native_ssbo_read_cap_cuts==0);
+    REQUIRE(BS::shared.native_ssbo_write_cap_cuts==0);
+    REQUIRE(BS::shared.native_ssbo_read_bindings==on);
+    REQUIRE(BS::shared.native_ssbo_written_bindings==on);
+    reset();
+}
+
 TEST_CASE("Storage report takes all byte stages and native dispatches in one window", "[storage-cache]") {
     namespace BS=VideoCommon::BackStats;
     BS::shared.native_ssbo_bindings=8;
@@ -183,13 +226,19 @@ TEST_CASE("Storage report takes all byte stages and native dispatches in one win
     BS::shared.buffer_download_queued_bytes=4*1024*1024;
     BS::shared.buffer_download_copied_bytes=2*1024*1024;
     BS::shared.native_dispatches=32;
+    BS::shared.native_ssbo_written_bindings=12;
+    BS::shared.native_ssbo_read_bindings=20;
+    BS::shared.native_ssbo_write_cap_cuts=4;
+    BS::shared.native_ssbo_read_cap_cuts=8;
     ReportStorage(4);
+    REQUIRE(report.find("(3/s written, 5/s read; cut by the experiment ceilings: 1/s written, 2/s read)")!=std::string::npos);
     REQUIRE(report.find("written 4.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("read 2.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 8/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 1.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.50 MiB/s")!=std::string::npos);
     ReportStorage(4);
+    REQUIRE(report.find("(0/s written, 0/s read; cut by the experiment ceilings: 0/s written, 0/s read)")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 0/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 0.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.00 MiB/s")!=std::string::npos);

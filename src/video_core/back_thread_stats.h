@@ -275,6 +275,9 @@ struct Shared {
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
     /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
+    /// Inventory 7.9.11 (E1-C): the same bindings split by side, and how many each experiment ceiling cut.
+    std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
+    std::atomic<u64> native_ssbo_write_cap_cuts{}, native_ssbo_read_cap_cuts{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
     /// in PopAsyncBuffers after its live-range intersection. All buffer downloads, not just native SSBOs.
     std::atomic<u64> buffer_download_queued_bytes{}, buffer_download_copied_bytes{};

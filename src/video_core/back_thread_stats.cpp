@@ -200,12 +200,18 @@ void Report() {
         const u64 queued = Take(shared.buffer_download_queued_bytes);
         const u64 copied = Take(shared.buffer_download_copied_bytes);
         const u64 native_dispatches = Take(shared.native_dispatches);
+        const u64 written_bindings = Take(shared.native_ssbo_written_bindings);
+        const u64 read_bindings = Take(shared.native_ssbo_read_bindings);
+        const u64 write_cap_cuts = Take(shared.native_ssbo_write_cap_cuts);
+        const u64 read_cap_cuts = Take(shared.native_ssbo_read_cap_cuts);
         LOG_INFO(Render_Vulkan,
-                 "Native storage bindings (7.9.2): {:.0f}/s, written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
+                 "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read; cut by the experiment "
+                 "ceilings: {:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
                  "read {:.2f} MiB/s; clipped so far {}; native dispatches recorded {:.0f}/s; "
                  "buffer downloads queued (post CPU-read filter, before coalescing) {:.2f} MiB/s, "
                  "copied to guest (PopAsyncBuffers) {:.2f} MiB/s",
-                 per_s(native_bindings), per_s(native_written) / (1024.0 * 1024.0),
+                 per_s(native_bindings), per_s(written_bindings), per_s(read_bindings), per_s(write_cap_cuts),
+                 per_s(read_cap_cuts), per_s(native_written) / (1024.0 * 1024.0),
                  avg(native_written + native_read, native_bindings) / 1024.0, per_s(native_read) / (1024.0 * 1024.0),
                  native_storage_range_clipped.load(std::memory_order_relaxed), per_s(native_dispatches),
                  per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0));

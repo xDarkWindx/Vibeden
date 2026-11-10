@@ -70,6 +70,7 @@ public:
     Runtime runtime;
     FakeGpu gpu;
     FakeGpu* gpu_memory=&gpu;
+    VideoCommon::NativeStorageCaps native_storage_caps;
     Binding NativeStorageBinding(GPUVAddr,u32,bool,u64) const;
     Slots slot_buffers;
     std::map<u64,BufferId> page_table;

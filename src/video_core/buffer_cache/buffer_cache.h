@@ -37,6 +37,15 @@ using Core::DEVICE_PAGESIZE;
 template <class P>
 BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, Runtime& runtime_)
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
+    // Experiment keys of inventory 7.9.11 (E1-C), read once here; an invalid value throws (std::invalid_argument).
+    native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
+                                                             std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"));
+    if (native_storage_caps.read_bytes != 0 || native_storage_caps.written_bytes != 0) {
+        LOG_INFO(HW_GPU,
+                 "[NativeStorage] experiment ceilings: read {} MiB, written {} MiB (0 = none); native storage "
+                 "bindings above them are cut, as before 7.9.2",
+                 native_storage_caps.read_bytes >> 20, native_storage_caps.written_bytes >> 20);
+    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -2475,7 +2484,13 @@ template <class P>
 Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
                                              u64 mapped_size) const {
     const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE);
-    const u64 wanted = StorageBufferSize(mapped_size, 0, true);
+    const u64 uncapped = StorageBufferSize(mapped_size, 0, true);
+    // Without the experiment keys of inventory 7.9.11 (E1-C) there is no ceiling and wanted == uncapped.
+    const u64 wanted = VideoCommon::CapNativeStorageSize(uncapped, native_storage_caps, is_written);
+    if (wanted != uncapped && VideoCommon::BackStats::Enabled()) {
+        namespace BackStats = VideoCommon::BackStats;
+        BackStats::Add(is_written ? BackStats::shared.native_ssbo_write_cap_cuts : BackStats::shared.native_ssbo_read_cap_cuts, 1);
+    }
     const u64 request = (std::min)(wanted, limit);
     const u64 contiguous = wanted ? gpu_memory->DeviceContiguousSize(gpu_addr, request) : 0;
 
@@ -2511,6 +2526,7 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
     if (VideoCommon::BackStats::Enabled()) {
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
+        BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
         BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
                        range.binding_size);
     }

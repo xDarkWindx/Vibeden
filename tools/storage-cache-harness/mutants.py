@@ -40,6 +40,16 @@ GROUPS=[
    'report-queued-omitted': ('const u64 queued = Take(shared.buffer_download_queued_bytes);', 'const u64 queued = 0;'),
    'report-copied-omitted': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = 0;'),
    'report-native-dispatches-omitted': ('const u64 native_dispatches = Take(shared.native_dispatches);', 'const u64 native_dispatches = 0;'),
+   'native-cap-not-applied': ('const u64 wanted = VideoCommon::CapNativeStorageSize(uncapped, native_storage_caps, is_written);', 'const u64 wanted = uncapped;'),
+   'native-cap-cut-counter-dropped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_write_cap_cuts : BackStats::shared.native_ssbo_read_cap_cuts, 1);', '(void)is_written;'),
+   'native-cap-cut-sides-swapped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_write_cap_cuts : BackStats::shared.native_ssbo_read_cap_cuts, 1);', 'BackStats::Add(is_written ? BackStats::shared.native_ssbo_read_cap_cuts : BackStats::shared.native_ssbo_write_cap_cuts, 1);'),
+   'native-cap-off-gate-removed': ('if (wanted != uncapped && VideoCommon::BackStats::Enabled()) {', 'if (wanted != uncapped) {'),
+   'native-side-counter-dropped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', '(void)is_written;'),
+   'native-side-counter-swapped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', 'BackStats::Add(is_written ? BackStats::shared.native_ssbo_read_bindings : BackStats::shared.native_ssbo_written_bindings, 1);'),
+   'report-written-bindings-omitted': ('const u64 written_bindings = Take(shared.native_ssbo_written_bindings);', 'const u64 written_bindings = 0;'),
+   'report-read-bindings-omitted': ('const u64 read_bindings = Take(shared.native_ssbo_read_bindings);', 'const u64 read_bindings = 0;'),
+   'report-write-cuts-omitted': ('const u64 write_cap_cuts = Take(shared.native_ssbo_write_cap_cuts);', 'const u64 write_cap_cuts = 0;'),
+   'report-read-cuts-not-reset': ('const u64 read_cap_cuts = Take(shared.native_ssbo_read_cap_cuts);', 'const u64 read_cap_cuts = shared.native_ssbo_read_cap_cuts.load();'),
    'report-counters-not-reset': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = shared.buffer_download_copied_bytes.load();'),
  }),
 ]
@@ -47,7 +57,7 @@ if __name__=='__main__':
     names={name for _,_,group in GROUPS for name in group}
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
-    off_names={'queue-off-gate-removed','copied-off-gate-removed'}
+    off_names={'queue-off-gate-removed','copied-off-gate-removed','native-cap-off-gate-removed'}
     for mode in ('off','on'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
         else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)

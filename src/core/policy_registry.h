@@ -107,7 +107,7 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return snapshot;
 }
 
-inline constexpr std::array<std::string_view, 14> kObservedNames{{
+inline constexpr std::array<std::string_view, 16> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
@@ -124,6 +124,9 @@ inline constexpr std::array<std::string_view, 14> kObservedNames{{
     // value in the start-of-game line too, so every A/B log says which arm it was.
     "EDEN_NX2_AV1_DECODER",
     "EDEN_QUERY_SEGMENT_VALUES",
+    // Experiment of docs/gpu-contract-inventory.md 7.9.11 (E1-C); to be deleted after its A/B.
+    "EDEN_NATIVE_SSBO_READ_CAP_MIB",
+    "EDEN_NATIVE_SSBO_WRITE_CAP_MIB",
 }};
 using Observed = std::vector<std::pair<std::string, std::string>>;
 
