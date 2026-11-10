@@ -4,8 +4,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: revisão do diff do S13b (`native-shader-gaps.md` S13.16, pontos em S13.17) · com o revisor · volta: parecer.
-  S13 aprovado (S13.14).
+- Em curso: nada com o planejador. S13 e S13b aprovados (`native-shader-gaps.md` S13.14, S13.18); esperam a rodada do Windows.
 - Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
   relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -55,8 +54,7 @@ item sai daqui no mesmo commit.
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
-- Para o revisor: S13b, diff `33d4fc5..abe8179` (relato S13.16, pontos em S13.17) · espera: parecer. Os diffs dos dois
-  passos de 7.5-D2 quando chegarem.
+- Para o revisor: nada em aberto. No próximo lote: a mecânica `3f4da35a` (S13.19) e os diffs dos dois passos de 7.5-D2.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

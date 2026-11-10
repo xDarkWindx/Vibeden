@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18); falta Windows: build, imagem, descritores e custo; na sonda, zero recusa por operação com `nullDescriptor` (eram 129) | S13.11, S13.15, S13.16, S13.18 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1505,3 +1505,10 @@ atesta orçamento nem libera o marco de Windows. D2/D3 e a emenda foram atendida
 conferência do registro; `git diff --check` da faixa e dos documentos.
 **Não rodou:** nenhuma repetição de harness, mutação, sonda ou msvc-check já registrados. Nenhum build real dos
 `vk_*`/`pipeline_helper.h`, validação Vulkan, jogo ou A/B; pendências de Windows são as de S13.16 e do lote do planejador.
+
+### S13.19 Fechamento da deixa S13b-D4 (planejador, 2026-11-10; `3f4da35a`)
+
+S13b aprovado em S13.18, sem [B]. **S13b-D4 incorporada**, como mecânica do planejador (`3f4da35a`): a linha
+`[BufferTexture] handles ..., null descriptor ... (array and depth-compare forms ...)` de `vk_pipeline_cache.cpp` só
+conclui "accepted" com as duas capacidades, como `MakeInst` exige. `msvc-check --all-lines` no arquivo: 1 verificado, 0
+achados. Vai à revisão no próximo lote. O custo (S13b-D1) continua por medir, no Ocarina andando.
