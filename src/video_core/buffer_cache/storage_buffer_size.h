@@ -36,6 +36,9 @@ struct NativeStorageCaps {
     /// Windows of inventory 7.9.19, in bytes behind the pointer; zero is "no window", the whole bound size as in 7.9.2.
     u64 mark_window_bytes{8 * 1024 * 1024};
     u64 sync_window_bytes{8 * 1024 * 1024};
+    /// Inventory 7.9.26: a written binding with a resolved write reach marks that reach, not the mark window. False is
+    /// the A/B arm of the experiment key below: the proof is ignored and the mark is the window again.
+    bool mark_by_extent{true};
 };
 
 /// The text of one key, in MiB: decimal digits only, 1 to 4095. Anything else throws, naming the key: an invalid option
@@ -73,10 +76,24 @@ inline u64 ParseNativeStorageWindowMiB(std::string_view name, std::string_view t
     return text == "0" ? u64{0} : ParseNativeStorageCapMiB(name, text);
 }
 
-/// The keys as the environment gives them; null is "not defined" (no ceiling; the default window).
+/// Experiment key of inventory 7.9.26, to be deleted after its A/B: "0" ignores the proven write extent (the mark is
+/// the window again), "1" is the state without the key. Not an L4 policy: marking the proven reach is the exact
+/// behaviour, not a lasting choice.
+inline constexpr std::string_view NATIVE_STORAGE_MARK_EXTENT_NAME = "EDEN_NATIVE_SSBO_MARK_EXTENT";
+
+/// The text of the key above: "0" or "1". Anything else throws, naming the key.
+inline bool ParseNativeStorageSwitch(std::string_view name, std::string_view text) {
+    if (text != "0" && text != "1") {
+        throw std::invalid_argument(std::string{name} + " accepts only 0 or 1");
+    }
+    return text == "1";
+}
+
+/// The keys as the environment gives them; null is "not defined" (no ceiling; the default window; mark by extent).
 inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char* written_text,
                                                const char* mark_window_text = nullptr,
-                                               const char* sync_window_text = nullptr) {
+                                               const char* sync_window_text = nullptr,
+                                               const char* mark_extent_text = nullptr) {
     NativeStorageCaps caps;
     if (read_text != nullptr) {
         caps.read_bytes = ParseNativeStorageCapMiB(NATIVE_STORAGE_READ_CAP_NAME, read_text);
@@ -90,6 +107,9 @@ inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char
     if (sync_window_text != nullptr) {
         caps.sync_window_bytes = ParseNativeStorageWindowMiB(NATIVE_STORAGE_SYNC_WINDOW_NAME, sync_window_text);
     }
+    if (mark_extent_text != nullptr) {
+        caps.mark_by_extent = ParseNativeStorageSwitch(NATIVE_STORAGE_MARK_EXTENT_NAME, mark_extent_text);
+    }
     return caps;
 }
 
@@ -100,6 +120,38 @@ inline NativeStorageCaps ReadNativeStorageCaps(const char* read_text, const char
         return binding_size;
     }
     return (std::min)(binding_size, prefix + window);
+}
+
+/// Inventory 7.9.26: what the dispatch in course knows about how far a native storage binding is written, in bytes
+/// from the pointer. Resolved per dispatch from the program's proven write extent and the dispatch's block and grid;
+/// never kept between dispatches.
+struct NativeWriteReach {
+    enum class State : u8 {
+        NotApplicable, ///< Not a written binding of a native compute dispatch
+        Unproven,      ///< The program has no proven write extent for the descriptor
+        Unresolved,    ///< It has, and this dispatch cannot resolve it (indirect grid, zero dimension, overflow)
+        Resolved,      ///< `bytes` bounds every store of the dispatch
+    };
+    State state{State::NotApplicable};
+    u64 bytes{};
+};
+
+/// What a written native binding marks as written by the GPU, from the start of the binding.
+struct NativeStorageMark {
+    u64 size{};
+    bool by_extent{}; ///< The size is the resolved write reach, not the window
+};
+
+/// With a resolved reach: the alignment prefix plus the reach, never more than what is bound (the shader's offset
+/// counts from the aligned pointer, so a store ends at most at prefix + reach). Otherwise, or with the experiment key
+/// at 0, the mark window of 7.9.19. Nothing is summed before it is known to fit.
+[[nodiscard]] constexpr NativeStorageMark PlanNativeStorageMark(u64 binding_size, u64 prefix, const NativeStorageCaps& caps,
+                                                                const NativeWriteReach& reach) {
+    if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {
+        const u64 room = binding_size > prefix ? binding_size - prefix : 0;
+        return {.size = reach.bytes < room ? prefix + reach.bytes : binding_size, .by_extent = true};
+    }
+    return {.size = NativeStorageWindow(binding_size, prefix, caps.mark_window_bytes), .by_extent = false};
 }
 
 /// The part of a buffer that already had its once-per-frame synchronization: the bytes native bindings bind past
@@ -208,6 +260,37 @@ inline std::atomic<u64> native_storage_range_clipped{};
 /// The first 16 clips and then one in 4096 are logged (with the running total).
 inline bool ShouldLogNativeStorageClip(u64 total) {
     return total <= 16 || total % 4096 == 0;
+}
+
+/// Inventory 7.9.26: written storage descriptors of native programs translated in this process, with and without a
+/// proven write extent. Translation runs on worker threads too, hence atomic.
+inline std::atomic<u64> native_storage_extent_proven{};
+inline std::atomic<u64> native_storage_extent_unproven{};
+
+/// The first 512 unproven descriptors and then one in 1024 are logged: the budget has to last until the hot programs
+/// of a game are translated, and the totals in each line say how many were not shown.
+[[nodiscard]] constexpr bool ShouldLogNativeStorageUnproven(u64 total) {
+    return total <= 512 || total % 1024 == 0;
+}
+
+/// Counts the written descriptors of one native program and calls `log(descriptor, unproven_total, proven_total)` for
+/// each one without a proven write extent that the limiter lets through. A template so this header does not depend on
+/// the shader recompiler; the descriptors are Shader::StorageBufferDescriptor.
+template <typename Descriptors, typename Log>
+void NoteNativeStorageWriteProofs(const Descriptors& descriptors, Log&& log) {
+    for (const auto& descriptor : descriptors) {
+        if (!descriptor.is_written) {
+            continue;
+        }
+        if (descriptor.write_extent.bounded) {
+            native_storage_extent_proven.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        const u64 total = native_storage_extent_unproven.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ShouldLogNativeStorageUnproven(total)) {
+            log(descriptor, total, native_storage_extent_proven.load(std::memory_order_relaxed));
+        }
+    }
 }
 
 } // namespace VideoCommon

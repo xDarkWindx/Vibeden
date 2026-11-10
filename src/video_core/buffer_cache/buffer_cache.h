@@ -43,7 +43,8 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
                                                                  std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"),
                                                                  std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
-                                                                 std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"));
+                                                                 std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"),
+                                                                 std::getenv("EDEN_NATIVE_SSBO_MARK_EXTENT"));
     } catch (const std::invalid_argument& error) {
         LOG_CRITICAL(HW_GPU, "[NativeStorage] invalid environment key: {}", error.what());
         throw;
@@ -51,8 +52,10 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     // Always logged: the windows are on without any key (inventory 7.9.19), and a log must say what ran.
     LOG_INFO(HW_GPU,
              "[NativeStorage] windows behind a native pointer: marked as written by the GPU {} MiB, synchronized on "
-             "every use {} MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach",
-             native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20);
+             "every use {} MiB (0 = the whole bound size, as 7.9.2); the binding itself keeps its whole reach; a "
+             "written compute binding with a proven write extent marks {} (7.9.26)",
+             native_storage_caps.mark_window_bytes >> 20, native_storage_caps.sync_window_bytes >> 20,
+             native_storage_caps.mark_by_extent ? "that extent" : "the window (EDEN_NATIVE_SSBO_MARK_EXTENT=0)");
     if (native_storage_caps.read_bytes != 0 || native_storage_caps.written_bytes != 0) {
         LOG_INFO(HW_GPU,
                  "[NativeStorage] experiment ceilings: read {} MiB, written {} MiB (0 = none); native storage "
@@ -550,8 +553,8 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
 }
 
 template <class P>
-void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                              bool is_written) {
+void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
+                                              const Shader::StorageWriteExtent& write_extent) {
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
                   ssbo_index);
@@ -588,7 +591,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     const auto& cbufs = launch_desc.const_buffer_config;
     const GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
     channel_state->compute_storage_buffers[ssbo_index] =
-        StorageBufferBinding(ssbo_addr, cbuf_index, is_written, kepler_compute->IsNativeMode());
+        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent);
 }
 
 template <class P>
@@ -2469,9 +2472,35 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
     channel_state->has_deleted_buffers = true;
 }
 
+// Inventory 7.9.26. The write extent comes from the translation; what it amounts to depends on the dispatch, so it is
+// resolved here on every binding, with the QMD in course, and nothing is kept. An indirect dispatch reads its group
+// counts on the GPU: the cache does not know them, and an extent with a group stride is then unknown.
 template <class P>
-Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
-                                             bool is_written, bool native_pointer) const {
+Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
+                                                    const Shader::StorageWriteExtent& write_extent) const {
+    using State = VideoCommon::NativeWriteReach::State;
+    const bool native_pointer = kepler_compute->IsNativeMode();
+    VideoCommon::NativeWriteReach write_reach;
+    if (native_pointer && is_written) {
+        write_reach.state = State::Unproven;
+        if (write_extent.bounded) {
+            const auto& launch_desc = kepler_compute->launch_description;
+            const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};
+            std::optional<std::array<u32, 3>> grid;
+            if (!kepler_compute->GetIndirectComputeAddress()) {
+                grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};
+            }
+            const std::optional<u64> bytes = Shader::ResolveStorageWriteExtent(write_extent, block, grid);
+            write_reach.state = bytes ? State::Resolved : State::Unresolved;
+            write_reach.bytes = bytes.value_or(0);
+        }
+    }
+    return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach);
+}
+
+template <class P>
+Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
+                                             const VideoCommon::NativeWriteReach& write_reach) const {
     const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
 
     if (gpu_addr == 0) {
@@ -2480,7 +2509,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
 
     const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
     if (native_pointer) {
-        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size);
+        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size, write_reach);
     }
     const u64 following_word = gpu_memory->Read<u64>(ssbo_addr + 8);
     u32 size = static_cast<u32>(StorageBufferSize(mapped_size, following_word, false));
@@ -2517,8 +2546,8 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
 // request to DeviceContiguousSize is bounded by the host limit (a longer reach could not be bound anyway, and the walk
 // is proportional to it); more mapped than that is reported as a clip, not hidden.
 template <class P>
-Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
-                                             u64 mapped_size) const {
+Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
+                                             const VideoCommon::NativeWriteReach& write_reach) const {
     const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE);
     const u64 uncapped = StorageBufferSize(mapped_size, 0, true);
     // Without the experiment keys of inventory 7.9.11 (E1-C) there is no ceiling and wanted == uncapped.
@@ -2567,11 +2596,25 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
                        range.binding_size);
     }
     // Inventory 7.9.19: the binding keeps its reach; the mark and the per-use synchronization cover a window.
+    // Inventory 7.9.26: with a resolved write reach the mark is that reach instead (the relaxation of the mark window
+    // ends for this binding); what is bound and what is synchronized do not change.
     const u64 prefix = is_written ? gpu_prefix : device_prefix;
-    const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.mark_window_bytes);
+    const VideoCommon::NativeStorageMark mark =
+        VideoCommon::PlanNativeStorageMark(range.binding_size, prefix, native_storage_caps, write_reach);
+    const u64 mark_size = mark.size;
     const u64 sync_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.sync_window_bytes);
     if (is_written && VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);
+        namespace BackStats = VideoCommon::BackStats;
+        using State = VideoCommon::NativeWriteReach::State;
+        BackStats::Add(BackStats::shared.native_ssbo_marked_bytes, mark_size);
+        if (mark.by_extent) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_marks, 1);
+            BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);
+        } else if (write_reach.state == State::Unproven) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);
+        } else if (write_reach.state == State::Unresolved) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);
+        }
     }
     return Binding{
         .device_addr = *aligned_device_addr,

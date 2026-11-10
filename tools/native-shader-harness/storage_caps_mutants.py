@@ -56,6 +56,25 @@ MUTATIONS = {
     'use-sync-zero-is-empty': ('use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;', 'use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : 0;'),
     'use-sync-window-ignored': ('use.sync_now = sync_size != 0 ? (std::min)(sync_size, size) : size;', 'use.sync_now = size;'),
     'use-tick-ignored': ('far_sync.Claim(frame_tick, offset + use.sync_now', 'far_sync.Claim(0, offset + use.sync_now'),
+    # Inventory 7.9.26: PlanNativeStorageMark, the experiment key and the limiter of the translation log.
+    'mark-extent-without-prefix': ('reach.bytes < room ? prefix + reach.bytes : binding_size', 'reach.bytes < room ? reach.bytes : binding_size'),
+    'mark-extent-without-min': ('reach.bytes < room ? prefix + reach.bytes : binding_size', '(reach.bytes < room || true) ? prefix + reach.bytes : binding_size'),
+    'mark-extent-key-ignored': ('if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {', 'if (reach.state == NativeWriteReach::State::Resolved) {'),
+    'mark-extent-unresolved-taken': ('if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {',
+                                     'if (caps.mark_by_extent && reach.state >= NativeWriteReach::State::Unresolved) {'),
+    'mark-extent-ignores-window-key': ('return {.size = NativeStorageWindow(binding_size, prefix, caps.mark_window_bytes), .by_extent = false};',
+                                       'return {.size = NativeStorageWindow(binding_size, prefix, 8 * 1024 * 1024), .by_extent = false};'),
+    'mark-extent-flag-always': ('caps.mark_window_bytes), .by_extent = false};', 'caps.mark_window_bytes), .by_extent = true};'),
+    'mark-extent-off-by-default': ('bool mark_by_extent{true};', 'bool mark_by_extent{};'),
+    'mark-extent-key-accepts-anything': ('if (text != "0" && text != "1") {', 'if (false) {'),
+    'mark-extent-key-inverted': ('return text == "1";', 'return text == "0";'),
+    'mark-extent-key-not-read': ('caps.mark_by_extent = ParseNativeStorageSwitch(NATIVE_STORAGE_MARK_EXTENT_NAME, mark_extent_text);', '(void)mark_extent_text;'),
+    'unproven-log-budget-16': ('return total <= 512 || total % 1024 == 0;', 'return total <= 16 || total % 1024 == 0;'),
+    'unproven-log-never-again': ('return total <= 512 || total % 1024 == 0;', 'return total <= 512;'),
+    'unproven-log-unlimited': ('        if (ShouldLogNativeStorageUnproven(total)) {', '        if (true) {'),
+    'unproven-counts-reads': ('        if (!descriptor.is_written) {\n            continue;\n        }', ''),
+    'unproven-logs-proven': ('native_storage_extent_proven.fetch_add(1, std::memory_order_relaxed);\n            continue;', 'native_storage_extent_proven.fetch_add(1, std::memory_order_relaxed);'),
+    'unproven-proven-total-dropped': ('native_storage_extent_proven.fetch_add(1, std::memory_order_relaxed);', '(void)0;'),
 }
 
 if __name__ == '__main__':

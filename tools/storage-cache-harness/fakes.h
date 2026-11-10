@@ -47,6 +47,10 @@ struct Engine {
     bool native=true;
     int checks=0;
     bool IsNativeMode() { ++checks; return native; }
+    // Inventory 7.9.26: the QMD fields and the indirect mode the real adapter reads. Data only.
+    struct { u32 block_dim_x=1,block_dim_y=1,block_dim_z=1,grid_dim_x=1,grid_dim_y=1,grid_dim_z=1; } launch_description;
+    std::optional<GPUVAddr> indirect;
+    std::optional<GPUVAddr> GetIndirectComputeAddress() const { return indirect; }
 };
 using GLintptr = long long;
 inline int gl_calls=0;
@@ -58,6 +62,11 @@ inline constexpr Binding NULL_BINDING{};
 struct FakeGpu {
     u64 DeviceContiguousSize(GPUVAddr,u64 request) const { return (std::min)(u64{6}<<30,request); }
     std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const { return addr; }
+    // Inventory 7.9.26: guest words (the pointer a descriptor reads) and the mapped size, as stored by the case.
+    std::map<GPUVAddr,u64> words;
+    u64 mapped_size=u64{34}<<20;
+    template<class T> T Read(GPUVAddr addr) const { const auto it=words.find(addr); return it==words.end()?T{}:static_cast<T>(it->second); }
+    u64 GetMemoryLayoutSize(GPUVAddr) const { return mapped_size; }
 };
 using VideoCommon::StorageBufferSize;
 template<class P>
@@ -73,7 +82,12 @@ public:
     FakeGpu gpu;
     FakeGpu* gpu_memory=&gpu;
     VideoCommon::NativeStorageCaps native_storage_caps;
-    Binding NativeStorageBinding(GPUVAddr,u32,bool,u64) const;
+    // Inventory 7.9.26: the three are the real methods; the engine and the memory behind them only hold data.
+    Engine engine;
+    Engine* kepler_compute=&engine;
+    Binding ComputeStorageBufferBinding(GPUVAddr,u32,bool,const Shader::StorageWriteExtent&) const;
+    Binding StorageBufferBinding(GPUVAddr,u32,bool,bool,const VideoCommon::NativeWriteReach& ={}) const;
+    Binding NativeStorageBinding(GPUVAddr,u32,bool,u64,const VideoCommon::NativeWriteReach& ={}) const;
     Slots slot_buffers;
     std::map<u64,BufferId> page_table;
     bool full_download=false;

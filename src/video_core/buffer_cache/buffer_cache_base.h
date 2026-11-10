@@ -29,6 +29,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/slot_vector.h"
+#include "shader_recompiler/storage_write_extent.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -318,8 +319,10 @@ public:
 
     void UnbindComputeStorageBuffers();
 
-    void BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                  bool is_written);
+    /// `write_extent` is the proven write extent of the program for this descriptor (inventory 7.9.26); the default
+    /// is "unknown", which is what a caller without the proof passes.
+    void BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
+                                  const Shader::StorageWriteExtent& write_extent = {});
 
     void UnbindComputeTextureBuffers();
 
@@ -519,11 +522,16 @@ private:
 
     void DeleteBuffer(BufferId buffer_id, bool do_not_mark = false);
 
-    [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
-                                               bool is_written, bool native_pointer) const;
+    /// Inventory 7.9.26: the storage binding of a compute dispatch. Resolves the program's write extent with the
+    /// block and the grid of the dispatch in course (the grid only when it is not indirect) and hands the result on.
+    [[nodiscard]] Binding ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
+                                                      const Shader::StorageWriteExtent& write_extent) const;
 
-    [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written,
-                                               u64 mapped_size) const;
+    [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
+                                               const VideoCommon::NativeWriteReach& write_reach = {}) const;
+
+    [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
+                                               const VideoCommon::NativeWriteReach& write_reach = {}) const;
 
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);

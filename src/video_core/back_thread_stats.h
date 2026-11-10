@@ -285,6 +285,11 @@ struct Shared {
     /// Inventory 7.9.22 (M6): uses where a native binding had a part past its window and did not synchronize it on this use
     /// (the once-per-frame claim was already taken): how many, and how many bytes (`size - sync_now`). The read-side relaxation acting.
     std::atomic<u64> native_ssbo_skipped_syncs{}, native_ssbo_skipped_bytes{};
+    /// Inventory 7.9.26: written bindings of native compute dispatches by what decided their mark. Marked by the
+    /// resolved write extent (and those bytes); no proven extent in the program; proven, and not resolved for the
+    /// dispatch (indirect grid, zero dimension, overflow). The last two mark the window.
+    std::atomic<u64> native_ssbo_extent_marks{}, native_ssbo_extent_marked_bytes{};
+    std::atomic<u64> native_ssbo_extent_unproven{}, native_ssbo_extent_unresolved{};
     // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
     // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
     std::atomic<u64> sample_packets_report{}, sample_packets_pressure{}, sample_packets_banks{};

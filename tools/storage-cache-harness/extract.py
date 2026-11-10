@@ -30,7 +30,8 @@ def generate(root=ROOT):
     result.append((ROOT/'tools/storage-cache-harness/fakes.h').read_text())
     for anchor in ['typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps',
                    'void BufferCache<P>::JoinOverlap', 'BufferId BufferCache<P>::CreateBuffer',
-                   'void BufferCache<P>::PopAsyncBuffers', 'Binding BufferCache<P>::NativeStorageBinding',
+                   'void BufferCache<P>::PopAsyncBuffers', 'Binding BufferCache<P>::ComputeStorageBufferBinding',
+                   'Binding BufferCache<P>::StorageBufferBinding', 'Binding BufferCache<P>::NativeStorageBinding',
                    'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding']:
         result.append('template<class P>\n' + block(cache, anchor))
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))

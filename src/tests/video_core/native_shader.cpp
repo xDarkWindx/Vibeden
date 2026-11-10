@@ -9452,6 +9452,792 @@ TEST_CASE("Native unsigned global maximum preserves full pointers and all regist
 }
 
 
+// Inventory 7.9.26: the proven write extent of a native storage buffer.
+namespace {
+using Shader::StorageWriteExtent;
+using Shader::StorageWriteProof;
+using Dims = std::array<u32, 3>;
+
+constexpr u32 EXTENT_POINTER = 0x160;
+constexpr u32 EXTENT_OTHER_POINTER = 0x170;
+constexpr u32 EXTENT_GUEST_WORD = 0x200;
+
+class StoreExtentEnvironment : public EmptyEnvironment {
+public:
+    bool HasNativeRegisterCopies() const override { return native; }
+    bool IsCbufStorageBufferPointer(u32 bank, u32 offset) override {
+        return bank == 0 && (offset == EXTENT_POINTER || offset == EXTENT_OTHER_POINTER);
+    }
+    bool native{true};
+};
+
+/// One block of IR around the real GlobalMemoryToStorageBufferPass.
+struct StoreExtentProgram {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    IR::Program program;
+    StoreExtentEnvironment env;
+    Shader::HostTranslateInfo host;
+
+    IR::U32 Pointer(u32 offset = EXTENT_POINTER) { return ir.GetCbuf(ir.Imm32(0U), ir.Imm32(offset)); }
+    IR::U32 Local(size_t i) { return IR::U32{ir.CompositeExtract(ir.LocalInvocationId(), i)}; }
+    IR::U32 Group(size_t i) {
+        const auto id = block.PrependNewInst(block.end(), IR::Opcode::WorkgroupId);
+        return IR::U32{ir.CompositeExtract(IR::Value{&*id}, i)};
+    }
+    IR::U32 Scaled(const IR::U32& value, u32 factor) { return IR::U32{ir.IMul(value, ir.Imm32(factor))}; }
+    IR::U32 Plus(const IR::U32& a, const IR::U32& b) { return IR::U32{ir.IAdd(a, b)}; }
+    IR::U64 Address(const IR::U32& low, u32 pointer = EXTENT_POINTER) {
+        return ir.PackUint2x32(ir.CompositeConstruct(low, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(pointer + 4))));
+    }
+    void Store(const IR::U32& low, u32 pointer = EXTENT_POINTER) { ir.WriteGlobal32(Address(low, pointer), ir.Imm32(7U)); }
+
+    void Run(Shader::Stage stage = Shader::Stage::Compute) {
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.stage = stage;
+        host.min_ssbo_alignment = 16;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+    }
+    const Shader::StorageBufferDescriptor& Descriptor(u32 offset = EXTENT_POINTER) const {
+        for (const auto& descriptor : program.info.storage_buffers_descriptors) {
+            if (descriptor.cbuf_index == 0 && descriptor.cbuf_offset == offset) {
+                return descriptor;
+            }
+        }
+        throw std::logic_error("descriptor not found");
+    }
+    /// The descriptor is written and proven with exactly this extent.
+    void RequireProven(u32 const_end, Dims local = {}, Dims group = {}, u32 offset = EXTENT_POINTER) const {
+        const auto& descriptor = Descriptor(offset);
+        REQUIRE(descriptor.is_written);
+        REQUIRE(descriptor.write_proof == StorageWriteProof::Proven);
+        REQUIRE(descriptor.write_proof_detail == 0);
+        REQUIRE(descriptor.write_extent == StorageWriteExtent{true, const_end, local, group});
+    }
+    void RequireUnknown(StorageWriteProof reason, IR::Opcode detail = IR::Opcode::Void, u32 offset = EXTENT_POINTER) const {
+        const auto& descriptor = Descriptor(offset);
+        REQUIRE(descriptor.write_extent == StorageWriteExtent{});
+        REQUIRE(descriptor.write_proof == reason);
+        REQUIRE(descriptor.write_proof_detail == (reason == StorageWriteProof::NotAffine ? static_cast<u32>(detail) : 0U));
+    }
+};
+
+/// The U32 value of an emitted expression for one invocation: the arithmetic the shader runs, modulo 2^32.
+u32 EvaluateOffset(const IR::Value& unresolved, u32 pointer_word, const Dims& local, const Dims& group) {
+    const IR::Value value{unresolved.Resolve()};
+    if (value.IsImmediate()) {
+        return value.U32();
+    }
+    const IR::Inst& inst{*value.InstRecursive()};
+    const auto arg = [&](size_t index) { return EvaluateOffset(inst.Arg(index), pointer_word, local, group); };
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::GetCbufU32:
+        if (inst.Arg(1).U32() != EXTENT_POINTER) throw std::logic_error("unexpected constant buffer word");
+        return pointer_word;
+    case IR::Opcode::IAdd32:
+        return arg(0) + arg(1);
+    case IR::Opcode::ISub32:
+        return arg(0) - arg(1);
+    case IR::Opcode::IMul32:
+        return arg(0) * arg(1);
+    case IR::Opcode::ShiftLeftLogical32:
+        return arg(0) << arg(1);
+    case IR::Opcode::BitwiseAnd32:
+        return arg(0) & arg(1);
+    case IR::Opcode::CompositeExtractU32x3: {
+        const auto source{inst.Arg(0).InstRecursive()->GetOpcode()};
+        if (source == IR::Opcode::LocalInvocationId) return local[inst.Arg(1).U32()];
+        if (source == IR::Opcode::WorkgroupId) return group[inst.Arg(1).U32()];
+        throw std::logic_error("unexpected vector");
+    }
+    default:
+        throw std::logic_error("unexpected opcode in the emitted offset");
+    }
+}
+} // namespace
+
+TEST_CASE("Storage write extent resolves with the block and the grid of a dispatch or is unknown", "[native-gpu][storage-write-extent]") {
+    using Shader::ResolveStorageWriteExtent;
+    const Dims one{1, 1, 1};
+    // Unbounded is unknown whatever the dispatch.
+    REQUIRE_FALSE(ResolveStorageWriteExtent({}, one, one));
+    // A constant end alone.
+    REQUIRE(ResolveStorageWriteExtent({true, 20, {}, {}}, one, one) == u64{20});
+    // Each component multiplies its own last ID: (dimension - 1).
+    const StorageWriteExtent local{true, 4, {4, 100, 10000}, {}};
+    REQUIRE(ResolveStorageWriteExtent(local, {8, 3, 2}, one) == u64{4 + 4 * 7 + 100 * 2 + 10000 * 1});
+    const StorageWriteExtent both{true, 8, {4, 0, 0}, {64, 4096, 1 << 20}};
+    REQUIRE(ResolveStorageWriteExtent(both, {16, 1, 1}, Dims{3, 5, 2}) == u64{8 + 4 * 15 + 64 * 2 + 4096 * 4 + (1 << 20)});
+    // A zero dimension of the block or of the grid: unknown, even where no stride uses it.
+    for (size_t i = 0; i < 3; ++i) {
+        Dims block{2, 2, 2}, grid{2, 2, 2};
+        block[i] = 0;
+        REQUIRE_FALSE(ResolveStorageWriteExtent({true, 20, {}, {}}, block, one));
+        grid[i] = 0;
+        REQUIRE_FALSE(ResolveStorageWriteExtent({true, 20, {}, {}}, one, grid));
+    }
+    // Indirect (no grid): a local-only extent resolves, a group stride makes it unknown, on any component.
+    REQUIRE(ResolveStorageWriteExtent(local, {8, 3, 2}, std::nullopt) == u64{4 + 28 + 200 + 10000});
+    for (size_t i = 0; i < 3; ++i) {
+        StorageWriteExtent grouped{true, 4, {4, 0, 0}, {}};
+        grouped.group_stride[i] = 1;
+        REQUIRE_FALSE(ResolveStorageWriteExtent(grouped, {8, 1, 1}, std::nullopt));
+        REQUIRE(ResolveStorageWriteExtent(grouped, {8, 1, 1}, Dims{1, 1, 1}) == u64{4 + 28});
+    }
+    // 32-bit inputs may pass 4 GiB: the result is 64 bits, not wrapped.
+    const u32 top = 0xffffffffU;
+    REQUIRE(ResolveStorageWriteExtent({true, top, {top, 0, 0}, {}}, {top, 1, 1}, one) == u64{top} + u64{top} * (u64{top} - 1));
+    // A product that does not fit what is left of 64 bits: unknown, not a wrapped small number.
+    REQUIRE_FALSE(ResolveStorageWriteExtent({true, top, {top, top, 0}, {}}, {top, top, 1}, one));
+    REQUIRE_FALSE(ResolveStorageWriteExtent({true, 0, {top, 0, 0}, {top, 0, 0}}, {top, 1, 1}, Dims{top, 1, 1}));
+    // The sum reaching exactly the top of 64 bits is still a number; one more byte is not.
+    // top * (top - 1) + 3 * (top - 1) + 3 == 2^64 - 1.
+    REQUIRE(ResolveStorageWriteExtent({true, 3, {top, 3, 0}, {}}, {top, top, 1}, one) == ~u64{0});
+    REQUIRE_FALSE(ResolveStorageWriteExtent({true, 4, {top, 3, 0}, {}}, {top, top, 1}, one));
+    REQUIRE(ResolveStorageWriteExtent({true, 3, {top, 0, 0}, {0, 3, 0}}, {top, 1, 1}, Dims{1, top, 1}) == ~u64{0});
+    REQUIRE_FALSE(ResolveStorageWriteExtent({true, 4, {top, 0, 0}, {0, 3, 0}}, {top, 1, 1}, Dims{1, top, 1}));
+}
+
+TEST_CASE("Storage write extents merge to the maximum of each component and an unknown one wins", "[native-gpu][storage-write-extent]") {
+    StorageWriteExtent base{true, 20, {4, 0, 9}, {0, 64, 2}};
+    Shader::MergeStorageWriteExtent(base, {true, 12, {2, 8, 9}, {16, 32, 3}});
+    REQUIRE(base == StorageWriteExtent{true, 20, {4, 8, 9}, {16, 64, 3}});
+    Shader::MergeStorageWriteExtent(base, {true, 4096, {}, {}});
+    REQUIRE(base == StorageWriteExtent{true, 4096, {4, 8, 9}, {16, 64, 3}});
+    // Unknown on either side: unknown, with nothing left of the other.
+    StorageWriteExtent left{true, 20, {4, 0, 0}, {}};
+    Shader::MergeStorageWriteExtent(left, {});
+    REQUIRE(left == StorageWriteExtent{});
+    StorageWriteExtent right{};
+    Shader::MergeStorageWriteExtent(right, {true, 20, {4, 0, 0}, {}});
+    REQUIRE(right == StorageWriteExtent{});
+    // Every reason has a name of its own for the log.
+    const std::array reasons{StorageWriteProof::NotWritten, StorageWriteProof::Proven, StorageWriteProof::NotNativeCompute,
+                             StorageWriteProof::GlobalWriteLeft, StorageWriteProof::NotAffine, StorageWriteProof::NegativeStart,
+                             StorageWriteProof::OutOfRange, StorageWriteProof::TooDeep};
+    for (size_t a = 0; a < reasons.size(); ++a) {
+        REQUIRE(Shader::StorageWriteProofName(reasons[a]) != "invalid");
+        for (size_t b = a + 1; b < reasons.size(); ++b) {
+            REQUIRE(Shader::StorageWriteProofName(reasons[a]) != Shader::StorageWriteProofName(reasons[b]));
+        }
+    }
+    REQUIRE(Shader::StorageWriteProofName(StorageWriteProof::GlobalWriteLeft) == "GlobalWriteLeft");
+}
+
+TEST_CASE("Store extent is proven for pointer plus constant plus strides of the invocation IDs", "[native-gpu][store-extent]") {
+    SECTION("pointer plus immediate, and the immediate of a 64-bit add") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), p.ir.Imm32(16U)));
+        p.Run();
+        p.RequireProven(20);
+        StoreExtentProgram q;
+        q.ir.WriteGlobal32(IR::U64{q.ir.IAdd(q.Address(q.Pointer()), q.ir.Imm64(u64{40}))}, q.ir.Imm32(7U));
+        q.Run();
+        q.RequireProven(44);
+    }
+    SECTION("the bare pointer") {
+        StoreExtentProgram p;
+        p.Store(p.Pointer());
+        p.Run();
+        p.RequireProven(4);
+    }
+    SECTION("local x times a stride, on each component") {
+        for (size_t i = 0; i < 3; ++i) {
+            StoreExtentProgram p;
+            p.Store(p.Plus(p.Pointer(), p.Scaled(p.Local(i), 12)));
+            p.Run();
+            Dims local{};
+            local[i] = 12;
+            p.RequireProven(4, local);
+        }
+    }
+    SECTION("workgroup ID, with the constant on the left of the multiplication") {
+        for (size_t i = 0; i < 3; ++i) {
+            StoreExtentProgram p;
+            p.Store(p.Plus(p.Plus(IR::U32{p.ir.IMul(p.ir.Imm32(4096U), p.Group(i))}, p.Pointer()), p.Local(0)));
+            p.Run();
+            Dims group{};
+            group[i] = 4096;
+            p.RequireProven(4, {1, 0, 0}, group);
+        }
+    }
+    SECTION("a product of a sum distributes over the constant and the strides") {
+        StoreExtentProgram p;
+        const auto index = p.Plus(p.Plus(p.Local(0), p.Scaled(p.Group(1), 8)), p.ir.Imm32(3U));
+        p.Store(p.Plus(p.Pointer(), p.Scaled(index, 16)));
+        p.Run();
+        p.RequireProven(48 + 4, {16, 0, 0}, {0, 128, 0});
+    }
+    SECTION("left shifts by 0 and by 31") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.ShiftLeftLogical(p.Local(0), p.ir.Imm32(0U))}));
+        p.Run();
+        p.RequireProven(4, {1, 0, 0});
+        StoreExtentProgram q;
+        q.Store(q.Plus(q.Pointer(), IR::U32{q.ir.ShiftLeftLogical(q.Local(1), q.ir.Imm32(31U))}));
+        q.Run();
+        q.RequireProven(4, {0, 0x80000000U, 0});
+    }
+    SECTION("two stores: the maximum of each component") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Plus(p.Pointer(), p.Scaled(p.Local(0), 4)), p.ir.Imm32(64U)));
+        p.Store(p.Plus(p.Pointer(), p.Scaled(p.Local(0), 32)));
+        p.Store(p.Plus(p.Pointer(), p.Scaled(p.Group(2), 5)));
+        p.Run();
+        p.RequireProven(68, {32, 0, 0}, {0, 0, 5});
+    }
+    SECTION("the width of the store is part of the end") {
+        StoreExtentProgram p;
+        (void)p.ir.GlobalAtomicIAdd(p.Address(p.Plus(p.Pointer(), p.ir.Imm32(24U))), IR::U64{p.ir.Imm64(u64{1})});
+        p.Run();
+        p.RequireProven(32);
+        StoreExtentProgram q;
+        q.ir.WriteGlobalU8(q.Address(q.Plus(q.Pointer(), q.ir.Imm32(24U))), q.ir.Imm32(1U));
+        q.Run();
+        q.RequireProven(25);
+        StoreExtentProgram r;
+        r.ir.WriteGlobalS16(r.Address(r.Plus(r.Pointer(), r.ir.Imm32(24U))), r.ir.Imm32(1U));
+        r.Run();
+        r.RequireProven(26);
+        StoreExtentProgram s;
+        (void)s.ir.GlobalAtomicUMax(s.Address(s.Plus(s.Pointer(), s.ir.Imm32(24U))), s.ir.Imm32(1U));
+        s.Run();
+        s.RequireProven(28);
+    }
+    SECTION("a subtraction with a negative intermediate and a valid end") {
+        StoreExtentProgram p;
+        // The pointer stays outside the subtraction: the native tracker does not look for it through one.
+        const auto below = IR::U32{p.ir.ISub(p.Scaled(p.Local(0), 8), p.ir.Imm32(32U))};
+        p.Store(p.Plus(p.Pointer(), p.Plus(below, p.ir.Imm32(48U))));
+        p.Run();
+        p.RequireProven(20, {8, 0, 0});
+        // The same through a multiplication: (x - 2) * 8 + 24 = 8x + 8.
+        StoreExtentProgram q;
+        const auto index = IR::U32{q.ir.ISub(q.Local(0), q.ir.Imm32(2U))};
+        q.Store(q.Plus(q.Plus(q.Pointer(), q.Scaled(index, 8)), q.ir.Imm32(24U)));
+        q.Run();
+        q.RequireProven(12, {8, 0, 0});
+    }
+    SECTION("the pointer read as a pair") {
+        StoreExtentProgram p;
+        const auto pair = p.block.PrependNewInst(p.block.end(), IR::Opcode::GetCbufU32x2,
+                                                 {p.ir.Imm32(0U), p.ir.Imm32(EXTENT_POINTER)});
+        const IR::U32 low{p.ir.CompositeExtract(IR::Value{&*pair}, 0)};
+        p.Store(p.Plus(low, p.Scaled(p.Local(0), 4)));
+        p.Run();
+        p.RequireProven(4, {4, 0, 0});
+        // The high word of the pair is not the pointer's low word.
+        StoreExtentProgram q;
+        const auto other = q.block.PrependNewInst(q.block.end(), IR::Opcode::GetCbufU32x2,
+                                                  {q.ir.Imm32(0U), q.ir.Imm32(EXTENT_POINTER)});
+        q.Store(q.Plus(q.Pointer(), IR::U32{q.ir.CompositeExtract(IR::Value{&*other}, 1)}));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::CompositeExtractU32x2);
+    }
+    SECTION("a read does not make the buffer written, and two buffers are proven apart") {
+        StoreExtentProgram p;
+        (void)p.ir.LoadGlobal32(p.Address(p.Plus(p.Pointer(EXTENT_OTHER_POINTER), p.Local(0)), EXTENT_OTHER_POINTER));
+        p.Store(p.Plus(p.Pointer(), p.ir.Imm32(8U)));
+        p.Run();
+        p.RequireProven(12);
+        REQUIRE_FALSE(p.Descriptor(EXTENT_OTHER_POINTER).is_written);
+        p.RequireUnknown(StorageWriteProof::NotWritten, IR::Opcode::Void, EXTENT_OTHER_POINTER);
+        StoreExtentProgram q;
+        q.Store(q.Plus(q.Pointer(EXTENT_OTHER_POINTER), q.Scaled(q.Local(0), 4)), EXTENT_OTHER_POINTER);
+        q.Store(q.Plus(q.Pointer(), q.ir.Imm32(8U)));
+        q.Run();
+        q.RequireProven(12);
+        q.RequireProven(4, {4, 0, 0}, {}, EXTENT_OTHER_POINTER);
+    }
+    SECTION("the instructions are replaced as before") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), p.Scaled(p.Local(0), 4)));
+        p.Run();
+        u32 stores = 0;
+        for (const auto& inst : p.block.Instructions()) {
+            REQUIRE(inst.GetOpcode() != IR::Opcode::WriteGlobal32);
+            stores += inst.GetOpcode() == IR::Opcode::WriteStorage32;
+        }
+        REQUIRE(stores == 1);
+    }
+}
+
+TEST_CASE("Store extent is unknown, with its reason, for every address the proof does not cover", "[native-gpu][store-extent]") {
+    SECTION("a start before the pointer") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.ISub(p.Scaled(p.Local(0), 4), p.ir.Imm32(4U))}));
+        p.Run();
+        REQUIRE(p.Descriptor().is_written);
+        p.RequireUnknown(StorageWriteProof::NegativeStart);
+        // An immediate with the top bit set is the same subtraction.
+        StoreExtentProgram r;
+        r.Store(r.Plus(r.Plus(r.Pointer(), r.Scaled(r.Local(0), 4)), r.ir.Imm32(0xfffffff0U)));
+        r.Run();
+        r.RequireUnknown(StorageWriteProof::NegativeStart);
+        // The immediate of the 64-bit add counts too.
+        StoreExtentProgram q;
+        q.ir.WriteGlobal32(IR::U64{q.ir.IAdd(q.Address(q.Plus(q.Pointer(), q.ir.Imm32(8U))), q.ir.Imm64(~u64{15}))}, q.ir.Imm32(7U));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::NegativeStart);
+    }
+    SECTION("twice the pointer") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Plus(p.Pointer(), p.Pointer()), p.ir.Imm32(8U)));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::GetCbufU32);
+    }
+    SECTION("a value loaded from memory") {
+        StoreExtentProgram p;
+        const auto loaded = p.ir.LoadGlobal32(p.Address(p.Plus(p.Pointer(), p.ir.Imm32(64U))));
+        p.Store(p.Plus(p.Pointer(), loaded));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::LoadGlobal32);
+    }
+    SECTION("another constant buffer word") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), p.Scaled(p.Pointer(EXTENT_GUEST_WORD), 4)));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::GetCbufU32);
+        // Added bare, where the native tracker walks through it and does not take it for a pointer.
+        StoreExtentProgram q;
+        q.Store(q.Plus(q.Pointer(), q.Pointer(EXTENT_GUEST_WORD)));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::GetCbufU32);
+    }
+    SECTION("a loop phi") {
+        StoreExtentProgram p;
+        const auto phi = p.block.PrependNewInst(p.block.begin(), IR::Opcode::Phi);
+        phi->SetFlags(IR::Type::U32);
+        const IR::U32 counter{IR::Value{&*phi}};
+        const auto next = p.Plus(counter, p.ir.Imm32(4U));
+        phi->AddPhiOperand(&p.block, p.ir.Imm32(0U));
+        phi->AddPhiOperand(&p.block, next);
+        p.Store(p.Plus(p.Pointer(), counter));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::Phi);
+    }
+    SECTION("a shift by 32, a shift by a value, a right shift") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.ShiftLeftLogical(p.Local(0), p.ir.Imm32(32U))}));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::ShiftLeftLogical32);
+        StoreExtentProgram q;
+        q.Store(q.Plus(q.Pointer(), IR::U32{q.ir.ShiftLeftLogical(q.Local(0), q.Local(1))}));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::ShiftLeftLogical32);
+        StoreExtentProgram r;
+        r.Store(r.Plus(r.Pointer(), IR::U32{r.ir.ShiftRightLogical(r.Local(0), r.ir.Imm32(1U))}));
+        r.Run();
+        r.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::ShiftRightLogical32);
+    }
+    SECTION("products the proof leaves out: two values, a negative factor, a difference of IDs") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.IMul(p.Local(0), p.Local(1))}));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::IMul32);
+        StoreExtentProgram q;
+        q.Store(q.Plus(q.Plus(q.Pointer(), q.ir.Imm32(64U)), q.Scaled(q.Local(0), 0xfffffffcU)));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::IMul32);
+        StoreExtentProgram r;
+        r.Store(r.Plus(r.Pointer(), IR::U32{r.ir.ISub(r.ir.Imm32(64U), r.Local(0))}));
+        r.Run();
+        r.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::ISub32);
+    }
+    SECTION("a stride past 32 bits") {
+        StoreExtentProgram p;
+        p.Store(p.Plus(p.Pointer(), p.Scaled(p.Scaled(p.Local(0), 0x10000), 0x10000)));
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::OutOfRange);
+        StoreExtentProgram q;
+        const auto big = q.Scaled(q.Local(0), 0x7fffffffU);
+        q.Store(q.Plus(q.Pointer(), q.Plus(q.Plus(big, big), q.Plus(big, big))));
+        q.Run();
+        q.RequireUnknown(StorageWriteProof::OutOfRange);
+    }
+    SECTION("an expression deeper than the walk") {
+        StoreExtentProgram p;
+        IR::U32 low = p.Pointer();
+        for (u32 i = 0; i < 80; ++i) low = p.Plus(low, p.ir.Imm32(1U));
+        p.Store(low);
+        p.Run();
+        p.RequireUnknown(StorageWriteProof::TooDeep);
+        // Sixty additions are still walked.
+        StoreExtentProgram q;
+        IR::U32 shallow = q.Pointer();
+        for (u32 i = 0; i < 60; ++i) shallow = q.Plus(shallow, q.ir.Imm32(1U));
+        q.Store(shallow);
+        q.Run();
+        q.RequireProven(64);
+    }
+    SECTION("one store without a proof makes the buffer unknown, before or after a proven one") {
+        for (const bool unknown_first : {false, true}) {
+            StoreExtentProgram p;
+            if (unknown_first) p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.IMul(p.Local(0), p.Local(1))}));
+            p.Store(p.Plus(p.Pointer(), p.ir.Imm32(8U)));
+            if (!unknown_first) p.Store(p.Plus(p.Pointer(), IR::U32{p.ir.IMul(p.Local(0), p.Local(1))}));
+            p.Store(p.Plus(p.Pointer(), p.ir.Imm32(16U)));
+            p.Store(p.Plus(p.Pointer(EXTENT_OTHER_POINTER), p.ir.Imm32(4U)), EXTENT_OTHER_POINTER);
+            p.Run();
+            p.RequireUnknown(StorageWriteProof::NotAffine, IR::Opcode::IMul32);
+            // The other buffer of the program keeps its own proof.
+            p.RequireProven(8, {}, {}, EXTENT_OTHER_POINTER);
+        }
+    }
+    SECTION("an NVN program and a graphics stage are not analysed") {
+        StoreExtentProgram p;
+        p.env.native = false;
+        p.Store(p.Plus(p.Pointer(), p.ir.Imm32(16U)));
+        p.Run();
+        REQUIRE(p.Descriptor().is_written);
+        p.RequireUnknown(StorageWriteProof::NotNativeCompute);
+        for (const auto stage : {Shader::Stage::VertexB, Shader::Stage::Fragment, Shader::Stage::Geometry}) {
+            StoreExtentProgram q;
+            q.Store(q.Plus(q.Pointer(), q.ir.Imm32(16U)));
+            (void)q.ir.LoadGlobal32(q.Address(q.Pointer(EXTENT_OTHER_POINTER), EXTENT_OTHER_POINTER));
+            q.Run(stage);
+            REQUIRE(q.Descriptor().is_written);
+            q.RequireUnknown(StorageWriteProof::NotNativeCompute);
+            q.RequireUnknown(StorageWriteProof::NotWritten, IR::Opcode::Void, EXTENT_OTHER_POINTER);
+        }
+    }
+}
+
+TEST_CASE("A write that stays global makes every storage descriptor of the program unknown", "[native-gpu][store-extent]") {
+    // Each program has a provable store to one buffer, a read of another, and one write that the pass cannot give to
+    // a descriptor through one of its three exits. At run time that write lands wherever its address points.
+    const auto build = [](StoreExtentProgram& p) {
+        p.Store(p.Plus(p.Pointer(), p.ir.Imm32(16U)));
+        (void)p.ir.LoadGlobal32(p.Address(p.Pointer(EXTENT_OTHER_POINTER), EXTENT_OTHER_POINTER));
+    };
+    const auto require_all_unknown = [](const StoreExtentProgram& p) {
+        REQUIRE(p.program.info.storage_buffers_descriptors.size() == 2);
+        p.RequireUnknown(StorageWriteProof::GlobalWriteLeft);
+        p.RequireUnknown(StorageWriteProof::GlobalWriteLeft, IR::Opcode::Void, EXTENT_OTHER_POINTER);
+    };
+    SECTION("control: without the stray write the store is proven") {
+        StoreExtentProgram p;
+        build(p);
+        p.Run();
+        p.RequireProven(20);
+        p.RequireUnknown(StorageWriteProof::NotWritten, IR::Opcode::Void, EXTENT_OTHER_POINTER);
+    }
+    SECTION("no low address") {
+        StoreExtentProgram p;
+        build(p);
+        p.ir.WriteGlobal32(IR::U64{p.ir.UConvert(64, p.Pointer())}, p.ir.Imm32(7U));
+        p.Run();
+        require_all_unknown(p);
+    }
+    SECTION("no pointer behind the address") {
+        StoreExtentProgram p;
+        build(p);
+        p.Store(p.Plus(p.Local(0), p.ir.Imm32(64U)));
+        p.Run();
+        require_all_unknown(p);
+    }
+    SECTION("several candidate pointers") {
+        StoreExtentProgram p;
+        build(p);
+        const auto either = IR::U32{p.ir.Select(p.ir.GetPred(IR::Pred::P0), p.Pointer(), p.Pointer(EXTENT_OTHER_POINTER))};
+        p.Store(p.Plus(either, p.ir.Imm32(8U)));
+        p.Run();
+        REQUIRE(p.program.info.native_global_bounds);
+        require_all_unknown(p);
+    }
+    SECTION("a read that stays global changes nothing") {
+        StoreExtentProgram p;
+        build(p);
+        (void)p.ir.LoadGlobal32(p.Address(p.Plus(p.Local(0), p.ir.Imm32(64U))));
+        (void)p.ir.LoadGlobal32(IR::U64{p.ir.UConvert(64, p.Pointer())});
+        p.Run();
+        p.RequireProven(20);
+    }
+}
+
+TEST_CASE("Joining storage info keeps what each writer proves", "[native-gpu][store-extent]") {
+    using Descriptor = Shader::StorageBufferDescriptor;
+    const StorageWriteExtent small{true, 20, {4, 0, 0}, {}};
+    const StorageWriteExtent wide{true, 8, {0, 16, 0}, {64, 0, 0}};
+    const auto written = [](const StorageWriteExtent& extent) {
+        return Descriptor{0, 0x160, 1, true, extent, StorageWriteProof::Proven, 0};
+    };
+    const Descriptor read{0, 0x160, 1, false, {}, StorageWriteProof::NotWritten, 0};
+    const Descriptor unknown{0, 0x160, 1, true, {}, StorageWriteProof::NotAffine, 77};
+    const auto join = [](const Descriptor& base, const Descriptor& source) {
+        Shader::Info a, b;
+        a.storage_buffers_descriptors.push_back(base);
+        b.storage_buffers_descriptors.push_back(source);
+        Shader::Optimization::JoinStorageInfo(a, b);
+        REQUIRE(a.storage_buffers_descriptors.size() == 1);
+        return a.storage_buffers_descriptors[0];
+    };
+    // Written with written: both bounds hold, so the maximum.
+    auto result = join(written(small), written(wide));
+    REQUIRE(result == Descriptor{0, 0x160, 1, true, {true, 20, {4, 16, 0}, {64, 0, 0}}, StorageWriteProof::Proven, 0});
+    // Written with read only, both ways: the reader knows nothing about the writes and erases nothing.
+    REQUIRE(join(written(small), read) == written(small));
+    REQUIRE(join(read, written(small)) == written(small));
+    // Read with read.
+    REQUIRE(join(read, read) == read);
+    // An unknown writer makes it unknown and its reason is the one kept, on either side.
+    REQUIRE(join(written(small), unknown) == unknown);
+    REQUIRE(join(unknown, written(small)) == unknown);
+    REQUIRE(join(read, unknown) == unknown);
+    REQUIRE(join(unknown, read) == unknown);
+    // Another descriptor is appended untouched.
+    Shader::Info a, b;
+    a.storage_buffers_descriptors.push_back(written(small));
+    b.storage_buffers_descriptors.push_back(Descriptor{0, 0x170, 1, true, wide, StorageWriteProof::Proven, 0});
+    Shader::Optimization::JoinStorageInfo(a, b);
+    REQUIRE(a.storage_buffers_descriptors.size() == 2);
+    REQUIRE(a.storage_buffers_descriptors[0] == written(small));
+    REQUIRE(a.storage_buffers_descriptors[1].write_extent == wide);
+}
+
+TEST_CASE("Every store of every invocation ends inside the mark of its proven extent", "[native-gpu][store-extent]") {
+    // Brute force over the offset the pass really emits (low address - aligned pointer word, in U32), for pointer
+    // words up to the top of 32 bits and several alignment prefixes: no store that fits the binding ends past the mark
+    // that PlanNativeStorageMark gives for the dispatch, and where nothing wraps the furthest end is the mark exactly.
+    struct Form {
+        const char* name;
+        IR::U32 (*low)(StoreExtentProgram&);
+        bool wraps;
+    };
+    const std::array forms{
+        Form{"pointer + 16", [](StoreExtentProgram& p) { return p.Plus(p.Pointer(), p.ir.Imm32(16U)); }, false},
+        Form{"pointer + x*4", [](StoreExtentProgram& p) { return p.Plus(p.Pointer(), p.Scaled(p.Local(0), 4)); }, false},
+        Form{"x*12 + pointer + gy*64 + 8",
+             [](StoreExtentProgram& p) {
+                 return p.Plus(p.Plus(p.Scaled(p.Local(0), 12), p.Pointer()), p.Plus(p.Scaled(p.Group(1), 64), p.ir.Imm32(8U)));
+             },
+             false},
+        Form{"pointer + (x<<3) + (y<<5) + (z<<7)",
+             [](StoreExtentProgram& p) {
+                 const auto x = IR::U32{p.ir.ShiftLeftLogical(p.Local(0), p.ir.Imm32(3U))};
+                 const auto y = IR::U32{p.ir.ShiftLeftLogical(p.Local(1), p.ir.Imm32(5U))};
+                 const auto z = IR::U32{p.ir.ShiftLeftLogical(p.Local(2), p.ir.Imm32(7U))};
+                 return p.Plus(p.Plus(p.Pointer(), x), p.Plus(y, z));
+             },
+             false},
+        Form{"pointer + ((x*8 - 32) + 48)",
+             [](StoreExtentProgram& p) {
+                 return p.Plus(p.Pointer(), p.Plus(IR::U32{p.ir.ISub(p.Scaled(p.Local(0), 8), p.ir.Imm32(32U))}, p.ir.Imm32(48U)));
+             },
+             false},
+        Form{"pointer + (x + gx*8 + gz*2 + 3)*4",
+             [](StoreExtentProgram& p) {
+                 const auto index = p.Plus(p.Plus(p.Local(0), p.Scaled(p.Group(0), 8)), p.Plus(p.Scaled(p.Group(2), 2), p.ir.Imm32(3U)));
+                 return p.Plus(p.Pointer(), p.Scaled(index, 4));
+             },
+             false},
+        // Wraps modulo 2^32 from x = 4 on: the bound holds, and is not tight.
+        Form{"pointer + x*0x40000000 + y*4", [](StoreExtentProgram& p) {
+                 return p.Plus(p.Plus(p.Pointer(), p.Scaled(p.Local(0), 0x40000000U)), p.Scaled(p.Local(1), 4));
+             },
+             true},
+        Form{"pointer + (gx<<31) + x*4", [](StoreExtentProgram& p) {
+                 return p.Plus(p.Plus(p.Pointer(), IR::U32{p.ir.ShiftLeftLogical(p.Group(0), p.ir.Imm32(31U))}), p.Scaled(p.Local(0), 4));
+             },
+             true},
+    };
+    const std::array<u32, 7> pointer_words{0x1000U, 0x1234U, 0x12ffU, 0x7ffffffcU, 0xfffffff0U, 0xffffff04U, 0xffffffffU};
+    const std::array<Dims, 4> blocks{Dims{1, 1, 1}, Dims{4, 2, 1}, Dims{8, 1, 3}, Dims{5, 3, 2}};
+    const std::array<Dims, 3> grids{Dims{1, 1, 1}, Dims{2, 3, 1}, Dims{3, 1, 4}};
+    const std::array<u64, 3> binding_sizes{u64{1} << 20, 300, 40};
+    const VideoCommon::NativeStorageCaps caps;
+    u64 checked = 0, tight = 0, clipped = 0;
+    for (const Form& form : forms) {
+        for (const u32 alignment : {16U, 256U}) {
+            StoreExtentProgram p;
+            p.Store(form.low(p));
+            p.program.blocks = {&p.block};
+            p.program.post_order_blocks = {&p.block};
+            p.program.stage = Shader::Stage::Compute;
+            p.host.min_ssbo_alignment = alignment;
+            Shader::Optimization::GlobalMemoryToStorageBufferPass(p.env, p.program, p.host);
+            const auto& descriptor = p.Descriptor();
+            INFO(form.name << " alignment " << alignment);
+            REQUIRE(descriptor.write_proof == StorageWriteProof::Proven);
+            const IR::Inst* store = nullptr;
+            for (const auto& inst : p.block.Instructions()) {
+                if (inst.GetOpcode() == IR::Opcode::WriteStorage32) store = &inst;
+            }
+            REQUIRE(store != nullptr);
+            for (const u32 pointer_word : pointer_words) {
+                const u64 prefix = pointer_word & (alignment - 1);
+                for (const Dims& block : blocks) {
+                    for (const Dims& grid : grids) {
+                        const auto reach = Shader::ResolveStorageWriteExtent(descriptor.write_extent, block, grid);
+                        REQUIRE(reach);
+                        for (const u64 binding_size : binding_sizes) {
+                            const auto mark = VideoCommon::PlanNativeStorageMark(
+                                binding_size, prefix, caps, {VideoCommon::NativeWriteReach::State::Resolved, *reach});
+                            REQUIRE(mark.by_extent);
+                            REQUIRE(mark.size <= binding_size);
+                            u64 furthest = 0, furthest_inside = 0;
+                            Dims local, group;
+                            for (group[2] = 0; group[2] < grid[2]; ++group[2])
+                            for (group[1] = 0; group[1] < grid[1]; ++group[1])
+                            for (group[0] = 0; group[0] < grid[0]; ++group[0])
+                            for (local[2] = 0; local[2] < block[2]; ++local[2])
+                            for (local[1] = 0; local[1] < block[1]; ++local[1])
+                            for (local[0] = 0; local[0] < block[0]; ++local[0]) {
+                                const u64 end = u64{EvaluateOffset(store->Arg(1), pointer_word, local, group)} + 4;
+                                furthest = (std::max)(furthest, end);
+                                ++checked;
+                                if (end <= binding_size) furthest_inside = (std::max)(furthest_inside, end);
+                            }
+                            INFO("pointer " << pointer_word << " binding " << binding_size << " block " << block[0] << ","
+                                            << block[1] << "," << block[2] << " grid " << grid[0] << "," << grid[1] << ","
+                                            << grid[2]);
+                            // No store that fits the binding ends past the mark.
+                            REQUIRE(furthest_inside <= mark.size);
+                            if (!form.wraps) {
+                                // Nothing wraps: the furthest store ends exactly at prefix + reach.
+                                REQUIRE(furthest == prefix + *reach);
+                                if (furthest <= binding_size) {
+                                    REQUIRE(mark.size == furthest);
+                                    ++tight;
+                                } else {
+                                    REQUIRE(mark.size == binding_size);
+                                    ++clipped;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The loops ran, on both sides of the binding size.
+    REQUIRE(checked > 100000);
+    REQUIRE(tight > 100);
+    REQUIRE(clipped > 100);
+}
+
+TEST_CASE("A written native binding marks its resolved write reach instead of the window", "[native-gpu][storage-ranges]") {
+    using VideoCommon::NativeStorageCaps;
+    using VideoCommon::NativeWriteReach;
+    using VideoCommon::PlanNativeStorageMark;
+    using State = NativeWriteReach::State;
+    constexpr u64 MiB = u64{1} << 20;
+    const NativeStorageCaps caps;
+    REQUIRE(caps.mark_by_extent);
+    const u64 bound = 32 * MiB + 0x40;
+    // Below the window: the prefix plus the reach, far less than the 8 MiB the window would mark.
+    auto mark = PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 4096});
+    REQUIRE(mark.size == 0x40 + 4096);
+    REQUIRE(mark.by_extent);
+    // Between the window and what is bound: more than the window (the Ocarina video program writes 15.8 MiB).
+    mark = PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 1920ULL * 1080 * 8});
+    REQUIRE(mark.size == 0x40 + 1920ULL * 1080 * 8);
+    REQUIRE(mark.size > 0x40 + 8 * MiB);
+    REQUIRE(mark.by_extent);
+    // Past what is bound: what is bound, at the edge and beyond, without wrapping on a huge reach.
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 32 * MiB - 1}).size == bound - 1);
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 32 * MiB}).size == bound);
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, 32 * MiB + 1}).size == bound);
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, ~u64{0}}).size == bound);
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, caps, {State::Resolved, ~u64{0}}).by_extent);
+    REQUIRE(PlanNativeStorageMark(0x20, 0x40, caps, {State::Resolved, 8}).size == 0x20);
+    // An unaligned pointer: the prefix counts, for each prefix.
+    for (const u64 prefix : {u64{0}, u64{1}, u64{0xff}}) {
+        REQUIRE(PlanNativeStorageMark(bound, prefix, caps, {State::Resolved, 100}).size == prefix + 100);
+    }
+    // No proof, no resolution, not a written compute binding: the window as before, whatever `bytes` holds.
+    for (const State state : {State::NotApplicable, State::Unproven, State::Unresolved}) {
+        mark = PlanNativeStorageMark(bound, 0x40, caps, {state, 4096});
+        REQUIRE(mark.size == 0x40 + 8 * MiB);
+        REQUIRE_FALSE(mark.by_extent);
+    }
+    REQUIRE(PlanNativeStorageMark(MiB, 0x40, caps, {State::Unproven, 0}).size == MiB);
+    // The mark window key still applies there, and not to a resolved reach.
+    NativeStorageCaps no_window;
+    no_window.mark_window_bytes = 0;
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, no_window, {State::Unproven, 0}).size == bound);
+    REQUIRE(PlanNativeStorageMark(bound, 0x40, no_window, {State::Resolved, 4096}).size == 0x40 + 4096);
+    // The experiment key at 0: the proof is ignored and the mark is the window again.
+    NativeStorageCaps off;
+    off.mark_by_extent = false;
+    mark = PlanNativeStorageMark(bound, 0x40, off, {State::Resolved, 4096});
+    REQUIRE(mark.size == 0x40 + 8 * MiB);
+    REQUIRE_FALSE(mark.by_extent);
+    mark = PlanNativeStorageMark(bound, 0x40, off, {State::Resolved, 16 * MiB});
+    REQUIRE(mark.size == 0x40 + 8 * MiB);
+    // The key: undefined and "1" mark by extent, "0" does not, anything else throws naming the key.
+    using VideoCommon::ReadNativeStorageCaps;
+    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr).mark_by_extent);
+    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "1").mark_by_extent);
+    REQUIRE_FALSE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_by_extent);
+    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_window_bytes == 8 * MiB);
+    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, "0", nullptr, nullptr).mark_by_extent);
+    const auto error_of = [](const char* text) -> std::string {
+        try {
+            (void)ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, text);
+        } catch (const std::invalid_argument& error) {
+            return error.what();
+        }
+        return "accepted";
+    };
+    for (const char* invalid : {"", "2", "00", "01", "on", "true", " 0", "0 ", "-1"}) {
+        REQUIRE(error_of(invalid).find("EDEN_NATIVE_SSBO_MARK_EXTENT") != std::string::npos);
+    }
+}
+
+TEST_CASE("Unproven written descriptors of a native program are counted and logged within a budget", "[native-gpu][storage-ranges]") {
+    using Descriptor = Shader::StorageBufferDescriptor;
+    // The first 512, then one in 1024.
+    for (u64 total = 1; total <= 512; ++total) REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(total));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(513));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(1023));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(1024));
+    REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageUnproven(1025));
+    REQUIRE(VideoCommon::ShouldLogNativeStorageUnproven(2048));
+
+    VideoCommon::native_storage_extent_proven = 0;
+    VideoCommon::native_storage_extent_unproven = 0;
+    const std::vector<Descriptor> descriptors{
+        {0, 0x160, 1, false, {}, StorageWriteProof::NotWritten, 0},
+        {0, 0x168, 1, true, {true, 20, {}, {}}, StorageWriteProof::Proven, 0},
+        {0, 0x170, 1, true, {}, StorageWriteProof::NotAffine, 77},
+        {0, 0x178, 1, true, {true, 8, {4, 0, 0}, {}}, StorageWriteProof::Proven, 0},
+        {0, 0x180, 1, true, {}, StorageWriteProof::GlobalWriteLeft, 0},
+    };
+    struct Line {
+        u32 offset;
+        StorageWriteProof reason;
+        u32 detail;
+        u64 unproven, proven;
+        bool operator==(const Line&) const = default;
+    };
+    std::vector<Line> lines;
+    const auto log = [&lines](const Descriptor& d, u64 unproven, u64 proven) {
+        lines.push_back({d.cbuf_offset, d.write_proof, d.write_proof_detail, unproven, proven});
+    };
+    VideoCommon::NoteNativeStorageWriteProofs(descriptors, log);
+    // One line per written descriptor without a proof, each with the totals as they stand; reads are not counted.
+    REQUIRE(lines == std::vector<Line>{{0x170, StorageWriteProof::NotAffine, 77, 1, 1},
+                                       {0x180, StorageWriteProof::GlobalWriteLeft, 0, 2, 2}});
+    REQUIRE(VideoCommon::native_storage_extent_proven == 2);
+    REQUIRE(VideoCommon::native_storage_extent_unproven == 2);
+    // Past the budget the totals keep counting and the lines stop, until the next multiple of 1024.
+    lines.clear();
+    VideoCommon::native_storage_extent_unproven = 511;
+    VideoCommon::NoteNativeStorageWriteProofs(descriptors, log);
+    REQUIRE(lines == std::vector<Line>{{0x170, StorageWriteProof::NotAffine, 77, 512, 3}});
+    REQUIRE(VideoCommon::native_storage_extent_unproven == 513);
+    REQUIRE(VideoCommon::native_storage_extent_proven == 4);
+    lines.clear();
+    VideoCommon::native_storage_extent_unproven = 1022;
+    VideoCommon::NoteNativeStorageWriteProofs(descriptors, log);
+    REQUIRE(lines == std::vector<Line>{{0x180, StorageWriteProof::GlobalWriteLeft, 0, 1024, 6}});
+    VideoCommon::native_storage_extent_proven = 0;
+    VideoCommon::native_storage_extent_unproven = 0;
+}
+
 // BEGIN pure-lowering: only LowerToMaxwell output words (tools/native-shader-harness extracts this region).
 // RED type field: Ampere bits 73-75 and Maxwell bits 20-22 share the numbering 0 U32, 1 S32, 3 F32 (S1 in
 // docs/history/native-shader-gaps-record.md; Mesa NAK sm70_encode.rs set_atom_type, kuterd nv_isa_solver SM89 RED).

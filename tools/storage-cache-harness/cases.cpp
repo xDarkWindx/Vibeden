@@ -15,6 +15,7 @@
 #include <fmt/format.h>
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
+#include "shader_recompiler/storage_write_extent.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -372,7 +373,19 @@ TEST_CASE("Storage windows report carries the skipped synchronizations and the g
     BS::shared.native_ssbo_skipped_syncs=20;
     BS::shared.native_ssbo_skipped_bytes=16*1024*1024;
     BS::shared.native_ssbo_multi_range=0;
+    // Inventory 7.9.26: what decided the mark of the written compute bindings.
+    BS::shared.native_ssbo_extent_marks=28;
+    BS::shared.native_ssbo_extent_marked_bytes=6*1024*1024;
+    BS::shared.native_ssbo_extent_unproven=36;
+    BS::shared.native_ssbo_extent_unresolved=44;
     ReportWindows(4);
+    REQUIRE(report.find("proven write extent 7/s, 1.50 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("no proven extent 9/s")!=std::string::npos);
+    REQUIRE(report.find("does not resolve 11/s")!=std::string::npos);
+    REQUIRE(BS::shared.native_ssbo_extent_marks==0);
+    REQUIRE(BS::shared.native_ssbo_extent_marked_bytes==0);
+    REQUIRE(BS::shared.native_ssbo_extent_unproven==0);
+    REQUIRE(BS::shared.native_ssbo_extent_unresolved==0);
     REQUIRE(report.find("mark 2.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("window 3/s")!=std::string::npos);
     REQUIRE(report.find("use 5/s, 4.00 MiB/s")!=std::string::npos);
@@ -421,4 +434,108 @@ TEST_CASE("Storage binding records its use and its write mark after the synchron
     cache.SynchronizeAndMarkStorageBinding(buffer,binding(base,16*MiB,0),true,false);
     REQUIRE(cache.written.size()==1);
     REQUIRE(cache.written[0].size==16*MiB);
+}
+
+TEST_CASE("A compute storage binding marks what its dispatch resolves from the proven write extent", "[storage-cache]") {
+    // Inventory 7.9.26 (7.9-B5): the real ComputeStorageBufferBinding -> StorageBufferBinding -> NativeStorageBinding. The
+    // engine and the guest memory are data; the block, the grid, the indirect mode and the decision of the mark are the
+    // production code, up to the mark_size of the Binding.
+    namespace BS=VideoCommon::BackStats;
+    using Shader::StorageWriteExtent;
+    constexpr u64 MiB=u64{1}<<20;
+    const u64 on=BS::Enabled()?1:0;
+    const GPUVAddr descriptor=0x7000;
+    const GPUVAddr pointer=0x100000000ULL+48;   // the runtime aligns to 256: a prefix of 48 bytes
+    const u64 prefix=48;
+    BufferCache<int> cache;
+    cache.gpu.words[descriptor]=pointer;
+    auto& qmd=cache.engine.launch_description;
+    const auto reset=[] {
+        BS::shared.native_ssbo_extent_marks=0; BS::shared.native_ssbo_extent_marked_bytes=0;
+        BS::shared.native_ssbo_extent_unproven=0; BS::shared.native_ssbo_extent_unresolved=0;
+    };
+    const auto counters=[] {
+        return std::array<u64,4>{BS::shared.native_ssbo_extent_marks.load(),BS::shared.native_ssbo_extent_marked_bytes.load(),
+                                 BS::shared.native_ssbo_extent_unproven.load(),BS::shared.native_ssbo_extent_unresolved.load()};
+    };
+    reset();
+    // Six different strides and six different dimensions: each one reaches its own term.
+    const StorageWriteExtent extent{true,4,{1,10,100},{1000,10000,100000}};
+    // The same program and pointer in two dispatches: the mark follows the block and the grid of each.
+    qmd={2,3,4,5,6,7};
+    auto binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
+    REQUIRE(binding.size==prefix+34*MiB);
+    REQUIRE(binding.sync_size==prefix+8*MiB);
+    REQUIRE(binding.mark_size==prefix+4+1*1+10*2+100*3+1000*4+10000*5+100000*6);
+    REQUIRE(counters()==std::array<u64,4>{on,on*binding.mark_size,0,0});
+    qmd={4,2,3,3,7,2};
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
+    REQUIRE(binding.size==prefix+34*MiB);
+    REQUIRE(binding.mark_size==prefix+4+1*3+10*1+100*2+1000*2+10000*6+100000*1);
+    // Indirect with a group stride: the grid is not known here, so the window, counted as not resolved.
+    reset();
+    cache.engine.indirect=0x5000;
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    REQUIRE(counters()==std::array<u64,4>{0,0,0,on});
+    // Indirect without a group stride: the local proof holds, and the grid fields are not read (zero there would be
+    // unknown).
+    reset();
+    qmd={2,3,4,0,0,0};
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,StorageWriteExtent{true,4,{1,10,100},{}});
+    REQUIRE(binding.mark_size==prefix+4+1+20+300);
+    REQUIRE(counters()==std::array<u64,4>{on,on*binding.mark_size,0,0});
+    // Direct, a zero grid: nothing resolves.
+    reset();
+    cache.engine.indirect.reset();
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,StorageWriteExtent{true,4,{1,10,100},{}});
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    REQUIRE(counters()==std::array<u64,4>{0,0,0,on});
+    // Direct with a reach past the window: 1920 x 1080 x 8 bytes, the shape of the Ocarina video program. The mark is
+    // the reach, more than the 8 MiB window; what is synchronized on each use does not change.
+    reset();
+    qmd={1920,1,1,1,1080,1};
+    const StorageWriteExtent image{true,8,{8,0,0},{0,1920*8,0}};
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,image);
+    REQUIRE(binding.mark_size==prefix+1920*1080*8);
+    REQUIRE(binding.mark_size>prefix+8*MiB);
+    REQUIRE(binding.sync_size==prefix+8*MiB);
+    REQUIRE(binding.size==prefix+34*MiB);
+    REQUIRE(counters()==std::array<u64,4>{on,on*binding.mark_size,0,0});
+    // A reach past what is bound marks what is bound.
+    cache.gpu.mapped_size=4*MiB;
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,image);
+    REQUIRE(binding.size==prefix+4*MiB);
+    REQUIRE(binding.mark_size==prefix+4*MiB);
+    cache.gpu.mapped_size=34*MiB;
+    // No proven extent: the window, counted as unproven.
+    reset();
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,StorageWriteExtent{});
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    REQUIRE(counters()==std::array<u64,4>{0,0,on,0});
+    // A binding that is not written has no write reach, whatever the extent says, and counts nothing.
+    reset();
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,false,image);
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    REQUIRE(counters()==std::array<u64,4>{0,0,0,0});
+    // The experiment key at 0: the proof is ignored, the mark is the window again and nothing counts as marked by it.
+    cache.native_storage_caps=VideoCommon::ReadNativeStorageCaps(nullptr,nullptr,nullptr,nullptr,"0");
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,image);
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    qmd={2,3,4,5,6,7};
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
+    REQUIRE(binding.mark_size==prefix+8*MiB);
+    REQUIRE(counters()==std::array<u64,4>{0,0,0,0});
+    cache.native_storage_caps={};
+    // An NVN dispatch keeps its descriptor length and has no window and no mark of its own.
+    cache.engine.native=false;
+    cache.gpu.words[descriptor+8]=0x3000;
+    binding=cache.ComputeStorageBufferBinding(descriptor,0,true,extent);
+    REQUIRE(binding.size==prefix+0x3000);
+    REQUIRE(binding.mark_size==0);
+    REQUIRE(binding.sync_size==0);
+    REQUIRE(counters()==std::array<u64,4>{0,0,0,0});
+    // A null pointer binds nothing.
+    cache.gpu.words[descriptor]=0;
+    REQUIRE(cache.ComputeStorageBufferBinding(descriptor,0,true,extent).size==0);
 }

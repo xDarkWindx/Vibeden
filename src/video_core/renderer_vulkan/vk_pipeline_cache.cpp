@@ -12,6 +12,7 @@
 #include <iostream>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -25,6 +26,7 @@
 #include "shader_recompiler/frontend/ampere/native.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/frontend/ir/opcodes.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -40,6 +42,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
@@ -1308,6 +1311,25 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    if (env.HasNativeRegisterCopies()) {
+        // Inventory 7.9.26: a written descriptor without a proven write extent keeps the mark window; say which
+        // program and why. This is the only place that has the program's hash. Limited by a pure function, with the
+        // process totals in every line.
+        VideoCommon::NoteNativeStorageWriteProofs(
+            program.info.storage_buffers_descriptors,
+            [&key](const Shader::StorageBufferDescriptor& desc, u64 unproven, u64 proven) {
+                // The detail is an opcode only for NotAffine (zero is Phi there, and "none" for the other reasons).
+                const bool has_opcode = desc.write_proof == Shader::StorageWriteProof::NotAffine;
+                LOG_INFO(Render_Vulkan,
+                         "[NativeStorage] no proven write extent: program {:016x} descriptor ({}, {:#x}) reason {} "
+                         "(IR opcode refused: {}); written descriptors of native programs so far: {} proven, {} not",
+                         key.unique_hash, desc.cbuf_index, desc.cbuf_offset,
+                         Shader::StorageWriteProofName(desc.write_proof),
+                         has_opcode ? Shader::IR::NameOf(static_cast<Shader::IR::Opcode>(desc.write_proof_detail))
+                                    : std::string_view{"none"},
+                         proven, unproven);
+            });
+    }
     const VkDriverIdKHR driver_id = device.GetDriverID();
     const bool needs_shared_mem_clamp =
         driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||

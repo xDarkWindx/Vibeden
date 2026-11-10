@@ -18,6 +18,16 @@ recipes.write_text(generate())
 GROUPS=[
  (ROOT/'src/video_core/buffer_cache/storage_buffer_size.h','video_core/buffer_cache/storage_buffer_size.h', {
    'cache-padding-removed': ('const u64 padding = 2 * (cache_page - 1);','const u64 padding = 0 * cache_page;'),
+   # Inventory 7.9.26: the mark of a native binding (the mark window is chosen inside PlanNativeStorageMark now).
+   'native-windows-swapped': ('NativeStorageWindow(binding_size, prefix, caps.mark_window_bytes)', 'NativeStorageWindow(binding_size, prefix, caps.sync_window_bytes)'),
+   'mark-extent-without-prefix': ('reach.bytes < room ? prefix + reach.bytes : binding_size', 'reach.bytes < room ? reach.bytes : binding_size'),
+   'mark-extent-without-min': ('reach.bytes < room ? prefix + reach.bytes : binding_size', '(reach.bytes < room || true) ? prefix + reach.bytes : binding_size'),
+   'mark-extent-key-ignored': ('if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {', 'if (reach.state == NativeWriteReach::State::Resolved) {'),
+   'mark-extent-unresolved-taken': ('if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {', 'if (caps.mark_by_extent && reach.state >= NativeWriteReach::State::Unresolved) {'),
+   'mark-extent-never': ('if (caps.mark_by_extent && reach.state == NativeWriteReach::State::Resolved) {', 'if (false) {'),
+ }),
+ (ROOT/'src/shader_recompiler/storage_write_extent.h','shader_recompiler/storage_write_extent.h', {
+   'resolve-group-stride-without-grid': ('if (!grid || !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {', 'if (grid && !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {'),
  }),
  (ROOT/'src/video_core/buffer_cache/cache_buffer_size.h','video_core/buffer_cache/cache_buffer_size.h', {
    'cache-narrowing-restored': ('if (end < begin || size == 0 || size > (std::numeric_limits<u32>::max)()) {','if (false) {'),
@@ -50,8 +60,31 @@ GROUPS=[
    'native-mark-window-is-the-reach': ('.mark_size = static_cast<u32>(mark_size),', '.mark_size = static_cast<u32>(range.binding_size),'),
    'native-sync-window-is-the-reach': ('.sync_size = static_cast<u32>(sync_size),', '.sync_size = static_cast<u32>(sync_size + (range.binding_size - sync_size)),'),
    'native-window-without-prefix': ('const u64 prefix = is_written ? gpu_prefix : device_prefix;', 'const u64 prefix = 0 * (gpu_prefix + device_prefix);'),
-   'native-windows-swapped': ('const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.mark_window_bytes);', 'const u64 mark_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.sync_window_bytes);'),
-   'native-marked-bytes-count-reads': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);', 'if (VideoCommon::BackStats::Enabled()) {\n        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_marked_bytes, mark_size);'),
+   'native-marked-bytes-count-reads': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
+   # Inventory 7.9.26 (7.9-B5): the real adapter, from the QMD to the mark of the Binding.
+   'reach-ignores-indirect': ('if (!kepler_compute->GetIndirectComputeAddress()) {', 'if (true) {'),
+   'reach-indirect-grid-of-one': ('std::optional<std::array<u32, 3>> grid;', 'std::optional<std::array<u32, 3>> grid{std::array<u32, 3>{1, 1, 1}};'),
+   'reach-fixed-block': ('const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};', 'const std::array<u32, 3> block{1, 1, 1}; (void)launch_desc;'),
+   'reach-fixed-grid': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = std::array<u32, 3>{1, 1, 1};'),
+   'reach-block-components-swapped': ('const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};', 'const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_z, launch_desc.block_dim_y};'),
+   'reach-grid-components-swapped': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = std::array<u32, 3>{launch_desc.grid_dim_y, launch_desc.grid_dim_x, launch_desc.grid_dim_z};'),
+   'reach-grid-is-block': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = block;'),
+   'reach-not-handed-on': ('return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach);', 'return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer);'),
+   'reach-dropped-before-native': ('return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size, write_reach);', 'return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size);'),
+   'reach-for-read-binding': ('if (native_pointer && is_written) {\n        write_reach.state = State::Unproven;', 'if (native_pointer) {\n        write_reach.state = State::Unproven;'),
+   'reach-unresolved-as-resolved': ('write_reach.state = bytes ? State::Resolved : State::Unresolved;', 'write_reach.state = State::Resolved;'),
+   'reach-unproven-as-unresolved': ('write_reach.state = State::Unproven;', 'write_reach.state = State::Unresolved;'),
+   'extent-marks-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marks, 1);', '(void)0;'),
+   'extent-bytes-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);', '(void)0;'),
+   'extent-bytes-are-the-binding': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);', 'BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, range.binding_size);'),
+   'extent-unproven-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);', '(void)0;'),
+   'extent-unresolved-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);', '(void)0;'),
+   'extent-counted-with-key-off': ('        if (mark.by_extent) {\n            BackStats::Add', '        if (write_reach.state == State::Resolved) {\n            BackStats::Add'),
+   'extent-off-gate-removed': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (is_written) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
+   'report-extent-marks-omitted': ('per_s(Take(shared.native_ssbo_extent_marks))', '0.0'),
+   'report-extent-bytes-omitted': ('per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0)', '0.0'),
+   'report-extent-unproven-omitted': ('per_s(Take(shared.native_ssbo_extent_unproven))', '0.0'),
+   'report-extent-unresolved-not-reset': ('per_s(Take(shared.native_ssbo_extent_unresolved))', 'per_s(shared.native_ssbo_extent_unresolved.load())'),
    'report-written-bindings-omitted': ('const u64 written_bindings = Take(shared.native_ssbo_written_bindings);', 'const u64 written_bindings = 0;'),
    'report-read-bindings-omitted': ('const u64 read_bindings = Take(shared.native_ssbo_read_bindings);', 'const u64 read_bindings = 0;'),
    'report-write-cuts-omitted': ('const u64 write_cap_cuts = Take(shared.native_ssbo_write_cap_cuts);', 'const u64 write_cap_cuts = 0;'),
@@ -86,7 +119,7 @@ if __name__=='__main__':
     names={name for _,_,group in GROUPS for name in group}
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
-    off_names={'queue-off-gate-removed','copied-off-gate-removed','native-cap-off-gate-removed','skipped-off-gate-removed'}
+    off_names={'queue-off-gate-removed','copied-off-gate-removed','native-cap-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed'}
     for mode in ('off','on'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
         else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)
