@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `entregue`, espera a revisão do diff e o Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `entregue`, espera a revisão do diff e o Windows) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1800,6 +1800,88 @@ Pedido: 7.5.29, classe contrato. Um commit de código (`f976522`). Nada do passo
 `EDEN_QUERY_SEGMENT_VALUES=1` (zero divergência); FE na praça contra a âncora (`perf-ledger.md` 2: o saldo não piora).
 **Custo declarado (não medido):** 66 pools de 256 queries (2 KiB de resultados cada na CPU) e 64 pares de buffers de dispositivo
 (2 KiB `samples` + 8 B `snapshot`) criados uma vez na construção do streamer; ordem de centenas de KiB.
+
+#### 7.5.34 Relato: passo 2, muitos reports por pacote (codador, 2026-11-10; `2261a3f..3af9926`)
+
+Pedido: 7.5.32, classe contrato, em commit separado do passo 1. Um commit de código (`3af9926`); as peças dependem umas das outras
+(contrato do `Ledger`, redutor, adaptador, harness), então não dividi. Não mexi em `MaxSlices`, no anel nem na regra "cauda sem
+report não sela".
+
+**O que mudou.**
+- **`sample_segments.h`.** `Report {query, slices, absolute}` e `MaxReports = MaxSlices + 1`. O `Ledger` tem uma lista de reports na cauda
+  (`AddReport`, `TailHasReport`, `TailReports`, `ReportsFull`); `Seal()` a passa ao pacote, que a guarda imutável (`Packet::reports`,
+  no lugar de `Packet::report`). `Seal(report)` continua aceitando um report e o põe no fim da cauda (a forma dos casos antigos).
+  `Ledger::Reset` com report não selado lança (nada falha em silêncio). `Totals::Complete` preenche o valor de cada report (o total
+  depois dos `slices` primeiros, a partir do `carry` da época) e devolve o total do fim do pacote.
+- **Predicados e selos (helpers de produção, os mesmos que o harness de progresso executa).** `SyncPending` e `FlushPending` dão
+  verdadeiro também com report na cauda; `FlushPending` é o que `HasUnsyncedQueries` responde ao `ShouldFlush`, antes do commit, e por
+  isso o fence é real. `Presync` sela se, e só se, a cauda tem report **e há lugar no anel**; `PrepareReport` (o `WriteCounter`)
+  sela só com a cauda em `MaxReports`; `SealReportsForReset` (o `ResetCounter`) sela antes do descarte, reavalia a cauda depois do dreno
+  e sela uma vez. `ReportsToSync` escolhe o que o `SyncWrites` grava.
+- **Redutor** (`queries_segment_sum.comp`): grava `count + 1` entradas no `snapshot`; a 0 é a entrada (o `carry`, ou zero na primeira do
+  epoch; gravada também com zero slices) e a `k` é a entrada mais os `k` primeiros slices; o `carry` de saída é a última. O
+  `snapshot` e o download do diagnóstico crescem para `MaxReports * 8` bytes (`vk_compute_pass.cpp`, `vk_query_cache.cpp`).
+- **Adaptador** (`vk_query_cache.cpp`): `WriteCounter` não chama `Checkpoint`; `Complete` marca cada query com o valor do seu report; o
+  diagnóstico `EDEN_QUERY_SEGMENT_VALUES=1` compara CPU e GPU em cada posição de report e no fim do pacote; o `SyncWrites` copia
+  `snapshot[k]` por report. Contadores novos sob `BackStats::Enabled()` na linha `Sample segments (7.5.32)`: reports/s, pacotes
+  por sincronização, por lista de reports cheia, por `Reset`, por limite de 256 slices e por bloqueio de banco, e os drenos.
+
+**Decisões locais (lacunas, não de contrato).**
+- `Presync` **não sela com o anel cheio** (`InFlight() < MaxPackets`). É a leitura literal de "nunca sela ... com o anel cheio" (item 5):
+  o dreno que enche o anel roda a sincronização do seu fence antes de esperar, e um `Seal` ali lançaria. A cauda espera o dreno e
+  quem drenou (`Prepare`, `PrepareReport`, `SealReportsForReset`) a reavalia.
+- No `Reset` com reports, a cauda **inteira** vai ao pacote, inclusive os slices depois do último report. É inofensivo (cada report
+  lê o seu prefixo, a época troca e o pacote libera as referências ao completar), e evita um descarte parcial.
+- A escolha do `SyncWrites` virou função pura (`ReportsToSync`) para ser testada no harness, que não compila o adaptador: reports
+  reescritos ou invalidados saem; entre dois no mesmo endereço, só o mais recente grava (**um** `vkCmdCopyBuffer` leva os valores
+  de um pacote e a especificação proíbe regiões de destino sobrepostas); todos os não pulados recebem `IsHostSynced`. Em regra o
+  `IsRewritten` já os separa; isto é a defesa.
+- O nome `sample_packets_report` saiu da linha de estatísticas (não há mais pacote "por report").
+
+**"Pare se" (conferido por leitura; nenhum valeu).**
+1. *Consumidor que lê um report antes da sincronização seguinte.* `QueryCacheBase::AccelerateHostConditionalRendering` chama
+   `NotifyWFI` nos três modos que leem valor (`Conditional`, `IfEqual`, `IfNotEqual`); `NotifyWFI` passa a selar a cauda com
+   report (`HasPendingSync`), então o snapshot existe quando ele lê. O valor em memória do guest sai de uma operação do fence que só
+   roda depois do `Pop`, como antes. Não achei leitor sem `NotifyWFI`.
+2. *Lock novo.* A reavaliação depois do dreno não toma lock: `Maxwell3D::ProcessCounterReset` → `RasterizerVulkan::ResetCounter` →
+   `QueryCacheBase::CounterReset` não seguram lock (como o `Query` → `CounterReport` → `WriteCounter`, que já drenava).
+3. *O redutor não gravar 257 valores num dispatch.* Grava: o caso do harness com pacotes de 256 slices confere as 257 entradas na GPU.
+
+**Medido (eu, uma rodada cada; `2261a3f` como base).**
+- `query-segments-harness/run.sh`: `-O2`, ASan+UBSan, TSan, ordem declarada e sementes 11 e 12 (9 execuções): **24 casos / 1.428.282
+  asserções** por execução (eram 13 / 1.410.691); progresso **12 casos / 77** (eram 7 / 40). `gpu.sh` (lavapipe, LLVM 20.1.2):
+  **3 casos / 22.540** (eram 2 / 21.203).
+- Casos novos (unidade): valores por posição (zero inicial, report vazio com `carry`, dois sem draw, fim do pacote); N reports
+  num pacote contra N pacotes de um (oráculo: o caminho antigo, 3 sementes, ~1.000 reports cada); 256 slices e as 257 posições; o 258º
+  report sela antes; o report encerra o slice; `draw(5), R1, Reset, draw(7), R2` publica 5 e 7; `Reset` sem report não sela nem
+  drena; `Reset` com pacote em voo; `Reset` com o anel cheio e a sincronização do dreno selando a cauda ou não (7.5-D11: uma vez só, nunca
+  em anel cheio); os predicados e o `Presync` (com a cauda sem report, com report, com o anel cheio); a escolha do `SyncWrites` (endereço
+  repetido, pulado, o mais recente). Progresso: os cinco cenários do desenho (report só na cauda e o fence real; `WaitPendingFences(true)`;
+  dreno com anel cheio; WFI sem fence; cauda sem report com outro streamer pendente). GPU: o redutor contra a CPU em cada posição de report,
+  e 300 reports num pacote além do orçamento.
+- `mutants.py`: **42 de 42 derrubadas por asserção** (eram 25), controle 0 de 24. As 17 novas: `report-offset-always-zero` (substitui a antiga
+  de endpoint), `sync-seals-every-tail`, `sync-seals-into-full-ring`, `report-open-not-sync-pending`, `report-open-not-flush-pending`,
+  `reset-erases-reports`, `reset-keeps-carry`, `reset-seals-twice-after-drain`, `report-does-not-end-the-slice`, `report-budget-ignored`,
+  `report-budget-not-drained`, `reset-not-drained`, `report-write-overlap-kept`, `report-write-skip-ignored`, `gpu-entry-not-written`,
+  `gpu-prefix-without-entry`, mais as duas do harness de progresso (`open-report-not-sync-pending`, `open-report-not-flush-pending`) e as
+  duas antigas dele reescritas para o novo predicado. As quatro que o desenho listava e que eu só
+  pude fazer cair por asserção depois de capturar a exceção no teste (o executor não conta exceção escapada) são `reset-erases-reports`,
+  `report-does-not-end-the-slice`, `report-budget-ignored` e `sync-seals-into-full-ring`.
+- `query-publication-harness/fence.sh`: passa (9 × 6 casos / 21). Não rodei o `mutants.py` dele: não inclui `sample_segments.h` e
+  tem o `flags-or-not-atomic` preexistente (7.5.33).
+- `msvc-check 2261a3f`: 6 arquivos, **5 verificados, 1 não verificado, 0 achados**. O não verificado é `vk_compute_pass.cpp` (faltam os
+  cabeçalhos SPIR-V gerados, `astc_decoder_comp_spv.h`); `--all-lines` em `vk_query_cache.cpp` e `vk_compute_pass.cpp`: 1 e 1, 0 achados.
+
+**Não compilou na nuvem:** `vk_query_cache.cpp` (só a sintaxe pelo `msvc-check`), `vk_compute_pass.cpp` (nem isso: sem os cabeçalhos
+gerados; a mudança é uma linha, o tamanho do `AddBuffer`), `back_thread_stats.cpp`. O redutor compila e roda no `glslangValidator`
+e na lavapipe; o caminho `cpu_only` do adaptador só pela contabilidade da CPU do modelo.
+
+**Só o Windows confirma (7.5.32, "Medidas e validação").** Ocarina andando ~30 s, perfil `base`, **três braços**: antes dos dois
+passos, só o passo 1 (`f976522`, árvore Pai), os dois. `tools/perf-report` com a janela dita: reports e pacotes por segundo
+(o relatório agora separa pacotes por sincronização, lista cheia, `Reset`, 256 slices, banco), drenos, fences e submits por quadro,
+`PrepareCounter`, `other busy`, FPS. Triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência; a linha traz
+`reports=N`). FE na praça contra a âncora. Imagem: nada que dependa de oclusão pode mudar (objeto sumindo ou piscando seria o sinal).
+Hipótese a derrubar: pacotes por segundo caem de ~19 mil para o número de fences; se o passo 2 não mostrar ganho sobre o passo 1, sai.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
