@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho do conserto de 7.5-D2, `em desenho` com o revisor) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 e 7.5.28 (conserto de 7.5-D2: `bloqueado`, B4/B5/B6; com planejador) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1495,6 +1495,71 @@ Responde a 7.5.26 (7.5-D2, item O7 do Ocarina). Lido em `vk_query_cache.cpp` (`S
   (bancos, anel de `downloads`, o harness de progresso)? (3) o agrupamento de antes do 7.5 era como descrito?
 - **Pare se (para o codador, depois do fechamento):** o report precisar de valor antes da sincronização seguinte; a
   decisão de stub do fence não puder ver "report na cauda" sem lock novo; o passo 1 pedir mudar o tamanho dos bancos.
+
+
+#### 7.5.28 Parecer do desenho sobre `84d3f30` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: 7.5-B4, 7.5-B5 e 7.5-B6. Peça nova: rascunho 7.5.27, classe contrato.
+
+A direção atende à prioridade de fazer o Ocarina rodar rápido e cabe no contrato de sincronização e memória de
+`architecture-plan.md` 2.2: agrupa o trabalho do streamer existente, preservando os valores por report. O custo de
+7.5.26 justifica o trabalho; a queda esperada dos drenos e do tempo ainda é hipótese, não ganho demonstrado.
+
+- **[B] 7.5-B4: o predicado proposto não é o que decide a submissão do fence.** Verificado em `84d3f30`:
+  `fence_manager.h`, `SignalFence`, lê `ShouldFlush` antes do commit; `QueryCacheBase::HasUncommittedFlushes` consulta
+  `HasUnsyncedQueries`, que em `SamplesStreamer` retorna apenas `!pending_flush.empty()`. `SyncPending` só alimenta
+  `HasPendingSync`/`NotifyWFI`. Logo mudar apenas esse helper, como o mecanismo descreve, permite cauda com report,
+  `pending_flush` vazio, fence stub e selo dentro do commit: o ciclo de 7.5.19 reaparece. A frase final do rascunho exige
+  a ordem correta, mas atribui a consulta ao método errado e deixa essa ligação sem contrato.
+  **Fecha quando:** o fechamento especificar como reports abertos participam do predicado de flush antes de
+  `SignalFence`, além do predicado de sincronização; compatibilizar a guarda antes/depois de `CommitAsyncFlushes`.
+  Testar com o `FenceManager` real e decisões de produção: só report aberto, nenhum outro cache pendente,
+  `WaitPendingFences(true)` e `Drain`, além de WFI/condicional; mutação que omite o report aberto da decisão prévia
+  deve falhar por asserção, com resgate da espera. Cauda sem report continua sem criar pacote no commit.
+- **[B] 7.5-B5: Reset entre reports não tem representação de época definida.** Verificado: `sample_segments.h`,
+  `Packet`, guarda uma única `epoch`; `Ledger::Reset` descarta a cauda e incrementa a época; `Totals::Complete` zera
+  apenas ao trocar a época do pacote. `SamplesStreamer::ResetCounter` também libera as referências da cauda.
+  Com reports agora abertos, `draw(5), R1, Reset, draw(7), R2` precisa preservar R1=5 e R2=7. Manter Reset como hoje
+  perde as fatias de R1; somar um único prefixo com um único carry não representa esse corte. O teste solicitado
+  não substitui a decisão de contrato.
+  **Fecha quando:** definir a fronteira de época e a posse das referências/reports no Reset (por exemplo, selar o
+  trabalho reportado antes de mudar de época, ou representar explicitamente cortes), incluindo CPU, GPU e carry.
+  Cobrir a sequência acima, Reset sem draw, pacote anterior ainda em voo e mutações que apaguem R1 ou mantenham
+  seu carry em R2. A escolha da solução fica com o planejador.
+- **[B] 7.5-B6: o snapshot por slice não define o valor do report sem slice.** Verificado: hoje `Checkpoint` chama
+  o redutor mesmo com `count=0` e reserva snapshot de um `u64`. O desenho troca isso por um valor por slice, mas
+  exige report na posição zero e reports repetidos sem slice. Antes do primeiro draw ou logo depois de Reset,
+  não existe elemento do prefixo para ler; no limite de 256 slices também é preciso distinguir posição de fim
+  de índice de elemento. **Fecha quando:** fixar a convenção de posições/offsets e o armazenamento do valor de
+  entrada (carry ou zero da época), capacidade/alinhamento de snapshot e downloads, para zero a 256 slices.
+  Casos CPU/GPU: report inicial zero, report vazio após pacote com carry não zero, dois reports sem draw e
+  último report no limite; mutações de offset e de carry precisam derrubar esses casos.
+- **[D] 7.5-D7: limitar slices não limita reports.** (Verificado) reports repetidos não acrescentam slices, mas
+  a lista proposta cresce; a pressão de 256 deixa de limitar esse armazenamento. Alternativa: orçamento explícito
+  para reports e selo por essa pressão, preservando o mesmo valor para posições repetidas e drenando sem locks.
+- **[D] 7.5-D8: custo e tamanho do passo 1.** (Verificado) `buffers` e `downloads` usam `MaxPackets`, e
+  `MaxBanks=MaxPackets+2`; `SamplesQueryBank::BANK_SIZE` continua 256. Não encontrei um limite independente de oito
+  nesses arrays. Aumentar para 64 aumenta também 10 para 66 query pools, resultados CPU, alocações Vulkan e metadados:
+  128 KiB de samples não é o custo total. Alternativa: declarar esse total e medir os dois passos separadamente;
+  esclarecer que o “Pare se” impede mudar a capacidade de cada banco, não o número de bancos já proposto.
+  A lista livre só pode receber lugar após `cpu_done`, `gpu_done` e `published`; manter teste de geração e publicação.
+- **[D] 7.5-D9: proteger o consumidor real e o diagnóstico de prefixos.** (Verificado) `SyncWrites` filtra reports
+  reescritos/invalidados e `Complete` publica o valor final antes das operações; ambos hoje tratam um report.
+  Alternativa: ampliar testes para vários reports no mesmo endereço, invalidação de um só, timestamps e condicional;
+  comparar CPU/GPU em cada posição reportada, não apenas no último total do pacote. O desempenho do caminho por report
+  deve ser medido no Ocarina andando e nos demais jogos que o exercitem, conforme `perf-ledger.md` 0/2.
+- **Fora do diff:** nada novo; trata-se de desenho. Mecânicas em `history/mechanical-lot-2026-11-10.md` M5.2 e Perf.1.
+
+**Respostas ao rascunho (verificado por leitura):** a nova regra pode ser segura com B4 resolvido; `HasPendingSync`
+sozinho não fecha o ciclo. O limite de oito não está embutido nos arrays citados, mas a retenção até publicação continua
+obrigatória. Em `c95aa82`, `SamplesStreamer::PresyncWrites` copia spans de `pending_sync`, calcula offsets de vários
+reports e chama `queries_prefix_scan_pass->Run` quando há acumulação; confirma o agrupamento por sincronização, com
+essa condição, não um dispatch incondicional. Isso não prova a nova implementação nem resolve Reset automaticamente.
+
+**Rodou:** só leitura do desenho, contextos 7.5.19/23/26, código e harness de progresso; `git diff --check` documental.
+**Não rodou:** harnesses, mutações, compilação ou jogo: nenhum código deste desenho existe; não se repetiram as
+validações de M5. Windows e A/B permanecem devidos; nenhuma queda de custo foi medida nesta revisão.
+Próximos ids: 7.5-B7 e 7.5-D10.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

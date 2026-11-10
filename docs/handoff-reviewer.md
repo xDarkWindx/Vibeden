@@ -1,26 +1,25 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-10 · `dev` no commit do parecer 7.9.33, sobre `8dc7044` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.28, sobre `84d3f30` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: alcance escrito provado do 7.9 · com usuário · volta: validação Windows de `handoff-planner.md` 3; parecer em 7.9.33.
-- Próximo passo: abrir o crítico preexistente 7.9-B6 como item prioritário · quem: planejador · pronto quando: encaminhamento registrado antes do próximo item.
-- Depois, em ordem: lote Windows; `2a836bf` e reorganizações de 2026-11-09; segunda passada da auditoria, se pedida.
-- Bloqueio: nenhum da entrega do alcance escrito; 7.9-B6 é crítico independente fora do diff, para o planejador.
+- Em curso: desenho 7.5-D2 · com planejador · volta: delta de 7.5-B4/B5/B6, parecer 7.5.28.
+- Próximo passo: fechar os contratos de submissão, Reset e snapshot vazio · quem: planejador · pronto quando: delta documentado.
+- Depois, em ordem: lote Windows; demais itens conforme `handoff-planner.md`.
+- Bloqueio: 7.5-B4/B5/B6 no desenho; M5 e perf-report aprovados com deixas.
 ## 2. Leia antes de agir
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
-- `gpu-contract-inventory.md` 7.9.26 e 7.9.31: fechamento, relato e limites de cobertura; não repetir as rodadas registradas.
 - `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; próximos ids 7.5-B4 e 7.5-D7.
 - `history/mechanical-lot-2026-11-10.md` Lote.1 e M6.2: lote aprovado; M6-D1 com o planejador.
-- `history/audit-2026-11-10.md`: alcance da auditoria e pontos para o planejador.
+- `gpu-contract-inventory.md` 7.5.28: bloqueantes do desenho; próximos ids 7.5-B7 e 7.5-D10.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: encaminhamento prioritário; fonte 7.9.33.
+- Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
 - Para usuário: 7.9 alcance escrito aprovado · `559a45b` · espera: rodada; parecer em `gpu-contract-inventory.md` 7.9.33.
 - Para usuário: 7.5 aprovado · `12089f7` · espera: rodada de `handoff-planner.md` 3; parecer em 7.5.25.
-- Para planejador: M6-D1 (7.9.29), O5-D7 (O0.19.5), 7.9-D5/D7 e 7.5-D2 · espera: decisões e medidas nas fontes.
+- Para planejador: M5-D1 e Perf-D1/D2 (lote M5.2/Perf.1), M6-D1, O5-D7 e 7.9-D5/D7 · espera: decisões e medidas nas fontes.
 ## 5. Decisões vigentes
 | Decisão | O que a derrubaria | Fonte |
 | --- | --- | --- |

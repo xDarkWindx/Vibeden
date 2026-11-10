@@ -11,7 +11,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `aprovado`; parecer Lote.1 |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
-| M5 | apagar as chaves de teto da E1-C e a chave do A/B da prova | mecânica | `entregue`; relato M5.1 |
+| M5 | apagar as chaves de teto da E1-C e a chave do A/B da prova | mecânica | `aprovado`; parecer M5.2 |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `aprovado`; parecer M6.2, falta a linha no log do Windows |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
@@ -185,6 +185,43 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - Não compilou na nuvem: `back_thread_stats.cpp`, `vk_*` (o `msvc-check` os analisa). Só o Windows confirma a linha
   `[NativeStorage] windows` nova e a linha `Native storage bindings` sem o trecho dos cortes. Nenhum jogo (sem mudança de
   comportamento sem chave). Perfis de usuário com as chaves apagadas passam a receber o aviso do `run` de variável não lida.
+
+
+### M5.2 Parecer do diff sobre `558e10e` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+Verificado por leitura de `f5f475a^..558e10e`: remoção conserva o comportamento sem as três chaves, mantém as duas
+janelas, a prova resolvida e os contadores remanescentes. A mutação retirada é equivalente sem `mark_by_extent`;
+os testes mantêm os ramos sem prova/resolução e as janelas. Contagens de M5.1 conferem com o registro: 10 casos / 749,
+40 mutações, 12 execuções de 11 casos / 237–238, 76 mutações, controles zero, policy e sintaxe relatados verdes.
+
+- **[D] M5-D1:** hashes do relato/registro estão anteriores ao histórico publicado: `3c0c39c`/`6793577` não estão
+  disponíveis neste clone completo; a entrega publicada é `f5f475a`/`558e10e`. Alternativa: acrescentar ao registro a
+  correspondência e confirmar a identidade do conteúdo testado após o rebase; não reescrever a linha histórica.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura. **Não rodou:** testes já relatados, sem evidência de alteração funcional posterior que peça
+repetição. Build e linhas de log reais continuam pendentes no Windows.
+
+### Perf.1 Parecer do diff sobre `8ca47a5` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Escopo: `tools/perf-report`.
+
+Verificado por leitura: ferramenta só lê log/CSV; expõe janela, dispersão e falta de CSV, compara FPS com FrameStats,
+e não transforma contadores ausentes em zero. O saldo deve continuar condicionado à cena comparável e à janela dita.
+
+- **[D] Perf-D1:** `analyse` aceita três ou quatro reports no modo automático (`len(window) < 3`), embora o método
+  prescreva cinco, e assume intervalos de quatro segundos. Alternativa: exigir cinco no modo automático e conferir
+  continuidade dos timestamps; janela manual continua explicitamente identificada. Não usar saída curta como rodada
+  completa do método.
+- **[D] Perf-D2:** divisão por `draws` e pela média de `per_draw` não trata janela com draws zero ou busy zero.
+  Alternativa: diagnóstico explícito de métrica indisponível em janela ociosa, preservando os dados de quadros válidos.
+  É robustez da ferramenta; não encontrei evidência de que afete as partidas usadas no ledger.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura. **Não rodou:** partidas/análises já documentadas no ledger, sem suspeita sobre seus números;
+nenhum jogo ou build necessário para este script. As deixas não afirmam reprodução por execução.
 
 ## M6. Janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas
 
