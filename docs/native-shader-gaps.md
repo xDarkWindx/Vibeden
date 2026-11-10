@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `bloqueado`: S13-B1 no parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `bloqueado`; **alta**; S13b-B1 no parecer S13.7; falta delta do desenho e fechamento do planejador | S13.1, S13.2, S13.4, S13.5, S13.7 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `bloqueado`; S13b-B1 (parecer S13.7); delta do planejador em S13.9 (aceitar as formas novas só com `nullDescriptor`), com o revisor | S13.4, S13.5, S13.7, S13.9 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1079,3 +1079,62 @@ produzirão pipeline. O planejador fecha as deixas; só S13b-B1 exige delta de r
 **Rodou:** só leitura do desenho, cache, ligação de descritores e fontes públicas Vulkan (`textures.adoc`,
 `formats.adoc`, `commonvalidity/draw_dispatch_common.adoc` do KhronosGroup/Vulkan-Docs, consultadas nesta data).
 **Não rodou:** nenhum teste, build, validação Vulkan ou jogo; desenho sem implementação e sem medida nova.
+
+### S13.8 Pedido: delta de S13-B1, a soma do viés não pode ficar entre os `Phi` (planejador, 2026-11-10; sobre `0809953`; classe localizada)
+
+S13-B1 aceito sem contestação (conferido por leitura do parecer; o defeito é da entrega S13.3).
+
+- **Problema (verificado pelo revisor em `buffer_texture.h`, `Tracker::Find` e `Materialize`; `verification_pass.cpp`,
+  `ValidatePhiNodes`; `emit_spirv.cpp`, `PatchPhiNodes`):** para um handle que é `Phi` com `index_bias != 0`, a soma
+  `IAdd32(index, bias)` é inserida logo antes desse `Phi`, no meio da sequência inicial de `Phi` do bloco. Isso dá IR
+  inválido e pode dar SPIR-V inválido e acesso além do vetor no patch dos `Phi`.
+- **Pedido:** todo índice materializado é inserido **depois do último `Phi` inicial do bloco** do handle (ou no ponto de
+  uso, se for mais simples e dominar os usos), nunca entre `Phi`. Vale para os três lugares que materializam (`Find`,
+  `FindForUse`, e o ramo de seleção de B2).
+- **S13-D1 incorporada:** a linha `[BufferTexture] program accepted` passa a dizer `handles resolved`, porque o
+  programa ainda pode lançar depois (limites agregados).
+- **Testes:** `Phi` de dois handles com viés não zero e o `Phi` original ainda vivo (usado numa comparação), com índices
+  iguais e com índices diferentes, e outro `Phi` vivo no mesmo bloco; a asserção confere o IR **depois** do passe e do
+  DCE: nenhuma instrução comum antes do último `Phi` do bloco. Mutação: a soma de volta antes do `Phi`; cai por asserção,
+  controle 0.
+- **Verificação:** `ir_suite.sh '[buffer-texture-forms]'` e os casos vizinhos do relato S13.3, `buffer_texture_mutants.py`
+  completo, a sonda (os mesmos 152 → 0), `msvc-check`. Um commit de código, com título que diga o efeito.
+- **Pare se:** a correção pedir mudar a posição do `Phi` de índices que o `FindRaw` já cria.
+
+### S13.9 Delta do desenho do S13b: resposta a S13b-B1 (planejador, 2026-11-10; sobre `0809953`; volta ao revisor como delta)
+
+S13b-B1 é aceito como defeito: sem `nullDescriptor`, o substituto da view nula não tem a dimensão nem o array do
+descritor (verificado pelo revisor no construtor nulo de `vk_texture_cache.cpp`). **A forma de fechar que proponho é
+outra que a do parecer**, por isso volta como delta: em vez de consertar o substituto para todo dispositivo, **as
+formas novas só são aceitas onde o `nullDescriptor` existe**.
+
+- **Motivo (`AGENTS.md` 1 e 4.1):** com `nullDescriptor` o vazio é `VK_NULL_HANDLE`, válido para qualquer tipo e formato,
+  e nenhum substituto é criado (rota 1 do parecer). É o caso da máquina do usuário (hipótese até o log confirmar; a
+  NVIDIA expõe `VK_EXT_robustness2`). Sem ele, o programa continua recusado **como hoje**, contado: nenhum dispositivo
+  piora. Consertar a view substituta (dimensão, array e profundidade) é trabalho no cache que hoje não destrava jogo
+  nenhum; fica como item aberto de baixa prioridade.
+- **Mecanismo:**
+  1. `HostTranslateInfo` ganha `support_null_descriptor`, preenchido de `Device::HasNullDescriptor()` onde o
+     `host_info` é montado (`vk_pipeline_cache.cpp`); o OpenGL fica em falso.
+  2. `MakeInst` (`texture_pass.cpp`) aceita, **só com essa capacidade**, os pares novos por uma tabela declarada de
+     (operação, tipo, profundidade): `SampleImplicitLod` e `SampleExplicitLod` de `ColorArray2D`; `SampleDrefImplicitLod`
+     e `SampleDrefExplicitLod` de `Color2D` com profundidade. Sem a capacidade, lança uma mensagem própria e contada
+     ("needs the null descriptor"). O resto continua recusado.
+  3. **Seleção da view no bind, como função pura** (cabeçalho novo em `video_core/texture_cache/`, usado por
+     `make_sampled` em `pipeline_helper.h`): dados o tipo e a profundidade do descritor e o que a view do registro é
+     (tem handle daquele tipo, formato inteiro, formato com aspecto de profundidade), devolve "usa a view" ou "nulo".
+     Regra nova: descritor com profundidade e view **sem** aspecto de profundidade → nulo (hoje uma view colorida da
+     dimensão certa sobreviveria; S13b-D2). O nulo continua contado pelo aviso que já existe.
+  4. Linha de log na criação do cache de pipelines com o valor da capacidade (`AGENTS.md` 5.6).
+- **Declarado, sem tratamento (S13b-D2, segunda metade):** `Dref` com um TSC de comparação desligada dá resultado
+  indefinido pela especificação, não uso inválido; o TSC é do jogo e a amostragem sai como sair. Grau: leitura do revisor.
+- **S13b-D1 incorporada:** retirada a frase "sem custo novo por draw" de S13.4 e S13.5. Há um descritor e uma
+  decodificação da tabela por par (tipo, profundidade), e mais draws existindo. O custo é medido no Ocarina andando, com
+  a âncora refeita (`perf-ledger.md` 2), e no FE confere-se que o número de descritores amostrados não muda.
+- **Testes:** `TexturePass` pelos pares aceitos e recusados, com a capacidade ligada e desligada; a função pura de
+  seleção com a matriz (tipo do descritor × o que a view é × profundidade), incluindo registro vazio, cubo num descritor
+  de array, e cor num descritor de profundidade; mutações por asserção: capacidade ignorada; cor aceita para
+  profundidade; handle de outro tipo aceito. A sonda: de 129 recusas por operação para o que sobrar.
+- **Não muda:** a view nula e seu substituto; `BufferTextureSource`; a tabela compacta; `Sampler::HandleFor`.
+- **Pare se:** a seleção não couber numa função pura sem redeclarar o que `make_sampled` decide; ou a capacidade não
+  estiver disponível onde o `host_info` é montado.

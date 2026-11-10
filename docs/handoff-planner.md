@@ -4,8 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: revisão do diff do S13 (`native-shader-gaps.md` S13.3) e do rascunho do S13b (S13.4, com as respostas do
-  planejador em S13.5) · com o revisor · volta: parecer; daí o planejador fecha o S13b e sai o prompt.
+- Em curso: S13 e S13b, os dois bloqueados por um [B] cada (`native-shader-gaps.md` S13.6, S13.7): delta do S13-B1 com o
+  codador (S13.8) e delta do desenho do S13b com o revisor (S13.9) · volta: relato e parecer.
 - Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
   relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,10 +52,10 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
+- Para o codador: delta do S13-B1 (`native-shader-gaps.md` S13.8); 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
-- Para o revisor: S13, diff `86f066f..cc91280` (relato S13.3), e o rascunho do S13b (S13.4 e S13.5), num pedido só · espera:
-  parecer. Os diffs dos dois passos de 7.5-D2 quando chegarem.
+- Para o revisor: delta do desenho do S13b (S13.9) · espera: parecer do delta. Depois, o delta do S13-B1 e os diffs dos
+  dois passos de 7.5-D2 quando chegarem.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -87,6 +87,7 @@ item sai daqui no mesmo commit.
 | **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
 | Medição: P1 a P6 (relatório por quadro, espera por thread, repartir o `other busy`, modo só de quadros, perfil de CPU do usuário) | **alta para P6 e P3** (o `other busy` é o segundo custo do Ocarina, sem repartição); o resto média | `perf-ledger.md` 4 |
 | Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
+| View nula substituta (dispositivo sem `nullDescriptor`) não tem a dimensão nem o array do descritor: todas as posições são criadas como 1D (preexistente) | baixa: não afeta a máquina do usuário; outros consumidores do substituto não auditados | `native-shader-gaps.md` S13.7 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
