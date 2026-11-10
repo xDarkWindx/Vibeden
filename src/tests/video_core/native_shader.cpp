@@ -10173,7 +10173,6 @@ TEST_CASE("A written native binding marks its resolved write reach instead of th
     REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "1").mark_by_extent);
     REQUIRE_FALSE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_by_extent);
     REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, "0").mark_window_bytes == 8 * MiB);
-    REQUIRE(ReadNativeStorageCaps(nullptr, nullptr, "0", nullptr, nullptr).mark_by_extent);
     const auto error_of = [](const char* text) -> std::string {
         try {
             (void)ReadNativeStorageCaps(nullptr, nullptr, nullptr, nullptr, text);

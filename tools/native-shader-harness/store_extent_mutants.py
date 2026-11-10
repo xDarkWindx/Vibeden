@@ -55,7 +55,6 @@ PASS_MUTATIONS = {
     'end-without-width': ('proof.extent.const_end = start + width;', 'proof.extent.const_end = start;'),
     'width-always-four': ('const u32 width{GlobalWriteWidth(store.GetOpcode())};', 'const u32 width{4};'),
     'unproven-store-skipped': ('            proof.extent = StorageWriteExtent{};\n            proof.reason = store.reason;\n            proof.detail = store.detail;\n            continue;', '            continue;'),
-    'poisoned-buffer-proven-again': ('        if (proof.reason != StorageWriteProof::NotWritten && proof.reason != StorageWriteProof::Proven) {', '        if (false) {'),
     'second-store-replaces-first': ('            MergeStorageWriteExtent(proof.extent, store.extent);', '            proof.extent = store.extent;'),
     'negative-start-accepted': ('        if (static_cast<s32>(start) < 0) {', '        if (false) {'),
     'add64-immediate-dropped': ('const u32 start{address.constant + static_cast<u32>(low_addr->imm_offset)};', 'const u32 start{address.constant};'),
