@@ -31,6 +31,8 @@ GROUPS = [
    # O0.19.2: a centroid read of a builtin is a counted load, behind the stage refusal.
    'ipa-position-interpolated-again': ('ctx.Const(element)),\n            false, true);', 'ctx.Const(element)),\n            false, false);'),
    'ipa-pointcoord-interpolated-again': ('ctx.point_coord, ctx.u32_zero_value), false, true);', 'ctx.point_coord, ctx.u32_zero_value), false, false);'),
+   'ipa-pointcoord-t-interpolated-again': ('ctx.point_coord, ctx.Const(1U)),\n                    false, true);', 'ctx.point_coord, ctx.Const(1U)),\n                    false, false);'),
+   'ipa-position-x-counted-as-w': ('++(attr == IR::Attribute::PositionW ?', '++(attr == IR::Attribute::PositionW || attr == IR::Attribute::PositionX ?'),
    'ipa-builtin-load-uncounted': ('++(attr == IR::Attribute::PositionW ? ctx.centroid_position_w_loads\n                                                : ctx.centroid_builtin_loads);', ''),
    'ipa-capability-on-any-centroid': ('        if (builtin) {\n', '        ctx.AddCapability(spv::Capability::InterpolationFunction);\n        if (builtin) {\n'),
    'ipa-stage-check-after-builtin': ('if (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value)', 'if (!builtin && (ctx.stage != Stage::Fragment || type.value != ctx.F32[1].value))'),

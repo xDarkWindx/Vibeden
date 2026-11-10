@@ -93,6 +93,7 @@ TEST_CASE("Native centroid SPIRV interpolates only the generic and loads the fra
         program.stage = Shader::Stage::Fragment;
         program.info.loads.Set(static_cast<IR::Attribute>(84));
         program.info.loads.Set(IR::Attribute::PositionW);
+        program.info.loads.Set(IR::Attribute::PositionX);
         program.info.interpolation[13] = flat ? Shader::Interpolation::Flat : Shader::Interpolation::Smooth;
         Shader::Backend::Bindings bindings;
         SPV::EmitContext ctx{profile, runtime, program, bindings};
@@ -106,6 +107,9 @@ TEST_CASE("Native centroid SPIRV interpolates only the generic and loads the fra
         auto w = ir.GetAttribute(IR::Attribute::PositionW, ir.Imm32(0), sample);
         SPV::EmitGetAttribute(ctx, input.Inst(), static_cast<IR::Attribute>(84), ctx.u32_zero_value);
         SPV::EmitGetAttribute(ctx, w.Inst(), IR::Attribute::PositionW, ctx.u32_zero_value);
+        // X is counted with the other builtin reads; only W has the apart counter.
+        auto x = ir.GetAttribute(IR::Attribute::PositionX, ir.Imm32(0), sample);
+        SPV::EmitGetAttribute(ctx, x.Inst(), IR::Attribute::PositionX, ctx.u32_zero_value);
         ctx.OpReturn(); ctx.OpFunctionEnd();
         ctx.AddEntryPoint(spv::ExecutionModel::Fragment, function, "main", ctx.interfaces);
         ctx.AddExecutionMode(function, spv::ExecutionMode::OriginUpperLeft);
@@ -122,9 +126,9 @@ TEST_CASE("Native centroid SPIRV interpolates only the generic and loads the fra
             REQUIRE_FALSE(module.builtins.contains(module.Root(interpolant)));
         }
         REQUIRE(module.builtins.at(ctx.input_position.value) == static_cast<u32>(spv::BuiltIn::FragCoord));
-        REQUIRE(module.LoadsOf(ctx.input_position.value) == 1);
+        REQUIRE(module.LoadsOf(ctx.input_position.value) == 2);
         REQUIRE(ctx.centroid_position_w_loads == (centroid ? 1u : 0u));
-        REQUIRE(ctx.centroid_builtin_loads == 0);
+        REQUIRE(ctx.centroid_builtin_loads == (centroid ? 1u : 0u));
         WriteModule(binary, std::string(centroid ? "centroid" : "center") + (flat ? "-flat.spv" : "-smooth.spv"));
     }
 }
