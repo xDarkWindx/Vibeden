@@ -8,7 +8,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | # | Item | Classe | Estado |
 | --- | --- | --- | --- |
 | M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `entregue` |
-| M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `desenho fechado` |
+| M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `entregue` |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `desenho fechado` |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
@@ -65,6 +65,19 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
   qual falhou e sai com código diferente de zero: não esconder, não marcar `[!shouldfail]`, relatar.
 - **Verificação:** rodar o `run.sh` e o `mutants.sh` e pôr as contagens no relato.
 - **Pare se:** os casos não compilarem sozinhos (dependência além de Catch2 e do cabeçalho).
+
+### M2.1 Relato: `run.sh` e README do qmd-harness (codador, 2026-11-10; `c2dde0a..HEAD`)
+
+- **Feito:** `tools/qmd-harness/run.sh` (compila `native_semaphore.cpp` sozinho, `-O2` e ASan+UBSan, ordem declarada e
+  sementes 11 e 12; `-Wall -Wextra -Werror`); `README.md` (13 linhas); linha do harness em `AGENTS.md` 6 e em
+  `tools/README.md`. Os casos compilam sozinhos (Catch2 e os cabeçalhos puros), sem mexer em teste nem em `native_qmd.h`.
+- **Contagens:** `run.sh`: 6 execuções, todas "12 casos / 8865 asserções" passam. `mutants.sh`: controle sem mutação 0 de 12;
+  `prune-back` 3 de 12, `action2-as-action3` 4 de 12, `limit-after-create` 1 de 12, `deferred-dropped` 4 de 12, cada uma
+  derrubada por asserção; `--controls`: 10 classificados certo.
+- **Caminho de falha do `run.sh`:** com `deferred-dropped` aplicada à mão em `native_qmd.h` (desfeita depois), o `run.sh`
+  listou os 4 casos que falham ("12 casos, 4 falharam"), seguiu para as outras execuções e saiu com 1; sem a mutação, 0.
+- **Nenhum caso falhou no `dev` sem mudança.** Escopo: o `[native-gpu]` do arquivo inclui também os casos de semaphore e
+  VPRS (os 12), não só os de QMD. O TSan não roda (casos de uma thread só); decisão local, dita no README.
 
 ## M3. Linha de log antes de lançar por chave de ambiente inválida
 
