@@ -6,7 +6,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 - Em curso: correções do passo 2 de 7.5-D2, 7.5-B7 a B10 (`gpu-contract-inventory.md` 7.5.42) · com o codador · volta:
   relato 7.5.38, que vai ao revisor como delta. Passo 1, S13 e S13b aprovados.
-- Próximo passo: rodada do Windows do Ocarina (imagem e três braços do custo de oclusão) · quem: usuário · pronto quando: zip.
+- Próximo passo: analisar a primeira partida do Ocarina com S13 e S13b (`ocarina-plan.md` O0.22: a cena aparece; 3 minutos
+  em preto, 14 GB, 1 FPS) · quem: planejador, com o zip do usuário · pronto quando: causa de cada sintoma localizada.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).

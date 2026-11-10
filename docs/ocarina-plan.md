@@ -26,6 +26,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
 | O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; rodada de 2026-11-10 (`90c3bae`): duas partidas passam da carga sem queda e a linha da aproximação aparece (O0.20); FE com total zero; faltam `tests.exe "[native-interpolation]"` e o total no Bananza e no Pokopia | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
 | O6 | **Cena 3D lavada, quase branca** | — | `aberto`; primeira leitura em O0.20: ~1 em 7 draws recusado, a maior família é nova (handle de textura de tabela escolhido por seleção, S13); o dump dos programas está em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | O0.20; `native-shader-gaps.md` S13 |
+| O8 | **Carga de ~3 minutos em preto, 14 GB de memória e 1 FPS** na primeira partida com S13 e S13b | — | `aberto`; relato do usuário em O0.22, sem log | O0.22 |
 | O7 | **Cena 3D a ~7 FPS ao andar** | contrato (7.5) | `aberto`; a thread de trás satura, até 44% em `query prepare` (um pacote por draw) | O0.21; `gpu-contract-inventory.md` 7.5.26 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
@@ -766,6 +767,27 @@ A análise está em `gpu-contract-inventory.md` 7.5.26: até 44% do tempo dela v
 segmentos de oclusão por draw. É custo do 7.5 (item 7.5-D2, agora de prioridade alta), não do binding nativo. Na mesma
 partida, 27% dos draws são recusados por falta de pipeline (O0.20), o que também muda quando a S13 entrar: mais draws
 desenhados sobre uma thread que já está no limite.
+
+### O0.22 Primeira partida com o S13 e o S13b: a cena aparece; três sintomas novos (planejador, 2026-11-10; relato e imagens do usuário, build `23ae305`, sem log ainda)
+
+Relato do usuário, uma partida, sem o zip de logs. O build `23ae305` tem o S13, o S13b, o passo 1 de 7.5-D2 e o passo 2
+**ainda com 7.5-B7 a B10 abertos** (`gpu-contract-inventory.md` 7.5.42).
+
+- **A cena 3D aparece com cor, textura, sombra e luz** (imagem do usuário: Link dentro da casa, sem o branco de O0.20).
+  É a primeira evidência, não medida, de que as recusas de S13 e S13b eram a causa da cena lavada (O6).
+- **Sintomas novos, nenhum analisado:**
+  1. depois de carregar o save, ~3 minutos de tela preta a 0 FPS antes de a cena e a música aparecerem;
+  2. o processo com **14,1 GB** de memória no gerenciador de tarefas;
+  3. **1 FPS** na cena, pelo contador da janela.
+- **Hipóteses, para o log separar (nenhuma verificada):** (a) os ~150 programas que passaram a ser aceitos compilam
+  pela primeira vez nessa partida, sem cache de pipelines em disco, e cada um leva tabelas grandes de descritores; isso
+  explicaria os 3 minutos e sumiria na segunda partida; (b) o custo por draw do S13b (um descritor e uma decodificação de
+  tabela por par de tipo e profundidade, S13b-D1) ou do passo 2 ainda sem correção; (c) a memória pode vir dos arrays de
+  descritores, dos pipelines ou de algo anterior: **não há medida de memória de antes** (pendência antiga de
+  `handoff-planner.md` 3), então "vazamento" ainda não se afirma.
+- **O que falta para analisar:** o zip de `logs -Pack` dessa partida; uma segunda partida igual, para ver se os 3
+  minutos se repetem com o cache de pipelines já em disco; o FPS depois de um minuto na cena; a memória do processo ao
+  longo da partida (sobe sem parar, ou estabiliza).
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
