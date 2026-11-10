@@ -200,3 +200,18 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
 - **Fica para a rodada:** P1 a P5, o `other busy`, a espera de lock do FE, os dois `vkQueueSubmit` por fence, e qualquer
   ganho no FE. O saldo do FE (seção 2) continua valendo como teto enquanto isso.
 - **A rodada começa pelas medidas** (as partidas de comparação acima e P6), não por mudança de código.
+
+### Insumos externos para a rodada: notas de versão do Fritchii v5.7 (usuário, 2026-11-10)
+
+Grau de tudo abaixo: **nota de versão colada pelo usuário, não lida no código**. Serve de lista do que procurar nos forks
+(`AGENTS.md` 4) quando a rodada começar ou quando um sintoma nosso bater com a descrição. Tag `fritchii-v5.7`, `52317bf`.
+
+| O que a nota diz | Onde olhar | O que tem a ver conosco |
+| --- | --- | --- |
+| a thread de GPU do emulador deixa de parar à espera da placa quando o jogo lê de volta algo que a GPU produziu (~5 FPS em luta) | `zortos293/Lichii` #1028 | as nossas esperas na thread de trás: drenos de oclusão (7.5-D2), `Finish`, `semaphore readbacks` |
+| geometria esticada e **áreas brancas** depois de mudar de área: o jogo libera memória de GPU e reusa o endereço, e o emulador continuava mostrando a memória antiga | #1199 e seguintes | defeito de mapeamento que podemos ter igual; candidato se aparecer branco ou geometria errada só depois de trocar de área |
+| cache de texturas limitado também pelo que o Windows pode entregar, não só pela VRAM; limpeza a partir de ~7,5 GB | #1210 | memória do processo (hoje 15 GB no Ocarina, por outra causa: `native-shader-gaps.md` S13.23); conferir o nosso limite depois do S13c |
+| o Ocarina roda em 6 núcleos emulados e cada um recompilava o mesmo código depois de uma carga; núcleos ociosos passam a compilar antes | (sem PR citado) | engasgo depois de carga; JIT, fora da GPU |
+| leitura de arquivos do jogo deixava de ser limitada a 40 MB/s; limpeza de memória em segundo plano espera a carga | (sem PR citado) | tempo de carga; conferir se temos o mesmo limite |
+| dois objetos pulados no cemitério de Kakariko | #279, #1186, #1181 | recusas de programa; comparar com as nossas quando chegarmos lá |
+| "Preparing shaders" uma vez depois de mudar a tradução | — | a compilação em segundo plano com progresso que não temos |
