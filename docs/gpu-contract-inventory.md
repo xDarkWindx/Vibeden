@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4: entrega em 7.9.25, incompleta (a marca nos dois `BindHost*` segue sem teste), complemento pedido em 7.9.27; não impede a rodada do Windows, impede o `main`. Exceção de `AGENTS.md` 4.1 e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `desenho fechado` em 7.9.26 (7.9-B5 e D14 a D17 incorporados), sem prompt enviado; espera 7.9.27 e M6 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18 a 7.9.22, 7.9.24, 7.9.25, 7.9.26, 7.9.27; 7.9.23 (rascunho) foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4: entrega em 7.9.25, incompleta (a marca nos dois `BindHost*` segue sem teste), complemento entregue em 7.9.28 (espera o delta do revisor); não impede a rodada do Windows, impede o `main`. Exceção de `AGENTS.md` 4.1 e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `desenho fechado` em 7.9.26 (7.9-B5 e D14 a D17 incorporados), sem prompt enviado; espera 7.9.27 e M6 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18 a 7.9.22, 7.9.24, 7.9.25, 7.9.26, 7.9.27, 7.9.28; 7.9.23 (rascunho) foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3120,6 +3120,32 @@ nenhum harness compila. Correção incompleta, sem divergência: volta ao codado
   `storage_caps_mutants.py`, `msvc-check` com `--all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`. Relato como
   7.9.28, linha no `validation-log.md`.
 - **Pare se:** o falso precisar redeclarar a decisão; ou a ordem das três chamadas tiver de mudar.
+
+#### 7.9.28 Relato: a marca e o uso entram no método testado, complemento de 7.9-B4 (codador, 2026-11-10; `314a7d3..99d241c`)
+
+- **O que mudou:** `BufferCache::SynchronizeStorageBinding` virou `SynchronizeAndMarkStorageBinding(buffer, binding, is_written,
+  needs_sync)`. Depois das sincronizações faz `buffer.MarkUsage(buffer.Offset(binding.device_addr), use.used)` e, se
+  `is_written`, `MarkWrittenBuffer(binding.buffer_id, binding.device_addr, use.mark, needs_sync)`: a ordem de hoje (sincroniza,
+  uso, marca). Cada `BindHost*StorageBuffers` chama o método (gráfico `needs_sync = false`, compute `true`) e liga `size` no
+  `runtime.Bind*StorageBuffer`. Nenhum valor nem ordem mudou; `BindMultiRangeStorage` intocado. Devolve o `NativeStorageUse`,
+  que os casos de 7.9.25 já usavam.
+- **Harness:** o `extract.py` extrai o método com o novo nome; `fakes.h` ganhou `MarkWrittenBuffer` falso e `Buffer::MarkUsage`
+  que só registram, mais `call_order` (`S`, `U`, `M`). Os casos de 7.9.25 passam a chamar com `false, false`. Caso novo
+  "Storage binding records its use and its write mark after the synchronization": escrito com marca menor que o ligado
+  (marca registrada igual à janela, uso igual ao ligado, ordem `S S U M`); não escrito (uso, nenhuma marca); `needs_sync`
+  repassado; `mark_size == 0` marca o tamanho todo. O falso não redeclara a decisão (a decisão segue sendo `PlanNativeStorageUse`).
+- **Mutações novas (`mutants.py`), cada uma derrubada por asserção:** `mark-is-bound-size`, `usage-is-mark`,
+  `mark-without-is-written`, `needs-sync-fixed`. Todas derrubam 1 de 9 casos.
+- **Medido (eu, uma rodada):** `storage-cache-harness/run.sh`: `opt` e `asan`, stats off e on, sementes 1, 11 e 12, 12
+  execuções, 9 casos, 196 asserções (stats off) e 197 (on), todas passaram. `mutants.py` completo: 3 de 3 (stats off) e 43
+  de 43 (stats on: 41 + 1 + 1) derrubadas por asserção; controle 0 de 9 (sem mutação). `ir_suite.sh '[storage-ranges]'`: 8 casos, 224 asserções.
+  `storage_caps_mutants.py`: 33 aplicadas e derrubadas, controle 0 de 8. `msvc-check 314a7d3 --all-lines` sobre
+  `buffer_cache.h`, `vk_buffer_cache.cpp` e `vk_rasterizer.cpp`: 3 verificados, 0 achados (com as bibliotecas ffmpeg e X11
+  instaladas; sem elas o `vk_rasterizer.cpp` fica `not checked`).
+- **Resíduo aceito (declarado em 7.9.27):** que cada `BindHost*` chame o método com o literal de `needs_sync` certo (`true` só
+  no compute) e ligue `size`. Fechar isso pede extrair os `BindHost*` inteiros; fica para o revisor julgar no delta.
+- **Não compilou na nuvem:** `buffer_cache.h` como template do emulador (o harness compila o método extraído, não o `BufferCache`
+  real); o build do usuário é a primeira compilação com o `Buffer` do Vulkan. **Só o Windows confirma:** o build.
 
 ### Pendências de localização
 

@@ -5,7 +5,7 @@ Atualizado: 2026-11-10 · `dev` em `ada0dbd` mais o commit do planejador que ace
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: entrega no modelo 4.2.
+- Próximo passo: nenhum item em curso; complemento de 7.9-B4 entregue (7.9.28).
 - Depois, em ordem: M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (`gpu-contract-inventory.md` 7.9.26). Um por vez, cada um com o prompt do planejador.
 - Bloqueio: nenhum.
 
@@ -28,7 +28,7 @@ Atualizado: 2026-11-10 · `dev` em `ada0dbd` mais o commit do planejador que ace
 - Para o revisor (revisão agrupada do lote): M3, relato `history/mechanical-lot-2026-11-10.md` M3.1.
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
 - Para o revisor (revisão agrupada do lote): M7, `b951a00..ce99082`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
-- Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · espera: o complemento 7.9.27; o delta só vai ao revisor depois dele.
+- Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · complemento entregue em `314a7d3..99d241c`, relato 7.9.28 · espera: parecer do delta.
 
 ## 5. Decisões vigentes
 
