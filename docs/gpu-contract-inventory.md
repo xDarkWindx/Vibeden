@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio): espera forçada contra fence stub pode não voltar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19 |
+| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio): espera forçada contra fence stub pode não voltar; custo dos segmentos acima do orçamento na primeira leitura (7.5.20) | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -994,6 +994,37 @@ regular antes de esperar published" e o "Não identifiquei ciclo novo" do veredi
 
 **Rodou:** a sonda acima (`-O1 -g`, 1 caso / 2 asserções, falha prevista). **Não rodou:** os harnesses do 7.5 (relatados em 7.5.17,
 sem mudança de código desde então); Vulkan real, jogo e dump (dependem do Windows).
+
+#### 7.5.20 Leitura do revisor: custo dos segmentos por draw (2026-11-10; zip `vibeden-logs-20261109-224124`)
+
+Nota para o planejador, que faz a análise e a linha do registro. Uma partida do FE na praça, perfil `base`, stats ligado, árvore
+Pai em `03e78fa` (pai direto de `f4f46c9`, o commit que trouxe `PrepareCounter`, os segmentos e o `Drain`). O `a99d42c` que 7.5.18
+chama de "antes do lote" já contém `ed46406`, `bb62907` e `d925258` (verificado no git); `03e78fa` isola só os segmentos.
+`03e78fa` já tem o 7.9 sem a E1: o FPS cai de 13 para 8 com os stats (F8) e **não** é o sinal aqui. Comparado com as partidas
+de 7.9.14 a 7.9.16. **Medido, uma partida por braço; os braços não diferem só pelo 7.5** (ver abaixo).
+
+| | `c95aa82` (sem 7.9, sem 7.5) | `03e78fa` (7.9, sem segmentos) | `c41d8ef` base (7.9, segmentos, E1) | `c41d8ef` com os dois tetos |
+| --- | --- | --- | --- | --- |
+| `lock wait` da trás (% do tempo) | 3,4% | 0,6% | 11,1% | 16,9% |
+| `clear` (% do tempo) | 0,3% | 0,1–0,2% | 6,0% | 3,5% |
+| fences por quadro | 15,4 | 15–15,6 | 23,4 | 22,5 |
+| submits por quadro | 42 | 39–44 | 57 | 56 |
+
+- **O salto está entre `03e78fa` e `c41d8ef` (medido):** os dois braços sem os segmentos têm ~15 fences e ~42 submits por quadro,
+  `clear` em 0,1–0,3% e `lock wait` até 3,4%; os dois com os segmentos têm ~23 fences, ~57 submits, `clear` em 3,5–6% e `lock
+  wait` em 11–17%. Não depende do 7.9 (o salto aparece com e sem os tetos).
+- **Atribuição (hipótese forte, não A/B limpo):** entre `03e78fa` e `c41d8ef` o código que toca draw, clear e fences é `f4f46c9`
+  e `3599d2e`; os outros (V1, C1, E1) não tocam esse caminho (verificado na lista de commits). `3599d2e` só age na espera forçada,
+  que no FE não roda (`releasing fences 0 us/s`). Sobra `f4f46c9`: o tempo de `PrepareCounter` cai no span "lock wait"
+  (7.9.16) e o `Clear` ganhou a mesma chamada.
+- **Tamanho:** no braço com os dois tetos, em que a trás é o limite (92% ocupada), `lock wait` mais `clear` somam ~10 ms de um
+  quadro de ~52 ms, e a trás por draw fica 18% acima do pai (13,1 contra 11,1 µs). Em FPS a diferença medida é ~5% (uma partida).
+- **[D] 7.5-D2:** pela primeira métrica de `AGENTS.md` 7 (tempo de trás por draw) o custo passa do orçamento de 5% por item.
+  Vira [B] se o A/B limpo repetir: `03e78fa` contra `f4f46c9` na mesma árvore, mesmo perfil, olhando `lock wait`, `clear`, fences
+  e submits por quadro (o FPS desses dois fica enterrado na regressão do 7.9). Alternativa: o span próprio do `PrepareCounter` e o
+  contador de `Drain` pedidos em 7.9.16 dizem onde o tempo vai sem braço novo.
+- **Para o delta de 7.5-B2:** a correção sugerida em 7.5.19 (fence real quando há cauda) aumentaria o número de fences; o custo
+  acima já vem de fences e submits a mais. As duas coisas pedem o mesmo desenho: quando o streamer precisa de um fence de verdade.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

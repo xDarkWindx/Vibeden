@@ -15,7 +15,7 @@ Atualizado: 2026-11-10 · `dev` revisto em `3b008ef` · `main` em `8c35f3f` (mar
 Nenhuma entrega nova de código nesta revisão; lote Windows em `handoff-planner.md` 3.
 ## 4. Passagens em aberto
 - Para planejador: 7.5-B2 (tardio) · `c41d8ef` · espera: delta de desenho e pedido ao codador.
-- Para planejador: 7.9-D5, 7.9-D7 e 7.5-D1 · `c41d8ef` · espera: decisão no fechamento, sem volta ao revisor.
+- Para planejador: 7.9-D5, 7.9-D7, 7.5-D1 e 7.5-D2 (custo dos segmentos, `gpu-contract-inventory.md` 7.5.20) · `c41d8ef` · espera: decisão no fechamento, sem volta ao revisor.
 - Para planejador: leituras das rodadas em `gpu-contract-inventory.md` 7.9.14 a 7.9.16 · espera: análise, linhas do registro, abrir a E2, e span próprio do `PrepareCounter` no delta do 7.5.
 
 ## 5. Decisões vigentes
