@@ -290,7 +290,7 @@ TEST_CASE("Storage report takes all byte stages and native dispatches in one win
 }
 
 TEST_CASE("Storage binding synchronizes its window now and the rest once per frame per buffer", "[storage-cache]") {
-    // Inventory 7.9.22 (7.9-B4): the real SynchronizeStorageBinding over a recording SynchronizeBuffer. The decision is
+    // Inventory 7.9.25 (7.9-B4): the real SynchronizeStorageBinding over a recording SynchronizeBuffer. The decision is
     // PlanNativeStorageUse; this checks the ranges the method asks for and the far-sync counter.
     namespace BS=VideoCommon::BackStats;
     constexpr u32 MiB=1U<<20;

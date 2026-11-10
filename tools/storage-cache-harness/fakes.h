@@ -92,7 +92,7 @@ public:
         for (DAddr a=b.CpuAddr(); a<b.CpuAddr()+b.SizeBytes(); a+=CACHING_PAGESIZE)
             page_table[a>>CACHING_PAGEBITS]=id;
     }
-    // Inventory 7.9.22: SynchronizeStorageBinding is the real method; the synchronizations it asks for are recorded.
+    // Inventory 7.9.25: SynchronizeStorageBinding is the real method; the synchronizations it asks for are recorded.
     u64 frame_tick=0;
     std::vector<std::pair<DAddr,u32>> synchronized;
     bool SynchronizeBuffer(Buffer&,DAddr addr,u32 size) { synchronized.emplace_back(addr,size); return true; }

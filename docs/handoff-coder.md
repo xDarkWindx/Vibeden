@@ -31,6 +31,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `49
 - Para o revisor (revisão agrupada do lote): M3, relato `history/mechanical-lot-2026-11-10.md` M3.1.
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
 - Para o revisor (revisão agrupada do lote): M7, `b951a00..ce99082`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
+- Para o revisor: 7.9-B4, `ec5e32a..HEAD`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · espera: parecer do delta de 7.9-B4.
 
 ## 5. Decisões vigentes
 

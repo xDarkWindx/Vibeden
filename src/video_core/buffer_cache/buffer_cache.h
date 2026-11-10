@@ -2029,7 +2029,7 @@ template <class P>
 VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeStorageBinding(Buffer& buffer, const Binding& binding) {
     // Inventory 7.9.19: what a native binding binds past its window is synchronized on its first use of each frame.
     // Until then the shader reads CPU data there as of that synchronization: at most one frame late. The decision
-    // (marks, windows, the once-per-frame claim) is VideoCommon::PlanNativeStorageUse, tested in 7.9.22.
+    // (marks, windows, the once-per-frame claim) is VideoCommon::PlanNativeStorageUse, tested in 7.9.25.
     const VideoCommon::NativeStorageUse use = VideoCommon::PlanNativeStorageUse(
         binding.size, binding.mark_size, binding.sync_size, buffer.Offset(binding.device_addr), frame_tick,
         buffer.far_sync);

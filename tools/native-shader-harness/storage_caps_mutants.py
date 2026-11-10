@@ -42,7 +42,7 @@ MUTATIONS = {
     'far-sync-forgets-the-frame': ('        if (tick == now && from >= begin && to <= end) {', '        if (from >= begin && to <= end) {'),
     'far-sync-covers-the-gap': ('const bool joins = tick == now && from <= end && to >= begin;', 'const bool joins = tick == now;'),
     'far-sync-empty-range-claimed': ('        if (from >= to) {\n            return false;', '        if (from > to) {\n            return false;'),
-    # Inventory 7.9.22 (7.9-B4): PlanNativeStorageUse, the decision both BindHost*StorageBuffers share.
+    # Inventory 7.9.25 (7.9-B4): PlanNativeStorageUse, the decision both BindHost*StorageBuffers share.
     'use-mark-is-bound-size': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = size;'),
     'use-mark-zero-is-empty': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = mark_size != 0 ? (std::min)(mark_size, size) : 0;'),
     'use-mark-grows-the-binding': ('use.mark = mark_size != 0 ? (std::min)(mark_size, size) : size;', 'use.mark = mark_size != 0 ? mark_size : size;'),

@@ -10435,7 +10435,7 @@ TEST_CASE("Far synchronization record skips only bytes already synchronized whol
     REQUIRE_FALSE(first.Claim(1, 20, 10));
 }
 
-// Inventory 7.9.22 (7.9-B4): the decision the two BindHost*StorageBuffers share, as one pure function.
+// Inventory 7.9.25 (7.9-B4): the decision the two BindHost*StorageBuffers share, as one pure function.
 TEST_CASE("Native storage use plans the window now and the rest once per frame, and marks only the mark window",
           "[native-gpu][storage-ranges]") {
     using VideoCommon::FarSyncRecord;

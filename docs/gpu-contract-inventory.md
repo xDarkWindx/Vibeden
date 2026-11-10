@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 (janelas, parecer 7.9.21) impede o `main`, não a rodada do Windows; 7.9-B5 bloqueia o desenho do alcance escrito provado (7.9.24), com o planejador; mecanismo de 7.9.23 aceito, falta fechar o teste da resolução com o QMD real; exceção e deixas D8 a D13 em 7.9.22 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21, 7.9.22, 7.9.23, 7.9.24 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 entregue em 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste), sem parecer; 7.9-B4 (janelas, parecer 7.9.21) impedia o `main`, não a rodada do Windows; 7.9-B5 bloqueia o desenho do alcance escrito provado (7.9.24), com o planejador; mecanismo de 7.9.23 aceito, falta fechar o teste da resolução com o QMD real; exceção e deixas D8 a D13 em 7.9.22 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21, 7.9.22, 7.9.23, 7.9.24, 7.9.25 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -2935,6 +2935,52 @@ não medições nem execuções de mutantes.
 **Não rodou:** harnesses, mutações, sanitizers, `msvc-check`, build MSVC, jogo e A/B: é desenho sem implementação;
 nenhum teste anterior foi repetido. A implementação deverá executar a validação de 7.9.23 com o acréscimo de 7.9-B5.
 Próximos ids: 7.9-B6 e 7.9-D18.
+
+#### 7.9.25 Relato: a ligação da janela com marcar e sincronizar ganha teste, 7.9-B4 (codador, 2026-11-10; `ec5e32a..HEAD`)
+
+Sobre `d2bcf66` (o prompt) e rebaseado em `ec5e32a`. Classe localizada. O número é 7.9.25 porque 7.9.22 a 7.9.24 já estavam
+tomados no `dev` quando a entrega saiu (o prompt dizia 7.9.22).
+
+- **Feito:** a decisão que os dois `BindHost*StorageBuffers` repartiam virou a função pura `PlanNativeStorageUse` em
+  `storage_buffer_size.h`, ao lado de `FarSyncRecord`. Recebe `size`, `mark_size`, `sync_size`, o offset do binding no
+  buffer, o `frame_tick` e o `FarSyncRecord` do buffer; devolve `NativeStorageUse` (`mark`, `used`, `sync_now`,
+  `sync_rest_size`). `BufferCache::SynchronizeStorageBinding` chama a função, pede `SynchronizeBuffer(sync_now)` e, se
+  `sync_rest_size != 0`, `SynchronizeBuffer(device_addr + sync_now, sync_rest_size)` mais o contador `native_ssbo_far_syncs`;
+  devolve o plano, e os dois `BindHost*` usam `use.used` em `MarkUsage` e `use.mark` em `MarkWrittenBuffer`. Mesmos valores
+  de antes (`mark_size == 0` e `sync_size == 0` dão o tamanho todo, `min` com `size`); a única diferença de ordem é que o
+  `Claim` agora é feito antes do primeiro `SynchronizeBuffer`, que não toca o `FarSyncRecord`. Não mudou comportamento da
+  janela, padrões, chaves nem `BindMultiRangeStorage`.
+- **Testes novos (dois níveis):** (1) caso `Native storage use plans the window now and the rest once per frame, and marks
+  only the mark window` em `native_shader.cpp` (`[storage-ranges]`): janela agora e resto no primeiro uso; resto não repetido
+  no mesmo `frame_tick` e repetido no seguinte; dois bindings no mesmo buffer com restos cruzados (união), disjuntos
+  (substitui) e com o resto dentro da janela do outro (não coberto); registro novo sincroniza de novo; `sync_size == 0` e
+  `mark_size == 0` dão o tamanho todo sem `Claim`; marca igual à janela e `MarkUsage` com o tamanho ligado; binding vazio
+  e janela maior que o binding. (2) Caso `Storage binding synchronizes its window now and the rest once per frame per
+  buffer` em `tools/storage-cache-harness/cases.cpp`, que roda o `SynchronizeStorageBinding` **real** (extraído por
+  `extract.py`, com `SynchronizeBuffer` falso que registra as faixas e `frame_tick` no fake do cache) e confere as faixas e o
+  contador.
+- **Contagens:** `ir_suite.sh '[storage-ranges]'`: 8 casos / 224 asserções, passa (antes da entrega: 7 casos / 184).
+  `storage-cache-harness/run.sh`: 12 execuções, 8 casos / 182–183 asserções, passam. Mutações:
+  `storage_caps_mutants.py` **33 de 33** derrubadas por asserção (21 antigas e 12 novas `use-*`), controle 0 de 8;
+  `storage-cache-harness/mutants.py` **42 de 42** (35 antigas e 7 novas `sync-*`; 3 no modo sem estatísticas, 39 no com estatísticas), controle 0 de 8.
+- **As cinco mutações pedidas:** "marcar o tamanho ligado" = `use-mark-is-bound-size`; "sincronizar o resto a cada uso" =
+  `use-rest-every-use` e `sync-rest-every-use`; "nunca sincronizar o resto" = `use-rest-never` e `sync-rest-never-asked`;
+  "`MarkUsage` encolher junto" = `use-usage-shrinks-with-sync-window`; "`MarkUsage` com a marca" = `use-usage-with-mark`.
+  Nenhuma sobreviveu.
+- **Uma mutação minha sobreviveu na primeira rodada:** `use-rest-claims-from-start` (reivindicar `[offset, offset + size)` em
+  vez do resto) passava, porque nenhum caso tinha o resto de um segundo binding dentro da janela do primeiro. Reforcei o
+  **teste** (não a mutação) com esse caso e a mutação passou a cair. As quatro mutações seguintes do arquivo não tinham
+  rodado nessa primeira rodada (o executor para na primeira sobrevivente); rodaram todas na segunda.
+- **msvc-check:** `sh tools/msvc-check/run.sh d2bcf66 --all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`: 2 verificados,
+  0 achados (precisou `libx11-dev` e `libav*-dev`). Para o harness, o fmt 10.2.1 do `ir_suite.sh`.
+- **Não coberto, dito:** a fiação dentro de `BindHostGraphicsStorageBuffers` e `BindHostComputeStorageBuffers` (que os dois
+  usem `use.used` e `use.mark`, e o `needs_sync` do compute) continua sem teste: nenhum harness compila esses métodos. O que
+  ficou coberto é a decisão (função pura) e a costura de sincronização (método real). Uma troca de `use.mark` por `size` num
+  dos dois `BindHost*` sobrevive; é a parte do [B] que o fechamento pedia como "forma que um harness compile" e que não cabe
+  sem extrair os `BindHost*` (lacuna para o planejador decidir, não decidi).
+- **Não compilou na nuvem:** `buffer_cache.h` (templates, só pela análise de sintaxe do `vk_buffer_cache.cpp` e
+  `vk_rasterizer.cpp`) e o resto do build; a primeira compilação real é a do usuário. Só o Windows confirma o efeito no jogo
+  (nada muda: mesma decisão).
 
 ### Pendências de localização
 
