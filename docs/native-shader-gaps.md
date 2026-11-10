@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `bloqueado`: S13-B1 no parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `bloqueado`; S13b-B1 (parecer S13.7); delta do planejador em S13.9 (aceitar as formas novas só com `nullDescriptor`), com o revisor | S13.4, S13.5, S13.7, S13.9 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `aprovado` (desenho); S13b-B1 fechado em S13.10 pela restrição às formas novas com `nullDescriptor`; falta fechamento do planejador e implementação | S13.4, S13.5, S13.9, S13.10 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1138,3 +1138,46 @@ formas novas só são aceitas onde o `nullDescriptor` existe**.
 - **Não muda:** a view nula e seu substituto; `BufferTextureSource`; a tabela compacta; `Sampler::HandleFor`.
 - **Pare se:** a seleção não couber numa função pura sem redeclarar o que `make_sampled` decide; ou a capacidade não
   estiver disponível onde o `host_info` é montado.
+
+
+### S13.10 Parecer do delta de S13b-B1 sobre `b1321b4` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum no desenho S13b. **S13b-B1 fechado no desenho.**
+Escopo: S13.9 e os caminhos que a restrição por capacidade e a seleção nova tocam; S13-B1 continua aberto,
+sem revisão do pedido S13.8 nesta rodada.
+
+A alternativa atende ao motivo do bloqueio: as formas novas não chegam ao substituto de dimensão errada.
+`Device::HasNullDescriptor()` lê `features.robustness2.nullDescriptor`; `vk_pipeline_cache.cpp` monta
+`HostTranslateInfo` com acesso ao mesmo `Device`. No construtor `ImageView(NullImageViewParams)`, essa
+capacidade faz retornar sem criar imagem, e `make_sampled` conserva `VK_NULL_HANDLE` quando o fallback
+não oferece uma view real. Sem a capacidade, a recusa proposta em `MakeInst` mantém o comportamento anterior
+para esses pares. Não é necessário consertar o substituto em todos os dispositivos para liberar este desenho.
+O critério anterior de testar uma view substituta real deixa de se aplicar aos pares novos: a rota foi excluída,
+não declarada correta. O defeito preexistente permanece para planejamento conforme S13.9.
+
+A tabela agora é mais estreita que o rascunho: amostragem comum de `ColorArray2D` e Dref de `Color2D`;
+Dref de array não está autorizado por este delta. A capacidade nova soma-se aos limites e às restrições já
+existentes do renderer/estágio, sem substituir `support_buffer_texture_handles`. A decisão segue a capacidade
+do dispositivo, não a marca da GPU nem o jogo. O log real ainda precisa confirmar a hipótese sobre a máquina
+do usuário; a presença do nome da extensão, sozinha, não comprova o recurso efetivamente habilitado.
+
+- **[D] S13b-D3:** na extração da seleção pura, distinguir o formato da imagem do aspecto da **view efetiva**.
+  Evidência: `vk_texture_cache.cpp`, `ImageViewAspectMask`, escolhe profundidade ou stencil por formato e
+  swizzle para `D24_UNORM_S8_UINT`, `D32_FLOAT_S8_UINT` e `S8_UINT_D24_UNORM`; o construtor passa essa máscara
+  ao `VkImageViewCreateInfo`. Logo, classificar só o formato como depth/stencil não implementa a regra escrita
+  “view sem aspecto de profundidade → nulo”. Alternativa: aproveitar a informação da criação da view e incluir
+  na matriz uma view só de stencil de formato combinado. Conferir também, na entrega, os argumentos reais de
+  `make_sampled` e o valor ligado no descritor, para a função pura não ficar correta e desconectada do bind.
+- **Fora do diff:** nenhum achado independente novo; o substituto preexistente de S13b-B1 permanece fora da rota
+  admitida pelo delta. Esta aprovação não valida os seus consumidores antigos.
+
+As decisões sobre S13b-D1/D2 estão registradas em S13.9: custo ainda por medir, filtro de cor para profundidade
+incorporado, TSC com comparação desligada mantido como resultado indefinido declarado. Não há nova medida nem
+promessa de recuperar todos os 129 pipelines. A função pura reaproveita a decisão de binding existente; o fechamento
+pode preservar o escopo localizado e a restrição aos pares novos. A deixa D3 é decisão do planejador, sem nova rodada
+de desenho; a revisão do diff conferirá a implementação e os testes com capacidade ligada/desligada.
+
+**Rodou:** só leitura do delta, `HostTranslateInfo`, montagem Vulkan, capacidade do dispositivo, `MakeInst`,
+construtores das views e `make_sampled`; `git diff --check` nos documentos.
+**Não rodou:** nenhum harness, mutação, build, validação Vulkan ou jogo: desenho sem implementação, sem motivo
+para repetir as rodadas anteriores. A aprovação é do desenho, não do código S13 nem de resultados no Windows.
