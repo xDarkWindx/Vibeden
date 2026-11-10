@@ -24,8 +24,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `entregue`: as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `em desenho`; **alta**; rascunho do codador em S13.4 (sem código), falta a rodada de revisão e o fechamento do planejador | S13.1, S13.2, S13.4 |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `bloqueado`: S13-B1 no parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `bloqueado`; **alta**; S13b-B1 no parecer S13.7; falta delta do desenho e fechamento do planejador | S13.1, S13.2, S13.4, S13.5, S13.7 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -989,3 +989,93 @@ e da linha do `validation-log.md` batem; sem suspeita que peça teste profundo).
      cena que já está no limite da thread de trás.
 - **Classe do S13b:** localizada, com desenho (muda a geração de código de vários programas; `AGENTS.md` 2). Depois do
   parecer, o planejador fecha e sai o prompt.
+
+
+### S13.6 Parecer do diff sobre `23c0c41` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13-B1. Faixa revisada: `86f066f..cc91280`, contra S13.2.
+
+- **[B] S13-B1:** a materialização do viés pode intercalar instruções comuns entre os `Phi` do bloco.
+  Evidência por leitura: `buffer_texture.h`, `Tracker::Find` chama `Materialize(inst, ...)`; para um handle
+  `Phi` com `index_bias != 0`, `Materialize` insere `IAdd32` imediatamente **antes desse Phi**. Exemplo:
+  dois loads com campo 48 e stride 32 chegam a um Phi de handles, ainda usado numa comparação além da textura.
+  Com índices diferentes, `FindRaw` acrescenta um Phi de índices no começo e o resultado fica
+  `Phi(indices), IAdd32(index, 1), Phi(handles), comparação`. Com o mesmo índice, fica
+  `IAdd32(index, 1), Phi(handles), comparação`. A comparação mantém o Phi de handles vivo após DCE.
+  `verification_pass.cpp`, `ValidatePhiNodes`, rejeita ambos; `emit_spirv.cpp`, `PatchPhiNodes`, só recolhe os
+  Phi iniciais e portanto também perde os Phi posteriores à soma. Não é só uma exigência de forma: pode produzir
+  SPIR-V inválido e acesso além do vetor de Phi no patch. O caso existente “A Phi of two handles keeps the forms
+  of every input” usa campo 16/stride 32, sem viés, e não cobre esta combinação.
+  **Fecha quando:** todo índice materializado domina os usos sem interromper a sequência inicial de Phi;
+  teste com viés não zero e Phi original ainda vivo verifica o IR depois do passe/DCE, com índices iguais e
+  diferentes e outro Phi vivo no bloco. A mutação da posição da soma deve derrubar a asserção.
+- **[D] S13-D1:** `ReportBufferTextureForms(..., "program accepted")` ocorre antes dos limites agregados e
+  das substituições finais em `TexturePass`; um programa pode imprimir aceito e depois lançar. Alternativa:
+  dizer “handles resolved” nesse ponto, ou emitir o sucesso ao terminar o passe. A recusa continua visível.
+- **Fora do diff:** nada além do caminho consumidor consultado para provar S13-B1; o defeito é introduzido
+  pela materialização nova, não uma reabertura das regras anteriores de rastreamento.
+
+A varredura uniforme é conservadora e limitada; as formas A/B/B2 e a separação de S13b seguem o fechamento.
+Contagens do relato e do registro conferidas: 10/421, vizinhos 15/859, 36 mutações com controle 0/10,
+sonda 152 → 0 recusas de handle. Esses resultados não exercitam a ordem de Phi com viés acima.
+
+**Rodou:** só leitura do diff, testes, mutações, consumidores e registro; `git diff --check` nos documentos.
+**Não rodou:** nenhum harness, mutação ou compilação; não repetidas as rodadas da faixa citada. S13-B1 é
+prova estática, sem reprodução executada nem ocorrência atribuída ao dump. Windows/jogo continuam pendentes.
+
+### S13.7 Parecer do desenho sobre `23c0c41` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13b-B1. Revisados S13.4 e respostas S13.5.
+
+**Resposta 1 conferida:** a regra lembrada está correta **para uma view real sem o recurso necessário**.
+[Vulkan, VUID-vkCmdDraw-None-06479](https://docs.vulkan.org/spec/latest/chapters/drawing.html#VUID-vkCmdDraw-None-06479)
+exige `VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT` ao amostrar com comparação; antes de
+Vulkan 1.3/`VK_KHR_format_feature_flags2`, a regra 06478 exige aspecto de profundidade.
+A especificação de formatos garante o recurso para formatos de profundidade amostráveis; não se deve
+transformar isso numa afirmação de que todo formato colorido é proibido em toda implementação moderna.
+O código atual não consulta esse recurso para o substituto `A8B8G8R8_UNORM`.
+
+Há duas rotas: `ImageView(NullImageViewParams)` retorna sem criar imagem quando `HasNullDescriptor()`;
+nesse caso o handle é `VK_NULL_HANDLE`, não uma view colorida. Sem o recurso, cria uma imagem colorida real.
+Manter a proposta de substituto de profundidade nessa segunda rota é uma solução portável coerente;
+não há motivo para impor a alocação desse substituto à primeira rota. `Sampler::MakeKey` não usa
+`is_depth`, e `compareEnable` vem do TSC (`vk_texture_cache.cpp`, construtor de `Sampler`), como o rascunho diz.
+
+- **[B] S13b-B1:** o desenho depende de um fallback “tipado” que não preserva a dimensão/array da operação
+  quando não há `nullDescriptor`; corrigir apenas o formato de profundidade deixa a amostragem array inválida.
+  Evidência: `pipeline_helper.h`, `make_sampled`, usa `NULL_IMAGE_VIEW_ID.Handle(desc.type)` para o vazio.
+  No construtor nulo em `vk_texture_cache.cpp:2694`, o laço preenche **todas** as posições de `image_views`
+  com `MakeView(format, COLOR_BIT)` sem passar o tipo; `MakeView` usa `ImageViewBase::type`, inicializado
+  como `e1D`, e não o índice do laço. Portanto `Handle(ColorArray2D)` não devolve uma view 2D array.
+  As regras de compatibilidade entre a variável de imagem SPIR-V e a view em
+  [Vulkan, operações de textura](https://docs.vulkan.org/spec/latest/chapters/textures.html#textures)
+  exigem dimensão e array compatíveis; o slot do vetor não torna a view tipada.
+  **Fecha quando:** o desenho inclui fallback compatível com dimensão/array **e** profundidade para os
+  pares novos, distingue `nullDescriptor` de imagem substituta e inclui validação do descritor/view real
+  nessa rota (inclusive `ColorArray2D` sem profundidade), com teste que detecte a seleção errada. Não basta
+  testar só a aceitação no `TexturePass` ou validar apenas o SPIR-V sem os recursos ligados.
+- **[D] S13b-D1:** retirar a conclusão “sem custo novo por draw” em S13.4/S13.5. O próprio rascunho mostra
+  um descritor e uma resolução por par (tipo, profundidade), além do crescimento dos draws aceitos.
+  Alternativa: manter a via atual como escolha localizada para destravar o Ocarina, com custo ainda não
+  medido, conferir a hipótese de descritores do FE e medir Ocarina andando com draws/quadro e nova âncora.
+  Não há medida que justifique bloquear por orçamento; tampouco há comparação medida com o interpretador.
+- **[D] S13b-D2:** ampliar a matriz de fallback para registros mistos e sampler. `make_sampled` só filtra
+  inteiros ou ausência de view; uma view colorida real da dimensão certa pode sobreviver para `is_depth`.
+  Além disso, `HandleFor` recebe a view original mesmo depois de trocá-la pelo substituto. Alternativa:
+  conferir o par efetivamente ligado (formato/recurso, aspecto, dimensão, comparação e filtragem),
+  incluindo registro excluído/vazio e TSC com comparação desligada. A especificação de texturas também
+  define resultado indefinido para Dref com `compareEnable == false`; trocar só o formato não demonstra
+  correção da amostragem. Testar a seleção real do fallback complementa os testes de tradutor propostos.
+- **Fora do diff:** S13b-B1 é preexistente no construtor da view nula, descoberto ao seguir o fallback do
+  desenho; bloqueia este desenho porque a nova aceitação de `ColorArray2D` depende dele e o expõe no caminho
+  em buffer. Não bloqueia por si só o diff S13. Outros consumidores do mesmo fallback devem ser registrados
+  pelo planejador; não foi feita auditoria geral deles.
+
+A extensão usa o tradutor e a ligação de recursos existentes, sem critério por jogo nem mecanismo paralelo,
+e serve à prioridade de recuperar imagem do Ocarina. Manter a alternativa dos forks como destino é razoável.
+A contagem dos limites agregados no Windows é necessária; o dump sem cbufs não prova que todos os 129 programas
+produzirão pipeline. O planejador fecha as deixas; só S13b-B1 exige delta de revisão.
+
+**Rodou:** só leitura do desenho, cache, ligação de descritores e fontes públicas Vulkan (`textures.adoc`,
+`formats.adoc`, `commonvalidity/draw_dispatch_common.adoc` do KhronosGroup/Vulkan-Docs, consultadas nesta data).
+**Não rodou:** nenhum teste, build, validação Vulkan ou jogo; desenho sem implementação e sem medida nova.

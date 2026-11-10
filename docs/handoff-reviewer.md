@@ -1,13 +1,13 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.31, sobre `e2992db` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit dos pareceres S13.6/S13.7, sobre `23c0c41` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: desenho 7.5-D2 · com planejador · volta: fechamento do passo 2 e decisão após medida do passo 1.
-- Próximo passo: fechar o passo 2 com decisão sobre D10/D11 · quem: planejador · pronto quando: fechamento registrado.
-- Depois, em ordem: lote Windows; demais itens conforme `handoff-planner.md`.
-- Bloqueio: nenhum no desenho: B4/B5/B6 fechados em 7.5.31; execução do passo 2 espera a medida do passo 1.
+- Em curso: S13 diff e S13b desenho · com planejador · volta: deltas de S13-B1 e S13b-B1.
+- Próximo passo: corrigir ordem dos Phi com viés no S13; incluir fallback realmente tipado no S13b.
+- Bloqueio: S13-B1 e S13b-B1; critérios e deixas em `native-shader-gaps.md` S13.6/S13.7.
 ## 2. Leia antes de agir
+- `native-shader-gaps.md` S13.6/S13.7: próximos ids S13-B2/D2 e S13b-B2/D3; não repetir a faixa `86f066f..cc91280`.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.5.25: delta B2/B3 aprovado; validação Windows conforme lote.
@@ -16,6 +16,7 @@ Atualizado: 2026-11-10 · `dev` no commit do parecer 7.5.31, sobre `e2992db` · 
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
+- Para planejador: S13-D1 e S13b-D1/D2; 7.5-D10/D11 continuam no fechamento do passo 2 (7.5.31).
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
 - Para usuário: 7.9 alcance escrito aprovado · `559a45b` · espera: rodada; parecer em `gpu-contract-inventory.md` 7.9.33.
 - Para usuário: 7.5 aprovado · `12089f7` · espera: rodada de `handoff-planner.md` 3; parecer em 7.5.25.
