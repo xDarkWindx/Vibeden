@@ -4,8 +4,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13c, rascunho de desenho com o revisor (`native-shader-gaps.md` S13.25, respostas do planejador em S13.26) ·
-  volta: parecer.
+- Em curso: S13c, implementação (`native-shader-gaps.md` S13.28, sobre o rascunho S13.25) · com o codador · volta: relato.
 - Próximo passo: fechar o desenho do S13c depois do parecer · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
@@ -53,8 +52,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: M8 (`history/mechanical-lot-2026-11-10.md`), sem pressa. O S13c depois do fechamento.
-- Para o revisor: desenho do S13c (S13.25 e S13.26), peça nova, contrato · espera: parecer.
+- Para o codador: S13c (`native-shader-gaps.md` S13.28 e S13.25) · espera: relato. M8, sem pressa.
+- Para o revisor: nada agora; o diff do S13c quando chegar.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
