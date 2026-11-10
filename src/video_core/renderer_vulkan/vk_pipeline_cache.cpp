@@ -527,8 +527,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
         .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
+        .support_null_descriptor = device.HasNullDescriptor(),
     };
     host_info.ApplyDescriptorLimitPolicy();
+    // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
+    LOG_INFO(Render_Vulkan, "[BufferTexture] handles {}, null descriptor {} (array and depth-compare forms {})",
+             host_info.support_buffer_texture_handles ? "supported" : "unsupported",
+             host_info.support_null_descriptor ? "present" : "absent",
+             host_info.support_null_descriptor ? "accepted" : "refused");
 
     if (device.GetMaxVertexInputAttributes() < Maxwell::NumVertexAttributes) {
         LOG_WARNING(Render_Vulkan, "maxVertexInputAttributes is too low: {} < {}",
