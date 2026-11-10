@@ -183,7 +183,9 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
 
 - **Entra agora só o que faz o Ocarina rodar:** as recusas da cena 3D (S13, barreira `0x942`, ISBERD;
   `ocarina-plan.md` O0.20) e o custo dos segmentos de oclusão (`gpu-contract-inventory.md` 7.5.26), porque a ~7 FPS o jogo
-  não está "rodando mais ou menos". Leitura do planejador; o usuário pode tirar o segundo daqui.
+  não está rodando. **Confirmado pelo usuário (2026-11-10): "rodar mais ou menos é ser jogável, mesmo que tenha algum
+  probleminha aqui ou ali".** O critério de saída desta fase é o Ocarina jogável na cena 3D; defeito pequeno de imagem
+  não segura a rodada de otimização.
 - **Fica para a rodada:** P1 a P5, o `other busy`, a espera de lock do FE, os dois `vkQueueSubmit` por fence, e qualquer
   ganho no FE. O saldo do FE (seção 2) continua valendo como teto enquanto isso.
 - **A rodada começa pelas medidas** (as partidas de comparação acima e P6), não por mudança de código.
