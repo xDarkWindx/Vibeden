@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check for docs/native-shader-gaps.md S1 (RED type) on the shared executor
+"""Mutation check for docs/history/native-shader-gaps-record.md S1 (RED type) on the shared executor
 (tools/common/header_mutants.py): only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2."""
 import os
 from pathlib import Path

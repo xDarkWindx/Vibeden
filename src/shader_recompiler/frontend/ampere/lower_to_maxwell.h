@@ -1437,7 +1437,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 red_type = insn.Bits(73, 3);
             const u32 red_operation = insn.Bits(87, 3);
             // S32 INC/DEC stay rejected: the Maxwell recompiler turns them into a plain load, without the atomic
-            // update (AtomOpNotApplicable; docs/native-shader-gaps.md S1.3/S2). U32 INC/DEC predate this check.
+            // update (AtomOpNotApplicable; S1.3 in docs/history/native-shader-gaps-record.md, S2 in
+            // docs/native-shader-gaps.md). U32 INC/DEC predate this check.
             const bool red_supported = red_type == 0 ||
                                        (red_type == 1 && red_operation != 3 && red_operation != 4) ||
                                        (red_type == 3 && red_operation == 0);

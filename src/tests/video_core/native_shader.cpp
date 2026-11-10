@@ -9454,7 +9454,7 @@ TEST_CASE("Native unsigned global maximum preserves full pointers and all regist
 
 // BEGIN pure-lowering: only LowerToMaxwell output words (tools/native-shader-harness extracts this region).
 // RED type field: Ampere bits 73-75 and Maxwell bits 20-22 share the numbering 0 U32, 1 S32, 3 F32 (S1 in
-// docs/native-shader-gaps.md; Mesa NAK sm70_encode.rs set_atom_type, kuterd nv_isa_solver SM89 RED).
+// docs/history/native-shader-gaps-record.md; Mesa NAK sm70_encode.rs set_atom_type, kuterd nv_isa_solver SM89 RED).
 namespace {
 constexpr u64 kMaxwellRed = 0xebf;
 std::vector<u64> LowerReduction(const Native& red) {

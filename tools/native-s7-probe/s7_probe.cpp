@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// S7 investigation probe (docs/native-shader-gaps.md S7.1). Runs a dumped native program (S7_BIN) through the real
-// lowering and frontend and executes the lowered Maxwell words with a 32-lane IR executor (one warp, tid 0..31).
+// S7 investigation probe (docs/history/native-shader-gaps-record.md S7.1). Runs a dumped native program (S7_BIN)
+// through the real lowering and frontend and executes the lowered Maxwell words with a 32-lane IR executor (one warp,
+// tid 0..31).
 // Cases: [s7run] the tail of c2f00 from native 0x2830 against an independent ldmatrix/mma/bias/ReLU reference
 // (S7_BIN must be the c2f00 dump; S7_MUT=norelu|swapb mutates the REFERENCE, to show the check is sensitive);
 // [s7gen] the tail from S7_FROM (hex byte offset), no reference, prints the stores of lane 0;

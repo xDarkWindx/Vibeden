@@ -198,11 +198,11 @@ u64 PrefixHash(const Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, size_t
     return Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), size);
 }
 
-// S4 (docs/native-shader-gaps.md): a rejected shader is translated once and then answered from `rejected_shaders`, so the
-// translation count must stay near the number of distinct rejected shaders. These counters, on the slow paths only (a
-// translation, or a memo entry dropped), say whether it does: "remembered" growing with time means the memo is being
-// dropped ("invalidated by a write" / "prefix changed") and the shader is translated again. Rate-limited like the
-// rejection logs: the first 32 events, then every 1024th.
+// S4 (docs/history/native-shader-gaps-record.md): a rejected shader is translated once and then answered from
+// `rejected_shaders`, so the translation count must stay near the number of distinct rejected shaders. These
+// counters, on the slow paths only (a translation, or a memo entry dropped), say whether it does: "remembered"
+// growing with time means the memo is being dropped ("invalidated by a write" / "prefix changed") and the shader is
+// translated again. Rate-limited like the rejection logs: the first 32 events, then every 1024th.
 void NoteRejectionEvent(const char* what, u64 address) {
     static std::atomic<u64> remembered{}, invalidated{}, changed{};
     std::atomic<u64>& counter = what[0] == 'r' ? remembered : what[0] == 'i' ? invalidated : changed;
