@@ -1960,6 +1960,13 @@ O usuário testou cerca de dez commits no FE e fechou o par: `c95aa82` limpo, `4
 fazia pelo nome da linha: a regressão do FE entra inteira nesse commit. O revisor tinha desviado para o custo do 7.5 (7.5.20),
 que é secundário (~1 FPS, não provado) e não deve disputar prioridade com este item.
 
+**Branch de teste `tempo-revert-79` (pedido do usuário, 2026-11-10; não é entrega):** `dev` `bcff4e5` mais quatro reversões, na
+ordem `4963cde`, `3d253c7`, `398ccca`, `4eb1959`. As três primeiras só saem porque `4eb1959` não reverte sozinho (conflito em
+`buffer_cache.h` e `storage_buffer_size.h`). E1-A e E1-B ficam. O cache de buffers volta ao de `c95aa82` mais a E1. Rodou:
+`msvc-check` contra o `dev` (7 verificados, 5 não verificados por Vulkan/glad, 0 achados) e `ir_suite.sh '[storage-ranges]'`
+(3 casos / 35 asserções). Não rodou: build do Windows e jogo. Efeito esperado: FE perto do pai; vídeo do Ocarina de novo com a
+metade preta (hipótese). O `tools/storage-cache-harness` some no branch e o `AGENTS.md` 6 ainda o cita lá.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
