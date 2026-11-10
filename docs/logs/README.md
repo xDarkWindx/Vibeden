@@ -33,7 +33,9 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
 | `2026-11-10-janelas-90c3bae/` | `dev` `90c3bae`, `Release` | FE na praça: `083807` `base` (sem chave) e `083643` `win0` (duas janelas do 7.9 em `0`). Ocarina até a cena 3D: `084219` `base` e `084023` `win0` | `gpu-contract-inventory.md` 7.9.30; `ocarina-plan.md` O0.20 |
+| `2026-11-10-pai-alcance-8dc7044/` | `dev` `8dc7044` e pai `c95aa82`, `Release` | FE na praça: `091218` `dev` sem chave, `091337` pai, `091731` `dev` com `EDEN_NATIVE_SSBO_MARK_EXTENT=0`. Ocarina andando pela cena 3D: `092024` | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 |
 | `2026-11-09-revert79-45dca14/` | `tempo-revert-79` `45dca14` (7.9 revertido, 7.5 e E1 presentes), `Release` | FE na praça, `233815` `base`: o braço "sem o 7.9" da tabela de custos | `gpu-contract-inventory.md` 7.9.18 |
 
 Do zip `vibeden-logs-20261110-084225` **ficaram de fora**, por serem repetição: as nove partidas do bisect de 2026-11-09
-(`8728875` a `4eb1959`, `gpu-contract-inventory.md` 7.9.17) e a segunda partida do `45dca14` (sem CSV).
+(`8728875` a `4eb1959`, `gpu-contract-inventory.md` 7.9.17) e a segunda partida do `45dca14` (sem CSV). Do zip
+`vibeden-logs-20261110-092030`: a primeira partida de cada braço alternado (`090920` e `091047`), repetidas pelas guardadas.

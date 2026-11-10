@@ -26,6 +26,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
 | O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; rodada de 2026-11-10 (`90c3bae`): duas partidas passam da carga sem queda e a linha da aproximação aparece (O0.20); FE com total zero; faltam `tests.exe "[native-interpolation]"` e o total no Bananza e no Pokopia | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
 | O6 | **Cena 3D lavada, quase branca** | — | `aberto`; primeira leitura em O0.20: ~1 em 7 draws recusado, a maior família é nova (handle de textura de tabela escolhido por seleção, S13); o dump dos programas está em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | O0.20; `native-shader-gaps.md` S13 |
+| O7 | **Cena 3D a ~7 FPS ao andar** | contrato (7.5) | `aberto`; a thread de trás satura, até 44% em `query prepare` (um pacote por draw) | O0.21; `gpu-contract-inventory.md` 7.5.26 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -756,6 +757,15 @@ com os objetos como silhuetas bege; interface certa.
      que escreve a cor final e os dispatches pulados antes dele;
   3. barreira `0x942` e ISBERD seguem como estão em S12.
 - **O que derrubaria a hipótese:** a S13 aceita, zero draws recusados por ela, e a cena igual.
+
+### O0.21 FPS da cena 3D: cai para ~7 ao andar (planejador, 2026-11-10; build `8dc7044`; partida `20261110-092024`)
+
+Relato do usuário: os ~30 FPS da cena parada "eram enganosos"; andando pelo cenário o jogo fica em ~7 FPS. Medido na
+partida citada: a thread de trás satura em ~19 mil draws/s (96% ocupada) e os draws por quadro sobem de ~650 para ~2.800.
+A análise está em `gpu-contract-inventory.md` 7.5.26: até 44% do tempo dela vai para `query prepare`, um pacote de
+segmentos de oclusão por draw. É custo do 7.5 (item 7.5-D2, agora de prioridade alta), não do binding nativo. Na mesma
+partida, 27% dos draws são recusados por falta de pipeline (O0.20), o que também muda quando a S13 entrar: mais draws
+desenhados sobre uma thread que já está no limite.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 

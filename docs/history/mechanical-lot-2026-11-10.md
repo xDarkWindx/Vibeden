@@ -149,6 +149,10 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 
 ## M5. Apagar as chaves de teto da E1-C (liberado em 2026-11-10; depois do 7.9.26 no `dev`)
 
+- **Acrescentado em 2026-11-10 (A/B feito em `gpu-contract-inventory.md` 7.9.34):** remover também a chave
+  `EDEN_NATIVE_SSBO_MARK_EXTENT`: a leitura em `ReadNativeStorageCaps`, o campo, o ramo de `PlanNativeStorageMark` que a
+  consulta, o nome em `kObservedNames`, o trecho da linha `[NativeStorage] windows`, a linha de `env-switches.md`, o perfil
+  `ext0` de `vibeden.local.example.psd1` e os casos e mutações que só existem por ela. A marca pela prova fica sempre ligada.
 - **Pedido:** remover `EDEN_NATIVE_SSBO_READ_CAP_MIB` e `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`: `CapNativeStorageSize`, os dois
   campos de teto de `NativeStorageCaps`, os contadores `native_ssbo_*_cap_cuts`, o trecho do relatório, os nomes em
   `kObservedNames`, a linha de `env-switches.md`, os casos e mutações que só existem por elas

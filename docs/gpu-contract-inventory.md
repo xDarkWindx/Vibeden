@@ -358,11 +358,11 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25 |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2 virou item de prioridade alta (7.5.26):** no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); falta a rodada do Windows. 7.9-B6 é preexistente e independente desta entrega; planejamento prioritário em 7.9.33 | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.33; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -1385,6 +1385,40 @@ fixados à mesma versão. Nenhuma mudança em dono, thread, lifetime, limites, `
 sem suspeita que justifique repetição); `gpu.sh`, mutações do shader, `cloud_compile.sh` e `query-publication-harness`
 pelos motivos já declarados em 7.5.24; build MSVC, jogo, triagem de valores e A/B dependem do Windows
 (`handoff-planner.md` 3). Esta aprovação não declara cumprida essa validação.
+
+#### 7.5.26 Ocarina: um pacote de segmentos por draw satura a thread de trás (planejador, 2026-11-10; build `8dc7044`; partida `20261110-092024`; zip `vibeden-logs-20261110-092030`)
+
+Relato do usuário: os ~30 FPS do Ocarina parado na cena 3D caem para ~7 ao andar. **Medido, uma partida** (os números da
+partida de 7.9.30, `20261110-084219`, são do mesmo tamanho no trecho parado: 29,5% em `query prepare`, 8.321 pacotes/s).
+
+| Momento | FPS | draws/s | `busy` da trás | `query prepare` | pacotes de reports | `PrepareCounter` | fences/s | submits/s | drenos de `macro memory` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 60 s, parado | ~21 | 15.534 | 83% | 26,6% | 8.426/s | 266 ms/s | 2.542 | 2.469 | 4.589/s |
+| 100 s | ~20 | 19.361 | 87% | 33,8% | 11.273/s | 338 ms/s | 2.953 | 3.126 | 6.024/s |
+| 124 s, andando | ~10 | 19.239 | 94% | 39,8% | 16.563/s | 397 ms/s | 2.641 | 4.258 | 7.926/s |
+| 148 s, andando | 6,8 | 19.411 | 96% | 44,4% | 19.149/s | 444 ms/s | 2.814 | 4.840 | 9.288/s |
+
+- **O que acontece (medido):** a thread de trás satura em ~19 mil draws/s. Ao andar, os draws por quadro sobem de ~650
+  para ~2.800 e o FPS cai na mesma proporção. O maior consumidor é o span `query prepare`: até 44% do tempo de parede,
+  ~23 µs por pacote, com **um pacote de segmentos por report e praticamente um report por draw** (19.149 pacotes/s para
+  14.153 draws gravados/s). No FE o mesmo contador dá 77 a 85 pacotes/s e ~1,5 ms/s (7.9.30).
+- **Em volta disso, na mesma partida:** ~2.800 fences/s e até 4.840 submits/s; `Drain` com 8 pacotes em voo 1.250/s e antes
+  de um report 1.128/s; a frente espera a trás em 9.288 drenos/s de `macro memory` (~410 ms/s). `other busy` 35% (métodos
+  do anel). E 5.257 draws/s recusados por falta de pipeline (27% dos draws; S13 e as outras recusas de `ocarina-plan.md`
+  O0.20).
+- **7.5-D2 muda de tamanho:** era uma deixa de custo de ~5% medida no FE (7.5.20). Num jogo que pede um report de
+  oclusão por draw, o desenho de 7.5.23 (o report sela o pacote) custa quase metade da thread que limita o jogo. **Passa
+  a item de prioridade alta**, classe contrato, com desenho e revisão antes do codador.
+- **O que não se sabe (hipóteses):** quanto dos 23 µs é o selo em si, o `Drain`, ou submits e fences que o pacote força;
+  se o jogo lê cada report antes do draw seguinte (então o custo tem piso) ou só no fim do quadro (então os pacotes podem
+  ser agrupados); quanto do FPS volta com esse custo zerado, já que `other busy` e os drenos da frente continuam.
+- **Sem braço de comparação limpo:** o pai `c95aa82` não chega à cena 3D do Ocarina (binding cortado). O braço que
+  isola os segmentos é um commit do `tempo` sem `f4f46c9`, e só vale depois de ler o caminho.
+- **Próximo passo (planejador, leitura, antes de qualquer desenho):** seguir um report de `ZPassPixelCount64` desde o
+  `WriteCounter` até o fence, em `query_cache.h`, `sample_segments.h` e `vk_query_cache.cpp`, e dizer por pacote o que é
+  selado, submetido e esperado. O rascunho sai dessa leitura.
+- **O que derrubaria:** o custo estar em outro lugar do span (por exemplo o lock) e não nos pacotes; o FPS ao andar não
+  mudar com `query prepare` reduzido.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
@@ -3511,6 +3545,42 @@ zero e 13 verificações de sintaxe sem achados. B6 é demonstração por leitur
 `buffer_cache.h` completo e backends não foram compilados; `gl_compute_pipeline.cpp` segue sem conferência de sintaxe
 por falta de `glad`. MSVC, `tests.exe`, logs reais e FE/Ocarina com A/B continuam no lote de `handoff-planner.md` 3.
 Próximos ids: 7.9-B7 e 7.9-D18.
+
+#### 7.9.34 Rodada do Windows: `dev` contra o pai e o alcance escrito provado (planejador, 2026-11-10; build `8dc7044`; zip `vibeden-logs-20261110-092030`)
+
+FE na praça, `Release`, `EDEN_BACK_THREAD_STATS=1`, método de `AGENTS.md` 7 (cinco relatórios depois do primeiro acima de
+40 mil draws/s; FPS das janelas de 5 s do mesmo trecho, sem a primeira, que pega o fim da carga). Partidas alternadas:
+`dev`, pai, `dev`, pai, e uma com `EDEN_NATIVE_SSBO_MARK_EXTENT=0`. Configuração conferida nas linhas do log.
+
+| Braço | draws/s | `busy` por draw | FPS por janela |
+| --- | --- | --- | --- |
+| `dev` `8dc7044`, sem chave (`090920`) | 73.681 | 11,11 µs | 19,8 · 19,1 · 19,6 |
+| pai `c95aa82` (`091047`) | 76.578 | 10,80 µs | 19,7 · 20,1 · 20,4 |
+| `dev`, sem chave (`091218`) | 72.908 | 11,20 µs | 19,8 · 18,7 · 19,3 |
+| pai (`091337`) | 75.862 | 10,90 µs | 19,7 · 20,0 · 20,2 |
+| `dev`, `ext0` (prova ignorada; `091731`) | 70.419 | 11,75 µs | 18,8 · 18,4 · 18,6 |
+
+- **`dev` contra o pai (medido, duas partidas alternadas por braço; as duas de cada braço diferem em menos de 1%):** o
+  `dev` custa **+2,8%** de tempo da trás por draw (11,15 contra 10,85 µs) e tem −3,8% de draws/s; em FPS, ~19,4 contra
+  ~20,0. Está dentro do orçamento de 5% por item e de 10% no total (`AGENTS.md` 4); a diferença junta o 7.5, o 7.9 e o
+  resto do lote. **A meta 1 do usuário está cumprida no `dev` sem chave.**
+- **Alcance escrito provado (medido, uma partida no braço `ext0`):** com a prova, o tempo da trás por draw cai **5,1%**
+  (11,15 contra 11,75 µs) e os draws/s sobem 4%. A marca de bindings escritos cai de ~32,7 para ~2,1 GiB/s e o que volta
+  ao jogo (`copied to guest`) de ~20 para ~6 MiB/s. Dos bindings escritos de compute, 3.919/s são marcados pela prova
+  (2,5 MiB/s no total: centenas de bytes cada) e 480/s pela janela, por falta de prova; zero sem resolução.
+- **Programas sem prova (linhas `[NativeStorage] no proven write extent`):** FE, 124 descritores provados e 43 não, em
+  23 programas: `GlobalWriteLeft` 23, `NotAffine` por `BitFieldUExtract` 13, `CompositeExtractU32x4` 3, `IMul32` 2,
+  `GetCbufU32` 2. Ocarina, 33 provados e 42 não, em 40 programas: `BitFieldUExtract` 28, `Phi` 6, `IMul32` 3,
+  `GlobalWriteLeft` 3, `SelectU32` 2. **A hipótese de 7.9.26 se confirmou no FE** (os dispatches quentes cabem no
+  subconjunto exato: 89% dos bindings escritos). O segundo passo, se valer a pena, começa por `BitFieldUExtract` (as
+  metades de 16 bits das multiplicações), que é o motivo dominante nos dois jogos.
+- **Não rodou:** segunda partida do `ext0`; Bananza e Pokopia; `tests.exe`; o Ocarina com `ext0` (o vídeo e o título
+  passaram sem chave, relato do usuário).
+- **Consequências:** o A/B contra o pai que 7.9.30 pedia antes do `main` está feito. A chave
+  `EDEN_NATIVE_SSBO_MARK_EXTENT` cumpriu o A/B e pode sair (entra no M5). A decisão do usuário sobre o padrão das janelas
+  (7.9.22) continua pendente; com a prova, a janela de marca só age nos bindings sem prova.
+- **O Ocarina desta rodada** (queda de FPS ao andar) está em 7.5.26: o custo é do 7.5, não do 7.9.
+- Logs em `docs/logs/2026-11-10-pai-alcance-8dc7044/`.
 
 ### Pendências de localização
 

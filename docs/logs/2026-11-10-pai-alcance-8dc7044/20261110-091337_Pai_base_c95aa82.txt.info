@@ -1,0 +1,15 @@
+﻿# Vibeden run: tree=Pai exe=vibeden-pai.exe profile=base
+# Tree:      Pai (E:\GitRepos\Vibeden-pai)
+# Commit:    c95aa82cd79d51d032f591659e8c25c741ed0b1d
+# Branch:    HEAD
+# Subject:   docs: 7.9.2 points to the StorageBufferSize tests at their post-S10.1 lines
+# Built:     2026-11-10 09:00:22
+# Deployed:  2026-11-10 09:00:24 as vibeden-pai.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [  15.461210] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process)
+# [  15.461221] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [  15.461229] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-10-09-13_semtitulo_04007EF01F8AE000_s1.csv -> 20261110-091337_Pai_base_c95aa82.txt.frametimes1.csv
+#
