@@ -2440,6 +2440,13 @@ os dois opcodes (`LocalInvocationId`, `WorkgroupId`). Que os programas quentes d
   sanitizers além dos que o `storage-cache-harness` já roda; nenhum teste de `SynchronizeStorageBinding` nem dos dois
   `BindHost*`, que só existem dentro dos gabaritos do cache: **a ligação entre a janela e as chamadas de marcar e
   sincronizar não tem teste na nuvem**, só a análise do `msvc-check`. Build MSVC, jogo e A/B: Windows.
+- **Limite achado na leitura depois da entrega (verificado em `PrepareGroupedStorage` e `BindMultiRangeStorage`):** nos
+  draws nativos os bindings de storage são agrupados (`grouped_storage`). Quando o grupo cabe numa faixa física só, cada
+  binding segue pelo caminho comum e a janela vale; quando o grupo atravessa mais de uma faixa física, o binding vai por
+  `BindMultiRangeStorage`, que sincroniza e marca cada segmento inteiro, **sem janela**. Um binding nativo é contíguo por
+  construção, mas dois ponteiros em faixas vizinhas no endereço da GPU podem formar um grupo de dois segmentos. O
+  relatório conta esses casos na linha `Native storage windows` (`9f770a6`); se o número não for zero no FE, o lado
+  lido não foi todo coberto e a janela precisa chegar a esse caminho.
 - **Lacunas locais decididas:** a janela vale também para a sincronização do binding escrito; um resto que estende ou
   toca a faixa já sincronizada no quadro é sincronizado inteiro de novo, e um disjunto substitui o registro (nunca pula
   byte; pode repetir uma varredura limpa).
