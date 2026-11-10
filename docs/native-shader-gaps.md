@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `desenho fechado`: S13.11 com a emenda S13.15 (o `ImageView` guarda o aspecto; responde à parada S13.13); sem prompt enviado | S13.11, S13.15; parada em S13.13 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `entregue`: `33d4fc5..abe8179`, relato S13.16; espera a revisão do diff e o Windows (Ocarina andando, FE) | S13.11, S13.15, S13.16; parada em S13.13 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1352,3 +1352,83 @@ S13.10 sugeriu em S13b-D3 ("aproveitar a informação da criação da view"), e 
   capacidade fica falsa lá e as formas novas não são aceitas).
 - **Pare se:** algum construtor não tiver o aspecto calculado no ponto em que cria a view (teria de recalcular); ou o
   campo novo mudar o tamanho de algo que é copiado em caminho quente de forma medível (dizer no relato).
+
+### S13.16 Relato: S13b, profundidade e `ColorArray2D` no caminho de textura em buffer (codador, 2026-11-10; `33d4fc5..abe8179`)
+
+Pedido: S13.11 com a emenda S13.15. Cinco commits de código, nesta ordem para que nenhum ponto do `git bisect` aceite as
+formas novas com a seleção de view antiga:
+
+- `3046a90`, **o `ImageView` guarda o aspecto:** membro `view_aspect_mask` e acessor `ViewAspectMask()`
+  (`vk_texture_cache.h`). O primeiro construtor o preenche com o `ImageViewAspectMask(info)` que já calculava; o que recebe
+  `slot_images` delega para ele; o de buffer e o da view nula ficam com zero. Nada do que os construtores criam muda. O
+  nome não é `aspect_mask` porque o parâmetro de `MakeView` tem esse nome (C4458). Tamanho: 4 bytes a mais por `ImageView`,
+  que mora num `SlotVector` e não é copiado por draw (só se move quando o vetor cresce). Não medi.
+- `135fd4f`, **seleção da view como função pura:** `video_core/texture_cache/buffer_texture_view.h`,
+  `SelectBufferTextureView`. Entradas: profundidade do descritor, registro vazio, "tem handle do tipo", "formato inteiro",
+  aspecto guardado (`ViewAspect`: nenhum, cor, profundidade, stencil, os dois) e "suporta comparação de profundidade".
+  Saída: usar a view, ou nulo com o motivo (registro vazio, inteiro, sem handle do tipo, aspecto que não é profundidade,
+  sem comparação). `make_sampled` (`pipeline_helper.h`) a chama com os valores reais: `desc.is_depth`, o id nulo, o
+  `Handle(desc.type)`, `IsPixelFormatInteger(image_view.format)`, `ViewAspectMask()` (convertido por `ToViewAspect`) e
+  `SupportsDepthComparison()`. O aviso de sempre ("sampling a null view") ganha a profundidade do descritor, o aspecto e o
+  motivo; o registro vazio continua sem aviso, como antes.
+- `dc6428c`, **tabela declarada no tradutor:** `BufferTexture::Support` em `buffer_texture.h`, usada por `MakeInst`.
+  Aceitos sempre: `SampleImplicitLod` e `SampleExplicitLod` de `Color2D` e `ColorCube` sem profundidade (o de antes). Só com
+  `support_null_descriptor`: os mesmos de `ColorArray2D` sem profundidade, e `SampleDrefImplicitLod` e
+  `SampleDrefExplicitLod` de `Color2D` com profundidade; sem a capacidade, a recusa diz "Buffer-backed texture <op> of type
+  <n>[ with depth] needs the null descriptor". O resto (Dref de array, Dref sem profundidade, amostra com profundidade sem
+  Dref, gather, fetch, gradiente, 3D, `ColorArrayCube`, cubo com Dref) continua com "operation or type". Campo novo
+  `HostTranslateInfo::support_null_descriptor`, falso por padrão.
+- `26f9478`, **capacidade no Vulkan:** `vk_pipeline_cache.cpp` preenche o campo com `device.HasNullDescriptor()` e loga
+  `[BufferTexture] handles supported|unsupported, null descriptor present|absent (array and depth-compare forms
+  accepted|refused)`. O OpenGL não monta o campo (fica falso).
+- `abe8179`, **sonda:** lista cada par (operação, tipo, profundidade) dos programas recusados com o veredito da própria
+  `Support`; capacidade ligada a menos que `NULL_DESCRIPTOR=0` (README atualizado).
+
+**Lacunas locais decididas.**
+- A função pura não recebe o tipo do descritor: "tem handle do tipo" já é a pergunta que o tipo faz, e nenhuma regra
+  de S13.11 ou S13.15 depende do tipo além disso.
+- Um descritor sem profundidade continua aceitando qualquer aspecto, como antes do S13b (inclusive profundidade e
+  stencil).
+- O motivo do nulo virou um enum, para o aviso dizer qual regra agiu.
+- A tabela do tradutor fica no `buffer_texture.h`, para o harness de mutação existente cobri-la.
+
+**Medido (eu, uma rodada cada).**
+- `ir_suite.sh '[buffer-texture-forms]'`: 14 casos / 601 (eram 11 / 457). Os três novos:
+  - os quatro pares novos, com e sem capacidade;
+  - um descritor por par (tipo, profundidade), mais o de antes sem capacidade;
+  - 13 formas fora da tabela, com e sem capacidade, inclusive a consulta de altura ("queries beyond width").
+- `'[buffer-texture-view]'` (novo): 1 caso / 493. São os casos nomeados de S13.11 e S13.15 e a matriz de 160 combinações
+  contra a regra escrita.
+- Com os vizinhos do S13.3: 20 / 1532.
+- O commit intermediário `135fd4f` passou sozinho: 12 / 950.
+- **Mutações:**
+  - `buffer_texture_mutants.py` derruba **43 de 43 por asserção**, com controle 0 de 14. São 5 novas: capacidade
+    ignorada, Dref de array aceito, array sem a capacidade, Dref sem conferir a profundidade, amostra com profundidade
+    aceita.
+  - `buffer_texture_view_mutants.py` (novo) derruba **9 de 9 por asserção**, com controle 0 de 1: registro vazio usado,
+    inteiro aceito, handle de outro tipo aceito, aspecto ignorado, cor, stencil e profundidade + stencil aceitos para
+    profundidade, suporte de comparação ignorado, regra de profundidade em descritor de cor.
+- **Sonda (868 programas do dump):**
+  - com a capacidade, 716 ok e 152 param no limite da tabela, artefato do dump sem cbuf (S13.1);
+  - **nenhuma recusa por operação** (eram 129);
+  - sem a capacidade, 54 + 25 + 50 = 129 recusas com "needs the null descriptor" e 23 no limite.
+- `msvc-check 33d4fc5`: 9 verificados, 0 achados. `--all-lines` em `vk_pipeline_cache.cpp` e `vk_graphics_pipeline.cpp`:
+  2 verificados, 0 achados.
+
+**Não compilou na nuvem.** O `msvc-check` analisou a sintaxe; nenhum deles foi compilado de verdade:
+- `vk_texture_cache.cpp`;
+- `vk_pipeline_cache.cpp`;
+- `pipeline_helper.h` e os seus includentes `vk_*`.
+
+**Só o Windows confirma (S13.11, "Medidas e validação").**
+- A linha `[BufferTexture] handles ..., null descriptor present` no log.
+- Ocarina andando:
+  - `Unresolved buffer-backed texture expression` em zero;
+  - `Buffer-backed texture operation or type`;
+  - `needs the null descriptor` em zero;
+  - `aggregate descriptor limits`;
+  - `sampling a null view`, agora com o motivo;
+  - `rejected (no pipeline ...)` por segundo;
+  - a imagem.
+- FE abrindo, com o mesmo número de descritores amostrados.
+- O custo (S13.11) fica para medir no Ocarina andando, com a âncora refeita.

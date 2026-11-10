@@ -1,13 +1,13 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit da parada S13.13 (último código: `3e6c734`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do relato S13.16 (último código: `abe8179`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. S13b parado antes de codar, no "Pare se" de S13.11: o aspecto da view efetiva não chega a `make_sampled` sem mudar o `ImageView` (relato `native-shader-gaps.md` S13.13); a decisão é do planejador. Delta de S13-B1 entregue (`3e6c734`, S13.12). Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Próximo passo: nenhum item em curso. S13b entregue (`33d4fc5..abe8179`, relato `native-shader-gaps.md` S13.16); espera a revisão do diff e o Windows. Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
 - Depois, em ordem: o que o planejador mandar.
-- Bloqueio: S13b espera decisão sobre guardar o aspecto no `ImageView` (S13.13).
+- Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
 
@@ -19,6 +19,7 @@ Atualizado: 2026-11-10 · `dev` no commit da parada S13.13 (último código: `3e
 
 - Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
   chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0` no FE; Ocarina (`gpu-contract-inventory.md` 7.9.31).
+- S13b (`33d4fc5..abe8179`): build; linha `[BufferTexture] ... null descriptor`; Ocarina andando e FE (`native-shader-gaps.md` S13.16).
 - 7.9.9-E1 (`26b96e3..4963cde`): build, `tests.exe` e o A/B de `gpu-contract-inventory.md` 7.9.11; o lote Windows está em
   `handoff-planner.md` 3.
 
@@ -34,7 +35,7 @@ Atualizado: 2026-11-10 · `dev` no commit da parada S13.13 (último código: `3e
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
 - Para o revisor (revisão agrupada do lote): M6, `62ce93b..90d5cbc`, relato `history/mechanical-lot-2026-11-10.md` M6.1.
 - Para o revisor (revisão agrupada do lote): M5, `af2932e..6793577`, relato `history/mechanical-lot-2026-11-10.md` M5.1.
-- Para o revisor: delta de S13-B1 (e S13-D1), `3e6c734`, relato `native-shader-gaps.md` S13.12 · espera: revisão do delta contra S13.8.
+- Para o revisor: S13b, `33d4fc5..abe8179`, relato `native-shader-gaps.md` S13.16 · espera: revisão do diff contra S13.11 e S13.15 (conferir que `make_sampled` passa os valores reais).
 - Para o revisor (revisão agrupada do lote): M7, `b951a00..ce99082`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
 - Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · complemento entregue em `314a7d3..99d241c`, relato 7.9.28 · espera: parecer do delta.
 
