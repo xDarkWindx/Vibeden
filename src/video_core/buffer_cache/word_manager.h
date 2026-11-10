@@ -119,6 +119,13 @@ struct WordManager {
         std::span<u64> state_words = Span(type);
         [[maybe_unused]] std::span<u64> untracked_words = Span(Type::Untracked);
         [[maybe_unused]] std::span<u64> cached_words = Span(Type::CachedCPU);
+        // These are the two types whose enable sets bits in the CPU or Untracked words (see cpu_hint).
+        if (enable && type == Type::CPU) {
+            cpu_hint = true;
+        }
+        if (enable && type == Type::CachedCPU) {
+            cpu_hint = true;
+        }
         std::vector<std::pair<VAddr, u64>> ranges;
         IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
             if (type == Type::CPU || type == Type::CachedCPU) {
@@ -153,6 +160,11 @@ struct WordManager {
     template <typename Func>
     void ForEachModifiedRange(Type type, bool clear, VAddr query_cpu_range, s64 size, Func&& func) {
         //static_assert(type != Type::Untracked);
+        // A binding can span hundreds of MiB that nobody wrote: with no CPU and no Untracked bit in the whole manager
+        // the body below changes no word, emits no range and calls no tracker, so the answer is the same without the walk.
+        if (clear && type == Type::CPU && !cpu_hint) {
+            return;
+        }
         std::span<u64> state_words = Span(type);
         std::span<u64> untracked_words = Span(Type::Untracked);
         std::span<u64> cached_words = Span(Type::CachedCPU);
@@ -200,6 +212,16 @@ struct WordManager {
         if (!ranges.empty()) {
             ApplyCollectedRanges(ranges, 1);
         }
+        if (clear && type == Type::CPU) {
+            // The only place the hint is lowered. Every word of the manager, not only the queried ones: the hint
+            // speaks for the whole manager.
+            u64 any = 0;
+            for (size_t index = 0; index < num_words; ++index) {
+                any |= state_words[index];
+                any |= untracked_words[index];
+            }
+            cpu_hint = any != 0;
+        }
     }
 
     /// @brief Returns true when a region has been modified
@@ -244,6 +266,7 @@ struct WordManager {
     }
 
     void FlushCachedWrites() noexcept {
+        cpu_hint = true; // the cached bits move into the CPU and Untracked words below
         auto const cached_words = Span(Type::CachedCPU);
         auto const untracked_words = Span(Type::Untracked);
         auto const cpu_words = Span(Type::CPU);
@@ -322,6 +345,11 @@ struct WordManager {
     std::array<u64, size_t(Type::Max) * num_words> heap = {};
     DeviceTracker* tracker = nullptr;
     VAddr cpu_addr = 0;
+    /// False only when every CPU word and every Untracked word of this manager is zero; true promises nothing.
+    /// Raised wherever a bit of those words can be set (ChangeRegionState enabling CPU or CachedCPU,
+    /// FlushCachedWrites), lowered only at the end of ForEachModifiedRange(CPU, clear), which is also its only reader.
+    /// Same synchronisation as the words. docs/gpu-contract-inventory.md, 7.9.11 (E1-A).
+    bool cpu_hint = true;
 };
 
 } // namespace VideoCommon

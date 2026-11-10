@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include "common/container/unordered_map.h"
 #include <tuple>
@@ -616,6 +619,101 @@ TEST_CASE("MemoryTracker: tracker updates are one batch of coalesced ranges", "[
     REQUIRE(calls[calls_before + 1] == std::tuple<DAddr, u64, int>{c + PAGE * 3, PAGE, -1});
     REQUIRE(calls[calls_before + 2] == std::tuple<DAddr, u64, int>{c + PAGE * 5, PAGE * 59, -1});
     REQUIRE(rasterizer.Count() == 0);
+}
+
+// E1-A (docs/gpu-contract-inventory.md, 7.9.11): WordManager::cpu_hint lets ForEachModifiedRange(CPU, clear) leave at
+// once when the manager has no CPU and no Untracked bit. The answer has to be the one of the walk: two managers get the
+// same random operations, and the reference has the hint raised by hand before every call, which is the path before the
+// hint existed. Everything observable is compared after every operation.
+TEST_CASE("MemoryTracker: the CPU hint of a manager changes no answer", "[video_core]") {
+    using Manager = VideoCommon::WordManager<RasterizerInterface, HIGH_PAGE_SIZE / WORD, HIGH_PAGE_SIZE>;
+    using VideoCommon::Type;
+    // The types memory_tracker_base.h passes; Untracked is never a caller's type.
+    static constexpr std::array change_types{Type::CPU, Type::GPU, Type::CachedCPU, Type::Preflushable};
+    static constexpr std::array walk_types{Type::CPU, Type::GPU, Type::CachedCPU};
+    static constexpr std::array query_types{Type::CPU, Type::GPU, Type::Preflushable};
+    size_t early_exits = 0;
+    size_t emitted_ranges = 0;
+    for (const u32 seed : {1u, 2u, 3u, 5u, 8u, 13u, 21u, 34u}) {
+        std::mt19937 rng{seed};
+        const auto pick = [&rng](u64 bound) { return static_cast<u64>(rng() % bound); };
+        RasterizerInterface under_tracker;
+        RasterizerInterface reference_tracker;
+        Manager under{c, under_tracker};
+        Manager reference{c, reference_tracker};
+        size_t compared_calls = 0;
+        // An offset from the start of the manager (it can be negative) and a size: inside, on the edges, past the end.
+        const auto range = [&]() -> std::pair<s64, u64> {
+            switch (pick(8)) {
+            case 0:
+            case 1:
+                return {0, HIGH_PAGE_SIZE}; // the whole manager, the only way to reach "nothing dirty"
+            case 2:
+                return {static_cast<s64>(pick(HIGH_PAGE_SIZE)), 1 + pick(3 * PAGE)};
+            case 3:
+                return {static_cast<s64>(pick(HIGH_PAGE_SIZE / PAGE) * PAGE), (1 + pick(130)) * PAGE};
+            case 4:
+                return {-static_cast<s64>(pick(2 * WORD)), 1 + pick(4 * WORD)}; // starts before the manager
+            case 5:
+                return {static_cast<s64>(HIGH_PAGE_SIZE - pick(2 * WORD)), 1 + pick(4 * WORD)}; // crosses the end
+            case 6:
+                return {static_cast<s64>(HIGH_PAGE_SIZE + pick(WORD)), 1 + pick(WORD)}; // past the end
+            default:
+                return {static_cast<s64>(pick(HIGH_PAGE_SIZE / WORD) * WORD), (1 + pick(16)) * WORD};
+            }
+        };
+        for (int step = 0; step < 3000; ++step) {
+            const auto [offset, size] = range();
+            const VAddr addr = c + static_cast<u64>(offset);
+            const u64 query_offset = static_cast<u64>((std::max<s64>)(offset, 0));
+            const u64 op = pick(10);
+            INFO("seed " << seed << " step " << step << " op " << op << " offset " << offset << " size " << size);
+            reference.cpu_hint = true; // forces the walk
+            if (op < 3) {
+                const Type type = change_types[pick(change_types.size())];
+                const bool enable = pick(2) == 0;
+                under.ChangeRegionState(type, enable, addr, size);
+                reference.cpu_hint = true;
+                reference.ChangeRegionState(type, enable, addr, size);
+            } else if (op < 7) {
+                const Type type = walk_types[pick(walk_types.size())];
+                const bool clear = pick(4) != 0;
+                if (type == Type::CPU && clear && !under.cpu_hint) {
+                    ++early_exits;
+                }
+                std::vector<Range> under_ranges;
+                std::vector<Range> reference_ranges;
+                under.ForEachModifiedRange(type, clear, addr, static_cast<s64>(size),
+                                           [&](u64 a, u64 s) { under_ranges.emplace_back(a, s); });
+                reference.ForEachModifiedRange(type, clear, addr, static_cast<s64>(size),
+                                               [&](u64 a, u64 s) { reference_ranges.emplace_back(a, s); });
+                REQUIRE(under_ranges == reference_ranges);
+                emitted_ranges += reference_ranges.size();
+            } else if (op == 7) {
+                under.FlushCachedWrites();
+                reference.FlushCachedWrites();
+            } else if (op == 8) {
+                const Type type = query_types[pick(query_types.size())];
+                REQUIRE(under.IsRegionModified(type, query_offset, size) ==
+                        reference.IsRegionModified(type, query_offset, size));
+            } else {
+                const Type type = pick(2) == 0 ? Type::CPU : Type::GPU;
+                REQUIRE(under.ModifiedRegion(type, query_offset, size) ==
+                        reference.ModifiedRegion(type, query_offset, size));
+            }
+            REQUIRE(under.heap == reference.heap);
+            const auto& under_calls = under_tracker.UpdateCallsList();
+            const auto& reference_calls = reference_tracker.UpdateCallsList();
+            REQUIRE(under_calls.size() == reference_calls.size());
+            for (; compared_calls < under_calls.size(); ++compared_calls) {
+                REQUIRE(under_calls[compared_calls] == reference_calls[compared_calls]);
+            }
+            REQUIRE(under_tracker.BatchCalls() == reference_tracker.BatchCalls());
+        }
+    }
+    // Without these the sequences would prove nothing: the exit was taken, and ranges were really emitted.
+    REQUIRE(early_exits > 100);
+    REQUIRE(emitted_ranges > 1000);
 }
 
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {

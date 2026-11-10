@@ -25,6 +25,17 @@ MUTATIONS = {
     "no-coalesce": ("if (cur_addr + cur_size == ranges[i].first) {", "if (false) {"),
     # The collected ranges never reach the tracker.
     "drop-batch": ("        tracker->UpdatePagesCachedBatch(coalesced, delta);", "        (void)coalesced;"),
+    # E1-A (docs/gpu-contract-inventory.md, 7.9.11), the hint of a manager with nothing dirty. "Exit without looking at
+    # clear" is not here: it is an equivalent mutant (with no CPU bit there is no range to emit).
+    "hint-not-raised-cpu": ("if (enable && type == Type::CPU) {", "if (false) {"),
+    "hint-not-raised-cached": ("if (enable && type == Type::CachedCPU) {", "if (false) {"),
+    "hint-not-raised-flush": ("        cpu_hint = true; // the cached bits move", "        // the cached bits move"),
+    "hint-lowered-without-untracked": ("                any |= untracked_words[index];", ""),
+    "hint-lowered-on-queried-words": (
+        "for (size_t index = 0; index < num_words; ++index) {",
+        "for (size_t index = (std::min)(GetWordPage(offset).first, num_words); "
+        "index < (std::min)(GetWordPage(offset + size_t(size) + BYTES_PER_WORD - 1).first, num_words); ++index) {"),
+    "exit-ignores-type": ("if (clear && type == Type::CPU && !cpu_hint) {", "if (clear && !cpu_hint) {"),
 }
 
 if __name__ == "__main__":
