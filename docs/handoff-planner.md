@@ -50,8 +50,8 @@ item sai daqui no mesmo commit.
 - Para o revisor: diff do O5 (`a5980c2..09ad43f`, desenho O0.19.2) · espera: parecer.
 - Para o revisor: diff do delta do 7.5 (`70fb303..12089f7`, desenho 7.5.23; três desvios declarados em 7.5.24) · espera: parecer.
 - Para o revisor: 7.9, desenho e diff juntos (`861b580..8b57186`; 7.9.18 a 7.9.20) · espera: parecer; a peça nunca foi revista.
-- Para o revisor: mecânicas e docs desde `3b008ef` (as duas chaves em `kObservedNames` de 2026-11-09, `2a836bf`, as
-  reorganizações de docs, `12089f7`) · espera: parecer no mesmo lote.
+- Para o codador (agentes de menor custo, um por item; o usuário leva o prompt): M1 a M4 de `history/mechanical-lot-2026-11-10.md` · espera: relato por item; M5 só depois da rodada.
+- Para o revisor: mecânicas e docs desde `3b008ef` (chaves em `kObservedNames`, `2a836bf`, reorganizações de docs, `12089f7`) · espera: parecer no mesmo lote.
 
 ## 5. Decisões vigentes
 

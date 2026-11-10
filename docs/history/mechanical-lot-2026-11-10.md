@@ -1,0 +1,89 @@
+# Lote mecânico de 2026-11-10 (pedidos para agentes de menor custo)
+
+Decisão do usuário (2026-11-10): trabalho mecânico vai para agentes mais baratos; ele leva o prompt. Cada item abaixo é um
+pedido fechado, independente dos outros, um commit cada. Quem executa é **codador** (`AGENTS.md` 2): lê o `AGENTS.md` inteiro,
+faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Estados dos itens: quadro abaixo
+(`handoff-template.md` 2).
+
+| # | Item | Classe | Estado |
+| --- | --- | --- | --- |
+| M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `desenho fechado` |
+| M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `desenho fechado` |
+| M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `desenho fechado` |
+| M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
+| M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
+
+Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
+`sh tools/msvc-check/run.sh <commit do prompt>` com 0 achados quando o item toca `src/`; relato curto numa subseção
+`### M<n>.1 Relato` neste arquivo, logo depois do pedido, com a linha do quadro em `entregue` e uma linha em
+`history/validation-log.md`; `git fetch origin dev && git rebase origin/dev` antes do push no `dev`.
+
+## M1. Citações de doc em comentários de código
+
+- **Problema (verificado em `8b57186`):** três lugares citam seções de `docs/native-shader-gaps.md` que foram para
+  `docs/history/native-shader-gaps-record.md` com o mesmo rótulo: `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h`
+  ("docs/native-shader-gaps.md S1.3/S2"), `tools/native-shader-harness/mutants.py` ("docs/native-shader-gaps.md S1") e
+  `tools/native-s7-probe/s7_probe.cpp` ("docs/native-shader-gaps.md S7.1").
+- **Pedido:** para cada rótulo citado, conferir em qual dos dois arquivos a seção está hoje e corrigir só o caminho no
+  comentário. Depois, `grep -rn 'docs/[a-z0-9-]*\.md' src tools` e conferir cada citação de seção contra o doc: listar no
+  relato as que apontam para seção que não existe mais no arquivo citado, e corrigir as que tiverem destino certo no
+  registro correspondente (`docs/history/*-record.md`). Citação duvidosa fica como está e vai para o relato.
+- **Não muda:** nenhuma linha de código, só texto de comentário e docstring.
+- **Verificação:** `git diff --stat` só com linhas de comentário; `msvc-check` sobre o diff.
+- **Pare se:** uma citação pedir mover ou renumerar seção de doc (isso é do planejador).
+
+## M2. `tools/qmd-harness`: `run.sh` e README
+
+- **Problema (verificado):** o harness só tem `mutants.py` e `mutants.sh`; `AGENTS.md` 6 e `tools/README.md` o registram
+  como "só mutações". Os casos são os de `src/tests/video_core/native_semaphore.cpp` sobre `src/video_core/native_qmd.h`,
+  que é cabeçalho puro (`mutants.py`, docstring).
+- **Pedido:** `tools/qmd-harness/run.sh` que compila e roda esses casos em `-O2` e em ASan+UBSan, ordem declarada e
+  sementes 11 e 12, no molde de `tools/query-segments-harness/run.sh`, e imprime a contagem de casos; `README.md` de até 15
+  linhas (o que cobre, como rodar, dependências, o que não cobre). Atualizar a linha do harness em `AGENTS.md` 6 e em
+  `tools/README.md`.
+- **Atenção:** em 2026-11-08 um caso de `native_semaphore.cpp` falhava (`test-suite-health.md`, quadro do topo, G3); o
+  conserto veio em T1.4 e T1.5 do mesmo doc. Se algum caso falhar no `dev` sem mudança, o `run.sh` roda os outros, diz
+  qual falhou e sai com código diferente de zero: não esconder, não marcar `[!shouldfail]`, relatar.
+- **Verificação:** rodar o `run.sh` e o `mutants.sh` e pôr as contagens no relato.
+- **Pare se:** os casos não compilarem sozinhos (dependência além de Catch2 e do cabeçalho).
+
+## M3. Linha de log antes de lançar por chave de ambiente inválida
+
+- **Problema (verificado; deixa 7.9-D5 de `gpu-contract-inventory.md` 7.9.13):** valor inválido de
+  `EDEN_NATIVE_SSBO_READ_CAP_MIB`, `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`, `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB` ou
+  `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB` lança `std::invalid_argument` no construtor de `BufferCache` (`buffer_cache.h`, pela
+  chamada a `ReadNativeStorageCaps`), e o de `EDEN_QUERY_SEGMENT_VALUES` no construtor de `SamplesStreamer`
+  (`vk_query_cache.cpp`). Ninguém pega a exceção: o processo cai sem linha no log (`AGENTS.md` 5.1).
+- **Pedido:** nos dois construtores, pegar a `std::invalid_argument`, emitir `LOG_CRITICAL` com o texto da exceção (que já
+  nomeia a chave) e relançar. Nada mais: as funções puras de `storage_buffer_size.h` não ganham log (os harnesses as
+  compilam sem o logger).
+- **Não muda:** o que cada chave aceita; o processo continua caindo com valor inválido.
+- **Verificação:** `sh tools/storage-cache-harness/run.sh` (compila pedaços de `buffer_cache.h`; precisa de
+  `FMT_INCLUDE` apontando para o fmt do `ir_suite.sh`); `msvc-check` com
+  `--all-lines -- src/video_core/renderer_vulkan/vk_buffer_cache.cpp src/video_core/renderer_vulkan/vk_query_cache.cpp`.
+  Só o Windows confirma a linha no log.
+- **Pare se:** o construtor de `BufferCache` for extraído pelo `storage-cache-harness` e a mudança pedir mexer nos fakes.
+
+## M4. Âncora `gather-half-order-swapped`
+
+- **Problema (verificado):** a mutação `gather-half-order-swapped` de `tools/native-shader-harness/s10_families_mutants.py`
+  procura `pack(dest, 250, count > 1 ? 251U : 255U);`, texto que não existe mais em
+  `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h`. O runner completo do S10 falha fechado nela
+  (`native-shader-gaps.md` S10.6 e o parecer seguinte; item S10-D).
+- **Pedido:** achar no cabeçalho atual a linha que hoje faz o mesmo empacotamento das duas metades do gather, reescrever a
+  âncora e a troca para a mesma mutação (ordem das metades invertida), e rodar o runner completo. Classe localizada porque
+  mexe em ferramenta de evidência: a mutação tem de casar **uma** vez e cair por **asserção**.
+- **Se nenhum caso a derrubar:** não ajustar teste nem afrouxar a mutação. Relatar "sobrevive", com o caso que deveria
+  pegá-la; isso vira pedido novo.
+- **Verificação:** o runner completo do S10 com a contagem de mutações por família e o controle 0, no relato.
+- **Pare se:** o empacotamento não existir mais em forma nenhuma (a família mudou de mecanismo).
+
+## M5. Apagar as chaves de teto da E1-C (**só depois da rodada do Windows das janelas**)
+
+- **Pedido:** remover `EDEN_NATIVE_SSBO_READ_CAP_MIB` e `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`: `CapNativeStorageSize`, os dois
+  campos de teto de `NativeStorageCaps`, os contadores `native_ssbo_*_cap_cuts`, o trecho do relatório, os nomes em
+  `kObservedNames`, a linha de `env-switches.md`, os casos e mutações que só existem por elas
+  (`native_shader.cpp`, `storage_caps_mutants.py`, `tools/storage-cache-harness`). As chaves de **janela** ficam.
+- **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage_caps_mutants.py`, `storage-cache-harness` (`run.sh` e
+  `mutants.py`), `policy-harness/run.sh`, `msvc-check` com as unidades do Vulkan.
+- **Pare se:** o planejador ainda não tiver marcado este item como liberado no quadro acima.
