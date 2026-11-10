@@ -4,10 +4,10 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina com imagem certa e sintomas novos (`ocarina-plan.md` O0.22): ~2 minutos em preto, ~14 GB, 0 a 1 FPS.
-  Candidata, por leitura: o bind da tabela de texturas por draw (`native-shader-gaps.md` S13.21, S13.22, item S13c).
-- Próximo passo: analisar o log do Ocarina com S13b (perfil `base`) · quem: planejador, com o zip do usuário · pronto
-  quando: S13c confirmado ou derrubado pelas linhas que S13.21 lista.
+- Em curso: S13c (`native-shader-gaps.md` S13.23): no Ocarina a tabela de texturas em buffer tem 180 mil registros e é ligada
+  inteira por draw (0,3 FPS, 15 GB). Rascunho do conserto (handle resolvido por draw quando o índice é uniforme) com o
+  codador, junto com a leitura do Fritchii · volta: rascunho, que vai ao revisor antes de codar.
+- Próximo passo: fechar o desenho do S13c depois do parecer · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -54,8 +54,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: leitura do Fritchii, sem código (`native-shader-gaps.md` S13.22); M8 (`history/mechanical-lot-2026-11-10.md`),
-  sem pressa · espera: seção de leitura e relato.
+- Para o codador: S13c, leitura do Fritchii e rascunho de desenho, sem código (`native-shader-gaps.md` S13.22 e S13.23);
+  M8, sem pressa · espera: seção de rascunho.
 - Para o revisor: nada em aberto.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 

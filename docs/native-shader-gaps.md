@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | custo por draw e memória do bind da tabela de texturas em buffer (S13b-D5): candidata aos minutos em preto, ao 1 FPS e aos ~9 GB do Ocarina | `aberto`; **alta**; espera o primeiro log com S13b; leitura do Fritchii pedida em S13.22 | S13.21, S13.22; `ocarina-plan.md` O0.22 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `aberto`; **alta**; **confirmado** em S13.23 (0,3 FPS, 7 ms por draw, 15 GB); direção: handle resolvido por draw quando o índice é uniforme; rascunho pedido ao codador | S13.21, S13.22, S13.23; `ocarina-plan.md` O0.22 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1608,3 +1608,51 @@ coerente com isso e afasta a compilação e o passo 2. **Grau: hipótese; o prim
   junto com o que sair de S13c, porque mexe no mesmo limite.
 - **O que derrubaria a hipótese:** o log mostrar `set` por segundo baixo e os spans de tabela pequenos durante o preto e
   na cena; aí os 2 minutos e o FPS estão noutro lugar e a memória também.
+
+### S13.23 S13c confirmado: a tabela do Ocarina tem 180 mil registros e é ligada inteira a cada draw (planejador, 2026-11-10; build `fe5aea3`; partida `20261110-182916`; zip `vibeden-logs-20261110-183408`; perfil de CPU do usuário)
+
+**Medido, uma partida, perfil `base`** (log em `docs/logs/2026-11-10-ocarina-s13b-fe5aea3/`), mais um perfil de CPU do
+Visual Studio tirado pelo usuário na mesma cena. A hipótese de S13.21 (S13b-D5) está confirmada e é maior do que parecia.
+
+| O que o log mostra, na cena 3D | Valor |
+| --- | --- |
+| FPS, de 70 s a 264 s do log | 0,0 a 0,3 (um pico de 0,8) |
+| draws por segundo | 139 |
+| tempo da thread de trás por draw | **7.145 µs** (no FE, 11 µs) |
+| spans, % do tempo | `handles` 63,7%; `push images` 23,6%; `buffers` 5,4% |
+| tabela compacta | **180.225 elementos**, refeita 99 vezes por segundo, "100% changed" |
+| entradas de descritor reservadas por draw | **540.702** (três descritores × 180.225), ~3 MB atribuídos por draw |
+| `Payload overflow` da fila de descritores | 2.422 linhas (a fila de 2 milhões de entradas enche a cada três draws) |
+| recusas | zero `Unresolved`, zero `operation or type`, zero `needs the null descriptor`; `null descriptor present` |
+
+- **O perfil de CPU concorda (usuário, Visual Studio):** a thread de trás inteira (24,4% do processo) está em
+  `GraphicsPipeline::ConfigureImpl`: a lambda que decodifica a tabela (16,8%), `PushImageDescriptors` (6,2%),
+  `CompactTextureTable::Build` (3,0%), mais `memcpy` e `memset`.
+- **Tempos do usuário:** música aos 2:23, primeiros quadros visíveis aos 2:46; memória de 5 para **15 GB**, onde
+  estabiliza. Logo é custo fixo e não vazamento: cada par (pipeline, descritor) guarda a sua cópia de uma tabela de
+  17 MB com os handles e as entradas (S13.21, item 4).
+- **Causa (verificado no log e em `texture_pass.cpp`, `MakeInst`):** o número de elementos do descritor é
+  `tamanho ÷ passo` do buffer que o programa indexa. No FE isso é uma lista de luzes de ~2,4 mil entradas. No Ocarina é
+  um buffer de **17,3 MB de registros de 96 bytes** (materiais ou instâncias), do qual cada draw usa **um** registro. O
+  caminho de tabela liga os 180 mil.
+- **O que isso derruba:** "ligar a tabela inteira" como modelo geral do S13b. Serve quando a tabela é pequena e o índice
+  varia por pixel (FE); não serve quando a tabela é o buffer de materiais do jogo.
+- **O que o S13 já provou e resolve isto:** nas formas B e B2 (111 e 86 programas de 152) o índice depende **só de
+  constantes e de palavras de cbuf** (a prova de uniformidade, S13.3). Então ele é o mesmo para o draw inteiro e pode ser
+  **calculado na CPU a cada draw**: lê-se um registro, liga-se **uma** textura. É o que os forks fazem (programas de
+  handle avaliados por draw, S13.1), e explica os 43 FPS com 4,9 GB do Fritchii.
+- **Direção (não é desenho fechado):** quando o endereço do handle é uniforme no draw (a mesma prova da forma B), o
+  descritor tem **um** elemento e o handle é resolvido por draw: avaliar o índice com as palavras de cbuf do draw, ler o
+  campo do registro na memória do jogo (pelo cache de buffers, se a GPU o escreveu) e ligar a textura, como um handle de
+  cbuf comum. A tabela inteira fica só para índice não uniforme, **com um teto de elementos** acima do qual o programa é
+  recusado e contado (hoje o único limite é o do dispositivo; cobre também S13b-D6). A forma A (54 programas) precisa
+  ser lida: se o índice dela não for uniforme, cai no teto.
+- **Estado do `dev` enquanto isso:** o Ocarina tem imagem certa e 0,3 FPS; antes do S13b tinha cena branca e 7 a 30
+  FPS. Nenhum dos dois é jogável; não reverto o S13b, porque o conserto é em cima dele.
+- **Pedido (codador; rascunho de desenho com leitura de código, `AGENTS.md` 2):** juntar a leitura do Fritchii de S13.22
+  com um rascunho do mecanismo acima: onde a expressão do índice é guardada (o que o `Info` leva), quem a avalia por draw
+  e com que leitura de cbuf, como o registro é lido (incluindo memória escrita pela GPU), o que muda no descritor e no
+  SPIR-V (elemento único), o teto da tabela inteira e o que acontece com a forma A; testes e a medida esperada na sonda
+  (quantos dos 152 programas passam a ter descritor de um elemento). Com revisão antes de codar.
+- **O que derrubaria:** o índice das formas B e B2 mudar dentro do draw (a prova de uniformidade estaria errada); ou o
+  registro lido na CPU divergir do que a GPU vê (buffer escrito por compute no mesmo quadro sem download).

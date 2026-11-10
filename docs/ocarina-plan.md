@@ -26,7 +26,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
 | O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; rodada de 2026-11-10 (`90c3bae`): duas partidas passam da carga sem queda e a linha da aproximação aparece (O0.20); FE com total zero; faltam `tests.exe "[native-interpolation]"` e o total no Bananza e no Pokopia | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
 | O6 | **Cena 3D lavada, quase branca** | — | `aberto`; primeira leitura em O0.20: ~1 em 7 draws recusado, a maior família é nova (handle de textura de tabela escolhido por seleção, S13); o dump dos programas está em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | O0.20; `native-shader-gaps.md` S13 |
-| O8 | **Carga de ~3 minutos em preto, 14 GB de memória e 1 FPS** na primeira partida com S13 e S13b | — | `aberto`; relato do usuário em O0.22, sem log | O0.22 |
+| O8 | **Carga de ~2 a 3 minutos em preto, 15 GB de memória e 0,3 FPS** com S13 e S13b | localizada, com desenho | `aberto`; causa medida (S13c: a tabela de 180 mil registros ligada inteira por draw); conserto em desenho | O0.22; `native-shader-gaps.md` S13.23 |
 | O7 | **Cena 3D a ~7 FPS ao andar** | contrato (7.5) | `aberto`; a thread de trás satura, até 44% em `query prepare` (um pacote por draw) | O0.21; `gpu-contract-inventory.md` 7.5.26 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
@@ -796,6 +796,9 @@ Relato do usuário, uma partida, sem o zip de logs. O build `23ae305` tem o S13,
   da primeira partida, perde força:** a espera se repete com o cache já gravado e a GPU está ociosa. As correções do
   passo 2 não mudaram nem a espera nem a memória, o que afasta também o passo 2 como causa dos dois. Sobra o que entrou
   com o S13 e o S13b (tabelas de descritores e decodificação por par) ou algo anterior no caminho do Ocarina; só o log diz.
+- **Analisado em `native-shader-gaps.md` S13.23 (log de `fe5aea3` e perfil de CPU):** os três sintomas têm a mesma causa. A
+  tabela de texturas em buffer do Ocarina tem 180 mil registros e o S13b a liga inteira a cada draw: 7 ms por draw,
+  0,3 FPS, e 15 GB de cópias por pipeline (estabiliza: não é vazamento). O que segue abaixo ficou respondido.
 - **O que falta para analisar:** o zip de `logs -Pack` dessa partida; uma segunda partida igual, para ver se os 3
   minutos se repetem com o cache de pipelines já em disco; o FPS depois de um minuto na cena; a memória do processo ao
   longo da partida (sobe sem parar, ou estabiliza).
