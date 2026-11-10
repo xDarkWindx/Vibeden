@@ -56,6 +56,9 @@
         # values, the cmd list diagnostic) is not an arm and gets no profile here: add it locally.
         # Native storage windows off: the exact 7.9.2 behavior, the other arm of the windows A/B (inventory 7.9.20).
         win0     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NATIVE_SSBO_MARK_WINDOW_MIB = '0'; EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB = '0' }
+        # Proven write extent ignored: the mark of a written native compute binding goes back to the window, the other
+        # arm of the write-extent A/B (inventory 7.9.26 and 7.9.31). The key is deleted after that A/B.
+        ext0     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NATIVE_SSBO_MARK_EXTENT = '0' }
         # AV1 through ffmpeg instead of the default gav1 (video-plan.md O1g; Cpu or Gpu follows the emulator setting).
         av1ff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_AV1_DECODER = 'ffmpeg' }
         # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4): the "with"
