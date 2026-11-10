@@ -6,8 +6,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 - Em curso: S13 (`native-shader-gaps.md` S13): investigação com harness e porte, pedido fechado para o codador · com o
   usuário (leva o prompt) · volta: relato, ou parada com a forma lida.
-- Próximo passo: rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.26), pode sair como mitigação · quem: planejador ·
-  pronto quando: rascunho no `dev`, para revisão.
+- Próximo passo: revisão do rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.27: muitos reports por pacote e o orçamento
+  do anel) · quem: revisor · pronto quando: parecer commitado; o planejador fecha e só então sai o prompt ao codador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -54,7 +54,8 @@ item sai daqui no mesmo commit.
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: S13 (`native-shader-gaps.md` S13; investigação e porte, codador forte) · espera: relato. M5 entregue
   (M5.1), vai ao revisor no próximo lote junto com `tools/perf-report`.
-- Para o revisor: nada em aberto. Alcance escrito provado aprovado (7.9.33); M6-D1 com o planejador, sem volta.
+- Para o revisor: rascunho 7.5.27 (desenho, peça nova, contrato) · espera: parecer. Depois, no próximo lote: M5 (M5.1) e
+  `tools/perf-report`.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
