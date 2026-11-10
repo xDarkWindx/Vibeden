@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); falta a rodada do Windows com a tabela de decisão de 7.9.11 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; etapa E1 sem [B] (7.9.13); primeira rodada lida em 7.9.14 (R resolvido, FPS igual, sobra W); falta o braço `ssbo-w8` e a análise do planejador | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1815,6 +1815,51 @@ Fidelidade a 7.9.11 conferida por leitura de `26b96e3..4963cde`:
 **Rodou:** só leitura do diff, mais a sonda do `RangeSet` (fora do repositório, `-O1`, com e sem `NDEBUG`). **Não rodou:** os
 harnesses e mutações da E1 (relatados em 7.9.12 e na linha de `26b96e3..4963cde` do `validation-log.md`, contagens conferidas
 no relato; código sem mudança desde então); `buffer_cache.h` não compila na nuvem; Windows e A/B pendentes.
+
+#### 7.9.14 Leitura do revisor: primeira rodada com a E1 (2026-11-10; zip `vibeden-logs-20261109-221626`)
+
+Nota para o planejador, que faz a análise da rodada e a linha dela no `validation-log.md`. Duas partidas com
+`EDEN_BACK_THREAD_STATS=1`, perfil `base`, FE na praça, uma por braço: `20261109-221511_Main_base_c41d8ef` (com a E1; fechada por
+`ForceStop`, sem CSV) e `20261109-221623_Pai_base_c95aa82`. Relatórios de 62,9 s (`dev`) e 52,0 s (pai); FPS do FrameStats. Mais
+cinco capturas do perfil do Visual Studio do `dev` **sem** stats. Tudo **medido, uma partida por braço**.
+
+| Por quadro (mesma cena: 3.720 draws nos dois) | Pai | `dev` com E1 |
+| --- | --- | --- |
+| FPS | 19,4–20,1 | 11,6–11,9 |
+| draws/s; `busy` da trás | 74,4 mil; 82,8% | 44,3 mil; 68,8% (31% ociosa) |
+| `stage buffers` por draw | 0,91 µs | 0,72 µs |
+| `lock wait` da trás | 1,7 ms | 9,3 ms |
+| `list start (held guest writes)` | 1,05 ms | 5,5 ms |
+| `clear` | 0,15 ms | 5,0 ms |
+| peças seguradas | 48,9 mil | 491 mil |
+| faixas seguradas aplicadas (lotes × faixas depois de juntar) | 0,9 mil | 3,5 mil |
+| `OnCPUWrite`: espera pelo lock, somada nas threads | 52 ms | 88 ms |
+| frente esperando o jogo submeter | 8,8 ms | 26,5 ms |
+
+- **R está resolvido (medido):** `stage buffers` por draw ficou abaixo do pai e, no perfil sem stats, `ForEachModifiedRange` e
+  `Track` saíram das cinco primeiras da trás (eram ~42% em F9). A E1 fez o que o desenho dizia.
+- **O FPS não mudou (medido):** ~11,9 contra os ~11 de antes. A trás deixou de ser o limite (31% ociosa); o limite passou para
+  o jogo: a frente espera a submissão três vezes mais por quadro.
+- **O que sobrou tem a forma de W (medido o volume; a causa segue a de 7.9.11):** dez vezes mais peças seguradas por quadro, o
+  mesmo número de F8. Cada uma é um `Write32` pelo caminho lento: no perfil, a thread do jogo gasta 20,2% em
+  `HandleRasterizerWrite` (22,1% em F9) e `CollectOne` é a maior CPU própria. Na trás, o excesso por quadro vem de esperar o lock
+  dos caches (+7,6 ms), aplicar as seguradas (+4,5 ms) e do `clear` (+4,9 ms).
+- **7.9-D6, item 1 (rearme do rastreio): retirado.** O que o derrubaria era `written` igual ou menor: 1.152/s no `dev` contra
+  12.155/s no pai. Não há mais escritas pelo caminho não segurado; há menos.
+- **7.9-D6, item 2 (upload em ordem): reatribuído a W.** `reorder cannot` é 43,3 mil/s no `dev` (um por draw) contra 15,5 mil/s
+  no pai, mas o número bate com as faixas seguradas aplicadas (839 lotes × 49,9 = 41,9 mil/s; no pai 1.128 × 16,3 = 18,4 mil/s):
+  são as seguradas indo por `InlineMemoryImplementation`, não páginas sujas entre draws.
+- **`clear` de 0,3% para 6,0% da trás: sem atribuição.** Não tem span próprio. O pai é anterior ao lote inteiro (7.5, S10, S11),
+  então não é do 7.9 por construção; pelo que li, o `Clear` só ganhou o `PrepareCounter` do 7.5 e segura o `texture_cache.mutex`.
+  Pede um braço que separe (o `a99d42c`, pai do 7.5, serve) antes de qualquer hipótese.
+- **Coerente com 7.5-B2, sem provar:** `Native acquires: ready 477/s, ready after releasing fences 0/s, suspended 0/s`. No FE o
+  acquire está sempre pronto, a espera forçada nunca roda, e por isso o FE não trava.
+- **F5 repete:** `buffer downloads queued` em 4,37·10¹² MiB/s.
+- **Observação:** 2.710 `assert false` em `memory_manager.cpp` (`Read<T>` sem ponteiro) nos 0,2 s depois do `ForceStop` do `dev`;
+  o pai, fechado pelo menu, não tem nenhum. Efeito do fechamento forçado, não analisado.
+
+**Para a tabela de decisão de 7.9.11:** o `dev` está fora do aceite. Falta o braço `ssbo-w8`, que é o que confirma W e abre a E2;
+com os números acima, o `ssbo-r8` deixou de ser necessário para decidir (o lado lido já custa menos que no pai).
 
 ### Pendências de localização
 
