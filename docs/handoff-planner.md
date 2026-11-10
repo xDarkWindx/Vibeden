@@ -4,8 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13 (`native-shader-gaps.md` S13): investigação com harness e porte, pedido fechado para o codador · com o
-  usuário (leva o prompt) · volta: relato, ou parada com a forma lida.
+- Em curso: S13, as três formas do handle (`native-shader-gaps.md` S13.2) e depois o rascunho do S13b (profundidade e
+  array no caminho em buffer, que é o que faz os draws existirem) · com o codador · volta: relato e rascunho.
 - Próximo passo: passo 1 de 7.5-D2 (`gpu-contract-inventory.md` 7.5.29: anel de 64 pacotes) · quem: codador · pronto quando:
   relato; mede-se no Ocarina antes de decidir o passo 2 (delta em 7.5.30, com o revisor).
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,7 +52,7 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: S13 (`native-shader-gaps.md` S13), em andamento; e o passo 1 de 7.5-D2 (7.5.29). Arquivos
+- Para o codador: S13.2 (as três formas) e, em seguida, o rascunho do S13b, sem código; e o passo 1 de 7.5-D2 (7.5.29). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
 - Para o revisor: delta do passo 2 (7.5.30, respostas a 7.5-B4, B5 e B6) · espera: parecer do delta. Lote M5 e
   `tools/perf-report` já revisados (M5.2, Perf.1).
@@ -84,7 +84,7 @@ item sai daqui no mesmo commit.
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
-| **Ocarina, cena 3D lavada (O6):** 27% dos draws recusados ao andar; a maior família é a S13 (handle de textura de tabela escolhido por seleção) | **alta** (meta 2); dump em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | `ocarina-plan.md` O0.20; `native-shader-gaps.md` S13 |
+| **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
 | Medição: P1 a P6 (relatório por quadro, espera por thread, repartir o `other busy`, modo só de quadros, perfil de CPU do usuário) | **alta para P6 e P3** (o `other busy` é o segundo custo do Ocarina, sem repartição); o resto média | `perf-ledger.md` 4 |
 | Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |

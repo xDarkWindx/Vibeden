@@ -24,7 +24,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; passos 1 e 2 entregues em S13.1 (três formas lidas, nenhum fork porta sem mudar a interface do cache; o desenho é do planejador); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `desenho fechado` em S13.2 para as três formas do handle (sem prompt enviado); passos 1 e 2 em S13.1 (nenhum fork porta sem mudar a interface do cache); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `aberto`; **alta**; rascunho do codador depois do S13, com revisão antes de codar | S13.1, S13.2 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -823,3 +824,41 @@ Nenhum commit de código do tradutor; entrou a sonda de investigação `tools/na
   programas; (3) como o dump não traz cbufs, o limite de tabela (`size / stride`) só se valida no Windows.
 - **Só o Windows confirma:** nada foi mudado no tradutor; a sonda não prova imagem. Quando as formas entrarem: contagem de
   `Unresolved buffer-backed texture expression` e de `Buffer-backed texture operation or type` por tipo, e a cena.
+
+### S13.2 Fechamento: as três formas entram já; profundidade e array viram S13b (planejador, 2026-11-10; sobre `d4cc6a0`)
+
+Conferência do relato S13.1 (leitura; a sonda e as contagens são do codador, uma rodada determinística, não repetida): a
+investigação responde ao pedido e muda o tamanho do problema. **Resolver o handle é necessário e não basta:** 129 dos 152
+programas param logo depois, porque o caminho em buffer não aceita amostragem com profundidade nem `ColorArray2D`.
+Decisões, pela prioridade de `AGENTS.md` 1 (o que faz o jogo desenhar):
+
+1. **As três mudanças do `Tracker` entram agora, como localizadas, com S13.1 como especificação** (itens 1 a 3 da
+   "Proposta para o desenho"). Ficam em `ir_opt/buffer_texture.h`, não tocam o passe de storage nem a interface com o
+   cache. Sem rodada de desenho: a forma foi lida em 152 programas reais e a revisão é a do diff.
+   - **A (campo no deslocamento maior ou igual ao passo):** exata. O índice `+ offset / stride` só aponta depois do último
+     elemento se o próprio programa lê fora da tabela, o que já vale para qualquer índice dinâmico de hoje; dizer isso no
+     comentário.
+   - **B (`Select(VoteAny(true), ShuffleIndex(...), reserva)`):** só com a prova de uniformidade do endereço (apenas cbuf,
+     constantes e aritmética). **Sem a prova, recusa como hoje**, com a contagem dizendo quantos programas ficaram assim.
+     `ShiftLeftLogical32` como produto em `Multiply`.
+   - **B2 (seleção entre dois endereços do mesmo passo e campo):** exata.
+   - **Nada em silêncio:** contagem por forma que agiu e por recusa, junto da linha que já sai por programa recusado; e a
+     sonda `tools/native-texture-handle-probe` como medida de efeito (quantos dos 152 mudam de causa).
+   - **Testes:** um caso por forma em `native_shader.cpp` com o IR montado à mão, mais os negativos (B sem uniformidade;
+     B2 com passos ou campos diferentes; A com deslocamento que não é múltiplo de 4). Mutação por asserção para cada um;
+     controle 0. `msvc-check`.
+2. **S13b entra, com prioridade alta, e precisa de desenho:** amostragem com profundidade (`SampleDref*`) e
+   `ColorArray2D` no caminho de textura em buffer. Mexe em `BufferTextureSource` e em `compact_texture_table.h` (a
+   interface com o cache de texturas). **O rascunho é do codador** (`AGENTS.md` 2: a investigação pede leitura de código
+   e a sonda), logo depois da entrega do item 1, **sem código**: o que cada uso precisa do cache (tipo da view, sampler
+   de comparação, camada do array), o que muda no descritor e na tabela compacta, quais jogos passam pelo caminho (o FE
+   usa a tabela compacta; o custo se mede lá), e a comparação honesta com a alternativa dos forks (programas de handle
+   avaliados por draw, `Info::handle_programs`): custo de portar, o que resolve a mais, o que custa por draw. Uma rodada
+   de revisão antes de codar.
+3. **Limite da tabela (`size / stride`)** só se valida no Windows: entra na rodada do Ocarina, com a contagem das duas
+   mensagens (`Unresolved buffer-backed texture expression` e `Buffer-backed texture operation or type`) por tipo.
+
+- **Efeito esperado, sem enfeite:** com o item 1 sozinho a imagem do Ocarina quase não muda (23 programas, no máximo,
+  passam a existir; os outros 129 só trocam de mensagem). O ganho de imagem vem com o S13b.
+- **Pare se (item 1):** uma forma pedir mudar `texture_pass.cpp` além da contagem, o passe de storage ou
+  `compact_texture_table.h`; ou a prova de uniformidade da B pedir análise de fluxo além da varredura da expressão.
