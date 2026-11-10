@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <deque>
 #include <memory>
@@ -13,6 +14,7 @@
 #include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/query_cache/sample_segments.h"
+#include "video_core/renderer_vulkan/query_value_copy.h"
 
 using namespace VideoCommon::Samples;
 namespace {
@@ -832,4 +834,71 @@ TEST_CASE("Sample a crossing report whose drain sealed the tail does not seal ag
     CHECK(sealed_by_commit == 1);
     CHECK(sealed_by_helper == 0); // the tail was already sealed: nothing left to cross
     CHECK(f.ledger.TailReports() == 0);
+}
+
+// ---- 7.5-B9 and 7.5-D13: the commands QueryCacheRuntime::SyncValues records for the copies of query values.
+
+namespace {
+// A command buffer that only writes down what it is told, with the signatures vk::CommandBuffer has for these two.
+struct FakeCommands {
+    struct Event {
+        bool barrier;
+        VkPipelineStageFlags src_stage{}, dst_stage{};
+        VkAccessFlags src_access{}, dst_access{};
+        VkBuffer src{}, dst{};
+        std::vector<VkBufferCopy> regions;
+    };
+    std::vector<Event> events;
+    void PipelineBarrier(VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage, VkDependencyFlags,
+                         const VkMemoryBarrier& barrier) {
+        events.push_back({true, src_stage, dst_stage, barrier.srcAccessMask, barrier.dstAccessMask, nullptr, nullptr, {}});
+    }
+    void CopyBuffer(VkBuffer src, VkBuffer dst, const std::vector<VkBufferCopy>& regions) {
+        events.push_back({false, 0, 0, 0, 0, src, dst, regions});
+    }
+};
+} // namespace
+
+TEST_CASE("Query value copies record a transfer write to transfer write barrier before every copy", "[query-segments][query-segments-copy]") {
+    // One destination, and a call that groups several destination buffers.
+    for (const size_t destinations : {1U, 3U}) {
+        FakeCommands recorder;
+        const auto src = reinterpret_cast<VkBuffer>(uintptr_t{0x10});
+        std::vector<std::pair<VkBuffer, size_t>> dst;
+        std::vector<std::vector<VkBufferCopy>> copies;
+        for (size_t i = 0; i < destinations; ++i) {
+            dst.push_back({reinterpret_cast<VkBuffer>(uintptr_t{0x100 + i}), i * 16});
+            copies.push_back({VkBufferCopy{i * 8, i * 16, 8}, VkBufferCopy{i * 8 + 8, i * 16 + 8, 4}});
+        }
+        Vulkan::RecordQueryValueCopies(recorder, src, dst, copies);
+        REQUIRE(recorder.events.size() == 2 * destinations);
+        for (size_t i = 0; i < destinations; ++i) {
+            const auto& barrier = recorder.events[2 * i];
+            const auto& copy = recorder.events[2 * i + 1];
+            // The barrier comes first, and it is the dependency the writes need: transfer write to transfer write.
+            REQUIRE(barrier.barrier);
+            CHECK(barrier.src_stage == VK_PIPELINE_STAGE_TRANSFER_BIT);
+            CHECK(barrier.dst_stage == VK_PIPELINE_STAGE_TRANSFER_BIT);
+            CHECK(barrier.src_access == VK_ACCESS_TRANSFER_WRITE_BIT);
+            CHECK(barrier.dst_access == VK_ACCESS_TRANSFER_WRITE_BIT);
+            // And the copy is the real one: its source, its destination and every region.
+            REQUIRE_FALSE(copy.barrier);
+            CHECK(copy.src == src);
+            CHECK(copy.dst == dst[i].first);
+            REQUIRE(copy.regions.size() == copies[i].size());
+            for (size_t r = 0; r < copy.regions.size(); ++r) {
+                CHECK(copy.regions[r].srcOffset == copies[i][r].srcOffset);
+                CHECK(copy.regions[r].dstOffset == copies[i][r].dstOffset);
+                CHECK(copy.regions[r].size == copies[i][r].size);
+            }
+        }
+    }
+}
+
+TEST_CASE("Query value copies record nothing for an empty group", "[query-segments][query-segments-copy]") {
+    FakeCommands recorder;
+    const std::vector<std::pair<VkBuffer, size_t>> dst;
+    const std::vector<std::vector<VkBufferCopy>> copies;
+    Vulkan::RecordQueryValueCopies(recorder, nullptr, dst, copies);
+    CHECK(recorder.events.empty());
 }

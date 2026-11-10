@@ -185,6 +185,26 @@ sync_result = header_mutants.main(
 if sync_result:
     raise SystemExit(sync_result)
 
+# Inventory 7.5.40 part 2 and 7.5-D13: the recording of the copies of query values. The header is mutated on a copy and the
+# [query-segments-copy] cases run against it, with the fake command recorder of the test.
+COPY_MUTATIONS = {
+    'copy-barrier-removed': ('        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,\n                               QUERY_VALUE_COPY_BARRIER);\n', ''),
+    'copy-barrier-reads-instead-of-writes': ('    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,\n};', '    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,\n};'),
+    'copy-barrier-source-is-a-read': ('    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,', '    .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,'),
+    'copy-barrier-wrong-stage': ('        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,', '        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,'),
+    'copy-barrier-only-before-the-first': ('        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,\n                               QUERY_VALUE_COPY_BARRIER);\n',
+                                           '        if (i == 0) cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,\n                               QUERY_VALUE_COPY_BARRIER);\n'),
+    'copy-barrier-after-the-copy': ('        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,\n                               QUERY_VALUE_COPY_BARRIER);\n        cmdbuf.CopyBuffer(src_buffer, destinations[i].first, copies[i]);\n',
+                                    '        cmdbuf.CopyBuffer(src_buffer, destinations[i].first, copies[i]);\n        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,\n                               QUERY_VALUE_COPY_BARRIER);\n'),
+    'copy-last-destination-dropped': ('    const std::size_t size = destinations.size();', '    const std::size_t size = destinations.size() > 1 ? destinations.size() - 1 : destinations.size();'),
+}
+copy_result = header_mutants.main(
+    ROOT, ROOT / 'src/video_core/renderer_vulkan/query_value_copy.h', 'video_core/renderer_vulkan/query_value_copy.h',
+    SOURCE, '[query-segments-copy]', COPY_MUTATIONS, OUT / 'copy', 'query value copies', [],
+    warnings=['-Wall', '-Wextra', '-Wno-unused-parameter'], compile_args=['-O2'])
+if copy_result:
+    raise SystemExit(copy_result)
+
 shader = ROOT / 'src/video_core/host_shaders/queries_segment_sum.comp'
 gpu_binary = OUT.parent / 'gpu'
 if not gpu_binary.is_file():
@@ -213,4 +233,4 @@ for name, old, new, case in GPU_MUTATIONS:
     subprocess.run([ENV.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', str(spv)], check=True)
     env = dict(ENV, QUERY_SEGMENTS_SPV=str(spv))
     check(gpu_binary, name, case, env)
-print(f'{len(mutations) + 1 + len(SYNC_MUTATIONS) + len(GPU_MUTATIONS)} mutations killed by normal assertions', flush=True)
+print(f'{len(mutations) + 1 + len(SYNC_MUTATIONS) + len(COPY_MUTATIONS) + len(GPU_MUTATIONS)} mutations killed by normal assertions', flush=True)
