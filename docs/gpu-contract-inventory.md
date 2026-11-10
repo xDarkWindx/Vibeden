@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passos 1 e 2 `aprovado`; 7.5-B7 a B10 fechados no diff (7.5.43); faltam as medidas no Windows (7.5.32, 7.5.38); 7.5-B11 é item independente `aberto` (7.5.40).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2297,6 +2297,85 @@ O delta 7.5.40 foi aprovado em 7.5.41, sem [B]. **O codador lê, nesta ordem: 7.
 - **Relato:** 7.5.38 (o número reservado), com uma linha no `validation-log.md` por commit de código ou uma só com a
   faixa. Depois dele, o passo 2 inteiro volta ao revisor como delta de 7.5-B7 a B10.
 - **Pare se:** as condições de 7.5.37 e de 7.5.40.
+
+#### 7.5.43 Parecer do delta de 7.5-B7, B8, B9 e B10 sobre `f09c9f5` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. **7.5-B7, B8, B9 e B10 fechados** no diff `85b827e..d789fb1`; o passo 2 de
+7.5-D2 fica `aprovado`, com as medidas do Windows de 7.5.32 e 7.5.38 devidas. 7.5-B11 segue item independente (7.5.40).
+Conferido contra 7.5.42 (7.5.32, parte de B7 de 7.5.37, 7.5.40) e o relato 7.5.38; os "lotes" de 7.5.37 não foram codados.
+
+**Fidelidade ao fechamento (verificado, lido em `d789fb1`):**
+- **B7:** `PrepareReport` drena o anel cheio antes de qualquer decisão e de novo depois do selo que o enche; `Presync` sela
+  se a cauda tem report e lança com o anel cheio. Todo selo é `Ledger::Seal`, que leva a cauda inteira (`Prepare`,
+  bloqueio de banco em `PrepareCounter`, `SealReportsForReset`, `PrepareReport`, `Presync`); report só entra por
+  `WriteCounter`, depois de `PrepareReport`. O dreno roda em `CounterReport` → `WriteCounter`, sem lock
+  (`RasterizerVulkan::Query` não toma nenhum; `cache_mutex` só depois) e antes de a operação do report ser registrada.
+- **B8:** a região fica no `Report` no registro; `TailCrosses` é avaliado depois do primeiro dreno; região idêntica não
+  sela; `ReportsToSync` deduplica por endereço e largura; contador `sample_packets_overlap` na linha `Sample segments`
+  (12 campos, 12 argumentos, na ordem dos rótulos).
+- **B9 e 7.5-D13:** `RecordQueryValueCopies` grava a barreira (estágio de transferência nos dois lados, escrita de
+  transferência nos dois acessos) antes de **cada** `CopyBuffer`; é o único gravador de `SyncValues`, logo vale para
+  amostras, TFB e primitivas. `SyncWrites` só é chamado por `NotifyWFI`, entre as duas barreiras de `Barriers`. A
+  sobrecarga `PipelineBarrier(…, const VkMemoryBarrier&)` é a que `Barriers` já usa.
+- **B10:** `ReportWidth` em `WriteCounter`, guardada no report e passada às duas rotas; `SyncValues` usa `size` na cópia e
+  no `memcpy` da rota de CPU (bytes baixos). `CounterReport` publica 4 bytes sem timestamp e 8 de valor com ele.
+  As duas linhas de `SyncWrites` que passam `report->address` e `report->width` não são alcançadas por harness (dito no
+  relato): aceitas por leitura; nenhuma rodada do Windows mostraria uma largura errada ali.
+
+- **[D] 7.5-D14:** o caso "A report with the ring full and a fence over it publishes the report with its final value"
+  (`progress.cpp`) não identifica **qual** report publicou. Medido (eu, sonda abaixo): com `PrepareReport` e `Presync`
+  como em `3af9926`, ele só cai em `report_drains == 1` e `real_fences >= 2`; `last_value == MaxPackets` passa, porque o
+  64º report também vale 64, e nada confere que o 65º saiu da cauda. O dublê registra a operação do report no selo
+  (`Query::Seal`); a produção a registra no report (`CounterReport`), então "operação publicada sem o valor final" não é
+  representável ali. Com o código entregue a mutação `report-no-drain-at-full-ring` cai também pela recusa do `Presync`
+  dentro do fence, por isso não é [B]: a parte "mutação que detecta operação publicada antes do valor final" do "fecha
+  quando" de 7.5.36 fica atendida pelo mecanismo, e fecho B7 pela leitura acima e pela sonda aleatória. Alternativa,
+  verificada (passa em `d789fb1` com 13 casos / 98 asserções; sem a correção cai com `63 == 64` e cauda com report):
+  ```diff
+  +    std::atomic<uint64_t> last_query{~uint64_t{0}}; // the query of the report whose operation ran last
+  -            operation([this, p] { last_value.store(p->reports.back().absolute, std::memory_order_release); });
+  +            operation([this, p] {
+  +                last_value.store(p->reports.back().absolute, std::memory_order_release);
+  +                last_query.store(p->reports.back().query, std::memory_order_release);
+  +            });
+       CHECK(rig.query.last_value.load(std::memory_order_acquire) == MaxPackets);
+  +    CHECK(rig.query.last_query.load(std::memory_order_acquire) == MaxPackets); // the 65th report itself
+  +    CHECK_FALSE(rig.query.ledger.TailHasReport());
+       CHECK(rig.query.ledger.InFlight() == 0);
+  ```
+- **[D] 7.5-D15:** `TailCrosses` percorre a cauda a cada report (até 257 entradas). Medido (eu, nuvem, microbenchmark
+  `-O2` de `PrepareReport` + `AddReport` com endereços disjuntos e a cauda enchendo, 5 rodadas): 154 a 181 ns por report,
+  contra 4,1 a 4,5 ns sem a varredura. A 19 mil reports por segundo (7.5.26) seriam ~3 ms/s, ~0,3% de uma thread
+  (hipótese para o jogo; pior caso, cauda sempre cheia): longe do teto de 5%, sem medida no Ocarina. A linha
+  `Sample segments` não cronometra `WriteCounter`. Alternativa: medir nos três braços de 7.5.32 e, se `other busy` subir
+  no braço dos dois passos, olhar aqui primeiro; um índice por balde de 8 bytes tira a varredura se ela aparecer.
+- **[D] 7.5-D16:** a recusa nova de `Presync` não chega ao log. Verificado: não há `catch` em `gpu_thread.cpp` nem
+  `set_terminate` em `src`; o `logic_error` derruba o processo sem linha que diga o invariante, como os outros do `Ledger`
+  (7.5-D1). Alternativa: `PresyncWrites` e `Checkpoint` gravarem `LOG_CRITICAL` com o `what()` antes de relançar, como o
+  construtor do `SamplesStreamer` já faz para a chave inválida.
+- **[D] 7.5-D17:** `run.sh` do `query-segments-harness` passou a precisar dos cabeçalhos do Vulkan (`query_segments.cpp`
+  inclui `query_value_copy.h`, que inclui `vulkan/vulkan_core.h`); o `README.md` do harness só os pede para o `gpu.sh` e a
+  linha de dependências de `AGENTS.md` 6 não os cita. Nesta sessão: `apt-get install -y catch2 libvulkan-dev`. Falha na
+  compilação, não com zero casos. Alternativa: uma linha nos dois textos.
+- **Fora do diff:** nada.
+
+**Rodou** (motivo: o invariante de B7 estava conferido só por leitura em cinco caminhos de selo, e os casos montam o estado
+à mão; e a asserção de valor do caso do fence parecia não distinguir o 65º report):
+- sonda aleatória C++20 sobre os helpers reais de `sample_segments.h` (`Prepare`, `PrepareReport`, `Presync`,
+  `SealReportsForReset`, `DrainPackets`, `ReportsToSync`), com publicação atrasada, commit de fence que sela e regiões de
+  4 e 8 bytes: quatro perfis (cruzamentos; lista cheia; report e WFI sem publicação; pressão de slices), `-O2`, 100 sementes
+  de 30 mil a 60 mil passos cada e 200 de 20 mil no primeiro, mais ASan+UBSan com 10 sementes por perfil: **0 falhas** em
+  ~6 milhões de reports. Conferiu: nenhuma recusa, nunca cauda com report e anel cheio, nenhuma região cruzada num pacote,
+  memória final igual à aplicação um a um. Sensibilidade: sem a correção de B7 falha em 20 de 20 sementes; com
+  `cross-not-sealed`, em 5 de 5;
+- `progress.cpp` `-O2`: 13 casos / 96 asserções em `d789fb1` (confere com o relato); o mesmo contra o cabeçalho sem a
+  correção de B7 (6 asserções caem em 2 casos, base de 7.5-D14); e com o diff sugerido;
+- o microbenchmark de 7.5-D15; `git diff --check` na faixa. Nada disso foi commitado.
+
+**Não rodou:** `run.sh` completo, `gpu.sh`, `mutants.py`, `fence.sh` e `msvc-check` (rodados e relatados em 7.5.38;
+contagens conferidas com o `validation-log.md`); build Vulkan, `tests.exe` e jogo (fora da nuvem). `vk_query_cache.cpp` e
+`back_thread_stats.cpp` continuam sem compilação real até o build do usuário; custo e ganho do passo 2 seguem hipótese
+até os três braços.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
