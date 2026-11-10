@@ -204,11 +204,11 @@ Deixas O5-D8 e O5-D9, fechadas em `ocarina-plan.md` O0.19.5. Dois commits: o do 
 - **Pare se:** a leitura de `PositionX` centroid for recusada antes de chegar ao emissor (`RescalingPass`, `VisitMark`):
   relatar o caminho, sem contornar.
 
-### M7.1 Relato: comentário do O5 e casos PositionX/PointSpriteT (codador, 2026-11-10; `b951a00..635ddfe`)
+### M7.1 Relato: comentário do O5 e casos PositionX/PointSpriteT (codador, 2026-11-10; `b951a00..ce99082`)
 
-- `9214cc6` (mecânico): os comentários de `EmitGetAttribute` e de `spirv_emit_context.h` agora dizem que o `FragCoord` não
+- `a59747b` (mecânico): os comentários de `EmitGetAttribute` e de `spirv_emit_context.h` agora dizem que o `FragCoord` não
   tem localização centroid e que o glslang recusa `interpolateAt*` nos dois builtins. Nenhuma linha de código.
-- `635ddfe` (localizada): o caso de posição lê também `PositionX` (com centroid: `centroid_builtin_loads == 1`,
+- `ce99082` (localizada): o caso de posição lê também `PositionX` (com centroid: `centroid_builtin_loads == 1`,
   `centroid_position_w_loads == 1`, duas leituras de `FragCoord`; sem centroid, os dois contadores em 0). Mutações novas
   em `mutants.py`: `ipa-position-x-counted-as-w` (cai no caso de posição) e `ipa-pointcoord-t-interpolated-again` (cai no
   caso de `PointCoord`). Cada uma casou uma vez e caiu por asserção; controle 0 de 4.
