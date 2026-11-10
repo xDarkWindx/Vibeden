@@ -24,7 +24,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório, sem desenho | `ocarina-plan.md` O0.20; `docs/dumps/README.md` |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório; pedido de investigação e porte em S13, `desenho fechado` (sem prompt enviado) | S13; `ocarina-plan.md` O0.20; `docs/dumps/README.md` |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -716,3 +716,42 @@ com a linha de de9a4b4 no validation-log conferida. Não repetidos ir_suite, mut
 msvc-check ou corpus; sem execução própria de IR/GPU, MSVC, jogo, A/B ou sanitizers.
 Nenhuma divergência entre relato e diff justificou nova sonda. Gates Windows e as
 limitações de S12.1/S12.4 continuam. Nenhuma outra família reaberta.
+
+## S13. Pedido: handle de textura de tabela escolhido por seleção (planejador, 2026-11-10; sobre `7f66f5b`; investigação e porte)
+
+Meta 2 do usuário: o Ocarina jogável (`perf-ledger.md` 5). A cena 3D sai quase branca e ~27% dos draws são recusados por
+falta de pipeline (`ocarina-plan.md` O0.20 e O0.21). Quem investiga é o **codador**, porque pede harness (`AGENTS.md` 2).
+
+- **Problema (verificado em `texture_pass.cpp`, `MakeInst`, e em `ir_opt/buffer_texture.h`):** 137 pipelines gráficos
+  falham com `Unresolved buffer-backed texture expression` (raiz `SelectU32` 128, `Phi` 8, `CompositeExtractU32x2` 1;
+  "after 0 references (0 recovered origins)"). A mensagem sai quando `BufferTexture::Tracker::FindForUse` não resolve o
+  handle e a expressão contém um valor carregado de memória (`ContainsLoadedHandle`). O `Tracker` **já trata** `SelectU32`
+  e `Phi`, mas só quando os dois lados resolvem pela `Track` para a mesma tabela (mesmo cbuf, offset e passo). O que não
+  se sabe é por que os lados não resolvem: a forma não foi lida.
+- **Hipóteses a separar (nenhuma verificada):** (a) um lado da seleção não vem de tabela (handle de cbuf ou constante
+  contra handle de tabela); (b) os lados vêm de tabelas ou campos diferentes; (c) a carga ficou como `LoadGlobal*` porque
+  o passe de storage achou vários candidatos (`global_memory_to_storage_buffer_pass.cpp`, `native_runtime_bounds`) e a
+  `Track` só aceita `LoadStorage*`; (d) o descritor está marcado `is_written`, que a `Track` recusa; (e) outra forma do
+  endereço (sem `ISub32` do ponteiro alinhado, ou com produto que `Multiply` não reconhece).
+- **Passo 1, reproduzir na nuvem.** O dump está em `docs/dumps/2026-11-10-ocarina-cena3d/` (`docs/dumps/README.md`). Rodar
+  os programas de fragmento do dump pelo tradutor real até o `TexturePass` (`ir_suite.sh` ou harness próprio, o que for
+  menor) e listar os que lançam a mensagem. Para cada **forma distinta** da expressão do handle: o IR da raiz até as
+  cargas, quantos programas a têm, e qual das hipóteses é. Se o dump não tiver o que o tradutor precisa (cbufs lidos na
+  tradução), diga o que falta: vira pedido de dump ao usuário.
+- **Passo 2, forks primeiro (`AGENTS.md` 4).** Ver como `zortos293/lichii` (branch `nx2`), `Eglantine-Community/Eglantine`
+  e os outros da lista resolvem a mesma forma (procure o equivalente de `buffer_texture.h` e da mensagem). A sessão
+  clona repositórios públicos por `git clone --depth 1`.
+- **Passo 3, entrega.** Se um fork resolve e o porte não muda contrato, dono, thread nem o padrão de outro caminho:
+  **porte direto** (caminho curto de `AGENTS.md` 2), com origem citada, casos por forma em `native_shader.cpp` e mutações.
+  Se não: pare com o relato do passo 1 e uma proposta; o planejador fecha o desenho.
+- **Mitigação aceitável, se a forma exata for cara (`AGENTS.md` 4.1):** resolver a seleção para um dos lados, ou ligar a
+  união das tabelas, desde que **contado e logado** por programa e com o que fica relaxado dito no relato. Recusar o draw
+  é o pior resultado para o jogo; desenhar com a textura errada num caso raro é aceitável se estiver declarado.
+- **Não muda:** programas que hoje resolvem (medida: os casos existentes de handle de tabela e o `tests` do FE continuam
+  iguais); nada por ID de jogo.
+- **Medidas e validação:** harness e mutações do que entrar; `msvc-check`. **Windows:** Ocarina na cena 3D andando:
+  contagem de `Unresolved buffer-backed texture expression` e de `rejected (no pipeline ...)` antes e depois; a imagem;
+  FE abrindo (ele usa tabelas de handle em buffer). Custo esperado: só na tradução. Mais draws desenhados mudam o
+  trabalho da cena: a âncora do Ocarina é medida de novo (`perf-ledger.md` 2).
+- **Pare se:** a correção pedir mudar o passe de storage, o `Track` do ponteiro ou a interface com o cache de texturas
+  (`compact_texture_table.h`); ou a forma depender de dado que só existe em execução.

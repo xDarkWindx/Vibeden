@@ -4,8 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13 com o dump (`ocarina-plan.md` O0.20, `docs/dumps/`): ler a forma, procurar nos forks e mandar como porte pelo
-  caminho curto de `AGENTS.md` 2 se algum resolver · com o planejador · volta: pedido ao codador no `dev`.
+- Em curso: S13 (`native-shader-gaps.md` S13): investigação com harness e porte, pedido fechado para o codador · com o
+  usuário (leva o prompt) · volta: relato, ou parada com a forma lida.
 - Próximo passo: rascunho de 7.5-D2 (`gpu-contract-inventory.md` 7.5.26), pode sair como mitigação · quem: planejador ·
   pronto quando: rascunho no `dev`, para revisão.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,7 +52,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: M5 (`history/mechanical-lot-2026-11-10.md`; agora remove também `EDEN_NATIVE_SSBO_MARK_EXTENT`) · espera: relato.
+- Para o codador: S13 (`native-shader-gaps.md` S13; investigação e porte, codador forte) · espera: relato. M5 entregue
+  (M5.1), vai ao revisor no próximo lote junto com `tools/perf-report`.
 - Para o revisor: nada em aberto. Alcance escrito provado aprovado (7.9.33); M6-D1 com o planejador, sem volta.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
