@@ -8433,7 +8433,7 @@ TEST_CASE("A first-lane broadcast of a uniform handle is the handle", "[native-s
     const IR::U32 loaded{h.ir.CompositeExtract(h.Load(relative), 0)};
     const IR::U32 lane = mode == 3 ? h.ir.Imm32(0U) : h.FirstLane(mode == 7, mode == 8);
     const IR::U32 broadcast = h.Broadcast(loaded, lane, mode == 4 ? 15U : 31U, mode == 6 ? 1U : 0U);
-    const IR::U1 vote = mode == 2 ? IR::U1{h.ir.GetPred(IR::Pred::P0)} : h.ir.VoteAny(h.ir.Imm1(true));
+    const IR::U1 vote = h.ir.VoteAny(mode == 2 ? IR::U1{h.ir.GetPred(IR::Pred::P0)} : h.ir.Imm1(true));
     const IR::U32 handle = h.Wrapped(broadcast, vote);
     auto tracker = h.MakeTracker();
     const auto source = tracker.Find(handle);
