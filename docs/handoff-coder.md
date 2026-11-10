@@ -26,6 +26,8 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `49
 - Para o revisor: 7.9.9-E1, `26b96e3..4963cde`, relato `gpu-contract-inventory.md` 7.9.12 · espera: parecer do diff contra o
   fechamento 7.9.11.
 
+- Para o revisor (revisão agrupada do lote): M1, `3e4ff57..be070df`, relato `history/mechanical-lot-2026-11-10.md` M1.1.
+
 ## 5. Decisões vigentes
 
 | Decisão | O que a derrubaria | Fonte |

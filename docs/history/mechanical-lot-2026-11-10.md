@@ -7,7 +7,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 
 | # | Item | Classe | Estado |
 | --- | --- | --- | --- |
-| M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `desenho fechado` |
+| M1 | citações de doc em comentários de código que apontam para seções movidas | mecânica | `entregue` |
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `desenho fechado` |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `desenho fechado` |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `desenho fechado` |
@@ -31,6 +31,25 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - **Não muda:** nenhuma linha de código, só texto de comentário e docstring.
 - **Verificação:** `git diff --stat` só com linhas de comentário; `msvc-check` sobre o diff.
 - **Pare se:** uma citação pedir mover ou renumerar seção de doc (isso é do planejador).
+
+### M1.1 Relato: cinco citações apontadas para o registro (codador, 2026-11-10; `3e4ff57..be070df`)
+
+- **Corrigidas (só o caminho, comentário e docstring):** `lower_to_maxwell.h` ("S1.3" para o registro, "S2" fica em
+  `native-shader-gaps.md`); `shader_cache.cpp` (S4); `native_shader.cpp` (S1, comentário do bloco RED);
+  `tools/native-shader-harness/mutants.py` (S1); `tools/native-s7-probe/s7_probe.cpp` (S7.1). Os rótulos conferem com os
+  títulos de `history/native-shader-gaps-record.md` (S1.3, S4, S7.1; S1 e S4 também aparecem em `native-shader-gaps.md`
+  só como ponteiro de resumo, não como seção). Linhas refeitas para caber em 120 colunas.
+- **Varredura** (`grep -rnI 'docs/....md' src tools`, 145 linhas; script de cruzamento rótulo × títulos dos `docs/*.md` e
+  `docs/history/*.md`, nos três docs com registro e nos demais): fora as cinco acima, nenhuma citação aponta para seção que
+  não existe no arquivo citado. Os 8 casos que o script marcou eram: as 5 acima, `7.7` em `blkcmp_flow.h:81` (é
+  "inventory 7.7", existe), `V1`, `S2` e `C3` (itens dentro das seções citadas de `list-diag-design.md` e
+  `frame-stats-design.md`, existem) e `4.2` em `gpu-contract-harness/contracts.h:5` (é de `gpu-produced-data-plan.md`, existe).
+  Limite: o cruzamento confere o rótulo, não que o assunto da seção ainda seja o do comentário; "revision N" e
+  citações sem número não foram conferidas.
+- **Citação duvidosa deixada como está:** nenhuma.
+- **Verificação:** `git diff --stat` com 5 arquivos, 12 inserções e 10 remoções, todas em linhas de comentário/docstring
+  (conferido linha a linha); `py_compile` de `mutants.py`; `msvc-check 3e4ff57`: 3 verificados, 0 parciais, 0 não
+  verificados, 0 achados (precisou `apt-get update` e `libboost-dev catch2 libfmt-dev` nesta sessão).
 
 ## M2. `tools/qmd-harness`: `run.sh` e README
 
