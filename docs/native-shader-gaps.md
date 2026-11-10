@@ -1241,3 +1241,30 @@ mexe nos mesmos arquivos.
   (aspecto da view efetiva e o caso de stencil; a revisão do diff confere que `make_sampled` passa os valores reais).
 - **Pare se:** o aspecto da view efetiva não estiver acessível em `make_sampled` sem mudar o `ImageView`; a seleção
   não couber numa função pura sem redeclarar o que `make_sampled` decide; ou a capacidade não chegar ao `host_info`.
+
+### S13.12 Relato: delta de S13-B1, a soma do viés depois dos `Phi` (codador, 2026-11-10; `3e6c734`, sobre `1d6198b`)
+
+Pedido S13.8, classe localizada. Um commit de código (`3e6c734`).
+
+- **Mudança.** `buffer_texture.h`: helper `IndexInsertPoint(block, at)`, que devolve a posição de `at` ou, se `at` é um `Phi`,
+  a primeira instrução que não é `Phi` no bloco (o mesmo `find_if_not(..., IR::IsPhi)` de `ssa_rewrite_pass.cpp:335`).
+  `Materialize` (usado por `Find` e por `FindForUse`) e o ramo B2 (`FindSelectedAddress`) passam a inserir ali. No B2 e no
+  `FindForUse` o `at` é o load, nunca um `Phi`, então para eles nada muda; o helper é o mesmo pelos três lugares que S13.8
+  lista. O `Phi` de índices que o `FindRaw` cria continua onde estava (`PrependNewInst(block->begin())`), sem mudança.
+  Domínio: a soma fica no bloco do `Phi` do handle, antes de qualquer uso que não seja `Phi`; os operandos (o índice
+  rastreado, que domina o bloco, ou o `Phi` de índices do mesmo bloco) vêm antes dela.
+- **S13-D1.** `texture_pass.cpp`: a linha por programa diz `[BufferTexture] handles resolved: ...` no lugar de
+  `program accepted`; a recusa continua `program refused`.
+- **Teste novo** (`The record bias of a Phi of handles never lands among the Phi of its block`, `[buffer-texture-forms]`):
+  campo 48 com passo 32 (viés 1), handle `Phi` usado pela amostra e por uma comparação (`ConditionRef`), outro `Phi` vivo
+  (`Reference`) na frente dele no mesmo bloco; índices iguais e diferentes (`GENERATE`). Roda `TexturePass` e
+  `DeadCodeEliminationPass`, confere que os dois `Phi` seguem vivos, que nenhum bloco tem `Phi` depois de instrução comum,
+  que `VerificationPass` não lança, e que a amostra lê `IAdd32(índice ou Phi de índices, 1)` com campo 16. Lacuna local:
+  o caso não confere a posição do `Phi` de índices em si (fora do pedido).
+- **Medido (eu, uma rodada).** `ir_suite.sh '[buffer-texture-forms]'`: 11 casos / 457 asserções (eram 10 / 421; o novo tem
+  36). Com os vizinhos do S13.3: 16 / 895. `buffer_texture_mutants.py`: **38 de 38 derrubadas por asserção** (as 36 de antes
+  e duas novas: `bias-among-phi`, a soma de volta na frente do `Phi`, e `index-insert-ignores-phi`, o helper sem o desvio
+  do `Phi`); as duas novas caem só no caso novo, nas duas seções, na asserção da ordem dos `Phi`; controle 0 de 11.
+  Sonda `native-texture-handle-probe`: 868 programas, 716 ok, 129 e 23 como antes, 0 `Unresolved`, formas iguais ao
+  S13.3. `msvc-check 1d6198b`: 3 verificados, 0 achados.
+- **Não compilou na nuvem:** nada da lista. **Só o Windows confirma:** a linha `[BufferTexture] handles resolved` num log real.
