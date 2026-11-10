@@ -26,7 +26,7 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 | `native-shader-gaps.md` | tradutor de shaders nativos: famílias já tratadas (consolidado) e os itens vivos S2, S10 a S12 | S10 a S12 `aprovado`; S2 `aberto` |
 | `hmma-design.md` | desenho do HMMA compacto (S11) | `aprovado`; falta o A/B |
 | `game-notes.md` | outros jogos (Mario Tennis, Kirby, StarFox), G1.1 e C1 | G1.1 e C1 `aprovado` |
-| `gpu-contract-inventory.md` | consumidores, produtores e achados 7.1 a 7.9 dos contratos (quadro em 7.0) | 7.5 `aprovado`; 7.9 `bloqueado` (7.9-B4), com o alcance escrito provado `em desenho` (7.9.23); 7.1 e 7.8 `aberto` |
+| `gpu-contract-inventory.md` | consumidores, produtores e achados 7.1 a 7.9 dos contratos (quadro em 7.0) | 7.5 `aprovado`; 7.9 `bloqueado` (7.9-B4, complemento em 7.9.27), com o alcance escrito provado em `desenho fechado` (7.9.26); 7.1 e 7.8 `aberto` |
 | `gpu-produced-data-plan.md` | command lists escritas pela GPU; A3/A4 na seção 13 | A3/A4 `aprovado`; consumidor da 4.2 não começou |
 | `t4-coherence-fix-plan.md` | escritas seguradas, T4.0 a T4.3 | T4.3 `encerrado`; abertos A, H1-b e o resíduo de storage |
 

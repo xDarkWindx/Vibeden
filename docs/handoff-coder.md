@@ -1,12 +1,12 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `4963cde`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` em `ada0dbd` mais o commit do planejador que acertou esta página (último código: `30e493f`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: esperar o prompt do planejador (`handoff-template.md` 4.1) · quem: codador · pronto quando: entrega no modelo 4.2.
-- Depois, em ordem: nenhum.
+- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: entrega no modelo 4.2.
+- Depois, em ordem: M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (`gpu-contract-inventory.md` 7.9.26). Um por vez, cada um com o prompt do planejador.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
@@ -23,15 +23,12 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `49
 
 - Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no
   próximo lote mecânico.
-- Para o revisor: 7.9.9-E1, `26b96e3..4963cde`, relato `gpu-contract-inventory.md` 7.9.12 · espera: parecer do diff contra o
-  fechamento 7.9.11.
-
 - Para o revisor (revisão agrupada do lote): M1, `3e4ff57..be070df`, relato `history/mechanical-lot-2026-11-10.md` M1.1.
 - Para o revisor (revisão agrupada do lote): M2, relato `history/mechanical-lot-2026-11-10.md` M2.1.
 - Para o revisor (revisão agrupada do lote): M3, relato `history/mechanical-lot-2026-11-10.md` M3.1.
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
 - Para o revisor (revisão agrupada do lote): M7, `b951a00..ce99082`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
-- Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · espera: parecer do delta de 7.9-B4.
+- Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · espera: o complemento 7.9.27; o delta só vai ao revisor depois dele.
 
 ## 5. Decisões vigentes
 

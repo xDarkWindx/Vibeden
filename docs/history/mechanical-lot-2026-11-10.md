@@ -12,7 +12,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `entregue` |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `entregue` |
 | M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
-| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | mecânica | `desenho fechado` |
+| M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `desenho fechado`; espera `gpu-contract-inventory.md` 7.9.27 |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `entregue` |
 
 Regras comuns a todos (não repetir no relato): commits e comentários em inglês, explicando o porquê; nada além do item;
@@ -156,9 +156,10 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 
 ## M6. Janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas
 
-Deixas 7.9-D10 e 7.9-D11, fechadas em `gpu-contract-inventory.md` 7.9.22. **Só depois de 7.9-B4 entregue** (mexe nas
-mesmas linhas de `SynchronizeStorageBinding`); se o 7.9-B4 tiver movido a decisão para uma função pura, o contador fica
-no chamador, não na função.
+Deixas 7.9-D10 e 7.9-D11, fechadas em `gpu-contract-inventory.md` 7.9.22. **Só depois do complemento de 7.9-B4
+(`gpu-contract-inventory.md` 7.9.27) no `dev`**: mexe no mesmo método. A decisão hoje está na função pura
+`PlanNativeStorageUse` (`storage_buffer_size.h`), que não ganha contador: a pulada é `sync_now != size` com
+`sync_rest_size == 0`, contada no método do cache que a chama.
 
 - **Problema (verificado em `0d4d056`):** em `SynchronizeStorageBinding` (`buffer_cache.h`),
   `native_ssbo_far_syncs` conta as sincronizações do resto que foram **feitas**; as **puladas** (`far_sync.Claim`
@@ -166,8 +167,9 @@ no chamador, não na função.
   `BindMultiRangeStorage` diz que um binding nativo cujo grupo atravessa várias faixas cai ali; o parecer 7.9.21
   (pergunta 4) mostra que isso não acontece por vizinhança de ponteiros.
 - **Pedido:**
-  1. dois contadores novos em `back_thread_stats.h`, somados sob `BackStats::Enabled()` no ramo em que o `Claim`
-     devolve falso: quantas vezes e quantos bytes (`size - now`);
+  1. dois contadores novos em `back_thread_stats.h`, somados sob `BackStats::Enabled()` quando o resto existe e não foi
+     sincronizado neste uso: quantas vezes e quantos bytes (`size - sync_now`); o caso do `storage-cache-harness` que
+     já confere `native_ssbo_far_syncs` passa a conferir também os dois, com uma mutação que os troque;
   2. na linha `Native storage windows` (`back_thread_stats.cpp`): acrescentar as puladas por segundo e os MiB/s
      pulados, e dizer que o ligado e não marcado é o `written` da linha `Native storage bindings` menos o marcado;
   3. trocar o comentário de `BindMultiRangeStorage` por: o contador é guarda; um binding nativo não deveria chegar
@@ -178,7 +180,7 @@ no chamador, não na função.
 - **Verificação:** `sh tools/storage-cache-harness/run.sh`; `msvc-check` com
   `--all-lines -- src/video_core/renderer_vulkan/vk_buffer_cache.cpp src/video_core/back_thread_stats.cpp`. A linha
   nova só o Windows confirma.
-- **Pare se:** 7.9-B4 ainda não estiver no `dev`; ou o contador pedir estado novo no `Buffer` ou no `Binding`.
+- **Pare se:** o complemento 7.9.27 ainda não estiver no `dev`; ou o contador pedir estado novo no `Buffer` ou no `Binding`.
 
 ## M7. O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste
 

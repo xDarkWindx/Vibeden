@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4 entregue em 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste), sem parecer; 7.9-B4 (janelas, parecer 7.9.21) impedia o `main`, não a rodada do Windows; 7.9-B5 bloqueia o desenho do alcance escrito provado (7.9.24), com o planejador; mecanismo de 7.9.23 aceito, falta fechar o teste da resolução com o QMD real; exceção e deixas D8 a D13 em 7.9.22 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18, 7.9.19, 7.9.20, 7.9.21, 7.9.22, 7.9.23, 7.9.24, 7.9.25 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; 7.9-B4: entrega em 7.9.25, incompleta (a marca nos dois `BindHost*` segue sem teste), complemento pedido em 7.9.27; não impede a rodada do Windows, impede o `main`. Exceção de `AGENTS.md` 4.1 e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `desenho fechado` em 7.9.26 (7.9-B5 e D14 a D17 incorporados), sem prompt enviado; espera 7.9.27 e M6 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12, 7.9.13, 7.9.14 a 7.9.17, 7.9.18 a 7.9.22, 7.9.24, 7.9.25, 7.9.26, 7.9.27; 7.9.23 (rascunho) foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -2753,6 +2753,8 @@ como problema, mecanismo e relato. Não muda código: o que as deixas pedem de c
 
 #### 7.9.23 Rascunho: alcance escrito provado no IR (planejador, 2026-11-10; sobre `0d4d056`; classe contrato; espera revisão)
 
+**Substituído pelo desenho fechado 7.9.26.** Fica aqui porque o parecer 7.9.24 o cita; o codador não lê esta seção.
+
 Próximo degrau de 7.9.18 (fonte "provada") para o lado escrito de compute. Porte próprio, não em bloco, da ideia de
 `zortos293/Lichii`, branch `nx2`, `d2eaae4`, PR #816 (`docs/reference/lichii-nx2-d2eaae4/`: `storage_write_extent.h.txt`,
 `StoreExtentAnalysis` em `global_memory_to_storage_buffer_pass.cpp.txt`, `BindComputeStorageBuffer` em
@@ -2981,6 +2983,143 @@ tomados no `dev` quando a entrega saiu (o prompt dizia 7.9.22).
 - **Não compilou na nuvem:** `buffer_cache.h` (templates, só pela análise de sintaxe do `vk_buffer_cache.cpp` e
   `vk_rasterizer.cpp`) e o resto do build; a primeira compilação real é a do usuário. Só o Windows confirma o efeito no jogo
   (nada muda: mesma decisão).
+
+#### 7.9.26 Desenho fechado do alcance escrito provado (planejador, 2026-11-10; sobre `ada0dbd`)
+
+Substitui o rascunho 7.9.23 e responde ao parecer 7.9.24. **O codador lê só esta seção** (e os arquivos de
+`docs/reference/lichii-nx2-d2eaae4/` como estudo). 7.9-B5 aceito como o parecer pede; o fechamento não traz mecanismo,
+dono, thread nem escopo que o revisor não tenha visto, então segue ao codador sem delta (`AGENTS.md` 2). Classe contrato.
+**Só depois de 7.9.27 e de M6 no `dev`** (mexem nos mesmos arquivos).
+
+- **Problema (verificado em `buffer_cache.h`, `NativeStorageBinding`):** a marca de um binding nativo escrito é a janela
+  `W` (8 MiB), um palpite nos dois sentidos: marca demais quando o programa grava pouco (hipótese para o FE) e de menos
+  quando grava além de `W` (o `bd700` grava 15,8 MiB; aí vale o relaxamento de 7.9.22). Falta ao cache saber até onde
+  aquele programa grava naquele dispatch.
+- **Mecanismo:**
+  1. **Cabeçalho puro novo** `shader_recompiler/storage_write_extent.h`: `StorageWriteExtent` (`bounded`, `const_end`,
+     passos por componente de `gl_LocalInvocationID` e de `gl_WorkGroupID`), o motivo (`enum`, item 5), `Resolve` (bloco
+     e, se houver, grade; devolve bytes a partir do ponteiro ou "desconhecido") e `Merge` (máximo por componente; um
+     desconhecido torna tudo desconhecido). Toda soma e todo produto são conferidos **antes** de operar; estouro,
+     dimensão zero do bloco ou da grade e passo de grupo sem grade dão "desconhecido".
+  2. **Prova em `GlobalMemoryToStorageBufferPass`, antes do `Replace`**, sem criar nem mudar instrução. Para cada store
+     ou atômico de `to_replace`, o endereço baixo (`TrackLowAddress`, com o imediato do `IAdd64`) tem de ser
+     `palavra do ponteiro + c + Σ passo·id`:
+     - folhas: imediato `U32`; a palavra de cbuf **daquele** descritor, com coeficiente exatamente um;
+       `CompositeExtractU32x3` de `LocalInvocationId` ou de `WorkgroupId` com índice imediato;
+     - operações: `IAdd32`; `ISub32` de constante; `IMul32` por constante não negativa; `ShiftLeftLogical32` por
+       imediato menor que 32. São aritmética exata módulo 2^32, a mesma do offset que `StorageOffset` emite;
+     - limites: constante final (com o imediato) não negativa; fim (mais a largura do store) e cada passo em 32 bits;
+       profundidade limitada; ciclo é desconhecido; qualquer outro opcode é desconhecido.
+  3. **Quando um descritor pode ter prova:** programa nativo (`env.HasNativeRegisterCopies()`), estágio de compute, e
+     **nenhuma escrita global do programa fora de `to_replace`**. Contam as três saídas de `CollectStorageBuffers`: falha
+     de `TrackLowAddress`, falha de `Track` e vários candidatos (verificado pelo revisor em `spirv_emit_context.cpp`,
+     ramo `native_global_bounds`: a escrita que fica global vai em execução para qualquer descritor). Um store sem
+     prova envenena o descritor inteiro; nunca é pulado.
+  4. **Descritor:** `StorageBufferDescriptor` (`shader_info.h`) ganha `write_extent`, o motivo e um detalhe `u32` (o
+     opcode do primeiro nó sem prova, ou zero). `JoinStorageInfo`: escrito com escrito faz `Merge`; escrito com só
+     lido, nos dois sentidos, **preserva** a prova do escrito; desconhecido envenena.
+  5. **Nada em silêncio.** Motivos: `Proven`, `NotWritten`, `NotNativeCompute`, `GlobalWriteLeft`, `NotAffine` (com o
+     opcode), `NegativeStart`, `OutOfRange`, `TooDeep`. Na tradução, `PipelineCache::CreateComputePipeline`
+     (`vk_pipeline_cache.cpp`, onde existe `key.unique_hash`) emite, para cada programa nativo com descritor escrito
+     sem prova, uma linha `LOG_INFO` com o hash do programa, `(cbuf_index, cbuf_offset)`, o motivo e o detalhe, mais os
+     totais do processo (provados e sem prova). Limitador em função pura no molde de `ShouldLogNativeStorageClip`
+     (`storage_buffer_size.h`), com orçamento inicial que não se esgote antes dos programas quentes (512 linhas, depois
+     uma a cada 1024); não uma quinta cópia inline do padrão (`ocarina-plan.md` O0.19.5).
+  6. **Cache.** `BindComputeStorageBuffer` ganha um parâmetro `const Shader::StorageWriteExtent&` com padrão
+     "desconhecido". `vk_compute_pipeline.cpp` passa `desc.write_extent`; **`gl_compute_pipeline.cpp` não muda** e
+     continua sem prova (declarado; conferir que compila). Um método do cache, o **adaptador**, lê `block_dim_*` do
+     `launch_description`, lê `grid_dim_*` só se `GetIndirectComputeAddress()` for vazio, chama `Resolve` e entrega o
+     resultado a `StorageBufferBinding` → `NativeStorageBinding`. Lá, uma função pura nova em `storage_buffer_size.h`
+     decide a marca: com alcance resolvido, `min(tamanho ligado, prefixo + alcance)`; senão a janela, como hoje.
+     `sync_size`, o tamanho ligado e `MarkUsage` não mudam. A resolução roda a cada `ComputePipeline::Configure`,
+     nunca guardada da tradução.
+  7. **Braço do A/B:** chave de experimento `EDEN_NATIVE_SSBO_MARK_EXTENT=0` (ignora a prova; a marca volta à janela),
+     lida em `ReadNativeStorageCaps`, com valor inválido lançando como as outras, em `kObservedNames` e em
+     `env-switches.md`, e na linha `[NativeStorage] windows`. **Destino:** apagada depois do A/B. Não é política da L4:
+     marcar pelo limite provado é o comportamento exato, não uma escolha duradoura.
+  8. **Contadores sob `BackStats::Enabled()`**, na linha `Native storage windows`, por segundo: bindings escritos de
+     compute nativo com marca provada; sem prova estática; com prova e resolução desconhecida (indireto, estouro,
+     dimensão zero); e os MiB marcados por prova. Valem mesmo quando o limitador do item 5 suprime a linha.
+- **Efeito na exceção de 7.9.22:** no binding com prova resolvida o relaxamento da janela de marca acaba. Sem prova ou
+  sem resolução, a janela continua. O lado lido não muda.
+- **Dono, thread e lifetime:** a prova vive na tradução e vai por valor no `Info`; a resolução roda na thread dona do
+  cache, com o QMD do dispatch em curso; nenhum estado guardado entre dispatches.
+- **Não muda:** o IR e o SPIR-V emitidos; programas NVN e estágios gráficos (ficam na janela, motivo
+  `NotNativeCompute`); OpenGL; o tamanho ligado e a sincronização; `BindMultiRangeStorage`; W1 e P0; `CACHE_VERSION`
+  (verificado pelo revisor: `LoadDiskResources` e `CreateComputePipeline` chamam `TranslateProgram`; nenhum vetor de
+  descritores é lido do disco).
+- **Fica fora, para um segundo passo só com evidência:** operações inexatas (`BitwiseAnd/Or/Xor`, `UMin/UMax`,
+  `SelectU32`, `Phi`, `BitField*`, deslocamento à direita) e o guarda de 2^16 das multiplicações em metades. Os motivos
+  do item 5 dizem, na rodada, se os programas quentes do FE precisam delas; que caibam no subconjunto exato é hipótese.
+- **Testes:**
+  - `[storage-write-extent]`, cabeçalho puro: `Resolve` (dimensão zero; indireto com e sem passo de grupo; estouro em
+    soma e em produto) e `Merge`;
+  - `[store-extent]`, pelo passe real (`ir_suite.sh`): ponteiro mais imediato; `local.x × passo`; `WorkgroupId`;
+    deslocamentos 0 e 31; dois stores (máximo); atômico de 64 bits; subtração com intermediário negativo e fim válido;
+    desconhecidos, cada um com o motivo certo: início negativo, coeficiente do ponteiro 0 e 2, `LoadGlobal`, outra
+    palavra de cbuf, `Phi` de laço, deslocamento 32, programa NVN, estágio gráfico, e **cada uma das três saídas de
+    escrita global** tornando todos os descritores desconhecidos; `JoinStorageInfo` nos quatro pares (7.9-D15);
+  - **oráculo de força bruta:** para cada forma afim, com a palavra baixa do ponteiro variada inclusive perto de
+    `UINT32_MAX`, prefixos de alinhamento diferentes e blocos e grades pequenos, o teste calcula para toda invocação o
+    **offset U32 efetivo** (a conta módulo 2^32 de `StorageOffset`) mais a largura e exige que todo fim dentro do
+    tamanho ligado seja menor ou igual à marca que a função pura dá para o `Resolve` daquele dispatch; nas formas sem
+    volta, igual;
+  - **adaptador real no `storage-cache-harness` (fecha 7.9-B5):** o método de produção que lê bloco, grade e o modo
+    indireto é extraído e roda com motor e memória falsos que só guardam dados, **sem redeclarar a decisão**, até o
+    `mark_size` do `Binding`. Casos: mesmo programa e ponteiro em dois dispatches com blocos e grades diferentes;
+    indireto com passo de grupo (cai na janela, contado como resolução desconhecida); indireto sem passo de grupo
+    (prova local vale); direto com alcance maior que a janela; chave em `0`;
+  - `[storage-ranges]`: a função da marca (menor que `W`; entre `W` e o ligado; maior que o ligado; sem prova;
+    ponteiro desalinhado);
+  - **mutações, cada uma por asserção, controle 0.** No adaptador real: ignorar o indireto ou passar grade 1; dimensões
+    fixas no lugar das do dispatch. Na prova: fim sem a largura; store sem prova pulado; cada saída de escrita global
+    ignorada; início negativo aceito; ciclo como zero; outra palavra de cbuf aceita; coeficiente 2 aceito. No
+    cabeçalho: passo de grupo ignorado; `Merge` com mínimo; conferência de estouro removida. No join: só lido apaga a
+    prova. Na marca: sem o prefixo; sem o `min`; chave em `0` ignorada.
+- **Medidas e validação:** os harnesses acima, `policy-harness/run.sh`, `msvc-check` com
+  `--all-lines -- vk_buffer_cache.cpp vk_compute_pipeline.cpp vk_pipeline_cache.cpp gl_compute_pipeline.cpp` (o último
+  pode sair `not checked`: listar). **Windows, um build:** FE na praça, `base`: linhas de tradução e contadores; FPS e
+  `busy` por draw sem chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0`, alternados se decidir. Ocarina: vídeo e título
+  inteiros; com prova no `bd700`, a marca dele passa de 8 para ~15,8 MiB. Custo com tudo igual (5.10): uma resolução
+  (até seis multiplicações conferidas) por descritor escrito por dispatch nativo; a prova, uma vez por tradução.
+- **Deixas do revisor:** 7.9-D14 incorporada: commit e arquivo citam a origem como "ideia de `zortos293/Lichii`
+  PR #816, snapshot não conferido por hash em `docs/reference/`"; a prova vale pelos requisitos daqui, não pela
+  autoridade do fork (a conferência por SHA não foi feita: a sessão do planejador não lê repositórios fora do escopo).
+  7.9-D15 incorporada (bordas, oráculo pelo offset U32 efetivo, `JoinStorageInfo`; conferência antes de operar).
+  7.9-D16 incorporada (OpenGL sem prova por parâmetro com padrão; verificado: `gl_compute_pipeline.cpp` usa a mesma
+  API). 7.9-D17 incorporada (hash do programa e descritor na linha, motivo estático separado da resolução
+  desconhecida, totais sob `BackStats`; verificado que o hash só existe em `CreateComputePipeline`, por isso a linha
+  sai de lá e o motivo viaja no descritor).
+- **Pare se:** o alinhamento de `StorageOffset` e o de `NativeStorageBinding` puderem divergir; a prova pedir mudar o
+  IR ou o `Track`; a resolução pedir estado entre dispatches; o adaptador só couber no harness com a decisão
+  redeclarada num falso; `operator<=>` ou algum hash de `StorageBufferDescriptor` for usado como chave em algum lugar
+  (os campos novos mudariam a identidade).
+
+#### 7.9.27 Pedido de complemento de 7.9-B4: a marca e o uso entram no método testado (planejador, 2026-11-10; sobre `ada0dbd`)
+
+Conferência do relato 7.9.25 (leitura do diff `ec5e32a..30e493f`; contagens do relato, não repetidas): `PlanNativeStorageUse`
+e o `SynchronizeStorageBinding` extraído cumprem os casos pedidos em 7.9.21, sem mudar valor. **Falta uma das mutações que
+7.9-B4 lista como obrigatórias:** "`mark` → `size` num dos dois `BindHost*`" ainda sobrevive, como o próprio relato diz,
+porque `buffer.MarkUsage(offset, use.used)` e `MarkWrittenBuffer(..., use.mark[, true])` ficaram nos dois `BindHost*`, que
+nenhum harness compila. Correção incompleta, sem divergência: volta ao codador como delta, antes de ir ao revisor
+(`AGENTS.md` 2). Classe localizada.
+
+- **Pedido:** o método extraído passa a fazer também as duas chamadas, na ordem de hoje (sincroniza, `MarkUsage`,
+  `MarkWrittenBuffer`), recebendo `is_written` e `needs_sync`; cada `BindHost*` fica com uma chamada a ele e o
+  `runtime.Bind*StorageBuffer` com `size`. Nome à escolha (o atual deixa de descrever o que faz). No harness,
+  `MarkUsage` e `MarkWrittenBuffer` falsos que só registram.
+- **Casos:** escrito com marca menor que o ligado (marca registrada igual à janela, uso igual ao ligado); não escrito
+  (nenhuma marca); `needs_sync` repassado; `mark_size == 0` (marca o tamanho todo).
+- **Mutações, por asserção, controle 0:** marcar o tamanho ligado; `MarkUsage` com a marca; marcar sem `is_written`;
+  `needs_sync` fixo.
+- **Resíduo aceito, a declarar no relato:** que cada `BindHost*` chame o método, com o literal de `needs_sync` certo
+  (`true` só no compute), e ligue `size`. Fechar isso pede extrair os `BindHost*` inteiros; fica para o revisor julgar
+  no delta.
+- **Não muda:** nenhum valor, nenhuma ordem de efeito, `BindMultiRangeStorage`.
+- **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage-cache-harness` (`run.sh` e `mutants.py`),
+  `storage_caps_mutants.py`, `msvc-check` com `--all-lines -- vk_buffer_cache.cpp vk_rasterizer.cpp`. Relato como
+  7.9.28, linha no `validation-log.md`.
+- **Pare se:** o falso precisar redeclarar a decisão; ou a ordem das três chamadas tiver de mudar.
 
 ### Pendências de localização
 

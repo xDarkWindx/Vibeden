@@ -1,16 +1,17 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `0d4d056` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `ada0dbd` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: revisão do rascunho do alcance escrito provado (`gpu-contract-inventory.md` 7.9.23) · quem: revisor ·
-  pronto quando: parecer commitado; o planejador fecha o desenho e só então sai o prompt ao codador.
+- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: relato 7.9.28
+  no `dev`; aí o delta de 7.9-B4 vai ao revisor e o M6 e o 7.9.26 podem sair, um por vez.
 - Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com
   os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
-- Desde `d2bcf66` só chegaram docs ao `dev`: M4, 7.9-B4 e o zip da rodada ainda não voltaram.
-- Bloqueio: 7.9-B4 (teste da ligação da janela), com um codador de menor custo; impede o `main`, não a rodada.
+- Chegaram desde `b951a00`: M4 e M7 entregues, 7.9-B4 entregue pela metade (7.9.25), parecer do rascunho do alcance
+  provado (7.9.24, só 7.9-B5, incorporado no fechamento 7.9.26). O zip da rodada ainda não voltou.
+- Bloqueio: 7.9-B4 (falta o complemento 7.9.27 e o parecer do delta); impede o `main`, não a rodada.
 
 ## 2. Leia antes de agir
 
@@ -47,12 +48,12 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
-- Para o codador (agentes de menor custo; o usuário leva o prompt): 7.9-B4 (`gpu-contract-inventory.md` 7.9.21), M4, M7 e,
-  depois de 7.9-B4, M6 (`history/mechanical-lot-2026-11-10.md`) · espera: relato por item. M5 parado até a rodada.
-- Para o revisor: rascunho 7.9.23 (alcance escrito provado; desenho, peça nova) · espera: parecer, só os [B] voltam.
-- Para o revisor: lote mecânico (M1 a M3 entregues; M4, M6, M7 e 7.9-B4 quando chegarem), `AGENTS.md` 4.1 (`a3837a1`) e as
-  mecânicas e docs desde `3b008ef` · espera: parecer agrupado.
-- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21).
+- Para o codador, **nesta ordem, um por vez** (mesmos arquivos): complemento de 7.9-B4 (`gpu-contract-inventory.md`
+  7.9.27); M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (7.9.26, classe contrato: codador forte) ·
+  espera: relato por item. M5 parado até a rodada.
+- Para o revisor: lote mecânico agrupado (M1 a M4 e M7 entregues), `AGENTS.md` 4.1 (`a3837a1`) e as mecânicas e docs desde
+  `3b008ef` · espera: parecer agrupado. Pode sair já. O delta de 7.9-B4 (7.9.25 mais 7.9.28) só depois do complemento.
+- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26.
 
 ## 5. Decisões vigentes
 
@@ -71,7 +72,7 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| 7.9, alcance escrito provado no IR (porte próprio do `zortos293/Lichii` #816): substitui a janela de marca por valor exato | **alta**; `em desenho`, com o revisor | `gpu-contract-inventory.md` 7.9.23 |
+| 7.9, alcance escrito provado no IR (porte próprio do `zortos293/Lichii` #816): substitui a janela de marca por valor exato | **alta**; `desenho fechado`, sem prompt enviado (espera 7.9.27 e M6) | `gpu-contract-inventory.md` 7.9.26 |
 | 7.9, alcance lido: nenhum fork resolve; fonte "observada" sem desenho | média; depende da rodada das janelas | `gpu-contract-inventory.md` 7.9.18 |
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
