@@ -11,7 +11,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `native-shader-harness`, `native-hmma-harness`, `upload-reorder-harness`, `usage-tracker-bench` (microbenchmark).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
-  `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness` (mutations only).
+  `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`.
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
 - Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`.
 - `common`: shared pieces of the harnesses (the mutation executor).

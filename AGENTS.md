@@ -230,7 +230,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `audio-sink-harness` | `CircularBufferSinkInfo::CleanUp` | `game-notes.md` G1.1 |
 | `native-av1-harness`, `native-video-name-harness` | adaptador AV1; nome do codec no `Configure` | `video-plan.md` O1g e V1 |
 | `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
-| `qmd-harness` (só `mutants.sh`, sem `run.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
+| `qmd-harness` (`run.sh`, `mutants.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
 
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
