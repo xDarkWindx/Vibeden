@@ -51,17 +51,12 @@
         blkcmp64 = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_grain=legacy-64'; EDEN_LIST_DIAG = 'pop,blk,blkcmp' }
         refresh  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_MACRO_REFRESH = '1' }
 
-        # Open validations (docs/handoff-planner.md 3). Each one moves to the commented list below once its run is done.
+        # Arms of the open A/B runs (docs/handoff-planner.md 3). Each one moves to the commented list below once its
+        # A/B is done. A variable that only a triage or a one-off check needs gets no profile here: add it locally.
         # Native storage windows off: the exact 7.9.2 behavior, the other arm of the windows A/B (inventory 7.9.20).
         win0     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NATIVE_SSBO_MARK_WINDOW_MIB = '0'; EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB = '0' }
-        # Occlusion segment values checked against the GPU reduction (7.5): a triage, never a cost measurement.
-        segvals  = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_QUERY_SEGMENT_VALUES = '1' }
         # AV1 through ffmpeg instead of the default gav1 (video-plan.md O1g; Cpu or Gpu follows the emulator setting).
         av1ff    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_AV1_DECODER = 'ffmpeg' }
-        # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4).
-        eosnow   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
-        # Command-list diagnostic A3/A4 (gpu-produced-data-plan.md 13): submits, copies and disturbs occlusion.
-        cmd      = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_LIST_DIAG = 'cmd' }
 
         # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
         # commented once its run is done, so the everyday list stays short.

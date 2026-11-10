@@ -70,5 +70,5 @@ In `vibeden.local.psd1`, under `Profiles`:
 mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
 ```
 The variables and their values are in `docs/env-switches.md`. The example file keeps three groups: everyday profiles,
-the open validations (one per variable that a pending Windows round needs) and, commented, the ones already done. A
+the arms of the open A/B runs and, commented, the ones already done. A
 variable that leaves the code leaves the example in the same commit; `run` warns if a local profile still sets it.

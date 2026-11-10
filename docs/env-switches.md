@@ -15,8 +15,8 @@ mostra o valor cru, sem interpretar, só das dezoito chaves de `kObservedNames` 
 `[NativeStorage] experiment ceilings`), `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB`, `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB` (o cache de buffers
 loga sempre `[NativeStorage] windows`, com ou sem as chaves) e a removida `EDEN_CPU_WRITE_PAGES`. **Ficam fora dela** `EDEN_BACK_THREAD_STATS` e `EDEN_LIST_DIAG` (anúncio próprio) e
 `EDEN_WINDOW_TITLE`. O `.info` que o `vibeden.ps1` grava ao lado do log lista as variáveis do perfil. O `run` do script avisa
-(na tela e no `.info`) quando o perfil define uma `EDEN_*` que o código da árvore não lê; os perfis de exemplo de cada variável
-que uma rodada pendente usa estão em `tools/windows/vibeden.local.example.psd1`.
+(na tela e no `.info`) quando o perfil define uma `EDEN_*` que o código da árvore não lê; os perfis de exemplo dos braços
+dos A/B em aberto estão em `tools/windows/vibeden.local.example.psd1`.
 
 ### Políticas (L4, onda 1)
 
