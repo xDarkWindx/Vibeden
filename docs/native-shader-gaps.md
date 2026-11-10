@@ -24,7 +24,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); sem dump, sem desenho | `ocarina-plan.md` O0.20 |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aberto`; 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório, sem desenho | `ocarina-plan.md` O0.20; `docs/dumps/README.md` |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)

@@ -337,6 +337,7 @@ o que for usar:
 | --- | --- |
 | Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
+| Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` |
 | Reler o log de uma rodada do Windows | `docs/logs/README.md` (só as partidas de referência; regras do que entra) |
 | Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |
 | Mexer num cache ou na coerência | `docs/gpu-contract-inventory.md` (o contrato responsável) e `docs/architecture-plan.md` 2.2 |

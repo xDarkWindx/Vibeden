@@ -14,6 +14,7 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 | `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md` | estado atual de cada papel | vivos |
 | `handoff-template.md` | modelos de handoff e de passagem entre papéis; vocabulário fechado de estados | vivo |
 | `history/validation-log.md` | uma linha por entrega e por rodada: o que rodou e o que não rodou em cada commit | vivo, só se acrescenta |
+| `dumps/README.md` | dumps de `dump_guest_shaders` que um item em aberto precisa ler (zip, uso interno); como extrair e o que é cada arquivo | vivo |
 | `logs/README.md` | logs de referência das rodadas do Windows, uma partida por braço, comprimidos; regras do que entra e sai | vivo |
 | `env-switches.md` | todas as variáveis `EDEN_*`, o que o log mostra de cada uma, regras da L4 | vivo |
 | `architecture-plan.md` | rumo: contratos (2.2), camadas L0 a L6 (3), **ordem vigente (5.0)**, orçamento (12.1) | vivo |
