@@ -4,8 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13 e S13b, os dois bloqueados por um [B] cada (`native-shader-gaps.md` S13.6, S13.7): delta do S13-B1 com o
-  codador (S13.8) e delta do desenho do S13b com o revisor (S13.9) · volta: relato e parecer.
+- Em curso: delta do S13-B1 (`native-shader-gaps.md` S13.8) e, em seguida, o S13b (desenho fechado em S13.11) · com o
+  codador · volta: relato de cada um.
 - Próximo passo: passo 1 (7.5.29) e depois passo 2 (7.5.32) de 7.5-D2, commits separados · quem: codador · pronto quando:
   relato de cada um; a medida dos dois, um contra o outro, é da próxima rodada do Windows.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
@@ -52,10 +52,10 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: delta do S13-B1 (`native-shader-gaps.md` S13.8); 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
+- Para o codador: delta do S13-B1 (`native-shader-gaps.md` S13.8) e depois o S13b (S13.11); 7.5-D2: passo 1 (7.5.29), depois passo 2 (7.5.32). Arquivos
   diferentes; um agente por vez por causa do limite da conta.
-- Para o revisor: delta do desenho do S13b (S13.9) · espera: parecer do delta. Depois, o delta do S13-B1 e os diffs dos
-  dois passos de 7.5-D2 quando chegarem.
+- Para o revisor: nada em aberto (delta do S13b aprovado, S13.10). Os diffs do S13-B1, do S13b e dos dois passos de 7.5-D2
+  quando chegarem.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

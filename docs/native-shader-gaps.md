@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `bloqueado`: S13-B1 no parecer S13.6; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `aprovado` (desenho); S13b-B1 fechado em S13.10 pela restrição às formas novas com `nullDescriptor`; falta fechamento do planejador e implementação | S13.4, S13.5, S13.9, S13.10 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `desenho fechado` em S13.11 (formas novas só com `nullDescriptor`; pareceres S13.7 e S13.10, sem [B] aberto); sem prompt enviado; entra depois do delta de S13-B1 | S13.11; rascunho e deltas em S13.4, S13.5, S13.9 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1181,3 +1181,63 @@ de desenho; a revisão do diff conferirá a implementação e os testes com capa
 construtores das views e `make_sampled`; `git diff --check` nos documentos.
 **Não rodou:** nenhum harness, mutação, build, validação Vulkan ou jogo: desenho sem implementação, sem motivo
 para repetir as rodadas anteriores. A aprovação é do desenho, não do código S13 nem de resultados no Windows.
+
+### S13.11 Desenho fechado do S13b: profundidade e `ColorArray2D` no caminho de textura em buffer (planejador, 2026-11-10; sobre `dbb1d46`)
+
+Substitui o rascunho S13.4, as respostas S13.5 e o delta S13.9; responde aos pareceres S13.7 e S13.10 (sem [B] aberto).
+**O codador lê só esta seção.** Classe localizada, com desenho. **Entra depois do delta de S13-B1 (S13.8) no `dev`**:
+mexe nos mesmos arquivos.
+
+- **Problema (verificado em `texture_pass.cpp`, `MakeInst`; medido pela sonda em S13.3):** com o handle resolvido, 129
+  dos 152 programas do Ocarina param em `Buffer-backed texture operation or type`: o caminho em buffer só aceita
+  `SampleImplicitLod` e `SampleExplicitLod` de `Color2D` ou `ColorCube` sem profundidade. Os usos recusados são
+  `SampleDrefImplicitLod` de `Color2D` com profundidade (500 usos, 54 programas) e `SampleImplicitLod` e
+  `SampleExplicitLod` de `ColorArray2D` (528 usos, 63 e 25 programas).
+- **Mecanismo:**
+  1. `HostTranslateInfo` ganha `support_null_descriptor`, preenchido de `Device::HasNullDescriptor()` onde o
+     `host_info` é montado em `vk_pipeline_cache.cpp`. OpenGL fica em falso. Soma-se a `support_buffer_texture_handles`
+     e às restrições de estágio, não as substitui.
+  2. `MakeInst` passa a decidir por uma **tabela declarada** de (operação, tipo, profundidade). Entram, **só com
+     `support_null_descriptor`**: `SampleImplicitLod` e `SampleExplicitLod` de `ColorArray2D` sem profundidade;
+     `SampleDrefImplicitLod` e `SampleDrefExplicitLod` de `Color2D` com profundidade. Sem a capacidade, esses pares
+     lançam uma mensagem própria ("needs the null descriptor"), contada como as outras recusas. `Dref` de array e todo
+     o resto continuam recusados como hoje.
+  3. **Seleção da view no bind como função pura**, num cabeçalho novo em `video_core/texture_cache/`, chamada por
+     `make_sampled` (`pipeline_helper.h`) com os valores reais do registro. Entradas: tipo e profundidade do descritor;
+     se a view tem handle daquele tipo; se o formato é inteiro; e o **aspecto da view efetiva** (o que
+     `ImageViewAspectMask` escolheu ao criá-la: profundidade, stencil ou cor), não o formato da imagem. Saída: usa a
+     view, ou nulo. Regras: as de hoje (inteiro ou sem handle do tipo → nulo) mais **descritor com profundidade e view
+     cujo aspecto não é profundidade → nulo** (inclui a view só de stencil de um formato combinado). O nulo continua
+     contado pelo aviso que já existe ("sampling a null view").
+  4. Linha de log na criação do cache de pipelines com o valor de `support_null_descriptor` (`AGENTS.md` 5.6).
+  5. A linha `[BufferTexture]` por programa (S13.3) não muda; a sonda ganha a contagem das recusas por par.
+- **Dono, thread e lifetime:** não muda. Um campo a mais em `HostTranslateInfo`, por valor.
+- **Não muda:** a view nula e o seu substituto (defeito preexistente, fora da rota: item aberto em
+  `handoff-planner.md` 6); `BufferTextureSource`; `compact_texture_table.h`; `Sampler::HandleFor`; os pares aceitos hoje.
+- **Declarado, sem tratamento:** `Dref` com um TSC de comparação desligada dá resultado indefinido pela especificação
+  (não uso inválido); o TSC é do jogo.
+- **Custo (não medido):** um descritor e uma decodificação da tabela por par (tipo, profundidade) usado, e mais draws
+  existindo. Mede-se no Ocarina andando, com a âncora refeita (`perf-ledger.md` 2).
+- **Testes:**
+  - `TexturePass` em `native_shader.cpp`: cada par aceito, com a capacidade ligada (passa e gera um descritor por
+    par) e desligada (lança a mensagem própria); os pares que continuam recusados (`Dref` de array, gather, fetch,
+    gradiente, 3D, `ColorArrayCube`, dimensões além da largura);
+  - a função pura, matriz completa: descritor `Color2D`, `ColorArray2D`, `ColorCube`, com e sem profundidade × view
+    com e sem handle do tipo × formato inteiro × aspecto cor, profundidade, stencil; registro vazio; cubo num
+    descritor de array; cor num descritor de profundidade; view só de stencil de formato combinado (S13b-D3);
+  - mutações, por asserção, controle 0: capacidade ignorada em `MakeInst`; `Dref` de array aceito; cor aceita para
+    profundidade; stencil aceito para profundidade; handle de outro tipo aceito;
+  - a sonda `native-texture-handle-probe` com a capacidade ligada: de 129 recusas por operação para o que sobrar, com
+    a mensagem de quem sobra.
+- **Medidas e validação:** `ir_suite.sh` nos casos novos e vizinhos, o harness que compilar a função pura (o existente
+  mais próximo, ou a sonda), mutações, `msvc-check` com
+  `--all-lines -- src/video_core/renderer_vulkan/vk_pipeline_cache.cpp src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp`.
+  **Windows:** a linha da capacidade no log (hipótese: verdadeira na máquina do usuário); Ocarina andando: contagem de
+  `Unresolved buffer-backed texture expression` (esperado zero), `Buffer-backed texture operation or type`, `needs the
+  null descriptor` (esperado zero), `aggregate descriptor limits`, `sampling a null view`, `rejected (no pipeline ...)`
+  por segundo, e a imagem; FE abrindo, com o número de descritores amostrados igual ao de antes.
+- **Deixas do revisor:** S13b-D1 incorporada (custo acima; a frase "sem custo novo por draw" de S13.4 e S13.5 fica
+  retirada). S13b-D2 incorporada (filtro de cor para profundidade; comparação desligada declarada). S13b-D3 incorporada
+  (aspecto da view efetiva e o caso de stencil; a revisão do diff confere que `make_sampled` passa os valores reais).
+- **Pare se:** o aspecto da view efetiva não estiver acessível em `make_sampled` sem mudar o `ImageView`; a seleção
+  não couber numa função pura sem redeclarar o que `make_sampled` decide; ou a capacidade não chegar ao `host_info`.
