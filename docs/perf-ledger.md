@@ -104,6 +104,13 @@ razões que não dependem do caminho, do `dev` `8dc7044` (`20261110-092024`, jan
 | `other busy` (métodos fora de draws, sem repartição) | 34,0% do tempo; ~50 ms por quadro |
 | draws recusados por falta de pipeline | 27% dos draws |
 
+**Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 roda a mesma sala do Ocarina a **43 FPS**
+(quadro de 23,5 ms) na máquina do usuário, compilando shaders em segundo plano ("Building: 1 shader(s)", "Preparing shaders
+5%"), sem tela preta longa. Não é âncora nossa (outro emulador, sem os nossos contadores), mas fixa duas coisas: a máquina
+aguenta a cena a mais de 40 FPS, e a carga não precisa bloquear. É o alvo de "jogável" para a meta 2. O Fritchii está na
+lista de forks de referência (`AGENTS.md` 4): o que ele faz diferente na carga de shaders e no caminho de oclusão é
+consulta permitida, e a primeira a fazer se a nossa segunda partida continuar lenta.
+
 ### Bananza e Pokopia
 
 Nenhuma medida por este método. Antes de qualquer item que custe no caminho deles, uma partida de âncora.
