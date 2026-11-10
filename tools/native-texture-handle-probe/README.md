@@ -17,3 +17,9 @@ bounds`), which reports a false refusal here. `Settings::values` and the logger 
 
 Interference: `translate_copy.cpp` is generated from `translate_program.cpp` each run (cut before `TexturePass`); a change to the
 pass order there is picked up on the next run.
+
+Since S13c (S13.28) it also prints, for **every** program with a buffer-backed use (not only the refused ones), the decision TexturePass takes for each
+use: one record read for each draw (`UniformExpression` of the index and `BuildIndexProgram`) or a table; how many programs have all, some or no use
+as one record; the descriptors a program would have (distinct by type, depth and program, tables counted by type and depth); why a use is not one record
+(the first opcode that is not a constant or a constant buffer word, or "a program of more than 64 nodes"); the node count of the programs; and the stride
+of the uses that stay tables. The size of a table is a constant buffer word that the dump does not have, so the cap is not judged here.

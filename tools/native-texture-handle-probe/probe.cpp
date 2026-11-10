@@ -11,6 +11,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <tuple>
 #include <string>
 #include <vector>
 #include "common/settings.h"
@@ -60,12 +61,43 @@ static std::string Shape(IR::Value v, int depth, std::set<const IR::Inst*>& seen
     for (size_t a = 0; a < i->NumArgs(); ++a) { if (a) s += ","; s += Shape(i->Arg(a), depth - 1, seen); }
     return s + ")";
 }
+// The operations that keep an index expression from being made of constants and constant buffer words: the ones the scan
+// does not accept whose operands it does (the smallest failing nodes), sorted and joined.
+static void Blockers(IR::Value v, std::set<std::string>& out, std::set<const IR::Inst*>& seen, int depth = 0) {
+    v = v.Resolve();
+    if (v.IsImmediate() || depth > 64) return;
+    auto* i = v.InstRecursive();
+    if (!seen.insert(i).second) return;
+    u32 budget = 4096;
+    if (Optimization::BufferTexture::UniformExpression(v, budget)) return;
+    bool operands_ok = true;
+    for (size_t a = 0; a < i->NumArgs(); ++a) {
+        auto arg = i->Arg(a).Resolve();
+        u32 arg_budget = 4096;
+        if (!arg.IsImmediate() && !Optimization::BufferTexture::UniformExpression(arg, arg_budget)) {
+            operands_ok = false;
+            Blockers(arg, out, seen, depth + 1);
+        }
+    }
+    if (operands_ok) out.insert(std::string(IR::NameOf(i->GetOpcode())));
+}
+static std::string WhyNotUniform(IR::Value v) {
+    std::set<std::string> blockers; std::set<const IR::Inst*> seen;
+    Blockers(v, blockers, seen);
+    std::string text;
+    for (const auto& name : blockers) text += (text.empty() ? "" : " + ") + name;
+    return text;
+}
 int main(int argc, char** argv) {
     bool verbose = argc > 2 && std::strcmp(argv[2], "-v") == 0;
     std::map<std::string, int> outcomes, shapes;
     int form_uses[5]{}, form_programs[5]{};
     std::map<std::string,int> unsup; std::map<std::string, std::set<std::string>> unsup_prog; std::map<std::string, std::string> example; std::map<std::string, std::set<std::string>> fam;
     int total = 0;
+    // S13c (S13.28): what each use of a buffer-backed handle becomes, by the same decision TexturePass takes.
+    int uses_total = 0, uses_single = 0, programs_with_uses = 0, programs_all_single = 0, programs_some_single = 0, programs_no_single = 0;
+    int max_descriptors = 0;
+    std::map<std::string, int> not_single_reason, descriptors_histogram, nodes_histogram, table_strides;
     std::vector<std::filesystem::path> files;
     for (auto& e : std::filesystem::directory_iterator(argv[1])) {
         auto n = e.path().filename().string();
@@ -151,12 +183,61 @@ int main(int argc, char** argv) {
                 } catch (const std::exception& e2) { outcomes[std::string("probe-error: ") + e2.what()]++; }
             }
         }
+        // The decision of TexturePass for every use of a buffer-backed handle of the program, whatever the outcome above.
+        try {
+            ObjectPool<Maxwell::Flow::Block> flow3; ObjectPool<IR::Inst> ip3; ObjectPool<IR::Block> bp3;
+            Env env3{code, stage};
+            Maxwell::Flow::CFG cfg3{env3, flow3, 0x50};
+            auto program = TranslateUpToTexture(ip3, bp3, env3, cfg3, host);
+            Optimization::BufferTexture::Tracker tracker{program};
+            int uses = 0, singles = 0;
+            std::set<std::tuple<int, int, std::vector<u32>>> descriptors;
+            for (auto* block : program.blocks) for (auto& inst : block->Instructions()) {
+                switch (inst.GetOpcode()) {
+                case IR::Opcode::BindlessImageSampleImplicitLod: case IR::Opcode::BindlessImageSampleExplicitLod:
+                case IR::Opcode::BindlessImageSampleDrefImplicitLod: case IR::Opcode::BindlessImageSampleDrefExplicitLod:
+                case IR::Opcode::BindlessImageGather: case IR::Opcode::BindlessImageGatherDref:
+                case IR::Opcode::BindlessImageFetch: case IR::Opcode::BindlessImageQueryDimensions:
+                case IR::Opcode::BindlessImageQueryLod: case IR::Opcode::BindlessImageGradient: break;
+                default: continue;
+                }
+                const auto source = tracker.FindForUse(inst.Arg(0), block);
+                if (!source) continue;
+                ++uses;
+                const auto fl = inst.Flags<IR::TextureInstInfo>();
+                u32 budget = 4096, nodes = 0;
+                std::vector<u32> code_of_index;
+                if (Optimization::BufferTexture::UniformExpression(source->index, budget) &&
+                    Optimization::BufferTexture::BuildIndexProgram(source->index, code_of_index, nodes)) {
+                    ++singles;
+                    ++nodes_histogram[std::to_string(nodes)];
+                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, code_of_index});
+                } else {
+                    auto why = WhyNotUniform(source->index);
+                    not_single_reason[why.empty() ? "a program of more than 64 nodes" : why]++;
+                    ++table_strides[std::to_string(source->stride)];
+                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, std::vector<u32>{~0U}});
+                }
+            }
+            if (uses) {
+                ++programs_with_uses; uses_total += uses; uses_single += singles;
+                (singles == uses ? programs_all_single : singles ? programs_some_single : programs_no_single)++;
+                max_descriptors = std::max<int>(max_descriptors, static_cast<int>(descriptors.size()));
+                ++descriptors_histogram[std::to_string(descriptors.size())];
+            }
+        } catch (const std::exception& e3) { outcomes[std::string("decision-probe-error: ") + e3.what()]++; }
     }
     std::printf("programs: %d\n", total);
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== sampling pairs of the programs the buffer-backed path refused, by verdict of the table (uses, programs; null descriptor %s)\n", std::getenv("NULL_DESCRIPTOR") && std::atoi(std::getenv("NULL_DESCRIPTOR")) == 0 ? "off" : "on"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
     std::printf("== forms that acted on the second look (uses, programs): next-record %d %d, uniform-wrapper %d %d, shift-product %d %d, address-select %d %d; wrappers refused without a proof %d %d\n",
                 form_uses[0], form_programs[0], form_uses[1], form_programs[1], form_uses[2], form_programs[2], form_uses[3], form_programs[3], form_uses[4], form_programs[4]);
+    std::printf("== S13c decision per use (programs with a buffer-backed use %d, uses %d): one record %d, table %d\n", programs_with_uses, uses_total, uses_single, uses_total - uses_single);
+    std::printf("== programs: every use one record %d, some %d, none %d; most descriptors in a program %d (the limit of the device is read by the pass)\n", programs_all_single, programs_some_single, programs_no_single, max_descriptors);
+    std::printf("== descriptors a program would have, by count (programs)\n"); for (auto& [k, v] : descriptors_histogram) std::printf("%5d  %s\n", v, k.c_str());
+    std::printf("== why a use is not one record (uses)\n"); for (auto& [k, v] : not_single_reason) std::printf("%5d  %s\n", v, k.c_str());
+    std::printf("== nodes of the index program (uses)\n"); for (auto& [k, v] : nodes_histogram) std::printf("%5d  %s\n", v, k.c_str());
+    std::printf("== stride of the uses that stay tables (uses; the size of the table is the cbuf word, which the dump does not have)\n"); for (auto& [k, v] : table_strides) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== families (programs)\n"); for (auto& [k, v] : fam) std::printf("%5zu  %s\n", v.size(), k.c_str());
     std::printf("== distinct unresolved handle shapes (per use)\n");
     for (auto& [k, v] : shapes) std::printf("%5d  [%s] %s\n", v, example[k].c_str(), k.c_str());
