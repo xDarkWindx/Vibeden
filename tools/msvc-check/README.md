@@ -55,7 +55,9 @@ of a static member function hiding an inherited member (`nx2_audio_services.h:46
 
 Headers of fmt, Vulkan, VMA, sirit and SPIRV-Headers are fetched once into `MSVC_CHECK_OUT` (default
 `${TMPDIR:-/tmp}/msvc-check`), pinned to `cpmfile.json`; Boost and Catch2 come from the system (`apt-get install -y
-libboost-dev catch2`).
+libboost-dev catch2`). The Vulkan renderer files (`vk_*`) also need the system X11 and FFmpeg headers
+(`apt-get install -y libx11-dev libavcodec-dev libavutil-dev libswscale-dev libavfilter-dev`); without them they stay
+`not checked`. With them, `vk_query_cache.cpp` and `vk_rasterizer.cpp` were checked on 2026-11-10.
 
 
 ## Review on 8afad4f (2026-11-09)

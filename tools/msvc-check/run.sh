@@ -28,7 +28,8 @@ fetch() { # <repo/tag/path> <destination relative to $inc>
 for f in args.h base.h chrono.h color.h compile.h core.h format-inl.h format.h os.h ostream.h printf.h ranges.h std.h xchar.h; do
     fetch "fmtlib/fmt/12.1.0/include/fmt/$f" "fmt/$f"
 done
-for f in vulkan.h vulkan_core.h vk_platform.h; do
+# vulkan_wayland.h and vulkan_xlib.h: vulkan_wrapper.h includes them on Linux, so every vk_* file needs them.
+for f in vulkan.h vulkan_core.h vk_platform.h vulkan_wayland.h vulkan_xlib.h; do
     fetch "KhronosGroup/Vulkan-Headers/v1.4.345/include/vulkan/$f" "vulkan/$f"
 done
 for f in vulkan_video_codecs_common.h vulkan_video_codec_h264std.h vulkan_video_codec_h264std_decode.h \
