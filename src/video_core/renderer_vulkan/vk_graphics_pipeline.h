@@ -207,6 +207,17 @@ private:
     };
     /// A deque: draws keep pointers to these (compact blocks) while other arrays are added.
     std::deque<BufferTextureHandles> buffer_texture_handles;
+    /// The one record a one-element buffer-backed descriptor read at its last draw (S13c): its pair, and the table of
+    /// one element built from it, kept while the pair is the same. Same lifetime rules as above.
+    struct SingleRecordHandle {
+        const Shader::TextureDescriptor* desc{};
+        bool valid{};
+        u32 tic{};
+        u32 tsc{};
+        bool excluded{};
+        VideoCommon::CompactTextureTable table;
+    };
+    std::deque<SingleRecordHandle> single_record_handles;
     std::array<u32, 5> enabled_uniform_buffer_masks{};
     VideoCommon::UniformBufferSizes uniform_buffer_sizes{};
     u32 num_descriptor_entries{};

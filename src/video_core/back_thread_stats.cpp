@@ -193,6 +193,16 @@ void Report() {
                                    static_cast<double>(gm_queries)
                              : 0.0);
 
+    LOG_INFO(Render_Vulkan,
+             "Single records (S13c): resolved {:.0f}/s, excluded by tag {:.0f}/s, null view for an undefined index {:.0f}/s, "
+             "an index past the table {:.0f}/s, an unmapped record {:.0f}/s, a handle past the TIC or TSC table {:.0f}/s; "
+             "index words read from an unbound constant buffer {:.0f}/s; one-element tables reused {:.0f}/s, rebuilt {:.0f}/s",
+             per_s(Take(shared.single_record_resolved)), per_s(Take(shared.single_record_excluded)),
+             per_s(Take(shared.single_record_index_undefined)), per_s(Take(shared.single_record_index_outside)),
+             per_s(Take(shared.single_record_unmapped)), per_s(Take(shared.single_record_handle_limits)),
+             per_s(Take(shared.single_record_cbuf_unbound)), per_s(Take(shared.single_record_table_reused)),
+             per_s(Take(shared.single_record_table_built)));
+
     {
         const u64 native_bindings = Take(shared.native_ssbo_bindings);
         const u64 native_written = Take(shared.native_ssbo_written_bytes);

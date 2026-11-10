@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 #include <bitset>
 #include <map>
 
@@ -248,6 +249,9 @@ struct TextureDescriptor {
     u32 size_shift;
 
     BufferTextureSource buffer_source{};
+    /// Index in Info::index_programs when the descriptor is one element whose record is read for each draw from the
+    /// buffer-backed table (the index is the same for the whole draw, docs/native-shader-gaps.md S13.28), ~0 for a table.
+    u32 index_program{~0U};
 
     auto operator<=>(const TextureDescriptor&) const = default;
 };
@@ -371,6 +375,9 @@ struct Info {
     TextureBufferDescriptors texture_buffer_descriptors;
     ImageBufferDescriptors image_buffer_descriptors;
     TextureDescriptors texture_descriptors;
+    /// The record index of buffer-backed texture handles that are one element per draw (see index_program.h), without
+    /// repeats; TextureDescriptor::index_program names one.
+    std::vector<std::vector<u32>> index_programs;
     ImageDescriptors image_descriptors;
 };
 

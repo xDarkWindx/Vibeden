@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check of the record a one-element buffer-backed descriptor reads for each draw (docs/native-shader-gaps.md S13.28
+item 5) on the shared assertion-only executor: video_core/texture_cache/buffer_texture_record.h is mutated on a copy and the
+[buffer-texture-record] cases of native_shader.cpp run against it, one case at a time.
+
+Usage: python3 buffer_texture_record_mutants.py [mutation-name...]   (builds the IR objects through ir_suite.sh first)"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+import header_mutants  # noqa: E402
+IR = Path(os.environ.get('NATIVE_IR_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-ir'))
+OUT = Path(os.environ.get('NATIVE_BUFFER_TEXTURE_RECORD_MUTANTS_OUT', Path(os.environ.get('TMPDIR', '/tmp')) / 'native-buffer-texture-record-mutants'))
+HEADER_REL = 'video_core/texture_cache/buffer_texture_record.h'
+SPEC = '[buffer-texture-record]'
+
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    'undefined-index-read-as-zero': ('    if (!index) {\n        return {Outcome::IndexUndefined};\n    }', '    if (false) {\n        return {Outcome::IndexUndefined};\n    }\n    const u32 index_value = index.value_or(0U);'),
+    'size-check-off-by-one-late': ('    if (record + high > size) {', '    if (record + high > size + 1) {'),
+    'size-check-off-by-one-early': ('    if (record + high > size) {', '    if (record + high >= size) {'),
+    'size-check-ignores-the-tag-words': ('    if (record + high > size) {', '    if (record + source.offset + sizeof(u32) > size) {'),
+    'size-check-missing': ('    if (record + high > size) {\n        return {Outcome::IndexOutsideTable};\n    }', ''),
+    'no-table-accepted': ('    if (!base || base + size < base || !prepare(base + record + low, high - low)) {', '    if (base + size < base || !prepare(base + record + low, high - low)) {'),
+    'wrapping-table-accepted': ('    if (!base || base + size < base || !prepare(base + record + low, high - low)) {', '    if (!base || !prepare(base + record + low, high - low)) {'),
+    'unmapped-accepted': ('    if (!base || base + size < base || !prepare(base + record + low, high - low)) {', '    if (!base || base + size < base || !(prepare(base + record + low, high - low) || true)) {'),
+    'prepare-only-the-handle-word': ('!prepare(base + record + low, high - low)', '!prepare(base + record + source.offset, sizeof(u32))'),
+    'prepare-whole-table': ('!prepare(base + record + low, high - low)', '!prepare(base, size)'),
+    'exclusion-ignored': ('        if (exclusion.mask && exclusion.Matches(read(base + record + exclusion.offset))) {\n            return {Outcome::Excluded};\n        }', ''),
+    'exclusion-word-misplaced': ('exclusion.Matches(read(base + record + exclusion.offset))', 'exclusion.Matches(read(base + record + source.offset))'),
+    'handle-word-misplaced': ('split(read(base + record + source.offset))', 'split(read(base + record))'),
+    'tic-limit-ignored': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tsc > tsc_limit) {'),
+    'tsc-limit-ignored': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tic > tic_limit) {'),
+    'tic-limit-off-by-one': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tic >= tic_limit || tsc > tsc_limit) {'),
+    'tsc-limit-off-by-one': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tic > tic_limit || tsc >= tsc_limit) {'),
+    'invalid-exclusion-accepted': ('        if (exclusion.offset > source.stride || source.stride - exclusion.offset < sizeof(u32)) {\n            return {Outcome::InvalidExclusion};\n        }', ''),
+    'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
+    'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
+}
+
+if __name__ == '__main__':
+    build = subprocess.run(['sh', str(HERE / 'ir_suite.sh')], env={**os.environ, 'NATIVE_IR_BUILD_ONLY': '1'})
+    if build.returncode:
+        print('EXECUTOR ERROR: the IR objects do not build; no mutation result is valid', file=sys.stderr)
+        raise SystemExit(2)
+    objects = sorted(str(p) for p in (IR / 'obj').glob('*.o'))
+    if not objects:
+        print('EXECUTOR ERROR: the IR objects are not where expected', file=sys.stderr)
+        raise SystemExit(2)
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS)
+    if unknown:
+        print('unknown mutation: ' + ', '.join(sorted(unknown)), file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(header_mutants.main(
+        ROOT, ROOT / 'src' / HEADER_REL, HEADER_REL, ROOT / 'src/tests/video_core/native_shader.cpp', SPEC, MUTATIONS, OUT,
+        'buffer texture record mutants', argv, warnings=['-w', '-DFMT_HEADER_ONLY'],
+        extra_includes=[IR / 'fmtinc', IR / 'spvinc'], compile_args=['-O0', '-g0'],
+        link_args=[*objects, '-Wl,--unresolved-symbols=ignore-all']))

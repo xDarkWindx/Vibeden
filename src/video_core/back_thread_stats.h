@@ -302,6 +302,12 @@ struct Shared {
     std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
     std::atomic<u64> sample_drains_banks{};
     std::atomic<u64> sample_prepare{};
+    /// S13c (native-shader-gaps.md S13.28): the one record a one-element buffer-backed descriptor reads for each draw, by
+    /// what became of it, and whether its one-element table was rebuilt. cbuf_unbound counts index words read from a
+    /// constant buffer that is not bound (they read zero).
+    std::atomic<u64> single_record_resolved{}, single_record_excluded{}, single_record_index_undefined{};
+    std::atomic<u64> single_record_index_outside{}, single_record_unmapped{}, single_record_handle_limits{};
+    std::atomic<u64> single_record_cbuf_unbound{}, single_record_table_reused{}, single_record_table_built{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies

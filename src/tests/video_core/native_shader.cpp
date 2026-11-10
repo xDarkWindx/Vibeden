@@ -23,6 +23,7 @@
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/texture_cache/buffer_texture_view.h"
+#include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/shader_environment.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "shader_recompiler/environment.h"
@@ -9138,6 +9139,165 @@ TEST_CASE("An index program that is malformed or leaves no value evaluates to no
     }
     CHECK_FALSE(Shader::EvaluateIndexProgram(overflow, zero).has_value());                                         // overflow
     CHECK(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 41, op(IndexOp::Immediate), 1, op(IndexOp::Add)}, zero) == 42U);
+}
+
+// ---- S13c, the record read for each draw (video_core/texture_cache/buffer_texture_record.h, S13.28 item 5).
+
+namespace {
+// A model of the guest memory the bind reads: a table at kRecordBase of kRecordSize bytes with 32-byte records, the handle
+// at byte 8 (TIC in the low 20 bits, TSC above), the words not written read as zero, and a log of what was prepared and read.
+constexpr u64 kRecordBase = 0x100000;
+struct RecordMemory {
+    std::map<u64, u32> words;
+    bool mapped{true};
+    std::vector<std::pair<u64, u64>> prepared;
+    std::vector<u64> reads;
+    void Put(u64 index, u32 field, u32 value, u32 stride = 32) { words[kRecordBase + index * stride + field] = value; }
+};
+Shader::BufferTextureSource RecordSource(std::initializer_list<Shader::BufferTextureExclusion> exclusions = {}, u32 stride = 32) {
+    Shader::BufferTextureSource source{8, stride, 0, true, false, {}};
+    size_t i = 0;
+    for (const auto& exclusion : exclusions) source.exclusions[i++] = exclusion;
+    return source;
+}
+VideoCommon::SingleRecord ResolveRecord(RecordMemory& memory, std::optional<u32> index, const Shader::BufferTextureSource& source,
+                                        u64 base, u64 size, u32 tic_limit = 0xfffff, u32 tsc_limit = 0xfff) {
+    return VideoCommon::ResolveSingleRecord(
+        index, source, base, size, tic_limit, tsc_limit,
+        [&](u64 address, u64 bytes) { memory.prepared.emplace_back(address, bytes); return memory.mapped; },
+        [&](u64 address) -> u32 {
+            memory.reads.push_back(address);
+            const auto it = memory.words.find(address);
+            return it == memory.words.end() ? 0U : it->second;
+        },
+        [](u32 raw) { return std::pair<u32, u32>{raw & 0xfffffU, raw >> 20}; });
+}
+} // namespace
+
+TEST_CASE("The record of a one-element descriptor is read against the table as it is now", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    RecordMemory memory;
+    memory.Put(5, 8, 0x00300123U | (0x7U << 20)); // TIC 0x300123 & 0xfffff = 0x00123, TSC 7
+    const auto source = RecordSource();
+    const auto record = ResolveRecord(memory, 5U, source, kRecordBase, 0x10000);
+    REQUIRE(record.outcome == Outcome::Resolved);
+    CHECK(record.tic == 0x00123U);
+    CHECK(record.tsc == (0x00300123U | (0x7U << 20)) >> 20);
+    // Exactly the bytes of the handle word were made available, and only that word was read.
+    REQUIRE(memory.prepared.size() == 1);
+    CHECK(memory.prepared.front() == std::pair<u64, u64>{kRecordBase + 5 * 32 + 8, 4});
+    REQUIRE(memory.reads.size() == 1);
+    CHECK(memory.reads.front() == kRecordBase + 5 * 32 + 8);
+}
+
+TEST_CASE("The stride of the table puts the record", "[native-shader][buffer-texture-record]") {
+    for (const u32 stride : {16U, 32U, 96U, 160U}) {
+        INFO("stride " << stride);
+        RecordMemory memory;
+        memory.Put(7, 8, 0x42U, stride);
+        const auto record = ResolveRecord(memory, 7U, RecordSource({}, stride), kRecordBase, 100U * stride);
+        REQUIRE(record.outcome == VideoCommon::SingleRecordOutcome::Resolved);
+        CHECK(record.tic == 0x42U);
+        REQUIRE(memory.prepared.size() == 1);
+        CHECK(memory.prepared.front().first == kRecordBase + 7 * stride + 8);
+        // The last index the table holds, and the first one past it.
+        RecordMemory edge;
+        CHECK(ResolveRecord(edge, 99U, RecordSource({}, stride), kRecordBase, 100U * stride).outcome == VideoCommon::SingleRecordOutcome::Resolved);
+        CHECK(ResolveRecord(edge, 100U, RecordSource({}, stride), kRecordBase, 100U * stride).outcome == VideoCommon::SingleRecordOutcome::IndexOutsideTable);
+        // An index above 16 bits, in a table that holds it (the Ocarina table has 180 thousand records).
+        RecordMemory large;
+        large.Put(180000, 8, 0x77U, stride);
+        const auto far = ResolveRecord(large, 180000U, RecordSource({}, stride), kRecordBase, u64{180225} * stride);
+        REQUIRE(far.outcome == VideoCommon::SingleRecordOutcome::Resolved);
+        CHECK(far.tic == 0x77U);
+        REQUIRE(large.prepared.size() == 1);
+        CHECK(large.prepared.front().first == kRecordBase + u64{180000} * stride + 8);
+    }
+}
+
+TEST_CASE("An index with no defined value binds the null view without touching memory", "[native-shader][buffer-texture-record]") {
+    RecordMemory memory;
+    const auto record = ResolveRecord(memory, std::nullopt, RecordSource(), kRecordBase, 0x10000);
+    CHECK(record.outcome == VideoCommon::SingleRecordOutcome::IndexUndefined);
+    CHECK(memory.prepared.empty());
+    CHECK(memory.reads.empty());
+}
+
+TEST_CASE("An index past the current size of the table is refused at the byte, not by the old size", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    const auto source = RecordSource();
+    // The handle word of record 3 ends at 3 * 32 + 8 + 4 = 108 bytes into the table.
+    for (const auto& [size, expected] : {std::pair<u64, Outcome>{108, Outcome::Resolved}, {107, Outcome::IndexOutsideTable},
+                                         {0, Outcome::IndexOutsideTable}, {4096, Outcome::Resolved}}) {
+        INFO("size " << size);
+        RecordMemory memory;
+        CHECK(ResolveRecord(memory, 3U, source, kRecordBase, size).outcome == expected);
+        if (expected == Outcome::IndexOutsideTable) CHECK(memory.prepared.empty());
+    }
+    // The largest index of a 32-bit word and a stride of 32 bits do not wrap.
+    RecordMemory memory;
+    CHECK(ResolveRecord(memory, 0xffffffffU, source, kRecordBase, 0x10000).outcome == Outcome::IndexOutsideTable);
+    // The table is the one of this draw: a larger one takes an index the smaller one refused.
+    CHECK(ResolveRecord(memory, 3000U, source, kRecordBase, 3000U * 32 + 12).outcome == Outcome::Resolved);
+}
+
+TEST_CASE("A record in unmapped memory, or with no table, binds the null view", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    RecordMemory memory;
+    CHECK(ResolveRecord(memory, 1U, RecordSource(), 0, 0x10000).outcome == Outcome::RecordUnmapped);          // no root
+    CHECK(memory.prepared.empty());
+    CHECK(ResolveRecord(memory, 1U, RecordSource(), ~u64{0} - 100, 0x10000).outcome == Outcome::RecordUnmapped); // wraps
+    memory.mapped = false;
+    CHECK(ResolveRecord(memory, 1U, RecordSource(), kRecordBase, 0x10000).outcome == Outcome::RecordUnmapped);
+    CHECK(memory.reads.empty());
+}
+
+TEST_CASE("A record whose tag excludes it is the null view and its handle is not read", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    // Field 0 holds the tag: the record is excluded unless (word & 0xf) == 3.
+    const Shader::BufferTextureExclusion exclusion{0, 0xf, 3, true};
+    const auto source = RecordSource({exclusion});
+    RecordMemory memory;
+    memory.Put(2, 8, 0x55U);
+    memory.Put(2, 0, 4U);
+    CHECK(ResolveRecord(memory, 2U, source, kRecordBase, 0x10000).outcome == Outcome::Excluded);
+    // The bytes asked for cover the tag and the handle: [0, 12).
+    REQUIRE(memory.prepared.size() == 1);
+    CHECK(memory.prepared.front() == std::pair<u64, u64>{kRecordBase + 2 * 32, 12});
+    CHECK(std::ranges::find(memory.reads, kRecordBase + 2 * 32 + 8) == memory.reads.end());
+    // With the tag it needs, the same record is resolved.
+    memory.Put(2, 0, 3U);
+    memory.reads.clear();
+    const auto record = ResolveRecord(memory, 2U, source, kRecordBase, 0x10000);
+    CHECK(record.outcome == Outcome::Resolved);
+    CHECK(record.tic == 0x55U);
+    // A tag word at the end of the record extends the bytes to it, and the size is checked against that end.
+    const Shader::BufferTextureExclusion last{28, 0xff, 1, false};
+    const auto wide = RecordSource({last});
+    RecordMemory wide_memory;
+    CHECK(ResolveRecord(wide_memory, 1U, wide, kRecordBase, 32U + 31U).outcome == Outcome::IndexOutsideTable);
+    CHECK(ResolveRecord(wide_memory, 1U, wide, kRecordBase, 64U).outcome != Outcome::IndexOutsideTable);
+    REQUIRE(wide_memory.prepared.size() == 1);
+    CHECK(wide_memory.prepared.front() == std::pair<u64, u64>{kRecordBase + 32 + 8, 24});
+}
+
+TEST_CASE("A handle past the TIC or TSC table of the draw binds the null view, at the limit it does not", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    RecordMemory memory;
+    memory.Put(0, 8, 100U | (5U << 20));
+    const auto source = RecordSource();
+    CHECK(ResolveRecord(memory, 0U, source, kRecordBase, 0x1000, 100, 5).outcome == Outcome::Resolved);
+    CHECK(ResolveRecord(memory, 0U, source, kRecordBase, 0x1000, 99, 5).outcome == Outcome::HandleOutsideLimits);
+    CHECK(ResolveRecord(memory, 0U, source, kRecordBase, 0x1000, 100, 4).outcome == Outcome::HandleOutsideLimits);
+}
+
+TEST_CASE("An exclusion field outside the record is a defect of the program, not of the draw", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    RecordMemory memory;
+    CHECK(ResolveRecord(memory, 0U, RecordSource({{30, 0xff, 1, false}}), kRecordBase, 0x1000).outcome == Outcome::InvalidExclusion);
+    CHECK(ResolveRecord(memory, 0U, RecordSource({{33, 0xff, 1, false}}), kRecordBase, 0x1000).outcome == Outcome::InvalidExclusion);
+    CHECK(ResolveRecord(memory, 0U, RecordSource({{28, 0xff, 1, false}}), kRecordBase, 0x1000).outcome != Outcome::InvalidExclusion);
+    CHECK(std::string_view{VideoCommon::SingleRecordOutcomeName(Outcome::HandleOutsideLimits)} != "unknown");
 }
 
 TEST_CASE("Buffer texture descriptors retain field and query identity", "[native-shader]") {

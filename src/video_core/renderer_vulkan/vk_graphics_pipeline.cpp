@@ -22,6 +22,8 @@
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
+#include "shader_recompiler/index_program.h"
+#include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
@@ -416,6 +418,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
     static thread_local std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
+    // Parallel to compact_blocks: whether the block is the one record of a one-element descriptor (S13c). Those stay out of
+    // the resolved banks (a bank of one element that changes with the draw would miss every time and pay for the capture).
+    static thread_local std::vector<u8> compact_single;
     static thread_local std::vector<VideoCommon::ImageViewId> compact_view_ids;
     static thread_local std::vector<VideoCommon::SamplerId> compact_sampler_ids;
     static thread_local std::vector<VideoCommon::ImageViewInOut> compact_fill;
@@ -423,6 +428,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     static thread_local std::vector<size_t> compact_fill_offsets;
     VideoCommon::CompactTextureStats& compact_stats = VideoCommon::CompactTextureStats::Get();
     compact_blocks.clear();
+    compact_single.clear();
     compact_view_ids.clear();
     compact_sampler_ids.clear();
     size_t view_count{};
@@ -628,6 +634,104 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             return buffer_texture_handles.emplace_back(std::move(decoded));
         }};
+        // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
+        // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
+        // against the current size of the table, made available (mapped, and written back if the GPU wrote it) and decoded in
+        // place into a table of one element, rebuilt only when its (TIC, TSC, excluded) changes. Nothing here throws for
+        // what the draw's data may hold: the cases are the null view, a counter and a limited log line each (item 5).
+        const auto single_record{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable& {
+            namespace BackStats = VideoCommon::BackStats;
+            using Outcome = VideoCommon::SingleRecordOutcome;
+            const auto count_case{[&](std::atomic<u64>& counter) {
+                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+            }};
+            const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+            bool unbound{};
+            const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
+                if (bank >= cbufs.size() || !cbufs[bank].enabled) {
+                    unbound = true;
+                    return 0U;
+                }
+                return read_handle_word(cbufs[bank].address + offset);
+            })};
+            if (unbound) count_case(BackStats::shared.single_record_cbuf_unbound);
+            u64 base{}, size{};
+            if (desc.cbuf_index < cbufs.size() && cbufs[desc.cbuf_index].enabled) {
+                const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+                base = gpu_memory->Read<u64>(root);
+                size = gpu_memory->Read<u64>(root + 8);
+            }
+            const auto record{VideoCommon::ResolveSingleRecord(
+                index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
+                [&](GPUVAddr address, u64 bytes) -> bool {
+                    if (!gpu_memory->IsFullyMappedRange(address, bytes)) return false;
+                    GPUVAddr expected = address;
+                    for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
+                        const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                        if (range_address != expected || !range_size || !device_address) return false;
+                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                        buffer_cache.DownloadMemory(*device_address, range_size);
+                        if (download_start != 0) {
+                            auto& draw_stats = BackStats::draw_thread;
+                            ++draw_stats.table_downloads;
+                            draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                            draw_stats.table_draws_since_compute += draw_stats.draw_serial - draw_stats.last_compute_serial;
+                        }
+                        expected += range_size;
+                    }
+                    return expected == address + bytes;
+                },
+                [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
+                [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+            if (record.outcome == Outcome::InvalidExclusion) {
+                throw Shader::RuntimeError("Invalid buffer texture exclusion field");
+            }
+            // A null view for every case that is not a handle: the element is excluded, as a table element is.
+            const bool resolved = record.outcome == Outcome::Resolved;
+            const bool excluded = !resolved;
+            switch (record.outcome) {
+            case Outcome::Resolved: count_case(BackStats::shared.single_record_resolved); break;
+            case Outcome::Excluded: count_case(BackStats::shared.single_record_excluded); break;
+            case Outcome::IndexUndefined: count_case(BackStats::shared.single_record_index_undefined); break;
+            case Outcome::IndexOutsideTable: count_case(BackStats::shared.single_record_index_outside); break;
+            case Outcome::RecordUnmapped: count_case(BackStats::shared.single_record_unmapped); break;
+            case Outcome::HandleOutsideLimits: count_case(BackStats::shared.single_record_handle_limits); break;
+            case Outcome::InvalidExclusion: break;
+            }
+            if (record.outcome != Outcome::Resolved && record.outcome != Outcome::Excluded) {
+                static std::array<u32, 8> warnings{};
+                u32& logged = warnings[static_cast<size_t>(record.outcome)];
+                if (logged < 8) {
+                    ++logged;
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): {}; index {}, table {:#x} of {} bytes; sampling a null view",
+                                desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
+                                VideoCommon::SingleRecordOutcomeName(record.outcome),
+                                index ? std::to_string(*index) : std::string{"undefined"}, base, size);
+                }
+            }
+            auto cached = std::ranges::find(single_record_handles, &desc, &SingleRecordHandle::desc);
+            if (cached == single_record_handles.end()) {
+                single_record_handles.emplace_back();
+                cached = single_record_handles.end() - 1;
+                cached->desc = &desc;
+            }
+            const u32 tic = resolved ? record.tic : 0U;
+            const u32 tsc = resolved ? record.tsc : 0U;
+            if (cached->valid && cached->tic == tic && cached->tsc == tsc && cached->excluded == excluded) {
+                count_case(BackStats::shared.single_record_table_reused);
+                return cached->table;
+            }
+            const std::pair<u32, u32> pair{tic, tsc};
+            const u8 excluded_flag = excluded ? 1 : 0;
+            cached->table.Build(std::span(&pair, 1), std::span(&excluded_flag, 1));
+            cached->tic = tic;
+            cached->tsc = tsc;
+            cached->excluded = excluded;
+            cached->valid = true;
+            count_case(BackStats::shared.single_record_table_built);
+            return cached->table;
+        }};
         const auto resolve_sampler{[&](u32 tsc_index) LAMBDA_FORCEINLINE {
             if (const auto* const known = sampler_memo.Find(tsc_index)) {
                 return *known;
@@ -647,7 +751,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }};
         // A compact table's block: its samplers resolve here, in binding order, one per distinct TSC
         // (or come from the resolved sampler bank); its views resolve with the draw's other views.
-        const auto add_compact_block{[&](const VideoCommon::CompactTextureTable& table, u32 count) {
+        const auto add_compact_block{[&](const VideoCommon::CompactTextureTable& table, u32 count, bool single = false) {
             VideoCommon::CompactTextureBlock block{
                 .table = &table,
                 .first_view = view_count,
@@ -659,13 +763,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             compact_sampler_ids.resize(block.sampler_ids + num_samplers);
             const std::span<VideoCommon::SamplerId> ids(compact_sampler_ids.data() + block.sampler_ids,
                                                         num_samplers);
-            u64 stamp = heap_reuse ? texture_cache.TryReuseSamplerBank(table.tscs_hash, table.unique_tscs, ids) : 0;
+            u64 stamp = heap_reuse && !single ? texture_cache.TryReuseSamplerBank(table.tscs_hash, table.unique_tscs, ids) : 0;
             if (stamp == 0) {
                 for (size_t slot = 0; slot < num_samplers; ++slot) {
                     ids[slot] = resolve_sampler(table.unique_tscs[slot]);
                 }
             }
-            if (stamp == 0 && heap_reuse) {
+            if (stamp == 0 && heap_reuse && !single) {
                 stamp = texture_cache.StoreSamplerBank(table.tscs_hash, table.unique_tscs, ids);
             }
             block.sampler_stamp = stamp;
@@ -674,6 +778,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             compact_view_ids.resize(compact_view_ids.size() + table.unique_tics.size());
             compact_blocks.push_back(block);
+            compact_single.push_back(single ? 1 : 0);
             view_count += count;
             sampler_count += count;
             if (views.size() < view_count) {
@@ -777,6 +882,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
         }
         for (const auto& desc : info.texture_descriptors) {
+            if (desc.index_program != ~0U) {
+                // S13c: one element, the record the draw uses; its sampler and view resolve with the draw's others.
+                add_compact_block(single_record(desc), 1, true);
+                continue;
+            }
             if (!desc.buffer_source.enabled && desc.count >= 16) {
                 if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
                     add_compact_block(decoded->compact, desc.count);
@@ -835,7 +945,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // Banks resolved at an earlier draw and still valid skip their lookups.
         bool any_reused = false;
         if (heap_reuse) {
-            for (auto& block : compact_blocks) {
+            for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                if (compact_single[block_index]) {
+                    continue;
+                }
+                auto& block = compact_blocks[block_index];
                 const auto& table = *block.table;
                 const std::span<VideoCommon::ImageViewId> ids(compact_view_ids.data() + block.view_ids,
                                                               table.unique_tics.size());
@@ -878,8 +992,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             resolve_views();
         }
         if (heap_reuse) {
-            for (auto& block : compact_blocks) {
-                if (block.views_reused) {
+            for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                auto& block = compact_blocks[block_index];
+                if (block.views_reused || compact_single[block_index]) {
                     continue;
                 }
                 const auto& table = *block.table;
