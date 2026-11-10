@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `em desenho`; rascunho 7.9.9 do conserto da regressão do FE (7.9.8) com o revisor | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.9 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `bloqueado`; desenho 7.9.9 com 7.9-B3 aberto no critério de mutações da E1-B | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.9, 7.9.10 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1131,7 +1131,7 @@ O0.13.10): o binding por ponteiro nativo era recortado a 8 MiB e o Vulkan descar
 fechado (7.9.2) liga o alcance contíguo inteiro até o limite do host, com contador e linha de log quando houver recorte; o
 ramo NVN não muda. Entrega em 7.9.3, delta dos bloqueantes 7.9-C1 e 7.9-C2 em 7.9.6, parecer final em 7.9.7. Risco declarado
 em 7.9.2: o tamanho inferido pode cobrir o pool vizinho (liga-se ao problema A, 7.1). **Regressão no FE medida (7.9.8): de ~20,5 para ~11 FPS sem stats. Rascunho do
-conserto em 7.9.9 (etapas E1-A, E1-B, E1-C e E2), à espera de revisão.** Falta: revisão, implementação e A/B. O
+conserto em 7.9.9 (etapas E1-A, E1-B, E1-C e E2), revisto em 7.9.10, bloqueado por 7.9-B3 no critério de mutações.** Falta: resolver B3, fechar o desenho, implementar e fazer A/B. O
 rascunho (opções A, B e C), o parecer 7.9.1, o 7.9.4 e a resposta 7.9.5 estão no registro.
 
 #### 7.9.2 Desenho fechado (planejador, 2026-11-09; substitui o rascunho 7.9 e responde a 7.9.1)
@@ -1538,6 +1538,65 @@ alcance escrito).
 **Não compilam:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`.
 **Pare se (todas as etapas):** aparecer leitura ou escrita do estado novo fora das funções listadas, acesso entre threads novo,
 ou um ponto que ligue bit de `CPU`/`Untracked` fora dos dois citados na E1-A.
+
+#### 7.9.10 Parecer do desenho sobre `3b1f8ea` (revisor, 2026-11-09)
+
+**Veredito:** bloqueado. [B] abertos: 7.9-B3. Peça nova 7.9.9, faixa `b8cb303..3b1f8ea`, classe contrato;
+nenhuma mecânica pendente neste lote. O bloqueio é do critério de verificação da E1-B, não da equivalência proposta.
+E2 foi revista como direção sujeita a fechamento próprio; este parecer não libera usar sua análise para estreitar marcas.
+
+**Invariantes conferidos (verificado por leitura sobre `3b1f8ea`):**
+
+- **I1:** o construtor escreve CPU/Untracked (`word_manager.h:41-50`); depois dele, nos caminhos usados, só
+  `ChangeRegionState` (`:118-142`, CPU/CachedCPU com enable) e `FlushCachedWrites` (`:246-264`) ligam esses bits.
+  `ForEachModifiedRange` (`:154-201`) só apaga; consultas e helpers de notificação não escrevem nas palavras.
+  Busca dos consumidores em `src/` encontrou só `MemoryTrackerBase` usando `WordManager`; suas chamadas em
+  `memory_tracker_base.h:73-145` não usam Untracked como tipo nem escrevem heap/Span. A criação do pool (`GetNewManager`)
+  chama o construtor com estado inicial seguro. Recalcular o OU de todas as palavras depois dos callbacks preserva I1;
+  quando CPU e Untracked estão zerados, o caminho pulado não emite faixa nem delta ao rastreador. Ver a ressalva D3.
+- **I2:** `Track` atual (`usage_tracker.h:45-76`) marca máscaras nas bordas e todas as palavras estritamente internas.
+  Trocar só esse miolo por bits em full preserva a união. Para palavra única, o novo OR com IsFull cobre o caso em que
+  pages ficou zero; para várias, IsFull(first), AnyFull no intervalo aberto e IsFull(last), junto das máscaras e do laço
+  atual (`:79-102`), cobrem primeira, miolo e última. Tamanho zero e consulta além da extensão continuam retornando antes
+  desses testes. Toda palavra marcada por Track está em [dirty_begin, dirty_end); zerar também os grupos de full que
+  intersectam esse intervalo no Reset é seguro, pois nenhum bit fora dele pode ter sido marcado desde o último Reset.
+- **Arquitetura:** E1-A/B são contabilidade interna do contrato de Memória, nos donos e interfaces existentes;
+  E1-C é experimento explícito, com recorte declarado e remoção após A/B. Sem seleção por jogo ou estrutura paralela.
+  `OnCPUWrite` (`buffer_cache.h:172-187`), `NativeStorageBinding` (`:2475-2523`) e o ponto de análise do IR
+  (`global_memory_to_storage_buffer_pass.cpp`, CollectStorageBuffers/StorageOffset) conferidos por leitura.
+
+- **[B] 7.9-B3:** duas mutações da E1-B são equivalentes para o oráculo público especificado: retirar **só** IsFull(last)
+  ou **só** AnyFull não muda IsUsed em estados alcançáveis por Track/Reset. Exigir sua derrubada por asserção como
+  evidência de cobertura não é um gate executável. Evidência: toda palavra w marcada em full vem de um Track cujas
+  bordas a < w < b recebem máscaras não vazias em pages. Se a consulta de várias palavras alcança esse w, então:
+  (1) sua primeira palavra está depois de a e até w: IsFull(first) já responde true; (2) começa em a: as duas máscaras
+  de sufixo da primeira palavra se intersectam; (3) começa antes de a: a é uma palavra interna da consulta e o laço
+  existente acha pages[a] != 0. Isso vale também quando w é a última palavra consultada. Reset apaga todos esses
+  estados juntos; a memória recente apenas omite Tracks idempotentes. Não há remoção seletiva para quebrar o argumento.
+  A sonda finita descrita abaixo confirma, mas a justificativa não depende do número de palavras/blocks da sonda.
+  **Fecha quando:** o fechamento distingue esses dois mutantes equivalentes e deixa de exigir kills por divergência
+  pública deles, preservando a comparação com a referência e mutações não equivalentes. A retirada do IsFull do ramo
+  de palavra única é não equivalente e deve ter cobertura explícita; um exemplo é Track(0, 12288) e IsUsed(4096, 1):
+  a palavra 1 existe só em full. Não precisa mudar o mecanismo proposto nem inventar estado inalcançável para matar mutante.
+- **[D] 7.9-D3:** a afirmação de I1 vale para os tipos usados por MemoryTrackerBase, não para qualquer chamada pública
+  de WordManager. `ChangeRegionState(Untracked, true, ...)` também faria `state_words[index] |= mask` (`:128`), e
+  Span/heap são públicos. Não encontrei esse uso na produção; portanto não é um terceiro escritor atual nem bloqueante.
+  **Alternativa:** explicitar no fechamento/teste que “cada Type” são CPU/GPU/CachedCPU/Preflushable usados pelo consumidor;
+  manter o gatilho de parada para novo escritor. Não ampliar a API nesta entrega por precaução.
+- **[D] 7.9-D4:** “uma ou duas leituras de full por IsUsed” subestima o pior caso (verificado pelo algoritmo descrito):
+  AnyFull pode varrer vários u64 do resumo e, sem acerto, ainda vem o laço de pages. A otimização de Track continua válida.
+  **Alternativa:** declarar esse custo e incluir consultas largas sem acerto na medida do usage-tracker-bench; no diferencial,
+  acrescentar casos dirigidos para palavra única, primeira, última, miolo e grupos de full nas palavras 63/64, além das sementes.
+- **Fora do diff:** D3 veio da busca de todos os consumidores; nenhum defeito crítico independente encontrado.
+
+**Rodou:** leitura do desenho/diff e dos caminhos acima; `git diff --check`. Sonda nova, motivada pela suspeita de
+mutantes equivalentes: modelo reduzido da mesma união, quatro palavras de dois blocos, fecho de **448 estados alcançáveis**
+por todas as faixas Track (Reset leva ao estado inicial), **16.128 consultas por variante**. Sem IsFull(last): 0 divergências;
+sem AnyFull: 0; controle sem IsFull no ramo de palavra única: **320 divergências**. É sonda abstrata, não harness de produção.
+**Não rodou:** protótipos/microbenchmarks nem os 5,6 milhões de consultas/40 sementes já registrados na linha de 2026-11-10
+sobre `9344ef9`; o registro foi conferido, sem reproduzir nem transformar protótipo não entregue em teste do codador.
+Nenhum harness do repositório, sanitizer, MSVC, jogo ou A/B: entrega só de desenho, sem mudança de produção; validações da
+implementação e Windows permanecem as do rascunho. Nenhum arquivo de código foi alterado ou commitado pelo revisor.
 
 ### Pendências de localização
 
