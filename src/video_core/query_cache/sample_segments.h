@@ -158,6 +158,28 @@ void DrainPackets(Ledger& ledger, Commit&& commit, Wait&& wait) {
     ledger.Retire();
 }
 
+/// Whether a synchronization (a fence commit, the guest's wait for idle, the conditional consumer) has
+/// sample work to do: only a report whose value has not been uploaded yet. The open tail is not work
+/// for it. Counting the tail made every fence with the occlusion counter open run the whole
+/// synchronization, and with it the seal below (inventory 7.5.23).
+[[nodiscard]] inline bool SyncPending(const Ledger& ledger, bool reports_pending) {
+    static_cast<void>(ledger);
+    return reports_pending;
+}
+
+/// The samples' share of a synchronization: it ends the active slice and leaves the tail open.
+/// Nothing consumes a packet without a report, and a packet sealed inside a fence commit is taken
+/// by that same fence after it was already decided to be a stub: its completion then waits on query
+/// results nobody submitted, and so does whoever waits for the fencing thread (inventory 7.5.19).
+/// Only a report (WriteCounter) and pressure (Prepare, the bank block of PrepareCounter) seal.
+/// `seal` is taken so that this rule is executed, and mutated, by the progress harness through the
+/// same call the streamer makes; it must not be called here.
+template <typename Pause, typename Seal>
+void Presync(Ledger& ledger, Pause&& pause, [[maybe_unused]] Seal&& seal) {
+    static_cast<void>(ledger);
+    pause();
+}
+
 template <typename Pause, typename Checkpoint, typename Drain>
 void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
     ledger.Retire();

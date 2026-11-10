@@ -266,11 +266,11 @@ public:
     }
 
     bool HasPendingSync() const override {
-        return ledger.Slices() != 0 || !pending_sync.empty();
+        return VideoCommon::Samples::SyncPending(ledger, !pending_sync.empty());
     }
     void PresyncWrites() override {
-        PauseCounter();
-        if (ledger.Slices()) Checkpoint();
+        // No synchronization seals the tail (inventory 7.5.23): only reports and pressure checkpoint.
+        VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] { Checkpoint(); });
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
             // This never calls fencing recursively: Pop/operations remain in the normal order.

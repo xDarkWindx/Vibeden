@@ -94,6 +94,23 @@ fence_result = header_mutants.main(
 if fence_result:
     raise SystemExit(fence_result)
 
+# Inventory 7.5.23: no synchronization seals the tail. The two production helpers are mutated back to
+# what the code did before, one at a time; the stand-in of progress.cpp calls them in the production order.
+SYNC_MUTATIONS = {
+    'sync-seals-open-tail': ('    static_cast<void>(ledger);\n    pause();',
+                             '    pause();\n    if (ledger.Slices()) seal();'),
+    'open-tail-counts-as-pending-sync': ('    static_cast<void>(ledger);\n    return reports_pending;',
+                                         '    return reports_pending || ledger.Slices() != 0;'),
+}
+sync_result = header_mutants.main(
+    ROOT, HEADER, 'video_core/query_cache/sample_segments.h',
+    ROOT / 'tools/query-segments-harness/progress.cpp', '[query-segments-progress]',
+    SYNC_MUTATIONS, OUT / 'sync-tail', 'synchronization and the open tail', [],
+    warnings=['-Wall', '-Wextra', '-Wno-unused-parameter'], compile_args=['-O2'],
+    extra_includes=[ROOT / 'tools/query-publication-harness/stub'])
+if sync_result:
+    raise SystemExit(sync_result)
+
 shader = ROOT / 'src/video_core/host_shaders/queries_segment_sum.comp'
 gpu_binary = OUT.parent / 'gpu'
 if not gpu_binary.is_file():
@@ -117,4 +134,4 @@ for name, old, new in [
     subprocess.run([ENV.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', str(spv)], check=True)
     env = dict(ENV, QUERY_SEGMENTS_SPV=str(spv))
     check(gpu_binary, name, gpu_case, env)
-print(f'{len(mutations) + 4} mutations killed by normal assertions', flush=True)
+print(f'{len(mutations) + 4 + len(SYNC_MUTATIONS)} mutations killed by normal assertions', flush=True)
