@@ -1,12 +1,12 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` em `ada0dbd` mais o commit do planejador que acertou esta página (último código: `30e493f`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.31 (último código: `559a45b`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso; complemento de 7.9-B4 entregue (7.9.28).
-- Depois, em ordem: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26). Um por vez, cada um com o prompt do planejador.
+- Próximo passo: nenhum item em curso; alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
@@ -16,11 +16,15 @@ Atualizado: 2026-11-10 · `dev` em `ada0dbd` mais o commit do planejador que ace
 
 ## 3. Aguardando validação
 
+- Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
+  chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0` no FE; Ocarina (`gpu-contract-inventory.md` 7.9.31).
 - 7.9.9-E1 (`26b96e3..4963cde`): build, `tests.exe` e o A/B de `gpu-contract-inventory.md` 7.9.11; o lote Windows está em
   `handoff-planner.md` 3.
 
 ## 4. Passagens em aberto
 
+- Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
+  contra o desenho fechado 7.9.26.
 - Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no
   próximo lote mecânico.
 - Para o revisor (revisão agrupada do lote): M1, `3e4ff57..be070df`, relato `history/mechanical-lot-2026-11-10.md` M1.1.
@@ -58,4 +62,7 @@ nenhum.
 - Log emitido antes de `Log::Initialize` se perde (o `System` é construído antes, nos dois frontends).
 - `command-list-harness` e `storage-cache-harness` pedem fmt 10 (o apt traz o 9): rode antes o `ir_suite.sh`, que baixa os
   cabeçalhos para `/tmp/native-ir/fmtinc`, e passe `CXX="g++ -isystem /tmp/native-ir/fmtinc"` ao primeiro.
+- O executor de mutações só aceita asserção: `FAIL()` e exceção num caso viram erro do executor (saída 2), não derrubada.
+- Não lance dois scripts que chamam o `ir_suite.sh` ao mesmo tempo: refazem o mesmo Makefile e um deles falha no build.
+  Escalone o início (~1 min) e dê a cada um a sua pasta de saída.
 - Com outro codador em paralelo: `git pull --rebase origin dev` antes do push.

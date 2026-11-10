@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado com o codador, desenho 7.9.26; o diff terá revisão própria | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.30; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `entregue`, relato 7.9.31 (desenho 7.9.26); espera a revisão do diff e a rodada do Windows | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.31; 7.9.23 foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3272,6 +3272,134 @@ referência é a de 7.9.18 (19,4–20,1 FPS, medida ontem). Método de `AGENTS.m
   pai `c95aa82` (`vibeden.ps1 pai -Commit c95aa82`), porque a referência do pai é de outro dia e cada braço só tem uma
   partida.
 - **Consequências:** M5 liberado (`history/mechanical-lot-2026-11-10.md`); o plano B (tetos a 8 MiB) não é necessário.
+
+#### 7.9.31 Relato: alcance escrito provado no IR e marca por ele no cache (codador, 2026-11-10; `4727400..559a45b`)
+
+Implementa o desenho fechado 7.9.26. Classe contrato. Escrito e medido sobre `5a1e50a`; antes do push, rebase para
+`4727400` (o `dev` tinha andado: docs, `vibeden.ps1` e a remoção de um `.pyc`, nenhum arquivo de código desta entrega; conflito
+só em `env-switches.md` e nos docs do relato). As medidas abaixo são de antes do rebase e não foram repetidas depois dele. Nenhuma condição do "Pare se" apareceu (conferência
+abaixo). Nada foi rodado em jogo: a nuvem não roda.
+
+- **O que mudou, por commit:**
+
+  | Commit | Efeito |
+  | --- | --- |
+  | `c636923` | `shader_recompiler/storage_write_extent.h` (novo, puro): `StorageWriteExtent`, `StorageWriteProof` (os oito motivos e `StorageWriteProofName`), `ResolveStorageWriteExtent`, `MergeStorageWriteExtent`. `StorageBufferDescriptor` ganha `write_extent`, `write_proof` e `write_proof_detail`, com padrão "não escrito, sem alcance". Nenhum comportamento muda |
+  | `5fa8102` | `GlobalMemoryToStorageBufferPass`: `StoreExtentProver` e `ProveWriteExtents`, antes do `Replace`, só leitura do IR; as três saídas de `CollectStorageBuffers` anotam `global_write_left`; `JoinStorageInfo` junta as provas; `AddNVNStorageBuffers` dá o motivo `GlobalWriteLeft` ao descritor que marca escrito. O IR e o SPIR-V emitidos não mudam. Traz o `log_stub.cpp` do `ir_suite.sh` e o `store_extent_mutants.py` |
+  | `31c1a79` | Cache: `BindComputeStorageBuffer` recebe o alcance (padrão "desconhecido"), o adaptador `ComputeStorageBufferBinding` resolve com o QMD e `PlanNativeStorageMark` decide a marca em `NativeStorageBinding`; chave `EDEN_NATIVE_SSBO_MARK_EXTENT`; contadores na linha `Native storage windows`; `vk_compute_pipeline.cpp` passa `desc.write_extent`; linha `[NativeStorage] no proven write extent` em `PipelineCache::CreateComputePipeline`. **Todos os testes da entrega estão aqui** (os dois commits anteriores compilam, sem teste próprio: separar o arquivo de testes pedia mexer na árvore com os executores de mutação rodando) |
+  | `559a45b` | Só testes e lista de mutações, ajustados ao executor (abaixo) |
+
+- **A prova (verificado no código desta entrega):** para cada store ou atômico de `to_replace`, `StoreExtentProver::Prove` avalia o
+  endereço baixo de `TrackLowAddress` como múltiplos da palavra do ponteiro e dos IDs mais uma constante. Folhas: imediato
+  `U32`; `GetCbufU32` do próprio descritor, ou o elemento 0 de um `GetCbufU32x2` dele (a forma em par que o `Track` nativo já
+  aceita); `CompositeExtractU32x3` de `LocalInvocationId` ou `WorkgroupId` com índice imediato menor que 3. Operações:
+  `IAdd32`; `ISub32` com subtraendo imediato; `IMul32` com um lado imediato de bit alto zero; `ShiftLeftLogical32` por imediato
+  menor que 32. A constante anda em `u32`, com volta, como o offset emitido; os coeficientes nunca passam de 32 bits (a
+  conferência vem antes da soma e do produto; passou, `OutOfRange`). No fim: coeficiente do ponteiro exatamente 1; início
+  (constante mais o imediato do `IAdd64`, em `u32`) com o bit alto zero, senão `NegativeStart`; `const_end = início + largura`.
+  **Por que o limite vale (argumento, conferido pelo oráculo):** o offset que `StorageOffset` emite é congruente, módulo 2^32,
+  a `prefixo + constante + Σ passo·id`; com constante e passos não negativos essa soma sem volta é sempre maior ou igual ao
+  offset `U32` real, e cresce com os IDs, então o valor nos maiores IDs limita todas as invocações.
+- **Motivo e detalhe:** `write_proof_detail` é o opcode do primeiro nó recusado quando o motivo é `NotAffine`, e zero nos
+  outros. `Phi` é o opcode 0 do IR: no `NotAffine` o zero quer dizer `Phi`; por isso a linha de log imprime o nome do opcode
+  só para `NotAffine` e `none` para os demais.
+- **Cache:** o adaptador só age em binding escrito de dispatch nativo. Sem prova: estado `Unproven`. Com prova: lê
+  `block_dim_*`, lê `grid_dim_*` só sem `GetIndirectComputeAddress()`, chama `ResolveStorageWriteExtent` e passa
+  `Resolved` com os bytes ou `Unresolved`. `PlanNativeStorageMark` dá `min(ligado, prefixo + alcance)` para `Resolved` com a
+  chave ligada; nos outros casos a janela de marca de 7.9.19. `sync_size`, o tamanho ligado, `MarkUsage` e
+  `BindMultiRangeStorage` não mudaram. Nada é guardado entre dispatches.
+- **Conferência do "Pare se":**
+  - *Alinhamento (verificado):* `StorageOffset` usa `host_info.min_ssbo_alignment`, que no Vulkan vem de
+    `device.GetStorageBufferAlignment()` (`vk_pipeline_cache.cpp`, as duas inicializações de `host_info`);
+    `NativeStorageBinding` usa `runtime.GetStorageBufferAlignment()`, o mesmo valor (`vk_buffer_cache.cpp`). A máscara do
+    passe e o `AlignDown` do cache coincidem para potência de dois, que é o que o Vulkan garante. O OpenGL tem outra fonte dos
+    dois lados e não recebe a prova.
+  - *IR e `Track`:* não mudaram; a prova não cria nem altera instrução (caso "the instructions are replaced as before").
+  - *Estado entre dispatches:* nenhum.
+  - *Adaptador no harness:* extraído inteiro, com `StorageBufferBinding` e `NativeStorageBinding`; os falsos só guardam dados.
+  - *`operator<=>` ou hash do descritor como chave (verificado, com limite):* removi o `operator<=>` de
+    `StorageBufferDescriptor` numa cópia de trabalho e o frontend, os passes e `native_shader.cpp` compilaram; no backend
+    SPIR-V e em `video_core`, que a nuvem não compila, só busca por texto (nenhuma comparação nem `std::hash` de `Info` ou do
+    descritor).
+- **Lacunas locais decididas:**
+  1. Nomes: `StorageWriteProof`, `write_proof`, `write_proof_detail`, `NativeWriteReach`, `NativeStorageMark`,
+     `PlanNativeStorageMark`, `ComputeStorageBufferBinding`, `NoteNativeStorageWriteProofs`.
+  2. `AddNVNStorageBuffers` (`translate_program.cpp`) é o outro lugar que constrói o descritor: quando marca escrito
+     (`stores_global_memory`) grava `GlobalWriteLeft` e alcance vazio. Sem isso o descritor sairia escrito com o motivo padrão
+     `NotWritten`. **Sem teste na nuvem** (a função é local ao arquivo e só roda por `TranslateProgram`).
+  3. Chave: aceita `0` e `1`; outro texto lança, com o nome da chave.
+  4. Com a chave em `0`, os contadores de "marca por prova" ficam em zero e os de "sem prova" e "sem resolução" continuam.
+  5. `MAX_DEPTH = 64`. `TooDeep` não é memorizado (depende de onde a caminhada começou); os demais resultados são.
+  6. O limitador e a contagem da linha de tradução ficaram numa função modelo pura, para terem teste; a linha em si fica em
+     `vk_pipeline_cache.cpp`.
+  7. `ir_suite.sh` passa a ligar `log_stub.cpp`, um logger que descarta a mensagem: a saída "sem ponteiro" do passe chama
+     `LOG_WARNING`, e sem o stub o caso morria com SIGSEGV. Só o logger; o resto continua não ligado.
+- **O que o desenho pede e não deu para fazer como escrito:**
+  - *Teste de "coeficiente do ponteiro 0" pelo passe real:* não é alcançável num programa nativo. O `Track` nativo só chega
+    ao ponteiro por `IAdd32`, `Phi`, `SelectU32` e pelo elemento 0 de um par (`Track`, ramo `native_env`); pelos dois
+    primeiros caminhos que a prova aceita o coeficiente é pelo menos 1, e `Phi` e `SelectU32` já dão `NotAffine`. A condição
+    `pointer != 1` existe e o caso do coeficiente 2 a cobre (mutação `pointer-twice-accepted`).
+  - *"Ciclo é desconhecido":* um ciclo no IR só passa por `Phi`, que é `NotAffine`; o limite de profundidade é a segunda
+    barreira. A mutação pedida "ciclo como zero" é `phi-as-zero`.
+  - *"Fim em 32 bits":* com início abaixo de 2^31 e largura até 16, a conferência `OutOfRange` do fim nunca dispara; está no
+    código e não tem mutação. `OutOfRange` alcançável é o de passo.
+- **Testes novos (`native_shader.cpp`):**
+  - `[storage-write-extent]`, 2 casos: `Resolve` (dimensão zero de bloco e de grade; indireto com e sem passo de grupo; soma e
+    produto na borda de 64 bits) e `Merge`.
+  - `[store-extent]`, 5 casos pelo passe real: formas provadas; desconhecidos com o motivo; as três saídas de escrita global;
+    `JoinStorageInfo` nos quatro pares e com escritor desconhecido; oráculo.
+  - **Oráculo:** 8 formas (6 sem volta, 2 com volta), alinhamentos 16 e 256, 7 palavras de ponteiro (até `0xffffffff`), 4
+    blocos, 3 grades, 3 tamanhos ligados. Para cada invocação avalia o operando de offset do `WriteStorage32` **emitido** (com
+    a máscara de alinhamento) e exige que o maior fim dentro do ligado seja menor ou igual à marca de
+    `PlanNativeStorageMark`; nas formas sem volta, que o maior fim seja exatamente `prefixo + alcance`.
+  - `[storage-ranges]`, 2 casos: `PlanNativeStorageMark` e a chave; limitador e contagem da linha de tradução.
+  - `storage-cache-harness`, 1 caso novo (fecha 7.9-B5) e o caso do relatório ampliado.
+- **Medido (eu, uma rodada cada):**
+  - `ir_suite.sh '[storage-write-extent],[store-extent],[storage-ranges]'`: **17 casos / 20636 asserções** (2 / 65; 5 / 19783; 10 /
+    788; antes da entrega `[storage-ranges]` tinha 8 / 224).
+  - `storage-cache-harness/run.sh`: `opt` e ASan+UBSan, stats off e on, sementes 1, 11 e 12: 12 execuções, **11 casos, 253
+    (off) e 252 (on) asserções**.
+  - `store_extent_mutants.py`: cabeçalho **13 de 13**, passe **37 de 37**, por asserção; controle 0 de 7. O passe rodou em
+    quatro execuções por nome (10 + 10 + 9 + 9, menos a sobrevivente abaixo), porque a primeira parou nela.
+    **Sobrevivente retirada da lista: `poisoned-buffer-proven-again`** (remove o salto de um buffer já desconhecido). É
+    equivalente: sem o salto, o `Merge` com alcance desconhecido dá o mesmo resultado e o motivo já gravado só muda se um
+    store seguinte falhar por outro motivo, o que nenhum requisito fixa.
+  - `storage-cache-harness/mutants.py` completo: **84 de 84** por asserção (5 com stats off, 79 com stats on; 29 novas), controle 0
+    de 11. Uma mutação nova não compilava com `-Werror` na primeira rodada (`mark-extent-without-min`); reescrita e refeita.
+  - `storage_caps_mutants.py`: **49 de 49** por asserção (33 antigas, 16 novas), controle 0 de 10, em três execuções por nome.
+  - Mutações pedidas pelo desenho e o nome que as cobre: adaptador `reach-ignores-indirect`, `reach-indirect-grid-of-one`,
+    `reach-fixed-block`, `reach-fixed-grid`; prova `end-without-width`, `unproven-store-skipped`, as três
+    `global-write-*-ignored`, `negative-start-accepted`, `phi-as-zero`, `other-cbuf-word-accepted`, `pointer-twice-accepted`;
+    cabeçalho `resolve-group-stride-ignored`, `merge-minimum`, `resolve-overflow-unchecked`; join `join-reader-erases-proof`;
+    marca `mark-extent-without-prefix`, `mark-extent-without-min`, `mark-extent-key-ignored`.
+  - **Ajustes ao executor (`559a45b`):** ele só conta asserção como derrubada. O oráculo usava `FAIL` e passou a exigir o maior
+    fim por dispatch; o teste da chave devolvia por exceção; uma asserção do caso novo lançava sob a mutação antiga
+    `window-zero-refused` e saiu. As rodadas contadas acima são as de depois desses ajustes, menos as do cabeçalho e do passe
+    (rodadas antes do último, que só tocou um caso `[storage-ranges]` e a lista de mutações) e as do `storage-cache-harness`
+    (o harness não mudou depois).
+  - `policy-harness/run.sh`: passou ("all selections and counts passed"; 38 casos / 304 asserções em 6 execuções, mais os 16
+    processos isolados).
+  - `msvc-check 5a1e50a`: **13 verificados, 0 parciais, 0 não verificados, 0 achados**. Com `--all-lines` nos quatro arquivos
+    do desenho: 3 verificados, 0 achados, **`gl_compute_pipeline.cpp` `not checked`** (falta `glad/glad.h`); ele não mudou e
+    chama a mesma API com o parâmetro novo no padrão.
+  - **Não rodei:** os outros casos de `native_shader.cpp` (só as três tags); `mutants.py` do `storage-cache-harness` depois
+    do último commit (não toca o harness); sanitizers nos casos do IR (o `ir_suite.sh` é `-O0` sem sanitizer).
+- **Não compilou na nuvem:** `buffer_cache.h` como template do emulador (o harness compila os três métodos extraídos),
+  `vk_compute_pipeline.cpp`, `vk_pipeline_cache.cpp`, `vk_buffer_cache.cpp`, `gl_compute_pipeline.cpp`,
+  `back_thread_stats.cpp`: só a sintaxe pelo `msvc-check`. O build do usuário é a primeira compilação.
+- **Resíduo declarado:** que `BindComputeStorageBuffer` chame o adaptador e que `ComputePipeline::Configure` passe
+  `desc.write_extent` (uma linha cada; nenhum harness compila as duas); a linha `LOG_INFO` de `CreateComputePipeline`;
+  o motivo gravado em `AddNVNStorageBuffers`.
+- **Custo com tudo igual (5.10, não medido):** por descritor escrito de dispatch nativo com prova, uma resolução (até seis
+  produtos conferidos) e uma comparação; sem prova, uma comparação. Na tradução, a prova uma vez por programa de compute
+  nativo, com memória por instrução visitada. Fora de compute nativo, dois campos a mais copiados no descritor.
+- **Só o Windows confirma:** o build; as linhas `[NativeStorage] no proven write extent` (quais programas quentes do FE ficam
+  sem prova e por quê: que caibam no subconjunto exato é hipótese do desenho); os contadores novos da linha
+  `Native storage windows`; FPS e `busy` por draw sem chave contra `EDEN_NATIVE_SSBO_MARK_EXTENT=0`; Ocarina, vídeo e título
+  (com prova no `bd700`, a marca passa de 8 para ~15,8 MiB).
+- **O que derrubaria:** uma invocação cujo store caia além de `prefixo + alcance` dentro do ligado (o oráculo com uma forma
+  nova); alinhamento do passe diferente do do cache num backend que receba a prova; um programa em que um store escreva num
+  descritor sem estar em `to_replace` e sem contar como escrita global.
 
 ### Pendências de localização
 
