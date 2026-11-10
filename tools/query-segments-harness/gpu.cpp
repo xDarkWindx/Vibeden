@@ -108,14 +108,18 @@ public:
         vkDestroyDevice(device, nullptr);
         vkDestroyInstance(instance, nullptr);
     }
+    // Runs the reducer for the packet and returns the total at its end (the carry that leaves it). The entries of
+    // the snapshot (the total after each slice, and the one that enters the packet) are read with Entry.
     uint64_t Run(const Packet& packet, const std::vector<uint64_t>& input) {
         REQUIRE(packet.count <= MaxSlices);
-        REQUIRE(packet.ReportOffset() < sizeof(uint64_t));
+        for (const auto& report : packet.reports) REQUIRE(report.ReportOffset() <= packet.count * sizeof(uint64_t));
         std::memset(buffers[0].mapped, 0xab, 2048);
         std::memcpy(buffers[0].mapped, input.data(), input.size() * 8);
+        // The entries of this packet's slot start as 0xff.. so an entry the shader did not write is visible.
+        std::memset(static_cast<char*>(buffers[1].mapped) + packet.buffer * SnapshotStride, 0xff, SnapshotStride);
         std::array<VkDescriptorBufferInfo, 3> infos{{
             {buffers[0].buffer, 0, 2048},
-            {buffers[1].buffer, packet.buffer * 256, 8},
+            {buffers[1].buffer, packet.buffer * SnapshotStride, MaxReports * 8},
             {buffers[2].buffer, 0, 8},
         }};
         std::array<VkWriteDescriptorSet, 3> writes{};
@@ -148,19 +152,23 @@ public:
         Vk(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         Vk(vkQueueWaitIdle(queue));
         epoch = packet.epoch;
-        return Snapshot(packet);
+        return Entry(packet, packet.count);
     }
-    uint64_t Snapshot(const Packet& packet) const {
+    // The entry of the snapshot at `position` slices (a report reads the one at its ReportOffset).
+    uint64_t Entry(const Packet& packet, size_t position) const {
         uint64_t value;
-        std::memcpy(&value, static_cast<const char*>(buffers[1].mapped) + packet.buffer * 256 +
-                            packet.ReportOffset(), 8);
+        std::memcpy(&value, static_cast<const char*>(buffers[1].mapped) + packet.buffer * SnapshotStride +
+                            position * 8, 8);
         return value;
     }
+    uint64_t Snapshot(const Packet& packet) const { return Entry(packet, packet.count); }
 private:
-    // The snapshot of packet slot `b` lives at b * 256 of buffers[1] (the production streamer has one
-    // buffer per slot): one 256-byte stride per ring slot, so the buffer grows with MaxPackets (7.5.29).
-    // buffers[0] holds the 256 inputs of one packet (2048 bytes) and shares the size.
-    static constexpr size_t BufferBytes = std::max<size_t>(2048, MaxPackets * 256);
+    // The snapshot of packet slot `b` (MaxReports entries, 7.5.32) lives at b * SnapshotStride of buffers[1]; the
+    // production streamer has one buffer per slot. The stride is a multiple of 256 (the offset alignment of a
+    // storage buffer), so the buffer grows with MaxPackets (7.5.29) and MaxReports. buffers[0] holds the 256
+    // inputs of one packet (2048 bytes) and shares the size.
+    static constexpr size_t SnapshotStride = (MaxReports * 8 + 255) / 256 * 256;
+    static constexpr size_t BufferBytes = std::max<size_t>(2048, MaxPackets * SnapshotStride);
     void Allocate(Buffer& buffer) {
         const VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, BufferBytes,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
@@ -210,9 +218,13 @@ TEST_CASE("Sample production GPU reducer agrees across partitions and ring reuse
             Totals cpu;
             std::map<std::tuple<size_t, uint64_t, size_t>, uint64_t> source;
             std::map<const Packet*, uint64_t> expected;
+            // Report query id -> the oracle total when it was registered: the value it must read. Reports sit between
+            // slices at every few positions, twice in a row sometimes, so both ends of a packet and its middle are read.
+            std::map<size_t, uint64_t> expected_report;
+            size_t next_query = 0, checked_reports = 0;
             uint64_t oracle = 0;
             auto seal = [&] {
-                auto packet = ledger.Seal(0);
+                auto packet = ledger.Seal();
                 expected[packet.get()] = oracle;
             };
             auto drain = [&] {
@@ -228,24 +240,88 @@ TEST_CASE("Sample production GPU reducer agrees across partitions and ring reuse
                     });
                     CHECK(cpu_value == expected.at(p.get()));
                     CHECK(gpu.Run(*p, input) == expected.at(p.get()));
+                    for (const auto& report : p->reports) {
+                        CHECK(report.absolute == expected_report.at(report.query));
+                        CHECK(gpu.Entry(*p, report.slices) == expected_report.at(report.query));
+                        ++checked_reports;
+                    }
                     p->cpu_done = p->gpu_done = p->published = true;
                 }
                 ledger.Retire();
             };
+            auto add_report = [&] {
+                PrepareReport(ledger, [&] { ledger.Pause(); }, seal, drain);
+                ledger.AddReport(next_query);
+                expected_report[next_query++] = oracle;
+            };
             for (size_t i = 0; i < n; ++i) {
                 Prepare(ledger, [&] { ledger.Pause(); }, seal, drain);
+                if (i % 29 == 0) {
+                    add_report(); // before the slice: position 0 of an empty tail or the slice count of a full one
+                    if (i % 2 == 0) add_report();
+                }
                 const uint64_t value = i % 5 == 0 ? UINT64_MAX - i : i * 17 + 3;
                 ledger.Begin(9 - i / 19 % 10, i / 190, i % 19);
                 source[{9 - i / 19 % 10, i / 190, i % 19}] = value;
                 oracle += value;
                 ledger.Pause();
+                if (i % 13 == 5) add_report();
                 if ((i + 1) % partition == 0) seal();
             }
             Prepare(ledger, [&] { ledger.Pause(); }, seal, drain);
+            add_report();
             seal();
             drain();
+            CHECK(checked_reports == next_query);
         }
     }
+}
+
+TEST_CASE("Sample GPU reports beyond the budget of one packet are sealed into the next", "[query-segments-gpu]") {
+    GPU gpu;
+    Ledger ledger;
+    ledger.Reset(); // the first packet opens an epoch: its entry is zero
+    Totals cpu;
+    std::map<std::tuple<size_t, uint64_t, size_t>, uint64_t> source;
+    std::map<size_t, uint64_t> expected_report;
+    uint64_t oracle = 0;
+    size_t checked = 0, packets = 0;
+    auto seal = [&] { ledger.Seal(); ++packets; };
+    auto drain = [&] {
+        for (const auto& p : ledger.Packets()) {
+            std::vector<uint64_t> input(p->count);
+            for (const auto& span : p->spans) {
+                for (size_t j = 0; j < span.count; ++j) input.at(span.offset + j) = source.at({span.bank, span.generation, span.first + j});
+            }
+            cpu.Complete(*p, [&](const Span& span, size_t j) { return source.at({span.bank, span.generation, span.first + j}); });
+            gpu.Run(*p, input);
+            for (const auto& report : p->reports) {
+                CHECK(report.absolute == expected_report.at(report.query));
+                CHECK(gpu.Entry(*p, report.slices) == expected_report.at(report.query));
+                ++checked;
+            }
+            p->cpu_done = p->gpu_done = p->published = true;
+        }
+        ledger.Retire();
+    };
+    // 300 reports around a few slices: the 258th seals the first 257 (MaxReports), and no packet has more.
+    size_t query = 0;
+    for (size_t i = 0; i < 300; ++i) {
+        if (i % 100 == 50) {
+            ledger.Begin(0, 1, (i / 100) % 16);
+            source[{0, 1, (i / 100) % 16}] = 1000 + i;
+            oracle += 1000 + i;
+            ledger.Pause();
+        }
+        PrepareReport(ledger, [&] { ledger.Pause(); }, seal, drain);
+        ledger.AddReport(query);
+        expected_report[query++] = oracle;
+        CHECK(ledger.TailReports() <= MaxReports);
+    }
+    seal();
+    drain();
+    CHECK(packets == 2);
+    CHECK(checked == query);
 }
 
 TEST_CASE("Sample GPU snapshots survive tail empty reports and delayed reset", "[query-segments-gpu]") {

@@ -55,14 +55,21 @@ epoch = 'Sample old epochs complete after reset without changing snapshots'
 retire = 'Sample retirement requires all three completion phases'
 budget = 'Sample full packet budget is drained before another reservation'
 slots = 'Sample ring slots go back only after the three conditions and are reused'
+syncseal = 'Sample synchronization seals only a tail with a report and never into a full ring'
+resetcase = 'Sample reset seals a tail with reports first and keeps its values'
+d11 = 'Sample reset with a full ring and reports seals the tail exactly once'
+endslice = 'Sample a report ends the active slice before it registers'
+budgetreport = 'Sample the report after the budget seals the full tail first'
+writes = 'Sample report writes skip rewritten and invalidated reports and keep the later of one address'
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
      'packet->spans = std::move(tail); std::sort(packet->spans.begin(), packet->spans.end(), '
      '[](const Span& a, const Span& b) { return a.bank < b.bank; });', logical),
-    ('old-report-endpoint', 'std::size_t ReportOffset() const { return 0; }',
-     'std::size_t ReportOffset() const { return (spans.front().first + count - 1) * 8; }', logical),
+    ('report-offset-always-zero', 'std::size_t ReportOffset() const { return slices * sizeof(std::uint64_t); }',
+     'std::size_t ReportOffset() const { return 0; }', logical),
     ('cursor-not-advanced', 'cursor = position;', '/* cursor not advanced */', logical),
-    ('tail-lost', 'packet->report = report;', 'packet->report = report; if (!report) packet->spans.clear();', tail),
+    ('tail-lost', 'packet->reports = std::move(tail_reports);',
+     'packet->reports = std::move(tail_reports); if (packet->reports.empty()) packet->spans.clear();', tail),
     ('tail-counted-twice', 'packet->spans = std::move(tail);', 'packet->spans = tail;', tail),
     ('cpu-raw-without-carry', 'if (packet.epoch != epoch)', 'if (true)', tail),
     ('reset-affects-old-epoch', '++epoch;', '/* no new epoch */', epoch),
@@ -75,13 +82,38 @@ mutations = [
      'Sample pressure progresses without reports and across many epochs'),
     ('no-commit-before-wait', '    commit();', '    /* commit omitted */', budget),
     ('wait-before-commit', '    commit();\n    wait(*last);', '    wait(*last);\n    commit();', budget),
-    ('packet-budget-not-drained', 'if (ledger.InFlight() == MaxPackets) drain();',
-     'if (false) drain();', budget),
+    ('packet-budget-not-drained', 'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();',
+     'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (false) drain();', budget),
+    ('report-budget-not-drained', '    if (ledger.ReportsFull()) {\n        if (ledger.InFlight() == MaxPackets) drain();',
+     '    if (ledger.ReportsFull()) {\n        if (false) drain();', budgetreport),
+    ('reset-not-drained', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() == MaxPackets) drain();',
+     '    if (!ledger.TailHasReport()) return;\n    if (false) drain();', d11),
     # Inventory 7.5.29: the 64-slot ring and its mask.
-    ('drain-with-ring-at-63', 'if (ledger.InFlight() == MaxPackets) drain();',
-     'if (ledger.InFlight() == MaxPackets - 1) drain();', budget),
+    ('drain-with-ring-at-63', 'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();',
+     'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets - 1) drain();', budget),
     ('slot-mask-not-marked-at-seal', '        used |= std::uint64_t{1} << buffer;\n', '        /* slot not marked */\n', slots),
     ('slot-mask-not-released', '            used &= ~(std::uint64_t{1} << packets.front()->buffer);\n', '            /* slot kept */\n', slots),
+    # Inventory 7.5.32: the report takes its place in a packet when something seals the tail.
+    ('sync-seals-every-tail', '    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
+     '    if (ledger.InFlight() < MaxPackets) seal();', syncseal),
+    ('sync-seals-into-full-ring', '    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
+     '    if (ledger.TailHasReport()) seal();', syncseal),
+    ('report-open-not-sync-pending',
+     'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
+     'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;', syncseal),
+    ('report-open-not-flush-pending',
+     'inline bool FlushPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
+     'inline bool FlushPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;', syncseal),
+    ('reset-erases-reports', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() == MaxPackets) drain();',
+     '    return;\n    if (ledger.InFlight() == MaxPackets) drain();', resetcase),
+    ('reset-keeps-carry', '            epoch = packet.epoch;\n            total = 0;', '            epoch = packet.epoch;', resetcase),
+    ('reset-seals-twice-after-drain', '    if (ledger.TailHasReport()) checkpoint();', '    checkpoint();', d11),
+    ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.ReportsFull()) {',
+     '    ledger.Retire();\n    if (ledger.ReportsFull()) {', endslice),
+    ('report-budget-ignored', '    if (ledger.ReportsFull()) {\n        if (ledger.InFlight() == MaxPackets) drain();',
+     '    if (false) {\n        if (ledger.InFlight() == MaxPackets) drain();', budgetreport),
+    ('report-write-overlap-kept', '            result[it->second].write = false;', '            (void)it;', writes),
+    ('report-write-skip-ignored', '        if (skip(report)) continue;', '        (void)skip;', writes),
     ('slot-freed-before-publication', '    void Retire() {\n',
      '    void Retire() {\n        for (const auto& p : packets) {\n'
      '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),
@@ -106,10 +138,18 @@ if fence_result:
 # Inventory 7.5.23: no synchronization seals the tail. The two production helpers are mutated back to
 # what the code did before, one at a time; the stand-in of progress.cpp calls them in the production order.
 SYNC_MUTATIONS = {
-    'sync-seals-open-tail': ('    static_cast<void>(ledger);\n    pause();',
-                             '    pause();\n    if (ledger.Slices()) seal();'),
-    'open-tail-counts-as-pending-sync': ('    static_cast<void>(ledger);\n    return reports_pending;',
-                                         '    return reports_pending || ledger.Slices() != 0;'),
+    # 7.5.32 replaced "no synchronization seals" by "seals only a tail with a report".
+    'sync-seals-open-tail': ('    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();',
+                             '    if (ledger.Slices() && ledger.InFlight() < MaxPackets) seal();'),
+    'open-tail-counts-as-pending-sync': (
+        'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
+        'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.Slices() != 0;'),
+    'open-report-not-sync-pending': (
+        'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
+        'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;'),
+    'open-report-not-flush-pending': (
+        'inline bool FlushPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
+        'inline bool FlushPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;'),
 }
 sync_result = header_mutants.main(
     ROOT, HEADER, 'video_core/query_cache/sample_segments.h',
@@ -125,12 +165,17 @@ gpu_binary = OUT.parent / 'gpu'
 if not gpu_binary.is_file():
     raise RuntimeError('run gpu.sh before mutants.py (real Vulkan reducer test required)')
 gpu_case = 'Sample GPU snapshots survive tail empty reports and delayed reset'
+gpu_entry_case = 'Sample production GPU reducer agrees across partitions and ring reuse'
 shader_source = shader.read_text()
-for name, old, new in [
-    ('gpu-raw-without-carry', ': carry;', ': uvec2(0u);'),
-    ('gpu-low-word-overflow-lost', 'uint(low < total.x)', '0u'),
-    ('gpu-reset-ignored', 'reset_epoch != 0u', 'false'),
-]:
+GPU_MUTATIONS = [
+    ('gpu-raw-without-carry', ': carry;', ': uvec2(0u);', gpu_case),
+    # 7.5.32: the entries of the snapshot a report reads.
+    ('gpu-entry-not-written', '    values[0] = entry;\n', '\n', gpu_entry_case),
+    ('gpu-prefix-without-entry', '    uvec2 total = entry;', '    uvec2 total = uvec2(0u);', gpu_entry_case),
+    ('gpu-low-word-overflow-lost', 'uint(low < total.x)', '0u', gpu_case),
+    ('gpu-reset-ignored', 'reset_epoch != 0u', 'false', gpu_case),
+]
+for name, old, new, case in GPU_MUTATIONS:
     folder = OUT / name
     folder.mkdir(exist_ok=True)
     modified = folder / 'segment.comp'
@@ -142,5 +187,5 @@ for name, old, new in [
                     '-o', str(spv), str(modified)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([ENV.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', str(spv)], check=True)
     env = dict(ENV, QUERY_SEGMENTS_SPV=str(spv))
-    check(gpu_binary, name, gpu_case, env)
-print(f'{len(mutations) + 4 + len(SYNC_MUTATIONS)} mutations killed by normal assertions', flush=True)
+    check(gpu_binary, name, case, env)
+print(f'{len(mutations) + 1 + len(SYNC_MUTATIONS) + len(GPU_MUTATIONS)} mutations killed by normal assertions', flush=True)

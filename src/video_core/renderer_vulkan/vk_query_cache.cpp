@@ -200,7 +200,8 @@ public:
             carry = CreateBuffer(sizeof(u64));
             for (auto& buffer : buffers) {
                 buffer.samples = CreateBuffer(VideoCommon::Samples::MaxSlices * sizeof(u64));
-                buffer.snapshot = CreateBuffer(sizeof(u64));
+                // The total that enters the packet and the one after each of its slices (7.5.32).
+                buffer.snapshot = CreateBuffer(VideoCommon::Samples::MaxReports * sizeof(u64));
             }
         }
     }
@@ -208,7 +209,7 @@ public:
     // Called by draw entry points BEFORE taking either cache lock. No wait is allowed in StartCounter.
     void PrepareCounter() override {
         namespace BackStats = VideoCommon::BackStats;
-        // Statistics only: which of Prepare's two drains ran (with 8 in flight, or after its own seal).
+        // Statistics only: which of Prepare's two drains ran (with the ring full, or after its own seal).
         bool sealed_by_limit = false;
         VideoCommon::Samples::Prepare(
             ledger, [this] { PauseCounter(); },
@@ -269,28 +270,42 @@ public:
     void CloseCounter() override { PauseCounter(); }
 
     void ResetCounter() override {
-        PauseCounter();
+        // A tail with reports is sealed first, so those reports publish what was counted before the reset
+        // (inventory 7.5.32 item 5). The drain that makes room runs a fence commit that can seal this tail
+        // itself, so the helper looks at the tail again after it. A tail without a report is discarded as before.
+        VideoCommon::Samples::SealReportsForReset(
+            ledger, [this] { PauseCounter(); }, [this] { Count(VideoCommon::BackStats::shared.sample_packets_reset); Checkpoint(); },
+            [this] {
+                Count(VideoCommon::BackStats::shared.sample_drains_report);
+                Drain();
+            });
         for (const auto& span : ledger.Tail()) CheckedBank(span).CloseReference(span.count);
         ledger.Reset();
     }
 
     size_t WriteCounter(DAddr address, bool has_timestamp, [[maybe_unused]] u32 value,
                         [[maybe_unused]] std::optional<u32> subreport) override {
-        PauseCounter();
-        ledger.Retire();
-        if (ledger.InFlight() == VideoCommon::Samples::MaxPackets) {
-            Count(VideoCommon::BackStats::shared.sample_drains_report);
-            Drain();
-        }
-        Count(VideoCommon::BackStats::shared.sample_packets_report);
+        // The report does not seal (inventory 7.5.32): it ends the active slice and joins the open tail. Only
+        // a tail already holding MaxReports seals first, through the pressure path (drain with a full ring).
+        VideoCommon::Samples::PrepareReport(
+            ledger, [this] { PauseCounter(); },
+            [this] {
+                Count(VideoCommon::BackStats::shared.sample_packets_reports_full);
+                Checkpoint();
+            },
+            [this] {
+                Count(VideoCommon::BackStats::shared.sample_drains_report);
+                Drain();
+            });
+        Count(VideoCommon::BackStats::shared.sample_reports);
         const auto index = BuildQuery();
         auto* query = GetQuery(index);
         query->guest_address = address;
         query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
         if (has_timestamp) query->flags |= VideoCommon::QueryFlagBits::HasTimestamp;
-        Checkpoint(index);
-        // Even an empty report has a packet/snapshot; it is not final at creation. Pop publishes
-        // the absolute value, with no mutable global amend (BaseStreamer's amend remains zero).
+        ledger.AddReport(index);
+        // The report is not final at creation: the synchronization that seals the tail gives it its position
+        // in a packet, and Pop publishes its value, with no mutable global amend (BaseStreamer's amend stays zero).
         return index;
     }
 
@@ -298,8 +313,13 @@ public:
         return VideoCommon::Samples::SyncPending(ledger, !pending_sync.empty());
     }
     void PresyncWrites() override {
-        // No synchronization seals the tail (inventory 7.5.23): only reports and pressure checkpoint.
-        VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] { Checkpoint(); });
+        // A synchronization seals the tail if, and only if, it has a report (inventory 7.5.32, which replaces
+        // 7.5.23's "no synchronization seals"): a tail without one is left open. HasUnsyncedQueries said so
+        // before the commit, so the fence this runs in is real.
+        VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] {
+            Count(VideoCommon::BackStats::shared.sample_packets_sync);
+            Checkpoint();
+        });
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
             // This never calls fencing recursively: Pop/operations remain in the normal order.
@@ -310,22 +330,37 @@ public:
     }
     void SyncWrites() override {
         for (const auto& packet : pending_sync) {
-            if (!packet->report) continue;
-            auto* query = GetQuery(*packet->report);
-            if (True(query->flags & (VideoCommon::QueryFlagBits::IsRewritten |
-                                     VideoCommon::QueryFlagBits::IsInvalidated))) continue;
-            if (cpu_only) {
-                std::array values{CpuValue{query->guest_address, sizeof(u64), packet->absolute}};
-                runtime.SyncValues<CpuValue>(values);
-            } else {
-                std::array values{HostSyncValues{query->guest_address, sizeof(u64), packet->ReportOffset()}};
-                runtime.SyncValues<HostSyncValues>(values, *buffers[packet->buffer].snapshot);
+            // One copy command takes the values of a packet. Which reports write, and which are skipped (rewritten or
+            // invalidated) or covered by a later report at the same address, is VideoCommon::Samples::ReportsToSync.
+            const auto selected = VideoCommon::Samples::ReportsToSync(
+                *packet,
+                [this](const VideoCommon::Samples::Report& report) {
+                    return True(GetQuery(report.query)->flags & (VideoCommon::QueryFlagBits::IsRewritten |
+                                                                 VideoCommon::QueryFlagBits::IsInvalidated));
+                },
+                [this](const VideoCommon::Samples::Report& report) { return GetQuery(report.query)->guest_address; });
+            std::vector<HostSyncValues> host_values;
+            std::vector<CpuValue> cpu_values;
+            for (const auto& [report, write] : selected) {
+                auto* query = GetQuery(report->query);
+                query->flags |= VideoCommon::QueryFlagBits::IsHostSynced;
+                if (!write) continue;
+                if (cpu_only) {
+                    cpu_values.push_back(CpuValue{query->guest_address, sizeof(u64), report->absolute});
+                } else {
+                    host_values.push_back(HostSyncValues{query->guest_address, sizeof(u64), report->ReportOffset()});
+                }
             }
-            query->flags |= VideoCommon::QueryFlagBits::IsHostSynced;
+            if (!cpu_values.empty()) runtime.SyncValues<CpuValue>(cpu_values);
+            if (!host_values.empty()) runtime.SyncValues<HostSyncValues>(host_values, *buffers[packet->buffer].snapshot);
         }
         pending_sync.clear();
     }
-    bool HasUnsyncedQueries() const override { return !pending_flush.empty(); }
+    // Asked by the fence manager BEFORE the commit (ShouldFlush): a report on the tail makes the fence real,
+    // because the commit seals the tail into it (inventory 7.5.32). A tail without a report does not.
+    bool HasUnsyncedQueries() const override {
+        return VideoCommon::Samples::FlushPending(ledger, !pending_flush.empty());
+    }
     void PushUnsyncedQueries() override {
         std::vector<std::shared_ptr<Packet>> batch = std::move(pending_flush);
         pending_flush.clear();
@@ -377,8 +412,8 @@ private:
         VideoCommon::Samples::ValidateGeneration(span, bank.Generation());
         return bank;
     }
-    void Checkpoint(std::optional<size_t> report = {}) {
-        auto packet = ledger.Seal(report);
+    void Checkpoint() {
+        auto packet = ledger.Seal();
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -405,10 +440,12 @@ private:
             if (diagnose_values) {
                 auto& download = downloads[packet->buffer];
                 if (download) staging_pool.FreeDeferred(*download);
-                download = staging_pool.Request(sizeof(u64), MemoryUsage::Download, true);
-                scheduler.Record([src = *buffers[packet->buffer].snapshot, ref = *download]
+                // The entries the packet wrote: the one that enters it and one per slice (7.5.32).
+                const size_t entries_size = (packet->count + 1) * sizeof(u64);
+                download = staging_pool.Request(entries_size, MemoryUsage::Download, true);
+                scheduler.Record([src = *buffers[packet->buffer].snapshot, ref = *download, entries_size]
                                  (vk::CommandBuffer cmdbuf) {
-                    const VkBufferCopy copy{0, ref.offset, sizeof(u64)};
+                    const VkBufferCopy copy{0, ref.offset, entries_size};
                     cmdbuf.CopyBuffer(src, ref.buffer, copy);
                     const VkMemoryBarrier readback{
                         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -430,31 +467,41 @@ private:
         // Called after fence completion, or Finish on CPU-only drivers. No results of an active
         // query are read. The same logical spans drive the GPU copies and this CPU sum.
         for (const auto& span : packet.spans) CheckedBank(span).Sync(span.first, span.count);
+        // Fills the value of every report of the packet (their positions) and returns the total at its end.
         packet.absolute = totals.Complete(packet, [this](const Span& span, size_t index) {
             return CheckedBank(span).GetResults()[span.first + index];
         });
         if (diagnose_values) {
+            // Every report position and the end of the packet, CPU against GPU (the reducer's entries).
+            bool mismatch = false;
             u64 gpu_value = packet.absolute;
             if (!cpu_only) {
                 const auto& download = *downloads[packet.buffer];
                 staging_pool.Invalidate(download);
-                std::memcpy(&gpu_value, download.mapped_span.data(), sizeof(gpu_value));
+                const auto entry = [&](size_t position) {
+                    u64 value;
+                    std::memcpy(&value, download.mapped_span.data() + position * sizeof(u64), sizeof(value));
+                    return value;
+                };
+                gpu_value = entry(packet.count);
+                mismatch = gpu_value != packet.absolute;
+                for (const auto& report : packet.reports) mismatch |= entry(report.slices) != report.absolute;
             }
             if (cpu_only) {
-                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} cpu={} backend=cpu-only precise={}",
-                         packet.epoch, packet.end, packet.count, packet.absolute, Settings::IsGPULevelHigh());
+                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} reports={} cpu={} backend=cpu-only precise={}",
+                         packet.epoch, packet.end, packet.count, packet.reports.size(), packet.absolute, Settings::IsGPULevelHigh());
             } else {
-                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} cpu={} gpu={} backend=gpu precise={}",
-                         packet.epoch, packet.end, packet.count, packet.absolute, gpu_value, Settings::IsGPULevelHigh());
+                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} reports={} cpu={} gpu={} backend=gpu precise={}",
+                         packet.epoch, packet.end, packet.count, packet.reports.size(), packet.absolute, gpu_value, Settings::IsGPULevelHigh());
             }
-            if (gpu_value != packet.absolute) {
+            if (mismatch) {
                 LOG_ERROR(Render_Vulkan, "[QuerySegments] CPU/GPU absolute mismatch");
                 throw std::runtime_error("sample segment CPU/GPU absolute mismatch");
             }
         }
-        if (packet.report) {
-            auto* query = GetQuery(*packet.report);
-            query->value = packet.absolute;
+        for (const auto& report : packet.reports) {
+            auto* query = GetQuery(report.query);
+            query->value = report.absolute;
             query->flags |= VideoCommon::QueryFlagBits::IsFinalValueSynced;
         }
         for (const auto& span : packet.spans) CheckedBank(span).CloseReference(span.count);

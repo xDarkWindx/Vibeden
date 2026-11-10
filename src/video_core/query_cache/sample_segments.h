@@ -10,10 +10,16 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace VideoCommon::Samples {
 inline constexpr std::size_t MaxSlices = 256;
+// Reports of one packet: a report sits between two slices, so a packet of MaxSlices slices has MaxSlices + 1
+// positions (0 = before the first slice, MaxSlices = after the last). Both ends of a packet can hold reports.
+inline constexpr std::size_t MaxReports = MaxSlices + 1;
 // Packet ring slots. A packet holds one until it is cpu_done, gpu_done and published. A forced drain
 // happens only with the ring full, so this is also how many reports fit between two fence waits
 // (inventory 7.5.29). Everything sized by it (buffers, downloads, MaxBanks) follows; the Ledger keeps
@@ -29,21 +35,31 @@ struct Span {
     std::size_t offset;
 };
 
-// Immutable after Seal, except for the result and completion flags. CPU completion publishes the
-// absolute value before IsFinalValueSynced; publication completion releases the ring slot last.
+// A guest report registered on the open tail (inventory 7.5.32): its value is the carry into the packet plus the
+// first `slices` slices of it. `absolute` is written by CPU completion only.
+struct Report {
+    std::size_t query;
+    std::size_t slices;
+    std::uint64_t absolute{};
+
+    // Where the GPU reducer leaves this report's value: entry `slices` of the packet's snapshot.
+    std::size_t ReportOffset() const { return slices * sizeof(std::uint64_t); }
+};
+
+// Immutable after Seal, except for the results and completion flags. CPU completion publishes the
+// absolute values before IsFinalValueSynced; publication completion releases the ring slot last.
+// `absolute` is the total at the end of the packet (the carry into the next one of the same epoch).
 struct Packet {
     std::uint64_t epoch;
     std::uint64_t end;
     std::size_t buffer;
     std::size_t count;
     std::vector<Span> spans;
-    std::optional<std::size_t> report;
+    std::vector<Report> reports;
     std::uint64_t absolute{};
     std::atomic<bool> cpu_done{};
     std::atomic<bool> gpu_done{};
     std::atomic<bool> published{};
-
-    std::size_t ReportOffset() const { return 0; }
 
     bool Retirable() const {
         return cpu_done.load(std::memory_order_acquire) &&
@@ -74,13 +90,26 @@ public:
         ++position;
     }
 
+    // Registers a report after the slices ended so far: `Slices()` of them precede it. It does not seal.
+    void AddReport(std::size_t query) {
+        if (active || ReportsFull()) {
+            throw std::logic_error("sample report registered with an active slice or past the report budget");
+        }
+        tail_reports.push_back({query, slices, 0});
+    }
+
     void Pause() { active = false; }
     bool Active() const { return active; }
     std::size_t Slices() const { return slices; }
     std::size_t InFlight() const { return packets.size(); }
+    // Reports on the open tail. They are what makes a synchronization seal it (inventory 7.5.32).
+    bool TailHasReport() const { return !tail_reports.empty(); }
+    std::size_t TailReports() const { return tail_reports.size(); }
+    bool ReportsFull() const { return tail_reports.size() == MaxReports; }
     const auto& Tail() const { return tail; }
     const auto& Packets() const { return packets; }
 
+    // `report` registers one more report at the end of the tail first (the form the single-report tests use).
     std::shared_ptr<Packet> Seal(std::optional<std::size_t> report = {}) {
         Retire();
         if (active || packets.size() == MaxPackets) {
@@ -89,6 +118,7 @@ public:
         // The lowest slot no in-flight packet owns. A slot is in the mask from here until Retire.
         const auto buffer = static_cast<std::size_t>(std::countr_one(used));
         if (buffer >= MaxPackets) throw std::logic_error("sample packet slot mask full with a free budget");
+        if (report) AddReport(*report); // may refuse (budget): before the slot is taken
         used |= std::uint64_t{1} << buffer;
         auto packet = std::make_shared<Packet>();
         packet->epoch = epoch;
@@ -96,9 +126,10 @@ public:
         packet->buffer = buffer;
         packet->count = static_cast<std::size_t>(position - cursor);
         packet->spans = std::move(tail);
-        packet->report = report;
+        packet->reports = std::move(tail_reports);
         packets.push_back(packet);
         tail.clear();
+        tail_reports.clear();
         slices = 0;
         cursor = position;
         return packet;
@@ -107,6 +138,7 @@ public:
     // The adapter drops the unconsumed tail's refs first. Old sealed packets remain immutable.
     void Reset() {
         if (active) throw std::logic_error("sample reset with an active query");
+        if (!tail_reports.empty()) throw std::logic_error("sample reset with unsealed reports");
         tail.clear();
         slices = 0;
         cursor = position;
@@ -129,6 +161,7 @@ private:
     std::size_t slices{};
     bool active{};
     std::vector<Span> tail;
+    std::vector<Report> tail_reports;
     std::uint64_t used{}; // bit i: slot i belongs to a packet still in `packets`
     std::deque<std::shared_ptr<Packet>> packets;
 };
@@ -137,15 +170,29 @@ private:
 // are serialized by the adapter. Reports and tail checkpoints take exactly the same path.
 class Totals {
 public:
+    // Fills the value of every report (the total after the first `slices` slices, from the carry of the
+    // epoch) and returns the total at the end of the packet.
     template <typename Read>
-    std::uint64_t Complete(const Packet& packet, Read&& read) {
+    std::uint64_t Complete(Packet& packet, Read&& read) {
         if (packet.epoch != epoch) {
             epoch = packet.epoch;
             total = 0;
         }
+        std::size_t next = 0, done = 0;
+        const auto emit = [&] {
+            while (next < packet.reports.size() && packet.reports[next].slices == done) {
+                packet.reports[next++].absolute = total;
+            }
+        };
+        emit();
         for (const auto& span : packet.spans) {
-            for (std::size_t i = 0; i < span.count; ++i) total += read(span, i);
+            for (std::size_t i = 0; i < span.count; ++i) {
+                total += read(span, i);
+                ++done;
+                emit();
+            }
         }
+        if (next != packet.reports.size()) throw std::logic_error("sample report past the end of its packet");
         return total;
     }
 private:
@@ -168,25 +215,86 @@ void DrainPackets(Ledger& ledger, Commit&& commit, Wait&& wait) {
 }
 
 /// Whether a synchronization (a fence commit, the guest's wait for idle, the conditional consumer) has
-/// sample work to do: only a report whose value has not been uploaded yet. The open tail is not work
-/// for it. Counting the tail made every fence with the occlusion counter open run the whole
-/// synchronization, and with it the seal below (inventory 7.5.23).
-[[nodiscard]] inline bool SyncPending(const Ledger& ledger, bool reports_pending) {
-    static_cast<void>(ledger);
-    return reports_pending;
+/// sample work to do: a packet whose report values have not been uploaded yet, or a report on the open
+/// tail (it only exists once the synchronization seals it, inventory 7.5.32). The tail without a report is
+/// not work: counting it made every fence with the occlusion counter open run the whole synchronization
+/// (inventory 7.5.23).
+[[nodiscard]] inline bool SyncPending(const Ledger& ledger, bool packets_pending) {
+    return packets_pending || ledger.TailHasReport();
 }
 
-/// The samples' share of a synchronization: it ends the active slice and leaves the tail open.
-/// Nothing consumes a packet without a report, and a packet sealed inside a fence commit is taken
-/// by that same fence after it was already decided to be a stub: its completion then waits on query
-/// results nobody submitted, and so does whoever waits for the fencing thread (inventory 7.5.19).
-/// Only a report (WriteCounter) and pressure (Prepare, the bank block of PrepareCounter) seal.
-/// `seal` is taken so that this rule is executed, and mutated, by the progress harness through the
-/// same call the streamer makes; it must not be called here.
+/// Whether the samples have work for the fence the fence manager is about to create (HasUnsyncedQueries),
+/// asked BEFORE its commit: a sealed packet not yet pushed, or a report on the tail, which the commit
+/// seals. A fence over either is real; a fence over neither must stay a stub, or its completion would
+/// wait on query results nobody submitted (inventory 7.5.19).
+[[nodiscard]] inline bool FlushPending(const Ledger& ledger, bool packets_pending) {
+    return packets_pending || ledger.TailHasReport();
+}
+
+/// The samples' share of a synchronization: it ends the active slice and seals the tail if, and only
+/// if, the tail has a report (inventory 7.5.32). A tail without one is left open: nothing consumes its
+/// packet, and it would be sealed inside a fence commit already decided to be a stub (7.5.19). With the
+/// ring full there is no slot to seal into: the report waits for the drain that is the reason of the
+/// full ring, and its caller seals it afterwards (inventory 7.5.32 item 5). `seal` is the one the
+/// streamer makes (Checkpoint), taken here so that this rule is executed, and mutated, by the progress
+/// harness through the same call.
 template <typename Pause, typename Seal>
-void Presync(Ledger& ledger, Pause&& pause, [[maybe_unused]] Seal&& seal) {
-    static_cast<void>(ledger);
+void Presync(Ledger& ledger, Pause&& pause, Seal&& seal) {
     pause();
+    ledger.Retire();
+    if (ledger.TailHasReport() && ledger.InFlight() < MaxPackets) seal();
+}
+
+/// What SyncWrites does with the reports of one sealed packet (inventory 7.5.32 item 6). A report whose query was
+/// rewritten or invalidated is skipped; among the others, two at the same address are one write, the later one
+/// (one copy command takes all the values of a packet and its destination regions must not overlap). Every report
+/// that is not skipped is marked synced, whether its value is written or covered by a later one.
+struct ReportWrite {
+    const Report* report;
+    bool write;
+};
+template <typename Skip, typename Address>
+std::vector<ReportWrite> ReportsToSync(const Packet& packet, Skip&& skip, Address&& address) {
+    std::vector<ReportWrite> result;
+    using Key = std::decay_t<decltype(address(std::declval<const Report&>()))>;
+    std::unordered_map<Key, std::size_t> latest; // address -> the result entry that writes it so far
+    for (const auto& report : packet.reports) {
+        if (skip(report)) continue;
+        const auto [it, inserted] = latest.try_emplace(address(report), result.size());
+        if (!inserted) {
+            result[it->second].write = false;
+            it->second = result.size();
+        }
+        result.push_back({&report, true});
+    }
+    return result;
+}
+
+/// WriteCounter, before the report is registered: ends the active slice, and seals only when the tail
+/// already holds MaxReports (inventory 7.5.32 item 4), through the pressure path: drain first if the ring
+/// is full, then look at the tail again, because the commit of that drain can have sealed it itself.
+/// The caller registers the report with Ledger::AddReport afterwards.
+template <typename Pause, typename Checkpoint, typename Drain>
+void PrepareReport(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
+    pause();
+    ledger.Retire();
+    if (ledger.ReportsFull()) {
+        if (ledger.InFlight() == MaxPackets) drain();
+        if (ledger.ReportsFull()) checkpoint();
+    }
+}
+
+/// ResetCounter: a tail with reports is sealed before the reset discards it (inventory 7.5.32 item 5);
+/// a tail without one is discarded by the caller as before. The drain that makes room runs a fence
+/// commit, which can seal this very tail (Presync), so the tail is looked at again afterwards: it is
+/// sealed here only if it still has a report, and never with the ring full.
+template <typename Pause, typename Checkpoint, typename Drain>
+void SealReportsForReset(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
+    pause();
+    ledger.Retire();
+    if (!ledger.TailHasReport()) return;
+    if (ledger.InFlight() == MaxPackets) drain();
+    if (ledger.TailHasReport()) checkpoint();
 }
 
 template <typename Pause, typename Checkpoint, typename Drain>

@@ -44,19 +44,35 @@ struct Query {
     uint64_t recorded{};
     std::atomic<uint64_t> flushed{};
     size_t syncs{};          // synchronizations that really ran (each costs barriers)
-    size_t sealed_in_sync{}; // packets born inside a synchronization: must stay zero
+    size_t sealed_in_sync{}; // packets without a report born inside a synchronization: must stay zero
+    size_t sealed_in_sync_all{}; // every packet born inside a synchronization
+    size_t reports_made{};
     bool in_sync{};
 
     bool ShouldWaitAsyncFlushes() const { return true; }
-    bool HasUncommittedFlushes() const { return !pending.empty(); }
-    /// SamplesStreamer::Checkpoint: the end of query and the copies are recorded, not submitted.
+    /// SamplesStreamer::HasUnsyncedQueries, by the production helper: a packet not yet pushed, or a report on the
+    /// tail (the commit seals it into this fence, inventory 7.5.32). Asked before the commit.
+    bool HasUncommittedFlushes() const { return FlushPending(ledger, !pending.empty()); }
+    /// SamplesStreamer::WriteCounter: the report joins the open tail; it does not seal.
+    void Report() {
+        ledger.Pause();
+        ledger.AddReport(reports_made++);
+    }
+    /// SamplesStreamer::Checkpoint: the end of query and the copies are recorded, not submitted. `report` adds one
+    /// more report at the end of the tail first (the form the older cases use).
     void Seal(bool report) {
-        auto p = ledger.Seal(report ? std::optional<size_t>{0} : std::nullopt);
+        if (report) Report();
+        auto p = ledger.Seal();
         needs.emplace_back(p, ++recorded);
         pending_sync.push_back(p);
         pending.push_back(p);
-        if (in_sync) ++sealed_in_sync;
-        if (report) operation([this, p] { last_value.store(p->absolute, std::memory_order_release); });
+        // A packet born inside a synchronization is right only when the tail had a report (the fence was real,
+        // 7.5.32); one without a report is the stub fence of 7.5.19.
+        if (in_sync && p->reports.empty()) ++sealed_in_sync;
+        if (in_sync) ++sealed_in_sync_all;
+        if (!p->reports.empty()) {
+            operation([this, p] { last_value.store(p->reports.back().absolute, std::memory_order_release); });
+        }
     }
     /// QueryCacheBase::NotifyWFI, with the samples' two decisions taken by the production helpers.
     void Sync() {
@@ -336,10 +352,98 @@ TEST_CASE("A fence is real exactly when a packet is pending before its commit", 
     CHECK(rig.manager.stub_fences == 1);
     CHECK(rig.manager.real_fences == 0);
     rig.Slice(0);
-    rig.query.Seal(true); // a report: sealed by WriteCounter, before any fence
+    rig.query.Seal(true); // a packet sealed by pressure, with its report: pending before any fence
     rig.manager.SignalFence([] {});
     CHECK(rig.manager.real_fences == 1);
     CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
     CHECK(rig.query.ledger.InFlight() == 0);
     CHECK(rig.query.last_value.load(std::memory_order_acquire) == 1);
+}
+
+// Inventory 7.5.32. The report does not seal; the fence that covers it does, inside its commit, so the fence
+// manager must see the report BEFORE the commit (HasUnsyncedQueries) or this fence is a stub whose Pop waits on
+// unsubmitted work.
+TEST_CASE("A report alone on the open tail makes the fence real and the commit seals it", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    rig.Slice(0);
+    rig.query.Report();
+    CHECK(rig.query.ledger.InFlight() == 0); // nothing sealed by the report itself
+    CHECK(rig.query.ledger.TailHasReport());
+    rig.manager.SignalFence([] {});
+    CHECK(rig.manager.stub_fences == 0);
+    CHECK(rig.manager.real_fences == 1);
+    CHECK(rig.query.syncs == 1);
+    CHECK(rig.query.sealed_in_sync_all == 1);
+    CHECK(rig.query.sealed_in_sync == 0); // the packet had a report
+    CHECK(rig.query.ledger.InFlight() == 1);
+    CHECK_FALSE(rig.query.ledger.TailHasReport());
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
+    CHECK(rig.query.ledger.InFlight() == 0);
+    CHECK(rig.query.last_value.load(std::memory_order_acquire) == 1);
+}
+
+TEST_CASE("The forced release over a tail with a report returns", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    rig.Slice(0);
+    rig.Slice(1);
+    rig.query.Report();
+    rig.Slice(2);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.manager.WaitPendingFences(true); }));
+    CHECK(rig.query.syncs == 1);
+    CHECK(rig.query.sealed_in_sync == 0);
+    CHECK(rig.manager.real_fences >= 1);
+    REQUIRE(rig.query.ledger.InFlight() == 1);
+    CHECK(rig.query.ledger.Packets().front()->reports.front().slices == 2);
+    CHECK(rig.query.ledger.Packets().front()->count == 3); // the slice after the report rides the same packet
+    CHECK(rig.query.last_value.load(std::memory_order_acquire) == 2);
+}
+
+TEST_CASE("A drain with the ring full and a report on the tail returns and leaves the tail for its caller", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    for (size_t i = 0; i < MaxPackets; ++i) {
+        rig.Slice(i);
+        rig.query.Seal(false);
+    }
+    REQUIRE(rig.query.ledger.InFlight() == MaxPackets);
+    rig.query.Report();
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
+    CHECK(rig.query.ledger.InFlight() == 0);
+    // The commit of the drain could not seal into a full ring: the report is still on the tail, sealed later.
+    CHECK(rig.query.ledger.TailHasReport());
+    CHECK(rig.query.sealed_in_sync_all == 0);
+    rig.manager.SignalFence([] {});
+    CHECK_FALSE(rig.query.ledger.TailHasReport());
+    CHECK(rig.query.ledger.InFlight() == 1);
+}
+
+TEST_CASE("A wait for idle or the conditional consumer seals a tail with a report", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    rig.Slice(0);
+    rig.query.Report();
+    // NotifyWFI alone, with no fence: the synchronization seals, and the next fence takes the packet.
+    rig.query.Sync();
+    CHECK(rig.query.syncs == 1);
+    CHECK(rig.query.ledger.InFlight() == 1);
+    CHECK_FALSE(rig.query.ledger.TailHasReport());
+    rig.manager.SignalFence([] {});
+    CHECK(rig.manager.real_fences == 1);
+    CHECK(rig.ReturnsWithoutRescue([&] { rig.Drain(); }));
+    CHECK(rig.query.last_value.load(std::memory_order_acquire) == 1);
+}
+
+TEST_CASE("A tail without a report is not sealed by a synchronization another streamer starts", "[query-segments-progress]") {
+    Settings::fence_mode = Settings::FenceMode::RelaxedDefault;
+    Rig rig;
+    rig.Slice(0);
+    rig.Slice(1);
+    rig.query.other_streamer_pending = true;
+    rig.query.Sync();
+    CHECK(rig.query.syncs == 1);
+    CHECK(rig.query.sealed_in_sync_all == 0);
+    CHECK(rig.query.ledger.InFlight() == 0);
+    CHECK(rig.query.ledger.Slices() == 2);
 }

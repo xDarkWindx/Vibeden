@@ -446,7 +446,8 @@ void QueriesSegmentSumPass::Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samp
     ASSERT(count <= VideoCommon::Samples::MaxSlices);
     queue.Acquire(scheduler, 3);
     queue.AddBuffer(samples, 0, VideoCommon::Samples::MaxSlices * sizeof(u64));
-    queue.AddBuffer(snapshot, 0, sizeof(u64));
+    // MaxReports entries: the total after each of the first `count` slices, and the one that enters (7.5.32).
+    queue.AddBuffer(snapshot, 0, VideoCommon::Samples::MaxReports * sizeof(u64));
     queue.AddBuffer(carry, 0, sizeof(u64));
     const void* data = queue.UpdateData();
     scheduler.RequestOutsideRenderPassOperationContext();

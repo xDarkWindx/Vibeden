@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <deque>
 #include <memory>
 #include <vector>
@@ -63,7 +64,10 @@ TEST_CASE("Sample segments preserve recycled logical spans and endpoints", "[que
     CHECK(p->spans[0].offset == 0);
     CHECK(p->spans[1].offset == 1);
     CHECK(p->spans[2].offset == 2);
-    CHECK(p->ReportOffset() == 0);
+    // The report sits after the three slices of the packet: it reads the entry at position 3.
+    REQUIRE(p->reports.size() == 1);
+    CHECK(p->reports[0].slices == 3);
+    CHECK(p->reports[0].ReportOffset() == 3 * sizeof(uint64_t));
     CHECK(f.Complete(*p) == 31);
     CHECK(f.ledger.Cursor() == 3);
     CHECK(f.ledger.Slices() == 0);
@@ -348,4 +352,343 @@ TEST_CASE("Sample in-flight packets never share a ring slot across many seals an
             owned[p->buffer] = true;
         }
     }
+}
+
+// ---- Inventory 7.5.32: the report does not seal; it takes its place in a packet when something seals the tail.
+
+namespace {
+bool TryRegister(Ledger& ledger, size_t query, const std::function<void()>& checkpoint, const std::function<void()>& drain) {
+    try {
+        PrepareReport(ledger, [&] { ledger.Pause(); }, checkpoint, drain);
+        ledger.AddReport(query);
+        return true;
+    } catch (const std::logic_error&) {
+        return false;
+    }
+}
+bool TryReset(Ledger& ledger) {
+    try {
+        ledger.Reset();
+        return true;
+    } catch (const std::logic_error&) {
+        return false;
+    }
+}
+} // namespace
+
+TEST_CASE("Sample reports take the total after the slices before them", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset(); // the first packet opens an epoch
+    f.ledger.AddReport(100);          // position 0 of an empty tail: zero
+    f.Slice(0, 1, 0, 3);
+    f.ledger.AddReport(101);          // after 1 slice
+    f.ledger.AddReport(102);          // two reports with no draw between them
+    f.Slice(0, 1, 1, 5);
+    f.Slice(0, 1, 2, 7);
+    f.ledger.AddReport(103);          // after 3 slices: the end of the packet
+    auto first = f.ledger.Seal();
+    REQUIRE(first->reports.size() == 4);
+    CHECK(first->count == 3);
+    CHECK(f.Complete(*first) == 15);
+    CHECK(first->reports[0].absolute == 0);
+    CHECK(first->reports[1].absolute == 3);
+    CHECK(first->reports[2].absolute == 3);
+    CHECK(first->reports[3].absolute == 15);
+    CHECK(first->reports[0].slices == 0);
+    CHECK(first->reports[2].slices == 1);
+    CHECK(first->reports[3].ReportOffset() == 24);
+    // The next packet of the epoch enters with the carry: an empty report reads it, and the next one adds a slice.
+    f.ledger.AddReport(200);
+    f.Slice(0, 1, 3, 4);
+    f.ledger.AddReport(201);
+    auto second = f.ledger.Seal();
+    CHECK(f.Complete(*second) == 19);
+    REQUIRE(second->reports.size() == 2);
+    CHECK(second->reports[0].absolute == 15);
+    CHECK(second->reports[0].slices == 0);
+    CHECK(second->reports[1].absolute == 19);
+    // A packet with only empty reports (zero slices) reads the carry too, and the end is the carry.
+    f.ledger.AddReport(300);
+    auto empty = f.ledger.Seal();
+    CHECK(empty->count == 0);
+    CHECK(f.Complete(*empty) == 19);
+    CHECK(empty->reports.at(0).absolute == 19);
+}
+
+TEST_CASE("Sample N reports in one packet equal N packets of one report", "[query-segments]") {
+    for (const unsigned seed : {1U, 2U, 3U}) {
+        Fixture many, one;
+        many.ledger.Reset();
+        one.ledger.Reset();
+        std::vector<uint64_t> got, oracle;
+        const auto finish = [&](Fixture& f, std::vector<uint64_t>& out) {
+            for (auto& p : f.ledger.Packets()) {
+                f.Complete(*p);
+                for (const auto& r : p->reports) out.push_back(r.absolute);
+                p->cpu_done = p->gpu_done = p->published = true;
+            }
+            f.ledger.Retire();
+        };
+        size_t state = seed * 7919, query = 0, slot = 0;
+        const auto next = [&] { return state = state * 6364136223846793005ULL + 1442695040888963407ULL; };
+        for (size_t step = 0; step < 3000; ++step) {
+            if ((next() >> 40) % 3 != 0) {
+                if (slot == MaxSlices) { // the pressure of a full tail seals, as Prepare does, and the epoch goes on
+                    many.ledger.Seal();
+                    finish(many, got);
+                    slot = 0;
+                }
+                const uint64_t value = (next() >> 33) % 1000;
+                many.Slice(0, seed, slot, value);
+                one.Slice(0, seed, slot, value);
+                ++slot;
+                if (slot == 1 && step % 97 == 0) { // some slices also sealed into a packet of their own on the old side
+                    CHECK(one.ledger.Seal()->reports.empty());
+                    finish(one, oracle);
+                }
+            } else {
+                many.ledger.AddReport(query);
+                one.ledger.Seal(query);
+                finish(one, oracle);
+                ++query;
+            }
+        }
+        many.ledger.Seal();
+        finish(many, got);
+        REQUIRE(got.size() == query);
+        REQUIRE(oracle.size() == query);
+        CHECK(got == oracle);
+        CHECK(query > 500);
+    }
+}
+
+TEST_CASE("Sample report positions run from zero to a full packet of 256 slices", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    uint64_t running = 0;
+    std::vector<uint64_t> expected;
+    f.ledger.AddReport(0);
+    expected.push_back(0);
+    for (size_t i = 0; i < MaxSlices; ++i) {
+        f.Slice(i / 256, 1, i % 256, i + 1);
+        running += i + 1;
+        f.ledger.AddReport(i + 1);
+        expected.push_back(running);
+    }
+    REQUIRE(f.ledger.TailReports() == MaxReports);
+    REQUIRE(f.ledger.ReportsFull());
+    auto p = f.ledger.Seal();
+    CHECK(p->count == MaxSlices);
+    REQUIRE(p->reports.size() == MaxReports);
+    CHECK(f.Complete(*p) == running);
+    for (size_t k = 0; k < MaxReports; ++k) {
+        CHECK(p->reports[k].slices == k);
+        CHECK(p->reports[k].absolute == expected[k]);
+    }
+}
+
+TEST_CASE("Sample the report after the budget seals the full tail first", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    size_t sealed = 0, drained = 0;
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+    const auto drain = [&] { ++drained; f.Drain(); };
+    for (size_t i = 0; i < MaxReports; ++i) {
+        REQUIRE(TryRegister(f.ledger, i, checkpoint, drain));
+        CHECK(sealed == 0); // up to MaxReports, no report seals
+    }
+    CHECK(f.ledger.TailReports() == MaxReports);
+    // The 258th report: the tail is full, so it seals first, and then joins the new tail.
+    REQUIRE(TryRegister(f.ledger, MaxReports, checkpoint, drain));
+    CHECK(sealed == 1);
+    CHECK(drained == 0);
+    CHECK(f.ledger.TailReports() == 1);
+    REQUIRE(f.ledger.Packets().size() == 1);
+    CHECK(f.ledger.Packets().front()->reports.size() == MaxReports);
+    // With the ring full the pressure drains first, and looks at the tail again afterwards.
+    for (size_t round = 1; f.ledger.InFlight() < MaxPackets; ++round) {
+        for (size_t i = f.ledger.TailReports(); i < MaxReports; ++i) REQUIRE(TryRegister(f.ledger, 1000 * round + i, checkpoint, drain));
+        f.ledger.Seal();
+        ++sealed;
+    }
+    CHECK(f.ledger.InFlight() == MaxPackets);
+    const size_t before = sealed;
+    for (size_t i = 0; i < MaxReports; ++i) REQUIRE(TryRegister(f.ledger, 5000 + i, checkpoint, drain));
+    CHECK(drained == 0);
+    REQUIRE(TryRegister(f.ledger, 9000, checkpoint, drain));
+    CHECK(drained == 1);      // the ring was full
+    CHECK(sealed == before + 1); // and the tail was sealed once, after the drain
+    CHECK(f.ledger.TailReports() == 1);
+}
+
+TEST_CASE("Sample a report ends the active slice before it registers", "[query-segments]") {
+    Ledger ledger;
+    ledger.Begin(0, 1, 0);
+    REQUIRE(ledger.Active());
+    // A slice still open: AddReport alone refuses, and PrepareReport pauses first.
+    CHECK_THROWS_AS(ledger.AddReport(1), std::logic_error);
+    REQUIRE(TryRegister(ledger, 1, [&] { ledger.Seal(); }, [] {}));
+    CHECK_FALSE(ledger.Active());
+    CHECK(ledger.TailReports() == 1);
+    // The report sits after the slice that was open.
+    auto p = ledger.Seal();
+    CHECK(p->reports.at(0).slices == 1);
+}
+
+TEST_CASE("Sample reset seals a tail with reports first and keeps its values", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    size_t sealed = 0;
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+    // draw(5), R1, Reset, draw(7), R2: the reports publish 5 and 7, not 5 and 12.
+    f.Slice(0, 1, 0, 5);
+    f.ledger.AddReport(1);
+    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, checkpoint, [&] { f.Drain(); });
+    CHECK(sealed == 1);
+    REQUIRE(TryReset(f.ledger));
+    f.Slice(0, 1, 1, 7);
+    f.ledger.AddReport(2);
+    auto second = f.ledger.Seal();
+    auto first = f.ledger.Packets().front();
+    f.Complete(*first);
+    f.Complete(*second);
+    CHECK(first->reports.at(0).absolute == 5);
+    CHECK(second->reports.at(0).absolute == 7);
+    CHECK(first->epoch != second->epoch);
+}
+
+TEST_CASE("Sample reset without a report discards the tail and seals nothing", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    size_t sealed = 0, drained = 0;
+    // Reset without any draw, and with draws but no report.
+    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { ++sealed; }, [&] { ++drained; });
+    REQUIRE(TryReset(f.ledger));
+    f.Slice(0, 1, 0, 9);
+    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { ++sealed; }, [&] { ++drained; });
+    CHECK(sealed == 0);
+    CHECK(drained == 0);
+    CHECK(f.ledger.Slices() == 1);
+    REQUIRE(TryReset(f.ledger));
+    CHECK(f.ledger.Slices() == 0);
+    // A reset that finds reports unsealed is refused, never silent.
+    f.ledger.AddReport(1);
+    CHECK_FALSE(TryReset(f.ledger));
+}
+
+TEST_CASE("Sample reset with a previous packet in flight does not drain", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    f.Slice(0, 1, 0, 3);
+    f.ledger.Seal(0);
+    f.Slice(0, 1, 1, 4);
+    f.ledger.AddReport(1);
+    size_t drained = 0;
+    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); }, [&] { ++drained; f.Drain(); });
+    CHECK(drained == 0);
+    CHECK(f.ledger.InFlight() == 2);
+    REQUIRE(TryReset(f.ledger));
+    for (auto& p : f.ledger.Packets()) f.Complete(*p);
+    CHECK(f.ledger.Packets().back()->reports.at(0).absolute == 7);
+}
+
+// 7.5-D11: the drain that makes room for the seal runs a fence commit, and the commit can seal the tail itself.
+TEST_CASE("Sample reset with a full ring and reports seals the tail exactly once", "[query-segments]") {
+    for (const bool commit_seals : {false, true}) {
+        Fixture f;
+        f.ledger.Reset();
+        for (size_t i = 0; i < MaxPackets; ++i) {
+            f.Slice(i, 1, 0, 1);
+            f.ledger.Seal(i);
+        }
+        REQUIRE(f.ledger.InFlight() == MaxPackets);
+        f.ledger.AddReport(500); // no slice can open with the ring full: the tail holds the report
+        size_t sealed_by_helper = 0, sealed_by_commit = 0, drained = 0;
+        const auto checkpoint = [&] { f.ledger.Seal(); ++sealed_by_helper; };
+        bool refused = false; // a seal into the full ring is refused: the helper must drain first
+        try {
+        SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, checkpoint, [&] {
+            ++drained;
+            // The commit of the drain's fence: its synchronization is the production Presync. With a full ring it
+            // cannot seal. With a slot freed in between (the fencing thread publishes the oldest packet) it can.
+            if (commit_seals) {
+                f.Done(*f.ledger.Packets().front());
+            }
+            Presync(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); ++sealed_by_commit; });
+            // The wait for the last packet, then its publication: every packet is done and retired.
+            f.Drain();
+        });
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        REQUIRE_FALSE(refused);
+        CHECK(drained == 1);
+        CHECK(sealed_by_commit == (commit_seals ? 1U : 0U));
+        CHECK(sealed_by_helper == (commit_seals ? 0U : 1U));
+        CHECK(f.ledger.TailReports() == 0);
+        // The tail went into a packet exactly once, by the commit or by the helper, never by both.
+        CHECK(sealed_by_commit + sealed_by_helper == 1);
+        REQUIRE(TryReset(f.ledger));
+    }
+}
+
+TEST_CASE("Sample synchronization seals only a tail with a report and never into a full ring", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    size_t sealed = 0;
+    const auto seal = [&] { f.ledger.Seal(); ++sealed; };
+    // A tail with slices and no report stays open, and is not work.
+    f.Slice(0, 1, 0, 1);
+    CHECK_FALSE(SyncPending(f.ledger, false));
+    CHECK_FALSE(FlushPending(f.ledger, false));
+    Presync(f.ledger, [&] { f.ledger.Pause(); }, seal);
+    CHECK(sealed == 0);
+    CHECK(f.ledger.Slices() == 1);
+    // A report on the tail is work for both predicates, asked before the commit, and the synchronization seals it.
+    f.ledger.AddReport(1);
+    CHECK(SyncPending(f.ledger, false));
+    CHECK(FlushPending(f.ledger, false));
+    Presync(f.ledger, [&] { f.ledger.Pause(); }, seal);
+    CHECK(sealed == 1);
+    CHECK_FALSE(f.ledger.TailHasReport());
+    // A sealed packet not yet pushed is work too, tail or not.
+    CHECK(SyncPending(f.ledger, true));
+    CHECK(FlushPending(f.ledger, true));
+    // With the ring full, the report waits.
+    Fixture g;
+    g.ledger.Reset();
+    for (size_t i = 0; i < MaxPackets; ++i) g.ledger.Seal(i);
+    g.ledger.AddReport(9);
+    bool refused = false;
+    try {
+        Presync(g.ledger, [&] { g.ledger.Pause(); }, [&] { g.ledger.Seal(); });
+    } catch (const std::logic_error&) {
+        refused = true; // a seal into a full ring would be refused: Presync must not attempt it
+    }
+    CHECK_FALSE(refused);
+    CHECK(g.ledger.TailHasReport());
+    CHECK(g.ledger.InFlight() == MaxPackets);
+}
+
+TEST_CASE("Sample report writes skip rewritten and invalidated reports and keep the later of one address", "[query-segments]") {
+    Ledger ledger;
+    for (size_t i = 0; i < 6; ++i) ledger.AddReport(i);
+    auto packet = ledger.Seal();
+    // Addresses: 0:A 1:B 2:A 3:C 4:B 5:A. Skipped (rewritten or invalidated): 4.
+    const std::array<uint64_t, 6> address{0xA0, 0xB0, 0xA0, 0xC0, 0xB0, 0xA0};
+    const auto selected = ReportsToSync(
+        *packet, [](const Report& r) { return r.query == 4; }, [&](const Report& r) { return address[r.query]; });
+    REQUIRE(selected.size() == 5);
+    std::map<size_t, bool> write;
+    for (const auto& s : selected) write[s.report->query] = s.write;
+    CHECK_FALSE(write.contains(4));
+    CHECK_FALSE(write.at(0)); // covered by 2 and 5
+    CHECK(write.at(1));       // 4 is skipped, so 1 is the last report of B
+    CHECK_FALSE(write.at(2)); // covered by 5
+    CHECK(write.at(3));
+    CHECK(write.at(5));
+    // Every value written goes to a distinct address.
+    std::map<uint64_t, int> destinations;
+    for (const auto& s : selected) if (s.write) ++destinations[address[s.report->query]];
+    for (const auto& [a, n] : destinations) CHECK(n == 1);
 }

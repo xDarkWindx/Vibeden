@@ -292,7 +292,11 @@ struct Shared {
     std::atomic<u64> native_ssbo_extent_unproven{}, native_ssbo_extent_unresolved{};
     // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
     // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
-    std::atomic<u64> sample_packets_report{}, sample_packets_pressure{}, sample_packets_banks{};
+    // 7.5.32: reports no longer seal. `sample_reports` counts them; the packets come from a synchronization
+    // that found a report on the tail (sync), from a tail that reached the report budget (reports_full), from a
+    // reset with reports on the tail (reset), from the 256-slice limit (pressure) and from the bank block.
+    std::atomic<u64> sample_reports{}, sample_packets_sync{}, sample_packets_reports_full{}, sample_packets_reset{};
+    std::atomic<u64> sample_packets_pressure{}, sample_packets_banks{};
     std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
     std::atomic<u64> sample_drains_banks{};
     std::atomic<u64> sample_prepare{};
