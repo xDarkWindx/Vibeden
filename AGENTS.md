@@ -34,7 +34,7 @@ também verifica, e o revisor recebe a entrega completa.
   conhecidos, teste que protege o resto) e se encaixa na arquitetura geral (2.2: contrato responsável, camadas, política
   ou consumidor de estrutura existente). Remendo que funciona mas espalha mudança, contorna o contrato responsável, cria
   estrutura paralela ou depende de jogo é [B] quando viola uma regra das seções 1 e 4; senão [D], com a alternativa
-  que caberia na arquitetura.
+  que caberia na arquitetura. Uma exceção aberta pela seção 4.1, com as obrigações cumpridas, não é [B] só pela regra.
 - **Uma rodada completa por peça:** o revisor entrega todos os [B] da peça juntos. Um [B] achado depois, numa rodada de
   delta, sobre algo que já estava na peça, **continua [B]**, marcado "tardio" no parecer: entra no mesmo ciclo de delta,
   sem reabrir a revisão da peça inteira, e conta para o limite abaixo.
@@ -153,11 +153,11 @@ padrão (4).
 
 - Nunca ligar uma correção pelo nome ou pelo ID do jogo. Uma descoberta vira regra geral do hardware, no contrato
   responsável, com teste.
-- Nunca mudar um padrão de comportamento sem A/B medido.
+- Nunca mudar um padrão de comportamento sem A/B medido (exceção: 4.1).
 - Segurança e generalidade antes de desempenho, com orçamento: até 5% por item e 10% no total, medido
   (`docs/architecture-plan.md` 12.1). Custo não transforma um caminho incorreto em exato.
 - Comandos só em modo exato (command lists, parâmetros de macro, argumentos indiretos). Modo relaxado só para dado lido
-  pela CPU do jogo, como concessão declarada.
+  pela CPU do jogo, como concessão declarada (exceção: 4.1).
 - Uma política seleciona um comportamento que funciona; não substitui o conserto do mecanismo.
 - Por padrão, não portar commits de outros forks em bloco: cada item é lido no código, portado como mudança própria e
   medido. **Exceção (usuário, 2026-11-08):** o porte em bloco é permitido quando as três condições valem juntas:
@@ -182,6 +182,34 @@ padrão (4).
 - Diagnóstico desligado por padrão. Nenhuma instrumentação no caminho quente sem `BackStats::Enabled()` ou equivalente,
   e mesmo assim medida.
 - Prefira uma correção pequena e comprovada no cache, com teste, a esperar uma interface nova.
+
+### 4.1 Encruzilhadas: exceção declarada às regras acima (usuário, 2026-11-10)
+
+As regras da seção 4 são o padrão, não uma camisa de força. Quando o projeto está **claramente numa encruzilhada**, a
+rigidez cede, de forma declarada.
+
+- **É encruzilhada quando as três valem, com evidência citada:** (1) dois objetivos legítimos se chocam de forma medida
+  (por exemplo, um jogo precisa do comportamento A e outro perde desempenho ou imagem com ele); (2) o mecanismo exato que
+  serviria aos dois não existe a curto prazo, e o doc diz qual seria; (3) cada caminho funciona para algum caso real.
+  Preferência, pressa ou custo de implementar, sozinhos, não fazem uma encruzilhada.
+- **Formas de resolver, nesta ordem de preferência:**
+  1. **escolha automática** por propriedade observável do programa, do hardware emulado, do driver ou de uma medida em
+     execução, com o critério escrito e contado;
+  2. **política ou chave** (L4 quando for comportamento duradouro; chave de experimento com destino quando for provisório);
+  3. **opção do emulador**, quando a escolha é do jogador e não há critério automático defensável.
+- **O que uma exceção pode relaxar:** exatidão de dado lido pelo shader ou pela CPU do jogo; a ordem "A/B antes de mudar o
+  padrão" (o padrão pode mudar no `dev` com o A/B devido antes do `main`); a exigência de L4 para uma escolha provisória.
+- **O que nenhuma exceção relaxa:** nada se liga pelo nome ou pelo ID do jogo, nem a escolha automática; comandos
+  (command lists, parâmetros de macro, argumentos indiretos) continuam exatos; nada falha em silêncio (seção 5); o `main`
+  só recebe o que foi medido.
+- **Obrigações de quem abre a exceção (no doc do item, numa subseção própria):** a evidência da encruzilhada; o que fica
+  relaxado e para quem; o padrão escolhido e por quê; como voltar ao comportamento exato, que **continua selecionável**;
+  a linha de log com o valor efetivo e, onde couber, um contador de quando o relaxamento age; o caminho exato que ela
+  substitui e o que a derrubaria. Entra também em `handoff-planner.md` 5.
+- **Quem decide:** o planejador propõe; o revisor confere a evidência e as obrigações (falta de qualquer uma é [B]) e
+  rotula como [D] o que for só o choque com a regra; **o usuário decide**. Autorização dada antes vale para o caso citado,
+  não para os seguintes.
+- **Primeiro caso:** as janelas do binding de storage nativo (`docs/gpu-contract-inventory.md` 7.9.19 e 7.9.20).
 
 ## 5. Contra erros difíceis de rastrear
 
