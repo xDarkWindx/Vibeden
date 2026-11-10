@@ -340,6 +340,86 @@ se G não cair, é o centroid nos genéricos; se G também cair, O0.18 fica reti
   do processo travado (Gerenciador de Tarefas, "Criar arquivo de despejo") mostra onde cada thread está parada.
 - O braço `a99d42c` (pai do lote 7.5, sem o braço P) caiu na carga dos shaders, como esperado: não serve para isolar o 7.5 no Ocarina.
 
+### O0.18.4 A queda do Ocarina no `tempo-revert-79` é o O5, não efeito da reversão (planejador, 2026-11-10; sobre `8af284e`)
+
+Pergunta do usuário: a reversão do 7.9 (`tempo-revert-79`, `45dca14`) tirou alguma correção de que o Ocarina dependia?
+**Não (verificado no git e no código):**
+
+- `git diff origin/dev origin/tempo-revert-79 -- src/shader_recompiler` é vazio: a reversão só toca o cache de buffers, os
+  contadores de `back_thread_stats`, os runtimes de buffer do Vulkan e do OpenGL, testes e o `tools/storage-cache-harness`. A queda
+  de O5 é em `vk::Device::CreateGraphicsPipeline` durante `LoadDiskResources` (O0.17.1), caminho que não passa por nada disso.
+- O conserto do centroid nunca esteve no `dev`: `git diff 5762f71 origin/dev -- src/shader_recompiler` é vazio e
+  `EmitGetAttribute` no `dev` ainda emite `OpInterpolateAtCentroid` sobre o `FragCoord`. O braço P só existe em `tempo-o018`
+  (`aa6cfdb`).
+- Todas as quedas registradas foram **com** o 7.9 presente (`3151150`, `b7453ec`, `fc6d5b8`, `a99d42c` contêm `4eb1959`;
+  `git merge-base --is-ancestor`), e a única partida sem queda foi o braço P, também com o 7.9. Com e sem o 7.9 o resultado segue
+  o centroid, não o binding.
+- **Não explicado (hipótese):** 457 avisos `Storage buffer failed to track` no log de `45dca14` contra 401 em `fc6d5b8`. O aviso
+  sai do `GlobalMemoryToStorageBufferPass` por acesso não rastreado, na tradução; a contagem depende de quantos programas o cache
+  em disco tem, e o cache cresceu desde O0.17. Não foi contado por programa.
+
+**O que derrubaria:** o `dev` com o conserto de O0.19 cair na carga com a mesma pilha; ou o `tempo-revert-79` com o braço P
+aplicado continuar caindo.
+
+### O0.19 Rascunho do conserto do O5: leitura centroid de builtin sem `InterpolateAt*` (planejador, 2026-11-10; sobre `8af284e`; classe localizada com desenho; espera revisão)
+
+Desenho curto antes do codador (`AGENTS.md` 2): muda o SPIR-V gerado para todo programa nativo de fragmento com varying
+centroid, em qualquer jogo.
+
+- **Problema (verificado em `emit_spirv_context_get_set.cpp`, `EmitGetAttribute`, lambda `load`):** com
+  `IR::AttributeSample::Centroid` o backend SPIR-V emite `OpInterpolateAtCentroid` sobre um ponteiro de componente. Para
+  `PositionX..W` esse ponteiro é uma cadeia de acesso em `ctx.input_position`, que no estágio de fragmento é a variável do
+  builtin `FragCoord` (`spirv_emit_context.cpp`, `DefineInputs`); para `PointSpriteS/T`, em `ctx.point_coord` (builtin
+  `PointCoord`). Toda leitura centroid de um varying com perspectiva lê também `PositionW` com a mesma amostragem
+  (`load_store_attribute.cpp`, `IPA`, "Cancelling perspective"), então quase todo programa com varying centroid chega aqui.
+- **Por que é defeito nosso e não só do driver (verificado na fonte da especificação do Vulkan, `Vulkan-Docs`
+  `chapters/interfaces.adoc`, `FragCoord`):** "The Centroid interpolation decoration is ignored, but allowed, on FragCoord"; o
+  `FragCoord` só existe no centro do fragmento, ou na amostra com sample shading. Não há `FragCoord` centroid no Vulkan, e o
+  `spirv-val` não recusa a forma (confere só ponteiro, classe `Input` e tipo: `SPIRV-Tools`, `validate_extensions.cpp`,
+  `GLSLstd450InterpolateAtCentroid`). O backend GLSL já recusa os dois builtins (`emit_glsl_context_get_set.cpp`).
+- **Evidência de que é a causa da queda (medido, O0.18.3):** com a leitura de posição trocada por `OpLoad` (braço P,
+  `aa6cfdb`) a queda do driver na carga não se repetiu em duas partidas que antes caíam sempre. Forte, não prova.
+- **Mecanismo:**
+  1. Em `EmitGetAttribute`, `OpInterpolateAtCentroid` só se aplica a entrada **genérica** (varying do usuário). Leitura
+     centroid de entrada builtin (`PositionX..W` no fragmento, `PointSpriteS/T`) emite `OpLoad`, como a leitura `Default`.
+     A capacidade `InterpolationFunction` só entra quando alguma função de interpolação é de fato emitida.
+  2. **Aproximação declarada, não silenciosa (`AGENTS.md` 5.1):** o valor lido é o do centro do fragmento, não o do
+     centroid. Só difere com rasterização multisample, em fragmento parcialmente coberto. `EmitContext` ganha um contador
+     das leituras centroid de builtin baixadas para `OpLoad`; `EmitSPIRV` (`emit_spirv.cpp`), depois de montar o módulo,
+     soma num total do processo os módulos com contador não zero e emite `LOG_WARNING(Shader_SPIRV, ...)` nos 8 primeiros
+     e depois um a cada 256, com o total e o estágio. O log fica em `EmitSPIRV` e não em `EmitGetAttribute` porque o
+     `native-interpolation-harness` compila `emit_spirv_context_get_set.cpp` sem o logger.
+  3. Nada muda no IR, no frontend, no lowering nem nos backends GLSL e GLASM (continuam recusando).
+- **Dono, thread e lifetime:** o contador do `EmitContext` vive com o contexto (uma tradução); o total do processo é um
+  `std::atomic<u64>` de leitura só para o log, incrementado pelas threads que traduzem (os workers da carga e a de
+  compilação). Nenhum outro estado.
+- **Não muda:** leitura centroid de genérico (ponteiro de componente com `OpInterpolateAtCentroid`: rodou no braço P sem
+  queda); leituras `Default`; a recusa de `RescalingPass` para posição centroid por shuffle (S10-B1); a interface entre
+  estágios; a chave e a versão do cache de pipelines (o SPIR-V é regerado a cada carga a partir do programa do jogo).
+- **Testes (`tools/native-interpolation-harness`, caso "Native centroid SPIRV preserves generic and reciprocal W locations
+  and flat inputs" de `native_interpolation.cpp`, ampliado, sem caso novo):**
+  - centroid e não flat: exatamente um `InterpolateAtCentroid`, sobre o genérico; centroid e flat: nenhum, e a capacidade
+    `InterpolationFunction` ausente;
+  - em nenhuma combinação o interpolante de um `InterpolateAt*` chega, pelas cadeias de acesso, a uma variável decorada
+    `BuiltIn` (conferido pelas decorações do módulo, não pelo id do contexto);
+  - a leitura de `PositionW` existe como `OpLoad` de uma cadeia em `input_position` nas quatro combinações;
+  - o contador do contexto vale 1 com centroid e 0 sem;
+  - `PointSpriteS` centroid, se o contexto do harness definir `point_coord` sem alcançar código não ligado; senão a
+    lacuna vai no relato.
+  - **Mutações (cada uma derruba o caso por asserção; controle 0):** devolver a função de interpolação para a posição;
+    não incrementar o contador; declarar a capacidade sempre que a flag for centroid.
+  - Os quatro módulos continuam passando no `spirv-val --target-env vulkan1.0` quando `SPIRV_VAL` estiver definido.
+- **Medidas e validação:** harness acima e `msvc-check`. Windows: `tests.exe "[native-interpolation]"`; Ocarina com o cache
+  de pipelines em disco passa da carga em duas partidas seguidas (a segunda com o cache feito), chega ao título e à cena
+  3D, e o log traz a linha da aproximação com o total; FE, Bananza e Pokopia abrindo (o tradutor é comum). Sem A/B: sai uma
+  instrução de shaders de fragmento, fora do caminho quente da CPU; entra na próxima medição que já for acontecer.
+- **Riscos declarados:** (a) valor de posição no centro em vez do centroid sob MSAA (hipótese de efeito: nenhum visível;
+  o que derrubaria: borda de geometria diferente só em alvo multisample); (b) `OpInterpolateAtCentroid` sobre componente
+  de genérico segue como está, aceito pelo `spirv-val` e pelo driver 610.88 da NVIDIA no braço P; outros drivers não foram
+  testados; (c) o travamento depois do save (O0.18.3) é outro defeito e continua (candidato: 7.5-B2).
+- **Pare se:** o conserto pedir mudança na interface entre estágios, no IR ou em outro arquivo de produção além de
+  `emit_spirv_context_get_set.cpp`, `spirv_emit_context.h` e `emit_spirv.cpp`.
+
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
 ### O1.2 Desenho fechado do K1 (planejador, 2026-11-08, árvore `22f653a`)
