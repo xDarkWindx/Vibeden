@@ -14,6 +14,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
 | P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4 |
+| P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
 | R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
 
 ## 0. Como usar as métricas (leia antes de afirmar qualquer custo ou ganho)
@@ -204,6 +205,12 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
   não segura a rodada de otimização.
 - **Fica para a rodada:** P1 a P5, o `other busy`, a espera de lock do FE, os dois `vkQueueSubmit` por fence, e qualquer
   ganho no FE. O saldo do FE (seção 2) continua valendo como teto enquanto isso.
+- **Prioridade dita pelo usuário (2026-11-10): shaders.** "É a maior reclamação da comunidade: imagina ficar 5 minutos pra
+  carregar 15 mil e ainda ficar travando enquanto constrói mais." Na rodada, a carga e o engasgo de shader vêm antes de
+  ganho de FPS médio. **Não temos nenhum número nosso disso:** quantos pipelines o Ocarina e o FE criam, quanto leva cada
+  um (tradução, SPIR-V, driver), quanto do cache em disco é reaproveitado entre partidas e entre builds, e quantos são
+  refeitos quando a tradução muda (o S13, o S13b e o S13c mudam). Medir isso é o primeiro item (P7), antes de escolher
+  entre o que os forks fazem (seção 6, itens 19 e 20) e outra saída.
 - **A rodada começa pelas medidas** (as partidas de comparação acima e P6), não por mudança de código.
 
 ### Insumos externos para a rodada: notas de versão do Fritchii v5.7 (usuário, 2026-11-10)
