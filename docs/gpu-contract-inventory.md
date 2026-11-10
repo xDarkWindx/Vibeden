@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3. **7.5-D2: passo 1 aprovado, passo 2 bloqueado por 7.5-B7/B8 (7.5.36); exame de rotina acrescenta B9/B10 e achado independente B11 (7.5.39).** Item de prioridade alta (7.5.26): no Ocarina, um pacote por draw consome até 44% da thread de trás e o FPS cai para ~7 ao andar | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10, com o codador) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2176,6 +2176,28 @@ cópias no adaptador compartilhado; `git diff --check` nos documentos.
 **Não rodou:** nenhum teste, mutação, build, validação Vulkan ou jogo: delta de desenho sem implementação.
 As rodadas e sondas anteriores não foram repetidas. O codador verifica os casos e mutações pedidos em 7.5.40;
 o planejador decide D13 no fechamento, sem nova rodada de desenho por essa deixa.
+
+#### 7.5.42 Fechamento das correções do passo 2 (planejador, 2026-11-10; sobre `329fcb4`)
+
+O delta 7.5.40 foi aprovado em 7.5.41, sem [B]. **O codador lê, nesta ordem: 7.5.32 (o desenho do passo 2), a parte de
+7.5-B7 de 7.5.37, 7.5.40 e esta seção.** Onde divergem, vale a mais nova.
+
+- **O que entra, um commit de código por linha:**
+  1. 7.5-B7: reservar o lugar no anel antes de aceitar o report; `Presync` sem a condição de anel cheio, que vira
+     invariante conferido (7.5.37).
+  2. 7.5-B8: um report cuja região cruza parcialmente a de outro na cauda sela a cauda antes de entrar; regiões
+     idênticas ficam com "o mais recente grava", por endereço e largura (7.5.40, parte 1).
+  3. 7.5-B9: barreira de escrita de transferência para escrita de transferência antes do `CopyBuffer` de
+     `QueryCacheRuntime::SyncValues` (7.5.40, parte 2).
+  4. 7.5-B10: largura de 4 ou 8 bytes na escrita host, nas duas rotas (7.5.40, parte 3).
+- **7.5-D13 incorporada:** o teste do gravador falso de comandos confere, além da posição da barreira antes da cópia, os
+  **estágios e as máscaras de acesso** de origem e de destino, e que **todo** `CopyBuffer` emitido pelo trecho real
+  passa por ela, inclusive quando `SyncValues` agrupa vários buffers de destino. Mutações: barreira removida; barreira
+  com o acesso errado (leitura no lugar de escrita); barreira só antes da primeira cópia de um grupo.
+- **O parecer de exame de rotina (7.5.39) fica atendido** por 7.5.40 para B9 e B10; 7.5-B11 segue como item aberto.
+- **Relato:** 7.5.38 (o número reservado), com uma linha no `validation-log.md` por commit de código ou uma só com a
+  faixa. Depois dele, o passo 2 inteiro volta ao revisor como delta de 7.5-B7 a B10.
+- **Pare se:** as condições de 7.5.37 e de 7.5.40.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
