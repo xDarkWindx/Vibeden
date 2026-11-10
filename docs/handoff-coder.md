@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-09 · `dev` em `46d57e9` (último código: `2a836bf`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.12 (último código: `4963cde`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -16,12 +16,15 @@ Atualizado: 2026-11-09 · `dev` em `46d57e9` (último código: `2a836bf`) · `ma
 
 ## 3. Aguardando validação
 
-nenhum (o lote Windows está em `handoff-planner.md` 3).
+- 7.9.9-E1 (`26b96e3..4963cde`): build, `tests.exe` e o A/B de `gpu-contract-inventory.md` 7.9.11; o lote Windows está em
+  `handoff-planner.md` 3.
 
 ## 4. Passagens em aberto
 
 - Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no
   próximo lote mecânico.
+- Para o revisor: 7.9.9-E1, `26b96e3..4963cde`, relato `gpu-contract-inventory.md` 7.9.12 · espera: parecer do diff contra o
+  fechamento 7.9.11.
 
 ## 5. Decisões vigentes
 
@@ -48,4 +51,6 @@ nenhum.
   preexistentes (`native-shader-gaps.md` S10.5); compare caso a caso contra a base. Aceitar um programa não prova a imagem.
 - Testes do Dynarmic na nuvem pedem CMake próprio, com xbyak e fmt 10 baixados à parte (`game-notes.md` C1.3).
 - Log emitido antes de `Log::Initialize` se perde (o `System` é construído antes, nos dois frontends).
+- `command-list-harness` e `storage-cache-harness` pedem fmt 10 (o apt traz o 9): rode antes o `ir_suite.sh`, que baixa os
+  cabeçalhos para `/tmp/native-ir/fmtinc`, e passe `CXX="g++ -isystem /tmp/native-ir/fmtinc"` ao primeiro.
 - Com outro codador em paralelo: `git pull --rebase origin dev` antes do push.

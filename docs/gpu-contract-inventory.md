@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `desenho fechado`; conserto da regressão do FE (7.9.8), etapa E1, com 7.9-B3 resolvido no fechamento | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `entregue`; etapa E1 (E1-A, E1-B, E1-C) do conserto da regressão do FE (7.9.8), relato 7.9.12 | 7.9, 7.9.2, 7.9.3, 7.9.6, 7.9.7, 7.9.8, 7.9.10, 7.9.11, 7.9.12 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -1618,6 +1618,109 @@ alcance escrito).
 **Não compilam:** `buffer_cache.h` (templates), `vk_*`, `core/memory.cpp`.
 **Pare se (todas as etapas):** aparecer leitura ou escrita do estado novo fora das funções listadas, acesso entre threads novo,
 ou um ponto que ligue bit de `CPU`/`Untracked` fora dos dois citados na E1-A.
+
+#### 7.9.12 Relato: etapa E1, custo do binding nativo proporcional à atividade (codador, 2026-11-10; `26b96e3..4963cde`)
+
+Quatro commits de código, cada um compilável e com um efeito; o commit deste relato só tem documentos.
+
+| Commit | Etapa | Muda |
+| --- | --- | --- |
+| `b908c99` | E1-A | `word_manager.h`: `cpu_hint`; caso novo em `memory_tracker.cpp`; seis mutações em `memory-tracker-harness/mutants.py` |
+| `23c3614` | E1-B | `usage_tracker.h`: `full`, `IsFull`, `SetFull`; `usage_tracker_flat.h` congelado; quatro casos em `upload_reorder.cpp`; cinco mutações em `upload-reorder-harness/mutants.sh` |
+| `3d253c7` | E1-C, parte pura | `storage_buffer_size.h`: `NativeStorageCaps`, `ParseNativeStorageCapMiB`, `ReadNativeStorageCaps`, `CapNativeStorageSize`; caso `[storage-ranges]`; `native-shader-harness/storage_caps_mutants.py` |
+| `4963cde` | E1-C, ligação | construtor do `BufferCache` e `NativeStorageBinding`; quatro contadores e a linha do relatório; `kObservedNames`; `env-switches.md`; o membro novo no fake e um caso no `storage-cache-harness` |
+
+**E1-A (verificado, `word_manager.h`).** O `cpu_hint` é lido em um ponto (primeira instrução de `ForEachModifiedRange`) e escrito em
+três: `ChangeRegionState` (sobe quando `enable` e o tipo é `CPU` ou `CachedCPU`, antes do laço, uma vez por chamada),
+`FlushCachedWrites` (sobe, primeira instrução) e o fim de `ForEachModifiedRange(CPU, clear)` (OU das `num_words` palavras de `CPU` e
+de `Untracked`). Nenhum outro arquivo de produção lê ou escreve o membro; `memory_tracker_base.h` não mudou. O teste escreve
+`cpu_hint = true` no gerenciador de referência, como o desenho pede.
+
+**E1-B (verificado, `usage_tracker.h`).** `Track` troca o `std::fill` do miolo por `SetFull(first + 1, last)`; `IsUsed` consulta
+`IsFull(first)` nos dois ramos e nada mais; `Reset` zera `full` de `dirty_begin >> 6` a `(dirty_end - 1) >> 6`. O argumento de
+7.9-B3 está no comentário junto do `IsUsed`.
+
+**E1-C (verificado).** As chaves são lidas no construtor do `BufferCache` (`buffer_cache.h`), antes de qualquer outro passo. Em
+`NativeStorageBinding`, `wanted` é `CapNativeStorageSize(uncapped, native_storage_caps, is_written)`, antes de `request`. O membro
+`native_storage_caps` só é escrito no construtor.
+
+**Harnesses (2026-11-10, sobre `4963cde`, salvo onde diz).**
+
+| Harness | Resultado |
+| --- | --- |
+| `memory-tracker-harness` | 32 casos / 90.298 asserções, `-O2` e ASan+UBSan (sobre `b908c99`; os arquivos não mudaram depois) |
+| `upload-reorder-harness` | 91 casos; 6.205, 6.305 e 6.262 asserções (ordem declarada, sementes 11 e 12), `-O2` e ASan+UBSan; nenhum `[!shouldfail]` (sobre `23c3614`) |
+| `list-diag-harness` (os casos T4.1 usam o `UsageTracker` real) | 135 casos, 132 passam e 3 falham como esperado; 816.390 asserções em `-O2` e TSan, 817.107 em ASan+UBSan; grão 4 B e 64 B; ordem aleatória 11 e 12; saída 0 (sobre `23c3614`) |
+| `storage-cache-harness` | 6 casos / 153 ou 154 asserções (stats desligado ou ligado), `-O2` e ASan+UBSan, sementes 1, 11 e 12 |
+| `native-shader-harness/ir_suite.sh '[storage-ranges]'` | 5 casos / 141 asserções |
+| `policy-harness/run.sh` | 38 casos / 304 asserções em seis execuções, mais os cenários isolados; saída 0 |
+| `frame-stats-harness` | 51 casos / 4.429 asserções, três builds |
+| `command-list-harness` | 19 casos / 237 asserções e 12 casos / 98 asserções, nove execuções cada; saída 0 |
+
+**Mutações (todas derrubadas por asserção, salvo onde diz).**
+
+| Onde | Resultado |
+| --- | --- |
+| `memory-tracker-harness/mutants.sh` | controle 0 de 32; 8 de 8, das quais as 6 novas (`hint-not-raised-cpu`, `hint-not-raised-cached`, `hint-not-raised-flush`, `hint-lowered-without-untracked`, `hint-lowered-on-queried-words`, `exit-ignores-type`) |
+| `upload-reorder-harness/mutants.sh` (só as 5 novas e `track-no-effect`) | controle 0 de 91; 6 de 6. O script conta caso que falha, não o tipo da falha: conferi à parte, rodando `[usage-summary]` em cada binário mutado das 5 novas, que a queda é por asserção (5 a 36 asserções falhas, nenhum sinal) |
+| `native-shader-harness/storage_caps_mutants.py` | controle 0 de 5; 10 de 10. Na primeira rodada `parse-accepts-long-text` **sobreviveu**: faltava um texto longo que dá a volta em 64 bits; acrescentei `18446744073709551624` ao caso e ela caiu |
+| `storage-cache-harness/mutants.py` | 30 de 30 (27 com stats, 3 sem), das quais 11 novas |
+
+**Medidas (medido; nuvem, Xeon 2,1 GHz, g++ -O2, 20 mil chamadas, duas rodadas; programa de rascunho fora do repositório, com os
+cabeçalhos reais e, para o antes, o `word_manager.h` de `26b96e3` e o `UsageTrackerFlat`).**
+
+| Caminho | Antes | Depois |
+| --- | --- | --- |
+| `ForEachUploadRange` sobre 270 MiB limpos | 8,6–9,6 µs | 0,13 µs |
+| `ForEachUploadRange` sobre 34 MiB limpos | 0,89–0,93 µs | 0,010 µs |
+| `Track` de 270 MiB sem acerto na memória recente | 11,6 µs | 0,06–0,07 µs |
+| `Track` de 34 MiB sem acerto | 1,46–1,49 µs | 0,014–0,015 µs |
+
+`tools/usage-tracker-bench`, uma execução antes e uma depois (ns por chamada): `vertex 1..16 MiB, 24 cycling (recent miss)` 271 →
+17,6; `vertex 8 MiB, offset changes each draw (miss)` 108 → 16,5; os outros seis cenários de `Track` e os quatro de `IsUsed` ficaram
+dentro da variação entre as duas execuções do braço congelado (até ~40% nos cenários de poucos ns), com as mesmas contagens de
+respostas `true`. Não foi demonstrada regressão no `IsUsed`; uma execução por braço não mede diferença de poucos ns.
+
+**Custo com tudo desligado (verificado por leitura).** E1-A: uma leitura do `bool` por gerenciador em `ForEachModifiedRange`, uma
+escrita por `ChangeRegionState` de `CPU`/`CachedCPU` e por `FlushCachedWrites`, e o OU de 32 palavras no fim de cada
+`ForEachModifiedRange(CPU, clear)` que não saiu cedo. E1-B: um `u64` a mais por 256 KiB de buffer, uma leitura de `full` por
+`IsUsed`, e `Reset` zera também a faixa suja de `full`. E1-C sem chave: por binding nativo, uma leitura do teto e duas comparações.
+
+**msvc-check:** `sh tools/msvc-check/run.sh 26b96e3`: `12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s)`.
+
+**Não compilou na nuvem:** `buffer_cache.h` e `buffer_cache_base.h` (templates; o `storage-cache-harness` compila o corpo real de
+`NativeStorageBinding`, não o construtor), `back_thread_stats.cpp` (o bloco do relatório compila no mesmo harness), `gpu.cpp` (inclui
+`policy_registry.h`).
+
+**Só o Windows confirma:** o build; `tests.exe` com os casos novos; a linha `[NativeStorage] experiment ceilings` e as duas chaves
+na `[Policy] observed` num log real; a linha `Native storage bindings` com a contagem por lado e os cortes; o que acontece com valor
+inválido; o A/B da tabela de decisão de 7.9.11.
+
+**Lacunas locais decididas.**
+
+- E1-A: os dois testes de `enable` ficam antes do laço de `ChangeRegionState`, em dois `if` (um por tipo, para cada mutação ter o
+  seu ponto). O caso novo confere também `BatchCalls` e usa o `WordManager` com os parâmetros do `MemoryTrackerBase` (4 MiB, 16
+  palavras), 8 sementes de 3.000 operações.
+- E1-B: a cópia congelada é `VideoCommon::Tests::UsageTrackerFlat`. Os casos têm nome `upload reorder: usage tracker, ...` porque
+  o `mutants.sh` só roda casos com esse prefixo.
+- E1-C: um membro só (`NativeStorageCaps native_storage_caps`). O texto aceito é só dígitos, até quatro (zeros à esquerda valem).
+  O contador total `native_ssbo_bindings` ficou; entraram `native_ssbo_written_bindings`, `native_ssbo_read_bindings`,
+  `native_ssbo_write_cap_cuts` e `native_ssbo_read_cap_cuts`. O corte conta quando `wanted != uncapped`, mesmo se o binding
+  terminar nulo. A parte pura e a ligação são dois commits.
+- E1-C, além do pedido: um caso novo no `storage-cache-harness` sobre o `NativeStorageBinding` real com teto, e o script
+  `storage_caps_mutants.py`. A adaptação do harness pediu só o membro no fake; o caso é cobertura a mais, por escolha.
+
+**Para o planejador e o revisor.**
+
+- `std::invalid_argument` não é `std::runtime_error`, e o `catch` de `CreateGPU` (`video_core.cpp`) só pega `runtime_error`
+  (verificado). Um valor inválido das chaves novas, como o de `EDEN_QUERY_SEGMENT_VALUES`, não vira "Failed to initialize GPU": a
+  exceção sobe. Segui o desenho (mesmo tipo do precedente); o que o usuário vê é hipótese até rodar no Windows.
+- Com teto, `request == wanted`, então o corte **não** sai como `native storage range clipped` (verificado em
+  `NativeStorageBinding`); aparece na linha do construtor e, com stats, nos contadores de corte. Está declarado em `env-switches.md`.
+- I1 depende de ninguém chamar `ChangeRegionState(Type::Untracked, true)`; hoje ninguém chama (7.9-D3, verificado em
+  `memory_tracker_base.h`).
+- O `command-list-harness` não compila com o fmt 9 do apt (`fmt::format_string` sem `get`); rodei com
+  `CXX="g++ -isystem <fmt 10>"`, usando os cabeçalhos que o `ir_suite.sh` baixa. Preexistente, fora desta entrega.
 
 ### Pendências de localização
 
