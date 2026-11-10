@@ -358,11 +358,11 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; falta a rodada do Windows de `handoff-planner.md` 3; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25 |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`; delta de 7.5-B2 e 7.5-B3 aprovado em 7.5.25, ambos fechados; rodada de 2026-11-10 (7.9.30, `90c3bae`): linha `Sample segments` presente (pacotes só de reports, 77–85/s; `PrepareCounter` ~1,5 ms/s), zero `Query work born inside a fence commit`, Ocarina passa do save; faltam a triagem de valores e o A/B de `handoff-planner.md` 3; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado, falta a rodada do Windows de `handoff-planner.md` 3. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado com o codador, desenho 7.9.26; o diff terá revisão própria | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.29; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; falta o usuário confirmar o padrão de cada janela e a partida alternada com o pai antes do `main`. Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado com o codador, desenho 7.9.26; o diff terá revisão própria | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.30; 7.9.23 foi substituído por 7.9.26 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -3236,6 +3236,40 @@ dois arquivos indicado em M6.1, 0 achados. Contagens e limites batem com as trê
 runner completo de M6 após o ajuste do caso (a cobertura da cauda foi relatada por nome); build MSVC do cache real e
 linha de janelas num log real (Windows). As janelas ainda exigem a rodada de jogo/A/B de `handoff-planner.md` 3;
 fechar 7.9-B4 não valida o padrão de 8 MiB nem autoriza sozinho avançar o `main`.
+
+#### 7.9.30 Rodada do Windows das janelas: FE na meta, Ocarina na cena 3D (planejador, 2026-11-10; build `90c3bae`; zip `vibeden-logs-20261110-084225`)
+
+Quatro partidas do `dev` `90c3bae` (`Release`, `EDEN_BACK_THREAD_STATS=1`, `gpu_accuracy=Low`), **uma por braço**; ruído
+não medido. `base` é o `dev` sem chave (janelas de 8 MiB); `win0` tem as duas janelas em `0` (o 7.9.2 exato). Configuração
+conferida nas linhas `[NativeStorage] windows` e `[Policy] observed` de cada log. O pai `c95aa82` não rodou hoje: a
+referência é a de 7.9.18 (19,4–20,1 FPS, medida ontem). Método de `AGENTS.md` 7: descartado o primeiro relatório acima de
+40 mil draws/s, usados os cinco seguintes; FPS das janelas de 5 s do `[FrameStats]` no mesmo trecho.
+
+| FE na praça | draws/s (média dos 5) | `busy` por draw | `busy` | FPS por janela de 5 s |
+| --- | --- | --- | --- | --- |
+| `base` (`20261110-083807`) | 72.663 | 11,38 µs (10,96–11,86) | 81–84% | 19,8 · 18,8 · 19,5 · 19,4 · 20,0 |
+| `win0` (`20261110-083643`) | 48.234, caindo de 52,7 para 44,4 mil | 11,43 µs, subindo de 9,93 para 12,90 | 52–57% | 17,3 · 16,4 · 14,2 · 12,7 · 11,5 · 12,1 |
+
+- **FE (medido, uma partida por braço):** sem chave, 18,8 a 20,0 FPS, dentro da faixa do pai de ontem; com as janelas em
+  `0`, a cena degrada até ~11,5–12, o número de 7.9.18. **O critério de 7.9.20 foi cumprido.** No braço `win0` a thread de
+  trás fica ociosa quase metade do tempo com o mesmo custo por draw: o que limita ali não é ela (coerente com 7.9.14: o
+  custo está nas escritas seguradas e no que sobe por draw; hipótese quanto ao lugar exato, não medido nesta rodada).
+- **Quanto o relaxamento age no FE `base` (contadores do M6, primeiro log real):** ligado por bindings escritos
+  ~138 GiB/s, marcado ~33 GiB/s; sincronizações do resto feitas ~115/s e **puladas ~51 mil/s** (~14 TiB/s de alcance não
+  revarrido). Guarda das várias faixas: 0/s nos quatro logs, como 7.9.22 previa.
+- **Ocarina (`20261110-084219` `base`, `20261110-084023` `win0`):** os dois braços passam do vídeo, do título e da carga
+  e chegam à cena 3D (17 a 19 mil draws/s, 28–30 FPS); `native storage range clipped` zero nos dois; nenhuma linha de
+  `nvoglv64`. O usuário relata "tudo nos conformes" até ali. A cena sai **lavada, quase branca** (imagem do usuário); os
+  dois logs têm as mesmas recusas, nas mesmas quantidades, então a janela não é a causa (verificado nos logs; a igualdade
+  da imagem entre os braços fica por confirmar pelo usuário). Análise em `ocarina-plan.md` O0.20.
+- **Não rodou:** pai no mesmo dia; segunda partida por braço; Bananza e Pokopia; `tests.exe`; a medida de memória.
+- **Defeito de diagnóstico visto (aberto, `handoff-planner.md` 6):** no FE, nos dois braços, a linha `Native storage
+  bindings` diz "buffer downloads queued ... 4.382.336.584.391 MiB/s", ~2^64 bytes por relatório: um contador dando a
+  volta. No Ocarina o campo é plausível (0 a 696 MiB/s). Número impossível num relatório é falha de `AGENTS.md` 5.1.
+- **Decisão que a rodada pede ao usuário (7.9.22):** confirmar ou não 8 MiB como padrão de cada janela. O planejador
+  recomenda confirmar as duas: é o único braço que cumpre a meta do FE, e o Ocarina não distingue os braços no log. A
+  confirmação não dispensa a segunda partida alternada com o pai antes do `main`.
+- **Consequências:** M5 liberado (`history/mechanical-lot-2026-11-10.md`); o plano B (tetos a 8 MiB) não é necessário.
 
 ### Pendências de localização
 

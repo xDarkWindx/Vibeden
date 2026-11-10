@@ -11,7 +11,7 @@ faz só o item, verifica, relata e para. Revisão: agrupada, no fim do lote. Est
 | M2 | `tools/qmd-harness`: `run.sh` e README | mecânica | `aprovado`; parecer Lote.1 |
 | M3 | linha de log antes de lançar por chave de ambiente inválida | mecânica | `aprovado`; falta confirmar a linha no log do Windows |
 | M4 | âncora `gather-half-order-swapped` com zero ocorrências | localizada | `aprovado`; parecer Lote.1 |
-| M5 | apagar as chaves de teto da E1-C | mecânica | `parado`; só depois da rodada do Windows das janelas (`gpu-contract-inventory.md` 7.9.20) |
+| M5 | apagar as chaves de teto da E1-C | mecânica | `desenho fechado`; **liberado** pela rodada de 2026-11-10 (`gpu-contract-inventory.md` 7.9.30); só depois de o alcance escrito provado (7.9.26) estar no `dev`, porque mexe nos mesmos arquivos |
 | M6 | janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas | localizada (ganhou teste e mutação) | `aprovado`; parecer M6.2, falta a linha no log do Windows |
 | M7 | O5: comentário com o grau certo; `PositionX` e `PointSpriteT` no teste | localizada | `aprovado`; parecer Lote.1 |
 
@@ -147,7 +147,7 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - A primeira tentativa do runner completo foi encerrada pelo limite de tempo de 10 min do ambiente; a contagem acima é da
   segunda, completa.
 
-## M5. Apagar as chaves de teto da E1-C (**só depois da rodada do Windows das janelas**)
+## M5. Apagar as chaves de teto da E1-C (liberado em 2026-11-10; depois do 7.9.26 no `dev`)
 
 - **Pedido:** remover `EDEN_NATIVE_SSBO_READ_CAP_MIB` e `EDEN_NATIVE_SSBO_WRITE_CAP_MIB`: `CapNativeStorageSize`, os dois
   campos de teto de `NativeStorageCaps`, os contadores `native_ssbo_*_cap_cuts`, o trecho do relatório, os nomes em
@@ -155,7 +155,7 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
   (`native_shader.cpp`, `storage_caps_mutants.py`, `tools/storage-cache-harness`). As chaves de **janela** ficam.
 - **Verificação:** `ir_suite.sh '[storage-ranges]'`, `storage_caps_mutants.py`, `storage-cache-harness` (`run.sh` e
   `mutants.py`), `policy-harness/run.sh`, `msvc-check` com as unidades do Vulkan.
-- **Pare se:** o planejador ainda não tiver marcado este item como liberado no quadro acima.
+- **Pare se:** o relato do alcance escrito provado (`gpu-contract-inventory.md` 7.9.26) ainda não estiver no `dev`.
 
 ## M6. Janelas do 7.9: contar as sincronizações puladas e corrigir o comentário de várias faixas
 

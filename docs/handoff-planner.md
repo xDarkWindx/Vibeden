@@ -1,14 +1,15 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `5a1e50a` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `90c3bae` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: analisar a rodada do Windows quando chegar · quem: planejador · pronto quando: registro da rodada e decisão do usuário sobre o padrão de cada janela (7.9.22); janelas e M6 aprovados em 7.9.29.
-- Em paralelo: alcance escrito provado (7.9.26), com o codador; quando o relato chegar, vai ao revisor como diff.
-- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
-- Bloqueio: nenhum [B] aberto das janelas; 7.9-B4 fechado em 7.9.29; `main` espera a rodada e a revisão do código novo do alcance provado.
+- Em curso: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26) · com o codador · volta: relato; daí vai ao revisor como diff.
+- Próximo passo: o usuário confirma (ou não) 8 MiB como padrão de cada janela, com a rodada de 7.9.30 na mão · quem: usuário ·
+  pronto quando: a decisão entra em `handoff-planner.md` 5 e em 7.9.22.
+- Depois, em ordem: dump dos programas da cena 3D do Ocarina para a S13 (`ocarina-plan.md` O0.20); M5 (depois do 7.9.26 no
+  `dev`); 7.5-D2 com os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
+- Bloqueio: nenhum [B] aberto. O `main` espera a decisão das janelas, a partida alternada com o pai e a revisão do alcance provado.
 
 ## 2. Leia antes de agir
 
@@ -25,14 +26,14 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **7.9, janelas (A/B)** | FE na praça, `base`: `dev` sem chave ≥ ~19 FPS; com `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` e `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0` de volta aos ~11; pai `c95aa82`; duas partidas alternadas no que decidir. Ocarina sem chave: vídeo e título inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando ou atrasado. Bananza e Pokopia abrindo. Linha `[NativeStorage] windows` em cada log; `Native storage windows` com puladas e guarda `expected 0` (M6) | `gpu-contract-inventory.md` 7.9.20 e 7.9.29; `history/mechanical-lot-2026-11-10.md` M6.1 |
-| **O5** | `tests.exe "[native-interpolation]"`; Ocarina passa da carga com o `vulkan.bin` atual e de novo com o cache refeito; linha `Centroid reads of fragment builtins`; total dessa linha em FE, Bananza e Pokopia (zero dispensa o A/B) | `ocarina-plan.md` O0.19.2, O0.19.3 |
-| **7.5, delta de 7.5-B2** | build; FE `base`: linha `Sample segments (7.5.23)`, trecho `query prepare`, fences e submits por quadro contra 7.5.20; zero linhas `Query work born inside a fence commit`; Ocarina depois do save (se travar, dump do processo); triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
+| **7.9, janelas (A/B)** | feito em 7.9.30 (FE `base` 18,8–20,0 FPS, `win0` ~12; Ocarina na cena 3D nos dois braços). Falta: duas partidas alternadas com o pai `c95aa82` antes do `main`; Bananza e Pokopia abrindo; o usuário dizer se a cena lavada do Ocarina é igual com as janelas em `0` | `gpu-contract-inventory.md` 7.9.30 |
+| **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
+| **7.5, delta de 7.5-B2** | linhas presentes e zero `Query work born inside a fence commit` no FE e no Ocarina; o Ocarina passa do save (7.9.30). Falta: comparar fences e submits por quadro com 7.5.20 e a triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |
 | S3, S5, S6, S9, S12, O1c | sem roteiro próprio: a linha acima e a rodada do Ocarina (boot com áudio, recusas por motivo) | `history/native-shader-gaps-record.md`; `native-shader-gaps.md` S12.4; `ocarina-plan.md` O1c.1 |
 | S10, S11 | Ocarina: abertura, título igual, Kokiri Forest sem queda do driver, recusas por motivo; FE, Bananza e Pokopia abrindo | `native-shader-gaps.md` S10.5, S11.1 |
 | S11, A/B | `91e8ebc` contra `0456721`, mesma cena e configuração | S11.1 |
-| 7.9, memória e fatos | memória do processo com as janelas; dump dos programas do FE (`dump_guest_shaders`, cache de shaders fora do lugar) para o alcance provado | `gpu-contract-inventory.md` 7.9.18 |
+| 7.9, memória e fatos | memória do processo com as janelas; dump dos programas do FE **e da cena 3D do Ocarina** (`dump_guest_shaders`, cache de shaders do jogo fora do lugar): alcance provado e S13 | `gpu-contract-inventory.md` 7.9.18; `ocarina-plan.md` O0.20 |
 | O1g | A/B gav1, ffmpeg/Cpu e ffmpeg/Gpu no vídeo do Ocarina e do Bananza; o braço Gpu deve cair em gav1 com o pacote atual | `video-plan.md` O1g.1 |
 | Fim de stream (evidência) | Bananza no tutorial com e sem `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`, filtro `Service.AM:Debug` | `video-plan.md` 3 e 4 |
 | G1.1 | `tests.exe "[audio-sink]"`; FE e Bananza com áudio normal | `game-notes.md` G1.2 |
@@ -46,9 +47,10 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
-- Para o codador: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26, classe contrato) · espera: relato. M5 parado
-  até a rodada.
+- Para o usuário: decisão do padrão de cada janela (7.9.22, com 7.9.30); dump dos programas da cena 3D do Ocarina · espera:
+  a resposta e o zip de `user\dump`.
+- Para o codador: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26, classe contrato) · espera: relato. M5 liberado,
+  só depois dele.
 - Para o revisor: diff do alcance escrito provado quando o relato chegar; janelas e M6 aprovados, fonte `gpu-contract-inventory.md` 7.9.29. M6-D1 (mutação de troca e relato) com o planejador, sem volta ao revisor.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
@@ -74,6 +76,8 @@ item sai daqui no mesmo commit.
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
+| **Ocarina, cena 3D lavada (O6):** ~1 em 7 draws recusado; 137 pipelines falham em `texture_pass.cpp` (handle de textura de tabela escolhido por seleção, S13) | **alta** (é a meta 2); falta o dump para desenhar | `ocarina-plan.md` O0.20; `native-shader-gaps.md` S13 |
+| Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
 | Chaves da E1-C (`EDEN_NATIVE_SSBO_READ_CAP_MIB`, `..._WRITE_CAP_MIB`): apagar depois da rodada das janelas | mecânica | `env-switches.md` |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |

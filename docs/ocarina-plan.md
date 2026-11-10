@@ -24,7 +24,8 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
-| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; falta a rodada do Windows | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
+| O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; rodada de 2026-11-10 (`90c3bae`): duas partidas passam da carga sem queda e a linha da aproximação aparece (O0.20); FE com total zero; faltam `tests.exe "[native-interpolation]"` e o total no Bananza e no Pokopia | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
+| O6 | **Cena 3D lavada, quase branca** | — | `aberto`; primeira leitura em O0.20: ~1 em 7 draws recusado, a maior família é nova (handle de textura de tabela escolhido por seleção, S13); falta o dump dos programas | O0.20; `native-shader-gaps.md` S13 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 
@@ -83,7 +84,9 @@ não estão mais neste arquivo estão no registro.
 5. **Suspeitos (hipóteses, O0.14.1):** a interpolação centroid da IPA (`6b10273`; nenhum dos 8 SPIR-V gravados em O0.15 a
    usava), o SGXT (`2984bc2`), os bindings maiores do 7.9 (`4eb1959`). Um SPIR-V aceito pelo `spirv-val` ainda pode derrubar
    um driver.
-6. **Próximo passo:** identificar o pipeline pelo dump (`key.unique_hashes` no quadro de `PipelineCache::CreateGraphicsPipeline`)
+7. **Depois do conserto do O5 (O0.19.2 a O0.20):** a queda não se repetiu em duas partidas no `90c3bae`; a cena abre, lavada
+   (item O6).
+6. **Próximo passo (superado pelo conserto do O5):** identificar o pipeline pelo dump (`key.unique_hashes` no quadro de `PipelineCache::CreateGraphicsPipeline`)
    e obter o SPIR-V dos programas dele. Para separar, se precisar: uma partida sem o cache em disco; o braço pai antes do S11
    (`91e8ebc`). Atalho que dispensa o dump: o teste de O0.18 (centroid trocado por carga normal).
 
@@ -720,6 +723,39 @@ Nenhuma volta ao revisor (`AGENTS.md` 2: só [B] volta). O que pede código est�
 | O5-D7 (limitador copiado) | descartada por ora | o parecer aceita a quarta cópia; um helper tocaria três arquivos fora do item. A quinta não nasce como cópia: o próximo uso (`gpu-contract-inventory.md` 7.9.23, item 5) pede o limitador como função pura. Migrar as quatro cópias vira pedido mecânico quando esse helper existir |
 | O5-D8 (comentário mais forte que o grau) | incorporada | os comentários de `EmitGetAttribute` e de `spirv_emit_context.h` passam a dizer o que tem fonte: a especificação só fala do `FragCoord`; para o `PointCoord` é o glslang que recusa a forma. Mecânica, M7. Grau: o do parecer e de O0.19.1 O5-D6; não reli as fontes |
 | O5-D9 (lacunas finas de teste) | incorporada | leitura centroid de `PositionX` no caso de posição (contador das demais leituras 1) com a mutação que troca a classificação, e mutação própria para `PointSpriteT`. Localizada (ferramenta de evidência), M7. Efeito do que falta hoje: só a linha de log; o SPIR-V não muda (verificado pelo revisor por leitura) |
+
+### O0.20 Cena 3D lavada: primeira leitura dos logs (planejador, 2026-11-10; build `90c3bae`; zip `vibeden-logs-20261110-084225`)
+
+O Ocarina passou da carga e do save nas duas partidas do dia (`20261110-084023`, janelas em `0`; `20261110-084219`, sem
+chave) e ficou ~20 a 40 s na cena 3D a 28–30 FPS. **A queda do driver (O5) não se repetiu** e a linha `Centroid reads of
+fragment builtins` aparece (15 módulos, total `PositionW` 51, demais 0). A imagem do usuário mostra a cena quase branca,
+com os objetos como silhuetas bege; interface certa.
+
+- **Reprodução (`AGENTS.md` 8, passo 1):** build `90c3bae`, `Release`, Vulkan, `gpu_accuracy=Low`, NVIDIA; cena logo depois
+  de carregar o save; o braço da imagem enviada não foi dito.
+- **O que os logs mostram na entrada da cena (verificado, igual nos dois braços):**
+
+  | Sinal | `base` | `win0` | Onde nasce |
+  | --- | --- | --- | --- |
+  | pipelines gráficos que não se criam: `Unresolved buffer-backed texture expression` (`SelectU32` 128, `Phi` 8, `CompositeExtractU32x2` 1) | 137 | 135 | `texture_pass.cpp`, `MakeInst`: o handle de textura vem de uma tabela em buffer e a raiz da expressão é uma seleção, que `BufferTexture::Tracker::FindForUse` não resolve |
+  | draws recusados (`Native graphics draw failed`), total do contador | 63.488 em ~20 s | 155.648 em ~45 s | `vk_rasterizer.cpp`; ~3 mil por segundo contra ~18 mil desenhados |
+  | dispatches de compute pulados | 36 | 42 | barreira com cancelamento `0x942` (3 programas) e `Native compute pipeline unavailable` |
+  | programas gráficos recusados no tradutor | `swizzled add` 3, ISBERD de geometria 1 | iguais | `native-shader-gaps.md` S12 (ISBERD e barreira já abertos) |
+
+- **Localização (passo 2), hipótese:** "desenhado errado" por falta de passes, não por precisão. Cerca de um em cada sete
+  draws da cena é recusado, e a família nova (handle de textura de tabela escolhido por `SelectU32`/`Phi`) responde pela
+  quase totalidade dos pipelines que falham. **Não está demonstrado que ela é a primeira divergência:** um compute pulado
+  (exposição, lista de luzes) também daria uma cena estourada. Os logs não separam as duas.
+- **Não é:** o 7.9 nem as janelas (mesmos sinais e contagens com as janelas em `0`; zero `native storage range clipped`);
+  o O5 (nenhuma queda).
+- **Próximo passo, em ordem de custo:**
+  1. **família nova, S13 em `native-shader-gaps.md`:** dump dos programas (`dump_guest_shaders`, cache de shaders do jogo
+     fora do lugar) da entrada da cena, para ler a forma da seleção antes de qualquer desenho. É a única das famílias sem
+     item e a de maior contagem;
+  2. se a imagem continuar lavada com a S13 aceita: captura ao vivo no Nsight (`AGENTS.md` 8) do quadro, olhando o passe
+     que escreve a cor final e os dispatches pulados antes dele;
+  3. barreira `0x942` e ISBERD seguem como estão em S12.
+- **O que derrubaria a hipótese:** a S13 aceita, zero draws recusados por ela, e a cena igual.
 
 ## Item O1: K1, arbitragem de 64 bits (O1.2 a O1.7; rascunho O1 e revisão O1.1 no registro)
 
