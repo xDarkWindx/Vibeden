@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado`; 7.5-B2 (tardio) e 7.5-B3: o mecanismo do delta 7.5.21 foi aceito (o commit do fence não sela a cauda), mas os testes pedidos passam com partes do conserto ausentes (7.5.22); com o planejador, para o fechamento; custo dos segmentos acima do orçamento na primeira leitura (7.5.20) | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.21, 7.5.22 |
+| 7.5 | contador de oclusão zerado a cada submissão | `em implementação`; delta de 7.5-B2 (tardio) e 7.5-B3 com desenho fechado em 7.5.23: nenhuma sincronização sela a cauda; 7.5-D2 (custo) aberta | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23 |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -1205,6 +1205,72 @@ ledger, ASan+UBSan: 8 milhões de eventos na ordem do streamer, nenhuma exceçã
 `-fsyntax-only` de `query_stream.h`. **Não rodou:** os harnesses e mutações do 7.5 (relatados em 7.5.17, código sem mudança)
 e a sonda de 7.5.19 (relatada); o delta aplicado em `vk_query_cache.cpp` (é desenho; `cloud_compile.sh` pede Vulkan e FFmpeg);
 Vulkan real, jogo, dump e A/B (Windows).
+
+#### 7.5.23 Desenho fechado do delta de 7.5-B2 (planejador, 2026-11-10; sobre `b8d896f`)
+
+Substitui o rascunho 7.5.21 e responde ao parecer 7.5.22. **O codador lê só esta seção.** Adota 7.5-D3, e por isso segue ao
+codador sem nova rodada (7.5.22, "Uma forma que cumpre"). Classe: contrato.
+
+- **Problema (verificado em 7.5.19, 7.5.21 e 7.5.22):** `QueryCacheBase::CommitAsyncFlushes` começa por `NotifyWFI`, e o
+  `PresyncWrites` das amostras sela a cauda aberta (`Checkpoint`) dentro do commit, depois de `FenceManager::SignalFence` já
+  ter decidido que o fence é stub. A thread de fencing fica num `GetQueryResults` com espera sobre trabalho não submetido, e
+  quem espera por ela sem submeter (`WaitPendingFences(true)`, `Drain`) não volta. Ninguém consome o pacote de uma cauda sem
+  report, em nenhuma sincronização (7.5.22, primeiro item e 7.5-D3).
+- **Mecanismo:**
+  1. **Nenhuma sincronização sela a cauda.** Só o report (`SamplesStreamer::WriteCounter`) e a pressão (`Prepare`, e o bloco
+     dos bancos de `PrepareCounter`) chamam `Checkpoint`. Vale para o commit do fence, para `RasterizerVulkan::WaitForIdle` e
+     para o condicional: os três precisam do `SyncWrites` dos reports pendentes, não da cauda. A frase de 7.5.3 item 1, "No
+     WFI, consumir também a cauda sem report", **sai inteira**.
+  2. A regra vira dois helpers de produção em `query_cache/sample_segments.h`, ao lado de `Prepare` e `DrainPackets`, usados
+     pelo `SamplesStreamer` e pelo substituto do harness de progresso: "há sincronização pendente" (só reports pendentes; a
+     cauda aberta não conta) e o presync das amostras (pausa; não sela). `SamplesStreamer::HasPendingSync` e
+     `PresyncWrites` passam a ser essas chamadas mais o ramo dos drivers só-CPU, que fica. Nomes são lacuna local.
+  3. `PauseCounter` continua no presync (7.5-D6): é redundante com `Barriers(true)` e com o `Finish` do ramo só-CPU; o efeito
+     de manter é fechar uma fatia a cada sincronização com report pendente.
+  4. **Guarda explícita (7.5-D4, forma i):** `QueryCacheBase::CommitAsyncFlushes` compara, por streamer,
+     `HasUnsyncedQueries` antes e depois da sincronização; trabalho que apareça dentro do commit é erro: `LOG_ERROR` com o id
+     do streamer, limitado aos 32 primeiros e depois um a cada 1024 (o limitador de `NoteRejectionEvent`, `shader_cache.cpp`),
+     e um contador. Não muda o que o commit faz.
+  5. **Medida (commit próprio, sob `BackStats::Enabled()`):** pacotes de amostras por origem (report, pressão por 256
+     fatias, bloco dos bancos); drenagens por lugar (`Prepare` com 8 em voo, `Prepare` depois do selo por 256,
+     `WriteCounter`, bloco dos bancos); o contador da guarda do item 4, que tem de ler zero; e um trecho próprio para
+     `PrepareCounter` em `PrepareDraw`, `Clear` e `DrawTexture`, para o tempo dele sair de "lock wait".
+- **Consequência que fecha o [B]:** `Checkpoint` deixa de ser alcançável entre o `ShouldFlush` e o `PushUnsyncedQueries` de
+  `SignalFence`. Todo pacote está em `pending_flush` antes do fence que o leva; esse fence é real e o seu `Queue` submete.
+- **Dono, thread e lifetime:** não muda.
+- **Não muda:** `fence_manager.h`; `query_stream.h` e os outros streamers; o valor de qualquer report (as fatias que a
+  sincronização selava entram no pacote seguinte: mesma soma na CPU e no carry da GPU); os limites 256 e 8; o ramo só-CPU,
+  que só perde o `Finish` por fence com cauda aberta; o cache de queries antigo do OpenGL.
+- **Testes (`tools/query-segments-harness/progress.cpp` e o harness de valores):**
+  - o substituto passa a seguir a ordem da produção: o commit faz a sincronização primeiro (com qualquer streamer pendente
+    todos fazem presync, como `QueryCacheBase::NotifyWFI`), pelos dois helpers reais, e só então empurra o lote; o `Pop` de
+    um pacote só volta depois de pedida a submissão que contém o fim da query dele, o que um fence stub não pede;
+  - casos novos: (1) `WaitPendingFences(true)` com fatia aberta, sem report e nada mais pendente: volta, nenhum pacote
+    nasce, e o commit não roda a sincronização; (2) o mesmo com outro streamer com sync pendente: volta, nenhum pacote
+    nasce; (3) fatia aberta, `SignalFence`, `DrainPackets`: volta; (4) fence sem nada pendente continua stub;
+  - o caso que não volta é resgatado e falha por `CHECK`; tempo esgotado nunca conta como derrubada;
+  - casos existentes que afirmam "o WFI sela a cauda" são reescritos para a regra nova, com o mesmo valor esperado nos
+    reports (`reset → A → R1 → B → WFI → C → R2` dá `A+B+C` em R2);
+  - **mutações do código de produção, controle 0:** o presync sela com fatia aberta (o de hoje): derruba (2) e (3); a
+    cauda aberta conta como sincronização pendente: derruba (1). As mutações já existentes do harness continuam valendo.
+- **Medidas e validação:** `query-segments-harness` (`run.sh`, `mutants.py`), `query-publication-harness` (`run.sh`,
+  `fence.sh`), `cloud_compile.sh` para `vk_query_cache.cpp` e `vk_rasterizer.cpp`, `msvc-check`. Windows: FE, perfil
+  `base`: fences e submits por quadro, `lock wait`, `clear` e os contadores novos, contra os números de 7.5.20; triagem
+  de valores com `EDEN_QUERY_SEGMENT_VALUES=1` (FE e Bananza), que já estava pendente e agora cobre também WFI e
+  condicional; Ocarina depois do save (O0.18.3): se ainda travar, o dump do processo.
+- **Expectativa de custo, corrigida por 7.5-D5 (hipótese):** o delta tira até ~15 pacotes por quadro e a parada da thread
+  de fencing atrás de query não submetida. Uma drenagem esvazia os 8, então os ~8 fences a mais por quadro de 7.5.20 pedem
+  dezenas de pacotes por quadro, que podem vir de reports ou de pressão e continuar. Os contadores do item 5 dizem a
+  origem. **Fences iguais depois do delta derrubam "o selo é a causa do custo", não "o custo é a pressão";** nesse caso
+  7.5-D2 segue aberta com os números novos.
+- **Deixas do revisor:** 7.5-D1 perde o objeto (nenhuma sincronização sela). **7.5-D3 incorporada** (item 1; verificado
+  por leitura por mim e pelo revisor). **7.5-D4 incorporada na forma (i)**; a forma (ii), decidir o stub depois do commit,
+  descartada: mexe em caminho comum do fence, que este delta não precisa tocar. **7.5-D5 incorporada** (expectativa e
+  contadores); a parte "fence stub ou real por drenagem" descartada: pediria mudar a interface do fence só para contar, e
+  os totais de fences e de submits já estão no relatório. **7.5-D6 incorporada** (item 3). **7.5-D2 segue aberta.** Fora
+  do diff: os dois `vkQueueSubmit` por fence real viram item aberto em `handoff-planner.md` 6.
+- **Pare se:** o conserto pedir mudança em `fence_manager.h` ou em `query_stream.h`; ou aparecer consumidor de pacote sem
+  report.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
