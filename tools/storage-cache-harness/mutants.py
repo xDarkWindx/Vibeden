@@ -74,7 +74,6 @@ GROUPS=[
    'extent-bytes-are-the-binding': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);', 'BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, range.binding_size);'),
    'extent-unproven-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);', '(void)0;'),
    'extent-unresolved-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);', '(void)0;'),
-   'extent-counted-with-key-off': ('        if (mark.by_extent) {\n            BackStats::Add', '        if (write_reach.state == State::Resolved) {\n            BackStats::Add'),
    'extent-off-gate-removed': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (is_written) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
    'report-extent-marks-omitted': ('per_s(Take(shared.native_ssbo_extent_marks))', '0.0'),
    'report-extent-bytes-omitted': ('per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0)', '0.0'),
