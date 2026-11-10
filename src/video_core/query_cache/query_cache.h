@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -488,6 +489,16 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
 // Async downloads
 template <typename Traits>
 void QueryCacheBase<Traits>::CommitAsyncFlushes() {
+    // The fence manager decides whether this fence is a stub from HasUncommittedFlushes, before the
+    // commit. Work that only appears during the synchronization below would be taken by a fence that
+    // never submits, and its Pop would wait on unsubmitted GPU work (inventory 7.5.19). No streamer
+    // does that; this is here so that one that ever does is named in the log instead of hanging silently.
+    u64 before{};
+    impl->ForEachStreamer([&before](StreamerInterface* streamer) {
+        if (streamer->HasUnsyncedQueries()) {
+            before |= 1ULL << streamer->GetId();
+        }
+    });
     // Make sure to have the results synced in Host.
     NotifyWFI();
 
@@ -501,6 +512,16 @@ void QueryCacheBase<Traits>::CommitAsyncFlushes() {
             }
         });
         impl->flushes_pending.push_back(mask);
+    }
+    if (const u64 born = mask & ~before; born != 0) [[unlikely]] {
+        static std::atomic<u64> total{};
+        const u64 count = ++total;
+        if (count <= 32 || count % 1024 == 0) {
+            LOG_ERROR(HW_GPU,
+                      "Query work born inside a fence commit (streamer mask {:#x}, {} so far): the fence "
+                      "may be a stub and its completion may wait on unsubmitted work",
+                      born, count);
+        }
     }
     std::function<void()> func([this] { UnregisterPending(); });
     impl->rasterizer.SyncOperation(std::move(func));
