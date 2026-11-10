@@ -231,11 +231,12 @@ void Report() {
              per_s(Take(shared.native_ssbo_extent_unproven)), per_s(Take(shared.native_ssbo_extent_unresolved)));
     LOG_INFO(Render_Vulkan,
              "Sample segments (7.5.32): reports {:.0f}/s; packets from a synchronization {:.0f}/s, from a full "
-             "report list {:.0f}/s, from a reset {:.0f}/s, from the 256-slice limit {:.0f}/s, from the bank block "
+             "report list {:.0f}/s, from a crossing report region {:.0f}/s, from a reset {:.0f}/s, from the 256-slice limit {:.0f}/s, from the bank block "
              "{:.0f}/s; drains with the ring full {:.0f}/s, after the 256-slice seal {:.0f}/s, before a report or "
              "a reset {:.0f}/s, in the bank block {:.0f}/s; PrepareCounter {:.0f} us/s",
              per_s(Take(shared.sample_reports)), per_s(Take(shared.sample_packets_sync)),
-             per_s(Take(shared.sample_packets_reports_full)), per_s(Take(shared.sample_packets_reset)),
+             per_s(Take(shared.sample_packets_reports_full)), per_s(Take(shared.sample_packets_overlap)),
+             per_s(Take(shared.sample_packets_reset)),
              per_s(Take(shared.sample_packets_pressure)), per_s(Take(shared.sample_packets_banks)),
              per_s(Take(shared.sample_drains_budget)), per_s(Take(shared.sample_drains_after_seal)),
              per_s(Take(shared.sample_drains_report)), per_s(Take(shared.sample_drains_banks)),

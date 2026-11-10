@@ -289,10 +289,15 @@ public:
         // reserved first (7.5-B7, 7.5.37): a full ring is drained here, outside any fence commit and with no lock, so a
         // tail with a report always has a free slot for the seal that follows. A tail already holding MaxReports seals
         // before the report joins (and the ring is made room for again).
+        // The region the host synchronization writes for this report. A report that crosses, without being identical to,
+        // the region of one already on the tail seals the tail first (7.5-B8): one copy command per packet, with
+        // disjoint destinations.
+        const size_t width = sizeof(u64);
         VideoCommon::Samples::PrepareReport(
-            ledger, [this] { PauseCounter(); },
+            ledger, address, width, [this] { PauseCounter(); },
             [this] {
-                Count(VideoCommon::BackStats::shared.sample_packets_reports_full);
+                Count(ledger.ReportsFull() ? VideoCommon::BackStats::shared.sample_packets_reports_full
+                                           : VideoCommon::BackStats::shared.sample_packets_overlap);
                 Checkpoint();
             },
             [this] {
@@ -305,7 +310,7 @@ public:
         query->guest_address = address;
         query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
         if (has_timestamp) query->flags |= VideoCommon::QueryFlagBits::HasTimestamp;
-        ledger.AddReport(index);
+        ledger.AddReport(index, address, width);
         // The report is not final at creation: the synchronization that seals the tail gives it its position
         // in a packet, and Pop publishes its value, with no mutable global amend (BaseStreamer's amend stays zero).
         return index;
@@ -336,12 +341,10 @@ public:
             // One copy command takes the values of a packet. Which reports write, and which are skipped (rewritten or
             // invalidated) or covered by a later report at the same address, is VideoCommon::Samples::ReportsToSync.
             const auto selected = VideoCommon::Samples::ReportsToSync(
-                *packet,
-                [this](const VideoCommon::Samples::Report& report) {
+                *packet, [this](const VideoCommon::Samples::Report& report) {
                     return True(GetQuery(report.query)->flags & (VideoCommon::QueryFlagBits::IsRewritten |
                                                                  VideoCommon::QueryFlagBits::IsInvalidated));
-                },
-                [this](const VideoCommon::Samples::Report& report) { return GetQuery(report.query)->guest_address; });
+                });
             std::vector<HostSyncValues> host_values;
             std::vector<CpuValue> cpu_values;
             for (const auto& [report, write] : selected) {
@@ -349,9 +352,9 @@ public:
                 query->flags |= VideoCommon::QueryFlagBits::IsHostSynced;
                 if (!write) continue;
                 if (cpu_only) {
-                    cpu_values.push_back(CpuValue{query->guest_address, sizeof(u64), report->absolute});
+                    cpu_values.push_back(CpuValue{report->address, report->width, report->absolute});
                 } else {
-                    host_values.push_back(HostSyncValues{query->guest_address, sizeof(u64), report->ReportOffset()});
+                    host_values.push_back(HostSyncValues{report->address, report->width, report->ReportOffset()});
                 }
             }
             if (!cpu_values.empty()) runtime.SyncValues<CpuValue>(cpu_values);

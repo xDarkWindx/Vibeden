@@ -60,7 +60,7 @@ struct Query {
     /// (7.5-B7: the report's place is reserved), and the report joins the open tail; it does not seal. The drain is the
     /// one the streamer runs (a real fence and the wait for its publication), set by the rig.
     void Report() {
-        PrepareReport(ledger, [this] { ledger.Pause(); }, [this] { Seal(false); }, [this] {
+        PrepareReport(ledger, 0, 8, [this] { ledger.Pause(); }, [this] { Seal(false); }, [this] {
             if (!drain_hook) throw std::logic_error("a report found the ring full and no drain was provided");
             ++report_drains;
             drain_hook();

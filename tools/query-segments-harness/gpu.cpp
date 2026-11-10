@@ -250,7 +250,7 @@ TEST_CASE("Sample production GPU reducer agrees across partitions and ring reuse
                 ledger.Retire();
             };
             auto add_report = [&] {
-                PrepareReport(ledger, [&] { ledger.Pause(); }, seal, drain);
+                PrepareReport(ledger, 0, 8, [&] { ledger.Pause(); }, seal, drain);
                 ledger.AddReport(next_query);
                 expected_report[next_query++] = oracle;
             };
@@ -313,7 +313,7 @@ TEST_CASE("Sample GPU reports beyond the budget of one packet are sealed into th
             oracle += 1000 + i;
             ledger.Pause();
         }
-        PrepareReport(ledger, [&] { ledger.Pause(); }, seal, drain);
+        PrepareReport(ledger, 0, 8, [&] { ledger.Pause(); }, seal, drain);
         ledger.AddReport(query);
         expected_report[query++] = oracle;
         CHECK(ledger.TailReports() <= MaxReports);

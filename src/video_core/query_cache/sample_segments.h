@@ -7,11 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -40,7 +40,19 @@ struct Span {
 struct Report {
     std::size_t query;
     std::size_t slices;
+    // The guest region the host synchronization writes: [address, address + width). Both are fixed at registration and
+    // do not change before the seal (inventory 7.5.40).
+    std::uint64_t address{};
+    std::size_t width{8};
     std::uint64_t absolute{};
+
+    bool SameRegion(std::uint64_t other_address, std::size_t other_width) const {
+        return address == other_address && width == other_width;
+    }
+    // Two regions cross when they share a byte: identical regions do, and so do A / A + 4 of 8 bytes each.
+    bool Overlaps(std::uint64_t other_address, std::size_t other_width) const {
+        return address < other_address + other_width && other_address < address + width;
+    }
 
     // Where the GPU reducer leaves this report's value: entry `slices` of the packet's snapshot.
     std::size_t ReportOffset() const { return slices * sizeof(std::uint64_t); }
@@ -90,12 +102,22 @@ public:
         ++position;
     }
 
-    // Registers a report after the slices ended so far: `Slices()` of them precede it. It does not seal.
-    void AddReport(std::size_t query) {
+    // Registers a report after the slices ended so far: `Slices()` of them precede it. It does not seal. The region is
+    // the guest bytes its value is written to; the defaults are a placeholder for the cases that do not care.
+    void AddReport(std::size_t query, std::uint64_t address = 0, std::size_t width = 8) {
         if (active || ReportsFull()) {
             throw std::logic_error("sample report registered with an active slice or past the report budget");
         }
-        tail_reports.push_back({query, slices, 0});
+        tail_reports.push_back({query, slices, address, width, 0});
+    }
+    // Whether a report at [address, address + width) would cross, without being identical to it, the region of a
+    // report already on the tail (7.5-B8). One copy command takes the values of a packet, and Vulkan forbids
+    // destination regions that overlap inside it, so such a report seals the tail before it enters.
+    bool TailCrosses(std::uint64_t address, std::size_t width) const {
+        for (const auto& report : tail_reports) {
+            if (report.Overlaps(address, width) && !report.SameRegion(address, width)) return true;
+        }
+        return false;
     }
 
     void Pause() { active = false; }
@@ -251,22 +273,22 @@ void Presync(Ledger& ledger, Pause&& pause, Seal&& seal) {
     seal();
 }
 
-/// What SyncWrites does with the reports of one sealed packet (inventory 7.5.32 item 6). A report whose query was
-/// rewritten or invalidated is skipped; among the others, two at the same address are one write, the later one
-/// (one copy command takes all the values of a packet and its destination regions must not overlap). Every report
-/// that is not skipped is marked synced, whether its value is written or covered by a later one.
+/// What SyncWrites does with the reports of one sealed packet (inventory 7.5.32 item 6, 7.5.40). A report whose query
+/// was rewritten or invalidated is skipped. Two reports of one packet either have disjoint regions or the identical
+/// one (a partial crossing seals the tail before the report enters, PrepareReport): of the identical ones only the
+/// later writes, because one copy command takes all the values of a packet. Every report that is not skipped is
+/// marked synced, whether its value is written or covered by a later one.
 struct ReportWrite {
     const Report* report;
     bool write;
 };
-template <typename Skip, typename Address>
-std::vector<ReportWrite> ReportsToSync(const Packet& packet, Skip&& skip, Address&& address) {
+template <typename Skip>
+std::vector<ReportWrite> ReportsToSync(const Packet& packet, Skip&& skip) {
     std::vector<ReportWrite> result;
-    using Key = std::decay_t<decltype(address(std::declval<const Report&>()))>;
-    std::unordered_map<Key, std::size_t> latest; // address -> the result entry that writes it so far
+    std::map<std::pair<std::uint64_t, std::size_t>, std::size_t> latest; // region -> the entry that writes it so far
     for (const auto& report : packet.reports) {
         if (skip(report)) continue;
-        const auto [it, inserted] = latest.try_emplace(address(report), result.size());
+        const auto [it, inserted] = latest.try_emplace({report.address, report.width}, result.size());
         if (!inserted) {
             result[it->second].write = false;
             it->second = result.size();
@@ -280,15 +302,18 @@ std::vector<ReportWrite> ReportsToSync(const Packet& packet, Skip&& skip, Addres
 /// (7.5-B7, inventory 7.5.37). A full ring is drained FIRST, as the WriteCounter did before the reports stopped
 /// sealing (same place, no lock, outside any fence commit): the ring then has a free slot, and the invariant "a
 /// tail with a report implies a free slot" holds for the seal that comes after. A tail already holding MaxReports
-/// seals first (inventory 7.5.32 item 4), which can fill the ring again, so the slot is reserved again after it.
-/// The tail is looked at again after each drain: the commit of a drain can have sealed it itself.
-/// The caller registers the report with Ledger::AddReport afterwards.
+/// seals first (inventory 7.5.32 item 4), and so does a tail holding a report whose region the new one crosses
+/// without being identical (7.5-B8, 7.5.40): a packet never carries two destination regions that overlap partially.
+/// Either seal can fill the ring again, so the slot is reserved again after it. The tail is looked at again after
+/// the drain, because the commit of a drain can have sealed it itself. `address` and `width` are the region the
+/// report's value is written to. The caller registers the report with Ledger::AddReport afterwards.
 template <typename Pause, typename Checkpoint, typename Drain>
-void PrepareReport(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
+void PrepareReport(Ledger& ledger, std::uint64_t address, std::size_t width, Pause&& pause, Checkpoint&& checkpoint,
+                   Drain&& drain) {
     pause();
     ledger.Retire();
     if (ledger.InFlight() == MaxPackets) drain();
-    if (ledger.ReportsFull()) {
+    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {
         checkpoint();
         if (ledger.InFlight() == MaxPackets) drain();
     }

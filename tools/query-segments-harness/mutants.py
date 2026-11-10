@@ -62,7 +62,9 @@ endslice = 'Sample a report ends the active slice before it registers'
 budgetreport = 'Sample the report after the budget seals the full tail first'
 reserve = 'Sample a report drains a full ring before it is registered'
 lastslot = 'Sample a full report list sealed into the last free slot reserves the next one'
-writes = 'Sample report writes skip rewritten and invalidated reports and keep the later of one address'
+writes = 'Sample report writes skip rewritten and invalidated reports and keep the later of one region'
+crossing = 'Sample reports with crossing destination regions never share a packet'
+crossdrain = 'Sample a crossing report whose drain sealed the tail does not seal again'
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
      'packet->spans = std::move(tail); std::sort(packet->spans.begin(), packet->spans.end(), '
@@ -87,8 +89,8 @@ mutations = [
     ('packet-budget-not-drained', 'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();',
      'void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {\n    ledger.Retire();\n    if (false) drain();', budget),
     # 7.5-B7: the report's place is reserved before it is accepted.
-    ('report-no-drain-at-full-ring', '    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();',
-     '    if (false) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();', reserve),
+    ('report-no-drain-at-full-ring', '    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {\n        checkpoint();',
+     '    if (false) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {\n        checkpoint();', reserve),
     ('report-list-seal-leaves-ring-full', '        checkpoint();\n        if (ledger.InFlight() == MaxPackets) drain();\n    }\n}',
      '        checkpoint();\n    }\n}', lastslot),
     ('reset-not-drained', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() == MaxPackets) drain();',
@@ -114,11 +116,26 @@ mutations = [
      '    return;\n    if (ledger.InFlight() == MaxPackets) drain();', resetcase),
     ('reset-keeps-carry', '            epoch = packet.epoch;\n            total = 0;', '            epoch = packet.epoch;', resetcase),
     ('reset-seals-twice-after-drain', '    if (ledger.TailHasReport()) checkpoint();', '    checkpoint();', d11),
-    ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {',
-     '    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {', endslice),
-    ('report-budget-ignored', '    if (ledger.ReportsFull()) {\n        checkpoint();', '    if (false) {\n        checkpoint();', budgetreport),
+    ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {',
+     '    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {', endslice),
+    ('report-budget-ignored', '    '+'if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {\n        checkpoint();',
+     '    if (ledger.TailCrosses(address, width)) {\n        checkpoint();', budgetreport),
     ('report-write-overlap-kept', '            result[it->second].write = false;', '            (void)it;', writes),
     ('report-write-skip-ignored', '        if (skip(report)) continue;', '        (void)skip;', writes),
+    # 7.5-B8: a packet never carries two destination regions that cross.
+    ('cross-tested-by-start-address-only', '        return address < other_address + other_width && other_address < address + width;',
+     '        return address == other_address;', crossing),
+    ('cross-width-fixed-at-8', '        return address < other_address + other_width && other_address < address + width;',
+     '        return address < other_address + 8 && other_address < address + 8;', crossing),
+    ('cross-treats-identical-as-crossing', 'if (report.Overlaps(address, width) && !report.SameRegion(address, width)) return true;',
+     'if (report.Overlaps(address, width)) return true;', crossing),
+    ('cross-decision-before-the-drain',
+     '    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {',
+     '    const bool seal_first = ledger.ReportsFull() || ledger.TailCrosses(address, width);\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (seal_first) {', crossdrain),
+    ('cross-not-sealed', '    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {',
+     '    if (ledger.ReportsFull()) {', crossing),
+    ('sync-dedupe-ignores-width', 'latest.try_emplace({report.address, report.width}, result.size())',
+     'latest.try_emplace({report.address, std::size_t{0}}, result.size())', writes),
     ('slot-freed-before-publication', '    void Retire() {\n',
      '    void Retire() {\n        for (const auto& p : packets) {\n'
      '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),
@@ -147,8 +164,8 @@ SYNC_MUTATIONS = {
     'sync-seals-open-tail': ('    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() >= MaxPackets) {',
                              '    if (!ledger.Slices() && !ledger.TailHasReport()) return;\n    if (ledger.InFlight() >= MaxPackets) {'),
     # 7.5-B7: with the ring full a report drains first (PrepareReport) and a wait for idle never meets it unsealed.
-    'report-no-drain-at-full-ring': ('    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();',
-                                     '    if (false) drain();\n    if (ledger.ReportsFull()) {\n        checkpoint();'),
+    'report-no-drain-at-full-ring': ('    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {\n        checkpoint();',
+                                     '    if (false) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {\n        checkpoint();'),
     'open-tail-counts-as-pending-sync': (
         'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.TailHasReport();',
         'inline bool SyncPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || ledger.Slices() != 0;'),

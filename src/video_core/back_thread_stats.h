@@ -296,6 +296,8 @@ struct Shared {
     // that found a report on the tail (sync), from a tail that reached the report budget (reports_full), from a
     // reset with reports on the tail (reset), from the 256-slice limit (pressure) and from the bank block.
     std::atomic<u64> sample_reports{}, sample_packets_sync{}, sample_packets_reports_full{}, sample_packets_reset{};
+    // 7.5-B8: a report whose region crosses, without being identical to, one on the tail seals the tail first.
+    std::atomic<u64> sample_packets_overlap{};
     std::atomic<u64> sample_packets_pressure{}, sample_packets_banks{};
     std::atomic<u64> sample_drains_budget{}, sample_drains_after_seal{}, sample_drains_report{};
     std::atomic<u64> sample_drains_banks{};

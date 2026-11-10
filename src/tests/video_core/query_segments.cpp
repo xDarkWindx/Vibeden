@@ -357,10 +357,11 @@ TEST_CASE("Sample in-flight packets never share a ring slot across many seals an
 // ---- Inventory 7.5.32: the report does not seal; it takes its place in a packet when something seals the tail.
 
 namespace {
-bool TryRegister(Ledger& ledger, size_t query, const std::function<void()>& checkpoint, const std::function<void()>& drain) {
+bool TryRegister(Ledger& ledger, size_t query, const std::function<void()>& checkpoint, const std::function<void()>& drain,
+                 uint64_t address = 0, size_t width = 8) {
     try {
-        PrepareReport(ledger, [&] { ledger.Pause(); }, checkpoint, drain);
-        ledger.AddReport(query);
+        PrepareReport(ledger, address, width, [&] { ledger.Pause(); }, checkpoint, drain);
+        ledger.AddReport(query, address, width);
         return true;
     } catch (const std::logic_error&) {
         return false;
@@ -698,15 +699,15 @@ TEST_CASE("Sample synchronization seals only a tail with a report and refuses a 
     CHECK(g.ledger.InFlight() == MaxPackets);
 }
 
-TEST_CASE("Sample report writes skip rewritten and invalidated reports and keep the later of one address", "[query-segments]") {
+TEST_CASE("Sample report writes skip rewritten and invalidated reports and keep the later of one region", "[query-segments]") {
     Ledger ledger;
-    for (size_t i = 0; i < 6; ++i) ledger.AddReport(i);
+    // Regions: 0:A/8 1:B/8 2:A/8 3:C/8 4:B/8 5:A/8, and 6:A/4 (a different width at the same address is another region).
+    const std::array<std::pair<uint64_t, size_t>, 7> region{{{0xA0, 8}, {0xB0, 8}, {0xA0, 8}, {0xC0, 8}, {0xB0, 8}, {0xA0, 8}, {0xA0, 4}}};
+    for (size_t i = 0; i < 7; ++i) ledger.AddReport(i, region[i].first, region[i].second);
     auto packet = ledger.Seal();
-    // Addresses: 0:A 1:B 2:A 3:C 4:B 5:A. Skipped (rewritten or invalidated): 4.
-    const std::array<uint64_t, 6> address{0xA0, 0xB0, 0xA0, 0xC0, 0xB0, 0xA0};
-    const auto selected = ReportsToSync(
-        *packet, [](const Report& r) { return r.query == 4; }, [&](const Report& r) { return address[r.query]; });
-    REQUIRE(selected.size() == 5);
+    // Skipped (rewritten or invalidated): 4.
+    const auto selected = ReportsToSync(*packet, [](const Report& r) { return r.query == 4; });
+    REQUIRE(selected.size() == 6);
     std::map<size_t, bool> write;
     for (const auto& s : selected) write[s.report->query] = s.write;
     CHECK_FALSE(write.contains(4));
@@ -715,8 +716,120 @@ TEST_CASE("Sample report writes skip rewritten and invalidated reports and keep 
     CHECK_FALSE(write.at(2)); // covered by 5
     CHECK(write.at(3));
     CHECK(write.at(5));
-    // Every value written goes to a distinct address.
-    std::map<uint64_t, int> destinations;
-    for (const auto& s : selected) if (s.write) ++destinations[address[s.report->query]];
-    for (const auto& [a, n] : destinations) CHECK(n == 1);
+    CHECK(write.at(6));       // the same address with another width is another region
+    std::map<std::pair<uint64_t, size_t>, int> destinations;
+    for (const auto& s : selected) if (s.write) ++destinations[{s.report->address, s.report->width}];
+    for (const auto& [r, n] : destinations) CHECK(n == 1);
+}
+
+namespace {
+struct Write { uint64_t address; size_t width; uint64_t value; bool skipped{}; };
+// The memory a sequence of reports leaves, applied one by one in order: the oracle. Byte 0xEE is the sentinel.
+std::map<uint64_t, uint8_t> ApplyOneByOne(const std::vector<Write>& writes, const std::map<uint64_t, uint8_t>& initial) {
+    auto memory = initial;
+    for (const auto& w : writes) {
+        if (w.skipped) continue;
+        for (size_t i = 0; i < w.width; ++i) memory[w.address + i] = static_cast<uint8_t>(w.value >> (8 * i));
+    }
+    return memory;
+}
+struct Run {
+    std::map<uint64_t, uint8_t> memory;
+    size_t packets{};
+    bool regions_disjoint{true};
+};
+// The production path: PrepareReport registers each report, a synchronization seals, and each packet applies the
+// writes ReportsToSync selects, as one copy command. The value of a report is the oracle total at its registration.
+Run RunProduction(const std::vector<Write>& writes, const std::map<uint64_t, uint8_t>& initial) {
+    Fixture f;
+    f.ledger.Reset();
+    Run run;
+    run.memory = initial;
+    size_t query = 0;
+    std::map<size_t, const Write*> by_query;
+    const auto apply_packet = [&](Packet& packet) {
+        f.Complete(packet);
+        const auto selected = ReportsToSync(packet, [&](const Report& r) { return by_query.at(r.query)->skipped; });
+        std::vector<const Report*> written;
+        for (const auto& sel : selected) {
+            if (!sel.write) continue;
+            for (const auto* other : written) {
+                if (other->Overlaps(sel.report->address, sel.report->width)) run.regions_disjoint = false;
+            }
+            written.push_back(sel.report);
+        }
+        for (const auto* r : written) {
+            const auto* w = by_query.at(r->query);
+            for (size_t i = 0; i < r->width; ++i) run.memory[r->address + i] = static_cast<uint8_t>(w->value >> (8 * i));
+        }
+        ++run.packets;
+    };
+    const auto checkpoint = [&] {
+        auto packet = f.ledger.Seal();
+        apply_packet(*packet);
+        packet->cpu_done = packet->gpu_done = packet->published = true;
+        f.ledger.Retire();
+    };
+    for (const auto& w : writes) {
+        by_query[query] = &w;
+        REQUIRE(TryRegister(f.ledger, query, checkpoint, [&] { f.Drain(); }, w.address, w.width));
+        ++query;
+    }
+    if (f.ledger.TailHasReport()) checkpoint();
+    return run;
+}
+} // namespace
+
+// 7.5-B8: a report whose region crosses, without being identical to, one on the tail seals the tail first.
+TEST_CASE("Sample reports with crossing destination regions never share a packet", "[query-segments]") {
+    constexpr uint64_t A = 0x1000;
+    struct Case { const char* name; std::vector<Write> writes; size_t packets; };
+    const std::vector<Case> cases{
+        {"identical regions: one packet, one write", {{A, 8, 1}, {A, 8, 2}, {A, 8, 3}}, 1},
+        {"disjoint regions: one packet", {{A, 8, 1}, {A + 8, 8, 2}, {A + 16, 8, 3}}, 1},
+        {"A and A+4 of 8 bytes: two packets", {{A, 8, 0x1111111111111111ULL}, {A + 4, 8, 0x2222222222222222ULL}}, 2},
+        {"A of 8 bytes and A+4 of 4: two packets", {{A, 8, 0x1111111111111111ULL}, {A + 4, 4, 0x22222222ULL}}, 2},
+        {"A of 4 bytes and A+4 of 4: they do not cross, one packet", {{A, 4, 0x11111111ULL}, {A + 4, 4, 0x22222222ULL}}, 1},
+        {"chain A, A+4, A+8 of 8 bytes: the third crosses the second only", {{A, 8, 0x1111111111111111ULL}, {A + 4, 8, 0x2222222222222222ULL}, {A + 8, 8, 0x3333333333333333ULL}}, 3},
+        {"a skipped report in the middle still seals for the next crossing",
+         {{A, 8, 0x1111111111111111ULL}, {A + 16, 8, 0x5555555555555555ULL, true}, {A + 4, 8, 0x2222222222222222ULL}}, 2},
+        {"the short one inside the long one: A+2 of 2 bytes in A of 8", {{A, 8, 0x1111111111111111ULL}, {A + 2, 2, 0x2222ULL}}, 2},
+    };
+    std::map<uint64_t, uint8_t> initial;
+    for (uint64_t a = A - 8; a < A + 40; ++a) initial[a] = 0xEE; // the sentinel, around and between the regions
+    for (const auto& c : cases) {
+        INFO(c.name);
+        const auto run = RunProduction(c.writes, initial);
+        CHECK(run.packets == c.packets);
+        CHECK(run.regions_disjoint);
+        CHECK(run.memory == ApplyOneByOne(c.writes, initial)); // the bytes of the writes applied one by one in order
+    }
+}
+
+// The decision is looked at again after a drain: the commit of that drain can have sealed the tail already.
+TEST_CASE("Sample a crossing report whose drain sealed the tail does not seal again", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    for (size_t i = 0; i < MaxPackets; ++i) {
+        f.Slice(i, 1, 0, 1);
+        f.ledger.Seal(i);
+    }
+    REQUIRE(f.ledger.InFlight() == MaxPackets);
+    f.ledger.AddReport(1, 0x1000, 8); // by hand: production never registers a report with the ring full
+    size_t sealed_by_helper = 0, sealed_by_commit = 0;
+    bool refused = false;
+    try {
+        PrepareReport(f.ledger, 0x1004, 8, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); ++sealed_by_helper; }, [&] {
+            // The fence commit of the drain: a slot is free, so the production Presync seals the tail with R1.
+            f.Done(*f.ledger.Packets().front());
+            Presync(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); ++sealed_by_commit; });
+            f.Drain();
+        });
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    REQUIRE_FALSE(refused);
+    CHECK(sealed_by_commit == 1);
+    CHECK(sealed_by_helper == 0); // the tail was already sealed: nothing left to cross
+    CHECK(f.ledger.TailReports() == 0);
 }
