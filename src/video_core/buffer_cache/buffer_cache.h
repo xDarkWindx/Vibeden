@@ -38,10 +38,16 @@ template <class P>
 BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, Runtime& runtime_)
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
     // Experiment keys of inventory 7.9.11 (E1-C), read once here; an invalid value throws (std::invalid_argument).
-    native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
-                                                             std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"),
-                                                             std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
-                                                             std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"));
+    // Nobody catches it, so the process dies: log the reason (the message names the key) first, then rethrow.
+    try {
+        native_storage_caps = VideoCommon::ReadNativeStorageCaps(std::getenv("EDEN_NATIVE_SSBO_READ_CAP_MIB"),
+                                                                 std::getenv("EDEN_NATIVE_SSBO_WRITE_CAP_MIB"),
+                                                                 std::getenv("EDEN_NATIVE_SSBO_MARK_WINDOW_MIB"),
+                                                                 std::getenv("EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB"));
+    } catch (const std::invalid_argument& error) {
+        LOG_CRITICAL(HW_GPU, "[NativeStorage] invalid environment key: {}", error.what());
+        throw;
+    }
     // Always logged: the windows are on without any key (inventory 7.9.19), and a log must say what ran.
     LOG_INFO(HW_GPU,
              "[NativeStorage] windows behind a native pointer: marked as written by the GPU {} MiB, synchronized on "

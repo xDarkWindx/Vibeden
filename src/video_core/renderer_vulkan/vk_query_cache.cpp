@@ -171,12 +171,18 @@ public:
                              StagingBufferPool& staging_pool_, ComputePassDescriptorQueue& queue, DescriptorPool& descriptor_pool)
         : BaseStreamer(id_), runtime{runtime_}, rasterizer{rasterizer_}, device{device_},
           scheduler{scheduler_}, memory_allocator{memory_allocator_}, staging_pool{staging_pool_} {
-        if (const char* value = std::getenv("EDEN_QUERY_SEGMENT_VALUES")) {
-            const std::string_view option{value};
-            if (option != "0" && option != "1") {
-                throw std::invalid_argument("EDEN_QUERY_SEGMENT_VALUES accepts only 0 or 1");
+        // An invalid value throws and nobody catches it: log the reason before the process dies, then rethrow.
+        try {
+            if (const char* value = std::getenv("EDEN_QUERY_SEGMENT_VALUES")) {
+                const std::string_view option{value};
+                if (option != "0" && option != "1") {
+                    throw std::invalid_argument("EDEN_QUERY_SEGMENT_VALUES accepts only 0 or 1");
+                }
+                diagnose_values = option == "1";
             }
-            diagnose_values = option == "1";
+        } catch (const std::invalid_argument& error) {
+            LOG_CRITICAL(Render_Vulkan, "[QuerySegments] invalid environment key: {}", error.what());
+            throw;
         }
         const auto driver = device.GetDriverID();
         cpu_only = driver == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
