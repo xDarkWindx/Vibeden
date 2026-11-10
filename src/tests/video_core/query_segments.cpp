@@ -902,3 +902,81 @@ TEST_CASE("Query value copies record nothing for an empty group", "[query-segmen
     Vulkan::RecordQueryValueCopies(recorder, nullptr, dst, copies);
     CHECK(recorder.events.empty());
 }
+
+// ---- 7.5-B10: the host write of a report is as wide as the report the guest sees.
+
+namespace {
+// The guest memory after the synchronization writes the reports of a packet by one of the two routes: the value is
+// copied from the snapshot of the GPU (entries of 8 bytes, little endian) or staged on the CPU; either way the copy
+// is `width` bytes from the low end, as VkBufferCopy{size = width} does.
+std::map<uint64_t, uint8_t> SynchronizeReports(Packet& packet, const std::map<uint64_t, uint8_t>& initial, bool gpu_route) {
+    auto memory = initial;
+    std::map<size_t, std::array<uint8_t, 8>> snapshot; // slices -> the entry the reducer wrote
+    for (const auto& r : packet.reports) {
+        std::array<uint8_t, 8> entry{};
+        for (size_t i = 0; i < 8; ++i) entry[i] = static_cast<uint8_t>(r.absolute >> (8 * i));
+        snapshot[r.slices] = entry;
+    }
+    for (const auto& sel : ReportsToSync(packet, [](const Report&) { return false; })) {
+        if (!sel.write) continue;
+        const Report& r = *sel.report;
+        for (size_t i = 0; i < r.width; ++i) {
+            const uint8_t byte = gpu_route ? snapshot.at(r.ReportOffset() / 8)[i] : static_cast<uint8_t>(r.absolute >> (8 * i));
+            memory[r.address + i] = byte;
+        }
+    }
+    return memory;
+}
+} // namespace
+
+TEST_CASE("Sample the host write of a report is 4 bytes without a timestamp and 8 with one", "[query-segments]") {
+    CHECK(ReportWidth(false) == 4);
+    CHECK(ReportWidth(true) == 8);
+    constexpr uint64_t A = 0x2000;
+    constexpr uint64_t value = 0x1122334455667788ULL;
+    std::map<uint64_t, uint8_t> initial;
+    for (uint64_t a = A - 4; a < A + 24; ++a) initial[a] = 0xEE; // the sentinel of the variable next to the report
+    for (const bool gpu_route : {true, false}) {
+        for (const bool timestamp : {false, true}) {
+            INFO((gpu_route ? "gpu route, " : "cpu route, ") << (timestamp ? "long report" : "short report"));
+            Fixture f;
+            f.ledger.Reset();
+            f.Slice(0, 1, 0, value);
+            REQUIRE(TryRegister(f.ledger, 1, [&] { f.ledger.Seal(); }, [] {}, A, ReportWidth(timestamp)));
+            auto packet = f.ledger.Seal();
+            f.Complete(*packet);
+            const auto memory = SynchronizeReports(*packet, initial, gpu_route);
+            for (uint64_t i = 0; i < 8; ++i) {
+                const bool written = timestamp || i < 4;
+                CHECK(memory.at(A + i) == (written ? static_cast<uint8_t>(value >> (8 * i)) : 0xEE));
+            }
+            CHECK(memory.at(A - 1) == 0xEE);
+            CHECK(memory.at(A + 8) == 0xEE);
+        }
+    }
+}
+
+TEST_CASE("Sample two short reports next to each other share a packet and keep what is past them", "[query-segments]") {
+    constexpr uint64_t A = 0x2000;
+    std::map<uint64_t, uint8_t> initial;
+    for (uint64_t a = A - 4; a < A + 24; ++a) initial[a] = 0xEE;
+    for (const bool gpu_route : {true, false}) {
+        Fixture f;
+        f.ledger.Reset();
+        f.Slice(0, 1, 0, 0xAABBCCDD11223344ULL);
+        size_t sealed = 0;
+        const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+        REQUIRE(TryRegister(f.ledger, 1, checkpoint, [] {}, A, ReportWidth(false)));
+        f.Slice(0, 1, 1, 1);
+        REQUIRE(TryRegister(f.ledger, 2, checkpoint, [] {}, A + 4, ReportWidth(false)));
+        CHECK(sealed == 0); // A and A + 4 of 4 bytes do not cross
+        auto packet = f.ledger.Seal();
+        f.Complete(*packet);
+        const auto memory = SynchronizeReports(*packet, initial, gpu_route);
+        CHECK(memory.at(A) == 0x44);
+        CHECK(memory.at(A + 3) == 0x11);
+        CHECK(memory.at(A + 4) == 0x45); // the second report: 0xAABBCCDD11223344 + 1, low 4 bytes
+        CHECK(memory.at(A + 7) == 0x11);
+        CHECK(memory.at(A + 8) == 0xEE);
+    }
+}

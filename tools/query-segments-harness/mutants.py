@@ -64,6 +64,7 @@ reserve = 'Sample a report drains a full ring before it is registered'
 lastslot = 'Sample a full report list sealed into the last free slot reserves the next one'
 writes = 'Sample report writes skip rewritten and invalidated reports and keep the later of one region'
 crossing = 'Sample reports with crossing destination regions never share a packet'
+width = 'Sample the host write of a report is 4 bytes without a timestamp and 8 with one'
 crossdrain = 'Sample a crossing report whose drain sealed the tail does not seal again'
 mutations = [
     ('physical-bank-order', 'packet->spans = std::move(tail);',
@@ -136,6 +137,13 @@ mutations = [
      '    if (ledger.ReportsFull()) {', crossing),
     ('sync-dedupe-ignores-width', 'latest.try_emplace({report.address, report.width}, result.size())',
      'latest.try_emplace({report.address, std::size_t{0}}, result.size())', writes),
+    # 7.5-B10: the width of the host write follows the report.
+    ('report-width-always-8', 'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 8 : 4; }',
+     'constexpr std::size_t ReportWidth(bool has_timestamp) { return 8; }', width),
+    ('report-width-always-4', 'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 8 : 4; }',
+     'constexpr std::size_t ReportWidth(bool has_timestamp) { return 4; }', width),
+    ('report-width-inverted', 'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 8 : 4; }',
+     'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 4 : 8; }', width),
     ('slot-freed-before-publication', '    void Retire() {\n',
      '    void Retire() {\n        for (const auto& p : packets) {\n'
      '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),

@@ -293,7 +293,8 @@ public:
         // The region the host synchronization writes for this report. A report that crosses, without being identical to,
         // the region of one already on the tail seals the tail first (7.5-B8): one copy command per packet, with
         // disjoint destinations.
-        const size_t width = sizeof(u64);
+        // Four bytes without a timestamp, eight with one, as CounterReport publishes it to the guest (7.5-B10).
+        const size_t width = VideoCommon::Samples::ReportWidth(has_timestamp);
         VideoCommon::Samples::PrepareReport(
             ledger, address, width, [this] { PauseCounter(); },
             [this] {

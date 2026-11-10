@@ -37,6 +37,12 @@ struct Span {
 
 // A guest report registered on the open tail (inventory 7.5.32): its value is the carry into the packet plus the
 // first `slices` slices of it. `absolute` is written by CPU completion only.
+// The bytes the host synchronization writes to the guest for a report (7.5-B10, inventory 7.5.40 part 3): 8 with a
+// timestamp, 4 without, as the publication in guest memory does (QueryCacheBase::CounterReport writes the 64-bit
+// value and a timestamp, or a 32-bit value). A report of 4 bytes next to a variable of the guest must not overwrite
+// it with the high half of the counter. The value stays in the snapshot at 8-byte steps; the copy takes its low bytes.
+constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 8 : 4; }
+
 struct Report {
     std::size_t query;
     std::size_t slices;
