@@ -52,6 +52,9 @@ Regras comuns a todos (não repetir no relato): commits e comentários em inglê
 - **Verificação:** `git diff --stat` com 5 arquivos, 12 inserções e 10 remoções, todas em linhas de comentário/docstring
   (conferido linha a linha); `py_compile` de `mutants.py`; `msvc-check 3e4ff57`: 3 verificados, 0 parciais, 0 não
   verificados, 0 achados (precisou `apt-get update` e `libboost-dev catch2 libfmt-dev` nesta sessão).
+- **Correção (planejador, 2026-11-10; deixa M1-D1 do parecer Lote.1):** `be070df` trouxe também um sexto arquivo, o bytecode
+  `tools/native-shader-harness/__pycache__/mutants.cpython-313.pyc`, produto do `py_compile`, que o relato acima não
+  conta. Foi retirado e `__pycache__/` e `*.pyc` entraram no `.gitignore`.
 
 ## M2. `tools/qmd-harness`: `run.sh` e README
 

@@ -70,3 +70,7 @@ externals/generated
 
 # Local settings of tools/windows/vibeden.ps1
 tools/windows/vibeden.local.psd1
+
+# Python bytecode left by the harness runners
+__pycache__/
+*.pyc

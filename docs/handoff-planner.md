@@ -1,14 +1,16 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `ada0dbd` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-10 (segunda sessão) · `dev` no commit deste handoff, sobre `5a1e50a` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: rodada do Windows do lote de 2026-11-10 (seção 3, três primeiras linhas) · com o usuário · volta: zip de `logs -Pack`.
-- Próximo passo: complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27) · quem: codador · pronto quando: relato 7.9.28 no `dev`; aí o delta de 7.9-B4 vai ao revisor e o M6 e o 7.9.26 podem sair, um por vez.
-- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
-- Chegaram desde `b951a00`: M4 e M7 aprovados no parecer Lote.1 do lote mecânico, 7.9-B4 entregue pela metade (7.9.25), parecer do rascunho do alcance provado (7.9.24, só 7.9-B5, incorporado no fechamento 7.9.26). O zip da rodada ainda não voltou.
-- Bloqueio: 7.9-B4 (falta o complemento 7.9.27 e o parecer do delta); impede o `main`, não a rodada.
+- Próximo passo: parecer do delta de 7.9-B4 (7.9.25 e 7.9.28) e do M6 (M6.1) · quem: revisor · pronto quando: parecer
+  commitado; sem [B], 7.9 passa a `aprovado` e só a rodada segura o `main`.
+- Em paralelo: alcance escrito provado (7.9.26), com o codador; quando o relato chegar, vai ao revisor como diff.
+- Depois, em ordem: analisar a rodada e confirmar com o usuário o padrão de cada janela (7.9.22); liberar o M5; 7.5-D2 com
+  os contadores novos; os dois `vkQueueSubmit` por fence real; `clip_distance_written`; S11-D.
+- Bloqueio: 7.9-B4 (complemento entregue em 7.9.28; falta o parecer do delta); impede o `main`, não a rodada.
 
 ## 2. Leia antes de agir
 
@@ -46,9 +48,11 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: rodada do Windows · `dev` · espera: zip de `logs -Pack`.
-- Para o codador, **nesta ordem, um por vez** (mesmos arquivos): complemento de 7.9-B4 (`gpu-contract-inventory.md` 7.9.27); M6 (`history/mechanical-lot-2026-11-10.md`); alcance escrito provado (7.9.26, classe contrato: codador forte) · espera: relato por item. M5 parado até a rodada.
-- Para planejador: M1-D1, limpeza do bytecode e correção do relato · fonte: `history/mechanical-lot-2026-11-10.md` Lote.1. Lote M1–M4/M7 aprovado; o delta de 7.9-B4 só vai ao revisor depois do complemento 7.9.28.
-- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26.
+- Para o codador: alcance escrito provado (`gpu-contract-inventory.md` 7.9.26, classe contrato) · espera: relato. M5 parado
+  até a rodada.
+- Para o revisor: delta de 7.9-B4 (`d2bcf66..30e493f` e `314a7d3..99d241c`; relatos 7.9.25 e 7.9.28) e M6
+  (`62ce93b..90d5cbc`; relato M6.1), num pedido só · espera: parecer.
+- Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), 7.9 bloqueado só por 7.9-B4 (7.9.21); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
 
