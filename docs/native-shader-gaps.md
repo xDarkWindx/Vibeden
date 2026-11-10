@@ -26,6 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
+| S13c | custo por draw e memória do bind da tabela de texturas em buffer (S13b-D5): candidata aos minutos em preto, ao 1 FPS e aos ~9 GB do Ocarina | `aberto`; **alta**; espera o primeiro log com S13b; leitura do Fritchii pedida em S13.22 | S13.21, S13.22; `ocarina-plan.md` O0.22 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1580,3 +1581,30 @@ Pedido do usuário: auditoria de rotina do caminho quente, sem testes pesados. A
 **Rodou:** só leitura do código e dos logs de referência (`docs/logs/2026-11-10-pai-alcance-8dc7044`, partidas `091218`
 e `092024`); nenhum harness, mutação ou sonda. **Não rodou:** nada que meça o Ocarina com S13b (não há log desse build);
 o tempo do `UpdateDescriptorSet` e a memória dos conjuntos são do driver e só o Windows mostra.
+
+### S13.22 Decisão do planejador sobre S13b-D5 e pedido de leitura do Fritchii (2026-11-10; sobre `3d4aa69`)
+
+O exame de rotina S13.21 dá a candidata mais forte, por leitura, aos sintomas de `ocarina-plan.md` O0.22 (minutos em
+preto, 1 FPS, ~9 GB a mais): o bind de uma tabela de texturas em buffer custa por draw na proporção do tamanho da tabela,
+e o S13b levou a maioria dos draws do Ocarina para esse caminho. A segunda leitura do usuário (O0.22: a espera se
+repete com o cache em disco, GPU a 4,5%, sem shader em construção, e as correções do passo 2 não mudaram nada) é
+coerente com isso e afasta a compilação e o passo 2. **Grau: hipótese; o primeiro log com S13b decide.**
+
+- **S13b-D5: incorporada como item aberto de prioridade alta (S13c).** Nenhum código antes do log: as linhas que S13.21
+  lista (`Back thread descriptors`, `Back thread tables and ranges`, os spans `handles`, `resolve`, `push images`) dizem
+  se é isso e de que tamanho é a tabela.
+- **Se o log confirmar, a ordem é:** (a) ler a tabela uma vez por draw e por tabela, não por descritor (localizada,
+  barata, ganho de um fator pequeno); (c) tirar o custo por draw, que é desenho. **Antes de desenhar (c), a leitura do
+  Fritchii** (`AGENTS.md` 4, forks primeiro): ele roda a mesma sala a 43 FPS com 4,9 GB.
+- **Pedido de leitura, sem código, que pode correr em paralelo com a espera do log (codador):** em `Frizti/Fritchii`
+  (e `zortos293/lichii`, branch `nx2`), como um handle de textura vindo de storage chega ao draw: onde o programa de
+  handle é avaliado (`EvaluateHandleProgram`, `Info::handle_programs`), quantas texturas são ligadas por draw (só as que
+  o draw usa, ou a tabela inteira), que layout de descritores isso dá, o que é guardado entre draws, e o que custa por
+  draw. Entrega: uma seção neste doc com o mecanismo, com arquivo e símbolo, a comparação com o nosso
+  `BufferTextureHandles` e `PushImageDescriptors`, e uma estimativa honesta do porte (arquivos, o que muda de interface,
+  o que os nossos testes de tabela compacta e o FE perderiam ou ganhariam). Sem proposta de desenho fechada: é
+  insumo para o planejador.
+- **S13b-D6: incorporada, baixa.** Recusar o programa cuja soma de entradas não cabe na fatia máxima da fila; entra
+  junto com o que sair de S13c, porque mexe no mesmo limite.
+- **O que derrubaria a hipótese:** o log mostrar `set` por segundo baixo e os spans de tabela pequenos durante o preto e
+  na cena; aí os 2 minutos e o FPS estão noutro lugar e a memória também.
