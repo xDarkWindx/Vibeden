@@ -25,7 +25,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `entregue`: `33d4fc5..abe8179`, relato S13.16; espera a revisão do diff e o Windows (Ocarina andando, FE) | S13.11, S13.15, S13.16; parada em S13.13 |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `entregue` (relato S13.16, conferência S13.17): na sonda, zero recusa por operação com `nullDescriptor` (eram 129); espera a revisão do diff e a rodada do Windows | S13.11, S13.15, S13.16, S13.17 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -1432,3 +1432,22 @@ formas novas com a seleção de view antiga:
   - a imagem.
 - FE abrindo, com o mesmo número de descritores amostrados.
 - O custo (S13.11) fica para medir no Ocarina andando, com a âncora refeita.
+
+### S13.17 Conferência do planejador sobre o relato S13.16 (2026-11-10; sobre `fcbaa44`)
+
+Leitura do relato, do `git diff --stat` de `33d4fc5..abe8179` e do diff de `pipeline_helper.h` (o ponto que a nuvem não
+compila); nenhum teste repetido (contagens do relato e do `validation-log.md` batem).
+
+- **Fiel a S13.11 e S13.15.** Cinco commits de um efeito cada, na ordem que impede um ponto do `git bisect` de aceitar as
+  formas novas com a seleção antiga; títulos dizem o efeito.
+- **`make_sampled` (lido):** passa à função pura os valores reais do registro (`desc.is_depth`, id nulo,
+  `Handle(desc.type)`, formato inteiro, `ViewAspectMask()`, `SupportsDepthComparison()`). Para descritor sem
+  profundidade o resultado é o de antes: registro vazio sem aviso, inteiro ou sem handle do tipo → nulo com aviso. O
+  aviso agora diz o motivo.
+- **Sonda:** nenhuma recusa por operação com a capacidade (eram 129); sem ela, as 129 voltam com a mensagem própria. Os
+  152 programas param no limite da tabela, que é artefato do dump sem cbuf: **quantos viram pipeline de verdade só o
+  Windows diz.**
+- **Para o revisor olhar primeiro:** (1) a função pura não recebe o tipo do descritor (lacuna local declarada: "tem
+  handle do tipo" responde por ele); (2) descritor sem profundidade continua aceitando view de profundidade ou stencil,
+  como antes; (3) `vk_texture_cache.cpp`, `vk_pipeline_cache.cpp` e `pipeline_helper.h` só passaram pela análise de
+  sintaxe.
