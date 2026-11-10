@@ -67,6 +67,14 @@ MUTATIONS = {
     'support-array-without-null': ('type == TextureType::ColorArray2D) {\n        needs_null = true;', 'type == TextureType::ColorArray2D) {\n        needs_null = false;'),
     'support-dref-depth-unchecked': ('} else if (dref && is_depth && type', '} else if (dref && type'),
     'support-sample-depth-accepted': ('if (sample && !is_depth && (type == TextureType::Color2D', 'if (sample && (type == TextureType::Color2D'),
+    # S13c: the program of a record index built from the IR (docs/native-shader-gaps.md S13.28).
+    'index-build-sub-as-add': ('case IR::Opcode::ISub32: return binary(Op::Sub);', 'case IR::Opcode::ISub32: return binary(Op::Add);'),
+    'index-build-cbuf-extra-dropped': ('code.push_back(offset.U32() + extra);', 'code.push_back(offset.U32());'),
+    'index-build-budget-ignored': ('if (++nodes > MAX_INDEX_PROGRAM_NODES) return false;', '++nodes;'),
+    'index-build-accepts-anything': ('    default:\n        return false;\n    }\n}\n\nclass Tracker {', '    default:\n        return immediate(0);\n    }\n}\n\nclass Tracker {'),
+    'index-build-computed-bank-accepted': ('        const auto index = Constant(source->Arg(0));', '        const std::optional<u32> index = Constant(source->Arg(0)).value_or(0U);'),
+    'index-build-select-arms-swapped': ('case IR::Opcode::SelectU1: return build(0) && build(1) && build(2) && emit(Op::Select);', 'case IR::Opcode::SelectU1: return build(0) && build(2) && build(1) && emit(Op::Select);'),
+    'index-build-bitfield-order': ('case IR::Opcode::BitFieldUExtract: return build(0) && build(1) && build(2) && emit(Op::BitFieldU);', 'case IR::Opcode::BitFieldUExtract: return build(0) && build(2) && build(1) && emit(Op::BitFieldU);'),
     # Forms of merged choices and the counts.
     'select-merge-forms-dropped': ('                    result->forms |= b->forms;', '                    (void)b;'),
     'phi-merge-forms-dropped': ('                if (result) for (const auto& input : inputs) result->forms |= input.forms;', '                (void)0;'),

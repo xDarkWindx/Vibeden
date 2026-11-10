@@ -8,6 +8,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <span>
@@ -40,6 +42,7 @@
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/ir_opt/buffer_texture.h"
+#include "shader_recompiler/index_program.h"
 #include "shader_recompiler/ir_opt/conditional_phi.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 
@@ -8939,6 +8942,202 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
         ++cases;
     }
     REQUIRE(cases == 160);
+}
+
+// ---- S13c (docs/native-shader-gaps.md S13.28): the program of a record index, in three ways.
+
+namespace {
+using IndexWords = std::array<u32, 3>;
+// One expression over three constant buffer words, built once with constant buffer reads and once with immediates (for the
+// translator's constant folder), and its value in plain C++ (the oracle). `undefined` is nullopt.
+struct IndexExpression {
+    const char* name;
+    std::function<IR::U32(IR::IREmitter&, const std::function<IR::U32(u32)>&)> build;
+    std::function<std::optional<u32>(const IndexWords&)> oracle;
+    bool folds; ///< The folder evaluates it when every operand is an immediate (shifts and min/max it does not)
+    /// The operands for which the folder's own arithmetic is defined: its unsigned bit field shifts by the count, which
+    /// is undefined in C++ for a field of 32 bits and for one that starts at bit 32 (the program defines them).
+    std::function<bool(const IndexWords&)> folder_defined{[](const IndexWords&) { return true; }};
+};
+constexpr u32 kIndexBank = 3, kIndexBase = 0x40;
+
+std::vector<IndexExpression> IndexExpressions() {
+    using Leaf = const std::function<IR::U32(u32)>&;
+    std::vector<IndexExpression> list;
+    list.push_back({"mask then add", [](IR::IREmitter& ir, Leaf w) {
+        return ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(0xfffffU)), w(1));
+    }, [](const IndexWords& w) -> std::optional<u32> { return (w[0] & 0xfffffU) + w[1]; }, true});
+    list.push_back({"select between a product and a sum", [](IR::IREmitter& ir, Leaf w) {
+        return IR::U32{ir.Select(ir.INotEqual(ir.BitwiseAnd(w(0), ir.Imm32(0xc0000000U)), ir.Imm32(0x80000000U)),
+                                 ir.IMul(w(1), ir.Imm32(3U)), ir.IAdd(w(2), ir.Imm32(7U)))};
+    }, [](const IndexWords& w) -> std::optional<u32> { return (w[0] & 0xc0000000U) != 0x80000000U ? w[1] * 3U : w[2] + 7U; }, true});
+    list.push_back({"unsigned bit field", [](IR::IREmitter& ir, Leaf w) {
+        return ir.BitFieldExtract(w(0), w(1), w(2), false);
+    }, [](const IndexWords& w) -> std::optional<u32> {
+        if (u64{w[1]} + u64{w[2]} > 32) return std::nullopt;
+        // Written with 64-bit arithmetic so that a field of 32 bits, or one that starts at bit 32, is defined.
+        return static_cast<u32>(((u64{w[0]} >> w[1]) & ((u64{1} << w[2]) - 1U)));
+    }, true, [](const IndexWords& w) { return w[1] != 32 && w[2] != 32; }});
+    list.push_back({"signed bit field", [](IR::IREmitter& ir, Leaf w) {
+        return ir.BitFieldExtract(w(0), w(1), w(2), true);
+    }, [](const IndexWords& w) -> std::optional<u32> {
+        const u64 back = u64{w[1]} + u64{w[2]};
+        if (back > 32 || back == 0 || w[2] == 0) return std::nullopt;
+        return static_cast<u32>((static_cast<s32>(w[0] << (32 - back))) >> (32 - w[2]));
+    }, true});
+    list.push_back({"left shift then or", [](IR::IREmitter& ir, Leaf w) {
+        return ir.BitwiseOr(ir.ShiftLeftLogical(w(0), w(1)), w(2));
+    }, [](const IndexWords& w) -> std::optional<u32> { if (w[1] >= 32) return std::nullopt; return (w[0] << w[1]) | w[2]; }, false});
+    list.push_back({"right shift", [](IR::IREmitter& ir, Leaf w) {
+        return ir.ShiftRightLogical(w(0), w(1));
+    }, [](const IndexWords& w) -> std::optional<u32> { if (w[1] >= 32) return std::nullopt; return w[0] >> w[1]; }, false});
+    list.push_back({"arithmetic shift", [](IR::IREmitter& ir, Leaf w) {
+        return ir.ShiftRightArithmetic(w(0), w(1));
+    }, [](const IndexWords& w) -> std::optional<u32> { if (w[1] >= 32) return std::nullopt; return static_cast<u32>(static_cast<s32>(w[0]) >> w[1]); }, false});
+    list.push_back({"signed comparison picks a word", [](IR::IREmitter& ir, Leaf w) {
+        return IR::U32{ir.Select(ir.ILessThan(w(0), w(1), true), w(2), ir.Imm32(0U))};
+    }, [](const IndexWords& w) -> std::optional<u32> { return static_cast<s32>(w[0]) < static_cast<s32>(w[1]) ? w[2] : 0U; }, true});
+    list.push_back({"unsigned minimum and negation", [](IR::IREmitter& ir, Leaf w) {
+        return ir.IAdd(ir.UMin(w(0), w(1)), ir.BitwiseNot(ir.INeg(w(2))));
+    }, [](const IndexWords& w) -> std::optional<u32> { return (std::min)(w[0], w[1]) + ~(0U - w[2]); }, false});
+    list.push_back({"difference by the order of two words", [](IR::IREmitter& ir, Leaf w) {
+        return IR::U32{ir.Select(ir.ILessThan(w(0), w(1), false), ir.ISub(w(1), w(0)), ir.ISub(w(0), w(1)))};
+    }, [](const IndexWords& w) -> std::optional<u32> { return w[0] < w[1] ? w[1] - w[0] : w[0] - w[1]; }, true});
+    list.push_back({"logic over comparisons", [](IR::IREmitter& ir, Leaf w) {
+        const auto c = ir.LogicalOr(ir.LogicalNot(ir.ILessThanEqual(w(0), w(1), true)), ir.LogicalXor(ir.IEqual(w(1), w(2)), ir.LogicalAnd(ir.ILessThan(w(2), w(0), false), ir.IGreaterThanEqual(w(0), w(1), true))));
+        return IR::U32{ir.Select(c, ir.SMax(w(0), w(1)), ir.UMax(w(1), w(2)))};
+    }, [](const IndexWords& w) -> std::optional<u32> {
+        const bool c = !(static_cast<s32>(w[0]) <= static_cast<s32>(w[1])) ||
+                       ((w[1] == w[2]) != (w[2] < w[0] && static_cast<s32>(w[0]) >= static_cast<s32>(w[1])));
+        return c ? static_cast<u32>((std::max)(static_cast<s32>(w[0]), static_cast<s32>(w[1]))) : (std::max)(w[1], w[2]);
+    }, true});
+    list.push_back({"the second word of a 64-bit constant buffer read", [](IR::IREmitter& ir, Leaf) {
+        return IR::U32{ir.CompositeExtract(ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase), 64, false), 1)};
+    }, [](const IndexWords& w) -> std::optional<u32> { return w[1]; }, false});
+    list.push_back({"the second word of a 64-bit read at a computed offset", [](IR::IREmitter& ir, Leaf w) {
+        return IR::U32{ir.CompositeExtract(ir.GetCbuf(ir.Imm32(kIndexBank), ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(0U)), ir.Imm32(kIndexBase)), 64, false), 1)};
+    }, [](const IndexWords& w) -> std::optional<u32> { return w[0] & 0U ? 0U : w[1]; }, false});
+    list.push_back({"a word read at a computed offset", [](IR::IREmitter& ir, Leaf w) {
+        return ir.GetCbuf(ir.Imm32(kIndexBank), ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(8U)), ir.Imm32(kIndexBase)));
+    }, [](const IndexWords& w) -> std::optional<u32> { return w[(w[0] & 8U) / 4U]; }, false});
+    return list;
+}
+
+// The folder's value of the expression with every word an immediate: the value, nothing when it is not folded, and
+// `threw` when the folder rejects the operands as undefined.
+struct Folded { std::optional<u32> value; bool threw{}; };
+Folded FoldIndexExpression(const IndexExpression& expression, const IndexWords& words) {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const auto result = expression.build(ir, [&](u32 i) { return ir.Imm32(words[i]); });
+    ir.SetReg(IR::Reg::R9, result);
+    IR::Program program;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    EmptyEnvironment env;
+    try {
+        Shader::Optimization::ConstantPropagationPass(env, program);
+    } catch (const Shader::LogicError&) {
+        return {{}, true};
+    }
+    const auto resolved = result.Resolve();
+    if (!resolved.IsImmediate()) return {};
+    return {resolved.U32(), false};
+}
+} // namespace
+
+TEST_CASE("An index program gives what the expression gives, three ways", "[native-shader][buffer-texture-index][buffer-texture-forms]") {
+    const std::array<u32, 8> edge{0U, 1U, 7U, 31U, 32U, 33U, 0x80000000U, 0xffffffffU};
+    u32 compared = 0, undefined = 0, folded = 0;
+    for (const auto& expression : IndexExpressions()) {
+        // The program, built from the IR over constant buffer reads.
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const auto value = expression.build(ir, [&](u32 i) { return ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase + 4 * i)); });
+        u32 budget = 64;
+        INFO(expression.name);
+        REQUIRE(Shader::Optimization::BufferTexture::UniformExpression(value, budget));
+        std::vector<u32> code;
+        u32 nodes = 0;
+        REQUIRE(Shader::Optimization::BufferTexture::BuildIndexProgram(value, code, nodes));
+        REQUIRE(nodes <= Shader::MAX_INDEX_PROGRAM_NODES);
+        for (const u32 a : edge) for (const u32 b : edge) for (const u32 c : {0U, 5U, 31U, 32U, 0xffffU}) {
+            const IndexWords words{a, b, c};
+            const auto expected = expression.oracle(words);
+            const auto actual = Shader::EvaluateIndexProgram(code, [&](u32 bank, u32 offset) -> u32 {
+                REQUIRE(bank == kIndexBank);
+                REQUIRE(offset >= kIndexBase);
+                REQUIRE(offset - kIndexBase < 12);
+                return words[(offset - kIndexBase) / 4];
+            });
+            CHECK(actual == expected);
+            ++compared;
+            undefined += !expected;
+            if (!expression.folds || !expression.folder_defined(words)) continue;
+            const auto fold = FoldIndexExpression(expression, words);
+            // The folder's own rejection is the undefined case; where it gives a value it is the same value.
+            if (fold.threw) {
+                CHECK_FALSE(expected.has_value());
+            } else if (fold.value) {
+                CHECK(fold.value == expected);
+                ++folded;
+            }
+        }
+    }
+    CHECK(compared > 1000);
+    CHECK(undefined > 0);
+    CHECK(folded > 500);
+}
+
+TEST_CASE("An index program refuses what is not made of constants and constant buffer words", "[native-shader][buffer-texture-index][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const auto word = [&](u32 i) { return ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase + 4 * i)); };
+    const auto build = [](IR::Value value) {
+        std::vector<u32> code;
+        u32 nodes = 0;
+        return BT::BuildIndexProgram(value, code, nodes); // false past MAX_INDEX_PROGRAM_NODES: the builder itself refuses
+    };
+    REQUIRE(build(ir.IAdd(word(0), word(1))));
+    // A register, a load from storage and a lane operation are not per-draw values.
+    CHECK_FALSE(build(ir.IAdd(word(0), ir.GetReg(IR::Reg::R1))));
+    const auto load = block.PrependNewInst(block.end(), IR::Opcode::LoadStorage32, {ir.Imm32(0U), ir.Imm32(16U)});
+    CHECK_FALSE(build(ir.IAdd(word(0), IR::U32{IR::Value{&*load}})));
+    CHECK_FALSE(build(ir.ShuffleIndex(word(0), ir.Imm32(0U), ir.Imm32(31U), ir.Imm32(0U))));
+    // A constant buffer index that is itself computed.
+    CHECK_FALSE(build(ir.GetCbuf(word(2), ir.Imm32(0U))));
+    // 64 nodes fit and a chain that needs more is a table (S13.28): a sum of 22 words has 22 reads and 21 adds = 43 nodes,
+    // of 33 words 65.
+    const auto chain = [&](u32 words) {
+        IR::U32 sum = word(0);
+        for (u32 i = 1; i < words; ++i) sum = ir.IAdd(sum, ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase + 4 * (i % 3))));
+        return sum;
+    };
+    CHECK(build(chain(22)));
+    CHECK(build(chain(32)));  // 32 reads + 31 adds = 63
+    CHECK_FALSE(build(chain(33))); // 65
+}
+
+TEST_CASE("An index program that is malformed or leaves no value evaluates to nothing", "[native-shader][buffer-texture-index]") {
+    using Shader::IndexOp;
+    const auto zero = [](u32, u32) -> u32 { return 0; };
+    const auto op = [](IndexOp o) { return static_cast<u32>(o); };
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{}, zero).has_value());                               // no value
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Add)}, zero).has_value());               // underflow
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 1, op(IndexOp::Immediate), 2}, zero).has_value()); // two left
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate)}, zero).has_value());         // missing operand
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 5, 9999U}, zero).has_value()); // unknown operation, with a value on the stack
+    std::vector<u32> overflow;
+    for (u32 i = 0; i < Shader::MAX_INDEX_PROGRAM_NODES + 1; ++i) {
+        overflow.push_back(op(IndexOp::Immediate));
+        overflow.push_back(i);
+    }
+    CHECK_FALSE(Shader::EvaluateIndexProgram(overflow, zero).has_value());                                         // overflow
+    CHECK(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 41, op(IndexOp::Immediate), 1, op(IndexOp::Add)}, zero) == 42U);
 }
 
 TEST_CASE("Buffer texture descriptors retain field and query identity", "[native-shader]") {

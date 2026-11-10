@@ -6,8 +6,10 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/index_program.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/shader_info.h"
 #include "shader_recompiler/ir_opt/control_flow_reachability.h"
@@ -299,6 +301,99 @@ inline bool UniformExpression(IR::Value value, u32& budget, u32 depth = 0) {
         for (size_t i = 0; i < inst->NumArgs(); ++i)
             if (!UniformExpression(inst->Arg(i), budget, depth + 1)) return false;
         return true;
+    default:
+        return false;
+    }
+}
+
+/// The index program (index_program.h) of an expression made of the operations UniformExpression accepts, or false when
+/// it is not one of them, when a constant buffer index is not a constant, or when it has more than
+/// MAX_INDEX_PROGRAM_NODES nodes (S13.28: the program has no shared subexpression, so a large expression is a table).
+/// `code` is appended to and is only meaningful on success. `nodes` counts what was emitted.
+inline bool BuildIndexProgram(IR::Value value, std::vector<u32>& code, u32& nodes, u32 depth = 0) {
+    using Op = IndexOp;
+    const auto emit = [&](Op op) {
+        if (++nodes > MAX_INDEX_PROGRAM_NODES) return false;
+        code.push_back(static_cast<u32>(op));
+        return true;
+    };
+    const auto immediate = [&](u32 word) {
+        if (!emit(Op::Immediate)) return false;
+        code.push_back(word);
+        return true;
+    };
+    value = value.Resolve();
+    if (value.IsImmediate()) {
+        switch (value.Type()) {
+        case IR::Type::U1: return immediate(value.U1() ? 1U : 0U);
+        case IR::Type::U32: return immediate(value.U32());
+        default: return false;
+        }
+    }
+    const auto* inst = value.TryInstRecursive();
+    if (!inst || depth > MAX_INDEX_PROGRAM_NODES) return false;
+    const auto build = [&](size_t arg) { return BuildIndexProgram(inst->Arg(arg), code, nodes, depth + 1); };
+    const auto unary = [&](Op op) { return build(0) && emit(op); };
+    const auto binary = [&](Op op) { return build(0) && build(1) && emit(op); };
+    // A constant buffer word, at `extra` bytes past the offset.
+    const auto cbuf_word = [&](const IR::Inst* source, u32 extra) {
+        const auto index = Constant(source->Arg(0));
+        if (!index) return false;
+        const IR::Value offset = source->Arg(1).Resolve();
+        if (offset.IsImmediate()) {
+            if (offset.Type() != IR::Type::U32 || !emit(Op::Cbuf)) return false;
+            code.push_back(*index);
+            code.push_back(offset.U32() + extra);
+            return true;
+        }
+        if (!BuildIndexProgram(offset, code, nodes, depth + 1)) return false;
+        if (extra && !(immediate(extra) && emit(Op::Add))) return false;
+        if (!emit(Op::CbufDynamic)) return false;
+        code.push_back(*index);
+        return true;
+    };
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::GetCbufU32:
+        return cbuf_word(inst, 0);
+    case IR::Opcode::CompositeExtractU32x2: {
+        const auto element = Constant(inst->Arg(1));
+        const auto* source = inst->Arg(0).Resolve().TryInstRecursive();
+        if (!element || !source || source->GetOpcode() != IR::Opcode::GetCbufU32x2) return false;
+        return cbuf_word(source, *element * 4);
+    }
+    case IR::Opcode::IAdd32: return binary(Op::Add);
+    case IR::Opcode::ISub32: return binary(Op::Sub);
+    case IR::Opcode::IMul32: return binary(Op::Mul);
+    case IR::Opcode::INeg32: return unary(Op::Neg);
+    case IR::Opcode::BitwiseAnd32: return binary(Op::And);
+    case IR::Opcode::BitwiseOr32: return binary(Op::Or);
+    case IR::Opcode::BitwiseXor32: return binary(Op::Xor);
+    case IR::Opcode::BitwiseNot32: return unary(Op::Not);
+    case IR::Opcode::ShiftLeftLogical32: return binary(Op::Shl);
+    case IR::Opcode::ShiftRightLogical32: return binary(Op::Shr);
+    case IR::Opcode::ShiftRightArithmetic32: return binary(Op::Sar);
+    case IR::Opcode::BitFieldUExtract: return build(0) && build(1) && build(2) && emit(Op::BitFieldU);
+    case IR::Opcode::BitFieldSExtract: return build(0) && build(1) && build(2) && emit(Op::BitFieldS);
+    case IR::Opcode::UMin32: return binary(Op::UMin);
+    case IR::Opcode::UMax32: return binary(Op::UMax);
+    case IR::Opcode::SMin32: return binary(Op::SMin);
+    case IR::Opcode::SMax32: return binary(Op::SMax);
+    case IR::Opcode::SelectU32:
+    case IR::Opcode::SelectU1: return build(0) && build(1) && build(2) && emit(Op::Select);
+    case IR::Opcode::IEqual: return binary(Op::Eq);
+    case IR::Opcode::INotEqual: return binary(Op::Ne);
+    case IR::Opcode::ULessThan: return binary(Op::ULt);
+    case IR::Opcode::ULessThanEqual: return binary(Op::ULe);
+    case IR::Opcode::UGreaterThan: return binary(Op::UGt);
+    case IR::Opcode::UGreaterThanEqual: return binary(Op::UGe);
+    case IR::Opcode::SLessThan: return binary(Op::SLt);
+    case IR::Opcode::SLessThanEqual: return binary(Op::SLe);
+    case IR::Opcode::SGreaterThan: return binary(Op::SGt);
+    case IR::Opcode::SGreaterThanEqual: return binary(Op::SGe);
+    case IR::Opcode::LogicalAnd: return binary(Op::LAnd);
+    case IR::Opcode::LogicalOr: return binary(Op::LOr);
+    case IR::Opcode::LogicalXor: return binary(Op::LXor);
+    case IR::Opcode::LogicalNot: return unary(Op::LNot);
     default:
         return false;
     }
