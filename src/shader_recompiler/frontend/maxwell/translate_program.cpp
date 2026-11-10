@@ -125,7 +125,15 @@ void AddNVNStorageBuffers(IR::Program& program) {
         const auto it{std::ranges::find_if(descs, [=](const StorageBufferDescriptor& desc) {
             return desc.cbuf_index == driver_cbuf && desc.cbuf_offset == offset;
         })};
+        // A descriptor written through here is written by a store that stayed global: no extent (inventory 7.9.26).
+        const auto write_proof{program.info.stores_global_memory ? StorageWriteProof::GlobalWriteLeft
+                                                                 : StorageWriteProof::NotWritten};
         if (it != descs.end()) {
+            if (program.info.stores_global_memory) {
+                it->write_extent = StorageWriteExtent{};
+                it->write_proof = write_proof;
+                it->write_proof_detail = 0;
+            }
             it->is_written |= program.info.stores_global_memory;
             continue;
         }
@@ -134,6 +142,9 @@ void AddNVNStorageBuffers(IR::Program& program) {
             .cbuf_offset = offset,
             .count = 1,
             .is_written = program.info.stores_global_memory,
+            .write_extent = {},
+            .write_proof = write_proof,
+            .write_proof_detail = 0,
         });
     }
 }
