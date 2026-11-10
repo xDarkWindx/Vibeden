@@ -24,8 +24,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S9 | pacote do Ocarina (PR #87 do Fritchii), famílias 1 a 3 | `aprovado` | "Comparação, conversão e sombra"; registro S9, S9.1, S9.2 |
 | S10 | famílias da cena 3D do Ocarina | `aprovado`; S10-D do anchor `gather-half-order-swapped` com o planejador | S10 a S10.6 |
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
-| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `desenho fechado` em S13.2 para as três formas do handle (sem prompt enviado); passos 1 e 2 em S13.1 (nenhum fork porta sem mudar a interface do cache); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
-| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `aberto`; **alta**; rascunho do codador depois do S13, com revisão antes de codar | S13.1, S13.2 |
+| S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `entregue`: as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
+| S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer (129 dos 152 programas param aqui depois do S13) | `em desenho`; **alta**; rascunho do codador em S13.4 (sem código), falta a rodada de revisão e o fechamento do planejador | S13.1, S13.2, S13.4 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -862,3 +862,102 @@ Decisões, pela prioridade de `AGENTS.md` 1 (o que faz o jogo desenhar):
   passam a existir; os outros 129 só trocam de mensagem). O ganho de imagem vem com o S13b.
 - **Pare se (item 1):** uma forma pedir mudar `texture_pass.cpp` além da contagem, o passe de storage ou
   `compact_texture_table.h`; ou a prova de uniformidade da B pedir análise de fluxo além da varredura da expressão.
+
+### S13.3 Relato: as três formas do handle no `Tracker` (codador, 2026-11-10; `86f066f..cc91280`)
+
+Item 1 de S13.2, como localizado. Mudanças em `ir_opt/buffer_texture.h` (o `Tracker` e `Track`) e, em `texture_pass.cpp`, só a contagem (a mensagem
+de "Unresolved ..." e uma linha de log por programa). Não toquei o passe de storage, o `BufferTextureSource` nem `compact_texture_table.h`.
+
+- **A, campo no deslocamento maior ou igual ao passo (exata).** `Track` foi dividido em `ParseLoad` (o load e o endereço), `ResolveRelative` e `MakeAddress`. Com `offset >=
+  stride` o endereço guarda `index_bias = offset / stride` e `offset % stride`; `Tracker::Find` e `FindForUse` emitem uma vez `IAdd32(index, bias)` na frente do handle, de modo que o
+  consumidor continua lendo um índice só (`source->index`). Deslocamento sem alinhamento de palavra, mais de 0xffff registros à frente ou campo que não cabe: recusa como antes. O limite que
+  S13.2 mandou dizer no comentário está em `MakeAddress`: o índice `+ n` só aponta depois do último elemento se o próprio programa lê fora da tabela. A identidade de um registro passou a ser
+  (`base_index`, `index_bias`): `SameArray`, `SameRecord` (as exclusões) e o `FindForUse` comparam os dois.
+- **B, `Select(VoteAny(true), x, _)` e o `ShuffleIndex` da primeira lane (exata com prova).** O primeiro é exato (a lane que executa está ativa; a reserva nunca roda). O segundo só é atravessado
+  quando a lane é `FindUMsb32(b & -b)` com `b = SubgroupBallot(true)`, o grampo é 31 e a máscara 0, **e** o endereço do load depende só de constantes, palavras de cbuf e aritmética (varredura
+  `UniformExpression`, 1024 nós, sem Phi, load, registrador ou operação de lane). Sem a prova, o handle fica recusado como antes e `refused_non_uniform` conta. `Multiply` aceita `x << k` (2 a 16) como produto.
+- **B2, seleção entre dois endereços (exata).** `FindSelectedAddress`: o endereço relativo é `Select(c, p, q)`; cada braço é um produto ou uma constante (índice `constante / passo`, campo `constante % passo`);
+  mesmo passo, mesmo campo; o índice vira `Select(c, ip, iq)` (com o `IAdd` do viés de cada braço, se houver). Passos diferentes, campos diferentes, constante desalinhada ou além de 0xffff registros: recusa.
+- **Nada em silêncio.** Cada endereço leva `forms` (bits `FormNextRecord`, `FormShiftProduct`, `FormAddressSelect`, `FormUniformWrapper`); o `Tracker` conta por uso e `texture_pass.cpp` escreve
+  `[BufferTexture] program accepted|refused: handle uses resolved through next-record N, uniform-wrapper N, shift-product N, address-select N; uniform wrappers refused for lack of a proof N` quando alguma agiu,
+  e a mensagem `Unresolved buffer-backed texture expression` traz os mesmos números. Merge de `Select` e de `Phi` junta os bits dos dois lados.
+- **Medido (eu, uma rodada).** `ir_suite.sh '[buffer-texture-forms]'`: 10 casos / 421 asserções; com os demais casos de handle de tabela e de textura
+  (`Buffer-backed*`, `Buffer texture*`, `Texture Phi*`, `A repeated*`, `Texture handle tracking*`, mais os novos): 15 casos / 859, tudo passou. Oito casos novos (um por forma, por metade do invólucro, um pelo `TexturePass` e dois de mescla) e dois
+  existentes parametrizados com o viés (`Texture Phi specialization` e `Heterogeneous buffer texture records`, este com a marca de outro registro).
+  `buffer_texture_mutants.py` (novo; compila o `TexturePass` contra a cópia do cabeçalho): **36 de 36 derrubadas por asserção, controle 0 de 10**. Na construção, **quatro sobreviveram e a causa
+  foi o teste, não a regra**: `vote-any-of-anything` (o caso do `VoteAny` de predicado usava o predicado puro), `shuffle-wrapper-flag-dropped` e `vote-wrapper-flag-dropped` (o invólucro de fora sempre punha a
+  marca; entrou um caso com cada metade sozinha) e `select-constant-misaligned` (o outro braço já recusava por campo diferente; os dois braços passaram a ter o mesmo campo desalinhado). Nenhuma mutação foi afrouxada.
+  `msvc-check 86f066f`: 3 verificados, 0 achados.
+- **Efeito na amostra (sonda `native-texture-handle-probe`, 1 rodada).** 868 programas do dump, 716 passam como antes; os 152 que lançavam `Unresolved ...` **deixam de lançar** (0 handles sem resolver); 129 passam a parar em
+  `Buffer-backed texture operation or type` e 23 em `array bounds or descriptor limits` (esta é artefato do dump sem cbuf, como em S13.1). Formas que agiram: `next-record` 500 usos em 54 programas, `uniform-wrapper` 614 em 111,
+  `shift-product` 614 em 111, `address-select` 86 em 86, `uniform wrappers refused` 0. Tudo bate com S13.1: a prova de uniformidade passou em todos os usos da amostra.
+- **Casos que SIGSEGV na base e aqui:** `Native call and return preserve values through the actual shader frontend` (conferido na base `86f066f`, mesmo resultado: 7 asserções, 1 falha por SIGSEGV), e, com o mesmo fim em
+  `TranslateProgram` (`__cxa_guard_release@plt` sem resolver, o `Settings::values` que o `ir_suite` não liga), `Native reconvergence register names...` e `Native computed jumps...`; os dois últimos não repeti na base.
+  São o limite conhecido do `ir_suite` (`handoff-coder.md` 8), não da mudança.
+- **Não compilou na nuvem:** nenhum arquivo da lista (`texture_pass.cpp` e `buffer_texture.h` compilam no `ir_suite`). **Só o Windows confirma:** a linha `[BufferTexture] ...` num log real, a contagem das duas
+  mensagens no Ocarina (`Unresolved` esperado em zero), o limite da tabela (`size / stride`, o dump não tem cbufs) e, quando S13b entrar, a imagem. Âncora do Ocarina: não muda até S13b, pois os draws de 129 programas ainda não existem.
+- **Lacunas locais decididas:** os bits de forma ficam no `BufferTextureAddress` (campo `forms`) e as contas no `Tracker`; o log é `LOG_INFO(Shader, ...)` por programa, só quando alguma forma agiu; o teste de B usa o IR montado
+  à mão (a forma do dump está na sonda).
+
+### S13.4 Rascunho de desenho: S13b, profundidade e `ColorArray2D` no caminho de textura em buffer (codador, 2026-11-10; sobre `86f066f`)
+
+Rascunho do codador pedido em S13.2 (item 2), sem código. **Fase:** `em desenho` (rascunho escrito; falta a rodada de revisão e o fechamento do planejador). Graus: *verificado* = lido no código
+ou medido pela sonda; *hipótese* = o que o Windows ou um teste ainda não mostrou.
+
+**Problema (verificado).** Depois da S13 (S13.3), os 129 programas do dump que ainda não existem têm o handle resolvido e param em
+`MakeInst` (`texture_pass.cpp`): o caminho em buffer só aceita `ImageSampleImplicitLod`/`ImageSampleExplicitLod` de `Color2D` ou `ColorCube` sem
+profundidade, mais a largura de `ImageQueryDimensions`. Os usos recusados (sonda, 1 rodada; programas se sobrepõem):
+
+| Uso | Usos | Programas |
+| --- | --- | --- |
+| `BindlessImageSampleDrefImplicitLod`, `Color2D` com profundidade | 500 | 54 |
+| `BindlessImageSampleImplicitLod`, `ColorArray2D` | 378 | 63 |
+| `BindlessImageSampleExplicitLod`, `ColorArray2D` | 150 | 25 |
+
+Nenhum outro tipo ou operação aparece na amostra (gather, fetch, gradiente, `ColorArrayCube` ou 1D/3D em tabela: zero usos).
+
+**O que cada uso pede do cache de texturas (verificado por leitura).**
+1. **Tipo da view.** `make_sampled` (`pipeline_helper.h`) já pega `image_view.Handle(desc.type)` do descritor, não do uso, e o `ImageView` de uma TIC 2D cria
+   as duas views, `Color2D` (uma camada) e `ColorArray2D` (`vk_texture_cache.cpp`, construtor, `case` de `ImageViewType::e2D`). Logo uma tabela de TICs 2D serve a um
+   descritor `ColorArray2D` **sem mudar o cache**. Se a TIC for de outro tipo (cubo, 3D), `Handle` devolve nulo e o caminho já existente (`vk_image_view == VK_NULL_HANDLE`)
+   põe a view nula tipada, com no máximo 16 avisos.
+2. **Profundidade.** `Sampler::HandleFor(image_view, desc.is_depth)` recebe o `is_depth` mas `MakeKey` não o usa: a comparação vem do TSC do registro. A view de uma
+   TIC de profundidade é `Handle(Color2D)` do `ImageView` de formato depth. O que muda é o **vazio**: a view nula de recurso (`NullImageViewParams`) é
+   `A8B8G8R8` colorida, e amostrá-la com um sampler de comparação é inválido no Vulkan *(hipótese: não conferi a regra no spec nem com a validação)*. O mesmo risco já existe para
+   arrays de cbuf com profundidade; na tabela em buffer ele aparece em registros excluídos ou de outro tipo.
+3. **Camada.** É coordenada do `ImageSample*` (componente a mais), não do descritor: nada no cache.
+
+**O que muda no tradutor (hipótese de mecanismo, verificado o ponto de partida).**
+- `MakeInst`: aceitar `ImageSampleDref{Implicit,Explicit}Lod` com `is_depth` e os tipos `ColorArray2D` (e `Color2D` com profundidade), mantendo a recusa para o
+  resto; a consulta de dimensões continua só de largura. A regra é por **conjunto de pares (operação, tipo, profundidade)** declarado numa tabela, não um `if` por jogo.
+- `Add(TextureDescriptor)` já separa descritores por `type` e `is_depth` (compara os dois e o `buffer_source` sem as exclusões): uma mesma tabela passa a gerar
+  um descritor por (tipo, profundidade) usado. Efeito colateral a medir: cada descritor ocupa `count` entradas no limite de imagens amostradas (`Buffer-backed
+  texture aggregate descriptor limits`, no fim de `TexturePass`), e `buffer_handles(desc)` decodifica a tabela **por descritor** (`BufferTextureHandles` é chaveado por `&desc`), então o custo por draw
+  sobe em proporção ao número de (tipo, profundidade) distintos por tabela.
+- Exclusões: o mecanismo de tag de `Tracker::Exclusions` já separa registros por tipo quando o programa tem o desvio por tag; sem o desvio, o registro de outro tipo vira view nula tipada.
+
+**O que não muda.** O `BufferTextureSource` (`offset`, `stride`, `size`, `width_query`, `exclusions`), a tabela compacta (`compact_texture_table.h`) e a decodificação dos pares (TIC, TSC).
+Se o desenho se mantiver assim, **nenhum arquivo do cache muda**: só `texture_pass.cpp` (a tabela de pares aceitos) e, no caso da profundidade, o tratamento do vazio.
+
+**Quais jogos passam pelo caminho.** O FE usa a tabela compacta e tabelas em buffer (arrays de cbuf com 16 ou mais elementos e as de luz): ele é o jogo onde o custo se mede, e **não ganha descritor
+novo** enquanto não usar profundidade nem array em tabela em buffer *(hipótese: conferir nos programas do FE com a sonda e um dump)*. O Ocarina é onde o ganho está: 129 programas de 868.
+
+**Alternativa dos forks: programas de handle avaliados por draw (S13.1).** `Info::handle_programs` (`shader_info.h`), `EvaluateHandleProgram` e `video_core/shader_handle_program.h` calculam
+**um handle por uso e por draw**, lendo cbuf e storage na CPU, sem tabela, sem exclusões e sem a restrição de operação: resolvem qualquer expressão que o bytecode cubra, inclusive as
+três formas da S13, e a profundidade e o array vêm de graça (o handle é um par TIC/TSC comum). O que custa: (a) porte do gerador (`BuildHandleProgram` e `BuildHandleNode`, no `texture_pass.cpp` do fork) e do interpretador (`EvaluateHandleProgram`), com a interface com o cache
+mudada (`handle_program` em cada descritor e em `Info`), fora do que um pedido localizado autoriza; (b) **um interpretador e uma leitura de storage por uso por draw**, em vez de uma decodificação por tabela que fica
+em cache enquanto os bytes não mudam, o que pesa onde a cena tem milhares de draws por quadro (Ocarina andando: ~2,8 mil por quadro, `ocarina-plan.md` O0.21); (c) *(hipótese)* perde a verificação de que a tabela inteira
+está mapeada, que hoje o draw faz (`Buffer-backed texture array changed or is unmapped`). O que ganha a mais: expressões que a nossa varredura não reconhece (hoje, nenhuma na amostra). **Leitura:** a
+nossa via resolve todos os 129 programas da amostra com a mudança de `MakeInst` e sem custo novo por draw; a dos forks é mais geral e mais cara. Recomendo a nossa, e guardar a dos forks como destino
+se uma forma de handle aparecer que a varredura não cubra (hipótese: o dump de 868 programas é uma cena).
+
+**Testes e medidas propostos.** (1) Um caso por par aceito em `native_shader.cpp` (operação, tipo, profundidade) pelo `TexturePass`, mais os pares que continuam recusados
+(gather, fetch, gradiente, 3D, `ColorArrayCube`, `QueryDimensions` além da largura); mutação por asserção para cada um, controle 0. (2) A sonda
+`native-texture-handle-probe`: de 129 recusas por operação para o número que sobra, com a mensagem de quem sobra. (3) Windows: Ocarina andando (contagem das duas mensagens,
+`rejected (no pipeline ...)`, a imagem, `Buffer-backed texture entry ... sampling a null view` por quadro) e a **âncora do Ocarina medida de novo**, porque mais draws existem (`perf-ledger.md` 2);
+FE só para ver que abre e que o número de descritores amostrados não muda.
+
+**Perguntas para a revisão.**
+1. O vazio de profundidade (item 2): view nula colorida com sampler de comparação é aceitável para o primeiro corte, ou o desenho já pede uma view nula de profundidade?
+2. Um descritor por (tipo, profundidade): o limite agregado de imagens amostradas basta para as tabelas do Ocarina (contagens por tabela estão nos logs de Windows, não no dump)?
+3. Fica a via dos forks só como destino registrado, ou o planejador quer a estimativa de porte e de custo por draw feita agora?

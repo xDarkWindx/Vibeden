@@ -5,7 +5,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.31 (último código: `55
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. S13 parado no fim do passo 2: relato `native-shader-gaps.md` S13.1; a bola é do planejador (desenho das três mudanças do `Tracker` e decisão sobre S13b). Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
+- Próximo passo: nenhum item em curso. S13 entregue (relato `native-shader-gaps.md` S13.3) e rascunho do S13b escrito (S13.4, sem código); a bola é do planejador (revisão do rascunho). Alcance escrito provado entregue (`gpu-contract-inventory.md` 7.9.31).
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -34,6 +34,7 @@ Atualizado: 2026-11-10 · `dev` no commit do relato 7.9.31 (último código: `55
 - Para o revisor (revisão agrupada do lote): M4, relato `history/mechanical-lot-2026-11-10.md` M4.1.
 - Para o revisor (revisão agrupada do lote): M6, `62ce93b..90d5cbc`, relato `history/mechanical-lot-2026-11-10.md` M6.1.
 - Para o revisor (revisão agrupada do lote): M5, `af2932e..6793577`, relato `history/mechanical-lot-2026-11-10.md` M5.1.
+- Para o revisor: S13, `86f066f..cc91280`, relato `native-shader-gaps.md` S13.3 · e a revisão do rascunho do S13b (S13.4), antes de codar.
 - Para o revisor (revisão agrupada do lote): M7, `b951a00..ce99082`, relato `history/mechanical-lot-2026-11-10.md` M7.1.
 - Para o revisor: 7.9-B4, `ec5e32a..30e493f`, relato `gpu-contract-inventory.md` 7.9.25 (função pura e teste; a fiação dos dois `BindHost*` segue sem teste) · complemento entregue em `314a7d3..99d241c`, relato 7.9.28 · espera: parecer do delta.
 
