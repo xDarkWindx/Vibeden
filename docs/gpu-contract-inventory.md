@@ -1859,14 +1859,18 @@ report não sela".
   repetido, pulado, o mais recente). Progresso: os cinco cenários do desenho (report só na cauda e o fence real; `WaitPendingFences(true)`;
   dreno com anel cheio; WFI sem fence; cauda sem report com outro streamer pendente). GPU: o redutor contra a CPU em cada posição de report,
   e 300 reports num pacote além do orçamento.
-- `mutants.py`: **42 de 42 derrubadas por asserção** (eram 25), controle 0 de 24. As 17 novas: `report-offset-always-zero` (substitui a antiga
-  de endpoint), `sync-seals-every-tail`, `sync-seals-into-full-ring`, `report-open-not-sync-pending`, `report-open-not-flush-pending`,
-  `reset-erases-reports`, `reset-keeps-carry`, `reset-seals-twice-after-drain`, `report-does-not-end-the-slice`, `report-budget-ignored`,
-  `report-budget-not-drained`, `reset-not-drained`, `report-write-overlap-kept`, `report-write-skip-ignored`, `gpu-entry-not-written`,
-  `gpu-prefix-without-entry`, mais as duas do harness de progresso (`open-report-not-sync-pending`, `open-report-not-flush-pending`) e as
-  duas antigas dele reescritas para o novo predicado. As quatro que o desenho listava e que eu só
-  pude fazer cair por asserção depois de capturar a exceção no teste (o executor não conta exceção escapada) são `reset-erases-reports`,
-  `report-does-not-end-the-slice`, `report-budget-ignored` e `sync-seals-into-full-ring`.
+- `mutants.py`: **42 de 42 derrubadas por asserção** (eram 25), controle 0 de 24. 17 novas, mais uma reescrita (`old-report-endpoint` virou
+  `report-offset-always-zero`) e as duas do harness de progresso reescritas para o novo predicado (`sync-seals-open-tail`,
+  `open-tail-counts-as-pending-sync`). As novas:
+  - selo e predicados: `sync-seals-every-tail`, `sync-seals-into-full-ring`, `report-open-not-sync-pending`, `report-open-not-flush-pending`;
+  - `Reset`: `reset-erases-reports`, `reset-keeps-carry`, `reset-seals-twice-after-drain`, `reset-not-drained`;
+  - registro do report: `report-does-not-end-the-slice`, `report-budget-ignored`, `report-budget-not-drained`;
+  - escolha do `SyncWrites`: `report-write-overlap-kept`, `report-write-skip-ignored`;
+  - harness de progresso: `open-report-not-sync-pending`, `open-report-not-flush-pending` (o report aberto fora de cada predicado);
+  - redutor: `gpu-entry-not-written` (entrada não gravada com zero slices), `gpu-prefix-without-entry`.
+
+  Quatro só caem por asserção porque o teste captura a exceção que a mutação provoca (o executor não conta exceção escapada como
+  derrubada): `reset-erases-reports`, `report-does-not-end-the-slice`, `report-budget-ignored` e `sync-seals-into-full-ring`.
 - `query-publication-harness/fence.sh`: passa (9 × 6 casos / 21). Não rodei o `mutants.py` dele: não inclui `sample_segments.h` e
   tem o `flags-or-not-atomic` preexistente (7.5.33).
 - `msvc-check 2261a3f`: 6 arquivos, **5 verificados, 1 não verificado, 0 achados**. O não verificado é `vk_compute_pass.cpp` (faltam os
