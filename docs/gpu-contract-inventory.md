@@ -2121,6 +2121,66 @@ Ocarina: o `dev` sem as chaves, depois do conserto de O0.19. As chaves são o ex
 alcance; os braços com teto dizem que é); um programa quente do FE com escrita real além de 8 MiB (o teto do pai já estaria
 cortando dado, e o jogo roda certo com ele há semanas, o que é indício e não prova).
 
+#### 7.9.19 Rascunho: ligar largo, marcar e sincronizar pela janela (planejador, 2026-11-10; sobre `f937625`; classe contrato; espera revisão)
+
+Primeiro degrau da direção de 7.9.18, que não depende dos dois fatos que faltam. **Não muda nenhum padrão:** entra como dois
+valores de política, desligados, para um A/B numa rodada.
+
+- **Problema (verificado em `buffer_cache.h`, `BindHostGraphicsStorageBuffers` e `BindHostComputeStorageBuffers`):** o
+  tamanho de um binding nativo faz três papéis com um número só: (1) o que o shader pode endereçar
+  (`runtime.Bind*StorageBuffer(..., size, ...)`); (2) o que fica marcado como escrito pela GPU
+  (`MarkWrittenBuffer(..., size)`: bit de página, `gpu_modified_ranges`, fila de download); (3) o que é sincronizado a cada uso
+  (`SynchronizeBuffer(buffer, addr, size)`). O teto de 8 MiB de antes do 7.9 cortava os três e por isso o Vulkan descartava
+  as gravações do `bd700`; o 7.9.2 alargou os três e por isso o FE paga (2) em escritas seguradas e (3) em páginas subidas e
+  rearmadas por draw (7.9.14 a 7.9.16). O defeito do Ocarina era só do papel (1).
+- **Mecanismo:**
+  1. O binding nativo continua ligado até o alcance do 7.9.2 (papel 1 inalterado: nada volta a ser cortado, a linha
+     `native storage range clipped` continua valendo só para o limite do host).
+  2. Cada binding nativo ganha uma **janela**: os primeiros `W` bytes a partir do ponteiro, mais o prefixo de alinhamento,
+     nunca maior que o tamanho ligado. Hoje `W` = 8 MiB, o tamanho com que o pai (`c95aa82`) ligava e com que FE, Bananza e
+     Pokopia rodaram; é o lugar onde o alcance provado ou observado de 7.9.18 entra depois. A conta é uma função pura em
+     `buffer_cache/storage_buffer_size.h`, ao lado de `FitNativeStorageRange`.
+  3. Política `native_write_mark` (L4, `core/policy_registry.h`): `reach` (padrão; marca o tamanho ligado, como hoje) ou
+     `window` (`MarkWrittenBuffer` recebe só a janela).
+  4. Política `native_read_sync`: `reach` (padrão; sincroniza o tamanho ligado a cada uso, como hoje) ou `window`
+     (sincroniza a janela a cada uso; o resto do alcance ligado, no primeiro uso de cada quadro que o cobre, pelo
+     `frame_tick` do cache). Vale para o binding lido e para o escrito, que também é lido.
+  5. `Buffer::MarkUsage` continua com o tamanho ligado nos dois valores: a decisão de reordenar uploads
+     (`upload_reorder_flow.h`, `CanReorderUpload`) não muda.
+  6. Contadores sob `BackStats::Enabled()`, na linha `Native storage bindings`: bytes ligados contra bytes marcados, e
+     sincronizações do resto por quadro com os bytes que subiram. A linha `[Policy] effective` já diz o valor em uso.
+- **O que cada valor garante (é o que o A/B e o usuário julgam):**
+
+  | | `reach` | `window` |
+  | --- | --- | --- |
+  | `native_write_mark` | o de 7.9.2 | além da janela a gravação da GPU fica no buffer do host e os usos seguintes da GPU pelo mesmo buffer a veem; ela **não** chega à CPU do jogo, **não** segura escritas da CPU, uma página ali escrita pela CPU sobe inteira e apaga o que a GPU gravou nela, e um buffer despejado a perde. Antes do 7.9 essa gravação nem acontecia: nunca perde mais que o pai |
+  | `native_read_sync` | o de 7.9.2 | além da janela o shader lê o dado da CPU como estava no primeiro uso do quadro: até um quadro de atraso. Antes do 7.9 lia zero |
+
+  `native_write_mark=window` cabe na concessão de `AGENTS.md` 4 ("modo relaxado só para dado lido pela CPU do jogo"), com o
+  resíduo declarado da página compartilhada. **`native_read_sync=window` não cabe:** relaxa dado lido pelo shader. Só vira
+  padrão por decisão do usuário, depois do A/B; até lá é braço de medida.
+- **Dono, thread e lifetime:** não muda. A janela vai no `Binding`; o registro "resto já sincronizado neste quadro" fica no
+  `Buffer`, escrito e lido só pela thread dona do cache, sob o lock que os `BindHost*` já seguram.
+- **Não muda:** o ramo NVN; o tamanho ligado; `DeviceContiguousSize`; W1 e P0; o caminho de várias faixas
+  (`BindMultiRangeStorage`); as chaves de experimento da E1-C, que continuam até este A/B e saem depois dele.
+- **Testes:** casos `[storage-ranges]` para a função da janela (ponteiro desalinhado, alcance menor que a janela, leitura
+  com fim arredondado à página, 15,8 MiB alinhado: liga 15,8 e a janela dá 8); a decisão "quanto ligar, marcar, sincronizar
+  agora e sincronizar uma vez por quadro" como função pura usada pelos dois `BindHost*`, com casos para os quatro pares de
+  valores e para dois bindings no mesmo buffer com restos diferentes; registro das políticas em `policy-harness`. Mutações:
+  marcar o tamanho ligado com `window`; sincronizar o resto a cada uso; nunca sincronizar o resto; a janela passar do
+  ligado; `MarkUsage` encolher junto. Controle 0.
+- **Medidas e validação (Windows, um build):** FE na praça, `base`, uma partida por braço e depois duas alternadas no braço
+  que decidir: sem política; `EDEN_POLICY=native_write_mark=window`; as duas em `window`; contra `c95aa82`. Expectativa
+  (hipótese, dos braços com teto): ~17,8 e 18,4–19,1 FPS. Ocarina com as duas em `window`: vídeo de abertura e título
+  inteiros, zero `native storage range clipped`, cena 3D sem objeto faltando. Bananza e Pokopia abrindo com as duas.
+- **Depois do A/B:** `native_write_mark=window` vira padrão por commit mecânico se o FE voltar e o Ocarina ficar inteiro;
+  `native_read_sync=window` só com a decisão do usuário. Os valores `reach` ficam.
+- **O que derrubaria:** o vídeo do Ocarina cortado ou parado com `native_write_mark=window` (algum consumidor do `bd700`
+  dependeria da marca); FE com `window` longe dos braços com teto (ligar largo teria custo próprio além de marcar e
+  sincronizar).
+- **Pare se:** um binding nativo cair no caminho de várias faixas; a janela pedir estado fora do `Binding` e do `Buffer`;
+  ou aparecer leitura do registro do `Buffer` fora da thread dona do cache.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
