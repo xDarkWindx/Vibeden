@@ -5,7 +5,10 @@ Investigation tool (not a harness, asserts nothing) for `docs/native-shader-gaps
 for every bindless texture use whose handle `BufferTexture::Tracker::FindForUse` cannot resolve, the **shape** of the handle
 expression (opcodes only; cbuf banks and offsets, constants and shared nodes are shown), grouped by family. It also lists the
 operations the buffer-backed path refuses (`MakeInst`) once the handle does resolve. Since S13.2 it also prints how many handle uses each form of the Tracker acted on (next-record, uniform-wrapper,
-shift-product, address-select) and how many uniform wrappers were refused for lack of a proof.
+shift-product, address-select) and how many uniform wrappers were refused for lack of a proof. Since S13b (S13.11) the operations
+are listed per (operation, type, depth) pair with the verdict of the pass's own table (`BufferTexture::Support`): accepted, needs the
+null descriptor, refused. The capability is on unless `NULL_DESCRIPTOR=0`. Only programs the pass refused are inspected, so an
+accepted pair shows up only next to a refused one in the same program.
 
 `sh tools/native-texture-handle-probe/run.sh [dump dir]` (default: the S13 dump). `DEPTH=12` for deeper shapes, `FILTER=<hash>`
 for one program. The translator runs on the code of the `.ash` behind a zeroed 0x50-byte header, with every cbuf word reading 0

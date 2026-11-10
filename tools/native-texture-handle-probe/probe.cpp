@@ -88,6 +88,8 @@ int main(int argc, char** argv) {
         HostTranslateInfo host;
         host.support_int64 = host.support_float64 = host.support_float16 = true;
         host.support_buffer_texture_handles = true;
+        // S13.11: the forms that need the null descriptor are judged with it unless NULL_DESCRIPTOR=0.
+        host.support_null_descriptor = !std::getenv("NULL_DESCRIPTOR") || std::atoi(std::getenv("NULL_DESCRIPTOR")) != 0;
         host.min_ssbo_alignment = 16;
         ++total;
         try {
@@ -120,11 +122,13 @@ int main(int argc, char** argv) {
                         }
                         if (tracker.FindForUse(inst.Arg(0), block)) {
                             auto fl = inst.Flags<IR::TextureInstInfo>();
-                            bool okop = inst.GetOpcode() == IR::Opcode::BindlessImageSampleImplicitLod || inst.GetOpcode() == IR::Opcode::BindlessImageSampleExplicitLod;
                             bool query = inst.GetOpcode() == IR::Opcode::BindlessImageQueryDimensions;
-                            bool oktype = (fl.type == TextureType::Color2D || fl.type == TextureType::ColorCube) && !fl.is_depth.Value();
-                            if (!(query || (okop && oktype))) {
-                                std::string k = std::string(IR::NameOf(inst.GetOpcode())) + " type=" + std::to_string((int)fl.type.Value()) + (fl.is_depth.Value() ? " depth" : "") + (fl.has_lod_clamp.Value() ? " lodclamp" : "");
+                            if (!query) {
+                                // The verdict of the pass's own table (BufferTexture::Support), per pair.
+                                const auto support = Optimization::BufferTexture::Support(inst.GetOpcode(), fl.type, fl.is_depth.Value() != 0, host.support_null_descriptor);
+                                const char* verdict = support == Optimization::BufferTexture::SampleSupport::Accepted ? "accepted" :
+                                                      support == Optimization::BufferTexture::SampleSupport::NeedsNullDescriptor ? "needs the null descriptor" : "refused";
+                                std::string k = std::string(verdict) + ": " + std::string(IR::NameOf(inst.GetOpcode())) + " type=" + std::to_string((int)fl.type.Value()) + (fl.is_depth.Value() ? " depth" : "") + (fl.has_lod_clamp.Value() ? " lodclamp" : "");
                                 unsup[k]++; unsup_prog[k].insert(n);
                             }
                             continue;
@@ -150,7 +154,7 @@ int main(int argc, char** argv) {
     }
     std::printf("programs: %d\n", total);
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
-    std::printf("== operations the buffer-backed path refuses after the handle resolves (uses, programs)\n"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
+    std::printf("== sampling pairs of the programs the buffer-backed path refused, by verdict of the table (uses, programs; null descriptor %s)\n", std::getenv("NULL_DESCRIPTOR") && std::atoi(std::getenv("NULL_DESCRIPTOR")) == 0 ? "off" : "on"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
     std::printf("== forms that acted on the second look (uses, programs): next-record %d %d, uniform-wrapper %d %d, shift-product %d %d, address-select %d %d; wrappers refused without a proof %d %d\n",
                 form_uses[0], form_programs[0], form_uses[1], form_programs[1], form_uses[2], form_programs[2], form_uses[3], form_programs[3], form_uses[4], form_programs[4]);
     std::printf("== families (programs)\n"); for (auto& [k, v] : fam) std::printf("%5zu  %s\n", v.size(), k.c_str());
