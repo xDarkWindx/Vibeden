@@ -20,6 +20,6 @@ pass order there is picked up on the next run.
 
 Since S13c (S13.28) it also prints, for **every** program with a buffer-backed use (not only the refused ones), the decision TexturePass takes for each
 use: one record read for each draw (`UniformExpression` of the index and `BuildIndexProgram`) or a table; how many programs have all, some or no use
-as one record; the descriptors a program would have (distinct by type, depth and program, tables counted by type and depth); why a use is not one record
+as one record; the descriptors a program would have (since S13.33 by the identity `Descriptors::Add` uses: type, depth, root, field, stride, size query and index program; the size and count of a table are constant buffer words the dump lacks, so tables that differ only there count once, and the number is not a proof of a device limit); how many vertex programs have a buffer-backed use and a one-record use (what the refusal of a vertex join, S13c-B3, could reach; the dump does not say which vertex programs are joined); why a use is not one record
 (the first opcode that is not a constant or a constant buffer word, or "a program of more than 64 nodes"); the node count of the programs; and the stride
 of the uses that stay tables. The size of a table is a constant buffer word that the dump does not have, so the cap is not judged here.

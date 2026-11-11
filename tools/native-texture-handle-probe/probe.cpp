@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
     int total = 0;
     // S13c (S13.28): what each use of a buffer-backed handle becomes, by the same decision TexturePass takes.
     int uses_total = 0, uses_single = 0, programs_with_uses = 0, programs_all_single = 0, programs_some_single = 0, programs_no_single = 0;
-    int max_descriptors = 0;
+    int max_descriptors = 0, vertex_with_uses = 0, vertex_with_single = 0;
     std::map<std::string, int> not_single_reason, descriptors_histogram, nodes_histogram, table_strides;
     std::vector<std::filesystem::path> files;
     for (auto& e : std::filesystem::directory_iterator(argv[1])) {
@@ -191,7 +191,10 @@ int main(int argc, char** argv) {
             auto program = TranslateUpToTexture(ip3, bp3, env3, cfg3, host);
             Optimization::BufferTexture::Tracker tracker{program};
             int uses = 0, singles = 0;
-            std::set<std::tuple<int, int, std::vector<u32>>> descriptors;
+            // The identity Descriptors::Add gives a buffer-backed descriptor (texture_pass.cpp): type, depth, root (constant
+            // buffer and offset), field, stride, size query and index program. A table's size and count are constant buffer
+            // words the dump does not have, so two tables that differ only there count once (the one part left out).
+            std::set<std::tuple<int, int, u32, u32, u32, u32, int, std::vector<u32>>> descriptors;
             for (auto* block : program.blocks) for (auto& inst : block->Instructions()) {
                 switch (inst.GetOpcode()) {
                 case IR::Opcode::BindlessImageSampleImplicitLod: case IR::Opcode::BindlessImageSampleExplicitLod:
@@ -205,22 +208,24 @@ int main(int argc, char** argv) {
                 if (!source) continue;
                 ++uses;
                 const auto fl = inst.Flags<IR::TextureInstInfo>();
+                const int query = inst.GetOpcode() == IR::Opcode::BindlessImageQueryDimensions ? 1 : 0;
                 u32 budget = 4096, nodes = 0;
                 std::vector<u32> code_of_index;
                 if (Optimization::BufferTexture::UniformExpression(source->index, budget) &&
                     Optimization::BufferTexture::BuildIndexProgram(source->index, code_of_index, nodes)) {
                     ++singles;
                     ++nodes_histogram[std::to_string(nodes)];
-                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, code_of_index});
+                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, source->cbuf_index, source->cbuf_offset, source->offset, source->stride, query, code_of_index});
                 } else {
                     auto why = WhyNotUniform(source->index);
                     not_single_reason[why.empty() ? "a program of more than 64 nodes" : why]++;
                     ++table_strides[std::to_string(source->stride)];
-                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, std::vector<u32>{~0U}});
+                    descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, source->cbuf_index, source->cbuf_offset, source->offset, source->stride, query, std::vector<u32>{~0U}});
                 }
             }
             if (uses) {
                 ++programs_with_uses; uses_total += uses; uses_single += singles;
+                if (stage != Stage::Fragment) { ++vertex_with_uses; if (singles) ++vertex_with_single; }
                 (singles == uses ? programs_all_single : singles ? programs_some_single : programs_no_single)++;
                 max_descriptors = std::max<int>(max_descriptors, static_cast<int>(descriptors.size()));
                 ++descriptors_histogram[std::to_string(descriptors.size())];
@@ -234,7 +239,11 @@ int main(int argc, char** argv) {
                 form_uses[0], form_programs[0], form_uses[1], form_programs[1], form_uses[2], form_programs[2], form_uses[3], form_programs[3], form_uses[4], form_programs[4]);
     std::printf("== S13c decision per use (programs with a buffer-backed use %d, uses %d): one record %d, table %d\n", programs_with_uses, uses_total, uses_single, uses_total - uses_single);
     std::printf("== programs: every use one record %d, some %d, none %d; most descriptors in a program %d (the limit of the device is read by the pass)\n", programs_all_single, programs_some_single, programs_no_single, max_descriptors);
-    std::printf("== descriptors a program would have, by count (programs)\n"); for (auto& [k, v] : descriptors_histogram) std::printf("%5d  %s\n", v, k.c_str());
+    // S13.33, S13c-B3: joining two vertex programs refuses a one-record descriptor of the second that changes its number.
+    // The dump names programs by their own hash, so it does not say which vertex programs are joined; a vertex program
+    // with a one-record use is the most the refusal could reach.
+    std::printf("== vertex programs (_vs.ash) with a buffer-backed use %d, with a one-record use %d (what the refusal of a vertex join could reach)\n", vertex_with_uses, vertex_with_single);
+    std::printf("== descriptors a program would have, by count (programs; identity of Descriptors::Add but the size and count of a table)\n"); for (auto& [k, v] : descriptors_histogram) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== why a use is not one record (uses)\n"); for (auto& [k, v] : not_single_reason) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== nodes of the index program (uses)\n"); for (auto& [k, v] : nodes_histogram) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== stride of the uses that stay tables (uses; the size of the table is the cbuf word, which the dump does not have)\n"); for (auto& [k, v] : table_strides) std::printf("%5d  %s\n", v, k.c_str());
