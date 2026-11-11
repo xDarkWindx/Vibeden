@@ -18,6 +18,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `92
 ## 3. Aguardando validação
 
 - S13c (`1381605..9264b4a`): build (`buffer_texture_record.h` entrou no CMake do `video_core`); Ocarina andando ~30 s: FPS, trás por draw, spans, `Payload overflow`, memória, imagem menos as sombras, linha `Single records (S13c)`; FE na praça (`native-shader-gaps.md` S13.29).
+- 7.5-D2 passo 3 (`4c4180d..814d815`): build (a máscara em push constants e o redutor novo); Ocarina andando (reports por pacote, selos, `PrepareCounter`, quadro, imagem) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.49).
 - 7.5-D2 passo 2 (`2261a3f..3af9926` e correções `85b827e..d789fb1`): build (`renderer_vulkan/query_value_copy.h` entrou no CMake); Ocarina andando em três braços (antes, só o passo 1, os dois), com o contador de pacotes por região que cruza; `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE; FE na praça contra a âncora; imagem sem objeto sumindo ou piscando (`gpu-contract-inventory.md` 7.5.34 e 7.5.38).
 - 7.5-D2 passo 1 (`7a2499b..f976522`): build; Ocarina andando (drenos por segundo, `PrepareCounter`, FPS) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.33).
 - Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
@@ -28,6 +29,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `92
 
 ## 4. Passagens em aberto
 
+- Para o revisor: 7.5-D2 passo 3, `4c4180d..814d815`, relato `gpu-contract-inventory.md` 7.5.49 · espera: revisão do diff contra 7.5.47 (conferir: `Totals::Complete` e a regra de span contíguo, `ResetTail` nos quatro casos, a máscara só no `Packet` e capturada por valor, a linha `Sample segments`; o que o MSVC ainda não compilou).
 - Para o revisor: S13c, `1381605..9264b4a`, relato `native-shader-gaps.md` S13.29 · espera: revisão do diff contra S13.28 (conferir as lacunas 1 a 3 do relato: o resultado de um índice sem valor definido, a raiz não ligada e a exclusão fora do registro; os blocos fora dos bancos; o que o pipeline não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 2, correções de 7.5-B7 a B10, `85b827e..d789fb1`, relato `gpu-contract-inventory.md` 7.5.38 · espera: revisão do delta contra 7.5.37, 7.5.40 e 7.5.42 (conferir: o invariante "cauda com report implica lugar livre" e a lista de caminhos de selo; a barreira por cópia em `query_value_copy.h` e que o `SyncValues` real a usa; a terceira mutação de B7, só pelas já existentes; o que o adaptador não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
