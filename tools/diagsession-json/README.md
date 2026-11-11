@@ -13,7 +13,8 @@ python tools\diagsession-json\diagsession_json.py Report.diagsession
 ```
 
 It writes `Report.json` next to the input and prints one line with the process, the sample count and the state of the
-symbols. Send the JSON. The raw `.diagsession` also works in the cloud, but there every frame is `module+0xRVA`.
+symbols, followed by one `warning:` line for anything that makes the numbers less reliable (also in `meta.warnings`).
+Send the JSON. The script is one file with no imports beyond the standard library, so a copy outside the tree works. The raw `.diagsession` also works in the cloud, but there every frame is `module+0xRVA`.
 
 | Option | Effect |
 | --- | --- |
@@ -32,7 +33,9 @@ symbols. Send the JSON. The raw `.diagsession` also works in the cloud, but ther
 ## What is in the JSON
 
 - `meta`: process, duration, window, sampling interval, sample counts, state of the symbols, notes on how to read the
-  numbers, and `parse` (event counts, kernel event kinds that were skipped, corrupt buffers).
+  numbers, `warnings` (corrupt buffers, events the recorder lost, a missing sampling interval, a clock other than the
+  performance counter, samples without stack above 20%, an empty window) and `parse` (event counts, kernel event kinds
+  that were skipped).
 - `load_over_time`: the steady load in busy cores and **only** the stretches that deviate from it, each with the threads
   that explain the difference. The per-second series is not kept.
 - `threads`: per thread, name, CPU time, share of the process, share of one core, top self frames and its call tree
@@ -58,6 +61,12 @@ One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples
 - **Waiting.** Only sampled CPU is read: time blocked, sleeping or waiting on a lock is not in this data.
 - **Inlined functions**: charged to the function they were inlined into.
 - **Lines and source files**: not resolved.
+- **Code without a symbol of its own**: when the nearest symbol has a size and the address is past its end, the frame
+  stays `module+0xRVA` instead of taking that symbol's name. A PDB with public symbols only has no sizes, so there the
+  nearest symbol is used.
+- **Modules unloaded and process ids reused during the capture**: the image table and the process names are the final
+  state of the trace, not a timeline. Thread ids are followed in time (a tid is reused within seconds, also across
+  processes), so `threads` can list one tid twice.
 - Other tools of the profiler (memory, GPU, counters) and the `.counters` file: ignored.
 
 ## Checks
@@ -66,14 +75,16 @@ One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples
 python3 tools/diagsession-json/test_diagsession_json.py
 ```
 
-20 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
+32 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
 The dbghelp calls themselves only run on Windows: the test covers the decision around them (PDB lookup, GUID match,
-fallback) with a stand-in backend, not `SymLoadModuleExW`/`SymFromAddrW`.
+fallback) with a stand-in backend, not `SymLoadModuleExW`/`SymFromAddrW`. Their first real run is recorded in
+`docs/history/validation-log.md` (2026-11-11).
 
 ## Format notes
 
 The package is a zip; the `.etl` inside is a kernel trace in 64 KiB buffers. Events read: `PerfInfo/SampleProf` (hook
-`0x0f2e`), `StackWalk` (`0x1820`, joined to the sample by timestamp and thread, kernel half first), `Image` (`0x14xx`),
+`0x0f2e`), `StackWalk` (`0x1820`, joined to the sample by timestamp and thread; the kernel half and the user half are separate
+events in either order), `Image` (`0x14xx`),
 `Process` (`0x03xx`), `Thread` (`0x05xx`, version with the thread name), `ImageID/DbgID_RSDS` (PDB GUID, age and path),
 the trace header (CPU count, clock frequency) and the sampling interval (`0x0f49`). Everything else is skipped and counted
 in `meta.parse`. Layouts were checked against a capture from Visual Studio 18.11 on Windows 11 26100; a capture whose

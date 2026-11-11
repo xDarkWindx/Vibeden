@@ -22,15 +22,16 @@ def classic(guid, typ, payload):
     return pad(struct.pack('<HBBBBHIIq', 48+len(payload), 20, 0xc0, typ, 0, 2, 0, 0, 0) + uuid.UUID(guid).bytes_le + bytes(8) + payload)
 def w(s): return s.encode('utf-16-le') + b'\0\0'
 
-def ev_header():
-    p = bytearray(280); struct.pack_into('<I', p, 12, 8); struct.pack_into('<q', p, 256, FREQ)
+def ev_header(ptr=8, clock=1, lost=0, mhz=0, freq=FREQ):
+    p = bytearray(280); struct.pack_into('<I', p, 12, 8); struct.pack_into('<q', p, 256, freq)
+    struct.pack_into('<III', p, 44, ptr, lost, mhz); struct.pack_into('<I', p, 272, clock)
     return system(0x0000, 0, bytes(p))
 def ev_interval(): return system(0x0f49, 0, struct.pack('<III', 0, 10000, 10000))
-def ev_process(pid, name, cmd=''):
-    sid = bytes(16) + bytes([1, 1]) + bytes(6) + bytes(4)
+def ev_process(pid, name, cmd='', sid=None):
+    if sid is None: sid = b'\x01' + bytes(15) + bytes([1, 1]) + bytes(6) + bytes(4)
     return system(0x0303, 0, struct.pack('<QIIIiQI', 0, pid, 0, 0, 0, 0, 0) + sid + name.encode() + b'\0' + w(cmd))
-def ev_thread(pid, tid, name, start=0):
-    return system(0x0503, 0, struct.pack('<II7QI4B', pid, tid, 0, 0, 0, 0, 0, start, 0, 0, 0, 0, 0, 0) + w(name))
+def ev_thread(pid, tid, name, start=0, typ=3, ts=0):
+    return system(0x0500 | typ, ts, struct.pack('<II7QI4B', pid, tid, 0, 0, 0, 0, 0, start, 0, 0, 0, 0, 0, 0) + w(name))
 def ev_image(pid, base, size, path):
     return system(0x1403, 0, struct.pack('<QQIIIBBHQ4I', base, size, pid, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) + w(path))
 def ev_dbgid(pid, base, guid, age, pdb):
@@ -125,7 +126,103 @@ class Parse(unittest.TestCase):
         tr = dj.Trace(); tr.parse(bytes(d))
         self.assertEqual(tr.counts['bad_buffer'], 1)
 
+class Threads(unittest.TestCase):
+    def test_reused_tid_follows_its_owner_in_time(self):
+        # tid 50 is another process's thread at the rundown, then a vibeden thread; tid 51 goes the other way.
+        ev = base_events() + [
+            ev_thread(OTHER, 50, 'old'), ev_thread(PID, 51, 'gone'),
+            ev_sample(at(0, 1), 50, EXE+0x1000), ev_sample(at(0, 2), 51, EXE+0x2000),
+            ev_sample(at(2, 1), 50, EXE+0x3000), ev_sample(at(2, 2), 51, EXE+0x4000),
+            ev_sample(at(3), T_OTHER, 0)]
+        ev.insert(3, ev_thread(PID, 50, 'new', typ=1, ts=at(1)))        # file order is not time order
+        ev.insert(3, ev_thread(OTHER, 51, '', typ=1, ts=at(1)))
+        out, _ = run(ev)
+        self.assertEqual(out['meta']['samples_process'], 2)
+        self.assertEqual(sorted(by_f(out['top_self'])), ['vibeden.exe+0x2000', 'vibeden.exe+0x3000'])
+        self.assertEqual({(t['tid'], t['name']) for t in out['threads']}, {(50, 'new'), (51, 'gone')})
+        self.assertEqual(by_f(out['other_processes'] and [{'f': o['name'], **o} for o in out['other_processes']])['other.exe']['samples'], 3)
+
+    def test_same_tid_twice_in_one_process_is_two_threads(self):
+        ev = base_events() + [ev_thread(PID, 60, 'first', typ=1, ts=at(0)), ev_sample(at(0, 1), 60, EXE+0x1000),
+                              ev_thread(PID, 60, 'first', typ=2, ts=at(1)),
+                              ev_thread(PID, 60, 'second', typ=1, ts=at(2)), ev_sample(at(2, 1), 60, EXE+0x1000),
+                              ev_sample(at(3), T_OTHER, 0)]
+        out, _ = run(ev)
+        self.assertEqual(sorted((t['tid'], t['name'], t['samples']) for t in out['threads']), [(60, 'first', 1), (60, 'second', 1)])
+
+    def test_name_set_after_creation_comes_from_the_end_events(self):
+        ev = base_events() + [ev_thread(PID, 70, '', typ=1, ts=at(0)), ev_sample(at(0, 1), 70, EXE+0x1000),
+                              ev_thread(PID, 70, 'Named', typ=4, ts=at(2)), ev_sample(at(3), T_OTHER, 0)]
+        out, tr = run(ev)
+        self.assertEqual([(t['tid'], t['name']) for t in out['threads']], [(70, 'Named')])
+        self.assertEqual(tr.counts.get('thread_birth_unknown', 0), 0)
+
+    def test_sample_older_than_the_first_thread_event_keeps_its_thread(self):
+        # The rundown is written a little after the first samples.
+        ev = base_events() + [ev_thread(PID, 90, 'late', ts=at(0, 5)), ev_sample(at(0, 1), 90, EXE+0x1000),
+                              ev_sample(at(1), T_OTHER, 0)]
+        out, _ = run(ev)
+        self.assertEqual([(t['tid'], t['name'], t['samples']) for t in out['threads']], [(90, 'late', 1)])
+
+    def test_end_event_of_an_unannounced_owner_is_counted(self):
+        ev = base_events() + [ev_thread(OTHER, 80, 'a'), ev_thread(PID, 80, 'b', typ=4, ts=at(2)),
+                              ev_sample(at(2, 5), 80, EXE+0x1000), ev_sample(at(3), T_OTHER, 0)]
+        out, tr = run(ev)
+        self.assertEqual((tr.counts['thread_birth_unknown'], out['meta']['samples_process']), (1, 1))
+
+class Header(unittest.TestCase):
+    def tail(self): return base_events()[1:] + [ev_sample(at(0), T_GPU, EXE+0x1000), ev_sample(at(1), T_GPU, EXE+0x1000)]
+
+    def test_32_bit_trace_is_refused(self):
+        with self.assertRaises(SystemExit): run([ev_header(ptr=4)] + self.tail())
+
+    def test_clock_kinds(self):
+        out, tr = run([ev_header(clock=3, mhz=10, freq=1)] + self.tail())
+        self.assertEqual(out['meta']['duration_s'], 0.25)
+        self.assertTrue(any('cpu cycles' in w for w in out['meta']['warnings']))
+        out, _ = run([ev_header(clock=2, freq=1)] + self.tail())
+        self.assertEqual(out['meta']['duration_s'], FREQ/10_000_000)
+        self.assertTrue(any('system time' in w for w in out['meta']['warnings']))
+
+    def test_warnings(self):
+        out, _ = run(scenario())
+        self.assertEqual(out['meta']['warnings'], [])
+        ev = [ev_header(lost=3)] + [e for e in self.tail() if e != ev_interval()]
+        w = run(ev)[0]['meta']['warnings']
+        self.assertTrue(any('lost 3 event(s)' in x for x in w)); self.assertTrue(any('1 ms assumed' in x for x in w))
+        self.assertTrue(any('2 of 2 samples have no stack' in x for x in w))
+        d = bytearray(etl(scenario())); d[0x48+2] = 99
+        tr = dj.Trace(); tr.parse(bytes(d) + etl(self.tail()[1:]) + b'xx')
+        w = dj.build(tr, 'vibeden', 40, 0.0, 48, 1, True, 15.0)['meta']['warnings']
+        self.assertTrue(any('1 corrupt' in x for x in w)); self.assertTrue(any('2 trailing bytes' in x for x in w))
+        w = run(scenario(), window=(0.5, 0.9))[0]['meta']['warnings']
+        self.assertEqual(w, ['the process has no samples inside the window'])
+
+    def test_sample_count_other_than_one_is_reported(self):
+        ev = base_events() + [perfinfo(0x0f2e, at(0), struct.pack('<QIHH', EXE+0x1000, T_GPU, 3, 0)), ev_sample(at(1), T_OTHER, 0)]
+        self.assertTrue(any('count other than 1' in x for x in run(ev)[0]['meta']['warnings']))
+
+    def test_process_without_sid(self):
+        ev = scenario(); ev[2] = ev_process(PID, 'vibeden.exe', 'cmd', sid=bytes(4))
+        self.assertEqual(run(ev)[0]['meta']['cmd'], 'cmd')
+
+    def test_event_running_past_the_buffer_is_corrupt(self):
+        d = bytearray(etl(scenario()))
+        struct.pack_into('<H', d, 0x48+4, 0x2000)                       # first event claims more than the buffer holds
+        tr = dj.Trace(); tr.parse(bytes(d))
+        self.assertEqual((tr.counts['bad_buffer'], len(tr.samples)), (1, 0))
+        d = bytearray(etl(scenario())); struct.pack_into('<I', d, 0x30, BS+8)
+        tr = dj.Trace(); tr.parse(bytes(d))
+        self.assertEqual((tr.counts['bad_buffer'], len(tr.samples)), (1, 0))
+
 class Stacks(unittest.TestCase):
+    def test_user_half_logged_before_the_kernel_half(self):
+        ev = base_events() + [ev_sample(at(0), T_GPU, KRN+0x40), ev_stack(at(0), PID, T_GPU, [EXE+0x2000, DLL+0x10]),
+                              ev_stack(at(0), PID, T_GPU, [KRN+0x40, KRN+0x80]), ev_sample(at(1), T_OTHER, 0)]
+        out, _ = run(ev)
+        self.assertEqual(out['top_self'][0]['f'], 'ntoskrnl.exe+0x40')
+        self.assertEqual(out['call_tree'][0]['f'], 'ntdll.dll+0x10')
+
     def test_self_and_inclusive(self):
         out, _ = run(scenario())
         s, i = by_f(out['top_self']), by_f(out['top_inclusive'])
