@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+#include <unordered_map>
+
+#include "common/common_types.h"
+#include "video_core/back_thread_stats.h"
+
+// What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on:
+// docs/perf-ledger.md 4, P8. Statistics only (EDEN_BACK_THREAD_STATS): with them off nothing here stamps, hashes or
+// keeps anything; the probes left are one load and a branch each, on the paths that already do work and once per call.
+//
+// No time stamp is taken on the path of a cache hit (a view already known whose image needs nothing): the stamps are
+// in the paths that do work, and the hit path is what is left of the `resolve` span.
+namespace VideoCommon::ResolveStats {
+
+/// The work inside one FillImageViews call, exclusive of each other: a scope that opens inside another one stops the
+/// outer one's clock (an upload inside the creation of an image counts as upload).
+enum Bucket : u32 {
+    NewEntry,    ///< VisitImageView with a table entry read for the first time or rewritten, less what is below
+    CreateImage, ///< InsertImage: the image and the resolution of its overlaps (JoinImages)
+    Upload,      ///< RefreshContents past the test of the modified flag
+    Aliases,     ///< SynchronizeAliases with an alias to copy from
+    BucketCount,
+};
+
+/// The graphics FillImageViews call in progress on this thread. Only the thread that prepares draws runs one (the
+/// graphics pipeline's ConfigureImpl), so this and what End folds into BackStats::draw_thread have that one owner.
+struct Call {
+    bool active{};
+    u32 depth{};
+    std::array<u8, 8> stack{};
+    u64 last{};
+    std::array<u64, BucketCount> ticks{};
+    std::array<u64, BucketCount> count{};
+    u64 created{};      ///< Images created
+    u64 uploads{};      ///< Uploads (first and resent)
+    u64 upload_bytes{}; ///< Guest bytes of those
+    u64 new_entries{};  ///< Table entries first read or rewritten
+};
+inline thread_local Call call;
+
+/// Starts the call's tally. `views` is how many views the call was asked for (added once, not per view).
+inline void Begin(size_t views) {
+    call = Call{};
+    call.active = true;
+    auto& draw = BackStats::draw_thread;
+    ++draw.resolve_calls;
+    draw.resolve_views += views;
+}
+
+/// Ends it: adds the work to the interval and keeps the call with the most work. That is the time inside the scopes,
+/// not the duration of the call (which would take a stamp on every call): a call that only hits the cache has none.
+inline void End() {
+    auto& draw = BackStats::draw_thread;
+    u64 work = 0;
+    for (size_t bucket = 0; bucket < BucketCount; ++bucket) {
+        draw.resolve_ticks[bucket] += call.ticks[bucket];
+        draw.resolve_count[bucket] += call.count[bucket];
+        work += call.ticks[bucket];
+    }
+    if (work > draw.resolve_worst_ticks) {
+        draw.resolve_worst_ticks = work;
+        draw.resolve_worst_created = call.created;
+        draw.resolve_worst_uploads = call.uploads;
+        draw.resolve_worst_upload_bytes = call.upload_bytes;
+        draw.resolve_worst_new_entries = call.new_entries;
+    }
+    call.active = false;
+}
+
+/// Times one piece of work of the call in progress. Outside a call (statistics off, compute, render targets, another
+/// thread) it does nothing and takes no stamp.
+class Scope {
+public:
+    explicit Scope(Bucket bucket) {
+        if (!call.active || call.depth == call.stack.size()) {
+            return;
+        }
+        const u64 now = BackStats::Stamp();
+        if (call.depth != 0) {
+            call.ticks[call.stack[call.depth - 1]] += now - call.last;
+        }
+        call.stack[call.depth++] = static_cast<u8>(bucket);
+        call.last = now;
+        ++call.count[bucket];
+        armed = true;
+    }
+    ~Scope() {
+        if (!armed) {
+            return;
+        }
+        const u64 now = BackStats::Stamp();
+        call.ticks[call.stack[call.depth - 1]] += now - call.last;
+        --call.depth;
+        call.last = now;
+    }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+
+private:
+    bool armed{};
+};
+
+/// The last upload of each image, to tell an upload of the same bytes from one of new bytes. Keyed by the image's GPU
+/// address; an image of another size or format at that address is another image. Belongs to the texture cache and is
+/// touched under its lock like the rest of it, and only with the statistics on.
+class UploadTable {
+public:
+    enum class Kind : u8 {
+        First,     ///< No upload of this image is known
+        Same,      ///< The bytes hash as the last upload's did
+        Different, ///< They changed
+    };
+    struct Result {
+        Kind kind{};
+        u32 resent_in_interval{}; ///< Times this image was resent in this interval, this one included (0 for First)
+    };
+
+    /// Records an upload of `bytes` guest bytes hashing to `hash`. `interval` is the report interval now: the count of
+    /// resends of an image starts again when it changes.
+    [[nodiscard]] Result Note(u64 address, u64 bytes, u32 format, u64 hash, u64 interval) {
+        const auto [it, is_new] = entries.try_emplace(address);
+        Entry& entry = it->second;
+        if (is_new || entry.bytes != bytes || entry.format != format) {
+            entry = Entry{hash, bytes, format, interval, 0};
+            return {Kind::First, 0};
+        }
+        if (entry.interval != interval) {
+            entry.interval = interval;
+            entry.resent = 0;
+        }
+        ++entry.resent;
+        const Kind kind = entry.hash == hash ? Kind::Same : Kind::Different;
+        entry.hash = hash;
+        return {kind, entry.resent};
+    }
+
+    /// The image was deleted: one created later at its address starts with a first upload.
+    void Forget(u64 address) {
+        entries.erase(address);
+    }
+
+private:
+    struct Entry {
+        u64 hash{};
+        u64 bytes{};
+        u32 format{};
+        u64 interval{};
+        u32 resent{};
+    };
+    std::unordered_map<u64, Entry> entries;
+};
+
+} // namespace VideoCommon::ResolveStats

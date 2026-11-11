@@ -224,6 +224,12 @@ template <class P>
 void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist) {
     static thread_local LookupMemo<ImageViewId, 1024> memo;
     bool has_blacklisted = false;
+    // Statistics (perf-ledger.md 4, P8): the work of this call by path. Graphics only, which is the `resolve` span of a
+    // draw and runs on the thread that prepares draws.
+    const bool measure = BackStats::Enabled() && !compute;
+    if (measure) {
+        ResolveStats::Begin(views.size());
+    }
     do {
         has_deleted_images = false;
         if (blacklist) {
@@ -248,6 +254,9 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
             }
         }
     } while (has_deleted_images || (blacklist && has_blacklisted));
+    if (measure) {
+        ResolveStats::End();
+    }
 }
 
 template <class P>
@@ -565,9 +574,17 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         return NULL_IMAGE_VIEW_ID;
     }
     auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
+    // Statistics: whether the entry was read before, to tell a rewritten entry from a first read (Read says "new" for both).
+    const bool stats = BackStats::Enabled();
+    const bool read_before = stats && (table.read_descriptors[index / 64] & (1ULL << (index % 64))) != 0;
     // Is new (on the tegra engine side)?
     auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
     if (is_new) {
+        if (stats) {
+            BackStats::Add(read_before ? BackStats::shared.image_entry_rewritten : BackStats::shared.image_entry_first, 1);
+            ++ResolveStats::call.new_entries;
+        }
+        const ResolveStats::Scope scope{ResolveStats::NewEntry};
         if (IsValidEntry(*gpu_memory, descriptor)) {
             // Is new (registered view) on the texture cache side?
             const auto [pair, is_new_tc] = channel_state->image_views.try_emplace(descriptor);
@@ -605,11 +622,23 @@ FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
 
 template <class P>
 void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
-    ForEachImageInRegion(cpu_addr, size, [this](ImageId image_id, Image& image) {
+    ForEachImageInRegion(cpu_addr, size, [this, cpu_addr, size](ImageId image_id, Image& image) {
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             return;
         }
         image.flags |= ImageFlagBits::CpuModified;
+        if (BackStats::Enabled()) {
+            // Statistics (P8): how much of the image the write that marks it covers. A write of a few bytes that marks
+            // a large image is what marking by page looks like.
+            const u64 begin = (std::max<u64>)(cpu_addr, image.cpu_addr);
+            const u64 end = (std::min<u64>)(u64{cpu_addr} + size, image.cpu_addr_end);
+            const u64 covered = end > begin ? end - begin : 0;
+            BackStats::Add(BackStats::shared.image_marks, 1);
+            if (covered * 100 < image.guest_size_bytes) {
+                BackStats::Add(BackStats::shared.image_small_marks, 1);
+                BackStats::Add(BackStats::shared.image_small_mark_bytes, image.guest_size_bytes);
+            }
+        }
         ++bank_generation; // The next preparation uploads it (reused banks skip preparation)
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
@@ -1150,16 +1179,24 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     }
 
     image.flags &= ~ImageFlagBits::CpuModified;
+    // Statistics (P8): from here on the refresh does work. The test above is the path of a hit and has no stamp.
+    const ResolveStats::Scope scope{ResolveStats::Upload};
 
     TrackImage(image, image_id);
 
     if (image.info.num_samples > 1 && !runtime.CanUploadMSAA()) {
         LOG_WARNING(HW_GPU, "MSAA image uploads are not implemented");
         runtime.TransitionImageLayout(image);
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+        }
         return;
     }
     if (True(image.flags & ImageFlagBits::AsynchronousDecode)) {
         QueueAsyncDecode(image, image_id);
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+        }
         return;
     }
 
@@ -1174,6 +1211,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         False(image.flags & ImageFlagBits::GpuModified)) {
 
         QueueAsyncUnswizzle(image, image_id);
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+        }
         return;
     }
     auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
@@ -1190,6 +1230,9 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
     if (True(image.flags & ImageFlagBits::AcceleratedUpload)) {
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
+        if (BackStats::Enabled()) {
+            NoteUploadForStats(image, mapped_span);
+        }
         const auto uploads = FullUploadSwizzles(image.info);
         runtime.AccelerateImageUpload(image, staging, uploads, 0, 0);
         return;
@@ -1197,6 +1240,9 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
 
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
         *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
+    if (BackStats::Enabled()) {
+        NoteUploadForStats(image, std::span<const u8>(swizzle_data.data(), swizzle_data.size()));
+    }
     if (True(image.flags & ImageFlagBits::Converted)) {
         unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
         auto copies = UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer);
@@ -1205,6 +1251,46 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
     } else {
         const auto copies = UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, mapped_span);
         image.UploadMemory(staging, copies);
+    }
+}
+
+template <class P>
+void TextureCache<P>::NoteUploadForStats(const ImageBase& image, std::span<const u8> guest_bytes) {
+    // Statistics only (perf-ledger.md 4, P8), called with them on: one hash of the bytes the upload has just read,
+    // compared with the hash of the image's last upload. Bytes equal to the last upload are work thrown away (an image
+    // marked as modified by a write that did not change it).
+    namespace BackStats = VideoCommon::BackStats;
+    auto& shared = BackStats::shared;
+    const u64 bytes = guest_bytes.size();
+    const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(guest_bytes.data()), guest_bytes.size());
+    const u64 interval = shared.image_upload_interval.load(std::memory_order_relaxed);
+    const auto result = upload_stats.Note(image.gpu_addr, bytes, static_cast<u32>(image.info.format), hash, interval);
+    ++ResolveStats::call.uploads;
+    ResolveStats::call.upload_bytes += bytes;
+    if (result.kind == ResolveStats::UploadTable::Kind::First) {
+        BackStats::Add(shared.image_upload_first_n, 1);
+        BackStats::Add(shared.image_upload_first_bytes, bytes);
+        return;
+    }
+    BackStats::Add(shared.image_upload_resent_n, 1);
+    BackStats::Add(shared.image_upload_resent_bytes, bytes);
+    if (result.kind == ResolveStats::UploadTable::Kind::Same) {
+        BackStats::Add(shared.image_upload_same_n, 1);
+        BackStats::Add(shared.image_upload_same_bytes, bytes);
+    }
+    if (result.resent_in_interval == 1) {
+        BackStats::Add(shared.image_upload_distinct, 1);
+    }
+    // The image resent most often in this interval (writers hold the cache lock; the report reads without it).
+    const bool same_interval = shared.image_upload_top_interval.load(std::memory_order_relaxed) == interval;
+    if (!same_interval || result.resent_in_interval > shared.image_upload_top_n.load(std::memory_order_relaxed)) {
+        shared.image_upload_top_interval.store(interval, std::memory_order_relaxed);
+        shared.image_upload_top_n.store(result.resent_in_interval, std::memory_order_relaxed);
+        shared.image_upload_top_address.store(image.gpu_addr, std::memory_order_relaxed);
+        shared.image_upload_top_bytes.store(bytes, std::memory_order_relaxed);
+        shared.image_upload_top_format.store(static_cast<u64>(image.info.format), std::memory_order_relaxed);
+        shared.image_upload_top_extent.store(u64{image.info.size.width} | (u64{image.info.size.height} << 32),
+                                             std::memory_order_relaxed);
     }
 }
 
@@ -1580,6 +1666,12 @@ std::optional<DAddr> TextureCache<P>::ImageCpuAddress(GPUVAddr gpu_addr, size_t 
 template <class P>
 ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
                                      RelaxedOptions options) {
+    // Statistics (P8): the creation of an image and the resolution of its overlaps.
+    const ResolveStats::Scope scope{ResolveStats::CreateImage};
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.images_created, 1);
+        ++ResolveStats::call.created;
+    }
     std::optional<DAddr> cpu_addr = ImageCpuAddress(gpu_addr, CalculateGuestSizeInBytes(info));
     if (!cpu_addr) {
         const DAddr fake_addr = ~(1ULL << 40ULL) + virtual_invalid_space;
@@ -2383,6 +2475,11 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     ImageBase& image = slot_images[image_id];
+    if (BackStats::Enabled()) {
+        // Statistics (P8): an image created later at this address starts with a first upload.
+        BackStats::Add(BackStats::shared.images_deleted, 1);
+        upload_stats.Forget(image.gpu_addr);
+    }
     // Drop every decode still queued for it: a result left behind would be uploaded into the next
     // image to take this slot (garbage textures, or a staging overrun if that image is smaller).
     for (auto& async_decode : async_decodes) {
@@ -2547,6 +2644,8 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     if (aliased_images.empty()) {
         return;
     }
+    // Statistics (P8): from here on there is an alias to copy from.
+    const ResolveStats::Scope scope{ResolveStats::Aliases};
     const bool can_rescale = ImageCanRescale(image);
     if (any_rescaled) {
         if (can_rescale) {

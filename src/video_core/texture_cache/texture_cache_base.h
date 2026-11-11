@@ -29,6 +29,7 @@
 #include "common/scratch_buffer.h"
 #include "common/slot_vector.h"
 #include "video_core/texture_cache/pending_download.h"
+#include "video_core/texture_cache/resolve_stats.h"
 #include "common/thread_worker.h"
 #include "video_core/compatible_formats.h"
 #include "video_core/control/channel_state_cache.h"
@@ -487,6 +488,11 @@ private:
     ::Common::unordered_map<ImageId, boost::container::small_vector<ImageViewId, 16>> sparse_views;
 
     DAddr virtual_invalid_space{};
+
+    /// The last upload of each image (statistics only, empty with them off; docs/perf-ledger.md 4, P8).
+    ResolveStats::UploadTable upload_stats;
+    /// Counts an upload of an image's guest bytes for the statistics: hashes them and compares with its last upload.
+    void NoteUploadForStats(const ImageBase& image, std::span<const u8> guest_bytes);
 
     bool has_deleted_images = false;
     bool is_rescaling = false;

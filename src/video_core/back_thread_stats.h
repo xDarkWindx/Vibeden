@@ -136,6 +136,16 @@ struct DrawThread {
     u64 build_elements{};
     u64 build_changed{};
     u64 build_resized{};        ///< Builds with another element count (not compared)
+    // View resolution of graphics draws (texture_cache/resolve_stats.h; docs/perf-ledger.md 4, P8).
+    u64 resolve_calls{};        ///< FillImageViews calls of graphics draws
+    u64 resolve_views{};        ///< Views those calls were asked for
+    std::array<u64, 4> resolve_ticks{}; ///< By ResolveStats::Bucket, exclusive of each other
+    std::array<u64, 4> resolve_count{};
+    u64 resolve_worst_ticks{};  ///< The call with the most work: its work, and what it did
+    u64 resolve_worst_created{};
+    u64 resolve_worst_uploads{};
+    u64 resolve_worst_upload_bytes{};
+    u64 resolve_worst_new_entries{};
 };
 extern DrawThread draw_thread;
 
@@ -290,6 +300,25 @@ struct Shared {
     /// dispatch (indirect grid, zero dimension, overflow). The last two mark the window.
     std::atomic<u64> native_ssbo_extent_marks{}, native_ssbo_extent_marked_bytes{};
     std::atomic<u64> native_ssbo_extent_unproven{}, native_ssbo_extent_unresolved{};
+    // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
+    // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
+    // (resent), of which the ones whose bytes hash as the last upload's did.
+    std::atomic<u64> image_upload_first_n{}, image_upload_first_bytes{};
+    std::atomic<u64> image_upload_resent_n{}, image_upload_resent_bytes{};
+    std::atomic<u64> image_upload_same_n{}, image_upload_same_bytes{};
+    std::atomic<u64> image_upload_unhashed_n{}; ///< Refreshes that do not read the bytes there (async decode or unswizzle, MSAA)
+    std::atomic<u64> image_upload_distinct{};   ///< Distinct images resent in the interval
+    /// The image resent most often in the interval `image_upload_top_interval`. Written field by field under the
+    /// texture cache lock and read by the report without it: a report may show a mix of two images (statistics only).
+    std::atomic<u64> image_upload_top_n{}, image_upload_top_address{}, image_upload_top_bytes{};
+    std::atomic<u64> image_upload_top_format{}, image_upload_top_extent{}, image_upload_top_interval{};
+    std::atomic<u64> image_upload_interval{};   ///< The report interval (the report advances it)
+    std::atomic<u64> images_created{}, images_deleted{};
+    /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
+    /// less than 1% of the image's bytes, with the bytes of the images they marked.
+    std::atomic<u64> image_marks{}, image_small_marks{}, image_small_mark_bytes{};
+    /// Image table entries the resolution found new: read for the first time, or rewritten since the last read.
+    std::atomic<u64> image_entry_first{}, image_entry_rewritten{};
     // Sample segments (inventory 7.5.23): what creates a packet, what drains them, and the time inside
     // PrepareCounter at its three callers (PrepareDraw, Clear, DrawTexture).
     // 7.5.32: reports no longer seal. `sample_reports` counts them; the packets come from a synchronization

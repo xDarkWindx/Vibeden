@@ -204,6 +204,60 @@ void Report() {
              per_s(Take(shared.single_record_table_built)));
 
     {
+        // perf-ledger.md 4, P8: what the view resolution of graphics draws (the `resolve` span) does. The times are of the
+        // paths that do work, exclusive of each other; the path of a cache hit has no stamp and is the rest of the span.
+        // Uploads are counted wherever the texture cache makes them, inside a resolution or not.
+        const u64 first_n = Take(shared.image_upload_first_n), first_bytes = Take(shared.image_upload_first_bytes);
+        const u64 resent_n = Take(shared.image_upload_resent_n), resent_bytes = Take(shared.image_upload_resent_bytes);
+        const u64 same_n = Take(shared.image_upload_same_n), same_bytes = Take(shared.image_upload_same_bytes);
+        const u64 unhashed = Take(shared.image_upload_unhashed_n);
+        const u64 distinct = Take(shared.image_upload_distinct);
+        // The interval ends here: the texture cache counts the resends of an image from zero in the next one. The most
+        // resent image is read field by field without the cache lock, so it may mix two images (statistics only).
+        const u64 interval = shared.image_upload_interval.fetch_add(1, std::memory_order_relaxed);
+        const bool top_valid = shared.image_upload_top_interval.load(std::memory_order_relaxed) == interval && resent_n != 0;
+        const u64 top_n = top_valid ? shared.image_upload_top_n.load(std::memory_order_relaxed) : 0;
+        const u64 top_address = top_valid ? shared.image_upload_top_address.load(std::memory_order_relaxed) : 0;
+        const u64 top_bytes = top_valid ? shared.image_upload_top_bytes.load(std::memory_order_relaxed) : 0;
+        const u64 top_format = top_valid ? shared.image_upload_top_format.load(std::memory_order_relaxed) : 0;
+        const u64 top_extent = top_valid ? shared.image_upload_top_extent.load(std::memory_order_relaxed) : 0;
+        const u64 marks = Take(shared.image_marks), small_marks = Take(shared.image_small_marks);
+        const u64 small_mark_bytes = Take(shared.image_small_mark_bytes);
+        const auto share = [](u64 part, u64 whole) {
+            return whole != 0 ? static_cast<double>(part) * 100.0 / static_cast<double>(whole) : 0.0;
+        };
+        const auto kib_per_s = [seconds](u64 bytes) { return static_cast<double>(bytes) / 1024.0 / seconds; };
+        const auto ms = [ticks_per_us](u64 ticks) { return static_cast<double>(ticks) / ticks_per_us / 1000.0; };
+        LOG_INFO(Render_Vulkan,
+                 "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
+                 "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
+                 "({:.0f}/s, {:.0f} KiB/s); first uploads {:.0f}/s, {:.0f} KiB/s; refreshes not hashed (async decode or "
+                 "unswizzle, MSAA) {:.0f}/s. "
+                 "(2) work inside the resolution, exclusive, us/s (times/s): new table entry {:.0f} ({:.0f}), image "
+                 "creation and overlaps {:.0f} ({:.0f}), upload {:.0f} ({:.0f}), aliases {:.0f} ({:.0f}); a cache hit is "
+                 "not timed (the rest of the resolve span). "
+                 "(3) call with the most work: {:.2f} ms of work (not its duration), {} images created, {} uploads of "
+                 "{} KiB, {} new table entries. "
+                 "(4) distinct images resent {}, the most resent {:#x} {}x{} format {} of {} B, {} times. "
+                 "(5) writes that marked an image as modified {:.0f}/s, of which covering under 1% of the image "
+                 "{:.0f}/s ({:.1f}%, {:.0f} KiB/s of images marked so). "
+                 "(6) image table entries read for the first time {:.0f}/s, rewritten {:.0f}/s. "
+                 "Images created {:.0f}/s, deleted {:.0f}/s",
+                 per_s(d.resolve_calls), per_s(d.resolve_views),
+                 per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
+                 kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed),
+                 us_per_s(d.resolve_ticks[0]), per_s(d.resolve_count[0]), us_per_s(d.resolve_ticks[1]),
+                 per_s(d.resolve_count[1]), us_per_s(d.resolve_ticks[2]), per_s(d.resolve_count[2]),
+                 us_per_s(d.resolve_ticks[3]), per_s(d.resolve_count[3]),
+                 ms(d.resolve_worst_ticks), d.resolve_worst_created, d.resolve_worst_uploads,
+                 d.resolve_worst_upload_bytes / 1024, d.resolve_worst_new_entries,
+                 distinct, top_address, top_extent & 0xffffffffULL, top_extent >> 32, top_format, top_bytes, top_n,
+                 per_s(marks), per_s(small_marks), share(small_marks, marks), kib_per_s(small_mark_bytes),
+                 per_s(Take(shared.image_entry_first)), per_s(Take(shared.image_entry_rewritten)),
+                 per_s(Take(shared.images_created)), per_s(Take(shared.images_deleted)));
+    }
+
+    {
         const u64 native_bindings = Take(shared.native_ssbo_bindings);
         const u64 native_written = Take(shared.native_ssbo_written_bytes);
         const u64 native_read = Take(shared.native_ssbo_read_bytes);
