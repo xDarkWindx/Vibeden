@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). Rascunho 7.10.6 `bloqueado` em 7.10.7 (7.10-B1 a B4); **delta em 7.10.8, com o revisor**: decisão na criação por um clear que cobre a imagem, exata, sem mitigação. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.8 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; delta 7.10.8 revisado em 7.10.9: B1, B2 e B4 fechados; 7.10-B3 aberto (faixa alocada não prova cobertura dos bytes). Requisito: servir a placa de 8 GB, com aceitação em `Conservative` (7.10.4, 7.10.8) | 7.10.1 a 7.10.9 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5403,6 +5403,49 @@ nascem e a memória continua subindo: o lixo é outro, e o desenho seguinte part
 **Pare se (codador):** saída do `Clear` sem gravar depois de `UpdateRenderTargets`; imagem criada pelo caminho de alvo
 de render que outro leitor alcance antes de o clear ser gravado; `TransitionImageLayout` indisponível no OpenGL de
 forma equivalente.
+
+#### 7.10.9 Parecer do delta de 7.10-B1 a B4 sobre `7ec21ed` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.10-B3**. **B1, B2 e B4 fechados no desenho.** Alcance: apenas
+7.10.8 (substituto integral de 7.10.6), os bloqueantes e os caminhos que a correção toca.
+
+- **B1 fechado (verificado por leitura):** o predicado por alvo agora exige canais/aspectos, máscara, camadas,
+  níveis, amostras e área efetiva, com recusa na dúvida. Dispensa o envio somente para a imagem nova coberta;
+  os casos parcial e de outro attachment preservam o envio. A condição de gravar o clear e a recusa se algum
+  leitor alcançar a imagem antes dele fazem parte do contrato, a conferir na implementação.
+- **B2 fechado (verificado por leitura):** `TransitionImageLayout` inicializa o recurso e transita de `UNDEFINED`
+  para `GENERAL` (`vk_texture_cache.cpp`, `TextureCacheRuntime::TransitionImageLayout`), sem enviar bytes.
+  Com flags/rastreio ajustados como descrito, o rescale anterior à preparação pode copiar conteúdo indefinido
+  legalmente, que o clear integral sobrescreverá. O equivalente OpenGL permanece condição explícita de entrega.
+- **B4 fechado:** a mitigação e sua política foram retiradas. O desenho pretende preservar dados e comandos;
+  corrigir a prova de B3 é requisito desse mecanismo exato, não autorização de descarte relaxado.
+
+**Bloqueante remanescente.**
+
+- **[B] 7.10-B3 — conter a faixa alocada não prova que o clear sobrescreve os bytes da antiga.**
+  `ImageBase::cpu_addr_end` inclui `CalculateGuestSizeInBytes`; para block-linear, esse tamanho inclui GOBs e
+  padding (`util.cpp`, `CalculateLevelSize`). O clear cobre texels, não todo o padding da alocação. Contraexemplo
+  deduzido do código: no mesmo endereço, antiga linear RGBA 16×1, pitch 64 B, modificada pela GPU; nova block-linear
+  RGBA 1×1, um nível/camada/amostra e blocos de altura/profundidade zero. A antiga ocupa 64 B, contidos nos 512 B
+  do GOB da nova; o clear completo da nova escreve apenas o texel de 4 B. Os bytes 4 a 63 continuam necessários.
+  O caso alcança a criação sem cópias/aliases: `JoinImages::region_check` recusa a junção entre linear e
+  block-linear. `FullDownloadCopies` da nova só baixa o texel; `SwizzleBlockLinearImage`/`SwizzleTexture`
+  (`util.cpp`, `textures/decoders.cpp`) preservam os demais bytes da memória do jogo, que podem estar antigos.
+  Apagar a antiga elimina a fonte GPU desses bytes: um `ReadMacroMemory` em endereço+4 não os recupera pela nova.
+  **Fecha quando:** a regra provar cobertura dos bytes válidos da imagem apagada pelo clear e capacidade da nova
+  fonte de publicá-los, considerando layout/padding, ou preservar a fonte dos bytes não cobertos. A contenção de
+  intervalos sozinha não basta; incluir esse contraexemplo no teste da decisão de descarte.
+
+**Duas formas lineares de B3 anterior:** a regra nova protege corretamente a maior RGBA 64×64 (16.384 B)
+quando a nova é 64×32 (8.192 B), ambas com pitch 256 B: não há contenção. No sentido inverso, a menor está contida
+em linhas efetivamente cobertas pelo clear da maior. Esse caso foi resolvido; não demonstra o caso geral acima.
+
+**D1 a D4:** nenhuma decisão ficou infiel ao alcance declarado: não há marca nem alteração do coletor; 8 GB continua
+critério a medir em `Conservative`, não conclusão dos 4,4 GiB parado; custo de criação e FE permanecem devidos;
+D4 foi explicitamente incorporada em parte, com a limitação da fiação dita. Não reabertas nem criadas novas deixas.
+
+**Rodou:** só leitura do delta e do código citado; `git diff --check`. **Não rodou:** build, harness, mutações,
+GPU, jogo ou A/B: desenho sem implementação; nenhum teste relatado repetido. Nenhum bloqueante independente novo.
 
 ## 8. O que não foi aberto
 
