@@ -33,7 +33,7 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
 | `2026-11-10-janelas-90c3bae/` | `dev` `90c3bae`, `Release` | FE na praça: `083807` `base` (sem chave) e `083643` `win0` (duas janelas do 7.9 em `0`). Ocarina até a cena 3D: `084219` `base` e `084023` `win0` | `gpu-contract-inventory.md` 7.9.30; `ocarina-plan.md` O0.20 |
-| `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina `082238` `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10 (itens (9) a (12) da linha P8) | `gpu-contract-inventory.md` 7.10.21 |
+| `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina `082238` `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10 (itens (9) a (12) da linha P8) | `gpu-contract-inventory.md` 7.10.22 |
 | `2026-11-11-710-passo1-50bbb39/` | `dev` `50bbb39`, `Release` | Ocarina `072249` `base`, `Conservative`, cabana, girando a câmera, com o passo 1 de 7.10 (item (9) da linha P8) | `gpu-contract-inventory.md` 7.10.15 |
 | `2026-11-11-p8-d0ae8a1/` | `dev` `d0ae8a1`, `Release` | Ocarina `062001` `base` (cabana, girando a câmera; linha `View resolution (P8)` com quem apaga e de onde vêm as criadas); FE na praça `062123` `base`; Ocarina `062734` `base` com `vram_usage_mode: Aggressive` (o braço do teto alto) | `gpu-contract-inventory.md` 7.10.3 e 7.10.5 |
 | `2026-11-11-p8-db36b27/` | `dev` `db36b27`, `Release` | FE na praça `060126` `base`: lento por causa do hash do P8 no upload acelerado (a partida do Ocarina desse build foi substituída pela de `d0ae8a1`) | `gpu-contract-inventory.md` 7.10.1 |

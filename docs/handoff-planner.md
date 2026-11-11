@@ -5,8 +5,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 ## 1. Agora
 
 - Em curso: 7.10, passos 1 e 2 no código e medidos: agem, sem alarme, mas o Ocarina continua travando ao girar no teto de 7 GiB
-  (`gpu-contract-inventory.md` 7.10.21). Sobra: conjunto vivo acima do limite esperado de 4,7 GiB e envio de textura lento.
-- Próximo passo: com a partida em `Aggressive` e a métrica 13 do P8, decidir entre mexer nos limites do coletor e baratear o envio · quem: planejador.
+  (`gpu-contract-inventory.md` 7.10.22). Sobra: conjunto vivo acima do limite esperado de 4,7 GiB e envio de textura lento.
+- Próximo passo: analisar a partida do Ocarina com `ASTC Recompression` em `Uncompressed` (e a de `Aggressive`); decidir o desenho do envio de ASTC · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -29,7 +29,7 @@ item sai daqui no mesmo commit.
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
-| **7.10, passo 2** | Ocarina feito (7.10.21). Falta: FE na praça, `base`, contra 19,45 (`d0ae8a1`), zero alarme; uma partida do Ocarina com `Aggressive` neste build (memória estabiliza? em quanto?) | `gpu-contract-inventory.md` 7.10.21 |
+| **7.10, passo 2** | Ocarina feito (7.10.21). Falta: FE na praça, `base`, contra 19,45 (`d0ae8a1`), zero alarme; uma partida do Ocarina com `Aggressive` neste build (memória estabiliza? em quanto?) | `gpu-contract-inventory.md` 7.10.22 |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |
 | **FE, saldo contra a âncora** | uma partida do pai na âncora `c95aa82` e uma do `dev` no mesmo dia (`vibeden.ps1 pai -Commit c95aa82`, uma vez; depois o pai fica lá). Cobre o passo 3 de 7.5-D2, o S13c e o que mais entrou desde `8dc7044`; antes do `main` | `perf-ledger.md` 2; `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
@@ -58,8 +58,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: P8, métrica 13 (`perf-ledger.md` 4): tempo de envio por etapa e caminho de criação da imagem campeã · espera: relato. M8, sem pressa.
-- Para o revisor: diff do passo 2 de 7.10 (7.10.20, `302796b..74fa5b0`) · espera: parecer. Pendente: delta de S13c-B5 (S13.36).
+- Para o codador: delta de 7.10-B7 (`gpu-contract-inventory.md` 7.10.23) e P8, métrica 13 (`perf-ledger.md` 4) · espera: relatos. M8, sem pressa.
+- Para o revisor: delta de 7.10-B7 quando o codador entregar. Pendente: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

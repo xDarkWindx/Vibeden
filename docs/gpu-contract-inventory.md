@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `entregue` e medido no Ocarina (7.10.21): descarta 45 a 93 imagens/s sem alarme, mas a pressão de memória e as travadas continuam**; falta a revisão do diff e o FE. O que sobra: conjunto vivo acima do limite de 4,7 GiB e envio lento (7.10.21). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.21 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta pedido em 7.10.23) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23, perfil do usuário). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.23 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6100,7 +6100,7 @@ command-list 19 e 12; msvc-check 14 verificados / 3 não / 0 achados. Adendos: m
 pelos predicados puros, demonstrada por leitura. Windows, zero alarme/imagem, custo no FE e Ocarina e eficácia em
 8 GB continuam conforme 7.10.18/20 e `handoff-planner.md` 3. Nenhum bloqueante independente novo.
 
-#### 7.10.21 Rodada do Windows do passo 2: descarta sem alarme, mas a pressão e as travadas continuam (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-082241`)
+#### 7.10.22 Rodada do Windows do passo 2: descarta sem alarme, mas a pressão e as travadas continuam (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-082241`)
 
 Ocarina `082238`, `base`, `Conservative`, cabana: parado de 76 a 84 s do log, girando de 88 a 112 s. Em
 `docs/logs/2026-11-11-710-passo2-4ef53cd/`. Uma partida. O FE não veio neste zip.
@@ -6135,6 +6135,33 @@ Ocarina `082238`, `base`, `Conservative`, cabana: parado de 76 a 84 s do log, gi
   (a) uma partida com `Aggressive` neste build, para ver se a memória agora estabiliza e em quanto (o tamanho real do
   conjunto vivo, que decide o limite para a placa de 8 GB); (b) a repartição do tempo de envio por etapa (P8, métrica
   13) e por que caminho a imagem campeã nasce.
+
+#### 7.10.23 Perfil de CPU do usuário, 7.10-B7 e o que fazer (planejador, 2026-11-11; sobre `9c8bd9f`)
+
+**Numeração:** o parecer do revisor e a análise da rodada saíram os dois como 7.10.21; a análise passou a **7.10.22**
+(as linhas do `validation-log.md` e o commit `9c8bd9f` dizem 7.10.21 para ela).
+
+**Perfil de CPU (usuário, Visual Studio, 22 s; cinco imagens na conversa; o jogo e o build não vieram ditos, leio como
+o Ocarina girando pela presença de `DeleteImage` e de swizzle na trás):**
+- No processo: `Tegra::Texture::ASTC::DecompressBlock` **12,35% de toda a CPU** (18.375 amostras; 5,05% próprias) e
+  `stb_OptimizeColorsBlock` 1,78%: decodificação de ASTC na CPU seguida de recompressão para BC.
+- **Causa (verificado por leitura):** o envio acelerado de ASTC na GPU só vale com `astc_recompression` em
+  `Uncompressed` (`vk_texture_cache.cpp`, a função que decide o envio acelerado). Os logs do usuário têm `M-
+  Renderer.astc_recompression: Bc3` (modificado; o padrão é `Uncompressed`), com `accelerate_astc: Gpu` sem efeito.
+  Cada textura ASTC recriada é decodificada na CPU e recomprimida. É o "envio lento" de 7.10.22, hipótese 2.
+- Na thread de trás (`GpuSplit::BackLoopImpl`, 15.237 amostras): `SwizzleImpl<0,16>` 5,6%, `SwizzleImpl<0,4>` 4,5%,
+  `memcpy` 4,6% e **`TextureCache::DeleteImage` 4,1%**.
+- **Consequências:** (a) experimento do usuário, uma variável: `ASTC Recompression` em `Uncompressed`, `Conservative`,
+  mesmo roteiro: o envio passa à GPU e a textura ocupa mais memória (RGBA8 no lugar de BC3), então a pressão pode
+  subir enquanto o custo por envio cai; o log decide; (b) `DeleteImage` a 4% da trás confirma o **passo 3c**
+  (Eglantine `dbd9572`); (c) o swizzle a ~10% da trás põe o zortos `db3fdb29` na fila do custo de envio; (d) o destino
+  que serve à placa de 8 GB é decodificar **e** recomprimir na GPU, ou guardar em disco o resultado
+  (`perf-ledger.md` 6.2 e 7), não escolher entre CPU lenta e memória.
+
+**7.10-B7 (parecer 7.10.21): aceito, sem contestação.** `DiscardContainedImages` filtra `AsynchronousDecode` e não
+`IsDecoding`; uma imagem na fila de unswizzle assíncrono seria apagada com a fila ainda apontando para o slot. Delta
+pedido ao codador: a seleção de descarte (e o contador do passo 1, que usa a mesma) deixa de fora toda imagem com
+`IsDecoding`; caso que distinga esse estado do ocioso; mutação que tire o filtro. Volta ao revisor só por B7.
 
 ## 8. O que não foi aberto
 
