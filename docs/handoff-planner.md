@@ -1,12 +1,13 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (delta de 7.11-B3) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (fechamento do passo 1 de 7.11) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: 7.10, passos 1 e 2 aprovados e no código. O que trava o Ocarina ao girar é o ASTC (7.11): decodificado na CPU com a
-  recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). Leitura dos forks em curso.
-- Próximo passo: fechar 7.11 depois do parecer do delta de 7.11-B3 (7.11.9) e pôr o passo 1 na caixa do codador; desenho curto do `bench` · quem: planejador.
+  recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). O passo 1 de 7.11 está
+  `desenho fechado` (7.11.12) e na caixa do codador.
+- Próximo passo: o usuário passa `docs/inbox/coder.md` ao codador; enquanto isso, desenho curto do `bench` · quem: usuário e planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -59,9 +60,9 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: nada agora (`docs/inbox/coder.md`); o próximo é o passo 1 de 7.11.
-- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B3, 7.11.9) · espera: parecer.
-- Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B2 fechado e B3 tardio aberto (7.11.8), respondido em 7.11.9; O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
+- Para o codador: `docs/inbox/coder.md` (passo 1 de 7.11, `gpu-contract-inventory.md` 7.11.12) · espera: entrega no modelo 4.2.
+- Para o revisor: nada agora (`docs/inbox/reviewer.md`); o próximo é o diff do passo 1 de 7.11.
+- Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
 
@@ -92,6 +93,7 @@ item sai daqui no mesmo commit.
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
 | **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
+| 7.11, o que ficou fora do passo 1: envio por camada de arrays ASTC de 64 MiB ou mais (Eglantine `e4a2b2e`, muda o rastreio de escrita); `astc_decoder.comp` mais barato (zortos `d590d51`); varredura de opacidade para BC1; teto de temporários em voo; caso AMD de mips irregulares (7.11-D5) | cada um com a medida que o faz entrar; decidem depois da rodada do passo 1 | `gpu-contract-inventory.md` 7.11.11, 7.11.1, 7.11.3 |
 | Otimizações do Fritchii e do Lichii candidatas a porte (25 itens levantados; o primeiro é o `FlushCommands` que não submete vazio, +17 linhas) | para a rodada de otimização, depois do S13c | `perf-ledger.md` 6 |
 | Medição: P1 a P6 (relatório por quadro, espera por thread, repartir o `other busy`, modo só de quadros, perfil de CPU do usuário) | **alta para P6 e P3** (o `other busy` é o segundo custo do Ocarina, sem repartição); o resto média | `perf-ledger.md` 4 |
 | Relatório `Native storage bindings`: "buffer downloads queued" dá ~2^64 bytes por relatório no FE (contador dando a volta) | média; localizada; número impossível em diagnóstico (`AGENTS.md` 5.1) | `gpu-contract-inventory.md` 7.9.30 |
