@@ -394,15 +394,22 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   que não chega a isso (Ocarina): janela dita em segundos do log.
 - **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
-- **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3):**
+- **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3; cauda à frente da média pelo usuário em
+  2026-11-11):**
+  0. **cauda no tempo de jogo, sem carga:** `0,1% low` e `1% low` (FPS médio dos piores 0,1% e 1% de quadros) e quadros
+     acima de 50 e de 100 ms por minuto, no CSV, **sobre todo o trecho jogado** (parado e andando), excluídas as telas
+     de carga. "Mais importante que a média é o 0,1% low nas horas que tá jogando" (usuário). O `0,1% low` só é número
+     com pelo menos ~10 quadros na cauda (~10 mil quadros, ~5 min a 35 FPS); com menos ele é o pior quadro: diga
+     quantos quadros entraram e decida pela contagem acima de 50 e 100 ms;
   1. **tempo de quadro e FPS, do CSV de quadros na janela**, com os **draws por quadro** como prova de que as partidas
-     são comparáveis (no FE, ±0,2%). É o que decide e o que vai para o saldo. Ruído entre partidas no FE: ±0,5%;
+     são comparáveis (no FE, ±0,2%). É o que vai para o saldo. Ruído entre partidas no FE: ±0,5%;
   2. **repartição por quadro:** trás ocupada, espera pelo jogo (`front waiting for guest submissions`), espera da frente
      pela trás, espera das threads do jogo pelos locks dos caches. Diz **onde** o quadro piorou;
   3. **tempo da thread de trás por draw** (`busy` ÷ draws/s): localiza dentro da trás e só vale quando ela é o limite. É
      **cego a custo nas threads do jogo** (com as janelas do 7.9 em `0` o FE perde 35% do FPS e ele não se mexe). Entre
      partidas, ±0,5% na média dos cinco relatórios; um relatório solto varia 3 a 4%.
-- `1% low` e `p99` das janelas de 5 s são um quadro só: não decidem nada. Mediana e p95 da janela inteira servem.
+- `1% low` e `p99` das janelas de 5 s são um quadro só: não decidem nada. A cauda (item 0) é sobre o trecho jogado inteiro;
+  mediana e p95 da janela inteira servem para a média.
 - As estatísticas custam até ~0,5 FPS no FE saudável. Perto do limite de uma meta, confirme com uma partida no perfil `play`.
 - Uma rodada por configuração é triagem. Repita, alternando os braços, quando o resultado for inesperado ou decidir algo.
 - O diagnóstico tem uma sessão por partida (validado em 2026-11-07): parar a emulação e carregar outra partida no mesmo

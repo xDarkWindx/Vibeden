@@ -51,7 +51,7 @@ Vale para os três papéis. O porquê de cada regra está na auditoria da seçã
 | medir contra o pai de cada item | cada item passou e o lote somou −7,5% | saldo contra âncora (seção 2) |
 | medir o Ocarina parado | 30 FPS parado, 7 andando: os draws por quadro quadruplicam | ponto de medida de `AGENTS.md` 7 |
 | ler um relatório solto | um relatório de 4 s varia 3 a 4% dentro da partida | média dos cinco, ou mesma posição |
-| usar `1% low` ou `p99` de uma janela de 5 s | é um quadro só | mediana e p95 da janela inteira |
+| usar `1% low` ou `p99` de uma janela de 5 s | é um quadro só | cauda sobre o trecho jogado inteiro, sem carga (`AGENTS.md` 7, item 0); mediana e p95 da janela inteira |
 | comparar FPS com as estatísticas ligadas com FPS de jogador | as estatísticas custam até ~0,5 FPS no FE | perfil `play` quando a meta está no limite |
 | confiar num contador sem olhar a ordem de grandeza | `buffer downloads queued` dá ~2^64 bytes no FE | número impossível invalida a linha; reporte (P5) |
 

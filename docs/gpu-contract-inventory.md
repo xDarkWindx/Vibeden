@@ -7043,6 +7043,8 @@ como braço `Bc3`. O perfil de CPU `181030` vem de uma **terceira partida** do O
 | Quadros, parado (CSV, 13 s) | **47,2 FPS**, mediana 20,9 ms, p95 25,5, máx. 33 ms, 0 acima de 50 ms | 45,6 FPS, mediana 21,3 ms, p95 25,7, máx. 86 ms, 5 acima de 50 ms |
 | Quadros, andando (CSV, 11 s do início) | **21,9 FPS**, mediana 45,4 ms, p95 59,8, máx. 92 ms, 0 acima de 100 ms | 20,8 FPS, mediana 46,7 ms, p95 66,2, máx. 198 ms, 3 acima de 100 ms |
 | Trás por draw, parado | 25,1 µs | 25,3 µs |
+| **Cauda no jogo, sem carga** (CSV, parado + andando, ~26 s, ~900 quadros) | `1% low` **13,1 FPS**, `0,1% low` **10,9** (= pior quadro, 92 ms); 0 quadros acima de 100 ms | `1% low` 9,4 FPS, `0,1% low` 5,0 (= pior quadro, 198 ms); 3 acima de 100 ms |
+| Cauda parado | `1% low` 33,8 FPS | `1% low` 13,3 FPS |
 
 - **Medido (uma partida por braço):** a rota faz o que o desenho pede. O ASTC é transcodificado na GPU, nenhum envio
   da rota cai na CPU e não há falha de alocação. A pior chamada de envio andando fica em 6 a 14 ms nos dois braços. No
@@ -7059,6 +7061,9 @@ como braço `Bc3`. O perfil de CPU `181030` vem de uma **terceira partida** do O
   alinhadas, também não batem (946 contra 790). **Triagem, uma partida por braço:** o `Bc3` não regride em nenhuma
   fase. Parado ganha ~3,5% (47,2 contra 45,6 FPS). Andando ganha ~5% e corta a cauda: pior quadro 92 contra 198 ms, p95
   59,8 contra 66,2 ms. A carga tem travadas de ~1,1 a 1,2 s nos dois braços (máx. 1.196 e 1.073 ms): não é da rota.
+  **Cauda (métrica 0 de `AGENTS.md` 7, decisão do usuário):** no trecho jogado o `Bc3` tem `1% low` de 13,1 contra 9,4
+  FPS e nenhum quadro acima de 100 ms, contra 3. Com ~900 quadros o `0,1% low` é um quadro só (92 contra 198 ms): conta
+  como indício. Para decidir pela cauda, o roteiro precisa de alguns minutos de jogo por braço.
 - **Ponto de atenção, não derrubada:** 1,8 GiB de temporários RGBA8 em voo durante a carga (74 transcodificações no
   intervalo). A memória de textura ficou em 4,6 GiB e o alocador em 2,3 → 4,6 GiB: nada passou do crítico na placa de
   16 GB. A condição de derrubada de 7.11.12 (pico em voo que leve a memória acima do crítico) não ocorreu. Numa placa
