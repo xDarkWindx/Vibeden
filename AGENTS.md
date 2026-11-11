@@ -33,13 +33,17 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão; investiga e testa além do diff quando algo não cheira bem ("Quando testar") | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo; commitar código (commita só documentos e saídas para outros agentes) |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
-**Subagentes (usuário, 2026-11-11).** Um agente que roda no nível de modelo mais caro da conta fica autorizado a abrir
-subagentes para poupar o próprio contexto, que é o recurso caro: no **nível intermediário de custo, com esforço médio**,
-para o que esse nível dá conta (pesquisa em forks e em código, leitura de logs, levantamentos) e para trabalho mecânico
-pesado (rodar harnesses, mutações, `msvc-check`). O nível logo abaixo do máximo, também com esforço médio, só quando o
-intermediário não dá conta, e o motivo vai dito. **Um subagente por vez**, nunca vários em segundo plano (limite da conta,
-2026-11-10). O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Um subagente não
-troca de papel: não decide escopo, não commita código fora da classe de quem o abriu.
+**Subagentes (usuário, 2026-11-11).** Um agente que roda no **Fable** (o modelo mais caro da conta) fica autorizado a abrir
+subagentes para poupar o próprio contexto, que é o recurso caro:
+- **Sonnet com esforço médio** (na ferramenta de agentes: `model: sonnet`, `effort: medium`) para o que ele dá conta
+  (pesquisa em forks e em código, leitura de logs, levantamentos) e para trabalho mecânico pesado (rodar harnesses,
+  mutações, `msvc-check`). É a escolha padrão.
+- **Opus com esforço médio** (`model: opus`, `effort: medium`) só quando o Sonnet não dá conta, e o motivo vai dito.
+- Nenhum outro modelo nem esforço, e nunca outro Fable como subagente.
+- **Um subagente por vez**, nunca vários em segundo plano (limite da conta, 2026-11-10).
+- O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Um subagente não troca de
+  papel: não decide escopo e não commita código fora da classe de quem o abriu.
+Um agente que não roda no Fable não abre subagentes por esta regra.
 
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
 também verifica, e o revisor recebe a entrega completa.
@@ -172,8 +176,9 @@ padrão (4).
 - Não abrir pull request sem o usuário pedir.
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
-- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código. A
-  exceção é o registro histórico `docs/history/model-selection.md` (recomendação de modelo retirada em 2026-11-08);
+- Só as linhas de atribuição que a sessão indicar. Não citar identificador de modelo em docs, commits ou código. As
+  exceções são a regra de subagentes da seção 2, que precisa nomear os modelos para ser seguida (usuário, 2026-11-11), e
+  o registro histórico `docs/history/model-selection.md` (recomendação de modelo retirada em 2026-11-08);
   seções datadas de parecer que já citavam modelo ficam como estão, sem texto novo.
 - Preservar CRLF nos arquivos que o usam (por exemplo `src/video_core/texture_cache/texture_cache.h`).
 - O histórico veio do eden-fefw (arquivado): os SHAs citados nos docs existem aqui.
