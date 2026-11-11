@@ -33,6 +33,14 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
 | Revisor | Revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado como **[B]** bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese de solução, ponto cego, risco); lista todos os bloqueantes na mesma revisão; investiga e testa além do diff quando algo não cheira bem ("Quando testar") | Escolher a implementação quando mais de uma cumpre os requisitos; reabrir um desenho fechado fora dos gatilhos abaixo; repetir teste já rodado e relatado sem motivo; commitar código (commita só documentos e saídas para outros agentes) |
 | Codador | Implementa e verifica pelo desenho fechado no git; decide lacunas locais (nome, lugar de um helper, forma de um teste) e as registra na entrega; para no fim de cada entrega | Decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro, escopo): para e reporta com `arquivo:linha` |
 
+**Subagentes (usuário, 2026-11-11).** Um agente que roda no nível de modelo mais caro da conta fica autorizado a abrir
+subagentes para poupar o próprio contexto, que é o recurso caro: no **nível intermediário de custo, com esforço médio**,
+para o que esse nível dá conta (pesquisa em forks e em código, leitura de logs, levantamentos) e para trabalho mecânico
+pesado (rodar harnesses, mutações, `msvc-check`). O nível logo abaixo do máximo, também com esforço médio, só quando o
+intermediário não dá conta, e o motivo vai dito. **Um subagente por vez**, nunca vários em segundo plano (limite da conta,
+2026-11-10). O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Um subagente não
+troca de papel: não decide escopo, não commita código fora da classe de quem o abriu.
+
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
 também verifica, e o revisor recebe a entrega completa.
 
