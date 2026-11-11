@@ -1,20 +1,28 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (P-1, D1 e D3 com o codador; D2 com o revisor) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (P-1 e D1 a D3 com o codador; S13d com o revisor) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: **Ocarina andando abaixo da meta** (26 FPS, `1% low` 6 a 7; meta: média ≥ 30, `1% low` ≥ 25). O plano, com o
-  orçamento por quadro e a ordem P-0 a P-5, está em `perf-ledger.md` 2, "Plano do quadro andando do Ocarina"; a
-  investigação que o sustenta, em `gpu-contract-inventory.md` 7.10.31. O passo 1 de 7.11 (ASTC na GPU) mediu bem
-  (7.11.15) e o delta de 7.11-B4 está com o revisor.
-- Próximo passo: entrega de **P-1, D1 e D3** (`docs/inbox/coder.md`; fechamento em `ocarina-walk-design.md` 9) · quem:
-  codador. Parecer do delta de **D2** (`docs/inbox/reviewer.md`; seção 10) · quem: revisor. Enquanto isso, o desenho
-  do **S13d** (sombras: imagem errada e travadas) · quem: planejador. P-0 feito (7.10.32): `GPU Clocks` em `Normal`
-  fica como contorno do Ocarina.
-- Depois, em ordem: P-3a, P-2, P-4 e P-5 pelos pré-desenhos de `ocarina-walk-design.md` 3 a 6 (cada um diz o dado
-  que o destrava); S13d (imagem errada e travadas); desenho curto do `bench`; barreira
-  `0x942` e ISBERD; 7.9-B6; M5.
+- Em curso: **Ocarina abaixo da meta e com a imagem errada.** Andando: 31,9 FPS com o contorno `GPU Clocks` em `Normal`
+  (25,7 em `Boost`), 266 quedas abaixo de 25 FPS por minuto; faltam as sombras (meta: `1% low` ≥ 25, quedas perto de
+  zero, e 60 FPS para a velocidade certa do jogo). O plano e o orçamento por quadro estão em `perf-ledger.md` 2, "Plano
+  do quadro andando do Ocarina"; os desenhos em `ocarina-walk-design.md` (quadro no topo) e em `native-shader-gaps.md`
+  S13.39.
+- Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
+  1. **Entrega de P-1, D1 e D3** (codador; `docs/inbox/coder.md`) → ler o relato e o diff, conferir contagens e mutações,
+     pôr o pedido de revisão do diff em `docs/inbox/reviewer.md` e a rodada do Windows na seção 3 (o roteiro está em
+     `ocarina-walk-design.md` 9.1, "Medidas e validação").
+  2. **Entrega de D2** (codador; `docs/inbox/coder.md`, segundo bloco; fechamento em `ocarina-walk-design.md` 12, com
+     o parecer do delta na seção 11) → como no item 1; a revisão do diff pode ir junto com a de P-1, D1 e D3.
+  3. **Parecer do S13d** (revisor; `native-shader-gaps.md` S13.39) → fechar o desenho (S13.41, modelo 4.5), decidindo
+     cada deixa com motivo; só [B] volta ao revisor. Depois, prompt ao codador. **O S13d vem antes de P-2, P-4 e P-5**:
+     imagem errada passa à frente de velocidade (`AGENTS.md` 1).
+  4. **Rodada do Windows de P-1** (usuário) → analisar com `tools/perf-report` e as linhas novas de D1 e D3; escrever a
+     seção da rodada em `gpu-contract-inventory.md` 7.10; com os números, completar o pré-desenho que eles destravam
+     (`ocarina-walk-design.md` 4 para D1, 5 para D3), seguindo a seção 0 daquele doc.
+- Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
+  S13d; P-5 com perfil novo; desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
   abriram neste build).
 
@@ -65,8 +73,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: `docs/inbox/coder.md` (P-1, D1 e D3; `ocarina-walk-design.md` 9) · espera: entrega no modelo 4.2.
-- Para o revisor: `docs/inbox/reviewer.md` (delta de Walk-B1 e Walk-B2, D2) · espera: parecer. 7.11-B4 fechado (7.11.17).
+- Para o codador: `docs/inbox/coder.md` (P-1, D1 e D3, `ocarina-walk-design.md` 9; D2, seção 12) · espera: entrega no modelo 4.2.
+- Para o revisor: `docs/inbox/reviewer.md` (rascunho do S13d, S13.39) · espera: parecer. Já voltaram: 7.11-B4 fechado (7.11.17); D2 aprovado (`ocarina-walk-design.md` 11).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -100,7 +108,7 @@ item sai daqui no mesmo commit.
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
-| **Ocarina sem sombras e com materiais chapados (usuário, 2026-11-11, duas capturas da mesma cabana: Fritchii v5.7 contra `e96dfaa`):** são os programas recusados (S13d, forma A: 54 programas, todos de sombra; 46 a 57 draws por quadro sem pipeline). Imagem errada vem antes de velocidade (`AGENTS.md` 1): o S13d é o próximo desenho do planejador, e é também o P-3 | **alta**; sem desenho | `native-shader-gaps.md` S13.27, S13.28; `perf-ledger.md` 2, "P-3 refinado" |
+| **Ocarina sem sombras e com materiais chapados (usuário, 2026-11-11, duas capturas da mesma cabana: Fritchii v5.7 contra `e96dfaa`):** são os programas recusados (S13d, forma A: 54 programas, todos de sombra; 46 a 57 draws por quadro sem pipeline). Imagem errada vem antes de velocidade (`AGENTS.md` 1) | **alta**; S13d `em desenho` (S13.39, com o revisor); o que sobrar na imagem depois dele está em S13.39, item 11 | `native-shader-gaps.md` S13.39; `perf-ledger.md` 2, "P-3 refinado" |
 | **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
 | 7.11, o que ficou fora do passo 1: envio por camada de arrays ASTC de 64 MiB ou mais (Eglantine `e4a2b2e`, muda o rastreio de escrita); `astc_decoder.comp` mais barato (zortos `d590d51`); varredura de opacidade para BC1; teto de temporários em voo; caso AMD de mips irregulares (7.11-D5) | cada um com a medida que o faz entrar; decidem depois da rodada do passo 1 | `gpu-contract-inventory.md` 7.11.11, 7.11.1, 7.11.3 |
 | Otimizações do Fritchii e do Lichii candidatas a porte (25 itens levantados; o primeiro é o `FlushCommands` que não submete vazio, +17 linhas) | para a rodada de otimização, depois do S13c | `perf-ledger.md` 6 |
@@ -139,6 +147,16 @@ item sai daqui no mesmo commit.
 | "No FE cada binding nativo **escrito** tem 210 a 254 MiB" | o rótulo é a média de todos os bindings; o escrito é ~34 MiB por dispatch e o que cresce é o lido (7.9.9 F1) |
 
 ## 8. Armadilhas desta tarefa
+
+- **Antes de concluir a causa de um custo, ache o caminho no código e a regra que recusa.** Em 2026-11-11 o planejador
+  atribuiu os envios caros do Ocarina a um caso dos forks sem olhar o contador: o envio era de um alvo criado em clear,
+  por outro motivo (`gpu-contract-inventory.md` 7.10.31). O mesmo dia mostrou o caminho certo: ler a mensagem de erro,
+  abrir a linha que a gera e a que vem depois (a forma A era recusada por uma regra de tamanho, S13.39).
+- **Opção do emulador muda o que o jogo faz.** `GPU Clocks` mudou a criação de imagens em 3,6 vezes (7.10.32); a
+  configuração por jogo anulou uma opção global sem aviso (7.11.15). Confira as opções de cada partida no `.info` antes
+  de comparar duas.
+- **Travada que se repete a cada partida não é shader novo:** é pipeline recusado, que não entra no cache
+  (`perf-ledger.md` 2, "P-3 refinado"). `Total Pipeline Count` igual entre partidas é o sinal.
 
 - A linha de versão do log é gerada na configuração do CMake; o `vibeden.ps1` reconfigura a cada build.
 - O `vibeden.ps1` roda de uma cópia fora das árvores; perfis novos do exemplo não chegam sozinhos ao `vibeden.local.psd1`.

@@ -2,8 +2,9 @@
 
 Escrito pelo planejador em 2026-11-11, sobre o `dev` no commit que traz este arquivo.
 
-**Delta de Walk-B1 e Walk-B2 (desenho de D2).** Leia `docs/ocarina-walk-design.md`, seção 8 (seu parecer) e seção 10
-(D2 refeito: dono e protocolo dentro do hub de quadros, totais por período além do pior intervalo). Pergunta: fecha os
-dois bloqueantes? Há uma pergunta no fim da seção 10. Alcance: só D2. O fechamento de P-1, D1 e D3 (seção 9, com
-Walk-D1 a D3 decididas) já foi ao codador e será conferido por você na revisão do diff. Entrega: parecer curto como
-seção nova no fim do doc e uma linha no `validation-log.md`.
+**Desenho do S13d (rascunho; classe contrato).** Leia `docs/native-shader-gaps.md` S13.39 (e, para o contexto da forma
+A, S13.27 e S13.29). O item faz a forma A (as sombras do Ocarina: 40 dos 51 erros de pipeline por partida) cair na
+tabela de textura em buffer que já existe: a contagem passa a ser a dos registros que cabem no buffer, em vez de exigir
+tamanho múltiplo do passo, e o índice da tabela em buffer ganha o limite que hoje só o caminho clássico tem. Perguntas:
+as três de S13.39, item 10; e se a regra de contagem e o limite cabem no contrato do tradutor sem relaxar comando.
+Entrega: parecer como seção nova S13.40 e uma linha no `validation-log.md`.

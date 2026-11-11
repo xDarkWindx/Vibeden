@@ -8,8 +8,9 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em implementação`; desenho fechado em 9.1 (parecer na seção 8) | codador | 9.1 |
 | D1, D3 | diagnósticos que decidem P-2 e P-4 | `em implementação`; desenho fechado em 9.2 e 9.3 | codador | 9.2, 9.3 |
-| D2 | diagnóstico que decide P-3 | `aprovado`; Walk-B1/B2 fechados em 11; falta fechamento do planejador | planejador | 10, 11 |
-| P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
+| D2 | diagnóstico que decide P-3 | `em implementação`; desenho fechado em 12 (pareceres 8 e 11) | codador | 12 |
+| P-3 | as sombras e as travadas: S13d (a forma A) | `em desenho`; rascunho em `native-shader-gaps.md` S13.39, espera o revisor | revisor | `native-shader-gaps.md` S13.39 |
+| P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; perde peso se o S13d tirar 40 das 51 recusas; decidir com D2 | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
@@ -552,3 +553,51 @@ consulta a cache ou trabalho de tradução na região crítica.
 **Rodou:** só leitura do delta contra `Hub::Begin/Push/End`, `Recorder::OnPresent/End` e C1 a C5; conferência do
 parecer 8 e do registro do planejador; `git diff --check`. **Não rodou:** build, harness, TSan, mutações, jogo ou A/B:
 é desenho, sem implementação de D2. Nenhuma validação relatada foi repetida. **Fora do delta:** nada.
+
+## 12. D2: desenho fechado (planejador, 2026-11-11; sobre `551c761`)
+
+Substitui a seção 10 para o codador. Pareceres: seções 8 e 11.
+
+- **Problema (verificado):** os quadros longos ao andar coincidem com construção de pipeline na thread de trás
+  (`perf-ledger.md` 2, "P-3 refinado"), mas não há medida do tempo dessas tentativas nem do que há nos quadros longos
+  sem linha no log.
+- **Mecanismo:**
+  1. **O que se mede:** trabalho de CPU de quem constrói pipelines e envia imagens, **no intervalo entre dois presents
+     consecutivos**. Não é trabalho de um quadro emulado. Um evento conta inteiro no intervalo em que **termina**; no
+     empate com o present, vale a ordem do mutex (Walk-D4).
+  2. **Dono:** os acumuladores do intervalo aberto, a cópia do pior intervalo e os totais do período ficam dentro do hub
+     de quadros (`video_core/frame_stats.h`, `Hub`), sob o mutex dele, por sessão.
+  3. **Três operações, todas sob esse mutex e sem nada além de somas e cópias dentro dele** (C5 do hub: copiar sob o
+     mutex, formatar e logar fora; nenhuma espera de GPU, consulta a cache ou tradução na região crítica):
+     - `NoteWork(tipo, duração)`, chamada ao **fim** de cada evento pela thread que o fez: construção de pipeline com o
+       desfecho (construído, recusado, enfileirado) e envio de imagem. Soma no intervalo aberto e nos totais;
+     - o fechamento do quadro, onde `Hub::Push` já fecha: compara o intervalo com o pior do período, guarda cópia
+       imutável do pior e zera o aberto;
+     - a leitura do relatório: devolve um instantâneo (o pior pacote, os totais, o início, o fim e a duração do
+       período, e os quadros fechados nele) e zera o pior e os totais.
+  4. **Relatório, por período:** (a) totais por desfecho, com contagem e milissegundos; envios, com contagem e
+     milissegundos; início, fim e duração do período; quadros fechados; (b) o pior intervalo fechado do período, com a
+     duração e os acumuladores só dele; (c) quantos intervalos passaram de 40, 50 e 100 ms. O texto do relatório diz
+     que os totais podem incluir eventos do intervalo ainda aberto e o pior só olha intervalos fechados (Walk-D4).
+  5. **Fim de sessão (Walk-D5):** `Hub::End` devolve também os totais ainda não lidos e marca o intervalo aberto como
+     parcial, sem contá-lo como present completo. `NoteWork` depois de `End` é rejeitada como as outras chamadas
+     tardias. Sessão nova começa zerada; o hub fechado não é reaberto.
+  6. **Fim da partida, uma linha:** recusas de `CreateGraphicsPipeline` por classe de mensagem e quantas combinações
+     distintas de programas (`graphics_key.unique_hashes`) estão atrás delas.
+- **Dono, thread e lifetime:** estado do hub, da sessão; quem chama `NoteWork` é a thread do evento; quem fecha é quem
+  chama o present; quem lê é o relatório. Nenhum estado novo fora do hub.
+- **Não muda:** o que o FrameStats mede e grava hoje; nenhum caminho com as estatísticas desligadas além do teste de
+  `BackStats::Enabled()` que guarda cada `NoteWork`.
+- **Como se usa o resultado (regra de P-3a):** `60 × milissegundos_recusados / segundos_observados`, somando só os
+  períodos **inteiros** dentro do trecho jogado (Walk-D4: não ratear período cortado pela carga).
+- **Testes (`tools/frame-stats-harness`, relógio falso, o build com TSan que ele já tem):** conservação (a soma dos
+  totais dos períodos, mais o que `End` devolve, é a soma do que entrou); tentativa recusada fora do pior intervalo
+  aparece nos totais; evento que atravessa o present cai no intervalo em que termina; `NoteWork` concorrente com o
+  fechamento e com a leitura; ler duas vezes não duplica; fim sem present seguinte; `NoteWork` depois de `End`; sessão
+  nova zerada. **Mutações:** não zerar o aberto no fechamento; somar no pior em vez do aberto; zerar os totais no
+  fechamento em vez de na leitura; `End` sem devolver os totais.
+- **Medidas e validação:** a rodada de 9.1 lê as linhas. O relato diz a interferência (um lock por evento com as
+  estatísticas ligadas) e o FE mede o custo.
+- **Deixas do revisor:** Walk-D4: incorporada (itens 1, 4 e a regra de uso). Walk-D5: incorporada (item 5 e os testes).
+- **Pare se:** `Hub::Push` não for o único ponto que fecha o quadro; algum evento a instrumentar terminar em thread que
+  não pode tomar o mutex do hub (por exemplo, dentro de outra região crítica do hub).
