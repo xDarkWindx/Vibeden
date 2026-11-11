@@ -6,8 +6,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
-| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em desenho`; rascunho escrito, espera o revisor | revisor | 1 |
-| D1 a D3 | lote de diagnóstico que decide P-2, P-3 e P-4 | `em desenho`; especificação escrita, vai ao revisor com P-1 | revisor | 2 |
+| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; parecer 8, deixas para o fechamento | planejador | 1, 8 |
+| D1 a D3 | lote de diagnóstico que decide P-2, P-3 e P-4 | `bloqueado`; Walk-B1/B2 de D2, parecer 8 | planejador | 2, 8 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
@@ -303,3 +303,72 @@ trás fica ociosa ~6,5 ms: a serialização entre as duas não tem medida própr
   `sync_memory_operations` só liga o sinal de sincronização no fim de uma lista de comandos
   (`dma_pusher.cpp`); nas partidas ele aparece como 390 drenos por segundo (13 ms/s). Para comparar com o Fritchii, as
   partidas devem usar as mesmas opções.
+
+## 8. Parecer do desenho de P-1 e D1 a D3 sobre `76b68a59` (revisor, 2026-11-11)
+
+**Veredito: P-1 aprovado; lote D1 a D3 bloqueado por Walk-B1 e Walk-B2**, ambos em D2. Alcance: seções 1 e 2;
+as seções 3 a 6 foram lidas só para conferir as decisões que os diagnósticos precisam alimentar, não revisadas
+como desenhos. A prioridade é adequada: a rodada P-0 sustenta investigar o relógio antes de reestruturar caches;
+não prova ainda o ganho da política com âncora no present. A L4 é o lugar da escolha de tempo, sem regra por título.
+
+**Respostas a 1.7, conferidas no código.**
+1. A marca global é coerente com a escolha por sessão/título, como a referência usa `g_nx2_ampere`; não é seleção
+   por canal do report. `UsesNativeAbi` depende do processo da sessão NVDRV (`UsesPAuthReturns`), não do nome/ID do
+   jogo. Não há no código uma prova de que nunca coexistam canais de ABIs diferentes: a limitação está em Walk-D2.
+2. `nvdrv::Module::Open` registra o fd e chama `OnOpen`; esse insere a sessão antes de consultar `UsesNativeAbi` e
+   escrever `native_abi`. As inicializações normal, adiada e de TSG chamam `GPU::InitChannel` depois disso;
+   `ChannelState::Init` não zera o campo. Ler a marca ali atende à ordem do caminho atual.
+3. A referência fixada `Frizti/Fritchii 4f5c5314` lê `GetTicks` ao publicar o report (`ReportOperation` e caminho
+   imediato de payload). Aqui `CounterReport` também lê ao publicar; `SignalFenceCoalesced` chama a operação na
+   produtora no modo relaxado e a adia nos modos mais exatos. O fork tem diferenças de fences e de elegibilidade,
+   portanto não se afirma equivalência completa desses mecanismos. O timestamp não é medição por query de tempo
+   da GPU do host: o porte corrige unidade/escala do relógio observado pelo jogo e mantém a concessão atual.
+4. O padrão experimental no `dev`, legado selecionável e A/B devido antes do `main` cabem em AGENTS 4/4.1. Há
+   evidência de custo no jogo (P-0 e 7.10.31/32), rollback e critérios de derrubada. O teste por jogo e a perda de
+   resolução sem ganho não podem ser substituídos só por uma melhora da média do Ocarina.
+
+**Diagnósticos: bloqueantes juntos.**
+- **[B] Walk-B1 — D2 deixa sem contrato a passagem entre quem acumula e quem fecha o quadro.**
+  `BuildNewGraphicsPipeline` e os envios instrumentados rodam na GPUBack; `FrameStats::OnPresent` é chamado no
+  `Composite`, cujo dono não se presume ser GPUBack (inventário 7.8). O mutex de `FrameStats::Hub` protege apenas
+  os dados dele, não contadores novos externos. O texto manda zerá-los no present sem definir publicação/snapshot,
+  término de evento que atravessa a fronteira, leitura do pior pacote pelo relatório ou fim de sessão.
+  **Fecha quando:** explicitar dono e protocolo sem corrida para acumuladores, fechamento, publicação do pacote
+  imutável e reset de sessão; usar a mesma fronteira temporal do FrameStats. Dizer se é trabalho da CPU no intervalo
+  entre presents ou trabalho associado a um frame emulado: o pipeline adiantado não permite confundir os dois.
+  Cobrir evento atravessando present, publicação concorrente e sessão nova; nenhuma consulta aos caches por outra
+  thread. D2 é contrato por esse efeito, mesmo sendo só diagnóstico e desligado por padrão.
+- **[B] Walk-B2 — o relatório de D2 não fornece o total que decide P-3.** A seção 3 decide pelo tempo das tentativas
+  recusadas por minuto (limiar ~5 ms), mas D2 publica só os acumuladores do **pior quadro** e, ao fim, contagens e
+  programas distintos. Descartar os pacotes dos outros quadros perde esse total: dois trechos podem ter o mesmo
+  pior quadro e quantidades/tempos muito diferentes de traduções recusadas nos demais.
+  **Fecha quando:** acrescentar soma de duração e número de tentativas recusadas sobre o trecho/intervalo, com
+  duração observada e regra de recorte da carga, para obter ms/min; manter também a associação ao pior intervalo.
+  Conferir a conservação do total entre quadros e a inclusão de uma tentativa que não esteja no pior quadro.
+
+**Deixas para o fechamento.**
+- **[D] Walk-D1 — precisão das propriedades do relógio.** A fórmula é fiel a `gpu_timestamp.h` da tag e evita
+  overflow somando no máximo `now`. Mas a desigualdade estrita de 1.2(b) não vale com truncamento: `now=1`,
+  `present=0`, divisor 4 retorna 0, atraso 1 igual ao intervalo. Com `now<=present`, é outro domínio. Escrever
+  `0 <= now - resultado <= now - present` quando `present<=now`, resultado `now` no outro ramo; a monotonicidade
+  pressupõe modo/divisor fixo. Incluir esses limites nos casos, sem mudar a fórmula do porte.
+- **[D] Walk-D2 — a marca é do título, não do canal individual.** Depois do primeiro canal nativo, um canal
+  não nativo na mesma GPU também verá nanossegundos. Declarar e testar essa regra de sessão; se o requisito for
+  legado para cada canal não nativo, a assinatura global de `GetTicks()` não basta: capturar origem do report,
+  inclusive para publicação adiada. Não selecionar pela engine atualmente ligada na thread de fences.
+- **[D] Walk-D3 — D3 deve observar o valor efetivamente aplicado.** No anel, métodos sem execução imediata vão
+  para `method_sink`; `ConsumeSinkImpl` aplica os pares depois, e `ProcessShadowRam` pode substituir o argumento.
+  Comparar na entrada do anel ou antes de consumir o sink pode contar errado. Fixar a observação antes da escrita
+  efetiva em `ProcessDirtyRegisters` (ou equivalente), preservando origem macro/direta e denominadores, sem contar
+  duas vezes. Repetir valor não prova ausência de efeito do método: a filtragem semântica continua obrigação de P-4.
+
+**D1/D3 e a decisão seguinte:** D1 separa cobertura por clear de cobertura por cópia e por formato, suficiente
+para triar P-2 com um predicado conservador. O teste do predicado não autoriza pular uploads neste lote. O tamanho
+mais recriado mostra variação de alvos, não o tempo real da GPU; deve ser interpretado junto de quadro/qualidade de
+P-1. D3, com Walk-D3, fornece proporção e concentração para o limiar de P-4, mas não decompõe em tempo todo o
+`other busy`. Os três diagnósticos têm custo desligado/ligado a declarar; custo do FE continua devido.
+
+**Rodou:** só leitura de desenho, evidências citadas, código local e `gpu_timestamp.h`/`gpu.cpp`/query cache da
+referência no SHA fixado; `git diff --check`. **Não rodou:** build, harness, mutações, jogo ou A/B novos (rascunho);
+nenhuma validação relatada foi repetida. Fórmula e caminhos são verificados por leitura; ganhos de P-1 e a hipótese
+sobre a resolução seguem por medir. Nenhum código foi alterado pelo revisor.

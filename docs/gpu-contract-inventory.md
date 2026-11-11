@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); ordem em `perf-ledger.md`, "Plano do quadro andando" | 7.10.1 a 7.10.32 |
-| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`58d4021`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
+| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -7331,6 +7331,33 @@ Ocarina e no FE contra `c572460`.
 
 **Só o Windows confirma:** o build com o MSVC; a partida do Ocarina `Bc3` de 7.11.15 sem mudança de imagem e de
 quadros; a medida de custo acima.
+
+#### 7.11.17 Parecer do delta de B4 sobre `58d4021` (revisor, 2026-11-11; leitura em `76b68a59`)
+
+**Veredito: aprovado. B4 fechado; [B] abertos neste item: nenhum.** Alcance só do bloqueante e da decisão de
+7.11.15, contra o relato 7.11.16. D6 continua sem mudança; adiar D7 não contraria o parecer.
+
+**Verificado por leitura:** `DeferredUploadStaging` pede `UploadStagingBuffer(size, true)` antes da leitura e não
+é copiável. Seu destrutor devolve a referência ao pool, que troca o tick máximo pelo corrente em `FreeDeferred`.
+Em `RefreshContents`, a guarda envolve envio, conferência da reserva e barreira; retorno e exceção depois da
+construção passam pelo destrutor. Se a própria alocação lança, não existe referência entregue para devolver.
+O tick após o `Flush` do ramo acelerado pode ser posterior ao uso: conserva o buffer por mais tempo, com segurança.
+A opção de template é verdadeira só no Vulkan; o OpenGL conserva o caminho anterior, evitando devolver um upload
+a seu pool de downloads. Ramos assíncronos e saídas anteriores à alocação não são alterados.
+
+**Casos e mutações conferidos:** o caso de 32 MiB atravessa `Finish` na leitura e `Flush` depois do uso; exige
+outro índice enquanto o uso está pendente e recuperação dos dois buffers depois. O caso de exceção verifica a
+devolução e o tick; o pequeno verifica que o pedido diferido não entra no stream. O extrator copia as cinco funções
+reais do pool sem reescrever a decisão. A mutação sem diferir repõe a condição de B4 e viola a comparação dos
+índices; sem devolução perde o reaproveitamento; as outras cobrem o tick devolvido e o roteamento. O runner só aceita
+falha de asserção, não crash. O harness cobre guarda/pool com relógio substituto; a posição da guarda no cache é leitura.
+
+**Validação conferida, sem repetir:** 7.11.16 e registro de `58d4021`: 3 casos/15 asserções, otimizado em duas
+ordens e ASan+UBSan; 4 mutações derrubadas, controle 0/3; objetos Vulkan/OpenGL e `msvc-check` (3/4 verificados,
+0 achados, limite do glad declarado). A rodada de `e96dfaa` em 7.10.30 já inclui build MSVC e Ocarina com B4;
+não isola seu custo. **Rodou:** leitura de diff, guarda, pool, casos, extrator, mutações e registros; `git diff --check`.
+**Não rodou:** execuções já relatadas; novo build/jogo/A/B. Falta a comparação do custo dos envios pequenos fora do
+stream, no Ocarina e no FE, e as demais pendências Windows do planejador. **Fora do delta:** nada.
 
 ## 8. O que não foi aberto
 
