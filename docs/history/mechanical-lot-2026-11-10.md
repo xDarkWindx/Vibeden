@@ -548,3 +548,41 @@ redimensionamento) e a memória contra os dois limites.
 a âncora). Ligadas, menor que o do P8.1 no FE, por não ler o buffer mapeado.
 **Parei por:** fim da entrega.
 
+
+### P8.4 Relato: aviso do caminho de CPU do ASTC e métrica 13, o caminho de envio por etapa (codador, 2026-11-11; base do prompt `13bc7b1`)
+
+Pedido: `gpu-contract-inventory.md` 7.10.24 (último item) e `perf-ledger.md` 4 (P8, métrica 13). Classe mecânica. Dois commits de código:
+`250264a` (aviso) e `c22fb75` (métrica 13); entre eles `7deb032` é o delta de B7 (relato em 7.10.26).
+
+**Aviso do ASTC (`250264a`, `vk_texture_cache.cpp`, construtor de `TextureCacheRuntime`).** Uma linha `LOG_WARNING(Render_Vulkan, ...)` quando
+`accelerate_astc == Gpu` e `astc_recompression != Uncompressed`: diz que o ASTC será decodificado na CPU, por quê (o caminho da GPU só decodifica para RGBA8
+sem recompressão) e o preço do outro lado (`Uncompressed` usa mais memória). **Lacuna local decidida:** acrescentei `!device.IsOptimalAstcSupported()`, a mesma
+guarda de `WillUseAcceleratedAstcDecode`; com ASTC nativo na placa nada é decodificado e o aviso seria falso. Só o Vulkan avisa; o OpenGL tem a mesma
+regra (`gl_texture_cache.cpp`) e não foi tocado (fora do pedido). O construtor roda na criação do renderizador, depois de `Log::Initialize`. Nada muda de comportamento.
+
+**Métrica 13 (`texture_cache.h` CRLF preservado, `resolve_stats.h`, `texture_cache_base.h`, `back_thread_stats.h` e `.cpp`).** Uma linha nova do relatório, `Upload path (P8, metric 13)`, logo depois da linha `View resolution (P8)`:
+1. **Tempo por etapa**, us/s: leitura da memória do jogo, desentrelaçamento, conversão de formato, gravação do comando e o hash do próprio diagnóstico. `ResolveStats::UploadTimer`
+   é um objeto local de `UploadImageContents`: um carimbo no começo e um em cada fim de etapa (`Mark`), exclusivos entre si. Só no envio; o caminho de acerto não tem carimbo.
+2. **As três imagens mais caras do intervalo**: formato (número de `PixelFormat`), largura x altura, bytes do jogo e ms **de um envio** (sem o hash). Guardadas em `Shared`
+   (`upload_cost_*`, três posições, intervalo marcado como a campeã de reenvio), escritas sob o lock do cache e lidas sem ele: um relatório pode misturar duas imagens (declarado, como em P8.1 lacuna 6).
+3. **Por qual caminho a imagem mais reenviada foi criada**: `ResolveStats::CreatedTable` (endereço de GPU, como a tabela de envios; `DeleteImage` esquece), preenchida em `InsertImage`.
+   O alvo de render diz o seu (`target->clear` nulo ou não, o mesmo teste da métrica 9); textura amostrada (`CreateImageView`) e blit (`GetBlitImages`) são nomeados por um `CreatePathScope`.
+
+**Lacunas locais e achados.**
+1. **DMA não cria imagem:** `FindDMAImage` e `DmaImageId` só procuram (verificado por leitura); por isso não há caminho "DMA". O que nenhum chamador nomeia sai como `unnamed path`.
+2. **O acelerado não separa etapas:** o `ReadBlock` é a leitura; o desentrelaçamento é feito na GPU e fica dentro do comando (`AccelerateImageUpload`); não há hash (7.10.1). O texto da linha diz isso.
+3. **Não entram em nenhuma etapa:** a aquisição do buffer de staging (`UploadStagingBuffer`) e a barreira (`InsertUploadMemoryBarrier`) em volta de `UploadImageContents`; o decode e o unswizzle assíncronos e o MSAA
+   sem upload (que só contam em `not hashed`). Entram no tempo do bucket "envio" da métrica 2 e não aqui.
+4. **A leitura pode ser quase zero:** com `UnsafeRead` o `GpuGuestMemory` pode apontar para a memória do jogo sem copiar; o custo aparece então no desentrelaçamento (primeiro toque nas páginas). Hipótese, não medida.
+5. **O hash inclui a contabilidade** (`NoteUploadForStats`: tabela de envios, contadores, campeã), não só o `CityHash64`.
+
+**Com as estatísticas desligadas, o que continua rodando (verificado por leitura).** Por envio: um `UploadTimer` (uma carga de `BackStats::mode`, nenhum carimbo) e os `Mark` com um desvio cada (cinco a sete); por criação de imagem pelos três
+chamadores: um `CreatePathScope` (uma carga e um desvio) e, em `InsertImage`, o desvio que já havia. Nada no caminho de acerto. O cache ganha um `unordered_map` vazio. **Ligadas, a interferência:** dois a sete carimbos `rdtsc` por envio
+(com `mode == 2`, mais um `lfence` cada), um `unordered_map` por imagem criada e as escritas em `Shared` por envio; o hash continua sendo o maior custo (P8.1) e agora aparece à parte.
+
+**Verificado.** `sh tools/msvc-check/run.sh 13bc7b1` (sobre os três commits e as edições de docs): 8 arquivos verificados, 0 parciais, 0 não verificados, 0 achados. Harness do item 1: 7.10.26.
+**Não rodou:** nenhum harness cobre o cache de texturas, o relatório e o construtor do Vulkan; sem teste novo, sem mutação (diagnóstico e log, mecânicos). `back_thread_stats.cpp` e `vk_texture_cache.cpp` não compilam na nuvem: a
+primeira compilação é a do usuário.
+**Só o Windows confirma.** Ocarina girando a câmera com `EDEN_BACK_THREAD_STATS=1` e `astc_recompression=Bc3`: o aviso do ASTC uma vez no começo da partida (e ausente com `Uncompressed`); a linha `Upload path (P8, metric 13)` com a
+etapa que domina (a hipótese de 7.10.23 é desentrelaçamento mais conversão) e a campeã com o caminho de criação. Compare o hash da linha com o `Upload` da métrica 2 antes de concluir.
+**Parei por:** fim da entrega.

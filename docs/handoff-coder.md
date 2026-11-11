@@ -42,6 +42,8 @@ Atualizado: 2026-11-11 · `dev` no commit do relato 7.10.20 (último código: `7
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
   contra o desenho fechado 7.9.26.
+- Para o revisor: `7deb032` (delta de 7.10-B7, relato em `gpu-contract-inventory.md` 7.10.26) · espera: parecer só de B7.
+- Para o revisor: `250264a` e `c22fb75` (aviso do ASTC e métrica 13; `history/mechanical-lot-2026-11-10.md` P8.4) · espera: parecer no próximo lote mecânico.
 - Para o revisor: `2a836bf` (o `mime` volta a ser `std::span<const u8>`; erro C2679 que só o MSVC deu) · espera: parecer no
   próximo lote mecânico.
 - Para o revisor (revisão agrupada do lote): M1, `3e4ff57..be070df`, relato `history/mechanical-lot-2026-11-10.md` M1.1.
