@@ -8,7 +8,8 @@
 # AddressSanitizer + UndefinedBehaviorSanitizer, and runs each build in the declared order and in random order with the
 # seeds 11 and 12 (docs/gpu-contract-inventory.md 7.10.8, D4; 7.10.11, step 1; 7.10.18, step 2). The headers are pure:
 # there is no stand-in. It does NOT cover the wiring in the texture cache, in the rasterizers and in the readers that
-# query the published ranges. Needs Catch2 3.
+# query the published ranges. Needs Catch2 3. Also alias_cover.cpp against alias_cover.h (D1 of
+# docs/ocarina-walk-design.md 9.2, statistics only), which does not cover the counting in JoinImages either.
 #
 # Usage: tools/clear-cover-harness/run.sh
 
@@ -19,7 +20,7 @@ out=${CLEAR_COVER_OUT:-"${TMPDIR:-/tmp}/clear-cover-harness"}
 mkdir -p "$out"
 
 CXX=${CXX:-g++}
-src="$here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp"
+src="$here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp"
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 libs="-lCatch2Main -lCatch2"
 
@@ -41,7 +42,7 @@ for bin in cch cch-asan; do
 done
 
 echo
-total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges' || true)
+total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges\|alias cover' || true)
 echo "== cases: $total listed"
 [ "$total" -gt 0 ] || { echo "FAIL: no case listed" >&2; exit 1; }
 echo "clear-cover-harness: all runs passed"

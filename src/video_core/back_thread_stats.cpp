@@ -364,6 +364,39 @@ void Report() {
                  Take(shared.astc_temporary_in_flight_peak) >> 10, Take(shared.astc_temporary_free_peak) >> 10,
                  per_s(Take(shared.astc_route_refused[0])), per_s(Take(shared.astc_route_refused[1])),
                  shared.astc_transcode_allocation_failures.load(std::memory_order_relaxed));
+
+        // D1 (docs/ocarina-walk-design.md 9.2): why a new image of 1 MiB or more was uploaded. Interference: a loop over
+        // the join's copies already computed, for those images only; no guest memory is read.
+        std::array<u64, 12> uncovered{};
+        for (size_t i = 0; i < uncovered.size(); ++i) {
+            uncovered[i] = Take(shared.join_clear_uncovered[i]);
+        }
+        const bool join_top_valid = shared.join_top_interval.load(std::memory_order_relaxed) == interval;
+        const auto join_top = [&](const std::atomic<u64>& field) {
+            return join_top_valid ? field.load(std::memory_order_relaxed) : 0;
+        };
+        LOG_INFO(Render_Vulkan,
+                 "New images from a join, 1 MiB or more (D1): uploaded / not uploaded, per s and KiB/s, by path: render "
+                 "target in a clear {:.0f} ({:.0f}) / {:.0f} ({:.0f}), sampled texture {:.0f} ({:.0f}) / {:.0f} ({:.0f}), "
+                 "other {:.0f} ({:.0f}) / {:.0f} ({:.0f}). Render targets in a clear not covered, per s, colour/depth/"
+                 "depth-stencil: channel or aspect {:.0f}/{:.0f}/{:.0f}, layers or levels {:.0f}/{:.0f}/{:.0f}, area "
+                 "{:.0f}/{:.0f}/{:.0f}, receives contents {:.0f}/{:.0f}/{:.0f}. Uploaded with a join copy {:.0f}/s "
+                 "({:.0f} KiB/s), with an alias copy that writes the whole image {:.0f}/s ({:.0f} KiB/s). Address created "
+                 "most {:#x}: {} creations, {} distinct sizes, sides {} to {}, {} not square",
+                 per_s(Take(shared.join_uploaded_n[0])), kib_per_s(Take(shared.join_uploaded_bytes[0])),
+                 per_s(Take(shared.join_skipped_n[0])), kib_per_s(Take(shared.join_skipped_bytes[0])),
+                 per_s(Take(shared.join_uploaded_n[1])), kib_per_s(Take(shared.join_uploaded_bytes[1])),
+                 per_s(Take(shared.join_skipped_n[1])), kib_per_s(Take(shared.join_skipped_bytes[1])),
+                 per_s(Take(shared.join_uploaded_n[2])), kib_per_s(Take(shared.join_uploaded_bytes[2])),
+                 per_s(Take(shared.join_skipped_n[2])), kib_per_s(Take(shared.join_skipped_bytes[2])),
+                 per_s(uncovered[0]), per_s(uncovered[1]), per_s(uncovered[2]), per_s(uncovered[3]),
+                 per_s(uncovered[4]), per_s(uncovered[5]), per_s(uncovered[6]), per_s(uncovered[7]),
+                 per_s(uncovered[8]), per_s(uncovered[9]), per_s(uncovered[10]), per_s(uncovered[11]),
+                 per_s(Take(shared.join_with_copy_n)), kib_per_s(Take(shared.join_with_copy_bytes)),
+                 per_s(Take(shared.join_whole_copy_n)), kib_per_s(Take(shared.join_whole_copy_bytes)),
+                 join_top(shared.join_top_address), join_top(shared.join_top_created),
+                 join_top(shared.join_top_distinct), join_top(shared.join_top_min_side),
+                 join_top(shared.join_top_max_side), join_top(shared.join_top_non_square));
     }
 
     {

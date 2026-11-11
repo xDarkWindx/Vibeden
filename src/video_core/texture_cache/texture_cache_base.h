@@ -34,6 +34,7 @@
 #include "video_core/compatible_formats.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
+#include "video_core/texture_cache/alias_cover.h"
 #include "video_core/texture_cache/clear_cover.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/surface.h"
@@ -393,6 +394,10 @@ private:
     [[nodiscard]] bool IsCreatedByCoveringClear(const RenderTargetRequest* target,
                                                 const ImageBase& image, bool receives_contents);
 
+    /// D1 (docs/ocarina-walk-design.md 9.2), statistics only: why the new image of a join was uploaded and whether an
+    /// alias copy would write it whole. JoinImages calls it with the statistics on, for 1 MiB or more of guest bytes.
+    void NoteJoinForStats(const Image& new_image, const RenderTargetRequest* target, bool created_by_covering_clear);
+
     /// Deletes, without a download, the registered images whose guest range lies whole inside the render target
     /// JoinImages has just created by a clear that covers it, and records each range in `discarded_ranges`
     /// (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared mitigation, policy contained_images). Called at
@@ -542,6 +547,10 @@ private:
     /// The images deleted lately and the path of the deletion in progress (statistics only; P8, metrics 7 and 8).
     ResolveStats::DeletedTable deleted_stats;
     ResolveStats::DeletePath delete_path_stats{ResolveStats::DeleteOther};
+    /// D1 (statistics only): why the last render target created in a clear was not covered, as the index of
+    /// BackStats::shared.join_clear_uncovered's reason (ClearCover::Verdict, or Count when it receives contents).
+    size_t join_clear_reason_stats{0};
+    AliasCover::RecreatedSizes recreated_sizes_stats;
     /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
     /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).
     ResolveStats::CreatedTable created_stats;

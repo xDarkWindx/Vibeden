@@ -162,9 +162,42 @@ RANGES_MUTATIONS = {
     "published-never-touches": ("    return it != ranges.end() && it->first < end;", "    return it != ranges.end() && it->first < end && false;"),
 }
 
+ALIAS_REL = "video_core/texture_cache/alias_cover.h"
+# D1 (docs/ocarina-walk-design.md 9.2): every condition of the cover predicate and of the size table.
+ALIAS_MUTATIONS = {
+    "alias-level-missing-accepted": ("        if (!covered) {\n            return false;", "        if (false) {\n            return false;"),
+    "alias-level-match-ignored": ("copy.dst_subresource.base_level == static_cast<std::int32_t>(level) &&", "true &&"),
+    "alias-base-layer-ignored": ("copy.dst_subresource.base_layer == 0 && ", ""),
+    "alias-layers-ignored": ("copy.dst_subresource.num_layers >= layers &&", "true &&"),
+    "alias-offset-ignored": ("copy.dst_offset == Offset3D{} && ", ""),
+    "alias-width-ignored": ("copy.extent.width >= levels[level].width &&", "true &&"),
+    "alias-height-ignored": ("                   copy.extent.height >= levels[level].height;", "                   true;"),
+    "alias-width-off-by-one": ("copy.extent.width >= levels[level].width &&", "copy.extent.width + 1 >= levels[level].width &&"),
+    "alias-format-ignored": ("        alias.image.format != target.format || ", "        "),
+    "alias-target-type-ignored": ("!target.type_2d || ", ""),
+    "alias-source-type-ignored": ("!alias.image.type_2d ||", "false ||"),
+    "alias-source-sparse-ignored": ("alias.image.sparse || target.sparse", "target.sparse"),
+    "alias-target-sparse-ignored": ("alias.image.sparse || target.sparse", "alias.image.sparse"),
+    "alias-no-levels-accepted": (" || levels.empty()) {", ") {"),
+    "alias-copy-loop-ignored": ("    if (!IsCopied(alias, target.samples) || ", "    if ("),
+    "alias-added-ignored": ("    return alias.has_copies && !alias.cpu_modified", "    return !alias.cpu_modified"),
+    "alias-cpu-modified-ignored": (" && !alias.cpu_modified && alias.gpu_modified", " && alias.gpu_modified"),
+    "alias-gpu-modified-ignored": (" && alias.gpu_modified && alias.safe_gpu_copy", " && alias.safe_gpu_copy"),
+    "alias-safe-copy-ignored": (" && alias.safe_gpu_copy &&\n", " &&\n"),
+    "alias-samples-ignored": ("           alias.image.samples == target_samples;", "           true;"),
+    "sizes-interval-not-reset": ("            entries.clear();\n            top = {};\n", ""),
+    "sizes-tie-takes-last": ("        if (entry.created > top.created) {", "        if (entry.created >= top.created) {"),
+    "sizes-top-never-moves": ("        if (entry.created > top.created) {", "        if (top.created == 0) {"),
+    "sizes-duplicates-kept": (" && std::ranges::find(entry.sizes, size) == entry.sizes.end()", ""),
+    "sizes-unbounded": ("entry.sizes.size() < MaxSizesPerAddress && ", ""),
+    "sizes-square-counted": ("result.non_square += width != height ? 1 : 0;", "result.non_square += 1;"),
+    "sizes-min-ignores-height": ("result.min_side = (std::min)({result.min_side, width, height});", "result.min_side = (std::min)(result.min_side, width);"),
+    "sizes-max-ignores-width": ("result.max_side = (std::max)({result.max_side, width, height});", "result.max_side = (std::max)(result.max_side, height);"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS)
+    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS)
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -172,6 +205,7 @@ if __name__ == "__main__":
     groups = (
         (HEADER_REL, "clear_cover.cpp", "[clear-cover]", MUTATIONS, "clear", "clear cover mutants"),
         (RANGES_REL, "discarded_ranges.cpp", "[discarded-ranges]", RANGES_MUTATIONS, "ranges", "discarded ranges mutants"),
+        (ALIAS_REL, "alias_cover.cpp", "[alias-cover]", ALIAS_MUTATIONS, "alias", "alias cover mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

@@ -2088,6 +2088,10 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         }
     }
 
+    if (BackStats::Enabled() && new_image.guest_size_bytes >= (1ULL << 20)) {
+        NoteJoinForStats(new_image, target, created_by_covering_clear);
+    }
+
     for (const auto& copy_object : join_copies_to_do) {
         Image& overlap = slot_images[copy_object.id];
         if (copy_object.is_alias) {
@@ -3392,6 +3396,89 @@ ClearCover::Area TextureCache<P>::ClearCoverArea() const {
 }
 
 template <class P>
+void TextureCache<P>::NoteJoinForStats(const Image& new_image, const RenderTargetRequest* target,
+                                       bool created_by_covering_clear) {
+    // D1 (docs/ocarina-walk-design.md 9.2), statistics only, under the cache lock JoinImages holds: why a new image of
+    // 1 MiB or more was uploaded from guest memory, and whether one alias copy would have written it whole. Called
+    // after the aliases have their copies and before the copy loop runs; it reads the copies JoinImages computed and
+    // no guest memory. Nothing here changes what is uploaded or copied.
+    auto& shared = BackStats::shared;
+    const u64 bytes = new_image.guest_size_bytes;
+    const size_t path = target ? (target->clear ? 0 : 2) : (create_path_stats == ResolveStats::CreatedSampled ? 1 : 2);
+    const bool uploaded = !created_by_covering_clear;
+    BackStats::Add(uploaded ? shared.join_uploaded_n[path] : shared.join_skipped_n[path], 1);
+    BackStats::Add(uploaded ? shared.join_uploaded_bytes[path] : shared.join_skipped_bytes[path], bytes);
+    if (target && target->clear && uploaded) {
+        const auto type = VideoCore::Surface::GetFormatType(new_image.info.format);
+        const size_t kind = type == VideoCore::Surface::SurfaceType::Depth ? 1
+                            : type == VideoCore::Surface::SurfaceType::ColorTexture ? 0
+                                                                                    : 2;
+        // IsCreatedByCoveringClear just named the reason: a verdict other than Covers, or Count (receives contents).
+        const size_t reason = join_clear_reason_stats == static_cast<size_t>(ClearCover::Verdict::Count)
+                                  ? 3
+                                  : join_clear_reason_stats - 1;
+        if (reason < 4) {
+            BackStats::Add(shared.join_clear_uncovered[reason * 3 + kind], 1);
+        }
+    }
+    if (uploaded && !join_copies_to_do.empty()) {
+        BackStats::Add(shared.join_with_copy_n, 1);
+        BackStats::Add(shared.join_with_copy_bytes, bytes);
+        const ImageInfo& info = new_image.info;
+        const AliasCover::ImageFacts target_facts{
+            .type_2d = info.type == ImageType::e2D,
+            .format = static_cast<u32>(info.format),
+            .samples = info.num_samples,
+            .sparse = True(new_image.flags & ImageFlagBits::Sparse),
+        };
+        const u32 block_width = VideoCore::Surface::DefaultBlockWidth(info.format);
+        const u32 block_height = VideoCore::Surface::DefaultBlockHeight(info.format);
+        boost::container::small_vector<AliasCover::LevelBlocks, 16> levels;
+        for (s32 level = 0; level < info.resources.levels; ++level) {
+            const Extent3D size = MipSize(info.size, static_cast<u32>(level));
+            levels.push_back({Common::DivCeil(size.width, block_width), Common::DivCeil(size.height, block_height)});
+        }
+        const bool whole = std::ranges::any_of(join_copies_to_do, [&](const JoinCopy& copy) {
+            if (!copy.is_alias) {
+                return false;
+            }
+            const ImageBase& overlap = slot_images[copy.id];
+            const auto index = join_alias_indices.find(copy.id);
+            const AliasCover::Alias alias{
+                .image = {.type_2d = overlap.info.type == ImageType::e2D,
+                          .format = static_cast<u32>(overlap.info.format),
+                          .samples = overlap.info.num_samples,
+                          .sparse = True(overlap.flags & ImageFlagBits::Sparse)},
+                .gpu_modified = True(overlap.flags & ImageFlagBits::GpuModified),
+                .cpu_modified = True(overlap.flags & ImageFlagBits::CpuModified),
+                .safe_gpu_copy = overlap.IsSafeGpuCopy(),
+                .has_copies = index != join_alias_indices.end(),
+            };
+            if (!alias.has_copies) {
+                return false;
+            }
+            const auto& copies = new_image.aliased_images[index->second].copies;
+            return AliasCover::WritesWholeImage(alias, target_facts, levels, info.resources.layers, copies);
+        });
+        if (whole) {
+            BackStats::Add(shared.join_whole_copy_n, 1);
+            BackStats::Add(shared.join_whole_copy_bytes, bytes);
+        }
+    }
+    // The address recreated most in the interval, and the sizes it was created with.
+    const u64 interval = shared.image_upload_interval.load(std::memory_order_relaxed);
+    const auto top = recreated_sizes_stats.Note(interval, new_image.gpu_addr, new_image.info.size.width,
+                                                new_image.info.size.height);
+    shared.join_top_interval.store(interval, std::memory_order_relaxed);
+    shared.join_top_address.store(top.address, std::memory_order_relaxed);
+    shared.join_top_created.store(top.created, std::memory_order_relaxed);
+    shared.join_top_distinct.store(top.distinct, std::memory_order_relaxed);
+    shared.join_top_min_side.store(top.min_side, std::memory_order_relaxed);
+    shared.join_top_max_side.store(top.max_side, std::memory_order_relaxed);
+    shared.join_top_non_square.store(top.non_square, std::memory_order_relaxed);
+}
+
+template <class P>
 bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target,
                                                const ImageBase& image, bool receives_contents) {
     if (!target) {
@@ -3431,6 +3518,7 @@ bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target
                           : receives_contents ? static_cast<size_t>(ClearCover::Verdict::Count)
                                               : size_t{0};
     BackStats::Add(BackStats::shared.render_targets_created_in_clear[reason], 1);
+    join_clear_reason_stats = reason;
     if (verdict == ClearCover::Verdict::Area && target->is_depth_stencil &&
         ClearCover::Evaluate(*target->clear, ClearCover::Area{facts.width, facts.height}, facts) ==
             ClearCover::Verdict::Covers) {

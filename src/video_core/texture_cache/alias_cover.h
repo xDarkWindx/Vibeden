@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// D1 (docs/ocarina-walk-design.md 9.2): statistics only. Whether one alias copy of a joined image
+// would write every texel of the new image, by the definition of Eglantine-Community/Eglantine
+// 7795aac2a (texture_cache.h, `alias_copy` and `writes_whole_image`), so that the next step (P-2)
+// can know how often the upload of a new image is overwritten whole. Nothing here decides an
+// upload. And the distinct sizes created at the address recreated most in a report interval.
+
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "video_core/texture_cache/types.h"
+
+namespace VideoCommon::AliasCover {
+
+/// What the predicate reads of an image.
+struct ImageFacts {
+    bool type_2d;
+    std::uint32_t format;
+    std::uint32_t samples;
+    /// Here the Sparse flag (non-contiguous guest memory). The reference excludes images with
+    /// unwritten sparse tiles, a flag this cache does not have; Sparse includes them, so the count
+    /// can only come out lower.
+    bool sparse;
+};
+
+/// The alias an overlap of the join became, as the join's copy loop sees it.
+struct Alias {
+    ImageFacts image;
+    bool gpu_modified;
+    bool cpu_modified;
+    bool safe_gpu_copy;
+    bool has_copies; ///< The alias was added to the new image (it has an entry with copies)
+};
+
+/// Extent of one level of the new image, in blocks of its format.
+struct LevelBlocks {
+    std::uint32_t width;
+    std::uint32_t height;
+};
+
+/// The join's copy loop copies this alias into the new image (the same conditions it tests).
+[[nodiscard]] constexpr bool IsCopied(const Alias& alias, std::uint32_t target_samples) {
+    return alias.has_copies && !alias.cpu_modified && alias.gpu_modified && alias.safe_gpu_copy &&
+           alias.image.samples == target_samples;
+}
+
+/// That copy writes every texel of the new image: a plain copy (same format, both 2D, neither
+/// sparse) that, for every level, has one region from the origin of the level, layer 0 on, every
+/// layer, at least the level's extent in blocks.
+[[nodiscard]] inline bool WritesWholeImage(const Alias& alias, const ImageFacts& target,
+                                           std::span<const LevelBlocks> levels, std::int32_t layers,
+                                           std::span<const ImageCopy> copies) {
+    if (!IsCopied(alias, target.samples) || !target.type_2d || !alias.image.type_2d ||
+        alias.image.format != target.format || alias.image.sparse || target.sparse || levels.empty()) {
+        return false;
+    }
+    for (std::size_t level = 0; level < levels.size(); ++level) {
+        const bool covered = std::ranges::any_of(copies, [&](const ImageCopy& copy) {
+            return copy.dst_subresource.base_level == static_cast<std::int32_t>(level) &&
+                   copy.dst_subresource.base_layer == 0 && copy.dst_subresource.num_layers >= layers &&
+                   copy.dst_offset == Offset3D{} && copy.extent.width >= levels[level].width &&
+                   copy.extent.height >= levels[level].height;
+        });
+        if (!covered) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The sizes created at each address in one report interval, and the address created most.
+class RecreatedSizes {
+public:
+    static constexpr std::size_t MaxSizesPerAddress = 64; ///< Distinct sizes kept per address
+
+    struct Top {
+        std::uint64_t address = 0;
+        std::uint64_t created = 0;  ///< Images created at it in the interval
+        std::uint64_t distinct = 0; ///< Distinct width x height among them (at most MaxSizesPerAddress)
+        std::uint32_t min_side = 0; ///< Smallest side among the distinct sizes
+        std::uint32_t max_side = 0; ///< Largest side among them
+        std::uint64_t non_square = 0; ///< Distinct sizes whose width differs from the height
+    };
+
+    /// Notes a creation; a new interval starts over. Returns the top of the interval.
+    Top Note(std::uint64_t interval, std::uint64_t address, std::uint32_t width, std::uint32_t height) {
+        if (interval != current_interval) {
+            entries.clear();
+            top = {};
+            current_interval = interval;
+        }
+        Entry& entry = entries[address];
+        ++entry.created;
+        const std::pair<std::uint32_t, std::uint32_t> size{width, height};
+        if (entry.sizes.size() < MaxSizesPerAddress && std::ranges::find(entry.sizes, size) == entry.sizes.end()) {
+            entry.sizes.push_back(size);
+        }
+        // The top address itself always passes: its count just grew past the top's.
+        if (entry.created > top.created) {
+            top = Summarize(address, entry);
+        }
+        return top;
+    }
+
+private:
+    struct Entry {
+        std::uint64_t created = 0;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> sizes;
+    };
+
+    static Top Summarize(std::uint64_t address, const Entry& entry) {
+        Top result{.address = address, .created = entry.created, .distinct = entry.sizes.size()};
+        result.min_side = UINT32_MAX;
+        for (const auto& [width, height] : entry.sizes) {
+            result.min_side = (std::min)({result.min_side, width, height});
+            result.max_side = (std::max)({result.max_side, width, height});
+            result.non_square += width != height ? 1 : 0;
+        }
+        if (entry.sizes.empty()) {
+            result.min_side = 0;
+        }
+        return result;
+    }
+
+    std::uint64_t current_interval = ~std::uint64_t{0};
+    std::unordered_map<std::uint64_t, Entry> entries;
+    Top top{};
+};
+
+} // namespace VideoCommon::AliasCover
