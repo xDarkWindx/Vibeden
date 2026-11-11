@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta pedido em 7.10.23) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23; confirmado no A/B de 7.10.24: sem a recompressão a pior chamada cai de 873 para 34 ms, com a memória acima do crítico). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.24 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta pedido em 7.10.23) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23; confirmado no A/B de 7.10.24: sem a recompressão a pior chamada cai de 873 para 34 ms, com a memória acima do crítico). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.25 |
 | 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; sem desenho. Medido em 7.10.23 e 7.10.24. Destino: decodificar e recomprimir na GPU, ou cache em disco do resultado; primeiro, uma linha de log que avise o caminho de CPU | 7.10.23, 7.10.24; `perf-ledger.md` 6.2 e 7 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6195,6 +6195,33 @@ Uma partida por braço, caminhos e durações diferentes: vale pelas razões por
 - **Primeiro caso da sugestão por comportamento (`AGENTS.md` 4):** `accelerate_astc=Gpu` com recompressão ligada não
   usa a GPU, e o emulador não avisa. Uma linha de log no começo da partida dizendo que o ASTC será decodificado na CPU
   é mecânica e barata.
+
+#### 7.10.25 O mesmo perfil de CPU em JSON (`tools/diagsession-json`): números por thread e três pistas novas (planejador, 2026-11-11)
+
+O usuário converteu a captura de 7.10.23 com a ferramenta nova (`AGENTS.md` 7). Arquivo:
+`docs/logs/2026-11-11-710-passo2-4ef53cd/perfil-cpu-bc3-795968c104ea44c6.json.gz`. 26,5 s, amostra de 1 ms, 6,2 núcleos
+ocupados em média, nomes de função resolvidos para o `vibeden.exe`. Braço `astc_recompression=Bc3`. **Só CPU amostrada:
+espera e bloqueio não aparecem** (limite dito no README da ferramenta).
+
+- **Substitui as percentagens lidas das imagens em 7.10.23:** a transcodificação de ASTC são **8 threads
+  `ImageTranscode`, 15,6% da CPU do processo** (decodificação ~11%, compressão BC3 4,25%); de 10 a 16 s da captura elas
+  somam quase quatro núcleos a mais (o único desvio de carga que a ferramenta aponta).
+- **Onde a CPU do processo está:** código do jogo no JIT 41% (as threads `CPUCore_0`, `_4` e `_5` usam 81%, 65% e 66% de
+  um núcleo); `GPUBack` 10,2% do processo, **64% de um núcleo**; `GPU` (a frente) 35% de um núcleo.
+- **`GPUBack`, por inclusão na thread:** draws 38%; `Clear` 12,5%, quase todo em `UpdateRenderTargets` →
+  `RescaleRenderTargets` (é onde os alvos são criados e, desde o passo 2, as imagens contidas apagadas); compute 11,6%;
+  upload inline 5,5%. Por tempo próprio: o laço `BackLoopImpl` 15,9% (espera ativa pela frente), `SwizzleImpl` 9,1%,
+  `DeleteImage` 2,9%, `CityHash64` 2,3% (**é o hash do P8: interferência do diagnóstico com as estatísticas ligadas**).
+- **A frente gasta 55% da própria CPU em `GpuSplit::Drain`** (espera ativa pela trás): confirma por outro lado os drenos
+  de 7.10.5.
+- **Pistas novas (hipóteses, sem medida de efeito):**
+  1. `Vulkan::TurboMode::Run` usa **3,2% da CPU do processo**. É a opção `force_max_clock`, ligada na configuração do
+     usuário (`docs/config/README.md`): uma thread que mantém a GPU ocupada de propósito. Compete com o jogo pela GPU e
+     pode explicar parte da leitura de "GPU a 70%" que o usuário faz no gerenciador de tarefas;
+  2. três threads `bsdsocket` a ~8% de um núcleo cada, quase tudo em `KSpinLock::Lock` e na fila de prioridades do
+     kernel emulado, num jogo parado numa cabana;
+  3. **ruído da máquina:** o `TiWorker.exe` (instalador de componentes do Windows) usou o equivalente a um núcleo
+     inteiro durante a captura, e o Visual Studio mais meio. As partidas desse horário têm esse vizinho.
 
 ## 8. O que não foi aberto
 
