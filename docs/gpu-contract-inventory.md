@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). Delta 7.10.8: B1, B2 e B4 fechados em 7.10.9; **7.10-B3 aberto depois do delta, com o usuário** (7.10.10: apagar com alarme, só com cobertura provada, ou baixar antes). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.10 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `desenho fechado` em 7.10.11** (alvo criado por clear que cobre não recebe bytes; aprovado em 7.10.9), com o codador. **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário sobre 7.10-B3) em 7.10.11, espera o delta do revisor. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5478,6 +5478,53 @@ não há terceira rodada entre os papéis: os dois lados vão ao usuário.
      até 30 por segundo, na thread de trás: troca um custo por outro.
 - **O que não está em disputa e segue igual nas três:** o predicado do clear (B1) e a criação sem bytes com
   `TransitionImageLayout` (B2), que já tiram o envio de ~10 MiB por alvo novo.
+
+#### 7.10.11 Fechamento: passo 1 `desenho fechado` (alvo criado por clear que cobre); passo 2 com a decisão do usuário, espera o delta (planejador, 2026-11-11; sobre `ca64374`)
+
+**Decisão do usuário (2026-11-11) sobre 7.10-B3:** a primeira saída de 7.10.10, **apagar com alarme**. O desenho sai em
+dois passos para o codador começar pelo que 7.10.9 já aprovou.
+
+**Passo 1, `desenho fechado` (o codador lê esta parte e os três primeiros itens de 7.10.8).** Aprovado em 7.10.9
+(B1 e B2 fechados).
+- O predicado "o clear cobre a imagem", por alvo, calculado pelo rasterizador e passado ao cache (7.10.8, primeiro
+  item); na dúvida, não cobre.
+- A criação por clear que cobre, sem cópia nem alias a receber: `TransitionImageLayout` no lugar de `RefreshContents`,
+  marca `CpuModified` fora, imagem `Tracked` (7.10.8, segundo item). Tudo o mais como hoje.
+- **Nenhuma imagem é apagada no passo 1.** No lugar, a medida do que o passo 2 alcançaria: na mesma criação, quantas
+  imagens registradas têm a faixa inteira dentro da nova, e seus bytes (só contador, sob `BackStats::Enabled()`).
+- Contadores, condição de ordem do clear, o que não muda, testes (cabeçalho puro do predicado, com os casos e mutações
+  de 7.10.8, D4) e "Pare se": como em 7.10.8.
+- **O que o Windows tem de mostrar (`Conservative`, Ocarina girando a câmera):** alvos criados por clear que cobre
+  contra os outros, por motivo; envios por segundo e `resolve`; bytes de imagens contidas por segundo (o tamanho do
+  passo 2); imagem certa. FE na praça contra o `d0ae8a1` do mesmo dia.
+
+**Passo 2, rascunho com a decisão do usuário: apagar a imagem contida, com alarme (mitigação de `AGENTS.md` 4.1; espera o
+delta do revisor só sobre o que é novo aqui).**
+- **Mecanismo.** Na criação por clear que cobre, cada imagem registrada com a faixa inteira dentro da nova (e que não é
+  esparsa, remapeada nem está em decodificação) é apagada sem download por `DeleteImage`. Para cada uma o cache guarda
+  uma **entrada de descarte**: a faixa, a forma da antiga e a forma da nova. Dono: o cache de texturas, sob o `mutex`
+  dele, como as outras estruturas; anel de 256 entradas; sai por `UnmapMemory` da faixa ou por rotação do anel
+  (rotação contada).
+- **O alarme.** Toda leitura pela GPU com os caches chega a `TextureCache::DownloadMemory` (por
+  `RasterizerVulkan::FlushRegion`; é o caminho de `ReadMacroMemory` e `RefreshParametersImpl`). Ali, uma leitura que
+  toca uma entrada pergunta a uma função pura se o intervalo lido contém **algum byte válido no layout da antiga e não
+  válido no da nova**. Sim: `LOG_ERROR` limitado, com endereço e as duas formas, e contador. Não: contador de toque
+  inofensivo. Layout que a função não modela (3D, vários níveis, linear contra block-linear, formato comprimido):
+  todo toque é alarme.
+- **O que relaxa e para quem:** os bytes da antiga que caem no enchimento da nova ficam com o conteúdo que a memória
+  do jogo já tinha, e não com o que a GPU tinha desenhado. Para leitura pela CPU do jogo, sem alarme (a imagem apagada
+  deixa de proteger as páginas); para leitura pela GPU, com alarme.
+- **Evidência:** 7.10.3 e 7.10.5; a conta de 7.10.10 sobre os 14 lados medidos.
+- **Padrão e volta ao exato:** política L4 `contained_images`, `discard` (padrão) e `keep` (o passo 1 sozinho); valor
+  efetivo na linha `[Policy]`.
+- **O que a derruba:** um alarme num jogo de referência (aí o caso deixa de ser dedução e o passo vira "só com
+  cobertura provada" até haver publicação dos bytes); imagem errada com `discard` e certa com `keep`; ou a medida do
+  passo 1 mostrar que as imagens contidas são poucos bytes.
+- **Testes:** a função pura de cobertura, com o contraexemplo de 7.10.9 (linear 16×1 dentro do bloco de uma
+  block-linear 1×1: alarme), larguras múltiplas e não múltiplas de 16, alturas diferentes, e mutações; a fiação por
+  leitura e contadores, com o mesmo limite dito em 7.10.8 (D4).
+- **Perguntas ao revisor (delta):** (1) `DownloadMemory` alcança todo leitor de comando, ou há leitura de comando
+  que não passa por `FlushRegion`; (2) dono, thread e lifetime das entradas; (3) as obrigações de 4.1.
 
 ## 8. O que não foi aberto
 

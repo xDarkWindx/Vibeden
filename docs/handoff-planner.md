@@ -7,7 +7,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 - Em curso: Ocarina a ~21 FPS girando a câmera no teto padrão de memória. Causa medida: uma imagem por tamanho de alvo de render, que só o
   coletor tira (`gpu-contract-inventory.md` 7.10.5). Desenho bloqueado em 7.10.7; delta em 7.10.8, com o revisor. O usuário mantém
   `vram_usage_mode: Conservative` para medir no teto de 7 GiB (2026-11-11).
-- Próximo passo: decisão do usuário sobre 7.10-B3 (`gpu-contract-inventory.md` 7.10.10); depois, fechamento do desenho e prompt do codador · quem: usuário, depois planejador.
+- Próximo passo: conferir o relato do passo 1 de 7.10 e montar a rodada do Windows; fechar o passo 2 depois do delta · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -57,8 +57,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: nada agora. M8, sem pressa.
-- Para o revisor: nada de 7.10 até a decisão do usuário. Pendente: delta de S13c-B5 (S13.36).
+- Para o codador: passo 1 de 7.10 (`gpu-contract-inventory.md` 7.10.11 e 7.10.8) · espera: relato. M8, sem pressa.
+- Para o revisor: delta do passo 2 de 7.10 (7.10.11, só o alarme e as obrigações de 4.1) · espera: parecer. Pendente: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -66,6 +66,7 @@ item sai daqui no mesmo commit.
 | Decisão | O que a derrubaria | Fonte |
 | --- | --- | --- |
 | Grão segurado de 4 B como padrão (`EDEN_DIRTY_GRAIN=64` volta ao legado); é mitigação, não coerência exata | perda acima de 5% num jogo; perda de bytes a 4 B | `t4-coherence-fix-plan.md`, resumo e 4.1; `history/planner-2026-11.md` 4.1 |
+| **Mitigação (4.1), ainda não no código:** imagem com a faixa inteira dentro de um alvo criado por clear que o cobre é apagada sem download; alarme (`LOG_ERROR` e contador) se uma leitura pela GPU tocar bytes não cobertos; exato selecionável (`contained_images=keep`). Decisão do usuário em 2026-11-11 sobre 7.10-B3 | um alarme num jogo de referência; imagem errada com `discard` e certa com `keep`; poucos bytes alcançados na medida do passo 1 | `gpu-contract-inventory.md` 7.10.10, 7.10.11 |
 | Custo no Bananza só se afirma com método que resolva 5% em draws/s | — | `history/planner-2026-11.md` 4.1 |
 | D1, T4.0 e T4.1 sempre ligados | regressão medida acima do orçamento | `t4-coherence-fix-plan.md` 9 |
 | Releitura de macro do Switch 2 continua opt-in | solução genérica | `gpu-produced-data-plan.md`, estado do topo |
