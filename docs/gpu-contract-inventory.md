@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário) `bloqueado` em 7.10.13 por 7.10-B5 e B6; **delta em 7.10.16, com o revisor**. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.16 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aprovado`; contrato; desenho do passo 2 aprovado no delta (7.10.17), B5/B6 fechados; fechamento com o planejador. Passo 1 aprovado no diff (7.10.14) e medido no Ocarina (7.10.15), falta FE. Eficácia do passo 2 e requisito de 8 GB ainda por validar em `Conservative` | 7.10.1 a 7.10.17 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5768,6 +5768,45 @@ Passo 1 aprovado no diff (7.10.14). 7.10-B5 e B6 aceitos; substituem os itens "M
   fiação: leitura na revisão do diff e a linha de log no Windows, com o limite dito em 7.10.8 (D4).
 - **Custo a medir antes do `main`:** FE na praça (listas e draws indiretos por quadro) e Ocarina, junto da validação
   de 8 GB.
+
+#### 7.10.17 Parecer do delta de 7.10-B5 e B6 sobre `9b05efe` (revisor, 2026-11-11)
+
+**Veredito: aprovado.** [B] abertos neste delta: **nenhum**; **B5 e B6 fechados no desenho**. Alcance: somente
+7.10.16 sobre o passo 2 de 7.10.11. A decisão do usuário sobre B3 permanece encerrada.
+
+**B6 fechado.** O conjunto conserva as faixas sem expiração por idade/rotação; unmap parcial só subtrai o trecho
+que deixou de valer. Fusão com perda de precisão resulta em alarme conservador. Parar novos descartes no esgotamento,
+com erro/contador e preservação de tudo que já foi registrado, elimina o contraexemplo dos 257 descartes. Escritas
+CPU não retiram evidência, como concessão conservadora explícita. Na fiação, o descarte que encontra o limite também
+precisa estar representado ou ser recusado; a partição deve conservar a origem dos layouts, sem reinterpretar o
+início do fragmento como origem de texels. São consequências da conservação descrita, a conferir no diff.
+
+**B5 fechado.** O observador em `DownloadMemory` cobre as leituras por flush, agora incluindo CPU sem promessa de
+filtrá-la. A cópia publicada cobre os caminhos que faltavam: cada lista no `DmaPusher::Step` (inclusive palavras já
+capturadas), a captura em `SubmitGPFIFOImpl` e os argumentos/contagens indiretos no cache de buffers, tanto draw
+quanto dispatch. O alarme conservador por toque dispensa reconstruir a cobertura do layout nesses consumidores.
+A consulta de uma cópia imutável independente não é consulta ao estado mutável do cache nem ao scheduler: respeita
+`AGENTS.md` 4 na frente do split. O conjunto continua pertencendo à trás, sob o mutex do cache.
+A semântica de publicação exige que cada consulta retenha sua cópia até terminar, mesmo se a trás publicar outra
+ou destruir o cache; trocar um ponteiro cru e liberar a cópia antiga imediatamente não a implementaria. Publicação,
+identidade das faixas de memória do jogo e ordem das consultas com o descarte serão conferidas na fiação, sem acesso
+novo da frente aos caches. A observação anterior à publicação não promete reparar uma leitura insegura já antiga.
+
+**Afirmação sobre os leitores inseguros (verificado por leitura).** Correta quanto à leitura direta:
+`ReadBlockUnsafe`/`GpuGuestMemory<UnsafeRead>` e `SynchronizeBuffer` não pedem ao cache de texturas os bytes que
+continuam só na imagem GPU. O indireto também pode usar bytes já existentes no buffer host, sem reler a memória.
+A ressalva de 7.10.16 é **estreita demais ao citar só o coletor**: `ReadMacroMemory`/`RefreshParametersImpl` por
+`ReadBlock`, um `OnCPURead` que provoque flush, ou outro download anterior podem publicar a imagem na memória do jogo;
+a leitura insegura posterior recebe então esses bytes. O descarte pode retirar essa publicação futura, não só a do
+coletor. Isso não invalida os dois observadores novos nem reabre a escolha de B3; não se deve usar a ressalva como
+prova de que o descarte nunca muda listas/indiretos.
+
+**Obrigações de 4.1:** evidência e resultado limitado do passo 1 (7.10.15), perda declarada, padrão/`keep`, log
+`[Policy]`, alarme e contadores independentes de `BackStats`, falsificadores e registro em `handoff-planner.md` 5
+continuam presentes. A validação de eficácia/8 GB e o custo nos consumidores frequentes seguem devidos antes do
+`main`. **Rodou:** só leitura dos docs e dos caminhos reais citados; `git diff --check`. **Não rodou:** harness,
+build, mutações, jogo, GPU ou A/B: desenho sem implementação; nenhuma execução relatada repetida. Leitura na árvore
+`5cee4fa`: o único delta posterior à base pedida corrige contexto documental de Kirby, sem mudar esta peça ou código.
 
 ## 8. O que não foi aberto
 
