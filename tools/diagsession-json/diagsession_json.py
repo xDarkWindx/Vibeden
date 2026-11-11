@@ -222,6 +222,14 @@ def pick_life(cands, ts):
             best = l
     return best if best is not None else (cands[0] if cands else None)
 
+def alive_life(cands, ts):
+    """Among lifetimes sorted by start, the one alive at ts, or None. Unlike pick_life there is no fallback: before the
+    load, after the unload and in the gap between two loads nothing is mapped there, and a frame must not be given to
+    an image that was not (README: images are resolved at the sample's time)."""
+    for l in cands:
+        if l['t0'] <= ts < l['t1']: return l
+    return None
+
 NO_MODULE = '[no-module]'      # code outside every loaded image: the JIT
 KERNEL_UNKNOWN = '[kernel?]'
 
@@ -257,7 +265,8 @@ class Resolver:
         bases, lives, shared, maxsize = s.tabs[1] if a >= KERNEL_MIN else s.tabs[0]
         i = bisect.bisect_right(bases, a) - 1
         if not shared:
-            return lives[i] if i >= 0 and a < bases[i] + lives[i]['size'] else None
+            l = lives[i] if i >= 0 and a < bases[i] + lives[i]['size'] else None
+            return l if l is not None and l['t0'] <= ts < l['t1'] else None
         c = s.cands.get(a)
         if c is None:
             c = []
@@ -265,10 +274,10 @@ class Resolver:
                 if a < bases[i] + lives[i]['size']: c.append(lives[i])
                 i -= 1
             c.sort(key=lambda l: l['t0']); s.cands[a] = c
-        return pick_life(c, ts)
+        return alive_life(c, ts)
     def frame(s, a, ts, grain):
         l = s.mod(a, ts)
-        k = (a, id(l)) if s.shared else a
+        k = (a, id(l))              # the same address names different images at different times, or none
         r = s.cache.get(k)
         if r is None:
             if l is None:

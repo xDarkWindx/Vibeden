@@ -383,7 +383,7 @@ class Timeline:
             ev_image(PID, P, 0x3000, '\\x\\plug_b.dll', typ=10, ts=at(2)),
             ev_image(PID, P, 0x3000, '\\x\\plug_b.dll', typ=4, ts=at(9)),
             ev_sample(at(0, 5), T_GPU, P+0x100), ev_sample(at(3), T_GPU, P+0x100), ev_sample(at(3, 1), T_GPU, P+0x2800),
-            # Between the two nothing is mapped there; the only image that ever covers the address keeps the frame.
+            # Between the two nothing is mapped there (Tools-B2): the frame is outside every image, not plug_b's.
             ev_sample(at(1, 500), T_GPU, P+0x2800),
             ev_sample(at(3, 2), T_GPU, P+0x3000),                 # one past the end of plug_b
             ev_sample(at(9, 5), T_OTHER, 0)]
@@ -393,13 +393,39 @@ class Images(unittest.TestCase):
         out, _ = run(Timeline().events())
         s = by_f(out['top_self'])
         self.assertEqual({f: e['samples'] for f, e in s.items()},
-                         {'plug_a.dll+0x100': 1, 'plug_b.dll+0x100': 1, 'plug_b.dll+0x2800': 2, dj.NO_MODULE: 1})
+                         {'plug_a.dll+0x100': 1, 'plug_b.dll+0x100': 1, 'plug_b.dll+0x2800': 1, dj.NO_MODULE: 2})
         self.assertEqual(out['meta']['reused_during_capture']['image_address_ranges_in_this_process'], 1)
         info = out['modules']['info']
         self.assertEqual((info['plug_a.dll'].get('loaded_s'), info['plug_a.dll']['unloaded_s']), (None, 0.995))    # from the first sample
         self.assertEqual((info['plug_b.dll']['loaded_s'], info['plug_b.dll'].get('unloaded_s')), (1.995, None))
         self.assertEqual(info['plug_a.dll']['pdb']['name'], 'E:\\x\\a.pdb')
         self.assertIsNone(info['plug_b.dll']['pdb'])
+
+    def _frames_at(self, ev, probes):
+        """The frame name Resolver gives each (address, seconds) probe, for the process PID."""
+        tr = dj.Trace(); tr.parse(etl(ev)); rs = dj.Resolver(tr, PID)
+        return [rs.frame(a, at(sec, ms), 1) for a, sec, ms in probes], rs
+
+    def test_frame_outside_the_lifetime_is_in_no_module(self):
+        # Tools-B2, path without shared ranges: old.dll is mapped from 1 s to 2 s and nothing else uses the range.
+        P = Timeline.PLUG
+        ev = base_events() + [
+            ev_image(PID, P, 0x1000, '\\x\\old.dll', typ=10, ts=at(1)), ev_image(PID, P, 0x1000, '\\x\\old.dll', typ=2, ts=at(2)),
+            ev_sample(at(0), T_GPU, P+0x10), ev_sample(at(3), T_OTHER, 0)]
+        got, rs = self._frames_at(ev, [(P+0x10, 0, 0), (P+0x10, 1, 500), (P+0x10, 2, 0), (P+0x10, 3, 0)])
+        self.assertEqual(rs.shared, 0)
+        self.assertEqual(got, [dj.NO_MODULE, 'old.dll+0x10', dj.NO_MODULE, dj.NO_MODULE])   # before, alive, at the unload, after
+
+    def test_frame_in_the_gap_between_two_loads_is_in_no_module(self):
+        # Tools-B2, path with a reused range: a.dll 1 s to 2 s, b.dll from 4 s; at 3 s nothing is mapped, and at 5 s only b.
+        P = Timeline.PLUG
+        ev = base_events() + [
+            ev_image(PID, P, 0x1000, '\\x\\a.dll', typ=10, ts=at(1)), ev_image(PID, P, 0x1000, '\\x\\a.dll', typ=2, ts=at(2)),
+            ev_image(PID, P, 0x1000, '\\x\\b.dll', typ=10, ts=at(4)), ev_image(PID, P, 0x1000, '\\x\\b.dll', typ=2, ts=at(6)),
+            ev_sample(at(0), T_GPU, P+0x10), ev_sample(at(7), T_OTHER, 0)]
+        got, rs = self._frames_at(ev, [(P+0x10, 0, 0), (P+0x10, 1, 500), (P+0x10, 3, 0), (P+0x10, 5, 0), (P+0x10, 7, 0)])
+        self.assertEqual(rs.shared, 1)
+        self.assertEqual(got, [dj.NO_MODULE, 'a.dll+0x10', dj.NO_MODULE, 'b.dll+0x10', dj.NO_MODULE])   # before, a, gap, b, after b
 
     def test_overlap_from_another_base_and_reload(self):
         P = Timeline.PLUG

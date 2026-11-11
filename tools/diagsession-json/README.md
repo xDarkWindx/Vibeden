@@ -52,7 +52,8 @@ Lists are ordered by count and then by name, so the same capture always gives th
 
 Thread ids, process ids and address ranges are reused while a capture runs (a thread id within seconds, also by another
 process). Nothing is taken from the final state of the trace: every sample is resolved against the thread, the process
-and the images alive at its own timestamp, so `threads` can list one tid twice. `meta.reused_during_capture` counts how
+and the images alive at its own timestamp, so `threads` can list one tid twice. An address with no image alive at that moment (before its load, after its unload, in the gap between two loads) is
+`[no-module]` (or `[kernel?]`), never the nearest image. `meta.reused_during_capture` counts how
 often it happened. When the trace did not record a birth (an image replaced without an unload event, an id that changes
 owner with no start event), the switch is placed at the first event that shows the new owner and counted in
 `meta.parse.events` (`thread_birth_unknown`, `process_birth_unknown`, `image_birth_unknown`).
