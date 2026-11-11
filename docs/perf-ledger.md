@@ -218,6 +218,21 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
   reenviando a imagem inteira porque uma escrita do jogo na mesma página a marcou `CpuModified` (`WriteMemory`); e
   `SynchronizeAliases`. Os contadores têm de separar os três, e o reenvio tem de dizer **quantas imagens distintas** e
   quantas vezes a mesma no intervalo, com os bytes: reenvio repetido da mesma imagem é o sinal de marcação falsa por página.
+  **As métricas, em ordem de valor (planejador, 2026-11-11; substituem a lista genérica acima onde divergem):**
+  1. **Bytes reenviados idênticos.** Em `RefreshContents`, com as estatísticas ligadas, guardar por imagem o hash dos bytes
+     do jogo no último envio e comparar no envio seguinte: reenvios, bytes reenviados e, deles, **quantos eram iguais ao
+     envio anterior**. É a medida direta de trabalho jogado fora: perto de 100% diz marcação falsa; perto de 0% diz que
+     o jogo reescreve mesmo a textura. Interferência a declarar: um hash por envio, só no caminho que já lê esses bytes.
+  2. **Tempo do `resolve` por caminho**, com carimbo só nos caminhos que fazem trabalho (entrada de tabela nova,
+     criação de imagem, envio, aliases); o caminho de acerto não ganha carimbo e sai por diferença do span.
+  3. **A pior chamada do intervalo:** duração da `FillImageViews` mais longa e o que ela fez (imagens criadas, envios,
+     bytes). Liga as travadas de 0,8 a 1,4 s do CSV a uma causa.
+  4. **Imagens distintas reenviadas e a campeã:** quantas imagens distintas, e a mais reenviada (endereço, tamanho,
+     formato, vezes).
+  5. **Quem marcou:** das escritas que marcam uma imagem `CpuModified` (`WriteMemory`), quantas cobrem menos de 1% dos
+     bytes da imagem. Escrita minúscula que invalida imagem grande é o padrão da marcação por página.
+  6. **Entradas de tabela "novas"** (`DescriptorTable::Read` com descritor diferente do guardado) por segundo, separadas
+     da primeira leitura.
 - **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
   a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
   Só formatação de contadores que já existem mais a contagem de `OnPresent`.
