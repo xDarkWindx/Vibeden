@@ -40,6 +40,10 @@ MUTATIONS = {
     'size-word-not-checked': ('            if (!size) refusal = "the size word is zero";\n            else if (size_high)', '            if (false) refusal = "the size word is zero";\n            else if (size_high)'),
     'join-not-renumbered': ('joined.index_program = static_cast<u32>(it - base.index_programs.begin());', 'joined.index_program = desc.index_program;'),
     'join-program-never-added': ('if (it == base.index_programs.end()) it = base.index_programs.insert(base.index_programs.end(), code);', 'if (it == base.index_programs.end()) it = base.index_programs.begin();'),
+    # S13.33, S13c-B3: a one-record descriptor of the second vertex program that changes its number is refused.
+    'join-moved-one-record-accepted': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (false) {'),
+    'join-moved-found-descriptor-accepted': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (desc.index_program != ~0U && joined_index != source_index && joined_index + 1 == base.texture_descriptors.size()) {'),
+    'join-kept-one-record-refused': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (desc.index_program != ~0U) {'),
     'join-unknown-program-guessed': ('const auto& code = source.index_programs.at(desc.index_program);', 'const auto& code = [&]() -> const std::vector<u32>& { static const std::vector<u32> none; return desc.index_program < source.index_programs.size() ? source.index_programs[desc.index_program] : none; }();'),
 }
 

@@ -1096,7 +1096,8 @@ void JoinTextureInfo(Info& base, Info& source) {
     for (auto& desc : source.image_buffer_descriptors) {
         descriptors.Add(desc);
     }
-    for (const auto& desc : source.texture_descriptors) {
+    for (u32 source_index = 0; source_index < source.texture_descriptors.size(); ++source_index) {
+        const auto& desc = source.texture_descriptors[source_index];
         // The index program of a one-element buffer-backed descriptor is numbered in its own Info: it goes into the base
         // (once, whatever its number there) and the copy of the descriptor names it by the base's number (S13.28).
         TextureDescriptor joined = desc;
@@ -1106,7 +1107,21 @@ void JoinTextureInfo(Info& base, Info& source) {
             if (it == base.index_programs.end()) it = base.index_programs.insert(base.index_programs.end(), code);
             joined.index_program = static_cast<u32>(it - base.index_programs.begin());
         }
-        descriptors.Add(joined);
+        const u32 joined_index = descriptors.Add(joined);
+        // The instructions of the source keep the descriptor numbers of their own program (nothing renumbers them when
+        // the two vertex programs are merged), so a one-record descriptor that lands on another number would have its
+        // uses sample the record of whatever descriptor has the old number: two uses of one table with indexes 2 and 7
+        // would both read record 2. Refused until the instructions are renumbered (S13.33, S13c-B3); a descriptor that
+        // keeps its number (the base had none before it, or had the same ones) is served by the same descriptor.
+        if (desc.index_program != ~0U && joined_index != source_index) {
+            LOG_INFO(Shader,
+                     "[BufferTexture] program refused: joining two vertex programs moves the one-record descriptor {} "
+                     "(CB{}+{:#x}, field {:#x}, stride {}) of the second to {}, and its uses are not renumbered",
+                     source_index, desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
+                     joined_index);
+            throw NotImplementedException("Buffer-backed texture one-record descriptor {} of vertex B moves to {} when "
+                                          "joined with vertex A (its uses are not renumbered)", source_index, joined_index);
+        }
     }
     for (auto& desc : source.image_descriptors) {
         descriptors.Add(desc);

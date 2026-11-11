@@ -9346,6 +9346,7 @@ namespace {
 struct OneRecordRun {
     std::string refusal;
     Shader::Info info;
+    std::vector<u32> use_descriptors; ///< The descriptor number each sampling instruction was left with, in program order
 };
 // A fragment program that samples, once for each entry of `indexes`, the record that the expression names: the handle of
 // a table with 32-byte records and the field at byte 8, as the Ocarina programs read it. `table_size` is the size word
@@ -9388,6 +9389,11 @@ OneRecordRun RunOneRecord(const std::vector<std::function<IR::U32(HandleBuilder&
         REQUIRE_FALSE(run.refusal.empty());
     }
     run.info = h.program.info;
+    for (IR::Inst& inst : h.block.Instructions()) {
+        if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod) {
+            run.use_descriptors.push_back(inst.Flags<IR::TextureInstInfo>().descriptor_index);
+        }
+    }
     return run;
 }
 IR::U32 UniformRecord(HandleBuilder& h) { return h.UniformIndex(); }
@@ -9546,11 +9552,19 @@ TEST_CASE("Joining the texture info of two vertex programs renumbers the index p
     Shader::Info base, source;
     base.index_programs = {program(1), program(2)};
     base.texture_descriptors.push_back(descriptor(1, 0x510));            // names program(2)
+    // The source's descriptors keep their numbers when joined (a one-record descriptor that would not is refused, see the
+    // next case), and name their programs by other numbers than the base does.
     source.index_programs = {program(7), program(2), program(1)};
-    source.texture_descriptors.push_back(descriptor(0, 0x510));          // program(7): new
     source.texture_descriptors.push_back(descriptor(1, 0x510));          // program(2): the base's descriptor
+    source.texture_descriptors.push_back(descriptor(0, 0x510));          // program(7): new
     source.texture_descriptors.push_back(descriptor(2, 0x520));          // program(1): another root, new descriptor
-    Shader::Optimization::JoinTextureInfo(base, source);
+    bool joined = true;
+    try {
+        Shader::Optimization::JoinTextureInfo(base, source);
+    } catch (const Shader::NotImplementedException&) {
+        joined = false; // a refusal here is a failed check, not an exception out of the case
+    }
+    REQUIRE(joined);
     // The programs: the base's two, and only program(7) is new.
     REQUIRE(base.index_programs.size() == 3);
     CHECK(base.index_programs[2] == program(7));
@@ -9562,10 +9576,83 @@ TEST_CASE("Joining the texture info of two vertex programs renumbers the index p
     CHECK(base.index_programs[base.texture_descriptors[0].index_program] == program(2));
     CHECK(base.index_programs[base.texture_descriptors[1].index_program] == program(7));
     CHECK(base.index_programs[base.texture_descriptors[2].index_program] == program(1));
-    // A descriptor that names no program of its source is refused, not guessed.
-    Shader::Info broken;
+    // A descriptor that names no program of its source is refused, not guessed (into an empty base, where it would keep
+    // its number: the refusal is for the program, not for the place).
+    Shader::Info broken, empty;
     broken.texture_descriptors.push_back(descriptor(5, 0x540));
-    CHECK_THROWS(Shader::Optimization::JoinTextureInfo(base, broken));
+    CHECK_THROWS(Shader::Optimization::JoinTextureInfo(empty, broken));
+}
+
+// S13.33, S13c-B3: the instructions of the second vertex program keep their descriptor numbers when the two are merged
+// (MergeDualVertexPrograms renumbers nothing), so a one-record descriptor that lands on another number would have its
+// uses read the record of another descriptor. Seen from the consuming instruction.
+TEST_CASE("Joining two vertex programs refuses a one-record descriptor that would change its number", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto record = [](u32 value) {
+        return [value](HandleBuilder& h) { return h.ir.IAdd(h.ir.BitwiseAnd(h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(136U)), h.ir.Imm32(0U)), h.ir.Imm32(value)); };
+    };
+    const auto translate = [&](std::vector<u32> records) {
+        std::vector<std::function<IR::U32(HandleBuilder&)>> indexes;
+        for (const u32 value : records) indexes.push_back(record(value));
+        auto run = RunOneRecord(indexes, 100U * 32U);
+        REQUIRE(run.refusal.empty());
+        REQUIRE(run.use_descriptors.size() == records.size());
+        return run;
+    };
+    // The record the descriptor `number` of `info` reads: what the instruction that names it samples.
+    const auto record_of = [](const Shader::Info& info, u32 number) -> std::optional<u32> {
+        if (number >= info.texture_descriptors.size()) return std::nullopt;
+        const auto& desc = info.texture_descriptors[number];
+        if (desc.index_program >= info.index_programs.size()) return std::nullopt;
+        return Shader::EvaluateIndexProgram(info.index_programs[desc.index_program], [](u32, u32) -> u32 { return 0U; });
+    };
+    // The case of the report: A and B on the same root, records 2 and 7, each with its descriptor 0.
+    auto a = translate({2U});
+    auto b = translate({7U});
+    REQUIRE(record_of(a.info, a.use_descriptors[0]) == 2U);
+    REQUIRE(b.use_descriptors[0] == 0U);
+    REQUIRE(record_of(b.info, b.use_descriptors[0]) == 7U);
+    // The refusal of a join, empty when it passes (a string and not CHECK_NOTHROW, so that a wrong outcome fails a check).
+    const auto join = [](Shader::Info& base, Shader::Info& source) -> std::string {
+        try {
+            Shader::Optimization::JoinTextureInfo(base, source);
+        } catch (const Shader::NotImplementedException& error) {
+            return error.what();
+        }
+        return {};
+    };
+    const std::string refusal = join(a.info, b.info);
+    INFO(refusal);
+    // Without the refusal the use of B, still descriptor 0, would sample record 2.
+    CHECK_FALSE(refusal.empty());
+    CHECK(refusal.find("one-record descriptor 0 of vertex B moves to 1") != std::string::npos);
+    // The same records in both: B's descriptor is A's, at the same number, and its use samples what it did.
+    a = translate({7U});
+    b = translate({7U});
+    CHECK(join(a.info, b.info) == "");
+    CHECK(a.info.texture_descriptors.size() == 1);
+    CHECK(record_of(a.info, b.use_descriptors[0]) == 7U);
+    CHECK(record_of(a.info, a.use_descriptors[0]) == 7U);
+    // B has the descriptors of A in the same places and one more after them: every use keeps its record.
+    b = translate({2U, 7U});
+    const u32 first = *record_of(b.info, 0);
+    a = translate({first});
+    CHECK(join(a.info, b.info) == "");
+    CHECK(a.info.texture_descriptors.size() == 2);
+    for (size_t use = 0; use < 2; ++use) {
+        CHECK(record_of(a.info, b.use_descriptors[use]) == std::array<u32, 2>{2U, 7U}[use]);
+    }
+    CHECK(record_of(a.info, a.use_descriptors[0]) == first);
+    // A has no texture: B's descriptors land where they were.
+    Shader::Info empty;
+    b = translate({7U});
+    CHECK(join(empty, b.info) == "");
+    CHECK(record_of(empty, b.use_descriptors[0]) == 7U);
+    // B's descriptor is one of A's, but at another number there: found, not added, and still refused.
+    a = translate({2U, 7U, 9U});
+    REQUIRE(a.info.texture_descriptors.size() == 3);
+    const u32 second = *record_of(a.info, 1); // neither the first nor the last of A
+    b = translate({second});
+    CHECK(join(a.info, b.info).find("one-record descriptor 0 of vertex B moves to 1") != std::string::npos);
 }
 
 // ---- S13c, the record read for each draw (video_core/texture_cache/buffer_texture_record.h, S13.28 item 5).
