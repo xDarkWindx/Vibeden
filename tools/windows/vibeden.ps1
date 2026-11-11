@@ -325,8 +325,14 @@ function Invoke-Deploy($cfg, $tree) {
     # Symbols keep their original names (the executable records the PDB name); one folder per tree.
     $sym = Join-Path $install "symbols\$tree"
     New-Item -ItemType Directory -Force $sym | Out-Null
-    Get-ChildItem $bin -Filter '*.pdb' | Where-Object { $_.Name -match '^(eden|vibeden)(-cli)?\.pdb$' } |
-        ForEach-Object { Copy-Item $_.FullName $sym -Force }
+    $pdbs = @(Get-ChildItem $bin -Filter '*.pdb' | Where-Object { $_.Name -match '^(eden|vibeden)(-cli)?\.pdb$' })
+    $pdbs | ForEach-Object { Copy-Item $_.FullName $sym -Force }
+    if ($tree -eq 'Main') {
+        # Also next to the executable, where a profiler or debugger looks first: a PDB left there by an older deploy
+        # is otherwise picked instead of the current one. Only the main tree, since both trees build the same PDB
+        # name and the second one would overwrite it.
+        $pdbs | ForEach-Object { Copy-Item $_.FullName $install -Force }
+    }
 
     $git = Get-GitInfo $dir
     $infoFile = Join-Path $install "BUILD-INFO-$name.txt"
