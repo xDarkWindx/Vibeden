@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-10 · `dev` no commit do rascunho S13.25 (último código: `d789fb1`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `9264b4a`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. S13c: leitura do Fritchii e rascunho de desenho entregues, sem código (`native-shader-gaps.md` S13.25); espera a revisão e o fechamento do planejador. Antes disso: 7.5-D2. 7.5-D2 passo 1 entregue (`7a2499b..f976522`, relato 7.5.33, aprovado em 7.5.36) e passo 2 com as correções de 7.5-B7 a B10 entregues (`85b827e..d789fb1`, relato 7.5.38; o passo original em `2261a3f..3af9926`, 7.5.34), `gpu-contract-inventory.md`; esperam a revisão do delta e o Windows, em três braços. 7.5-B11 é item aberto do planejador, não tocado.
+- Próximo passo: nenhum item em curso. S13c entregue (`1381605..9264b4a`, relato `native-shader-gaps.md` S13.29); espera a revisão do diff e a rodada do Windows. Antes disso: 7.5-D2 (três braços).
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-10 · `dev` no commit do rascunho S13.25 (último código: `
 
 ## 3. Aguardando validação
 
+- S13c (`1381605..9264b4a`): build (`buffer_texture_record.h` entrou no CMake do `video_core`); Ocarina andando ~30 s: FPS, trás por draw, spans, `Payload overflow`, memória, imagem menos as sombras, linha `Single records (S13c)`; FE na praça (`native-shader-gaps.md` S13.29).
 - 7.5-D2 passo 2 (`2261a3f..3af9926` e correções `85b827e..d789fb1`): build (`renderer_vulkan/query_value_copy.h` entrou no CMake); Ocarina andando em três braços (antes, só o passo 1, os dois), com o contador de pacotes por região que cruza; `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE; FE na praça contra a âncora; imagem sem objeto sumindo ou piscando (`gpu-contract-inventory.md` 7.5.34 e 7.5.38).
 - 7.5-D2 passo 1 (`7a2499b..f976522`): build; Ocarina andando (drenos por segundo, `PrepareCounter`, FPS) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.33).
 - Alcance escrito provado (`4727400..559a45b`): build; linhas `[NativeStorage] no proven write extent` e contadores; A/B sem
@@ -27,7 +28,7 @@ Atualizado: 2026-11-10 · `dev` no commit do rascunho S13.25 (último código: `
 
 ## 4. Passagens em aberto
 
-- Para o revisor: S13c, rascunho de desenho `native-shader-gaps.md` S13.25 (handle resolvido por draw quando o índice é uniforme; leitura do Fritchii `f66ea63`) · espera: revisão do rascunho antes de codar (`AGENTS.md` 2).
+- Para o revisor: S13c, `1381605..9264b4a`, relato `native-shader-gaps.md` S13.29 · espera: revisão do diff contra S13.28 (conferir as lacunas 1 a 3 do relato: o resultado de um índice sem valor definido, a raiz não ligada e a exclusão fora do registro; os blocos fora dos bancos; o que o pipeline não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 2, correções de 7.5-B7 a B10, `85b827e..d789fb1`, relato `gpu-contract-inventory.md` 7.5.38 · espera: revisão do delta contra 7.5.37, 7.5.40 e 7.5.42 (conferir: o invariante "cauda com report implica lugar livre" e a lista de caminhos de selo; a barreira por cópia em `query_value_copy.h` e que o `SyncValues` real a usa; a terceira mutação de B7, só pelas já existentes; o que o adaptador não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
