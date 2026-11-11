@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); falta o desenho | 7.10.1 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); antes do desenho falta medir quem apaga as imagens (7.10.2) | 7.10.1, 7.10.2 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5060,6 +5060,29 @@ de 58 a 124 s do log) e FE `060126` (`base`, praça). Linha `View resolution (P8
   sobreposição apagada no mesmo endereço era um alvo modificado pela GPU e nenhuma escrita da CPU tocou a faixa desde o
   último envio. É mudança de contrato do cache (quem é a fonte dos bytes de uma imagem recriada): pede desenho e
   revisão. A alternativa de reaproveitar a imagem maior com uma view do tamanho pedido fica para o desenho comparar.
+
+#### 7.10.2 Correção de 7.10.1: quem apaga as imagens não está medido; FE confirmado sem as estatísticas (planejador, 2026-11-11)
+
+- **Retirado de 7.10.1:** "a antiga é apagada como sobreposição" como mecanismo verificado. O que a leitura verifica é
+  só a segunda metade: toda imagem nova passa por `RefreshContents` e recebe a memória do jogo (`JoinImages`). **Quem
+  apaga** as 20 a 218 imagens por segundo o log não diz, e o código tem quatro caminhos (verificado por leitura,
+  `texture_cache.h`):
+  1. `JoinImages`, sobreposição resolvida (`ResolveOverlap`): a antiga é copiada para a nova e apagada;
+  2. `JoinImages`, sobreposição ignorada (remapeada, ou mesmo endereço e tamanho numa faixa esparsa);
+  3. `RunGarbageCollector`: com a memória de vídeo usada acima de `expected_memory`, apaga o que não é usado há 25
+     quadros (10 no modo agressivo). Uma textura que sai do campo de visão por um segundo é apagada e volta com upload
+     quando a câmera retorna: **casa com "cai mesmo girando pelo mesmo eixo pela décima vez"** e com os 14 a 50
+     endereços distintos reenviados por intervalo, que uma imagem só de sombra não explica;
+  4. `UnmapMemory`: o jogo desmapeia a faixa (o log tem rajadas de `Unmapped Device ReadBlock`).
+  A imagem de profundidade que muda de lado continua medida; ela é um dos casos, não necessariamente o maior.
+- **Antes do desenho, medir a causa (P8, métricas 7 e 8, `perf-ledger.md` 4):** imagens apagadas por caminho; memória
+  usada contra `expected_memory` e `critical_memory`; e, das imagens criadas, quantas voltam a um endereço apagado há
+  pouco, com a mesma descrição (recriação) ou com outro tamanho (redimensionamento). O conserto é diferente em cada
+  caso: limite ou critério do coletor; não enviar memória para alvo recriado; ou tratar o desmapeamento.
+- **FE sem as estatísticas (usuário, 2026-11-11, contador da tela, perfil `play`, build `db36b27`):** 20 a 21 FPS, raro
+  19 ou 22. Confirma que a queda do FE em 7.10.1 vem do diagnóstico e não do jogo. Observação do usuário: o `play`
+  costuma ficar ~1,5 FPS acima do `base` no FE; `AGENTS.md` 7 dizia "até ~0,5". Grau: observação de tela, não CSV;
+  P4 de `perf-ledger.md` mediria.
 
 ## 8. O que não foi aberto
 

@@ -237,6 +237,11 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
      bytes da imagem. Escrita minúscula que invalida imagem grande é o padrão da marcação por página.
   6. **Entradas de tabela "novas"** (`DescriptorTable::Read` com descritor diferente do guardado) por segundo, separadas
      da primeira leitura.
+  7. **Imagens apagadas por caminho (acrescentada em 2026-11-11, `gpu-contract-inventory.md` 7.10.2):** coletor de lixo
+     (normal, prioridade alta, agressivo), `UnmapMemory`, sobreposição resolvida e sobreposição ignorada de
+     `JoinImages`, outros; e, no relatório, a memória usada, `expected_memory` e `critical_memory` em MiB.
+  8. **De onde vêm as imagens criadas:** quantas voltam a um endereço de imagem apagada nos últimos segundos com a mesma
+     descrição (recriação) e quantas com outro tamanho (redimensionamento); o resto é imagem nova de fato.
 - **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
   a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
   Só formatação de contadores que já existem mais a contagem de `OnPresent`.

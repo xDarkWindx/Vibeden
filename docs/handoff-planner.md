@@ -7,7 +7,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 - Em curso: Ocarina trava ao girar a câmera porque o cache recria uma imagem a cada mudança de tamanho no mesmo endereço e envia a
   memória do jogo de novo (`gpu-contract-inventory.md` 7.10.1, medido). Falta o desenho de 7.10. O P8 tem um defeito que derruba o FE
   com as estatísticas ligadas (hash sobre o buffer de staging mapeado): correção mecânica com o codador.
-- Próximo passo: escrever o rascunho do desenho de 7.10 (contrato) e mandar ao revisor · quem: planejador.
+- Próximo passo: com as métricas 7 e 8 do P8 num log do Ocarina, saber quem apaga as imagens e só então desenhar 7.10 · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -58,7 +58,7 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: correção do hash do P8 no upload acelerado (`gpu-contract-inventory.md` 7.10.1, item do FE) · espera: relato. M8, sem pressa.
+- Para o codador: correção do hash do P8 no upload acelerado e métricas 7 e 8 (`gpu-contract-inventory.md` 7.10.1 e 7.10.2; `perf-ledger.md` 4) · espera: relato. M8, sem pressa.
 - Para o revisor: delta de S13c-B5 (`native-shader-gaps.md` S13.36, só a evidência do complemento) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
