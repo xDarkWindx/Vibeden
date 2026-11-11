@@ -336,6 +336,9 @@ struct Shared {
     /// the discards refused because the record of ranges was full, and the images kept because they are bound as
     /// another render target of the framebuffer being resolved.
     std::atomic<u64> contained_discarded_bytes{}, contained_refused_full{}, contained_kept_bound{};
+    /// Reads through the texture cache that touch a discarded range and lose nothing (the alarms are not
+    /// statistics: texture_cache/discard_watch.h).
+    std::atomic<u64> contained_harmless_reads{};
     /// The texture cache's collector (7.10.19, step 3a): its waits for the GPU (one Finish per image it downloads
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};

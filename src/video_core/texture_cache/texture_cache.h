@@ -690,6 +690,11 @@ bool TextureCache<P>::IsDownloadable(const ImageBase& image) const noexcept {
 
 template <class P>
 void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+    if (!discarded_ranges.Empty()) {
+        // Before anything else, and whether or not an image is downloaded below: the reader is about to use these
+        // bytes of the guest memory, and an image discarded here would have been written back to them.
+        ObserveDiscardedRead(cpu_addr, size);
+    }
     boost::container::small_vector<ImageId, 16> images;
     ForEachImageInRegion(cpu_addr, size, [this, &images](ImageId image_id, ImageBase& image) {
         if (!IsDownloadable(image)) {
@@ -713,6 +718,43 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
                      swizzle_data_buffer);
     }
+}
+
+template <class P>
+void TextureCache<P>::ObserveDiscardedRead(DAddr cpu_addr, size_t size) {
+    const u64 begin = cpu_addr;
+    const u64 end = begin + size;
+    discarded_ranges.ForEachTouching(begin, end, [&](const DiscardedRanges::Interval& interval) {
+        const u64 from = (std::max)(begin, interval.begin);
+        const u64 to = (std::min)(end, interval.end);
+        // A range that merged discards of other shapes is described by none of them: every touch is an alarm.
+        const bool loses = interval.mixed || DiscardedRanges::LosesOldBytes(from, to, interval.old_shape,
+                                                                             interval.new_shape);
+        auto& counters = DiscardWatch::counters;
+        if (!loses) {
+            counters.harmless_reads.fetch_add(1, std::memory_order_relaxed);
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.contained_harmless_reads, 1);
+            }
+            return;
+        }
+        const u64 n = counters.cover_alarms.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (!DiscardWatch::ShouldLog(n)) {
+            return;
+        }
+        const auto& old_shape = interval.old_shape;
+        const auto& new_shape = interval.new_shape;
+        LOG_ERROR(HW_GPU,
+                  "[ContainedImages] alarm {} (read through the texture cache): {:#x}..{:#x} touches the discarded "
+                  "range {:#x}..{:#x}, whose bytes outside the new target's texels were not written back. Last "
+                  "discard there: image {}x{} format {} at {:#x} ({}), for a target {}x{} format {} at {:#x} ({}){}. "
+                  "EDEN_POLICY=contained_images=keep is the exact behaviour",
+                  n, begin, end, interval.begin, interval.end, old_shape.width, old_shape.height,
+                  old_shape.format, old_shape.origin, old_shape.modeled ? "layout modeled" : "layout not modeled",
+                  new_shape.width, new_shape.height, new_shape.format, new_shape.origin,
+                  new_shape.modeled ? "layout modeled" : "layout not modeled",
+                  interval.mixed ? "; discards of other shapes were merged into this range" : "");
+    });
 }
 
 template <class P>

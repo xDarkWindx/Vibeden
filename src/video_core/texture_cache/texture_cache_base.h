@@ -396,6 +396,11 @@ private:
     /// the end of JoinImages, when the creation no longer holds the id of any other image.
     void DiscardContainedImages(const RenderTargetRequest& target, ImageId new_image_id);
 
+    /// Observation 1 of the discard (7.10.18): a read through this cache of [cpu_addr, cpu_addr + size), whoever
+    /// asks for it, that touches a discarded range. An error line and a counter when a byte the discarded image had
+    /// may not have been written by the clear of the target it was discarded for; a counter otherwise.
+    void ObserveDiscardedRead(DAddr cpu_addr, size_t size);
+
     /// The area a clear without a scissor reaches on the bound render targets, from the registers; zero when it
     /// cannot be told from them.
     [[nodiscard]] ClearCover::Area ClearCoverArea() const;

@@ -17,6 +17,10 @@ namespace VideoCommon::DiscardWatch {
 struct Counters {
     /// Discards refused because the record of ranges was full: the image was kept, as with contained_images=keep.
     std::atomic<u64> refused_full{};
+    /// Observation 1, TextureCache::DownloadMemory: reads through the cache that touch a discarded range and may
+    /// hold a byte the discarded image had and the new target's clear did not write (an alarm), and those that do not.
+    std::atomic<u64> cover_alarms{};
+    std::atomic<u64> harmless_reads{};
 };
 inline Counters counters;
 
