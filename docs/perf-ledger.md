@@ -159,6 +159,28 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
   do jogo: uma partida no modo normal de memória separa os dois.
 - Meta (topo deste doc): para 30 FPS a trás precisa caber em ~28 ms por quadro andando; faltam ~11 ms.
 
+**Perfil de CPU só andando (`181030`, terceira partida, `Bc3`, 14,7 s, 87.701 amostras, PDB casado; uma captura):**
+
+| Thread de trás (13,8% do processo, 82% de um núcleo) | % da thread |
+| --- | --- |
+| Draws (`PrepareDraw`) | 38,4 |
+| — dos quais criar imagem e enviar a partir de `FillImageViews` (`JoinImages` → `RefreshContents`) | 7,9 |
+| — dos quais achar o pipeline; dentro dele **construir pipeline novo** (`BuildNewGraphicsPipeline`) | 6,6; 4,1 |
+| `Clear`, quase todo em **criar o alvo** (`FindRenderTargetView` → `JoinImages`), com envio | 11,7 (10,7; envio 7,3) |
+| Compute: dispatch nativo 6,0 e envio em linha 6,8 | 14,1 |
+| Laço do anel (`BackLoopImpl` próprio e `Execute` próprio) | 17,5 |
+| `Composite`/`TickFrame` (coletor 1,3) | 2,7 |
+
+- **18,6% da thread de trás, andando, é criar imagem e reenviar o conteúdo** (7,9 pelas texturas dos draws e 10,7
+  pelos alvos no `clear`): ~7 ms por quadro. Dentro disso, 9,7 pontos são unswizzle na CPU (`SwizzleImpl`), 2,9 a
+  leitura da memória do jogo e 2,2 o hash do próprio diagnóstico. Bate com o log (`resolve` 6,2 ms e `clear` 6,7 ms).
+  Duas fontes, as duas de 7.10: o coletor apagando em `Conservative` e alvos recriados com outro tamanho (30/s "another
+  size" no log, textura 1641x1641 reenviada 7 vezes num relatório: **hipótese** de resolução dinâmica ao andar).
+- **4,1% é pipeline novo sendo construído** durante a captura: a cabana ainda compila ao andar.
+- Fora da trás: `CPUCore_0` a **91% de um núcleo** (76% no código do jogo, 5% em `GetCNTPCT`): a thread principal do
+  jogo está perto do teto e pode virar o limite quando a trás ficar mais barata (o perfil não vê espera). A frente
+  (`GPU`) gasta 54% do seu tempo em `Drain`, esperando a trás. Nenhuma thread `ImageTranscode`.
+
 **Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 na praça do FE marca **15 FPS** (quadro de
 68,5 ms) na mesma máquina; o nosso `dev` faz ~19,4 e a âncora ~20,2. Uma leitura do contador da janela, sem os nossos
 contadores e sem garantia de mesmo ponto da praça: serve de ordem de grandeza. Diz que as otimizações deles (seção 6)
