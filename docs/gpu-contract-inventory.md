@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `entregue`** (`3a7a07f..74fa5b0`, relato 7.10.20; desenho fechado em 7.10.18): apagar a imagem contida, com alarme, política `contained_images` (mitigação por decisão do usuário); espera o parecer do diff e a rodada do Windows. Adendo de 7.10.19 (contadores do item (10)) em `ce36789`. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.20 (7.10.19: pacote da área e o que os forks já fazem; 7.10.20: relato do passo 2) |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; diff do passo 2 e adendos revisados em 7.10.21: 7.10-B7 aberto (descarte de imagem com unswizzle pendente). Decisão do usuário sobre a mitigação mantida. Passo 1 aprovado e medido no Ocarina, falta FE. Windows, custo e eficácia em 8 GB do passo 2 pendentes | 7.10.1 a 7.10.21 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6031,6 +6031,74 @@ como 7.10.16 já pede. Não medido.
   não também em `BindHostDrawIndirectBuffers`, que sincroniza a mesma faixa no mesmo draw.
 - Um alarme por leitura no máximo na observação 2; na observação 1, um por intervalo tocado.
 - Bytes dos descartes no item (11): memória do jogo (`guest_size_bytes`), como no passo 1.
+
+#### 7.10.21 Parecer do diff do passo 2 sobre `4ef53cd` (revisor, 2026-11-11; `302796b..74fa5b0`, `ce36789`, `95801bc`)
+
+**Veredito: bloqueado.** [B] aberto: **7.10-B7**, abaixo. A mitigação e a decisão do usuário sobre B3 não são
+reabertas; B5/B6 continuam fechados no desenho. Alcance: os oito itens de 7.10.18, os pontos pedidos em 7.10.20 e
+os dois adendos de contadores.
+
+**Bloqueantes (todos desta peça).**
+
+- **[B] 7.10-B7 — o descarte não exclui toda imagem em processamento assíncrono.**
+  `texture_cache.h`, `DiscardContainedImages`, filtra `AsynchronousDecode`, mas não `IsDecoding`.
+  `QueueAsyncUnswizzle` põe apenas `IsDecoding` e guarda o `image_id` em `unswizzle_queue`; é alcançado por
+  `RefreshContents` para BCn 3D grande com `gpu_unswizzle_enabled`, sem precisar de `AsynchronousDecode`.
+  Uma imagem assim, com a faixa dentro de um novo alvo de formato incompatível (portanto sem cópia/alias a receber),
+  passa pela seleção nova e é apagada. `DeleteImage` cancela `async_decodes`, **não** `unswizzle_queue`.
+  No próximo `TickAsyncUnswizzle`, `slot_images[task.image_id]` acessa o slot apagado ou já reutilizado: pode abortar,
+  usar objeto destruído ou enviar dados para outra imagem. É deduzido do código, sem ocorrência afirmada em jogo.
+  O coletor já recusa `IsDecoding`; o caminho novo contorna essa proteção e viola o item 1 do desenho (fora imagens
+  em decodificação assíncrona) e o item 8 (preservar o envio). O filtro igual no contador do passo 1 era só diagnóstico;
+  agora ele governa uma deleção. **Fecha quando:** a seleção de descarte preserva imagens ainda referidas pelo
+  processamento assíncrono, incluindo unswizzle com `IsDecoding` sem `AsynchronousDecode`, com um caso que distinga
+  esse estado do idle e confira que a criação não apaga o slot ainda usado pela fila. Não exige corrigir neste
+  delta todas as outras rotas antigas de deleção.
+
+**Fidelidade restante (verificado por leitura).**
+- **Itens 1/8, lugar da deleção e alvo ligado:** mover o helper para o fim de `JoinImages`, antes de `RegisterImage`,
+  é coerente: as listas de sobreposição já foram consumidas, e `DeleteImage` desfaz os vínculos montados com a imagem
+  nova. Nenhuma referência a uma candidata apagada é usada depois desses laços. Sem cópias/aliases por condição do
+  passo 1, a mudança de ponto preserva a criação sem bytes. A guarda `bound_elsewhere` protege views de outros slots
+  de cor e profundidade; a view do próprio slot substituído não protege. Evita a recriação recíproca e só reduz a
+  atuação da mitigação, com contador explícito. Aceita como restrição conservadora; B7 é a exceção de fidelidade.
+- **Itens 2/3:** política `contained_images=discard|keep`, padrão e nota de mitigação na L4, documentação e testes
+  presentes. `Set::Add` vem antes de apagar e recusa faixa nova quando cheio; fusão mantém `mixed`, unmap parcial
+  conserva `Shape::origin`. Nenhuma rotação ou escrita CPU remove evidência. Descarte usa o caminho normal de
+  untrack/unregister/delete e preserva a retenção de downloads pendentes.
+- **Itens 4/5, leitores e lifetime:** `ObserveDiscardedRead` é anterior ao retorno por ausência de downloads.
+  Listas normais/capturadas, snapshot, argumentos/contagem de draw e dispatch nos dois backends têm observação.
+  `UpdateDrawIndirect` roda em cada atualização de draw indireto, antes da sincronização; não é preciso repetir a
+  consulta no bind. `published` usa `atomic<shared_ptr<const Ranges>>`, release/acquire; cada consulta retém a cópia
+  local até terminar. Troca, unmap e destruição do cache não invalidam a cópia de quem já consulta. Na frente,
+  `ObserveGpuRead` só lê essa cópia e `MemoryManager::GpuToCpuAddress`, por pedaços de 4 KiB: a mesma tradução de
+  páginas usada para obter memória do dispositivo, sem consulta a cache ou scheduler. A observação do draw usa
+  diretamente a faixa do dispositivo que o próprio cache de buffers sincroniza.
+- **`DiscardShape` contra o swizzle real:** para os casos modelados, usa os mesmos `num_tiles`,
+  `AdjustMipBlockSize` do nível zero e stride `AlignUpLog2(width, 1) * bytes_per_block` de `SwizzleBlockLinearImage`.
+  A reagrupação por `new_bpp` em `SwizzleTexture` conserva bytes por linha e stride. Em `SwizzleImpl`, com profundidade
+  de bloco zero, o passo de coluna é `512 << block_height`; a linha de blocos avança `gobs_in_x` vezes esse passo,
+  exatamente o inverso de `GobAt`. `NativeGobOffset` troca bits 5/6 dentro do GOB. Só GOB inteiro da nova é dado como
+  escrito, e qualquer texel da antiga torna seu GOB candidato: a aproximação é conservadora, inclusive origens
+  diferentes. Formato/layout não modelado ou intervalo `mixed` alarma. Não encontrei divergência com o swizzle;
+  continua sendo conferência por leitura, sem teste próprio desse adaptador.
+- **Itens 6/7 e adendos:** alarmes e totais atômicos independem de `BackStats`; limitação das linhas conserva o ordinal.
+  Contadores P8 distinguem descarte, recusa, outro alvo ligado e toques. A declaração da publicação de bytes foi
+  corrigida. `ce36789` só conta downloads/esperas e a recusa de profundidade maior que a área, sem mudar a decisão;
+  `95801bc` lê os budgets/estatísticas VMA uma vez por intervalo, com estatísticas ligadas, e não muda o coletor.
+
+**[D] 7.10-D6 — precisão do relato da publicação.** 7.10.20 diz "depois de cada descarte registrado";
+`DiscardContainedImages` publica uma vez no fim do lote, após as deleções aceitas. Registrar esse ponto de publicação
+como o corte da observação 2; não afirmar que toda imagem ainda existe até ele. Não muda a regra já aceita de que
+consultas anteriores à publicação não reparam leituras inseguras antigas. Não pede nova rodada de desenho.
+
+**Validação:** relato e registro conferidos: clear-cover 53 casos / 2.292 asserções; mutações 41/41 e 61/61,
+controles 0/24 e 0/29, os 53 casos discriminados; policy 41 casos / 337 asserções e 40/40 mutações; storage 11,
+command-list 19 e 12; msvc-check 14 verificados / 3 não / 0 achados. Adendos: msvc-check 3 e 6 verificados,
+0 achados. **Rodou nesta revisão:** só leitura do diff, chamadores, filas e swizzle; `git diff --check`.
+**Não rodou:** nenhum harness/mutação repetido, build, GPU, jogo ou A/B novo. B7 é uma falha da fiação não coberta
+pelos predicados puros, demonstrada por leitura. Windows, zero alarme/imagem, custo no FE e Ocarina e eficácia em
+8 GB continuam conforme 7.10.18/20 e `handoff-planner.md` 3. Nenhum bloqueante independente novo.
 
 ## 8. O que não foi aberto
 
