@@ -4,10 +4,10 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina a ~15 FPS com o S13c (`native-shader-gaps.md` S13.32). O limite agora é o custo de oclusão: o jogo zera o
-  contador depois de cada report e cada `Reset` sela um pacote (`gpu-contract-inventory.md` 7.5.45, rascunho do passo 3) ·
-  com o revisor · volta: parecer do desenho.
-- Próximo passo: fechar o passo 3 e mandar ao codador · quem: planejador. Em paralelo: parecer do diff do S13c.
+- Em curso: Ocarina a ~15 FPS com o S13c (`native-shader-gaps.md` S13.32). Duas frentes: (1) delta de S13c-B1 a B4, com o
+  codador (S13.33); (2) custo de oclusão: o jogo zera o contador depois de cada report e cada `Reset` sela um pacote
+  (`gpu-contract-inventory.md` 7.5.45, rascunho do passo 3), com o revisor · volta: relato e parecer.
+- Próximo passo: fechar o passo 3 depois do parecer e mandar ao codador · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -55,9 +55,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: M8 (`history/mechanical-lot-2026-11-10.md`), sem pressa.
-- Para o revisor: desenho do passo 3 de 7.5-D2 (7.5.45, peça nova, contrato); e o diff do S13c (`1381605..9264b4a`, relato
-  S13.29, pontos em S13.30, medida em S13.32) · espera: os dois pareceres.
+- Para o codador: delta de S13c-B1 a B4 (`native-shader-gaps.md` S13.33) · espera: relato. M8, sem pressa.
+- Para o revisor: desenho do passo 3 de 7.5-D2 (`gpu-contract-inventory.md` 7.5.45, peça nova, contrato) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -93,6 +92,7 @@ item sai daqui no mesmo commit.
 | View nula substituta (dispositivo sem `nullDescriptor`) não tem a dimensão nem o array do descritor: todas as posições são criadas como 1D (preexistente) | baixa: não afeta a máquina do usuário; outros consumidores do substituto não auditados | `native-shader-gaps.md` S13.7 |
 | `query-publication-harness`: a mutação `flags-or-not-atomic` sobrevive (preexistente, vista na base `7a2499b`) | baixa; falta o caso que a derrube | `gpu-contract-inventory.md` 7.5.33 |
 | 7.5-B11: `IfEqual` e `IfNotEqual` com dois operandos que são queries ainda não publicadas encerram o render condicional do host e o draw sai sem comparação (preexistente) | média: crítico só deduzido; sobe se o Ocarina usar esses modos (falta contador por modo) | `gpu-contract-inventory.md` 7.5.39, 7.5.40 |
+| `JoinTextureInfo` não remapeia o `descriptor_index` das instruções do vértice B (preexistente; o S13c passa a recusar o caso que o expõe) | baixa: programa de dois vértices com textura de tabela é raro | `native-shader-gaps.md` S13.31 (S13c-B3), S13.33 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |

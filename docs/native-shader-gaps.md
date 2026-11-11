@@ -2270,3 +2270,42 @@ usa a semântica conferida no backend, não uma execução SPIR-V nova; a sonda 
   `fe5aea3` (sem captura nova).
 - **Falta para o S13c:** fechar os quatro bloqueantes do parecer S13.31 (o diff foi revisado enquanto esta rodada era
   analisada). A medida do Windows está feita e vale para o código como está em `42b3a6b`.
+
+### S13.33 Pedido: delta de S13c-B1 a B4 (planejador, 2026-11-11; sobre `441ee32`; classe contrato)
+
+Os quatro bloqueantes de S13.31 são aceitos sem contestação. Nenhum foi visto no Ocarina (S13.32: todos os casos de erro
+em zero, índices em palavras alinhadas), mas os quatro são diferença real entre o que o shader calculava e o que o
+registro único calcula. **O codador lê S13.28, S13.31 e esta seção.** Um commit de código por bloqueante.
+
+- **S13c-B1, a palavra de cbuf lida:** o programa de índice tem de ler **a mesma palavra** que a leitura original. Para
+  `GetCbufU32`: offset imediato alinhado a 4 passa; offset dinâmico é alinhado para baixo a 4 no interpretador, como o
+  backend faz (`emit_spirv_context_get_set.cpp`, `GetCbuf`: divide o offset pela largura do elemento). Offset imediato
+  desalinhado: **não promove** (o uso fica no caminho de tabela). Para as duas palavras de `GetCbufU32x2`: só promove
+  com offset imediato alinhado a 8; qualquer outro caso não promove (a leitura depende do perfil do backend e não vou
+  resolver isso por suposição). Casos com os bytes `00 01 ... 1f` do parecer, para os dois sentidos, e mutações que
+  tirem cada alinhamento.
+- **S13c-B2, `Select` com braço indefinido:** o interpretador guarda, para cada valor da pilha, se ele é definido;
+  `Select` devolve o braço **escolhido**, definido ou não, e ignora o outro. Só o resultado final indefinido devolve
+  nada. Programa malformado continua recusado. Casos: braço não escolhido indefinido nos dois sentidos, com a condição
+  lida de cbuf; braço escolhido indefinido; mutação que volte a propagar o indefinido do braço não escolhido.
+- **S13c-B3, junção de vértice A com B (decisão de alcance do planejador):** remapear o `descriptor_index` das
+  instruções de B pede mexer em `MergeDualVertexPrograms`, fora dos arquivos de S13.28. **Não se remapeia agora.**
+  `JoinTextureInfo` passa a **recusar** (lançar, com mensagem própria e contada como as outras recusas de programa) a
+  junção em que um descritor de registro único da origem não cai no mesmo índice que tinha no programa de origem.
+  Fica correto e conservador: programa de dois vértices com handle de tabela é raro. O remapeamento geral (a lacuna
+  preexistente de S13.29, item 7) vira item aberto. Caso com a instrução consumidora: A e B na mesma raiz com índices 2
+  e 7 lança; a junção em que os índices coincidem passa. Mutação: a recusa removida.
+- **S13c-B4, cbuf do índice desligado:** linha de log limitada (as mesmas 8 por caso) **sempre**, mesmo quando a
+  resolução termina bem e com as estatísticas desligadas; o contador continua sob `BackStats::Enabled()`. O valor
+  continua zero e o draw continua.
+- **Deixas, decididas:** **D6 incorporada** se couber no lambda do pipeline: o caso nulo liga o id nulo do host
+  direto, sem montar a tabela com o par (0, 0) e sem consultar a TIC e a TSC 0 do jogo; se pedir mudar
+  `compact_texture_table.h`, pare nesse ponto e relate (o resto do delta segue). **D7 incorporada:** raiz desligada é
+  testada antes do tamanho e contada como não mapeada, como S13.29 e S13.30 dizem. **D8 incorporada:** o comentário de
+  `single_record` diz que só o registro é baixado e que as palavras do índice vêm da visão da CPU. **D9 incorporada:**
+  a sonda conta descritores pela identidade completa. **D10:** é a rodada do Windows; a primeira está em S13.32.
+- **Não muda:** o que já funciona na medida de S13.32; a forma A; o backend SPIR-V; `compact_texture_table.h`.
+- **Verificação:** os harnesses e mutações de S13.29, a sonda do dump (as contagens de usos não devem mudar: os índices
+  do Ocarina são palavras alinhadas), `msvc-check`. Relato como seção nova; volta ao revisor como delta.
+- **Pare se:** a recusa da junção pegar um programa do dump do Ocarina (aí o remapeamento deixa de ser opcional: relate
+  quantos); ou o alinhamento do offset dinâmico não for o que o backend faz nos dois perfis.
