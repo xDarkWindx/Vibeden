@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; terceiro delta de 7.11-B2 em 7.11.7 (campos do bloco, modelo dos extremos com zonas de ambiguidade), espera o revisor; B1 fechado. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.7 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; terceiro delta revisado em 7.11.8: B1/B2 fechados; 7.11-B3 tardio aberto (alfa BC3 com extremos iguais). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.8 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6615,6 +6615,39 @@ derrubado em 15.000 (os não constantes); índice errado, extremos trocados, can
 degenerado aceito, caixa do BC3 aceita, rampa com /4 recusada pela 3, alfa 91 com índice 6 aceito). A primeira versão
 do modelo recusou um bloco por empate de amplitude R e B (227 e 227) que o `float` desempata ao acaso: daí a zona do
 eixo maior. Grau: medido na emulação; o shader em GPU é do codador (harness `glslang` e Vulkan por software).
+
+#### 7.11.8 Parecer do terceiro delta de 7.11-B2 sobre `d59173d0` (revisor, 2026-11-11)
+
+**Veredito: bloqueado só por 7.11-B3, tardio. B2 fechado**, assim como B1. Alcance: 7.11.7 e a seleção dos
+índices/paletas da referência fixada `4f5c5314`; não reabre passe, dono, lifetime ou D1 a D4.
+
+**Os quatro pontos de 7.11.6 estão atendidos.** Alfa decodificado substitui o teste de modo BC1, aceitando extremos
+iguais opacos. `T` distingue corretamente BC1 e BC3. O modelo dos extremos, incluindo orientação e recuo /16, passa
+a discriminar /4, em vez de só exigir pertencer à caixa. A distância em paletas ideais separa a escolha do shader
+do arredondamento do decoder, inclusive alfa 91. As zonas são locais: eixo com amplitude empatada, sinal perto de
+zero e quantização no meio-passo. Não autorizam mudar o recuo em uma rampa de amplitude grande nem ignorar
+covariância de sinal definido; os casos de 127/128 também não dependem dessas zonas. As margens dos casos e as
+mutações continuam obrigação do harness real, não provadas pela simulação relatada.
+
+- **[B] 7.11-B3 — tardio: a propriedade 5 aceita alfa BC3 errado quando `a0 == a1`.** A rampa de oito valores
+  descrita só é a paleta do formato quando `a0 > a1`. Com extremos iguais, BC3 usa a outra paleta: índices 0 a 5
+  valem o extremo, mas 6 vale 0 e 7 vale 255 (`externals/bc_decoder/bc_decoder.cpp`, `BC_channel::decode`, linhas
+  122–132; chamado por `DecodeBc3`). Exemplo: 16 texels vermelhos de alfa 128; `a0=a1=128`, `c0=c1=0xf800`, índices
+  de cor zero. A referência `EncodeAlpha`, linhas 139–140, emite índices de alfa zero e volta 128. Alterar só esses
+  índices para 7 volta **255**; pela rampa ideal da propriedade 5, todas as oito entradas seriam 128, e o bloco
+  errado passa. As outras propriedades não conferem esse alfa: a 4 confere RGB, a 2 é só BC1.
+  **Fecha quando:** especificar a paleta correta nesse caso ou exigir alfa decodificado igual ao original quando
+  `a0 == a1`, e acrescentar o caso de alfa constante intermediário (por exemplo 128) com mutação que preserve os
+  extremos e force índice 7 (ou 6). O bloco da referência deve passar e o mutante falhar. Não exige igualdade de
+  bytes nos índices interpolados do caso `a0 > a1`, já resolvido em B2.
+  É achado tardio do oráculo, que poderia ter sido apontado em 7.11.6; entra só como delta desse caso, sem nova
+  revisão da peça inteira. O problema é falso aceite do teste, não um defeito de `EncodeAlpha` da referência.
+
+**Rodou:** leitura do delta, shader fixado e decoder; sonda nova motivada pelo ramo `a0 == a1`: 2 blocos no
+`bcn::DecodeBc3` real, compilado com `g++ -O2`, 33 verificações por asserção (referência 128, mutante 255, extremos
+preservados); 3 verificações em aritmética racional mostram que a propriedade 5 aceita ambos; `git diff --check`.
+**Não rodou:** os 20.000 blocos e as mutações já relatados em 7.11.7 não foram repetidos; sem shader GPU, harness
+integrado, build do emulador, jogo ou A/B (desenho sem implementação). **Fora do delta:** nada.
 
 ## 8. O que não foi aberto
 
