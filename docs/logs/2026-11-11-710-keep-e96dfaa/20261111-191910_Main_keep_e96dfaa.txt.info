@@ -1,0 +1,24 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=keep
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    e96dfaa35c4927579cc2351443ad63b53b037099
+# Branch:    dev
+# Subject:   docs: note that the Fritchii log stretch is all walking
+# Built:     2026-11-11 19:09:20
+# Deployed:  2026-11-11 19:09:21 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# EDEN_POLICY=contained_images=keep
+# [   7.589670] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=keep (origin: EDEN_POLICY; compat; boundary: process)
+# [   7.589683] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   7.589692] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-11-19-19_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261111-191910_Main_keep_e96dfaa.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261111-191910_Main_keep_e96dfaa.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Renderer.sync_memory_operations=true, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 65 native draws that failed, 32 shader programs refused, 90 native shaders rejected, 1 userspace panics, 390 unmapped device reads
+#    FPS by 5 s window (time in the log): 19s:48 24s:53 29s:56 34s:60 39s:39 44s:11 49s:44 54s:48 59s:49 64s:29 69s:25 74s:30 79s:23
+# E:\EmuRoms\Emuladores\Vibeden\logs\20261111-191910_Main_keep_e96dfaa.txt: only 2 reports in the window
+#

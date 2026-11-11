@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; antes dele, a suspeita de pingue-pongue do descarte de contidas (7.10.29) | 7.10.1 a 7.10.29 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo medido andando é o envio da sombra de resolução dinâmica | 7.10.1 a 7.10.30 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`58d4021`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6334,6 +6334,39 @@ partida, **todos andando** segundo o usuário; não foi copiado para o repositó
   O que derrubaria: criações iguais com `keep` (aí quem apaga é outro, e o contador (7) diz quem).
 - O item 1 de 7.10.28 (sem envio quando a cópia do alias cobre) continua válido para as criações que sobrarem, mas
   passa a segundo: primeiro parar de apagar o que vai ser usado no quadro seguinte.
+
+#### 7.10.30 Rodada `keep` contra `discard` no modo normal de memória: o pingue-pongue existe e não custa; o custo é o envio da sombra redimensionada (planejador, 2026-11-11; build `e96dfaa`; zip `vibeden-logs-20261111-192158`)
+
+Ocarina, `Bc3`, `accelerate_astc=Gpu`, memória de vídeo em `Aggressive` (esperado 11.800 MiB), `EDEN_BACK_THREAD_STATS=1`,
+~15 s parado e ~18 s andando; uma partida por braço: `191910` com `EDEN_POLICY=contained_images=keep` e `192139` com o
+padrão `discard`. Em `docs/logs/2026-11-11-710-keep-e96dfaa/`. O build já tem a correção de 7.11-B4 (`58d4021`).
+
+| | `keep` | `discard` (padrão) |
+| --- | --- | --- |
+| Parado: imagens criadas / apagadas | **0 / 0** por segundo | 89 a 97 / o mesmo |
+| Parado: quadros (CSV, ~14 s) | 47,6 FPS, mediana 20,8 ms, 0 acima de 40 ms | 46,6 FPS, mediana 21,2 ms, 0 acima de 40 ms |
+| Andando: imagens criadas / apagadas | 110 a 168 / **0** | 142 a 213 / ~120 |
+| Andando: memória de textura | **7,2 → 12,7 GiB em 12 s**, até o coletor entrar (124/s) | 7,3 a 8,4 GiB |
+| Andando: quadros (CSV, 18 s) | 25,7 FPS, mediana 37,6 ms, 647 acima de 40 ms por minuto, 13 acima de 100 | 25,7 FPS, mediana 36,8 ms, 617 por minuto, 7 acima de 100 |
+| Andando: envios | 47 a 57/s; leitura 27 a 35 ms/s, unswizzle 80 a 90 ms/s | 63/s; leitura 37 ms/s, unswizzle 114 ms/s |
+
+- **Confirmado: o pingue-pongue do descarte existe** (parado, 97 → 0 criações por segundo com `keep`). **Custo não
+  demonstrado:** parado os dois braços dão o mesmo quadro (47,6 contra 46,6 FPS, uma partida cada). As imagens que ele
+  recria nascem de clear, sem envio. A hipótese de 7.10.29, de que ele fabricava o custo, fica **retirada** como custo.
+- **`keep` não serve:** andando, cada tamanho novo fica guardado e a memória sobe ~450 MiB por segundo. O descarte (ou
+  uma regra de alvo substituído, como a do Fritchii) é necessário. O padrão `discard` fica.
+- **O custo andando tem nome (medido, linha `Upload path`):** os três envios mais caros de cada relatório são todos do
+  **formato 105, quadrados, de 1.717 a 1.915 de lado, 12 a 14,7 MiB, 8 a 14 ms cada**, no endereço `0x8150c61000`. É a
+  sombra de resolução dinâmica. São ~50 a 60 envios por segundo, 110 a 150 ms por segundo de leitura e unswizzle na CPU,
+  mais 24 a 33 ms/s do hash do diagnóstico. Nenhuma escrita do jogo marca imagem como modificada (contador (5) em zero),
+  e os reenvios têm os mesmos bytes do envio anterior (100%): a memória do jogo não mudou, o envio é inútil.
+  É o caso do item 1 de 7.10.28 (Eglantine `7795aac2a`: "4-7 MiB, two a frame").
+- **O tamanho oscila mais aqui que no Fritchii:** lado de 1.343 a 1.915 nas nossas partidas, 1.356 a 1.375 no log deles
+  (7.10.29). Hipótese: a resolução dinâmica reage ao nosso quadro instável, o que cria mais tamanhos e mais envios.
+- **Modo de memória:** em `Aggressive` o coletor não age andando (com `discard`) e a média sobe de ~22 (7.11.15,
+  `Conservative`) para 25,7 FPS. Partidas de dias e builds diferentes: indício, não medida.
+- **Meta:** andando continuam ~620 quadros por minuto acima de 40 ms. Próximo passo: o desenho do porte do item 1 (sem
+  envio quando a cópia de um alias cobre a imagem nova), com o contador que falta e o 3b.
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 
