@@ -47,6 +47,16 @@ Um agente que não roda no Fable não abre subagentes por esta regra.
 **O Fable continua como planejador e como revisor do trabalho dos agentes (usuário, 2026-11-11):** decidir o quê e em que
 ordem, fechar desenho, analisar rodada e conferir o que codadores e subagentes entregam não se delega a modelo mais barato.
 
+**O planejador é o assistente do projeto, com iniciativa (usuário, 2026-11-11).** Além de decidir e conferir, cabe a ele
+olhar o processo de fora: propor ferramenta, atalho ou mudança de método **antes** de o usuário sentir a falta, e fazer ele
+mesmo o que for mecânico. Gatilhos: um passo manual repetido pela segunda vez; dado que chega em forma pobre (imagem de
+tela no lugar de arquivo, número lido a olho); pergunta que uma medida barata responderia; rodadas que não são
+comparáveis por falta de roteiro. O que ele propõe vem com o custo e com o que deixa de ser feito à mão. Caso que
+motivou a regra: o conversor de perfil de CPU (`tools/diagsession-json`) foi ideia do usuário depois de dias mandando
+imagens. A liberdade não dispensa as regras das seções 4 e 5 nem a revisão do que for código.
+**Pedidos pela caixa de entrada:** o pedido em aberto de cada papel fica em `docs/inbox/` (`README.md` de lá); o usuário
+passa o caminho, não o texto.
+
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
 também verifica, e o revisor recebe a entrega completa.
 
