@@ -123,6 +123,18 @@ namespace Vulkan {
         /// Commits memory required by the buffer and binds it (for buffers created outside VMA).
         MemoryCommit Commit(const vk::Buffer &buffer, MemoryUsage usage);
 
+        /// What the allocator holds, in bytes: the blocks it reserved from the driver and the allocations inside
+        /// them, over every heap and over the device-local heaps alone. The difference is room in blocks that the
+        /// driver counts as used and that deleting an image does not give back. Statistics only (the report of the
+        /// back thread statistics reads it once per interval; docs/perf-ledger.md 6.2).
+        struct BlockStatistics {
+            u64 reserved{};
+            u64 allocated{};
+            u64 device_local_reserved{};
+            u64 device_local_allocated{};
+        };
+        [[nodiscard]] BlockStatistics GetBlockStatistics() const;
+
     private:
         static bool IsAutoUsage(VmaMemoryUsage u) noexcept {
             switch (u) {

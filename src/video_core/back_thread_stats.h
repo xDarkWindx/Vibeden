@@ -339,6 +339,11 @@ struct Shared {
     /// Reads through the texture cache that touch a discarded range and lose nothing (the alarms are not
     /// statistics: texture_cache/discard_watch.h).
     std::atomic<u64> contained_harmless_reads{};
+    /// The Vulkan allocator (VMA), in bytes, as of the first frame of the report interval: reserved in blocks and
+    /// allocated inside them, over every heap and over the device-local heaps (docs/perf-ledger.md 6.2). Zero on a
+    /// backend without it.
+    std::atomic<u64> allocator_reserved{}, allocator_allocated{};
+    std::atomic<u64> allocator_device_local_reserved{}, allocator_device_local_allocated{};
     /// The texture cache's collector (7.10.19, step 3a): its waits for the GPU (one Finish per image it downloads
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};

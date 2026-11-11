@@ -188,6 +188,8 @@ public:
     };
 
     std::vector<MsaaScratchImage> msaa_scratch_images;
+    /// The report interval of the last reading of the allocator's statistics (statistics only).
+    u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;
     std::vector<std::pair<u64, ResolveShadow>> pending_resolve_shadows;
 };

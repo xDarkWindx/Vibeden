@@ -265,7 +265,9 @@ void Report() {
                  "because bound as another target {:.0f}/s; reads through the texture cache that touch a discarded "
                  "range and lose nothing {:.0f}/s; alarms since the process started: {} such reads that may lose bytes, and commands read "
                  "inside a discarded range: {} command lists, {} lists captured at submission, {} indirect draw "
-                 "arguments, {} indirect draw counts, {} indirect dispatch arguments",
+                 "arguments, {} indirect draw counts, {} indirect dispatch arguments. "
+                 "(12) allocator memory at the first frame of the interval: device-local heaps {} MiB reserved in "
+                 "blocks, {} MiB allocated inside them; all heaps {} MiB reserved, {} MiB allocated",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -307,7 +309,11 @@ void Report() {
                  DiscardWatch::counters.reader_alarms[1].load(std::memory_order_relaxed),
                  DiscardWatch::counters.reader_alarms[2].load(std::memory_order_relaxed),
                  DiscardWatch::counters.reader_alarms[3].load(std::memory_order_relaxed),
-                 DiscardWatch::counters.reader_alarms[4].load(std::memory_order_relaxed));
+                 DiscardWatch::counters.reader_alarms[4].load(std::memory_order_relaxed),
+                 shared.allocator_device_local_reserved.load(std::memory_order_relaxed) >> 20,
+                 shared.allocator_device_local_allocated.load(std::memory_order_relaxed) >> 20,
+                 shared.allocator_reserved.load(std::memory_order_relaxed) >> 20,
+                 shared.allocator_allocated.load(std::memory_order_relaxed) >> 20);
     }
 
     {

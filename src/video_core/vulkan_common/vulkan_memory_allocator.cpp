@@ -248,6 +248,24 @@ MemoryAllocator::MemoryAllocator(const Device &device_)
 
 MemoryAllocator::~MemoryAllocator() = default;
 
+MemoryAllocator::BlockStatistics MemoryAllocator::GetBlockStatistics() const {
+    VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(allocator, budgets);
+    const VkPhysicalDeviceMemoryProperties* heaps{};
+    vmaGetMemoryProperties(allocator, &heaps);
+    BlockStatistics result;
+    for (u32 heap = 0; heap < heaps->memoryHeapCount; ++heap) {
+        const VmaStatistics& statistics = budgets[heap].statistics;
+        result.reserved += statistics.blockBytes;
+        result.allocated += statistics.allocationBytes;
+        if (heaps->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            result.device_local_reserved += statistics.blockBytes;
+            result.device_local_allocated += statistics.allocationBytes;
+        }
+    }
+    return result;
+}
+
 vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci) const
 {
     const VmaAllocationCreateInfo alloc_ci = {

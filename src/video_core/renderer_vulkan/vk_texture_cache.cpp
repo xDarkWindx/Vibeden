@@ -1881,6 +1881,23 @@ void TextureCacheRuntime::TickFrame() {
     std::erase_if(pending_resolve_shadows, [this](const auto& pending) {
         return scheduler.IsFree(pending.first);
     });
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        // Statistics (docs/perf-ledger.md 6.2, docs/gpu-contract-inventory.md 7.10.19): what the allocator holds,
+        // read once per report interval (the report advances the interval), not per frame. The report prints the
+        // reading taken at the first frame of the interval it closes.
+        const u64 interval = BackStats::shared.image_upload_interval.load(std::memory_order_relaxed);
+        if (interval != allocator_stats_interval) {
+            allocator_stats_interval = interval;
+            const MemoryAllocator::BlockStatistics statistics = memory_allocator.GetBlockStatistics();
+            BackStats::shared.allocator_reserved.store(statistics.reserved, std::memory_order_relaxed);
+            BackStats::shared.allocator_allocated.store(statistics.allocated, std::memory_order_relaxed);
+            BackStats::shared.allocator_device_local_reserved.store(statistics.device_local_reserved,
+                                                                   std::memory_order_relaxed);
+            BackStats::shared.allocator_device_local_allocated.store(statistics.device_local_allocated,
+                                                                    std::memory_order_relaxed);
+        }
+    }
 }
 
 Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu_addr_,
