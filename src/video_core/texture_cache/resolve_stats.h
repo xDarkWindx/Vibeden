@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <tuple>
 #include <unordered_map>
 
 #include "common/common_types.h"
@@ -154,5 +155,90 @@ private:
     };
     std::unordered_map<u64, Entry> entries;
 };
+
+/// Who deletes an image (P8, metric 7). The caller names its path just before DeleteImage, with the statistics on.
+enum DeletePath : u32 {
+    DeleteOther,           ///< Every caller that names none
+    DeleteCollector,       ///< RunGarbageCollector, not used for 50 frames
+    DeleteCollectorHigh,   ///< ... with the memory above the expected limit (25 frames)
+    DeleteCollectorAggressive, ///< ... above the critical limit (10 frames)
+    DeleteUnmap,           ///< UnmapMemory: the game unmapped the range
+    DeleteOverlapResolved, ///< JoinImages: an overlap copied into the new image
+    DeleteOverlapIgnored,  ///< JoinImages: an overlap that is not merged (remapped, or the same range in a sparse one)
+    DeletePathCount,
+};
+
+/// What tells one image from another at an address, for the origin of a created image (P8, metric 8).
+struct ImageShape {
+    u32 format{};
+    u32 type{};
+    u32 width{};
+    u32 height{};
+    u32 depth{};
+    u32 levels{};
+    u32 layers{};
+    u32 samples{};
+
+    bool operator==(const ImageShape&) const = default;
+    /// The same kind of image with another size (or another count of levels or layers).
+    [[nodiscard]] bool SameKind(const ImageShape& other) const {
+        return format == other.format && type == other.type && samples == other.samples;
+    }
+};
+
+/// Where a created image comes from.
+enum Origin : u32 {
+    OriginNew,         ///< No image was deleted at its address in this report interval or the one before
+    OriginRecreated,   ///< One was, with the same shape: the cache deleted an image the game still uses
+    OriginResized,     ///< One was, of the same format and type with another size
+    OriginOtherFormat, ///< One was, of another format, type or sample count
+    OriginCount,
+};
+
+/// The images deleted lately, by GPU address (the last one deleted at each). Belongs to the texture cache, under its
+/// lock, and only with the statistics on. "Lately" is counted in report intervals, so no clock is read: an image
+/// deleted in this interval or the one before (4 to 8 s).
+class DeletedTable {
+public:
+    void Note(u64 address, const ImageShape& shape, u64 interval) {
+        Prune(interval);
+        entries.insert_or_assign(address, Entry{shape, interval});
+    }
+
+    [[nodiscard]] Origin Classify(u64 address, const ImageShape& shape, u64 interval) const {
+        const auto it = entries.find(address);
+        if (it == entries.end() || interval - it->second.interval > 1) {
+            return OriginNew;
+        }
+        if (it->second.shape == shape) {
+            return OriginRecreated;
+        }
+        return it->second.shape.SameKind(shape) ? OriginResized : OriginOtherFormat;
+    }
+
+    [[nodiscard]] size_t Size() const {
+        return entries.size();
+    }
+
+private:
+    struct Entry {
+        ImageShape shape;
+        u64 interval{};
+    };
+    /// Once per interval, drops what is too old to be found again, so the table holds a few seconds of deletions.
+    void Prune(u64 interval) {
+        if (interval == pruned_interval) {
+            return;
+        }
+        pruned_interval = interval;
+        std::erase_if(entries, [interval](const auto& item) { return interval - item.second.interval > 1; });
+    }
+    std::unordered_map<u64, Entry> entries;
+    u64 pruned_interval{};
+};
+
+// The counters of these two are arrays in BackStats::Shared, which cannot name the enumerations.
+static_assert(DeletePathCount == std::tuple_size_v<decltype(BackStats::Shared::images_deleted_by)>);
+static_assert(OriginCount == std::tuple_size_v<decltype(BackStats::Shared::images_created_from)>);
 
 } // namespace VideoCommon::ResolveStats

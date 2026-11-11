@@ -491,6 +491,11 @@ private:
 
     /// The last upload of each image (statistics only, empty with them off; docs/perf-ledger.md 4, P8).
     ResolveStats::UploadTable upload_stats;
+    /// The images deleted lately and the path of the deletion in progress (statistics only; P8, metrics 7 and 8).
+    ResolveStats::DeletedTable deleted_stats;
+    ResolveStats::DeletePath delete_path_stats{ResolveStats::DeleteOther};
+    /// The shape of an image as the statistics compare it.
+    [[nodiscard]] static ResolveStats::ImageShape ShapeForStats(const ImageBase& image);
     /// Counts an upload of an image's guest bytes for the statistics: hashes them and compares with its last upload.
     void NoteUploadForStats(const ImageBase& image, std::span<const u8> guest_bytes);
 

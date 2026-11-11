@@ -243,7 +243,13 @@ void Report() {
                  "(5) writes that marked an image as modified {:.0f}/s, of which covering under 1% of the image "
                  "{:.0f}/s ({:.1f}%, {:.0f} KiB/s of images marked so). "
                  "(6) image table entries read for the first time {:.0f}/s, rewritten {:.0f}/s. "
-                 "Images created {:.0f}/s, deleted {:.0f}/s",
+                 "Images created {:.0f}/s, deleted {:.0f}/s. "
+                 "(7) deleted by: the collector {:.0f}/s, the collector above the expected memory {:.0f}/s, above the "
+                 "critical memory {:.0f}/s, an unmapped range {:.0f}/s, an overlap copied into a new image {:.0f}/s, an "
+                 "overlap not merged {:.0f}/s, other {:.0f}/s; texture memory at the last frame {} MiB used, {} MiB "
+                 "expected, {} MiB critical. "
+                 "(8) created at an address where an image was deleted in this interval or the last: the same shape "
+                 "{:.0f}/s, another size {:.0f}/s, another format {:.0f}/s; nowhere such {:.0f}/s",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -255,7 +261,16 @@ void Report() {
                  distinct, top_address, top_extent & 0xffffffffULL, top_extent >> 32, top_format, top_bytes, top_n,
                  per_s(marks), per_s(small_marks), share(small_marks, marks), kib_per_s(small_mark_bytes),
                  per_s(Take(shared.image_entry_first)), per_s(Take(shared.image_entry_rewritten)),
-                 per_s(Take(shared.images_created)), per_s(Take(shared.images_deleted)));
+                 per_s(Take(shared.images_created)), per_s(Take(shared.images_deleted)),
+                 per_s(Take(shared.images_deleted_by[1])), per_s(Take(shared.images_deleted_by[2])),
+                 per_s(Take(shared.images_deleted_by[3])), per_s(Take(shared.images_deleted_by[4])),
+                 per_s(Take(shared.images_deleted_by[5])), per_s(Take(shared.images_deleted_by[6])),
+                 per_s(Take(shared.images_deleted_by[0])),
+                 shared.image_memory_used.load(std::memory_order_relaxed) >> 20,
+                 shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
+                 shared.image_memory_critical.load(std::memory_order_relaxed) >> 20,
+                 per_s(Take(shared.images_created_from[1])), per_s(Take(shared.images_created_from[2])),
+                 per_s(Take(shared.images_created_from[3])), per_s(Take(shared.images_created_from[0])));
     }
 
     {

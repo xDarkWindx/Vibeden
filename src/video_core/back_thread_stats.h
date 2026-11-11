@@ -316,6 +316,12 @@ struct Shared {
     std::atomic<u64> image_upload_top_format{}, image_upload_top_extent{}, image_upload_top_interval{};
     std::atomic<u64> image_upload_interval{};   ///< The report interval (the report advances it)
     std::atomic<u64> images_created{}, images_deleted{};
+    /// Images deleted by who deleted them (ResolveStats::DeletePath), images created by where they come from
+    /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of
+    /// its garbage collector (P8, metrics 7 and 8).
+    std::array<std::atomic<u64>, 7> images_deleted_by{};
+    std::array<std::atomic<u64>, 4> images_created_from{};
+    std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
     /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
     /// less than 1% of the image's bytes, with the bytes of the images they marked.
     std::atomic<u64> image_marks{}, image_small_marks{}, image_small_mark_bytes{};

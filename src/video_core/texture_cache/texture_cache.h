@@ -154,6 +154,10 @@ void TextureCache<P>::RunGarbageCollector() {
             UntrackImage(image, image_id);
         }
         UnregisterImage(image_id);
+        if (BackStats::Enabled()) {
+            delete_path_stats = aggressive_mode ? ResolveStats::DeleteCollectorAggressive
+                                : high_priority_mode ? ResolveStats::DeleteCollectorHigh : ResolveStats::DeleteCollector;
+        }
         DeleteImage(image_id, image.scale_tick > frame_tick + 5);
         if (aggressive_mode && total_used_memory < critical_memory) {
             num_iterations >>= 2;
@@ -177,6 +181,12 @@ void TextureCache<P>::TickFrame() {
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
         total_used_memory = runtime.GetDeviceMemoryUsage();
+    }
+    if (BackStats::Enabled()) {
+        // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
+        BackStats::shared.image_memory_used.store(total_used_memory, std::memory_order_relaxed);
+        BackStats::shared.image_memory_expected.store(expected_memory, std::memory_order_relaxed);
+        BackStats::shared.image_memory_critical.store(critical_memory, std::memory_order_relaxed);
     }
     if (total_used_memory > minimum_memory) {
         RunGarbageCollector();
@@ -724,6 +734,9 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
             UntrackImage(image, id);
         }
         UnregisterImage(id);
+        if (BackStats::Enabled()) {
+            delete_path_stats = ResolveStats::DeleteUnmap;
+        }
         DeleteImage(id);
     }
 }
@@ -1261,6 +1274,14 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
 }
 
 template <class P>
+ResolveStats::ImageShape TextureCache<P>::ShapeForStats(const ImageBase& image) {
+    const ImageInfo& info = image.info;
+    return {static_cast<u32>(info.format), static_cast<u32>(info.type), info.size.width, info.size.height,
+            info.size.depth, static_cast<u32>(info.resources.levels), static_cast<u32>(info.resources.layers),
+            info.num_samples};
+}
+
+template <class P>
 void TextureCache<P>::NoteUploadForStats(const ImageBase& image, std::span<const u8> guest_bytes) {
     // Statistics only (perf-ledger.md 4, P8), called with them on: one hash of the bytes the upload has just read,
     // compared with the hash of the image's last upload. `guest_bytes` must be ordinary memory, never a mapped buffer of
@@ -1690,6 +1711,13 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     storage_info.native_tiling = gpu_memory->UsesNativeTiling();
     const ImageId image_id = JoinImages(storage_info, gpu_addr, *cpu_addr);
     const Image& image = slot_images[image_id];
+    if (BackStats::Enabled()) {
+        // Statistics (P8, metric 8): whether an image was deleted lately at the address of this one (the overlaps this
+        // creation deleted included), and with which shape.
+        const auto origin = deleted_stats.Classify(image.gpu_addr, ShapeForStats(image),
+                                                   BackStats::shared.image_upload_interval.load(std::memory_order_relaxed));
+        BackStats::Add(BackStats::shared.images_created_from[origin], 1);
+    }
     // Using "image.gpu_addr" instead of "gpu_addr" is important because it might be different
     const auto [it, is_new] = image_allocs_table.try_emplace(image.gpu_addr);
     if (is_new) {
@@ -1819,6 +1847,9 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             UntrackImage(overlap, overlap_id);
         }
         UnregisterImage(overlap_id);
+        if (BackStats::Enabled()) {
+            delete_path_stats = ResolveStats::DeleteOverlapIgnored;
+        }
         DeleteImage(overlap_id);
     }
 
@@ -1906,6 +1937,9 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             UntrackImage(overlap, copy_object.id);
         }
         UnregisterImage(copy_object.id);
+        if (BackStats::Enabled()) {
+            delete_path_stats = ResolveStats::DeleteOverlapResolved;
+        }
         DeleteImage(copy_object.id);
     }
 
@@ -2483,9 +2517,14 @@ template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     ImageBase& image = slot_images[image_id];
     if (BackStats::Enabled()) {
-        // Statistics (P8): an image created later at this address starts with a first upload.
+        // Statistics (P8): an image created later at this address starts with a first upload; who deleted this one, and
+        // its shape, for the image that may be created there again.
         BackStats::Add(BackStats::shared.images_deleted, 1);
+        BackStats::Add(BackStats::shared.images_deleted_by[delete_path_stats], 1);
+        delete_path_stats = ResolveStats::DeleteOther;
         upload_stats.Forget(image.gpu_addr);
+        deleted_stats.Note(image.gpu_addr, ShapeForStats(image),
+                           BackStats::shared.image_upload_interval.load(std::memory_order_relaxed));
     }
     // Drop every decode still queued for it: a result left behind would be uploaded into the next
     // image to take this slot (garbage textures, or a staging overrun if that image is smaller).
