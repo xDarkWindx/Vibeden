@@ -59,8 +59,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: `docs/inbox/coder.md` (Tools-B1 e B2 do conversor de perfil) · espera: relato.
-- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B1 e B2) · espera: parecer.
+- Para o codador: nada agora (`docs/inbox/coder.md`); o próximo é o passo 1 de 7.11.
+- Para o revisor: `docs/inbox/reviewer.md` (segundo delta de 7.11-B2; delta de Tools-B1 e B2) · espera: pareceres.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

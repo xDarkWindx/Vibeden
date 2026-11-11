@@ -6490,6 +6490,35 @@ asserção; `git diff --check`. São contas dos extremos/seleção, não execuç
 **Não rodou:** shader GPU, harness, mutações, build, jogo ou A/B: desenho sem implementação. Nenhuma execução
 relatada repetida; nenhum bloqueante independente novo. A correção de B2 é incompleta, sem contestação da regra.
 
+#### 7.11.5 Segundo delta de 7.11-B2: o oráculo deixa de ser tolerância e passa a ser propriedade (planejador, 2026-11-11; sobre `e06fc79`)
+
+B1 fechado em 7.11.4. B2 voltou incompleto pela segunda vez, sem divergência: errei de novo a conta de um limite
+numérico (a paleta de três cores do BC1 com texel transparente, e o RGB de bloco todo transparente). Pela regra de
+`AGENTS.md` 2, revi o pedido antes de mandar de novo: **o defeito está em especificar tolerâncias no desenho.** Um limite
+de erro depende do algoritmo do codificador, e cada limite que escrevi supôs um caso que o shader não segue. Esta seção
+**substitui o item de B2 de 7.11.3**.
+
+O teste decodifica cada bloco emitido com um decodificador de referência escrito no teste (BC1 nos dois modos, BC3),
+conferido contra blocos montados à mão, e exige **propriedades que valem para qualquer codificador correto por caixa
+envolvente**, sem número mágico de erro:
+
+1. **Índice ótimo:** para cada texel opaco, a entrada da paleta que o bloco lhe dá é a mais próxima dele **entre as
+   entradas que aquele bloco tem** (quatro no modo de quatro cores, três no de três); empate aceita qualquer das
+   empatadas. É exata e não depende de quantos pontos a paleta tem.
+2. **Modo do BC1:** o bloco está no modo de três cores com transparência **se e somente se** algum texel de entrada tem
+   alfa abaixo de 0,5; todo texel assim decodifica com alfa 0 e **o seu RGB não é conferido** (o formato o descarta);
+   todo outro decodifica com alfa 255. Bloco todo transparente: só o alfa é conferido.
+3. **Extremos dentro da caixa:** cada canal de cada extremo decodificado fica entre o mínimo e o máximo desse canal nos
+   texels opacos do bloco, com folga de um passo de quantização (8 em R e B, 4 em G). Vale com ou sem recuo.
+4. **Constante representável e opaca volta igual** (cada canal igual à expansão do seu valor em 5, 6 e 5 bits).
+5. **Alfa do BC3:** os dois extremos são o mínimo e o máximo do alfa do bloco, exatos; o índice de cada texel é o do
+   valor mais próximo da rampa que o bloco define.
+6. **Bordas:** num bloco que passa da largura ou da altura da imagem, só os texels de dentro são conferidos.
+
+Mutações pedidas e a propriedade que derruba cada uma: índice errado (1); extremos trocados (2: o modo vira) ; alfa
+ignorado (2 e 5); canal trocado (3, com cores assimétricas); recuo exagerado (3); limiar de alfa deslocado (2). Se
+alguma sobreviver, o codador acrescenta o caso que a pega e diz qual, sem afrouxar propriedade.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas
