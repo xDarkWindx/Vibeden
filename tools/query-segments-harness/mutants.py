@@ -56,8 +56,12 @@ retire = 'Sample retirement requires all three completion phases'
 budget = 'Sample full packet budget is drained before another reservation'
 slots = 'Sample ring slots go back only after the three conditions and are reused'
 syncseal = 'Sample synchronization seals only a tail with a report and refuses a full ring'
-resetcase = 'Sample reset seals a tail with reports first and keeps its values'
-d11 = 'Sample reset whose drain seals the tail does not seal it twice'
+zerocase = 'Sample a Reset after a report is a zeroing step and the reports on both sides read their own entry'
+resetcase = 'Sample a Reset at 256 steps with a ring that has room seals once and a tail already zeroed asks nothing'
+discardcase = 'Sample a Reset with a tail without a report discards it and a repeated Reset spends no second step'
+inflightcase = 'Sample a zeroing does not seal, drain or change the epoch, even with packets in flight'
+spancase = 'Sample a span never crosses a zeroing and the zeroing mask belongs to its packet'
+d11 = 'Sample a Reset whose drain seals the tail does not seal it twice'
 endslice = 'Sample a report ends the active slice before it registers'
 budgetreport = 'Sample the report after the budget seals the full tail first'
 reserve = 'Sample a report drains a full ring before it is registered'
@@ -115,7 +119,7 @@ mutations = [
      'inline bool FlushPending(const Ledger& ledger, bool packets_pending) {\n    return packets_pending || false;', syncseal),
     ('reset-erases-reports', '    if (!ledger.TailHasReport()) return;\n    if (ledger.InFlight() == MaxPackets) drain();',
      '    return;\n    if (ledger.InFlight() == MaxPackets) drain();', resetcase),
-    ('reset-keeps-carry', '            epoch = packet.epoch;\n            total = 0;', '            epoch = packet.epoch;', resetcase),
+    ('reset-keeps-carry', '            epoch = packet.epoch;\n            total = 0;', '            epoch = packet.epoch;', zerocase),
     ('reset-seals-twice-after-drain', '    if (ledger.TailHasReport()) checkpoint();', '    checkpoint();', d11),
     ('report-does-not-end-the-slice', '    pause();\n    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {',
      '    ledger.Retire();\n    if (ledger.InFlight() == MaxPackets) drain();\n    if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {', endslice),
@@ -144,6 +148,22 @@ mutations = [
      'constexpr std::size_t ReportWidth(bool has_timestamp) { return 4; }', width),
     ('report-width-inverted', 'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 8 : 4; }',
      'constexpr std::size_t ReportWidth(bool has_timestamp) { return has_timestamp ? 4 : 8; }', width),
+    # Inventory 7.5.47: a Reset after a report is a zeroing step of the packet.
+    ('zeroing-takes-no-step', '        last_is_zeroing = true;\n        ++slices;', '        last_is_zeroing = true;', zerocase),
+    ('zeroing-bit-not-set', '        tail_zero[slices / 32] |= std::uint32_t{1} << (slices % 32);\n', '        (void)tail_zero;\n', zerocase),
+    ('zeroing-not-applied-by-the-total', '                total = 0;\n                ++done;\n                emit();', '                ++done;\n                emit();', zerocase),
+    ('zeroing-report-not-emitted', '                total = 0;\n                ++done;\n                emit();', '                total = 0;\n                ++done;', zerocase),
+    ('carry-out-before-the-zeroing', '        zeroings_until(packet.count);\n', '', zerocase),
+    ('zeroing-mask-not-cleared-at-seal', '        packet->zero = tail_zero;\n        tail_zero = {};', '        packet->zero = tail_zero;', spancase),
+    ('span-joins-through-the-zeroing', 'tail.back().first + tail.back().count == slot &&\n            tail.back().offset + tail.back().count == slices) {',
+     'tail.back().first + tail.back().count == slot) {', spancase),
+    ('zeroing-flag-not-cleared-by-a-slice', '        active = true;\n        last_is_zeroing = false;', '        active = true;', discardcase),
+    ('zeroing-flag-never-set', '        last_is_zeroing = true;\n        ++slices;', '        ++slices;', discardcase),
+    ('reset-without-a-report-zeroes', '    if (!ledger.TailHasReport()) return ResetOutcome::Discard;', '    if (false) return ResetOutcome::Discard;', discardcase),
+    ('repeated-reset-spends-a-step', '    if (ledger.LastStepIsZeroing()) return ResetOutcome::AlreadyZero;\n', '', discardcase),
+    ('reset-seals-instead-of-zeroing', '    if (ledger.Slices() < MaxSlices) {\n        ledger.AddZeroing();', '    if (false) {\n        ledger.AddZeroing();', zerocase),
+    ('reset-zeroes-past-the-budget', '    if (ledger.Slices() < MaxSlices) {\n        ledger.AddZeroing();', '    if (true) {\n        ledger.AddZeroing();', resetcase),
+    ('zeroing-seals-too', '        ledger.AddZeroing();\n        return ResetOutcome::Zeroed;', '        ledger.AddZeroing();\n        checkpoint();\n        return ResetOutcome::Zeroed;', inflightcase),
     ('slot-freed-before-publication', '    void Retire() {\n',
      '    void Retire() {\n        for (const auto& p : packets) {\n'
      '            if (p->cpu_done.load() && p->gpu_done.load()) used &= ~(std::uint64_t{1} << p->buffer);\n        }\n', slots),
@@ -219,6 +239,8 @@ if not gpu_binary.is_file():
     raise RuntimeError('run gpu.sh before mutants.py (real Vulkan reducer test required)')
 gpu_case = 'Sample GPU snapshots survive tail empty reports and delayed reset'
 gpu_entry_case = 'Sample production GPU reducer agrees across partitions and ring reuse'
+gpu_mask_case = 'Sample GPU zeroing mask bits at the word boundaries'
+gpu_table_case = 'Sample GPU zeroing steps give each report its own entry in the table of 7.5.47'
 shader_source = shader.read_text()
 GPU_MUTATIONS = [
     ('gpu-raw-without-carry', ': carry;', ': uvec2(0u);', gpu_case),
@@ -227,6 +249,11 @@ GPU_MUTATIONS = [
     ('gpu-prefix-without-entry', '    uvec2 total = entry;', '    uvec2 total = uvec2(0u);', gpu_entry_case),
     ('gpu-low-word-overflow-lost', 'uint(low < total.x)', '0u', gpu_case),
     ('gpu-reset-ignored', 'reset_epoch != 0u', 'false', gpu_case),
+    # Inventory 7.5.47 and 7.5-D19: the zeroing mask in the push constants.
+    ('gpu-zero-mask-ignored', 'if (((zero_mask[i >> 5u] >> (i & 31u)) & 1u) != 0u) {', 'if (false) {', gpu_mask_case),
+    ('gpu-zero-bit-shifted-by-one', '(i & 31u)', '((i + 1u) & 31u)', gpu_mask_case),
+    ('gpu-zero-word-index-wrong', 'zero_mask[i >> 5u]', 'zero_mask[i >> 6u]', gpu_mask_case),
+    ('gpu-zero-keeps-the-total', '            total = uvec2(0u);\n        } else {', '            total = total;\n        } else {', gpu_table_case),
 ]
 for name, old, new, case in GPU_MUTATIONS:
     folder = OUT / name
@@ -241,4 +268,28 @@ for name, old, new, case in GPU_MUTATIONS:
     subprocess.run([ENV.get('SPIRV_VAL', 'spirv-val'), '--target-env', 'vulkan1.1', str(spv)], check=True)
     env = dict(ENV, QUERY_SEGMENTS_SPV=str(spv))
     check(gpu_binary, name, case, env)
-print(f'{len(mutations) + 1 + len(SYNC_MUTATIONS) + len(COPY_MUTATIONS) + len(GPU_MUTATIONS)} mutations killed by normal assertions', flush=True)
+# The serialization of the push constants is the header's MakeReducerParams, which the production pass and gpu.cpp both call:
+# the GPU test is rebuilt against a mutated copy of the header and runs the production shader.
+PARAM_MUTATIONS = [
+    ('params-count-and-epoch-swapped', 'return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, packet.zero};',
+     'return {reset_epoch ? 1U : 0U, static_cast<std::uint32_t>(packet.count), packet.zero};', gpu_mask_case),
+    ('params-mask-words-reversed', 'return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, packet.zero};',
+     'auto zero = packet.zero; std::reverse(zero.begin(), zero.end());\n    return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, zero};', gpu_mask_case),
+    ('params-mask-dropped', 'return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, packet.zero};',
+     'return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, {}};', gpu_table_case),
+]
+for name, old, new, case in PARAM_MUTATIONS:
+    if old not in original:
+        raise RuntimeError(f'{name}: mutation target absent')
+    folder = OUT / name
+    target = folder / 'video_core/query_cache/sample_segments.h'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('#include <algorithm>\n' + original.replace(old, new, 1))
+    binary = folder / 'gpu'
+    binary.unlink(missing_ok=True)
+    with (folder / 'build.log').open('w') as log:
+        subprocess.run([CXX, '-std=c++20', '-O2', '-I', str(folder), '-I', str(ROOT / 'src'),
+                        str(ROOT / 'tools/query-segments-harness/gpu.cpp'), '-lCatch2Main', '-lCatch2', '-l:libvulkan.so.1',
+                        '-o', str(binary)], check=True, stdout=log, stderr=subprocess.STDOUT)
+    check(binary, name, case, dict(ENV, QUERY_SEGMENTS_SPV=str(OUT.parent / 'segment.spv')))
+print(f'{len(mutations) + 1 + len(SYNC_MUTATIONS) + len(COPY_MUTATIONS) + len(GPU_MUTATIONS) + len(PARAM_MUTATIONS)} mutations killed by normal assertions', flush=True)

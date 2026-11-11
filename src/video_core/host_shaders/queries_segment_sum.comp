@@ -3,20 +3,28 @@
 #version 450
 layout(local_size_x = 1) in;
 layout(std430, binding = 0) readonly buffer Input { uvec2 samples[]; };
-// Entry k is the total after the first k slices of the packet: entry 0 is the value that enters it (the carry of
+// Entry k is the total after the first k steps of the packet: entry 0 is the value that enters it (the carry of
 // the epoch, or zero when the packet opens one) and entry `count` the value that leaves it. A guest report that
-// sits after k slices of the packet reads entry k (inventory 7.5.32). Entry 0 is written even when count is 0.
+// sits after k steps of the packet reads entry k (inventory 7.5.32). Entry 0 is written even when count is 0.
+// A step is a slice, which adds its sample, or a zeroing (a Reset of the guest's counter after a report), which sets
+// the total to zero and ignores the input position it takes (inventory 7.5.47).
 layout(std430, binding = 1) writeonly buffer Snapshot { uvec2 values[]; };
 layout(std430, binding = 2) buffer Carry { uvec2 carry; };
-layout(push_constant) uniform Params { uint count; uint reset_epoch; };
+// One bit per step in zero_mask: step i is a zeroing when bit (i % 32) of word (i / 32) is on. 40 bytes in all, the
+// layout of VideoCommon::Samples::ReducerParams.
+layout(push_constant) uniform Params { uint count; uint reset_epoch; uint zero_mask[8]; };
 void main() {
     uvec2 entry = reset_epoch != 0u ? uvec2(0u) : carry;
     uvec2 total = entry;
     values[0] = entry;
     for (uint i = 0u; i < count; ++i) {
-        uint low = total.x + samples[i].x;
-        total.y += samples[i].y + uint(low < total.x);
-        total.x = low;
+        if (((zero_mask[i >> 5u] >> (i & 31u)) & 1u) != 0u) {
+            total = uvec2(0u);
+        } else {
+            uint low = total.x + samples[i].x;
+            total.y += samples[i].y + uint(low < total.x);
+            total.x = low;
+        }
         values[i + 1u] = total;
     }
     carry = total;

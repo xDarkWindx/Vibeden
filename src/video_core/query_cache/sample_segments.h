@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstddef>
@@ -16,9 +17,13 @@
 #include <vector>
 
 namespace VideoCommon::Samples {
+// Steps of one packet. A packet is a sequence of steps: a slice (one occlusion query) or a zeroing (a Reset of the
+// counter that fell on a tail holding a report, inventory 7.5.47). The name stays from when only slices were steps;
+// the budget, the snapshot and the reducer's input buffer are all sized by steps. A zeroing takes a position of the
+// input buffer that nobody writes or reads.
 inline constexpr std::size_t MaxSlices = 256;
-// Reports of one packet: a report sits between two slices, so a packet of MaxSlices slices has MaxSlices + 1
-// positions (0 = before the first slice, MaxSlices = after the last). Both ends of a packet can hold reports.
+// Reports of one packet: a report sits between two steps, so a packet of MaxSlices steps has MaxSlices + 1
+// positions (0 = before the first step, MaxSlices = after the last). Both ends of a packet can hold reports.
 inline constexpr std::size_t MaxReports = MaxSlices + 1;
 // Packet ring slots. A packet holds one until it is cpu_done, gpu_done and published. A forced drain
 // happens only with the ring full, so this is also how many reports fit between two fence waits
@@ -35,8 +40,9 @@ struct Span {
     std::size_t offset;
 };
 
-// A guest report registered on the open tail (inventory 7.5.32): its value is the carry into the packet plus the
-// first `slices` slices of it. `absolute` is written by CPU completion only.
+// A guest report registered on the open tail (inventory 7.5.32): its value is the value after the first `slices` steps
+// of the packet (a slice adds, a zeroing sets zero) starting from the carry into the packet. `slices` counts steps,
+// not only slices (7.5.47). `absolute` is written by CPU completion only.
 // The bytes the host synchronization writes to the guest for a report (7.5-B10, inventory 7.5.40 part 3): 8 with a
 // timestamp, 4 without, as the publication in guest memory does (QueryCacheBase::CounterReport writes the 64-bit
 // value and a timestamp, or a 32-bit value). A report of 4 bytes next to a variable of the guest must not overwrite
@@ -60,13 +66,15 @@ struct Report {
         return address < other_address + other_width && other_address < address + width;
     }
 
-    // Where the GPU reducer leaves this report's value: entry `slices` of the packet's snapshot.
+    // Where the GPU reducer leaves this report's value: entry `slices` (the steps before it) of the packet's snapshot.
     std::size_t ReportOffset() const { return slices * sizeof(std::uint64_t); }
 };
 
 // Immutable after Seal, except for the results and completion flags. CPU completion publishes the
 // absolute values before IsFinalValueSynced; publication completion releases the ring slot last.
 // `absolute` is the total at the end of the packet (the carry into the next one of the same epoch).
+// `count` is the number of steps. `zero` has the bit of every step that is a zeroing (7.5.47): fixed at the seal, a
+// copy of what the tail had, and the one the reducer receives (ReducerParams).
 struct Packet {
     std::uint64_t epoch;
     std::uint64_t end;
@@ -74,11 +82,13 @@ struct Packet {
     std::size_t count;
     std::vector<Span> spans;
     std::vector<Report> reports;
+    std::array<std::uint32_t, MaxSlices / 32> zero{};
     std::uint64_t absolute{};
     std::atomic<bool> cpu_done{};
     std::atomic<bool> gpu_done{};
     std::atomic<bool> published{};
 
+    bool IsZeroing(std::size_t step) const { return ((zero[step / 32] >> (step % 32)) & 1U) != 0; }
     bool Retirable() const {
         return cpu_done.load(std::memory_order_acquire) &&
                gpu_done.load(std::memory_order_acquire) && published.load(std::memory_order_acquire);
@@ -98,8 +108,12 @@ public:
             throw std::logic_error("sample slice reserved without pressure preparation");
         }
         active = true;
+        last_is_zeroing = false;
+        // A span never crosses a zeroing: the next slice then starts a span of its own at the step it takes (the
+        // offset of a span is the logical step, and the zeroing took one).
         if (!tail.empty() && tail.back().bank == bank && tail.back().generation == generation &&
-            tail.back().first + tail.back().count == slot) {
+            tail.back().first + tail.back().count == slot &&
+            tail.back().offset + tail.back().count == slices) {
             ++tail.back().count;
         } else {
             tail.push_back({bank, generation, slot, 1, slices});
@@ -107,6 +121,21 @@ public:
         ++slices;
         ++position;
     }
+
+    // A zeroing step (inventory 7.5.47): the value that the packet carries is zero from here on, and the reports that
+    // follow read an entry of their own. Only after a report (the tail has one) and with room for the step; the
+    // adapter ends the active slice first. It does not seal and does not change the epoch.
+    void AddZeroing() {
+        if (active || slices == MaxSlices || tail_reports.empty()) {
+            throw std::logic_error("sample zeroing without a report, with an active slice or past the step budget");
+        }
+        tail_zero[slices / 32] |= std::uint32_t{1} << (slices % 32);
+        last_is_zeroing = true;
+        ++slices;
+        ++position;
+    }
+    // Whether the last step of the tail is a zeroing: a further Reset has nothing to do (the value is already zero).
+    bool LastStepIsZeroing() const { return last_is_zeroing; }
 
     // Registers a report after the slices ended so far: `Slices()` of them precede it. It does not seal. The region is
     // the guest bytes its value is written to; the defaults are a placeholder for the cases that do not care.
@@ -155,6 +184,9 @@ public:
         packet->count = static_cast<std::size_t>(position - cursor);
         packet->spans = std::move(tail);
         packet->reports = std::move(tail_reports);
+        packet->zero = tail_zero;
+        tail_zero = {};
+        last_is_zeroing = false;
         packets.push_back(packet);
         tail.clear();
         tail_reports.clear();
@@ -168,6 +200,8 @@ public:
         if (active) throw std::logic_error("sample reset with an active query");
         if (!tail_reports.empty()) throw std::logic_error("sample reset with unsealed reports");
         tail.clear();
+        tail_zero = {};
+        last_is_zeroing = false;
         slices = 0;
         cursor = position;
         ++epoch;
@@ -188,6 +222,8 @@ private:
     std::uint64_t cursor{};
     std::size_t slices{};
     bool active{};
+    bool last_is_zeroing{};
+    std::array<std::uint32_t, MaxSlices / 32> tail_zero{};
     std::vector<Span> tail;
     std::vector<Report> tail_reports;
     std::uint64_t used{}; // bit i: slot i belongs to a packet still in `packets`
@@ -198,8 +234,9 @@ private:
 // are serialized by the adapter. Reports and tail checkpoints take exactly the same path.
 class Totals {
 public:
-    // Fills the value of every report (the total after the first `slices` slices, from the carry of the
-    // epoch) and returns the total at the end of the packet.
+    // Fills the value of every report (the total after the first `slices` steps, from the carry of the epoch) and
+    // returns the total at the end of the packet. A step is a slice, which adds, or a zeroing, which sets zero
+    // (7.5.47); the zeroings are the steps no span covers, and the packet says which they are.
     template <typename Read>
     std::uint64_t Complete(Packet& packet, Read&& read) {
         if (packet.epoch != epoch) {
@@ -212,14 +249,25 @@ public:
                 packet.reports[next++].absolute = total;
             }
         };
+        const auto zeroings_until = [&](std::size_t step) {
+            for (; done < step; ) {
+                if (!packet.IsZeroing(done)) throw std::logic_error("sample packet step covered by no span and not a zeroing");
+                total = 0;
+                ++done;
+                emit();
+            }
+        };
         emit();
         for (const auto& span : packet.spans) {
+            zeroings_until(span.offset);
             for (std::size_t i = 0; i < span.count; ++i) {
+                if (packet.IsZeroing(done)) throw std::logic_error("sample packet slice on a zeroing step");
                 total += read(span, i);
                 ++done;
                 emit();
             }
         }
+        zeroings_until(packet.count);
         if (next != packet.reports.size()) throw std::logic_error("sample report past the end of its packet");
         return total;
     }
@@ -325,10 +373,10 @@ void PrepareReport(Ledger& ledger, std::uint64_t address, std::size_t width, Pau
     }
 }
 
-/// ResetCounter: a tail with reports is sealed before the reset discards it (inventory 7.5.32 item 5);
-/// a tail without one is discarded by the caller as before. The drain that makes room runs a fence
-/// commit, which can seal this very tail (Presync), so the tail is looked at again afterwards: it is
-/// sealed here only if it still has a report, and never with the ring full.
+/// A Reset that finds the tail with a report and no room for a zeroing step seals it before the reset discards it
+/// (inventory 7.5.32 item 5, kept for the packet at its MaxSlices steps, 7.5.47). The drain that makes room runs a
+/// fence commit, which can seal this very tail (Presync), so the tail is looked at again afterwards: it is sealed here
+/// only if it still has a report, and never with the ring full.
 template <typename Pause, typename Checkpoint, typename Drain>
 void SealReportsForReset(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
     pause();
@@ -336,6 +384,36 @@ void SealReportsForReset(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint,
     if (!ledger.TailHasReport()) return;
     if (ledger.InFlight() == MaxPackets) drain();
     if (ledger.TailHasReport()) checkpoint();
+}
+
+/// What ResetCounter did with the tail (inventory 7.5.47).
+enum class ResetOutcome {
+    Discard,     ///< The tail has no report: the caller discards it and changes the epoch, as always
+    Zeroed,      ///< A zeroing step was appended to the tail: nothing was sealed and the epoch is the same
+    AlreadyZero, ///< The last step already is a zeroing: nothing to do
+    Sealed,      ///< The tail was full (MaxSlices steps) and was sealed: the caller discards the (empty) tail and changes the epoch
+};
+
+/// ResetCounter. A reset after a report no longer seals the packet (7.5.47): the guest zeroes the counter after every
+/// report it reads, and a seal for each of them was the cost the Ocarina measured (7.5.45). The report registered
+/// before it keeps the value of the entry it was given, and the reset becomes a zeroing step of the packet, which the
+/// reports after it read as zero:
+///  - a tail without a report is left to the caller, as before;
+///  - a tail whose last step already is a zeroing needs nothing: the value is already zero;
+///  - otherwise, with room (fewer than MaxSlices steps), the active slice ends and a zeroing is appended;
+///  - a tail of MaxSlices steps is sealed as before (SealReportsForReset); the next packet opens a new epoch.
+template <typename Pause, typename Checkpoint, typename Drain>
+ResetOutcome ResetTail(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& drain) {
+    pause();
+    ledger.Retire();
+    if (!ledger.TailHasReport()) return ResetOutcome::Discard;
+    if (ledger.LastStepIsZeroing()) return ResetOutcome::AlreadyZero;
+    if (ledger.Slices() < MaxSlices) {
+        ledger.AddZeroing();
+        return ResetOutcome::Zeroed;
+    }
+    SealReportsForReset(ledger, pause, checkpoint, drain);
+    return ResetOutcome::Sealed;
 }
 
 template <typename Pause, typename Checkpoint, typename Drain>
@@ -347,5 +425,20 @@ void Prepare(Ledger& ledger, Pause&& pause, Checkpoint&& checkpoint, Drain&& dra
         checkpoint();
         if (ledger.InFlight() == MaxPackets) drain();
     }
+}
+
+/// The push constants of the reducer (host_shaders/queries_segment_sum.comp, block Params), 40 bytes. `zero` is the
+/// packet's zeroing mask, one bit per step: a step with its bit on sets the total to zero and ignores the input.
+/// Built from the packet once and captured by value in the recorded command (7.5.47): the tail's mask keeps changing
+/// after the seal, the packet's does not.
+struct ReducerParams {
+    std::uint32_t count;
+    std::uint32_t reset_epoch;
+    std::array<std::uint32_t, MaxSlices / 32> zero;
+};
+static_assert(sizeof(ReducerParams) == 8 + MaxSlices / 8);
+static_assert(sizeof(ReducerParams) <= 128, "the guaranteed minimum of maxPushConstantsSize");
+inline ReducerParams MakeReducerParams(const Packet& packet, bool reset_epoch) {
+    return {static_cast<std::uint32_t>(packet.count), reset_epoch ? 1U : 0U, packet.zero};
 }
 } // namespace VideoCommon::Samples

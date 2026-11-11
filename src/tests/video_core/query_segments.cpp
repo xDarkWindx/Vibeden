@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <deque>
@@ -14,6 +15,7 @@
 #include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/query_cache/sample_segments.h"
+#include "tests/video_core/query_segments_cases.h"
 #include "video_core/renderer_vulkan/query_value_copy.h"
 
 using namespace VideoCommon::Samples;
@@ -369,6 +371,15 @@ bool TryRegister(Ledger& ledger, size_t query, const std::function<void()>& chec
         return false;
     }
 }
+// ResetTail with a refusal of the ledger turned into an outcome that no check expects (never an escaped exception).
+template <typename Checkpoint, typename Drain>
+ResetOutcome TryResetTail(Ledger& ledger, Checkpoint&& checkpoint, Drain&& drain) {
+    try {
+        return ResetTail(ledger, [&] { ledger.Pause(); }, checkpoint, drain);
+    } catch (const std::logic_error&) {
+        return static_cast<ResetOutcome>(-1);
+    }
+}
 bool TryReset(Ledger& ledger) {
     try {
         ledger.Reset();
@@ -575,67 +586,97 @@ TEST_CASE("Sample a report ends the active slice before it registers", "[query-s
     CHECK(p->reports.at(0).slices == 1);
 }
 
-TEST_CASE("Sample reset seals a tail with reports first and keeps its values", "[query-segments]") {
-    Fixture f;
-    f.ledger.Reset();
-    size_t sealed = 0;
-    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
-    // draw(5), R1, Reset, draw(7), R2: the reports publish 5 and 7, not 5 and 12.
-    f.Slice(0, 1, 0, 5);
-    f.ledger.AddReport(1);
-    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, checkpoint, [&] { f.Drain(); });
-    CHECK(sealed == 1);
-    REQUIRE(TryReset(f.ledger));
-    f.Slice(0, 1, 1, 7);
-    f.ledger.AddReport(2);
-    auto second = f.ledger.Seal();
-    auto first = f.ledger.Packets().front();
-    f.Complete(*first);
-    f.Complete(*second);
-    CHECK(first->reports.at(0).absolute == 5);
-    CHECK(second->reports.at(0).absolute == 7);
-    CHECK(first->epoch != second->epoch);
+// Inventory 7.5.47: a Reset after a report is a zeroing step of the packet, not a seal. The scripts and the values each
+// report must publish are in query_segments_cases.h (the table of 7.5.47, written by hand from the recurrence), and
+// tools/query-segments-harness/gpu.cpp runs the same ones through the production GLSL.
+TEST_CASE("Sample a Reset after a report is a zeroing step and the reports on both sides read their own entry", "[query-segments]") {
+    for (const auto& scenario : QuerySegmentsCases::Scenarios()) {
+        INFO(scenario.name);
+        const auto result = QuerySegmentsCases::Execute(scenario);
+        REQUIRE(result.packets.size() == scenario.packets);
+        size_t zeroings = 0, sealed_by_reset = 0;
+        for (const auto& packet : result.packets) {
+            for (const auto word : packet->zero) zeroings += static_cast<size_t>(std::popcount(word));
+        }
+        for (const auto outcome : result.resets) sealed_by_reset += outcome == ResetOutcome::Sealed;
+        CHECK(zeroings == scenario.zeroings);
+        CHECK(sealed_by_reset == scenario.sealed_by_reset);
+        Totals totals;
+        std::map<size_t, uint64_t> published;
+        uint64_t carry = 0;
+        for (const auto& packet : result.packets) {
+            CHECK_NOTHROW(carry = packet->absolute = totals.Complete(*packet, [&](const Span& span, size_t i) {
+                return result.source.at({span.bank, span.generation, span.first + i});
+            }));
+            for (const auto& report : packet->reports) published[report.query] = report.absolute;
+        }
+        CHECK(published == scenario.expected);
+        CHECK(carry == scenario.carry_out);
+    }
 }
 
-TEST_CASE("Sample reset without a report discards the tail and seals nothing", "[query-segments]") {
+TEST_CASE("Sample a Reset with a tail without a report discards it and a repeated Reset spends no second step", "[query-segments]") {
     Fixture f;
     f.ledger.Reset();
     size_t sealed = 0, drained = 0;
-    // Reset without any draw, and with draws but no report.
-    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { ++sealed; }, [&] { ++drained; });
-    REQUIRE(TryReset(f.ledger));
+    const auto checkpoint = [&] { f.ledger.Seal(); ++sealed; };
+    const auto drain = [&] { ++drained; };
+    // Without any draw, and with draws but no report: the caller discards, nothing seals, nothing is zeroed.
+    CHECK(TryResetTail(f.ledger, checkpoint, drain) == ResetOutcome::Discard);
     f.Slice(0, 1, 0, 9);
-    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { ++sealed; }, [&] { ++drained; });
+    CHECK(TryResetTail(f.ledger, checkpoint, drain) == ResetOutcome::Discard);
     CHECK(sealed == 0);
     CHECK(drained == 0);
     CHECK(f.ledger.Slices() == 1);
     REQUIRE(TryReset(f.ledger));
     CHECK(f.ledger.Slices() == 0);
-    // A reset that finds reports unsealed is refused, never silent.
+    // A Reset that finds reports unsealed is refused by the epoch change, never silent.
     f.ledger.AddReport(1);
     CHECK_FALSE(TryReset(f.ledger));
+    // With a report: a zeroing step, once. The second Reset finds it and does nothing.
+    CHECK(TryResetTail(f.ledger, checkpoint, drain) == ResetOutcome::Zeroed);
+    CHECK(f.ledger.Slices() == 1);
+    CHECK(f.ledger.LastStepIsZeroing());
+    CHECK(TryResetTail(f.ledger, checkpoint, drain) == ResetOutcome::AlreadyZero);
+    CHECK(f.ledger.Slices() == 1);
+    CHECK(sealed == 0);
+    CHECK(drained == 0);
+    // A slice after the zeroing makes the next Reset a new step.
+    f.Slice(0, 1, 1, 4);
+    CHECK_FALSE(f.ledger.LastStepIsZeroing());
+    CHECK(TryResetTail(f.ledger, checkpoint, drain) == ResetOutcome::Zeroed);
+    CHECK(f.ledger.Slices() == 3);
 }
 
-TEST_CASE("Sample reset with a previous packet in flight does not drain", "[query-segments]") {
+TEST_CASE("Sample a zeroing does not seal, drain or change the epoch, even with packets in flight", "[query-segments]") {
     Fixture f;
     f.ledger.Reset();
     f.Slice(0, 1, 0, 3);
-    f.ledger.Seal(0);
+    auto first = f.ledger.Seal(0);
     f.Slice(0, 1, 1, 4);
     f.ledger.AddReport(1);
     size_t drained = 0;
-    SealReportsForReset(f.ledger, [&] { f.ledger.Pause(); }, [&] { f.ledger.Seal(); }, [&] { ++drained; f.Drain(); });
+    CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [&] { ++drained; f.Drain(); }) == ResetOutcome::Zeroed);
     CHECK(drained == 0);
-    CHECK(f.ledger.InFlight() == 2);
-    REQUIRE(TryReset(f.ledger));
-    for (auto& p : f.ledger.Packets()) f.Complete(*p);
-    CHECK(f.ledger.Packets().back()->reports.at(0).absolute == 7);
+    CHECK(f.ledger.InFlight() == 1);
+    f.Slice(0, 1, 2, 5);
+    f.ledger.AddReport(2);
+    auto second = f.ledger.Seal();
+    CHECK(second->epoch == first->epoch); // the epoch is the same: the zeroing is internal to the packet
+    f.Complete(*first);
+    f.Complete(*second);
+    // Carry 3, slice 4 (7), report 1 reads it, zeroing, slice 5, report 2: 5, and the packet leaves with 5.
+    CHECK(second->reports.at(0).absolute == 7);
+    CHECK(second->reports.at(1).absolute == 5);
+    CHECK(second->absolute == 5);
+    CHECK(second->count == 3);
 }
 
-// 7.5-D11, kept as a defence: the drain that makes room for the seal runs a fence commit, and the commit can seal
-// the tail itself. With 7.5-B7 a tail with a report and a full ring cannot arise, so the state is built here by hand,
-// with the fencing thread freeing a slot between the helper's look at the ring and the commit.
-TEST_CASE("Sample reset whose drain seals the tail does not seal it twice", "[query-segments]") {
+// 7.5-D11, kept as a defence: the packet at its 256 steps seals on a Reset (SealReportsForReset), the drain that makes room
+// runs a fence commit, and the commit can seal the tail itself. With 7.5-B7 a tail with a report and a full ring cannot
+// arise, so the state is built here by hand, with the fencing thread freeing a slot between the helper's look at the ring
+// and the commit. (A tail of 256 steps with the ring full cannot be built: a slice is refused with the ring full.)
+TEST_CASE("Sample a Reset whose drain seals the tail does not seal it twice", "[query-segments]") {
     Fixture f;
     f.ledger.Reset();
     for (size_t i = 0; i < MaxPackets; ++i) {
@@ -665,6 +706,111 @@ TEST_CASE("Sample reset whose drain seals the tail does not seal it twice", "[qu
     CHECK(sealed_by_helper == 0);
     CHECK(f.ledger.TailReports() == 0);
     REQUIRE(TryReset(f.ledger));
+}
+
+TEST_CASE("Sample a Reset at 256 steps with a ring that has room seals once and a tail already zeroed asks nothing", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    for (size_t i = 0; i < MaxSlices; ++i) f.Slice(0, 1, i, 1);
+    f.ledger.AddReport(1);
+    size_t sealed = 0, drained = 0;
+    CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); ++sealed; }, [&] { ++drained; }) == ResetOutcome::Sealed);
+    CHECK(sealed == 1);
+    CHECK(drained == 0);
+    CHECK(f.ledger.Slices() == 0);
+    // 255 slices, a report and a zeroing take the 256 steps; the last one being a zeroing, the next Reset needs nothing,
+    // even though there is no room for another step.
+    for (size_t i = 0; i < MaxSlices - 1; ++i) f.Slice(0, 1, i, 1);
+    f.ledger.AddReport(2);
+    CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); ++sealed; }, [&] { ++drained; }) == ResetOutcome::Zeroed);
+    REQUIRE(f.ledger.Slices() == MaxSlices);
+    CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); ++sealed; }, [&] { ++drained; }) == ResetOutcome::AlreadyZero);
+    CHECK(sealed == 1);
+    CHECK(drained == 0);
+}
+
+TEST_CASE("Sample a span never crosses a zeroing and the zeroing mask belongs to its packet", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    // Contiguous slots of one bank, a zeroing between them: two spans, the second starting at the step it takes.
+    f.Slice(0, 1, 0, 1);
+    f.Slice(0, 1, 1, 2);
+    f.ledger.AddReport(1);
+    REQUIRE(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [] {}) == ResetOutcome::Zeroed);
+    f.Slice(0, 1, 2, 4);
+    f.Slice(0, 1, 3, 8);
+    auto zeroed = f.ledger.Seal(2);
+    REQUIRE(zeroed->spans.size() == 2);
+    CHECK(zeroed->spans[0].offset == 0);
+    CHECK(zeroed->spans[0].count == 2);
+    CHECK(zeroed->spans[1].offset == 3); // two slices and the zeroing come first
+    CHECK(zeroed->spans[1].count == 2);
+    CHECK(zeroed->count == 5);
+    CHECK(zeroed->IsZeroing(2));
+    for (size_t step = 0; step < MaxSlices; ++step) CHECK(zeroed->IsZeroing(step) == (step == 2));
+    // The next packet starts clean: the tail's mask went with the seal.
+    f.Slice(0, 1, 4, 16);
+    auto plain = f.ledger.Seal(3);
+    for (const auto word : plain->zero) CHECK(word == 0);
+    f.Complete(*zeroed);
+    f.Complete(*plain);
+    CHECK(zeroed->reports.at(0).absolute == 3);
+    CHECK(zeroed->reports.at(1).absolute == 12); // after the zeroing: 4 + 8
+    CHECK(zeroed->absolute == 12);
+    CHECK(plain->reports.at(0).absolute == 28);
+    // A zeroing needs a report on the tail, room, and no active slice: otherwise it is a defect, never silent.
+    Fixture g;
+    g.ledger.Reset();
+    CHECK_THROWS_AS(g.ledger.AddZeroing(), std::logic_error);
+    g.ledger.Begin(0, 1, 0);
+    g.ledger.Pause();
+    CHECK_THROWS_AS(g.ledger.AddZeroing(), std::logic_error);
+    g.ledger.AddReport(1);
+    g.ledger.Begin(0, 1, 1);
+    CHECK_THROWS_AS(g.ledger.AddZeroing(), std::logic_error);
+}
+
+// The packet with the mask empty is the path of before the zeroing: the same values and the same carry, between packets
+// too (7.5-D18). The sum is the independent oracle; the partitions of the other cases cover the rest.
+TEST_CASE("Sample packets without a zeroing keep the values and the carry of the path of before", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    uint64_t expected = 0;
+    std::vector<std::shared_ptr<Packet>> packets;
+    for (size_t packet = 0; packet < 5; ++packet) {
+        for (size_t i = 0; i < 7 + packet * 40; ++i) {
+            f.Prepare();
+            f.Slice(packet, 1, i, packet + i + 1);
+            expected += packet + i + 1;
+        }
+        packets.push_back(f.ledger.Seal(packet));
+    }
+    for (auto& p : f.ledger.Packets()) f.Complete(*p);
+    for (const auto& p : packets) {
+        for (const auto word : p->zero) CHECK(word == 0);
+    }
+    CHECK(f.totals.Complete(*f.ledger.Seal(99), [](const Span&, size_t) { return uint64_t{0}; }) == expected);
+}
+
+TEST_CASE("Sample a packet with zeroing steps is retired only after the three completions", "[query-segments]") {
+    Fixture f;
+    f.ledger.Reset();
+    f.Slice(0, 1, 0, 5);
+    f.ledger.AddReport(1);
+    REQUIRE(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [] {}) == ResetOutcome::Zeroed);
+    f.Slice(0, 1, 1, 7);
+    auto packet = f.ledger.Seal(2);
+    f.Complete(*packet);
+    packet->gpu_done = true;
+    packet->cpu_done = true;
+    // The publication of the report is later than the completion: the slot stays taken, as for a packet without zeroing.
+    f.ledger.Retire();
+    CHECK(f.ledger.InFlight() == 1);
+    CHECK(packet->reports.at(0).absolute == 5);
+    CHECK(packet->reports.at(1).absolute == 7);
+    packet->published = true;
+    f.ledger.Retire();
+    CHECK(f.ledger.InFlight() == 0);
 }
 
 TEST_CASE("Sample synchronization seals only a tail with a report and refuses a full ring", "[query-segments]") {

@@ -21,6 +21,9 @@
 
 namespace VideoCommon {
 struct SwizzleParameters;
+namespace Samples {
+struct ReducerParams;
+}
 }
 
 namespace Vulkan {
@@ -109,7 +112,7 @@ public:
     explicit QueriesSegmentSumPass(const Device& device_, Scheduler& scheduler_,
                                   DescriptorPool& descriptor_pool_,
                                   ComputePassDescriptorQueue& queue_);
-    void Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samples, u32 count, bool reset_epoch);
+    void Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samples, const VideoCommon::Samples::ReducerParams& params);
 private:
     Scheduler& scheduler;
     ComputePassDescriptorQueue& queue;

@@ -11,8 +11,10 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 #include <catch2/catch_test_macros.hpp>
+#include "tests/video_core/query_segments_cases.h"
 #include "video_core/query_cache/sample_segments.h"
 using namespace VideoCommon::Samples;
+using Key = QuerySegmentsCases::Key;
 
 namespace {
 void Vk(VkResult result) {
@@ -61,7 +63,8 @@ public:
         const VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                                   nullptr, 0, 3, bindings.data()};
         Vk(vkCreateDescriptorSetLayout(device, &lci, nullptr, &set_layout));
-        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
+        // The 40 bytes of ReducerParams (the count, the epoch flag and the zeroing mask): the range of the production pass.
+        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ReducerParams)};
         const VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                               nullptr, 0, 1, &set_layout, 1, &range};
         Vk(vkCreatePipelineLayout(device, &plci, nullptr, &layout));
@@ -109,7 +112,7 @@ public:
         vkDestroyInstance(instance, nullptr);
     }
     // Runs the reducer for the packet and returns the total at its end (the carry that leaves it). The entries of
-    // the snapshot (the total after each slice, and the one that enters the packet) are read with Entry.
+    // the snapshot (the total after each step, and the one that enters the packet) are read with Entry.
     uint64_t Run(const Packet& packet, const std::vector<uint64_t>& input) {
         REQUIRE(packet.count <= MaxSlices);
         for (const auto& report : packet.reports) REQUIRE(report.ReportOffset() <= packet.count * sizeof(uint64_t));
@@ -139,8 +142,9 @@ public:
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-        const std::array<uint32_t, 2> params{static_cast<uint32_t>(packet.count), packet.epoch != epoch};
-        vkCmdPushConstants(command, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, params.data());
+        // The same function the production pass is given its constants by (7.5.47).
+        const ReducerParams params = MakeReducerParams(packet, packet.epoch != epoch);
+        vkCmdPushConstants(command, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
         vkCmdDispatch(command, 1, 1, 1);
         const VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
                                     VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
@@ -154,7 +158,7 @@ public:
         epoch = packet.epoch;
         return Entry(packet, packet.count);
     }
-    // The entry of the snapshot at `position` slices (a report reads the one at its ReportOffset).
+    // The entry of the snapshot at `position` steps (a report reads the one at its ReportOffset).
     uint64_t Entry(const Packet& packet, size_t position) const {
         uint64_t value;
         std::memcpy(&value, static_cast<const char*>(buffers[1].mapped) + packet.buffer * SnapshotStride +
@@ -239,6 +243,8 @@ TEST_CASE("Sample production GPU reducer agrees across partitions and ring reuse
                         return source.at({span.bank, span.generation, span.first + j});
                     });
                     CHECK(cpu_value == expected.at(p.get()));
+                    // Packets without a Reset on a report carry no zeroing: the path of before, bit for bit (7.5-D18).
+                    for (const auto word : MakeReducerParams(*p, false).zero) CHECK(word == 0);
                     CHECK(gpu.Run(*p, input) == expected.at(p.get()));
                     for (const auto& report : p->reports) {
                         CHECK(report.absolute == expected_report.at(report.query));
@@ -348,4 +354,120 @@ TEST_CASE("Sample GPU snapshots survive tail empty reports and delayed reset", "
     CHECK(gpu.Snapshot(*tail) == 4);
     CHECK(gpu.Snapshot(*repeated) == 4);
     CHECK(gpu.Snapshot(*zero) == 0);
+}
+
+// Inventory 7.5.47: the table of the five rows and the cases of 7.5-D20, the same scripts and the same hand-worked values
+// that the CPU test runs (src/tests/video_core/query_segments_cases.h), through the production GLSL. Every report reads
+// its own entry of the snapshot, and the carry that leaves the last packet is the one expected.
+TEST_CASE("Sample GPU zeroing steps give each report its own entry in the table of 7.5.47", "[query-segments-gpu]") {
+    for (const auto& scenario : QuerySegmentsCases::Scenarios()) {
+        INFO(scenario.name);
+        GPU gpu; // a device per script: the carry of the reducer must not come from the one before
+        const auto result = QuerySegmentsCases::Execute(scenario);
+        REQUIRE(result.packets.size() == scenario.packets);
+        Totals cpu;
+        std::map<size_t, uint64_t> from_gpu, from_cpu;
+        uint64_t gpu_carry = 0, cpu_carry = 0;
+        for (const auto& p : result.packets) {
+            std::vector<uint64_t> input(p->count);
+            for (const auto& span : p->spans) {
+                for (size_t j = 0; j < span.count; ++j) {
+                    input.at(span.offset + j) = result.source.at({span.bank, span.generation, span.first + j});
+                }
+            }
+            cpu_carry = cpu.Complete(*p, [&](const Span& span, size_t j) {
+                return result.source.at({span.bank, span.generation, span.first + j});
+            });
+            gpu_carry = gpu.Run(*p, input);
+            for (const auto& report : p->reports) {
+                from_cpu[report.query] = report.absolute;
+                from_gpu[report.query] = gpu.Entry(*p, report.slices);
+            }
+        }
+        CHECK(from_cpu == scenario.expected);
+        CHECK(from_gpu == scenario.expected);
+        CHECK(cpu_carry == scenario.carry_out);
+        CHECK(gpu_carry == scenario.carry_out);
+    }
+}
+
+// 7.5-D19: the zeroing mask crosses the push constants as 8 words. Zeroings at the bits that break first: the last bit of
+// a word and the first of the next (31/32, 63/64) and the last step of the packet (255). Every step has a report before
+// it, so the 257 entries of the snapshot are read, each against the recurrence worked out here (not by the CPU route).
+TEST_CASE("Sample GPU zeroing mask bits at the word boundaries", "[query-segments-gpu]") {
+    GPU gpu;
+    const std::vector<size_t> zeroings{0, 31, 32, 63, 64, 100, 255};
+    Ledger ledger;
+    ledger.Reset();
+    std::map<Key, uint64_t> source;
+    std::vector<uint64_t> input(MaxSlices, 0);
+    std::vector<uint64_t> entry(MaxSlices + 1, 0);
+    const auto is_zeroing = [&](size_t step) { return std::find(zeroings.begin(), zeroings.end(), step) != zeroings.end(); };
+    size_t query = 0, slot = 0;
+    ledger.AddReport(query++); // entry 0
+    for (size_t step = 0; step < MaxSlices; ++step) {
+        if (is_zeroing(step)) {
+            ledger.AddZeroing();
+            entry[step + 1] = 0;
+        } else {
+            const uint64_t value = (uint64_t{1} << (step % 40)) + step; // distinct and large enough to see a lost bit
+            source[{0, 1, slot}] = value;
+            input.at(step) = value;
+            ledger.Begin(0, 1, slot++);
+            ledger.Pause();
+            entry[step + 1] = entry[step] + value;
+        }
+        ledger.AddReport(query++); // the entry after this step
+    }
+    REQUIRE(ledger.TailReports() == MaxReports);
+    auto packet = ledger.Seal();
+    REQUIRE(packet->count == MaxSlices);
+    for (size_t step = 0; step < MaxSlices; ++step) CHECK(packet->IsZeroing(step) == is_zeroing(step));
+    Totals cpu;
+    const uint64_t cpu_end = cpu.Complete(*packet, [&](const Span& span, size_t j) { return source.at({span.bank, span.generation, span.first + j}); });
+    const uint64_t gpu_end = gpu.Run(*packet, input);
+    CHECK(cpu_end == entry[MaxSlices]);
+    CHECK(gpu_end == entry[MaxSlices]);
+    for (size_t position = 0; position <= MaxSlices; ++position) {
+        CHECK(gpu.Entry(*packet, position) == entry[position]);
+    }
+    for (const auto& report : packet->reports) {
+        CHECK(report.absolute == entry[report.slices]);
+        CHECK(report.slices == report.query);
+    }
+}
+
+// The zeroing at step k leaves the neighbours alone: one zeroing at each of a few positions, entries read around it.
+TEST_CASE("Sample GPU a single zeroing at each word edge changes only the entries after it", "[query-segments-gpu]") {
+    GPU gpu;
+    size_t epochs = 0;
+    for (const size_t at : {0U, 1U, 30U, 31U, 32U, 33U, 62U, 63U, 64U, 65U, 254U, 255U}) {
+        Ledger ledger;
+        // A new epoch for each position, so the packet enters with zero and not with the one before.
+        for (size_t i = 0; i <= ++epochs; ++i) ledger.Reset();
+        std::map<Key, uint64_t> source;
+        std::vector<uint64_t> input(MaxSlices, 0), entry(MaxSlices + 1, 0);
+        ledger.AddReport(0);
+        size_t slot = 0;
+        for (size_t step = 0; step < MaxSlices; ++step) {
+            if (step == at) {
+                ledger.AddZeroing();
+                entry[step + 1] = 0;
+            } else {
+                const uint64_t value = step + 1;
+                source[{0, 1, slot}] = value;
+                input.at(step) = value;
+                ledger.Begin(0, 1, slot++);
+                ledger.Pause();
+                entry[step + 1] = entry[step] + value;
+            }
+        }
+        auto packet = ledger.Seal();
+        const uint64_t end = gpu.Run(*packet, input);
+        CHECK(end == entry[MaxSlices]);
+        for (size_t position = 0; position <= MaxSlices; ++position) {
+            INFO("zeroing at " << at << " entry " << position);
+            CHECK(gpu.Entry(*packet, position) == entry[position]);
+        }
+    }
 }

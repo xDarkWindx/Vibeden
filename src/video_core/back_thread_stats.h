@@ -296,6 +296,9 @@ struct Shared {
     // that found a report on the tail (sync), from a tail that reached the report budget (reports_full), from a
     // reset with reports on the tail (reset), from the 256-slice limit (pressure) and from the bank block.
     std::atomic<u64> sample_reports{}, sample_packets_sync{}, sample_packets_reports_full{}, sample_packets_reset{};
+    /// Inventory 7.5.47: resets that became a zeroing step of the packet instead of sealing it (sample_packets_reset is
+    /// now the resets that sealed because the packet had reached its 256 steps), and resets that found the last step already zero.
+    std::atomic<u64> sample_resets_zeroed{}, sample_resets_already_zero{};
     // 7.5-B8: a report whose region crosses, without being identical to, one on the tail seals the tail first.
     std::atomic<u64> sample_packets_overlap{};
     std::atomic<u64> sample_packets_pressure{}, sample_packets_banks{};

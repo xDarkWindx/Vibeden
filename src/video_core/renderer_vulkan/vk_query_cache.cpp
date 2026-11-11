@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdlib>
 #include <string_view>
@@ -201,7 +202,7 @@ public:
             carry = CreateBuffer(sizeof(u64));
             for (auto& buffer : buffers) {
                 buffer.samples = CreateBuffer(VideoCommon::Samples::MaxSlices * sizeof(u64));
-                // The total that enters the packet and the one after each of its slices (7.5.32).
+                // The total that enters the packet and the one after each of its steps (7.5.32, 7.5.47).
                 buffer.snapshot = CreateBuffer(VideoCommon::Samples::MaxReports * sizeof(u64));
             }
         }
@@ -271,15 +272,28 @@ public:
     void CloseCounter() override { PauseCounter(); }
 
     void ResetCounter() override {
-        // A tail with reports is sealed first, so those reports publish what was counted before the reset
-        // (inventory 7.5.32 item 5). The drain that makes room runs a fence commit that can seal this tail
-        // itself, so the helper looks at the tail again after it. A tail without a report is discarded as before.
-        VideoCommon::Samples::SealReportsForReset(
-            ledger, [this] { PauseCounter(); }, [this] { Count(VideoCommon::BackStats::shared.sample_packets_reset); Checkpoint(); },
+        // A reset after a report does not seal the packet (inventory 7.5.47): it becomes a zeroing step of the tail, which
+        // the reports after it read as zero, and the report before it keeps the value of its own entry. The epoch does
+        // not change and the reducer is not dispatched here. A tail without a report is discarded as before, and a
+        // tail already at its 256 steps is sealed as before (the drain that makes room runs a fence commit that can seal
+        // this tail itself, so the helper looks at the tail again after it); both change the epoch below.
+        namespace BackStats = VideoCommon::BackStats;
+        switch (VideoCommon::Samples::ResetTail(
+            ledger, [this] { PauseCounter(); }, [this] { Count(BackStats::shared.sample_packets_reset); Checkpoint(); },
             [this] {
-                Count(VideoCommon::BackStats::shared.sample_drains_report);
+                Count(BackStats::shared.sample_drains_report);
                 Drain();
-            });
+            })) {
+        case VideoCommon::Samples::ResetOutcome::Zeroed:
+            Count(BackStats::shared.sample_resets_zeroed);
+            return;
+        case VideoCommon::Samples::ResetOutcome::AlreadyZero:
+            Count(BackStats::shared.sample_resets_already_zero);
+            return;
+        case VideoCommon::Samples::ResetOutcome::Discard:
+        case VideoCommon::Samples::ResetOutcome::Sealed:
+            break;
+        }
         for (const auto& span : ledger.Tail()) CheckedBank(span).CloseReference(span.count);
         ledger.Reset();
     }
@@ -443,12 +457,12 @@ private:
                 });
             }
             reducer->Run(*carry, *buffers[packet->buffer].snapshot, src,
-                         static_cast<u32>(packet->count), gpu_epoch != packet->epoch);
+                         VideoCommon::Samples::MakeReducerParams(*packet, gpu_epoch != packet->epoch));
             gpu_epoch = packet->epoch;
             if (diagnose_values) {
                 auto& download = downloads[packet->buffer];
                 if (download) staging_pool.FreeDeferred(*download);
-                // The entries the packet wrote: the one that enters it and one per slice (7.5.32).
+                // The entries the packet wrote: the one that enters it and one per step (7.5.32, 7.5.47).
                 const size_t entries_size = (packet->count + 1) * sizeof(u64);
                 download = staging_pool.Request(entries_size, MemoryUsage::Download, true);
                 scheduler.Record([src = *buffers[packet->buffer].snapshot, ref = *download, entries_size]
@@ -482,6 +496,8 @@ private:
         if (diagnose_values) {
             // Every report position and the end of the packet, CPU against GPU (the reducer's entries).
             bool mismatch = false;
+            size_t zeroings = 0;
+            for (const auto word : packet.zero) zeroings += static_cast<size_t>(std::popcount(word));
             u64 gpu_value = packet.absolute;
             if (!cpu_only) {
                 const auto& download = *downloads[packet.buffer];
@@ -496,11 +512,11 @@ private:
                 for (const auto& report : packet.reports) mismatch |= entry(report.slices) != report.absolute;
             }
             if (cpu_only) {
-                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} reports={} cpu={} backend=cpu-only precise={}",
-                         packet.epoch, packet.end, packet.count, packet.reports.size(), packet.absolute, Settings::IsGPULevelHigh());
+                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} steps={} zeroings={} reports={} cpu={} backend=cpu-only precise={}",
+                         packet.epoch, packet.end, packet.count, zeroings, packet.reports.size(), packet.absolute, Settings::IsGPULevelHigh());
             } else {
-                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} slices={} reports={} cpu={} gpu={} backend=gpu precise={}",
-                         packet.epoch, packet.end, packet.count, packet.reports.size(), packet.absolute, gpu_value, Settings::IsGPULevelHigh());
+                LOG_INFO(Render_Vulkan, "[QuerySegments] epoch={} end={} steps={} zeroings={} reports={} cpu={} gpu={} backend=gpu precise={}",
+                         packet.epoch, packet.end, packet.count, zeroings, packet.reports.size(), packet.absolute, gpu_value, Settings::IsGPULevelHigh());
             }
             if (mismatch) {
                 LOG_ERROR(Render_Vulkan, "[QuerySegments] CPU/GPU absolute mismatch");

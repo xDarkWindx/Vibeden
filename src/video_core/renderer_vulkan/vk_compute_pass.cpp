@@ -438,20 +438,21 @@ QueriesSegmentSumPass::QueriesSegmentSumPass(const Device& device_, Scheduler& s
                                            ComputePassDescriptorQueue& queue_)
     : ComputePass(device_, scheduler_, descriptor_pool_, QUERIES_SCAN_DESCRIPTOR_SET_BINDINGS,
                   QUERIES_SCAN_DESCRIPTOR_UPDATE_TEMPLATE, QUERIES_SCAN_BANK_INFO,
-                  COMPUTE_PUSH_CONSTANT_RANGE<8>, QUERIES_SEGMENT_SUM_COMP_SPV),
+                  COMPUTE_PUSH_CONSTANT_RANGE<sizeof(VideoCommon::Samples::ReducerParams)>, QUERIES_SEGMENT_SUM_COMP_SPV),
       scheduler{scheduler_}, queue{queue_} {}
 
 void QueriesSegmentSumPass::Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samples,
-                               u32 count, bool reset_epoch) {
-    ASSERT(count <= VideoCommon::Samples::MaxSlices);
+                               const VideoCommon::Samples::ReducerParams& params) {
+    ASSERT(params.count <= VideoCommon::Samples::MaxSlices);
     queue.Acquire(scheduler, 3);
     queue.AddBuffer(samples, 0, VideoCommon::Samples::MaxSlices * sizeof(u64));
-    // MaxReports entries: the total after each of the first `count` slices, and the one that enters (7.5.32).
+    // MaxReports entries: the total after each of the first `count` steps, and the one that enters (7.5.32).
     queue.AddBuffer(snapshot, 0, VideoCommon::Samples::MaxReports * sizeof(u64));
     queue.AddBuffer(carry, 0, sizeof(u64));
     const void* data = queue.UpdateData();
     scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([this, data, count, reset_epoch](vk::CommandBuffer cmdbuf) {
+    // `params` is captured by value: the zeroing mask belongs to the packet and the recording runs later (7.5.47).
+    scheduler.Record([this, data, params](vk::CommandBuffer cmdbuf) {
         // Includes WAR as well as RAW/WAW: the preceding checkpoint's consumers must finish
         // reading a ring slot/carry before a later checkpoint overwrites it.
         const VkMemoryBarrier before{
@@ -466,7 +467,6 @@ void QueriesSegmentSumPass::Run(VkBuffer carry, VkBuffer snapshot, VkBuffer samp
         device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, data);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *layout, 0, set, {});
-        const std::array<u32, 2> params{count, reset_epoch ? 1U : 0U};
         cmdbuf.PushConstants(*layout, VK_SHADER_STAGE_COMPUTE_BIT, params);
         cmdbuf.Dispatch(1, 1, 1);
         const VkMemoryBarrier after{
