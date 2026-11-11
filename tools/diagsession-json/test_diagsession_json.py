@@ -10,6 +10,7 @@ import diagsession_json as dj
 BS = 0x1000
 FREQ = 2_500_000        # not the parser's default, so a header that is not read shows
 GUID_EXE = '11111111-2222-3333-4444-555555555555'
+AGE_EXE = 7             # the Age the scenario's debug record carries
 EXE, DLL, KRN = 0x7FF700000000, 0x7FFD00000000, 0xFFFFF80000000000
 JIT = 0x20000000000
 PID, OTHER = 100, 200
@@ -291,14 +292,15 @@ class Symbols(unittest.TestCase):
         self.assertEqual(dj.frame_module(dj.NO_MODULE), dj.NO_MODULE)
 
     def _dbghelp(self, guids):
-        """guids: one PDB GUID per candidate file, in search order; None means dbghelp cannot open it."""
+        """guids: one PDB identity per candidate file, in search order: a GUID (Age AGE_EXE, what the trace records) or a
+        (GUID, Age) pair; None means dbghelp cannot open it."""
         class Fake(dj.DbgHelpSymbolizer):
             def __init__(s): s.dirs = []; s.loaded = set(); s.closed = []; s.status = ''
             def candidates(s, name): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
             def _open(s, pdb, base, size):
                 g = guids[int(pdb[3:])]
                 if g is None: raise OSError('error 2')
-                return g
+                return g if isinstance(g, tuple) else (g, AGE_EXE)
             def _close(s, base): s.closed.append(base)
             def _lookup(s, addr): return 'Fn'
         return Fake()
@@ -326,9 +328,21 @@ class Symbols(unittest.TestCase):
         rep = sym.load(ims)
         self.assertEqual((rep[id(at_[EXE])], sym.closed, sym.name(at_[EXE], 0x10)), ('ok: pdb2', [EXE], 'Fn'))
 
+    def test_pdb_age_must_match_the_trace(self):
+        # Tools-B1: an increment of the same PDB keeps the GUID and changes the Age; its names are another revision's.
+        ims, at_ = self._images()
+        wrong = self._dbghelp([(GUID_EXE, AGE_EXE+1)]); rep = wrong.load(ims)
+        self.assertIn('no pdb matches the trace', rep[id(at_[EXE])]); self.assertIn('pdb0: guid %s age %d' % (GUID_EXE, AGE_EXE+1), rep[id(at_[EXE])])
+        self.assertEqual((wrong.name(at_[EXE], 0x10), wrong.closed), (None, [EXE]))
+        # the next candidate with the same GUID and the recorded Age is the one used
+        sym = self._dbghelp([(GUID_EXE, AGE_EXE+1), (GUID_EXE, AGE_EXE-1), (GUID_EXE, AGE_EXE)]); rep = sym.load(ims)
+        self.assertEqual((rep[id(at_[EXE])], sym.closed, sym.name(at_[EXE], 0x10)), ('ok: pdb2', [EXE, EXE], 'Fn'))
+        # the control: same GUID and same Age
+        ok = self._dbghelp([(GUID_EXE, AGE_EXE)]); self.assertEqual(ok.load(ims)[id(at_[EXE])], 'ok: pdb0')
+
     def test_two_images_on_one_address_range_load_one_pdb(self):
         # dbghelp keeps one module per range: the longer lived image gets its PDB, the other says why it did not.
-        ev = Timeline().events() + [ev_dbgid(PID, Timeline.PLUG, GUID_EXE, 1, 'E:\\x\\vibeden.pdb', ts=at(2))]
+        ev = Timeline().events() + [ev_dbgid(PID, Timeline.PLUG, GUID_EXE, AGE_EXE, 'E:\\x\\vibeden.pdb', ts=at(2))]
         ims, _ = self._images(ev)
         a = next(l for l in ims if l['path'].endswith('plug_a.dll')); b = next(l for l in ims if l['path'].endswith('plug_b.dll'))
         self.assertEqual((a['pdb'][2], b['pdb'][2]), ('E:\\x\\a.pdb', 'E:\\x\\vibeden.pdb'))

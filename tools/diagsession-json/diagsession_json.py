@@ -446,8 +446,9 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     }
 
 class DbgHelpSymbolizer:
-    """Function names through dbghelp.dll (Windows). A PDB is used only when its GUID is the
-    one the trace recorded for that image, so a rebuild after the capture cannot mislabel frames."""
+    """Function names through dbghelp.dll (Windows). A PDB is used only when its GUID and Age are the
+    ones the trace recorded for that image (the RSDS record has both), so a rebuild after the capture, or an
+    incremental link that kept the GUID, cannot mislabel frames."""
     def __init__(s, extra_dirs=()):
         import ctypes
         from ctypes import wintypes as w
@@ -488,12 +489,12 @@ class DbgHelpSymbolizer:
             raise OSError('SymInitializeW failed: %d' % ctypes.get_last_error())
 
     def _open(s, pdb, base, size):
-        """Loads a PDB at the image base; returns the PDB GUID as text (None if unreadable)."""
+        """Loads a PDB at the image base; returns (GUID as text, Age) of the PDB dbghelp opened (None if unreadable)."""
         if not s.dh.SymLoadModuleExW(s.h, None, pdb, None, base, size & 0xFFFFFFFF, None, 0):
             raise OSError('error %d' % s.ct.get_last_error())
         mi = s.MODINFO(); mi.SizeOfStruct = s.ct.sizeof(mi)
         if not s.dh.SymGetModuleInfoW64(s.h, base, mi): return None
-        return str(uuid.UUID(bytes_le=bytes(mi.PdbSig70.b)))
+        return str(uuid.UUID(bytes_le=bytes(mi.PdbSig70.b))), int(mi.PdbAge)
 
     def _close(s, base): s.dh.SymUnloadModule64(s.h, base)
 
@@ -532,13 +533,14 @@ class DbgHelpSymbolizer:
             for pdb in cands:
                 try: got = s._open(pdb, base, size)
                 except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
-                if got == dbg[0]:
+                if got is not None and tuple(got) == (dbg[0], dbg[1]):
                     s.loaded.add(id(l)); taken.append(l); rep[id(l)] = 'ok: ' + pdb; break
-                # A stale copy or a rebuild after the capture: its names would be wrong, so it is not used.
+                # A stale copy, a rebuild after the capture or another increment of the same PDB (same GUID, other
+                # Age): its names would be wrong, so it is not used and the next candidate is tried.
                 s._close(base)
-                why.append('%s: guid %s' % (pdb, got))
+                why.append('%s: guid %s age %s' % (pdb, got[0], got[1]) if got else '%s: identity unreadable' % pdb)
             else:
-                rep[id(l)] = 'no pdb matches the trace (guid %s); tried %s' % (dbg[0], '; '.join(why))
+                rep[id(l)] = 'no pdb matches the trace (guid %s age %s); tried %s' % (dbg[0], dbg[1], '; '.join(why))
         s.status = 'dbghelp: %d module(s) with a matching PDB; see modules.info[].symbols' % len(s.loaded)
         return rep
 
