@@ -233,6 +233,23 @@ parado, 65 a 77 s andando; uma partida; por quadro, na thread de trás):
    não é necessário agora.
 7. Como FE, Bananza e Pokopia reagem ao relógio novo: a rodada de P-1.
 
+**P-3 refinado (2026-11-11, pergunta do usuário: "é construção de shader ou uso?"). É construção, e de shader que
+acaba recusado:**
+- **Verificado no perfil `181030`:** `BuildNewGraphicsPipeline` → `CreateGraphicsPipeline` → `Shader::Maxwell::
+  TranslateProgram` roda **na thread de trás** e leva 4,1% dela na captura (3,5 pontos só na tradução, ~0,5 s em 14,7 s).
+- **Verificado no código (`vk_pipeline_cache.cpp`):** o pipeline que falha não vai para o cache em disco
+  (`CreateGraphicsPipeline()`: `if (!pipeline || ...) return pipeline;` antes de `SerializeGraphicsPipeline`); na sessão
+  a falha fica guardada só **por chave** (`graphics_cache.emplace(graphics_key, ...)` com ponteiro nulo), e a chave
+  inclui o estado fixo: o mesmo programa recusado é traduzido de novo a cada combinação de estado e a cada partida.
+- **Medido nos logs:** `Total Pipeline Count: 1183` nas três partidas de hoje (`180404`, `191910`, `192139`): nenhuma
+  sessão acrescentou pipeline ao cache. Cada uma repete 43 a 51 erros de `CreateGraphicsPipeline` nos mesmos momentos;
+  40 de 51 são a forma A do handle em tabela (S13d: 54 programas, todos comparação de profundidade, as sombras).
+- **Consequência:** andar pela cabana muitas vezes não ajuda; os shaders que funcionam já vêm do cache antes do jogo,
+  e os que travam são os que o tradutor recusa. Duas saídas, não excludentes: **S13d** (traduzir a forma A: tira a
+  travada, grava no cache e desenha as sombras que hoje faltam) e, mais barato, **lembrar a recusa por programa** (na
+  sessão e em disco, sob o sal do tradutor), para que um programa recusado não custe uma tradução por estado e por
+  partida. Falta medir: milissegundos por tentativa recusada e quantos programas distintos estão atrás dos 51 erros (D2).
+
 **Conta de expectativa (não é promessa):** se P-1 e P-2 tirarem a criação e o envio (~8 ms) o quadro andando vai a
 ~30 ms (33 FPS). Para os ~20 ms da referência faltam P-4 e P-5 e a serialização entre frente e trás, que não tem medida
 própria.
