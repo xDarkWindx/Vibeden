@@ -4,9 +4,9 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: 7.10, passos 1 e 2 no código e medidos: agem, sem alarme, mas o Ocarina continua travando ao girar no teto de 7 GiB
-  (`gpu-contract-inventory.md` 7.10.22). Sobra: conjunto vivo acima do limite esperado de 4,7 GiB e envio de textura lento.
-- Próximo passo: analisar a partida do Ocarina com `ASTC Recompression` em `Uncompressed` (e a de `Aggressive`); decidir o desenho do envio de ASTC · quem: planejador.
+- Em curso: 7.10 no código (passo 2 com 7.10-B7 pendente). Medido: as travadas longas do Ocarina eram ASTC decodificado na CPU por
+  `astc_recompression=Bc3`; com `Uncompressed` somem, com a memória acima do crítico (`gpu-contract-inventory.md` 7.10.24). Abre 7.11.
+- Próximo passo: ler nos forks a decodificação e recompressão de ASTC na GPU e escrever o desenho curto de 7.11; pedir o passo 3c (deleção barata) · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).

@@ -364,7 +364,8 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta pedido em 7.10.23) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23, perfil do usuário). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.23 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta pedido em 7.10.23) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23; confirmado no A/B de 7.10.24: sem a recompressão a pior chamada cai de 873 para 34 ms, com a memória acima do crítico). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.24 |
+| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; sem desenho. Medido em 7.10.23 e 7.10.24. Destino: decodificar e recomprimir na GPU, ou cache em disco do resultado; primeiro, uma linha de log que avise o caminho de CPU | 7.10.23, 7.10.24; `perf-ledger.md` 6.2 e 7 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6162,6 +6163,38 @@ o Ocarina girando pela presença de `DeleteImage` e de swizzle na trás):**
 `IsDecoding`; uma imagem na fila de unswizzle assíncrono seria apagada com a fila ainda apontando para o slot. Delta
 pedido ao codador: a seleção de descarte (e o contador do passo 1, que usa a mesma) deixa de fora toda imagem com
 `IsDecoding`; caso que distinga esse estado do ocioso; mutação que tire o filtro. Volta ao revisor só por B7.
+
+#### 7.10.24 A/B da recompressão de ASTC: sem ela as travadas longas somem, e a memória passa do crítico (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-083725`)
+
+Duas partidas do Ocarina, `base`, `Conservative`, cabana, girando a câmera; uma variável: `astc_recompression`. Em
+`docs/logs/2026-11-11-710-passo2-4ef53cd/` (a partida `082238` de 7.10.22 saiu da pasta: `082639` é o mesmo braço).
+Uma partida por braço, caminhos e durações diferentes: vale pelas razões por relatório, não como A/B de FPS.
+
+| Girando | `Bc3` (`082639`, 92 a 108 s) | `Uncompressed` (`083706`, 64 a 90 s) |
+| --- | --- | --- |
+| Pior chamada de resolução por relatório | 8 a **873 ms** | 8 a **34 ms** |
+| Caminho de envio | 57 a 598 ms/s | 41 a 171 ms/s |
+| `resolve` | 8 a 61% | 7 a 19% |
+| Envios acelerados (ASTC na GPU) | 0 | 10 a 86/s |
+| Memória usada | 4.657 a 5.878 MiB | **6.244 a 6.910 MiB** (crítico: 6.348) |
+| Deleções do coletor (esperado / crítico) | 8 a 113 / 0 a 132 por segundo | 0 a 45 / **74 a 260** por segundo |
+| Recriadas com a mesma forma | 52 a 69/s | 127 a 187/s |
+| Quadro, últimos 25 s | mediana 34,7 ms, p95 84 ms, 12 acima de 120 ms (3,7 s) | mediana 29,0 ms, p95 64 ms, 5 acima de 120 ms (1,1 s) |
+
+- **Confirmado (medido, com o perfil de 7.10.23):** as travadas de centenas de milissegundos eram a decodificação de
+  ASTC na CPU com recompressão. Com `Uncompressed` a pior chamada cai mais de vinte vezes.
+- **O preço:** as texturas passam a RGBA8 e a memória fica acima do limite crítico o tempo todo; o coletor apaga em
+  modo agressivo, até 260 imagens por segundo, e recria até 187. Como recriar ficou barato, o quadro melhora mesmo
+  assim. Numa placa com menos memória real a conta pode virar.
+- **Zero alarme** nas duas partidas.
+- **O que fica decidido:** o destino é ter as duas coisas, textura pequena **e** envio barato: decodificar e
+  recomprimir na GPU (referência: Fritchii, `bc_encoder.comp`, `perf-ledger.md` 6.2) ou guardar em disco o resultado da
+  transcodificação (`perf-ledger.md` 7, item 6). Abre o item **7.11**. Enquanto isso, na máquina do usuário,
+  `Uncompressed` é a melhor configuração medida. O passo 3c (deleção barata) sobe: com 200 deleções por segundo,
+  `DeleteImage` a 4% da trás no perfil vai pesar mais.
+- **Primeiro caso da sugestão por comportamento (`AGENTS.md` 4):** `accelerate_astc=Gpu` com recompressão ligada não
+  usa a GPU, e o emulador não avisa. Uma linha de log no começo da partida dizendo que o ASTC será decodificado na CPU
+  é mecânica e barata.
 
 ## 8. O que não foi aberto
 
