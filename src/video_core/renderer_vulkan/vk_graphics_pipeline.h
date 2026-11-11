@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -211,10 +212,7 @@ private:
     /// one element built from it, kept while the pair is the same. Same lifetime rules as above.
     struct SingleRecordHandle {
         const Shader::TextureDescriptor* desc{};
-        bool valid{};
-        u32 tic{};
-        u32 tsc{};
-        bool excluded{};
+        VideoCommon::SingleRecordKey key;
         VideoCommon::CompactTextureTable table;
     };
     std::deque<SingleRecordHandle> single_record_handles;

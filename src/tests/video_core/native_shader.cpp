@@ -9516,6 +9516,20 @@ TEST_CASE("A handle past the TIC or TSC table of the draw binds the null view, a
     CHECK(ResolveRecord(memory, 0U, source, kRecordBase, 0x1000, 100, 4).outcome == Outcome::HandleOutsideLimits);
 }
 
+TEST_CASE("The one-element table is kept for the same pair and rebuilt for another", "[native-shader][buffer-texture-record]") {
+    VideoCommon::SingleRecordKey key;
+    CHECK_FALSE(key.Matches(0, 0, false)); // never built: nothing matches, not even the zero pair
+    key.Set(5, 7, false);
+    CHECK(key.Matches(5, 7, false));
+    CHECK_FALSE(key.Matches(6, 7, false));
+    CHECK_FALSE(key.Matches(5, 8, false));
+    CHECK_FALSE(key.Matches(5, 7, true));
+    // The null view of a record that is not a handle is the excluded zero pair, and it keeps its table too.
+    key.Set(0, 0, true);
+    CHECK(key.Matches(0, 0, true));
+    CHECK_FALSE(key.Matches(0, 0, false));
+}
+
 TEST_CASE("An exclusion field outside the record is a defect of the program, not of the draw", "[native-shader][buffer-texture-record]") {
     using Outcome = VideoCommon::SingleRecordOutcome;
     RecordMemory memory;

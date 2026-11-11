@@ -43,6 +43,26 @@ struct SingleRecord {
     return "unknown";
 }
 
+/// What the one-element table of a descriptor was last built from. A draw whose record gives the same (TIC, TSC, excluded)
+/// keeps the table as it is (S13.28, S13c-D3): rebuilding it for a record that changes with the draw is the cost the table
+/// path had, and a different pair must never be served by the old table.
+struct SingleRecordKey {
+    bool valid{};
+    u32 tic{};
+    u32 tsc{};
+    bool excluded{};
+
+    [[nodiscard]] bool Matches(u32 other_tic, u32 other_tsc, bool other_excluded) const {
+        return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;
+    }
+    void Set(u32 new_tic, u32 new_tsc, bool new_excluded) {
+        valid = true;
+        tic = new_tic;
+        tsc = new_tsc;
+        excluded = new_excluded;
+    }
+};
+
 /// Resolves the record `index` of the table at `base` with `size` bytes now. The bytes it needs (the handle word and the
 /// words of the exclusion fields) are validated against the current size and made available by `prepare(address, bytes)`
 /// (mapped, and written back if the GPU wrote them), then read with `read(address)`; `split(word)` gives the (TIC, TSC)

@@ -718,17 +718,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             const u32 tic = resolved ? record.tic : 0U;
             const u32 tsc = resolved ? record.tsc : 0U;
-            if (cached->valid && cached->tic == tic && cached->tsc == tsc && cached->excluded == excluded) {
+            if (cached->key.Matches(tic, tsc, excluded)) {
                 count_case(BackStats::shared.single_record_table_reused);
                 return cached->table;
             }
             const std::pair<u32, u32> pair{tic, tsc};
             const u8 excluded_flag = excluded ? 1 : 0;
             cached->table.Build(std::span(&pair, 1), std::span(&excluded_flag, 1));
-            cached->tic = tic;
-            cached->tsc = tsc;
-            cached->excluded = excluded;
-            cached->valid = true;
+            cached->key.Set(tic, tsc, excluded);
             count_case(BackStats::shared.single_record_table_built);
             return cached->table;
         }};

@@ -39,6 +39,11 @@ MUTATIONS = {
     'tic-limit-off-by-one': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tic >= tic_limit || tsc > tsc_limit) {'),
     'tsc-limit-off-by-one': ('    if (tic > tic_limit || tsc > tsc_limit) {', '    if (tic > tic_limit || tsc >= tsc_limit) {'),
     'invalid-exclusion-accepted': ('        if (exclusion.offset > source.stride || source.stride - exclusion.offset < sizeof(u32)) {\n            return {Outcome::InvalidExclusion};\n        }', ''),
+    'key-ignores-the-tic': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return valid && tsc == other_tsc && excluded == other_excluded;'),
+    'key-ignores-the-tsc': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return valid && tic == other_tic && excluded == other_excluded;'),
+    'key-ignores-the-exclusion': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return valid && tic == other_tic && tsc == other_tsc;'),
+    'key-matches-before-the-first-build': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return tic == other_tic && tsc == other_tsc && excluded == other_excluded;'),
+    'key-never-set': ('        valid = true;\n        tic = new_tic;', '        tic = new_tic;'),
     'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
     'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
 }
