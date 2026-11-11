@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado`; S13c-B1 a B4 no parecer S13.31; **medido no Windows** em S13.32 (de 0,3 para ~15 FPS, casos de erro em zero); retorno só do delta | S13.28, S13.29, S13.30, S13.31, S13.32 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue`; delta de S13c-B1 a B4 e deixas D6 a D9 em `4c4180d..1958bed` (relato S13.34), espera o parecer do delta; **medido no Windows** em S13.32 (de 0,3 para ~15 FPS), antes do delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2309,3 +2309,102 @@ registro único calcula. **O codador lê S13.28, S13.31 e esta seção.** Um com
   do Ocarina são palavras alinhadas), `msvc-check`. Relato como seção nova; volta ao revisor como delta.
 - **Pare se:** a recusa da junção pegar um programa do dump do Ocarina (aí o remapeamento deixa de ser opcional: relate
   quantos); ou o alinhamento do offset dinâmico não for o que o backend faz nos dois perfis.
+
+### S13.34 Relato: delta de S13c-B1 a B4 e deixas D6 a D9 (codador, 2026-11-11; `4c4180d..1958bed`)
+
+Pedido: S13.33 sobre S13.28 e S13.31. Classe contrato, delta de revisão. Base do prompt `9983ab7`; rebase sobre `4c4180d` (só docs entraram no meio).
+Sete commits, um por bloqueante e depois as deixas: `eded3f7` (B1), `4943fcb` (B2), `728092e` (B3), `15d56bd` (B4), `ceca885` (D7),
+`2b1b5af` (D6 e D8, as duas no mesmo lambda), `1958bed` (D9). Não toquei a forma A, o backend SPIR-V, `compact_texture_table.h`, compute nem o OpenGL.
+
+**O que mudou.**
+- **S13c-B1** (`buffer_texture.h`, `BuildIndexProgram`; `index_program.h`, `IndexOp::CbufDynamic`). Conferido antes (verificado, `emit_spirv_context_get_set.cpp`,
+  `GetCbuf`, `EmitGetCbufU32` e `GetCbufElement`): com aliasing o offset vira índice de `u32` (`offset / 4`, ou `>> 2` quando calculado); sem aliasing lê o
+  `vec4` em `offset / 16` e o elemento `(offset / 4) % 4`. Os dois perfis caem na palavra `offset & ~3`, para offset imediato e calculado: **a condição de
+  parada do alinhamento não valeu.** `GetCbufU32` com offset imediato múltiplo de 4 promove; imediato desalinhado **não promove**; offset calculado é alinhado
+  para baixo a 4 no interpretador. As palavras de `GetCbufU32x2` só promovem com offset imediato múltiplo de 8; o resto (imediato a 4, calculado) não promove.
+  O uso não promovido fica tabela.
+- **S13c-B2** (`index_program.h`, `EvaluateIndexProgram`). Cada valor da pilha leva se é definido. `Select` devolve o braço escolhido como está e ignora o
+  outro; condição indefinida dá indefinido. Toda outra operação com operando indefinido dá indefinido; `CbufDynamic` com offset indefinido dá indefinido
+  **sem ler o buffer** (não conta como cbuf desligado). Só o resultado final indefinido devolve nada; programa malformado continua devolvendo nada.
+- **S13c-B3** (`texture_pass.cpp`, `JoinTextureInfo`). O descritor de registro único da origem que `Descriptors::Add` devolve num número diferente do que
+  tinha na origem **lança** `NotImplementedException` ("Buffer-backed texture one-record descriptor N of vertex B moves to M ..."), depois de uma linha
+  `[BufferTexture] program refused: joining two vertex programs ...` (a mesma chave `program refused` das outras recusas, para a contagem por linha do log).
+  O que mantém o número passa. Não há remapeamento.
+- **S13c-B4** (`vk_graphics_pipeline.cpp`, lambda `single_record`; `buffer_texture_record.h`, `SingleRecordWarnings`). Cbuf do índice desligado: linha
+  `... constant buffer CB<n> of the record index is not bound and reads zero; index <i>, <resultado>`, as primeiras 8, **qualquer que seja o resultado** e
+  com as estatísticas desligadas; sai antes do `throw` de `InvalidExclusion`. O contador continua sob `BackStats::Enabled()`, o valor continua zero e o draw
+  continua. A regra das linhas limitadas (por caso e a do cbuf desligado, com contagens separadas) saiu do lambda para `SingleRecordWarnings`, para ter teste.
+- **D7** (`buffer_texture_record.h`, `ResolveSingleRecord`). `base == 0` é testado antes do tamanho e dá `RecordUnmapped`.
+- **D6** (`buffer_texture_record.h`, `BindNullRecord`; `vk_graphics_pipeline.cpp`, `add_compact_block`). O registro que não é handle (todo resultado menos
+  `Resolved`) liga `NULL_IMAGE_VIEW_ID` e `NULL_SAMPLER_ID` direto nos lugares do bloco e marca o bloco como sem consulta (`views_reused`): `CompactViewLookups`
+  não gera consulta à TIC 0 e o sampler da TSC 0 não é resolvido. **Coube no pipeline, sem mudar `compact_texture_table.h`** (a condição de parada não valeu).
+- **D8.** O comentário de `single_record` diz que só o registro é tornado disponível e que as palavras do índice (e a raiz) vêm da visão da CPU, sem download.
+- **D9** (`tools/native-texture-handle-probe`). Os descritores de um programa são contados pela identidade de `Descriptors::Add` (tipo, profundidade, raiz, campo,
+  passo, consulta de tamanho, programa); tamanho e contagem de uma tabela são palavras de cbuf que o dump não tem, e a saída diz isso.
+
+**Lacunas locais decididas (peço que o revisor confirme as três primeiras).**
+1. **D6, a tabela do caso nulo continua existindo.** S13.33 diz "sem montar a tabela com o par (0, 0)". O bloco precisa de uma tabela de um elemento
+   (`PushCompactTextureBlock` e `CompactElementKey` leem o par e o `guest_index`), então a tabela do par excluído (0, 0) continua sendo montada, uma vez por
+   descritor, só como forma; o que saiu foram as duas consultas. O D6 toca três pontos de `ConfigureImpl` fora do lambda: `add_compact_block` (não resolve o
+   sampler e chama `BindNullRecord`), a chamada (`record.key.excluded` escolhe o tipo do bloco) e o laço que refaz as consultas quando a geração dos bancos muda
+   (pula o bloco nulo, senão ele voltaria a consultar a TIC 0).
+2. **D6, o sampler do caso nulo passa a ser o nulo do cache** (o sampler padrão do `TextureCache`, linear), não mais o da TSC 0 do jogo. Vale também para o
+   registro excluído pela tag. **Hipótese:** indiferente para uma view nula; só a imagem no Windows confirma.
+3. **B2, operações que não são `Select` não "curam" um indefinido** (`x & 0`, `x * 0`, `LAnd` com falso): ficam indefinidas, como no SPIR-V. Conservador: o
+   pior efeito é a view nula num caso em que o shader teria valor por acaso.
+4. **B3, a exceção é `NotImplementedException`**, a mesma das recusas do `TexturePass`: o `catch` de `vk_pipeline_cache.cpp` a registra com `LOG_ERROR` e o
+   pipeline não é criado (draw sem pipeline, como as outras recusas).
+5. **B4, a linha nomeia o primeiro cbuf desligado** lido pelo programa naquele draw; os contadores de linha são `static` dentro de `ConfigureImpl`, que é
+   template: são 8 linhas por caso **por especialização** (cinco), como já era com o vetor que existia.
+6. **Harness.** O caso do D6 monta uma `CompactTextureTable` real: o `ir_suite.sh` passou a compilar `common/cityhash.cpp`, e `log_stub.cpp` passou a definir
+   `VideoCommon::BackStats::mode = 0` (estatísticas desligadas; o `back_thread_stats.cpp` não é construído lá). A linha do `ir_suite.sh` em `AGENTS.md` 6 diz que só o
+   logger é stub: fica para o planejador acertar o texto.
+7. **Testes mudados.** "Joining the texture info ... renumbers the index programs" teve os descritores da origem reordenados para manterem o número (senão a recusa
+   nova o derruba) e o caso do programa inexistente passou a usar uma base vazia; a expressão "second word of a 64-bit read at a computed offset" saiu do teste dos
+   três meios (agora é recusada, e está no caso novo do B1), por isso as asserções da etiqueta `[buffer-texture-forms]` caíram de 51.705 para 50.483.
+
+**Achados fora do pedido (não corrigi; são do planejador).**
+- **O espelho do B3 passa pela recusa (medido em sonda, não commitada).** A com índice uniforme (registro único) e B com índice que varia no draw (tabela), na
+  mesma raiz: `JoinTextureInfo` não lança, ficam o descritor 0 (um elemento, de A) e o 1 (tabela de 100, de B), e o uso de B continua nomeando o 0, isto é,
+  indexa com índice dinâmico um descritor de **um** elemento. Antes do S13c os dois eram a mesma tabela e dividiam o descritor 0, então o diff também expõe este
+  caso. A regra de S13.33 fala só do descritor de registro único **da origem**. Uma linha o cobriria (recusar também o descritor de textura em buffer da origem que
+  muda de número quando o número antigo, na base, é de registro único), mas é decisão de alcance e não a tomei. `texture_pass.cpp`, `JoinTextureInfo`.
+- **Leitura de cbuf fora do tamanho ligado (verificado por leitura; preexistente no S13c, não é do delta).** `single_record` lê `cbufs[bank].address + offset`
+  sem olhar o tamanho do buffer (`vk_graphics_pipeline.cpp`, `read_handle_word`); o shader, fora do tamanho, recebe o que o acesso robusto do host der (e zero
+  acima de 0xFFFF elementos com `has_broken_robust`, só para offset calculado). É diferença entre o índice do programa e o do shader fora do alinhamento, que o B1
+  não pedia.
+
+**"Pare se" (conferido).** O alinhamento do offset calculado é o do backend nos dois perfis (acima). **A recusa da junção contra o dump: não dá para decidir pelo
+dump.** A sonda mostra **25 programas de vértice com uso de tabela, os 25 com uso de registro único**, mas o dump nomeia cada programa pelo próprio hash e não
+diz quais vértices são juntados (A com B), nem se o jogo usa vértice A. Esses 25 são o teto do que a recusa alcançaria; quantos ela pega de fato só o log do
+Windows diz (a linha `program refused: joining two vertex programs`). Não parei por isso; se a linha aparecer, vale a condição de S13.33.
+
+**Medido (eu, uma rodada cada, sobre `1958bed`).**
+- `ir_suite.sh`: `[buffer-texture-index]` 15 casos / 49.889 asserções; `[buffer-texture-record]` 11 / 174; `[buffer-texture-forms]` 28 / 50.483;
+  `[buffer-texture-view]` 1 / 493; as quatro etiquetas juntas 41 / 51.157; com os vizinhos de S13.29 **46 casos / 51.703**. Seis casos novos: dois do B1
+  (os bytes `00 01 ... 1f` nos dois sentidos, e o uso desalinhado que fica tabela no `TexturePass`), um do B2, um do B3 (com o `descriptor_index` da instrução
+  consumidora), um do B4 e um do D6 (contra `CompactViewLookups`, `ExpandViewLookups` e `PushCompactTextureBlock` reais); o do D7 ampliou um caso existente.
+- Mutações, por asserção, controle 0: `index_program_mutants.py` **34 de 34** (eram 17; controle 0 de 15); `buffer_texture_mutants.py` **53 de 53** (eram 50; controle 0 de 28);
+  `texture_pass_mutants.py` **19 de 19** (eram 16; controle 0 de 15); `buffer_texture_record_mutants.py` **39 de 39** (eram 25; controle 0 de 11);
+  `buffer_texture_view_mutants.py` 9 de 9 (sem mudança; controle 0 de 1). Novas: 3 do alinhamento no construtor e 2 no interpretador (B1), 15 da definição por
+  valor (B2), 3 da recusa da junção (B3), 8 das linhas limitadas (B4), 1 do D7 e 5 do D6. Uma mutação do B2 sobreviveu na primeira rodada por ser
+  equivalente (o teste `!defined` do deslocamento era redundante): tirei o código redundante e a mutação passou a ser outra.
+- **Sonda do dump** (868 programas, 152 com uso de tabela, 1.114 usos): **614 registro único, 500 tabela; programas 98 inteiros, 13 em parte, 41 nenhum**, como em
+  S13.29: nenhum uso do Ocarina mudou de lado com o B1. Os 614 programas de índice continuam com 12 nós; os 500 continuam `ConvertF32S32 + GetAttribute +
+  GetCbufF32`. Descritores por programa, agora pela identidade completa: 1 em 61, 2 em 28, 3 em 53, 4 em 10 (o maior é 4; era 3 pelo agrupamento parcial).
+- `msvc-check` sobre `9983ab7`: 6 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados; `--all-lines` em `vk_graphics_pipeline.cpp`,
+  `buffer_texture_record.h` e `index_program.h`: 3 verificados, 0 achados. Precisou de `libx11-dev` e dos pacotes do ffmpeg (`AGENTS.md` 6); sem eles o
+  pipeline dá "falha da ferramenta". A primeira forma do D6 (argumento padrão no lambda `add_compact_block`) derrubava o clang 18 na instanciação de
+  `ConfigureImpl`; troquei por argumento explícito antes do commit.
+
+**Não compilou na nuvem:** `vk_graphics_pipeline.cpp` (só a sintaxe pelo `msvc-check`). O que o harness não alcança: a fiação do lambda (a linha do cbuf desligado
+e o `unbound_bank`; a escolha `NullRecordBlock`/`RecordBlock`; o `continue` do laço que refaz as consultas; o sampler não resolvido para o bloco nulo).
+`tests.exe` compila os casos novos pela primeira vez no MSVC.
+
+**Só o Windows confirma.** Build e `tests.exe` (`[buffer-texture-index]`, `[buffer-texture-record]`). Ocarina andando ~30 s, perfil `base`, contra S13.32: a linha
+`Single records (S13c)` com os casos de erro em zero; **nenhuma** linha `program refused: joining two vertex programs` (se houver, contar: é a condição de parada de
+S13.33) e nenhuma `is not bound and reads zero`; as recusas por motivo iguais às de S13.32 (um uso que deixasse de ser registro único por desalinhamento viraria
+recusa pelo teto); a imagem igual, olhando o que tem registro excluído (o sampler nulo); FPS e trás por draw não piores que os 14,6 a 15,2 FPS.
+**Custo esperado (hipótese, falta a medida no Ocarina, que é o jogo que passa pelo caminho):** por descritor de registro único e por draw, um `bool` por valor da pilha no
+programa, dois testes das linhas limitadas, e, no caso nulo, duas consultas a menos (TIC 0 e TSC 0).
+**Parei por:** fim da entrega.

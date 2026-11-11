@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `9264b4a`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do relato S13.34 (último código: `1958bed`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. S13c entregue (`1381605..9264b4a`, relato `native-shader-gaps.md` S13.29); espera a revisão do diff e a rodada do Windows. Antes disso: 7.5-D2 (três braços).
+- Próximo passo: nenhum item em curso. Delta do S13c entregue (`4c4180d..1958bed`, relato `native-shader-gaps.md` S13.34); espera o parecer do delta e a rodada do Windows.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,7 +17,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `92
 
 ## 3. Aguardando validação
 
-- S13c (`1381605..9264b4a`): build (`buffer_texture_record.h` entrou no CMake do `video_core`); Ocarina andando ~30 s: FPS, trás por draw, spans, `Payload overflow`, memória, imagem menos as sombras, linha `Single records (S13c)`; FE na praça (`native-shader-gaps.md` S13.29).
+- S13c, delta (`4c4180d..1958bed`): build e `tests.exe` (`[buffer-texture-index]`, `[buffer-texture-record]`); Ocarina andando ~30 s contra S13.32: linha `Single records (S13c)`, nenhuma linha `program refused: joining two vertex programs` nem `is not bound and reads zero`, recusas por motivo, imagem, FPS (`native-shader-gaps.md` S13.34).
 - 7.5-D2 passo 3 (`4c4180d..814d815`): build (a máscara em push constants e o redutor novo); Ocarina andando (reports por pacote, selos, `PrepareCounter`, quadro, imagem) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.49).
 - 7.5-D2 passo 2 (`2261a3f..3af9926` e correções `85b827e..d789fb1`): build (`renderer_vulkan/query_value_copy.h` entrou no CMake); Ocarina andando em três braços (antes, só o passo 1, os dois), com o contador de pacotes por região que cruza; `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE; FE na praça contra a âncora; imagem sem objeto sumindo ou piscando (`gpu-contract-inventory.md` 7.5.34 e 7.5.38).
 - 7.5-D2 passo 1 (`7a2499b..f976522`): build; Ocarina andando (drenos por segundo, `PrepareCounter`, FPS) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.33).
@@ -30,7 +30,8 @@ Atualizado: 2026-11-11 · `dev` no commit do relato S13.29 (último código: `92
 ## 4. Passagens em aberto
 
 - Para o revisor: 7.5-D2 passo 3, `4c4180d..814d815`, relato `gpu-contract-inventory.md` 7.5.49 · espera: revisão do diff contra 7.5.47 (conferir: `Totals::Complete` e a regra de span contíguo, `ResetTail` nos quatro casos, a máscara só no `Packet` e capturada por valor, a linha `Sample segments`; o que o MSVC ainda não compilou).
-- Para o revisor: S13c, `1381605..9264b4a`, relato `native-shader-gaps.md` S13.29 · espera: revisão do diff contra S13.28 (conferir as lacunas 1 a 3 do relato: o resultado de um índice sem valor definido, a raiz não ligada e a exclusão fora do registro; os blocos fora dos bancos; o que o pipeline não compilou na nuvem).
+- Para o revisor: S13c, delta de B1 a B4 e deixas D6 a D9, `4c4180d..1958bed`, relato `native-shader-gaps.md` S13.34 · espera: parecer do delta contra S13.33 (conferir as lacunas 1 a 3 do relato: a tabela do caso nulo que continua, o sampler nulo, o indefinido que só o `Select` descarta; a fiação do pipeline que a nuvem não alcança).
+- Para o planejador: dois achados fora do pedido em `native-shader-gaps.md` S13.34 (o espelho do B3 passa pela recusa; leitura de cbuf fora do tamanho ligado) e a linha do `ir_suite.sh` em `AGENTS.md` 6 · espera: decisão.
 - Para o revisor: 7.5-D2 passo 2, correções de 7.5-B7 a B10, `85b827e..d789fb1`, relato `gpu-contract-inventory.md` 7.5.38 · espera: revisão do delta contra 7.5.37, 7.5.40 e 7.5.42 (conferir: o invariante "cauda com report implica lugar livre" e a lista de caminhos de selo; a barreira por cópia em `query_value_copy.h` e que o `SyncValues` real a usa; a terceira mutação de B7, só pelas já existentes; o que o adaptador não compilou na nuvem).
 - Para o revisor: 7.5-D2 passo 1, `7a2499b..f976522`, relato `gpu-contract-inventory.md` 7.5.33 · espera: revisão do diff contra 7.5.29 (conferir a máscara só limpa em `Retire` e que o `gpu.cpp` do harness é o único tamanho fixo achado).
 - Para o revisor: alcance escrito provado do 7.9, `4727400..559a45b`, relato `gpu-contract-inventory.md` 7.9.31 · espera: revisão do diff
@@ -72,6 +73,7 @@ nenhum.
   preexistentes (`native-shader-gaps.md` S10.5); compare caso a caso contra a base. Aceitar um programa não prova a imagem.
 - Testes do Dynarmic na nuvem pedem CMake próprio, com xbyak e fmt 10 baixados à parte (`game-notes.md` C1.3).
 - Log emitido antes de `Log::Initialize` se perde (o `System` é construído antes, nos dois frontends).
+- `msvc-check` nos `vk_*` pede `libx11-dev` e os pacotes do ffmpeg (`AGENTS.md` 6); lambda com argumento padrão dentro de `ConfigureImpl` derruba o clang 18.
 - `command-list-harness` e `storage-cache-harness` pedem fmt 10 (o apt traz o 9): rode antes o `ir_suite.sh`, que baixa os
   cabeçalhos para `/tmp/native-ir/fmtinc`, e passe `CXX="g++ -isystem /tmp/native-ir/fmtinc"` ao primeiro.
 - O executor de mutações só aceita asserção: `FAIL()` e exceção num caso viram erro do executor (saída 2), não derrubada.
