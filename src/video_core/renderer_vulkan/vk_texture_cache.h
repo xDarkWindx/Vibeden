@@ -219,6 +219,7 @@ public:
         u32 layers;
         u64 bytes;         ///< Its memory requirement (statistics)
         u64 tick;          ///< The tick of the copy that last read it (item 6)
+        u32 unused_frames; ///< Frames spent in the free list (item 7)
     };
 
     void TranscodeAstcToBc(Image& image, const StagingBufferRef& map,
@@ -236,7 +237,11 @@ public:
     const Image* reserved_transcode_owner = nullptr;
     /// Temporaries whose copy the GPU may still be reading; they leave when their tick is free.
     std::vector<AstcTranscodeTemporary> retiring_transcodes;
+    /// Temporaries the GPU is done with, kept for the next upload of the same shape (item 7,
+    /// zortos 6d4c595): at most 256 MiB, each dropped after 60 frames unused.
+    std::vector<AstcTranscodeTemporary> free_transcodes;
     u64 astc_temporary_in_flight_bytes = 0;
+    u64 astc_temporary_free_bytes = 0;
     /// The report interval of the last reading of the allocator's statistics (statistics only).
     u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;

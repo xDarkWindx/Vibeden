@@ -1979,6 +1979,7 @@ TextureCacheRuntime::CreateAstcTranscodeTemporary(u32 width, u32 height, u32 lev
         .layers = layers,
         .bytes = bytes,
         .tick = 0,
+        .unused_frames = 0,
     };
     temporary.views.reserve(levels);
     for (u32 level = 0; level < levels; ++level) {
@@ -1993,6 +1994,7 @@ void TextureCacheRuntime::NoteAstcTemporaryBytes() const {
     namespace BackStats = VideoCommon::BackStats;
     if (BackStats::Enabled()) {
         BackStats::Max(BackStats::shared.astc_temporary_in_flight_peak, astc_temporary_in_flight_bytes);
+        BackStats::Max(BackStats::shared.astc_temporary_free_peak, astc_temporary_free_bytes);
     }
 }
 
@@ -2023,8 +2025,27 @@ bool TextureCacheRuntime::ReserveAstcTranscode(const Image& image) {
         }
         return false;
     }
-    std::optional<AstcTranscodeTemporary> temporary =
-        CreateAstcTranscodeTemporary(width, height, levels, layers);
+    // Item 7: a free temporary of the same shape first (zortos 6d4c595: creating one cost 263 us
+    // there). The GPU is done with it; the decode transitions it from UNDEFINED.
+    std::optional<AstcTranscodeTemporary> temporary;
+    const auto reusable = std::ranges::find_if(free_transcodes, [&](const AstcTranscodeTemporary& t) {
+        return t.width == width && t.height == height && t.levels == levels && t.layers == layers;
+    });
+    if (reusable != free_transcodes.end()) {
+        temporary = std::move(*reusable);
+        free_transcodes.erase(reusable);
+        astc_temporary_free_bytes -= temporary->bytes;
+        astc_temporary_in_flight_bytes += temporary->bytes;
+        temporary->unused_frames = 0;
+    } else {
+        temporary = CreateAstcTranscodeTemporary(width, height, levels, layers);
+        if (!temporary && !free_transcodes.empty()) {
+            // Item 5: the free ones go back to the driver and the creation is tried once more.
+            free_transcodes.clear();
+            astc_temporary_free_bytes = 0;
+            temporary = CreateAstcTranscodeTemporary(width, height, levels, layers);
+        }
+    }
     if (!temporary) {
         // Item 5: always counted and logged (limited), with the statistics off too.
         const u64 failures = VideoCommon::BackStats::shared.astc_transcode_allocation_failures.fetch_add(
@@ -2145,13 +2166,28 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
 
 void TextureCacheRuntime::TickFrame() {
     static constexpr u32 MAX_UNUSED_SCRATCH_FRAMES = 60;
-    // Inventory 7.11.12, item 6: transcode temporaries whose copy the GPU has finished. Their views
-    // go with them; the buffer and descriptors are recycled by their own owners.
-    std::erase_if(retiring_transcodes, [this](const AstcTranscodeTemporary& temporary) {
+    // Inventory 7.11.12, items 6 and 7: free transcode temporaries unused for 60 frames are
+    // destroyed; then those whose copy the GPU has finished join the free list while it stays
+    // within 256 MiB (zortos 6d4c595's numbers, a starting point to measure), and are destroyed
+    // otherwise. Their views go with them; the buffer and descriptors are recycled by their owners.
+    static constexpr u64 MAX_FREE_TRANSCODE_BYTES = 256ULL << 20;
+    std::erase_if(free_transcodes, [this](AstcTranscodeTemporary& temporary) {
+        if (++temporary.unused_frames <= MAX_UNUSED_SCRATCH_FRAMES) {
+            return false;
+        }
+        astc_temporary_free_bytes -= temporary.bytes;
+        return true;
+    });
+    std::erase_if(retiring_transcodes, [this](AstcTranscodeTemporary& temporary) {
         if (!scheduler.IsFree(temporary.tick)) {
             return false;
         }
         astc_temporary_in_flight_bytes -= temporary.bytes;
+        if (astc_temporary_free_bytes + temporary.bytes <= MAX_FREE_TRANSCODE_BYTES) {
+            astc_temporary_free_bytes += temporary.bytes;
+            temporary.unused_frames = 0;
+            free_transcodes.push_back(std::move(temporary));
+        }
         return true;
     });
     NoteAstcTemporaryBytes();
