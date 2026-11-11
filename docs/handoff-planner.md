@@ -7,7 +7,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 - Em curso: Ocarina a ~15 FPS com o S13c (`native-shader-gaps.md` S13.32). Duas frentes: (1) delta de S13c-B1 a B4, com o
   codador (S13.33); (2) custo de oclusão: o jogo zera o contador depois de cada report e cada `Reset` sela um pacote
   (`gpu-contract-inventory.md` 7.5.45; passo 3 fechado em 7.5.47), com o codador · volta: relato e parecer.
-- Próximo passo: conferir os relatos do codador (S13c e passo 3) e montar a rodada do Windows · quem: planejador.
+- Próximo passo: depois do complemento do S13c e dos dois pareceres de diff, montar a rodada do Windows (Ocarina andando; FE em A/B do passo 3) · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -55,8 +55,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: delta de S13c-B1 a B4 (`native-shader-gaps.md` S13.33) · espera: relato. M8, sem pressa. Passo 3 de 7.5-D2 (`gpu-contract-inventory.md` 7.5.47, desenho fechado) · espera: relato.
-- Para o revisor: nada agora; os próximos são os diffs do delta do S13c e do passo 3.
+- Para o codador: complemento do delta do S13c (`native-shader-gaps.md` S13.35: espelho do B3 e cbuf além do tamanho) · espera: relato. M8, sem pressa.
+- Para o revisor: diff do passo 3 de 7.5-D2 (`gpu-contract-inventory.md` 7.5.49) · espera: parecer. Depois do complemento: delta do S13c (S13.34 e S13.35).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

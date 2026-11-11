@@ -2408,3 +2408,33 @@ recusa pelo teto); a imagem igual, olhando o que tem registro excluído (o sampl
 **Custo esperado (hipótese, falta a medida no Ocarina, que é o jogo que passa pelo caminho):** por descritor de registro único e por draw, um `bool` por valor da pilha no
 programa, dois testes das linhas limitadas, e, no caso nulo, duas consultas a menos (TIC 0 e TSC 0).
 **Parei por:** fim da entrega.
+
+### S13.35 Decisões sobre o relato S13.34 e complemento do delta (planejador, 2026-11-11; sobre `df0b80f`)
+
+Conferido por leitura: `JoinTextureInfo` (`texture_pass.cpp`) recusa só quando o descritor **de registro único da origem**
+muda de número, como S13.33 pedia. O relato aponta, com sonda, que isso não cobre o caso espelhado. Decisões:
+
+- **Espelho do S13c-B3: entra no delta, como recusa (complemento pedido ao codador, um commit).** A regra passa a ser:
+  a junção é recusada quando um descritor de textura em buffer da origem (registro único **ou** tabela) muda de número e
+  **ele ou o descritor que fica no número antigo dele, na lista juntada, é de registro único**. Motivo: as instruções do
+  vértice B guardam o número antigo; se ali fica um descritor de um elemento, um índice que varia no draw passa a
+  indexá-lo. É a mesma diferença de valor do B3, exposta pelo mesmo diff, e por isso é [B] da peça e não item à parte.
+  Mesma linha `program refused: joining two vertex programs` e mesma exceção. Teste: A com índice uniforme e B com
+  índice variável na mesma raiz lança; os dois com tabela (sem registro único) continuam passando; mutação que tire a
+  metade nova da condição. Tabela contra tabela que muda de número continua sendo a lacuna preexistente de S13.29,
+  item 7 (`handoff-planner.md` 5), fora deste delta.
+- **Condição de parada do B3 pelo dump: aceito que o dump não responde.** Passa para a rodada do Windows: contagem de
+  `program refused: joining two vertex programs` no Ocarina. Diferente de zero torna o remapeamento obrigatório antes
+  de o S13c ser dado por validado.
+- **Leitura de cbuf do índice além do tamanho ligado: entra no mesmo complemento, outro commit.** `read_handle_word`
+  (`vk_graphics_pipeline.cpp`, lambda `single_record`) lê a palavra sem olhar o tamanho do buffer ligado, e o shader
+  receberia o que o acesso robusto do host dá. Palavra fora do tamanho ligado lê **zero**, com a mesma linha limitada e
+  o mesmo contador do cbuf desligado (S13c-B4), dizendo "past the bound size". Grau do efeito: deduzido, sem ocorrência
+  (a linha do S13c em S13.32 tem tudo em zero); entra porque é o mesmo lambda e uma comparação.
+- **Lacunas locais 1 a 7 do relato: aceitas.** D6 com a tabela de forma (o que importava eram as consultas à TIC e à TSC
+  0); sampler nulo do cache no caso nulo, **hipótese** a conferir na imagem do Windows; operações que não curam
+  indefinido (conservador); o resto como relatado. O revisor confere as três primeiras, como o codador pediu.
+- **`AGENTS.md` 6:** a linha do `ir_suite.sh` passa a dizer o que o stub define (acertado neste commit).
+- **Para a revisão do diff (delta de S13c-B1 a B4):** começa depois do complemento; alcance `4c4180d..` o commit do
+  complemento, só os arquivos do S13c (os commits do passo 3 de 7.5-D2 estão intercalados e têm revisão própria).
+
