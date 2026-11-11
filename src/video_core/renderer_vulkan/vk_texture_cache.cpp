@@ -949,6 +949,16 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
     : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
       staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
       render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
+    if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu &&
+        Settings::values.astc_recompression.GetValue() != Settings::AstcRecompression::Uncompressed &&
+        !device.IsOptimalAstcSupported()) {
+        // WillUseAcceleratedAstcDecode() only takes the GPU path without recompression, so with it the setting
+        // asks for the GPU and gets the CPU (docs/gpu-contract-inventory.md 7.10.24, 7.11). Said once, at the start.
+        LOG_WARNING(Render_Vulkan,
+                    "ASTC textures will be decoded on the CPU: accelerate_astc asks for the GPU, but "
+                    "astc_recompression is not Uncompressed and the GPU path only decodes to uncompressed "
+                    "RGBA8. Expect slow texture uploads; Uncompressed uses more memory");
+    }
     if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
         astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                   compute_pass_descriptor_queue, memory_allocator);
