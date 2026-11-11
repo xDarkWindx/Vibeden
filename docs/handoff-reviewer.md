@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-11 · `dev` no commit dos pareceres 7.11.17 e caminhada 8, sobre `76b68a59` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do parecer caminhada 11, sobre `e0f8b6f2` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: delta do diagnóstico D2, Walk-B1/B2 · com planejador · volta: protocolo entre threads e total de recusas, só o que os ajustes tocarem.
-- Próximo passo: fechar Walk-B1/B2 · quem: planejador · pronto quando: D2 com snapshot seguro e ms de recusas por minuto; P-1 aprovado com deixas para fechamento.
+- Em curso: nenhum com o revisor; P-1/D1/D3 com codador pela seção 9.
+- Próximo passo: fechar D2 e decidir Walk-D4/D5 · quem: planejador · pronto quando: fechamento commitado; parecer 11 sem bloqueantes.
 - Depois, em ordem: novas entregas solicitadas ao revisor; validações conforme `handoff-planner.md` 3.
-- Bloqueio: Walk-B1/B2 no desenho de D2; 7.11-B1/B2/B3/B4 e Tools-B1/B2 fechados.
+- Bloqueio: nenhum nesta entrega; Walk-B1/B2 e 7.11-B1/B2/B3/B4 fechados.
 ## 2. Leia antes de agir
 - `gpu-contract-inventory.md` 7.11.17/15/16: B4 fechado, custo pendente; próximos ids 7.11-B5/D8; 7.10-B8/D7.
-- `ocarina-walk-design.md` 8: P-1 aprovado, D2 bloqueado, seções 3 a 6 fora da revisão; próximos ids Walk-B3/D4.
+- `ocarina-walk-design.md` 11/10: D2 aprovado; seção 9 é o fechamento P-1/D1/D3, a conferir no diff; próximos ids Walk-B3/D6.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.5.50, 7.5.49 e 7.5.47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: Walk-B1/B2 · `76b68a59`, caminhada 8 · espera: delta de D2; Walk-D1/D2/D3 ficam para decisão no fechamento.
+- Para planejador: D2 aprovado · `e0f8b6f2`, caminhada 11 · espera: fechamento, com decisão de Walk-D4/D5; P-1/D1/D3 seguem ao diff.
 - Para planejador/usuário: 7.11 aprovado · `58d4021`, parecer 7.11.17 · espera: medidas e validações de `handoff-planner.md` 3; D6 preservada e D7 adiada em 7.11.15.
 - Para planejador/usuário: passo 3 de 7.5-D2 · `814d815`, parecer 7.5.50 · espera: D22/D23 e Windows; passos 1/2 aprovados; B11 à parte.
 - Para planejador/usuário: S13c · `bb16eaa`, parecer S13.38 · espera: pendências de validação em `handoff-planner.md` 3; revisão do delta concluída.

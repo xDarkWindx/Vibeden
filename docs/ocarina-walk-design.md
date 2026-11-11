@@ -8,7 +8,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em implementação`; desenho fechado em 9.1 (parecer na seção 8) | codador | 9.1 |
 | D1, D3 | diagnósticos que decidem P-2 e P-4 | `em implementação`; desenho fechado em 9.2 e 9.3 | codador | 9.2, 9.3 |
-| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B1 e Walk-B2 (parecer 8); delta escrito na seção 10, espera o revisor | revisor | 10 |
+| D2 | diagnóstico que decide P-3 | `aprovado`; Walk-B1/B2 fechados em 11; falta fechamento do planejador | planejador | 10, 11 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
@@ -513,3 +513,42 @@ Os dois bloqueantes são aceitos. Esta seção substitui o parágrafo "D2" da se
 - **Classe:** contrato (dono e passagem entre threads), mesmo sendo diagnóstico desligado por padrão.
 - **Pergunta ao revisor:** o mutex do hub por evento é aceitável como custo com as estatísticas ligadas, ou o parecer
   pede fila de produtor único?
+
+## 11. Parecer do delta de Walk-B1/B2 sobre `e0f8b6f2` (revisor, 2026-11-11)
+
+**Veredito: aprovado. Walk-B1 e Walk-B2 fechados; [B] abertos: nenhum.** Alcance só de D2, seção 10.
+O fechamento de P-1/D1/D3 na seção 9 não é reaberto e será conferido contra o diff da entrega.
+
+**Walk-B1:** acumulação, fechamento e leitura passam a pertencer ao hub por sessão, sob seu mutex. O pacote do
+pior intervalo é copiado por valor e o relatório recebe snapshot, sem ler caches de outra thread. A classificação
+pelo término do evento e o significado de intervalo entre presents, em vez de frame emulado, eliminam a associação
+causal indevida. O relógio da fronteira continua o de `Hub::Push`, lido dentro do mutex (`frame_stats.h`, C1/C2).
+Os testes propostos cobrem atravessamento de present, concorrência e sessão nova; são requisitos da implementação,
+não testes já executados deste mecanismo.
+
+**Walk-B2:** os totais de duração e contagem por desfecho permanecem independentes do pacote do pior intervalo.
+Com a duração observada, a soma das recusas nos períodos do trecho permite calcular
+`60 * milissegundos_recusados / segundos_observados`, inclusive quando a tentativa não está no pior intervalo.
+Conservação entre períodos e o caso fora do pior intervalo, com as mutações descritas, cobrem o requisito ausente.
+
+**Resposta à pergunta:** o mutex por evento é aceitável neste desenho. São chamadas no fim de construções/envios,
+com diagnóstico ligado, e o hub já serializa o fechamento. Não se pede fila SPSC: ela acrescentaria protocolo sem
+medida que o justifique e pressuporia produtor único. A aprovação não afirma custo nulo: medir a interferência no
+FE/Ocarina junto do lote. Preservar C5: copiar o pacote sob o mutex e formatar/logar fora; não incluir espera de GPU,
+consulta a cache ou trabalho de tradução na região crítica.
+
+**Deixas para o fechamento (não voltam como rodada própria).**
+- **[D] Walk-D4 — período de relatório e intervalo de present são recortes diferentes.** Se a leitura ocorrer no
+  meio de um intervalo, seus totais podem incluir eventos do aberto, enquanto o pacote do pior só inclui intervalos
+  fechados. Declarar essa diferença e carimbar início/fim/duração do período. Para tirar a carga, somar apenas períodos
+  inteiramente dentro da janela ou declarar a resolução do recorte; não ratear trabalho sem evidência. No empate entre
+  `NoteWork` e present, a ordem do mesmo mutex define o intervalo de publicação, não um horário externo à seção crítica.
+- **[D] Walk-D5 — fechar a cauda e respeitar o ciclo de vida existente.** `Hub::End` já devolve a janela parcial e
+  rejeita chamadas tardias (C3/C4); o D2 deve devolver também os totais ainda não lidos e identificar o aberto parcial,
+  sem contá-lo como present completo. Incluir leitura duas vezes (sem duplicar total), fim sem próximo present e
+  `NoteWork` depois de `End`. Sessão nova zera o estado, como proposto; não reabrir o mesmo hub fechado, que hoje é
+  terminal e pertence à GPU daquela partida. Essas precisões cabem no protocolo do hub já escolhido.
+
+**Rodou:** só leitura do delta contra `Hub::Begin/Push/End`, `Recorder::OnPresent/End` e C1 a C5; conferência do
+parecer 8 e do registro do planejador; `git diff --check`. **Não rodou:** build, harness, TSan, mutações, jogo ou A/B:
+é desenho, sem implementação de D2. Nenhuma validação relatada foi repetida. **Fora do delta:** nada.
