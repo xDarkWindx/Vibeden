@@ -350,6 +350,10 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
     if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
         draw_manager.DrawDeferred(*this);
     }
+    if (VideoCommon::BackStats::Enabled()) [[unlikely]] {
+        // D3 (docs/ocarina-walk-design.md 9.3): the write as applied, after the shadow RAM, once.
+        VideoCommon::BackStats::NoteRegisterWrite(method, regs.reg_array[method] == argument);
+    }
     regs.reg_array[method] = argument;
     for (auto const& table : dirty.tables)
         dirty.flags[table[method]] = true;
@@ -450,8 +454,11 @@ void Maxwell3D::CallMacroMethod(Core::System& system, u32 method, const std::vec
     const u32 entry =
         ((method - MacroRegistersStart) >> 1) % static_cast<u32>(GetNativeMacroPositions().size());
 
-    // Execute the current macro.
-    GetNativeMacroEngine().Execute(system, *this, GetNativeMacroPositions()[entry], parameters);
+    // Execute the current macro. Its writes are a macro's for the statistics (D3).
+    {
+        const VideoCommon::BackStats::MacroWriteScope macro_writes;
+        GetNativeMacroEngine().Execute(system, *this, GetNativeMacroPositions()[entry], parameters);
+    }
     draw_manager.DrawDeferred(*this);
 }
 

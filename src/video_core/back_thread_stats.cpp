@@ -397,6 +397,29 @@ void Report() {
                  join_top(shared.join_top_address), join_top(shared.join_top_created),
                  join_top(shared.join_top_distinct), join_top(shared.join_top_min_side),
                  join_top(shared.join_top_max_side), join_top(shared.join_top_non_square));
+
+        // D3 (docs/ocarina-walk-design.md 9.3): 3D register writes as applied, and those that repeat the value. The
+        // table is the draw thread's, and this report runs on it. Interference: a compare and a counter per applied
+        // write with the statistics on.
+        const auto most = register_write_repeats.MostRepeated();
+        std::string most_text;
+        for (const auto& entry : most) {
+            if (entry.repeats == 0) {
+                break;
+            }
+            most_text += fmt::format("{}{:#x}: {:.0f}", most_text.empty() ? "" : ", ", entry.method,
+                                     per_s(entry.repeats));
+        }
+        const u64 outside = register_write_repeats.Outside();
+        register_write_repeats.Reset();
+        LOG_INFO(Render_Vulkan,
+                 "Register writes applied to the 3D engine (D3): direct {:.0f}/s, of which repeating the register's "
+                 "value {:.0f}/s; from macros {:.0f}/s, of which repeating {:.0f}/s. Methods repeated most, per s: "
+                 "{}{}. A repeat is not proof that the write has no effect",
+                 per_s(Take(shared.register_writes_applied[0])), per_s(Take(shared.register_writes_repeated[0])),
+                 per_s(Take(shared.register_writes_applied[1])), per_s(Take(shared.register_writes_repeated[1])),
+                 most_text.empty() ? "none" : most_text,
+                 outside != 0 ? fmt::format(" (and {} outside the table)", outside) : std::string{});
     }
 
     {

@@ -136,6 +136,7 @@ add_library(video_core STATIC
     query_cache/types.h
     query_cache.h
     rasterizer_interface.h
+    register_write_stats.h
     renderer_base.cpp
     renderer_base.h
 

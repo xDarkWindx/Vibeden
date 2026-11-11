@@ -22,6 +22,7 @@
 
 #include "common/common_types.h"
 #include "video_core/held_shape.h"
+#include "video_core/register_write_stats.h"
 #include "video_core/work_outcomes.h"
 
 // Where the thread that prepares draws (the GPU back thread with the split, the GPU thread
@@ -340,6 +341,10 @@ struct Shared {
     /// Written field by field under the texture cache lock, read by the report without it (statistics only).
     std::atomic<u64> join_top_interval{}, join_top_address{}, join_top_created{}, join_top_distinct{};
     std::atomic<u64> join_top_min_side{}, join_top_max_side{}, join_top_non_square{};
+    /// D3 (docs/ocarina-walk-design.md 9.3), statistics only: register writes the 3D engine applied
+    /// (Maxwell3D::ProcessDirtyRegisters), by origin ([0] direct from the command stream, [1] a macro), and those that
+    /// repeat the value the register already held.
+    std::array<std::atomic<u64>, 2> register_writes_applied{}, register_writes_repeated{};
     /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
     /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
     /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,
@@ -469,9 +474,46 @@ inline void NoteRelease(u64 gpu_address, ReleaseSource source) {
 inline thread_local bool is_draw_thread{};
 /// Whether this thread holds the cache locks for a draw.
 inline thread_local bool in_draw_lock{};
+/// D3: the thread applying 3D register writes is applying a macro's (statistics only; set by MacroWriteScope).
+inline thread_local bool applying_macro_write{};
+/// D3: the repeats per method of the interval. Written by the thread that applies the writes, read and reset by the
+/// report, which runs on the same thread (the draw thread). The front of the split applies writes too, but only while
+/// the back is drained (Maxwell3D::Front), which orders those writes before the back's next ones.
+inline RegisterWrites::Table register_write_repeats;
+
+/// Marks the writes applied in its scope as a macro's, with the statistics on.
+class MacroWriteScope {
+public:
+    MacroWriteScope() : active{Enabled() && !applying_macro_write} {
+        if (active) {
+            applying_macro_write = true;
+        }
+    }
+    ~MacroWriteScope() {
+        if (active) {
+            applying_macro_write = false;
+        }
+    }
+    MacroWriteScope(const MacroWriteScope&) = delete;
+    MacroWriteScope& operator=(const MacroWriteScope&) = delete;
+
+private:
+    bool active;
+};
+
 
 inline void Add(std::atomic<u64>& counter, u64 value) {
     counter.fetch_add(value, std::memory_order_relaxed);
+}
+
+/// D3: one register write applied to the 3D engine, `repeat` when the register already held the value.
+inline void NoteRegisterWrite(u32 method, bool repeat) {
+    const size_t origin = applying_macro_write ? 1 : 0;
+    Add(shared.register_writes_applied[origin], 1);
+    if (repeat) {
+        Add(shared.register_writes_repeated[origin], 1);
+        register_write_repeats.NoteRepeat(method);
+    }
 }
 
 enum class CopyPath { UploadCmdbuf, InOrderUpload, InOrderOther };

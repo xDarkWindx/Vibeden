@@ -351,6 +351,7 @@ size_t GpuSplit::Execute(const u64* entry) {
         if ((head & Direct) != 0) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
             ConsumeSinkTimed(engine, *system);
+            const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
             engine->CallMethod(*system, method, argument, true);
         } else if (!engine->execution_mask[method]) {
             engine->method_sink.emplace_back(method, argument);
