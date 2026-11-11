@@ -92,3 +92,4 @@ Other useful resources in general, take a quick read if you need.
 - **[SwitchBrew](https://switchbrew.org/wiki/Main_Page)**
 - **[IPS file format](https://zerosoft.zophar.net/ips.php)**
 - **[IPSwitch file format](https://github.com/3096/ipswitch)**
+- `config/README.md`: configurações do usuário arquivadas (saneadas) e o que está fora do padrão nelas.
