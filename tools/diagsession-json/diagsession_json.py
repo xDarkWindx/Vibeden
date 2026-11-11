@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Visual Studio .diagsession (CPU Usage tool) -> compact JSON for performance diagnosis.
+
+Pure Python 3, no dependencies. Reads the kernel ETL inside the package directly (sampled
+profile, StackWalk, Image, Process, Thread, DbgID) and keeps only what a reader needs to
+find where the CPU time of one process goes: threads, modules, hot functions with callers
+and callees, pruned call trees and the seconds whose load deviates from the steady level.
+
+Function names need the PDBs, which only exist on the machine that built the executable:
+on Windows the script resolves them through dbghelp.dll, and only when the PDB carries the
+GUID the trace recorded. Anywhere else, or with --no-symbols, frames stay module+0xRVA.
+See README.md for what is dropped and what the numbers mean.
+"""
+import argparse, bisect, collections, json, os, struct, sys, uuid, zipfile
+
+DBGID_GUID = uuid.UUID('b3e675d7-2554-4f18-830b-2762732560de')
+KERNEL_MIN = 0xFFFF800000000000
+
+def wstr(d, off, end):
+    e = off
+    while e + 1 < end and (d[e] or d[e+1]): e += 2
+    return d[off:e].decode('utf-16-le', 'replace'), e + 2
+def astr(d, off, end):
+    e = d.find(b'\0', off, end)
+    if e < 0: e = end
+    return d[off:e].decode('latin-1'), e + 1
+
+class Trace:
+    def __init__(s):
+        s.perf_freq = 10_000_000; s.ncpu = 0; s.interval_100ns = None
+        s.procs = {}          # pid -> {name, cmd}
+        s.threads = {}        # tid -> {pid, name, start}
+        s.images = collections.defaultdict(dict)   # pid -> base -> (size, path)
+        s.pdbs = {}           # (pid, base) -> (guid, age, pdb)
+        s.samples = []        # (ts, tid, ip, cpu)
+        s.stacks = collections.defaultdict(list)   # (ts, tid) -> [addr...], leaf first
+        s.counts = collections.Counter(); s.unknown = collections.Counter()
+        s.t0 = None; s.t1 = None
+
+    def parse(s, d):
+        BS = struct.unpack_from('<I', d, 0)[0]
+        if BS < 0x1000 or BS & (BS-1): raise SystemExit('not an ETL file (buffer size %#x)' % BS)
+        if len(d) % BS: s.counts['trailing_bytes'] += len(d) % BS
+        for b in range(len(d)//BS):
+            base = b*BS
+            end = struct.unpack_from('<I', d, base+0x30)[0]
+            cpu = d[base+0x28]
+            off = 0x48
+            while off + 8 <= end:
+                p = base + off
+                ht = d[p+2]
+                if ht in (16, 17):      # PERFINFO: marker, size, hook, ts
+                    size, hook = struct.unpack_from('<HH', d, p+4)
+                    ts = struct.unpack_from('<q', d, p+8)[0]
+                    s.event(hook, ts, d, p+16, p+size, cpu, None)
+                elif ht in (1, 2):      # SYSTEM: + tid, pid, ts, ktime, utime
+                    size, hook = struct.unpack_from('<HH', d, p+4)
+                    ts = struct.unpack_from('<q', d, p+16)[0]
+                    s.event(hook, ts, d, p+32, p+size, cpu, None)
+                elif ht in (3, 4):      # COMPACT
+                    size, hook = struct.unpack_from('<HH', d, p+4)
+                    ts = struct.unpack_from('<q', d, p+16)[0]
+                    s.event(hook, ts, d, p+24, p+size, cpu, None)
+                elif ht == 20:          # FULL_HEADER64 (classic, with class GUID)
+                    size = struct.unpack_from('<H', d, p)[0]
+                    typ = d[p+4]
+                    g = uuid.UUID(bytes_le=d[p+24:p+40])
+                    if g == DBGID_GUID and typ in (36, 37):     # RSDS, on load and on rundown
+                        s.dbgid(d, p+48, p+size)
+                    s.counts['classic'] += 1
+                elif ht in (18, 19, 10):
+                    size = struct.unpack_from('<H', d, p)[0]
+                    s.counts['manifest'] += 1
+                else:
+                    s.counts['bad_buffer'] += 1; break
+                if size < 8: s.counts['bad_buffer'] += 1; break
+                off += (size + 7) & ~7
+
+    def event(s, hook, ts, d, o, end, cpu, _):
+        grp, typ = hook >> 8, hook & 0xff
+        if hook == 0x0f2e:
+            ip, tid = struct.unpack_from('<QI', d, o)
+            s.samples.append((ts, tid, ip, cpu))
+            if s.t0 is None or ts < s.t0: s.t0 = ts
+            if s.t1 is None or ts > s.t1: s.t1 = ts
+        elif hook == 0x1820:
+            ets, pid, tid = struct.unpack_from('<QII', d, o)
+            n = (end - o - 16)//8
+            s.stacks[(ets, tid)].extend(struct.unpack_from('<%dQ' % n, d, o+16))
+        elif grp == 0x14 and typ in (2, 3, 4, 10):
+            base, size, pid = struct.unpack_from('<QQI', d, o)
+            name, _ = wstr(d, o+56, end)
+            s.images[pid][base] = (size, name)
+        elif grp == 0x03 and typ in (1, 2, 3, 4):
+            pid = struct.unpack_from('<I', d, o+8)[0]
+            q = o + 36                       # TOKEN_USER (2 ptrs) + SID
+            q += 16
+            q += 8 + 4*d[q+1]
+            try:
+                name, q = astr(d, q, end); cmd, q = wstr(d, q, end)
+            except Exception: name, cmd = '?', ''
+            s.procs[pid] = {'name': name, 'cmd': cmd}
+        elif grp == 0x05 and typ in (1, 2, 3, 4):
+            pid, tid = struct.unpack_from('<II', d, o)
+            start = struct.unpack_from('<Q', d, o+48)[0] if end - o >= 56 else 0
+            name = wstr(d, o+72, end)[0] if end - o > 74 else ''
+            t = s.threads.setdefault(tid, {'pid': pid, 'name': '', 'start': start})
+            t['pid'] = pid
+            if name: t['name'] = name
+            if start: t['start'] = start
+        elif hook == 0x0000:
+            s.ncpu = struct.unpack_from('<I', d, o+12)[0]
+            s.perf_freq = struct.unpack_from('<q', d, o+256)[0] or s.perf_freq
+        elif hook in (0x0f49, 0x0f4a):
+            s.interval_100ns = struct.unpack_from('<I', d, o+4)[0]
+        else:
+            s.unknown[hook] += 1
+
+    def dbgid(s, d, o, end):
+        base, pid = struct.unpack_from('<QI', d, o)
+        g = uuid.UUID(bytes_le=d[o+12:o+28]); age = struct.unpack_from('<I', d, o+28)[0]
+        s.pdbs[(pid, base)] = (str(g), age, astr(d, o+32, end)[0])
+
+NO_MODULE = '[no-module]'      # code outside every loaded image: the JIT
+KERNEL_UNKNOWN = '[kernel?]'
+
+def frame_module(f):
+    """Module part of a frame name, for both 'mod+0xRVA' and 'mod!Function'."""
+    i = f.find('!')
+    return f[:i] if i >= 0 else f.split('+0x')[0]
+
+class Resolver:
+    """address -> frame name for one process (plus kernel images, pid 0).
+
+    symbolize(pid, base, rva) returns a function name or None; None keeps module+0xRVA.
+    """
+    def __init__(s, tr, pid, symbolize=None):
+        s.tabs = []; s.symbolize = symbolize; s.pid = pid
+        for p in (pid, 0):
+            items = sorted(tr.images.get(p, {}).items())
+            s.tabs.append((p, [b for b, _ in items], items))
+        s.cache = {}
+    def mod(s, a):
+        pid, bases, items = s.tabs[1] if a >= KERNEL_MIN else s.tabs[0]
+        i = bisect.bisect_right(bases, a) - 1
+        if i >= 0:
+            b, (sz, path) = items[i]
+            if a < b + sz: return pid, b, path, a - b
+        return None, None, None, a
+    def frame(s, a, grain):
+        r = s.cache.get(a)
+        if r is None:
+            pid, base, path, rva = s.mod(a)
+            if path is None:
+                r = KERNEL_UNKNOWN if a >= KERNEL_MIN else NO_MODULE
+            else:
+                m = path.rsplit('\\', 1)[-1]
+                name = s.symbolize(pid, base, rva) if s.symbolize else None
+                r = '%s!%s' % (m, name) if name else '%s+0x%x' % (m, rva & ~(grain-1))
+            s.cache[a] = r
+        return r
+
+def load_summary(tr, timeline, ttl, nsec, ms, tol):
+    """Steady level plus only the seconds that deviate from it; the full series is dropped."""
+    series = [timeline.get(i, 0) for i in range(nsec)]
+    full = series[:-1] if nsec > 1 else series          # last bucket is a partial second
+    med = sorted(full)[len(full)//2]
+    cores = lambda n: round(n*ms/1000, 2)
+    med_t = {}
+    for tid in {t for c in ttl.values() for t in c}:
+        v = sorted(ttl[i].get(tid, 0) for i in range(len(full))); med_t[tid] = v[len(v)//2]
+    out = {'steady_cores_busy': cores(med), 'min_cores_busy': cores(min(full)), 'max_cores_busy': cores(max(full)),
+           'deviation_threshold_pct': tol, 'deviations': []}
+    i = 0
+    while i < len(full):
+        dev = lambda j: 100.0*(full[j]-med)/med if med else 0
+        if abs(dev(i)) < tol: i += 1; continue
+        j = i
+        while j + 1 < len(full) and abs(dev(j+1)) >= tol and (dev(j+1) > 0) == (dev(i) > 0): j += 1
+        n = j - i + 1
+        delta = collections.Counter()
+        for k in range(i, j+1):
+            for tid in med_t: delta[tid] += ttl[k].get(tid, 0) - med_t[tid]
+        who = sorted(delta.items(), key=lambda kv: -abs(kv[1]))[:4]
+        out['deviations'].append({'from_s': i, 'to_s': j+1, 'cores_busy': cores(sum(full[i:j+1])/n),
+            'vs_steady_pct': round(100.0*(sum(full[i:j+1])/n-med)/med, 1),
+            'threads': [{'tid': t, 'name': tr.threads.get(t, {}).get('name', ''), 'delta_cores': cores(d/n)} for t, d in who if d]})
+        i = j + 1
+    return out
+
+def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolizer=None, window=(None, None)):
+    pids = [p for p, v in tr.procs.items() if target.lower() in v['name'].lower()]
+    if not pids: raise SystemExit('process %r not found; have: %s' % (target, sorted({v['name'] for v in tr.procs.values()})))
+    by_pid = collections.Counter()
+    for ts, tid, ip, cpu in tr.samples:
+        by_pid[tr.threads.get(tid, {}).get('pid', -1)] += 1
+    if tr.t0 is None: raise SystemExit('no CPU samples in the trace (was the CPU Usage tool enabled?)')
+    pid = max(pids, key=lambda p: by_pid[p])
+    sym_report = symbolizer.load(tr, pid) if symbolizer else {}
+    rs = Resolver(tr, pid, symbolizer.name if symbolizer else None)
+    dur = max((tr.t1 - tr.t0)/tr.perf_freq, 1e-9)
+    ms = (tr.interval_100ns or 10000)/10000.0
+    w0 = window[0] or 0.0; w1 = dur if window[1] is None else min(window[1], dur)
+    if w1 <= w0: raise SystemExit('empty window: --from-s %s --to-s %s in a %.1f s capture' % (w0, w1, dur))
+    wdur = w1 - w0
+
+    def newnode(): return {'n': 0, 'self': 0, 'c': {}}
+    root = newnode(); troots = collections.defaultdict(newnode)
+    self_c = collections.Counter(); incl_c = collections.Counter()
+    mod_self = collections.Counter(); mod_incl = collections.Counter()
+    callers = collections.defaultdict(collections.Counter); callees = collections.defaultdict(collections.Counter)
+    tstat = collections.defaultdict(lambda: {'n': 0, 'nostack': 0, 'self': collections.Counter(), 'cpus': collections.Counter()})
+    timeline = collections.Counter(); nostack = 0; total = 0; ttl = collections.defaultdict(collections.Counter)
+    for ts, tid, ip, cpu in tr.samples:
+        th = tr.threads.get(tid)
+        if not th or th['pid'] != pid: continue
+        t = (ts - tr.t0)/tr.perf_freq
+        sec = int(t)
+        timeline[sec] += 1; ttl[sec][tid] += 1      # load_over_time always covers the whole capture
+        if t < w0 or (t >= w1 and w1 < dur): continue   # [from, to); the capture end is inclusive
+        total += 1
+        st = tr.stacks.get((ts, tid))
+        if not st: st = [ip]; nostack += 1; tstat[tid]['nostack'] += 1
+        frames = []
+        for a in st:                       # leaf first
+            f = rs.frame(a, grain)
+            # A run of JIT addresses is one frame; real functions keep their recursion.
+            if frames and frames[-1] == f and f in (NO_MODULE, KERNEL_UNKNOWN): continue
+            frames.append(f)
+        leaf = frames[0]
+        self_c[leaf] += 1; mod_self[frame_module(leaf)] += 1
+        for f in set(frames): incl_c[f] += 1
+        for m in {frame_module(f) for f in frames}: mod_incl[m] += 1
+        for a, b in {(frames[i], frames[i+1]) for i in range(len(frames)-1)}:   # once per sample
+            if a != b: callers[a][b] += 1; callees[b][a] += 1
+        ti = tstat[tid]; ti['n'] += 1; ti['self'][leaf] += 1; ti['cpus'][cpu] += 1
+        for r in ((root, troots[tid]) if per_thread else (root,)):
+            node = r; node['n'] += 1
+            for f in reversed(frames):
+                node = node['c'].setdefault(f, newnode()); node['n'] += 1
+            node['self'] += 1
+
+    def pct(n, t=total): return round(100.0*n/t, 2) if t else 0
+    def prune(node, t, depth):
+        out = []
+        for f, c in sorted(node['c'].items(), key=lambda kv: -kv[1]['n']):
+            if 100.0*c['n']/t < min_pct: break      # sorted: the rest is smaller
+            e = {'f': f, 'incl_pct': pct(c['n'], t), 'self_pct': pct(c['self'], t)}
+            if depth < max_depth:
+                ch = prune(c, t, depth+1)
+                if ch: e['children'] = ch
+            out.append(e)
+        return out
+    def toplist(cnt, n=top, t=total): return [{'f': f, 'pct': pct(v, t), 'samples': v} for f, v in cnt.most_common(n)]
+
+    hot = [f for f, _ in self_c.most_common(top)]
+    threads = []
+    for tid, ti in sorted(tstat.items(), key=lambda kv: -kv[1]['n']):
+        th = tr.threads[tid]
+        e = {'tid': tid, 'name': th['name'], 'start': rs.frame(th['start'], grain) if th['start'] else None,
+             'samples': ti['n'], 'cpu_ms': round(ti['n']*ms, 1), 'pct_of_process': pct(ti['n']),
+             'core_util_pct': round(100.0*ti['n']*ms/1000/wdur, 1), 'no_stack': ti['nostack'],
+             'top_self': toplist(ti['self'], 10, ti['n'])}
+        if per_thread and total and 100.0*ti['n']/total >= 1.0: e['tree'] = prune(troots[tid], ti['n'], 1)
+        threads.append(e)
+    mods = {}
+    for b, (sz, path) in sorted(tr.images.get(pid, {}).items()):
+        m = path.rsplit('\\', 1)[-1]
+        if mod_incl.get(m):
+            g = tr.pdbs.get((pid, b))
+            mods[m] = {'path': path, 'base': hex(b), 'size': sz, 'pdb': g and {'guid': g[0], 'age': g[1], 'name': g[2]},
+                       'symbols': sym_report.get(b, 'not attempted')}
+    return {
+        'meta': {'tool': 'diagsession-json', 'process': tr.procs[pid]['name'], 'pid': pid, 'cmd': tr.procs[pid]['cmd'],
+                 'duration_s': round(dur, 3), 'window_s': [round(w0, 3), round(w1, 3)], 'cpus': tr.ncpu, 'sample_interval_ms': ms,
+                 'samples_all_processes': len(tr.samples), 'samples_process': total, 'samples_without_stack': nostack,
+                 'process_cpu_ms': round(total*ms, 1), 'avg_cores_busy': round(total*ms/1000/wdur, 2),
+                 'symbols': symbolizer.status if symbolizer else 'off: frames are module+0xRVA',
+                 'frame_grain_bytes': grain, 'tree_min_pct': min_pct,
+                 'notes': ['frames: module!Function when the PDB matched, else module+0xRVA',
+                           '[no-module] = code outside every loaded image (the JIT); a stack walk that reaches it '
+                           'usually stops there, so such stacks are rooted at [no-module] and lose their callers',
+                           'pct = share of this process\'s samples inside window_s; 1 sample = sample_interval_ms of CPU',
+                           'sampled CPU only: time blocked or waiting on a lock is not in this data',
+                           'an inlined function is charged to the function it was inlined into',
+                           'load_over_time covers the whole capture, not only window_s']},
+        'other_processes': [{'name': tr.procs.get(p, {}).get('name', '?'), 'pid': p, 'samples': n}
+                            for p, n in by_pid.most_common(9) if p != pid][:8],
+        'load_over_time': load_summary(tr, timeline, ttl, int(dur)+1, ms, tol),
+        'modules': {'self': toplist(mod_self), 'inclusive': toplist(mod_incl), 'info': mods},
+        'threads': threads,
+        'top_self': toplist(self_c), 'top_inclusive': toplist(incl_c),
+        'hot_functions': [{'f': f, 'self_pct': pct(self_c[f]), 'incl_pct': pct(incl_c[f]),
+                           'callers': toplist(callers[f], 8, incl_c[f]), 'callees': toplist(callees[f], 8, incl_c[f])} for f in hot],
+        'call_tree': prune(root, total, 1),
+    }
+
+class DbgHelpSymbolizer:
+    """Function names through dbghelp.dll (Windows). A PDB is used only when its GUID is the
+    one the trace recorded for that image, so a rebuild after the capture cannot mislabel frames."""
+    def __init__(s, extra_dirs=()):
+        import ctypes
+        from ctypes import wintypes as w
+        s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = {}; s.status = 'dbghelp'
+        s.h = w.HANDLE(0x5D1A6)                      # any unique value: no live process is attached
+        dh = s.dh = ctypes.WinDLL('dbghelp.dll', use_last_error=True)
+        class SYMBOL_INFOW(ctypes.Structure):
+            _fields_ = [('SizeOfStruct', w.ULONG), ('TypeIndex', w.ULONG), ('Reserved', ctypes.c_ulonglong*2),
+                        ('Index', w.ULONG), ('Size', w.ULONG), ('ModBase', ctypes.c_ulonglong), ('Flags', w.ULONG),
+                        ('Value', ctypes.c_ulonglong), ('Address', ctypes.c_ulonglong), ('Register', w.ULONG),
+                        ('Scope', w.ULONG), ('Tag', w.ULONG), ('NameLen', w.ULONG), ('MaxNameLen', w.ULONG),
+                        ('Name', ctypes.c_wchar*1024)]
+        class GUID(ctypes.Structure):
+            _fields_ = [('b', ctypes.c_ubyte*16)]
+        class IMAGEHLP_MODULEW64(ctypes.Structure):
+            _fields_ = [('SizeOfStruct', w.DWORD), ('BaseOfImage', ctypes.c_ulonglong), ('ImageSize', w.DWORD),
+                        ('TimeDateStamp', w.DWORD), ('CheckSum', w.DWORD), ('NumSyms', w.DWORD), ('SymType', w.DWORD),
+                        ('ModuleName', ctypes.c_wchar*32), ('ImageName', ctypes.c_wchar*256),
+                        ('LoadedImageName', ctypes.c_wchar*256), ('LoadedPdbName', ctypes.c_wchar*256),
+                        ('CVSig', w.DWORD), ('CVData', ctypes.c_wchar*780), ('PdbSig', w.DWORD), ('PdbSig70', GUID),
+                        ('PdbAge', w.DWORD), ('PdbUnmatched', w.BOOL), ('DbgUnmatched', w.BOOL), ('LineNumbers', w.BOOL),
+                        ('GlobalSymbols', w.BOOL), ('TypeInfo', w.BOOL), ('SourceIndexed', w.BOOL), ('Publics', w.BOOL),
+                        ('MachineType', w.DWORD), ('Reserved', w.DWORD)]
+        s.SYMBOL_INFOW, s.MODINFO = SYMBOL_INFOW, IMAGEHLP_MODULEW64
+        dh.SymSetOptions.argtypes = [w.DWORD]; dh.SymSetOptions.restype = w.DWORD
+        dh.SymInitializeW.argtypes = [w.HANDLE, w.LPCWSTR, w.BOOL]; dh.SymInitializeW.restype = w.BOOL
+        dh.SymLoadModuleExW.argtypes = [w.HANDLE, w.HANDLE, w.LPCWSTR, w.LPCWSTR, ctypes.c_ulonglong, w.DWORD,
+                                        ctypes.c_void_p, w.DWORD]
+        dh.SymLoadModuleExW.restype = ctypes.c_ulonglong
+        dh.SymUnloadModule64.argtypes = [w.HANDLE, ctypes.c_ulonglong]; dh.SymUnloadModule64.restype = w.BOOL
+        dh.SymGetModuleInfoW64.argtypes = [w.HANDLE, ctypes.c_ulonglong, ctypes.POINTER(IMAGEHLP_MODULEW64)]
+        dh.SymGetModuleInfoW64.restype = w.BOOL
+        dh.SymFromAddrW.argtypes = [w.HANDLE, ctypes.c_ulonglong, ctypes.POINTER(ctypes.c_ulonglong),
+                                    ctypes.POINTER(SYMBOL_INFOW)]
+        dh.SymFromAddrW.restype = w.BOOL
+        dh.SymSetOptions(0x2 | 0x200)               # SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS
+        if not dh.SymInitializeW(s.h, None, False):
+            raise OSError('SymInitializeW failed: %d' % ctypes.get_last_error())
+
+    def _open(s, pdb, base, size):
+        """Loads a PDB at the image base; returns the PDB GUID as text (None if unreadable)."""
+        if not s.dh.SymLoadModuleExW(s.h, None, pdb, None, base, size & 0xFFFFFFFF, None, 0):
+            raise OSError('error %d' % s.ct.get_last_error())
+        mi = s.MODINFO(); mi.SizeOfStruct = s.ct.sizeof(mi)
+        if not s.dh.SymGetModuleInfoW64(s.h, base, mi): return None
+        return str(uuid.UUID(bytes_le=bytes(mi.PdbSig70.b)))
+
+    def _close(s, base): s.dh.SymUnloadModule64(s.h, base)
+
+    def _lookup(s, addr):
+        si = s.SYMBOL_INFOW(); si.SizeOfStruct = 88; si.MaxNameLen = 1023    # 88 = sizeof with Name[1]
+        disp = s.ct.c_ulonglong(0)
+        if not s.dh.SymFromAddrW(s.h, addr, s.ct.byref(disp), s.ct.byref(si)): return None
+        return si.Name or None
+
+    def candidates(s, name):
+        """Every existing file that could be this PDB: the recorded path, then the symbol folders."""
+        base = name.replace('/', '\\').rsplit('\\', 1)[-1]
+        cands = ([name] if os.path.isabs(name) else []) + [os.path.join(d, base) for d in s.dirs]
+        seen = set(); out = []
+        for c in cands:
+            k = os.path.normcase(os.path.abspath(c))
+            if k not in seen and os.path.isfile(c): seen.add(k); out.append(c)
+        return out
+
+    def load(s, tr, pid):
+        """Loads the PDB of every image that has one on disk; returns base -> outcome text."""
+        rep = {}
+        for p in (pid, 0):
+            for base, (size, path) in tr.images.get(p, {}).items():
+                dbg = tr.pdbs.get((p, base))
+                if not dbg: rep[base] = 'no debug record in the trace'; continue
+                cands = s.candidates(dbg[2])
+                if not cands: rep[base] = 'pdb not found: ' + dbg[2]; continue
+                why = []
+                for pdb in cands:
+                    try: got = s._open(pdb, base, size)
+                    except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
+                    if got == dbg[0]:
+                        s.loaded[(p, base)] = True; rep[base] = 'ok: ' + pdb; break
+                    # A stale copy or a rebuild after the capture: its names would be wrong, so it is not used.
+                    s._close(base)
+                    why.append('%s: guid %s' % (pdb, got))
+                else:
+                    rep[base] = 'no pdb matches the trace (guid %s); tried %s' % (dbg[0], '; '.join(why))
+        n = len(s.loaded)
+        s.status = 'dbghelp: %d module(s) with a matching PDB; see modules.info[].symbols' % n
+        return rep
+
+    def name(s, pid, base, rva):
+        if (pid, base) not in s.loaded: return None
+        return s._lookup(base + rva)
+
+# Where the deployed emulator lives on the user's machine (AGENTS.md 7): tools/windows/vibeden.ps1 puts the PDB of the
+# main tree next to the executable and one copy per tree under symbols\. The GUID check picks the right one.
+DEFAULT_INSTALL = 'E:\\EmuRoms\\Emuladores\\Vibeden'
+
+def symbol_dirs(extra, install):
+    dirs = list(extra)
+    if install:
+        dirs.append(install)
+        sym = os.path.join(install, 'symbols')
+        if os.path.isdir(sym): dirs += sorted(os.path.join(sym, d) for d in os.listdir(sym) if os.path.isdir(os.path.join(sym, d)))
+    return dirs
+
+def make_symbolizer(mode, dirs):
+    """mode: 'auto' (dbghelp when on Windows), 'on' (required), 'off'. Returns (symbolizer, note)."""
+    if mode == 'off': return None, 'off (--no-symbols): frames are module+0xRVA'
+    if os.name != 'nt':
+        if mode == 'on': raise SystemExit('--symbols needs Windows (dbghelp.dll)')
+        return None, 'off (not on Windows, no dbghelp.dll): frames are module+0xRVA'
+    try:
+        return DbgHelpSymbolizer(dirs), None
+    except OSError as e:
+        if mode == 'on': raise SystemExit('dbghelp.dll unavailable: %s' % e)
+        return None, 'off (dbghelp.dll unavailable: %s): frames are module+0xRVA' % e
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('input', help='.diagsession or .etl')
+    ap.add_argument('-o', '--output', help='default: <input>.json next to the input')
+    ap.add_argument('--process', default='vibeden', help='substring of the process name (default: vibeden)')
+    ap.add_argument('--top', type=int, default=40, help='length of the top lists')
+    ap.add_argument('--from-s', type=float, help='profile only samples from this second of the capture')
+    ap.add_argument('--to-s', type=float, help='profile only samples up to this second of the capture')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--symbols', dest='symbols', action='store_const', const='on', default='auto', help='fail if dbghelp is unavailable')
+    g.add_argument('--no-symbols', dest='symbols', action='store_const', const='off')
+    ap.add_argument('--symbol-path', action='append', default=[], help='extra folder with PDBs (repeatable)')
+    ap.add_argument('--install-dir', default=DEFAULT_INSTALL,
+                    help='emulator install folder, searched for PDBs with its symbols\\<tree> subfolders (default: %(default)s)')
+    ap.add_argument('--min-pct', type=float, default=0.5, help='drop call tree nodes below this share')
+    ap.add_argument('--max-depth', type=int, default=48)
+    ap.add_argument('--grain', type=int, default=1, help='round RVAs down to this power of two (unsymbolized grouping)')
+    ap.add_argument('--deviation-pct', type=float, default=15.0, help='report only seconds this far from the median load')
+    ap.add_argument('--no-thread-trees', action='store_true')
+    a = ap.parse_args(argv)
+    if a.grain < 1 or a.grain & (a.grain-1): ap.error('--grain must be a power of two')
+    tr = Trace()
+    if zipfile.is_zipfile(a.input):
+        z = zipfile.ZipFile(a.input)
+        etls = [n for n in z.namelist() if n.lower().endswith('.etl')]
+        if not etls: raise SystemExit('no .etl inside package')
+        for n in etls: tr.parse(z.read(n))
+    else:
+        tr.parse(open(a.input, 'rb').read())
+    sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir))
+    out = build(tr, a.process, a.top, a.min_pct, a.max_depth, a.grain, not a.no_thread_trees, a.deviation_pct,
+                sym, (a.from_s, a.to_s))
+    if note: out['meta']['symbols'] = note
+    out['meta']['parse'] = {'events': dict(tr.counts), 'ignored_kernel_hooks': {hex(k): v for k, v in tr.unknown.most_common(12)}}
+    txt = json.dumps(out, indent=1, ensure_ascii=False)
+    dst = a.output or os.path.splitext(a.input)[0] + '.json'
+    if dst == '-': sys.stdout.write(txt)
+    else:
+        with open(dst, 'w', encoding='utf-8') as f: f.write(txt)
+    m = out['meta']
+    print('%s: %d bytes; %s pid %d, %d samples; symbols: %s' % (dst, len(txt), m['process'], m['pid'], m['samples_process'], m['symbols']), file=sys.stderr)
+if __name__ == '__main__': main()

@@ -15,6 +15,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `clear-cover-harness`.
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
 - Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13).
+- `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis
+  (`diagsession-json/README.md`); a diagnosis tool, not a harness.
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).
 - `common`: shared pieces of the harnesses (the mutation executor).
 - [Windows build, deploy and profiles](./windows/README.md) (`vibeden.ps1`).
