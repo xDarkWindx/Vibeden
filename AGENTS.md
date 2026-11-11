@@ -219,6 +219,11 @@ padrão (4).
 - Diagnóstico desligado por padrão. Nenhuma instrumentação no caminho quente sem `BackStats::Enabled()` ou equivalente,
   e mesmo assim medida.
 - Prefira uma correção pequena e comprovada no cache, com teste, a esperar uma interface nova.
+- **Aproveitar a obra (usuário, 2026-11-11).** Ao abrir um desenho que mexe fundo numa área (um cache, um caminho da
+  thread de trás), o planejador lista as otimizações já documentadas para a mesma área (`docs/perf-ledger.md` 6 e 7,
+  `docs/future-optimizations-plan.md`) e decide por item, no doc do desenho: entra junto, fica para depois ou não se
+  aplica, com o motivo e a medida que decide. O que entra junto vai em commit próprio, com a sua verificação; o codador
+  continua sem ajustes de passagem por conta própria.
 
 ### 4.1 Mitigações declaradas e encruzilhadas (usuário, 2026-11-10)
 
@@ -461,4 +466,8 @@ de preencher; não invente campo, estado nem formato.
 - O CI (`.github/workflows/build.yml`) só roda em push no `main` ou por `workflow_dispatch`; o `dev` não o dispara. **Não
   é opção de validação:** a cota do GitHub Actions da conta estourou (usuário, 2026-11-09). Não proponha nem dispare
   execuções; a aproximação do MSVC na nuvem é o `tools/msvc-check`.
+- "Forks de referência primeiro" vale para a **ponta mais nova** de cada fork (a última tag ou o branch de release), não só
+  para o branch padrão: em 2026-11-11 o planejador leu o `nx2` do Fritchii, concluiu que o fork não tratava um caso e
+  desenhou do zero o que os commits `f93124a6` e `8921f9ba` da tag `fritchii-v5.7` já faziam, e que `docs/perf-ledger.md`
+  6 já listava (itens 14 e 15). Antes de desenhar, procure o assunto na tabela do ledger e leia o diff na tag.
 - **As políticas do Eden não valem aqui** (`git show 7c60cbf:docs/policies/Coding.md` para consulta).

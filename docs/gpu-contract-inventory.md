@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `desenho fechado` em 7.10.18** (apagar a imagem contida, com alarme; mitigação por decisão do usuário; delta aprovado em 7.10.17), com o codador. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.18 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `desenho fechado` em 7.10.18** (apagar a imagem contida, com alarme; mitigação por decisão do usuário; delta aprovado em 7.10.17), com o codador. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.19 (7.10.19: pacote da área e o que os forks já fazem) |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5852,6 +5852,39 @@ frente; `DeleteImage` nesse ponto de `JoinImages` invalidar algo que a criação
 (estável abaixo de 4.710 MiB?), deleções do coletor, recriação com a mesma forma, envios, `resolve`, quadros acima de
 120 ms, **zero alarme**, imagem certa (sombras). FE na praça contra os 19,45 de `d0ae8a1`, zero alarme. Bananza e
 Pokopia abrindo.
+
+#### 7.10.19 Pacote da área: o que os forks já fazem aqui e o que entra junto (planejador, 2026-11-11; pedido do usuário)
+
+**Falha minha, dita:** em 7.10.1 li o `texture_cache.h` do Fritchii no branch `nx2` e escrevi que o fork não tratava o
+caso. A tag `fritchii-v5.7` trata, e `perf-ledger.md` 6 já listava os dois commits (itens 14 e 15). Lidos agora (mensagem
+e lista de arquivos; o corpo do diff fica para quem portar):
+- `f93124a6`: sem envio para o alvo de profundidade limpo em seguida, **inclusive quando ele é maior que os alvos de cor**
+  (o caso deles: profundidade 1920x1024 sob cor 1280x720, criada a cada quadro; a regra do clear a recusava pela área
+  dos alvos de cor); e o coletor, no modo de prioridade, faz **no máximo uma espera de GPU por quadro**, salvo falha de
+  alocação (eles mediram um engasgo de 3 s ao cruzar o limite esperado, com um `Finish` por imagem baixada).
+- `8921f9ba`: alvo de render substituído por outro de forma diferente que cobre a sua memória morre depois de 60 quadros
+  sem uso, **sem download**; nunca para formas lidas pela CPU. Medido lá: VRAM de 7,8–10,5 para 5,2–5,7 GB e 42,2 →
+  46,9 FPS no Ocarina.
+O nosso passo 1 é a primeira metade de `f93124a6` com um predicado mais estrito; o passo 2 é o `8921f9ba` com alarme no
+lugar da espera de 60 quadros. Os números deles são a melhor estimativa do que esperar.
+
+**Otimizações documentadas da mesma área, decididas (`AGENTS.md` 4, "aproveitar a obra"):**
+
+| Item (`perf-ledger.md` 6) | Decisão | Motivo e medida que decide |
+| --- | --- | --- |
+| 14, segunda metade: uma espera de GPU por quadro no coletor | **entra, passo 3a**, depois de medir | não relaxa dado, só o momento; ataca engasgo ao cruzar o limite, que é onde a placa de 8 GB vive. Falta o contador: esperas do coletor por segundo e o tempo delas (pedido no adendo abaixo) |
+| 14, primeira metade, no caso que o nosso predicado recusa: profundidade maior que a área dos alvos de cor | **candidato, passo 3b** | no Ocarina 3 a 16 alvos/s caem no motivo "área" e a imagem `D32_FLOAT` campeã continua sendo reenviada (7.10.15). Tratar como coberto relaxa o conteúdo fora da área (dado, não comando): mitigação com política. Falta o contador que separe "profundidade maior que a área" do scissor |
+| 15: alvo substituído e não contido (o maior que sobra quando a resolução diminui) | fica | só se a memória não estabilizar com o passo 2; aí é a regra dos 60 quadros deles, como mitigação |
+| 18: sem envio para imagem que uma cópia sobrescreve inteira | não se aplica agora | medido: "cópia ou alias a receber" 0/s no Ocarina (7.10.15) |
+| 12: `GetDeviceMemoryUsage` reaproveitado por 50 ms | fica | pequeno; sem medida de que pese aqui |
+| 23: coletor limitado pelo commit do sistema e teto | fica | é a conversa do teto proporcional (7.10.4), depois do passo 2 |
+| 17: pool de `VkImage` para alvo recriado | fica | medido: criação de imagem 1 a 4 ms/s (7.10.3); não é o custo |
+| `fefw-recomp` 6 e 7 (`perf-ledger.md` 7): cache em disco de ASTC transcodificado; detalhe reduzido abaixo de 9 GiB | ficam | atacam o custo de recriar e o orçamento de 8 GB; entram se, com o passo 2, o coletor ainda apagar textura viva |
+
+**Adendo ao passo 2 (só contadores, sob `BackStats::Enabled()`; classe mecânica; commit próprio):** na linha
+`View resolution (P8)`, (a) esperas de GPU do coletor por segundo e o tempo delas, e imagens baixadas pelo coletor;
+(b) o motivo "área" separado em "o alvo de profundidade é maior que a área do framebuffer" e o resto. A rodada do passo 2
+passa a decidir também 3a e 3b.
 
 ## 8. O que não foi aberto
 

@@ -58,7 +58,7 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: passo 2 de 7.10 (`gpu-contract-inventory.md` 7.10.18) · espera: relato. M8, sem pressa.
+- Para o codador: passo 2 de 7.10 (`gpu-contract-inventory.md` 7.10.18) e o adendo de contadores de 7.10.19 · espera: relato. M8, sem pressa.
 - Para o revisor: nada de 7.10 até o relato do passo 2. Pendente: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
