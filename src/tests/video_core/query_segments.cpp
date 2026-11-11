@@ -613,9 +613,14 @@ TEST_CASE("Sample a Reset after a report is a zeroing step and the reports on bo
         std::map<size_t, uint64_t> published;
         uint64_t carry = 0;
         for (const auto& packet : result.packets) {
-            CHECK_NOTHROW(carry = packet->absolute = totals.Complete(*packet, [&](const Span& span, size_t i) {
-                return result.source.at({span.bank, span.generation, span.first + i});
-            }));
+            try {
+                carry = packet->absolute = totals.Complete(*packet, [&](const Span& span, size_t i) {
+                    return result.source.at({span.bank, span.generation, span.first + i});
+                });
+            } catch (const std::logic_error& error) {
+                INFO(error.what());
+                CHECK(false); // a plain assertion failure, as every other check of the case
+            }
             for (const auto& report : packet->reports) published[report.query] = report.absolute;
         }
         CHECK(published == scenario.expected);
