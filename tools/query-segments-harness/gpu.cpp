@@ -444,7 +444,8 @@ TEST_CASE("Sample GPU a single zeroing at each word edge changes only the entrie
     for (const size_t at : {0U, 1U, 30U, 31U, 32U, 33U, 62U, 63U, 64U, 65U, 254U, 255U}) {
         Ledger ledger;
         // A new epoch for each position, so the packet enters with zero and not with the one before.
-        for (size_t i = 0; i <= ++epochs; ++i) ledger.Reset();
+        ++epochs;
+        for (size_t i = 0; i < epochs; ++i) ledger.Reset();
         std::map<Key, uint64_t> source;
         std::vector<uint64_t> input(MaxSlices, 0), entry(MaxSlices + 1, 0);
         ledger.AddReport(0);

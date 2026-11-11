@@ -33,9 +33,16 @@ struct Fixture {
         ledger.Pause();
     }
     uint64_t Complete(Packet& packet) {
-        return packet.absolute = totals.Complete(packet, [this](const Span& span, size_t i) {
-            return values.at({span.bank, span.generation, span.first + i});
-        });
+        // A packet whose steps do not line up with its spans is refused by Totals::Complete (7.5.47); here it is a failed
+        // check, never an exception that leaves the case.
+        try {
+            return packet.absolute = totals.Complete(packet, [this](const Span& span, size_t i) {
+                return values.at({span.bank, span.generation, span.first + i});
+            });
+        } catch (const std::logic_error& error) {
+            FAIL_CHECK(error.what());
+            return 0;
+        }
     }
     void Done(Packet& packet) {
         Complete(packet);
