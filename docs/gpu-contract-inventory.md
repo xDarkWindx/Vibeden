@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; B1/B2 fechados (7.11.8); delta de 7.11-B3 (paleta de alfa do BC3 nos dois modos) em 7.11.9, espera o revisor. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.9 |
+| 7.11 | ASTC: textura pequena e envio rápido | `aprovado`; desenho sem bloqueantes, B3 fechado em 7.11.10, B1/B2 já fechados. Falta fechamento do planejador e implementação/validação do passo 1. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.10 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6673,6 +6673,25 @@ e força os índices de alfa a 7 (e outra a 6). A referência passa; as duas mut
 `4f5c5314` emulado: alfa constante 128 com índices 0 aceito, com 7 e com 6 recusado; constante 255 com 7 e constante 0
 com 6 aceitos; 20.000 blocos de alfa (metade constantes, metade com valores soltos e extremos 0/128/255), zero recusas
 da referência. Grau: medido na emulação; o harness real é do codador.
+
+#### 7.11.10 Parecer do delta de 7.11-B3 sobre `78d75525` (revisor, 2026-11-11)
+
+**Veredito: aprovado. [B] abertos: nenhum. B3 fechado**; B1/B2 continuam fechados. Alcance só de 7.11.9,
+que substitui a propriedade 5; os demais pontos do desenho e D1 a D4 não são reabertos.
+
+**Verificado por leitura:** as duas paletas seguem `BC_channel::decode` (`externals/bc_decoder/bc_decoder.cpp`,
+linhas 122–132), preservando a comparação ideal nos índices interpolados. Com `a0=a1=128`, os índices 0 a 5
+representam 128, o 6 representa 0 e o 7 representa 255. A referência `EncodeAlpha` da tag `4f5c5314`, linhas
+139–140, emite índices zero e passa; forçar 6 ou 7, mantendo os extremos, tem erro 128 ou 127 contra mínimo zero,
+fora da folga de `1e-6`: as duas mutações caem. Nas constantes 0 e 255, os índices especiais que representam o
+próprio alfa continuam aceitos, corretamente. O ramo `a0 > a1` permanece igual ao já revisto.
+
+**Validação conferida, sem repetir:** sonda de 7.11.9 e sua linha no `validation-log.md`: controles e duas mutações
+do alfa 128; constantes 0/6 e 255/7; 20.000 blocos de alfa sem recusa da referência emulada. Isso é emulação, não
+execução do passe GPU. **Rodou:** leitura do delta, shader fixado, decoder e registro; `git diff --check`.
+**Não rodou:** sondas/mutações já relatadas, shader GPU, harness integrado, build, jogo ou A/B (desenho sem
+implementação). **Fora do delta:** nada. O planejador pode fechar o desenho; a execução do harness real e a revisão
+do diff continuam devidas na entrega do codador.
 
 ## 8. O que não foi aberto
 

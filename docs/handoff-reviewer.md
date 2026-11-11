@@ -1,13 +1,13 @@
 # Handoff: revisor
-Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.8, sobre `d59173d0` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.10, sobre `78d75525` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: delta de 7.11-B3 (tardio) · com planejador · volta: só o alfa BC3 com extremos iguais e o que a correção tocar.
-- Próximo passo: corrigir o caso de alfa constante conforme 7.11.8 · quem: planejador · pronto quando: 7.11-B3 atendido; B1/B2 fechados, D1 a D4 não reabertas.
+- Em curso: nenhum.
+- Próximo passo: fechar o desenho de 7.11 e encaminhar o passo 1 · quem: planejador · pronto quando: fechamento e pedido ao codador no git; parecer 7.11.10 sem bloqueantes.
 - Depois, em ordem: novas entregas solicitadas ao revisor; validações conforme `handoff-planner.md` 3.
-- Bloqueio: 7.11-B3; 7.11-B1/B2 e Tools-B1/B2 fechados; conversor/deploy/resumo/push aprovados por leitura.
+- Bloqueio: nenhum nesta entrega; 7.11-B1/B2/B3 e Tools-B1/B2 fechados.
 ## 2. Leia antes de agir
-- `gpu-contract-inventory.md` 7.11.8/7: parecer do terceiro delta e oráculo; próximos ids 7.11-B4/D6 (D5 do planejador); 7.10-B8/D7.
+- `gpu-contract-inventory.md` 7.11.10/9/7: desenho aprovado e oráculo; próximos ids 7.11-B4/D6 (D5 do planejador); 7.10-B8/D7.
 - `history/tools-review-2026-11-11.md` Tools.3: correções aprovadas, Windows devido; próximos ids Tools-B3/D3.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
@@ -15,7 +15,7 @@ Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.8, sobre `d59173d0` ·
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: 7.11-B3 (tardio) · `d59173d0`, parecer 7.11.8 · espera: correção só do alfa constante; B1/B2 fechados.
+- Para planejador: 7.11, desenho aprovado · `78d75525`, parecer 7.11.10 · espera: fechamento e implementação; próxima revisão é do diff.
 - Para planejador/usuário: passo 3 de 7.5-D2 · `814d815`, parecer 7.5.50 · espera: D22/D23 e Windows; passos 1/2 aprovados; B11 à parte.
 - Para planejador/usuário: S13c · `bb16eaa`, parecer S13.38 · espera: pendências de validação em `handoff-planner.md` 3; revisão do delta concluída.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
