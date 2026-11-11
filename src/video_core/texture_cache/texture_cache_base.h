@@ -159,6 +159,9 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
 public:
     explicit TextureCache(Runtime&, Tegra::MaxwellDeviceMemoryManager&);
 
+    /// Withdraws the published copy of the discarded ranges: the record goes with the cache.
+    ~TextureCache();
+
     /// Notify the cache that a new frame has been queued
     void TickFrame();
 

@@ -22,6 +22,7 @@
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/texture_cache/discard_watch.h"
 #include "video_core/download_staging.h"
 #include "video_core/list_diag.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
@@ -1624,12 +1625,16 @@ void BufferCache<P>::UpdateVertexBuffer(u32 index) {
 
 template <class P>
 void BufferCache<P>::UpdateDrawIndirect() {
-    const auto update = [this](GPUVAddr gpu_addr, size_t size, Binding& binding) {
+    const auto update = [this](GPUVAddr gpu_addr, size_t size, Binding& binding,
+                               DiscardWatch::Reader reader) {
         const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         if (!device_addr) {
             binding = NULL_BINDING;
             return;
         }
+        // Observation 2 of docs/gpu-contract-inventory.md 7.10.18: the host reads the arguments and the count of
+        // an indirect draw from this buffer, which BindHostDrawIndirectBuffers synchronizes from the guest memory.
+        DiscardWatch::ObserveDeviceRead(*device_addr, size, reader);
         binding = Binding{
             .device_addr = *device_addr,
             .size = static_cast<u32>(size),
@@ -1638,10 +1643,10 @@ void BufferCache<P>::UpdateDrawIndirect() {
     };
     if (current_draw_indirect->include_count) {
         update(current_draw_indirect->count_start_address, sizeof(u32),
-               channel_state->count_buffer_binding);
+               channel_state->count_buffer_binding, DiscardWatch::Reader::DrawIndirectCount);
     }
     update(current_draw_indirect->indirect_start_address, current_draw_indirect->buffer_size,
-           channel_state->indirect_buffer_binding);
+           channel_state->indirect_buffer_binding, DiscardWatch::Reader::DrawIndirectArguments);
 }
 
 template <class P>

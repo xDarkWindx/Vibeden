@@ -263,7 +263,9 @@ void Report() {
                  "(11) images discarded without download for being inside a target created by a clear that covers it "
                  "{:.0f}/s, {:.0f} KiB/s; discards refused because the record of ranges is full {:.0f}/s; images kept "
                  "because bound as another target {:.0f}/s; reads through the texture cache that touch a discarded "
-                 "range and lose nothing {:.0f}/s; alarms since the process started: {} such reads that may lose bytes",
+                 "range and lose nothing {:.0f}/s; alarms since the process started: {} such reads that may lose bytes, and commands read "
+                 "inside a discarded range: {} command lists, {} lists captured at submission, {} indirect draw "
+                 "arguments, {} indirect draw counts, {} indirect dispatch arguments",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -300,7 +302,12 @@ void Report() {
                  per_s(Take(shared.images_deleted_by[7])), kib_per_s(Take(shared.contained_discarded_bytes)),
                  per_s(Take(shared.contained_refused_full)), per_s(Take(shared.contained_kept_bound)),
                  per_s(Take(shared.contained_harmless_reads)),
-                 DiscardWatch::counters.cover_alarms.load(std::memory_order_relaxed));
+                 DiscardWatch::counters.cover_alarms.load(std::memory_order_relaxed),
+                 DiscardWatch::counters.reader_alarms[0].load(std::memory_order_relaxed),
+                 DiscardWatch::counters.reader_alarms[1].load(std::memory_order_relaxed),
+                 DiscardWatch::counters.reader_alarms[2].load(std::memory_order_relaxed),
+                 DiscardWatch::counters.reader_alarms[3].load(std::memory_order_relaxed),
+                 DiscardWatch::counters.reader_alarms[4].load(std::memory_order_relaxed));
     }
 
     {

@@ -24,6 +24,7 @@
 #include "video_core/gpu.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/memory_manager.h"
+#include "video_core/texture_cache/discard_watch.h"
 #include "video_core/host1x/host1x.h"
 
 namespace Service::Nvidia::Devices {
@@ -411,6 +412,11 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
             entries.submitted_offsets.push_back(static_cast<u32>(offset));
             if (command_diagnostic) entries.submitted_generations.push_back(command_map_lock.owns_lock() ?
                 channel_state->memory_manager->CommandMapGeneration() : 0);
+            // Observation 2 of docs/gpu-contract-inventory.md 7.10.18: these words become commands. Only the
+            // published copy of the discarded ranges is consulted.
+            VideoCommon::DiscardWatch::ObserveGpuRead(*channel_state->memory_manager, entry.addr,
+                                                      u64{entry.size} * sizeof(u32),
+                                                      VideoCommon::DiscardWatch::Reader::SubmittedWords);
             channel_state->memory_manager->ReadBlockUnsafe(
                 entry.addr, entries.submitted_words.data() + offset, entry.size * sizeof(u32));
             offset += entry.size;

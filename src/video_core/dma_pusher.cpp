@@ -20,6 +20,7 @@
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/texture_cache/discard_watch.h"
 
 namespace Tegra {
 
@@ -128,6 +129,11 @@ bool DmaPusher::Step() {
     }
 
     if (header.size > 0) {
+        // Observation 2 of docs/gpu-contract-inventory.md 7.10.18: the words of this list, read below or kept
+        // from the submission, come from guest memory. Only the published copy is consulted: no cache, no scheduler.
+        VideoCommon::DiscardWatch::ObserveGpuRead(memory_manager, dma_state.dma_get,
+                                                  u64{header.size} * sizeof(u32),
+                                                  VideoCommon::DiscardWatch::Reader::CommandList);
         if (subchannels[dma_state.subchannel] && dma_state.method_count) {
             const auto engine = subchannel_type[dma_state.subchannel];
             const bool kepler_payload = engine == Engines::EngineTypes::KeplerCompute && dma_state.method == ComputeInline && dma_state.non_incrementing;

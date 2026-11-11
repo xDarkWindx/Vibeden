@@ -32,6 +32,7 @@
 #include "video_core/renderer_opengl/maxwell_to_gl.h"
 #include "video_core/renderer_opengl/renderer_opengl.h"
 #include "video_core/shader_cache.h"
+#include "video_core/texture_cache/discard_watch.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 
 namespace OpenGL {
@@ -455,6 +456,10 @@ void RasterizerOpenGL::DispatchCompute() {
     auto indirect_address = kepler_compute->GetIndirectComputeAddress();
     if (indirect_address) {
         // DispatchIndirect
+        // Observation 2 of docs/gpu-contract-inventory.md 7.10.18: the host reads the dispatch arguments from the
+        // buffer synchronized below from the guest memory.
+        VideoCommon::DiscardWatch::ObserveGpuRead(*gpu_memory, *indirect_address, 12,
+                                                  VideoCommon::DiscardWatch::Reader::DispatchIndirect);
         static constexpr auto sync_info = VideoCommon::ObtainBufferSynchronize::FullSynchronize;
         const auto post_op = VideoCommon::ObtainBufferOperation::DiscardWrite;
         const auto [buffer, offset] =

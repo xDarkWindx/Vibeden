@@ -121,6 +121,11 @@ TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManag
 }
 
 template <class P>
+TextureCache<P>::~TextureCache() {
+    DiscardWatch::Unpublish();
+}
+
+template <class P>
 void TextureCache<P>::RunGarbageCollector() {
     bool high_priority_mode = false;
     bool aggressive_mode = false;
@@ -799,7 +804,9 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
         DeleteImage(id);
     }
     // The only way out of the record of discarded images (7.10.18): what is unmapped can no longer be read.
-    discarded_ranges.Remove(cpu_addr, cpu_addr + size);
+    if (discarded_ranges.Remove(cpu_addr, cpu_addr + size)) {
+        DiscardWatch::Publish(discarded_ranges);
+    }
 }
 
 template <class P>
@@ -2067,6 +2074,7 @@ void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
         }
     });
     const bool stats = BackStats::Enabled();
+    bool recorded = false;
     for (const ImageId image_id : contained) {
         if (bound_elsewhere(image_id)) {
             if (stats) {
@@ -2101,6 +2109,13 @@ void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
         }
         UnregisterImage(image_id);
         DeleteImage(image_id);
+        recorded = true;
+    }
+    if (recorded) {
+        // For the readers outside this cache (observation 2): from here on a command read inside these ranges
+        // alarms. A read before this point read the memory of a moment when the images still existed and had not
+        // been written back either.
+        DiscardWatch::Publish(discarded_ranges);
     }
 }
 
