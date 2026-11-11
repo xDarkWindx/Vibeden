@@ -80,8 +80,100 @@ MUTATIONS = {
                              "return outer_begin <= inner_begin && inner_end <= outer_end;"),
 }
 
+RANGES_REL = "video_core/texture_cache/discarded_ranges.h"
+CELL = "        const bool old_has = old_gob.column * GobRowBytes < old_shape.row_bytes &&\n                             old_gob.row * GobRows < old_shape.height;"
+WRITTEN = "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes &&\n                      (new_gob.row + 1) * GobRows <= new_shape.height;"
+ADD_LOOP = "        while (last != intervals.end() && last->begin <= end) {"
+MIXED = "            merged.mixed |= last->mixed || last->old_shape != old_shape || last->new_shape != new_shape;"
+# docs/gpu-contract-inventory.md 7.10.18: the record of the discards and the cover question. Each pattern occurs once.
+RANGES_MUTATIONS = {
+    # The cover question.
+    "unmodeled-old-harmless": ("    if (!IsModeled(old_shape) || !IsModeled(new_shape)) {", "    if (!IsModeled(new_shape)) {"),
+    "unmodeled-new-harmless": ("    if (!IsModeled(old_shape) || !IsModeled(new_shape)) {", "    if (!IsModeled(old_shape)) {"),
+    "modeled-flag-ignored": ("    return shape.modeled && shape.row_bytes != 0 &&", "    return shape.row_bytes != 0 &&"),
+    "zero-row-bytes-modeled": ("shape.modeled && shape.row_bytes != 0 && shape.height != 0", "shape.modeled && shape.height != 0"),
+    "zero-height-modeled": ("shape.row_bytes != 0 && shape.height != 0 &&", "shape.row_bytes != 0 &&"),
+    "block-height-unlimited": ("           shape.block_height <= MaxBlockHeight &&\n", ""),
+    "row-wider-than-columns-modeled": (" &&\n           std::uint64_t{shape.row_bytes} <= std::uint64_t{shape.gobs_in_x} * GobRowBytes;", ";"),
+    "empty-read-alarms": ("    if (begin >= end) {\n        return false;\n    }\n    if (!IsModeled(old_shape)", "    if (!IsModeled(old_shape)"),
+    "old-column-ignored": (CELL, "        const bool old_has = old_gob.row * GobRows < old_shape.height;"),
+    "old-row-ignored": (CELL, "        const bool old_has = old_gob.column * GobRowBytes < old_shape.row_bytes;"),
+    "old-only-full-gobs": (CELL, "        const bool old_has = (old_gob.column + 1) * GobRowBytes <= old_shape.row_bytes &&\n                             (old_gob.row + 1) * GobRows <= old_shape.height;"),
+    "new-partial-column-written": (WRITTEN, "            written = new_gob.column * GobRowBytes < new_shape.row_bytes &&\n                      (new_gob.row + 1) * GobRows <= new_shape.height;"),
+    "new-partial-row-written": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes &&\n                      new_gob.row * GobRows < new_shape.height;"),
+    "new-row-ignored": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes;"),
+    "new-column-ignored": (WRITTEN, "            written = (new_gob.row + 1) * GobRows <= new_shape.height;"),
+    "before-new-origin-written": ("        bool written = false;\n        if (address < new_shape.origin) {\n            next", "        bool written = address < new_shape.origin;\n        if (address < new_shape.origin) {\n            next"),
+    "before-old-origin-counts": ("    std::uint64_t address = (std::max)(begin, old_shape.origin);\n    while (address < end) {\n        const Gob old_gob = GobAt(old_shape, address);",
+                                 "    std::uint64_t address = (std::max)(begin, old_shape.origin);\n    if (begin < old_shape.origin) {\n        return true;\n    }\n    while (address < end) {\n        const Gob old_gob = GobAt(old_shape, address);"),
+    # Not here: dropping "end = min(end, old_end)" is equivalent (past the image every GOB has no texel); the line
+    # only bounds the walk of a long read. Clipping too early is not equivalent, and is the next mutation.
+    "old-end-one-block-row-short": ("    const std::uint64_t block_rows =\n        (std::uint64_t{old_shape.height} + (GobRows << old_shape.block_height) - 1) /",
+                                    "    const std::uint64_t block_rows =\n        std::uint64_t{old_shape.height} /"),
+    "step-by-old-gob-only": ("            next = (std::min)(next, new_gob.end);\n", ""),
+    "first-gob-only": ("        address = next;\n    }\n    return false;", "        address = end;\n    }\n    return false;"),
+    "block-height-ignored-in-row": ("        .row = (block_row << shape.block_height) + row_in_block,", "        .row = block_row + row_in_block,"),
+    "block-height-ignored-in-column": ("        .column = in_block >> column_shift,", "        .column = in_block >> 9,"),
+    "row-in-block-dropped": ("        .row = (block_row << shape.block_height) + row_in_block,", "        .row = (block_row << shape.block_height),"),
+    "gob-from-address-not-origin": ("    const std::uint64_t offset = address - shape.origin;", "    const std::uint64_t offset = address - (shape.origin & ~std::uint64_t{0xffff});"),
+    # The set.
+    "add-accepts-empty": ("        if (begin >= end) {\n            return false;\n        }\n        const auto first", "        const auto first"),
+    "add-touching-not-merged": ("[begin](const Interval& interval) { return interval.end >= begin; });", "[begin](const Interval& interval) { return interval.end > begin; });"),
+    "add-touching-after-not-merged": (ADD_LOOP, "        while (last != intervals.end() && last->begin < end) {"),
+    "add-merges-one-only": (ADD_LOOP, "        if (last != intervals.end() && last->begin <= end) {"),
+    "add-keeps-new-begin": ("            merged.begin = (std::min)(merged.begin, last->begin);\n", ""),
+    "add-keeps-new-end": ("            merged.end = (std::max)(merged.end, last->end);\n", ""),
+    "mixed-never": (MIXED, "            merged.mixed |= last->mixed;"),
+    "mixed-forgotten": (MIXED, "            merged.mixed |= last->old_shape != old_shape || last->new_shape != new_shape;"),
+    "mixed-ignores-old-shape": (MIXED, "            merged.mixed |= last->mixed || last->new_shape != new_shape;"),
+    "mixed-ignores-new-shape": (MIXED, "            merged.mixed |= last->mixed || last->old_shape != old_shape;"),
+    "mixed-always": (MIXED, "            merged.mixed = true;"),
+    "merged-keeps-first-shapes": ("        const auto position = intervals.erase(first, last);", "        if (first != last) {\n            merged.old_shape = first->old_shape;\n            merged.new_shape = first->new_shape;\n        }\n        const auto position = intervals.erase(first, last);"),
+    "limit-not-enforced": ("        if (first == last && intervals.size() >= MaxIntervals) {\n            return false;\n        }\n", ""),
+    "limit-refuses-merges-too": ("        if (first == last && intervals.size() >= MaxIntervals) {", "        if (intervals.size() >= MaxIntervals) {"),
+    "limit-off-by-one": ("        if (first == last && intervals.size() >= MaxIntervals) {", "        if (first == last && intervals.size() > MaxIntervals) {"),
+    "limit-drops-oldest": ("        if (first == last && intervals.size() >= MaxIntervals) {\n            return false;\n        }\n        const auto position = intervals.erase(first, last);\n        intervals.insert(position, merged);",
+                           "        if (first == last && intervals.size() >= MaxIntervals) {\n            intervals.erase(intervals.begin());\n            intervals.push_back(merged);\n            return true;\n        }\n        const auto position = intervals.erase(first, last);\n        intervals.insert(position, merged);"),
+    "remove-drops-whole-range": ("            if (interval.begin < begin) {\n                Interval left = interval;\n                left.end = begin;\n                kept.push_back(left);\n            }\n            if (interval.end > end) {\n                Interval right = interval;\n                right.begin = end;\n                kept.push_back(right);\n            }\n", ""),
+    "remove-drops-left-part": ("            if (interval.begin < begin) {\n                Interval left = interval;\n                left.end = begin;\n                kept.push_back(left);\n            }\n", ""),
+    "remove-drops-right-part": ("            if (interval.end > end) {\n                Interval right = interval;\n                right.begin = end;\n                kept.push_back(right);\n            }\n", ""),
+    "remove-moves-origin-of-right-part": ("                right.begin = end;\n", "                right.begin = end;\n                right.old_shape.origin = end;\n                right.new_shape.origin = end;\n"),
+    "remove-clears-mixed": ("                right.begin = end;\n", "                right.begin = end;\n                right.mixed = false;\n"),
+    "remove-takes-touching": ("            if (interval.end <= begin || interval.begin >= end) {", "            if (interval.end < begin || interval.begin > end) {"),
+    "remove-reports-no-change": ("            changed = true;\n            if (interval.begin < begin) {", "            if (interval.begin < begin) {"),
+    "remove-always-reports-change": ("        bool changed = false;\n        std::vector<Interval> kept;", "        bool changed = true;\n        std::vector<Interval> kept;"),
+    "remove-is-capped-by-limit": ("        if (changed) {\n            intervals = std::move(kept);", "        if (changed) {\n            if (kept.size() > MaxIntervals) {\n                kept.resize(MaxIntervals);\n            }\n            intervals = std::move(kept);"),
+    "query-includes-touching-before": ("[begin](const Interval& interval) { return interval.end > begin; });\n        for (;", "[begin](const Interval& interval) { return interval.end >= begin; });\n        for (;"),
+    "query-includes-touching-after": ("        for (; it != intervals.end() && it->begin < end; ++it) {", "        for (; it != intervals.end() && it->begin <= end; ++it) {"),
+    "query-first-only": ("        for (; it != intervals.end() && it->begin < end; ++it) {\n            func(*it);", "        if (it != intervals.end() && it->begin < end) {\n            func(*it);"),
+    "query-empty-read-touches": ("        if (begin >= end) {\n            return;\n        }\n", ""),
+    "ranges-drop-last": ("            ranges.emplace_back(interval.begin, interval.end);", "            if (&interval != &intervals.back()) {\n                ranges.emplace_back(interval.begin, interval.end);\n            }"),
+    # The published copy.
+    "published-touching-end-counts": ("    return it != ranges.end() && it->first < end;", "    return it != ranges.end() && it->first <= end;"),
+    "published-touching-begin-counts": ("ranges, begin, {}, [](const std::pair<std::uint64_t, std::uint64_t>& range) { return range.second; });",
+                                        "ranges, begin, {}, [](const std::pair<std::uint64_t, std::uint64_t>& range) { return range.second + 1; });"),
+    "published-first-range-only": ("    return it != ranges.end() && it->first < end;", "    return it == ranges.begin() && it != ranges.end() && it->first < end;"),
+    "published-empty-read-touches": ("    if (begin >= end) {\n        return false;\n    }\n    const auto it = std::ranges::upper_bound(", "    const auto it = std::ranges::upper_bound("),
+    "published-never-touches": ("    return it != ranges.end() && it->first < end;", "    return it != ranges.end() && it->first < end && false;"),
+}
+
 if __name__ == "__main__":
-    sys.exit(header_mutants.main(ROOT, ROOT / "src" / HEADER_REL, HEADER_REL,
-                                 ROOT / "src/tests/video_core/clear_cover.cpp", "[clear-cover]", MUTATIONS, OUT,
-                                 "clear cover mutants", sys.argv[1:],
-                                 warnings=["-Wall", "-Wextra"]))  # no -Werror: a mutation may leave a parameter unused
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS)
+    if unknown:
+        print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
+        sys.exit(2)
+    # no -Werror: a mutation may leave a parameter unused
+    groups = (
+        (HEADER_REL, "clear_cover.cpp", "[clear-cover]", MUTATIONS, "clear", "clear cover mutants"),
+        (RANGES_REL, "discarded_ranges.cpp", "[discarded-ranges]", RANGES_MUTATIONS, "ranges", "discarded ranges mutants"),
+    )
+    for rel, test, tag, mutations, directory, label in groups:
+        selected = [name for name in argv if name in mutations]
+        if argv and not selected:
+            continue
+        code = header_mutants.main(ROOT, ROOT / "src" / rel, rel, ROOT / "src/tests/video_core" / test, tag, mutations,
+                                   OUT / directory, label, selected, warnings=["-Wall", "-Wextra"])
+        if code:
+            sys.exit(code)
+    sys.exit(0)
