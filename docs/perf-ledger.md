@@ -133,6 +133,32 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
 | o resto do lote junto (7.5, 7.9 com janelas, E1, S10 a S12, O5) | −7,5% em FPS (18,71 contra 20,22) | âncora | medido, por diferença; **nenhum desses itens tem lançamento próprio no mesmo dia** |
 | 7.5 e o resto do lote sem o 7.9 | ~−2,5% (19,0–19,6 contra 19,4–20,1) | pai, em 2026-11-09 | medido, uma partida, outro dia (`gpu-contract-inventory.md` 7.9.18) |
 
+**Parado contra andando na mesma partida (`dev` `c572460`, `Bc3`, `Conservative`, partida `180404` de
+`docs/logs/2026-11-11-711-passo1-c572460/`; relatórios de 53,7 e 57,7 s parado, 69,8 e 73,8 s andando; uma partida):**
+
+| Por quadro | Parado (48 FPS) | Andando (22 FPS) |
+| --- | --- | --- |
+| Trás ocupada | 14,5 ms | **38,9 ms** |
+| Draws | 612 | **1.794** (×2,9) |
+| Reports de oclusão | 322 | **1.738** (×5,4; quase um por draw) |
+| `prepare draw` (dentro dele, `resolve`) | 5,4 ms (0,5) | 16,8 ms (**6,2**) |
+| `clear` | 1,0 ms | **6,7 ms** |
+| `other busy` (sem repartição) | 5,2 ms | 9,1 ms |
+| Imagens criadas / envios | 2,0 / 0 | 9,6 / 3,7 |
+| Apagadas pelo coletor (acima do esperado + crítico) | 0 | ~6 por quadro (130/s) |
+| Draws recusados por falta de pipeline | 13 | 72 |
+| Threads do jogo esperando `OnCPUWrite` | 2,0 ms | 16,6 ms |
+
+- **O custo por draw quase não muda (8,8 → 9,4 µs no `prepare draw`): o que muda é o trabalho.** O jogo manda o triplo
+  de draws ao andar e quase um report de oclusão por draw. Não se sabe se isso é do jogo (sombras ou sondas refeitas
+  quando a câmera se move) ou nosso (resposta de oclusão que impede o jogo de cortar objetos). **Hipótese aberta**; a
+  triagem `EDEN_QUERY_SEGMENT_VALUES=1` e o FPS do Fritchii parado e andando na mesma sala decidem.
+- **O coletor de texturas trabalha contra nós em `Conservative`:** andando a memória passa do esperado (5,2 contra
+  4,7 GiB) e ele apaga ~130 imagens/s, que voltam com envio (51 imagens distintas reenviadas num relatório). É a maior
+  parte dos 6,2 ms de `resolve` e parte do `clear`. Na placa de 16 GB do usuário isso é efeito do modo de medida, não
+  do jogo: uma partida no modo normal de memória separa os dois.
+- Meta (topo deste doc): para 30 FPS a trás precisa caber em ~28 ms por quadro andando; faltam ~11 ms.
+
 **Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 na praça do FE marca **15 FPS** (quadro de
 68,5 ms) na mesma máquina; o nosso `dev` faz ~19,4 e a âncora ~20,2. Uma leitura do contador da janela, sem os nossos
 contadores e sem garantia de mesmo ponto da praça: serve de ordem de grandeza. Diz que as otimizações deles (seção 6)
