@@ -7,7 +7,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 - Em curso: Ocarina a ~21 FPS girando a câmera no teto padrão de memória. Causa medida: uma imagem por tamanho de alvo de render, que só o
   coletor tira (`gpu-contract-inventory.md` 7.10.5). Desenho bloqueado em 7.10.7; delta em 7.10.8, com o revisor. O usuário mantém
   `vram_usage_mode: Conservative` para medir no teto de 7 GiB (2026-11-11).
-- Próximo passo: conferir o relato do passo 2 de 7.10 e montar a rodada do Windows (Ocarina e FE em `Conservative`) · quem: planejador.
+- Próximo passo: analisar a rodada do passo 2 de 7.10 e decidir os passos 3a a 3d e a folga do alocador (7.10.19) · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -30,6 +30,7 @@ item sai daqui no mesmo commit.
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
+| **7.10, passo 2** (a rodada a fazer agora) | build; `Conservative`. FE na praça primeiro, `base`: FPS no patamar contra 19,45 (`d0ae8a1`), zero linha `[ContainedImages] alarm`. Ocarina, `base`, cabana, girando e voltando às mesmas vistas ~90 s: itens (9) a (11) e a linha do alocador na `View resolution (P8)`: imagens descartadas, memória usada contra 4.710 MiB, reservado contra alocado no alocador, deleções e esperas de GPU do coletor, recriação com a mesma forma, envios, `resolve`, quadros acima de 120 ms, zero alarme; imagem certa (sombras) | `gpu-contract-inventory.md` 7.10.20 |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |
 | **FE, saldo contra a âncora** | uma partida do pai na âncora `c95aa82` e uma do `dev` no mesmo dia (`vibeden.ps1 pai -Commit c95aa82`, uma vez; depois o pai fica lá). Cobre o passo 3 de 7.5-D2, o S13c e o que mais entrou desde `8dc7044`; antes do `main` | `perf-ledger.md` 2; `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
@@ -58,8 +59,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: passo 2 de 7.10 (`gpu-contract-inventory.md` 7.10.18) e o adendo de contadores de 7.10.19 · espera: relato. M8, sem pressa.
-- Para o revisor: nada de 7.10 até o relato do passo 2. Pendente: delta de S13c-B5 (S13.36).
+- Para o codador: nada agora. M8, sem pressa.
+- Para o revisor: diff do passo 2 de 7.10 (7.10.20, `302796b..74fa5b0`) · espera: parecer. Pendente: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -67,7 +68,7 @@ item sai daqui no mesmo commit.
 | Decisão | O que a derrubaria | Fonte |
 | --- | --- | --- |
 | Grão segurado de 4 B como padrão (`EDEN_DIRTY_GRAIN=64` volta ao legado); é mitigação, não coerência exata | perda acima de 5% num jogo; perda de bytes a 4 B | `t4-coherence-fix-plan.md`, resumo e 4.1; `history/planner-2026-11.md` 4.1 |
-| **Mitigação (4.1), desenho fechado em 7.10.18, com o codador:** imagem com a faixa inteira dentro de um alvo criado por clear que o cobre é apagada sem download; alarme (`LOG_ERROR` e contador) se uma leitura pela GPU tocar bytes não cobertos; exato selecionável (`contained_images=keep`). Decisão do usuário em 2026-11-11 sobre 7.10-B3 | um alarme num jogo de referência; imagem errada com `discard` e certa com `keep`; poucos bytes alcançados na medida do passo 1 | `gpu-contract-inventory.md` 7.10.10, 7.10.11 |
+| **Mitigação (4.1), no código desde `3230139` (política `contained_images`, padrão `discard`); falta revisão do diff e Windows:** imagem com a faixa inteira dentro de um alvo criado por clear que o cobre é apagada sem download; alarme (`LOG_ERROR` e contador) se uma leitura pela GPU tocar bytes não cobertos; exato selecionável (`contained_images=keep`). Decisão do usuário em 2026-11-11 sobre 7.10-B3 | um alarme num jogo de referência; imagem errada com `discard` e certa com `keep`; poucos bytes alcançados na medida do passo 1 | `gpu-contract-inventory.md` 7.10.10, 7.10.11 |
 | O FE mira 30 FPS no console (`perf-ledger.md` 7, lido no `fefw-recomp`): a meta da praça é contra um teto de 30 | medida no console que diga outra coisa | `perf-ledger.md` 7 |
 | Custo no Bananza só se afirma com método que resolva 5% em draws/s | — | `history/planner-2026-11.md` 4.1 |
 | D1, T4.0 e T4.1 sempre ligados | regressão medida acima do orçamento | `t4-coherence-fix-plan.md` 9 |
