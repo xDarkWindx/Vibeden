@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `bloqueado` no diff por 7.10-B7** (7.10.21; delta entregue em 7.10.26, volta ao revisor) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23; confirmado no A/B de 7.10.24: sem a recompressão a pior chamada cai de 873 para 34 ms, com a memória acima do crítico). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.26 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aprovado`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 aprovado no diff, B7 fechado** (delta `8c7d9af`, parecer 7.10.27) e medido no Ocarina (7.10.22: descarta sem alarme, mas a pressão e as travadas continuam). O que sobra: conjunto vivo acima de 4,7 GiB e **envio de ASTC decodificado na CPU por causa de `astc_recompression=Bc3`** (7.10.23; confirmado no A/B de 7.10.24: sem a recompressão a pior chamada cai de 873 para 34 ms, com a memória acima do crítico). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.27 |
 | 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; sem desenho. Medido em 7.10.23 e 7.10.24. Destino: decodificar e recomprimir na GPU, ou cache em disco do resultado; primeiro, uma linha de log que avise o caminho de CPU | 7.10.23, 7.10.24; `perf-ledger.md` 6.2 e 7 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6250,6 +6250,31 @@ Classe contrato, delta de revisão, alcance fechado em 7.10.23. Um commit de có
 não fique com slot apagado é leitura (o diff tem as duas chamadas). Não há teste do cache de texturas. Sem rodada no Windows:
 o efeito é deixar de apagar uma imagem na fila de unswizzle assíncrono (BCn 3D grande com `gpu_unswizzle_enabled`), caso raro.
 Volta ao revisor só por B7.
+
+#### 7.10.27 Parecer do delta de 7.10-B7 sobre `ff61062` (revisor, 2026-11-11; commit `8c7d9af`)
+
+**Veredito: aprovado. B7 fechado.** [B] abertos neste delta: **nenhum**. Alcance restrito ao bloqueante de
+7.10.21, à decisão de 7.10.23 e ao relato 7.10.26; os demais commits da base não são esta peça.
+
+**Verificado por leitura:** `DiscardCandidate` traduz separadamente `IsDecoding` e `AsynchronousDecode`.
+`ClearCover::Discardable` recusa qualquer um dos quatro impedimentos; `DiscardContainedImages` o consulta antes
+de guardar o ID entre as candidatas, registrar ou apagar. O contador do passo 1 usa a mesma tradução e predicado.
+Assim, uma imagem de `QueueAsyncUnswizzle`, marcada só com `IsDecoding`, permanece no cache enquanto a fila ainda
+usa seu slot. A marca só sai ao concluir o trabalho; esse processamento e a seleção são da mesma thread de trás.
+Não é necessário alterar `DeleteImage` ou outras rotas de deleção para fechar este bloqueante.
+
+**Caso e mutação conferidos:** o caso novo recusa `.decoding=true` com `.asynchronous_decode=false`, recusa ambos
+ligados e aceita o ocioso ao lado. `decoding-image-discarded` remove exatamente o termo `!image.decoding`: volta
+a aceitar o primeiro estado, derrubando a asserção de B7. A outra mutação e o caso dos motivos isolados preservam
+a proteção por `AsynchronousDecode`. A prova executável cobre o predicado real; a tradução das flags e as duas
+chamadas no cache foram conferidas por leitura. Não se atribui ao harness um teste da fila ou do cache inteiro.
+
+**Relato/registro conferidos, sem repetir:** 55 casos / 2.299 asserções, otimizado e ASan+UBSan, ordens declarada
+e sementes 11/12; mutações 43/43 e 61/61, inclusive a nova derrubada pelo caso de B7; msvc-check 8 verificados,
+0 achados. **Rodou nesta revisão:** só leitura e `git diff --check`. **Não rodou:** harness, mutações, build,
+GPU, jogo ou A/B novos; os testes relatados não foram repetidos. Windows do delta e limites anteriores de
+validação/custo permanecem. Nenhum novo [D] ou bloqueante independente; a mitigação por decisão do usuário não
+foi reaberta.
 
 ## 8. O que não foi aberto
 
