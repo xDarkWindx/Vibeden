@@ -182,11 +182,11 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
   (`GPU`) gasta 54% do seu tempo em `Drain`, esperando a trás. Nenhuma thread `ImageTranscode`.
 
 **Referência externa, parado e andando (usuário, 2026-11-11, duas imagens da mesma cabana; Fritchii v5.7, com "Preparing
-shaders 37%" ainda rodando):** parado **60 FPS** (quadro de 16,31 ms, no limite de 60: a folga não aparece); andando **42
-FPS** (24,66 ms). Lá o quadro também cresce ao andar, pelo menos 8 ms (≥ 50%): o trabalho a mais é, ao menos em parte,
+shaders 37%" ainda rodando):** parado **60 FPS** (quadro de 16,31 ms, no limite de 60: a folga não aparece); andando **46 a 54
+FPS na maior parte do tempo, nunca abaixo de 42** (usuário: a imagem pegou o ponto mais baixo, 24,66 ms). Lá o quadro também cresce ao andar (2 a 8 ms sobre o limite de 60; a folga parado não aparece): o trabalho a mais é, ao menos em parte,
 **do jogo**, não um defeito nosso de oclusão (a hipótese de "resposta de oclusão que impede o corte" perde força; a
 triagem `EDEN_QUERY_SEGMENT_VALUES=1` deixa de ser prioritária). A diferença está no custo: o nosso quadro vai de 20,9
-para 45,4 ms (+24,5 ms) e o deles fica em 24,7 ms. O alvo andando é o deles: ~25 ms.
+para 45,4 ms (+24,5 ms) e o deles fica em 18,5 a 21,7 ms, com pior caso de 24,7 ms. O alvo andando é o deles: ~20 ms, pior caso ~25 ms.
 
 **Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 na praça do FE marca **15 FPS** (quadro de
 68,5 ms) na mesma máquina; o nosso `dev` faz ~19,4 e a âncora ~20,2. Uma leitura do contador da janela, sem os nossos
