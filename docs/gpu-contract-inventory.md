@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `entregue`** (`49c0f96..61bbd0e`, relato 7.10.12; desenho fechado em 7.10.11): alvo criado por clear que cobre não recebe bytes, contadores no item (9) da linha P8; espera o parecer do diff e a rodada do Windows. **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário sobre 7.10-B3) em 7.10.11, espera o delta do revisor. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.12 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; desenho do passo 2 com 7.10-B5/B6 abertos (7.10.13), decisão do usuário sobre B3 mantida. Diff do passo 1 aprovado (7.10.14), falta Windows conforme 7.10.12 e `handoff-planner.md` 3. Requisito: servir a placa de 8 GB em `Conservative` | 7.10.1 a 7.10.14 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5627,6 +5627,80 @@ teste de ponteiro por criação. Não medido; a medida é a rodada acima.
 - Com cópia ou alias a receber **e** predicado falso, o contador registra o motivo do predicado.
 - Os bytes das imagens contidas são os de memória do jogo (`guest_size_bytes`), não a conta do coletor.
 - Harness novo `tools/clear-cover-harness`, casos em `src/tests/video_core/clear_cover.cpp` (entram no `tests.exe`).
+
+#### 7.10.13 Parecer do delta do passo 2 sobre `6bb4c84` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.10-B5 e 7.10-B6**, ambos novos do mecanismo de alarme de 7.10.11.
+A decisão do usuário em 7.10.10/11 encerra a escolha de B3: **apagar com alarme**. Não se exige voltar à cobertura
+exata nem baixar a imagem antes de apagar.
+
+- **[B] 7.10-B5 — `DownloadMemory` não observa todo consumidor de comandos.** `ReadMacroMemory` e
+  `RefreshParametersImpl` passam por `MemoryManager::ReadBlock` → `FlushRegion` → `TextureCache::DownloadMemory`,
+  mas `DmaPusher::Step` também consome `submitted_words` e usa `GpuGuestMemory<UnsafeRead>`; o snapshot nativo vem de
+  `nvhost_gpu.cpp`, `SubmitGPFIFOImpl`, com `ReadBlockUnsafe`. Ambos escapam desse hook. Argumentos e contagem de draw
+  indireto passam por `BufferCache::BindHostDrawIndirectBuffers`/`GetDrawIndirectBuffer`; dispatch indireto usa
+  `RasterizerVulkan::DispatchCompute` → `ObtainBuffer(FullSynchronize)` → `SynchronizeBuffer`. Sincronizar o buffer
+  não chama `TextureCache::DownloadMemory`. Assim, bytes descartados podem virar comando sem o alarme escolhido.
+  O hook também não identifica a origem: `GPU::OnCPURead` pode provocar `FlushRegion`/`DownloadMemory`, inclusive
+  por imagem vizinha, contrariando a promessa de CPU sem alarme se todo toque ali for chamado de leitura GPU.
+  **Fecha quando:** o contrato enumera e cobre os consumidores de listas, macros e argumentos/contagens indiretos,
+  inclusive snapshots/leitura insegura e leitura pelo host GPU, com identidade da faixa e ordem em relação ao descarte;
+  distingue as leituras CPU quando necessário. Não autoriza consultar caches na frente do split: a observação tem de
+  respeitar o dono na trás e a ordem do consumidor, com casos que discriminem esses caminhos fora de `FlushRegion`.
+- **[B] 7.10-B6 — rotação do anel perde evidência ainda necessária ao alarme.** Depois de 257 descartes em faixas
+  distintas, a primeira entrada pode sair mesmo sem unmap, escrita que substitua seus bytes ou leitura. Um comando
+  posterior nessa faixa não alarma. Contar a rotação não detecta essa leitura nem prova que os bytes perderam
+  validade; não cumpre a decisão de apagar com alarme. **Fecha quando:** o desenho mantém detecção enquanto a perda
+  ainda puder atingir um consumidor, ou torna o esgotamento um estado explicitamente diagnosticado e tratado que
+  não passe essas leituras como inofensivas. Definir também unmap parcial e reinício/reuso de memória: só uma prova
+  de substituição ou fim de validade permite esquecer a parte afetada, sem apagar a evidência do restante.
+
+**Dono e obrigações (verificado por leitura).** Cache de texturas/mutex é o dono correto na thread de trás;
+faixa e formas devem sobreviver por valor ao `DeleteImage`, sem referências aos slots apagados. O mutex sozinho
+não transfere a propriedade para leitores da frente (B5); o limite de lifetime é B6. Evidência, perda de dados,
+`discard` padrão por decisão do usuário, `keep` selecionável, `[Policy]`, alarme/contador e falsificadores estão
+escritos. O registro obrigatório **existe** em `handoff-planner.md` 5, inclusive a decisão do usuário: B4 não retorna.
+O alarme e seu contador precisam funcionar com `BackStats` desligado; a eficácia/falsificador depende de B5/B6.
+O custo das novas consultas em leitores frequentes fica para a medida antes do `main`, junto da validação de 8 GB.
+
+**Rodou:** só leitura de 7.10.9 a 7.10.11 na base pedida e dos consumidores atuais, sem mudança posterior nesses
+caminhos entre `6bb4c84` e `50bbb39`; `git diff --check`. **Não rodou:** harness, build, jogo, GPU, mutações ou A/B:
+desenho sem implementação. Nenhuma execução relatada repetida; nenhum bloqueante independente novo.
+
+#### 7.10.14 Parecer do diff do passo 1 sobre `50bbb39` (revisor, 2026-11-11; `49c0f96..61bbd0e`)
+
+**Veredito: aprovado.** [B] abertos nesta peça: **nenhum**. Fiel ao passo 1 de 7.10.11 e aos itens de 7.10.8
+que ele incorpora; não implementa o descarte do passo 2. B5/B6 de 7.10.13 não bloqueiam este diff.
+
+**Conferência da fiação (verificado por leitura).** `MakeClearCover` em cada backend preenche canais, índice,
+aspectos/máscara, camadas e retângulo conforme seu próprio `Clear`. O cache preenche área e forma pelo que liga ao
+framebuffer; `Evaluate` recusa MSAA, 3D, níveis/camadas/área insuficientes. A área usa o mínimo do clip e dos anexos,
+e recusa alvo linear cujo tamanho reaproveitado pode divergir. As recusas adicionais de viewport clip, descarte de
+rasterização no GL, remapeamento de draw buffer no GL e camadas GL são conservadoras e fiéis a "na dúvida, não cobre".
+
+O ponteiro do clear só vigora durante `RescaleRenderTargets`, sob o lock, e desce pelo pedido específico de cada
+alvo até `JoinImages`; outros criadores mantêm argumento nulo. Sem cópia ou alias a receber, o caminho tira
+`CpuModified`, chama `TrackImage` e `TransitionImageLayout` **antes** do rescale; senão mantém `RefreshContents`.
+No GL a transição vazia é equivalente ao ramo já existente, com armazenamento alocado. O contador de faixas contidas
+só roda com estatísticas ligadas, antes do registro da nova imagem, sem apagar imagens. `IsFullClear`, coletor e
+envio nos demais casos permanecem como no desenho; a pendência preexistente 7.10-D5 segue à parte.
+
+**Condição de execução do clear (verificado por leitura).** O ponto levantado pelo codador foi resolvido de forma
+conservadora: `HostConditionalRendering()` dá retângulo vazio nos dois backends. `DrawManager::Clear` só filtra
+`ShouldExecute`; ele não garante que um clear sob condição do host execute, logo a recusa é necessária. Os modos
+sempre/nunca não ativam essa condição em `AccelerateHostConditionalRendering`. No Vulkan, os três retornos depois
+de `UpdateRenderTargets` são incompatíveis com cobertura verdadeira do alvo correspondente; no GL não há retorno.
+O clear adiado é realizado pelo scheduler antes da operação que o consome; os métodos entre a decisão de adiar e
+`Defer*Clear` não abrem render pass que faça a chamada recusar. Não encontrei leitor dos bytes omitidos antes do clear:
+o rescale encontra recurso inicializado e a preparação não tem upload pendente nem alias a sincronizar.
+
+**Validação conferida, sem repetir:** relato 7.10.12 e registro concordam: 24 casos / 57 asserções, otimizado e
+ASan+UBSan, ordens declarada e aleatórias 11/12; 41/41 mutações por asserção, controle 0/24 e cobertura dos 24 casos;
+`msvc-check`: 6 verificados, 2 não verificados, 0 achados. Código do predicado, casos, mutações e contadores lidos.
+A sonda extraída de sintaxe não é prova da fiação, como o relato declara. **Rodou nesta revisão:** só leitura e
+`git diff --check`. **Não rodou:** nenhum teste repetido, build, GPU, jogo ou A/B novo. Faltam build Windows,
+item (9)/imagem/custo no Ocarina em `Conservative` e FE contra `d0ae8a1`, conforme `handoff-planner.md` 3;
+OpenGL sem rodada prevista é limite explícito. Nenhum novo [D] ou bloqueante independente.
 
 ## 8. O que não foi aberto
 
