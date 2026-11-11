@@ -297,8 +297,11 @@ trás fica ociosa ~6,5 ms: a serialização entre as duas não tem medida própr
 ## 7. Fora dos itens
 
 - **Velocidade do jogo:** a lógica do Ocarina anda um passo por quadro (usuário, 2026-11-11: no Fritchii também, e no
-  console o normal é a velocidade de 60 FPS). Não há o que consertar além do quadro; a meta deste jogo, para a velocidade
-  certa, é 60 FPS.
+  console o normal é a velocidade de 60 FPS). A meta deste jogo, para a velocidade certa, é 60 FPS.
+  **Adendo (usuário, 2026-11-11):** o Fritchii vem com um add-on "dynamic fps", instalado e ligado por padrão, que
+  acerta a velocidade com o FPS variando (o usuário o tinha desligado nas comparações). É um mod do jogo, não emulação.
+  Item `aberto`, baixa prioridade até a imagem e o quadro: ver como o fork o distribui (pasta de add-ons do título) e se
+  cabe aqui como dado por título que o jogador liga (`AGENTS.md` 4, perfil por título como dado, nunca código por jogo).
 - **Opções do Fritchii nas capturas do usuário (2026-11-11):** `GPU Mode: Fast`, `VRAM Usage Mode: Conservative`,
   `ASTC: GPU` com `BC3`, `Sync Memory Operations` e `Force maximum clocks` **desligados**, `GPU Clocks: Boost`, memória
   de 8 GB. As nossas partidas tinham `sync_memory_operations` e `force_max_clock` **ligados** e memória de 12 GB. Aqui
