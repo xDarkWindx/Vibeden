@@ -1318,10 +1318,13 @@ template <typename StagingBuffer>
 void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) {
     const std::span<u8> mapped_span = staging.mapped_span;
     const GPUVAddr gpu_addr = image.gpu_addr;
+    // Statistics (P8, metric 13): the steps of this upload, stamped only here, on the path that does the work.
+    ResolveStats::UploadTimer timer;
 
     if (True(image.flags & ImageFlagBits::AcceleratedUpload)) {
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
+        timer.Mark(ResolveStats::StageRead);
         if (BackStats::Enabled()) {
             // Statistics (P8): counted, not hashed. The bytes are only in `mapped_span`, the mapped staging buffer of
             // the host (write-combined memory, very slow to read back): no statistic may read it. Hashing it took the
@@ -1333,23 +1336,32 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
         }
         const auto uploads = FullUploadSwizzles(image.info);
         runtime.AccelerateImageUpload(image, staging, uploads, 0, 0);
+        timer.Mark(ResolveStats::StageCommand);
+        NoteUploadCostForStats(image, timer);
         return;
     }
 
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
         *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
+    timer.Mark(ResolveStats::StageRead);
     if (BackStats::Enabled()) {
         NoteUploadForStats(image, std::span<const u8>(swizzle_data.data(), swizzle_data.size()));
     }
+    timer.Mark(ResolveStats::StageHash);
     if (True(image.flags & ImageFlagBits::Converted)) {
         unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
         auto copies = UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer);
+        timer.Mark(ResolveStats::StageUnswizzle);
         ConvertImage(unswizzle_data_buffer, image.info, mapped_span, copies);
+        timer.Mark(ResolveStats::StageConvert);
         image.UploadMemory(staging, copies);
     } else {
         const auto copies = UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, mapped_span);
+        timer.Mark(ResolveStats::StageUnswizzle);
         image.UploadMemory(staging, copies);
     }
+    timer.Mark(ResolveStats::StageCommand);
+    NoteUploadCostForStats(image, timer);
 }
 
 template <class P>
@@ -1395,10 +1407,49 @@ void TextureCache<P>::NoteUploadForStats(const ImageBase& image, std::span<const
         shared.image_upload_top_n.store(result.resent_in_interval, std::memory_order_relaxed);
         shared.image_upload_top_address.store(image.gpu_addr, std::memory_order_relaxed);
         shared.image_upload_top_bytes.store(bytes, std::memory_order_relaxed);
+        shared.image_upload_top_path.store(created_stats.Find(image.gpu_addr), std::memory_order_relaxed);
         shared.image_upload_top_format.store(static_cast<u64>(image.info.format), std::memory_order_relaxed);
         shared.image_upload_top_extent.store(u64{image.info.size.width} | (u64{image.info.size.height} << 32),
                                              std::memory_order_relaxed);
     }
+}
+
+template <class P>
+void TextureCache<P>::NoteUploadCostForStats(const ImageBase& image, const ResolveStats::UploadTimer& timer) {
+    // Statistics only (P8, metric 13), under the cache lock like the rest of the upload: the steps of this upload go
+    // to the interval's totals, and it takes a place among the three dearest of the interval if it is dearer than one.
+    if (!timer.On()) {
+        return;
+    }
+    namespace BackStats = VideoCommon::BackStats;
+    auto& shared = BackStats::shared;
+    for (size_t stage = 0; stage < timer.ticks.size(); ++stage) {
+        BackStats::Add(shared.upload_stage_ticks[stage], timer.ticks[stage]);
+    }
+    BackStats::Add(shared.upload_timed_n, 1);
+    const u64 interval = shared.image_upload_interval.load(std::memory_order_relaxed);
+    if (shared.upload_cost_interval.load(std::memory_order_relaxed) != interval) {
+        for (auto& ticks : shared.upload_cost_ticks) {
+            ticks.store(0, std::memory_order_relaxed);
+        }
+        shared.upload_cost_interval.store(interval, std::memory_order_relaxed);
+    }
+    const u64 cost = timer.Cost();
+    size_t cheapest = 0;
+    for (size_t slot = 1; slot < shared.upload_cost_ticks.size(); ++slot) {
+        if (shared.upload_cost_ticks[slot].load(std::memory_order_relaxed) <
+            shared.upload_cost_ticks[cheapest].load(std::memory_order_relaxed)) {
+            cheapest = slot;
+        }
+    }
+    if (cost <= shared.upload_cost_ticks[cheapest].load(std::memory_order_relaxed)) {
+        return;
+    }
+    shared.upload_cost_ticks[cheapest].store(cost, std::memory_order_relaxed);
+    shared.upload_cost_bytes[cheapest].store(image.guest_size_bytes, std::memory_order_relaxed);
+    shared.upload_cost_format[cheapest].store(static_cast<u64>(image.info.format), std::memory_order_relaxed);
+    shared.upload_cost_extent[cheapest].store(u64{image.info.size.width} | (u64{image.info.size.height} << 32),
+                                              std::memory_order_relaxed);
 }
 
 template <class P>
@@ -1412,7 +1463,11 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
     }
     const u32 layer_offset = config.BaseLayer() * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
-    const ImageId image_id = FindOrInsertImage(info, image_gpu_addr);
+    ImageId image_id;
+    {
+        const ResolveStats::CreatePathScope path{create_path_stats, ResolveStats::CreatedSampled};
+        image_id = FindOrInsertImage(info, image_gpu_addr);
+    }
     if (!image_id) {
         return NULL_IMAGE_VIEW_ID;
     }
@@ -1797,6 +1852,11 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
         const auto origin = deleted_stats.Classify(image.gpu_addr, ShapeForStats(image),
                                                    BackStats::shared.image_upload_interval.load(std::memory_order_relaxed));
         BackStats::Add(BackStats::shared.images_created_from[origin], 1);
+        // Metric 13: the path that created it. A render target names its own by the same test as metric 9 (a clear in
+        // progress or not); the others were named by their caller.
+        created_stats.Note(image.gpu_addr, target ? (target->clear ? ResolveStats::CreatedRenderClear
+                                                                   : ResolveStats::CreatedRenderDraw)
+                                                  : create_path_stats);
     }
     // Using "image.gpu_addr" instead of "gpu_addr" is important because it might be different
     const auto [it, is_new] = image_allocs_table.try_emplace(image.gpu_addr);
@@ -2134,6 +2194,8 @@ std::optional<typename TextureCache<P>::BlitImages> TextureCache<P>::GetBlitImag
     const Tegra::Engines::Fermi2D::Surface& dst, const Tegra::Engines::Fermi2D::Surface& src,
     const Tegra::Engines::Fermi2D::Config& copy) {
 
+    // Statistics (P8, metric 13): the images this blit creates were created by a blit.
+    const ResolveStats::CreatePathScope path{create_path_stats, ResolveStats::CreatedBlit};
     constexpr auto FIND_OPTIONS = RelaxedOptions::Samples;
     const GPUVAddr dst_addr = dst.Address();
     const GPUVAddr src_addr = src.Address();
@@ -2707,6 +2769,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         BackStats::Add(BackStats::shared.images_deleted_by[delete_path_stats], 1);
         delete_path_stats = ResolveStats::DeleteOther;
         upload_stats.Forget(image.gpu_addr);
+        created_stats.Forget(image.gpu_addr);
         deleted_stats.Note(image.gpu_addr, ShapeForStats(image),
                            BackStats::shared.image_upload_interval.load(std::memory_order_relaxed));
     }

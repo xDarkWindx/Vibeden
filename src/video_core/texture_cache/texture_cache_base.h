@@ -542,6 +542,12 @@ private:
     /// The images deleted lately and the path of the deletion in progress (statistics only; P8, metrics 7 and 8).
     ResolveStats::DeletedTable deleted_stats;
     ResolveStats::DeletePath delete_path_stats{ResolveStats::DeleteOther};
+    /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
+    /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).
+    ResolveStats::CreatedTable created_stats;
+    ResolveStats::CreatePath create_path_stats{ResolveStats::CreatedOther};
+    /// Folds the time of one upload (its steps already marked) into the interval's totals and its three dearest.
+    void NoteUploadCostForStats(const ImageBase& image, const ResolveStats::UploadTimer& timer);
     /// The shape of an image as the statistics compare it.
     [[nodiscard]] static ResolveStats::ImageShape ShapeForStats(const ImageBase& image);
     /// Counts an upload of an image's guest bytes for the statistics: hashes them and compares with its last upload.

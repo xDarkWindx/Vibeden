@@ -238,6 +238,116 @@ private:
     u64 pruned_interval{};
 };
 
+/// The steps of an upload of guest bytes (P8, metric 13), each timed from the end of the one before. Exclusive of each
+/// other. What UploadImageContents does; the staging buffer's acquisition and the barrier around it are not in any.
+enum UploadStage : u32 {
+    StageRead,      ///< The guest memory read (with the flush it provokes); for the accelerated upload, its ReadBlock
+    StageUnswizzle, ///< UnswizzleImage (the accelerated upload does this on the GPU: inside StageCommand)
+    StageConvert,   ///< ConvertImage, for a guest format the host cannot hold
+    StageCommand,   ///< Recording the copy into the image (UploadMemory), or the accelerated upload's dispatch
+    StageHash,      ///< The diagnostic's own hash of the bytes and its bookkeeping (interference, not the emulator)
+    StageCount,
+};
+
+/// How the stages of one upload are timed. Does nothing, and takes no stamp, with the statistics off. Only the upload
+/// path owns one: the path of a cache hit never reaches it.
+class UploadTimer {
+public:
+    UploadTimer() : on{BackStats::Enabled()}, last{on ? BackStats::Stamp() : 0} {}
+
+    /// The time since the last mark belongs to `stage`.
+    void Mark(UploadStage stage) {
+        if (!on) {
+            return;
+        }
+        const u64 now = BackStats::Stamp();
+        ticks[stage] += now - last;
+        last = now;
+    }
+
+    [[nodiscard]] bool On() const {
+        return on;
+    }
+
+    /// The upload's own cost: everything but the diagnostic's hash.
+    [[nodiscard]] u64 Cost() const {
+        return ticks[StageRead] + ticks[StageUnswizzle] + ticks[StageConvert] + ticks[StageCommand];
+    }
+
+    std::array<u64, StageCount> ticks{};
+
+private:
+    bool on{};
+    u64 last{};
+};
+
+/// Where a created image comes from, for the image resent most (P8, metric 13).
+enum CreatePath : u32 {
+    CreatedOther,       ///< No caller named a path
+    CreatedSampled,     ///< A texture the game samples (CreateImageView)
+    CreatedRenderClear, ///< A render target, created inside a clear
+    CreatedRenderDraw,  ///< A render target, created outside a clear
+    CreatedBlit,        ///< A 2D engine blit (GetBlitImages)
+    CreatePathCount,
+};
+
+[[nodiscard]] constexpr const char* CreatePathName(u64 path) {
+    switch (path) {
+    case CreatedSampled:
+        return "sampled texture";
+    case CreatedRenderClear:
+        return "render target in a clear";
+    case CreatedRenderDraw:
+        return "render target outside a clear";
+    case CreatedBlit:
+        return "blit";
+    default:
+        return "unnamed path";
+    }
+}
+
+/// The path that created the image at each GPU address (the last one created there). Belongs to the texture cache,
+/// under its lock, and only with the statistics on; the deletion forgets it like it does the last upload.
+class CreatedTable {
+public:
+    void Note(u64 address, CreatePath path) {
+        entries.insert_or_assign(address, path);
+    }
+    void Forget(u64 address) {
+        entries.erase(address);
+    }
+    [[nodiscard]] CreatePath Find(u64 address) const {
+        const auto it = entries.find(address);
+        return it == entries.end() ? CreatedOther : it->second;
+    }
+
+private:
+    std::unordered_map<u64, CreatePath> entries;
+};
+
+/// Names the creation path of every image the owner of this object creates until it ends (a blit, a sampled texture).
+/// Does nothing with the statistics off. Not nested: the outer one is restored.
+class CreatePathScope {
+public:
+    CreatePathScope(CreatePath& slot_, CreatePath path) : slot{slot_}, previous{slot_}, armed{BackStats::Enabled()} {
+        if (armed) {
+            slot = path;
+        }
+    }
+    ~CreatePathScope() {
+        if (armed) {
+            slot = previous;
+        }
+    }
+    CreatePathScope(const CreatePathScope&) = delete;
+    CreatePathScope& operator=(const CreatePathScope&) = delete;
+
+private:
+    CreatePath& slot;
+    CreatePath previous;
+    bool armed;
+};
+
 // The counters of these two are arrays in BackStats::Shared, which cannot name the enumerations.
 static_assert(DeletePathCount == std::tuple_size_v<decltype(BackStats::Shared::images_deleted_by)>);
 static_assert(OriginCount == std::tuple_size_v<decltype(BackStats::Shared::images_created_from)>);

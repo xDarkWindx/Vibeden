@@ -315,6 +315,16 @@ struct Shared {
     std::atomic<u64> image_upload_top_n{}, image_upload_top_address{}, image_upload_top_bytes{};
     std::atomic<u64> image_upload_top_format{}, image_upload_top_extent{}, image_upload_top_interval{};
     std::atomic<u64> image_upload_interval{};   ///< The report interval (the report advances it)
+    /// P8, metric 13: the time of the upload path by step (ResolveStats::UploadStage; ticks) and how many uploads were
+    /// timed; the creation path of the image resent most (ResolveStats::CreatePath); the three dearest uploads of the
+    /// interval `upload_cost_interval` (ticks of one upload without the diagnostic's hash, guest bytes, format, extent
+    /// width | height << 32), written under the texture cache lock and read by the report without it like the
+    /// image resent most.
+    std::array<std::atomic<u64>, 5> upload_stage_ticks{};
+    std::atomic<u64> upload_timed_n{};
+    std::atomic<u64> image_upload_top_path{};
+    std::array<std::atomic<u64>, 3> upload_cost_ticks{}, upload_cost_bytes{}, upload_cost_format{}, upload_cost_extent{};
+    std::atomic<u64> upload_cost_interval{};
     std::atomic<u64> images_created{}, images_deleted{};
     /// Images deleted by who deleted them (ResolveStats::DeletePath), images created by where they come from
     /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of

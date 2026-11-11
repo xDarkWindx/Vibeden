@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <tuple>
 #include <string_view>
 
 #include <fmt/format.h>
@@ -12,6 +13,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
+#include "video_core/texture_cache/resolve_stats.h"
 #include "video_core/texture_cache/discard_watch.h"
 
 namespace VideoCommon::BackStats {
@@ -314,6 +316,44 @@ void Report() {
                  shared.allocator_device_local_allocated.load(std::memory_order_relaxed) >> 20,
                  shared.allocator_reserved.load(std::memory_order_relaxed) >> 20,
                  shared.allocator_allocated.load(std::memory_order_relaxed) >> 20);
+
+        // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
+        // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the
+        // barrier around it are in no step. The hash is the diagnostic's own cost, inside the path it measures.
+        static_assert(VideoCommon::ResolveStats::StageCount == std::tuple_size_v<decltype(shared.upload_stage_ticks)>);
+        const u64 timed = Take(shared.upload_timed_n);
+        std::array<u64, VideoCommon::ResolveStats::StageCount> stage_ticks{};
+        for (size_t stage = 0; stage < stage_ticks.size(); ++stage) {
+            stage_ticks[stage] = Take(shared.upload_stage_ticks[stage]);
+        }
+        const bool costs_valid = shared.upload_cost_interval.load(std::memory_order_relaxed) == interval;
+        struct DearUpload {
+            u64 ticks, bytes, format, extent;
+        };
+        std::array<DearUpload, 3> dear{};
+        for (size_t slot = 0; slot < dear.size(); ++slot) {
+            if (costs_valid) {
+                dear[slot] = {shared.upload_cost_ticks[slot].load(std::memory_order_relaxed),
+                              shared.upload_cost_bytes[slot].load(std::memory_order_relaxed),
+                              shared.upload_cost_format[slot].load(std::memory_order_relaxed),
+                              shared.upload_cost_extent[slot].load(std::memory_order_relaxed)};
+            }
+        }
+        const char* const top_path_name = VideoCommon::ResolveStats::CreatePathName(
+            top_valid ? shared.image_upload_top_path.load(std::memory_order_relaxed) : 0);
+        LOG_INFO(Render_Vulkan,
+                 "Upload path (P8, metric 13): {:.0f} uploads/s timed; us/s by step: guest memory read {:.0f}, "
+                 "unswizzle {:.0f}, format conversion {:.0f}, recording the command {:.0f} (the accelerated upload "
+                 "unswizzles on the GPU: its dispatch is in the command), the diagnostic's own hash {:.0f}. "
+                 "The three dearest uploads of the interval (without the hash), format / extent / guest bytes / ms: "
+                 "{} / {}x{} / {} B / {:.3f}; {} / {}x{} / {} B / {:.3f}; {} / {}x{} / {} B / {:.3f}. "
+                 "The image resent most, {:#x}, was created as: {}",
+                 per_s(timed), us_per_s(stage_ticks[0]), us_per_s(stage_ticks[1]), us_per_s(stage_ticks[2]),
+                 us_per_s(stage_ticks[3]), us_per_s(stage_ticks[4]),
+                 dear[0].format, dear[0].extent & 0xffffffffULL, dear[0].extent >> 32, dear[0].bytes, ms(dear[0].ticks),
+                 dear[1].format, dear[1].extent & 0xffffffffULL, dear[1].extent >> 32, dear[1].bytes, ms(dear[1].ticks),
+                 dear[2].format, dear[2].extent & 0xffffffffULL, dear[2].extent >> 32, dear[2].bytes, ms(dear[2].ticks),
+                 top_address, top_path_name);
     }
 
     {
