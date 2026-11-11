@@ -13,7 +13,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
   `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`,
   `clear-cover-harness`, `bc-encoder-harness` (`gpu.sh` and `mutants.py`; real ASTC/BC shaders on Vulkan),
-  `upload-staging-harness` (`run.sh` and `mutants.py`; the upload staging guard against the real Vulkan pool reuse logic).
+  `upload-staging-harness` (`run.sh` and `mutants.py`; the upload staging guard against the real Vulkan pool reuse logic),
+  `gpu-timestamp-harness` (`run.sh` and `mutants.py`; the native GPU report timestamp of P-1).
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
 - Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13).
 - `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis

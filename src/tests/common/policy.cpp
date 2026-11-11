@@ -32,8 +32,12 @@ const std::string contained_text =
     "experimental: mitigation: bytes of a discarded image that the new target does not cover are "
     "not written back; a read of them through the GPU caches or as a command logs an error; "
     "boundary: process)";
+// The fourth (docs/ocarina-walk-design.md 9.1, P-1) at its default ends every effective line after the third.
+const std::string native_time_text =
+    "experimental: new default; A/B against legacy-ticks owed before main; boundary: process)";
+const std::string native_time_default = ", native_gpu_time=nanoseconds (origin: default; " + native_time_text;
 const std::string contained_default =
-    ", contained_images=discard (origin: default; " + contained_text;
+    ", contained_images=discard (origin: default; " + contained_text + native_time_default;
 const std::string effective_default =
     "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G "
     "below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; "
@@ -384,7 +388,7 @@ TEST_CASE("policy contained_images: discard by default, keep selectable, both sa
               "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: "
               "mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on "
               "(origin: default; compat; boundary: process), contained_images=keep (origin: "
-              "EDEN_POLICY; compat; boundary: process)");
+              "EDEN_POLICY; compat; boundary: process)" + native_time_default);
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "contained_images=discard"}});
@@ -392,7 +396,7 @@ TEST_CASE("policy contained_images: discard by default, keep selectable, both sa
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", contained_images=discard (origin: EDEN_POLICY; " +
-                                      contained_text));
+                                      contained_text + native_time_default));
     }
     {
         // With the other two in the same input, in another order.
@@ -424,6 +428,61 @@ TEST_CASE("policy contained_images: it has no alias, and the old aliases do not 
     CHECK(P::kEntries[2].parse_alias == nullptr);
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
     CHECK(s.discard_contained_images);
+}
+
+TEST_CASE("policy native_gpu_time: nanoseconds by default, legacy-ticks selectable, said in the effective line",
+          "[policy-pure]") {
+    CHECK(Resolve().native_gpu_nanoseconds);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks"}});
+        CHECK_FALSE(s.native_gpu_nanoseconds);
+        CHECK(s.resolution.problems.empty());
+        // The other three keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(
+            ", native_gpu_time=legacy-ticks (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=nanoseconds"}});
+        CHECK(s.native_gpu_nanoseconds);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", native_gpu_time=nanoseconds (origin: EDEN_POLICY; " + native_time_text));
+    }
+    {
+        // With the others in the same input, in another order.
+        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks,contained_images=keep,"
+                                                "held_write_merge=off"}});
+        CHECK_FALSE(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.discard_contained_images);
+        CHECK_FALSE(s.held_write_merge);
+    }
+}
+
+TEST_CASE("policy native_gpu_time: an unknown mode is an error and the default stays", "[policy-pure]") {
+    for (const char* raw : {"native_gpu_time=ticks", "native_gpu_time=", "native_gpu_time=Nanoseconds",
+                            "native_gpu_time=legacy-ticks,native_gpu_time=nanoseconds"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.native_gpu_nanoseconds);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    // One bad item drops the whole input: a valid legacy-ticks beside it does not apply.
+    const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks,contained_images=oops"}});
+    CHECK(s.native_gpu_nanoseconds);
+}
+
+TEST_CASE("policy native_gpu_time: it has no alias, and the old aliases do not move it", "[policy-pure]") {
+    CHECK(P::kEntries[3].name == "native_gpu_time");
+    CHECK(P::kEntries[3].alias.empty());
+    CHECK(P::kEntries[3].parse_alias == nullptr);
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
+    CHECK(s.native_gpu_nanoseconds);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

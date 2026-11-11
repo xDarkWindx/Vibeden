@@ -46,6 +46,7 @@
 #include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
+#include "video_core/gpu_timestamp.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/held_write_merge.h"
 #include "video_core/host1x/syncpoint_manager.h"
@@ -57,17 +58,6 @@
 namespace Tegra {
 
 namespace {
-constexpr u64 GpuClockMultiplier(Settings::GpuClock clock) {
-    switch (clock) {
-    case Settings::GpuClock::Boost:
-        return 256;
-    case Settings::GpuClock::Overclock:
-        return 512;
-    default:
-        return 1;
-    }
-}
-
 // Startup is the observation boundary: raw values and Settings belong to this game,
 // while the registry snapshot remains fixed for the whole process (including later games).
 void AnnouncePolicy(const Core::Policy::Snapshot& snapshot) {
@@ -140,6 +130,29 @@ struct GPU::Impl {
         to_init.Init(system, program_id);
         to_init.BindRasterizer(renderer->ReadRasterizer());
         renderer->ReadRasterizer()->InitializeChannel(to_init);
+        // docs/ocarina-walk-design.md 9.1 (P-1): native_abi is set when the channel's device is opened
+        // (nvhost_gpu::OnOpen), before any ioctl that initializes the channel.
+        const auto note = timestamp_session.NoteChannel(to_init.native_abi);
+        if (note.first_native) {
+            const Settings::GpuClock clock = Settings::values.gpu_clock.GetValue();
+            if (timestamp_session.PolicyNanoseconds()) {
+                LOG_INFO(HW_GPU,
+                         "GPU timestamp: native channel, reports in nanoseconds (policy native_gpu_time="
+                         "nanoseconds); GPU Clocks={} divides the time since the last present by {}",
+                         Settings::values.gpu_clock.Canonicalize(), NativeClockDivisor(clock));
+            } else {
+                LOG_INFO(HW_GPU,
+                         "GPU timestamp: native channel, reports in GPU ticks (policy native_gpu_time="
+                         "legacy-ticks); GPU Clocks={} divides them by {}",
+                         Settings::values.gpu_clock.Canonicalize(), LegacyClockDivisor(clock));
+            }
+        }
+        if (note.mixed_abis) {
+            LOG_WARNING(HW_GPU,
+                        "GPU timestamp: this session has native and Switch 1 channels; after the first native "
+                        "channel every report of the GPU, a Switch 1 channel's included, follows the native "
+                        "clock (session rule, docs/ocarina-walk-design.md 9.1)");
+        }
     }
 
     void InitAddressSpace(Tegra::MemoryManager& memory_manager) {
@@ -290,11 +303,12 @@ struct GPU::Impl {
     }
 
     [[nodiscard]] u64 GetTicks() const {
-        const u64 gpu_tick = system.CoreTiming().GetGPUTicks();
-        return gpu_tick / GpuClockMultiplier(Settings::values.gpu_clock.GetValue());
+        return ReadGpuTimestamp(system.CoreTiming(), timestamp_session.Nanoseconds(),
+                                Settings::values.gpu_clock.GetValue(), timestamp_session.PresentNs());
     }
 
     void RendererFrameEndNotify() {
+        timestamp_session.NotePresent(static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()));
         system.GetPerfStats().EndGameFrame();
     }
 
@@ -525,6 +539,8 @@ struct GPU::Impl {
 
     std::list<std::function<void()>> sync_requests;
     std::atomic<u64> current_sync_fence{};
+    /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
+    GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;
     std::condition_variable sync_request_cv;

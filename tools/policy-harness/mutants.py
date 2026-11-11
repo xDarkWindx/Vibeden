@@ -49,6 +49,11 @@ MUTATIONS = [
     ("contained-projection-reads-merge", REGISTRY, r'resolution\.selected\[2\]\.mode == 0;', 'resolution.selected[1].mode == 0;'),
     ("contained-mitigation-note-missing", REGISTRY, r'"mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of "\s*"them through the GPU caches or as a command logs an error"', '""'),
     ("contained-classified-compat", REGISTRY, r'\{"discard", "experimental",', '{"discard", "compat",'),
+    # native_gpu_time (docs/ocarina-walk-design.md 9.1, P-1).
+    ("native-time-default-legacy", REGISTRY, r'kNativeGpuTimeModes, 0,', 'kNativeGpuTimeModes, 1,'),
+    ("native-time-projection-reversed", REGISTRY, r'resolution\.selected\[3\]\.mode == 0;', 'resolution.selected[3].mode != 0;'),
+    ("native-time-projection-reads-contained", REGISTRY, r'resolution\.selected\[3\]\.mode == 0;', 'resolution.selected[2].mode == 0;'),
+    ("native-time-classified-compat", REGISTRY, r'\{"nanoseconds", "experimental",', '{"nanoseconds", "compat",'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

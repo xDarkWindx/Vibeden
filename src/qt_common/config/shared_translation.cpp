@@ -233,7 +233,8 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("May reduce shader stutter."));
     INSERT(Settings, gpu_clock, tr("GPU Clocks"),
            tr("Makes the game believe GPU work finishes faster than it does, so it stops lowering "
-              "resolution and render distance to fit the Switch's clocks."));
+              "resolution and render distance to fit the Switch's clocks.\n"
+              "In Switch 2 titles it shortens only the time since the last presented frame."));
     INSERT(Settings, gpu_unswizzle_enabled, tr("GPU Unswizzle"),
            tr("Accelerates BCn 3D texture decoding using GPU compute.\n"
               "Disable if experiencing crashes or graphical glitches."));

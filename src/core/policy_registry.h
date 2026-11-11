@@ -49,7 +49,14 @@ inline constexpr std::array<Machine::Mode, 2> kContainedImagesModes{{
      "them through the GPU caches or as a command logs an error"},
     {"keep", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 3> kEntries{{
+// docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of a session with a native (Switch 2) channel. "nanoseconds"
+// follows zortos293/lichii 2940d9fab and 01ee235c1 and is the new default, A/B owed before main; "legacy-ticks" is
+// the GPU ticks divided by the GPU Clocks multiplier for every title, as before. No alias: born in the registry.
+inline constexpr std::array<Machine::Mode, 2> kNativeGpuTimeModes{{
+    {"nanoseconds", "experimental", "new default; A/B against legacy-ticks owed before main"},
+    {"legacy-ticks", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 4> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -67,6 +74,7 @@ inline constexpr std::array<Machine::Entry, 3> kEntries{{
      "0 or 1",
      {}},
     {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -74,6 +82,7 @@ struct Snapshot {
     HeldWriteGrain held_write_grain;
     bool held_write_merge;
     bool discard_contained_images;
+    bool native_gpu_nanoseconds;
 };
 
 template <class Reader>
@@ -102,7 +111,8 @@ Snapshot Resolve(Reader&& reader) {
     }
     const bool merge = resolution.selected[1].mode == 0;
     const bool discard_contained = resolution.selected[2].mode == 0;
-    return {std::move(resolution), std::move(typed), merge, discard_contained};
+    const bool native_nanoseconds = resolution.selected[3].mode == 0;
+    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
