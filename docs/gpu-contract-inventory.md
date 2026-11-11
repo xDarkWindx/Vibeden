@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; medido em 7.10.23 a 7.10.25. Rascunho 7.11.1 `bloqueado` em 7.11.2 (7.11-B1, B2); **delta em 7.11.3, com o revisor**. 7.11-D5 (placas AMD, níveis de mip irregulares em BC) aberto à parte, preexistente | 7.11.1 a 7.11.3; `perf-ledger.md` 6.2 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; delta 7.11.3 revisado em 7.11.4: B1 fechado, 7.11-B2 aberto (oráculo BC1 transparente/três cores). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 incorporadas sem infidelidade | 7.11.1 a 7.11.4 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6454,6 +6454,41 @@ Os dois bloqueantes de 7.11.2 são aceitos. Esta seção altera 7.11.1 nos ponto
   o uso de storage do temporário, senão o caminho é o de hoje, dito no log.
 - **Medidas, acrescentado:** pico de memória (driver e alocador) nos dois braços em `Conservative`; o perfil de CPU só
   conta como prova se o contador de transcodificações na GPU for maior que zero e o de CPU for zero.
+
+#### 7.11.4 Parecer do delta de 7.11-B1 e B2 sobre `bf8671b` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.11-B2**; **B1 fechado**. Alcance: 7.11.3 e o que altera em 7.11.1;
+não é nova revisão da peça inteira.
+
+**B1 fechado.** Retirar a recusa e a promessa de evitar o caso AMD é coerente com manter a identidade/formato BC
+do caminho atual de CPU. O defeito de cópia/amostragem descrito na referência não fica resolvido, mas já existe
+com essa recompressão: 7.11-D5 o delimita como preexistente, independente e sem ocorrência aqui. Não se exige
+que o passo 1 troque a imagem para RGBA8. Isso não dispensa investigar uma regressão nova no encoder.
+
+**Bloqueante remanescente.**
+- **[B] 7.11-B2 — as classes ainda aplicam a BC1 uma igualdade ou limite que sua paleta não satisfaz.**
+  A referência fixada (`bc_encoder.comp`, `EncodeColor`/`main`) emite `0, 0xFFFFFFFF` para um bloco totalmente
+  transparente: um bloco constante vermelho representável `(255,0,0,0)` decodifica como `(0,0,0,0)`, sem igualdade
+  dos canais RGB exigida pela primeira classe. E, quando há qualquer texel transparente, os demais usam paleta
+  **de três cores**; o limite de amplitude/6 é justificado no delta pela paleta de quatro cores, que não se aplica.
+  Contraexemplo numérico seguindo o shader: rampa cinza 0..255 em passos de 17, um texel interior transparente e
+  extremos opacos. O inset e RGB565 produzem extremos `(239,239,239)` e `(16,16,16)` e ponto médio ~127,5.
+  O texel opaco de valor 68 escolhe 16: erro **52** em cada canal, acima dos limites **47,5/45,5/47,5**
+  (amplitude/6 mais quantização/arredondamento). É falso fracasso de um bloco válido da classe de gradiente.
+  **Fecha quando:** definir o oráculo RGB de texels BC1 transparentes (sem exigir preservar RGB descartado) e
+  separar os limites de três e quatro cores, considerando o inset e a quantização. Manter alfa pelo limiar e
+  casos que derrubem as mutações pedidas; não aumentar indiscriminadamente a tolerância para escondê-las.
+  BC3 com alfa constante e cor representável não apresenta esses dois problemas.
+
+**D1 a D4:** incorporadas sem infidelidade: formato/storage próprio e caso ASTC→BC sRGB/array; barreiras e tick
+da cópia; fallback antes da leitura sem staging CPU; limite dos livres/idade e picos em uso; capacidades e caminho
+efetivo no log. Não reabertas. Os números de memória do pool continuam ponto de partida a medir para 8 GB.
+
+**Rodou:** leitura do delta e do shader da tag `4f5c5314` já fixada; sondas numéricas novas por suspeita do oráculo:
+constante transparente e paleta de três cores (cinza 70: erro 54; rampa com cinza 68: erro 52), 3 verificações por
+asserção; `git diff --check`. São contas dos extremos/seleção, não execução GPU nem validação do passe integrado.
+**Não rodou:** shader GPU, harness, mutações, build, jogo ou A/B: desenho sem implementação. Nenhuma execução
+relatada repetida; nenhum bloqueante independente novo. A correção de B2 é incompleta, sem contestação da regra.
 
 ## 8. O que não foi aberto
 

@@ -1,13 +1,13 @@
 # Handoff: revisor
-Atualizado: 2026-11-11 · `dev` no commit de Tools.1, sobre `1a7f936` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.4, sobre `bf8671b` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: ferramentas (Tools.1) · com planejador/codador · volta: só delta de Tools-B1/B2; 7.11-B1/B2 com planejador.
-- Próximo passo: corrigir identidade do PDB e validade temporal dos módulos · quem: planejador · pronto quando: Tools-B1/B2 atendidos; deixas Tools-D1/D2 decididas.
+- Em curso: delta de 7.11-B2 · com planejador · volta: só B2 e o que a correção tocar; Tools-B1/B2 com codador.
+- Próximo passo: fechar oráculo BC1 transparente e paleta de três cores · quem: planejador · pronto quando: 7.11-B2 atendido; 7.11-B1 fechado, D1 a D4 sem infidelidade.
 - Depois, em ordem: novas entregas solicitadas ao revisor; validações conforme `handoff-planner.md` 3.
-- Bloqueio: Tools-B1/B2 e 7.11-B1/B2; deploy/resumo/push aprovados por leitura, Windows pendente.
+- Bloqueio: 7.11-B2 e Tools-B1/B2; 7.11-B1 fechado; deploy/resumo/push aprovados por leitura.
 ## 2. Leia antes de agir
-- `gpu-contract-inventory.md` 7.11.2/1: parecer e rascunho; próximos ids 7.11-B3/D5; 7.10-B8/D7.
+- `gpu-contract-inventory.md` 7.11.4/3: parecer do delta e ajustes; próximos ids 7.11-B3/D6 (D5 do planejador); 7.10-B8/D7.
 - `history/tools-review-2026-11-11.md` Tools.1: parecer do lote; próximos ids Tools-B3/D3.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
@@ -15,7 +15,7 @@ Atualizado: 2026-11-11 · `dev` no commit de Tools.1, sobre `1a7f936` · `main` 
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: Tools.1 e 7.11 · pareceres nas fontes · espera: deltas dos respectivos B1/B2; decisões das deixas.
+- Para planejador: 7.11 e Tools.1 · pareceres nas fontes · espera: 7.11-B2 e Tools-B1/B2; decisões das deixas.
 - Para planejador/usuário: passo 3 de 7.5-D2 · `814d815`, parecer 7.5.50 · espera: D22/D23 e Windows; passos 1/2 aprovados; B11 à parte.
 - Para planejador/usuário: S13c · `bb16eaa`, parecer S13.38 · espera: pendências de validação em `handoff-planner.md` 3; revisão do delta concluída.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
