@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue` (relato S13.29, conferência S13.30): handle resolvido por draw quando o índice é uniforme; na sonda, 614 de 1.114 usos; espera a revisão do diff e a rodada do Windows | S13.28, S13.29, S13.30 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado`; S13c-B1 a B4 no parecer S13.31; retorno só do delta e do que a correção tocar | S13.28, S13.29, S13.30, S13.31 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2121,3 +2121,134 @@ sonda do codador reproduz, por outro caminho, a do revisor em S13.27: 614 usos d
 - **Sobre a forma A (S13d):** o índice dela vem de um atributo de fragmento convertido de float (`ConvertF32S32` de
   `GetAttribute`), isto é, é por pixel de verdade; a leitura de S13.27 ("contador de laço") fica corrigida pelo que a
   sonda mostra no IR. Para ela, registro único não se aplica; a saída é tabela pequena ou outro mecanismo.
+
+### S13.31 Parecer do diff sobre `1381605..9264b4a` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] abertos: S13c-B1, S13c-B2, S13c-B3, S13c-B4.
+Base trazida do `dev`: `42b3a6b`. Peça nova, classe contrato; cinco commits de código, nenhum lote mecânico adicional.
+
+- **[B] S13c-B1: o programa de índice lê outra palavra de cbuf quando o offset não está alinhado.**
+  **Evidência (verificado e medido em sonda):** `buffer_texture.h`, `BuildIndexProgram` (linhas 339–362), guarda
+  `offset + extra` sem o alinhamento da leitura original; `index_program.h`, `EvaluateIndexProgram`, repassa esse
+  offset ao leitor, e `vk_graphics_pipeline.cpp:655` lê bytes nesse endereço. O caminho que calculava o índice no
+  shader alinha: `emit_spirv_context_get_set.cpp:124–131`, `GetCbuf`, divide o offset pela largura do elemento.
+  `GetCbufU32(CB0, 6)` e a mesma leitura com offset dinâmico 6 são aceitos por `UniformExpression` e pelo construtor:
+  com bytes de cbuf `00 01 ... 1f`, o programa lê `0x09080706`, enquanto o shader lê `0x07060504` (offset 4).
+  Também há a largura da leitura de 64 bits: `CompositeExtract(GetCbufU32x2(CB0, 4), 0)` lê offset 4 no programa,
+  enquanto o backend com `support_descriptor_aliasing` alinha a 8 e lê offset 0. O frontend permite esses offsets
+  (`frontend/ampere/ops_misc.cpp`, `Visitor::LDC`); não é IR impossível. A sonda nova reproduziu as três diferenças
+  e um controle alinhado concordou. O teste dos três meios só usa palavras alinhadas e substitui as leituras por
+  imediatos no dobrador, portanto não confere essa semântica de memória (`native_shader.cpp:9085–9089`).
+  **Fecha quando:** os índices promovidos preservarem a palavra que a leitura original produz, para offsets
+  imediatos e dinâmicos e para as duas palavras de 64 bits, com casos e mutações que peguem o desalinhamento.
+  Uma leitura cuja equivalência não seja demonstrada pode continuar no caminho de tabela; não se exige outra
+  implementação do interpretador nem se resolve uma divergência preexistente entre perfis do backend por suposição.
+- **[B] S13c-B2: um resultado indefinido no braço não escolhido de `Select` elimina um índice válido.**
+  **Evidência (verificado e medido em sonda):** `buffer_texture.h`, `BuildIndexProgram`, emite os três operandos
+  antes de `IndexOp::Select`; `index_program.h:92–104,129–135` retorna `nullopt` assim que qualquer braço tem campo
+  ou deslocamento indefinido. Para `Select(CB0[0] == 0, 7, 1 << CB0[4])`, com palavras 0 e 32, o construtor aceita
+  oito nós, mas o avaliador devolve nada. O índice do shader é **7**: `EmitSelectU32`
+  (`backend/spirv/emit_spirv_select.cpp:21`) emite `OpSelect`, que escolhe o primeiro valor; o resultado indefinido
+  do outro operando não transforma esse valor escolhido em indefinido. O pipeline passa então a ligar a view nula
+  em vez do registro 7. O teste existente cobre braço trocado e resultado indefinido da expressão inteira, não
+  esta composição. **Fecha quando:** `Select` conservar o valor do braço escolhido quando só o outro é indefinido,
+  em ambos os sentidos e com condições lidas de cbuf; resultado escolhido indefinido e programa malformado devem
+  continuar recusados. Caso novo e mutação por asserção, ou recusa conservadora da promoção dessa expressão.
+- **[B] S13c-B3: a junção de vértices expõe a seleção do descritor errado.**
+  **Evidência (verificado e medido em sonda):** `texture_pass.cpp:1099–1110`, `JoinTextureInfo`, renumera
+  `index_program`, mas descarta o índice devolvido por `descriptors.Add(joined)`. As instruções de B conservam
+  `TextureInstInfo::descriptor_index`; `MergeDualVertexPrograms` concatena os blocos sem remapeá-lo
+  (`frontend/maxwell/translate_program.cpp:431–460`; os dois passes de `dual_vertex_pass.cpp` só removem prólogo
+  e epílogo). No caso mínimo, A e B usam a mesma raiz, tipo e campo, mas índices constantes **2** e **7**;
+  ambos têm descritor local 0. Depois da junção existem os descritores 0 e 1, com os programas certos, mas a
+  amostragem de B continua apontando ao 0 e recebe o registro **2**. O teste `Joining the texture info...`
+  (`native_shader.cpp:9331`) só examina os vetores de `Info`, sem a instrução consumidora.
+  **Relação com o diff:** a falta de remapeamento é preexistente, como S13.29 já diz, mas o diff a expõe neste
+  caso: antes os dois usos da mesma tabela podiam compartilhar descritor e cada shader calculava seu índice;
+  agora `index_program` participa da identidade e separa esses descritores. Portanto não é defeito independente
+  que possa esperar outro item. **Fecha quando:** a junção preservar o recurso amostrado por A e B, inclusive
+  quando insere, deduplica ou reordena os descritores de registro único; teste com a instrução consumidora e
+  mutação que descarte o remapeamento. Se a correção ultrapassar os dois arquivos permitidos por S13.28 item 4,
+  o planejador precisa fechar esse delta de alcance antes do pedido ao codador; este parecer não amplia o escopo.
+- **[B] S13c-B4: cbuf de índice desligado pode substituir o dado por zero sem diagnóstico.**
+  **Evidência (verificado por leitura):** `vk_graphics_pipeline.cpp:649–657` marca `unbound` e incrementa apenas
+  um contador condicionado a `BackStats::Enabled()`. O aviso limitado de linhas 701–711 depende exclusivamente
+  do resultado de `ResolveSingleRecord`. Se a palavra zero leva a um registro válido, o resultado é `Resolved`
+  e não há aviso; com estatísticas desligadas não há contador nem log. Isso descumpre S13.28 item 5 (contador
+  por caso e linha limitada também para cbuf desligado) e `AGENTS.md` 5.1. **Fecha quando:** a substituição por
+  zero produzir o diagnóstico limitado próprio mesmo quando a resolução termina com sucesso e as estatísticas
+  estão desligadas; conferir também o contador quando ligadas, sem mudar o valor zero nem interromper o draw.
+
+- **[D] S13c-D6: a view nula ainda procura a TIC e a TSC 0 do jogo.** **Verificado em sonda e por leitura:**
+  o par excluído `(0, 0)` de `single_record` passa por `CompactTextureTable::Build` e
+  `CompactViewLookups`, gerando uma consulta à TIC 0; `add_compact_block` resolve a TSC 0 antes disso.
+  `texture_cache.h`, `VisitImageView`, lê a entrada da tabela e pode criar/preparar uma imagem antes de a
+  expansão aplicar `NULL_IMAGE_VIEW_ID`. Zero como índice do jogo não é o ID nulo do cache. **Hipótese:** TIC/TSC
+  0 não usadas pelo shader podem conter lixo, ou uma imagem cara, e invalidar a garantia de continuar com view
+  nula. Não demonstrei crash nem resultado amostrado errado nessa rota; por isso é [D]. **Alternativa:** levar os
+  IDs nulos do host até o bind sem interpretar entradas arbitrárias do jogo, com caso que observe as consultas,
+  ou demonstrar por que elas são seguras. A rodada do Ocarina só cobre o conteúdo da TIC/TSC 0 daquela partida.
+- **[D] S13c-D7: raiz desligada é contada como índice fora da tabela.** **Verificado em sonda:**
+  o pipeline deixa `base = size = 0`, e `ResolveSingleRecord` verifica `record + high > size` antes de testar
+  `!base`; devolve `IndexOutsideTable`, não `RecordUnmapped`, ao contrário de S13.29 lacuna 2 e S13.30 item 2.
+  A view continua nula. **Alternativa:** distinguir a raiz desligada antes do teste de tamanho ou corrigir o
+  contrato/relato para essa classificação; não usar essa contagem como prova de acesso guardado por desvio.
+- **[D] S13c-D8: falta a ressalva de memória no comentário da leitura de cbuf.** **Verificado por leitura:**
+  S13.28 item 8 foi registrado no relato, mas o comentário novo de `single_record` não diz que só o registro de
+  storage é baixado; as palavras do índice vêm da visão da CPU, sem download. **Alternativa:** explicitar ali
+  essa limitação já aceita, para que uma futura investigação não confunda a disponibilidade do registro com
+  a das palavras que o selecionam. Não se reabre o desenho nem se pede outro mecanismo de coerência aqui.
+- **[D] S13c-D9: o histograma da sonda não é uma contagem completa de descritores de produção.**
+  **Verificado por leitura:** `tools/native-texture-handle-probe/probe.cpp`, conjunto `descriptors`, usa só
+  `(tipo, profundidade, programa)`, enquanto `Descriptors::Add` também distingue raiz, campo, passo e os demais
+  componentes da identidade. Duas raízes diferentes com o mesmo programa de índice contam uma vez na sonda.
+  As contagens de usos e de programas completos/parciais continuam conferíveis; o máximo de três descritores
+  não prova sozinho um limite do pipeline. **Alternativa:** usar a identidade completa ou chamar esse número de
+  agrupamento parcial, sem empregá-lo como prova dos limites agregados de descritores.
+- **[D] S13c-D10: custo por draw e equivalência visual ainda sem medida.** **Verificado por leitura:**
+  continuam por descritor a avaliação, as leituras de cbuf/raiz, a consulta de mapeamento, o download e a resolução
+  de view/sampler, mesmo quando o par não muda. Os quatro pontos de entrada dos bancos de views/samplers pulam
+  os blocos únicos; `compact_single` acompanha cada `push_back` e é limpo com `compact_blocks`; deque e descritor
+  têm lifetime do pipeline. Não encontrei desvio dessa parte de S13.28. **Alternativa:** cumprir a rodada já
+  devida em `handoff-planner.md` 3, com Ocarina andando e FE, FPS/tempo de quadro e draws por quadro contra as
+  âncoras, além dos spans e contadores de S13.29. Ausência de tabela grande não demonstra custo nulo nem ganho
+  visual; não há nova rodada exclusiva pedida neste parecer.
+- **Fora do diff:** S13c-B3 foi conferido nos consumidores `MergeDualVertexPrograms` e `dual_vertex_pass.cpp`;
+  é preexistente exposto pelo diff, portanto bloqueia esta entrega. S13c-D6 foi rastreado até o cache de texturas
+  e a emissão dos descritores. Nenhum outro crítico independente aberto nesta revisão.
+
+**Conferência do fechamento (verificado por leitura):** decisão por uso, orçamento de 64 nós, tamanho atual por
+registro, teto de 16.384, identidade com `index_program`, logs de recusa com números e exclusão dos bancos seguem
+S13.28, com os desvios acima. O campo de exclusão produzido por `Tracker::Exclusions` vem de `Track`/`MakeAddress`
+(`buffer_texture.h:199–213,640–667`), que normaliza o campo e exige quatro bytes dentro do passo; o teste artificial
+com offset 30/33 não mostra que dado do draw consiga criar esse campo. Não achei motivo para bloquear o throw
+residual de `InvalidExclusion`; validá-lo na tradução tornaria a invariante mais clara. Forma A permanece S13d,
+sem reabrir S13.28. A direção atende a prioridade do jogo e mantém o consumidor do cache existente; as falhas são
+na equivalência do índice e na ligação/observabilidade, não uma exigência de arquitetura nova.
+
+**Rodou:** duas sondas novas `-O2`, GCC 14.2.0, fora dos testes existentes. A primeira liga o construtor e o
+avaliador reais, os emissores de IR e `JoinTextureInfo`: **6 verificações, 5 divergências esperadas para demonstrar
+os defeitos, 1 controle alinhado concordante**, saída 0 do verificador da reprodução. A segunda chama `Build`,
+`CompactViewLookups` e `ResolveSingleRecord` reais: **2 verificações**, a consulta ao par excluído zero e a
+classificação da raiz zero. Logger descartado como no harness; nessa segunda sonda, `BackStats` desligado em stub.
+Fontes temporárias não commitadas; nenhum código de produção ou teste foi alterado. Resumo reproduzível dos casos:
+
+```text
+bytes de CB0 = 00 01 ... 1f:
+GetCbufU32(CB0, 6)                  esperado 0x07060504; obtido 0x09080706
+GetCbufU32(CB0, GetCbufU32(CB1,0))   CB1[0]=6; mesma divergência
+Extract(GetCbufU32x2(CB0,4),0)       perfil com aliasing: esperado 0x03020100; obtido 0x07060504
+Select(CB0[0]==0,7,1<<CB0[4])        CB0[0]=0, CB0[4]=32: esperado 7; obtido undefined
+GetCbufU32(CB0,4)                   controle: ambos 0x07060504
+JoinTextureInfo(A: registro 2, B:7)  mesma raiz, descritores locais 0; B mantém 0 e escolhe 2
+Build([(0,0)], excluded=[1])         1 lookup de imagem TIC=0, 1 índice de sampler TSC=0
+ResolveSingleRecord(0, base=0,size=0) the index is past the table
+```
+
+**Não rodou:** nenhum harness, mutação, sanitizer, sonda do dump ou `msvc-check` já registrado na linha de
+2026-11-11 para `1381605..9264b4a` foi repetido. As contagens do relato S13.29 e do registro conferem:
+11 / 51.111 (índice), 9 / 87 (registro), 24 / 51.705 (formas), 1 / 493 (view), vizinhos 40 / 52.838;
+mutações 17 + 50 + 16 + 25 = **108**, controles em zero. Não são cobertura dos casos novos acima.
+Sem build integral de Vulkan, MSVC, jogo, imagem ou A/B na nuvem. A avaliação dos endereços e de `OpSelect`
+usa a semântica conferida no backend, não uma execução SPIR-V nova; a sonda de junção não executa Vulkan.
+`git diff --check` limpo. Retorno só do delta dos quatro [B] e do que a correção tocar.
