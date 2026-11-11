@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; sem desenho. Medido em 7.10.23 e 7.10.24. Destino: decodificar e recomprimir na GPU, ou cache em disco do resultado; primeiro, uma linha de log que avise o caminho de CPU | 7.10.23, 7.10.24; `perf-ledger.md` 6.2 e 7 |
+| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; medido em 7.10.23 a 7.10.25. **Rascunho de desenho em 7.11.1, com o revisor**: decodificar e recomprimir na GPU (porte próprio do Fritchii `4f5c5314`). O aviso do caminho de CPU já está no log (`7ae4902`) | 7.11.1; 7.10.23 a 7.10.25; `perf-ledger.md` 6.2 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6275,6 +6275,71 @@ e sementes 11/12; mutações 43/43 e 61/61, inclusive a nova derrubada pelo caso
 GPU, jogo ou A/B novos; os testes relatados não foram repetidos. Windows do delta e limites anteriores de
 validação/custo permanecem. Nenhum novo [D] ou bloqueante independente; a mitigação por decisão do usuário não
 foi reaberta.
+
+### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
+
+#### 7.11.1 Rascunho do desenho: decodificar na GPU e recomprimir na GPU (planejador, 2026-11-11; espera revisão)
+
+**Problema verificado.** Medidas em 7.10.23 a 7.10.25. O caminho de GPU do ASTC só é tomado com `astc_recompression` em
+`Uncompressed` (`vk_texture_cache.cpp`, `WillUseAcceleratedAstcDecode`): a textura fica RGBA8, quatro vezes o tamanho de
+BC3, e no teto de 7 GiB a cena do Ocarina passa do limite crítico (7.10.24). Com `Bc1` ou `Bc3` a decodificação e a
+recompressão são na CPU (`texture_cache/util.cpp`, `ConvertImage`: `ASTC::Decompress` e `stb_dxt`): 15,6% da CPU do
+processo e chamadas de até 873 ms na thread de trás. O jogador escolhe entre memória e travada.
+
+**Referência (`AGENTS.md` 4, forks primeiro).** `Frizti/Fritchii`, tag `fritchii-v5.8.4` (`4f5c5314`), lido por
+subagente no código (grau: relato, a conferir por quem portar): `host_shaders/bc_encoder.comp` (183 linhas, BC1 e BC3),
+`BcEncoderPass` (`vk_compute_pass.cpp`), `TextureCacheRuntime::TranscodeAstcToBcn` e `WillUseGpuBcnTranscode`
+(`vk_texture_cache.cpp`). Ligado lá por `accelerate_astc=Gpu` com recompressão, sem chave extra. **Porte próprio:** toca
+o caminho de envio do cache.
+
+**Passo 1, o que este desenho pede.** Com `accelerate_astc=Gpu` e `astc_recompression` em `Bc1` ou `Bc3`, numa placa
+sem ASTC nativo, uma imagem ASTC 2D de profundidade 1:
+1. é decodificada pelo `ASTCDecoderPass` que já existe, para uma **imagem temporária** RGBA8 (hoje ele decodifica
+   direto na imagem final), tirada de um pequeno conjunto reaproveitado por forma e devolvida quando a GPU passa dela;
+2. cada nível é codificado por um passe de compute novo (`BcEncoderPass`, shader `bc_encoder.comp`): um bloco 4x4 por
+   invocação, extremos pela caixa envolvente do bloco orientada pela covariância, BC1 com transparência de um bit ou
+   BC3 com rampa de alfa de oito valores; saída num buffer;
+3. o buffer é copiado para a imagem final BC, que continua com o formato e o tamanho que o cache já cria para a
+   recompressão (`MaxwellToVK::SurfaceFormat`, `CalculateConvertedSizeBytes`): nada muda na identidade da imagem.
+A imagem fica pronta no quadro em que é usada, como no caminho de GPU de hoje (`Assemble` já termina em `Flush`, sem
+esperar a GPU).
+
+**O que não muda.** `Uncompressed` com GPU (o caminho de hoje); `accelerate_astc` em `Cpu` ou `CpuAsynchronous`; imagem
+3D, de profundidade maior que 1 ou em placa com ASTC nativo: o caminho de CPU de hoje. O aviso de `7ae4902` passa a
+sair só nesses casos que continuam na CPU. Nenhuma opção nova no menu: as duas que existem passam a fazer o que dizem.
+O OpenGL não muda.
+
+**O que fica diferente para o jogador.** A imagem recomprimida sai de outro codificador: o do shader é um ajuste direto,
+sem busca, e difere do `stb_dxt` da CPU. É perda dentro de uma opção que já é com perda por escolha do jogador; não há
+medida de qualidade (o fork também não tem). Fica dito na descrição da opção e no log.
+
+**Fora deste passo, na ordem em que entrariam:** (2) varredura de opacidade para mandar a BC1 as texturas sem alfa
+(lá ~70%, metade da memória de BC3): mexe na identidade da imagem, pede desenho próprio; (3) no caminho assíncrono de
+CPU, imagem preenchida com zeros até a decodificação chegar e menos threads de transcodificação; (4) tratamento de
+arrays ASTC enormes e envio por camada; (5) o caso das placas AMD com níveis de mip de contagem de blocos irregular,
+que o fork mantém em RGBA8 por linhas escuras: **entra como recusa conservadora já no passo 1** (essas imagens ficam no
+caminho de CPU de hoje), para não portar um defeito conhecido.
+
+**Riscos.** Falha ao alocar a imagem temporária: a imagem volta ao caminho de CPU daquele envio, com linha de log
+limitada e contador (nada falha em silêncio). Lifetime da imagem temporária e do buffer: devolvidos só quando o tick
+em que foram usados está livre, como os outros recursos adiados do cache. Custo de memória transitório: uma imagem
+RGBA8 do tamanho da textura por decodificação em curso.
+
+**Testes.** O shader roda de verdade na nuvem, como o redutor de 7.5 (`tools/query-segments-harness/gpu.sh`, glslang e
+Vulkan por software): harness novo que codifica blocos conhecidos (cor única, gradiente, dois grupos de cor, alfa
+binário, alfa em rampa, bloco de borda com largura não múltipla de 4), decodifica com um decodificador BC de referência
+escrito no teste e confere erro máximo por canal e os casos exatos (cor única tem de voltar igual); mutações no shader
+(extremos trocados, índice errado, alfa ignorado). A fiação no cache não tem harness: leitura e Windows.
+**Medidas (Windows, `Conservative`, `accelerate_astc=Gpu`, `astc_recompression=Bc3`):** Ocarina girando a câmera:
+pior chamada e caminho de envio (métrica 13) contra 873 ms e 598 ms/s do braço `Bc3` de 7.10.24; memória usada contra
+os 6,2 a 6,9 GiB do braço `Uncompressed`; imagem (texturas com alfa, vegetação, interface); zero linha de falha de
+alocação. FE com `Bc3` na configuração por jogo: FPS e memória contra os 8,3 GiB de hoje. Perfil de CPU convertido
+(`tools/diagsession-json`): as threads `ImageTranscode` somem.
+**O que derrubaria:** defeito visível de compressão num jogo de referência que o `stb_dxt` não tem; memória ou quadro
+piores que os dois braços de hoje.
+**Perguntas ao revisor:** (1) a imagem final BC recebe por cópia de buffer tudo o que o caminho de CPU entregava
+(todos os níveis e camadas, formatos sRGB, as listas de formatos de view); (2) dono e lifetime da imagem temporária e do
+buffer contra a ordem do scheduler; (3) se a recusa conservadora do caso AMD cabe sem portar a detecção inteira.
 
 ## 8. O que não foi aberto
 

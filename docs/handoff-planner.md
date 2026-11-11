@@ -6,7 +6,7 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 - Em curso: 7.10, passos 1 e 2 aprovados e no código. O que trava o Ocarina ao girar é o ASTC (7.11): decodificado na CPU com a
   recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). Leitura dos forks em curso.
-- Próximo passo: desenho curto de 7.11 a partir da leitura dos forks; ler a linha `Upload path (P8, metric 13)` na próxima partida · quem: planejador.
+- Próximo passo: fechar o desenho de 7.11 depois do parecer e mandar ao codador · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -60,7 +60,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora. M8, sem pressa.
-- Para o revisor: nada agora (lote mecânico P8 e M8 quando fechar).
+- Para o revisor: desenho de 7.11 (`gpu-contract-inventory.md` 7.11.1, peça nova) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
