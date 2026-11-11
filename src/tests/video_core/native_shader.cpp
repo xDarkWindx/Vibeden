@@ -9760,6 +9760,13 @@ TEST_CASE("A record in unmapped memory, or with no table, binds the null view", 
     RecordMemory memory;
     CHECK(ResolveRecord(memory, 1U, RecordSource(), 0, 0x10000).outcome == Outcome::RecordUnmapped);          // no root
     CHECK(memory.prepared.empty());
+    // A root that is not bound reads as base 0 and size 0: still "no table", not an index past it (S13.33, D7), for any index.
+    CHECK(ResolveRecord(memory, 0U, RecordSource(), 0, 0).outcome == Outcome::RecordUnmapped);
+    CHECK(ResolveRecord(memory, 1000U, RecordSource(), 0, 0).outcome == Outcome::RecordUnmapped);
+    CHECK(ResolveRecord(memory, 1000U, RecordSource(), 0, 64).outcome == Outcome::RecordUnmapped);
+    CHECK(memory.prepared.empty());
+    // With a table, the same index past its size is past the table.
+    CHECK(ResolveRecord(memory, 1000U, RecordSource(), kRecordBase, 64).outcome == Outcome::IndexOutsideTable);
     CHECK(ResolveRecord(memory, 1U, RecordSource(), ~u64{0} - 100, 0x10000).outcome == Outcome::RecordUnmapped); // wraps
     memory.mapped = false;
     CHECK(ResolveRecord(memory, 1U, RecordSource(), kRecordBase, 0x10000).outcome == Outcome::RecordUnmapped);

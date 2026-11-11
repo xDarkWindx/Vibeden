@@ -117,11 +117,16 @@ template <typename Prepare, typename ReadWord, typename Split>
         low = (std::min)(low, u64{exclusion.offset});
         high = (std::max)(high, u64{exclusion.offset} + sizeof(u32));
     }
+    // No table (the root is not bound, or holds a null pointer) is told apart before the size is looked at: its size word
+    // is not a size, and counting it as an index past the table would read as an access the shader guards (S13.33, D7).
+    if (!base) {
+        return {Outcome::RecordUnmapped};
+    }
     const u64 record = u64{*index} * source.stride; // below 2^64: both factors are 32 bits
     if (record + high > size) {
         return {Outcome::IndexOutsideTable};
     }
-    if (!base || base + size < base || !prepare(base + record + low, high - low)) {
+    if (base + size < base || !prepare(base + record + low, high - low)) {
         return {Outcome::RecordUnmapped};
     }
     for (const auto& exclusion : source.exclusions) {
