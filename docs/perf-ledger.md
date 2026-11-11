@@ -347,3 +347,45 @@ ponto no módulo `main` do Ocarina por build: são específicos do jogo e não e
 5. **Item 1:** o maior ganho citado e o maior porte. Só com os anteriores medidos.
 6. **Itens 19 e 20:** resolvem a carga, com a troca que o usuário observou (a cutscene inicial deles trava mais que a
    nossa nos primeiros 30 s: pagam a compilação com o jogo rodando).
+
+## 7. Ideias do `Goldoire/fefw-recomp` (levantamento de 2026-11-11, pedido do usuário)
+
+Recompilação estática do FE para Windows, com runtime próprio em Vulkan; não é emulador. Lido em `38fbde1` por um agente de
+pesquisa, só leitura. **Grau: relato do agente sobre código e comentários; o planejador conferiu por busca só quatro pontos**
+(o alvo de 30 FPS em `runtime/games/fefw/fefw_play.cpp`, o comentário "GPU addresses ARE host addresses" em
+`runtime/src/gfx/nvn/nvn_core.h`, o comando `EvaluateDlss` em `nvn_cmd.h`, o tamanho de sombra em `fefw_res.cpp`). Licença
+GPLv3, como a nossa base: porte de trecho cita origem e SHA (`AGENTS.md` 4). Antes de portar, ler o código.
+
+**O que eles são e por que não se compara direto.** O runtime assume no nível da **API NVN**: o jogo chama `nvnCommandBuffer*`,
+o runtime grava registros tipados e uma thread os reproduz em Vulkan. Não existe pushbuffer, método nem macro, que é onde está
+~75% do tempo da nossa thread de trás no FE (`macro writes`, seção 2). O caminho deles até 60 FPS não é o nosso.
+
+**Fatos sobre o FE que valem para nós, qualquer que seja a técnica:**
+- **O jogo mira 30 FPS no console** (o alvo é gravado em `main` 0x7bf1c0; o passo da lógica é `60/alvo`). Os nossos ~19,5 FPS
+  na praça são contra um teto de 30, não de 60. Os modos de 60 e 120 deles são um patch desse valor mais correções de relógio.
+- **O jogo renderiza na metade da saída por lado** (saída 2560x1440 no dock) e chama o DLSS do console
+  (`nvnCommandBufferEvaluateDlss`) com jitter, vetores de movimento e profundidade próprios. Há seis configurações de render,
+  com o tamanho do mapa de sombras; cinco mapas de sombra.
+- Estrutura do quadro, dos comentários: SSAO que desintercala a profundidade e escreve arrays 2D a partir de draws sem
+  attachment; 118 shaders de compute; compute de iluminação que **indexa além do tamanho do UBO** (eles ligam robustez por
+  isso); composição de bloom que amostra o próprio attachment; UI por cima de um alvo RGBA8 sRGB. O jogo **religa programa,
+  buffers, texturas e objetos de estado antes de quase todo draw** (comentário de `same_binds`).
+
+**Ideias, na ordem em que eu as olharia (planejador):**
+
+| # | Ideia (onde está lá) | O que atacaria aqui | O que falta saber |
+| --- | --- | --- | --- |
+| 1 | **Traduzir todos os shaders do jogo antes de jogar**: os shaders estão no `romfs` em BNSH (`tools/shaders/ampere/extract_corpus.py`; formato da seção de controle em `tools/shaders/docs/AMPERE.md`); o setup extrai e traduz tudo, e em execução só carrega por hash | P7 (carga e engasgo de shader, a maior reclamação): hoje só traduzimos o que o jogo liga | o nosso tradutor depende de estado do draw (especialização); quanto do corpus dá para traduzir sem ele |
+| 2 | **Arquivo de chaves de pipeline em ordem de primeiro uso + partes de GPL compiladas quando o programa é ligado** (`nvn_prewarm.cpp`, `nvn_gpl.cpp`): pipeline desconhecido é ligado das partes na hora e trocado pelo completo depois | P7: engasgo ao encontrar pipeline novo; os minutos de carga | o que o nosso cache em disco já faz; se usamos `VK_EXT_graphics_pipeline_library` |
+| 3 | **Ligar a memória do jogo direto como buffer** (`VK_EXT_external_memory_host`, `nvn_gpu_pool.cpp`), com espelho na placa para páginas lidas e páginas "quentes" (reescritas todo quadro) deixadas na memória do host; armar proteção de página com orçamento de tempo | uploads de UBO por draw e o rastreio de escrita: `buffers` e `stage buffers` (~12% da trás no FE) e a espera das threads do jogo pelos locks dos caches (~44 ms por quadro) | é mudança de contrato do cache de buffers; coerência entre o que o draw gravou e o que a GPU lê depois; o 7.9 já faz algo parecido para storage |
+| 4 | **Não refazer binding igual ao anterior e cache de descritores por conteúdo** (`same_binds`, `SetCache`, memos conferidos por `rt_check`) | `handles`, `push images`, `desc compare`, `resolve` (~23% da trás no FE) | quanto do nosso custo é religar o mesmo; os nossos bancos reaproveitados já cobrem parte |
+| 5 | **Um `vkQueueSubmit` por quadro** (`submit_batch=frame`) | fazemos 700 a 850 submits/s no FE (~36 por quadro) e 849/s no Ocarina | por que submetemos tanto (fences, acquires); o custo de cada submit no Windows |
+| 6 | **Transcodificar ASTC para BC7 com cache em disco por hash do conteúdo**, em thread, com substituto provisório (`tools/textures`, `nvn_texprep.h`) | custo de recriar textura (7.10) e carga; hoje recomprimimos para BC3 a cada criação | tamanho do cache em disco; qualidade |
+| 7 | **Orçamento de memória por detalhe**: abaixo de 9 GiB de VRAM, descartar o mip de topo das ASTC grandes (`texture_detail=half`) | o requisito de 8 GB (`gpu-contract-inventory.md` 7.10.4) | é opção do jogador (4.1, encruzilhada 3) |
+| 8 | **`EvaluateDlss` como gancho do upscaler**: entradas, saída, jitter e vetores de movimento exatos | qualidade e escala de resolução no FE | como o nosso código trata essa chamada hoje |
+| 9 | **Ferramentas**: tempo por fase do draw em µs (`replay_stats`), PNG dos alvos depois de um draw escolhido (`trace_snap`), esconder draws por hash de shader ao vivo (`skip_fs_file`), partidas roteirizadas (`prof_run.py --press A@34 --shots`) | investigação de defeito visual (`AGENTS.md` 8) e o comando `bench` que ficou combinado | — |
+| 10 | Passe sem barreira no fim quando só escreveu os attachments; resultados de compute mantidos na placa com a página protegida para leitura da CPU | custo de barreiras; downloads de storage | medir se pesa aqui |
+
+Fora do alcance de um emulador de comandos: a tradução do código do jogo, a thread que só grava registros NVN, o patch de 60 e
+120 FPS como recurso do runtime (para nós seria um cheat do jogo, depois de a praça chegar a 30).
+
