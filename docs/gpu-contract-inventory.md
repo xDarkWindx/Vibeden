@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; medido em 7.10.23 a 7.10.25. **Rascunho de desenho em 7.11.1, com o revisor**: decodificar e recomprimir na GPU (porte próprio do Fritchii `4f5c5314`). O aviso do caminho de CPU já está no log (`7ae4902`) | 7.11.1; 7.10.23 a 7.10.25; `perf-ledger.md` 6.2 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; desenho novo, contrato; 7.11-B1/B2 abertos no parecer 7.11.2. Fechamento com o planejador; referência conferida na tag `fritchii-v5.8.4` (`4f5c5314`). Meta: custo de envio e memória em 8 GB | 7.11.1 e 7.11.2; 7.10.23 a 7.10.25 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6340,6 +6340,77 @@ piores que os dois braços de hoje.
 **Perguntas ao revisor:** (1) a imagem final BC recebe por cópia de buffer tudo o que o caminho de CPU entregava
 (todos os níveis e camadas, formatos sRGB, as listas de formatos de view); (2) dono e lifetime da imagem temporária e do
 buffer contra a ordem do scheduler; (3) se a recusa conservadora do caso AMD cabe sem portar a detecção inteira.
+
+#### 7.11.2 Parecer do desenho sobre `344d4d7` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.11-B1 e 7.11-B2**, juntos abaixo. Peça nova, rodada única.
+Referência lida na tag pedida, HEAD confirmado `4f5c53149b7e17d1c24445f68d79a83a3b2a17f9` do
+`Frizti/Fritchii`: shader `bc_encoder.comp`, `BcEncoderPass`, `TranscodeAstcToBcn` e seleção do caminho.
+Não se usou o branch padrão como referência.
+
+**Prioridade e encaixe.** A direção serve ao problema medido: retirar decode/recompressão da CPU mantendo BC3
+ataca os engasgos de 7.10.23/24 sem impor RGBA8 residente. O runtime Vulkan, no envio já existente do cache,
+é o dono adequado na thread de trás (`architecture-plan.md` 2.2); encoder e recursos transitórios são consumidores
+do scheduler/staging existentes, sem precisar de outro cache de texturas. Isso é direção adequada, não prova de
+que o pico transitório e o conjunto vivo cabem em 8 GB: a aceitação continua no orçamento baixo.
+
+**Bloqueantes (todos desta peça).**
+- **[B] 7.11-B1 — a recusa AMD não define uma saída que evite o defeito citado.** Na tag,
+  `HasUnevenBlockMips` compara, em cada mip, `ceil(max(dim >> level,1)/4)` com
+  `max(ceil(dim/4) >> level,1)` nos dois eixos. `IsUnevenMipRgba8Astc` aplica isso aos drivers AMD proprietário,
+  aberto e RADV e muda a imagem final para **RGBA8**, inclusive formato/views, antes da transcodificação.
+  A nota descreve problema de cópia/amostragem BC desses mips; não demonstra que seja exclusivo do encoder GPU.
+  O rascunho manda essas imagens para a CPU, mas `MaxwellToVK::SurfaceFormat` continua criando BC1/BC3 quando a
+  recompressão está ligada. Portanto, essa recusa só troca o encoder, não elimina a condição da imagem BC citada.
+  **Fecha quando:** o fechamento define o predicado observável de recusa e o destino coerente de formato, views,
+  tamanho e upload, com evidência de que o destino escolhido evita o caso conhecido; ou traz contra-evidência de
+  que a CPU com a mesma imagem BC é segura. Não se exige portar detecção de opacidade nem o tratamento de arrays
+  enormes para isso, nem se afirma ocorrência desse defeito na NVIDIA do usuário.
+- **[B] 7.11-B2 — o oráculo de teste exige uma exatidão que BC1/BC3 não oferecem.** "Cor única tem de voltar
+  igual" não vale para qualquer cor RGBA8: a cor usa extremos RGB565. No shader da tag, uma constante R=128/255,
+  G=B=0 quantiza para R5=16 e volta R=132/255; com extremos iguais o índice é zero. Não é falha do encoder.
+  **Fecha quando:** separar constantes exatamente representáveis dos demais casos, fixar tolerâncias significativas
+  e a interpretação sRGB/UNORM do erro e manter mutações que discriminem cor, índices e alfa. O decoder de
+  referência do teste não pode exigir igualdade impossível nem tolerância que esconda a mutação.
+
+**Respostas às três perguntas e deixas para o fechamento.**
+1. **Cópia para BC: sim, com o contrato por subrecurso.** A referência calcula por nível
+   `ceil(w/4)*ceil(h/4)*layers*(8 ou 16)` bytes, soma offsets e copia com extent em texels e row length/image height
+   arredondados a quatro. Isso coincide com `CalculateConvertedSizeBytes` para ASTC 2D de profundidade 1; o laço
+   inclui todos os níveis e camadas, inclusive mips menores que 4. BC1 continua a opção explícita do jogador;
+   BC1 automático por opacidade fica corretamente fora porque mudaria a identidade/tamanho da imagem.
+   **[D] 7.11-D1:** registrar no fechamento offsets/alinhamento do buffer e views BC UNORM/sRGB compatíveis com a
+   imagem final; o temporário deve ser UNORM no formato exigido por `layout(rgba8)` (a tag usa
+   `R8G8B8A8_UNORM`), sem conversão gama antes de comprimir. Não reutilizar a storage view RGBA da imagem final
+   do caminho Uncompressed numa imagem BC. Conferir também ordem dos canais e um caso ASTC→BC com sRGB e array;
+   testar só blocos RGBA do encoder não demonstra a ligação do decoder existente ao temporário.
+2. **Dono/lifetime: direção correta, tick precisa cobrir o último uso.** Decode compute escreve o temporário,
+   encode compute lê e escreve o buffer, transferência lê o buffer e escreve a imagem BC, depois os shaders leem BC.
+   **[D] 7.11-D2:** fechar essas barreiras e o tick de aposentadoria após encode/cópia, mantendo views, descriptors,
+   staging e buffers vivos até a GPU terminar. O `Flush` atual de `Assemble` submete, não conclui a GPU; a referência
+   extrai `AssembleInto` para um destino separado. Reusar pelo tick do decode isolado seria cedo demais.
+   A falha de alocação deve produzir BC pela CPU naquele envio sem recair no mesmo ramo `AcceleratedUpload`,
+   nem exigir leitura CPU do staging write-combined; log/contador propostos são adequados.
+3. **AMD: não precisa da detecção inteira do fork, mas precisa da condição e da saída de B1.**
+   Opacidade automática e arrays enormes podem ficar fora; não se pode tratar uma simples recusa do passe GPU
+   como prova de que o mesmo BC final ficou seguro. O caso conhecido está no formato/uso, não no nome do jogo.
+
+- **[D] 7.11-D3 — orçamento transitório e pool.** Especificar limite em bytes e descarte dos temporários livres,
+  contabilizando todos os mips/camadas e os vários envios em voo, além do buffer BC. A tag limita os livres a
+  256 MiB e envelhece-os por 60 quadros; isso é referência, não orçamento automaticamente aprovado aqui.
+  Medir pico total e uso VMA/driver em `Conservative` nos dois braços; média de VRAM ou tamanho final BC sozinho
+  não prova que serve a 8 GB. Arrays continuam elegíveis no passo 1, embora a otimização dos enormes esteja fora.
+- **[D] 7.11-D4 — qualidade, seleção e limites da referência.** A troca de encoder dentro de uma opção já com perda
+  está declarada; registrar GPU/CPU efetivo e motivo da recusa, inclusive quando o fallback de alocação ocorrer.
+  FE e Ocarina precisam medir quadro/custo e imagem, com opção anterior de CPU selecionável como já descrita;
+  o perfil não prova ganho se o caminho foi recusado ou se ainda há transcodes CPU. A tag não mede qualidade e seu
+  erro de alocação reprograma o envio para depois, ao contrário do fallback CPU proposto: não portar esse retorno
+  como se atendesse ao rascunho. GPU sem ASTC nativo também precisa suportar o BC final e os usos exigidos pelo passe.
+
+**Fora da peça:** nenhum bloqueante independente novo. **Rodou:** só leitura do desenho, das medidas citadas,
+do código local e da tag fixada; `git diff --check`. **Não rodou:** build, shader GPU, harness, mutações,
+jogo ou A/B novos: desenho sem implementação; nenhuma execução relatada repetida. As conclusões de código são
+verificadas por leitura; capacidade em 8 GB, qualidade e ganho do caminho novo continuam por medir.
 
 ## 8. O que não foi aberto
 
