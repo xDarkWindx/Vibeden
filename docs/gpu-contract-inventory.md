@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aprovado`; contrato; desenho do passo 2 aprovado no delta (7.10.17), B5/B6 fechados; fechamento com o planejador. Passo 1 aprovado no diff (7.10.14) e medido no Ocarina (7.10.15), falta FE. Eficácia do passo 2 e requisito de 8 GB ainda por validar em `Conservative` | 7.10.1 a 7.10.17 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `desenho fechado` em 7.10.18** (apagar a imagem contida, com alarme; mitigação por decisão do usuário; delta aprovado em 7.10.17), com o codador. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.18 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5807,6 +5807,51 @@ continuam presentes. A validação de eficácia/8 GB e o custo nos consumidores 
 `main`. **Rodou:** só leitura dos docs e dos caminhos reais citados; `git diff --check`. **Não rodou:** harness,
 build, mutações, jogo, GPU ou A/B: desenho sem implementação; nenhuma execução relatada repetida. Leitura na árvore
 `5cee4fa`: o único delta posterior à base pedida corrige contexto documental de Kirby, sem mudar esta peça ou código.
+
+#### 7.10.18 Passo 2, `desenho fechado`: apagar a imagem contida, com alarme (planejador, 2026-11-11; sobre `e0da5ad`)
+
+Delta aprovado em 7.10.17 (B5 e B6 fechados), sem [B] nem deixa nova. **O codador lê esta seção, o passo 2 de 7.10.11 e
+7.10.16.** Mitigação de `AGENTS.md` 4.1 por decisão do usuário (7.10.10), registrada em `handoff-planner.md` 5.
+
+1. **Descarte.** Na criação de um alvo por clear que cobre (o ponto do passo 1 em `JoinImages`), cada imagem registrada
+   com a faixa de memória do jogo inteira dentro da faixa da nova (`ClearCover::RangeInside`), que não é esparsa,
+   remapeada nem está em decodificação assíncrona, é apagada sem download por `DeleteImage`. É a mesma seleção que o
+   passo 1 já conta.
+2. **Política L4** `contained_images`: `discard` (padrão) e `keep` (o passo 1 sozinho); valor efetivo na linha
+   `[Policy]`; `docs/env-switches.md` no mesmo commit.
+3. **Registro dos descartes:** o conjunto de intervalos de 7.10.16, num cabeçalho puro. Do parecer 7.10.17, como
+   requisito: ao partir um intervalo por unmap parcial, cada pedaço **conserva a origem dos layouts** (endereço inicial
+   da imagem antiga e da nova), sem tratar o começo do pedaço como origem de texels; o descarte que encontra o limite
+   de 1.024 intervalos é **recusado antes de apagar** (a imagem fica, como em `keep`), com `LOG_ERROR` uma vez e
+   contador.
+4. **Observação 1** em `TextureCache::DownloadMemory`, para qualquer origem, com a função pura de cobertura; formas
+   fundidas ou layout não modelado: todo toque é alarme.
+5. **Observação 2**, pela cópia publicada, em `DmaPusher::Step` (cada lista, inclusive palavras já capturadas), no
+   snapshot de `SubmitGPFIFOImpl` e no cache de buffers ao ligar ou sincronizar os buffers de argumentos e de contagem de
+   draw indireto e o de dispatch indireto. Todo toque é alarme, com o consumidor nomeado. Do parecer, como requisito: a
+   cópia é **retida por quem consulta até terminar** (por exemplo `std::shared_ptr` atômico), mesmo que a trás publique
+   outra ou o cache seja destruído; trocar um ponteiro cru e liberar a anterior não serve. A frente só lê essa cópia:
+   nenhum acesso novo a caches nem ao scheduler.
+6. **Alarmes e contadores funcionam com `BackStats` desligado.** `LOG_ERROR` limitado (como as linhas do S13c) e
+   contador por observação. Na linha `View resolution (P8)`, com as estatísticas ligadas: imagens descartadas e bytes;
+   descartes recusados pelo limite; toques inofensivos da observação 1.
+7. **Declaração corrigida (7.10.17):** os leitores inseguros e o cache de buffers não pedem bytes ao cache de texturas,
+   mas hoje podem recebê-los depois de **qualquer** download que os publique na memória do jogo (coletor, `ReadBlock` de
+   macro, `OnCPURead`); o descarte tira essa publicação futura. Por isso a observação 2 existe; não se afirma que o
+   descarte nunca muda listas ou indiretos.
+8. **O que não muda:** o passo 1; o coletor; `IsFullClear`; os caminhos de envio; `vram_usage_mode`.
+
+**Testes:** cabeçalho puro dos intervalos (fusão, partição conservando a origem, formas diferentes, limite com recusa,
+consulta por faixa) e a função de cobertura (o contraexemplo de 7.10.9, larguras múltiplas e não múltiplas de 16,
+alturas diferentes), com mutações, no `clear-cover-harness` ou num vizinho. Os pontos de consulta e a publicação são
+fiação: leitura na revisão do diff e Windows.
+**Pare se:** um dos consumidores da observação 2 não tiver a faixa de memória do jogo à mão sem consultar caches na
+frente; `DeleteImage` nesse ponto de `JoinImages` invalidar algo que a criação em curso ainda usa (ids em
+`join_bad_overlap_ids` e nas listas de alias); a política não couber na L4 sem mudar o registro.
+**Windows, `Conservative`:** Ocarina girando e voltando às mesmas vistas por vários ciclos de coleta: memória usada
+(estável abaixo de 4.710 MiB?), deleções do coletor, recriação com a mesma forma, envios, `resolve`, quadros acima de
+120 ms, **zero alarme**, imagem certa (sombras). FE na praça contra os 19,45 de `d0ae8a1`, zero alarme. Bananza e
+Pokopia abrindo.
 
 ## 8. O que não foi aberto
 
