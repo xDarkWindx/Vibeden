@@ -347,13 +347,23 @@ void Report() {
                  "unswizzles on the GPU: its dispatch is in the command), the diagnostic's own hash {:.0f}. "
                  "The three dearest uploads of the interval (without the hash), format / extent / guest bytes / ms: "
                  "{} / {}x{} / {} B / {:.3f}; {} / {}x{} / {} B / {:.3f}; {} / {}x{} / {} B / {:.3f}. "
-                 "The image resent most, {:#x}, was created as: {}",
+                 "The image resent most, {:#x}, was created as: {}. "
+                 "ASTC (7.11.12): transcoded to BC on the GPU {:.0f}/s ({:.2f} MiB/s of guest bytes), converted on the "
+                 "CPU {:.0f}/s; transcode temporaries, peak of the interval: in flight {} KiB, free {} KiB; created off "
+                 "the transcode route {:.0f}/s not 2D or deeper than 1, {:.0f}/s for a capability; temporary allocation "
+                 "failures so far {}",
                  per_s(timed), us_per_s(stage_ticks[0]), us_per_s(stage_ticks[1]), us_per_s(stage_ticks[2]),
                  us_per_s(stage_ticks[3]), us_per_s(stage_ticks[4]),
                  dear[0].format, dear[0].extent & 0xffffffffULL, dear[0].extent >> 32, dear[0].bytes, ms(dear[0].ticks),
                  dear[1].format, dear[1].extent & 0xffffffffULL, dear[1].extent >> 32, dear[1].bytes, ms(dear[1].ticks),
                  dear[2].format, dear[2].extent & 0xffffffffULL, dear[2].extent >> 32, dear[2].bytes, ms(dear[2].ticks),
-                 top_address, top_path_name);
+                 top_address, top_path_name,
+                 per_s(Take(shared.astc_gpu_transcodes)),
+                 per_s(Take(shared.astc_gpu_transcode_bytes)) / (1024.0 * 1024.0),
+                 per_s(Take(shared.astc_cpu_conversions)),
+                 Take(shared.astc_temporary_in_flight_peak) >> 10, Take(shared.astc_temporary_free_peak) >> 10,
+                 per_s(Take(shared.astc_route_refused[0])), per_s(Take(shared.astc_route_refused[1])),
+                 shared.astc_transcode_allocation_failures.load(std::memory_order_relaxed));
     }
 
     {

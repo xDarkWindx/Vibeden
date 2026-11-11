@@ -103,6 +103,22 @@ public:
                                std::span<const VideoCommon::SwizzleParameters>,
                                u32 z_start, u32 z_count);
 
+    /// Inventory 7.11.12, item 1: whether a new ASTC image takes the GPU transcode to BC1/BC3,
+    /// decided once from the settings at its creation; `bc3` is set to the format it encodes.
+    /// Counts the images that asked for the route and did not get it (statistics).
+    [[nodiscard]] bool TakesAstcTranscodeRoute(const VideoCommon::ImageInfo& info, bool& bc3);
+
+    /// Inventory 7.11.12, item 5, called by the texture cache before it reads the guest bytes of
+    /// an accelerated upload. Returns true when the upload may go on accelerated: the image is not
+    /// on the transcode route, or its temporary is now reserved for it. False means no temporary
+    /// (out of memory, logged and counted) or an unexpected level layout: this upload goes the
+    /// CPU's way whole, and the next upload of the image tries again.
+    [[nodiscard]] bool ReserveAstcTranscode(const Image& image);
+
+    /// The reservation must have been consumed by the accelerated upload of the same refresh; one
+    /// left over is a defect (logged, asserted, and retired).
+    void CheckAstcTranscodeConsumed();
+
     void InsertUploadMemoryBarrier() {}
 
     void TransitionImageLayout(Image& image);
@@ -159,6 +175,9 @@ public:
     BlitImageHelper& blit_image_helper;
     RenderPassCache& render_pass_cache;
     std::optional<ASTCDecoderPass> astc_decoder_pass;
+    /// Present only when the GPU transcode route exists for this run (inventory 7.11.12, item 8).
+    std::optional<BcEncoderPass> bc_encoder_pass;
+    bool astc_transcode_bc3 = false; ///< The format of the route: BC3 (else BC1)
 
     std::optional<BlockLinearUnswizzle3DPass> bl3d_unswizzle_pass;
     const Settings::ResolutionScalingInfo& resolution;
@@ -188,6 +207,36 @@ public:
     };
 
     std::vector<MsaaScratchImage> msaa_scratch_images;
+
+    /// The R8G8B8A8_UNORM image the ASTC decoder writes and the BC encoder reads (inventory
+    /// 7.11.12, item 2). Owned by the runtime, on the thread that owns the texture cache.
+    struct AstcTranscodeTemporary {
+        vk::Image image;
+        std::vector<vk::ImageView> views; ///< One storage view per level
+        u32 width;
+        u32 height;
+        u32 levels;
+        u32 layers;
+        u64 bytes;         ///< Its memory requirement (statistics)
+        u64 tick;          ///< The tick of the copy that last read it (item 6)
+    };
+
+    void TranscodeAstcToBc(Image& image, const StagingBufferRef& map,
+                           std::span<const VideoCommon::SwizzleParameters> swizzles);
+
+    [[nodiscard]] std::optional<AstcTranscodeTemporary> CreateAstcTranscodeTemporary(
+        u32 width, u32 height, u32 levels, u32 layers);
+
+    void NoteAstcTemporaryBytes() const;
+
+    /// The temporary reserved by ReserveAstcTranscode and the image it was reserved for (an
+    /// identity only, never dereferenced): consumed by that image's accelerated upload in the same
+    /// RefreshContents.
+    std::optional<AstcTranscodeTemporary> reserved_transcode;
+    const Image* reserved_transcode_owner = nullptr;
+    /// Temporaries whose copy the GPU may still be reading; they leave when their tick is free.
+    std::vector<AstcTranscodeTemporary> retiring_transcodes;
+    u64 astc_temporary_in_flight_bytes = 0;
     /// The report interval of the last reading of the allocator's statistics (statistics only).
     u64 allocator_stats_interval{~u64{0}};
     ::Common::unordered_map<VkImage, ResolveShadow> resolve_shadows;
@@ -359,6 +408,16 @@ public:
 
     VkImageView StorageImageView(s32 level) noexcept;
 
+    /// Inventory 7.11.12, item 1: decoded and re-compressed to BC on the GPU, decided at creation.
+    [[nodiscard]] bool UsesAstcTranscode() const noexcept {
+        return astc_transcode;
+    }
+
+    /// The BC format of the transcode route: BC3, else BC1.
+    [[nodiscard]] bool AstcTranscodeBc3() const noexcept {
+        return astc_transcode_bc3;
+    }
+
     bool IsRescaled() const noexcept;
 
     bool ScaleUp(bool ignore = false);
@@ -393,6 +452,8 @@ private:
     std::vector<vk::ImageView> storage_image_views;
     VkImageAspectFlags aspect_mask = 0;
     bool initialized = false;
+    bool astc_transcode = false;
+    bool astc_transcode_bc3 = false;
 
     std::optional<Framebuffer> scale_framebuffer;
     std::optional<Framebuffer> normal_framebuffer;

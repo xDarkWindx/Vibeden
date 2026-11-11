@@ -32,6 +32,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/surface.h"
+#include "video_core/texture_cache/bc_transcode.h"
 #include "video_core/texture_cache/formatter.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/util.h"
@@ -949,19 +950,55 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
     : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
       staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
       render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
-    if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu &&
-        Settings::values.astc_recompression.GetValue() != Settings::AstcRecompression::Uncompressed &&
-        !device.IsOptimalAstcSupported()) {
-        // WillUseAcceleratedAstcDecode() only takes the GPU path without recompression, so with it the setting
-        // asks for the GPU and gets the CPU (docs/gpu-contract-inventory.md 7.10.24, 7.11). Said once, at the start.
-        LOG_WARNING(Render_Vulkan,
-                    "ASTC textures will be decoded on the CPU: accelerate_astc asks for the GPU, but "
-                    "astc_recompression is not Uncompressed and the GPU path only decodes to uncompressed "
-                    "RGBA8. Expect slow texture uploads; Uncompressed uses more memory");
-    }
-    if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
+    const Settings::AstcDecodeMode astc_mode = Settings::values.accelerate_astc.GetValue();
+    const Settings::AstcRecompression recompression = Settings::values.astc_recompression.GetValue();
+    if (astc_mode == Settings::AstcDecodeMode::Gpu) {
         astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                   compute_pass_descriptor_queue, memory_allocator);
+    }
+    // Inventory 7.11.12, item 8: the ASTC path of this run, said once. The transcode route exists
+    // only when the device takes R8G8B8A8_UNORM as a storage image (the temporary) and the final BC
+    // formats as copy destination and sampled image; otherwise those images stay on the CPU.
+    if (device.IsOptimalAstcSupported()) {
+        LOG_INFO(Render_Vulkan, "ASTC path: native");
+    } else if (astc_mode != Settings::AstcDecodeMode::Gpu) {
+        LOG_INFO(Render_Vulkan, "ASTC path: CPU (accelerate_astc is {})",
+                 astc_mode == Settings::AstcDecodeMode::CpuAsynchronous ? "CPU asynchronous" : "CPU");
+    } else if (recompression == Settings::AstcRecompression::Uncompressed) {
+        LOG_INFO(Render_Vulkan, "ASTC path: GPU decode to RGBA8, no recompression");
+    } else {
+        const bool bc3 = recompression == Settings::AstcRecompression::Bc3;
+        const std::array<VkFormat, 2> bc_formats = bc3
+            ? std::array{VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK}
+            : std::array{VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK};
+        const char* missing = nullptr;
+        if (!device.IsFormatSupported(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                                      FormatType::Optimal)) {
+            missing = "R8G8B8A8_UNORM as a storage image";
+        }
+        for (const VkFormat format : bc_formats) {
+            if (!device.IsFormatSupported(format,
+                                          VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
+                                          FormatType::Optimal)) {
+                missing = bc3 ? "BC3 as a copy destination and sampled image"
+                              : "BC1 as a copy destination and sampled image";
+            }
+        }
+        if (missing == nullptr) {
+            bc_encoder_pass.emplace(device, scheduler, descriptor_pool, compute_pass_descriptor_queue);
+            astc_transcode_bc3 = bc3;
+            LOG_INFO(Render_Vulkan,
+                     "ASTC path: GPU decode and GPU transcode to {} (2D images; 3D or deeper images on the "
+                     "CPU). The GPU encoder is a direct fit, not the CPU's stb_dxt: the image differs from it",
+                     bc3 ? "BC3" : "BC1");
+        } else {
+            // The setting asks for the GPU and gets the CPU (7ae4902; docs/gpu-contract-inventory.md 7.10.24).
+            LOG_WARNING(Render_Vulkan,
+                        "ASTC path: CPU. accelerate_astc asks for the GPU with {} recompression, but the "
+                        "device lacks {}. Expect slow texture uploads; Uncompressed uses more memory",
+                        bc3 ? "BC3" : "BC1", missing);
+        }
     }
     if (!device.IsKhrImageFormatListSupported()) {
         return;
@@ -1879,8 +1916,245 @@ void TextureCacheRuntime::ReleaseMsaaScratchImage(VkImage image) {
     }
 }
 
+bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& bc3) {
+    if (!IsPixelFormatASTC(info.format) || device.IsOptimalAstcSupported() ||
+        Settings::values.accelerate_astc.GetValue() != Settings::AstcDecodeMode::Gpu ||
+        Settings::values.astc_recompression.GetValue() == Settings::AstcRecompression::Uncompressed) {
+        return false;
+    }
+    namespace BackStats = VideoCommon::BackStats;
+    if (info.type != ImageType::e2D || info.size.depth != 1) {
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.astc_route_refused[0], 1);
+        }
+        return false;
+    }
+    // The image's own format, from the call that creates it: the route encodes exactly that one, and
+    // a setting changed since the runtime was built leaves the image off the route.
+    const VkFormat format = MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format;
+    const bool is_bc3 = format == VK_FORMAT_BC3_UNORM_BLOCK || format == VK_FORMAT_BC3_SRGB_BLOCK;
+    const bool is_bc1 = format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || format == VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+    if (!bc_encoder_pass || (is_bc3 ? !astc_transcode_bc3 : !is_bc1 || astc_transcode_bc3)) {
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.astc_route_refused[1], 1);
+        }
+        return false;
+    }
+    bc3 = is_bc3;
+    return true;
+}
+
+std::optional<TextureCacheRuntime::AstcTranscodeTemporary>
+TextureCacheRuntime::CreateAstcTranscodeTemporary(u32 width, u32 height, u32 levels, u32 layers) {
+    // Storage only: the decoder writes it, the encoder reads it; no conversion of gamma on the way
+    // (the BC image's sRGB views read the same bytes the CPU path would have produced).
+    const VkImageCreateInfo image_ci{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {width, height, 1},
+        .mipLevels = levels,
+        .arrayLayers = layers,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    vk::Image image = memory_allocator.TryCreateDedicatedImage(image_ci);
+    if (!image) {
+        return std::nullopt;
+    }
+    const u64 bytes = device.GetLogical().GetImageMemoryRequirements(*image).size;
+    AstcTranscodeTemporary temporary{
+        .image = std::move(image),
+        .views = {},
+        .width = width,
+        .height = height,
+        .levels = levels,
+        .layers = layers,
+        .bytes = bytes,
+        .tick = 0,
+    };
+    temporary.views.reserve(levels);
+    for (u32 level = 0; level < levels; ++level) {
+        temporary.views.push_back(MakeStorageView(device.GetLogical(), level, *temporary.image,
+                                                  VK_FORMAT_R8G8B8A8_UNORM));
+    }
+    astc_temporary_in_flight_bytes += temporary.bytes;
+    return temporary;
+}
+
+void TextureCacheRuntime::NoteAstcTemporaryBytes() const {
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        BackStats::Max(BackStats::shared.astc_temporary_in_flight_peak, astc_temporary_in_flight_bytes);
+    }
+}
+
+bool TextureCacheRuntime::ReserveAstcTranscode(const Image& image) {
+    if (!image.UsesAstcTranscode()) {
+        return true;
+    }
+    if (reserved_transcode) {
+        LOG_ERROR(Render_Vulkan, "ASTC transcode: a temporary is still reserved for another upload");
+        ASSERT_MSG(false, "ASTC transcode reservation left over");
+        CheckAstcTranscodeConsumed();
+    }
+    const ImageInfo& info = image.info;
+    const u32 width = info.size.width;
+    const u32 height = info.size.height;
+    const u32 levels = static_cast<u32>(info.resources.levels);
+    const u32 layers = static_cast<u32>(info.resources.layers);
+    // Item 4: the encoder packs the levels tightly in order; the image was sized by
+    // converted_size_bytes. A difference would make a short buffer: this upload goes the CPU's way.
+    const u64 total = VideoCommon::BcTranscode::TotalBytes(width, height, layers, levels, image.AstcTranscodeBc3());
+    if (total != image.converted_size_bytes) {
+        static u32 logged{};
+        if (logged++ < 16) {
+            LOG_ERROR(Render_Vulkan,
+                      "ASTC transcode of image {:#x} ({}x{}, {} levels, {} layers): {} BC bytes against a "
+                      "converted size of {}; decoded on the CPU",
+                      image.gpu_addr, width, height, levels, layers, total, image.converted_size_bytes);
+        }
+        return false;
+    }
+    std::optional<AstcTranscodeTemporary> temporary =
+        CreateAstcTranscodeTemporary(width, height, levels, layers);
+    if (!temporary) {
+        // Item 5: always counted and logged (limited), with the statistics off too.
+        const u64 failures = VideoCommon::BackStats::shared.astc_transcode_allocation_failures.fetch_add(
+                                 1, std::memory_order_relaxed) + 1;
+        if (failures <= 16 || std::has_single_bit(failures)) {
+            LOG_ERROR(Render_Vulkan,
+                      "No memory for the ASTC transcode temporary of image {:#x} ({}x{}, {} levels, {} layers): "
+                      "this upload decodes on the CPU, the next one tries the GPU again ({} failures so far)",
+                      image.gpu_addr, width, height, levels, layers, failures);
+        }
+        return false;
+    }
+    reserved_transcode = std::move(temporary);
+    reserved_transcode_owner = &image;
+    NoteAstcTemporaryBytes();
+    return true;
+}
+
+void TextureCacheRuntime::CheckAstcTranscodeConsumed() {
+    if (!reserved_transcode) {
+        return;
+    }
+    LOG_ERROR(Render_Vulkan, "ASTC transcode: a reserved temporary was not consumed by its upload");
+    ASSERT_MSG(false, "ASTC transcode reservation not consumed");
+    // The GPU never saw it: it goes at once.
+    astc_temporary_in_flight_bytes -= reserved_transcode->bytes;
+    reserved_transcode.reset();
+    reserved_transcode_owner = nullptr;
+}
+
+void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef& map,
+                                            std::span<const VideoCommon::SwizzleParameters> swizzles) {
+    if (!reserved_transcode || reserved_transcode_owner != &image || !astc_decoder_pass) {
+        LOG_ERROR(Render_Vulkan, "ASTC transcode of image {:#x} without its reserved temporary",
+                  image.gpu_addr);
+        ASSERT_MSG(false, "ASTC transcode without a reservation");
+        CheckAstcTranscodeConsumed();
+        // The staging buffer holds guest bytes, not converted ones: nothing can be uploaded from it.
+        // The image is marked for another upload and left as it is until then.
+        image.flags |= VideoCommon::ImageFlagBits::CpuModified;
+        TransitionImageLayout(image);
+        return;
+    }
+    AstcTranscodeTemporary temporary = std::move(*reserved_transcode);
+    reserved_transcode.reset();
+    reserved_transcode_owner = nullptr;
+
+    namespace BcTranscode = VideoCommon::BcTranscode;
+    const ImageInfo& info = image.info;
+    const bool bc3 = image.AstcTranscodeBc3();
+    const u32 width = temporary.width;
+    const u32 height = temporary.height;
+    const u32 levels = temporary.levels;
+    const u32 layers = temporary.layers;
+
+    // Item 3: decode into the temporary. Its previous content does not matter: from UNDEFINED.
+    astc_decoder_pass->AssembleInto(
+        info, image.guest_size_bytes,
+        ASTCDecoderPass::Target{
+            .image = *temporary.image,
+            .aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .initialized = false,
+            .level_view = [&temporary](s32 level) { return *temporary.views[static_cast<size_t>(level)]; },
+        },
+        map, swizzles);
+
+    // Item 4: encode every level into one device-local buffer, levels in order, then copy it into
+    // the BC image. AssembleInto ended in a barrier that makes the decode visible to compute.
+    const u64 total = BcTranscode::TotalBytes(width, height, layers, levels, bc3);
+    const StagingBufferRef blocks = staging_buffer_pool.Request(total, MemoryUsage::DeviceLocal);
+    boost::container::small_vector<VideoCommon::BufferImageCopy, 16> copies;
+    for (u32 level = 0; level < levels; ++level) {
+        const u32 level_width = BcTranscode::LevelExtent(width, level);
+        const u32 level_height = BcTranscode::LevelExtent(height, level);
+        const u64 offset = BcTranscode::LevelOffset(width, height, layers, level, bc3);
+        bc_encoder_pass->Encode(*temporary.views[level], level_width, level_height, layers, bc3,
+                                blocks.buffer, blocks.offset, total, offset);
+        copies.push_back(VideoCommon::BufferImageCopy{
+            .buffer_offset = static_cast<size_t>(offset),
+            .buffer_size = static_cast<size_t>(BcTranscode::LevelBytes(level_width, level_height, layers, bc3)),
+            .buffer_row_length = Common::AlignUp(level_width, 4U),
+            .buffer_image_height = Common::AlignUp(level_height, 4U),
+            .image_subresource{
+                .base_level = static_cast<s32>(level),
+                .base_layer = 0,
+                .num_layers = static_cast<s32>(layers),
+            },
+            .image_offset{0, 0, 0},
+            .image_extent{level_width, level_height, 1},
+        });
+    }
+    scheduler.Record([](vk::CommandBuffer cmdbuf) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+        };
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                               barrier);
+    });
+    // The copy into the BC image, with its barriers to every later read, as any upload.
+    image.UploadMemory(blocks.buffer, blocks.offset, copies);
+
+    // Item 6: the temporary leaves when the tick of the copy is free, taken after it was recorded.
+    temporary.tick = scheduler.CurrentTick();
+    retiring_transcodes.push_back(std::move(temporary));
+
+    namespace BackStats = VideoCommon::BackStats;
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.astc_gpu_transcodes, 1);
+        BackStats::Add(BackStats::shared.astc_gpu_transcode_bytes, image.guest_size_bytes);
+    }
+    // Like the GPU decode without recompression: later GPU work is ordered by the barriers, the
+    // buffer and descriptors are recycled by tick, so the CPU does not wait.
+    scheduler.Flush();
+}
+
 void TextureCacheRuntime::TickFrame() {
     static constexpr u32 MAX_UNUSED_SCRATCH_FRAMES = 60;
+    // Inventory 7.11.12, item 6: transcode temporaries whose copy the GPU has finished. Their views
+    // go with them; the buffer and descriptors are recycled by their own owners.
+    std::erase_if(retiring_transcodes, [this](const AstcTranscodeTemporary& temporary) {
+        if (!scheduler.IsFree(temporary.tick)) {
+            return false;
+        }
+        astc_temporary_in_flight_bytes -= temporary.bytes;
+        return true;
+    });
+    NoteAstcTemporaryBytes();
     std::erase_if(msaa_scratch_images, [this](MsaaScratchImage& scratch) {
         if (!scheduler.IsFree(scratch.tick)) {
             scratch.unused_frames = 0;
@@ -1921,6 +2195,11 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
         switch (Settings::values.accelerate_astc.GetValue()) {
         case Settings::AstcDecodeMode::Gpu:
             if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
+                flags |= VideoCommon::ImageFlagBits::AcceleratedUpload;
+            } else if (runtime->TakesAstcTranscodeRoute(info, astc_transcode_bc3)) {
+                // Inventory 7.11.12, item 1: the upload reads the guest bytes as they are and the GPU
+                // decodes and re-compresses them; the image keeps its BC format and no storage view.
+                astc_transcode = true;
                 flags |= VideoCommon::ImageFlagBits::AcceleratedUpload;
             }
             break;
@@ -3217,6 +3496,9 @@ void TextureCacheRuntime::AccelerateImageUpload(
     std::span<const VideoCommon::SwizzleParameters> swizzles,
     u32 z_start, u32 z_count) {
 
+    if (image.UsesAstcTranscode()) {
+        return TranscodeAstcToBc(image, map, swizzles);
+    }
     if (IsPixelFormatASTC(image.info.format)) {
         return astc_decoder_pass->Assemble(image, map, swizzles);
     }

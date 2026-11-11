@@ -1288,6 +1288,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         QueueAsyncDecode(image, image_id);
         if (BackStats::Enabled()) {
             BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+            if (IsPixelFormatASTC(image.info.format)) {
+                BackStats::Add(BackStats::shared.astc_cpu_conversions, 1);
+            }
         }
         return;
     }
@@ -1308,20 +1311,33 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         }
         return;
     }
-    auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
-    UploadImageContents(image, staging);
+    // Inventory 7.11.12, item 5: the route of this upload. An image on the GPU ASTC transcode route needs its
+    // temporary before the guest bytes are read; without one this upload is the CPU's, whole: a staging buffer of the
+    // converted size and the non-accelerated branch. Decided here, before the staging size, because MapSizeBytes would
+    // size it by the image's flag. The reservation is consumed by AccelerateImageUpload below, in this same call.
+    bool accelerated = True(image.flags & ImageFlagBits::AcceleratedUpload);
+    if constexpr (requires { runtime.ReserveAstcTranscode(image); }) {
+        if (accelerated && !runtime.ReserveAstcTranscode(image)) {
+            accelerated = false;
+        }
+    }
+    auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, accelerated));
+    UploadImageContents(image, staging, accelerated);
+    if constexpr (requires { runtime.CheckAstcTranscodeConsumed(); }) {
+        runtime.CheckAstcTranscodeConsumed();
+    }
     runtime.InsertUploadMemoryBarrier();
 }
 
 template <class P>
 template <typename StagingBuffer>
-void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) {
+void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging, bool accelerated) {
     const std::span<u8> mapped_span = staging.mapped_span;
     const GPUVAddr gpu_addr = image.gpu_addr;
     // Statistics (P8, metric 13): the steps of this upload, stamped only here, on the path that does the work.
     ResolveStats::UploadTimer timer;
 
-    if (True(image.flags & ImageFlagBits::AcceleratedUpload)) {
+    if (accelerated) {
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
         timer.Mark(ResolveStats::StageRead);
@@ -1349,6 +1365,9 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
     }
     timer.Mark(ResolveStats::StageHash);
     if (True(image.flags & ImageFlagBits::Converted)) {
+        if (BackStats::Enabled() && IsPixelFormatASTC(image.info.format)) {
+            BackStats::Add(BackStats::shared.astc_cpu_conversions, 1);
+        }
         unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
         auto copies = UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer);
         timer.Mark(ResolveStats::StageUnswizzle);

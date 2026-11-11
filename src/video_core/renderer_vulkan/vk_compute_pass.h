@@ -19,6 +19,7 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/texture_cache/accelerated_swizzle.h"
+#include "video_core/texture_cache/bc_transcode.h"
 
 namespace VideoCommon {
 struct SwizzleParameters;
@@ -167,6 +168,28 @@ private:
     StagingBufferPool& staging_buffer_pool;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
     MemoryAllocator& memory_allocator;
+};
+
+/// Compresses an RGBA8 image level to BC1 or BC3 blocks in a buffer (bc_encoder.comp, inventory
+/// 7.11.12). Records only: the caller orders the source's writes before it and the buffer's reads
+/// after it, and submits.
+class BcEncoderPass final : public ComputePass {
+public:
+    explicit BcEncoderPass(const Device& device_, Scheduler& scheduler_,
+                           DescriptorPool& descriptor_pool_,
+                           ComputePassDescriptorQueue& compute_pass_descriptor_queue_);
+    ~BcEncoderPass();
+
+    /// Encodes every layer of one level (`source` is its RGBA8 storage view, `width` x `height`
+    /// texels) into the range [buffer_offset, buffer_offset + buffer_size) of `buffer`, starting
+    /// `out_offset` bytes into it; blocks are row-major, layer after layer
+    /// (texture_cache/bc_transcode.h).
+    void Encode(VkImageView source, u32 width, u32 height, u32 layers, bool bc3, VkBuffer buffer,
+                VkDeviceSize buffer_offset, VkDeviceSize buffer_size, VkDeviceSize out_offset);
+
+private:
+    Scheduler& scheduler;
+    ComputePassDescriptorQueue& compute_pass_descriptor_queue;
 };
 
 class BlockLinearUnswizzle3DPass final : public ComputePass {

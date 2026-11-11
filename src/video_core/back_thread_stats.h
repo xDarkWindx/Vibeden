@@ -325,6 +325,15 @@ struct Shared {
     std::atomic<u64> image_upload_top_path{};
     std::array<std::atomic<u64>, 3> upload_cost_ticks{}, upload_cost_bytes{}, upload_cost_format{}, upload_cost_extent{};
     std::atomic<u64> upload_cost_interval{};
+    /// Inventory 7.11.12, item 9: ASTC uploads transcoded to BC on the GPU (and their guest bytes), ASTC uploads
+    /// converted on the CPU (synchronous and queued for the asynchronous decode), the peak bytes of the transcode's
+    /// temporaries in flight and free in the interval, ASTC images created off the transcode route that asked for it,
+    /// by reason ([0] not 2D or depth above 1, [1] a capability the route needs), and the failures to allocate a
+    /// temporary. The failures are counted with the statistics off too and never reset (each one also logs).
+    std::atomic<u64> astc_gpu_transcodes{}, astc_gpu_transcode_bytes{}, astc_cpu_conversions{};
+    std::atomic<u64> astc_temporary_in_flight_peak{}, astc_temporary_free_peak{};
+    std::array<std::atomic<u64>, 2> astc_route_refused{};
+    std::atomic<u64> astc_transcode_allocation_failures{};
     std::atomic<u64> images_created{}, images_deleted{};
     /// Images deleted by who deleted them (ResolveStats::DeletePath), images created by where they come from
     /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of

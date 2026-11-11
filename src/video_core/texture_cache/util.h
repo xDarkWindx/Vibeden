@@ -128,4 +128,8 @@ void DeduceBlitImages(ImageInfo& dst_info, ImageInfo& src_info, const ImageBase*
 
 [[nodiscard]] u32 MapSizeBytes(const ImageBase& image);
 
+/// The staging size of one upload whose route (accelerated or not) is given, not read from the image's flag
+/// (inventory 7.11.12, item 5: an image on the GPU transcode route may upload on the CPU once).
+[[nodiscard]] u32 MapSizeBytes(const ImageBase& image, bool accelerated);
+
 } // namespace VideoCommon
