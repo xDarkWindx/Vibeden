@@ -189,6 +189,18 @@ padrão (4).
 
 - Nunca ligar uma correção pelo nome ou pelo ID do jogo. Uma descoberta vira regra geral do hardware, no contrato
   responsável, com teste.
+- **Sugestão e perfil por jogo são permitidos; caminho de código por jogo continua proibido (usuário, 2026-11-11).** O
+  que a regra acima proíbe é o emulador se comportar diferente, sozinho, por causa do nome ou do ID do jogo. Fica
+  permitido, nesta ordem de preferência:
+  1. **sugestão por comportamento observado:** o emulador mede o que está acontecendo (coletor de texturas recriando as
+     mesmas imagens com memória de vídeo sobrando, pouca memória para a cena, o jogo chamando o DLSS do console, cache de
+     shaders do driver pequeno para o número de pipelines) e sugere a configuração. Vale para qualquer jogo. O critério
+     fica escrito e contado, como na escolha automática de 4.1;
+  2. **perfil recomendado por título, como dado:** uma tabela de configurações mantida fora do código, para o que não se
+     detecta em execução. É sugestão que o jogador vê, aceita e edita (configuração por jogo), nunca aplicada em silêncio.
+  Nos dois casos: o log diz qual perfil ou sugestão está ativo e de onde veio cada valor; nenhum `if` por jogo entra no
+  código; e um jogo que só funciona com um perfil continua com o defeito aberto como item, com o perfil dito como
+  contorno.
 - Um padrão de comportamento muda com A/B medido. No `dev` ele pode mudar antes, quando é o que faz um jogo rodar ou
   cumprir a meta de velocidade; o A/B fica devido antes do `main` (4.1).
 - **Orçamento de desempenho, nos dois sentidos** (`docs/architecture-plan.md` 12.1): um item pode custar até 5% e a
