@@ -1122,6 +1122,25 @@ void JoinTextureInfo(Info& base, Info& source) {
             throw NotImplementedException("Buffer-backed texture one-record descriptor {} of vertex B moves to {} when "
                                           "joined with vertex A (its uses are not renumbered)", source_index, joined_index);
         }
+        // The mirror of it (S13.35): a buffer-backed table of the source that moves leaves its old number to a descriptor
+        // of the base, and when that one is a one-record descriptor the table's uses, whose index changes inside the draw,
+        // would index a descriptor of one element. The old number is the base's as it is now: a descriptor of the source
+        // added later lands past it, or moves and is refused on its own. A table whose old number holds another table is
+        // the older gap of the join (S13.29, item 7), not refused here.
+        const bool onto_one_record = joined_index != source_index && desc.buffer_source.enabled &&
+                                     source_index < base.texture_descriptors.size() &&
+                                     base.texture_descriptors[source_index].index_program != ~0U;
+        if (onto_one_record) {
+            LOG_INFO(Shader,
+                     "[BufferTexture] program refused: joining two vertex programs moves the buffer-backed descriptor {} "
+                     "(CB{}+{:#x}, field {:#x}, stride {}) of the second to {} and leaves its number to a one-record "
+                     "descriptor, and its uses are not renumbered",
+                     source_index, desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
+                     joined_index);
+            throw NotImplementedException("Buffer-backed texture descriptor {} of vertex B moves to {} when joined with "
+                                          "vertex A and a one-record descriptor has its number (its uses are not renumbered)",
+                                          source_index, joined_index);
+        }
     }
     for (auto& desc : source.image_descriptors) {
         descriptors.Add(desc);

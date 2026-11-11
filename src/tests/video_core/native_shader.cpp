@@ -9655,6 +9655,71 @@ TEST_CASE("Joining two vertex programs refuses a one-record descriptor that woul
     CHECK(join(a.info, b.info).find("one-record descriptor 0 of vertex B moves to 1") != std::string::npos);
 }
 
+// S13.35, the mirror of S13c-B3: a table of the second vertex program that moves leaves its number to a descriptor of the
+// first, and its uses (an index that changes inside the draw) would index that one. Refused when it is a one-record descriptor.
+TEST_CASE("Joining two vertex programs refuses a table whose number is left to a one-record descriptor", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    const auto join = [](Shader::Info& base, Shader::Info& source) -> std::string {
+        try {
+            Shader::Optimization::JoinTextureInfo(base, source);
+        } catch (const Shader::NotImplementedException& error) {
+            return error.what();
+        }
+        return {};
+    };
+    // The case of the report, from the programs: A reads one record of the table, B reads it with an index of the draw.
+    auto a = RunOneRecord({UniformRecord}, 100U * 32U);
+    auto b = RunOneRecord({VaryingRecord}, 100U * 32U);
+    REQUIRE(a.refusal.empty());
+    REQUIRE(b.refusal.empty());
+    REQUIRE(a.info.texture_descriptors.front().count == 1);
+    REQUIRE(b.info.texture_descriptors.front().count == 100);
+    REQUIRE(b.use_descriptors == std::vector<u32>{0U});
+    // Without the refusal the use of B, descriptor 0 with a varying index, would index A's descriptor of one element.
+    CHECK(join(a.info, b.info).find("descriptor 0 of vertex B moves to 1 when joined with vertex A and a one-record descriptor has its number") != std::string::npos);
+    // Both with the table (no one-record descriptor): one descriptor, the same number, and it passes.
+    a = RunOneRecord({VaryingRecord}, 100U * 32U);
+    b = RunOneRecord({VaryingRecord}, 100U * 32U);
+    CHECK(join(a.info, b.info) == "");
+    CHECK(a.info.texture_descriptors.size() == 1);
+    // By hand, for the places: tables and one-record descriptors on different roots.
+    const auto descriptor = [](u32 cbuf_offset, bool one_record, bool buffer = true) {
+        Shader::TextureDescriptor desc{};
+        desc.type = Shader::TextureType::Color2D;
+        desc.cbuf_offset = cbuf_offset;
+        desc.count = one_record || !buffer ? 1 : 100;
+        if (buffer) desc.buffer_source = {8, 32, one_record ? 0U : 3200U, true, false};
+        desc.index_program = one_record ? 0U : ~0U;
+        return desc;
+    };
+    const auto info = [](std::initializer_list<Shader::TextureDescriptor> descriptors) {
+        Shader::Info result;
+        result.index_programs = {{static_cast<u32>(Shader::IndexOp::Immediate), 5U}};
+        result.texture_descriptors.assign(descriptors.begin(), descriptors.end());
+        return result;
+    };
+    // A table that moves and leaves its number to a one-record descriptor of another root: refused.
+    Shader::Info base = info({descriptor(0x510, true)}), source = info({descriptor(0x520, false)});
+    CHECK_FALSE(join(base, source).empty());
+    // The one-record descriptor is second in the base and so is the table that moves in the source.
+    base = info({descriptor(0x510, false), descriptor(0x530, true)});
+    source = info({descriptor(0x510, false), descriptor(0x520, false)});
+    CHECK_FALSE(join(base, source).empty());
+    // A table that moves and leaves its number to another table is the older gap of the join (S13.29 item 7), not this
+    // refusal: it still passes.
+    base = info({descriptor(0x510, false)});
+    source = info({descriptor(0x520, false)});
+    CHECK(join(base, source) == "");
+    CHECK(base.texture_descriptors.size() == 2);
+    // A table that keeps its number next to a one-record descriptor passes.
+    base = info({descriptor(0x510, false), descriptor(0x530, true)});
+    source = info({descriptor(0x510, false)});
+    CHECK(join(base, source) == "");
+    // S13.35 names the buffer-backed descriptors of the source: a plain texture that moves is the older gap too.
+    base = info({descriptor(0x510, true)});
+    source = info({descriptor(0x40, false, false)});
+    CHECK(join(base, source) == "");
+}
+
 // ---- S13c, the record read for each draw (video_core/texture_cache/buffer_texture_record.h, S13.28 item 5).
 
 namespace {

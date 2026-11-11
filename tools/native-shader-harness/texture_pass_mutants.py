@@ -44,6 +44,11 @@ MUTATIONS = {
     'join-moved-one-record-accepted': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (false) {'),
     'join-moved-found-descriptor-accepted': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (desc.index_program != ~0U && joined_index != source_index && joined_index + 1 == base.texture_descriptors.size()) {'),
     'join-kept-one-record-refused': ('if (desc.index_program != ~0U && joined_index != source_index) {', 'if (desc.index_program != ~0U) {'),
+    # S13.35: the mirror, a table of the source that leaves its number to a one-record descriptor.
+    'join-mirror-accepted': ('        if (onto_one_record) {', '        if (false) {'),
+    'join-any-moved-table-refused': ('                                     base.texture_descriptors[source_index].index_program != ~0U;', '                                     true;'),
+    'join-mirror-for-any-texture': ('joined_index != source_index && desc.buffer_source.enabled &&', 'joined_index != source_index &&'),
+    'join-mirror-for-a-kept-number': ('const bool onto_one_record = joined_index != source_index && desc.buffer_source.enabled &&', 'const bool onto_one_record = desc.buffer_source.enabled &&'),
     'join-unknown-program-guessed': ('const auto& code = source.index_programs.at(desc.index_program);', 'const auto& code = [&]() -> const std::vector<u32>& { static const std::vector<u32> none; return desc.index_program < source.index_programs.size() ? source.index_programs[desc.index_program] : none; }();'),
 }
 
