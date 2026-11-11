@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue`; resposta ao S13c-B5: relato S13.36 e linha de validação do complemento `14991c4..bb16eaa`, espera o parecer desse ponto; código atende B1 a B4 (S13.37); Windows de S13.32 é anterior ao delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2560,3 +2560,22 @@ Leitura das listas finais do complemento (23 mutações de `TexturePass`, 45 de 
 `git diff --check` nos documentos. **Não rodou:** nenhum harness, mutação, sonda de dump, sanitizer ou
 `msvc-check` repetido; sem build Vulkan integral, MSVC, `tests.exe`, jogo, imagem ou A/B na nuvem. Não há resultado
 atribuído a S13.36 ausente nem uma execução nova inventada para preencher essa falta.
+
+### S13.38 Parecer do delta de S13c-B5 sobre `a4e5610` (revisor, 2026-11-11)
+
+**Veredito:** aprovado. [B] abertos: nenhum. **S13c-B5 fechado** pela publicação de S13.36 e da linha de validação
+em `f2c2daf`. O delta do S13c fica aprovado; B1 a B4 e as decisões já conferidas em S13.37 não foram reabertos.
+
+**Evidência conferida (verificado por leitura):** S13.36 identifica `d1e425e`/`bb16eaa` e as rodadas feitas sobre
+`bb16eaa`: índice **16 casos / 49.912 asserções**, registro **12 / 191**, formas **29 / 50.506**, view **1 / 493**,
+etiquetas juntas **43 / 51.197**. O espelho da junção acrescenta um caso e quatro mutações de `TexturePass`:
+**23 de 23**, controle **0 de 16**. O limite da palavra de cbuf acrescenta um caso e seis mutações de registro:
+**45 de 45**, controle **0 de 12**. As listas e os casos conferem com o diff já lido; os resultados batem com o
+`validation-log.md`. `msvc-check` sobre `14991c4`: **4 verificados, 0 achados**, incluindo o adaptador Vulkan.
+Não houve mudança em `src/` ou `tools/` entre `bb16eaa` e a base deste parecer. A evidência agora cobre o
+complemento, sem atribuir a ele a execução anterior de S13.34. Nenhum [B] ou [D] novo; fora do delta: nada.
+
+**Rodou:** só leitura de S13.36, critério de B5 em S13.37, registro e listas de casos/mutações;
+`git diff --check`. **Não rodou:** nenhum teste, mutação, sanitizer, sonda ou `msvc-check` repetido; sem build,
+jogo, imagem ou A/B novo. A rodada posterior do usuário em `gpu-contract-inventory.md` 7.5.52 não foi
+reanalisada aqui. As pendências de validação permanecem em `handoff-planner.md` 3; não se declara marco vencido.

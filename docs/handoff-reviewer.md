@@ -1,13 +1,13 @@
 # Handoff: revisor
-Atualizado: 2026-11-10 · `dev` no commit dos pareceres 7.5.50/S13.37, sobre `bb16eaa` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do parecer S13.38, sobre `a4e5610` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: delta S13c bloqueado por B5 (S13.37), relato/verificação do complemento ausente · com codador/planejador · volta: só essa evidência e eventual código posterior.
-- Próximo passo: publicar S13.36 e a linha de validação do complemento · quem: codador/planejador · pronto quando: evidência de S13c-B5 disponível para conferência.
-- Depois, em ordem: decisões de 7.5-D22/D23; rodada Windows do passo 3 de 7.5 e do S13c conforme `handoff-planner.md` 3.
-- Bloqueio: S13c-B5; B1 a B4 atendidos no código. Passo 3 de 7.5 aprovado no diff; 7.5-B11 é independente (7.5.40).
+- Em curso: nenhum; delta do S13c aprovado em S13.38 · validação com planejador/usuário · volta: só novo delta solicitado.
+- Próximo passo: consolidar as pendências Windows do S13c e do passo 3 após 7.5.52 · quem: planejador · pronto quando: refletidas em `handoff-planner.md` 3.
+- Depois, em ordem: novas entregas solicitadas ao revisor; validações conforme `handoff-planner.md` 3.
+- Bloqueio: nenhum nesta entrega; passo 3 de 7.5 aprovado no diff; 7.5-B11 é independente (7.5.40).
 ## 2. Leia antes de agir
-- `native-shader-gaps.md` S13.37 e S13.35: parecer do delta e complemento pedido; próximos ids S13c-B6/D11, S13-B2/D2 e S13b-B2/D7.
+- `native-shader-gaps.md` S13.38, S13.37 e S13.36: delta aprovado e evidência; próximos ids S13c-B6/D11, S13-B2/D2 e S13b-B2/D7.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
 - `gpu-contract-inventory.md` 7.5.50, 7.5.49 e 7.5.47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
@@ -15,7 +15,7 @@ Atualizado: 2026-11-10 · `dev` no commit dos pareceres 7.5.50/S13.37, sobre `bb
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
 - Para planejador/usuário: passo 3 de 7.5-D2 · `814d815`, parecer 7.5.50 · espera: D22/D23 e Windows; passos 1/2 aprovados; B11 à parte.
-- Para codador/planejador: S13c-B5 · `bb16eaa`, parecer S13.37 · espera: S13.36 e verificação do complemento; código atende B1 a B4, D6 a D9 e as três lacunas aceitas.
+- Para planejador/usuário: S13c · `bb16eaa`, parecer S13.38 · espera: pendências de validação em `handoff-planner.md` 3; revisão do delta concluída.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
 - Para usuário: 7.9 alcance escrito (`559a45b`, parecer 7.9.33) e 7.5 (`12089f7`, parecer 7.5.25) aprovados · espera: rodada de `handoff-planner.md` 3.
 - Para planejador: M5-D1 e Perf-D1/D2 (lote M5.2/Perf.1), M6-D1, O5-D7 e 7.9-D5/D7 · espera: decisões e medidas nas fontes.
