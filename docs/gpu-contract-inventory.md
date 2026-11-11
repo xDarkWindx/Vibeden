@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `entregue` no passo 3 (relato 7.5.49, `4c4180d..814d815`; desenho fechado em 7.5.47, B12 fechado em 7.5.48; espera a revisão do diff); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12), 7.5.47 (**passo 3, `desenho fechado`**: a zeragem ocupa uma posição do pacote; D18 a D21 incorporadas; aprovado no delta), 7.5.48 (delta aprovado; B12 fechado no desenho), 7.5.49 (**relato do passo 3**: a zeragem ocupa uma posição do pacote) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado` no diff do passo 3 (parecer 7.5.50, sem [B]; falta Windows e medida de custo/ganho); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12), 7.5.47 (**passo 3, `desenho fechado`**: a zeragem ocupa uma posição do pacote; D18 a D21 incorporadas; aprovado no delta), 7.5.48 (delta aprovado; B12 fechado no desenho), 7.5.49 (**relato do passo 3**: a zeragem ocupa uma posição do pacote), 7.5.50 (parecer do diff do passo 3: aprovado; D22/D23) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2721,6 +2721,63 @@ Implementa o desenho fechado de 7.5.47 (com 7.5.32, 7.5.42 e o parecer 7.5.48). 
   e o selo por 256 passos como motivo dominante); (3) `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE: nenhuma linha `CPU/GPU absolute mismatch`.
 - **Lacunas locais decididas:** o nome `MaxSlices` ficou (passou a contar passos, comentado); `Report::slices` e `Ledger::Slices()` também (agora são passos), porque os testes e as âncoras das mutações os citam; `SealReportsForReset` ficou como a parte do `ResetTail` que sela, para manter o caso de D11 e as suas mutações;
   `ReducerParams` mora no `sample_segments.h` para que a produção e o teste do GLSL usem a mesma serialização.
+
+#### 7.5.50 Parecer do diff do passo 3 sobre `814d815` (revisor, 2026-11-10)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Alcance: só os cinco commits **Occlusion packets** em
+`4c4180d..814d815` (`11fbba8`, `380208d`, `2f1f3ef`, `d604e01`, `814d815`), contra 7.5.47 e 7.5.48,
+com relato 7.5.49. Os commits intercalados do S13c têm parecer separado.
+
+**Fidelidade (verificado por leitura):**
+- **Quatro resets:** `ResetTail` pausa e retira concluídos; sem report devolve `Discard`; último passo zerado
+  devolve `AlreadyZero` antes de testar o limite; com espaço chama `AddZeroing`; cheio chama o auxiliar existente
+  `SealReportsForReset`. No `SamplesStreamer::ResetCounter`, só `Discard`/`Sealed` fecham referências da cauda
+  descartada e chamam `Ledger::Reset`; `Zeroed`/`AlreadyZero` retornam sem trocar a época ou gravar checkpoint.
+  O caminho cheio conserva dreno e reavaliação. O teste de D11 continua no auxiliar, com o estado excepcional
+  montado à mão; o caso de 256 passos alcança `ResetTail` diretamente. Não há novo dreno segurando lock.
+- **Posições e valores:** `AddZeroing` consome `slices` e `position`, fixa o bit e não cria referência de query.
+  `Begin` exige também contiguidade de `Span::offset` para juntar spans; `Seal` copia a máscara ao pacote e limpa
+  a cauda. `Totals::Complete` emite reports após cada passo, inclusive zeragens entre spans e depois do último,
+  e recusa buraco sem marca. O GLSL zera antes de gravar a entrada seguinte e não lê o buraco; conserva entrada 0
+  e carry final. As cinco linhas de B12 estão em `query_segments_cases.h`, com números independentes das duas
+  rotas: **5/0**, **5 e carry 0**, **5/7**, **9/4**, **32640/0** na posição 256. CPU e `gpu.cpp` executam os dez
+  roteiros, confrontando reports e carry com esses números, não só CPU contra GPU. A máscara vazia e o carry
+  entre pacotes têm caso próprio; bits 31/32, 63/64 e 255 e a serialização têm testes/mutações.
+- **Gravação e lifetime:** `MakeReducerParams` entrega `count`, `reset_epoch` e oito palavras, **40 bytes**;
+  o pass usa `sizeof(ReducerParams)` na faixa e captura `params` **por valor** no `scheduler.Record`. A mesma
+  serialização chega ao harness do redutor real. Snapshot e entrada continuam 257/256 posições. O checkpoint
+  copia cada span ao seu deslocamento lógico; a zeragem não toca query pool. Referências dos slices preservados
+  fecham uma vez em `Complete`, e a retirada ainda exige CPU, GPU e publicação. Época inicial e descarte mantidos.
+- **B7 a B10:** predicados, `PrepareReport`, `Presync`, reserva do lugar, `TailCrosses`, `ReportsToSync`,
+  `ReportOffset`, `ReportWidth` e `RecordQueryValueCopies` não mudaram no diff. Os reports dos dois lados da zeragem
+  continuam na mesma lista, sujeitos à proteção de regiões do pacote inteiro. `SyncWrites` mantém largura e
+  origem `k × 8`; o diagnóstico mantém a comparação de cada report e do final, agora em passos. A integração da
+  cópia real e desse diagnóstico foi conferida por leitura; os roteiros sintéticos leem entradas do snapshot,
+  sem executar o `SamplesStreamer` inteiro. Não se atribui ao harness uma cobertura maior que essa.
+
+**Entrega completa (verificado):** 7.5.49 não deixa implementação ou lacuna de contrato pendente. As correções
+posteriores do teste transformam recusas em falhas de asserção; não mudam o mecanismo nem relaxam os valores
+esperados. Os títulos antigos “work in progress” não descrevem o estado final acompanhado pelo relato.
+
+- **[D] 7.5-D22:** o relato diz que `back_thread_stats.cpp` compilou pelo `cloud_compile.sh`, mas o script só
+  constrói `vk_query_cache`, `vk_compute_pass`, `vk_scheduler` e `vk_rasterizer`. A linha de log foi conferida por
+  leitura (14 campos/argumentos, contadores sob `BackStats::Enabled()`); não há erro demonstrado nela.
+  A contagem final de 82 mutações confere; a comparação histórica do relato não: a base `4c4180d` tem **61**,
+  não 62, e entram **14** mutações na lista principal, não 15 (mais 4 de GLSL e 3 de parâmetros).
+  **Alternativa:** corrigir essas atribuições; não contar esse arquivo entre os quatro objetos reais.
+- **[D] 7.5-D23:** o custo no FE e o ganho do passo 3 no Ocarina continuam sem medida. A máscara aumenta parâmetros
+  e trabalho de conclusão mesmo sem zeragens; o A/B de `42b3a6b` é anterior a este passo. **Alternativa:** cumprir
+  D18/D21 de 7.5.47 no lote já previsto: FE na praça com A/B e saldo; Ocarina andando, quadro, reports/pacote,
+  todos os motivos de selo e drenos, imagem e triagem de valores separada. Não é pedido de rodada exclusiva nova.
+- **Fora do diff:** nada novo; B11 permanece independente, conforme 7.5.40.
+
+**Rodou:** só leitura do diff, desenho, relato, testes e mutações; contagens conferidas no `validation-log.md` e
+nas listas do executor (57 mutações da lista principal + 1 de fence + 5 de sync + 7 de cópia + 9 de GLSL + 3 de parâmetros = **82**);
+`git diff --check`. O relato registra 9 × **36 casos / 1.412.666 asserções**, progresso 9 × **13 / 96**,
+GPU **6 / 69.659**, 82 mutações por asserção com controle 0 de 36, publicação/fence, quatro objetos reais e
+`msvc-check` com 7 verificados, 1 não verificado (`vk_compute_pass.cpp`), 0 achados. Não são execuções minhas.
+**Não rodou:** nenhum harness, mutação, sanitizer, Vulkan ou análise de compilação repetido sem suspeita;
+sem MSVC, `tests.exe`, jogo ou A/B nesta sessão. Aprovação do diff não declara o marco nem o orçamento medido.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

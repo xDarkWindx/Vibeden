@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue`; delta de S13c-B1 a B4 e deixas D6 a D9 em `4c4180d..1958bed` (relato S13.34), espera o parecer do delta; **medido no Windows** em S13.32 (de 0,3 para ~15 FPS), antes do delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado` no delta por S13c-B5 (S13.37: falta S13.36 e validação do complemento até `bb16eaa`); código atende B1 a B4; Windows de S13.32 é anterior ao delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.37 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2438,3 +2438,80 @@ muda de número, como S13.33 pedia. O relato aponta, com sonda, que isso não co
 - **Para a revisão do diff (delta de S13c-B1 a B4):** começa depois do complemento; alcance `4c4180d..` o commit do
   complemento, só os arquivos do S13c (os commits do passo 3 de 7.5-D2 estão intercalados e têm revisão própria).
 
+### S13.37 Parecer do delta de S13c-B1 a B4 sobre `bb16eaa` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto: **S13c-B5 (verificação do complemento)**. O código atende aos critérios de
+B1 a B4, inclusive à recusa espelhada de S13.35; falta evidência de validação dos dois commits finais para encerrar
+esta entrega. Alcance: só os nove commits S13c em `4c4180d..bb16eaa`; os cinco **Occlusion packets** têm parecer
+em `gpu-contract-inventory.md` 7.5.50. Base inicial do pedido: `14991c4`, avançada até o complemento `bb16eaa`.
+
+**B1 a B4 (verificado por leitura do código, casos e mutações):**
+- **B1:** `BuildIndexProgram` promove U32 imediato só alinhado a 4; U32 calculado chega ao avaliador, que alinha
+  para baixo a 4. U64 só promove com offset imediato alinhado a 8, nas duas palavras; os demais ficam tabela.
+  Isso evita escolher por suposição entre os perfis de `GetCbuf` do backend. Os casos com bytes `00 01 ... 1f`
+  e de não promoção cobrem ambas as palavras e offsets calculados. O complemento usa `ClassifyIndexWord` antes
+  da leitura física: `offset + 4` em 64 bits tem de caber no tamanho ligado; fora dele devolve zero, registra a
+  origem `PastBoundSize` e segue o diagnóstico de B4. O alinhamento acontece antes dessa classificação.
+- **B2:** a pilha guarda valor e definição; `Select` conserva só o braço escolhido, e condição indefinida não
+  escolhe. Deslocamento/campo inválido produz valor indefinido na pilha em vez de abandonar toda a avaliação.
+  Offset calculado indefinido não lê cbuf. Erros de formato continuam em `failed`, portanto nem um `Select`
+  de braço válido aceita underflow, operandos faltantes, opcode desconhecido ou valor extra. O caso novo cobre
+  ambos os sentidos do select, braço escolhido inválido, condições e operações compostas.
+- **B3, nos dois sentidos:** `JoinTextureInfo` obtém `joined_index` e recusa o registro único da origem que muda
+  de número; o complemento também recusa a tabela em buffer da origem que muda de número e deixa o número
+  antigo ocupado por um registro único da lista juntada. Há log `program refused: joining two vertex programs`
+  e `NotImplementedException`, recebida pelo caminho de recusa do pipeline. Os testes usam o `descriptor_index`
+  da instrução consumidora, além dos vetores, e incluem preservação do índice, deduplicação, base vazia e o
+  espelho A uniforme/B variável. Tabela/tabela e textura comum continuam com a lacuna preexistente explicitamente
+  separada em S13.35; este delta não é remapeamento geral. Se um descritor ainda fosse acrescentado depois ao
+  número antigo de uma tabela já examinada, um registro único nesse número também teria mudado de seu próprio
+  número na origem e seria recusado por sua vez. Não encontrei escape da regra fechada para descritores em buffer.
+- **B4:** `unbound` independe do resultado da resolução; `TakeCbufUnbound` tem limite próprio de oito e é chamado
+  antes da seleção de outcomes, fora de `BackStats::Enabled()`. Assim o aviso sai inclusive com registro resolvido
+  e estatísticas desligadas; o contador continua condicionado e o valor substituído continua zero. Fora do tamanho
+  ligado compartilha o limite/contador, mas a mensagem identifica a causa e o primeiro banco afetado. Limite por
+  especialização e nomear só o primeiro banco são as lacunas locais aceitas, não uma promessa de oito por sessão.
+
+**Três lacunas locais e D6 a D9 (verificado por leitura):**
+- **Tabela de forma do D6 aceita:** o par excluído `(0,0)` continua dando forma ao bloco, sem interpretar TIC/TSC
+  zero do jogo. `BindNullRecord` preenche IDs nulos do host e marca `views_reused`. O pipeline pula a resolução
+  de sampler do bloco nulo, mantém os blocos únicos fora dos bancos e conserva a marca nula na segunda rodada
+  de resolução por mudança de geração. `CompactViewLookups` não lista a TIC desse bloco; expansão e emissão
+  usam os IDs nulos. O caso testa os helpers reais e os vizinhos do bloco, não o `ConfigureImpl` inteiro.
+- **Sampler nulo do cache aceito:** `TextureCache` reserva `NULL_SAMPLER_ID` ao construir o sampler padrão;
+  não é um `VkSampler` inexistente nem consulta da TSC 0. `PushImageDescriptors` aplica a seleção tipada e
+  `Sampler::HandleFor` sobre os recursos nulos do cache. A ausência de mudança visual permanece hipótese para
+  a rodada já pedida no Windows, inclusive para registro excluído por tag; não foi demonstrada nesta sessão.
+- **Indefinido que não se cura aceito nos termos de S13.35:** operações fora de `Select` mantêm o estado
+  indefinido; só o select com condição definida ignora o outro braço. Não há novo valor inventado por `x & 0`
+  ou `x * 0`. O resultado final indefinido segue view nula, contador e aviso. É a decisão conservadora aceita.
+- **D7/D8:** raiz nula é classificada antes de tamanho como `RecordUnmapped`; o comentário do leitor distingue
+  download do registro de storage e palavras de cbuf/raiz na visão da CPU, sem download.
+- **D9:** a sonda agora distingue raiz, campo, passo, consulta, tipo/profundidade e programa de índice. A ausência
+  de tamanho/contagem de tabela no dump está declarada. As contagens de usos não mudaram no relato; o histograma
+  passa a até quatro descritores. Os 25 programas de vértice com registro único são candidatos, não prova de
+  quais pares A/B o jogo usa. A condição de parada passou expressamente para a contagem de recusas no Windows.
+
+- **[B] S13c-B5: falta o relato rastreável da verificação do complemento `d1e425e`/`bb16eaa`.**
+  **Evidência (verificado):** no `dev` remoto disponível até `bb16eaa`, o documento termina em S13.35; **S13.36
+  não existe**. A última linha de validação do S13c e S13.34 alcançam só `1958bed`, antes do espelho da junção e
+  da leitura fora do tamanho ligado. O complemento acrescenta dois casos e mutações novas: o relato anterior
+  não demonstra sua execução nem a falha das mutações exigida por `AGENTS.md` 2/5.3. A busca foi feita no `dev`
+  atualizado e no histórico, não se presumiu que a seção estivesse ausente só da base antiga do pedido.
+  **Fecha quando:** publicar S13.36 e sua linha de validação, identificando o complemento e os resultados dos
+  casos, mutações/controles e sintaxe do adaptador que ele toca; ou fornecer evidência equivalente já existente
+  para conferência. Não se pede repetir o que já tiver sido executado: a falta aqui é de evidência acessível.
+  Retorno só desse ponto e de eventual código alterado depois de `bb16eaa`, sem nova revisão do delta inteiro.
+- **[D] novas:** nenhuma. As decisões D6 a D9 estão fiéis; a imagem, o custo do avaliador por draw e a recusa no
+  Ocarina continuam na validação Windows já prevista, não são aceites dados por uma leitura de código.
+- **Fora do delta:** nenhum novo crítico independente. As lacunas de junção que S13.35 deixou à parte não foram
+  reabertas; o passo 3 de oclusão foi examinado em seu próprio parecer.
+
+**Rodou:** só leitura; conferência das contagens de S13.34 com a linha de `validation-log.md`: índice
+**15 casos / 49.889 asserções**, registro **11 / 174**, formas **28 / 50.483**, view **1 / 493**, vizinhos
+**46 / 51.703**; mutações **34 + 53 + 19 + 39 + 9**, controles em zero; sonda 614/500 usos, programas 98/13/41,
+`msvc-check` 6 arquivos e três com `--all-lines`, zero achados. São resultados relatados pelo codador, não meus.
+Leitura das listas finais do complemento (23 mutações de `TexturePass`, 45 de registro) não conta como execução.
+`git diff --check` nos documentos. **Não rodou:** nenhum harness, mutação, sonda de dump, sanitizer ou
+`msvc-check` repetido; sem build Vulkan integral, MSVC, `tests.exe`, jogo, imagem ou A/B na nuvem. Não há resultado
+atribuído a S13.36 ausente nem uma execução nova inventada para preencher essa falta.
