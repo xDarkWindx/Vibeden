@@ -11,7 +11,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `native-shader-harness`, `native-hmma-harness`, `upload-reorder-harness`, `usage-tracker-bench` (microbenchmark).
 - Per-item harnesses: `query-segments-harness`, `query-publication-harness`, `storage-cache-harness`,
   `command-list-harness`, `memory-tracker-harness`, `address-arbiter-harness`, `nx2-audio-harness`, `audio-sink-harness`,
-  `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`.
+  `native-av1-harness`, `native-video-name-harness`, `native-interpolation-harness`, `qmd-harness`,
+  `clear-cover-harness`.
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
 - Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13).
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).

@@ -60,6 +60,7 @@ add_executable(tests
     video_core/work_outcomes.cpp
     video_core/frame_stats.cpp
     video_core/upload_reorder.cpp
+    video_core/clear_cover.cpp
     input_common/calibration_configuration_job.cpp
 )
 

@@ -1,0 +1,46 @@
+#!/bin/sh -e
+
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds src/tests/video_core/clear_cover.cpp (the same Catch2 file the emulator's test target builds) against the REAL
+# src/video_core/texture_cache/clear_cover.h, optimised and with AddressSanitizer + UndefinedBehaviorSanitizer, and runs
+# each build in the declared order and in random order with the seeds 11 and 12
+# (docs/gpu-contract-inventory.md 7.10.8, D4, and 7.10.11, step 1). The header is pure: there is no stand-in.
+# It does NOT cover the wiring in the texture cache and in the rasterizers. Needs Catch2 3.
+#
+# Usage: tools/clear-cover-harness/run.sh
+
+set -e
+
+here=$(cd "$(dirname "$0")" && pwd)
+out=${CLEAR_COVER_OUT:-"${TMPDIR:-/tmp}/clear-cover-harness"}
+mkdir -p "$out"
+
+CXX=${CXX:-g++}
+src="$here/../../src/tests/video_core/clear_cover.cpp"
+common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
+libs="-lCatch2Main -lCatch2"
+
+rm -f "$out/cch" "$out/cch-asan"
+echo "== build: -O2"
+$CXX $common -O2 "$src" $libs -o "$out/cch"
+echo "== build: -fsanitize=address,undefined"
+$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all "$src" $libs -o "$out/cch-asan"
+
+for bin in cch cch-asan; do
+    echo
+    echo "== run: $bin, declared order"
+    "$out/$bin"
+    for seed in 11 12; do
+        echo
+        echo "== run: $bin, random order, rng-seed $seed"
+        "$out/$bin" --order rand --rng-seed "$seed"
+    done
+done
+
+echo
+total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside' || true)
+echo "== cases: $total listed"
+[ "$total" -gt 0 ] || { echo "FAIL: no case listed" >&2; exit 1; }
+echo "clear-cover-harness: all runs passed"

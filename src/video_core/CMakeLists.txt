@@ -280,6 +280,7 @@ add_library(video_core STATIC
     texture_cache/image_view_info.h
     texture_cache/lookup_memo.h
     texture_cache/render_targets.h
+    texture_cache/clear_cover.h
     texture_cache/resolve_stats.h
     texture_cache/samples_helper.h
     texture_cache/texture_cache.cpp
