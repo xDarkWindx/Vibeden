@@ -6,8 +6,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 - Em curso: Ocarina a ~15 FPS com o S13c (`native-shader-gaps.md` S13.32). Duas frentes: (1) delta de S13c-B1 a B4, com o
   codador (S13.33); (2) custo de oclusão: o jogo zera o contador depois de cada report e cada `Reset` sela um pacote
-  (`gpu-contract-inventory.md` 7.5.45, rascunho do passo 3), com o revisor · volta: relato e parecer.
-- Próximo passo: fechar o passo 3 depois do parecer e mandar ao codador · quem: planejador.
+  (`gpu-contract-inventory.md` 7.5.45; passo 3 bloqueado por B12 em 7.5.46, delta em 7.5.47), com o revisor · volta: relato e parecer.
+- Próximo passo: depois do parecer do delta de 7.5-B12, prompt do passo 3 ao codador (7.5.47) · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -56,7 +56,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: delta de S13c-B1 a B4 (`native-shader-gaps.md` S13.33) · espera: relato. M8, sem pressa.
-- Para o revisor: desenho do passo 3 de 7.5-D2 (`gpu-contract-inventory.md` 7.5.45, peça nova, contrato) · espera: parecer.
+- Para o revisor: delta de 7.5-B12 (`gpu-contract-inventory.md` 7.5.47; só esse ponto) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
