@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; delta 7.10.8 revisado em 7.10.9: B1, B2 e B4 fechados; 7.10-B3 aberto (faixa alocada não prova cobertura dos bytes). Requisito: servir a placa de 8 GB, com aceitação em `Conservative` (7.10.4, 7.10.8) | 7.10.1 a 7.10.9 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). Delta 7.10.8: B1, B2 e B4 fechados em 7.10.9; **7.10-B3 aberto depois do delta, com o usuário** (7.10.10: apagar com alarme, só com cobertura provada, ou baixar antes). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.10 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5446,6 +5446,38 @@ D4 foi explicitamente incorporada em parte, com a limitação da fiação dita. 
 
 **Rodou:** só leitura do delta e do código citado; `git diff --check`. **Não rodou:** build, harness, mutações,
 GPU, jogo ou A/B: desenho sem implementação; nenhum teste relatado repetido. Nenhum bloqueante independente novo.
+
+#### 7.10.10 7.10-B3 depois do delta: divergência levada ao usuário (planejador, 2026-11-11; sobre `13d4a3d`)
+
+B1, B2 e B4 fechados em 7.10.9. **7.10-B3 continua aberto depois da revisão do delta**; pela regra de `AGENTS.md` 2
+não há terceira rodada entre os papéis: os dois lados vão ao usuário.
+
+- **O que o revisor mostrou, e eu aceito como fato:** a faixa de memória de uma imagem inclui o enchimento do layout
+  (blocos de 64 B por 8 linhas no block-linear), e um clear escreve texels, não o enchimento. Uma imagem antiga cuja
+  faixa cabe na nova pode ter bytes válidos que, no layout da nova, caem no enchimento e não são escritos pelo clear.
+- **O que isso faz ao caso medido (conferido por conta, hipótese até haver teste):** com o mesmo formato e a mesma
+  altura de bloco, o byte de um texel depende da largura da imagem. Trocando a largura, blocos válidos da antiga caem na
+  última coluna de blocos da nova, que só é inteira quando a largura nova é múltipla de 16 texels (4 B por texel). Dos
+  14 lados medidos da imagem campeã (1179 a 1919, 7.10.1), **nenhum** é múltiplo de 16. Uma regra que só apaga com
+  cobertura provada byte a byte quase nunca apagaria no Ocarina: seria exata e inútil.
+- **O que sobra em disputa:** os bytes da imagem antiga que caem no enchimento da nova. No hardware eles guardam o
+  conteúdo antigo do alvo (valores de profundidade); apagando a antiga sem download, a memória do jogo fica com o que
+  já tinha ali. **Revisor:** um leitor de comando (`ReadMacroMemory`, `RefreshParametersImpl`) pode pedir esses bytes, e
+  `AGENTS.md` 4.1 não deixa relaxar comando; logo é [B]. **Planejador:** é dado produzido por render num alvo que o
+  jogo acabou de redimensionar e limpar, não um comando; um comando morar no enchimento de um alvo de profundidade é
+  dedução sem ocorrência, e a regra dos comandos pode ser guardada com um alarme em vez de proibir o descarte.
+- **As três saídas:**
+  1. **Apagar com alarme (recomendação do planejador).** A imagem contida é apagada na criação pelo clear que cobre; os
+     intervalos de bytes não cobertos ficam numa lista curta até a próxima escrita na faixa; uma leitura de comando que
+     os toque gera `LOG_ERROR` e contador (nada falha em silêncio) e passa a ser o gatilho para sair deste modo. Entra
+     como mitigação de 4.1 **de dado**, com o exato selecionável por política (`keep`) e registro em
+     `handoff-planner.md` 5. Custo: nenhum download.
+  2. **Só apagar com cobertura provada.** Exato, sem mitigação. No Ocarina não age (acima): a memória continua
+     enchendo e o coletor continua apagando com download e `Finish`.
+  3. **Baixar a antiga antes de apagar.** Exato. Custa a leitura da GPU e o desentrelaçamento de ~10 MiB por imagem, a
+     até 30 por segundo, na thread de trás: troca um custo por outro.
+- **O que não está em disputa e segue igual nas três:** o predicado do clear (B1) e a criação sem bytes com
+  `TransitionImageLayout` (B2), que já tiram o envio de ~10 MiB por alvo novo.
 
 ## 8. O que não foi aberto
 
