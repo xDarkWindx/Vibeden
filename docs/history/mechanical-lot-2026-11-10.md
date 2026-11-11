@@ -420,3 +420,66 @@ Deixas 7.5-D14 e 7.5-D16 do parecer `gpu-contract-inventory.md` 7.5.43 (passo 2 
 - **Verificação:** `query-segments-harness` (`run.sh`, `mutants.py`; precisa de `libvulkan-dev`); `msvc-check` com
   `--all-lines -- src/video_core/renderer_vulkan/vk_query_cache.cpp`.
 - **Pare se:** o `catch` tiver de ficar dentro de um caminho com lock de fencing segurado.
+
+## P8. Contadores do que a resolução de views faz (`perf-ledger.md` 4, P8; `gpu-contract-inventory.md` 7.5.52)
+
+Pedido do planejador em 2026-11-11, classe mecânica: uma linha nova no relatório de `EDEN_BACK_THREAD_STATS` com as seis métricas de P8, tudo sob
+`BackStats::Enabled()`, sem carimbo de tempo no caminho de acerto do cache.
+
+### P8.1 Relato: a linha `View resolution (P8)` do relatório (codador, 2026-11-11; `0603ac6..f694e91`)
+
+Um commit de código, `f694e91`. Arquivos: `texture_cache/resolve_stats.h` (novo, no CMake do `video_core`), `texture_cache.h` (CRLF preservado),
+`texture_cache_base.h`, `back_thread_stats.h` e `.cpp`.
+
+**A linha, na ordem de P8.** Começa por `calls/s` e `views/s` (chamadas gráficas de `FillImageViews` e views pedidas, somadas uma vez por chamada).
+1. **Bytes reenviados idênticos:** imagens reenviadas por segundo e KiB/s; delas, a parte em bytes igual ao envio anterior (%, por segundo, KiB/s);
+   primeiros envios; refreshes sem hash. O hash é `CityHash64` dos bytes do jogo que o envio acabou de ler (`UploadImageContents`, nos dois caminhos),
+   guardado por imagem em `ResolveStats::UploadTable` (membro do cache de texturas, chave: endereço de GPU; outro tamanho ou formato no mesmo endereço é
+   outra imagem; `DeleteImage` esquece a entrada, então imagem recriada começa por primeiro envio).
+2. **Tempo por caminho**, exclusivos entre si (um escopo aberto dentro de outro para o relógio do de fora), em us/s e vezes/s: entrada de tabela nova
+   (`VisitImageView` com `is_new`), criação de imagem e sobreposições (`InsertImage`, que chama `JoinImages`), envio (`RefreshContents` depois do teste de
+   `CpuModified`), aliases (`SynchronizeAliases` depois de achar um alias a copiar). **O acerto não tem carimbo;** é o resto do span `resolve`.
+3. **A chamada com mais trabalho do intervalo:** ms de trabalho, imagens criadas, envios e KiB, entradas novas.
+4. **Imagens distintas reenviadas e a campeã:** endereço, largura x altura, formato (número de `PixelFormat`), bytes e vezes no intervalo.
+5. **Quem marcou:** escritas que marcaram uma imagem `CpuModified` (`WriteMemory`) por segundo; as que cobrem menos de 1% dos bytes da imagem (por
+   segundo, % e KiB/s de imagens marcadas assim). A cobertura é a interseção do intervalo passado a `WriteMemory` com o da imagem.
+6. **Entradas de tabela:** lidas pela primeira vez e reescritas, por segundo (o bit de `read_descriptors` olhado antes do `Read`).
+No fim, imagens criadas e apagadas por segundo.
+
+**Lacunas locais decididas.**
+1. **A métrica 3 não é a duração da chamada.** Medir a duração de toda `FillImageViews` pede dois carimbos por chamada, inclusive nas que só acertam, e o
+   pedido proíbe carimbo no caminho de acerto. Ficou **o trabalho** da chamada (a soma dos quatro caminhos). Para uma travada de 0,8 a 1,4 s as duas coisas
+   coincidem; uma chamada lenta só por acertos não aparece aqui (aparece no span `resolve` sem aparecer na métrica 2). Se o planejador quiser a duração,
+   é a condição de parada do prompt.
+2. **A métrica 2 só mede dentro de `FillImageViews` gráfico** (o span `resolve`). As métricas 1, 4, 5 e 6 e as contagens de imagens contam o cache
+   inteiro, em qualquer thread e fora da resolução (render targets, compute, blits): um envio feito fora da resolução entra em (1) e não em (2).
+3. **"Entrada lida pela primeira vez" inclui a releitura depois de a tabela mudar de endereço ou limite** (`DescriptorTable::Refresh` zera os bits). É o
+   que P8 define ("descritor diferente do guardado" contra "primeira leitura").
+4. **Refreshes sem hash:** decodificação e unswizzle assíncronos e MSAA sem upload não leem os bytes ali; são só contados (`not hashed`).
+5. **O tempo de conversão por formato da lista genérica de P8 não entrou:** as seis métricas a substituem, e ele fica dentro do caminho "envio".
+6. **A campeã é lida sem o lock do cache** (campos atômicos escritos um a um sob o lock): um relatório pode misturar duas imagens. O resto são contadores
+   atômicos relaxados em `Shared`, como os outros; os tempos e a pior chamada são da thread que prepara draws (`DrawThread`), a única que roda
+   `FillImageViews` gráfico (`vk_graphics_pipeline.cpp`, `ConfigureImpl`; verificado: o outro chamador é o compute, que não mede).
+
+**Com as estatísticas desligadas, o que continua rodando (verificado por leitura).** Uma carga de `BackStats::mode` e um desvio: uma vez por
+`FillImageViews`; **uma vez por view visitada em `VisitImageView`, que é o caminho de acerto** (para saber, antes do `Read`, se a entrada já tinha sido
+lida); por escrita que marca uma imagem; por envio, criação e apagamento de imagem. Nos caminhos de trabalho, mais uma leitura de uma variável
+`thread_local` (`ResolveStats::call.active`) por escopo. Nenhum carimbo, nenhum hash. O cache de texturas ganha um `unordered_map` vazio.
+**Com elas ligadas, a interferência:** um `CityHash64` de todos os bytes de cada envio (na ordem de GiB/s: para os 33 a 82 MiB/s de 7.5.52, alguns
+ms a dezenas de ms por segundo, **hipótese**, dentro do caminho "envio" e portanto somado ao tempo que a métrica 2 mostra para ele); dois carimbos por
+escopo de trabalho; a zeragem de ~130 bytes por chamada de `FillImageViews`; uma entrada de tabela por imagem enviada. O custo das estatísticas no FPS
+sobe com o volume enviado: comparar FPS só entre partidas com elas no mesmo estado.
+
+**Medido (eu).** `msvc-check` sobre `0603ac6`: 5 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados. Como `texture_cache.h` sozinho não
+instancia o template, compilei também só a sintaxe, com clang e os avisos do `msvc-check`, as unidades que o instanciam: `vk_texture_cache.cpp` e
+`vk_texture_cache_base.cpp`, saída 0, nenhum erro nem aviso nas linhas tocadas. Sonda local não commitada (`g++ -O1`) sobre `resolve_stats.h`: os tempos
+exclusivos de três escopos aninhados, a chamada sem trabalho que não troca a pior, e `UploadTable` (primeiro, igual, diferente, intervalo novo, outro
+tamanho, outro formato, esquecer): passou.
+**Não rodou:** nenhum harness (nenhum cobre o cache de texturas nem o relatório); sem teste novo, por isso sem mutação.
+
+**Só compila no Windows:** `texture_cache.h` instanciado para o OpenGL (`gl_texture_cache`), `back_thread_stats.cpp` e o resto do `video_core` no MSVC; na
+nuvem só a sintaxe.
+**Só o Windows confirma.** A linha `View resolution (P8)` no log do Ocarina andando e girando a câmera (perfil `base`), nos relatórios em que o `resolve` é
+alto e nos em que é baixo; e uma partida do FE para ver que a linha sai e quanto as estatísticas passam a custar lá.
+**Custo esperado:** desligadas, as cargas e desvios acima (**hipótese:** abaixo do ruído; falta a medida no FE, que é quem mais visita views); ligadas, o hash.
+**Parei por:** fim da entrega.
