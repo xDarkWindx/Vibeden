@@ -35,6 +35,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato 7.10.20 (último código: `7
 
 - Para o revisor (revisão agrupada do lote): P8, `714ee65..2cf94dc`, relato `history/mechanical-lot-2026-11-10.md` P8.3 (conferir: nenhum ponto do P8 lê memória mapeada; o caminho da deleção ajustado antes de cada `DeleteImage`).
 - Para o revisor (revisão agrupada do lote): P8, `2a2a69a..e60bd62` (base do prompt `0603ac6`), relato `history/mechanical-lot-2026-11-10.md` P8.1 (conferir: a métrica 3 é trabalho e não duração; o desvio por view visitada com as estatísticas desligadas).
+- Para o revisor: `8c7ac8b` e `521e618` (Tools-B1/B2, relato `history/tools-review-2026-11-11.md` Tools.2) · espera: parecer só de B1 e B2.
 - Para o revisor: 7.5-D2 passo 3, `4c4180d..814d815`, relato `gpu-contract-inventory.md` 7.5.49 · espera: revisão do diff contra 7.5.47 (conferir: `Totals::Complete` e a regra de span contíguo, `ResetTail` nos quatro casos, a máscara só no `Packet` e capturada por valor, a linha `Sample segments`; o que o MSVC ainda não compilou).
 - Para o revisor: S13c-B5, relato `native-shader-gaps.md` S13.36 e linha do `validation-log.md` para `14991c4..bb16eaa` · espera: parecer só desse ponto (S13.37).
 - Para o planejador: lacunas 2 e 3 de `native-shader-gaps.md` S13.36 (textura comum que deixa o número a um registro único; a raiz da tabela sem teste de tamanho) · espera: decisão.
