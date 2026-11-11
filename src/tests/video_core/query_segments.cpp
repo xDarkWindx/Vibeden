@@ -671,7 +671,7 @@ TEST_CASE("Sample a zeroing does not seal, drain or change the epoch, even with 
     size_t drained = 0;
     CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); }, [&] { ++drained; f.Drain(); }) == ResetOutcome::Zeroed);
     CHECK(drained == 0);
-    CHECK(f.ledger.InFlight() == 1);
+    REQUIRE(f.ledger.InFlight() == 1); // nothing sealed: the rest of the case builds on the open tail
     f.Slice(0, 1, 2, 5);
     f.ledger.AddReport(2);
     auto second = f.ledger.Seal();
