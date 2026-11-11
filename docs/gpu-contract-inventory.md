@@ -6310,7 +6310,7 @@ pelo subagente; **mensagem** = só o texto do commit.
 #### 7.10.29 Log do Fritchii v5.7 na mesma cabana: eles quase não criam imagem (planejador, 2026-11-11; log do usuário, ~50 s finais)
 
 O log normal do Fritchii já traz contadores a cada 600 quadros (o arquivo recebido cobre os segundos 462 a 512 da
-partida; não foi copiado para o repositório, é de outro emulador).
+partida, **todos andando** segundo o usuário; não foi copiado para o repositório, é de outro emulador).
 
 | | Fritchii v5.7 | Vibeden `c572460`, `Bc3` (7.11.15) |
 | --- | --- | --- |
