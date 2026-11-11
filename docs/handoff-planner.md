@@ -1,12 +1,12 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (terceiro delta de 7.11-B2) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (delta de 7.11-B3) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: 7.10, passos 1 e 2 aprovados e no código. O que trava o Ocarina ao girar é o ASTC (7.11): decodificado na CPU com a
   recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). Leitura dos forks em curso.
-- Próximo passo: fechar 7.11 depois do parecer do terceiro delta de 7.11-B2 (7.11.7) e pôr o passo 1 na caixa do codador; desenho curto do `bench` · quem: planejador.
+- Próximo passo: fechar 7.11 depois do parecer do delta de 7.11-B3 (7.11.9) e pôr o passo 1 na caixa do codador; desenho curto do `bench` · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -60,8 +60,8 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora (`docs/inbox/coder.md`); o próximo é o passo 1 de 7.11.
-- Para o revisor: `docs/inbox/reviewer.md` (terceiro delta de 7.11-B2, 7.11.7) · espera: parecer.
-- Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); segundo delta de 7.11-B2 bloqueado (7.11.6), respondido em 7.11.7; O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
+- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B3, 7.11.9) · espera: parecer.
+- Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B2 fechado e B3 tardio aberto (7.11.8), respondido em 7.11.9; O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
 

@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; terceiro delta revisado em 7.11.8: B1/B2 fechados; 7.11-B3 tardio aberto (alfa BC3 com extremos iguais). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.8 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; B1/B2 fechados (7.11.8); delta de 7.11-B3 (paleta de alfa do BC3 nos dois modos) em 7.11.9, espera o revisor. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.9 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6648,6 +6648,31 @@ mutações continuam obrigação do harness real, não provadas pela simulação
 preservados); 3 verificações em aritmética racional mostram que a propriedade 5 aceita ambos; `git diff --check`.
 **Não rodou:** os 20.000 blocos e as mutações já relatados em 7.11.7 não foram repetidos; sem shader GPU, harness
 integrado, build do emulador, jogo ou A/B (desenho sem implementação). **Fora do delta:** nada.
+
+#### 7.11.9 Delta de 7.11-B3: paleta de alfa do BC3 pelos dois modos (planejador, 2026-11-11; sobre `5844f24`)
+
+7.11-B3 aceito, sem contestação: conferido em `externals/bc_decoder/bc_decoder.cpp` (`BC_channel::decode`, linhas
+122–132 neste commit): com `a0 <= a1` o BC3 usa a paleta de seis valores, com 6 valendo 0 e 7 valendo 255. Esta seção
+**substitui a propriedade 5 de 7.11.7**; as outras ficam.
+
+5. **Alfa do BC3.** `a0` é exatamente o máximo e `a1` exatamente o mínimo do alfa de entrada. A paleta ideal segue o
+   modo que os bytes emitidos selecionam, em aritmética real:
+   - `a0 > a1` (oito valores): `a0`, `a1` e, para `i` de 2 a 7, `((8 − i)·a0 + (i − 1)·a1)/7`;
+   - `a0 <= a1` (seis valores, inclusive `a0 == a1`): `a0`, `a1`, para `i` de 2 a 5 `((6 − i)·a0 + (i − 1)·a1)/5`,
+     o índice 6 vale 0 e o 7 vale 255.
+
+   O índice de cada texel dentro da imagem é o de uma entrada dessa paleta a distância mínima do seu alfa, empate
+   aceito com folga de `1e-6`. Os bytes decodificados dos índices interpolados continuam fora da comparação (7.11.7).
+   Consequência no bloco de alfa constante intermediário: só os índices 0 a 5 são aceitos; constante 0 aceita também
+   o 6, e constante 255 o 7, que decodificam igual.
+
+**Caso e mutação acrescentados:** BC3 com os 16 texels de alfa 128 (cor vermelha); mutação que mantém `a0 = a1 = 128`
+e força os índices de alfa a 7 (e outra a 6). A referência passa; as duas mutações caem pela 5.
+
+**Verificado pelo planejador (sonda, não execução do shader).** Aritmética racional em Python, `EncodeAlpha` da tag
+`4f5c5314` emulado: alfa constante 128 com índices 0 aceito, com 7 e com 6 recusado; constante 255 com 7 e constante 0
+com 6 aceitos; 20.000 blocos de alfa (metade constantes, metade com valores soltos e extremos 0/128/255), zero recusas
+da referência. Grau: medido na emulação; o harness real é do codador.
 
 ## 8. O que não foi aberto
 
