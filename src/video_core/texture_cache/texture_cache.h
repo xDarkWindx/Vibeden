@@ -31,6 +31,7 @@
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/texture_cache/util.h"
+#include "video_core/texture_cache/upload_staging.h"
 #include "video_core/textures/decoders.h"
 
 namespace VideoCommon {
@@ -1321,12 +1322,22 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             accelerated = false;
         }
     }
-    auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, accelerated));
-    UploadImageContents(image, staging, accelerated);
-    if constexpr (requires { runtime.CheckAstcTranscodeConsumed(); }) {
-        runtime.CheckAstcTranscodeConsumed();
+    const auto upload = [&](auto& staging) {
+        UploadImageContents(image, staging, accelerated);
+        if constexpr (requires { runtime.CheckAstcTranscodeConsumed(); }) {
+            runtime.CheckAstcTranscodeConsumed();
+        }
+        runtime.InsertUploadMemoryBarrier();
+    };
+    if constexpr (P::DEFERRED_UPLOAD_STAGING) {
+        // Inventory 7.11-B4: held from before the guest read until after its last recorded use (the guard gives it
+        // back when this scope ends, exceptions included), so a GPU wait inside the read cannot free it early.
+        DeferredUploadStaging<Runtime> staging{runtime, MapSizeBytes(image, accelerated)};
+        upload(staging.Get());
+    } else {
+        auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, accelerated));
+        upload(staging);
     }
-    runtime.InsertUploadMemoryBarrier();
 }
 
 template <class P>

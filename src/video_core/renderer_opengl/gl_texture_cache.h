@@ -375,6 +375,9 @@ struct TextureCacheParams {
     static constexpr bool HAS_DEVICE_MEMORY_INFO = true;
     static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = true;
     static constexpr bool HAS_MSAA_DOWNLOADS = false;
+    /// Off: this runtime's upload staging ignores deferral and FreeDeferredStagingBuffer acts on the
+    /// download pool (gl_staging_buffer_pool.cpp), so the guard of inventory 7.11-B4 does not apply.
+    static constexpr bool DEFERRED_UPLOAD_STAGING = false;
 
     using Runtime = OpenGL::TextureCacheRuntime;
     using Image = OpenGL::Image;

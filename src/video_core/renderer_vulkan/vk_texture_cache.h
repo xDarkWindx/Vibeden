@@ -662,6 +662,9 @@ struct TextureCacheParams {
     static constexpr bool HAS_DEVICE_MEMORY_INFO = true;
     static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = true;
     static constexpr bool HAS_MSAA_DOWNLOADS = true;
+    /// RefreshContents holds its input staging buffer deferred (inventory 7.11-B4): the pool stamps a
+    /// non-deferred buffer's tick when handing it out, before the guest read may wait for the GPU.
+    static constexpr bool DEFERRED_UPLOAD_STAGING = true;
 
     using Runtime = Vulkan::TextureCacheRuntime;
     using Image = Vulkan::Image;
