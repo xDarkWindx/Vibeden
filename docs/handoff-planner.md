@@ -4,7 +4,8 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: S13c, implementação (`native-shader-gaps.md` S13.28, sobre o rascunho S13.25) · com o codador · volta: relato.
+- Em curso: S13c entregue (`native-shader-gaps.md` S13.29, conferência S13.30) · com o revisor (diff) e com o usuário
+  (primeira partida do Ocarina com ele) · volta: parecer e zip.
 - Próximo passo: fechar o desenho do S13c depois do parecer · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
@@ -27,6 +28,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |
 | **S13 e S13b** | build; linha `[BufferTexture] handles supported, null descriptor present`; Ocarina andando ~30 s: imagem; contagem de `Unresolved buffer-backed texture expression` (zero), `operation or type`, `needs the null descriptor` (zero), `aggregate descriptor limits`, `sampling a null view` com motivo, `rejected (no pipeline ...)`; FE abrindo; âncora do Ocarina refeita | `native-shader-gaps.md` S13.16 |
 | **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
@@ -52,8 +54,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: S13c (`native-shader-gaps.md` S13.28 e S13.25) · espera: relato. M8, sem pressa.
-- Para o revisor: nada agora; o diff do S13c quando chegar.
+- Para o codador: M8 (`history/mechanical-lot-2026-11-10.md`), sem pressa.
+- Para o revisor: S13c, diff `1381605..9264b4a`, relato S13.29, pontos em S13.30 · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

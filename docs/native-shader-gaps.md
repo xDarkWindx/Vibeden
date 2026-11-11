@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e é ligada inteira a cada draw | `entregue`: `1381605..9264b4a`, relato S13.29 (sonda: 614 de 1.114 usos são registro único; a forma A, 500 usos, é o S13d); espera a revisão do diff e a rodada do Windows | S13.25, S13.27, S13.28, S13.29; medida em S13.23 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue` (relato S13.29, conferência S13.30): handle resolvido por draw quando o índice é uniforme; na sonda, 614 de 1.114 usos; espera a revisão do diff e a rodada do Windows | S13.28, S13.29, S13.30 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2098,3 +2098,26 @@ vale olhar); as recusas por motivo com a mensagem nova (esperado: só as sombras
 por descritor, o programa, as leituras de cbuf, a raiz, `IsFullyMappedRange`, `DownloadMemory` do registro (2 µs medidos hoje para a tabela inteira, no Ocarina) e uma tabela de um elemento
 refeita só quando o par muda; os três braços de 7.5-D2 passam a ser medíveis depois disto.
 **Parei por:** fim da entrega.
+
+### S13.30 Conferência do planejador sobre o relato S13.29 (2026-11-11; sobre `5449d98`)
+
+Leitura do relato e da lista de commits; nenhum teste repetido (as contagens batem com a linha do `validation-log.md`; a
+sonda do codador reproduz, por outro caminho, a do revisor em S13.27: 614 usos de registro único, 98 programas inteiros,
+13 em parte, 41 nenhum).
+
+- **Fiel a S13.28.** Cinco commits de um efeito, na ordem que impede um ponto do `git bisect` de emitir o descritor de um
+  elemento antes de o pipeline entendê-lo. 108 mutações novas ou mantidas, todas por asserção, controles em zero.
+- **Lacunas locais 1 a 3, que o codador pediu para confirmar (decisão do planejador):**
+  1. **Índice sem valor definido** (deslocamento de 32 ou mais, campo de bits fora da palavra): view nula, contador
+     `index_undefined`, log. **Confirmado:** é o mesmo critério dos outros casos do item 5 de S13.28.
+  2. **Cbuf da raiz da tabela não ligado:** view nula, contado como não mapeado. **Confirmado**; melhor que o `ASSERT` do
+     caminho de tabela.
+  3. **Campo de exclusão fora do registro lança `RuntimeError`.** **Aceito por ora, com ressalva para o revisor:** é erro
+     do programa, não do draw, e por isso deveria aparecer na tradução, não a cada draw. Se o revisor mostrar que pode
+     acontecer com dado do jogo, passa a view nula como os outros.
+- **Para o revisor olhar primeiro:** o item 3 acima; a hipótese do par (TIC 0, TSC 0) do caso nulo (lacuna 4, só o
+  Windows confirma); o que a nuvem não alcança no pipeline (as chamadas reais de memória, os blocos fora dos bancos, a
+  contagem); e a lacuna 7, preexistente: `JoinTextureInfo` não renumera o `descriptor_index` das instruções do vértice B.
+- **Sobre a forma A (S13d):** o índice dela vem de um atributo de fragmento convertido de float (`ConvertF32S32` de
+  `GetAttribute`), isto é, é por pixel de verdade; a leitura de S13.27 ("contador de laço") fica corrigida pelo que a
+  sonda mostra no IR. Para ela, registro único não se aplica; a saída é tabela pequena ou outro mecanismo.
