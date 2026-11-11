@@ -9214,6 +9214,114 @@ TEST_CASE("An index program reads the constant buffer word the shader reads", "[
     CHECK_FALSE(build(half(computed, 1)));
 }
 
+// S13.33, S13c-B2: the shader's select gives the arm it chooses (OpSelect); an undefined result in the other arm does not
+// make the index undefined. Only an undefined final result is nothing.
+TEST_CASE("An index program's select gives the chosen arm whatever the other arm is", "[native-shader][buffer-texture-index][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    using Words = std::array<u32, 3>;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const auto w = [&](u32 i) { return ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase + 4 * i)); };
+    u32 other_bank_reads = 0;
+    // Called inside the checks below, so it reports by CHECK (an exception there would not be an assertion failure).
+    const auto run = [&](IR::Value value, const Words& words) -> std::optional<u32> {
+        std::vector<u32> code;
+        u32 nodes = 0;
+        const bool built = BT::BuildIndexProgram(value, code, nodes);
+        CHECK(built);
+        if (!built) return std::nullopt;
+        bool read_outside = false;
+        const auto result = Shader::EvaluateIndexProgram(code, [&](u32 bank, u32 offset) -> u32 {
+            if (bank != kIndexBank) {
+                ++other_bank_reads;
+                return 0x1234U;
+            }
+            if (offset < kIndexBase || offset - kIndexBase >= 12) {
+                read_outside = true;
+                return 0U;
+            }
+            return words[(offset - kIndexBase) / 4];
+        });
+        CHECK_FALSE(read_outside);
+        return result;
+    };
+    const auto is_zero = [&](u32 i) { return ir.IEqual(w(i), ir.Imm32(0U)); };
+    // The case of the report: Select(CB[0] == 0, 7, 1 << CB[1]).
+    const IR::U32 second_undefined{ir.Select(is_zero(0), ir.Imm32(7U), ir.ShiftLeftLogical(ir.Imm32(1U), w(1)))};
+    CHECK(run(second_undefined, {0U, 32U, 0U}) == 7U);       // the undefined arm is not the chosen one
+    CHECK_FALSE(run(second_undefined, {1U, 32U, 0U}));       // it is the chosen one
+    CHECK(run(second_undefined, {1U, 3U, 0U}) == 8U);        // and here it is defined
+    // The other direction.
+    const IR::U32 first_undefined{ir.Select(is_zero(0), ir.ShiftLeftLogical(ir.Imm32(1U), w(1)), ir.Imm32(7U))};
+    CHECK(run(first_undefined, {1U, 32U, 0U}) == 7U);
+    CHECK_FALSE(run(first_undefined, {0U, 32U, 0U}));
+    CHECK(run(first_undefined, {0U, 3U, 0U}) == 8U);
+    // Every operation with an undefined result, in the arm that is not chosen and in the one that is.
+    const std::vector<std::pair<const char*, IR::U32>> undefined_at_32{
+        {"left shift", ir.ShiftLeftLogical(w(2), w(1))},
+        {"right shift", ir.ShiftRightLogical(w(2), w(1))},
+        {"arithmetic shift", ir.ShiftRightArithmetic(w(2), w(1))},
+        {"unsigned bit field", ir.BitFieldExtract(w(2), w(1), w(1), false)},
+        {"signed bit field", ir.BitFieldExtract(w(2), w(1), w(1), true)},
+        // An undefined value stays undefined through the operations over it.
+        {"sum over a shift", ir.IAdd(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(1U))},
+        {"negation of a shift", ir.INeg(ir.ShiftLeftLogical(w(2), w(1)))},
+        {"complement of a shift", ir.BitwiseNot(ir.ShiftLeftLogical(w(2), w(1)))},
+        {"bit field of a shift", ir.BitFieldExtract(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(0U), ir.Imm32(4U), false)},
+        {"signed bit field of a shift", ir.BitFieldExtract(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(0U), ir.Imm32(4U), true)},
+        {"shift by the low bits of a shift", ir.ShiftRightLogical(ir.Imm32(0x100U), ir.BitwiseAnd(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(7U)))},
+        {"a select whose condition is undefined", IR::U32{ir.Select(ir.INotEqual(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(0U)), ir.Imm32(3U), ir.Imm32(3U))}},
+        {"a select that chooses its undefined arm", IR::U32{ir.Select(ir.IEqual(w(1), ir.Imm32(32U)), ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(9U))}},
+    };
+    for (const auto& [name, undefined_value] : undefined_at_32) {
+        INFO(name);
+        CHECK_FALSE(run(undefined_value, {0U, 32U, 0x10U}));
+        CHECK(run(undefined_value, {0U, 4U, 0x10U}).has_value());
+        CHECK(run(IR::U32{ir.Select(is_zero(0), ir.Imm32(7U), undefined_value)}, {0U, 32U, 0x10U}) == 7U);
+        CHECK(run(IR::U32{ir.Select(is_zero(0), undefined_value, ir.Imm32(7U))}, {5U, 32U, 0x10U}) == 7U);
+        CHECK_FALSE(run(IR::U32{ir.Select(is_zero(0), ir.Imm32(7U), undefined_value)}, {5U, 32U, 0x10U}));
+        CHECK_FALSE(run(IR::U32{ir.Select(is_zero(0), undefined_value, ir.Imm32(7U))}, {0U, 32U, 0x10U}));
+        // A value built on the chosen arm is defined too.
+        CHECK(run(ir.IAdd(IR::U32{ir.Select(is_zero(0), ir.Imm32(7U), undefined_value)}, ir.Imm32(1U)), {0U, 32U, 0x10U}) == 8U);
+    }
+    // A select of conditions (SelectU1) follows the same rule.
+    const IR::U1 undefined_condition{ir.INotEqual(ir.ShiftLeftLogical(w(2), w(1)), ir.Imm32(0U))};
+    const IR::U32 chosen_condition{ir.Select(IR::U1{ir.Select(is_zero(0), ir.Imm1(true), undefined_condition)}, ir.Imm32(11U), ir.Imm32(12U))};
+    CHECK(run(chosen_condition, {0U, 32U, 0U}) == 11U);
+    CHECK_FALSE(run(chosen_condition, {1U, 32U, 0U}));
+    // A constant buffer word at an undefined offset is undefined, and the buffer is not read for it.
+    const IR::U32 read_at_undefined = ir.GetCbuf(ir.Imm32(9U), ir.ShiftLeftLogical(ir.Imm32(4U), w(1)));
+    other_bank_reads = 0;
+    CHECK_FALSE(run(read_at_undefined, {0U, 32U, 0U}));
+    CHECK(other_bank_reads == 0);
+    CHECK(run(IR::U32{ir.Select(is_zero(0), ir.Imm32(7U), read_at_undefined)}, {0U, 32U, 0U}) == 7U);
+    CHECK(other_bank_reads == 0);
+    CHECK(run(read_at_undefined, {0U, 1U, 0U}) == 0x1234U);
+    CHECK(other_bank_reads == 1);
+    // A malformed program is still nothing, whatever its select would choose.
+    using Shader::IndexOp;
+    const auto op = [](IndexOp o) { return static_cast<u32>(o); };
+    const auto zero = [](u32, u32) -> u32 { return 0; };
+    const std::vector<u32> shift_by_32{op(IndexOp::Immediate), 1, op(IndexOp::Immediate), 32, op(IndexOp::Shl)};
+    CHECK_FALSE(Shader::EvaluateIndexProgram(shift_by_32, zero));
+    const auto select_of = [&](u32 condition) {
+        std::vector<u32> code{op(IndexOp::Immediate), condition, op(IndexOp::Immediate), 7};
+        code.insert(code.end(), shift_by_32.begin(), shift_by_32.end());
+        code.push_back(op(IndexOp::Select));
+        return code;
+    };
+    CHECK(Shader::EvaluateIndexProgram(select_of(1), zero) == 7U);
+    CHECK_FALSE(Shader::EvaluateIndexProgram(select_of(0), zero));
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 1, op(IndexOp::Immediate), 7, op(IndexOp::Select)}, zero)); // an arm missing
+    auto leftover = select_of(1);
+    leftover.insert(leftover.begin(), {op(IndexOp::Immediate), 5U});
+    CHECK_FALSE(Shader::EvaluateIndexProgram(leftover, zero)); // a value left under a defined result
+    auto unknown = select_of(1);
+    unknown.push_back(9999U);
+    CHECK_FALSE(Shader::EvaluateIndexProgram(unknown, zero));
+}
+
 TEST_CASE("An index program that is malformed or leaves no value evaluates to nothing", "[native-shader][buffer-texture-index]") {
     using Shader::IndexOp;
     const auto zero = [](u32, u32) -> u32 { return 0; };
