@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e a causa provável da oscilação é o relógio de GPU dos títulos nativos (7.10.31); ordem em `perf-ledger.md`, "Plano do quadro andando" | 7.10.1 a 7.10.31 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); ordem em `perf-ledger.md`, "Plano do quadro andando" | 7.10.1 a 7.10.32 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`58d4021`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6414,6 +6414,47 @@ pipeline. Os outros 3 quadros longos não têm linha no log: falta o diagnóstic
 **Fica como está:** o pingue-pongue do descarte existe e não custa (7.10.30); `keep` não serve; o levantamento dos
 forks de 7.10.28 (nenhum aloca no tamanho máximo). **A ordem do trabalho** passa a ser a de `perf-ledger.md`, "Plano
 do quadro andando do Ocarina".
+
+#### 7.10.32 Rodada P-0: GPU Clocks em `Normal` tira um terço das criações e dá +24% andando; a memória cresce até o teto (planejador, 2026-11-11; build `e96dfaa`; zip `vibeden-logs-20261111-200159`)
+
+Ocarina, `Bc3`, memória `Aggressive`, `discard`, perfil `base`, **`System.fast_gpu_time: Normal` na configuração por
+jogo** (única diferença para a partida `192139` de 7.10.30, que tinha `Boost`). Partida `200155`, em
+`docs/logs/2026-11-11-p0-gpuclock-e96dfaa/`: ~14 s parado e **82 s andando** (2.619 quadros). O braço `Boost` é a
+`192139` (18 s andando, 463 quadros). Uma partida por braço, durações diferentes, mesmo build e mesmo dia.
+
+| Andando | `Normal` (`200155`) | `Boost` (`192139`) |
+| --- | --- | --- |
+| Média; mediana do quadro | **31,9 FPS**; 30,5 ms | 25,7 FPS; 36,8 ms |
+| Quadros acima de 40 / 50 / 100 ms, por minuto | **266** / 55 / 3,7 | 617 / 130 / 6,7 |
+| `1% low` | 10,5 FPS (26 quadros); nos últimos 42 s, 17,6 e nenhum quadro acima de 100 ms | 6,7 FPS (4 quadros) |
+| Trás ocupada, por quadro | **24,2 ms** | 31,4 ms |
+| — `clear` / `resolve` / pipeline | 2,0 / 2,2 / 0,9 ms | 5,1 / 4,1 / 2,1 ms |
+| — `other busy` / draws sem `resolve` nem pipeline | 7,7 / 7,0 ms | 8,1 / 7,5 ms |
+| Imagens criadas / envios, por quadro | **1,9** / 1,8 | 6,9 / 2,3 |
+| Draws por quadro | 1.307 | 1.444 |
+| Memória de textura | 7,8 → 11,0 GiB em 16 s; depois 10,4 a 13,2 GiB, no teto (esperado 11.800 MiB), com o coletor apagando até 103/s | 7,3 a 8,4 GiB (partida curta) |
+
+- **Medido: o relógio de GPU comanda a criação de imagens.** Só mudando a opção, as criações caem de 6,9 para 1,9 por
+  quadro, a thread de trás ganha ~7 ms por quadro e a média andando vai de 25,7 a 31,9 FPS. A hipótese de 7.10.31 fica
+  **sustentada** (não "provada": uma partida por braço). Parado não muda (45,6 a 47,8 contra 46,6 FPS).
+- **A sombra ainda varre a faixa, mais devagar.** Os envios caros continuam `D32_FLOAT` no mesmo endereço, de 1.349 a
+  1.915 de lado, mas o lado agora deriva ao longo dos segundos em vez de saltar a cada quadro. `Normal` aqui ainda não é
+  o relógio da referência: são ticks (0,6144 por nanossegundo), sem a âncora no present. P-1 continua necessário.
+- **O motivo dominante dos alvos enviados passa a ser "área, amostras ou clear que pode não rodar"**: 6 a 84/s, contra
+  0 a 17/s de "clear cobre" e 0 a 16/s de "canal ou aspecto". Aparecem tamanhos **não quadrados** entre os envios
+  caros: 1600x1597, 1504x1498, 1408x1402. A largura é a altura arredondada para múltiplo de 16. É o caso que o Fritchii
+  investigou ("per-object depth targets whose width is padded to 16", `overwritten_by_clear`, ramo do cisalhamento): o
+  clear cobre o tamanho real e a imagem tem alguns pixels de largura a mais. **Hipótese** para os quadrados também;
+  D1 decide.
+- **Achado novo: a memória cresce ~200 MiB por segundo ao andar** até o teto do modo `Aggressive`, e aí o coletor entra.
+  Cada tamanho da sombra deixa a sua imagem para trás: o descarte de contidas só alcança o que fica dentro de um alvo
+  criado por clear que cobre, e estes alvos são os que o clear **não** cobre. Numa placa de 8 GB, ou em `Conservative`,
+  isso é o coletor apagando o tempo todo (7.11.15). O Fritchii fica em ~5,7 GiB com a regra do alvo substituído
+  (`perf-ledger.md` 6, item 15; "chain images deleted" no log deles, 7.10.29). Entra no pré-desenho de P-2.
+- **Contorno para o jogador, hoje, sem código:** GPU Clocks em `Normal` na configuração por jogo do Ocarina. O defeito
+  continua aberto (P-1); o contorno fica dito aqui (`AGENTS.md` 4).
+- **Meta:** andando, 266 quadros por minuto ainda passam de 40 ms e a velocidade certa do jogo pede 60 FPS. Com a
+  criação reduzida, as duas maiores parcelas da thread de trás passam a ser `other busy` (7,7 ms) e os draws (7,0 ms).
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 

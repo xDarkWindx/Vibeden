@@ -9,8 +9,8 @@ Atualizado: 2026-11-11 (rascunho de P-1 com o revisor; pré-desenhos de P-2 a P-
   investigação que o sustenta, em `gpu-contract-inventory.md` 7.10.31. O passo 1 de 7.11 (ASTC na GPU) mediu bem
   (7.11.15) e o delta de 7.11-B4 está com o revisor.
 - Próximo passo: parecer do rascunho de **P-1** e do lote D1 a D3 (`ocarina-walk-design.md` 1 e 2; pedido em
-  `docs/inbox/reviewer.md`) · quem: revisor. Depois o fechamento e o prompt ao codador · quem: planejador. Em paralelo,
-  **P-0** (sem código; o zip recebido em 2026-11-11 à noite era o mesmo da rodada anterior) · quem: usuário.
+  `docs/inbox/reviewer.md`) · quem: revisor. Depois o fechamento e o prompt ao codador · quem: planejador. **P-0 feito**
+  (7.10.32): `GPU Clocks` em `Normal` dá 31,9 FPS andando contra 25,7 e fica como contorno do Ocarina.
 - Depois, em ordem: P-3a, P-2, P-4 e P-5 pelos pré-desenhos de `ocarina-walk-design.md` 3 a 6 (cada um diz o dado
   que o destrava); S13d (imagem errada e travadas); desenho curto do `bench`; barreira
   `0x942` e ISBERD; 7.9-B6; M5.
@@ -32,7 +32,6 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **P-0, Ocarina com GPU Clocks em `Normal`** (sem build) | Ocarina `Bc3`, memória `Aggressive`, perfil `base`, mesmo roteiro (15 s parado, 2 a 3 min andando): imagens criadas e envios por segundo andando (hoje 140–210 e 30–99), imagens distintas reenviadas (41–53), tamanhos nos três envios mais caros, FPS, `1% low` e quedas por minuto; e como fica a imagem (resolução) | `perf-ledger.md` 2, "Plano do quadro andando"; `gpu-contract-inventory.md` 7.10.31 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
@@ -73,6 +72,7 @@ item sai daqui no mesmo commit.
 
 | Decisão | O que a derrubaria | Fonte |
 | --- | --- | --- |
+| **Contorno do Ocarina até P-1: `GPU Clocks` em `Normal` na configuração por jogo** (sugestão ao jogador, não código por jogo; o defeito continua aberto como P-1) | P-1 medido melhor com `Boost`; imagem pior com `Normal` | `gpu-contract-inventory.md` 7.10.32 |
 | Grão segurado de 4 B como padrão (`EDEN_DIRTY_GRAIN=64` volta ao legado); é mitigação, não coerência exata | perda acima de 5% num jogo; perda de bytes a 4 B | `t4-coherence-fix-plan.md`, resumo e 4.1; `history/planner-2026-11.md` 4.1 |
 | **Mitigação (4.1), no código desde `3230139` (política `contained_images`, padrão `discard`), aprovada no diff (7.10.27) e sem alarme no Ocarina e no FE:** imagem com a faixa inteira dentro de um alvo criado por clear que o cobre é apagada sem download; alarme (`LOG_ERROR` e contador) se uma leitura pela GPU tocar bytes não cobertos; exato selecionável (`contained_images=keep`). Decisão do usuário em 2026-11-11 sobre 7.10-B3 | um alarme num jogo de referência; imagem errada com `discard` e certa com `keep`; poucos bytes alcançados na medida do passo 1 | `gpu-contract-inventory.md` 7.10.10, 7.10.11 |
 | O FE mira 30 FPS no console (`perf-ledger.md` 7, lido no `fefw-recomp`): a meta da praça é contra um teto de 30 | medida no console que diga outra coisa | `perf-ledger.md` 7 |

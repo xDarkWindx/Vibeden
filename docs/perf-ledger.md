@@ -206,7 +206,7 @@ parado, 65 a 77 s andando; uma partida; por quadro, na thread de trás):
 
 | Passo | O quê | Tamanho e certeza | Depende de |
 | --- | --- | --- | --- |
-| **P-0** | Sem código: uma partida do Ocarina com **GPU Clocks em `Normal`** (hoje `Boost`), mesmo roteiro | calibra a expectativa de P-1: se as criações andando (140 a 210/s) caírem muito, o relógio é o motor da oscilação. Não cancela P-1 | usuário |
+| **P-0** | Sem código: uma partida do Ocarina com **GPU Clocks em `Normal`** (hoje `Boost`), mesmo roteiro | **feito** (`gpu-contract-inventory.md` 7.10.32): criações de 6,9 para 1,9 por quadro, trás de 31,4 para 24,2 ms, média andando de 25,7 para 31,9 FPS, quedas acima de 40 ms de 617 para 266 por minuto. O relógio comanda a criação; `Normal` fica como contorno | — |
 | **P-1** | Porte próprio do relógio de GPU em nanossegundos para canal nativo (zortos `2940d9fab`, `01ee235c1`; `gpu-contract-inventory.md` 7.10.31), como política L4 com o legado selecionável. No mesmo build, o lote de diagnóstico **D1 a D3** | código pequeno (cabeçalho puro com teste); ganho possível: até ~8 ms por quadro se a criação cair ao nível do Fritchii (**hipótese**); risco: muda o tempo que FE, Bananza e Pokopia leem (todos nativos): A/B neles | desenho curto, revisor, codador |
 | **P-2** | Envio pulado no que sobrar: cópia de alias que cobre (Eglantine `7795aac2a`) e/ou a regra do clear para o motivo que D1 mostrar | médio; contrato (`JoinImages`) | dados de D1 na rodada de P-1 |
 | **P-3** | Travadas (`1% low`): S13d (as formas recusadas: 57 draws por quadro sem pipeline e 40 dos 51 erros da partida) e tradução fora da thread de trás | S13d já é prioridade pela regra de imagem errada (`AGENTS.md` 1); o resto pede D2 | dados de D2 |
@@ -250,6 +250,11 @@ acaba recusado:**
   travada, grava no cache e desenha as sombras que hoje faltam) e, mais barato, **lembrar a recusa por programa** (na
   sessão e em disco, sob o sal do tradutor), para que um programa recusado não custe uma tradução por estado e por
   partida. Falta medir: milissegundos por tentativa recusada e quantos programas distintos estão atrás dos 51 erros (D2).
+
+**Orçamento depois de P-0 (`200155`, `GPU Clocks` em `Normal`, andando a 32 FPS; por quadro):** trás ocupada 24,2 ms:
+`other busy` 7,7; draws sem `resolve` nem pipeline 7,0; compute e envio em linha 3,5; `resolve` 2,2; `clear` 2,0;
+pipeline 0,9. A memória de textura chega ao teto do modo `Aggressive` em ~20 s andando (P-2b). As duas maiores
+parcelas passam a ser P-4 e P-5.
 
 **Conta de expectativa (não é promessa):** se P-1 e P-2 tirarem a criação e o envio (~8 ms) o quadro andando vai a
 ~30 ms (33 FPS). Para os ~20 ms da referência faltam P-4 e P-5 e a serialização entre frente e trás, que não tem medida

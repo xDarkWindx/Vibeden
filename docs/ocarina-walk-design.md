@@ -9,7 +9,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em desenho`; rascunho escrito, espera o revisor | revisor | 1 |
 | D1 a D3 | lote de diagnóstico que decide P-2, P-3 e P-4 | `em desenho`; especificação escrita, vai ao revisor com P-1 | revisor | 2 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
-| P-2 | envio pulado da imagem nova | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
+| P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
@@ -50,8 +50,13 @@ Classe contrato: muda o padrão do tempo que todo título nativo do Switch 2 lê
 - **Medido (uma partida por braço, `gpu-contract-inventory.md` 7.10.29 a 7.10.31):** aqui o lado da sombra de resolução
   dinâmica varre de 1.343 a 1.915 (70% a 100%) e criamos 140 a 210 imagens por segundo andando; no Fritchii o lado fica
   entre 1.356 e 1.375 e são 30 a 137 imagens por 600 quadros.
-- **Hipótese que o item testa:** a varredura vem do relógio errado. O que a decide: os tamanhos distintos de D1 nos dois
-  braços da política (1.5).
+- **Medido depois do rascunho (P-0, `gpu-contract-inventory.md` 7.10.32, uma partida por braço):** só trocando
+  `GPU Clocks` de `Boost` para `Normal`, as criações caem de 6,9 para 1,9 por quadro e a média andando vai de 25,7 a
+  31,9 FPS. A sombra ainda varre a faixa, mais devagar: `Normal` aqui são ticks (0,6144 por ns), sem a âncora no
+  present.
+- **Hipótese que o item testa:** com o relógio da referência a escala para de varrer, como no Fritchii. O que a
+  decide: os tamanhos distintos e as criações por quadro de D1, nos dois braços da política e com `GPU Clocks` em
+  `Boost` e em `Normal` (1.5).
 - **Contexto (usuário, 2026-11-11):** a lógica do Ocarina anda um passo por quadro, no console e no Fritchii: a 60 FPS o
   jogo tem a velocidade certa, abaixo disso fica em câmera lenta. A resolução dinâmica existe para o jogo segurar os 60.
 
@@ -114,8 +119,9 @@ o valor salta de `p1 + (p2 - p1)/d` para `p2`, que é maior ou igual); (d) `Norm
 - **Nuvem, política:** casos do `policy-harness` para a entrada nova (padrão, os dois modos, modo inválido).
 - **Windows, um build, dois perfis no mesmo dia, braços alternados:** `base` (padrão novo) e `legacy`
   (`EDEN_POLICY=native_gpu_time=legacy-ticks`), todos com `EDEN_BACK_THREAD_STATS=1`:
-  - **Ocarina**, `Bc3`, 15 s parado e 2 a 3 min andando na cabana: tamanhos distintos da sombra e imagens criadas e
-    envios por segundo (D1); quedas por minuto, `1% low` e média; a resolução que o jogo escolhe (olho do usuário e
+  - **Ocarina**, `Bc3`, 15 s parado e 2 a 3 min andando na cabana, nos dois braços com `GPU Clocks` em `Boost` e, no
+    braço novo, também em `Normal` (três partidas): tamanhos distintos da sombra e imagens criadas e envios por
+    segundo (D1), contra os números de 7.10.32; quedas por minuto, `1% low` e média; a resolução que o jogo escolhe (olho do usuário e
     os tamanhos dos alvos em D1);
   - **FE** na praça, **Bananza** na caverna, **Pokopia**: abre, imagem igual, quadros contra o braço `legacy`. Todos
     são nativos: a mudança os alcança.
@@ -123,9 +129,10 @@ o valor salta de `p1 + (p2 - p1)/d` para `p2`, que é maior ou igual); (d) `Norm
 
 ### 1.6 O que derrubaria
 
-Um jogo de referência que quebra, ou perde resolução sem ganho de quadro em `Boost`; a sombra do Ocarina continuar
-varrendo a faixa com `nanoseconds` (a hipótese cai e fica **retirada**; o porte ainda vale pela referência, mas o
-padrão volta a `legacy-ticks` até haver motivo); custo acima do orçamento no FE.
+Um jogo de referência que quebra, ou perde resolução sem ganho de quadro em `Boost`; o Ocarina com `nanoseconds` e
+`Boost` criar tantas imagens por quadro quanto o legado em `Normal` (1,9) ou mais, sem ganho de quadro (a hipótese da
+âncora cai e fica **retirada**; o padrão volta a `legacy-ticks` e o contorno `Normal` continua valendo); custo acima
+do orçamento no FE.
 
 ### 1.7 Perguntas ao revisor
 
@@ -220,6 +227,17 @@ deste item.
   `f93124a6b` (profundidade maior que a cor). zortos `aa26fafa7`, `f9bb2e49c`.
 - O nosso passo 1 e 2 de 7.10: `gpu-contract-inventory.md` 7.10.11 e 7.10.18 (o predicado do clear e
   `receives_contents`), `texture_cache/clear_cover.h`, `tools/clear-cover-harness`.
+
+**Acrescentado pela rodada P-0 (7.10.32):**
+- o motivo dominante dos alvos enviados é "área, amostras ou clear que pode não rodar" (6 a 84/s); entre os envios
+  caros aparecem tamanhos com a largura arredondada para 16 (1600x1597, 1504x1498, 1408x1402): o clear cobre o tamanho
+  real e a imagem tem pixels de largura a mais. É o primeiro caso a conferir em D1;
+- **segunda metade do item, P-2b, alvo substituído:** ao andar, a memória de textura cresce ~200 MiB por segundo até o
+  teto (7,8 → 11,0 GiB em 16 s), porque cada tamanho da sombra deixa a imagem para trás e o descarte de contidas não
+  alcança alvos que o clear não cobre. Referência: Fritchii `8921f9ba7` e `f549632af` (alvo substituído por outro de
+  forma diferente sobre a mesma memória morre depois de N quadros sem uso, sem download; nunca para forma lida pela
+  CPU), `SweepColdImages`. Aqui o equivalente é estender a política `contained_images` ou criar regra irmã: decidir
+  no desenho. Requisito de 7.10.4 (placa de 8 GB) torna esta metade obrigatória.
 
 **Regra de decisão (com D1):**
 - se a maior parte dos bytes enviados tem cópia que escreve a imagem inteira: portar a regra das cópias (porte próprio,
