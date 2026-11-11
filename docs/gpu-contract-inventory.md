@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); **medido: quem apaga é o coletor, com o teto de memória de vídeo em 7 GiB** (7.10.3); experimento do usuário com `VRAM Usage Mode` em `Aggressive` antes do desenho | 7.10.1, 7.10.2, 7.10.3 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); **medido: quem apaga é o coletor, com o teto de memória de vídeo em 7 GiB** (7.10.3); experimento do usuário com `VRAM Usage Mode` em `Aggressive` antes do desenho; **requisito: tem de servir a placa de 8 GB** (7.10.4) | 7.10.1, 7.10.2, 7.10.3, 7.10.4 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5117,6 +5117,24 @@ Partidas em `docs/logs/2026-11-11-p8-d0ae8a1/`: Ocarina `062001` e FE `062123`, 
   placa de 8 GB e estrangula as maiores; um teto proporcional à memória real da placa é mudança de padrão (`AGENTS.md`
   4: A/B, e medida nos jogos de referência); (b) o alvo recriado a cada tamanho, com upload da memória do jogo, que
   continua sendo lixo e trabalho mesmo com memória sobrando.
+
+#### 7.10.4 Requisito: placa de 8 GB é alvo; subir o teto não é o conserto (usuário, 2026-11-11)
+
+O usuário pretende distribuir o emulador ("quem tem 8 GB vai sofrer?"). Consequências para o desenho de 7.10:
+
+- **Subir o teto resolve só para quem tem memória sobrando.** Numa placa de 8 GB os ~7 GiB de hoje já são o teto certo
+  (o sistema e o compositor ficam com o resto): ela roda como a do usuário roda hoje no modo `Conservative`. Não piora,
+  mas não ganha nada com um teto proporcional.
+- **O que serve às duas, em ordem:** (1) parar de gerar lixo: o alvo recriado a cada tamanho (4 a 30 imagens de ~10 MiB
+  por segundo, 7.10.3) é memória que a cena não precisa; (2) o coletor escolher melhor: tirar primeiro o que foi
+  substituído (alvos de tamanho antigo) e só depois textura viva que saiu da tela, com folga entre começar e parar de
+  apagar; (3) recriar custar menos: o envio de uma imagem de 34 MiB leva ~375 ms na thread de trás (7.10.1), e fora
+  dela a mesma troca deixaria de travar o quadro; (4) o teto proporcional, que é o ganho de quem tem 12 ou 16 GB.
+- **O que falta saber (o experimento de 7.10.3 mede):** quanto a cena do Ocarina e a praça do FE ocupam **sem** o
+  coletor apertando, isto é, o patamar de memória usada com o teto alto. Se o Ocarina estabiliza perto dos 4,5 GiB que
+  usa parado, cabe em 8 GB depois do item (1); se sobe sem parar, o lixo é o problema dominante. No FE, os 8,0 GiB
+  usados incluem tudo o que o processo tem na placa (a medida vem do orçamento de memória do driver, não só das
+  texturas): falta a repartição.
 
 ## 8. O que não foi aberto
 
