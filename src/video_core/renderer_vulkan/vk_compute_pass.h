@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -143,6 +144,23 @@ public:
 
     void Assemble(Image& image, const StagingBufferRef& map,
                   std::span<const VideoCommon::SwizzleParameters> swizzles);
+
+    /// Where a decode writes: an RGBA8 image with a storage view per level. The texture cache's own
+    /// image for the Uncompressed path; the transcode's temporary for BC1/BC3 (inventory 7.11.12).
+    struct Target {
+        VkImage image;
+        VkImageAspectFlags aspect_mask;
+        /// The image holds content in GENERAL layout; false transitions from UNDEFINED.
+        bool initialized;
+        std::function<VkImageView(s32 level)> level_view;
+    };
+
+    /// Records the decode of `info`'s ASTC data in `map` (`guest_size_bytes` long) into `target`,
+    /// ending in a barrier that makes the writes visible to later compute and graphics reads. It
+    /// does not submit: the caller flushes.
+    void AssembleInto(const VideoCommon::ImageInfo& info, size_t guest_size_bytes,
+                      const Target& target, const StagingBufferRef& map,
+                      std::span<const VideoCommon::SwizzleParameters> swizzles);
 
 private:
     Scheduler& scheduler;
