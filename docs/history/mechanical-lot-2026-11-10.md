@@ -552,9 +552,9 @@ a âncora). Ligadas, menor que o do P8.1 no FE, por não ler o buffer mapeado.
 ### P8.4 Relato: aviso do caminho de CPU do ASTC e métrica 13, o caminho de envio por etapa (codador, 2026-11-11; base do prompt `13bc7b1`)
 
 Pedido: `gpu-contract-inventory.md` 7.10.24 (último item) e `perf-ledger.md` 4 (P8, métrica 13). Classe mecânica. Dois commits de código:
-`250264a` (aviso) e `c22fb75` (métrica 13); entre eles `7deb032` é o delta de B7 (relato em 7.10.26).
+`7ae4902` (aviso) e `616da48` (métrica 13); entre eles `8c7d9af` é o delta de B7 (relato em 7.10.26).
 
-**Aviso do ASTC (`250264a`, `vk_texture_cache.cpp`, construtor de `TextureCacheRuntime`).** Uma linha `LOG_WARNING(Render_Vulkan, ...)` quando
+**Aviso do ASTC (`7ae4902`, `vk_texture_cache.cpp`, construtor de `TextureCacheRuntime`).** Uma linha `LOG_WARNING(Render_Vulkan, ...)` quando
 `accelerate_astc == Gpu` e `astc_recompression != Uncompressed`: diz que o ASTC será decodificado na CPU, por quê (o caminho da GPU só decodifica para RGBA8
 sem recompressão) e o preço do outro lado (`Uncompressed` usa mais memória). **Lacuna local decidida:** acrescentei `!device.IsOptimalAstcSupported()`, a mesma
 guarda de `WillUseAcceleratedAstcDecode`; com ASTC nativo na placa nada é decodificado e o aviso seria falso. Só o Vulkan avisa; o OpenGL tem a mesma
