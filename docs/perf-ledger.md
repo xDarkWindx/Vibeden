@@ -81,6 +81,22 @@ e o zip `vibeden-logs-20261110-092030`). O que veio antes dela não tem medida c
 | âncora `c95aa82` | 20,28 · 20,15 | 49,5 ms | 3.765–3.776 | 41,0 ms | 8,6 ms | — |
 | `dev` `8dc7044` | 19,52 · 19,32 | 51,5 ms | 3.773–3.774 | 42,2 ms | 9,5 ms | **−4,0% em FPS** (+4,1% em tempo de quadro) |
 
+**A/B de 2026-11-11, `dev` `42b3a6b` contra `8dc7044`** (pai fixado nele; `docs/logs/2026-11-11-fe-ab-42b3a6b/`; zip
+`vibeden-logs-20261110-213705`), ordem pai, `dev`, pai:
+
+| Braço | FPS | Quadro médio | Draws por quadro | Trás ocupada por quadro | Trás por draw |
+| --- | --- | --- | --- | --- | --- |
+| `8dc7044` | 18,62 · 18,81 | 53,7 · 53,2 ms | 3.768 · 3.780 | 44,1 · 43,7 ms | 11,72 · 11,56 µs |
+| `dev` `42b3a6b` | 18,88 | 53,0 ms | 3.752 | 43,5 ms | 11,60 µs |
+
+Não foi demonstrada regressão do `8dc7044` ao `42b3a6b` (S13, S13b, S13c, os dois passos de 7.5-D2, M5): o `dev` ficou
+0,4 a 1,4% à frente em FPS, dentro da diferença entre as duas partidas do pai (1,0%). Uma partida no braço `dev` (a outra,
+`212103`, não chegou à cena). **O saldo contra a âncora fica em −4,0%**, herdado do `8dc7044`. O nível do dia foi ~3,5%
+mais baixo que o de 2026-11-10 nos dois braços (18,7 contra 19,4 no mesmo `8dc7044`): comparação entre dias não vale, só
+entre braços alternados. A partida `211858` do `dev`, 15 minutos antes e logo depois de uma do Ocarina, deu 15,7 a 16,2
+FPS no patamar: estado da máquina (grau: medido por exclusão, o mesmo binário deu 18,88 depois), e é o tamanho do erro
+que uma partida solta pode ter.
+
 Lançamentos entre a âncora e o `dev` (o que tem medida própria):
 
 | Item | Medida | Contra quê | Grau |
