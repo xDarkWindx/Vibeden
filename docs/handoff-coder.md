@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-11 · `dev` no commit do relato 7.11.16 (último código: `58d4021`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do relato `ocarina-walk-design.md` 13 (último código: `efd0c3a`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. Correção de 7.11-B4 entregue (`58d4021`, relato `gpu-contract-inventory.md` 7.11.16); espera o parecer do delta e a medida de custo no Windows. 7.11 passo 1 (`2d503e0..82db15b`, relato 7.11.13) já rodou no Windows (7.11.15). 7.10 passo 2 entregue (`3a7a07f..74fa5b0`, relato `gpu-contract-inventory.md` 7.10.20) com o adendo de 7.10.19 (`ce36789`); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
+- Próximo passo: D2 (`ocarina-walk-design.md` 12), pedido na caixa depois de P-1, D1 e D3. P-1, D1 e D3 entregues (`356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13); esperam a revisão do diff e a rodada de 9.1. Correção de 7.11-B4 entregue (`58d4021`, relato `gpu-contract-inventory.md` 7.11.16); espera o parecer do delta e a medida de custo no Windows. 7.11 passo 1 (`2d503e0..82db15b`, relato 7.11.13) já rodou no Windows (7.11.15). 7.10 passo 2 entregue (`3a7a07f..74fa5b0`, relato `gpu-contract-inventory.md` 7.10.20) com o adendo de 7.10.19 (`ce36789`); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato 7.11.16 (último código: `5
 
 ## 3. Aguardando validação
 
+- P-1, D1 e D3 (`356f8d6..efd0c3a`): build com o MSVC (`gpu.cpp`, `maxwell_3d.cpp`, `gpu_split.cpp`, o gabarito do cache, `shared_translation.cpp`); a rodada de `ocarina-walk-design.md` 9.1 com as três partidas do Ocarina e os outros três jogos; linhas `GPU timestamp:`, `[Policy] effective` com `native_gpu_time`, D1 e D3 (`ocarina-walk-design.md` 13.5).
 - 7.11-B4 (`58d4021`): build com o MSVC (o gabarito do cache); Ocarina `Bc3` como em 7.11.15 sem mudança de imagem e de quadros; custo do staging fora do fluxo (linha `Upload path`, trás por draw, memória de staging) no Ocarina e no FE contra `c572460` (`gpu-contract-inventory.md` 7.11.15 e 7.11.16).
 - 7.11 passo 1 (`4b08e36..82db15b`): build com o MSVC (`vk_texture_cache.cpp`, `vk_compute_pass.cpp`, o gabarito do cache; `shared_translation.cpp`); linha `ASTC path`; Ocarina girando em `Conservative` com `Gpu` e `Bc3` e `EDEN_BACK_THREAD_STATS=1` (transcodificações na GPU > 0, conversões na CPU 0, falhas 0, pior chamada, memória, picos de temporários, imagem); FE com `Bc3`; uma partida com `Bc1` (`gpu-contract-inventory.md` 7.11.12 e 7.11.13).
 - 7.10 passo 2 e adendo (`3a7a07f..74fa5b0`, `ce36789`): build e `tests.exe` (`[discarded-ranges]`, `[clear-cover]`, `[policy-pure]`); `nvhost_gpu.cpp`, `vk_rasterizer.cpp`, `gl_rasterizer.cpp` e os templates de `texture_cache.h` e `buffer_cache.h` não compilam na nuvem; Ocarina em `Conservative` girando e voltando (memória, coletor, itens (10) e (11), zero linha `[ContainedImages]`, imagem), FE na praça, Bananza e Pokopia abrindo (`gpu-contract-inventory.md` 7.10.20).
@@ -35,6 +36,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato 7.11.16 (último código: `5
 
 ## 4. Passagens em aberto
 
+- Para o revisor: P-1, D1 e D3, `356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13 · espera: revisão do diff contra 9.1 a 9.3 (conferir a regra de sessão e a política no `GPU::Impl`; a contagem do D1 depois de `AddImageAlias`; a origem do D3 pelo bit `Direct` e por `CallMacroMethod`).
 - Para o revisor: delta de 7.11-B4, `58d4021`, relato `gpu-contract-inventory.md` 7.11.16 · espera: parecer só de B4 (conferir o escopo da guarda em `RefreshContents` e a exclusão do OpenGL).
 - Para o revisor (revisão agrupada do lote): P8, `714ee65..2cf94dc`, relato `history/mechanical-lot-2026-11-10.md` P8.3 (conferir: nenhum ponto do P8 lê memória mapeada; o caminho da deleção ajustado antes de cada `DeleteImage`).
 - Para o revisor (revisão agrupada do lote): P8, `2a2a69a..e60bd62` (base do prompt `0603ac6`), relato `history/mechanical-lot-2026-11-10.md` P8.1 (conferir: a métrica 3 é trabalho e não duração; o desvio por view visitada com as estatísticas desligadas).

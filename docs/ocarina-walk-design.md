@@ -6,8 +6,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
-| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em implementação`; desenho fechado em 9.1 (parecer na seção 8) | codador | 9.1 |
-| D1, D3 | diagnósticos que decidem P-2 e P-4 | `em implementação`; desenho fechado em 9.2 e 9.3 | codador | 9.2, 9.3 |
+| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `entregue` (`356f8d6`, relato 13.1); espera a revisão do diff e a rodada de 9.1 | revisor | 9.1, 13 |
+| D1, D3 | diagnósticos que decidem P-2 e P-4 | `entregue` (`503ce37`, `efd0c3a`, relatos 13.2 e 13.3); espera a revisão do diff e a rodada de 9.1 | revisor | 9.2, 9.3, 13 |
 | D2 | diagnóstico que decide P-3 | `em implementação`; desenho fechado em 12 (pareceres 8 e 11) | codador | 12 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em desenho`; rascunho em `native-shader-gaps.md` S13.39, espera o revisor | revisor | `native-shader-gaps.md` S13.39 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; perde peso se o S13d tirar 40 das 51 recusas; decidir com D2 | planejador | 3 |
@@ -604,3 +604,110 @@ Substitui a seção 10 para o codador. Pareceres: seções 8 e 11.
 - **Deixas do revisor:** Walk-D4: incorporada (itens 1, 4 e a regra de uso). Walk-D5: incorporada (item 5 e os testes).
 - **Pare se:** `Hub::Push` não for o único ponto que fecha o quadro; algum evento a instrumentar terminar em thread que
   não pode tomar o mutex do hub (por exemplo, dentro de outra região crítica do hub).
+
+## 13. Relato: P-1, D1 e D3 (codador, 2026-11-11; `e79eb54..efd0c3a`)
+
+Implementado pelo desenho fechado 9.1 a 9.3, um commit por item, nesta ordem: P-1 `356f8d6`, D1 `503ce37`, D3
+`efd0c3a`. Nenhuma condição de "Pare se" disparou. Linhas citadas valem em `efd0c3a`.
+
+### 13.1 P-1 (`356f8d6`)
+
+- `video_core/gpu_timestamp.h` (novo; porte próprio de `zortos293/lichii` `2940d9fab` e `01ee235c1`, a fórmula igual à
+  da tag): `NativeClockDivisor` (1, 4, 16), `LegacyClockDivisor` (1, 256, 512, o que estava em `gpu.cpp`) e
+  `ReadGpuTimestamp`. A regra de sessão ficou numa classe pura do mesmo cabeçalho, `GpuTimestampSession`
+  (`NoteChannel`, `Nanoseconds`, `NotePresent`, `PresentNs`), com os atômicos que 9.1 põe no `GPU::Impl`: o
+  `GPU::Impl` tem um membro dela (`gpu.cpp`, junto de `current_sync_fence`), criado com a política. **Lacuna local:** a
+  forma (classe no cabeçalho em vez de três atômicos soltos), para que a regra de sessão e a política tenham teste puro;
+  dono, thread e lifetime são os de 9.1.
+- `GPU::Impl::InitChannel` anota o canal: no primeiro nativo, uma `LOG_INFO` com o modo, `GPU Clocks` e o divisor; na
+  primeira vez com as duas ABIs, uma `LOG_WARNING`. `RendererFrameEndNotify` grava o present. `GetTicks` chama
+  `ReadGpuTimestamp` com `Nanoseconds()` e o present.
+- Política `native_gpu_time` (`core/policy_registry.h`, quarta entrada, sem apelido): `nanoseconds` (padrão,
+  classificado `experimental` com a nota "A/B against legacy-ticks owed before main", como o parecer 8 pede) e
+  `legacy-ticks` (`compat`). `Snapshot::native_gpu_nanoseconds`. `docs/env-switches.md` e a descrição de `GPU Clocks`
+  atualizados.
+- **Condições de parada conferidas.** `native_abi` é posto em `nvhost_gpu::OnOpen` (`nvhost_gpu.cpp:142`), e os três
+  `InitChannel` vêm de ioctls do mesmo descritor (`nvhost_gpu.cpp:228`, `:261`, `:374`), depois do open (verificado por
+  leitura). O `policy-harness` aceitou a entrada sem mudar o formato do registro. `GetGlobalTimeNs` tem o mesmo padrão
+  de acesso que o `GetGPUTicks` já chamado dessa thread (`core_timing.cpp:240` e `:317`; no modo de um núcleo, os dois
+  leem `cpu_ticks` sem sincronia, como antes).
+- **Testes.** `src/tests/video_core/gpu_timestamp.cpp` (também no `tests.exe`), rodado por `tools/gpu-timestamp-harness`
+  (novo): 6 casos / 240.037 asserções, no `-O2` e com ASan+UBSan, ordem declarada e aleatória (sementes 11 e 12). Cobre o
+  legado nos três divisores, o nativo nos três, `now <= present`, os limites do truncamento (`now = 1`, present 0,
+  divisor 4 devolve 0), as propriedades de Walk-D1 sobre 20.000 leituras por divisor (`0 <= now - resultado <=
+  now - present` e não decrescente com `now` e present crescentes), e a regra de sessão com a política nos dois modos.
+  `mutants.py`: **7 de 7 derrubadas por asserção, controle 0 de 6**: divisores nativos trocados, divisores legados
+  trocados, sem a guarda `now <= present`, dividir `now` inteiro, caminho legado para nativo, política ignorada, regra
+  por canal em vez de por sessão. `policy-harness`: 44 casos puros / 370 asserções nos dois builds e sementes, mais os
+  processos isolados; mutações: 44 de 44, com 4 novas (padrão `legacy-ticks`, projeção invertida, projeção lendo a
+  entrada vizinha, classificação `compat`).
+
+### 13.2 D1 (`503ce37`)
+
+- `texture_cache/alias_cover.h` (novo): `IsCopied` (as condições do laço de cópias da junção), `WritesWholeImage` (pela
+  definição de `Eglantine-Community/Eglantine` `7795aac2a`) e `RecreatedSizes` (os tamanhos criados no endereço mais
+  recriado do intervalo, no máximo 64 tamanhos distintos por endereço).
+- **Lacuna local:** o cache não tem a flag `UnwrittenSparse` do Eglantine. O predicado exclui imagens `Sparse` (memória
+  não contínua), que as contêm: a contagem só pode sair menor, nunca maior. Também se exige que **as duas** imagens
+  sejam 2D (9.2 diz "origem 2D"; a referência confere a imagem nova): exigir as duas só pode contar menos.
+- **Onde conta.** `TextureCache<P>::NoteJoinForStats` (`texture_cache.h`), chamada em `JoinImages` sob
+  `BackStats::Enabled()` e só para imagem nova de 1 MiB ou mais, **depois** do laço de `AddImageAlias` e antes do laço
+  de cópias. Motivo: as cópias de alias (`aliased_images[...].copies`) só existem depois de `AddImageAlias`, que roda
+  depois de `RefreshContents`; contar onde o envio é decidido não acharia as cópias. É a mesma chamada de `JoinImages`,
+  sob o mesmo lock: a condição de parada (consultar o cache fora do lock) não dispara. O motivo do clear vem de
+  `IsCreatedByCoveringClear`, que agora guarda o índice que já calculava (`join_clear_reason_stats`).
+- **Linha nova** no relatório (`back_thread_stats.cpp`, depois de `Upload path`): `New images from a join, 1 MiB or
+  more (D1)`: enviadas e não enviadas por caminho (alvo em clear, textura amostrada, outro), em contagem e KiB por
+  segundo; alvos de clear não cobertos por motivo (canal ou aspecto, camadas ou níveis, área, recebe conteúdo) e por tipo
+  (cor, profundidade, profundidade com estêncil ou só estêncil); das enviadas, com cópia de junção e com cópia de alias
+  que escreve a imagem inteira; endereço mais recriado com criações, tamanhos distintos, menor e maior lado e quantos
+  não são quadrados. **Interferência:** um laço sobre as cópias já calculadas, só para imagem de 1 MiB ou mais, com as
+  estatísticas ligadas; nenhuma leitura de memória do jogo; uma inserção num mapa por imagem dessas.
+- **Testes.** `src/tests/video_core/alias_cover.cpp` (também no `tests.exe`), no `clear-cover-harness` (62 casos ao
+  todo; 9 do D1). Mutações do D1: **28 de 28 derrubadas por asserção** (cada condição do predicado e da tabela);
+  bateria inteira do harness: 43 + 61 + 28. Duas sobreviventes iniciais foram tratadas: uma condição redundante na
+  tabela (`address == top.address`, sempre implicada pela contagem) saiu do código; um lado mínimo vindo da altura não
+  era exercitado e ganhou caso.
+
+### 13.3 D3 (`efd0c3a`)
+
+- **Onde conta:** em `Maxwell3D::ProcessDirtyRegisters`, sob `BackStats::Enabled()`, antes de gravar o registro: o valor
+  depois da sombra, uma vez por escrita aplicada (Walk-D3). Origem por um `thread_local` (`BackStats::applying_macro_write`,
+  posto por `MacroWriteScope`) que a própria thread que aplica liga: em `CallMacroMethod` em volta de `Execute` (sem o
+  split ou com ele em 1) e em `GpuSplit` em volta do `CallMethod` das entradas `Direct` (`gpu_split.cpp`), que só
+  `MacroWrite` produz (`gpu_split.h`). As do sink e as de `CallMethod` fora disso contam como diretas.
+- **Condição de parada conferida (verificado por leitura):** a origem não precisa de estado novo entre threads; o bit
+  `Direct` já atravessa o anel. A tabela por método (`video_core/register_write_stats.h`, novo) é escrita pela thread que
+  aplica e lida e zerada pelo relatório, que roda na mesma thread de desenho (`PrepareDraw` chama `MaybeReport`). A
+  frente do split só aplica escritas em `Maxwell3D::Front`, depois de `split.Drain`, com a trás parada.
+- **Para ler a linha:** com o split em 2 (padrão), `Maxwell3D::FrontWrite` já descarta na frente as escritas de método
+  não executável que mantêm o valor e a sombra. A trás vê menos repetições do que o anel recebe; a linha mede o que é
+  aplicado, como 9.3 pede, e não o que o jogo manda.
+- **Linha nova:** `Register writes applied to the 3D engine (D3)`: diretas e de macro por segundo, as que repetem o
+  valor em cada uma, e os dez métodos mais repetidos. **Interferência:** com as estatísticas ligadas, uma comparação e
+  dois contadores por escrita aplicada, e um contador por método repetido; o custo é medido na rodada (o FE mede).
+- **Testes.** `src/tests/video_core/register_write_stats.cpp` (também no `tests.exe`), por `tools/register-write-harness`
+  (novo): 3 casos / 32 asserções, `-O2` e ASan+UBSan, sementes 11 e 12. Mutações: **8 de 8 derrubadas por asserção**.
+  Fora, por ser equivalente: trocar `method >= Methods` por `>` faz o índice `Methods` cair no membro seguinte,
+  `outside`, que fica com a mesma contagem; nenhuma asserção separa os dois (comportamento indefinido que coincide).
+- A contagem em `ProcessDirtyRegisters` e a origem não têm harness: leitura na revisão e a rodada.
+
+### 13.4 O que rodou e o que não
+
+- `msvc-check` por item: P-1 sobre `e0f8b6f`, 6 arquivos, 5 verificados (o `shared_translation.cpp` precisa do Qt);
+  D1 e D3, 6 arquivos cada, todos verificados; **0 achados** nos três.
+- Objetos com g++ 13: `gpu.cpp`, `vk_texture_cache_base.cpp` e `gl_texture_cache_base.cpp` (as duas instanciações do
+  cache), `back_thread_stats.cpp`, `engines/maxwell_3d.cpp` e `gpu_split.cpp`: compilam; nenhum aviso novo (os dois de
+  `maxwell_3d.cpp` são preexistentes, os mesmos sem a mudança). Sintaxe do `log_stub.cpp` do `native-shader-harness`,
+  que inclui `back_thread_stats.h`.
+- **Não rodou:** link do emulador e MSVC; o `shared_translation.cpp` (Qt); as fiações no `GPU::Impl`, no `JoinImages` e
+  no `ProcessDirtyRegisters` não têm harness. Os harnesses que só incluem `back_thread_stats.h` (`storage-cache`,
+  `command-list`) não rodaram: a mudança ali é campo novo e uma tabela inline.
+
+### 13.5 Para a rodada (9.1 a 9.3)
+
+O build da rodada de 9.1: as três partidas do Ocarina `Bc3` (`base` em `Boost` e em `Normal`, `legacy` em `Boost`),
+com `EDEN_BACK_THREAD_STATS=1`. A partida de `legacy` confirma que o modo é selecionável pela linha `[Policy]
+effective` (`native_gpu_time=legacy-ticks`) e pela linha `GPU timestamp:` do primeiro canal nativo. As linhas D1 e D3
+saem de toda partida com estatísticas. FE, Bananza e Pokopia: abrir, imagem e quadros (9.1); no FE, nenhuma linha
+`GPU timestamp:` (sem canal nativo).
