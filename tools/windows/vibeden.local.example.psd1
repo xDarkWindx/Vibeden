@@ -9,6 +9,8 @@
     Install      = 'E:\EmuRoms\Emuladores\Vibeden'
     # Branch that "update" fast-forwards the Source tree to.
     Branch       = 'dev'
+    # Branch of origin that 'logs -Push' sends the saved logs to (optional; default 'logs').
+    # LogsBranch = 'logs'
 
     BuildDir     = 'build'
     # The "tests" action: its own build folder (the game's build is not touched) and the default Catch2 filter

@@ -185,6 +185,8 @@ padrão (4).
 - O `main` recebe o `dev`, sem merge, a cada **marco vencido**: um item validado no Windows e aprovado pelo
   revisor, sem item em curso pela metade no código. Desenho e docs em andamento podem ir junto. Fora dos marcos, só
   quando o usuário pedir.
+- Branch `logs`: caixa de correio das rodadas do Windows (`vibeden.ps1 logs -Push`, 2026-11-11). Só o script do usuário
+  escreve nele; não tem relação com o `dev`, não vai para o `main` e pode ser apagado no remoto.
 - Não abrir pull request sem o usuário pedir.
 - Commits e comentários de código em inglês, explicando o porquê. Respostas ao usuário em português, tom
   casual-profissional, sem bajulação.
@@ -380,8 +382,9 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   Fora de uma bissecção, a árvore pai fica na âncora do FE (`docs/perf-ledger.md` 2), para que qualquer rodada com o FE
   possa incluir uma partida dela sem recompilar.
 - O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
-  `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis) e o CSV de quadros. Peça o zip
-  de `logs -Pack`.
+  `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis, e o resumo da partida que o
+  script imprime ao fechar o jogo) e o CSV de quadros. As rodadas chegam por `vibeden.ps1 logs -Push`, que as manda para o
+  branch `logs` (o usuário diz o hash curto; como ler: `docs/logs/README.md`); o zip de `logs -Pack` é a alternativa.
 - Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **andando**
   pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
   `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.

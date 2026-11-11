@@ -20,7 +20,8 @@
       all        update, build and deploy
       pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
       run        start the deployed executable with a profile; save the log of the run when it closes
-      logs       list the saved logs, or pack them into a zip to send (-Pack)
+      logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
+                 origin for the planner to fetch (-Push)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
                  with a filter (-Filter, else TestFilter of the config, else every test) and save its output
                  as a log; -Scenarios also runs the L4 isolated-process scenarios (needs Python)
@@ -35,6 +36,7 @@
     .\vibeden.ps1 run -Profile legacy64
     .\vibeden.ps1 run -Profile base -Tree Pai
     .\vibeden.ps1 logs -Pack
+    .\vibeden.ps1 logs -Push
     .\vibeden.ps1 tests
     .\vibeden.ps1 tests -Filter '[upload-reorder]'
     .\vibeden.ps1 tests -Scenarios
@@ -52,6 +54,7 @@ param(
     [string]$Commit = '',
     [switch]$Fresh,
     [switch]$Pack,
+    [switch]$Push,
     [switch]$NoWait,
     [switch]$Scenarios
 )
@@ -413,7 +416,8 @@ function Invoke-Run($cfg, $tree, $profileName) {
     }
 
     if ((Test-Path $log) -and ((Get-Item $log).LastWriteTime -ge $start)) {
-        Save-RunLog $cfg $tree $profileName $log $start $notes
+        $savedLog = Save-RunLog $cfg $tree $profileName $log $start $notes
+        Show-RunReport $cfg $savedLog
     } else {
         Write-Host "No new log at $log." -ForegroundColor Yellow
     }
@@ -473,11 +477,99 @@ function Save-RunLog($cfg, $tree, $profileName, $log, $start, $notes = @()) {
     $header += '#'
     Set-Content "$file.info" ($header -join "`r`n") -Encoding UTF8
     Write-Host "Log saved: $file" -ForegroundColor Green
+    return $file
+}
+
+# What the run was, on the screen as soon as the emulator closes and at the end of the .info: the options, the signs of
+# trouble and the frame rate over time (tools\perf-report, --summary). The user sees whether the run is worth sending
+# before sending it. Never fails the run: without Python or the script it says so and goes on.
+function Show-RunReport($cfg, $file) {
+    if (-not $file -or -not (Test-Path $file)) { return }
+    $script = Join-Path $cfg.Source 'tools\perf-report\perf_report.py'
+    if (-not (Test-Path $script)) { Write-Host "Run report skipped: $script not found." -ForegroundColor Yellow; return }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command py -ErrorAction SilentlyContinue }
+    if (-not $py) { Write-Host 'Run report skipped: no python in PATH.' -ForegroundColor Yellow; return }
+    # Windows PowerShell turns a redirected stderr line of a native command into an error under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $text = @(& $py.Source -I $script --summary $file 2>&1 | ForEach-Object { "$_" })
+    if ($text.Count -eq 0) { Write-Host 'Run report: the tool printed nothing.' -ForegroundColor Yellow; return }
+    Write-Host ''
+    foreach ($line in $text) { Write-Host $line }
+    $lines = @('# run report (tools/perf-report --summary):') + @($text | ForEach-Object { "# $_" }) + @('#')
+    Add-Content "$file.info" ($lines -join "`r`n") -Encoding UTF8
+}
+
+# The files of the saved runs that are sent: logs, their .info and frame CSVs, and a CPU profile converted by
+# tools\diagsession-json when the user dropped its .json in the folder.
+function Get-LogItems($out) {
+    return @(Get-ChildItem $out -File | Where-Object {
+        $_.Name -like '*.txt' -or $_.Name -like '*.txt.info' -or $_.Name -like '*.txt.frametimes*.csv' -or $_.Name -like '*.json' })
+}
+
+# Sends the saved logs to the 'logs' branch of origin (LogsBranch in the config), one commit per push, under a folder
+# per day, and moves them to logs\archived like -Pack does. The planner fetches that branch: no zip to attach. It is
+# built with git plumbing on a temporary index, so neither the working tree nor the index of the source tree is touched,
+# whatever branch or state it is in. The branch is a mailbox, not history: it can be deleted on the remote at any time.
+function Invoke-PushLogs($cfg) {
+    $out = Join-Path $cfg.Install 'logs'
+    $items = @(Get-LogItems $out)
+    if ($items.Count -eq 0) { Write-Host 'No logs to push (the ones already sent are in logs\archived).'; return }
+    $dir = $cfg.Source
+    $branch = if ($cfg.ContainsKey('LogsBranch') -and $cfg.LogsBranch) { $cfg.LogsBranch } else { 'logs' }
+    # Native commands write progress to stderr; under 'Stop' Windows PowerShell can turn that into an error.
+    $ErrorActionPreference = 'Continue'
+    $parent = $null
+    $remote = @(& git -C $dir ls-remote --heads origin $branch)
+    if ($LASTEXITCODE -ne 0) { throw "git ls-remote failed: cannot reach origin from $dir." }
+    if ($remote.Count -gt 0 -and "$($remote[0])".Trim()) {
+        & git -C $dir fetch origin "+refs/heads/${branch}:refs/remotes/origin/$branch"
+        if ($LASTEXITCODE -ne 0) { throw "git fetch of the $branch branch failed." }
+        $parent = (& git -C $dir rev-parse --verify --quiet "refs/remotes/origin/$branch^{commit}")
+        if ($LASTEXITCODE -ne 0 -or -not $parent) { throw "The $branch branch exists on origin but its commit was not found after the fetch." }
+    }
+    $index = Join-Path ([System.IO.Path]::GetTempPath()) ("vibeden-logs-index-{0}" -f [guid]::NewGuid().ToString('N'))
+    $savedIndex = $env:GIT_INDEX_FILE
+    $env:GIT_INDEX_FILE = $index
+    $commit = $null
+    try {
+        if ($parent) { & git -C $dir read-tree $parent } else { & git -C $dir read-tree --empty }
+        if ($LASTEXITCODE -ne 0) { throw 'git read-tree failed.' }
+        foreach ($f in $items) {
+            $day = if ($f.Name -match '^(\d{4})(\d{2})(\d{2})-') { "$($Matches[1])-$($Matches[2])-$($Matches[3])" } else { 'undated' }
+            $blob = (& git -C $dir hash-object -w --no-filters -- $f.FullName)
+            if ($LASTEXITCODE -ne 0 -or -not $blob) { throw "git hash-object failed for $($f.Name)." }
+            & git -C $dir update-index --add --cacheinfo "100644,$blob,$day/$($f.Name)"
+            if ($LASTEXITCODE -ne 0) { throw "git update-index failed for $($f.Name)." }
+        }
+        $tree = (& git -C $dir write-tree)
+        if ($LASTEXITCODE -ne 0 -or -not $tree) { throw 'git write-tree failed.' }
+        $runs = @($items | Where-Object { $_.Name -like '*.txt' }).Count
+        $message = "logs: $runs run(s), $($items.Count) file(s)"
+        # An identity of its own: commit-tree fails on a machine with no user.name, and these commits are not authored work.
+        $identity = @('-c', 'user.name=vibeden-logs', '-c', 'user.email=logs@vibeden.invalid')
+        if ($parent) { $commit = (& git @identity -C $dir commit-tree $tree -p $parent -m $message) }
+        else { $commit = (& git @identity -C $dir commit-tree $tree -m $message) }
+        if ($LASTEXITCODE -ne 0 -or -not $commit) { throw 'git commit-tree failed.' }
+        & git -C $dir push origin "${commit}:refs/heads/$branch"
+        if ($LASTEXITCODE -ne 0) { throw "git push to the $branch branch failed (the logs stay in $out; -Pack still works)." }
+    } finally {
+        if ($null -eq $savedIndex) { Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue } else { $env:GIT_INDEX_FILE = $savedIndex }
+        Remove-Item $index -ErrorAction SilentlyContinue
+    }
+    $short = "$commit".Substring(0, 7)
+    Write-Host "Pushed $($items.Count) files to origin/$branch as $short. Tell the planner: logs $short" -ForegroundColor Green
+    # Only after the push: move what was sent to logs\archived, so the next push does not send the same logs again.
+    $archived = Join-Path $out 'archived'
+    New-Item -ItemType Directory -Force $archived | Out-Null
+    $items | Move-Item -Destination $archived -Force
+    Write-Host "Moved $($items.Count) files to $archived" -ForegroundColor Green
 }
 
 function Invoke-Logs($cfg) {
     $out = Join-Path $cfg.Install 'logs'
     if (-not (Test-Path $out)) { Write-Host 'No saved logs yet.'; return }
+    if ($Push) { Invoke-PushLogs $cfg; return }
     $files = Get-ChildItem $out -Filter '*.txt' | Sort-Object LastWriteTime
     if (-not $Pack) {
         $files | ForEach-Object { '{0}  {1,8:n0} KB' -f $_.Name, ($_.Length / 1KB) }
@@ -598,7 +690,7 @@ function Show-Menu($cfg) {
         Write-Host ''
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
         Write-Host ' 4) run a profile                   5) run a profile on Pai'
-        Write-Host ' 6) list logs                       7) pack logs to send'
+        Write-Host ' 6) list logs                       7) pack logs to send     p) push logs to origin (no zip)'
         Write-Host ' 8) build and run the tests (filter: Enter for the default)'
         Write-Host ' 9) Pai: fetch + choose a commit + build + deploy                        0) exit'
         $choice = Read-Host 'Choice'
@@ -611,6 +703,7 @@ function Show-Menu($cfg) {
                 '5' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
                 '7' { $script:Pack = $true; Invoke-Logs $cfg }
+                'p' { Invoke-PushLogs $cfg }
                 '8' { Invoke-Tests $cfg 'Main' (Read-Host 'Filter (Enter = default)') }
                 '9' { Invoke-UpdatePai $cfg ''; Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
                 '0' { return }

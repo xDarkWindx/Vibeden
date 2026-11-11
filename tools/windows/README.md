@@ -32,6 +32,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | `vibeden.ps1 run -Profile legacy64` | Runs with exactly the variables of that profile, waits for it to close and saves the log |
 | `vibeden.ps1 run -Profile base -Tree Pai` | The same, with the second tree's executable |
 | `vibeden.ps1 logs` / `logs -Pack` | Lists the saved logs / packs them into a zip to send and moves the packed files to `logs\archived`, so the next pack only has new logs |
+| `vibeden.ps1 logs -Push` (menu: `p`) | Sends the saved logs (with their `.info`, frame CSVs and any `.json` of a converted CPU profile dropped in `logs\`) to the `logs` branch of `origin` (`LogsBranch` in the config), one commit per push, under a folder per day, and moves them to `logs\archived`. Nothing to zip or attach: tell the planner the short hash it prints. Built with git plumbing on a temporary index, so the source tree's files, index and branch are not touched. If the push fails the logs stay where they are and `-Pack` still works. The branch is a mailbox, not history: it can be deleted on the remote when it grows |
 | `vibeden.ps1 tests` | Configures and builds the Catch2 `tests` target in its own folder (`TestBuildDir`, default `build-tests`; the game build and the deployed executables are not touched), runs it with `TestFilter` from the config, clears every `EDEN_*` variable for the run, and saves the output to `logs\<date>_<tree>_tests_<commit>.txt` (packed by `logs -Pack`). A failed test, scenario or build ends the action with exit code 1, after the log is saved; in the menu it shows the error and the menu stays open |
 | `vibeden.ps1 tests -Filter '[upload-reorder]'` | The same with another Catch2 filter; `-Filter '~[.]'` runs every non-hidden test |
 | `vibeden.ps1 tests -Scenarios` | Also runs `tools/policy-harness/scenarios.py` on the built `tests.exe` (needs Python: `py` or `python`) |
@@ -58,6 +59,10 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
   in that tree does not read (`git grep` of the quoted names under `src`, without `src/tests`): a mistyped or removed
   name would otherwise be ignored in silence. It is only a warning (the tree can be on another commit than the
   deployed executable), repeated in the `.info`.
+- When the emulator closes and the log is saved, prints the run report (`tools\perf-report\perf_report.py --summary`: the
+  options of the run, counts of the lines that mean trouble, the FPS of each 5 s window and, when the log has one, the
+  measurement window) and appends it to the `.info`. Needs `python` (or `py`) in `PATH`; without it the run is saved as
+  before and a line says the report was skipped.
 - When the emulator closes, copies `user\log\eden_log.txt` to `logs\<date>_<tree>_<profile>_<commit>.txt`, with a
   `.info` file listing the tree, the commit, the variables and the `[Policy]` lines of the log, and the frame CSVs of
   the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).

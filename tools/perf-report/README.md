@@ -14,6 +14,10 @@ fixed list that decides which path is measured (`WATCHED` in the script: video m
 decoding, forced clock, asynchronous shaders, resolution), each marked `*` when it is not at its default, and every other
 option changed from its default. Two runs are comparable only when these lines match.
 
+`--summary` first prints, for any log (any game, with or without the statistics): the options, counts of the lines that
+mean trouble (alarms of the contained-image discard, failed draws, refused programs, panics) and the FPS of each 5 s
+window. `vibeden.ps1 run` calls it when the emulator closes, so the user sees at once whether the run is worth sending.
+
 It is an analysis tool, not a harness: it has no test of its own. Its self-check compares the FPS it computes from the
 CSV with the `[FrameStats]` lines of the log and exits 1 when they differ by more than 3%; it also flags a window whose
 time per draw drifts one way by more than 5%. It only reads lines the emulator already logs: a counter the report does

@@ -67,6 +67,32 @@ def settings_lines(lines):
             f'   other settings not at their default: {changed or "none"}']
 
 
+FRAME_WINDOW = re.compile(r'^\[ *([\d.]+)\].*\[FrameStats\] #\d+[^:]*: (\d+) intervalos, ([\d.]+) FPS')
+# Lines that mean a run should not be read as a clean measurement, counted for the summary.
+SIGNS = (('alarms of the contained-image discard', '[ContainedImages] alarm'),
+         ('native draws that failed', 'Native graphics draw failed'),
+         ('shader programs refused', 'program refused'),
+         ('native shaders rejected', 'shader rejected'),
+         ('userspace panics', 'Userspace PANIC'),
+         ('unmapped device reads', 'Unmapped Device ReadBlock'))
+
+
+def summary(path):
+    """What a run was, whatever the game and whether or not it has the statistics: the options, the signs of
+    trouble and the frame rate of each 5 s window. For the end of a run on the user's machine."""
+    lines = read_lines(path)
+    out = [f'== {path}'] + settings_lines(lines)
+    counts = [(label, sum(1 for line in lines if needle in line)) for label, needle in SIGNS]
+    out.append('   signs: ' + (', '.join(f'{n} {label}' for label, n in counts if n) or 'none of the ones counted'))
+    windows = [(float(m[1]), int(m[2]), float(m[3])) for line in lines if (m := FRAME_WINDOW.match(line))]
+    if windows:
+        out.append('   FPS by 5 s window (time in the log): '
+                   + ' '.join(f'{t:.0f}s:{fps:.0f}' for t, _, fps in windows))
+    else:
+        out.append('   no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)')
+    return '\n'.join(out)
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -150,14 +176,20 @@ def main():
     parser.add_argument('--threshold', type=int, default=40000)
     parser.add_argument('--from', dest='start', type=float)
     parser.add_argument('--to', dest='end', type=float)
+    parser.add_argument('--summary', action='store_true',
+                        help='print the options, the signs of trouble and the FPS timeline of each log; then the '
+                             'window analysis when the log has one')
     args = parser.parse_args()
     if (args.start is None) != (args.end is None):
         parser.error('--from and --to go together')
     status = 0
     for path in args.logs:
+        if args.summary:
+            print(summary(path))
         text, ok = analyse(path, args)
         print(text)
-        status |= 0 if ok else 1
+        # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it.
+        status |= 0 if ok or args.summary else 1
     return status
 
 
