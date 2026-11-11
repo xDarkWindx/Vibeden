@@ -498,3 +498,53 @@ Conferido por leitura do diff de `texture_cache.h`: todo contador está sob `Bac
   âncora (`AGENTS.md` 4, regra de 2026-11-11), sem rodada própria.
 - **Revisão:** agrupada no lote, com o M8.
 
+### P8.3 Relato: o hash não lê mais o buffer de staging; métricas 7 e 8 (codador, 2026-11-11; `714ee65..2cf94dc`)
+
+Pedido: `gpu-contract-inventory.md` 7.10.1 (item do FE) e 7.10.2, `perf-ledger.md` 4 (P8, métricas 7 e 8). Classe mecânica. Dois commits.
+
+**`87ea070`, a correção.** No ramo `AcceleratedUpload` de `UploadImageContents` os bytes do jogo só existem em `mapped_span`, o buffer de staging mapeado do
+host, e o P8.1 fazia o hash dali (erro meu no P8.1: não vi que era memória mapeada). Agora esse ramo **não lê nada**: conta em `not hashed`, com os bytes, e a
+linha passa a dizer `not hashed N/s, of which accelerated uploads K KiB/s`. Conferi os outros pontos do P8 (verificado por leitura, `texture_cache.h`): o
+único hash que resta é o do outro ramo, sobre `swizzle_data` (memória do jogo ou o `swizzle_data_buffer`, memória comum); nenhum outro ponto lê
+`mapped_span`. **Consequência:** os envios acelerados não dizem mais se os bytes mudaram, e as métricas 1 e 4 (idênticos, distintas, campeã) não os veem.
+No FE, que usa esse ramo, a linha vai mostrar o volume em `not hashed` e pouco ou nada em "resent".
+
+**`2cf94dc`, as métricas 7 e 8,** no fim da mesma linha.
+7. **Apagadas por caminho,** por segundo: o coletor (`RunGarbageCollector`) separado em normal, acima de `expected_memory` e acima de `critical_memory`
+   (o modo em que o coletor está **no momento** em que apaga aquela imagem); `UnmapMemory`; sobreposição copiada para a imagem nova e sobreposição não
+   juntada, as duas de `JoinImages`; outros (todo chamador de `DeleteImage` que não nomeia o caminho). E a memória de texturas no último `TickFrame`: usada,
+   `expected_memory` e `critical_memory`, em MiB.
+8. **Origem das criadas,** por segundo: num endereço em que uma imagem foi apagada neste intervalo de relatório ou no anterior, com a mesma forma
+   (recriação), com outro tamanho (mesmo formato, tipo e amostras; inclui outro número de níveis ou camadas), com outro formato; ou em nenhum endereço assim
+   (nova). A forma comparada: formato, tipo, largura, altura, profundidade, níveis, camadas, amostras.
+
+**Lacunas locais decididas.**
+1. **"Nos últimos segundos" é contado em intervalos de relatório** (este ou o anterior: 4 a 8 s), para não ler relógio. A tabela guarda a última imagem
+   apagada por endereço e é podada uma vez por intervalo.
+2. **Quatro origens, não três:** "outro formato no mesmo endereço" ficou separado em vez de entrar em "nova".
+3. **A classificação é feita depois de `JoinImages`,** com o endereço e a forma da imagem criada, e as sobreposições que a própria criação apagou já estão
+   na tabela: é o que faz o redimensionamento no mesmo endereço (7.10.1) aparecer como "another size".
+4. **A memória é a do último quadro,** publicada em `TickFrame` antes do coletor; não é média nem pico do intervalo.
+5. **O caminho da deleção é um membro do cache** (`delete_path_stats`) que o chamador ajusta logo antes de `DeleteImage`, sob `Enabled()`, e que
+   `DeleteImage` volta a "outros". Não mudei a assinatura de `DeleteImage`.
+
+**Com as estatísticas desligadas, o que este complemento acrescenta (verificado por leitura).** Uma carga de `BackStats::mode` e um desvio: uma vez por
+`TickFrame`; por imagem apagada pelo coletor, por `UnmapMemory` e pelos dois laços de `JoinImages`; por imagem criada (em `InsertImage`, além do que já
+havia). Nada no caminho de acerto. O cache ganha mais um `unordered_map` vazio e um byte. O ramo acelerado continua com o teste que já tinha.
+**Com elas ligadas:** três escritas atômicas por quadro, uma entrada de tabela por imagem apagada (podada por intervalo), uma busca por imagem criada.
+Nenhum hash a mais, e um a menos por envio acelerado.
+
+**Medido (eu).** `msvc-check` sobre `714ee65`, depois de cada commit: 3 e 5 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados. Sintaxe
+com clang das duas unidades que instanciam o template (`vk_texture_cache.cpp`, `vk_texture_cache_base.cpp`): saída 0, nenhum erro nem aviso nas linhas
+tocadas. Sonda local não commitada de `resolve_stats.h`, ampliada com `DeletedTable` (nova, recriada, redimensionada, outro formato, intervalo anterior,
+dois intervalos atrás, poda): passou.
+**Não rodou:** nenhum harness (nenhum cobre o cache de texturas nem o relatório); sem teste novo, sem mutação.
+
+**Só compila no Windows:** `texture_cache.h` instanciado para o OpenGL, `back_thread_stats.cpp` e o resto do `video_core` no MSVC.
+**Só o Windows confirma.** FE na praça com `EDEN_BACK_THREAD_STATS=1` de volta ao nível de `f2c2daf` (~19,5 FPS; 7.10.1 pede isso como confirmação da
+correção). Ocarina girando a câmera: os itens (7) e (8) da linha, que é o que 7.10.2 quer saber (coletor, desmapeamento ou sobreposição; recriação ou
+redimensionamento) e a memória contra os dois limites.
+**Custo esperado:** desligadas, as cargas e desvios acima, fora do caminho de acerto (**hipótese:** abaixo do ruído; entra na próxima partida do FE contra
+a âncora). Ligadas, menor que o do P8.1 no FE, por não ler o buffer mapeado.
+**Parei por:** fim da entrega.
+

@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-11 · `dev` no commit do relato P8.1 (último código: `e60bd62`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do relato P8.3 (último código: `2cf94dc`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato P8.1 (último código: `e60b
 
 ## 3. Aguardando validação
 
+- P8, correção e métricas 7 e 8 (`714ee65..2cf94dc`): build; FE na praça com as estatísticas de volta a ~19,5 FPS; itens (7) e (8) da linha `View resolution (P8)` no Ocarina girando a câmera (`history/mechanical-lot-2026-11-10.md` P8.3).
 - P8 (`2a2a69a..e60bd62` (base do prompt `0603ac6`)): build; a linha `View resolution (P8)` no log do Ocarina girando a câmera e do FE, com `EDEN_BACK_THREAD_STATS=1` (`history/mechanical-lot-2026-11-10.md` P8.1).
 - S13c, delta e complemento (`4c4180d..bb16eaa`): build e `tests.exe` (`[buffer-texture-index]`, `[buffer-texture-record]`); Ocarina andando ~30 s contra S13.32: linha `Single records (S13c)`, nenhuma linha `program refused: joining two vertex programs` nem `is not bound` ou `is read past the bound size`, recusas por motivo, imagem, FPS (`native-shader-gaps.md` S13.34 e S13.36).
 - 7.5-D2 passo 3 (`4c4180d..814d815`): build (a máscara em push constants e o redutor novo); Ocarina andando (reports por pacote, selos, `PrepareCounter`, quadro, imagem) e FE na praça contra a âncora (`gpu-contract-inventory.md` 7.5.49).
@@ -30,6 +31,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato P8.1 (último código: `e60b
 
 ## 4. Passagens em aberto
 
+- Para o revisor (revisão agrupada do lote): P8, `714ee65..2cf94dc`, relato `history/mechanical-lot-2026-11-10.md` P8.3 (conferir: nenhum ponto do P8 lê memória mapeada; o caminho da deleção ajustado antes de cada `DeleteImage`).
 - Para o revisor (revisão agrupada do lote): P8, `2a2a69a..e60bd62` (base do prompt `0603ac6`), relato `history/mechanical-lot-2026-11-10.md` P8.1 (conferir: a métrica 3 é trabalho e não duração; o desvio por view visitada com as estatísticas desligadas).
 - Para o revisor: 7.5-D2 passo 3, `4c4180d..814d815`, relato `gpu-contract-inventory.md` 7.5.49 · espera: revisão do diff contra 7.5.47 (conferir: `Totals::Complete` e a regra de span contíguo, `ResetTail` nos quatro casos, a máscara só no `Packet` e capturada por valor, a linha `Sample segments`; o que o MSVC ainda não compilou).
 - Para o revisor: S13c-B5, relato `native-shader-gaps.md` S13.36 e linha do `validation-log.md` para `14991c4..bb16eaa` · espera: parecer só desse ponto (S13.37).
