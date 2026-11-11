@@ -48,7 +48,8 @@ One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples
 ## What it does not show
 
 - **Function names without the matching PDB.** Candidates are the path the executable recorded (the build folder), the
-  `--symbol-path` folders and the install folder with `symbols\<tree>`. Each is opened and used only when its GUID equals
+  `--symbol-path` folders, the install folder with `symbols\<tree>` and, last, the build outputs
+  `E:\GitRepos\Vibeden\build\bin` and `E:\GitRepos\Vibeden-pai\build\bin`. Each is opened and used only when its GUID equals
   the one the trace recorded for the image, so a stale copy is skipped and the next one tried. When none matches (the
   tree was rebuilt and redeployed after the capture), the module stays `module+0xRVA` and `modules.info[].symbols` lists
   what was tried. System and driver modules have no local PDB and stay as RVAs unless `--symbol-path` points to one.

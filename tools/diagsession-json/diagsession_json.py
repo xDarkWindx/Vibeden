@@ -394,14 +394,17 @@ class DbgHelpSymbolizer:
 # Where the deployed emulator lives on the user's machine (AGENTS.md 7): tools/windows/vibeden.ps1 puts the PDB of the
 # main tree next to the executable and one copy per tree under symbols\. The GUID check picks the right one.
 DEFAULT_INSTALL = 'E:\\EmuRoms\\Emuladores\\Vibeden'
+# Build outputs of the two source trees, tried last. The executable normally records this very path, so they only
+# matter when the recorded path is not where the PDB is.
+DEFAULT_BUILD_DIRS = ['E:\\GitRepos\\Vibeden\\build\\bin', 'E:\\GitRepos\\Vibeden-pai\\build\\bin']
 
-def symbol_dirs(extra, install):
+def symbol_dirs(extra, install, build_dirs=()):
     dirs = list(extra)
     if install:
         dirs.append(install)
         sym = os.path.join(install, 'symbols')
         if os.path.isdir(sym): dirs += sorted(os.path.join(sym, d) for d in os.listdir(sym) if os.path.isdir(os.path.join(sym, d)))
-    return dirs
+    return dirs + list(build_dirs)
 
 def make_symbolizer(mode, dirs):
     """mode: 'auto' (dbghelp when on Windows), 'on' (required), 'off'. Returns (symbolizer, note)."""
@@ -444,7 +447,7 @@ def main(argv=None):
         for n in etls: tr.parse(z.read(n))
     else:
         tr.parse(open(a.input, 'rb').read())
-    sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir))
+    sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir, DEFAULT_BUILD_DIRS))
     out = build(tr, a.process, a.top, a.min_pct, a.max_depth, a.grain, not a.no_thread_trees, a.deviation_pct,
                 sym, (a.from_s, a.to_s))
     if note: out['meta']['symbols'] = note

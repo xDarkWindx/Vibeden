@@ -228,8 +228,8 @@ class Symbols(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for sub in ('symbols/Main', 'symbols/Pai', 'user'): os.makedirs(os.path.join(d, sub))
             for f in ('vibeden.pdb', 'symbols/Pai/vibeden.pdb'): open(os.path.join(d, f), 'w').close()
-            dirs = dj.symbol_dirs(['X'], d)
-            self.assertEqual(dirs, ['X', d, os.path.join(d, 'symbols', 'Main'), os.path.join(d, 'symbols', 'Pai')])
+            dirs = dj.symbol_dirs(['X'], d, ['B'])
+            self.assertEqual(dirs, ['X', d, os.path.join(d, 'symbols', 'Main'), os.path.join(d, 'symbols', 'Pai'), 'B'])
             sym = dj.DbgHelpSymbolizer.__new__(dj.DbgHelpSymbolizer); sym.dirs = dirs
             self.assertEqual(sym.candidates('E:\\gone\\vibeden.pdb'),
                              [os.path.join(d, 'vibeden.pdb'), os.path.join(d, 'symbols', 'Pai', 'vibeden.pdb')])
