@@ -346,6 +346,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `native-interpolation-harness` | emissão SPIR-V do `GetAttribute` (IPA) | `native-shader-gaps.md` S10 |
 | `qmd-harness` (`run.sh`, `mutants.sh`) | casos do escalonador de QMD nativo (G3 do T1) | `test-suite-health.md` T1.5 |
 | `clear-cover-harness` (`run.sh`, `mutants.sh`) | cabeçalhos puros de 7.10: `texture_cache/clear_cover.h` (o clear cobre a imagem; faixa contida) e `texture_cache/discarded_ranges.h` (conjunto de intervalos dos descartes, função de cobertura, consulta da cópia publicada); não cobre a fiação no cache, nos rasterizadores nem nos leitores | `gpu-contract-inventory.md` 7.10 |
+| `bc-encoder-harness` (`gpu.sh`, `mutants.py`) | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia para a imagem BC nem scheduler de produção | `gpu-contract-inventory.md` 7.11 |
 
 - Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`

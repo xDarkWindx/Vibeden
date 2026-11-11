@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `entregue` (`2d503e0..82db15b`, relato 7.11.13): harness do codificador na GPU e 13 mutações derrubadas; espera a revisão do diff e a rodada do Windows de 7.11.12. Otimizações da área decididas e fiação conferida em 7.11.11. Caso AMD preexistente 7.11-D5 e o envio por camada de arrays grandes ficam como itens à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
+| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado`, parecer 7.11.14: 7.11-B4 aberto (staging de entrada pode ficar livre antes do decoder); B1/B2/B3 fechados. Harness e mutações da entrega em 7.11.13; rodada Windows em 7.11.12. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6948,6 +6948,77 @@ e caminho de envio contra 7.10.24; memória contra o braço `Uncompressed`; pico
 runtime (`texture_cache.h:1314-1329`, `vk_texture_cache.cpp:2001-2077`); a função nova do alocador
 (`vulkan_memory_allocator.cpp:302`); o tick tomado depois da cópia (`vk_texture_cache.cpp:2154`); a ausência de view
 de storage na imagem BC (construtor de `Image`, ramo `Gpu`).
+
+#### 7.11.14 Parecer do diff do passo 1 sobre `301aee0f` (revisor, 2026-11-11)
+
+**Veredito: bloqueado por 7.11-B4.** B1/B2/B3 continuam fechados. Peça: produção e harness de
+`da18b12..82db15b`, cinco commits `4b08e36` a `82db15b`, contra 7.11.12, 7.11.7/9 e as decisões de 7.11.11.
+
+**Os quatro pontos marcados, por leitura.**
+1. A reserva RGBA pertence ao runtime e à identidade da imagem; `RefreshContents` a pede antes de dimensionar o
+   staging. O envio recebe `accelerated` explicitamente, inclusive no cálculo do tamanho, e o fallback lê/unswizzla/
+   converte pela CPU. `ReadBlock(NoTextureCache)` não entra no cache de texturas (`MemoryManager::ReadBlockImpl` e
+   `RasterizerVulkan::FlushRegion`), e o callback de view de `AssembleInto` é consumido na chamada, não retido por
+   lambda. A reserva de **imagem** está coerente; o buffer de entrada tem o problema separado de B4.
+2. `TryCreateDedicatedImage` usa alocação dedicada com orçamento, devolve vazio só nos dois OOM e passa os demais
+   resultados por `vk::Check`; `CreateImage` não muda. VMA continua na thread dona. A limitação das views está em D7.
+3. `TranscodeAstcToBc` registra decode, encode, barreira compute→transferência e `Image::UploadMemory`; só depois
+   toma `CurrentTick` e retém imagem/views até `IsFree`. O buffer de saída vem do pool DeviceLocal. A lista livre
+   confere a forma, é limitada a 256 MiB e envelhece; o reservado entra no pico em voo. O destrutor do rasterizador
+   espera worker/GPU antes de destruir os membros.
+4. A imagem BC conserva formato, usos e views de amostragem anteriores; a criação de storage views da imagem final
+   continua só em `WillUseAcceleratedAstcDecode`. A rota nova usa exclusivamente as views `R8G8B8A8_UNORM` do
+   temporário. As listas UNORM/sRGB da imagem BC e a contabilidade de registro não mudam.
+
+- **[B] 7.11-B4 — o staging de entrada pode ser reciclado antes do seu uso pela GPU.** `RefreshContents` pede
+  `UploadStagingBuffer` sem deferimento (`texture_cache.h:1324`), antes do `ReadBlock` coerente (`:1341`). Para um
+  staging maior que `region_size` (16 MiB na configuração normal), o pool carimba o tick corrente ao alocar/reusar
+  (`vk_staging_buffer_pool.cpp`, `CreateStagingBuffer` e `TryGetReservedBuffer`, linhas 238–259). A leitura ainda
+  pode baixar um buffer modificado pela GPU: `NoTextureCache` exclui texturas, **não** buffers; `FlushRegion` chega
+  a `DownloadBufferMemory` e a `runtime.Finish()` (`buffer_cache.h:2357–2366`). Assim, o staging pode ter tick T,
+  `Finish` concluir T e o decoder só ser gravado em T+1. O `Flush` final não renova o tick desse staging. Um pedido
+  posterior no mesmo bucket encontra `IsFree(T)` e pode sobrescrever os bytes enquanto o decoder de T+1 ainda os lê.
+  Sonda do método real de reuso, extraído sem alteração, com clock/cache substitutos: staging de 32 MiB não é
+  oferecido antes de T terminar; após o `Finish` simulado ele é oferecido com T+1 pendente; o controle deferido o
+  retém. É prova da decisão do pool, não reprodução de artefato em jogo.
+  **Fecha quando:** a entrada permanece reservada desde antes dessa leitura até receber o tick do seu uso real,
+  inclusive se a leitura fizer `Finish`, com liberação também nos caminhos de saída/falha. Cobrir um staging acima
+  do limite do stream com avanço de tick durante a leitura e tentativa de reuso antes da conclusão do decoder;
+  o teste deve falhar sem a proteção. Não se exige um pool novo nem mudar o dono. O ramo acelerado antigo já tinha
+  a condição, mas o diff passa a usá-lo para ASTC→BC, antes na CPU: é preexistente **exposto/dependência da entrega**,
+  não um defeito independente para deixar fora pelo escopo (`AGENTS.md` 2).
+
+- **[D] 7.11-D6 — manter a dependência de sincronização entre submissões explícita.** `CopyBufferToImage`
+  (`vk_texture_cache.cpp:675`) não inclui shaders gráficos no destino de sua barreira final. A suspeita de bloqueio
+  na rota nova foi **retirada** ao seguir o scheduler: o `Flush` de `TranscodeAstcToBc` separa a cópia dos consumidores;
+  a submissão seguinte tem `UploadEndBarrier` incondicional, transferência→`ALL_COMMANDS`, memória escrita→lida,
+  no command buffer de upload anterior ao principal (`Scheduler::SubmitExecution`, `UploadFlow::EmitSubmissionEnd`,
+  `MasterSemaphore::SubmitQueue*`). A primeira abrangência inclui a transferência da submissão anterior. Isso
+  cobre os consumidores da rota atual, mas remover esse `Flush` exigiria uma barreira local que cubra os shaders.
+  Alternativa: tornar o helper de cópia suficiente por si, com validação própria; não é requisito novo deste diff.
+- **[D] 7.11-D7 — o fallback OOM não cobre a criação das views do temporário.** Depois de criar a imagem, o laço
+  de `CreateAstcTranscodeTemporary` chama `MakeStorageView`; `Device::CreateImageView` passa qualquer erro por
+  `Check`, inclusive OOM. Esse caso propaga exceção em vez de soltar livres/tentar de novo/cair na CPU. A função do
+  alocador atende ao contrato pedido para `vmaCreateImage`; a robustez do conjunto completo ainda tem essa limitação,
+  sem ocorrência medida. Alternativa: tratar os dois OOM também ao montar as views e devolver vazio, preservando
+  RAII e a propagação dos outros erros; se feito, cobrir falha em uma view intermediária.
+
+**Fidelidade ao restante.** Shader conferido contra `4f5c5314` (mudanças de versão, comentários e helper do limiar,
+sem mudar as equações); capacidades, log, contadores e seleção por imagem presentes. Reaproveitamento entrou em
+commit próprio; não entraram opacidade automática, camadas sujas, otimização do decoder, BC7/cache em disco,
+redução de detalhe nem distinção AMD. D1 a D4 incorporadas, ressalvados B4 e o alcance real dos testes.
+
+**Validação conferida, sem repetir:** 7.11.13 e `validation-log.md`: referência 3 casos/39 asserções; GPU
+16/6.356; ASan+UBSan 19/6.395; 13 mutações derrubadas por asserção, controle 0/16. Contados no código 3+16 casos e
+11+2 mutações; o executor recusa seleção vazia/erro de compilação/crash como prova de mutação. O harness usa os
+shaders reais e o layout comum, inclusive ASTC→RGBA8→BC com duas camadas e sem gama, mas não executa a cópia para
+a imagem BC, o pool ou o scheduler de produção. Objetos, clang e `msvc-check` conferidos no relato; Qt não compilado.
+**Rodou nesta revisão:** leitura do diff, caminhos citados, harness/runner/registro; sonda nova por suspeita B4,
+3 cenários/4 asserções com `TryGetReservedBuffer` real extraído e clock/cache substitutos (`g++ -O2`);
+`git diff --check`. Registro do harness acrescentado às tabelas de ferramentas, só documentação.
+**Não rodou:** harness, mutações, sanitizers e objetos já relatados; sem MSVC, Qt, link, jogo ou A/B. Build,
+qualidade, memória e ganho permanecem na rodada Windows de 7.11.12. Nenhum código de produção/teste foi commitado
+pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos consumidores, com a classificação acima.
 
 ## 8. O que não foi aberto
 

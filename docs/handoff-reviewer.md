@@ -1,13 +1,13 @@
 # Handoff: revisor
-Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.10, sobre `78d75525` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.14, sobre `301aee0f` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: nenhum.
-- Próximo passo: fechar o desenho de 7.11 e encaminhar o passo 1 · quem: planejador · pronto quando: fechamento e pedido ao codador no git; parecer 7.11.10 sem bloqueantes.
+- Em curso: delta de 7.11-B4 · com planejador/codador · volta: retenção do staging de entrada através do avanço de tick e o que a correção tocar.
+- Próximo passo: corrigir B4 conforme 7.11.14 · quem: planejador/codador · pronto quando: entrada não reciclada antes do decoder, com teste que falha sem a proteção.
 - Depois, em ordem: novas entregas solicitadas ao revisor; validações conforme `handoff-planner.md` 3.
-- Bloqueio: nenhum nesta entrega; 7.11-B1/B2/B3 e Tools-B1/B2 fechados.
+- Bloqueio: 7.11-B4; 7.11-B1/B2/B3 e Tools-B1/B2 fechados.
 ## 2. Leia antes de agir
-- `gpu-contract-inventory.md` 7.11.10/9/7: desenho aprovado e oráculo; próximos ids 7.11-B4/D6 (D5 do planejador); 7.10-B8/D7.
+- `gpu-contract-inventory.md` 7.11.14/12/13: parecer do diff, fechamento e relato; próximos ids 7.11-B5/D8; 7.10-B8/D7.
 - `history/tools-review-2026-11-11.md` Tools.3: correções aprovadas, Windows devido; próximos ids Tools-B3/D3.
 - `perf-ledger.md` 0 e 2: como conferir uma afirmação de custo ou ganho e o saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: parecer do alcance escrito, B5 fechado, B6 preexistente; próximos ids 7.9-B7 e 7.9-D18.
@@ -15,7 +15,7 @@ Atualizado: 2026-11-11 · `dev` no commit do parecer 7.11.10, sobre `78d75525` �
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: 7.11, desenho aprovado · `78d75525`, parecer 7.11.10 · espera: fechamento e implementação; próxima revisão é do diff.
+- Para planejador/codador: 7.11-B4 · `301aee0f`, parecer 7.11.14 · espera: delta do lifetime do staging; D6/D7 são decisões do planejador.
 - Para planejador/usuário: passo 3 de 7.5-D2 · `814d815`, parecer 7.5.50 · espera: D22/D23 e Windows; passos 1/2 aprovados; B11 à parte.
 - Para planejador/usuário: S13c · `bb16eaa`, parecer S13.38 · espera: pendências de validação em `handoff-planner.md` 3; revisão do delta concluída.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044` · espera: ordenação pela prioridade vigente de AGENTS 1; fonte 7.9.33.
@@ -37,4 +37,5 @@ K1-kernel nunca rodou (`ocarina-plan.md` O1.7); S10-D e S11-D com o planejador; 
 | Ausência de ciclo e diff sugerido em 7.5.18/19 | cauda selada viajava em stub; delta tira o selo (7.5.22/25) |
 ## 8. Armadilhas desta tarefa
 - 7.10: B3 decidido pelo usuário (apagar com alarme); não reabrir. B7 fechado pelo predicado comum; o harness prova a decisão e a fiação é leitura, não teste do cache.
+- 7.11: a barreira gráfica isolada de `CopyBufferToImage` não bloqueia a rota atual: o `Flush` e o upload-end da submissão seguinte a cobrem (D6). B4 é o tick do staging de entrada, não o tick do temporário RGBA.
 - Não repetir `4727400..559a45b`, `70fb303..12089f7` nem `85b827e..d789fb1`. Não repetir `1381605..9264b4a`; `uniform-wrapper` não prova índice uniforme. S13c-B3 é preexistente exposto pelo diff, não independente.
