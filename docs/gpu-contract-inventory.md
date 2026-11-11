@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5): com o teto de 7 GiB o coletor apaga o que sai da tela; com o teto alto a memória enche a ~300 MiB/s de imagens novas. **Rascunho de desenho em 7.10.6, com o revisor.** Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.6 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; desenho com 7.10-B1 a B4 abertos (7.10.7); fechamento com o planejador. Medidas em 7.10.3 e 7.10.5. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.7 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5203,6 +5203,124 @@ alvos redimensionados). FE na praça contra a âncora. Bananza e Pokopia abrindo
 `PrepareImage`; (2) o critério de "substituída" pega só alvos redimensionados, ou também um caso legítimo de duas
 formas vivas no mesmo endereço (atlas, níveis vistos como base); (3) apagar sem download pode deixar a memória do jogo
 pior do que hoje em algum caminho que a lê (DMA, `DownloadMemory` de vizinhos).
+
+#### 7.10.7 Parecer do desenho sobre `a491621` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] abertos: **7.10-B1 a 7.10-B4**, juntos abaixo. Peça nova, classe contrato,
+rodada única; alcance: 7.10.6 sobre as medidas de 7.10.1 a 7.10.5, sem revisão do diff de diagnóstico P8.
+
+**Prioridade e contrato.** Atacar envios dispensáveis e retenção de formas antigas serve à prioridade de fazer o
+Ocarina rodar mais rápido e ao requisito de 8 GB; subir o teto sozinho não serve. Manter a decisão no cache de
+texturas da thread de trás e selecionar a concessão por política cabe no contrato de memória de
+`architecture-plan.md` 2.2 (verificado). A parte B pode ser mitigação de 4.1, sem exigir coerência perfeita de dados
+de imagem como condição de entrada. Isso não torna a parte A exata nem autoriza perder bytes de comandos.
+
+**Respostas às três perguntas (leitura em `a491621`).**
+
+1. **A não é exata como escrita.** Views de shader passam por `VisitImageView` → `PrepareImageView`; blits passam por
+   `PrepareImage` para origem e destino; a cópia DMA passa por `PrepareDmaImage` → `PrepareImage`. Uma imagem apenas
+   `CpuModified`, ainda sem escrita GPU, também não entra na aceleração por `DmaImageId` nem em `IsDownloadable`.
+   Porém `RescaleRenderTargets` pode chamar `ScaleUp` **antes** da preparação: é um leitor real (blit), não só uma
+   troca de metadados. E eliminar `RefreshContents` tira tanto os bytes quanto a inicialização Vulkan que ele fazia;
+   o braço `invalidate` não a repõe. Há ainda o clear parcial descrito em B1.
+   `TryFindFramebufferImageView` **não prepara**: `AccelerateDisplay`, tanto Vulkan quanto OpenGL, recebe o handle
+   diretamente. Os criadores atuais de views preparam antes de devolver o controle, sob o lock do cache; não achei
+   uma exposição adicional de uma view nova ainda pendente só por esse retorno. Isso não elimina B1/B2, nem permite
+   usar a apresentação como se fosse uma barreira de preparação (verificado por leitura, sem execução GPU).
+   O estado registrado/não rastreado é coerente: `WriteMemory` já retorna para `CpuModified`, as deleções só chamam
+   `UntrackImage` quando `Tracked`, e `StoreViewBank` recusa imagem `CpuModified`. Depois de um upload ou descarte
+   válido, `TrackImage` passa a protegê-la. Não identifiquei bloqueante nesse estado em si.
+2. **O predicado B não prova substituição.** Duas formas vivas no mesmo endereço podem satisfazê-lo. Nem a igualdade
+   dos campos listados nem 25 quadros sem uso provam que todos os bytes antigos foram cobertos. Por exemplo, duas
+   imagens lineares de mesma largura/pitch e alturas diferentes podem ser aliases no `JoinImages`; uma imagem
+   `Strong` exige tamanho exato no `FindImage`, permitindo criar a outra forma. `AddImageAlias` copia a interseção,
+   não a cauda da maior. Níveis vistos como base em endereços deslocados não satisfazem a igualdade de endereço;
+   isso não torna o predicado exclusivo de alvos redimensionados. É uma escolha de descarte, com perda admitida,
+   a delimitar e declarar como tal (D1), sujeita ao limite obrigatório B3.
+3. **Sim, apagar sem download pode piorar a memória do jogo.** O coletor atual preserva uma imagem descarregável sem
+   `BadOverlap` no modo normal e faz download antes de apagá-la sob pressão. `DownloadMemory` visita as imagens
+   registradas e as baixa em ordem de `modification_tick`. Depois da remoção não encontra a versão antiga; um vizinho
+   não restaura uma cauda que não cobre. DMA pode perder a origem acelerável e cair sobre bytes antigos da memória.
+   Para leituras de dados pela CPU/shader essa é a concessão possível de B; para comandos, é B3. O coletor já pode
+   descartar `BadOverlap` sem download: isso não é evidência de que todos os demais candidatos sejam descartáveis.
+
+**Bloqueantes (todos desta peça).**
+
+- **[B] 7.10-B1 — `is_clear && IsFullClear` não garante sobrescrita integral da imagem.** `IsFullClear`
+  (`texture_cache.h:3078`) confere níveis/camadas e scissor, mas não quais attachments, canais ou aspectos serão
+  escritos. `UpdateRenderTargets` (`:502`) aplica `invalidate` a todos os alvos ligados; `RasterizerVulkan::Clear`
+  (`vk_rasterizer.cpp:717`) limpa só `clear_surface.RT`, respeita R/G/B/A, Z/S e máscara de stencil, e limita a área
+  ao framebuffer. Contraexemplo: imagem RGBA nova, sem aliases/cópias, clear só de R com scissor desligado.
+  Hoje o envio preserva G/B/A; pelo rascunho esses canais nunca são inicializados. Um segundo alvo ligado mas não
+  limpo também perde o envio. O teste geométrico insuficiente é preexistente, mas A o expõe em toda criação elegível;
+  não é achado independente. **Fecha quando:** o desenho só dispensa bytes comprovadamente cobertos pelo clear
+  efetivo, preservando os demais, com casos de canais/aspectos parciais, outro attachment e área efetiva menor que a
+  imagem. Não exige escolher aqui a implementação dessa prova.
+- **[B] 7.10-B2 — faltam a inicialização do recurso e o leitor anterior a `PrepareImage`.** A imagem Vulkan nasce
+  `UNDEFINED` (`vk_texture_cache.cpp`, `MakeImage`); `Image::UploadMemory` inicializa e faz a transição, e o ramo MSAA
+  sem upload usa `TransitionImageLayout`. O braço `PrepareImage(invalidate)` (`texture_cache.h:2730`) só muda flags
+  e rastreio. Mesmo um clear integral válido passa a usar uma imagem sem essa transição, enquanto o render pass
+  declara `initialLayout = GENERAL` (`vk_render_pass_cache.cpp`, `AttachmentDescription`). Com escala ativa,
+  `RescaleRenderTargets` → `Image::ScaleUp` → `BlitScale` pode ainda ler a original antes da preparação, assumindo
+  `GENERAL` como layout de origem. Não basta que um envio posterior reconstrua os pixels. **Fecha quando:** o
+  contrato distingue envio de bytes de inicialização/layout e cobre o clear sem upload e o rescale anterior ao uso,
+  preservando os caminhos MSAA/acelerado/assíncrono anunciados. A verificação deve alcançar essas operações reais;
+  um teste só de "adia ou envia" não demonstra esse requisito.
+- **[B] 7.10-B3 — B pode apagar a única versão que um leitor de comandos precisa.** Nada no predicado distingue
+  destino de render de outra imagem modificada pela GPU, nem prova que a forma nova cobriu a antiga. No caso das
+  duas formas lineares acima (por exemplo RGBA 64×64 e 64×32, pitch de 256 B), a cauda GPU da maior pode conter
+  palavras que serão lidas após os N quadros; criar a menor não sobrescreve as linhas 32 a 63.
+  `Maxwell3D::ReadMacroMemory` e `RefreshParametersImpl` (`maxwell_3d.cpp:258,266`) chamam `MemoryManager::ReadBlock`
+  com os caches; este chama `RasterizerVulkan::FlushRegion` → `TextureCache::DownloadMemory`. Hoje esse caminho
+  pode obter a cauda da imagem maior; apagá-la sem preservar os bytes torna a mesma leitura silenciosamente antiga.
+  É contraexemplo deduzido do código, não ocorrência afirmada no Ocarina. A exceção de 4.1 permite dado CPU/shader
+  relaxado, **não parâmetros de macro, listas ou argumentos indiretos**. **Fecha quando:** o desenho garante uma
+  fonte exata para esses consumidores mesmo depois do descarte, ou restringe o descarte por uma condição que prove
+  que não elimina a versão necessária; com caso de perda da cauda seguido de leitura de comando. O simples `keep`
+  selecionável não protege quem está no padrão `collect`.
+- **[B] 7.10-B4 — falta o registro obrigatório da mitigação no handoff do planejador.** A parte B já traz evidência,
+  perda declarada, `collect` como padrão para reduzir pressão/custo, retorno `keep`, log efetivo, contadores e
+  falsificadores. Porém `handoff-planner.md` 5 não contém essa mitigação; 4.1 exige esse registro além do doc do item.
+  **Fecha quando:** o planejador registrar a decisão de 7.10, com fonte e falsificador, nessa seção, coerente com
+  o alcance final e com a preservação de comandos de B3. Não há regressão medida em outro jogo que exija decisão
+  do usuário nesta revisão.
+
+**Deixas para o fechamento; não voltam como nova rodada de desenho.**
+
+- **[D] 7.10-D1 — nome, alcance e validade da marca.** A heurística admite duas formas vivas e `GpuModified` não
+  significa exclusivamente alvo de render. Declarar todos os leitores/destinos afetados, inclusive DMA, aliases,
+  formas lineares/3D e apresentação, ou delimitar a elegibilidade. Fechar quando uma marca nasce, deixa de valer
+  após reuso/escrita/remapeamento e como identifica o mesmo backing/canal, em vez de só um número de endereço.
+  Alternativa: tratar a marca como candidata à coleta, sem afirmar que a versão morreu. Preservar os caminhos de
+  `DeleteImage` que invalidam views/bancos e retêm recursos de downloads já enfileirados; 25 quadros de LRU não
+  substituem a validade dos recursos em trânsito (verificado: esses mecanismos já existem).
+- **[D] 7.10-D2 — 8 GB é critério de aceitação, ainda não uma conclusão medida.** Em `062734` os 4.438 MiB são o
+  uso parado; os contadores agregados não identificam o conjunto vivo máximo ao girar, nem quantos bytes a regra B
+  alcança. Assim, a conclusão de 7.10.5 e da linha histórica do registro de que todo o resto é lixo excede a medida.
+  O crescimento e a pressão são medidos; o patamar vivo de ~4,4 GiB é hipótese. Fechar o roteiro com orçamento de
+  ~7 GiB para a placa de 8 GB, mantendo o teto baixo, girando e retornando às vistas por tempo suficiente para passar
+  vários ciclos de coleta; uso estabilizado com folga, sem expulsar/recriar continuamente as mesmas formas nem
+  corromper a imagem. `Aggressive` na placa de 16 GB é contraste, não a aprovação desse requisito. Separar bytes
+  candidatos/retirados de uso real do driver (inclui outros recursos e destruição adiada); se a hipótese falhar,
+  o conserto de 8 GB continua pendente, sem substituir a meta por aumento de teto.
+- **[D] 7.10-D3 — custo e prioridade da coleta.** N=25 é idade proposta, não medida do melhor compromisso.
+  `RunGarbageCollector` gasta seu orçamento também em candidatos recusados; conferir que imagens antigas preservadas
+  não impedem chegar às substituídas. Fazer a escolha uma vez na criação e usar a estrutura de coleta, sem varrer
+  todos os aliases por draw, cabe melhor no dono atual; a forma é decisão do codador/fechamento. Medir o caminho
+  frequente no FE da praça (7.10.3: ~3.762 draws/quadro) e Ocarina, contra as âncoras, com log de política em ambos;
+  A/B do padrão antes do `main`, sem prometer ganho a partir das partidas de caminhos diferentes de 7.10.3/5.
+- **[D] 7.10-D4 — testes que discriminem o comportamento.** Além do classificador puro, incluir os contraexemplos
+  B1/B2/B3 na fiação que realmente consome a imagem: clear integral dispensa bytes, clear parcial os preserva,
+  primeiro sample/blit/DMA observa o conteúdo devido, escala/layout têm a ordem correta e comando não perde sua
+  fonte. Cobrir reuso da forma antiga e download pendente durante coleta. Mutar a decisão e a chamada que a aplica;
+  a preferência por um cabeçalho puro não prova a inicialização ou o consumidor real. Não se pede repetir as
+  contagens/mutações do P8 já registradas.
+
+**Fora da peça:** nenhum bloqueante independente aberto; B1 é preexistente exposto pela proposta. Não foi feita
+auditoria geral dos backends ou do diagnóstico. **Rodou:** só leitura do código, dos docs e dos logs comprimidos
+`062001`/`062734` já arquivados em `docs/logs/2026-11-11-p8-d0ae8a1/`; `git diff --check`.
+**Não rodou:** harnesses, build, mutações, jogo, GPU ou A/B novos: a peça é desenho, os contraexemplos acima são de
+leitura e não há implementação nova para executar; não foram repetidas as execuções relatadas em 7.10.1 a 7.10.5.
 
 ## 8. O que não foi aberto
 
