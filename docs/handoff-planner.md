@@ -1,18 +1,17 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (rodada do passo 1 de 7.11 e correção de B4) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (plano do quadro andando do Ocarina) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: 7.10, passos 1 e 2 aprovados e no código. O que trava o Ocarina ao girar é o ASTC (7.11): decodificado na CPU com a
-  recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). O passo 1 de 7.11 está
-  no código e mediu bem no Ocarina (7.11.15); o diff está `bloqueado` por 7.11-B4 (staging de entrada), com a correção
-  na caixa do codador.
-- Próximo passo: correção de B4 (`docs/inbox/coder.md`), depois o delta ao revisor; o que falta do Windows está em 3;
-  enquanto isso, desenho curto do `bench` · quem: codador, usuário e planejador.
-- Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
-  7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
-  `perf-ledger.md` 5).
+- Em curso: **Ocarina andando abaixo da meta** (26 FPS, `1% low` 6 a 7; meta: média ≥ 30, `1% low` ≥ 25). O plano, com o
+  orçamento por quadro e a ordem P-0 a P-5, está em `perf-ledger.md` 2, "Plano do quadro andando do Ocarina"; a
+  investigação que o sustenta, em `gpu-contract-inventory.md` 7.10.31. O passo 1 de 7.11 (ASTC na GPU) mediu bem
+  (7.11.15) e o delta de 7.11-B4 está com o revisor.
+- Próximo passo: desenho curto de **P-1** (relógio de GPU em nanossegundos para canal nativo, como política L4, mais o
+  lote de diagnóstico D1 a D3) e pedido ao revisor · quem: planejador. Em paralelo, **P-0** (sem código) · quem: usuário.
+- Depois, em ordem: P-2 a P-5 pelos dados de D1 a D3; S13d (imagem errada e travadas); desenho curto do `bench`; barreira
+  `0x942` e ISBERD; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
   abriram neste build).
 
@@ -31,6 +30,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **P-0, Ocarina com GPU Clocks em `Normal`** (sem build) | Ocarina `Bc3`, memória `Aggressive`, perfil `base`, mesmo roteiro (15 s parado, 2 a 3 min andando): imagens criadas e envios por segundo andando (hoje 140–210 e 30–99), imagens distintas reenviadas (41–53), tamanhos nos três envios mais caros, FPS, `1% low` e quedas por minuto; e como fica a imagem (resolução) | `perf-ledger.md` 2, "Plano do quadro andando"; `gpu-contract-inventory.md` 7.10.31 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
@@ -88,7 +88,7 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| 7.10, resolução dinâmica: porte próprio do envio pulado quando a cópia de um alias cobre a imagem nova (Eglantine `7795aac2a`) e o passo 3b (profundidade maior que a área); ~19% da trás do Ocarina andando é criar e reenviar imagem | **alta** (meta de jogabilidade: Ocarina a 22 FPS andando); contrato; **próximo desenho do planejador**; a rodada de 7.10.30 mediu o custo (envios de 12 a 14,7 MiB do formato 105, 8 a 14 ms cada, ~50/s andando) | `gpu-contract-inventory.md` 7.10.28, 7.10.30; `perf-ledger.md` 2 |
+| 7.10, resolução dinâmica: porte próprio do envio pulado quando a cópia de um alias cobre a imagem nova (Eglantine `7795aac2a`) e o passo 3b (profundidade maior que a área); ~19% da trás do Ocarina andando é criar e reenviar imagem | **alta** (meta de jogabilidade: Ocarina a 22 FPS andando); contrato; é o passo **P-2** do plano, depois de P-1 e com os dados de D1 (7.10.31 corrigiu: o envio caro é o alvo `D32_FLOAT` criado num clear que não o cobre; falta saber o motivo e se há cópia que o cubra) | `perf-ledger.md` 2, "Plano do quadro andando"; `gpu-contract-inventory.md` 7.10.28, 7.10.31 |
 | 7.11-D7: falta de memória ao criar as views do temporário do ASTC lança exceção em vez de cair na CPU | baixa: sem ocorrência; volta se aparecer numa placa de 8 GB | `gpu-contract-inventory.md` 7.11.14, 7.11.15 |
 | 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
 | 7.5-D2 / O7: no Ocarina um pacote de segmentos por draw leva até 44% da thread de trás; ~7 FPS ao andar | **alta** (meta 2); contrato; leitura do caminho antes do rascunho | `gpu-contract-inventory.md` 7.5.26; `ocarina-plan.md` O0.21 |

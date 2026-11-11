@@ -182,6 +182,61 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
   jogo está perto do teto e pode virar o limite quando a trás ficar mais barata (o perfil não vê espera). A frente
   (`GPU`) gasta 54% do seu tempo em `Drain`, esperando a trás. Nenhuma thread `ImageTranscode`.
 
+#### Plano do quadro andando do Ocarina (planejador, 2026-11-11; revisão pedida pelo usuário)
+
+**Alvo:** andando, média ≥ 30 FPS, `1% low` ≥ 25 e quedas abaixo de 25 FPS por minuto perto de zero (meta do topo). A
+referência (Fritchii, mesma máquina) faz o quadro andando em ~20 ms, pior caso ~25 ms.
+
+**Orçamento medido** (partida `192139`, `dev` `e96dfaa`, `Bc3`, memória `Aggressive`, `discard`; relatórios de 49 e 53 s
+parado, 65 a 77 s andando; uma partida; por quadro, na thread de trás):
+
+| Parcela | Parado (47 FPS) | Andando (26 FPS) | O que é |
+| --- | --- | --- | --- |
+| Criar imagem e enviar (`resolve` + `clear`) | 0,5 + 1,0 ms | **4,1 + 5,1 ms** | sombra de resolução dinâmica recriada e reenviada; 2,3 envios e 6,9 imagens criadas por quadro (7.10.30, 7.10.31) |
+| `other busy` | 5,2 ms | **8,1 ms** | laço que consome o anel: ~107 mil escritas de macro por quadro; **sem repartição** |
+| Draws, sem `resolve` nem pipeline | 4,6 ms | **7,5 ms** | 612 → 1.444 draws, ~5,2 µs cada |
+| Pipeline | 0,4 ms | 2,1 ms | construir pipeline novo ao andar; é também a origem das travadas (7.10.31) |
+| Compute e envio em linha | 3,3 ms | 3,6 ms | |
+| `Composite` | 0,3 ms | 0,9 ms | |
+| **Trás ocupada** | **15,5 ms** | **31,4 ms** | |
+| Quadro | 21 ms | 38 ms | a frente espera a trás 26 ms por quadro andando; a trás fica ociosa ~6,5 ms |
+
+**Passos, na ordem.** Cada build leva o diagnóstico que decide o passo seguinte, para não desenhar no escuro.
+
+| Passo | O quê | Tamanho e certeza | Depende de |
+| --- | --- | --- | --- |
+| **P-0** | Sem código: uma partida do Ocarina com **GPU Clocks em `Normal`** (hoje `Boost`), mesmo roteiro | calibra a expectativa de P-1: se as criações andando (140 a 210/s) caírem muito, o relógio é o motor da oscilação. Não cancela P-1 | usuário |
+| **P-1** | Porte próprio do relógio de GPU em nanossegundos para canal nativo (zortos `2940d9fab`, `01ee235c1`; `gpu-contract-inventory.md` 7.10.31), como política L4 com o legado selecionável. No mesmo build, o lote de diagnóstico **D1 a D3** | código pequeno (cabeçalho puro com teste); ganho possível: até ~8 ms por quadro se a criação cair ao nível do Fritchii (**hipótese**); risco: muda o tempo que FE, Bananza e Pokopia leem (todos nativos): A/B neles | desenho curto, revisor, codador |
+| **P-2** | Envio pulado no que sobrar: cópia de alias que cobre (Eglantine `7795aac2a`) e/ou a regra do clear para o motivo que D1 mostrar | médio; contrato (`JoinImages`) | dados de D1 na rodada de P-1 |
+| **P-3** | Travadas (`1% low`): S13d (as formas recusadas: 57 draws por quadro sem pipeline e 40 dos 51 erros da partida) e tradução fora da thread de trás | S13d já é prioridade pela regra de imagem errada (`AGENTS.md` 1); o resto pede D2 | dados de D2 |
+| **P-4** | `other busy`: não mandar pelo anel escrita de registrador que repete o valor (item 9 de 6; `split_batch` do Fritchii) | até alguns ms por quadro, parado também; **sem medida hoje** | dados de D3 |
+| **P-5** | Custo por draw e esperas: itens `c7e807d`/`079941f` (6.1), 8 e 3 (6) | 7,5 ms em draws e 8,6 ms de espera das threads do jogo em `OnCPUWrite` por quadro | depois de P-1 a P-4, com perfil novo |
+
+**Lote de diagnóstico (sob `BackStats::Enabled()`, commits próprios):**
+- **D1, por que a imagem nova foi enviada:** para imagem nova de 1 MiB ou mais, contadores por motivo e bytes: caminho
+  (clear ou textura), veredito do clear **por tipo de formato** (cor, profundidade), quantas tinham cópia de alias e
+  quantas dessas a cobririam inteira; e os **tamanhos distintos** criados no intervalo no endereço mais recriado (mínimo,
+  máximo, quantos). Decide P-2 e confirma ou derruba a hipótese do relógio.
+- **D2, o pior quadro do intervalo:** duração e o que havia nele: pipelines construídos e traduções (quantos, ms),
+  envios (ms), imagens criadas, esperas. Decide P-3.
+- **D3, repartição do `other busy`** (P3 da seção 4): escritas de macro por quadro e quantas repetem o valor que o
+  registrador já tem; tempo por classe de método fora de draw. Decide P-4.
+
+**O que os dados de hoje não dizem (e o que os traria):**
+1. Por que o alvo `D32_FLOAT` da sombra não é coberto pelo clear, e se uma cópia de alias o cobriria: **D1**.
+2. Se, aqui, a oscilação vem do relógio: **P-0** e os tamanhos de D1.
+3. O que há no `other busy`: **D3**.
+4. O que há nos quadros longos sem linha no log (3 de 8): **D2**.
+5. Quanto a thread de trás do Fritchii gasta por quadro e se a thread principal do jogo é limite lá: um perfil de CPU
+   do Fritchii andando (`diagsession_json.py --process <executável>`; sem PDB, só nomes de thread e uso de CPU).
+6. Se o triplo de draws ao andar é do jogo (o Fritchii também cai, de 60 para ~50): só uma captura de quadro diria;
+   não é necessário agora.
+7. Como FE, Bananza e Pokopia reagem ao relógio novo: a rodada de P-1.
+
+**Conta de expectativa (não é promessa):** se P-1 e P-2 tirarem a criação e o envio (~8 ms) o quadro andando vai a
+~30 ms (33 FPS). Para os ~20 ms da referência faltam P-4 e P-5 e a serialização entre frente e trás, que não tem medida
+própria.
+
 **Referência externa, parado e andando (usuário, 2026-11-11, duas imagens da mesma cabana; Fritchii v5.7, com "Preparing
 shaders 37%" ainda rodando):** parado **60 FPS** (quadro de 16,31 ms, no limite de 60: a folga não aparece); andando **46 a 54
 FPS na maior parte do tempo, nunca abaixo de 42** (usuário: a imagem pegou o ponto mais baixo, 24,66 ms). Lá o quadro também cresce ao andar (2 a 8 ms sobre o limite de 60; a folga parado não aparece): o trabalho a mais é, ao menos em parte,
@@ -450,6 +505,7 @@ espelho do Eglantine. "Padrão" é o que a mensagem diz, não o código. Antes d
 | 7.10, memória | `446c34a` (Eglantine) | imagem apagada é liberada quando a GPU passa dela, não 8 quadros depois | placa de 8 GB, Mario Kart World: VRAM 6,75 → 6,34 GB; quadros acima de 100 ms 22 → 15 | — |
 | 7.10, teto | `669751e2` (zortos #1129), `78f38e07` (#268) | teto do coletor proporcional ao orçamento em placas de 10 GiB ou mais; 5/8 do orçamento | Kokiri numa RX 6700 XT: 1% low 21,8 → 30,8; MKW numa RTX 5080: 53,0 → 58,7 FPS | ligado |
 | 7.10, pool | `3c09b127`, `1b65dfe8` (Fritchii) | o pool do item 17 passa a aceitar alvos de alocação dedicada; teto de 1,5 GiB | pool de 512 MiB despejava 1.150–1.400 imagens por 600 quadros | parcial |
+| resolução dinâmica | `2940d9fab` (zortos #84), `01ee235c1` | timestamp de report em nanossegundos para título do Switch 2; `Boost`/`Overclock` dividem por 4/16 só o tempo desde o último present | "Ocarina of Time sizes its dynamic resolution from GPU marker durations within a frame"; 854x480 → 1920x1080 com o divisor 4 | ligado (Fritchii desde a v5.7); **não temos** (`gpu-contract-inventory.md` 7.10.31) |
 | custo de envio | `db3fdb29` (zortos #784) | swizzle e unswizzle block-linear em unidades de 16 B | 15,8 → 21,8 GB/s (RGBA8 1024²) | ligado |
 | custo de envio, ASTC | `e4a2b2e` (Eglantine), `6d4c595`, `d590d51` (zortos #296) | redecodifica só as camadas escritas de arrays ASTC grandes; reaproveita as imagens de decodificação; varredura mais barata | MKW: envios 15–16 GB → 0,2–0,5 GB por 600 quadros; VRAM 6,34 → 5,90 GB | — |
 | drenos `macro memory` | `1c8474ee` (Fritchii, EXP53) | a trás avalia a macro de renderização condicional; a frente deixa de drenar na leitura de DMA dela | a maior espera da frente lá: 116–246 ms/s; ganho não medido | desligado |
