@@ -335,31 +335,37 @@ inline bool BuildIndexProgram(IR::Value value, std::vector<u32>& code, u32& node
     const auto build = [&](size_t arg) { return BuildIndexProgram(inst->Arg(arg), code, nodes, depth + 1); };
     const auto unary = [&](Op op) { return build(0) && emit(op); };
     const auto binary = [&](Op op) { return build(0) && build(1) && emit(op); };
-    // A constant buffer word, at `extra` bytes past the offset.
-    const auto cbuf_word = [&](const IR::Inst* source, u32 extra) {
+    // The word a constant buffer read gives: the one at `extra` bytes into a read of `width` bytes. The shader reads the
+    // aligned element (backend/spirv/emit_spirv_context_get_set.cpp, GetCbuf: the offset is divided by the width of the
+    // element, an immediate at translation and a computed one in the shader, and the path without descriptor aliasing
+    // lands on the same word), so the program must name that word and not the bytes at the offset (S13.33, S13c-B1):
+    // - a 32-bit read at an aligned immediate offset is that word; at a computed offset the evaluator aligns it down;
+    // - a 32-bit read at an unaligned immediate offset, and a 64-bit read that is not at an immediate offset aligned to
+    //   its 8 bytes (where the word depends on the backend's profile), are not promoted: the use stays a table.
+    const auto cbuf_word = [&](const IR::Inst* source, u32 width, u32 extra) {
         const auto index = Constant(source->Arg(0));
         if (!index) return false;
         const IR::Value offset = source->Arg(1).Resolve();
         if (offset.IsImmediate()) {
-            if (offset.Type() != IR::Type::U32 || !emit(Op::Cbuf)) return false;
+            if (offset.Type() != IR::Type::U32 || offset.U32() % width != 0 || !emit(Op::Cbuf)) return false;
             code.push_back(*index);
             code.push_back(offset.U32() + extra);
             return true;
         }
+        if (width != sizeof(u32)) return false;
         if (!BuildIndexProgram(offset, code, nodes, depth + 1)) return false;
-        if (extra && !(immediate(extra) && emit(Op::Add))) return false;
         if (!emit(Op::CbufDynamic)) return false;
         code.push_back(*index);
         return true;
     };
     switch (inst->GetOpcode()) {
     case IR::Opcode::GetCbufU32:
-        return cbuf_word(inst, 0);
+        return cbuf_word(inst, sizeof(u32), 0);
     case IR::Opcode::CompositeExtractU32x2: {
         const auto element = Constant(inst->Arg(1));
         const auto* source = inst->Arg(0).Resolve().TryInstRecursive();
         if (!element || !source || source->GetOpcode() != IR::Opcode::GetCbufU32x2) return false;
-        return cbuf_word(source, *element * 4);
+        return cbuf_word(source, sizeof(u64), *element * 4);
     }
     case IR::Opcode::IAdd32: return binary(Op::Add);
     case IR::Opcode::ISub32: return binary(Op::Sub);

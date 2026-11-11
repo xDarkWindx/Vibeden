@@ -19,8 +19,8 @@ namespace Shader {
 /// and reports an undefined result instead of making one up.
 enum class IndexOp : u32 {
     Immediate,   ///< value
-    Cbuf,        ///< index, offset: the constant buffer word
-    CbufDynamic, ///< index: the word at the popped byte offset
+    Cbuf,        ///< index, offset: the constant buffer word (the builder only emits an aligned offset)
+    CbufDynamic, ///< index: the word that holds the popped byte offset (aligned down, as the shader's read is)
     Add, Sub, Mul, Neg, And, Or, Xor, Not,
     Shl, Shr, Sar,
     BitFieldU, ///< base, offset, count (popped in that order from the right): unsigned extraction
@@ -81,7 +81,8 @@ template <typename ReadCbuf>
         }
         case IndexOp::CbufDynamic: {
             const u32 index = operand();
-            push(read_cbuf(index, pop()));
+            // The shader reads the aligned word: the backend divides a computed offset by the width of the element.
+            push(read_cbuf(index, pop() & ~3U));
             break;
         }
         case IndexOp::Neg: push(0U - pop()); break;

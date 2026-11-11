@@ -31,7 +31,10 @@ MUTATIONS = {
     'signed-compare-as-unsigned': ('case IndexOp::SLt: push(sa < sb); break;', 'case IndexOp::SLt: push(a < b); break;'),
     'arithmetic-shift-as-logical': ('static_cast<u32>(sa >> b));', 'a >> b);'),
     'cbuf-offset-ignored': ('push(read_cbuf(index, offset));', 'push(read_cbuf(index, 0));'),
-    'dynamic-cbuf-index-ignored': ('push(read_cbuf(index, pop()));', 'pop(); push(read_cbuf(index, 0x40));'),
+    'dynamic-cbuf-index-ignored': ('push(read_cbuf(index, pop() & ~3U));', 'pop(); push(read_cbuf(index, 0x40));'),
+    # S13.33, S13c-B1: the word the shader reads is the aligned one.
+    'dynamic-cbuf-offset-not-aligned': ('push(read_cbuf(index, pop() & ~3U));', 'push(read_cbuf(index, pop()));'),
+    'dynamic-cbuf-offset-aligned-to-8': ('push(read_cbuf(index, pop() & ~3U));', 'push(read_cbuf(index, pop() & ~7U));'),
     'leftover-value-accepted': ('if (failed || size != 1) {', 'if (failed || size == 0) {'),
     'unknown-operation-accepted': ('            failed = true; // an operation code this evaluator does not know', '            break;'),
     'missing-operand-accepted': ('            if (pc >= code.size()) {\n                failed = true;\n                return 0;\n            }', '            if (pc >= code.size()) {\n                return 0;\n            }'),

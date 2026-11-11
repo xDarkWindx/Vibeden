@@ -9030,9 +9030,6 @@ std::vector<IndexExpression> IndexExpressions() {
     list.push_back({"the second word of a 64-bit constant buffer read", [](IR::IREmitter& ir, Leaf) {
         return IR::U32{ir.CompositeExtract(ir.GetCbuf(ir.Imm32(kIndexBank), ir.Imm32(kIndexBase), 64, false), 1)};
     }, [](const IndexWords& w) -> std::optional<u32> { return w[1]; }, false});
-    list.push_back({"the second word of a 64-bit read at a computed offset", [](IR::IREmitter& ir, Leaf w) {
-        return IR::U32{ir.CompositeExtract(ir.GetCbuf(ir.Imm32(kIndexBank), ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(0U)), ir.Imm32(kIndexBase)), 64, false), 1)};
-    }, [](const IndexWords& w) -> std::optional<u32> { return w[0] & 0U ? 0U : w[1]; }, false});
     list.push_back({"a word read at a computed offset", [](IR::IREmitter& ir, Leaf w) {
         return ir.GetCbuf(ir.Imm32(kIndexBank), ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(8U)), ir.Imm32(kIndexBase)));
     }, [](const IndexWords& w) -> std::optional<u32> { return w[(w[0] & 8U) / 4U]; }, false});
@@ -9136,6 +9133,85 @@ TEST_CASE("An index program refuses what is not made of constants and constant b
     CHECK(build(chain(22)));
     CHECK(build(chain(32)));  // 32 reads + 31 adds = 63
     CHECK_FALSE(build(chain(33))); // 65
+}
+
+// S13.33, S13c-B1: the program names the word the shader's read gives, not the bytes at the offset. The backend reads the
+// aligned element (emit_spirv_context_get_set.cpp, GetCbuf), so over the bytes 00 01 ... 1f a 32-bit read at offset 6 is
+// 0x07060504, the word at 4.
+TEST_CASE("An index program reads the constant buffer word the shader reads", "[native-shader][buffer-texture-index][buffer-texture-forms]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    // The memory as the bind reads it: the four bytes at the offset it is given, whatever the offset.
+    const auto bytes_at = [](u32 bank, u32 offset) -> u32 {
+        const u32 other = bank == 1 ? 0x80U : 0U;
+        u32 word = 0;
+        for (u32 i = 0; i < 4; ++i) word |= ((offset + i + other) & 0xffU) << (8 * i);
+        return word;
+    };
+    const auto build = [](IR::Value value) -> std::optional<std::vector<u32>> {
+        std::vector<u32> code;
+        u32 nodes = 0;
+        if (!BT::BuildIndexProgram(value, code, nodes)) return std::nullopt;
+        return code;
+    };
+    const auto bank = ir.Imm32(0U);
+    // A 32-bit read at an immediate offset: aligned it is that word, unaligned it is not promoted (in the uniform
+    // expression it still is: it stays a table).
+    for (const u32 offset : {0U, 4U, 8U, 28U}) {
+        const auto code = build(ir.GetCbuf(bank, ir.Imm32(offset)));
+        REQUIRE(code);
+        CHECK(Shader::EvaluateIndexProgram(*code, bytes_at) == bytes_at(0, offset));
+    }
+    CHECK(Shader::EvaluateIndexProgram(*build(ir.GetCbuf(bank, ir.Imm32(4U))), bytes_at) == 0x07060504U);
+    for (const u32 offset : {1U, 2U, 3U, 5U, 6U, 7U, 30U}) {
+        INFO("offset " << offset);
+        const auto read = ir.GetCbuf(bank, ir.Imm32(offset));
+        u32 budget = 64;
+        CHECK(BT::UniformExpression(read, budget));
+        CHECK_FALSE(build(read));
+        CHECK_FALSE(build(ir.IAdd(ir.GetCbuf(bank, ir.Imm32(4U)), read))); // nor an expression that holds it
+    }
+    // A 32-bit read at a computed offset: the word that holds the offset, as the shader's shift gives.
+    for (u32 offset = 0; offset < 28; ++offset) {
+        INFO("computed offset " << offset);
+        const auto code = build(ir.GetCbuf(bank, ir.IAdd(ir.BitwiseAnd(ir.GetCbuf(ir.Imm32(2U), ir.Imm32(0U)), ir.Imm32(0U)), ir.Imm32(offset))));
+        REQUIRE(code);
+        CHECK(Shader::EvaluateIndexProgram(*code, bytes_at) == bytes_at(0, offset & ~3U));
+        // And the offset read from another constant buffer, as in the report (CB1 holds the offset).
+        const auto indirect = build(ir.GetCbuf(bank, ir.GetCbuf(ir.Imm32(1U), ir.Imm32(0U))));
+        REQUIRE(indirect);
+        CHECK(Shader::EvaluateIndexProgram(*indirect, [&](u32 b, u32 o) -> u32 { return b == 1 ? offset : bytes_at(0, o); }) == bytes_at(0, offset & ~3U));
+    }
+    CHECK(Shader::EvaluateIndexProgram(*build(ir.GetCbuf(bank, ir.GetCbuf(ir.Imm32(1U), ir.Imm32(0U)))),
+                                       [&](u32 b, u32 o) -> u32 { return b == 1 ? 6U : bytes_at(0, o); }) == 0x07060504U);
+    // The words of a 64-bit read: only at an immediate offset aligned to its 8 bytes, where every profile of the backend
+    // reads the same two words. At 4 the backend with descriptor aliasing reads the element at 0: not promoted.
+    const auto half = [&](IR::U32 offset, u32 element) {
+        return IR::U32{ir.CompositeExtract(ir.GetCbuf(bank, offset, 64, false), element)};
+    };
+    for (const u32 offset : {0U, 8U, 16U}) {
+        for (const u32 element : {0U, 1U}) {
+            const auto code = build(half(ir.Imm32(offset), element));
+            REQUIRE(code);
+            CHECK(Shader::EvaluateIndexProgram(*code, bytes_at) == bytes_at(0, offset + 4 * element));
+        }
+    }
+    CHECK(Shader::EvaluateIndexProgram(*build(half(ir.Imm32(8U), 1)), bytes_at) == 0x0f0e0d0cU);
+    for (const u32 offset : {4U, 12U, 2U, 6U, 9U}) {
+        INFO("64-bit read at " << offset);
+        for (const u32 element : {0U, 1U}) {
+            const auto read = half(ir.Imm32(offset), element);
+            u32 budget = 64;
+            CHECK(BT::UniformExpression(read, budget));
+            CHECK_FALSE(build(read));
+        }
+    }
+    // A 64-bit read at a computed offset is not promoted either, aligned or not.
+    const auto computed = ir.IAdd(ir.BitwiseAnd(ir.GetCbuf(ir.Imm32(2U), ir.Imm32(0U)), ir.Imm32(0U)), ir.Imm32(8U));
+    CHECK_FALSE(build(half(computed, 0)));
+    CHECK_FALSE(build(half(computed, 1)));
 }
 
 TEST_CASE("An index program that is malformed or leaves no value evaluates to nothing", "[native-shader][buffer-texture-index]") {
@@ -9326,6 +9402,24 @@ TEST_CASE("A record index with too many nodes falls to the table", "[native-shad
     REQUIRE(run.refusal.empty());
     CHECK(run.info.texture_descriptors.front().count == 100);
     CHECK(run.info.index_programs.empty());
+}
+
+TEST_CASE("A record index read at an unaligned constant buffer offset stays a table", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // S13.33, S13c-B1: the shader reads the aligned word and the program is not allowed to guess; the same read aligned
+    // is one record.
+    const auto word_at = [](u32 offset) {
+        return [offset](HandleBuilder& h) { return h.ir.BitwiseAnd(h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(offset)), h.ir.Imm32(0xffU)); };
+    };
+    auto run = RunOneRecord({word_at(138U)}, 100U * 32U);
+    REQUIRE(run.refusal.empty());
+    REQUIRE(run.info.texture_descriptors.size() == 1);
+    CHECK(run.info.texture_descriptors.front().count == 100);
+    CHECK(run.info.texture_descriptors.front().index_program == ~0U);
+    CHECK(run.info.index_programs.empty());
+    run = RunOneRecord({word_at(136U)}, 100U * 32U);
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 1);
+    CHECK(run.info.index_programs.size() == 1);
 }
 
 TEST_CASE("Joining the texture info of two vertex programs renumbers the index programs", "[native-shader][buffer-texture-forms][buffer-texture-index]") {

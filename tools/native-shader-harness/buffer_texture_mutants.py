@@ -70,6 +70,10 @@ MUTATIONS = {
     # S13c: the program of a record index built from the IR (docs/native-shader-gaps.md S13.28).
     'index-build-sub-as-add': ('case IR::Opcode::ISub32: return binary(Op::Sub);', 'case IR::Opcode::ISub32: return binary(Op::Add);'),
     'index-build-cbuf-extra-dropped': ('code.push_back(offset.U32() + extra);', 'code.push_back(offset.U32());'),
+    # S13.33, S13c-B1: a read whose word the program cannot name as the shader reads it is not promoted.
+    'index-build-unaligned-immediate-promoted': ('offset.U32() % width != 0 || !emit(Op::Cbuf)', '!emit(Op::Cbuf)'),
+    'index-build-64-bit-read-aligned-to-4': ('return cbuf_word(source, sizeof(u64), *element * 4);', 'return cbuf_word(source, sizeof(u32), *element * 4);'),
+    'index-build-64-bit-computed-offset-promoted': ('        if (width != sizeof(u32)) return false;\n', ''),
     'index-build-budget-ignored': ('if (++nodes > MAX_INDEX_PROGRAM_NODES) return false;', '++nodes;'),
     'index-build-accepts-anything': ('    default:\n        return false;\n    }\n}\n\nclass Tracker {', '    default:\n        return immediate(0);\n    }\n}\n\nclass Tracker {'),
     'index-build-computed-bank-accepted': ('        const auto index = Constant(source->Arg(0));', '        const std::optional<u32> index = Constant(source->Arg(0)).value_or(0U);'),
