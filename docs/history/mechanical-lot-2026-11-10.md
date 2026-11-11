@@ -426,9 +426,9 @@ Deixas 7.5-D14 e 7.5-D16 do parecer `gpu-contract-inventory.md` 7.5.43 (passo 2 
 Pedido do planejador em 2026-11-11, classe mecânica: uma linha nova no relatório de `EDEN_BACK_THREAD_STATS` com as seis métricas de P8, tudo sob
 `BackStats::Enabled()`, sem carimbo de tempo no caminho de acerto do cache.
 
-### P8.1 Relato: a linha `View resolution (P8)` do relatório (codador, 2026-11-11; `0603ac6..f694e91`)
+### P8.1 Relato: a linha `View resolution (P8)` do relatório (codador, 2026-11-11; `2a2a69a..e60bd62` (base do prompt `0603ac6`))
 
-Um commit de código, `f694e91`. Arquivos: `texture_cache/resolve_stats.h` (novo, no CMake do `video_core`), `texture_cache.h` (CRLF preservado),
+Um commit de código, `e60bd62`. Arquivos: `texture_cache/resolve_stats.h` (novo, no CMake do `video_core`), `texture_cache.h` (CRLF preservado),
 `texture_cache_base.h`, `back_thread_stats.h` e `.cpp`.
 
 **A linha, na ordem de P8.** Começa por `calls/s` e `views/s` (chamadas gráficas de `FillImageViews` e views pedidas, somadas uma vez por chamada).
