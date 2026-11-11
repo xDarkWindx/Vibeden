@@ -147,8 +147,20 @@ void TextureCache<P>::RunGarbageCollector() {
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             const auto copies = FullDownloadCopies(image.info);
             image.DownloadMemory(map, copies);
-            const auto download_span = ReadDownload(runtime, map, [&] { runtime.Finish(); });
+            const auto download_span = ReadDownload(runtime, map, [&] {
+                // Statistics (docs/gpu-contract-inventory.md 7.10.19): the collector waits for the GPU once per
+                // image it downloads; how often and for how long decides whether one wait per frame is worth it.
+                const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                runtime.Finish();
+                if (wait_start != 0) {
+                    BackStats::Add(BackStats::shared.collector_gpu_waits, 1);
+                    BackStats::Add(BackStats::shared.collector_gpu_wait_ticks, BackStats::Stamp() - wait_start);
+                }
+            });
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.collector_downloads, 1);
+            }
         }
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
@@ -3175,6 +3187,13 @@ bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target
                           : receives_contents ? static_cast<size_t>(ClearCover::Verdict::Count)
                                               : size_t{0};
     BackStats::Add(BackStats::shared.render_targets_created_in_clear[reason], 1);
+    if (verdict == ClearCover::Verdict::Area && target->is_depth_stencil &&
+        ClearCover::Evaluate(*target->clear, ClearCover::Area{facts.width, facts.height}, facts) ==
+            ClearCover::Verdict::Covers) {
+        // Statistics (7.10.19, step 3b): the only thing against this depth target is that it is larger than the
+        // area every bound target has; the clear itself would reach all of it.
+        BackStats::Add(BackStats::shared.render_targets_depth_larger_than_area, 1);
+    }
     if (!covers) {
         return false;
     }

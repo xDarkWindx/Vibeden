@@ -255,7 +255,10 @@ void Report() {
                  "{:.0f}/s, area, samples or a clear that may not run {:.0f}/s, a copy or alias to receive {:.0f}/s; outside a "
                  "clear {:.0f}/s; "
                  "images whose guest range is inside a target created by a clear that covers it {:.0f}/s, {:.0f} KiB/s "
-                 "(counted, not deleted)",
+                 "(counted, not deleted). "
+                 "(10) of the area reason of (9), depth targets the clear would cover but for being larger than the "
+                 "framebuffer area {:.0f}/s; the collector waited for the GPU {:.0f} times/s for {:.0f} us/s and "
+                 "downloaded {:.0f} images/s",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -285,7 +288,10 @@ void Report() {
                  per_s(Take(shared.render_targets_created_in_clear[4])),
                  per_s(Take(shared.render_targets_created_outside_clear)),
                  per_s(Take(shared.images_inside_covered_target)),
-                 kib_per_s(Take(shared.images_inside_covered_target_bytes)));
+                 kib_per_s(Take(shared.images_inside_covered_target_bytes)),
+                 per_s(Take(shared.render_targets_depth_larger_than_area)),
+                 per_s(Take(shared.collector_gpu_waits)), us_per_s(Take(shared.collector_gpu_wait_ticks)),
+                 per_s(Take(shared.collector_downloads)));
     }
 
     {

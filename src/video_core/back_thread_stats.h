@@ -329,6 +329,12 @@ struct Shared {
     std::array<std::atomic<u64>, 5> render_targets_created_in_clear{};
     std::atomic<u64> render_target_covered_bytes{}, render_targets_created_outside_clear{};
     std::atomic<u64> images_inside_covered_target{}, images_inside_covered_target_bytes{};
+    /// Of [3] above (area): depth targets the clear would cover but for being larger than the area every bound
+    /// target has (docs/gpu-contract-inventory.md 7.10.19, step 3b).
+    std::atomic<u64> render_targets_depth_larger_than_area{};
+    /// The texture cache's collector (7.10.19, step 3a): its waits for the GPU (one Finish per image it downloads
+    /// before deleting), the time inside them, and the images it downloaded.
+    std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
     /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
     /// less than 1% of the image's bytes, with the bytes of the images they marked.
