@@ -40,7 +40,8 @@ struct Fixture {
                 return values.at({span.bank, span.generation, span.first + i});
             });
         } catch (const std::logic_error& error) {
-            FAIL_CHECK(error.what());
+            INFO(error.what());
+            CHECK(false); // an assertion failure, as every other check of the case
             return 0;
         }
     }
@@ -724,7 +725,7 @@ TEST_CASE("Sample a Reset at 256 steps with a ring that has room seals once and 
     CHECK(TryResetTail(f.ledger, [&] { f.ledger.Seal(); ++sealed; }, [&] { ++drained; }) == ResetOutcome::Sealed);
     CHECK(sealed == 1);
     CHECK(drained == 0);
-    CHECK(f.ledger.Slices() == 0);
+    REQUIRE(f.ledger.Slices() == 0); // the tail went with the seal: the next steps are built on an empty one
     // 255 slices, a report and a zeroing take the 256 steps; the last one being a zeroing, the next Reset needs nothing,
     // even though there is no room for another step.
     for (size_t i = 0; i < MaxSlices - 1; ++i) f.Slice(0, 1, i, 1);
