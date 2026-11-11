@@ -249,7 +249,13 @@ void Report() {
                  "overlap not merged {:.0f}/s, other {:.0f}/s; texture memory at the last frame {} MiB used, {} MiB "
                  "expected, {} MiB critical. "
                  "(8) created at an address where an image was deleted in this interval or the last: the same shape "
-                 "{:.0f}/s, another size {:.0f}/s, another format {:.0f}/s; nowhere such {:.0f}/s",
+                 "{:.0f}/s, another size {:.0f}/s, another format {:.0f}/s; nowhere such {:.0f}/s. "
+                 "(9) render targets created: by a clear that covers them, without upload {:.0f}/s, {:.0f} KiB/s not "
+                 "uploaded; by a clear that does not cover them, for a channel or aspect {:.0f}/s, layers or levels "
+                 "{:.0f}/s, area, samples or a clear that may not run {:.0f}/s, a copy or alias to receive {:.0f}/s; outside a "
+                 "clear {:.0f}/s; "
+                 "images whose guest range is inside a target created by a clear that covers it {:.0f}/s, {:.0f} KiB/s "
+                 "(counted, not deleted)",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -270,7 +276,16 @@ void Report() {
                  shared.image_memory_expected.load(std::memory_order_relaxed) >> 20,
                  shared.image_memory_critical.load(std::memory_order_relaxed) >> 20,
                  per_s(Take(shared.images_created_from[1])), per_s(Take(shared.images_created_from[2])),
-                 per_s(Take(shared.images_created_from[3])), per_s(Take(shared.images_created_from[0])));
+                 per_s(Take(shared.images_created_from[3])), per_s(Take(shared.images_created_from[0])),
+                 per_s(Take(shared.render_targets_created_in_clear[0])),
+                 kib_per_s(Take(shared.render_target_covered_bytes)),
+                 per_s(Take(shared.render_targets_created_in_clear[1])),
+                 per_s(Take(shared.render_targets_created_in_clear[2])),
+                 per_s(Take(shared.render_targets_created_in_clear[3])),
+                 per_s(Take(shared.render_targets_created_in_clear[4])),
+                 per_s(Take(shared.render_targets_created_outside_clear)),
+                 per_s(Take(shared.images_inside_covered_target)),
+                 kib_per_s(Take(shared.images_inside_covered_target_bytes)));
     }
 
     {

@@ -34,6 +34,7 @@
 #include "video_core/compatible_formats.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
+#include "video_core/texture_cache/clear_cover.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/descriptor_table.h"
@@ -203,7 +204,11 @@ public:
 
     /// Update bound render targets and upload memory if necessary
     /// @param is_clear True when the render targets are being used for clears
-    void UpdateRenderTargets(bool is_clear);
+    /// @param clear_cover What that clear writes, as the caller is about to record it (only with is_clear). A render
+    ///                    target this call creates and that the clear covers is created without its guest bytes
+    ///                    (docs/gpu-contract-inventory.md 7.10.11, step 1): the caller MUST record the clear before
+    ///                    anything else reads the bound targets. Null: every new target is uploaded.
+    void UpdateRenderTargets(bool is_clear, const ClearCover::Clear* clear_cover = nullptr);
 
     /// Find a framebuffer with the currently bound render targets
     /// UpdateRenderTargets should be called before this
@@ -352,9 +357,18 @@ private:
     /// Create a new image view from a guest descriptor
     [[nodiscard]] ImageViewId CreateImageView(const TICEntry& config);
 
+    /// The render target an image is found or created for, and the clear about to be recorded on it, if any.
+    struct RenderTargetRequest {
+        const ClearCover::Clear* clear{};
+        bool is_depth_stencil{};
+        u32 color_index{};
+    };
+
     /// Find or create an image from the given parameters
+    /// @param target Set when the image is a render target of UpdateRenderTargets
     [[nodiscard]] ImageId FindOrInsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
-                                            RelaxedOptions options = RelaxedOptions{});
+                                            RelaxedOptions options = RelaxedOptions{},
+                                            const RenderTargetRequest* target = nullptr);
 
     /// Find an image from the given parameters
     [[nodiscard]] ImageId FindImage(const ImageInfo& info, GPUVAddr gpu_addr,
@@ -362,11 +376,22 @@ private:
 
     /// Create an image from the given parameters
     [[nodiscard]] ImageId InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
-                                      RelaxedOptions options);
+                                      RelaxedOptions options,
+                                      const RenderTargetRequest* target = nullptr);
 
     /// Create a new image and join perfectly matching existing images
     /// Remove joined images from the cache
-    [[nodiscard]] ImageId JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr);
+    [[nodiscard]] ImageId JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr,
+                                     const RenderTargetRequest* target = nullptr);
+
+    /// Whether the image JoinImages has just created is a render target that the clear about to be recorded covers
+    /// and that receives nothing from another image, so that it needs no upload. Counts the answer for the statistics.
+    [[nodiscard]] bool IsCreatedByCoveringClear(const RenderTargetRequest* target,
+                                                const ImageBase& image, bool receives_contents);
+
+    /// The area a clear without a scissor reaches on the bound render targets, from the registers; zero when it
+    /// cannot be told from them.
+    [[nodiscard]] ClearCover::Area ClearCoverArea() const;
 
     [[nodiscard]] ImageId FindDMAImage(const ImageInfo& info, GPUVAddr gpu_addr);
 
@@ -389,7 +414,8 @@ private:
     [[nodiscard]] ImageViewId FindDepthBuffer();
 
     /// Find or create a view for a render target with the given image parameters
-    [[nodiscard]] ImageViewId FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr);
+    [[nodiscard]] ImageViewId FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr,
+                                                   const RenderTargetRequest& target);
 
     /// Iterates over all the images in a region calling func
     template <typename Func>
@@ -488,6 +514,9 @@ private:
     ::Common::unordered_map<ImageId, boost::container::small_vector<ImageViewId, 16>> sparse_views;
 
     DAddr virtual_invalid_space{};
+
+    /// The clear of the UpdateRenderTargets call in progress, for the targets it resolves; null outside it.
+    const ClearCover::Clear* render_target_clear{};
 
     /// The last upload of each image (statistics only, empty with them off; docs/perf-ledger.md 4, P8).
     ResolveStats::UploadTable upload_stats;

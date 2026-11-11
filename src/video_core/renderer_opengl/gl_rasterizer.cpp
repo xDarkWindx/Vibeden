@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <limits>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -63,6 +64,47 @@ std::optional<VideoCore::QueryType> MaxwellToVideoCoreQuery(VideoCommon::QueryTy
     default:
         return std::nullopt;
     }
+}
+
+/// What the clear Clear() is about to issue writes, from the registers and the state Clear() itself sets, for the
+/// texture cache to tell whether a render target it creates for this clear needs its guest bytes
+/// (docs/gpu-contract-inventory.md 7.10.11, step 1). Whatever could make the clear smaller and is not modeled here
+/// gives an empty rectangle: "cannot tell". So does a host conditional rendering in effect, under which a clear is
+/// executed only if the condition holds.
+VideoCommon::ClearCover::Clear MakeClearCover(const Maxwell& regs, bool host_conditional) {
+    VideoCommon::ClearCover::Clear cover{};
+    // glClearBuffer(GL_COLOR, RT) writes draw buffer RT, which the framebuffer maps to the attachment
+    // rt_control.Map(RT): only the identity is the target the cache calls RT.
+    const u32 color_index = regs.clear_surface.RT;
+    cover.color_all_channels = regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B &&
+                               regs.clear_surface.A && color_index < Maxwell::NumRenderTargets &&
+                               regs.rt_control.Map(color_index) == color_index;
+    cover.color_index = color_index;
+    cover.depth = regs.clear_surface.Z != 0;
+    cover.stencil = regs.clear_surface.S != 0;
+    // The stencil clear goes through the front write mask SyncStencilTestState sets from this register.
+    cover.stencil_mask = regs.stencil_front_mask;
+    // Clear() ignores its layer count: only a one-layer target is judged, and only from layer zero.
+    cover.base_layer = regs.clear_surface.layer;
+    cover.layer_count = 1;
+    // GL_RASTERIZER_DISCARD (SyncRasterizeEnable) makes the driver ignore the clear altogether.
+    if (regs.clear_control.use_viewport_clip0 || regs.rasterize_enable == 0 || host_conditional) {
+        return cover;
+    }
+    const auto& scissor = regs.scissor_test[0];
+    if (!regs.clear_control.use_scissor || !scissor.enable) {
+        cover.x1 = (std::numeric_limits<s32>::max)();
+        cover.y1 = (std::numeric_limits<s32>::max)();
+        return cover;
+    }
+    // SyncScissorTest gives the driver this rectangle (scaled with the targets, origin kept at zero).
+    if (scissor.max_x > scissor.min_x && scissor.max_y > scissor.min_y) {
+        cover.x0 = scissor.min_x;
+        cover.y0 = scissor.min_y;
+        cover.x1 = scissor.max_x;
+        cover.y1 = scissor.max_y;
+    }
+    return cover;
 }
 } // Anonymous namespace
 
@@ -197,7 +239,11 @@ void RasterizerOpenGL::Clear(u32 layer_count) {
     SyncStencilTestState();
 
     std::scoped_lock lock{texture_cache.mutex};
-    texture_cache.UpdateRenderTargets(true);
+    // A target the cache creates here and that this clear covers gets no upload
+    // (docs/gpu-contract-inventory.md 7.10.11, step 1): there is no return between this call and the clears below.
+    const VideoCommon::ClearCover::Clear clear_cover =
+        MakeClearCover(regs, maxwell3d->HostConditionalRendering());
+    texture_cache.UpdateRenderTargets(true, &clear_cover);
     state_tracker.BindFramebuffer(texture_cache.GetFramebuffer()->Handle());
     SyncViewport();
     if (regs.clear_control.use_scissor) {

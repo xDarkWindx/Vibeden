@@ -499,7 +499,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
 }
 
 template <class P>
-void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+void TextureCache<P>::UpdateRenderTargets(bool is_clear, const ClearCover::Clear* clear_cover) {
     using namespace VideoCommon::Dirty;
     auto& flags = maxwell3d->dirty.flags;
     if (!flags[Dirty::RenderTargets]) {
@@ -513,7 +513,10 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
     }
 
     const VideoCommon::RenderTargets previous_render_targets = render_targets;
+    // The targets are found or created inside RescaleRenderTargets: only there the clear is known to the creation.
+    render_target_clear = is_clear ? clear_cover : nullptr;
     const bool rescaled = RescaleRenderTargets();
+    render_target_clear = nullptr;
     if (is_rescaling != rescaled) {
         flags[Dirty::RescaleViewports] = true;
         flags[Dirty::RescaleScissors] = true;
@@ -1350,11 +1353,12 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
 
 template <class P>
 ImageId TextureCache<P>::FindOrInsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
-                                           RelaxedOptions options) {
+                                           RelaxedOptions options,
+                                           const RenderTargetRequest* target) {
     if (const ImageId image_id = FindImage(info, gpu_addr, options); image_id) {
         return image_id;
     }
-    return InsertImage(info, gpu_addr, options);
+    return InsertImage(info, gpu_addr, options, target);
 }
 
 template <class P>
@@ -1693,7 +1697,7 @@ std::optional<DAddr> TextureCache<P>::ImageCpuAddress(GPUVAddr gpu_addr, size_t 
 
 template <class P>
 ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
-                                     RelaxedOptions options) {
+                                     RelaxedOptions options, const RenderTargetRequest* target) {
     // Statistics (P8): the creation of an image and the resolution of its overlaps.
     const ResolveStats::Scope scope{ResolveStats::CreateImage};
     if (BackStats::Enabled()) {
@@ -1709,7 +1713,7 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     ASSERT_MSG(cpu_addr, "Tried to insert an image to an invalid gpu_addr={:#x}", gpu_addr);
     ImageInfo storage_info = info;
     storage_info.native_tiling = gpu_memory->UsesNativeTiling();
-    const ImageId image_id = JoinImages(storage_info, gpu_addr, *cpu_addr);
+    const ImageId image_id = JoinImages(storage_info, gpu_addr, *cpu_addr, target);
     const Image& image = slot_images[image_id];
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 8): whether an image was deleted lately at the address of this one (the overlaps this
@@ -1728,7 +1732,8 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
 }
 
 template <class P>
-ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr) {
+ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DAddr cpu_addr,
+                                    const RenderTargetRequest* target) {
     ImageInfo new_info = info;
     const size_t size_bytes = CalculateGuestSizeInBytes(new_info);
     const bool broken_views = runtime.HasBrokenTextureViewFormats();
@@ -1854,7 +1859,21 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     }
 
     // TODO: Only upload what we need
-    RefreshContents(new_image, new_image_id);
+    const bool receives_contents = !join_copies_to_do.empty() || !join_left_aliased_ids.empty() ||
+                                   !join_right_aliased_ids.empty();
+    if (IsCreatedByCoveringClear(target, new_image, receives_contents)) {
+        // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
+        // from (docs/gpu-contract-inventory.md 7.10.11, step 1): the guest bytes would all be overwritten before
+        // anything reads the image, so they are not uploaded. The image leaves here as it does after an upload:
+        // not modified by the CPU, tracked, and initialized on the host (the call the MSAA branch of RefreshContents
+        // makes), so that the rescale that may come before the clear is recorded copies from a valid, if undefined,
+        // image. The decision is of this instant only; nothing is kept on the image.
+        new_image.flags &= ~ImageFlagBits::CpuModified;
+        TrackImage(new_image, new_image_id);
+        runtime.TransitionImageLayout(new_image);
+    } else {
+        RefreshContents(new_image, new_image_id);
+    }
 
     if (can_rescale) {
         ScaleUp(new_image);
@@ -2113,7 +2132,8 @@ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
         return ImageViewId{};
     }
     const ImageInfo info(regs.rt[index], regs.anti_alias_samples_mode);
-    return FindRenderTargetView(info, gpu_addr);
+    return FindRenderTargetView(info, gpu_addr,
+                                RenderTargetRequest{render_target_clear, false, static_cast<u32>(index)});
 }
 
 template <class P>
@@ -2127,16 +2147,17 @@ ImageViewId TextureCache<P>::FindDepthBuffer() {
         return ImageViewId{};
     }
     const ImageInfo info(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode);
-    return FindRenderTargetView(info, gpu_addr);
+    return FindRenderTargetView(info, gpu_addr, RenderTargetRequest{render_target_clear, true, 0});
 }
 
 template <class P>
-ImageViewId TextureCache<P>::FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr) {
+ImageViewId TextureCache<P>::FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr,
+                                                  const RenderTargetRequest& target) {
     ImageId image_id{};
     bool delete_state = has_deleted_images;
     do {
         has_deleted_images = false;
-        image_id = FindOrInsertImage(info, gpu_addr);
+        image_id = FindOrInsertImage(info, gpu_addr, RelaxedOptions{}, &target);
         delete_state |= has_deleted_images;
     } while (has_deleted_images);
     has_deleted_images = delete_state;
@@ -3072,6 +3093,110 @@ std::pair<FramebufferId, ImageViewId> TextureCache<P>::RenderTargetFromImage(
         .is_rescaled = is_rescaled,
     });
     return {framebuffer_id, view_id};
+}
+
+template <class P>
+ClearCover::Area TextureCache<P>::ClearCoverArea() const {
+    // What UpdateRenderTargets is about to bind: the clip it gives the framebuffer as its size, and every target the
+    // registers enable (FindColorBuffer and FindDepthBuffer decide the same way). A backend clears no further than
+    // the smallest of them.
+    const auto& regs = maxwell3d->regs;
+    u32 width = regs.surface_clip.width;
+    u32 height = regs.surface_clip.height;
+    const auto bound = [&width, &height](const ImageInfo& info) {
+        if (info.type == ImageType::Linear) {
+            // An existing pitch-linear image is matched with its size rounded (FindImage, IsPitchLinearSameSize):
+            // the bound image may be smaller than the registers say.
+            return false;
+        }
+        width = (std::min)(width, info.size.width);
+        height = (std::min)(height, info.size.height);
+        return true;
+    };
+    for (size_t index = 0; index < NUM_RT && index < regs.rt_control.count; ++index) {
+        const auto& rt = regs.rt[index];
+        if (rt.Address() == 0 || rt.format == Tegra::RenderTargetFormat::NONE) {
+            continue;
+        }
+        if (!bound(ImageInfo(rt, regs.anti_alias_samples_mode))) {
+            return {};
+        }
+    }
+    if (regs.zeta_enable && regs.zeta.Address() != 0 &&
+        !bound(ImageInfo(regs.zeta, regs.zeta_size, regs.anti_alias_samples_mode))) {
+        return {};
+    }
+    // With the targets rescaled the backend clears a scaled area; one that rounds to nothing is no clear at all.
+    const auto& resolution = Settings::values.resolution_info;
+    if (((u64{width} * resolution.up_scale) >> resolution.down_shift) == 0 ||
+        ((u64{height} * resolution.up_scale) >> resolution.down_shift) == 0) {
+        return {};
+    }
+    return {width, height};
+}
+
+template <class P>
+bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target,
+                                               const ImageBase& image, bool receives_contents) {
+    if (!target) {
+        return false;
+    }
+    const bool stats = BackStats::Enabled();
+    if (!target->clear) {
+        if (stats) {
+            BackStats::Add(BackStats::shared.render_targets_created_outside_clear, 1);
+        }
+        return false;
+    }
+    const ImageInfo& info = image.info;
+    const auto type = VideoCore::Surface::GetFormatType(info.format);
+    const ClearCover::Target facts{
+        .is_depth_stencil = target->is_depth_stencil,
+        .color_index = target->color_index,
+        .has_depth = type == VideoCore::Surface::SurfaceType::Depth ||
+                     type == VideoCore::Surface::SurfaceType::DepthStencil,
+        .has_stencil = type == VideoCore::Surface::SurfaceType::Stencil ||
+                       type == VideoCore::Surface::SurfaceType::DepthStencil,
+        .width = info.size.width,
+        .height = info.size.height,
+        .depth = info.size.depth,
+        .levels = static_cast<u32>(info.resources.levels),
+        .layers = static_cast<u32>(info.resources.layers),
+        .samples = info.num_samples,
+    };
+    const ClearCover::Verdict verdict = ClearCover::Evaluate(*target->clear, ClearCoverArea(), facts);
+    const bool covers = verdict == ClearCover::Verdict::Covers && !receives_contents;
+    if (!stats) {
+        return covers;
+    }
+    // Statistics (P8, metric 9). The reason is the first one that holds: what the clear leaves out, then what the
+    // image receives from another one.
+    const size_t reason = verdict != ClearCover::Verdict::Covers ? static_cast<size_t>(verdict)
+                          : receives_contents ? static_cast<size_t>(ClearCover::Verdict::Count)
+                                              : size_t{0};
+    BackStats::Add(BackStats::shared.render_targets_created_in_clear[reason], 1);
+    if (!covers) {
+        return false;
+    }
+    BackStats::Add(BackStats::shared.render_target_covered_bytes, image.guest_size_bytes);
+    // What step 2 of the design would reach (7.10.11): the registered images whose guest range lies whole inside the
+    // new one's. Counted only; nothing is deleted. The new image is not registered yet, so it is not among them.
+    u64 contained = 0;
+    u64 contained_bytes = 0;
+    ForEachImageInRegion(image.cpu_addr, image.guest_size_bytes, [&](ImageId, ImageBase& other) {
+        if (True(other.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
+                                ImageFlagBits::AsynchronousDecode))) {
+            return;
+        }
+        if (ClearCover::RangeInside(other.cpu_addr, other.cpu_addr_end, image.cpu_addr,
+                                    image.cpu_addr_end)) {
+            ++contained;
+            contained_bytes += other.guest_size_bytes;
+        }
+    });
+    BackStats::Add(BackStats::shared.images_inside_covered_target, contained);
+    BackStats::Add(BackStats::shared.images_inside_covered_target_bytes, contained_bytes);
+    return true;
 }
 
 template <class P>

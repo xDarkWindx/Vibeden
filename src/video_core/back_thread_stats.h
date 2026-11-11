@@ -321,6 +321,14 @@ struct Shared {
     /// its garbage collector (P8, metrics 7 and 8).
     std::array<std::atomic<u64>, 7> images_deleted_by{};
     std::array<std::atomic<u64>, 4> images_created_from{};
+    /// Render targets created (docs/gpu-contract-inventory.md 7.10.11, step 1; P8, metric 9). Inside a clear, by
+    /// what the cache decided: [0] the clear covers the image and it was created without an upload (and its guest
+    /// bytes), [1..3] it does not, by ClearCover::Verdict, [4] it does but the image receives a copy or has an alias.
+    /// Outside a clear. And the registered images whose guest range lay whole inside a target of [0], with their
+    /// guest bytes: what step 2 would delete (step 1 only counts them).
+    std::array<std::atomic<u64>, 5> render_targets_created_in_clear{};
+    std::atomic<u64> render_target_covered_bytes{}, render_targets_created_outside_clear{};
+    std::atomic<u64> images_inside_covered_target{}, images_inside_covered_target_bytes{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
     /// Guest writes that marked an image as modified by the CPU (TextureCache::WriteMemory), and those that cover
     /// less than 1% of the image's bytes, with the bytes of the images they marked.

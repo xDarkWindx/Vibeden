@@ -169,6 +169,45 @@ VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u3
     return scissor;
 }
 
+/// What the clear Clear() is about to record writes, from the registers Clear() itself reads, for the texture cache
+/// to tell whether a render target it creates for this clear needs its guest bytes
+/// (docs/gpu-contract-inventory.md 7.10.11, step 1). Any register Clear() does not honor that could make the clear
+/// smaller gives an empty rectangle: "cannot tell". So does a host conditional rendering in effect: the clear is
+/// recorded, but vkCmdClearAttachments under VK_EXT_conditional_rendering is executed only if the condition holds.
+VideoCommon::ClearCover::Clear MakeClearCover(const Maxwell& regs, u32 layer_count,
+                                              bool host_conditional) {
+    VideoCommon::ClearCover::Clear cover{};
+    cover.color_all_channels = regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B &&
+                               regs.clear_surface.A;
+    cover.color_index = regs.clear_surface.RT;
+    cover.depth = regs.clear_surface.Z != 0;
+    cover.stencil = regs.clear_surface.S != 0;
+    cover.stencil_mask = regs.stencil_front_mask;
+    cover.base_layer = regs.clear_surface.layer;
+    cover.layer_count = layer_count;
+    if (regs.clear_control.use_viewport_clip0 || host_conditional) {
+        return cover;
+    }
+    constexpr u32 unbounded = static_cast<u32>((std::numeric_limits<s32>::max)());
+    if (!regs.clear_control.use_scissor) {
+        cover.x1 = unbounded;
+        cover.y1 = unbounded;
+        return cover;
+    }
+    // The scissor as Clear() computes it, unscaled. The scaled one of a rescaled framebuffer contains what this one
+    // contains: its origin stays at zero and its extent is never below the scaled size of the image.
+    const VkRect2D scissor = GetScissorState(regs, 0);
+    if (scissor.extent.width > unbounded || scissor.extent.height > unbounded) {
+        // An inverted rectangle wrapped around.
+        return cover;
+    }
+    cover.x0 = scissor.offset.x;
+    cover.y0 = scissor.offset.y;
+    cover.x1 = s64{scissor.offset.x} + scissor.extent.width;
+    cover.y1 = s64{scissor.offset.y} + scissor.extent.height;
+    return cover;
+}
+
 DrawParams MakeDrawParams(const Tegra::Engines::Maxwell3D::DrawManager::State& draw_state, u32 num_instances, bool is_indexed) {
     DrawParams params{
         .base_instance = draw_state.base_instance,
@@ -733,7 +772,13 @@ void RasterizerVulkan::Clear(u32 layer_count) {
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock lock{texture_cache.mutex};
-    texture_cache.UpdateRenderTargets(true);
+    // A target the cache creates here and that this clear covers gets no upload (7.10.11, step 1). Every path below
+    // then has to record the clear: the returns after this point are for a clear that writes nothing to such a
+    // target (no depth or stencil asked, no such aspect) or whose rectangle misses the render area, and
+    // MakeClearCover says "does not cover" for all of them.
+    const VideoCommon::ClearCover::Clear clear_cover =
+        MakeClearCover(regs, layer_count, maxwell3d->HostConditionalRendering());
+    texture_cache.UpdateRenderTargets(true, &clear_cover);
     const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
     const VkExtent2D render_area = framebuffer->RenderArea();
 
