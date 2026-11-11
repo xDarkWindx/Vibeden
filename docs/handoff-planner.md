@@ -1,14 +1,15 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (passo 1 de 7.11 entregue, com o revisor) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (rodada do passo 1 de 7.11 e correção de B4) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: 7.10, passos 1 e 2 aprovados e no código. O que trava o Ocarina ao girar é o ASTC (7.11): decodificado na CPU com a
   recompressão ligada, RGBA8 e memória acima do crítico sem ela (`gpu-contract-inventory.md` 7.10.24). O passo 1 de 7.11 está
-  `entregue` (`4b08e36..82db15b`, relato 7.11.13) e com o revisor; a rodada do Windows de 7.11.12 está em 3.
-- Próximo passo: parecer do diff do passo 1 (`docs/inbox/reviewer.md`); o build do Windows pode ir antes, em paralelo;
-  enquanto isso, desenho curto do `bench` · quem: revisor, usuário e planejador.
+  no código e mediu bem no Ocarina (7.11.15); o diff está `bloqueado` por 7.11-B4 (staging de entrada), com a correção
+  na caixa do codador.
+- Próximo passo: correção de B4 (`docs/inbox/coder.md`), depois o delta ao revisor; o que falta do Windows está em 3;
+  enquanto isso, desenho curto do `bench` · quem: codador, usuário e planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -30,7 +31,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **7.11, passo 1** (`4b08e36..82db15b`) | build MSVC (`vk_*`, gabarito do cache, `shared_translation.cpp`); linha `ASTC path` no início da partida; Ocarina girando a câmera em `Conservative`, `accelerate_astc=Gpu`, `astc_recompression=Bc3`, `EDEN_BACK_THREAD_STATS=1`: na linha `Upload path`, transcodificações na GPU > 0, conversões na CPU 0, falhas de alocação 0; pior chamada e caminho de envio contra 873 ms e 598 ms/s (7.10.24); memória contra 6,2–6,9 GiB do braço `Uncompressed`; picos de temporários em voo e livres; imagem (alfa, vegetação, interface). FE com `Bc3`: FPS e memória contra 8,3 GiB. Uma partida com `Bc1` abrindo com imagem certa. Perfil de CPU convertido: threads `ImageTranscode` ausentes | `gpu-contract-inventory.md` 7.11.12, 7.11.13 |
+| **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passos 1 e 2 no FE** | FE feito sem alarme (19,0 FPS em `041a316`, −2% contra a manhã, sem par no mesmo dia). Falta: par com a âncora `c95aa82` no mesmo dia, antes do `main` | `history/validation-log.md`, linha de `041a316` |
@@ -62,8 +63,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: nada agora (`docs/inbox/coder.md`).
-- Para o revisor: `docs/inbox/reviewer.md` (diff do passo 1 de 7.11, `4b08e36..82db15b`) · espera: parecer.
+- Para o codador: `docs/inbox/coder.md` (7.11-B4, decisão em 7.11.15) · espera: entrega no modelo 4.2.
+- Para o revisor: nada agora; o próximo é o delta de 7.11-B4.
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -87,6 +88,7 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| 7.11-D7: falta de memória ao criar as views do temporário do ASTC lança exceção em vez de cair na CPU | baixa: sem ocorrência; volta se aparecer numa placa de 8 GB | `gpu-contract-inventory.md` 7.11.14, 7.11.15 |
 | 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
 | 7.5-D2 / O7: no Ocarina um pacote de segmentos por draw leva até 44% da thread de trás; ~7 FPS ao andar | **alta** (meta 2); contrato; leitura do caminho antes do rascunho | `gpu-contract-inventory.md` 7.5.26; `ocarina-plan.md` O0.21 |
 | 7.9, segundo passo da prova: `BitFieldUExtract` (metades de 16 bits), `Phi`, `SelectU32`; motivo dominante dos descritores sem prova no FE e no Ocarina | média; só com custo medido nos 480 bindings/s que ficam na janela | `gpu-contract-inventory.md` 7.9.34 |

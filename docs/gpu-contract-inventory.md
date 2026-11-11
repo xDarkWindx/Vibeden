@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado`, parecer 7.11.14: 7.11-B4 aberto (staging de entrada pode ficar livre antes do decoder); B1/B2/B3 fechados. Harness e mutações da entrega em 7.11.13; rodada Windows em 7.11.12. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
+| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado`, parecer 7.11.14: 7.11-B4 aberto (staging de entrada pode ficar livre antes do decoder), correção pedida em 7.11.15; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -7019,6 +7019,75 @@ a imagem BC, o pool ou o scheduler de produção. Objetos, clang e `msvc-check` 
 **Não rodou:** harness, mutações, sanitizers e objetos já relatados; sem MSVC, Qt, link, jogo ou A/B. Build,
 qualidade, memória e ganho permanecem na rodada Windows de 7.11.12. Nenhum código de produção/teste foi commitado
 pelo revisor. **Fora do diff:** B4 e a limitação de D6 vieram da leitura dos consumidores, com a classificação acima.
+
+#### 7.11.15 Rodada do passo 1 no Windows e decisão sobre 7.11-B4, D6 e D7 (planejador, 2026-11-11; build `c572460`; zip `vibeden-logs-20261111-181243`)
+
+Build `c572460` (`dev` com o passo 1 inteiro, `82db15b`, e o parecer 7.11.14), `Release`, perfil `base`,
+`EDEN_BACK_THREAD_STATS=1`, `Conservative`, `accelerate_astc=Gpu`. Partidas em `docs/logs/2026-11-11-711-passo1-c572460/`.
+Ocarina, mesmo roteiro nos dois braços (usuário): carga do save, ~15 s parado e ~15 s andando na cabana. Braços:
+`180404` com `Bc3` e `175552` com `Uncompressed`. A carga começa a 41,7 s e a 56,5 s, respectivamente: as fases abaixo
+estão alinhadas por essa diferença de ~15 s. A terceira partida, `180238`, é o FE e rodou **`Uncompressed`**: a
+configuração por jogo do FE (`-C Renderer.astc_recompression: Uncompressed`) se sobrepõe ao `Bc3` global. Não serve
+como braço `Bc3`. O perfil de CPU `181030` vem de uma **terceira partida** do Ocarina com `Bc3`, gravada só andando na sala (14,7 s, PDB casado; o log dela não veio no zip). Chegou em JSON.
+
+| Ocarina | `Bc3` (`180404`) | `Uncompressed` (`175552`) |
+| --- | --- | --- |
+| Linha `ASTC path` | GPU decode and GPU transcode to BC3 | GPU decode to RGBA8, no recompression |
+| Transcodificações na GPU / conversões na CPU / falhas de alocação | até 74/s na carga, 5 a 24/s andando / **0** / **0** | — |
+| Pior envio por relatório, andando | 6,0 a 13,6 ms | 6,7 a 14,6 ms |
+| Memória de textura, parado | 4.283 MiB | 6.252 MiB |
+| Memória de textura, andando (crítico: 6.348) | **5.188 a 5.662 MiB** | **6.512 a 7.114 MiB** |
+| Deleções acima do crítico, andando | 0 a 55/s | 71 a 245/s |
+| Alocador, heaps locais (reservado), andando | 4,5 a 5,4 GiB | 5,9 a 6,7 GiB |
+| Pico de temporários em voo / livres | 1.830 MiB na carga (41,7 s); 26 a 240 MiB andando / até 256 MiB | — |
+| Quadros, parado (CSV, 13 s) | **47,2 FPS**, mediana 20,9 ms, p95 25,5, máx. 33 ms, 0 acima de 50 ms | 45,6 FPS, mediana 21,3 ms, p95 25,7, máx. 86 ms, 5 acima de 50 ms |
+| Quadros, andando (CSV, 11 s do início) | **21,9 FPS**, mediana 45,4 ms, p95 59,8, máx. 92 ms, 0 acima de 100 ms | 20,8 FPS, mediana 46,7 ms, p95 66,2, máx. 198 ms, 3 acima de 100 ms |
+| Trás por draw, parado | 25,1 µs | 25,3 µs |
+
+- **Medido (uma partida por braço):** a rota faz o que o desenho pede. O ASTC é transcodificado na GPU, nenhum envio
+  da rota cai na CPU e não há falha de alocação. A pior chamada de envio andando fica em 6 a 14 ms nos dois braços. No
+  braço `Bc3` de 7.10.24, com CPU, ela chegava a **873 ms**. Com textura pequena e envio barato juntos, a memória de
+  textura fica **abaixo do crítico** e as deleções no modo agressivo caem de até 245/s para até 55/s. O destino de
+  7.10.24 foi alcançado na máquina do usuário.
+- **Perfil (`181030`):** nenhuma thread `ImageTranscode`. A thread de trás fica com 13,8% do processo, 82% de um
+  núcleo. O que resta de swizzle nela (`SwizzleImpl`, 8,6% da trás) é o unswizzle na CPU dos formatos que não são ASTC.
+  O processo usa 6,0 núcleos em média, e o código do jogo (JIT) soma 48% das amostras.
+- **Quadros por fase:** as fases foram separadas no CSV de quadros pelo critério do usuário: em torno de 43 a 49 FPS é
+  parado; abaixo de ~25 é andando. Parado: segundos 36–49 do CSV (`Uncompressed`) e 34–47 (`Bc3`). Andando: os 11
+  primeiros segundos, 51–62 e 49–60. Os relatórios de 4 s do log não servem para isso: o `perf_report` acusa janela não
+  estacionária, porque cada relatório pega pedaços das duas fases. Os draws por quadro do log, nas janelas mal
+  alinhadas, também não batem (946 contra 790). **Triagem, uma partida por braço:** o `Bc3` não regride em nenhuma
+  fase. Parado ganha ~3,5% (47,2 contra 45,6 FPS). Andando ganha ~5% e corta a cauda: pior quadro 92 contra 198 ms, p95
+  59,8 contra 66,2 ms. A carga tem travadas de ~1,1 a 1,2 s nos dois braços (máx. 1.196 e 1.073 ms): não é da rota.
+- **Ponto de atenção, não derrubada:** 1,8 GiB de temporários RGBA8 em voo durante a carga (74 transcodificações no
+  intervalo). A memória de textura ficou em 4,6 GiB e o alocador em 2,3 → 4,6 GiB: nada passou do crítico na placa de
+  16 GB. A condição de derrubada de 7.11.12 (pico em voo que leve a memória acima do crítico) não ocorreu. Numa placa
+  de 8 GB pode ocorrer: o teto em voo continua fora, como decidido, e volta com desenho se uma medida o pedir.
+- **Mais um caso da sugestão por comportamento (`AGENTS.md` 4):** a configuração por jogo anulou em silêncio a escolha
+  global de quem mediu. O resumo do `vibeden.ps1` já mostra `(per game)` em outras opções. Fica para a auditoria das
+  opções do menu (`handoff-planner.md` 6).
+- **Falta do Windows:** imagem (alfa, vegetação, interface: o usuário não relatou); FE com `Bc3` de fato (tirar o
+  `Uncompressed` da configuração por jogo); uma partida com `Bc1`; e, depois da correção de B4, uma partida do
+  Ocarina `Bc3` para confirmar que nada mudou.
+
+**Decisão sobre o parecer 7.11.14.**
+- **7.11-B4 aceito.** Conferido no pool: `TryGetReservedBuffer` carimba `CurrentTick()` ao entregar o buffer
+  (`vk_staging_buffer_pool.cpp`, neste commit linhas 238–259). O fluxo, porém, só carimba a área de uma alocação no
+  pedido seguinte (`GetStreamBuffer`, `sync_ticks`), depois do uso. Por isso o risco é dos buffers que saem de
+  `GetStagingBuffer`: acima de `region_size`, e também os pequenos quando o fluxo está ocupado e cai nesse caminho.
+  Isso vale para qualquer envio de `RefreshContents` e não só para a rota nova. A rota nova o expõe e depende dele.
+  **Correção pedida:** em `RefreshContents`, o staging de entrada é pedido com `deferred = true` e devolvido com
+  `FreeDeferredStagingBuffer` logo depois de gravado o seu último uso: o envio, o consumo da reserva e a barreira.
+  A devolução vale em todo caminho de saída, inclusive exceção (guarda RAII). Fica para todos os envios do ponto, não
+  só a rota. Motivo: o defeito é o mesmo, e um envio acima de 16 MiB sem a rota tem o mesmo risco. **Custo:** os
+  envios pequenos deixam o fluxo pelo cache de staging por tamanho. Medida: linha `Upload path`, trás por draw e
+  memória de staging no Ocarina e no FE, contra `c572460`. Se custar acima do ruído, o pedido volta estreitado, com
+  desenho para o fluxo. O teste segue o "fecha quando" de 7.11.14; a forma é do codador.
+- **7.11-D6 sem mudança:** o `Flush` de `TranscodeAstcToBc` continua e é a dependência que cobre os shaders. Quem tirar
+  esse `Flush` precisa da barreira local que o parecer descreve.
+- **7.11-D7 adiado, com motivo:** a falha de memória ao criar as views do temporário lança exceção e não passa em
+  silêncio. Não houve ocorrência (0 falhas de alocação nesta rodada) e um teste que derrube a mutação exigiria uma
+  costura no `Device` só para isso. Fica aberto em `handoff-planner.md` 6. Volta se aparecer numa placa de 8 GB.
 
 ## 8. O que não foi aberto
 
