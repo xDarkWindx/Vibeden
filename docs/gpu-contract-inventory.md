@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `aprovado`; desenho sem bloqueantes, B3 fechado em 7.11.10, B1/B2 já fechados. Falta fechamento do planejador e implementação/validação do passo 1. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.10 |
+| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `desenho fechado` (7.11.12), sem [B] aberto (7.11.10); pedido na caixa do codador. Otimizações da área decididas e fiação conferida em 7.11.11. Caso AMD preexistente 7.11-D5 e o envio por camada de arrays grandes ficam como itens à parte | 7.11.12 (o codador lê), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6692,6 +6692,159 @@ execução do passe GPU. **Rodou:** leitura do delta, shader fixado, decoder e r
 **Não rodou:** sondas/mutações já relatadas, shader GPU, harness integrado, build, jogo ou A/B (desenho sem
 implementação). **Fora do delta:** nada. O planejador pode fechar o desenho; a execução do harness real e a revisão
 do diff continuam devidas na entrega do codador.
+
+#### 7.11.11 Aproveitar a obra e conferência da fiação antes do fechamento (planejador, 2026-11-11; sobre `62c081c`)
+
+**Otimizações documentadas da mesma área, decididas (`AGENTS.md` 4, "aproveitar a obra").** Grau: os três diffs dos
+forks abaixo foram lidos pelo planejador nesta sessão (antes eram relato de subagente, `perf-ledger.md` 6.1); as ideias
+6 e 7 continuam relato.
+
+| Item | Decisão | Motivo e medida que decide |
+| --- | --- | --- |
+| zortos `6d4c595`: reaproveitar as imagens de decodificação (livres até 256 MiB, 60 quadros) | **entra junto, em commit próprio** (passo 1e de 7.11.12) | é o conjunto de temporários que 7.11-D3 já incorporou e que a tag `4f5c5314` já traz (`TranscodeAstcToBcn`, `free_transcodes`): não muda o que o revisor viu. Lá: criar a imagem custava 263 µs; pico de VRAM 6,99 → 6,45 GB. Aqui decide o par de contadores de temporários (em uso e livres) e `allocator reserved` contra `allocated` |
+| Eglantine `e4a2b2e`: redecodificar só as camadas escritas de arrays ASTC de 64 MiB ou mais | **fica, item próprio** (contrato; `handoff-planner.md` 6) | o diff muda o rastreio de escrita: `WriteMemory` marca camadas, a imagem continua rastreada com `CpuModified` parcial, e `RefreshContents` lê só as camadas. É coerência do cache, não envio; pede desenho. O ganho medido lá é do Mario Kart World (arrays de 1,45 GB). Decide: na linha `Upload path (P8, metric 13)`, um array ASTC de 64 MiB ou mais entre os três envios mais caros, reenviado, no Ocarina ou no FE. O passo 1 não fecha a porta: `AssembleInto` recebe o destino de fora e o codificador trabalha por nível |
+| Eglantine `e4a2b2e`, parte solta: soltar no quadro seguinte os buffers de envio que cresceram além de 64 MiB | fica | memória do processo, não de vídeo; só com medida de que os buffers ficam grandes aqui |
+| zortos `d590d51` (a): varredura de opacidade sem copiar a faixa | não se aplica | depende da varredura de opacidade, que é o item (2) de 7.11.1, fora do passo 1 |
+| zortos `d590d51` (b): `astc_decoder.comp` calcula a escala dos pesos e o hash de partição uma vez por bloco; saída idêntica bit a bit, segundo a mensagem | **fica, candidato logo depois do passo 1**, em commit próprio | muda o shader também do caminho `Uncompressed`, sem número de ganho na origem. Entra se a rodada do passo 1 mostrar o envio pesando na GPU (quadro longo em rajada de texturas com a CPU livre). A verificação sai barata: o harness de 7.11.12 já roda o decodificador real, e comparar o antigo com o novo bit a bit é um caso a mais |
+| `fefw-recomp` 6: ASTC para BC7 com cache em disco por hash | fica | muda o formato final, que é a identidade da imagem, e cria um subsistema (cache em disco). Decide: com o passo 1 medido, o custo de recriar textura que o coletor apagou ainda aparecer (transcodificações na GPU por segundo altas com a cena parada) |
+| `fefw-recomp` 7: `texture_detail=half` abaixo de 9 GiB | fica, item próprio | é opção do jogador (4.1, encruzilhada) e muda os níveis da imagem. Decide: pico de memória do passo 1 em `Conservative` acima do crítico |
+| zortos `db3fdb29`: swizzle em unidades de 16 B | não se aplica ao passo 1 | **correção de leitura minha:** "ligado" em `perf-ledger.md` 6.1 é o padrão no fork; aqui não foi portado. No caminho do passo 1 o unswizzle é feito na GPU pelo decodificador (o staging leva os bytes do jogo como estão), então o swizzle da CPU não está nele. Continua na fila do custo de envio (7.10.19) para os outros formatos |
+
+**Fiação conferida no nosso código (verificado por leitura, `dev` em `62c081c`).** As referências ao fork de 7.11.1
+foram conferidas na tag `fritchii-v5.8.4` (`4f5c5314`): `WillUseGpuBcnTranscode`, `TranscodeAstcToBcn`,
+`ASTCDecoderPass::AssembleInto` e `Target`, `BcEncoderPass::Encode`, `MemoryAllocator::TryCreateImage`.
+
+1. **Onde o decodificador escreve.** `ASTCDecoderPass::Assemble` (`vk_compute_pass.cpp`) usa `image.Handle()`,
+   `image.StorageImageView(nível)` e `image.ExchangeInitialization()` da imagem final. Para escrever no temporário o
+   destino tem de vir de fora (imagem, views por nível, estado inicial), como o `AssembleInto` do fork.
+2. **Onde `Assemble` termina.** Num `scheduler.Flush()` sem espera (comentário no fim da função). É o único ponto que
+   submete; a cadeia nova grava decodificação, codificação e cópia e submete uma vez, no fim.
+3. **Quem cria views de storage na imagem final.** O construtor de `Image` (`vk_texture_cache.cpp`) cria
+   `storage_image_views` em `A8B8G8R8_UNORM_PACK32` quando `WillUseAcceleratedAstcDecode` vale, e `StorageImageView` as
+   cria sob demanda. Com formato final BC a imagem não tem uso de storage (`MaxwellToVK::SurfaceFormat` só acrescenta
+   `usage_storage` no ramo `Uncompressed`): a rota nova não pode passar por nenhum dos dois.
+4. **Onde a falha de alocação pode ser decidida antes da leitura (D2).** Em `TextureCache::RefreshContents`
+   (`texture_cache.h`), antes de `runtime.UploadStagingBuffer(MapSizeBytes(image))`. **É mais cedo do que o ramo de
+   `UploadImageContents`**, porque `MapSizeBytes` (`texture_cache/util.cpp`) dimensiona o staging pela flag
+   `AcceleratedUpload`: bytes do jogo com ela, `converted_size_bytes` sem ela. Decidir depois deixaria o envio de CPU
+   com um staging do tamanho errado. `converted_size_bytes` é calculado para toda imagem (`image_base.cpp`).
+5. **O alocador não tem criação que possa falhar.** `MemoryAllocator::CreateImage`
+   (`vulkan_memory_allocator.cpp`) passa o resultado por `vk::Check`, que lança. O fork tem `TryCreateImage` com
+   alocação dedicada; aqui é função nova, só acrescentada.
+6. **Contadores (D3).** A linha `Upload path (P8, metric 13)` é montada em `back_thread_stats.cpp`, com os campos em
+   `BackStats::shared` (`back_thread_stats.h`, junto de `image_upload_unhashed_n`). O runtime do Vulkan já escreve em
+   `BackStats::shared` de dentro de `TextureCacheRuntime::TickFrame` (os campos `allocator_*`): há precedente para os
+   contadores dos temporários saírem de lá.
+7. **Conjunto reaproveitado no runtime.** `msaa_scratch_images` (`vk_texture_cache.h`, `TickFrame`) já é um conjunto
+   de imagens do runtime aposentado por `scheduler.IsFree(tick)` e por 60 quadros sem uso: mesmo dono, mesma thread,
+   mesma ordem de destruição que os temporários terão.
+8. **OpenGL.** `texture_cache.h` é gabarito comum; o runtime do OpenGL tem a sua flag `AcceleratedUpload`
+   (`gl_texture_cache.cpp`). O ponto novo de `RefreshContents` tem de ser guardado por `requires`, como o fork faz.
+
+**Volta ao revisor antes de codar? Não.** O conjunto de temporários, a aposentadoria pelo tick da cópia, o destino
+separado do decodificador e a falha decidida antes da leitura estão em 7.11.2 e 7.11.3, vistos e aprovados. Os itens
+4 e 5 acima são a fiação desses requisitos, não mecanismo, dono, thread ou escopo novo. Ficam marcados em 7.11.12 como
+pontos para a revisão do diff. O que derrubaria esta leitura: o revisor entender que a reserva do temporário entre
+`RefreshContents` e o runtime é um contrato de lifetime que ele não viu; aí o delta é só o item 5 de 7.11.12.
+
+#### 7.11.12 Passo 1, `desenho fechado`: decodificar e recomprimir ASTC na GPU (planejador, 2026-11-11; sobre `62c081c`)
+
+Desenho aprovado em 7.11.10, sem [B] aberto. **O codador lê esta seção e, para o oráculo do teste, 7.11.7 com a
+propriedade 5 de 7.11.9.** Esta seção substitui 7.11.1 e 7.11.3 no que pedem ao codador; 7.11.5 e a propriedade 5 de
+7.11.7 já estavam substituídas. Porte próprio de `Frizti/Fritchii` `4f5c5314` (commits e arquivos citam repositório e
+SHA); o reaproveitamento é o zortos `6d4c595`.
+
+**Mecanismo.**
+
+1. **Rota, fixada na criação da imagem.** Uma imagem entra na rota de transcodificação quando: formato ASTC; a placa
+   não tem ASTC nativo (`IsOptimalAstcSupported`); `accelerate_astc` é `Gpu`; `astc_recompression` é `Bc1` ou `Bc3`;
+   tipo 2D com profundidade 1 (arrays entram); e o runtime tem o passe de codificação (item 8). A decisão fica
+   guardada na imagem e **não é relida das configurações no envio**. Nenhuma distinção por driver nem por contagem de
+   blocos (7.11.3, B1). A imagem final continua como hoje: formato BC de `MaxwellToVK::SurfaceFormat`, tamanho de
+   `CalculateConvertedSizeBytes`, as mesmas views UNORM e sRGB, **sem view de storage** (o bloco do construtor e
+   `StorageImageView` continuam só do caminho `Uncompressed`).
+2. **Temporário.** Imagem 2D `R8G8B8A8_UNORM`, uso só de storage, com os níveis e as camadas da textura e uma view de
+   storage por nível, sem conversão gama. Dono: o runtime do Vulkan, na thread de trás. Alocação dedicada, por função
+   nova do alocador que devolve vazio com `VK_ERROR_OUT_OF_DEVICE_MEMORY` ou `VK_ERROR_OUT_OF_HOST_MEMORY` e lança no
+   resto (grau do motivo da alocação dedicada: medida do fork, ~1 GB de blocos parados sem ela; aqui se confere por
+   `allocator reserved` contra `allocated`).
+3. **Decodificação.** `ASTCDecoderPass` ganha a forma que recebe o destino (imagem, views por nível, aspecto); a
+   `Assemble` de hoje passa a chamá-la com a imagem final e mantém o seu `Flush`. No temporário a transição parte
+   sempre de `UNDEFINED`: o conteúdo anterior não interessa.
+4. **Codificação e cópia.** Um `BcEncoderPass` novo (`host_shaders/bc_encoder.comp`): um bloco 4x4 por invocação, lê
+   a view do nível, escreve num buffer do `StagingBufferPool` pedido como memória do dispositivo. Por nível,
+   `ceil(l/4) · ceil(a/4) · camadas · (8 ou 16)` bytes, offsets somados na ordem dos níveis; o total tem de ser igual
+   a `converted_size_bytes` (diferença: `LOG_ERROR` e o envio cai no item 5, não um buffer curto). Barreiras, nesta
+   ordem: decodificação escreve o temporário → codificação lê o temporário e escreve o buffer → transferência lê o
+   buffer (barreira de memória de escrita de shader para leitura de transferência) → `Image::UploadMemory(buffer,
+   offset, cópias)` escreve a imagem BC e a deixa pronta para leitura, como em qualquer envio. A cópia usa extensão em
+   texels e comprimento de linha e altura de imagem arredondados a 4. Um `scheduler.Flush()` no fim da cadeia, sem
+   espera, como o caminho de GPU de hoje.
+5. **Falha de alocação (D2), decidida em `RefreshContents` antes de pedir o staging.** Para imagem na rota, o cache
+   pede ao runtime a reserva do temporário: um livre da mesma forma, ou um novo; se a criação falhar, o runtime solta
+   os livres e tenta uma vez mais. Sem temporário, **aquele envio** é o de CPU de hoje inteiro: staging de
+   `converted_size_bytes`, ramo não acelerado de `UploadImageContents` (leitura por `GpuGuestMemory`, unswizzle,
+   `ConvertImage`, `UploadMemory`). Para isso a rota de cada envio passa a ser dita a `UploadImageContents` e ao
+   cálculo do tamanho do staging, em vez de lida só da flag. A imagem continua na rota: o envio seguinte tenta de
+   novo. O temporário reservado fica com o runtime e é consumido pelo envio acelerado da mesma imagem, na mesma
+   chamada de `RefreshContents`; uma reserva que sobra ou que pertence a outra imagem é erro (`ASSERT` e
+   `LOG_ERROR`). Guardado por `requires`: o OpenGL não muda.
+6. **Aposentadoria.** O temporário leva o tick corrente **depois de gravada a cópia** e vai para uma fila do runtime.
+   Em `TextureCacheRuntime::TickFrame`, o que tem o tick livre (`scheduler.IsFree`) sai da fila. As views saem junto
+   com a imagem; o buffer e os descritores já são reciclados por tick pelos seus donos.
+7. **Reaproveitamento (zortos `6d4c595`).** O temporário com o tick livre vai para uma lista de livres, se a soma dos
+   livres ficar em até 256 MiB; senão é destruído. Um livre sem uso por 60 quadros é destruído. O envio seguinte da
+   mesma forma (largura, altura, níveis, camadas) pega um livre antes de criar. Os números são os do fork, ponto de
+   partida a medir. Os temporários em voo não têm teto neste passo: são medidos (item 9).
+8. **Capacidades e log (D4).** O passe de codificação só existe se a placa aceita `R8G8B8A8_UNORM` como imagem de
+   storage e os formatos BC finais como destino de cópia e amostragem; senão a rota não existe. Uma linha por partida,
+   na construção do runtime, diz o caminho efetivo do ASTC (nativo, GPU sem recompressão, GPU com transcodificação,
+   CPU) e o motivo quando é CPU. O aviso de `7ae4902` passa a sair só quando a combinação pedida fica na CPU.
+9. **Contadores.** Sempre ligados: falhas de alocação do item 5, com `LOG_ERROR` limitado e contador. Com
+   `BackStats::Enabled()`, na linha `Upload path (P8, metric 13)`: transcodificações na GPU e os bytes do jogo delas;
+   conversões de ASTC na CPU; bytes de temporários em voo e livres (pico do intervalo); imagens ASTC criadas fora da
+   rota, por motivo (3D ou profundidade, capacidade); falhas de alocação. Os tempos `StageRead` e `StageCommand` do
+   ramo acelerado continuam valendo para a rota nova.
+
+**O que não muda.** `Uncompressed` com GPU; `accelerate_astc` em `Cpu` ou `CpuAsynchronous`; imagem 3D ou de
+profundidade maior que 1; placa com ASTC nativo; OpenGL; a contabilidade de `RegisterImage`; os downloads; nenhuma
+opção nova no menu e nenhuma chave (a opção de CPU já é o caminho anterior selecionável). O caso AMD de mips
+irregulares é preexistente e fica em 7.11-D5.
+
+**O que muda para o jogador.** Com `Gpu` e `Bc1` ou `Bc3`, a imagem sai de outro codificador (ajuste direto, sem
+busca), diferente do `stb_dxt`. É perda dentro de uma opção que já é com perda; sem medida de qualidade. Dito na
+descrição da opção e na linha do item 8.
+
+**Commits, cada um compilável e com um efeito:** (a) `bc_encoder.comp` e o harness; (b) a forma do decodificador que
+recebe o destino, sem mudança de comportamento; (c) a criação de imagem que pode falhar, no alocador; (d) a rota, a
+transcodificação, a falha de alocação, o log e os contadores, com o temporário criado a cada envio e destruído pelo
+tick; (e) o reaproveitamento do item 7 e os seus contadores.
+
+**Testes.** Harness novo no molde de `tools/query-segments-harness/gpu.sh` (`glslang`, `spirv-val`, Vulkan por
+software; sem dispositivo ele falha, nunca conta zero casos). O shader roda de verdade. Oráculo, casos e mutações:
+7.11.7, com a propriedade 5 e o caso de alfa 128 de 7.11.9. Um caso liga as duas pontas (D1): bloco ASTC conhecido
+pelo `astc_decoder.comp` real até o BC, com array de duas camadas, conferindo também que os bytes não passam por curva
+gama. Mutações no shader, cada uma derrubada por asserção, controle sem mutação zero. A fiação (itens 1, 5, 6, 7) não
+tem harness: `msvc-check` com as unidades do Vulkan, leitura na revisão do diff e Windows.
+
+**Pontos para a revisão do diff (7.11.11):** a reserva do item 5 e o seu lifetime entre o cache e o runtime; a função
+nova do alocador; o tick do item 6 tomado depois da cópia; a ausência de view de storage na imagem BC.
+
+**Pare se:** entre a reserva e o consumo do item 5 puder começar outro envio (a leitura da memória do jogo reentrar no
+cache de texturas); a imagem BC criada hoje não puder receber a cópia sem mudar uso ou flags de criação; o
+`astc_decoder.comp` não escrever certo numa view `R8G8B8A8_UNORM`; o total do item 4 não bater com
+`converted_size_bytes` em algum formato; a nuvem não tiver Vulkan por software para o harness.
+
+**Windows, `Conservative`, `accelerate_astc=Gpu`, `astc_recompression=Bc3`, `EDEN_BACK_THREAD_STATS=1`.** Ocarina
+girando a câmera: pior chamada e caminho de envio contra 873 ms e 598 ms/s do braço `Bc3` de 7.10.24; memória usada
+contra os 6,2 a 6,9 GiB do braço `Uncompressed`; pico de memória do driver e do alocador nos dois braços; pico de
+temporários em voo e livres; transcodificações na GPU maior que zero e conversões na CPU zero (só assim o perfil de CPU
+conta como prova: as threads `ImageTranscode` somem); zero falha de alocação; imagem (texturas com alfa, vegetação,
+interface). FE com `Bc3` na configuração por jogo: FPS e memória contra os 8,3 GiB de hoje. Uma partida com `Bc1`
+abrindo com imagem certa.
+**O que derrubaria:** defeito visível de compressão num jogo de referência que o `stb_dxt` não tem; memória ou quadro
+piores que os dois braços de hoje; pico de temporários em voo que leve a memória acima do crítico (aí entra um teto
+em voo, com desenho).
 
 ## 8. O que não foi aberto
 
