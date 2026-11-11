@@ -101,6 +101,8 @@ RANGES_MUTATIONS = {
     "old-only-full-gobs": (CELL, "        const bool old_has = (old_gob.column + 1) * GobRowBytes <= old_shape.row_bytes &&\n                             (old_gob.row + 1) * GobRows <= old_shape.height;"),
     "new-partial-column-written": (WRITTEN, "            written = new_gob.column * GobRowBytes < new_shape.row_bytes &&\n                      (new_gob.row + 1) * GobRows <= new_shape.height;"),
     "new-partial-row-written": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes &&\n                      new_gob.row * GobRows < new_shape.height;"),
+    "new-exact-column-not-written": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes < new_shape.row_bytes &&\n                      (new_gob.row + 1) * GobRows <= new_shape.height;"),
+    "new-exact-row-not-written": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes &&\n                      (new_gob.row + 1) * GobRows < new_shape.height;"),
     "new-row-ignored": (WRITTEN, "            written = (new_gob.column + 1) * GobRowBytes <= new_shape.row_bytes;"),
     "new-column-ignored": (WRITTEN, "            written = (new_gob.row + 1) * GobRows <= new_shape.height;"),
     "before-new-origin-written": ("        bool written = false;\n        if (address < new_shape.origin) {\n            next", "        bool written = address < new_shape.origin;\n        if (address < new_shape.origin) {\n            next"),

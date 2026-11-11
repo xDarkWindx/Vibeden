@@ -60,6 +60,9 @@ TEST_CASE("discard cover: the counterexample of 7.10.9, a linear image inside th
     const Shape new_shape = Image(Base, 1, 1);
     CHECK(LosesOldBytes(Base + 4, Base + 64, old_shape, new_shape));
     CHECK(LosesOldBytes(Base, Base + 1, old_shape, new_shape));
+    // Linear against block-linear is never walked, even when the target fills the GOB the linear row is in: where
+    // the bytes of a linear row fall among the texels of a GOB is not modeled.
+    CHECK(LosesOldBytes(Base + 4, Base + 64, old_shape, Image(Base, 16, 8)));
 }
 
 TEST_CASE("discard cover: a shape that is not modeled loses bytes on either side", "[discarded-ranges]") {
@@ -108,6 +111,9 @@ TEST_CASE("discard cover: a new width that is a multiple of 16 texels fills its 
     const Shape new_shape = Image(Base, 64, 8);
     CHECK_FALSE(LosesOldBytes(Base, Base + 1024, old_shape, new_shape));
     CHECK_FALSE(LosesOldBytes(Base + 511, Base + 513, old_shape, new_shape));
+    // The last GOB column and the last GOB row are full when the size ends exactly on them.
+    CHECK_FALSE(LosesOldBytes(Base, Base + 2048, Image(Base, 64, 8), new_shape));
+    CHECK_FALSE(LosesOldBytes(Base, Base + 4096, Image(Base, 64, 16), Image(Base, 64, 16)));
 }
 
 TEST_CASE("discard cover: a new width that is not a multiple of 16 texels leaves its last GOB column out",
