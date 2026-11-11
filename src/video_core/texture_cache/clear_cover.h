@@ -104,4 +104,21 @@ enum class Verdict : std::uint8_t {
     return inner_begin < inner_end && outer_begin <= inner_begin && inner_end <= outer_end;
 }
 
+/// What the texture cache knows about a registered image that the discard of contained images (7.10.18, step 2) must
+/// respect. Booleans only: the cache fills it from the image's flags (ImageFlagBits).
+struct Candidate {
+    bool sparse{};              ///< Non continuous submemory
+    bool remapped{};            ///< Remapped
+    bool asynchronous_decode{}; ///< Decoded off thread (AsynchronousDecode)
+    bool decoding{};            ///< Work in flight right now (IsDecoding): async decode or the unswizzle queue
+};
+
+/// Whether the discard may take this image (and whether step 1 counts it). 7.10-B7: IsDecoding is not
+/// AsynchronousDecode. QueueAsyncUnswizzle sets only IsDecoding and keeps the image id in `unswizzle_queue`, which
+/// DeleteImage does not purge, so deleting such an image leaves the queue pointing at a freed or reused slot. Any
+/// image with work in flight is left alone.
+[[nodiscard]] constexpr bool Discardable(const Candidate& image) {
+    return !image.sparse && !image.remapped && !image.asynchronous_decode && !image.decoding;
+}
+
 } // namespace VideoCommon::ClearCover

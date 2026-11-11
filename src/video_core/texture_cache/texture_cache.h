@@ -42,6 +42,17 @@ using VideoCore::Surface::PixelFormat;
 using VideoCore::Surface::SurfaceType;
 using namespace Common::Literals;
 
+// The discard of contained images (7.10.18, step 2) and the step 1 counter pick their images with the same predicate
+// (ClearCover::Discardable); this only reads the flags. 7.10-B7: IsDecoding is its own reason.
+[[nodiscard]] inline ClearCover::Candidate DiscardCandidate(ImageFlagBits flags) {
+    return {
+        .sparse = True(flags & ImageFlagBits::Sparse),
+        .remapped = True(flags & ImageFlagBits::Remapped),
+        .asynchronous_decode = True(flags & ImageFlagBits::AsynchronousDecode),
+        .decoding = True(flags & ImageFlagBits::IsDecoding),
+    };
+}
+
 template <class P>
 TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManager& device_memory_)
     : runtime{runtime_}, device_memory{device_memory_} {
@@ -2065,8 +2076,7 @@ void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
     };
     boost::container::small_vector<ImageId, 16> contained;
     ForEachImageInRegion(new_begin, new_end - new_begin, [&](ImageId image_id, ImageBase& image) {
-        if (True(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
-                                ImageFlagBits::AsynchronousDecode))) {
+        if (!ClearCover::Discardable(DiscardCandidate(image.flags))) {
             return;
         }
         if (ClearCover::RangeInside(image.cpu_addr, image.cpu_addr_end, new_begin, new_end)) {
@@ -3344,8 +3354,7 @@ bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target
     u64 contained = 0;
     u64 contained_bytes = 0;
     ForEachImageInRegion(image.cpu_addr, image.guest_size_bytes, [&](ImageId, ImageBase& other) {
-        if (True(other.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
-                                ImageFlagBits::AsynchronousDecode))) {
+        if (!ClearCover::Discardable(DiscardCandidate(other.flags))) {
             return;
         }
         if (ClearCover::RangeInside(other.cpu_addr, other.cpu_addr_end, image.cpu_addr,

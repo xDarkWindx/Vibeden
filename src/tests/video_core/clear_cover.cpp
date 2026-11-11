@@ -238,3 +238,19 @@ TEST_CASE("range inside: an empty or inverted range is inside nothing", "[clear-
     CHECK_FALSE(RangeInside(0x1800, 0x1800, 0x1000, 0x2000));
     CHECK_FALSE(RangeInside(0x1800, 0x1400, 0x1000, 0x2000));
 }
+
+TEST_CASE("discard candidate: an idle image is taken, and every reason alone leaves it out", "[clear-cover]") {
+    CHECK(Discardable(Candidate{}));
+    CHECK_FALSE(Discardable(Candidate{.sparse = true}));
+    CHECK_FALSE(Discardable(Candidate{.remapped = true}));
+    CHECK_FALSE(Discardable(Candidate{.asynchronous_decode = true}));
+}
+
+// 7.10-B7: QueueAsyncUnswizzle sets IsDecoding without AsynchronousDecode and keeps the image id in the unswizzle
+// queue; DeleteImage does not purge that queue, so deleting this image would leave the queue on a freed slot.
+TEST_CASE("discard candidate: work in flight without an asynchronous decode is left out", "[clear-cover]") {
+    CHECK_FALSE(Discardable(Candidate{.decoding = true}));
+    CHECK_FALSE(Discardable(Candidate{.asynchronous_decode = true, .decoding = true}));
+    // the idle state beside it, so the case tells the two apart
+    CHECK(Discardable(Candidate{.decoding = false}));
+}

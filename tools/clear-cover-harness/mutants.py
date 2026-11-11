@@ -67,6 +67,9 @@ MUTATIONS = {
     # Order of the reasons (the counters name the first one).
     "area-reported-before-layers": ("    if (target.levels != 1 || target.depth != 1 || target.layers == 0) {\n        return Verdict::LayersOrLevels;",
                                     "    if (clear.x1 < std::int64_t{target.width}) {\n        return Verdict::Area;\n    }\n    if (target.levels != 1 || target.depth != 1 || target.layers == 0) {\n        return Verdict::LayersOrLevels;"),
+    # 7.10-B7: the discard candidate.
+    "decoding-image-discarded": ("!image.asynchronous_decode && !image.decoding;", "!image.asynchronous_decode;"),
+    "async-decode-image-discarded": ("!image.asynchronous_decode && !image.decoding;", "!image.decoding;"),
     # The range.
     "range-begin-ignored": ("return inner_begin < inner_end && outer_begin <= inner_begin && inner_end <= outer_end;",
                             "return inner_begin < inner_end && inner_end <= outer_end;"),
