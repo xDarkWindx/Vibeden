@@ -61,6 +61,13 @@ MUTATIONS = {
     'null-record-sampler-not-set': ('    std::ranges::fill(sampler_ids.subspan(block.sampler_ids, table.unique_tscs.size()), NULL_SAMPLER_ID);\n', ''),
     'null-record-ids-at-the-start': ('view_ids.subspan(block.view_ids, table.unique_tics.size())', 'view_ids.subspan(0, table.unique_tics.size())'),
     'null-record-samplers-at-the-start': ('sampler_ids.subspan(block.sampler_ids, table.unique_tscs.size())', 'sampler_ids.subspan(0, table.unique_tscs.size())'),
+    # S13.35: a word of the index past the bound size of its constant buffer reads zero.
+    'index-word-size-ignored': ('    if (u64{offset} + sizeof(u32) > size) {', '    if (false) {'),
+    'index-word-size-checks-the-first-byte': ('    if (u64{offset} + sizeof(u32) > size) {', '    if (u64{offset} >= size) {'),
+    'index-word-size-off-by-one': ('    if (u64{offset} + sizeof(u32) > size) {', '    if (u64{offset} + sizeof(u32) >= size) {'),
+    'index-word-size-wraps': ('    if (u64{offset} + sizeof(u32) > size) {', '    if (offset + static_cast<u32>(sizeof(u32)) > size) {'),
+    'index-word-unbound-read-by-size': ('    if (!enabled) {\n        return IndexWordSource::NotBound;\n    }\n', ''),
+    'index-word-past-size-named-not-bound': ('    case IndexWordSource::PastBoundSize: return "is read past the bound size";', '    case IndexWordSource::PastBoundSize: return "is not bound";'),
     'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
     'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
 }

@@ -48,6 +48,35 @@ struct SingleRecord {
     return "unknown";
 }
 
+/// Where a constant buffer word of an index program comes from at the bind. The shader reads a buffer that is not bound as
+/// the host's null buffer, and a word past the size the buffer is bound with as whatever the host's robust access gives:
+/// in both cases the bind does not read the game's memory at that address (which holds something else) and the word is
+/// zero, counted and logged as one case (S13.28 item 5, S13c-B4, S13.35).
+enum class IndexWordSource : u8 {
+    Bound,         ///< The word is inside the bound buffer: read it
+    NotBound,      ///< The buffer is not bound: zero
+    PastBoundSize, ///< The word ends past the size the buffer is bound with: zero
+};
+
+[[nodiscard]] constexpr IndexWordSource ClassifyIndexWord(bool enabled, u32 size, u32 offset) {
+    if (!enabled) {
+        return IndexWordSource::NotBound;
+    }
+    if (u64{offset} + sizeof(u32) > size) { // 64 bits: an offset near 2^32 does not wrap into the buffer
+        return IndexWordSource::PastBoundSize;
+    }
+    return IndexWordSource::Bound;
+}
+
+[[nodiscard]] constexpr const char* IndexWordSourceName(IndexWordSource source) {
+    switch (source) {
+    case IndexWordSource::Bound: return "is bound";
+    case IndexWordSource::NotBound: return "is not bound";
+    case IndexWordSource::PastBoundSize: return "is read past the bound size";
+    }
+    return "unknown";
+}
+
 /// The limited log lines of the bind of a one-element descriptor (S13.28 item 5): each case that is not a handle logs its
 /// first LIMIT occurrences. The constant buffer of the index that is not bound (and reads zero) is a case of its own: it is
 /// not an outcome, because the zero may well name a valid record, so it is reported whatever the record resolves to and
@@ -69,7 +98,8 @@ struct SingleRecordWarnings {
         ++logged;
         return true;
     }
-    /// True when a draw whose index read a constant buffer that is not bound is to be logged.
+    /// True when a draw whose index read a constant buffer word that is not there (the buffer is not bound, or the word is
+    /// past its bound size) is to be logged.
     [[nodiscard]] bool TakeCbufUnbound(bool unbound) {
         if (!unbound || cbuf_unbound >= LIMIT) {
             return false;

@@ -9985,6 +9985,40 @@ TEST_CASE("A record that is not a handle binds the host's null ids and looks not
     CHECK(added == 1);
 }
 
+// S13.35: a word of the index past the size its constant buffer is bound with is not read from the game's memory (the
+// shader gets what the host's robust access gives): it reads zero, as a buffer that is not bound does.
+TEST_CASE("An index word past the bound size of its constant buffer is not read", "[native-shader][buffer-texture-record]") {
+    using Source = VideoCommon::IndexWordSource;
+    // A buffer bound with 0x100 bytes: the last word starts at 0xfc.
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0) == Source::Bound);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0xfc) == Source::Bound);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0xfd) == Source::PastBoundSize); // its last byte is outside
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0x100) == Source::PastBoundSize);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0x4000) == Source::PastBoundSize);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0, 0) == Source::PastBoundSize);         // bound with no bytes
+    CHECK(VideoCommon::ClassifyIndexWord(true, 3, 0) == Source::PastBoundSize);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 4, 0) == Source::Bound);
+    // An offset near 2^32 does not wrap into the buffer.
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0x100, 0xfffffffeU) == Source::PastBoundSize);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0xffffffffU, 0xfffffffbU) == Source::Bound);
+    CHECK(VideoCommon::ClassifyIndexWord(true, 0xffffffffU, 0xfffffffcU) == Source::PastBoundSize);
+    // A buffer that is not bound is that case, whatever its size register holds.
+    CHECK(VideoCommon::ClassifyIndexWord(false, 0x100, 0) == Source::NotBound);
+    CHECK(VideoCommon::ClassifyIndexWord(false, 0, 0x4000) == Source::NotBound);
+    // The log line tells the two apart.
+    CHECK(std::string_view{VideoCommon::IndexWordSourceName(Source::NotBound)} == "is not bound");
+    CHECK(std::string_view{VideoCommon::IndexWordSourceName(Source::PastBoundSize)} == "is read past the bound size");
+    // Both are the one case of the limited line (S13c-B4): together they take its LIMIT lines.
+    VideoCommon::SingleRecordWarnings warnings;
+    u32 logged = 0;
+    for (u32 draw = 0; draw < 20; ++draw) {
+        const Source source = VideoCommon::ClassifyIndexWord(draw % 2 == 0, 0x100, 0x200);
+        logged += warnings.TakeCbufUnbound(source != Source::Bound) ? 1 : 0;
+    }
+    CHECK(logged == VideoCommon::SingleRecordWarnings::LIMIT);
+    CHECK_FALSE(warnings.TakeCbufUnbound(VideoCommon::ClassifyIndexWord(true, 0x100, 0x10) != Source::Bound));
+}
+
 TEST_CASE("An exclusion field outside the record is a defect of the program, not of the draw", "[native-shader][buffer-texture-record]") {
     using Outcome = VideoCommon::SingleRecordOutcome;
     RecordMemory memory;

@@ -652,11 +652,21 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 if (BackStats::Enabled()) BackStats::Add(counter, 1);
             }};
             const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
+            // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
+            // the game's memory at that address is not what the shader reads there (S13c-B4, S13.35).
+            using WordSource = VideoCommon::IndexWordSource;
             bool unbound{};
             u32 unbound_bank{};
+            WordSource unbound_source{WordSource::Bound};
             const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
-                if (bank >= cbufs.size() || !cbufs[bank].enabled) {
-                    if (!unbound) unbound_bank = bank;
+                const WordSource source = bank < cbufs.size()
+                                              ? VideoCommon::ClassifyIndexWord(cbufs[bank].enabled, cbufs[bank].size, offset)
+                                              : WordSource::NotBound;
+                if (source != WordSource::Bound) {
+                    if (!unbound) {
+                        unbound_bank = bank;
+                        unbound_source = source;
+                    }
                     unbound = true;
                     return 0U;
                 }
@@ -693,12 +703,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 [&](u32 raw) { return TexturePair(raw, via_header_index); })};
             // The limited log lines (one counter per case; the draw thread is the only one here).
             static VideoCommon::SingleRecordWarnings warnings;
-            // A constant buffer of the index that is not bound read zero: said whatever the record resolved to and whether
+            // A constant buffer word of the index that is not there read zero: said whatever the record resolved to and whether
             // or not the statistics are on, because that zero may name a valid record (S13.33, S13c-B4).
             if (warnings.TakeCbufUnbound(unbound)) {
                 LOG_WARNING(Render_Vulkan,
-                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): constant buffer CB{} of the record index is not bound and reads zero; index {}, {}",
+                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): constant buffer CB{} of the record index {} and reads zero; index {}, {}",
                             desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride, unbound_bank,
+                            VideoCommon::IndexWordSourceName(unbound_source),
                             index ? std::to_string(*index) : std::string{"undefined"},
                             VideoCommon::SingleRecordOutcomeName(record.outcome));
             }
