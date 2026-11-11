@@ -88,6 +88,7 @@ item sai daqui no mesmo commit.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
+| 7.10, resolução dinâmica: porte próprio do envio pulado quando a cópia de um alias cobre a imagem nova (Eglantine `7795aac2a`) e o passo 3b (profundidade maior que a área); ~19% da trás do Ocarina andando é criar e reenviar imagem | **alta** (meta de jogabilidade: Ocarina a 22 FPS andando); contrato; desenho depois da partida no modo normal de memória | `gpu-contract-inventory.md` 7.10.28; `perf-ledger.md` 2 |
 | 7.11-D7: falta de memória ao criar as views do temporário do ASTC lança exceção em vez de cair na CPU | baixa: sem ocorrência; volta se aparecer numa placa de 8 GB | `gpu-contract-inventory.md` 7.11.14, 7.11.15 |
 | 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
 | 7.5-D2 / O7: no Ocarina um pacote de segmentos por draw leva até 44% da thread de trás; ~7 FPS ao andar | **alta** (meta 2); contrato; leitura do caminho antes do rascunho | `gpu-contract-inventory.md` 7.5.26; `ocarina-plan.md` O0.21 |

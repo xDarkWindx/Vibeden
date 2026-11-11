@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda | 7.10.1 a 7.10.28 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`58d4021`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6275,6 +6275,37 @@ e sementes 11/12; mutações 43/43 e 61/61, inclusive a nova derrubada pelo caso
 GPU, jogo ou A/B novos; os testes relatados não foram repetidos. Windows do delta e limites anteriores de
 validação/custo permanecem. Nenhum novo [D] ou bloqueante independente; a mitigação por decisão do usuário não
 foi reaberta.
+
+#### 7.10.28 Resolução dinâmica: o que os forks fazem e o que nos falta (planejador, 2026-11-11; pedido do usuário)
+
+**Por quê.** Com o ASTC resolvido (7.11.15), 18,6% da thread de trás do Ocarina andando é criar imagem e reenviar o
+conteúdo (`perf-ledger.md` 2, perfil `181030`): 7,9 pontos pelo caminho das texturas dos draws (`FillImageViews` →
+`JoinImages` → `RefreshContents`) e 10,7 pelos alvos criados no `clear`. O log mostra 30 imagens/s recriadas no mesmo
+endereço com outro tamanho.
+
+**Levantamento** (subagente, nos clones dos cinco forks; `Frizti/Lichii` é o mesmo repositório do Fritchii e os dois
+Eglantine são idênticos: três históricos). Grau por linha: **conferido** = diff lido pelo planejador; **relato** = lido
+pelo subagente; **mensagem** = só o texto do commit.
+
+| # | Mecanismo | Onde | Padrão lá | Aqui |
+| --- | --- | --- | --- | --- |
+| 1 | **Sem envio para a imagem nova que uma cópia de alias sobrescreve inteira.** Em `JoinImages`, se uma das cópias de alias escreve todos os texels da imagem nova (2D, mesmo formato, todos os níveis e camadas desde a origem, alias modificado pela GPU e seguro), o envio e as cópias anteriores não são feitos. Mensagem: "Ocarina of Time resizes a shadow map every frame in parts of Kokiri Forest, always at the same address. Each size becomes a new depth target and a new texture, both copied from older sizes. Their uploads (4-7 MiB, two a frame) took up to 17% of the GPU back thread" | Eglantine `7795aac2a` (**conferido**); Fritchii `7d75f9133`, lambda `overwritten_by_copies` (relato); zortos `aa26fafa7`, `f9bb2e49c` (mensagem) | ligado | **não temos.** É o item 18 de `perf-ledger.md` 6, que 7.10.19 deixou de fora por um contador que só olha os alvos criados por clear ("cópia ou alias a receber", 0 a 1/s): o caminho das texturas não é contado |
+| 2 | Sem envio para o alvo que um clear cobre inteiro | zortos `27226d256`; Fritchii e Eglantine | ligado | temos (passo 1, 7.10.12) |
+| 2b | O mesmo para o alvo de profundidade **maior** que os de cor | Fritchii `f93124a6b` (relato) | ligado | não temos: é o passo 3b de 7.10.19. No log `180404`, andando, 14/s caem no motivo "área" e 13/s em "canal ou aspecto" |
+| 3 | Páginas "velhas": imagem nova sobre memória que o coletor descartou nasce sem envio | Fritchii `05899fd36`, zortos #463/#818 (mensagem) | **desligado** no Fritchii (`34a362732`: piorou o `1% low` andando no Hyrule Field) | não temos; não é candidato agora |
+| 4 | Pool de `VkImage` por forma exata | Fritchii `4f68b8a0c`, `3c09b1276`, `1b65dfe83` (relato) | ligado | não temos; tamanho que muda não acerta o pool, e o envio continua |
+| 5 | Alvo movido para o endereço novo quando a forma é **igual** | Fritchii `07b38b3ca` (relato) | ligado | não temos; é para endereço que desliza, não para tamanho que muda |
+| 6 | Alvo substituído por outro de forma diferente morre em 60 quadros, sem download | Fritchii `8921f9ba7`, `f549632af` (mensagem) | ligado | o nosso passo 2 (`contained_images=discard`) cobre o contido; o não contido é o item 15 |
+
+- **Nenhum fork aloca a imagem no tamanho máximo para reaproveitá-la** quando o jogo muda a resolução (relato; grep da
+  árvore na tag `fritchii-v5.8.4`). Todos continuam criando a imagem nova; o que tiram é o **envio**.
+- **Hipótese que decorre (a confirmar por contador):** os 7,9 pontos do caminho das texturas são o caso do item 1: a
+  sombra redimensionada vira alvo de profundidade e textura, e a textura nova é enviada da memória do jogo antes de a
+  cópia do alias a sobrescrever. Os 7,3 pontos de envio sob o `clear` são os alvos que o nosso predicado recusa (2b e
+  "canal ou aspecto").
+- **Próximo passo:** porte próprio do item 1 pelo `7795aac2a` (muda `JoinImages`: classe contrato, desenho curto e
+  revisor), com o contador que falta (imagens novas cujo alias cobre tudo, por segundo e bytes não enviados), e o 3b
+  na mesma obra. Antes do desenho, a partida no modo normal de memória separa o que é do coletor.
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 
