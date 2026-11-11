@@ -647,8 +647,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }};
             const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
             bool unbound{};
+            u32 unbound_bank{};
             const auto index{Shader::EvaluateIndexProgram(program, [&](u32 bank, u32 offset) -> u32 {
                 if (bank >= cbufs.size() || !cbufs[bank].enabled) {
+                    if (!unbound) unbound_bank = bank;
                     unbound = true;
                     return 0U;
                 }
@@ -683,6 +685,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 },
                 [&](GPUVAddr address) -> u32 { return gpu_memory->Read<u32>(address); },
                 [&](u32 raw) { return TexturePair(raw, via_header_index); })};
+            // The limited log lines (one counter per case; the draw thread is the only one here).
+            static VideoCommon::SingleRecordWarnings warnings;
+            // A constant buffer of the index that is not bound read zero: said whatever the record resolved to and whether
+            // or not the statistics are on, because that zero may name a valid record (S13.33, S13c-B4).
+            if (warnings.TakeCbufUnbound(unbound)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): constant buffer CB{} of the record index is not bound and reads zero; index {}, {}",
+                            desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride, unbound_bank,
+                            index ? std::to_string(*index) : std::string{"undefined"},
+                            VideoCommon::SingleRecordOutcomeName(record.outcome));
+            }
             if (record.outcome == Outcome::InvalidExclusion) {
                 throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
@@ -698,17 +711,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             case Outcome::HandleOutsideLimits: count_case(BackStats::shared.single_record_handle_limits); break;
             case Outcome::InvalidExclusion: break;
             }
-            if (record.outcome != Outcome::Resolved && record.outcome != Outcome::Excluded) {
-                static std::array<u32, 8> warnings{};
-                u32& logged = warnings[static_cast<size_t>(record.outcome)];
-                if (logged < 8) {
-                    ++logged;
-                    LOG_WARNING(Render_Vulkan,
-                                "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): {}; index {}, table {:#x} of {} bytes; sampling a null view",
-                                desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
-                                VideoCommon::SingleRecordOutcomeName(record.outcome),
-                                index ? std::to_string(*index) : std::string{"undefined"}, base, size);
-                }
+            if (warnings.TakeOutcome(record.outcome)) {
+                LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture record (CB{}+{:#x}, field {:#x}, stride {}): {}; index {}, table {:#x} of {} bytes; sampling a null view",
+                            desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset, desc.buffer_source.stride,
+                            VideoCommon::SingleRecordOutcomeName(record.outcome),
+                            index ? std::to_string(*index) : std::string{"undefined"}, base, size);
             }
             auto cached = std::ranges::find(single_record_handles, &desc, &SingleRecordHandle::desc);
             if (cached == single_record_handles.end()) {

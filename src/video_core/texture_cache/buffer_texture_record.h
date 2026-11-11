@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 #include "common/common_types.h"
@@ -42,6 +43,37 @@ struct SingleRecord {
     }
     return "unknown";
 }
+
+/// The limited log lines of the bind of a one-element descriptor (S13.28 item 5): each case that is not a handle logs its
+/// first LIMIT occurrences. The constant buffer of the index that is not bound (and reads zero) is a case of its own: it is
+/// not an outcome, because the zero may well name a valid record, so it is reported whatever the record resolves to and
+/// whether or not the statistics are on (S13.33, S13c-B4; nothing is replaced by zero in silence).
+struct SingleRecordWarnings {
+    static constexpr u32 LIMIT = 8;
+    std::array<u32, 7> outcomes{}; ///< By SingleRecordOutcome
+    u32 cbuf_unbound{};
+
+    /// True when this occurrence of the outcome is to be logged. A handle and a record excluded by its tag are not cases.
+    [[nodiscard]] bool TakeOutcome(SingleRecordOutcome outcome) {
+        if (outcome == SingleRecordOutcome::Resolved || outcome == SingleRecordOutcome::Excluded) {
+            return false;
+        }
+        u32& logged = outcomes[static_cast<size_t>(outcome)];
+        if (logged >= LIMIT) {
+            return false;
+        }
+        ++logged;
+        return true;
+    }
+    /// True when a draw whose index read a constant buffer that is not bound is to be logged.
+    [[nodiscard]] bool TakeCbufUnbound(bool unbound) {
+        if (!unbound || cbuf_unbound >= LIMIT) {
+            return false;
+        }
+        ++cbuf_unbound;
+        return true;
+    }
+};
 
 /// What the one-element table of a descriptor was last built from. A draw whose record gives the same (TIC, TSC, excluded)
 /// keeps the table as it is (S13.28, S13c-D3): rebuilding it for a record that changes with the draw is the cost the table

@@ -44,6 +44,15 @@ MUTATIONS = {
     'key-ignores-the-exclusion': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return valid && tic == other_tic && tsc == other_tsc;'),
     'key-matches-before-the-first-build': ('return valid && tic == other_tic && tsc == other_tsc && excluded == other_excluded;', 'return tic == other_tic && tsc == other_tsc && excluded == other_excluded;'),
     'key-never-set': ('        valid = true;\n        tic = new_tic;', '        tic = new_tic;'),
+    # S13.33, S13c-B4: the limited log lines, the unbound constant buffer of the index among them.
+    'unbound-never-reported': ('        if (!unbound || cbuf_unbound >= LIMIT) {', '        if (true) {'),
+    'unbound-reported-without-a-limit': ('        if (!unbound || cbuf_unbound >= LIMIT) {', '        if (!unbound) {'),
+    'bound-reported-as-unbound': ('        if (!unbound || cbuf_unbound >= LIMIT) {', '        if (cbuf_unbound >= LIMIT) {'),
+    'unbound-shares-the-count-of-an-outcome': ('        ++cbuf_unbound;\n        return true;', '        return TakeOutcome(SingleRecordOutcome::RecordUnmapped);'),
+    'resolved-reported-as-a-case': ('        if (outcome == SingleRecordOutcome::Resolved || outcome == SingleRecordOutcome::Excluded) {', '        if (outcome == SingleRecordOutcome::Excluded) {'),
+    'excluded-reported-as-a-case': ('        if (outcome == SingleRecordOutcome::Resolved || outcome == SingleRecordOutcome::Excluded) {', '        if (outcome == SingleRecordOutcome::Resolved) {'),
+    'outcome-reported-without-a-limit': ('        if (logged >= LIMIT) {\n            return false;\n        }', ''),
+    'outcomes-share-one-count': ('        u32& logged = outcomes[static_cast<size_t>(outcome)];', '        u32& logged = outcomes[0];'),
     'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
     'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
 }

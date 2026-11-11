@@ -9819,6 +9819,36 @@ TEST_CASE("The one-element table is kept for the same pair and rebuilt for anoth
     CHECK_FALSE(key.Matches(0, 0, false));
 }
 
+// S13.33, S13c-B4: a constant buffer of the index that is not bound reads zero, and that zero may name a valid record:
+// the bind says so for the first draws whatever the record resolves to.
+TEST_CASE("An index that read a constant buffer that is not bound is reported even when the record resolves", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::SingleRecordOutcome;
+    VideoCommon::SingleRecordWarnings warnings;
+    // A record that resolves is no case of its own, and neither is one excluded by its tag.
+    CHECK_FALSE(warnings.TakeOutcome(Outcome::Resolved));
+    CHECK_FALSE(warnings.TakeOutcome(Outcome::Excluded));
+    // The unbound buffer is one, with the record resolved: the first LIMIT draws, and not the draws that read bound buffers.
+    CHECK_FALSE(warnings.TakeCbufUnbound(false));
+    u32 logged = 0;
+    for (u32 draw = 0; draw < 3 * VideoCommon::SingleRecordWarnings::LIMIT; ++draw) {
+        CHECK_FALSE(warnings.TakeOutcome(Outcome::Resolved));
+        logged += warnings.TakeCbufUnbound(true) ? 1 : 0;
+        CHECK_FALSE(warnings.TakeCbufUnbound(false));
+    }
+    CHECK(logged == VideoCommon::SingleRecordWarnings::LIMIT);
+    CHECK(VideoCommon::SingleRecordWarnings::LIMIT == 8);
+    // Each outcome that is not a handle has its own count, apart from the unbound buffer's and from the others'.
+    for (const Outcome outcome : {Outcome::IndexUndefined, Outcome::IndexOutsideTable, Outcome::RecordUnmapped, Outcome::HandleOutsideLimits}) {
+        u32 taken = 0;
+        for (u32 draw = 0; draw < 20; ++draw) taken += warnings.TakeOutcome(outcome) ? 1 : 0;
+        CHECK(taken == VideoCommon::SingleRecordWarnings::LIMIT);
+    }
+    // And the other way round: outcomes that used up their lines do not silence the unbound buffer.
+    VideoCommon::SingleRecordWarnings other;
+    for (u32 draw = 0; draw < 20; ++draw) (void)other.TakeOutcome(Outcome::RecordUnmapped);
+    CHECK(other.TakeCbufUnbound(true));
+}
+
 TEST_CASE("An exclusion field outside the record is a defect of the program, not of the draw", "[native-shader][buffer-texture-record]") {
     using Outcome = VideoCommon::SingleRecordOutcome;
     RecordMemory memory;
