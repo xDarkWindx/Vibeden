@@ -18,8 +18,8 @@ T_CPU, T_GPU, T_OTHER = 11, 12, 21
 def pad(b): return b + b'\0'*(-len(b) % 8)
 def perfinfo(hook, ts, payload): return pad(struct.pack('<HBBHHq', 2, 17, 0xc0, 16+len(payload), hook, ts) + payload)
 def system(hook, ts, payload): return pad(struct.pack('<HBBHHIIqII', 2, 2, 0xc0, 32+len(payload), hook, 0, 0, ts, 0, 0) + payload)
-def classic(guid, typ, payload):
-    return pad(struct.pack('<HBBBBHIIq', 48+len(payload), 20, 0xc0, typ, 0, 2, 0, 0, 0) + uuid.UUID(guid).bytes_le + bytes(8) + payload)
+def classic(guid, typ, payload, ts=0):
+    return pad(struct.pack('<HBBBBHIIq', 48+len(payload), 20, 0xc0, typ, 0, 2, 0, 0, ts) + uuid.UUID(guid).bytes_le + bytes(8) + payload)
 def w(s): return s.encode('utf-16-le') + b'\0\0'
 
 def ev_header(ptr=8, clock=1, lost=0, mhz=0, freq=FREQ):
@@ -27,15 +27,15 @@ def ev_header(ptr=8, clock=1, lost=0, mhz=0, freq=FREQ):
     struct.pack_into('<III', p, 44, ptr, lost, mhz); struct.pack_into('<I', p, 272, clock)
     return system(0x0000, 0, bytes(p))
 def ev_interval(): return system(0x0f49, 0, struct.pack('<III', 0, 10000, 10000))
-def ev_process(pid, name, cmd='', sid=None):
+def ev_process(pid, name, cmd='', sid=None, typ=3, ts=0):
     if sid is None: sid = b'\x01' + bytes(15) + bytes([1, 1]) + bytes(6) + bytes(4)
-    return system(0x0303, 0, struct.pack('<QIIIiQI', 0, pid, 0, 0, 0, 0, 0) + sid + name.encode() + b'\0' + w(cmd))
+    return system(0x0300 | typ, ts, struct.pack('<QIIIiQI', 0, pid, 0, 0, 0, 0, 0) + sid + name.encode() + b'\0' + w(cmd))
 def ev_thread(pid, tid, name, start=0, typ=3, ts=0):
     return system(0x0500 | typ, ts, struct.pack('<II7QI4B', pid, tid, 0, 0, 0, 0, 0, start, 0, 0, 0, 0, 0, 0) + w(name))
-def ev_image(pid, base, size, path):
-    return system(0x1403, 0, struct.pack('<QQIIIBBHQ4I', base, size, pid, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) + w(path))
-def ev_dbgid(pid, base, guid, age, pdb):
-    return classic(str(dj.DBGID_GUID), 36, struct.pack('<QI', base, pid) + uuid.UUID(guid).bytes_le + struct.pack('<I', age) + pdb.encode() + b'\0')
+def ev_image(pid, base, size, path, typ=3, ts=0):
+    return system(0x1400 | typ, ts, struct.pack('<QQIIIBBHQ4I', base, size, pid, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) + w(path))
+def ev_dbgid(pid, base, guid, age, pdb, ts=0):
+    return classic(str(dj.DBGID_GUID), 36, struct.pack('<QI', base, pid) + uuid.UUID(guid).bytes_le + struct.pack('<I', age) + pdb.encode() + b'\0', ts)
 def ev_sample(ts, tid, ip): return perfinfo(0x0f2e, ts, struct.pack('<QIHH', ip, tid, 1, 0))
 def ev_stack(ts, pid, tid, addrs): return perfinfo(0x1820, ts+1, struct.pack('<QII', ts, pid, tid) + struct.pack('<%dQ' % len(addrs), *addrs))
 
@@ -92,9 +92,9 @@ def by_f(lst): return {e['f']: e for e in lst}
 
 class FakeSymbolizer:
     status = 'fake'
-    def load(self, tr, pid): return {EXE: 'ok: fake'}
-    def name(self, pid, base, rva):
-        return {0x1000: 'Leaf', 0x2000: 'A', 0x3000: 'B', 0x4000: 'Rec'}.get(rva & ~0xfff) if base == EXE else None
+    def load(self, images): return {id(l): 'ok: fake' for l in images if l['base'] == EXE}
+    def name(self, image, rva):
+        return {0x1000: 'Leaf', 0x2000: 'A', 0x3000: 'B', 0x4000: 'Rec'}.get(rva & ~0xfff) if image['base'] == EXE else None
 
 class Parse(unittest.TestCase):
     def test_tables(self):
@@ -293,7 +293,7 @@ class Symbols(unittest.TestCase):
     def _dbghelp(self, guids):
         """guids: one PDB GUID per candidate file, in search order; None means dbghelp cannot open it."""
         class Fake(dj.DbgHelpSymbolizer):
-            def __init__(s): s.dirs = []; s.loaded = {}; s.closed = []; s.status = ''
+            def __init__(s): s.dirs = []; s.loaded = set(); s.closed = []; s.status = ''
             def candidates(s, name): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
             def _open(s, pdb, base, size):
                 g = guids[int(pdb[3:])]
@@ -303,23 +303,40 @@ class Symbols(unittest.TestCase):
             def _lookup(s, addr): return 'Fn'
         return Fake()
 
+    def _images(self, events=None):
+        tr = dj.Trace(); tr.parse(etl(events or scenario()))
+        ims = dj.Resolver(tr, PID).images()
+        return ims, {l['base']: l for l in ims}
+
     def test_pdb_guid_must_match_the_trace(self):
-        tr = dj.Trace(); tr.parse(etl(scenario()))
-        ok = self._dbghelp([GUID_EXE]); rep = ok.load(tr, PID)
-        self.assertEqual(rep[EXE], 'ok: pdb0')
-        self.assertEqual((ok.name(PID, EXE, 0x10), ok.name(PID, DLL, 0x10)), ('Fn', None))
-        self.assertEqual(rep[DLL], 'no debug record in the trace')
+        ims, at_ = self._images()
+        ok = self._dbghelp([GUID_EXE]); rep = ok.load(ims)
+        self.assertEqual(rep[id(at_[EXE])], 'ok: pdb0')
+        self.assertEqual((ok.name(at_[EXE], 0x10), ok.name(at_[DLL], 0x10)), ('Fn', None))
+        self.assertEqual(rep[id(at_[DLL])], 'no debug record in the trace')
         stale = '99999999-2222-3333-4444-555555555555'
-        bad = self._dbghelp([stale]); rep = bad.load(tr, PID)
-        self.assertIn('no pdb matches the trace', rep[EXE]); self.assertIn('pdb0: guid ' + stale, rep[EXE])
-        self.assertEqual((bad.name(PID, EXE, 0x10), bad.closed), (None, [EXE]))
-        self.assertEqual(self._dbghelp([]).load(tr, PID)[EXE], 'pdb not found: E:\\x\\vibeden.pdb')
+        bad = self._dbghelp([stale]); rep = bad.load(ims)
+        self.assertIn('no pdb matches the trace', rep[id(at_[EXE])]); self.assertIn('pdb0: guid ' + stale, rep[id(at_[EXE])])
+        self.assertEqual((bad.name(at_[EXE], 0x10), bad.closed), (None, [EXE]))
+        self.assertEqual(self._dbghelp([]).load(ims)[id(at_[EXE])], 'pdb not found: E:\\x\\vibeden.pdb')
 
     def test_stale_copy_is_skipped_for_the_matching_one(self):
-        tr = dj.Trace(); tr.parse(etl(scenario()))
+        ims, at_ = self._images()
         sym = self._dbghelp(['99999999-2222-3333-4444-555555555555', None, GUID_EXE, GUID_EXE])
-        rep = sym.load(tr, PID)
-        self.assertEqual((rep[EXE], sym.closed, sym.name(PID, EXE, 0x10)), ('ok: pdb2', [EXE], 'Fn'))
+        rep = sym.load(ims)
+        self.assertEqual((rep[id(at_[EXE])], sym.closed, sym.name(at_[EXE], 0x10)), ('ok: pdb2', [EXE], 'Fn'))
+
+    def test_two_images_on_one_address_range_load_one_pdb(self):
+        # dbghelp keeps one module per range: the longer lived image gets its PDB, the other says why it did not.
+        ev = Timeline().events() + [ev_dbgid(PID, Timeline.PLUG, GUID_EXE, 1, 'E:\\x\\vibeden.pdb', ts=at(2))]
+        ims, _ = self._images(ev)
+        a = next(l for l in ims if l['path'].endswith('plug_a.dll')); b = next(l for l in ims if l['path'].endswith('plug_b.dll'))
+        self.assertEqual((a['pdb'][2], b['pdb'][2]), ('E:\\x\\a.pdb', 'E:\\x\\vibeden.pdb'))
+        sym = self._dbghelp([GUID_EXE]); sym.candidates = lambda name: ['pdb0']
+        rep = sym.load(ims)
+        self.assertEqual(rep[id(b)], 'ok: pdb0')
+        self.assertIn('address range was also used by', rep[id(a)])
+        self.assertEqual((sym.name(b, 0x10), sym.name(a, 0x10)), ('Fn', None))
 
     def test_symbol_folders(self):
         with tempfile.TemporaryDirectory() as d:
@@ -338,6 +355,84 @@ class Symbols(unittest.TestCase):
             sym, note = dj.make_symbolizer('auto', [])
             self.assertIsNone(sym); self.assertIn('not on Windows', note)
             with self.assertRaises(SystemExit): dj.make_symbolizer('on', [])
+
+class Timeline:
+    """plug_a.dll is mapped at PLUG for the first second, then unloaded; plug_b.dll takes the same range at 2 s and
+    stays (longer). A third image overlaps the range from another base only in the last second."""
+    PLUG = 0x7FFE00000000
+    def events(self):
+        P = self.PLUG
+        return base_events() + [
+            ev_image(PID, P, 0x2000, '\\x\\plug_a.dll', typ=3),
+            ev_dbgid(PID, P, 'aaaaaaaa-2222-3333-4444-555555555555', 1, 'E:\\x\\a.pdb', ts=at(0)),
+            ev_image(PID, P, 0x2000, '\\x\\plug_a.dll', typ=2, ts=at(1)),
+            ev_image(PID, P, 0x3000, '\\x\\plug_b.dll', typ=10, ts=at(2)),
+            ev_image(PID, P, 0x3000, '\\x\\plug_b.dll', typ=4, ts=at(9)),
+            ev_sample(at(0, 5), T_GPU, P+0x100), ev_sample(at(3), T_GPU, P+0x100), ev_sample(at(3, 1), T_GPU, P+0x2800),
+            # Between the two nothing is mapped there; the only image that ever covers the address keeps the frame.
+            ev_sample(at(1, 500), T_GPU, P+0x2800),
+            ev_sample(at(3, 2), T_GPU, P+0x3000),                 # one past the end of plug_b
+            ev_sample(at(9, 5), T_OTHER, 0)]
+
+class Images(unittest.TestCase):
+    def test_address_range_reused_by_another_image(self):
+        out, _ = run(Timeline().events())
+        s = by_f(out['top_self'])
+        self.assertEqual({f: e['samples'] for f, e in s.items()},
+                         {'plug_a.dll+0x100': 1, 'plug_b.dll+0x100': 1, 'plug_b.dll+0x2800': 2, dj.NO_MODULE: 1})
+        self.assertEqual(out['meta']['reused_during_capture']['image_address_ranges_in_this_process'], 1)
+        info = out['modules']['info']
+        self.assertEqual((info['plug_a.dll'].get('loaded_s'), info['plug_a.dll']['unloaded_s']), (None, 0.995))    # from the first sample
+        self.assertEqual((info['plug_b.dll']['loaded_s'], info['plug_b.dll'].get('unloaded_s')), (1.995, None))
+        self.assertEqual(info['plug_a.dll']['pdb']['name'], 'E:\\x\\a.pdb')
+        self.assertIsNone(info['plug_b.dll']['pdb'])
+
+    def test_overlap_from_another_base_and_reload(self):
+        P = Timeline.PLUG
+        ev = base_events() + [
+            ev_image(PID, P, 0x4000, '\\x\\big.dll', typ=10, ts=at(0)), ev_image(PID, P, 0x4000, '\\x\\big.dll', typ=2, ts=at(1)),
+            ev_image(PID, P+0x1000, 0x1000, '\\x\\small.dll', typ=10, ts=at(2)),
+            ev_image(PID, P+0x1000, 0x1000, '\\x\\small.dll', typ=2, ts=at(3)),
+            ev_image(PID, P+0x1000, 0x1000, '\\x\\small.dll', typ=10, ts=at(4)),     # same image again: a list in info
+            ev_sample(at(0, 5), T_GPU, P+0x1010), ev_sample(at(2, 5), T_GPU, P+0x1010), ev_sample(at(4, 5), T_GPU, P+0x1010),
+            ev_sample(at(5), T_OTHER, 0)]
+        out, _ = run(ev)
+        self.assertEqual({f: e['samples'] for f, e in by_f(out['top_self']).items()}, {'big.dll+0x1010': 1, 'small.dll+0x10': 2})
+        self.assertEqual([(e['loaded_s'], e.get('unloaded_s')) for e in out['modules']['info']['small.dll']], [(1.995, 2.995), (3.995, None)])
+
+    def test_image_replaced_without_unload_is_counted(self):
+        P = Timeline.PLUG
+        ev = base_events() + [ev_image(PID, P, 0x1000, '\\x\\one.dll', typ=3), ev_image(PID, P, 0x1000, '\\x\\two.dll', typ=4, ts=at(2)),
+                              ev_sample(at(0, 5), T_GPU, P+0x10), ev_sample(at(2, 5), T_GPU, P+0x10), ev_sample(at(3), T_OTHER, 0)]
+        out, tr = run(ev)
+        self.assertEqual(sorted(by_f(out['top_self'])), ['one.dll+0x10', 'two.dll+0x10'])
+        self.assertEqual(tr.counts['image_birth_unknown'], 1)
+
+    def test_debug_record_without_image_is_counted(self):
+        _, tr = run(scenario() + [ev_dbgid(PID, 0x123000, GUID_EXE, 1, 'x.pdb')])
+        self.assertEqual(tr.counts['debug_record_without_image'], 1)
+
+class Processes(unittest.TestCase):
+    def test_reused_pid_follows_its_owner_in_time(self):
+        # pid 300 is another program for the first second, then a second vibeden.exe that outlives the first one.
+        ev = base_events() + [
+            ev_process(300, 'old.exe'), ev_thread(300, 31, 'o'), ev_sample(at(0, 5), 31, EXE+0x1000),
+            ev_process(300, 'old.exe', typ=2, ts=at(1)),
+            ev_process(300, 'vibeden.exe', 'second', typ=1, ts=at(2)), ev_thread(300, 32, 'n', typ=1, ts=at(2)),
+            ev_image(300, EXE, 0x10000, '\\x\\vibeden.exe', typ=10, ts=at(2)),
+            ev_sample(at(2, 5), 32, EXE+0x1000), ev_sample(at(2, 6), 32, EXE+0x1000), ev_sample(at(3), T_OTHER, 0)]
+        out, _ = run(ev)
+        self.assertEqual((out['meta']['pid'], out['meta']['cmd'], out['meta']['samples_process']), (300, 'second', 2))
+        self.assertEqual(by_f([{'f': o['name'], **o} for o in out['other_processes']])['old.exe']['samples'], 1)
+        self.assertEqual(out['meta']['reused_during_capture']['process_ids'], 1)
+
+    def test_output_does_not_depend_on_hash_order(self):
+        import subprocess
+        code = ('import sys, json; sys.path.insert(0, %r); import test_diagsession_json as t; '
+                'print(json.dumps(t.run(t.scenario())[0]))' % os.path.dirname(os.path.abspath(__file__)))
+        outs = {subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True,
+                               env=dict(os.environ, PYTHONHASHSEED=str(h))).stdout for h in (1, 2, 3, 4)}
+        self.assertEqual(len(outs), 1)
 
 class Load(unittest.TestCase):
     def events(self):

@@ -15,6 +15,7 @@ import argparse, bisect, collections, json, os, struct, sys, uuid, zipfile
 
 DBGID_GUID = uuid.UUID('b3e675d7-2554-4f18-830b-2762732560de')
 KERNEL_MIN = 0xFFFF800000000000
+INF = float('inf')
 
 def wstr(d, off, end):
     e = off
@@ -28,11 +29,15 @@ def astr(d, off, end):
 class Trace:
     def __init__(s):
         s.perf_freq = 10_000_000; s.ncpu = 0; s.interval_100ns = None
-        s.procs = {}          # pid -> {name, cmd}
-        s.thread_events = []  # (ts, type, pid, tid, start, name); turned into lifetimes by index()
-        s.lives = None        # tid -> ([birth ts...], [{tid, pid, name, start}...]); a tid is reused within seconds
-        s.images = collections.defaultdict(dict)   # pid -> base -> (size, path)
-        s.pdbs = {}           # (pid, base) -> (guid, age, pdb)
+        # Ids and addresses are reused during a capture (a tid within seconds, also across processes), so processes,
+        # threads and images are kept as raw events and turned into lifetimes by index(); lookups take a timestamp.
+        s.proc_events = []    # (ts, type, pid, name, cmd)
+        s.thread_events = []  # (ts, type, pid, tid, start, name)
+        s.image_events = []   # (ts, type, pid, base, size, path)
+        s.dbg_events = []     # (ts, pid, base, guid, age, pdb)
+        s.lives = None        # tid -> ([birth ts...], [{tid, pid, name, start, t0}...])
+        s.plives = None       # pid -> ([birth ts...], [{pid, name, cmd}...])
+        s.images = None       # pid -> [{pid, base, size, path, t0, t1, pdb}...] sorted by base
         s.samples = []        # (ts, tid, ip, cpu)
         s.stacks = collections.defaultdict(list)   # (ts, tid) -> [chunk...], each leaf first; see stack()
         s.events_lost = 0; s.buffers_lost = 0; s.clock = 'qpc'
@@ -71,7 +76,7 @@ class Trace:
                     typ = d[p+4]
                     g = uuid.UUID(bytes_le=d[p+24:p+40])
                     if g == DBGID_GUID and typ in (36, 37):     # RSDS, on load and on rundown
-                        s.dbgid(d, p+48, p+size)
+                        s.dbgid(struct.unpack_from('<q', d, p+16)[0], d, p+48, p+size)
                     s.counts['classic'] += 1
                 elif ht in (18, 19, 10):
                     size = struct.unpack_from('<H', d, p)[0]
@@ -95,7 +100,7 @@ class Trace:
         elif grp == 0x14 and typ in (2, 3, 4, 10):
             base, size, pid = struct.unpack_from('<QQI', d, o)
             name, _ = wstr(d, o+56, end)
-            s.images[pid][base] = (size, name)
+            s.image_events.append((ts, typ, pid, base, size, name)); s.lives = None
         elif grp == 0x03 and typ in (1, 2, 3, 4):
             pid = struct.unpack_from('<I', d, o+8)[0]
             q = o + 36                       # user SID: 4 zero bytes, or TOKEN_USER (2 pointers) + SID
@@ -104,7 +109,7 @@ class Trace:
             try:
                 name, q = astr(d, q, end); cmd, q = wstr(d, q, end)
             except Exception: name, cmd = '?', ''
-            s.procs[pid] = {'name': name, 'cmd': cmd}
+            s.proc_events.append((ts, typ, pid, name, cmd)); s.lives = None
         elif grp == 0x05 and typ in (1, 2, 3, 4):
             pid, tid = struct.unpack_from('<II', d, o)
             start = struct.unpack_from('<Q', d, o+48)[0] if end - o >= 56 else 0
@@ -124,20 +129,68 @@ class Trace:
             s.unknown[hook] += 1
 
     def index(s):
-        """Thread lifetimes per tid. Start and the rundown at trace start open one; End and the rundown at trace end
-        describe the one already open (that is where a name set after creation shows up)."""
+        """Lifetimes of threads, processes and images from the raw events.
+
+        Start always opens a lifetime. The rundown at trace start, End and the rundown at trace end describe the one
+        already open (that is where a thread name set after creation shows up) and open one only when the id is
+        unknown or belongs to someone else, in which case the real birth was not seen and is counted."""
         tl = collections.defaultdict(list)
         for ts, typ, pid, tid, start, name in sorted(s.thread_events):
             lives = tl[tid]
             cur = lives[-1][1] if lives else None
-            if cur is None or cur['pid'] != pid or (typ == 1 and cur['seen_start']):
+            if cur is None or cur['pid'] != pid or typ == 1:
                 if typ in (2, 4) and cur is not None: s.counts['thread_birth_unknown'] += 1
-                cur = {'tid': tid, 'pid': pid, 'name': '', 'start': 0, 'seen_start': False}
+                cur = {'tid': tid, 'pid': pid, 'name': '', 'start': 0, 't0': ts}
                 lives.append((ts, cur))
-            if typ == 1: cur['seen_start'] = True
             if name: cur['name'] = name
             if start: cur['start'] = start
         s.lives = {tid: ([b for b, _ in v], [t for _, t in v]) for tid, v in tl.items()}
+
+        pl = collections.defaultdict(list)
+        for ts, typ, pid, name, cmd in sorted(s.proc_events):
+            lives = pl[pid]
+            cur = lives[-1][1] if lives else None
+            if cur is None or cur['name'] != name or typ == 1:
+                if typ in (2, 4) and cur is not None: s.counts['process_birth_unknown'] += 1
+                cur = {'pid': pid, 'name': name, 'cmd': cmd}
+                lives.append((ts, cur))
+            if cmd: cur['cmd'] = cmd
+        s.plives = {pid: ([b for b, _ in v], [t for _, t in v]) for pid, v in pl.items()}
+
+        # Images: Load (10) and Unload (2) carry the time; the rundowns (3 at trace start, 4 at trace end) say the
+        # image was there, loaded at an unknown earlier time.
+        im = collections.defaultdict(list); opened = {}; closed_at = {}
+        for ts, typ, pid, base, size, path in sorted(s.image_events):
+            k = (pid, base); cur = opened.get(k)
+            if typ == 2:
+                if cur is None:
+                    cur = {'pid': pid, 'base': base, 'size': size, 'path': path, 't0': closed_at.get(k, -INF), 't1': ts, 'pdb': None}
+                    im[pid].append(cur)
+                else: cur['t1'] = ts; del opened[k]
+                closed_at[k] = ts
+                continue
+            if cur is not None and typ != 10 and cur['path'] == path and cur['size'] == size: continue
+            t0 = ts if typ == 10 else closed_at.get(k, -INF)
+            if cur is not None:             # replaced without an Unload event: the switch time is this event's
+                cur['t1'] = ts; t0 = ts; closed_at[k] = ts
+                if typ != 10: s.counts['image_birth_unknown'] += 1
+            cur = {'pid': pid, 'base': base, 'size': size, 'path': path, 't0': t0, 't1': INF, 'pdb': None}
+            im[pid].append(cur); opened[k] = cur
+        s.images = {pid: sorted(v, key=lambda l: (l['base'], l['t0'])) for pid, v in im.items()}
+        by_base = collections.defaultdict(list)
+        for v in s.images.values():
+            for l in v: by_base[(l['pid'], l['base'])].append(l)
+        for ts, pid, base, guid, age, pdb in sorted(s.dbg_events):
+            l = pick_life(by_base.get((pid, base), ()), ts)
+            if l is None: s.counts['debug_record_without_image'] += 1
+            else: l['pdb'] = (guid, age, pdb)
+
+    def proc_at(s, pid, ts):
+        """The process that owned this pid at ts (None if the trace never describes the pid)."""
+        if s.lives is None: s.index()
+        e = s.plives.get(pid)
+        if not e: return None
+        return e[1][max(bisect.bisect_right(e[0], ts) - 1, 0)]
 
     def thread_at(s, tid, ts):
         """The thread that owned this tid at ts (None if the trace never describes the tid)."""
@@ -154,10 +207,20 @@ class Trace:
         if len(chunks) == 1: return chunks[0]
         return [a for c in sorted(chunks, key=lambda c: c[0] < KERNEL_MIN) for a in c]
 
-    def dbgid(s, d, o, end):
+    def dbgid(s, ts, d, o, end):
         base, pid = struct.unpack_from('<QI', d, o)
         g = uuid.UUID(bytes_le=d[o+12:o+28]); age = struct.unpack_from('<I', d, o+28)[0]
-        s.pdbs[(pid, base)] = (str(g), age, astr(d, o+32, end)[0])
+        s.dbg_events.append((ts, pid, base, str(g), age, astr(d, o+32, end)[0])); s.lives = None
+
+def pick_life(cands, ts):
+    """Among lifetimes sorted by start, the one alive at ts; else the last one started before ts; else the first.
+    The fallbacks keep a frame named when its event sits just outside the lifetime the trace recorded."""
+    best = None
+    for l in cands:
+        if l['t0'] <= ts:
+            if ts < l['t1']: return l
+            best = l
+    return best if best is not None else (cands[0] if cands else None)
 
 NO_MODULE = '[no-module]'      # code outside every loaded image: the JIT
 KERNEL_UNKNOWN = '[kernel?]'
@@ -168,34 +231,53 @@ def frame_module(f):
     return f[:i] if i >= 0 else f.split('+0x')[0]
 
 class Resolver:
-    """address -> frame name for one process (plus kernel images, pid 0).
+    """(address, time) -> frame name for one process, plus the kernel images (pid 0).
 
-    symbolize(pid, base, rva) returns a function name or None; None keeps module+0xRVA.
+    symbolize(image, rva) returns a function name or None; None keeps module+0xRVA.
     """
     def __init__(s, tr, pid, symbolize=None):
-        s.tabs = []; s.symbolize = symbolize; s.pid = pid
+        if tr.lives is None: tr.index()
+        s.tabs = []; s.symbolize = symbolize
         for p in (pid, 0):
-            items = sorted(tr.images.get(p, {}).items())
-            s.tabs.append((p, [b for b, _ in items], items))
-        s.cache = {}
-    def mod(s, a):
-        pid, bases, items = s.tabs[1] if a >= KERNEL_MIN else s.tabs[0]
+            lives = tr.images.get(p, [])
+            # Address ranges that two lifetimes share (an image unloaded and another mapped there) need the time.
+            reach = 0; shared = 0
+            for l in lives:
+                if l['base'] < reach: shared += 1
+                reach = max(reach, l['base'] + l['size'])
+            s.tabs.append(([l['base'] for l in lives], lives, shared, max([l['size'] for l in lives] or [0])))
+        s.shared = s.tabs[0][2] + s.tabs[1][2]
+        s.cache = {}; s.cands = {}
+        s.span = (tr.t0 if tr.t0 is not None else 0, tr.t1 if tr.t1 is not None else 0)
+    def images(s):
+        """Images of the process and of the kernel, the ones mapped for most of the capture first."""
+        lo, hi = s.span
+        return sorted(s.tabs[0][1] + s.tabs[1][1], key=lambda l: max(l['t0'], lo) - min(l['t1'], hi))
+    def mod(s, a, ts):
+        bases, lives, shared, maxsize = s.tabs[1] if a >= KERNEL_MIN else s.tabs[0]
         i = bisect.bisect_right(bases, a) - 1
-        if i >= 0:
-            b, (sz, path) = items[i]
-            if a < b + sz: return pid, b, path, a - b
-        return None, None, None, a
-    def frame(s, a, grain):
-        r = s.cache.get(a)
+        if not shared:
+            return lives[i] if i >= 0 and a < bases[i] + lives[i]['size'] else None
+        c = s.cands.get(a)
+        if c is None:
+            c = []
+            while i >= 0 and a - bases[i] < maxsize:
+                if a < bases[i] + lives[i]['size']: c.append(lives[i])
+                i -= 1
+            c.sort(key=lambda l: l['t0']); s.cands[a] = c
+        return pick_life(c, ts)
+    def frame(s, a, ts, grain):
+        l = s.mod(a, ts)
+        k = (a, id(l)) if s.shared else a
+        r = s.cache.get(k)
         if r is None:
-            pid, base, path, rva = s.mod(a)
-            if path is None:
+            if l is None:
                 r = KERNEL_UNKNOWN if a >= KERNEL_MIN else NO_MODULE
             else:
-                m = path.rsplit('\\', 1)[-1]
-                name = s.symbolize(pid, base, rva) if s.symbolize else None
+                m = l['path'].rsplit('\\', 1)[-1]; rva = a - l['base']
+                name = s.symbolize(l, rva) if s.symbolize else None
                 r = '%s!%s' % (m, name) if name else '%s+0x%x' % (m, rva & ~(grain-1))
-            s.cache[a] = r
+            s.cache[k] = r
         return r
 
 def load_summary(names, timeline, ttl, nsec, ms, tol):
@@ -219,7 +301,7 @@ def load_summary(names, timeline, ttl, nsec, ms, tol):
         delta = collections.Counter()
         for k in range(i, j+1):
             for tid in med_t: delta[tid] += ttl[k].get(tid, 0) - med_t[tid]
-        who = sorted(delta.items(), key=lambda kv: -abs(kv[1]))[:4]
+        who = sorted(delta.items(), key=lambda kv: (-abs(kv[1]), names[kv[0]]['tid']))[:4]
         out['deviations'].append({'from_s': i, 'to_s': j+1, 'cores_busy': cores(sum(full[i:j+1])/n),
             'vs_steady_pct': round(100.0*(sum(full[i:j+1])/n-med)/med, 1),
             'threads': [{'tid': names[t]['tid'], 'name': names[t]['name'], 'delta_cores': cores(d/n)} for t, d in who if d]})
@@ -227,15 +309,20 @@ def load_summary(names, timeline, ttl, nsec, ms, tol):
     return out
 
 def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolizer=None, window=(None, None)):
-    pids = [p for p, v in tr.procs.items() if target.lower() in v['name'].lower()]
-    if not pids: raise SystemExit('process %r not found; have: %s' % (target, sorted({v['name'] for v in tr.procs.values()})))
-    by_pid = collections.Counter()
-    owner = [tr.thread_at(tid, ts) for ts, tid, ip, cpu in tr.samples]
-    for th in owner: by_pid[th['pid'] if th else -1] += 1
+    if tr.lives is None: tr.index()
+    procs = [p for v in tr.plives.values() for p in v[1]]
+    match = [p for p in procs if target.lower() in p['name'].lower()]
+    if not match: raise SystemExit('process %r not found; have: %s' % (target, sorted({p['name'] for p in procs})))
+    by_proc = collections.Counter(); owner = []       # per sample: (thread, process) alive at that time
+    for ts, tid, ip, cpu in tr.samples:
+        th = tr.thread_at(tid, ts)
+        pr = tr.proc_at(th['pid'], ts) if th else None
+        owner.append((th, pr)); by_proc[id(pr)] += 1
     if tr.t0 is None: raise SystemExit('no CPU samples in the trace (was the CPU Usage tool enabled?)')
-    pid = max(pids, key=lambda p: by_pid[p])
-    sym_report = symbolizer.load(tr, pid) if symbolizer else {}
+    proc = max(match, key=lambda p: by_proc[id(p)])
+    pid = proc['pid']
     rs = Resolver(tr, pid, symbolizer.name if symbolizer else None)
+    sym_report = symbolizer.load(rs.images()) if symbolizer else {}
     dur = max((tr.t1 - tr.t0)/tr.perf_freq, 1e-9)
     ms = (tr.interval_100ns or 10000)/10000.0
     w0 = window[0] or 0.0; w1 = dur if window[1] is None else min(window[1], dur)
@@ -250,8 +337,8 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     tstat = collections.defaultdict(lambda: {'n': 0, 'nostack': 0, 'self': collections.Counter()})
     info = {}                      # id(thread) -> thread; a reused tid is two threads
     timeline = collections.Counter(); nostack = 0; total = 0; ttl = collections.defaultdict(collections.Counter)
-    for (ts, tid, ip, cpu), th in zip(tr.samples, owner):
-        if not th or th['pid'] != pid: continue
+    for (ts, tid, ip, cpu), (th, pr) in zip(tr.samples, owner):
+        if pr is not proc: continue
         k = id(th); info[k] = th
         t = (ts - tr.t0)/tr.perf_freq
         sec = int(t)
@@ -262,7 +349,7 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
         if not st: st = [ip]; nostack += 1; tstat[k]['nostack'] += 1
         frames = []
         for a in st:                       # leaf first
-            f = rs.frame(a, grain)
+            f = rs.frame(a, ts, grain)
             # A run of JIT addresses is one frame; real functions keep their recursion.
             if frames and frames[-1] == f and f in (NO_MODULE, KERNEL_UNKNOWN): continue
             frames.append(f)
@@ -282,7 +369,7 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     def pct(n, t=total): return round(100.0*n/t, 2) if t else 0
     def prune(node, t, depth):
         out = []
-        for f, c in sorted(node['c'].items(), key=lambda kv: -kv[1]['n']):
+        for f, c in sorted(node['c'].items(), key=lambda kv: (-kv[1]['n'], kv[0])):
             if 100.0*c['n']/t < min_pct: break      # sorted: the rest is smaller
             e = {'f': f, 'incl_pct': pct(c['n'], t), 'self_pct': pct(c['self'], t)}
             if depth < max_depth:
@@ -290,25 +377,38 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
                 if ch: e['children'] = ch
             out.append(e)
         return out
-    def toplist(cnt, n=top, t=total): return [{'f': f, 'pct': pct(v, t), 'samples': v} for f, v in cnt.most_common(n)]
+    def ranked(cnt, n): return sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:n]     # ties by name: same output every run
+    def toplist(cnt, n=top, t=total): return [{'f': f, 'pct': pct(v, t), 'samples': v} for f, v in ranked(cnt, n)]
 
-    hot = [f for f, _ in self_c.most_common(top)]
+    hot = [f for f, _ in ranked(self_c, top)]
     threads = []
     for k, ti in sorted(tstat.items(), key=lambda kv: (-kv[1]['n'], info[kv[0]]['tid'])):
         th = info[k]
-        e = {'tid': th['tid'], 'name': th['name'], 'start': rs.frame(th['start'], grain) if th['start'] else None,
+        e = {'tid': th['tid'], 'name': th['name'], 'start': rs.frame(th['start'], th['t0'], grain) if th['start'] else None,
              'samples': ti['n'], 'cpu_ms': round(ti['n']*ms, 1), 'pct_of_process': pct(ti['n']),
              'core_util_pct': round(100.0*ti['n']*ms/1000/wdur, 1), 'no_stack': ti['nostack'],
              'top_self': toplist(ti['self'], 10, ti['n'])}
         if per_thread and total and 100.0*ti['n']/total >= 1.0: e['tree'] = prune(troots[k], ti['n'], 1)
         threads.append(e)
+    rel = lambda t: None if t in (INF, -INF) else round((t - tr.t0)/tr.perf_freq, 3)
     mods = {}
-    for b, (sz, path) in sorted(tr.images.get(pid, {}).items()):
-        m = path.rsplit('\\', 1)[-1]
-        if mod_incl.get(m):
-            g = tr.pdbs.get((pid, b))
-            mods[m] = {'path': path, 'base': hex(b), 'size': sz, 'pdb': g and {'guid': g[0], 'age': g[1], 'name': g[2]},
-                       'symbols': sym_report.get(b, 'not attempted')}
+    for l in tr.images.get(pid, []):
+        m = l['path'].rsplit('\\', 1)[-1]
+        if not mod_incl.get(m): continue
+        g = l['pdb']
+        e = {'path': l['path'], 'base': hex(l['base']), 'size': l['size'], 'pdb': g and {'guid': g[0], 'age': g[1], 'name': g[2]},
+             'symbols': sym_report.get(id(l), 'not attempted')}
+        # Times only when the trace saw the load or the unload; an image mapped more than once is a list.
+        if rel(l['t0']) is not None: e['loaded_s'] = rel(l['t0'])
+        if rel(l['t1']) is not None: e['unloaded_s'] = rel(l['t1'])
+        if m in mods: mods[m] = (mods[m] if isinstance(mods[m], list) else [mods[m]]) + [e]
+        else: mods[m] = e
+    reused = {'thread_ids': sum(len(v[1]) > 1 for v in tr.lives.values()),
+              'process_ids': sum(len(v[1]) > 1 for v in tr.plives.values()),
+              'image_address_ranges_in_this_process': rs.shared}
+    known = {id(p): p for p in procs}
+    other = [{'name': known[k]['name'] if k in known else '?', 'pid': known[k]['pid'] if k in known else -1, 'samples': n}
+             for k, n in sorted(by_proc.items(), key=lambda kv: (-kv[1], known[kv[0]]['pid'] if kv[0] in known else -1))[:9] if k != id(proc)][:8]
     warnings = []
     if tr.counts.get('bad_buffer'): warnings.append('%d corrupt or unknown buffer(s): events after the bad point of each were dropped' % tr.counts['bad_buffer'])
     if tr.counts.get('trailing_bytes'): warnings.append('%d trailing bytes after the last whole buffer were ignored' % tr.counts['trailing_bytes'])
@@ -319,12 +419,13 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     if total and nostack*5 > total: warnings.append('%d of %d samples have no stack: call trees and inclusive numbers are incomplete' % (nostack, total))
     if not total: warnings.append('the process has no samples inside the window')
     return {
-        'meta': {'tool': 'diagsession-json', 'process': tr.procs[pid]['name'], 'pid': pid, 'cmd': tr.procs[pid]['cmd'],
+        'meta': {'tool': 'diagsession-json', 'process': proc['name'], 'pid': pid, 'cmd': proc['cmd'],
                  'duration_s': round(dur, 3), 'window_s': [round(w0, 3), round(w1, 3)], 'cpus': tr.ncpu, 'sample_interval_ms': ms,
                  'samples_all_processes': len(tr.samples), 'samples_process': total, 'samples_without_stack': nostack,
                  'process_cpu_ms': round(total*ms, 1), 'avg_cores_busy': round(total*ms/1000/wdur, 2),
                  'symbols': symbolizer.status if symbolizer else 'off: frames are module+0xRVA',
                  'frame_grain_bytes': grain, 'tree_min_pct': min_pct, 'warnings': warnings,
+                 'reused_during_capture': reused,
                  'notes': ['frames: module!Function when the PDB matched, else module+0xRVA',
                            '[no-module] = code outside every loaded image (the JIT); a stack walk that reaches it '
                            'usually stops there, so such stacks are rooted at [no-module] and lose their callers',
@@ -332,9 +433,9 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
                            'sampled CPU only: time blocked or waiting on a lock is not in this data',
                            'an inlined function is charged to the function it was inlined into',
                            'load_over_time covers the whole capture, not only window_s',
-                           'a thread id can be reused during the capture: threads[] may list one tid twice']},
-        'other_processes': [{'name': tr.procs.get(p, {}).get('name', '?'), 'pid': p, 'samples': n}
-                            for p, n in by_pid.most_common(9) if p != pid][:8],
+                           'ids and addresses reused during the capture (reused_during_capture) are resolved by '
+                           'the time of each sample: threads[] may list one tid twice']},
+        'other_processes': other,
         'load_over_time': load_summary(info, timeline, ttl, int(dur)+1, ms, tol),
         'modules': {'self': toplist(mod_self), 'inclusive': toplist(mod_incl), 'info': mods},
         'threads': threads,
@@ -350,7 +451,7 @@ class DbgHelpSymbolizer:
     def __init__(s, extra_dirs=()):
         import ctypes
         from ctypes import wintypes as w
-        s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = {}; s.status = 'dbghelp'
+        s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = set(); s.status = 'dbghelp'
         s.h = w.HANDLE(0x5D1A6)                      # any unique value: no live process is attached
         dh = s.dh = ctypes.WinDLL('dbghelp.dll', use_last_error=True)
         class SYMBOL_INFOW(ctypes.Structure):
@@ -415,33 +516,35 @@ class DbgHelpSymbolizer:
             if k not in seen and os.path.isfile(c): seen.add(k); out.append(c)
         return out
 
-    def load(s, tr, pid):
-        """Loads the PDB of every image that has one on disk; returns base -> outcome text."""
-        rep = {}
-        for p in (pid, 0):
-            for base, (size, path) in tr.images.get(p, {}).items():
-                dbg = tr.pdbs.get((p, base))
-                if not dbg: rep[base] = 'no debug record in the trace'; continue
-                cands = s.candidates(dbg[2])
-                if not cands: rep[base] = 'pdb not found: ' + dbg[2]; continue
-                why = []
-                for pdb in cands:
-                    try: got = s._open(pdb, base, size)
-                    except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
-                    if got == dbg[0]:
-                        s.loaded[(p, base)] = True; rep[base] = 'ok: ' + pdb; break
-                    # A stale copy or a rebuild after the capture: its names would be wrong, so it is not used.
-                    s._close(base)
-                    why.append('%s: guid %s' % (pdb, got))
-                else:
-                    rep[base] = 'no pdb matches the trace (guid %s); tried %s' % (dbg[0], '; '.join(why))
-        n = len(s.loaded)
-        s.status = 'dbghelp: %d module(s) with a matching PDB; see modules.info[].symbols' % n
+    def load(s, images):
+        """Loads the PDB of every image that has one on disk; returns id(image) -> outcome text."""
+        rep = {}; taken = []
+        for l in images:                   # in the order given: on a shared address range the first one wins
+            dbg = l['pdb']; base, size = l['base'], l['size']
+            if not dbg: rep[id(l)] = 'no debug record in the trace'; continue
+            cands = s.candidates(dbg[2])
+            if not cands: rep[id(l)] = 'pdb not found: ' + dbg[2]; continue
+            # dbghelp holds one module per address range, and two images can use the same range at different times.
+            clash = next((o for o in taken if base < o['base'] + o['size'] and o['base'] < base + size), None)
+            if clash:
+                rep[id(l)] = 'not loaded: its address range was also used by %s, whose PDB is loaded' % clash['path']; continue
+            why = []
+            for pdb in cands:
+                try: got = s._open(pdb, base, size)
+                except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
+                if got == dbg[0]:
+                    s.loaded.add(id(l)); taken.append(l); rep[id(l)] = 'ok: ' + pdb; break
+                # A stale copy or a rebuild after the capture: its names would be wrong, so it is not used.
+                s._close(base)
+                why.append('%s: guid %s' % (pdb, got))
+            else:
+                rep[id(l)] = 'no pdb matches the trace (guid %s); tried %s' % (dbg[0], '; '.join(why))
+        s.status = 'dbghelp: %d module(s) with a matching PDB; see modules.info[].symbols' % len(s.loaded)
         return rep
 
-    def name(s, pid, base, rva):
-        if (pid, base) not in s.loaded: return None
-        return s._lookup(base + rva)
+    def name(s, image, rva):
+        if id(image) not in s.loaded: return None
+        return s._lookup(image['base'] + rva)
 
 # Where the deployed emulator lives on the user's machine (AGENTS.md 7): tools/windows/vibeden.ps1 puts the PDB of the
 # main tree next to the executable and one copy per tree under symbols\. The GUID check picks the right one.

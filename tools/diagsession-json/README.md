@@ -41,12 +41,21 @@ Send the JSON. The script is one file with no imports beyond the standard librar
 - `threads`: per thread, name, CPU time, share of the process, share of one core, top self frames and its call tree
   (threads with at least 1% of the samples).
 - `modules`: self and inclusive share per module, and per module the path, the PDB the trace recorded and what happened
-  when resolving it (`symbols`).
+  when resolving it (`symbols`). `loaded_s` and `unloaded_s` appear when the load or the unload happened during the
+  capture; a module mapped more than once is a list, one entry per mapping.
 - `top_self`, `top_inclusive`, `hot_functions` (callers and callees of the top self frames), `call_tree`.
 - `other_processes`: who else used CPU during the capture. A busy neighbour (Windows Update, the profiler itself) makes
   the capture a poor measurement.
 
 One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples of the process inside the window.
+Lists are ordered by count and then by name, so the same capture always gives the same file.
+
+Thread ids, process ids and address ranges are reused while a capture runs (a thread id within seconds, also by another
+process). Nothing is taken from the final state of the trace: every sample is resolved against the thread, the process
+and the images alive at its own timestamp, so `threads` can list one tid twice. `meta.reused_during_capture` counts how
+often it happened. When the trace did not record a birth (an image replaced without an unload event, an id that changes
+owner with no start event), the switch is placed at the first event that shows the new owner and counted in
+`meta.parse.events` (`thread_birth_unknown`, `process_birth_unknown`, `image_birth_unknown`).
 
 ## What it does not show
 
@@ -64,10 +73,9 @@ One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples
 - **Code without a symbol of its own**: when the nearest symbol has a size and the address is past its end, the frame
   stays `module+0xRVA` instead of taking that symbol's name. A PDB with public symbols only has no sizes, so there the
   nearest symbol is used.
-- **Modules unloaded and process ids reused during the capture**: the image table and the process names are the final
-  state of the trace, not a timeline. Thread ids are followed in time (a tid is reused within seconds, also across
-  processes), so `threads` can list one tid twice.
-- Other tools of the profiler (memory, GPU, counters) and the `.counters` file: ignored.
+- **One PDB per address range.** When two images used the same address range at different times and both have a
+  matching PDB, only the one mapped for longer is loaded (dbghelp holds one module per range); the other stays
+  `module+0xRVA` and its `symbols` field says so.
 
 ## Checks
 
@@ -75,7 +83,7 @@ One sample is `sample_interval_ms` of CPU. Percentages are shares of the samples
 python3 tools/diagsession-json/test_diagsession_json.py
 ```
 
-32 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
+39 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
 The dbghelp calls themselves only run on Windows: the test covers the decision around them (PDB lookup, GUID match,
 fallback) with a stand-in backend, not `SymLoadModuleExW`/`SymFromAddrW`. Their first real run is recorded in
 `docs/history/validation-log.md` (2026-11-11).
