@@ -15,6 +15,9 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
   coisa linda no papel que não roda jogos." O projeto se mede por jogo que abre, mostra a imagem certa e roda rápido. A
   arquitetura é o meio de manter esse ganho quando o próximo jogo entra, não um fim. Quando as duas se chocam, ganha o
   que faz o jogo rodar, de forma declarada (seção 4.1).
+- **Meta de jogabilidade (usuário, 2026-11-11):** no trecho jogado, sem carga, `0,1% low` ≥ 25 FPS (abaixo disso é
+  injogável) e média ≥ 30 FPS como ideal; jogo por turnos (FE) tolera mais. Detalhe em `docs/perf-ledger.md`, "Meta de
+  jogabilidade".
 - **Ordem do trabalho que decorre disso:** (1) o que impede um jogo de referência de abrir ou de chegar ao jogo;
   (2) imagem ou som errados; (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza,
   diagnóstico e estrutura. Um item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual.

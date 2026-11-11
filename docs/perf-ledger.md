@@ -18,6 +18,22 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
 | R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
 
+## Meta de jogabilidade (usuário, 2026-11-11)
+
+"O ideal é pelo menos 30 e nunca cair abaixo de 25, senão pra mim é injogável (exceto em jogos por turnos, que dá pra ser
+mais tolerante)." Medida no trecho jogado, sem carga (`AGENTS.md` 7, métrica 0):
+
+| Classe | Jogável | Ideal |
+| --- | --- | --- |
+| Ação (Ocarina, Bananza, Pokopia) | `0,1% low` ≥ 25 FPS: nenhum quadro de jogo acima de 40 ms fora do 0,1% | média ≥ 30 FPS |
+| Por turnos (FE) | mais tolerante; o limite não foi dito (perguntar quando for decidir algo pelo FE) | média ≥ 30 FPS (o console mira 30, seção 7) |
+
+Leitura do planejador: "nunca abaixo de 25" vai para o `0,1% low`, não para o pior quadro absoluto. Uma travada isolada
+(shader novo, por exemplo) fica fora da conta e é tratada como defeito à parte. Se o usuário quiser o pior quadro, a
+tabela muda.
+**Onde estamos (uma partida, 7.11.15, `c572460`, `Bc3`):** Ocarina parado, 47 FPS de média e `1% low` de 34; andando,
+**22 FPS de média**, `0,1% low` ~11. Ainda injogável ao andar: o que falta é a média ao andar, não só a cauda.
+
 ## 0. Como usar as métricas (leia antes de afirmar qualquer custo ou ganho)
 
 Vale para os três papéis. O porquê de cada regra está na auditoria da seção 3.
