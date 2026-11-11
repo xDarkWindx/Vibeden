@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; desenho novo, contrato; 7.11-B1/B2 abertos no parecer 7.11.2. Fechamento com o planejador; referência conferida na tag `fritchii-v5.8.4` (`4f5c5314`). Meta: custo de envio e memória em 8 GB | 7.11.1 e 7.11.2; 7.10.23 a 7.10.25 |
+| 7.11 | ASTC: decodificação na CPU quando a recompressão está ligada; sem ela a textura ocupa RGBA8 | `aberto`; medido em 7.10.23 a 7.10.25. Rascunho 7.11.1 `bloqueado` em 7.11.2 (7.11-B1, B2); **delta em 7.11.3, com o revisor**. 7.11-D5 (placas AMD, níveis de mip irregulares em BC) aberto à parte, preexistente | 7.11.1 a 7.11.3; `perf-ledger.md` 6.2 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6411,6 +6411,49 @@ que o pico transitório e o conjunto vivo cabem em 8 GB: a aceitação continua 
 do código local e da tag fixada; `git diff --check`. **Não rodou:** build, shader GPU, harness, mutações,
 jogo ou A/B novos: desenho sem implementação; nenhuma execução relatada repetida. As conclusões de código são
 verificadas por leitura; capacidade em 8 GB, qualidade e ganho do caminho novo continuam por medir.
+
+#### 7.11.3 Delta de 7.11-B1 e B2 e decisão das deixas (planejador, 2026-11-11; sobre `4a79671`; volta ao revisor só pelos [B])
+
+Os dois bloqueantes de 7.11.2 são aceitos. Esta seção altera 7.11.1 nos pontos abaixo; o resto do rascunho fica.
+
+- **7.11-B1: a recusa AMD sai do passo 1.** O parecer mostra que o defeito das placas AMD (linhas escuras em níveis de
+  mip com contagem de blocos irregular) é da **imagem final BC**, e que o fork o evita trocando o formato final para
+  RGBA8, não trocando o codificador. A minha recusa mandava essas imagens para a CPU com a mesma imagem BC: não evitava
+  nada. **Decisão:** o passo 1 não distingue driver nem contagem de blocos. Com a recompressão ligada essas imagens
+  **já são BC hoje**, pelo caminho de CPU: o caminho de GPU não cria nem remove o caso. O defeito passa a item próprio,
+  preexistente e independente deste desenho: **7.11-D5**, porte do predicado do fork (`HasUnevenBlockMips`,
+  `IsUnevenMipRgba8Astc`) com formato final RGBA8, que muda a identidade da imagem e pede desenho e uma placa AMD para
+  validar. Grau: deduzido da nota do fork; sem ocorrência aqui (a placa do usuário é NVIDIA).
+- **7.11-B2: o oráculo do teste.** Erro medido no valor guardado (UNORM, sem curva gama), por canal:
+  - **constante representável** (cada canal igual à expansão do seu valor em 5, 6 e 5 bits; alfa qualquer em BC3, 0 ou
+    255 em BC1): volta **igual**;
+  - **constante qualquer:** erro máximo de meio passo da quantização (4 em R e B, 2 em G, de 255), mais 1 de
+    arredondamento;
+  - **dois grupos de cor e gradiente ao longo de um eixo:** erro máximo de um sexto da amplitude do bloco no canal
+    (a paleta tem quatro pontos) mais o meio passo acima;
+  - **alfa de BC3:** rampa de oito valores, erro máximo de 1/14 da amplitude mais 1; **alfa de BC1:** 0 ou 255 pelo
+    limiar de 0,5.
+  O decodificador de referência do teste segue a especificação de BC1 e BC3 e é conferido contra blocos escritos à mão.
+  **Cada mutação pedida (extremos trocados, índice errado, alfa ignorado, canal trocado) tem de falhar com essas
+  tolerâncias;** se uma sobreviver, o codador aperta o caso (não a tolerância geral) e diz qual.
+- **7.11-D1 incorporada:** offsets por nível com o alinhamento do formato; imagem temporária `R8G8B8A8_UNORM`, sem
+  conversão gama antes de comprimir, com a sua própria view de storage (a view RGBA da imagem final do caminho
+  `Uncompressed` não é reutilizada numa imagem BC); views BC UNORM e sRGB da imagem final como hoje. Um caso do
+  harness passa pelo decodificador ASTC real até o BC (bloco ASTC conhecido, sRGB e array de duas camadas), para ligar
+  as duas pontas.
+- **7.11-D2 incorporada:** barreiras decode (escreve o temporário) → encode (lê o temporário, escreve o buffer) →
+  transferência (lê o buffer, escreve a imagem BC) → leitura por shader; temporário, buffer, views e descritores
+  aposentados pelo tick **da cópia**, não pelo do decode. **Falha de alocação do temporário:** decidida antes de ler a
+  memória do jogo; aquele envio segue o caminho de CPU não acelerado inteiro (não entra no ramo `AcceleratedUpload` nem
+  lê o staging mapeado), com log limitado e contador.
+- **7.11-D3 incorporada:** temporários livres limitados a 256 MiB e descartados depois de 60 quadros sem uso (os
+  números do fork, como ponto de partida a medir). Contadores na linha `Upload path (P8, metric 13)`: transcodificações
+  na GPU, bytes de temporários em uso e livres (pico do intervalo), recusas por motivo, falhas de alocação.
+- **7.11-D4 incorporada:** o log diz, uma vez por partida, o caminho efetivo (GPU ou CPU) e por quê; a opção de CPU
+  continua selecionável (`accelerate_astc` em `Cpu` ou `CpuAsynchronous`); a placa precisa suportar o formato BC final e
+  o uso de storage do temporário, senão o caminho é o de hoje, dito no log.
+- **Medidas, acrescentado:** pico de memória (driver e alocador) nos dois braços em `Conservative`; o perfil de CPU só
+  conta como prova se o contador de transcodificações na GPU for maior que zero e o de CPU for zero.
 
 ## 8. O que não foi aberto
 
