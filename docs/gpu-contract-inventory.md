@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda | 7.10.1 a 7.10.28 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; antes dele, a suspeita de pingue-pongue do descarte de contidas (7.10.29) | 7.10.1 a 7.10.29 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`58d4021`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6306,6 +6306,34 @@ pelo subagente; **mensagem** = só o texto do commit.
 - **Próximo passo:** porte próprio do item 1 pelo `7795aac2a` (muda `JoinImages`: classe contrato, desenho curto e
   revisor), com o contador que falta (imagens novas cujo alias cobre tudo, por segundo e bytes não enviados), e o 3b
   na mesma obra. Antes do desenho, a partida no modo normal de memória separa o que é do coletor.
+
+#### 7.10.29 Log do Fritchii v5.7 na mesma cabana: eles quase não criam imagem (planejador, 2026-11-11; log do usuário, ~50 s finais)
+
+O log normal do Fritchii já traz contadores a cada 600 quadros (o arquivo recebido cobre os segundos 462 a 512 da
+partida; não foi copiado para o repositório, é de outro emulador).
+
+| | Fritchii v5.7 | Vibeden `c572460`, `Bc3` (7.11.15) |
+| --- | --- | --- |
+| Imagens criadas | **30 a 137 por 600 quadros** (0,05 a 0,23 por quadro) | parado 2,0 por quadro (97/s); andando 9,6 por quadro (~200/s) |
+| Famílias mais criadas | formato 105, larguras 1356 a 1375, quadradas, 4 a 10 de cada; formato 16 1280x720 | formato 105 1641x1641 reenviada 7 vezes num relatório |
+| Imagens no cache / memória | ~1.990 imagens; 5.657 a 5.690 MiB (esperado 6.144) | 4.283 a 5.662 MiB (esperado 4.710, `Conservative`) |
+| Apagadas | 62 a 138 por 600 quadros pela varredura fria; 11 a 24 mil "kept as read later" | parado 97/s, todas pelo descarte de contidas (95/s); andando ~230/s (descarte 99/s + coletor 130/s) |
+| Envio em `clear` lento | ~1 por segundo, ~7,5 MiB em ~1,3 ms | `clear` 6,7 ms por quadro andando |
+| Pior quadro em 10 s | 24,5 a 30,9 ms; 0 quadros acima de 33 ms | andando: mediana 45 ms |
+| Frente esperando a trás | ~290 ms/s | ~705 ms/s |
+
+- **Confirmado (log deles):** é resolução dinâmica. O formato 105 aparece em larguras que mudam de 1 em 1 pixel (1356 a
+  1375).
+- **A diferença não está em como eles tratam a troca de tamanho, e sim em quantas imagens criam: 40 a 100 vezes menos.**
+  Lá cada tamanho já criado fica no cache e é reencontrado. Aqui a imagem é apagada e recriada.
+- **Hipótese forte, a decidir com uma partida:** parado, criamos 97 imagens/s, apagamos 97/s, as 97 "com a mesma forma",
+  e o descarte de contidas (`contained_images=discard`, passo 2) apaga 95/s. São 2 por quadro, sem coletor. Isso tem a
+  forma de um pingue-pongue: o alvo A nasce de um clear e descarta a imagem B contida nele; no quadro seguinte o jogo
+  usa B, que renasce e descarta A. A mitigação do passo 2 estaria fabricando a recriação que devia evitar. **Teste:**
+  a mesma partida com `EDEN_POLICY=contained_images=keep`; se as criações parado caírem para perto de zero, é isso.
+  O que derrubaria: criações iguais com `keep` (aí quem apaga é outro, e o contador (7) diz quem).
+- O item 1 de 7.10.28 (sem envio quando a cópia do alias cobre) continua válido para as criações que sobrarem, mas
+  passa a segundo: primeiro parar de apagar o que vai ser usado no quadro seguinte.
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 
