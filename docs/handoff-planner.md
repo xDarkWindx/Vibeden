@@ -4,10 +4,9 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina a ~15 FPS com o S13c (`native-shader-gaps.md` S13.32). Duas frentes: (1) delta de S13c-B1 a B4, com o
-  codador (S13.33); (2) custo de oclusão: o jogo zera o contador depois de cada report e cada `Reset` sela um pacote
-  (`gpu-contract-inventory.md` 7.5.45; passo 3 fechado em 7.5.47), com o codador · volta: relato e parecer.
-- Próximo passo: analisar a rodada de 7.5.51 quando o zip chegar; S13c-B5 fecha com o relato S13.36 do codador (só evidência) · quem: planejador.
+- Em curso: Ocarina a ~27 FPS de mediana com travadas ao girar a câmera (`gpu-contract-inventory.md` 7.5.52). O limite passou da oclusão para a
+  resolução de views (`FillImageViews`, span `resolve`, 2 a 57%). Primeiro medir lá dentro (`perf-ledger.md` P8), depois desenhar.
+- Próximo passo: prompt de P8 ao codador (mecânica); com o log, decidir o desenho · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -30,7 +29,7 @@ item sai daqui no mesmo commit.
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
-| **7.5-D2, passo 3 e delta do S13c** (a rodada a fazer agora) | Ocarina andando na cabana e FE em A/B contra o pai `8dc7044`; o que cada partida mostra está na tabela de 7.5.51 | `gpu-contract-inventory.md` 7.5.51 |
+| **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: A/B alternado do FE contra o pai no mesmo dia (teto de 1%), antes do `main`; triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |
 | **S13 e S13b** | build; linha `[BufferTexture] handles supported, null descriptor present`; Ocarina andando ~30 s: imagem; contagem de `Unresolved buffer-backed texture expression` (zero), `operation or type`, `needs the null descriptor` (zero), `aggregate descriptor limits`, `sampling a null view` com motivo, `rejected (no pipeline ...)`; FE abrindo; âncora do Ocarina refeita | `native-shader-gaps.md` S13.16 |
 | **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
@@ -56,8 +55,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: publicar S13.36 (relato do complemento `d1e425e`/`bb16eaa`, com as mutações) · espera: relato. M8, sem pressa.
-- Para o revisor: delta de S13c-B5 quando S13.36 existir (só a evidência do complemento).
+- Para o codador: P8, contadores dentro de `FillImageViews` (`perf-ledger.md` 4) · espera: relato. M8, sem pressa.
+- Para o revisor: delta de S13c-B5 (`native-shader-gaps.md` S13.36, só a evidência do complemento) · espera: parecer.
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado` no diff do passo 3 (parecer 7.5.50, sem [B]; falta Windows e medida de custo/ganho); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12), 7.5.47 (**passo 3, `desenho fechado`**: a zeragem ocupa uma posição do pacote; D18 a D21 incorporadas; aprovado no delta), 7.5.48 (delta aprovado; B12 fechado no desenho), 7.5.49 (**relato do passo 3**: a zeragem ocupa uma posição do pacote), 7.5.50 (parecer do diff do passo 3: aprovado; D22/D23), 7.5.51 (fechamento das deixas e **rodada do Windows**) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado` no diff do passo 3 (parecer 7.5.50, sem [B]; falta Windows e medida de custo/ganho); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12), 7.5.47 (**passo 3, `desenho fechado`**: a zeragem ocupa uma posição do pacote; D18 a D21 incorporadas; aprovado no delta), 7.5.48 (delta aprovado; B12 fechado no desenho), 7.5.49 (**relato do passo 3**: a zeragem ocupa uma posição do pacote), 7.5.50 (parecer do diff do passo 3: aprovado; D22/D23), 7.5.51 (fechamento das deixas e rodada pedida), 7.5.52 (**rodada do Windows do passo 3**: ~300 pacotes/s no lugar de 12 a 27 mil; o limite passa ao span `resolve`; A/B do FE devido antes do `main`) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2796,6 +2796,39 @@ não passa pelo código do S13c):**
 | --- | --- |
 | Ocarina, `base`, andando e girando a câmera na cabana ~40 s | FPS contra 14,6 a 15,2 (`42b3a6b`); linha `Sample segments`: reports por pacote, zeragens que viraram passo, `Reset` que selou por 256 passos, pacotes "from a reset" perto de zero, drenos; `query prepare`, `other busy`, `PrepareCounter`; imagem sem objeto sumindo ou piscando; **zero** `program refused: joining two vertex programs` (senão o remapeamento da junção vira obrigatório, S13.35); linha `Single records (S13c)` com os casos de erro em zero; nenhuma linha `constant buffer ... of the record index` |
 | FE na praça, `base`: pai, `dev`, pai, `dev` | A/B do custo do passo 3: FPS e tempo de quadro com draws por quadro iguais; teto de 1% para o passo ficar (7.5.47); saldo em `perf-ledger.md` |
+
+#### 7.5.52 Rodada do Windows do passo 3: os pacotes por reset somem; o limite do Ocarina passa a ser a resolução de views (planejador, 2026-11-11; build `f2c2daf`; zip `vibeden-logs-20261111-053734`)
+
+Partidas em `docs/logs/2026-11-11-passo3-f2c2daf/`: Ocarina `053437` (`base`, cabana, andando e girando a câmera, cena
+de 60 a 139 s do log) e FE `053719` (`base`, praça). O usuário não refez o braço pai do FE.
+
+- **O passo 3 age (medido, uma partida).** Reports 19 a 30 mil/s; `resets that became a zeroing step` 11 a 18 mil/s e
+  `resets on a tail already zeroed` 8 a 12 mil/s; pacotes por sincronização 80 a 221/s, por lista cheia 24 a 42/s, pelo
+  limite de 256 passos 51 a 81/s, por `Reset` com o pacote cheio 6 a 10/s: **~300 pacotes/s no lugar de 12 a 27 mil**
+  (7.5.45). `PrepareCounter` 1,3 a 2,0 ms/s (era 315 ms/s no pico); `query prepare` 0,1 a 0,3% (era 13 a 32%); drenos
+  com o anel cheio 0/s (eram 261/s). A hipótese de 7.5.47 (~215 pacotes/s, selo por 256 passos como motivo comum)
+  confere na ordem de grandeza; a sincronização sela mais que o previsto.
+- **Quadro.** Mediana de quadro 36,6 ms na cena (27 FPS), contra 14,6 a 15,2 FPS em `42b3a6b` (7.5.45). **Não é A/B:**
+  outro dia, caminho andado diferente, e o build traz também o delta do S13c. Vale como ordem de grandeza e pelas
+  razões por relatório, que não dependem do caminho.
+- **Travadas (o que o usuário vê ao girar a câmera).** 32 quadros acima de 120 ms somam 10,1 s dos 63 s da cena; os
+  maiores têm 0,8 a 1,4 s (69,3 s, 79,9 s, 98,7 s, 114,4 s do CSV). p95 de quadro 94 ms.
+- **Onde está o tempo agora (medido).** O span `resolve` de `ConfigureImpl` (`vk_graphics_pipeline.cpp`: é
+  `texture_cache.FillImageViews`, a consulta das views do draw) vai de **2% a 57% do tempo de parede** entre relatórios,
+  e os draws/s andam ao contrário: 2 a 4% com 27 a 30 mil draws/s; 43 a 57% com 17 a 24 mil. Os outros spans do draw
+  somam ~15%. Nos mesmos relatórios a frente espera 360 a 670 ms/s nos drenos `macro memory` (11 a 15 mil/s), e o log
+  tem 867 `Unmapped Device ReadBlock` na cena, em rajadas. **Não sei o que dentro de `FillImageViews` custa** (criação
+  de imagem, upload, decodificação, resolução de sobreposição): não há contador lá dentro. Hipótese, sem medida: imagens
+  novas entrando quando a câmera gira.
+- **Imagem e recusas.** Zero `program refused: joining two vertex programs` (a condição de S13.35 não disparou), zero
+  linha de cbuf do índice, zero `Payload overflow`; `Single records (S13c)` com todos os casos de erro em zero. Continuam:
+  59 programas recusados por limite de descritores ou forma, 5 `Unresolved ... Phi`, ISBERD (17), barreira (11),
+  1,0 a 2,2 mil draws/s sem pipeline, 91 a 243 dispatches/s com exceção.
+- **FE (uma partida, sem pai no mesmo dia).** Patamar 19,2 a 19,7 FPS com 3.714 a 3.808 draws por quadro, trás 41,4 a
+  42,7 ms por quadro; `PrepareCounter` 0,1 ms por quadro. Em 2026-11-11 de madrugada o `42b3a6b` deu 18,88 e o pai
+  18,62 e 18,81. **Não foi demonstrada regressão; não é o A/B que 7.5.47 pede** (o nível do dia varia ~3,5%). O teto de
+  1% do passo fica devido antes do `main`, na próxima medição alternada que acontecer.
+- **Próximo passo:** medir dentro de `FillImageViews` antes de desenhar qualquer coisa (`perf-ledger.md` 4, P8).
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

@@ -10,6 +10,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
+| P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `aberto`; mecânica (contadores); **é o limite do Ocarina desde o passo 3** | seção 4 |
 | P3 | `other busy` da thread de trás, repartido | `aberto`; localizada; **é o segundo maior custo do Ocarina** | seção 4 |
 | P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
@@ -205,6 +206,12 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
 - **P6, sem código, pedido ao usuário (uma vez por jogo):** uma captura do perfil de CPU (o mesmo perfilador de F8) no FE
   na praça e no Ocarina andando, com o perfil `play`; e o uso da GPU no gerenciador de tarefas nessas duas cenas. Responde
   de uma vez "o que é o `other busy`" e "qual thread do jogo é o limite", e diz se P2 e P3 valem o código.
+- **P8, o que custa dentro de `FillImageViews` (primeiro da fila desde 2026-11-11):** no Ocarina o span `resolve` vai de 2%
+  a 57% do tempo da thread de trás conforme a câmera gira, e é o que limita o quadro depois do passo 3 da oclusão
+  (`gpu-contract-inventory.md` 7.5.52). Contadores sob `BackStats::Enabled()`, numa linha nova do relatório: views
+  consultadas e as que erraram o cache; imagens criadas e apagadas; uploads (quantos, bytes, tempo) separados em primeira
+  vez e reenvio de imagem já existente; tempo de conversão ou decodificação por formato; tempo em resolução de
+  sobreposição. Com isso se decide entre upload fora da thread, cache e pré-carga, e se algum item de 6 serve.
 - **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
   a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
   Só formatação de contadores que já existem mais a contagem de `OnPresent`.
