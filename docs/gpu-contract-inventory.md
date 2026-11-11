@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); antes do desenho falta medir quem apaga as imagens (7.10.2) | 7.10.1, 7.10.2 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); **medido: quem apaga é o coletor, com o teto de memória de vídeo em 7 GiB** (7.10.3); experimento do usuário com `VRAM Usage Mode` em `Aggressive` antes do desenho | 7.10.1, 7.10.2, 7.10.3 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5083,6 +5083,40 @@ de 58 a 124 s do log) e FE `060126` (`base`, praça). Linha `View resolution (P8
   19 ou 22. Confirma que a queda do FE em 7.10.1 vem do diagnóstico e não do jogo. Observação do usuário: o `play`
   costuma ficar ~1,5 FPS acima do `base` no FE; `AGENTS.md` 7 dizia "até ~0,5". Grau: observação de tela, não CSV;
   P4 de `perf-ledger.md` mediria.
+
+#### 7.10.3 Quem apaga é o coletor: o teto de memória de vídeo é 7 GiB numa placa de 16 (planejador, 2026-11-11; build `d0ae8a1`; zip `vibeden-logs-20261111-062126`)
+
+Partidas em `docs/logs/2026-11-11-p8-d0ae8a1/`: Ocarina `062001` e FE `062123`, `base`, com as métricas 7 e 8 do P8.
+
+- **Todas as deleções do Ocarina girando a câmera são do coletor (medido, uma partida).** De 68 a 116 s: `the collector
+  above the expected memory` 33 a 111/s e `above the critical memory` 0 a 122/s; **zero** por desmapeamento, zero por
+  sobreposição copiada, zero por sobreposição não juntada, zero "outros". Parado (56 a 64 s): 4.461 MiB usados, zero
+  deleção, zero upload, `resolve` 2%.
+- **Os limites (medido na linha; origem verificada por leitura).** `expected_memory` 4.710 MiB e `critical_memory`
+  6.348 MiB; usados 4.969 a 6.452 MiB enquanto gira. O log diz `Renderer.vram_usage_mode: Conservative` e `Available
+  VRAM: 7.00 GiB`: em `vulkan_device.cpp` (`CollectPhysicalMemoryInfo`), fora do modo `Aggressive`, a memória de vídeo
+  considerada é limitada a 6 GiB mais 1 GiB por fator de escala, qualquer que seja a placa. Os dois limites do cache
+  saem desses 7 GiB (`texture_cache.h`, construtor). A placa do usuário tem 16 GB.
+- **O ciclo:** o conjunto de texturas da cena passa de 4,7 GiB; acima disso o coletor apaga o que não é usado há 25
+  quadros (10 acima do crítico); a câmera volta e a imagem é criada e enviada de novo. Origem das criadas enquanto gira:
+  a mesma forma num endereço apagado há pouco 4 a 47/s (recriação pura), outro tamanho no mesmo endereço 4 a 30/s (o
+  alvo de profundidade de 7.10.1), o resto sem imagem apagada nos dois últimos intervalos. Envios 65 a 474 MiB/s de
+  primeira vez e 17 a 216 MiB/s reenviados, estes 100% idênticos.
+- **O alvo que muda de tamanho alimenta o ciclo (verificado na linha):** cada tamanho novo é uma imagem a mais (~10
+  MiB), e nenhuma é apagada pela junção (`an overlap copied into a new image` 0/s): ficam até o coletor. É lixo gerado
+  a 4 a 30 imagens por segundo. Com o teto mais alto o coletor passa a tirar só o que está parado; **hipótese**, a
+  rodada abaixo mede.
+- **FE:** 19,45 FPS, 3.762 draws por quadro, trás 42,0 ms por quadro: o P8.3 corrigiu a interferência de 7.10.1. Mas o
+  FE também vive acima do teto: **8.000 MiB usados contra 6.348 de crítico**, coletor acima do crítico 27 a 43
+  imagens/s, 18 a 28 criadas/s. Lá custa pouco (upload 0 a 1 ms/s, `resolve` 3,9%): as imagens apagadas são pequenas.
+- **Experimento, uma variável (o usuário roda):** opção do emulador `VRAM Usage Mode` em `Aggressive` (Gráficos,
+  Avançado), mesmas duas partidas. Esperado no Ocarina: `expected` e `critical` perto da memória real, deleções do
+  coletor perto de zero, upload e `resolve` baixos ao girar, travadas longas fora. Derruba a leitura: deleções e
+  `resolve` iguais com os limites altos.
+- **Depois do experimento, o que fica para desenho:** (a) o padrão do teto: `Conservative` com 7 GiB fixos protege
+  placa de 8 GB e estrangula as maiores; um teto proporcional à memória real da placa é mudança de padrão (`AGENTS.md`
+  4: A/B, e medida nos jogos de referência); (b) o alvo recriado a cada tamanho, com upload da memória do jogo, que
+  continua sendo lixo e trabalho mesmo com memória sobrando.
 
 ## 8. O que não foi aberto
 

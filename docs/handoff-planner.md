@@ -4,10 +4,9 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina trava ao girar a câmera porque o cache recria uma imagem a cada mudança de tamanho no mesmo endereço e envia a
-  memória do jogo de novo (`gpu-contract-inventory.md` 7.10.1, medido). Falta o desenho de 7.10. O P8 tem um defeito que derruba o FE
-  com as estatísticas ligadas (hash sobre o buffer de staging mapeado): correção mecânica com o codador.
-- Próximo passo: analisar a rodada do P8.3 (quem apaga as imagens) e escrever o rascunho de 7.10 · quem: planejador.
+- Em curso: Ocarina trava ao girar a câmera porque o coletor do cache de texturas apaga o que sai da tela: o teto de memória de vídeo é
+  7 GiB fixos no modo `Conservative`, e a cena passa do limite (`gpu-contract-inventory.md` 7.10.3, medido). O FE também vive acima dele.
+- Próximo passo: analisar o experimento com `Aggressive`; depois o desenho do padrão do teto e do alvo recriado a cada tamanho · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -30,7 +29,7 @@ item sai daqui no mesmo commit.
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
-| **P8, correção do hash e métricas 7 e 8** (a rodada a fazer agora) | FE na praça, `base`: de volta a ~19,5 FPS no patamar, envios acelerados em `not hashed`. Ocarina, `base`, cabana, girando a câmera pelo mesmo eixo ~60 s: itens (7) e (8) da linha `View resolution (P8)` (quem apaga; recriação ou redimensionamento) e a memória contra os dois limites | `history/mechanical-lot-2026-11-10.md` P8.3; `gpu-contract-inventory.md` 7.10.2 |
+| **7.10, experimento do teto de memória** (a rodada a fazer agora) | opção `VRAM Usage Mode` em `Aggressive`; Ocarina girando a câmera e FE na praça, `base`: limites na linha `View resolution (P8)`, deleções do coletor, upload, `resolve`, travadas; FE: FPS no patamar | `gpu-contract-inventory.md` 7.10.3 |
 | **FE, saldo contra a âncora** | uma partida do pai na âncora `c95aa82` e uma do `dev` no mesmo dia (`vibeden.ps1 pai -Commit c95aa82`, uma vez; depois o pai fica lá). Cobre o passo 3 de 7.5-D2, o S13c e o que mais entrou desde `8dc7044`; antes do `main` | `perf-ledger.md` 2; `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |

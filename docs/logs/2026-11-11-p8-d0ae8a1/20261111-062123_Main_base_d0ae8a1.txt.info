@@ -1,0 +1,15 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    d0ae8a1e93395ffcca64c9b18448e2da1c85d6f0
+# Branch:    dev
+# Subject:   docs: the view resolution counters wait for their Windows run
+# Built:     2026-11-11 06:17:46
+# Deployed:  2026-11-11 06:17:47 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [  21.875329] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process)
+# [  21.875345] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [  21.875355] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-11-06-21_semtitulo_04007EF01F8AE000_s1.csv -> 20261111-062123_Main_base_d0ae8a1.txt.frametimes1.csv
+#
