@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado`, parecer 7.11.14: 7.11-B4 aberto (staging de entrada pode ficar livre antes do decoder), correção pedida em 7.11.15; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
+| 7.11 | ASTC: textura pequena e envio rápido | passo 1 `bloqueado` por 7.11-B4 (parecer 7.11.14); correção de B4 `entregue` (`56c785e`, relato 7.11.16), espera o parecer do delta; B1/B2/B3 fechados. Rodada do Ocarina em 7.11.15: transcodificação na GPU, zero CPU, memória de textura abaixo do crítico; faltam imagem, FE `Bc3` e `Bc1`. Caso AMD 7.11-D5 e envio por camada de arrays grandes à parte | 7.11.12 (desenho), 7.11.13 (relato), 7.11.14 (parecer), 7.11.15 (rodada e decisão), 7.11.16 (relato de B4), 7.11.7 e 7.11.9 (oráculo), 7.11.11 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -7093,6 +7093,64 @@ como braço `Bc3`. O perfil de CPU `181030` vem de uma **terceira partida** do O
 - **7.11-D7 adiado, com motivo:** a falha de memória ao criar as views do temporário lança exceção e não passa em
   silêncio. Não houve ocorrência (0 falhas de alocação nesta rodada) e um teste que derrube a mutação exigiria uma
   costura no `Device` só para isso. Fica aberto em `handoff-planner.md` 6. Volta se aparecer numa placa de 8 GB.
+
+#### 7.11.16 Relato: correção de 7.11-B4, staging de entrada segurado até o último uso (codador, 2026-11-11; `bf49b4e..56c785e`)
+
+Pedido: 7.11.14 ("fecha quando") com a decisão de 7.11.15. Um commit, `56c785e`.
+
+**O que mudou.** `texture_cache/upload_staging.h` (novo): `DeferredUploadStaging<Runtime>`, guarda que pede o staging
+com `UploadStagingBuffer(size, true)` no construtor e o devolve com `FreeDeferredStagingBuffer` no destrutor. Em
+`RefreshContents` (`texture_cache.h`, neste commit linhas 1325–1342), o envio, a conferência da reserva do transcode
+(`CheckAstcTranscodeConsumed`) e a barreira (`InsertUploadMemoryBarrier`) correm dentro do escopo da guarda; a devolução
+acontece ao sair dele, em qualquer caminho, inclusive exceção, e carimba o tick corrente depois do último uso gravado
+(o `FreeDeferred` real faz `tick = CurrentTick()`). Nos ramos acelerados, que terminam em `Flush`, esse tick já é o
+seguinte ao do uso: conservador. Vale para todos os envios desse ponto no Vulkan, não só a rota. Os caminhos que saem
+de `RefreshContents` antes do staging (imagem não modificada, MSAA, decodificação assíncrona, unswizzle assíncrono) não
+mudam; os dois assíncronos já usam staging diferido próprio.
+
+**Lacuna local decidida: o OpenGL fica de fora.** Verificado por leitura: o `UploadStagingBuffer` do OpenGL ignora o
+`deferred` (`gl_texture_cache.cpp`, `TextureCacheRuntime::UploadStagingBuffer`) e o seu `FreeDeferredStagingBuffer`
+age no pool de **download** (`gl_staging_buffer_pool.cpp`, `StagingBufferPool::FreeDeferredStagingBuffer`). Chamar a
+guarda lá devolveria o índice errado. A escolha é `TextureCacheParams::DEFERRED_UPLOAD_STAGING` (Vulkan `true`, OpenGL
+`false`), lida por `if constexpr`; a instanciação do OpenGL fica como antes. Não é mudança de dono nem de thread: o
+staging continua do pool do runtime, na thread do cache. Se o OpenGL tiver o mesmo risco, é item próprio (o pool dele
+cerca os envios por fence, outro mecanismo); não foi investigado.
+
+**Teste.** `tools/upload-staging-harness` (novo, nas tabelas de `AGENTS.md` 6 e em `tools/README.md`): `extract.py`
+copia **sem alteração** do `vk_staging_buffer_pool.cpp` as funções `Request`, `FreeDeferred`, `GetStagingBuffer`,
+`TryGetReservedBuffer` e `GetCache`; `pool.cpp` as compila com substitutos do relógio de ticks (`CurrentTick`,
+`IsFree`, `Flush`, `Finish`), da criação do buffer (mesmo carimbo de tick e mesmo nível do cache, sem Vulkan) e do
+buffer de fluxo (só reconhecido), e usa o cabeçalho real da guarda. Casos:
+- staging de 32 MiB (acima da região de fluxo de 16 MiB) segurado pela guarda; dentro da "leitura", um `Finish`
+  conclui o tick da entrega; o uso é gravado no tick seguinte e há `Flush`. Antes de esse uso terminar, um pedido do
+  mesmo tamanho **não** recebe o mesmo buffer; depois, os dois buffers voltam (dois pedidos, nenhum buffer novo).
+  **Falha sem a proteção:** a mutação `guard-not-deferred` (o pedido antigo, sem diferir) é derrubada por asserção
+  nesse caso;
+- a devolução também acontece por exceção, com o carimbo do tick da devolução;
+- abaixo da região de fluxo, o pedido diferido sai do fluxo (o custo declarado de 7.11.15).
+
+**Rodou.** `sh tools/upload-staging-harness/run.sh`: 3 casos / 15 asserções no `-O2` em ordem declarada e aleatória
+(semente 11), e com ASan+UBSan (semente 12). `python3 -I tools/upload-staging-harness/mutants.py`: **4 de 4 derrubadas
+por asserção, controle 0 de 3**: a guarda sem diferir; a guarda sem devolução; o `FreeDeferred` do pool sem o novo
+carimbo de tick; o `Request` do pool mandando o pedido diferido pequeno ao fluxo. Duas das mutações, aplicadas ao caso
+pequeno com devolução, levavam o `FreeDeferred` real a não achar o buffer de fluxo e desreferenciar `end()` (crash,
+que o executor recusa como prova); o caso pequeno passou a conferir o roteamento do pool sem devolver buffer de fluxo,
+e a guarda sem diferir fica derrubada pelo caso principal. Uma mutação ficou de fora por equivalente: tirar
+`!entry.deferred` de `TryGetReservedBuffer` não muda nada, porque o buffer diferido tem tick máximo e `IsFree` já o
+recusa. `msvc-check` sobre `bf49b4e`: 4 arquivos, 3 verificados, **0 achados** (`gl_texture_cache.h` não verificado:
+falta o `glad` na configuração da ferramenta). Objetos reais com g++ 13 de `vk_texture_cache_base.cpp` e
+`gl_texture_cache_base.cpp` (as duas instanciações do gabarito): compilam, sem aviso nos arquivos tocados.
+
+**Não rodou.** Sem link do emulador nem MSVC. O harness não executa o `RefreshContents` real nem a GPU: a fiação (o
+escopo da guarda em volta do envio e da barreira) é leitura na revisão do diff.
+
+**Custo esperado.** Por envio de imagem no Vulkan: o staging deixa o buffer de fluxo e vem do cache por tamanho
+(procura linear num nível do cache; a primeira vez de cada tamanho cria um buffer), e a devolução procura o buffer no
+seu nível. Não é caminho por draw. Medida pedida em 7.11.15: linha `Upload path`, trás por draw e memória de staging no
+Ocarina e no FE contra `c572460`.
+
+**Só o Windows confirma:** o build com o MSVC; a partida do Ocarina `Bc3` de 7.11.15 sem mudança de imagem e de
+quadros; a medida de custo acima.
 
 ## 8. O que não foi aberto
 
