@@ -242,6 +242,11 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
      `JoinImages`, outros; e, no relatório, a memória usada, `expected_memory` e `critical_memory` em MiB.
   8. **De onde vêm as imagens criadas:** quantas voltam a um endereço de imagem apagada nos últimos segundos com a mesma
      descrição (recriação) e quantas com outro tamanho (redimensionamento); o resto é imagem nova de fato.
+  13. **O tempo de envio por etapa (acrescentada em 2026-11-11, `gpu-contract-inventory.md` 7.10.21):** dentro do
+     caminho "upload", separar leitura da memória do jogo (com o flush que ela provoca), desentrelaçamento, conversão de
+     formato, gravação do comando e o hash do próprio diagnóstico; por formato das três imagens mais caras do
+     intervalo. E, para a imagem mais reenviada, por qual caminho ela foi criada (alvo de render por clear, alvo por
+     draw, textura amostrada, blit, DMA).
 - **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
   a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
   Só formatação de contadores que já existem mais a contagem de `OnPresent`.

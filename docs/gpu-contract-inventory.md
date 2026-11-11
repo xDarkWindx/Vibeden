@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; diff do passo 2 e adendos revisados em 7.10.21: 7.10-B7 aberto (descarte de imagem com unswizzle pendente). Decisão do usuário sobre a mitigação mantida. Passo 1 aprovado e medido no Ocarina, falta FE. Windows, custo e eficácia em 8 GB do passo 2 pendentes | 7.10.1 a 7.10.21 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato. Passo 1 `aprovado` (7.10.14). **Passo 2 `entregue` e medido no Ocarina (7.10.21): descarta 45 a 93 imagens/s sem alarme, mas a pressão de memória e as travadas continuam**; falta a revisão do diff e o FE. O que sobra: conjunto vivo acima do limite de 4,7 GiB e envio lento (7.10.21). Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.21 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6099,6 +6099,42 @@ command-list 19 e 12; msvc-check 14 verificados / 3 não / 0 achados. Adendos: m
 **Não rodou:** nenhum harness/mutação repetido, build, GPU, jogo ou A/B novo. B7 é uma falha da fiação não coberta
 pelos predicados puros, demonstrada por leitura. Windows, zero alarme/imagem, custo no FE e Ocarina e eficácia em
 8 GB continuam conforme 7.10.18/20 e `handoff-planner.md` 3. Nenhum bloqueante independente novo.
+
+#### 7.10.21 Rodada do Windows do passo 2: descarta sem alarme, mas a pressão e as travadas continuam (planejador, 2026-11-11; build `4ef53cd`; zip `vibeden-logs-20261111-082241`)
+
+Ocarina `082238`, `base`, `Conservative`, cabana: parado de 76 a 84 s do log, girando de 88 a 112 s. Em
+`docs/logs/2026-11-11-710-passo2-4ef53cd/`. Uma partida. O FE não veio neste zip.
+
+- **O mecanismo age e não alarma (medido).** Linha `[Policy]` com `contained_images=discard`. Imagens descartadas 45 a 93
+  por segundo, 58 a 190 MiB/s; zero descarte recusado; zero imagem mantida por estar ligada como outro alvo; **zero
+  alarme** nas duas observações e zero toque inofensivo.
+- **Para o jogador não melhorou (medido).** Girando, últimos 28 s: mediana 43,4 ms, p95 120 ms, 24 quadros acima de
+  120 ms somando 6,4 s (passo 1 sozinho, 7.10.15: 36,7 ms, 111 ms, 27 quadros em 30 s). Parado: mediana 22,6 ms, nenhum
+  quadro longo. Uma partida de cada, caminhos diferentes: não demonstra piora nem melhora, demonstra que o problema ficou.
+- **A pressão continua.** Girando, memória usada 4.759 a 6.158 MiB contra 4.710 de limite esperado; coletor acima do
+  esperado 5 a 110 imagens/s e acima do crítico 0 a 91/s; primeiros envios 97 a 151 MiB/s, reenvios 86 a 196 MiB/s;
+  caminho de envio 166 a 621 ms/s; `resolve` 19 a 63%. Parado: 4.401 MiB, zero deleção do coletor, zero envio.
+- **A folga do alocador é pequena aqui (medido; o risco de 7.10.19 não se confirma).** Heaps da placa: 3.931 a 5.865 MiB
+  reservados em blocos, 3.549 a 5.604 alocados dentro deles: 260 a 400 MiB de folga, 5 a 10%.
+- **O coletor quase não espera a GPU:** 0 a 87 esperas/s, 0 a 98 ms/s, e na maioria dos relatórios zero. O passo 3a
+  renderia pouco. **Profundidade maior que a área do framebuffer: 0/s** em todos os relatórios: o passo 3b não se aplica.
+- **Efeito novo do descarte, parado:** 84 a 93 imagens criadas por segundo "com a mesma forma num endereço apagado há
+  pouco" e o mesmo número de descartes, com zero envio e `resolve` 2,4%. Antes do passo 2 eram zero criações parado.
+  **Leitura (hipótese):** dois alvos transitórios que o jogo põe na mesma memória e limpa a cada quadro; cada criação
+  apaga o outro. No hardware o conteúdo do primeiro morre mesmo; aqui custa criar e destruir ~3 imagens por quadro.
+  Não aparece no quadro parado; fica contado.
+- **O que os números dizem que sobra (hipóteses, em ordem):**
+  1. **o conjunto vivo ao girar não cabe em 4,7 GiB.** O limite esperado é o orçamento de 7 GiB menos 2,4 GiB: o coletor
+     começa a apagar com um terço do orçamento livre. As imagens que voltam são texturas ("em nenhum endereço apagado
+     nos dois últimos intervalos" 27 a 143/s), não alvos;
+  2. **enviar é lento demais:** a pior chamada tem 2 envios de 34.408 KiB em 700 a 780 ms, e 5 envios de 14.580 KiB em
+     358 ms: ~40 a 90 MiB/s. Nenhum é acelerado nem ASTC (`not hashed` 0). Não sei em que etapa o tempo fica (leitura da
+     memória do jogo com flush, desentrelaçamento, conversão, gravação);
+  3. a imagem `0x8150c61000` (`D32_FLOAT`, lado mudando) continua a mais reenviada: nasce fora do clear que a cobre.
+- **Decisões:** passos 3a e 3b **saem do pacote** (medidos, sem ganho a buscar). Entram, antes de qualquer desenho novo:
+  (a) uma partida com `Aggressive` neste build, para ver se a memória agora estabiliza e em quanto (o tamanho real do
+  conjunto vivo, que decide o limite para a placa de 8 GB); (b) a repartição do tempo de envio por etapa (P8, métrica
+  13) e por que caminho a imagem campeã nasce.
 
 ## 8. O que não foi aberto
 
