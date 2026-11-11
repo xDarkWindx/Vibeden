@@ -228,6 +228,15 @@ Grau de tudo abaixo: **nota de versão colada pelo usuário, não lida no códig
 | dois objetos pulados no cemitério de Kakariko | #279, #1186, #1181 | recusas de programa; comparar com as nossas quando chegarmos lá |
 | "Preparing shaders" uma vez depois de mudar a tradução | — | a compilação em segundo plano com progresso que não temos |
 
+**Fritchii v5.8 (`6e11fee`, nota colada pelo usuário em 2026-11-11; mesmo grau: não lido no código):**
+
+| O que a nota diz | Onde olhar | O que tem a ver conosco |
+| --- | --- | --- |
+| "Preparing shaders" só roda de novo quando uma versão **muda a tradução**, não a cada atualização | (sem PR citado) | P7: a chave do cache tem de depender da tradução, não do build; nós mudamos a tradução três vezes num dia |
+| uploads e downloads de textura mais rápidos, menos engasgo ao carregar áreas | `zortos293/Lichii` #784 | candidato do tipo "função pura" (descompressão e cópia); o nosso perfil mostra ~6% em `ASTC::DecompressBlock` |
+| o código do jogo compila mais rápido depois de cargas: uma checagem de depuração do emulador de CPU, feita a cada bloco, é pulada | (sem PR citado) | JIT; conferir se herdamos a mesma checagem |
+| a pasta de dados passa a ser própria e os caches não são copiados, então a preparação roda uma vez | — | nada a portar; lembra que cache de shader perdido é custo de usuário |
+
 ## 6. Otimizações do Fritchii e do Lichii candidatas a porte (levantamento de 2026-11-10)
 
 Levantado por um agente de pesquisa, só leitura. **Grau: mensagem completa e `--stat` de cada commit; nenhum corpo de diff
