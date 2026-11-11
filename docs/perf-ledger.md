@@ -380,6 +380,41 @@ espelho do Eglantine. "Padrão" é o que a mensagem diz, não o código. Antes d
 | shaders (P7) | `3fa6ab5d` e seguintes; `d2294dbf`, `4ec4b3b9`; `d03cd4cd`; `f253d02a` | pipelines ligados de bibliotecas por estágio (ligado na NVIDIA); caminho rápido de pipelines pré-compilados; carimbo da preparação por hash dos arquivos do tradutor; reconstrução de pipeline de compute sem segurar o dispatch | dispatch esperava até 2,8 s | ligados |
 | correção geral | `506a5ca5`, `f84b9056`; `c0fa5c09` | faixa de dispositivo velha do Switch 2 liberada (áreas brancas ao trocar de área); pipeline despejado mantém os slots de ponteiro de storage | — | ligados |
 
+### 6.2 As notas do Fritchii (2026-11-11): o que elas dizem e o que não dizem
+
+Lidas por um subagente na tag `fritchii-v5.8.4` (`4f5c5314`): `NX2_NOTES.md` inteiro, `NX2_GPU_THREAD_SPLIT.md`, `AGENTS.md`,
+`tools/nx2-precompile/README.md` e ~20 arquivos de `docs/`. **Grau: relato do subagente sobre o texto das notas; nada
+conferido pelo planejador.** As notas são em boa parte herdadas do Lichii e do Eglantine e medem quase tudo no Mario Kart
+World.
+
+- **O que não está lá (confirma a observação do usuário):** nenhuma nota sobre a série `EXP` recente (alvo substituído,
+  varredura fria, pool de imagens, páginas quentes, respostas sem lock, "Preparing shaders"), nem sobre resolução
+  dinâmica ou envio pulado em alvo limpo. O desenho do que eles fizeram nesta semana não está no repositório.
+- **Vale para o 7.10, a conferir no nosso código antes da rodada do passo 2:**
+  - "~38% da memória de vídeo era espaço vazio em blocos de 256 MiB" do alocador; o uso vinha do driver, então **apagar
+    imagens não baixava o número** e o coletor não parava. Correção deles: blocos de 64 MiB e "uso menos a folga dos
+    blocos" (`7b0ff0b`). O nosso coletor também usa o uso do driver (`TickFrame`, `GetDeviceMemoryUsage`): se a folga
+    for grande aqui, o passo 2 libera imagens e o coletor continua apertando.
+  - Um alvo recriado a cada uso porque a GPU o endereçava numa faixa não mapeada e cada consulta ganhava um endereço de
+    CPU novo (~5.400 imagens por 600 quadros); correção: endereço substituto fixo por endereço de GPU.
+  - O coletor de buffers comparava o uso do dispositivo inteiro com limites de buffer e despejava até 64 buffers por
+    quadro; correção: orçamento próprio dos buffers.
+  - Tentativa **sem efeito**: idade mínima de 120 quadros no coletor ("no difference over three runs").
+- **Shaders (P7):** o cache de shaders do driver da NVIDIA, no tamanho padrão, guardou ~33 mil de 132 mil pipelines e
+  **descartou o resto em silêncio**; com "Unlimited" ocupa ~2,6 GB. O Ocarina tem ~133 mil pipelines. Estados de compute
+  com ponteiro nulo reconstruídos depois custam ~4 s cada. Draw nativo nunca é descartável para compilação assíncrona.
+- **Divisão da thread da GPU:** o desenho deles é o mesmo em linhas gerais (a frente interpreta listas e macros, só a
+  trás toca o rasterizador). Lista de atalhos **rejeitados com contraexemplo**: drenar só páginas historicamente escritas
+  pela GPU, espiar a memória antes de um acquire, satisfazer acquire com release enfileirado, pular pipeline não
+  construído. Tirar os downloads de buffer nos fences quebrou a saída de compute lida pelo jogo; voltaram com
+  armadilhas de leitura, sem reteste completo.
+- **Fire Emblem:** o substituto deles para o DLSS do jogo é ligado **pelo título e por uma impressão digital do programa
+  de saída**, bilinear com remoção de jitter; a nota diz "sem alegação de ganho de FPS". Nós não ligamos nada por jogo.
+- **Ocarina:** a névoa lavada vem do fog volumétrico lendo sondas "104–122 MiB além de um ponteiro" (um teto de 64 MiB
+  dava zeros); a causa raiz está aberta lá. A macro de renderização condicional lê dois contadores de query por DMA.
+- **Método:** três rodadas A/B alternadas; avisos contra usar contador de CPU como prova de FPS e contra ruído de
+  processo externo (um laço de `nvidia-smi` custou um núcleo por 12 h).
+
 ## 7. Ideias do `Goldoire/fefw-recomp` (levantamento de 2026-11-11, pedido do usuário)
 
 Recompilação estática do FE para Windows, com runtime próprio em Vulkan; não é emulador. Lido em `38fbde1` por um agente de

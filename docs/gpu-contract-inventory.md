@@ -5892,6 +5892,10 @@ lugar da espera de 60 quadros. Os números deles são a melhor estimativa do que
 | zortos `669751e2`, `78f38e07`: teto proporcional | fica | é o item do teto (7.10.4), agora com referência para portar |
 | zortos `db3fdb29`: swizzle mais rápido; Eglantine `e4a2b2e`: só as camadas escritas de ASTC | ficam, para a frente de custo de envio | atacam o tempo de reenviar o que o coletor apaga; entram se as travadas de ~0,8 s continuarem depois do passo 2 |
 
+**Risco para a leitura da rodada do passo 2 (`perf-ledger.md` 6.2, das notas do Fritchii; não conferido):** o coletor
+decide pelo uso que o driver informa, e lá ~38% desse uso era folga dos blocos do alocador: apagar imagens não baixava o
+número. Se o passo 2 apagar muito e a memória usada não cair, a causa a olhar primeiro é essa, não o desenho.
+
 **Adendo ao passo 2 (só contadores, sob `BackStats::Enabled()`; classe mecânica; commit próprio):** na linha
 `View resolution (P8)`, (a) esperas de GPU do coletor por segundo e o tempo delas, e imagens baixadas pelo coletor;
 (b) o motivo "área" separado em "o alvo de profundidade é maior que a área do framebuffer" e o resto. A rodada do passo 2
