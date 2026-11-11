@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `desenho fechado` em 7.10.18** (apagar a imagem contida, com alarme; mitigação por decisão do usuário; delta aprovado em 7.10.17), com o codador. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.19 (7.10.19: pacote da área e o que os forks já fazem) |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2 `entregue`** (`3a7a07f..74fa5b0`, relato 7.10.20; desenho fechado em 7.10.18): apagar a imagem contida, com alarme, política `contained_images` (mitigação por decisão do usuário); espera o parecer do diff e a rodada do Windows. Adendo de 7.10.19 (contadores do item (10)) em `ce36789`. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.20 (7.10.19: pacote da área e o que os forks já fazem; 7.10.20: relato do passo 2) |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5896,6 +5896,137 @@ lugar da espera de 60 quadros. Os números deles são a melhor estimativa do que
 `View resolution (P8)`, (a) esperas de GPU do coletor por segundo e o tempo delas, e imagens baixadas pelo coletor;
 (b) o motivo "área" separado em "o alvo de profundidade é maior que a área do framebuffer" e o resto. A rodada do passo 2
 passa a decidir também 3a e 3b.
+
+#### 7.10.20 Relato: passo 2, descarte das imagens contidas com a política `contained_images`, o registro dos descartes e as duas observações; adendo de 7.10.19 (codador, 2026-11-11; `3a7a07f..74fa5b0` e `ce36789`)
+
+Base do prompt: `302796b`. Cinco commits do passo 2, na ordem pedida, rebaseados sobre `3a7a07f` (só documentos; o que
+rodou abaixo rodou antes do rebase, sobre os mesmos arquivos de `src` e `tools`): `88e7fda` (estrutura pura e testes),
+`3230139` (descarte e política), `fecf89a` (observação 1), `42b19be` (observação 2), `74fa5b0` (reforço de dois casos).
+O adendo mecânico de 7.10.19 é `ce36789`, à parte e já no `dev` antes deles.
+
+**O que mudou, pelos itens de 7.10.18.**
+1. **Descarte** (`TextureCache::DiscardContainedImages`, chamado no fim de `JoinImages` quando a imagem nasceu de clear
+   que cobre). Seleção: a do passo 1 (`ClearCover::RangeInside`, fora esparsas, remapeadas e em decodificação
+   assíncrona). Cada imagem é registrada, depois `UntrackImage`, `UnregisterImage` e `DeleteImage`, sem download. Caminho de
+   deleção novo nas estatísticas: `ResolveStats::DeleteContained`.
+2. **Política L4** `contained_images` em `core/policy_registry.h`: `discard` (padrão, classificada `experimental`, com a nota
+   da mitigação na linha `[Policy] effective`) e `keep`; sem apelido. `Snapshot::discard_contained_images`. O registro
+   ganhou uma entrada; a máquina (`common/policy.h`) não mudou. `docs/env-switches.md` no mesmo commit.
+3. **Registro** (`texture_cache/discarded_ranges.h`, puro; `TextureCache::discarded_ranges`, sob o `mutex` do cache):
+   `Set` funde o que se toca ou se cruza, guarda as formas do descarte mais recente e a marca `mixed`; nada sai por idade.
+   `Remove` (só de `UnmapMemory`) parte o intervalo e cada pedaço fica com as formas do todo, logo com as **origens dos
+   layouts** (`Shape::origin`). `Add` devolve falso com 1.024 intervalos quando o descarte seria um intervalo novo: a imagem
+   **não é apagada**, `LOG_ERROR` na primeira vez e contador (`DiscardWatch::counters.refused_full`). Um descarte que cai
+   num intervalo existente continua aceito com o conjunto cheio; um unmap pode passar de 1.024 ao partir (nada é largado).
+4. **Observação 1** (`TextureCache::ObserveDiscardedRead`, primeira coisa de `DownloadMemory`, para qualquer chamador): por
+   intervalo tocado, `mixed` ou `DiscardedRanges::LosesOldBytes` decide alarme (linha `[ContainedImages] alarm N (read
+   through the texture cache)` com a faixa lida, o intervalo e as duas formas) ou toque inofensivo (contador).
+5. **Observação 2** (`texture_cache/discard_watch.h`): `published` é um `std::atomic<std::shared_ptr<const Ranges>>`;
+   o cache publica sob o lock depois de cada descarte registrado e de cada `Remove` que mudou algo, e o destrutor do
+   cache (novo) retira a cópia. Quem consulta carrega o `shared_ptr` e o segura até terminar. Leitores, cada um com nome
+   na linha e contador próprio: `DmaPusher::Step` (toda lista com palavras, lidas agora ou guardadas da submissão);
+   `nvhost_gpu::SubmitGPFIFOImpl` (na captura); `BufferCache::UpdateDrawIndirect` (argumentos e contagem);
+   `DispatchCompute` dos dois rasterizadores (argumentos do dispatch indireto). Todo toque é alarme.
+6. **Independência de `BackStats`:** os contadores de `DiscardWatch::counters` e as linhas `LOG_ERROR` não olham
+   `BackStats::Enabled()`. Linha limitada: as oito primeiras ocorrências e depois cada potência de dois, com o ordinal na
+   própria linha (é assim que o total aparece sem as estatísticas). Na linha `View resolution (P8)`, item **(11)**:
+   imagens descartadas e KiB; descartes recusados pelo limite; imagens mantidas por estarem ligadas como outro alvo;
+   toques inofensivos da observação 1; e os totais de alarme desde o início do processo (observação 1 e cada leitor).
+7. **Declaração de 7.10.17** respeitada: nenhum comentário ou linha de log afirma que o descarte não muda listas ou
+   indiretos; os comentários da observação 2 dizem o contrário.
+8. **Não mudou:** o passo 1 (o contador de imagens contidas dele continua, agora ao lado dos descartes), o coletor,
+   `IsFullClear`, os caminhos de envio, `vram_usage_mode`.
+
+**A função de cobertura (`LosesOldBytes`), e por que por GOB.** Decide por GOB (512 B: 64 B por 8 linhas), não por byte: um
+GOB com qualquer texel da antiga conta como da antiga, e só um GOB que a nova enche conta como escrito. Erra só para o lado
+do alarme. Fatos em que se apoia (verificado por leitura de `textures/decoders.cpp`, `SwizzleImpl` e `NativeGobOffset`): o
+endereço de um texel é `offset_y + offset_x + (swizzled_x | swizzled_y)`, com os nove bits baixos dentro do GOB e os GOBs
+alinhados a 512 B desde o primeiro byte da imagem; o tiling nativo troca os bits 5 e 6 do endereço, logo permuta bytes
+dentro do mesmo GOB. Modela só: block-linear 2D, um nível, uma camada, uma amostra, sem profundidade de bloco, sem
+compressão, 1, 2, 4, 8 ou 16 bytes por texel (o texel é copiado como uma sequência a partir do primeiro byte; outros
+tamanhos podem atravessar o GOB). Linear, 3D, vários níveis ou camadas, comprimido: **todo toque é alarme**. Os números de
+cada forma vêm de `VideoCommon::DiscardShape` (`texture_cache/util.cpp`), escrita ao lado de `SwizzleBlockLinearImage` com
+os mesmos helpers e expressões do nível 0 (`AdjustTileSize`, `AdjustMipBlockSize`, alinhamento de stride 1).
+**Limite:** `DiscardShape` não tem teste próprio (depende de `ImageInfo` e dos helpers de `util.cpp`); se ela divergir do
+swizzle real, a função pura responde sobre um layout que não é o do emulador. Fica dito como ponto para o revisor.
+
+**Condições de "Pare se", uma a uma.**
+- **Faixa de memória do jogo à mão na frente:** os dois leitores da frente têm endereço virtual de GPU e o
+  `MemoryManager` do canal, que já usam para a leitura insegura (`dma_pusher.cpp`, `memory_manager`; `nvhost_gpu.cpp`,
+  `channel_state->memory_manager`). `ObserveGpuRead` traduz por `GpuToCpuAddress`, de 4 KiB em 4 KiB, e só quando há
+  cópia publicada. É a tabela de páginas do espaço de endereços, não um cache nem o scheduler. Não parei.
+- **`DeleteImage` nesse ponto de `JoinImages`:** no ponto exato do passo 1 (onde a imagem é inicializada) **invalidaria**:
+  os laços seguintes leem `join_bad_overlap_ids`, e a imagem contida típica (mesmo endereço, outro tamanho) está lá. Por
+  isso o descarte ficou **no fim de `JoinImages`**, logo antes de `RegisterImage`, ao lado da deleção das sobreposições
+  fundidas que já existia: ali nenhuma lista da criação é lida de novo, os vínculos de sobreposição já estão montados e
+  `DeleteImage` os desfaz pelo caminho normal. As listas de alias e `join_copies_to_do` estão vazias por construção
+  (condição do passo 1). Mesma função, mesma thread, mesmo dono; entendi como lugar de helper e não como lacuna de
+  contrato. **Peço ao revisor conferir.**
+- **A política na L4 sem mudar o registro:** coube com uma entrada em `kEntries` e um campo no `Snapshot`; `common/policy.h`
+  intacto. Quatro expectativas exatas da linha `effective` em `src/tests/common/policy.cpp` ganharam o sufixo novo.
+
+**Decisão fora da letra do desenho, conservadora: imagem ligada como outro alvo não é descartada.** `DeleteImage` zera a
+ligação do alvo e marca os alvos como sujos; `RescaleRenderTargets` então resolve tudo de novo. Se a imagem contida for a
+de **outro** alvo do mesmo framebuffer, ela é recriada, e com dois alvos de mesma faixa cada criação apagaria a outra
+sem fim. `DiscardContainedImages` mantém a imagem que tem view ligada em `render_targets` num slot que não é o que está
+sendo criado (a view que o próprio slot substitui não protege: é o caso medido). Só reduz descartes; contador "kept
+because bound as another target" no item (11). **Peço ao revisor conferir**, por ser condição que 7.10.18 não lista.
+
+**Adendo de 7.10.19 (`ce36789`, mecânico).** Item **(10)** da linha P8, só com as estatísticas: (a) esperas de GPU do
+coletor por segundo (um `Finish` por imagem baixada), o tempo dentro delas e imagens baixadas pelo coletor; (b) dentro do
+motivo "área" do item (9), os alvos de profundidade que o clear cobriria se não fossem maiores que a área do framebuffer
+(o predicado é perguntado de novo com o tamanho do próprio alvo como área; a resposta usada não muda).
+
+**Verificado na nuvem.**
+- `sh tools/clear-cover-harness/run.sh`: 53 casos (24 do passo 1, 29 novos), 2.292 asserções, `-O2` e ASan+UBSan, ordem
+  declarada e sementes 11 e 12.
+- `sh tools/clear-cover-harness/mutants.sh`: `clear_cover.h` 41 de 41 e `discarded_ranges.h` 61 de 61, por asserção;
+  controles 0 de 24 e 0 de 29; os 53 casos caem com pelo menos uma mutação (dois não caíam com nenhuma na primeira
+  passada: corrigidos em `74fa5b0`). Mutação equivalente fora da lista, dita no arquivo: tirar o recorte da leitura ao fim
+  da imagem antiga (só limita a caminhada).
+- `sh tools/policy-harness/run.sh`: 41 casos puros (3 novos), 337 asserções, `-O2` e ASan+UBSan, três ordens, mais os
+  processos isolados; `mutants.sh`: 40 aplicadas e derrubadas, 5 delas novas de `contained_images`.
+- `storage-cache-harness` (11 casos) e `command-list-harness` (19 e 12 casos): passam; rodados porque compilam métodos
+  reais do `buffer_cache.h` e o `dma_pusher.cpp`. Os dois precisaram de um fmt mais novo que o do apt da sessão
+  (`FMT_INCLUDE` e `CMD_DIAG_INCLUDES` apontando para os cabeçalhos do `msvc-check`); sem isso param no `logging.h`, antes
+  e depois desta entrega.
+- `sh tools/msvc-check/run.sh 302796b`: `17 file(s): 14 checked, 0 partial, 3 not checked, 0 failed; 0 finding(s)`.
+  `dma_pusher.cpp` é verificado, e nele `ObserveGpuRead` é instanciada com o `MemoryManager` real.
+- Sonda fora do repositório (não é rodada): `~TextureCache`, `ObserveDiscardedRead`, `DiscardContainedImages` e o trecho
+  de `UnmapMemory`, extraídos do texto real e compilados com os avisos do `msvc-check` contra os cabeçalhos reais: sem erro
+  nem aviso.
+
+**Não verificado na nuvem (limite de 7.10.8, D4).** Toda a fiação: o descarte, a publicação, os seis pontos de consulta,
+`DiscardShape`, as linhas de log e os contadores. É leitura e Windows.
+
+**Não compilou na nuvem:** `nvhost_gpu.cpp`, `vk_rasterizer.cpp`, `gl_rasterizer.cpp` (`not checked`); os corpos de template
+de `texture_cache.h` e de `buffer_cache.h` (não instanciados).
+
+**Só o Windows confirma (lista de 7.10.18):** build e `tests.exe` (`[discarded-ranges]`, `[clear-cover]`,
+`[policy-pure]`); linha `[Policy] effective` com `contained_images=discard`; Ocarina em `Conservative`, girando e voltando:
+memória usada, deleções do coletor, recriação com a mesma forma, envios, `resolve`, quadros acima de 120 ms, item (11),
+**zero linha `[ContainedImages]`**, imagem (sombras); o braço `EDEN_POLICY=contained_images=keep` se algo sair errado; FE
+na praça contra `d0ae8a1`, zero alarme; Bananza e Pokopia abrindo; itens (10) para 3a e 3b.
+
+**Custo.** Com nada descartado (FE, se nenhum alvo dele nascer de clear que cobre com imagem contida): por
+`DownloadMemory`, um teste de vazio; por lista de comandos, por lista capturada e por draw ou dispatch indireto, uma carga
+atômica de `shared_ptr` (com incremento e decremento de referência quando não nula) e um desvio. Com descartes registrados
+(Ocarina): além disso, por lista, a tradução de endereço de 4 KiB em 4 KiB e uma busca binária por pedaço; por criação com
+descarte, uma varredura `ForEachImageInRegion`, um `DiscardShape` por imagem e a cópia do conjunto (até 1.024 pares) na
+publicação. Caminho por lista e por draw indireto: **medida devida** no FE (listas e indiretos por quadro) e no Ocarina,
+como 7.10.16 já pede. Não medido.
+
+**Lacunas locais decididas.**
+- Granularidade da função de cobertura: por GOB (acima). Formas com números que não se deixam percorrer contam como não
+  modeladas.
+- A cópia publicada é global do processo (`DiscardWatch::published`), como `CmdDiag::active`: os leitores da frente não
+  têm o cache à mão. Os endereços são de memória do dispositivo, únicos no processo.
+- A observação do dispatch indireto ficou na chamada do rasterizador e não dentro de `BufferCache::ObtainBuffer`, que é
+  compartilhado com outros chamadores e não saberia nomear o consumidor.
+- A observação do draw indireto ficou em `UpdateDrawIndirect` (uma vez por draw indireto, com endereço e tamanho à mão), e
+  não também em `BindHostDrawIndirectBuffers`, que sincroniza a mesma faixa no mesmo draw.
+- Um alarme por leitura no máximo na observação 2; na observação 1, um por intervalo tocado.
+- Bytes dos descartes no item (11): memória do jogo (`guest_size_bytes`), como no passo 1.
 
 ## 8. O que não foi aberto
 
