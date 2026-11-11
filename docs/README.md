@@ -52,7 +52,8 @@ citações com número de seção), e seções pontuais do inventário, do plano
 esses não foram reorganizados: mover ou renumerar ali quebra a citação (`AGENTS.md` 10).
 
 Ferramentas: Windows (build, deploy, perfis) em [tools/windows/README.md](../tools/windows/README.md); harnesses da nuvem em
-`AGENTS.md` 6 e [tools/README.md](../tools/README.md).
+`AGENTS.md` 6 e [tools/README.md](../tools/README.md); perfil de CPU do Visual Studio (`.diagsession`) convertido em JSON para
+análise em [tools/diagsession-json/README.md](../tools/diagsession-json/README.md).
 
 ## Inherited from Eden
 

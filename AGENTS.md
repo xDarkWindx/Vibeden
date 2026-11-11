@@ -395,6 +395,11 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   processo começa uma sessão nova, sem estado da anterior.
 - Confira a configuração de cada rodada pelas linhas que o log imprime (`held_write_grain = ...`, `[ListDiag] ligado`),
   não pelo nome do arquivo.
+- **Perfil de CPU** (Visual Studio, Performance Profiler, "CPU Usage"): o usuário converte a captura com
+  `python tools\diagsession-json\diagsession_json.py <captura>.diagsession` e manda o JSON, não imagens das telas. Converter
+  **antes de recompilar**: o nome das funções vem do PDB, usado só quando o GUID bate com o da captura; sem isso o frame
+  fica `módulo+RVA` e o JSON diz por quê. O que o JSON traz e o que não traz (espera e bloqueio não aparecem; pilhas que
+  passam pelo JIT perdem os chamadores): `tools/diagsession-json/README.md`.
 
 ## 8. Investigar um defeito visual (`docs/architecture-plan.md` 4.1)
 
@@ -440,6 +445,7 @@ o que for usar:
 | Políticas e L4 | `docs/architecture-plan.md` 5.1 e `docs/l4-policy-design.md` |
 | Defeito visual | seção 8 deste arquivo e `docs/architecture-plan.md` 4.1 |
 | Windows: build, deploy, perfis | `tools/windows/README.md` |
+| Perfil de CPU do Visual Studio (`.diagsession`) | `tools/diagsession-json/README.md` |
 | Ocarina: estado por assunto, K1, áudio | `docs/ocarina-plan.md` |
 | Ordem do projeto e próximo passo | `docs/architecture-plan.md` 5.0 e `docs/handoff-planner.md` 1 |
 | Kernel, Ocarina, port de outro fork | `docs/implementation-plan-audit.md` (tabela de critérios), `docs/ocarina-lichii-adaptation-study.md`, `docs/architecture-plan.md` 2.3 |

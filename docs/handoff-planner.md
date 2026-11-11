@@ -28,6 +28,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
+| **`diagsession-json` e PDB no deploy** (`49995e2`, `041a316`) | `python tools\diagsession-json\diagsession_json.py <captura>.diagsession` numa captura nova: a linha impressa diz `dbghelp: N module(s) with a matching PDB` e os frames do `vibeden.exe` saem como `vibeden.exe!Função` (a resolução por `dbghelp.dll` nunca rodou); depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`. Falta também a revisão dos dois commits | `tools/diagsession-json/README.md`; `validation-log.md`, 2026-11-11 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passo 2** | Ocarina feito (7.10.21). Falta: FE na praça, `base`, contra 19,45 (`d0ae8a1`), zero alarme; uma partida do Ocarina com `Aggressive` neste build (memória estabiliza? em quanto?) | `gpu-contract-inventory.md` 7.10.22 |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |
