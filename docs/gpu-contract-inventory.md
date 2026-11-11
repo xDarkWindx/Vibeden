@@ -5322,6 +5322,12 @@ auditoria geral dos backends ou do diagnóstico. **Rodou:** só leitura do códi
 **Não rodou:** harnesses, build, mutações, jogo, GPU ou A/B novos: a peça é desenho, os contraexemplos acima são de
 leitura e não há implementação nova para executar; não foram repetidas as execuções relatadas em 7.10.1 a 7.10.5.
 
+**Conferência complementar solicitada pelo usuário (2026-11-11):** relidos os caminhos de unmap/junção que
+chamam `UntrackImage`, a criação das duas formas lineares (`FindImage`/`AddImageAlias`), a sincronização de aliases
+e a inicialização Vulkan. Mantidos B1 a B4 e D1 a D4; nenhum achado adicional nesta conferência por leitura.
+B4 é obrigação documental de 4.1; B1 a B3 são os impedimentos técnicos. A eficácia no orçamento de 8 GB continua
+por demonstrar conforme D2, sem ser tratada como resultado do experimento de teto alto.
+
 ## 8. O que não foi aberto
 
 - `shader_recompiler/` além do trecho de memória global; o interior de `vk_query_cache.cpp` fora das linhas

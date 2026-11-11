@@ -1,5 +1,5 @@
 # Handoff: revisor
-Atualizado: 2026-11-11 · `dev` no commit do parecer 7.10.7, sobre `a491621` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit da conferência complementar de 7.10.7, sobre `a491621` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 - Em curso: desenho de 7.10 · com planejador · volta: só delta de 7.10-B1 a B4 e o que a correção tocar.
