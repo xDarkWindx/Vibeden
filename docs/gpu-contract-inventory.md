@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; delta 7.11.3 revisado em 7.11.4: B1 fechado, 7.11-B2 aberto (oráculo BC1 transparente/três cores). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 incorporadas sem infidelidade | 7.11.1 a 7.11.4 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; segundo delta revisado em 7.11.6: B1 fechado, 7.11-B2 aberto (modo BC1 degenerado, caixa BC3, aritmética da paleta e cobertura do recuo). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.6 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6518,6 +6518,41 @@ envolvente**, sem número mágico de erro:
 Mutações pedidas e a propriedade que derruba cada uma: índice errado (1); extremos trocados (2: o modo vira) ; alfa
 ignorado (2 e 5); canal trocado (3, com cores assimétricas); recuo exagerado (3); limiar de alfa deslocado (2). Se
 alguma sobreviver, o codador acrescenta o caso que a pega e diz qual, sem afrouxar propriedade.
+
+#### 7.11.6 Parecer do segundo delta de 7.11-B2 sobre `378357c2` (revisor, 2026-11-11)
+
+**Veredito: bloqueado.** [B] aberto: **7.11-B2**, correção ainda incompleta; B1 continua fechado. Alcance só de
+7.11.5 contra `bc_encoder.comp` da tag fixada `4f5c53149b7e17d1c24445f68d79a83a3b2a17f9`; sem reabrir o passe,
+os recursos ou D1 a D4. As propriedades removem os dois falsos fracassos de 7.11.4 (RGB transparente e rampa de três
+cores), mas ainda não são um oráculo válido e suficiente da referência.
+
+- **[B] 7.11-B2 — faltam exceções e uma obrigação que detecte o recuo errado.** Evidência verificada por leitura
+  do shader e contas novas das suas equações:
+  1. **Propriedade 2 contradiz a 4.** `EncodeColor`, linhas 92–93, retorna extremos iguais e índices zero quando a
+     cor opaca quantiza para um único RGB565. Vermelho opaco constante produz `c0=c1=0xf800`: BC1 tem paleta de três
+     cores, mas todos os texels continuam vermelhos/opacos. O “se e somente se” exige quatro cores sem transparência
+     e rejeita esse bloco válido. A exceção também alcança blocos não constantes cujos extremos quantizem iguais.
+  2. **A caixa da propriedade 3 não vale para BC3.** `EncodeColor(texels, false)` inclui todos os texels, inclusive
+     os transparentes (linhas 50–55 e `main`). Oito vermelhos com alfa 0 e oito verdes com alfa 255 produzem extremos
+     RGB `(239,16,0)` e `(16,239,0)`. A caixa só dos opacos seria o verde, mesmo com a folga proposta: rejeita ambos.
+     No BC1 punch-through a exclusão dos transparentes é correta; no bloco todo transparente não há caixa a conferir.
+  3. **Ficar dentro da caixa não limita o recuo.** Trocar `/16.0` por `/4.0` nas linhas 80–82 mantém os extremos dentro
+     dela e recalcula índices ótimos para a nova paleta. Na rampa opaca 0..255, os extremos viram `(189,190,189)` e
+     `(66,65,66)`, com modo correto; constantes e alfa não mudam. As seis propriedades, corrigidas as falsas recusas,
+     não obrigam a derrubar essa mutação. Acrescentar casos, sozinho, não corrige a ausência de uma regra de recuo.
+  4. **“Mais próximo” precisa fixar a aritmética.** As paletas RGB da referência são interpoladas em float; o alfa
+     é escolhido por `round(t*7)` (linhas 142–145). Com alfa mínimo 0, máximo 255 e um texel 91, o shader escolhe índice
+     6. Um decoder BC3 com interpolação inteira por truncamento dá 72 nesse índice e 109 no 5: 109 é mais próximo
+     de 91. Isso é falso fracasso se a propriedade 5 comparar à paleta inteira do decoder. Definir paleta ideal e
+     arredondamento da seleção separadamente da validação dos bytes decodificados; a mesma precisão vale para a 1.
+  **Fecha quando:** o texto cobre o caso BC1 degenerado sem perder a prova do alfa, distingue os texels considerados
+  por BC1 e BC3, fixa a aritmética de seleção e inclui uma obrigação verificável para o recuo que derrube a mutação
+  sem rejeitar a referência. Não se pede igualdade de qualidade com o encoder CPU nem mudança do shader por esses casos.
+
+**Fora do delta:** nada. **Rodou:** leitura da referência no SHA fixado; sonda numérica das equações, 6 cenários /
+8 asserções (inclui os dois contraexemplos anteriores como controles); `git diff --check`. Não é execução do shader
+nem mutação GPU. **Não rodou:** shader GPU, harness, mutações de produção, build, jogo ou A/B: só desenho. Nenhuma
+execução relatada foi repetida. A mudança de estratégia foi conferida; permanece incompleta, sem contestação de [B].
 
 ## 8. O que não foi aberto
 

@@ -4,7 +4,7 @@
 
 | Peça | Estado | Fonte |
 | --- | --- | --- |
-| Conversor de perfil de CPU e correções | `bloqueado`; Tools-B1/B2 corrigidos em Tools.2, esperam o revisor | Tools.1, Tools.2 |
+| Conversor de perfil de CPU e correções | `aprovado`; Tools-B1/B2 fechados em Tools.3; falta dbghelp atualizado e captura real no Windows | Tools.3 |
 | Deploy do PDB (`041a316`) | `aprovado`; falta execução Windows | Tools.1 |
 | Resumo de opções/partida e push de logs (`ff61062`, `1a7f936`) | `aprovado`; PowerShell ainda não executado | Tools.1 |
 
@@ -94,3 +94,28 @@ a captura real `795968c104ea44c6` pode mudar em poucos pontos percentuais do mó
 **Não rodou:** dbghelp real (só o backend substituto, como antes); a conversão da captura real (não está na nuvem). Regra do Age: igualdade estrita, como o revisor pediu; o dbghelp
 costuma aceitar PDB com Age maior que o da imagem, então um PDB regravado sem religar seria recusado (pior caso: frames ficam `módulo+RVA`, nunca nome errado).
 **Parei por:** fim da entrega. O passo 1 de 7.11 fica para depois do parecer do delta (inbox).
+
+## Tools.3 Parecer do delta de Tools-B1 e Tools-B2 sobre `378357c2` (revisor, 2026-11-11)
+
+**Veredito: aprovado.** [B] abertos neste delta: **nenhum**. Tools-B1 e Tools-B2 fechados. Alcance:
+`8c7ac8b` e `521e618`, com os casos e o relato de Tools.2; deploy/resumo/push e Tools-D1/D2 não reabertos.
+
+**Tools-B1:** `_open` devolve `(GUID, PdbAge)` e `load` compara ambos ao RSDS da captura
+(`diagsession_json.py:500`, `:542`). Candidato incompatível ou sem identidade é descarregado antes da tentativa
+seguinte; só o compatível entra em `loaded`. `test_pdb_age_must_match_the_trace` cobre mesmo GUID/Age diferente,
+recusa dos dois candidatos de idades diferentes, escolha do terceiro e controle compatível (`test_diagsession_json.py:331`).
+A mutação relatada que compara só GUID aceita o primeiro candidato errado e contradiz as asserções desse caso.
+
+**Tools-B2:** `alive_life` exige `t0 <= ts < t1`; `Resolver.mod` usa a mesma condição no caminho sem sobreposição
+e não usa mais o recuo temporal no caminho reutilizado (`diagsession_json.py:225`, `:264`). A chave `(endereço,
+id(imagem))` também separa a ausência de imagem e impede que um nome em cache atravesse load/unload. Os dois casos
+novos (`test_diagsession_json.py:409`, `:419`) percorrem antes/vivo/depois, instante do unload e lacuna entre loads,
+com e sem reutilização. As quatro mutações relatadas desfazem exatamente essas condições e violam as expectativas
+de `[no-module]`; a mudança da expectativa do caso antigo corrige o comportamento apontado em Tools.1.
+
+**Validação conferida, sem repetir:** Tools.2 e a linha de `8c7ac8b`/`521e618` no `validation-log.md`: 42 casos
+(39 + 3), controle sem falha e cinco mutações derrubadas (1 de B1, 4 de B2). Contagem de 42 métodos conferida por
+AST; não é nova execução da suíte. **Rodou:** leitura do diff, casos, relato e registro; `git diff --check`.
+**Não rodou:** suíte/mutações já relatadas, dbghelp real, conversão da captura real, PowerShell ou jogo. A interface
+Windows mudou: a rodada antiga de dbghelp não valida a leitura atual do Age; essa confirmação continua devida.
+**Fora do delta:** nada. Nenhum código foi commitado pelo revisor.
