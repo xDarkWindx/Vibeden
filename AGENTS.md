@@ -44,6 +44,8 @@ subagentes para poupar o próprio contexto, que é o recurso caro:
 - O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Um subagente não troca de
   papel: não decide escopo e não commita código fora da classe de quem o abriu.
 Um agente que não roda no Fable não abre subagentes por esta regra.
+**O Fable continua como planejador e como revisor do trabalho dos agentes (usuário, 2026-11-11):** decidir o quê e em que
+ordem, fechar desenho, analisar rodada e conferir o que codadores e subagentes entregam não se delega a modelo mais barato.
 
 O usuário leva as mensagens e decide divergências entre papéis. A passagem entre agentes é o maior custo: quem implementa
 também verifica, e o revisor recebe a entrega completa.
