@@ -306,7 +306,9 @@ struct Shared {
     std::atomic<u64> image_upload_first_n{}, image_upload_first_bytes{};
     std::atomic<u64> image_upload_resent_n{}, image_upload_resent_bytes{};
     std::atomic<u64> image_upload_same_n{}, image_upload_same_bytes{};
-    std::atomic<u64> image_upload_unhashed_n{}; ///< Refreshes that do not read the bytes there (async decode or unswizzle, MSAA)
+    /// Uploads and refreshes whose bytes are not hashed: the accelerated upload, whose bytes are only in the host's
+    /// mapped staging buffer (counted with their bytes), and async decode or unswizzle and MSAA (counted only).
+    std::atomic<u64> image_upload_unhashed_n{}, image_upload_unhashed_bytes{};
     std::atomic<u64> image_upload_distinct{};   ///< Distinct images resent in the interval
     /// The image resent most often in the interval `image_upload_top_interval`. Written field by field under the
     /// texture cache lock and read by the report without it: a report may show a mix of two images (statistics only).

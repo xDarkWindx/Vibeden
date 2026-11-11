@@ -1231,7 +1231,13 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
         if (BackStats::Enabled()) {
-            NoteUploadForStats(image, mapped_span);
+            // Statistics (P8): counted, not hashed. The bytes are only in `mapped_span`, the mapped staging buffer of
+            // the host (write-combined memory, very slow to read back): no statistic may read it. Hashing it took the
+            // FE from 19 to 7 FPS (gpu-contract-inventory.md 7.10.1).
+            BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+            BackStats::Add(BackStats::shared.image_upload_unhashed_bytes, mapped_span.size_bytes());
+            ++ResolveStats::call.uploads;
+            ResolveStats::call.upload_bytes += mapped_span.size_bytes();
         }
         const auto uploads = FullUploadSwizzles(image.info);
         runtime.AccelerateImageUpload(image, staging, uploads, 0, 0);
@@ -1257,7 +1263,8 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) 
 template <class P>
 void TextureCache<P>::NoteUploadForStats(const ImageBase& image, std::span<const u8> guest_bytes) {
     // Statistics only (perf-ledger.md 4, P8), called with them on: one hash of the bytes the upload has just read,
-    // compared with the hash of the image's last upload. Bytes equal to the last upload are work thrown away (an image
+    // compared with the hash of the image's last upload. `guest_bytes` must be ordinary memory, never a mapped buffer of
+    // the host (see the accelerated branch of UploadImageContents). Bytes equal to the last upload are work thrown away (an image
     // marked as modified by a write that did not change it).
     namespace BackStats = VideoCommon::BackStats;
     auto& shared = BackStats::shared;

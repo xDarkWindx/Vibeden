@@ -211,6 +211,7 @@ void Report() {
         const u64 resent_n = Take(shared.image_upload_resent_n), resent_bytes = Take(shared.image_upload_resent_bytes);
         const u64 same_n = Take(shared.image_upload_same_n), same_bytes = Take(shared.image_upload_same_bytes);
         const u64 unhashed = Take(shared.image_upload_unhashed_n);
+        const u64 unhashed_bytes = Take(shared.image_upload_unhashed_bytes);
         const u64 distinct = Take(shared.image_upload_distinct);
         // The interval ends here: the texture cache counts the resends of an image from zero in the next one. The most
         // resent image is read field by field without the cache lock, so it may mix two images (statistics only).
@@ -231,8 +232,8 @@ void Report() {
         LOG_INFO(Render_Vulkan,
                  "View resolution (P8): {:.0f} calls/s for {:.0f} views/s. "
                  "(1) images resent {:.0f}/s, {:.0f} KiB/s, of which with the bytes of the last upload {:.1f}% of the bytes "
-                 "({:.0f}/s, {:.0f} KiB/s); first uploads {:.0f}/s, {:.0f} KiB/s; refreshes not hashed (async decode or "
-                 "unswizzle, MSAA) {:.0f}/s. "
+                 "({:.0f}/s, {:.0f} KiB/s); first uploads {:.0f}/s, {:.0f} KiB/s; not hashed {:.0f}/s, of which accelerated "
+                 "uploads {:.0f} KiB/s (the rest: async decode or unswizzle, MSAA). "
                  "(2) work inside the resolution, exclusive, us/s (times/s): new table entry {:.0f} ({:.0f}), image "
                  "creation and overlaps {:.0f} ({:.0f}), upload {:.0f} ({:.0f}), aliases {:.0f} ({:.0f}); a cache hit is "
                  "not timed (the rest of the resolve span). "
@@ -245,7 +246,7 @@ void Report() {
                  "Images created {:.0f}/s, deleted {:.0f}/s",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
-                 kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed),
+                 kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
                  us_per_s(d.resolve_ticks[0]), per_s(d.resolve_count[0]), us_per_s(d.resolve_ticks[1]),
                  per_s(d.resolve_count[1]), us_per_s(d.resolve_ticks[2]), per_s(d.resolve_count[2]),
                  us_per_s(d.resolve_ticks[3]), per_s(d.resolve_count[3]),
