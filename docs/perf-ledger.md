@@ -25,7 +25,7 @@ mais tolerante)." Medida no trecho jogado, sem carga (`AGENTS.md` 7, métrica 0)
 
 | Classe | Jogável | Ideal |
 | --- | --- | --- |
-| Ação (Ocarina, Bananza, Pokopia) | **quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto de jogo perto de zero** e `0,1% low` ≥ 25 FPS | média ≥ 30 FPS |
+| Ação (Ocarina, Bananza, Pokopia) | **quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto de jogo perto de zero** e `1% low` ≥ 25 FPS | média ≥ 30 FPS |
 | Por turnos (FE) | mais tolerante; o limite não foi dito (perguntar quando for decidir algo pelo FE) | média ≥ 30 FPS (o console mira 30, seção 7) |
 
 **A média não decide (usuário):** "imagina tá a 50 FPS e cai a 10 a cada 5 segundos. A média vai ser alta, mas o jogo
@@ -33,7 +33,8 @@ vai ser injogável." Nesse exemplo a média fica perto de 49 FPS. Já o `0,1% lo
 dos quadros) e a contagem dá **12 quedas por minuto**. Por isso a meta é lida em duas medidas juntas:
 - **quedas por minuto**, contadas no CSV: quadros acima de 40 ms, e também acima de 50 e de 100 ms. Diz com que
   frequência o jogo trava e não depende de quantos quadros a partida teve;
-- **`0,1% low`**, que diz quão fundo vai a pior queda e só vale com quadros suficientes (`AGENTS.md` 7, métrica 0).
+- **`1% low`**, que diz quão fundo vão as quedas (`AGENTS.md` 7, métrica 0). O usuário trocou o `0,1% low` por ele em
+  2026-11-11: nas partidas que dá para rodar, o `0,1% low` é um quadro só.
 Uma travada que se repete conta sempre. Uma travada única (shader novo) aparece na contagem e é investigada como
 defeito; não se esconde na média.
 **Onde estamos (uma partida, 7.11.15, `c572460`, `Bc3`):** Ocarina parado, 47 FPS de média e **0 quedas por minuto**

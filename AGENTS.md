@@ -16,7 +16,7 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
   arquitetura é o meio de manter esse ganho quando o próximo jogo entra, não um fim. Quando as duas se chocam, ganha o
   que faz o jogo rodar, de forma declarada (seção 4.1).
 - **Meta de jogabilidade (usuário, 2026-11-11):** no trecho jogado, sem carga, quedas abaixo de 25 FPS (quadro acima
-  de 40 ms) por minuto perto de zero e `0,1% low` ≥ 25 FPS (abaixo disso é injogável); média ≥ 30 FPS como ideal; a média
+  de 40 ms) por minuto perto de zero e `1% low` ≥ 25 FPS (abaixo disso é injogável); média ≥ 30 FPS como ideal; a média
   sozinha não decide; jogo por turnos (FE) tolera mais. Detalhe em `docs/perf-ledger.md`, "Meta de
   jogabilidade".
 - **Ordem do trabalho que decorre disso:** (1) o que impede um jogo de referência de abrir ou de chegar ao jogo;
@@ -401,11 +401,11 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
 - **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3; cauda à frente da média pelo usuário em
   2026-11-11):**
-  0. **cauda no tempo de jogo, sem carga:** quadros acima de 40, 50 e 100 ms **por minuto** (frequência das quedas),
-     `0,1% low` e `1% low` (FPS médio dos piores 0,1% e 1% de quadros: profundidade), no CSV, **sobre todo o trecho jogado** (parado e andando), excluídas as telas
-     de carga. "Mais importante que a média é o 0,1% low nas horas que tá jogando" (usuário). O `0,1% low` só é número
-     com pelo menos ~10 quadros na cauda (~10 mil quadros, ~5 min a 35 FPS); com menos ele é o pior quadro: diga
-     quantos quadros entraram e decida pela contagem acima de 50 e 100 ms;
+  0. **cauda no tempo de jogo, sem carga:** quadros acima de 40, 50 e 100 ms **por minuto** (frequência das quedas) e
+     `1% low` (FPS médio do pior 1% de quadros: profundidade), no CSV, **sobre todo o trecho jogado** (parado e
+     andando), excluídas as telas de carga. O usuário trocou o `0,1% low` pelo `1% low` em 2026-11-11: com partidas de
+     30 s a 3 min o `0,1% low` é um quadro só. O `1% low` pede ~1.000 quadros (~30 s a 35 FPS) para ter 10 na cauda;
+     com menos, diga quantos entraram;
   1. **tempo de quadro e FPS, do CSV de quadros na janela**, com os **draws por quadro** como prova de que as partidas
      são comparáveis (no FE, ±0,2%). É o que vai para o saldo. Ruído entre partidas no FE: ±0,5%;
   2. **repartição por quadro:** trás ocupada, espera pelo jogo (`front waiting for guest submissions`), espera da frente
