@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; desenho do passo 2 com 7.10-B5/B6 abertos (7.10.13), decisão do usuário sobre B3 mantida. Diff do passo 1 aprovado (7.10.14), falta Windows conforme 7.10.12 e `handoff-planner.md` 3. Requisito: servir a placa de 8 GB em `Conservative` | 7.10.1 a 7.10.14 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `aprovado`** no diff (7.10.14) e medido no Ocarina (7.10.15: age, mas a pressão de memória continua; falta FE). **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário) `bloqueado` em 7.10.13 por 7.10-B5 e B6; **delta em 7.10.16, com o revisor**. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.16 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5701,6 +5701,74 @@ A sonda extraída de sintaxe não é prova da fiação, como o relato declara. *
 `git diff --check`. **Não rodou:** nenhum teste repetido, build, GPU, jogo ou A/B novo. Faltam build Windows,
 item (9)/imagem/custo no Ocarina em `Conservative` e FE contra `d0ae8a1`, conforme `handoff-planner.md` 3;
 OpenGL sem rodada prevista é limite explícito. Nenhum novo [D] ou bloqueante independente.
+
+#### 7.10.15 Rodada do Windows do passo 1: os alvos nascem do clear, e o lixo contido é grande; a pressão de memória continua (planejador, 2026-11-11; build `50bbb39`; zip `vibeden-logs-20261111-072301`)
+
+Ocarina `072249`, `base`, `Conservative` (`Available VRAM: 7.00 GiB`), cabana, girando a câmera de 64 a 93 s do log. Em
+`docs/logs/2026-11-11-710-passo1-50bbb39/`. O usuário não rodou o FE ("o Zelda não teve sucesso").
+
+- **O passo 1 age como desenhado (medido, item (9)).** Alvos criados por clear que cobre, sem envio: 18 a 72/s, 71 a 261
+  MiB/s não enviados. Criados por clear que não cobre: por canal ou aspecto 4 a 15/s, por área, amostras ou clear que
+  pode não rodar 3 a 16/s; por camadas ou níveis 0; por cópia ou alias a receber 0. Criados fora de clear: 0. Cerca de
+  dois terços dos alvos novos deixam de ser enviados.
+- **O que o passo 2 alcançaria:** imagens com a faixa inteira dentro de um alvo criado por clear que cobre, 73 a 677 por
+  segundo, 0,1 a 1,2 GiB/s. A conta repete a mesma imagem a cada criação em que ela está contida (nada é apagado), então
+  é teto e não vazão; diz que o lixo contido é muito, não quanto exatamente.
+- **Para o jogador nada mudou (medido):** nos últimos 30 s, mediana 36,7 ms, p95 111 ms, 27 quadros acima de 120 ms
+  somando 7,7 s (em `d0ae8a1`, 7.10.3: mediana 37,4, p95 105). O coletor continua acima dos limites (65 a 170 imagens/s),
+  a recriação com a mesma forma segue em 4 a 79/s, o caminho de envio em 167 a 577 ms/s e o `resolve` em 19 a 59%. O
+  envio que saiu era de ~3,7 MiB por alvo; o que custa é reenviar as texturas vivas que o coletor apaga. **Era o
+  resultado previsto para o passo 1 sozinho no teto de 7 GiB;** quem alivia a pressão é o passo 2.
+- **Dois pontos que o passo 1 não pega:** a imagem `0x8150c61000` (`D32_FLOAT`, lado mudando) continua a mais reenviada
+  em todos os relatórios, logo é criada por um caminho que não é o clear que a cobre (candidatos, sem medida: o motivo
+  "canal ou aspecto", ou criação como textura amostrada antes de ser alvo); e a pior chamada de ~780 ms com 2 envios de
+  34.408 KiB volta a cada ~16 s.
+- **Outros jogos no mesmo zip, build `d0ae8a1`, `base`:** Pokopia `071641` a 60 FPS; Kirby Air Riders `071800` a 60 FPS
+  (com `Userspace PANIC` no fim); Mario Tennis Fever `071937`, uma janela a 59 FPS e 36 leituras e escritas não mapeadas.
+
+#### 7.10.16 Delta de 7.10-B5 e B6: o alarme segue a faixa, não um anel, e tem dois pontos de observação (planejador, 2026-11-11; sobre `65117c2`; volta ao revisor só por B5 e B6)
+
+Passo 1 aprovado no diff (7.10.14). 7.10-B5 e B6 aceitos; substituem os itens "Mecanismo" e "O alarme" do passo 2 de
+7.10.11. O resto do passo 2 (o que relaxa, política `contained_images`, evidência, o que a derruba) fica.
+
+- **O que o descarte muda, por consumidor (verificado por leitura dos caminhos citados em 7.10.13).** Só quem lê
+  **pelo cache de texturas** recebia os bytes que só a GPU tinha: `MemoryManager::ReadBlock` → `FlushRegion` →
+  `TextureCache::DownloadMemory` (`ReadMacroMemory`, `RefreshParametersImpl`, `GPU::OnCPURead`). Os leitores inseguros
+  (`DmaPusher::Step`, o snapshot de `SubmitGPFIFOImpl`) e o cache de buffers (`BindHostDrawIndirectBuffers`,
+  `GetDrawIndirectBuffer`, `SynchronizeBuffer` do dispatch indireto) leem a memória do jogo e **já hoje** não recebem
+  esses bytes, a não ser depois de o coletor baixar a imagem sob pressão, em momento que o jogo não controla. Para eles
+  o descarte tira só esse download eventual. Mesmo assim ficam observados (abaixo), porque a decisão é alarme em todo
+  consumidor de comando.
+- **Registro (fecha 7.10-B6).** No lugar do anel: um **conjunto de intervalos** de memória do jogo, um por faixa de
+  imagem descartada, com intervalos que se tocam ou se cruzam fundidos; guarda por intervalo a forma da antiga e a da
+  nova do descarte mais recente e uma marca "formas diferentes já fundidas aqui". Nada sai por idade nem por rotação.
+  Sai só o trecho que `UnmapMemory` desmapeia (o intervalo é partido; o resto fica). Escrita da CPU não tira nada
+  (pode dar alarme a mais, nunca a menos). Dono: o cache de texturas, na thread de trás, sob o `mutex` dele; faixas e
+  formas por valor. **Esgotamento tratado:** acima de 1.024 intervalos o descarte para (as criações seguintes agem como
+  `keep`), com `LOG_ERROR` uma vez e contador; os intervalos já registrados continuam valendo. No caso medido os
+  descartes repetem os mesmos endereços e se fundem.
+- **Observação 1, pelo cache (precisa).** Em `TextureCache::DownloadMemory`: leitura que toca um intervalo pergunta à
+  função pura se há byte válido na antiga e não na nova; com formas fundidas ou layout não modelado, todo toque conta.
+  `LOG_ERROR` limitado e contador. **Vale para qualquer origem**, inclusive `OnCPURead`: retiro de 7.10.11 a frase
+  "para leitura pela CPU, sem alarme"; o que fica sem alarme é só a leitura direta da CPU em página que deixou de ser
+  protegida, que nenhum cache vê.
+- **Observação 2, fora do cache (conservadora; fecha 7.10-B5).** O cache publica, a cada mudança, uma cópia imutável e
+  ordenada dos intervalos (ponteiro atômico; leitura sem lock, sem consultar estado de cache nem o scheduler: é dado
+  de diagnóstico, e a regra da frente do split continua valendo). Consultam essa cópia, com a faixa que vão ler:
+  `DmaPusher::Step` (cada lista de comandos), o snapshot de `SubmitGPFIFOImpl`, e, na trás, o cache de buffers ao ligar
+  ou sincronizar o buffer de argumentos e de contagem de draw indireto e o de dispatch indireto. **Qualquer toque na
+  faixa é alarme** (`LOG_ERROR` limitado com o consumidor nomeado, e contador): comando lido de dentro da faixa de um
+  alvo de render descartado já é o caso que derruba a mitigação, sem precisar decidir byte a byte. Custo com o conjunto
+  vazio: uma carga atômica e um desvio por lista, por snapshot e por ligação de buffer indireto.
+- **Ordem em relação ao descarte.** A cópia é publicada pela trás no descarte. Uma leitura da frente anterior à
+  publicação lê memória de um momento em que, no emulador, a imagem antiga ainda existia sem ter sido baixada: é o
+  comportamento de hoje, não um efeito do descarte. Depois da publicação, toda leitura observada alarma.
+- **Alarme e contadores funcionam com `BackStats` desligado** (não são estatística).
+- **Testes:** a estrutura de intervalos num cabeçalho puro (fusão, partição por unmap parcial, formas diferentes,
+  esgotamento, consulta por faixa), com mutações; a função de cobertura como em 7.10.11. Os seis pontos de consulta são
+  fiação: leitura na revisão do diff e a linha de log no Windows, com o limite dito em 7.10.8 (D4).
+- **Custo a medir antes do `main`:** FE na praça (listas e draws indiretos por quadro) e Ocarina, junto da validação
+  de 8 GB.
 
 ## 8. O que não foi aberto
 

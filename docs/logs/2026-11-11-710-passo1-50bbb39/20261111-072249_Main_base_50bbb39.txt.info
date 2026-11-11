@@ -1,0 +1,15 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    50bbb39b995c64a1fa43d14797c25d280fccc971
+# Branch:    dev
+# Subject:   docs: step 1 of the texture fix waits for its review and Windows run
+# Built:     2026-11-11 07:21:03
+# Deployed:  2026-11-11 07:21:07 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [   6.566568] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process)
+# [   6.566579] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   6.566588] Core <Info> video_core\gpu.cpp:84:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-11-07-22_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261111-072249_Main_base_50bbb39.txt.frametimes1.csv
+#
