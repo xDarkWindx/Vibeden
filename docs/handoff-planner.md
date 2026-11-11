@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (plano do quadro andando do Ocarina) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (rascunho de P-1 com o revisor; pré-desenhos de P-2 a P-5) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -8,9 +8,11 @@ Atualizado: 2026-11-11 (plano do quadro andando do Ocarina) · `dev` no commit d
   orçamento por quadro e a ordem P-0 a P-5, está em `perf-ledger.md` 2, "Plano do quadro andando do Ocarina"; a
   investigação que o sustenta, em `gpu-contract-inventory.md` 7.10.31. O passo 1 de 7.11 (ASTC na GPU) mediu bem
   (7.11.15) e o delta de 7.11-B4 está com o revisor.
-- Próximo passo: desenho curto de **P-1** (relógio de GPU em nanossegundos para canal nativo, como política L4, mais o
-  lote de diagnóstico D1 a D3) e pedido ao revisor · quem: planejador. Em paralelo, **P-0** (sem código) · quem: usuário.
-- Depois, em ordem: P-2 a P-5 pelos dados de D1 a D3; S13d (imagem errada e travadas); desenho curto do `bench`; barreira
+- Próximo passo: parecer do rascunho de **P-1** e do lote D1 a D3 (`ocarina-walk-design.md` 1 e 2; pedido em
+  `docs/inbox/reviewer.md`) · quem: revisor. Depois o fechamento e o prompt ao codador · quem: planejador. Em paralelo,
+  **P-0** (sem código; o zip recebido em 2026-11-11 à noite era o mesmo da rodada anterior) · quem: usuário.
+- Depois, em ordem: P-3a, P-2, P-4 e P-5 pelos pré-desenhos de `ocarina-walk-design.md` 3 a 6 (cada um diz o dado
+  que o destrava); S13d (imagem errada e travadas); desenho curto do `bench`; barreira
   `0x942` e ISBERD; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
   abriram neste build).
@@ -64,7 +66,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora (`docs/inbox/coder.md`); B4 entregue em `58d4021` (7.11.16).
-- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B4, `58d4021`) · espera: parecer.
+- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B4, `58d4021`; rascunho de P-1 e D1 a D3) · espera: pareceres.
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

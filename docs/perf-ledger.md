@@ -26,6 +26,7 @@ mais tolerante)." Medida no trecho jogado, sem carga (`AGENTS.md` 7, métrica 0)
 | Classe | Jogável | Ideal |
 | --- | --- | --- |
 | Ação (Ocarina, Bananza, Pokopia) | **quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto de jogo perto de zero** e `1% low` ≥ 25 FPS | média ≥ 30 FPS |
+| Ocarina, em particular | a lógica anda um passo por quadro (usuário, 2026-11-11: no Fritchii também; no console o normal é a velocidade de 60 FPS): abaixo de 60 o jogo fica em câmera lenta | **60 FPS** para a velocidade certa |
 | Por turnos (FE) | mais tolerante; o limite não foi dito (perguntar quando for decidir algo pelo FE) | média ≥ 30 FPS (o console mira 30, seção 7) |
 
 **A média não decide (usuário):** "imagina tá a 50 FPS e cai a 10 a cada 5 segundos. A média vai ser alta, mas o jogo

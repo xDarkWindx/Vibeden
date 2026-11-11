@@ -1,0 +1,287 @@
+# Ocarina andando: desenhos e pré-desenhos (P-1 a P-5, D1 a D3)
+
+Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do Ocarina". A evidência está em
+`gpu-contract-inventory.md` 7.10.28 a 7.10.31 e em `perf-ledger.md` 2 ("P-3 refinado"). Escrito pelo planejador em
+2026-11-11, sobre `cf8f507`. Linhas de código citadas valem nesse commit.
+
+| Item | O quê | Estado | Quem age | Seção |
+| --- | --- | --- | --- | --- |
+| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em desenho`; rascunho escrito, espera o revisor | revisor | 1 |
+| D1 a D3 | lote de diagnóstico que decide P-2, P-3 e P-4 | `em desenho`; especificação escrita, vai ao revisor com P-1 | revisor | 2 |
+| P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
+| P-2 | envio pulado da imagem nova | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
+| P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
+| P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
+
+## 0. Como usar este doc
+
+**Um desenho pronto tem, nesta ordem:** problema verificado (com grau: verificado, medido ou hipótese); mecanismo (o
+quê, onde, dono, thread, lifetime, erro); o que não muda; o que fica diferente para o jogador; "aproveitar a obra"
+(`AGENTS.md` 4); testes e mutações; medidas no Windows por jogo; o que derrubaria; perguntas ao revisor. O modelo de
+fechamento é `handoff-template.md` 4.5.
+
+**Para completar um pré-desenho (seções 3 a 6):**
+1. Leia a seção inteira e os ponteiros dela. Não releia o resto do repositório.
+2. Resolva cada item de "Falta conferir" **no código**, e escreva a resposta com arquivo e função. Sem isso, pare.
+3. Se a seção diz "espera os números de Dn", só continue com a rodada do Windows que os traz. Sem o número, não desenhe:
+   a regra de decisão de cada seção diz qual caminho o número escolhe.
+4. Para referência de fork, leia o diff na **tag mais nova** (`AGENTS.md` 11). Os clones se fazem com
+   `git clone --filter=blob:none <url>`; os SHAs estão na seção.
+5. Escreva o desenho no formato acima, no lugar do pré-desenho, mude o estado no quadro e ponha o pedido em
+   `docs/inbox/reviewer.md`. Não mande ao codador sem parecer.
+6. O que cair fica escrito como **retirado**, com o motivo.
+
+## 1. P-1: relógio de GPU em nanossegundos para canal nativo (rascunho; classe contrato)
+
+Classe contrato: muda o padrão do tempo que todo título nativo do Switch 2 lê (os quatro jogos de referência).
+
+### 1.1 Problema verificado
+
+- **Verificado (`video_core/gpu.cpp`, `GPU::Impl::GetTicks`):** o timestamp é `CoreTiming::GetGPUTicks()` dividido por
+  `GpuClockMultiplier` (1, 256 em `Boost`, 512 em `Overclock`). `Boost` é o padrão (`settings.h`, `gpu_clock`) e o
+  valor das partidas medidas. Os consumidores são `QueryCacheBase::CounterReport` (`query_cache/query_cache.h`, dois
+  `impl->gpu.GetTicks()`), `Maxwell3D::StampQueryResult` (`engines/maxwell_3d.cpp`) e os rasterizadores OpenGL e nulo.
+  Não há distinção para canal nativo.
+- **Referência (lida: diffs e mensagens; grau: afirmação do fork, não medida aqui):** zortos `2940d9fab` (#84) e
+  `01ee235c1`, presentes no Fritchii desde a tag `fritchii-v5.7` (`video_core/gpu_timestamp.h`). "Switch 2 titles read
+  report timestamps as nanoseconds and calibrate them against CPU time"; "Ocarina of Time sizes its dynamic resolution
+  from GPU marker durations within a frame". Lá: nanossegundos do `CoreTiming` para título nativo; `Boost` e
+  `Overclock` dividem por 4 e 16 só o tempo desde o último present.
+- **Medido (uma partida por braço, `gpu-contract-inventory.md` 7.10.29 a 7.10.31):** aqui o lado da sombra de resolução
+  dinâmica varre de 1.343 a 1.915 (70% a 100%) e criamos 140 a 210 imagens por segundo andando; no Fritchii o lado fica
+  entre 1.356 e 1.375 e são 30 a 137 imagens por 600 quadros.
+- **Hipótese que o item testa:** a varredura vem do relógio errado. O que a decide: os tamanhos distintos de D1 nos dois
+  braços da política (1.5).
+- **Contexto (usuário, 2026-11-11):** a lógica do Ocarina anda um passo por quadro, no console e no Fritchii: a 60 FPS o
+  jogo tem a velocidade certa, abaixo disso fica em câmera lenta. A resolução dinâmica existe para o jogo segurar os 60.
+
+### 1.2 Mecanismo
+
+Porte próprio de zortos `2940d9fab` e `01ee235c1` (o commit e o arquivo citam repositório e SHA).
+
+1. **Cabeçalho puro novo, `src/video_core/gpu_timestamp.h`** (namespace `Tegra`, sem estado, testável na nuvem):
+   - `NativeClockDivisor(Settings::GpuClock)`: 1 em `Normal`, 4 em `Boost`, 16 em `Overclock`;
+   - `ReadGpuTimestamp(const Timing& timing, bool native_ns, Settings::GpuClock clock, u64 present_ns)`, gabarito em
+     `Timing` (o teste passa um relógio falso):
+     - com `native_ns`: `now = timing.GetGlobalTimeNs()`; se `now <= present_ns`, devolve `now`; senão devolve
+       `present_ns + (now - present_ns) / NativeClockDivisor(clock)`;
+     - sem `native_ns`: o de hoje, `timing.GetGPUTicks()` dividido por 1, 256 ou 512.
+2. **`GPU::Impl` (`video_core/gpu.cpp`):**
+   - `std::atomic<u64> present_ns{0}`, gravado em `RendererFrameEndNotify` com `CoreTiming::GetGlobalTimeNs()` (o
+     chamador é o fim de `RendererVulkan::Composite`, `renderer_vulkan.cpp`; OpenGL e nulo também chamam);
+   - `std::atomic<bool> native_channel_seen{false}`, ligado em `InitChannel` quando o canal tem
+     `Control::ChannelState::native_abi` (posto em `nvhost_gpu::OnOpen` por `UsesNativeAbi()`). Nunca desliga na
+     sessão; o `GPU::Impl` é recriado por partida;
+   - `GetTicks()` passa a chamar `ReadGpuTimestamp(system.CoreTiming(), native_channel_seen && política,
+     gpu_clock, present_ns)`. A assinatura e os chamadores não mudam.
+3. **Política L4, `core/policy_registry.h`:** entrada `native_gpu_time`, limite `Process`, sem apelido de variável:
+   - `nanoseconds` (padrão): o item 1 para canal nativo;
+   - `legacy-ticks`: o comportamento de hoje para todos.
+   O `Snapshot` ganha o campo; `docs/env-switches.md` e o `tools/policy-harness` entram no mesmo commit.
+4. **Log (`AGENTS.md` 5.6):** além da linha `[Policy] effective`, uma linha `LOG_INFO`, uma vez por partida, quando o
+   primeiro canal nativo é iniciado: o modo efetivo, o valor de `GPU Clocks` e o divisor.
+
+**Dono, thread, lifetime, erro.** Dois atômicos no `GPU::Impl`, leitura e escrita relaxadas. `GetTicks` é chamado da
+thread que publica o report (a de fences ou a produtora), `RendererFrameEndNotify` da thread que compõe: nenhum lock, nenhuma
+espera, nenhuma alocação. Não há caminho de erro: valor de política inválido já é erro do registro.
+
+**Propriedades que o cabeçalho garante (e os testes cobram):** (a) com `native_ns`, o valor nunca passa de `now`;
+(b) fica atrás de `now` menos que `now - present_ns`; (c) não decresce quando `now` e `present_ns` avançam (no present,
+o valor salta de `p1 + (p2 - p1)/d` para `p2`, que é maior ou igual); (d) `Normal` devolve `now` exato.
+
+### 1.3 O que não muda, e o que muda para o jogador
+
+- **Não muda:** título do Switch 1 (canal sem `native_abi`): ticks divididos por 1, 256 ou 512; o momento em que o
+  timestamp é tirado (a publicação do report); o padrão `Boost`; a opção `GPU Clocks` no menu.
+- **Muda para título nativo:** as durações de GPU que o jogo calcula passam a ser reais, divididas por 4 em `Boost`.
+  O jogo volta a controlar a própria resolução: com o emulador lento ele pode **baixar a resolução**, como no console.
+  `Overclock` (por 16) segura a resolução mais alta; `Normal` é o tempo exato. É a opção que o jogador já tem, agora
+  com efeito definido. A descrição da opção (`qt_common/config/shared_translation.cpp`) ganha uma frase sobre isso.
+- **Volta ao comportamento de hoje:** `EDEN_POLICY=native_gpu_time=legacy-ticks`.
+
+### 1.4 Aproveitar a obra
+
+Área: relógio da GPU. `perf-ledger.md` 6 não tem outro item nessa área (a linha deste porte entrou em 6.1). `CPU Clocks`
+(`fast_cpu_time`) é outro relógio e fica fora. Nada entra junto além do lote D1 a D3 (seção 2), em commits próprios.
+
+### 1.5 Testes e medidas
+
+- **Nuvem, cabeçalho puro** (forma do harness é do codador; ampliar um existente se couber): legado em 1, 256 e 512;
+  nativo em `Normal`, `Boost` e `Overclock`; `now <= present_ns`; sequência com `now` e `present_ns` crescentes
+  conferindo (a) a (d); `native_ns` falso com a política em `nanoseconds` (canal não nativo fica no legado).
+  **Mutações, cada uma derrubando caso por asserção:** divisores trocados; sem a guarda `now <= present_ns`; dividir
+  `now` inteiro em vez do intervalo desde o present; caminho legado para nativo; política ignorada.
+- **Nuvem, política:** casos do `policy-harness` para a entrada nova (padrão, os dois modos, modo inválido).
+- **Windows, um build, dois perfis no mesmo dia, braços alternados:** `base` (padrão novo) e `legacy`
+  (`EDEN_POLICY=native_gpu_time=legacy-ticks`), todos com `EDEN_BACK_THREAD_STATS=1`:
+  - **Ocarina**, `Bc3`, 15 s parado e 2 a 3 min andando na cabana: tamanhos distintos da sombra e imagens criadas e
+    envios por segundo (D1); quedas por minuto, `1% low` e média; a resolução que o jogo escolhe (olho do usuário e
+    os tamanhos dos alvos em D1);
+  - **FE** na praça, **Bananza** na caverna, **Pokopia**: abre, imagem igual, quadros contra o braço `legacy`. Todos
+    são nativos: a mudança os alcança.
+- **Custo esperado:** nenhum por draw. Um `load` atômico a mais por timestamp e um `store` por quadro.
+
+### 1.6 O que derrubaria
+
+Um jogo de referência que quebra, ou perde resolução sem ganho de quadro em `Boost`; a sombra do Ocarina continuar
+varrendo a faixa com `nanoseconds` (a hipótese cai e fica **retirada**; o porte ainda vale pela referência, mas o
+padrão volta a `legacy-ticks` até haver motivo); custo acima do orçamento no FE.
+
+### 1.7 Perguntas ao revisor
+
+1. A marca de "título nativo" por GPU (um canal com `native_abi` já iniciado) basta, ou algum título mistura canais e
+   pede a decisão por canal no ponto do report?
+2. `native_abi` já está posto quando `InitChannel` roda (`nvhost_gpu::OnOpen` contra a alocação do GPFIFO)? Se a ordem
+   não for garantida, onde ligar a marca?
+3. No nosso split, o timestamp do report "final na criação" é tirado na thread produtora, antes de a GPU do host
+   terminar (`CounterReport`, ramo `is_synced`). A referência tem o mesmo caminho? Isso muda o que as durações medem?
+4. A política L4 com o padrão novo já no `dev` cabe em `AGENTS.md` 4 (o A/B fica devido antes do `main`)?
+
+## 2. Lote de diagnóstico D1 a D3 (especificação; classe localizada; no mesmo build de P-1)
+
+Tudo sob `BackStats::Enabled()`, um commit por diagnóstico, cada um com a interferência dita no relatório ou no relato
+(`AGENTS.md` 5.9). Linhas novas no relatório de `back_thread_stats.cpp`; `tools/perf-report` não precisa lê-las agora.
+
+**D1, por que a imagem nova foi enviada** (decide P-2 e a hipótese de P-1). Em `TextureCache<P>::JoinImages`
+(`texture_cache/texture_cache.h`, o bloco depois de "TODO: Only upload what we need") e em `IsCreatedByCoveringClear`.
+Só para imagem nova com 1 MiB ou mais de bytes do jogo. Por intervalo, em contagem e KiB:
+- enviadas e não enviadas, por caminho (alvo criado em clear, textura amostrada, outro);
+- nos alvos de clear não cobertos, o motivo de hoje (`ClearCover::Verdict`) **separado por tipo de formato** (cor,
+  profundidade, profundidade com estêncil);
+- das enviadas: quantas tinham cópia em `join_copies_to_do`; e quantas tinham **uma cópia que escreve a imagem inteira**.
+  O predicado vai num cabeçalho puro novo (por exemplo `texture_cache/alias_cover.h`), com teste e mutações, porque P-2
+  vai usá-lo. Definição, pelo Eglantine `7795aac2a` (`writes_whole_image` e `alias_copy`): cópia de alias; origem 2D,
+  mesmo formato, mesmas amostras, modificada pela GPU, não modificada pela CPU, `IsSafeGpuCopy`; para cada nível da
+  imagem nova, uma cópia com origem no destino `(0,0,0)`, camada base 0, todas as camadas e extensão em blocos maior ou
+  igual à do nível;
+- **tamanhos distintos** criados no intervalo no endereço mais recriado: quantos, o menor e o maior lado.
+Interferência: nenhuma leitura de memória do jogo; um laço sobre as cópias já calculadas, só para imagem de 1 MiB ou mais.
+
+**D2, o pior quadro do intervalo** (decide P-3). Acumuladores por quadro, zerados no present (`FrameStats::OnPresent`,
+chamado no fim de `RendererVulkan::Composite`): milissegundos e contagem de `PipelineCache::BuildNewGraphicsPipeline`
+na thread de trás (separando o que acabou recusado), traduções enfileiradas e adotadas, milissegundos de envio (os da
+métrica 13), imagens criadas. No relatório: a duração do pior quadro do intervalo e os acumuladores **desse quadro**; e
+quantos quadros do intervalo passaram de 40, 50 e 100 ms (a contagem de quedas passa a existir no log). Uma linha por
+partida no fim: recusas de `CreateGraphicsPipeline` por classe de mensagem e **quantas combinações distintas de
+programas** (`unique_hashes`) estão atrás delas. Interferência: dois carimbos de relógio por pipeline novo.
+
+**D3, o que há no `other busy`** (decide P-4). No consumo do anel (`GpuSplit`, laço da thread de trás, e
+`Maxwell3D::CallMethod`): das escritas de macro do intervalo, quantas **repetem o valor que o registrador já tem**, com
+os dez métodos mais repetidos (número do método e contagem); e a mesma conta para as escritas diretas. Interferência:
+uma comparação e um incremento por escrita, só com as estatísticas ligadas; dizer o custo medido no FE (as estatísticas
+já custam até ~0,5 FPS lá).
+
+## 3. P-3a: lembrar a recusa de tradução por programa (pré-desenho)
+
+**Problema (verificado, `perf-ledger.md` 2, "P-3 refinado"):** `PipelineCache::BuildNewGraphicsPipeline` →
+`CreateGraphicsPipeline` → `Shader::Maxwell::TranslateProgram` roda na thread de trás (4,1% dela no perfil `181030`).
+O pipeline recusado não é serializado (`CreateGraphicsPipeline()` sem argumentos: retorno antes de
+`SerializeGraphicsPipeline`), e a recusa fica só em `graphics_cache` **por chave** (`graphics_key`, que inclui o estado
+fixo). O mesmo conjunto de programas recusado é traduzido de novo a cada estado e a cada partida: 43 a 51 recusas por
+partida, 5 dos 8 quadros acima de 70 ms andando. 40 de 51 são a forma A do S13d (`native-shader-gaps.md`).
+
+**Ideia.** Guardar a recusa pelo conjunto de programas (`graphics_key.unique_hashes`), não pela chave inteira: (a) na
+sessão, para a segunda chave com os mesmos programas não traduzir de novo; (b) em disco, sob o sal do tradutor
+(`Shader::Ampere::NATIVE_TRANSLATOR_SALT`), para a partida seguinte não traduzir nenhuma vez. O draw continua
+descartado como hoje; some a tradução. **Não substitui o S13d**, que é o que desenha as sombras.
+
+**Falta conferir (no código, antes de desenhar):**
+1. Onde a exceção nasce. Se for sempre dentro de `TranslateProgram` (que não recebe o estado fixo) a recusa independe
+   do estado; se nascer no `EmitSPIRV` ou em `MakeRuntimeInfo`, depende, e a chave por programas não serve para essa
+   classe. Ler `CreateGraphicsPipeline(pools, key, envs, ...)` até o `catch` que loga em `vk_pipeline_cache.cpp`.
+2. Se a recusa depende de **memória do jogo lida na tradução** (a mensagem "table size 98368 bytes, stride 96" sugere
+   que sim: `ir_opt/texture_pass.cpp`, `BufferTexture`). Se depende, a recusa pode deixar de valer quando o dado muda:
+   dizer o que invalida a lembrança (hoje a lembrança por chave já ignora isso; registrar como risco declarado).
+3. Como a recusa por endereço já existente funciona (`ShaderCache::NoteRejectionEvent`, `shader_cache.cpp`) e se dá
+   para reaproveitar em vez de criar outra estrutura.
+4. O formato do cache em disco (`SerializePipeline`, `LoadPipelines`, `shader_environment.cpp`): cabe um registro de
+   recusa no mesmo arquivo, ou é arquivo ao lado? Versão e sal.
+
+**Regra de decisão (com D2):** se as tentativas recusadas somarem menos de ~5 ms por minuto andando, o item não paga e
+fica `parado` à espera do S13d. Se D2 mostrar que os quadros acima de 100 ms são essas tentativas, desenhar.
+
+**Obrigações se virar desenho:** nada falha em silêncio (contador de draws descartados pela lembrança e uma linha de log
+por conjunto recusado, uma vez); política ou chave para desligar; teste puro da estrutura com mutação; classe contrato
+se mexer no formato do cache em disco.
+
+## 4. P-2: envio pulado da imagem nova (pré-desenho; espera D1)
+
+**Problema (medido, `gpu-contract-inventory.md` 7.10.30 e 7.10.31):** andando, 30 a 99 envios por segundo; os mais
+caros são o alvo `D32_FLOAT` da sombra, 12 a 14,7 MiB, 8 a 14 ms cada, criado num clear que não o cobre (motivos
+"canal ou aspecto" e "área, amostras ou clear que pode não rodar"; "profundidade maior que a área" dá zero). Os bytes
+reenviados são iguais aos do envio anterior: o jogo não escreve ali. Depois de P-1 a contagem deve cair; o que sobrar é
+deste item.
+
+**Referências (ler o diff na tag antes de desenhar):**
+- Eglantine `7795aac2a`: em `JoinImages`, se uma cópia de alias escreve a imagem inteira, não envia nem faz as cópias
+  anteriores (lido pelo planejador; as condições estão em D1, seção 2).
+- Fritchii, tag `fritchii-v5.8.4`, `texture_cache.h`, `JoinImages`: `overwritten_by_clear` (recusa com "join copies
+  pending", cisalhamento, alvo menor ligado, canais) e `overwritten_by_copies` (comentário sobre o `D32` do Ocarina);
+  `f93124a6b` (profundidade maior que a cor). zortos `aa26fafa7`, `f9bb2e49c`.
+- O nosso passo 1 e 2 de 7.10: `gpu-contract-inventory.md` 7.10.11 e 7.10.18 (o predicado do clear e
+  `receives_contents`), `texture_cache/clear_cover.h`, `tools/clear-cover-harness`.
+
+**Regra de decisão (com D1):**
+- se a maior parte dos bytes enviados tem cópia que escreve a imagem inteira: portar a regra das cópias (porte próprio,
+  usando o predicado puro de D1);
+- se a maior parte é alvo de profundidade recusado por "área" sem cópia que cubra: descobrir qual condição do clear
+  falha (cisalhamento menor que a imagem? o Fritchii registra um caso de largura arredondada para 16) e desenhar a
+  regra para ela, como mitigação declarada se relaxar conteúdo fora da área (`AGENTS.md` 4.1);
+- se for "canal ou aspecto": ver qual clear cria o alvo (cor com profundidade ligada?) antes de qualquer regra.
+
+**Falta conferir:** em `JoinImages`, a ordem entre o envio e as cópias (as cópias rodam depois do envio, da mais antiga
+para a mais nova?); o que `receives_contents` cobre hoje; se pular o envio muda o rastreio (`TrackImage`) e as marcas
+`CpuModified` da imagem nova (o Eglantine limpa `CpuModified` e rastreia; o Fritchii também).
+
+**Obrigações:** classe contrato (`JoinImages`, cache de texturas); contador de envios pulados por regra e bytes; teste
+puro com mutações; A/B no Ocarina e no FE; a exatidão: o conteúdo que a cópia não escreve tem de continuar vindo da
+memória do jogo.
+
+## 5. P-4: escritas de registrador repetidas no anel (pré-desenho; espera D3)
+
+**Problema (medido, sem repartição):** `other busy` de 5,2 ms por quadro parado e 8,1 ms andando; 75 a 107 mil escritas
+de macro por quadro passam pelo anel; no perfil, o laço da thread de trás (`GpuSplit::BackLoopImpl`) tem 14,8% do tempo
+dela no próprio corpo.
+
+**Referências:** `perf-ledger.md` 6, item 9 (Fritchii `9b8b6fdd`: escrita de registrador com o mesmo valor descartada
+cedo na frente; macro da frente 250 → 236 ms/s). O log do Fritchii v5.7 imprime `GPU split batched writes per second:
+split_batch.macro_sunk ..., split_batch.pairs ... in split_batch.pair_blocks ...` (`video_core/gpu_split.cpp`,
+`ReportBatched`): eles afundam escritas na frente e mandam pares em blocos. Achar os commits com
+`git log -S split_batch` na tag `fritchii-v5.8.4` e ler os diffs.
+
+**Onde mexeria aqui:** `Maxwell3D::FrontWrite` (`engines/maxwell_3d.cpp`), que já mantém a sombra dos registradores na
+frente (`fs.shadow`, `shadow_kept`), e `GpuSplit::MacroWrite` (`gpu_split.h`).
+
+**Falta conferir:** quais métodos têm efeito ao serem escritos mesmo com o mesmo valor (draw, clear, report, upload de
+macro, chamadas de firmware, bind de constant buffer e todo o `switch` de `Maxwell3D::ProcessMethodCall`): só registrador
+sem efeito de escrita pode ser descartado. **Comandos continuam exatos** (`AGENTS.md` 4): descartar uma escrita só vale
+quando é provado que ela não muda estado nem dispara nada. O que a regra da frente do split permite consultar
+(`AGENTS.md` 4: a frente não consulta caches nem o scheduler).
+
+**Regra de decisão (com D3):** se menos de ~20% das escritas repetem o valor, o item não paga: `parado`. Se a maior
+parte se concentra em poucos métodos sem efeito de escrita, desenhar o descarte só para eles. Blocos de pares são um
+segundo desenho, depois.
+
+**Obrigações:** classe contrato (ordem e exatidão de comandos); teste que compare o estado final dos registradores com e
+sem o descarte numa sequência gravada; contador de escritas descartadas; A/B no FE e no Ocarina.
+
+## 6. P-5: custo por draw e esperas das threads do jogo (ponteiros)
+
+Só depois de P-1 a P-4, com perfil de CPU novo. Medido hoje, andando: 7,5 ms por quadro em draws (1.444 draws, ~5,2 µs
+cada, sem `resolve` nem pipeline) e 8,6 ms por quadro de threads do jogo esperando em `OnCPUWrite`. Candidatos, todos de
+`perf-ledger.md` 6 e 6.1: zortos `c7e807d` (pular a sincronização de aliases quando nenhum mudou) e `079941f` (pipeline
+procurado uma vez por draw); item 8 (`a34e72fe` e seguintes: escritas do jogo em páginas nunca escritas pela GPU sem os
+mutexes); item 3 (`c338269b`: `FlushCommands` não submete vazio). A frente espera a trás 26 ms por quadro andando e a
+trás fica ociosa ~6,5 ms: a serialização entre as duas não tem medida própria, e pede uma antes de qualquer desenho.
+
+## 7. Fora dos itens
+
+- **Velocidade do jogo:** a lógica do Ocarina anda um passo por quadro (usuário, 2026-11-11: no Fritchii também, e no
+  console o normal é a velocidade de 60 FPS). Não há o que consertar além do quadro; a meta deste jogo, para a velocidade
+  certa, é 60 FPS.
+- **Opções do Fritchii nas capturas do usuário (2026-11-11):** `GPU Mode: Fast`, `VRAM Usage Mode: Conservative`,
+  `ASTC: GPU` com `BC3`, `Sync Memory Operations` e `Force maximum clocks` **desligados**, `GPU Clocks: Boost`, memória
+  de 8 GB. As nossas partidas tinham `sync_memory_operations` e `force_max_clock` **ligados** e memória de 12 GB. Aqui
+  `sync_memory_operations` só liga o sinal de sincronização no fim de uma lista de comandos
+  (`dma_pusher.cpp`); nas partidas ele aparece como 390 drenos por segundo (13 ms/s). Para comparar com o Fritchii, as
+  partidas devem usar as mesmas opções.

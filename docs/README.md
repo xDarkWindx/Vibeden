@@ -24,6 +24,7 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 
 | Doc | O que é | Estado (detalhe no quadro do topo de cada um) |
 | --- | --- | --- |
+| `ocarina-walk-design.md` | Ocarina andando abaixo da meta: desenho de P-1 (relógio de GPU em nanossegundos), diagnósticos D1 a D3 e pré-desenhos de P-2 a P-5 | P-1 `em desenho` |
 | `ocarina-plan.md` | Ocarina: quadro, estado por assunto, evidência da queda do driver, K1 e áudio | O5 `aberto`: queda no driver ao criar um pipeline gráfico |
 | `video-plan.md` | doc único do vídeo do Switch 2: cadeia, sintomas V-a a V-h, V1, AV1 (O1e, O1g), fim de stream, VIC-B1 a VIC-B8 | V1 e O1g `aprovado`; fim de stream e VIC `aberto` |
 | `native-shader-gaps.md` | tradutor de shaders nativos: famílias já tratadas (consolidado) e os itens vivos S2, S10 a S12 | S10 a S12 `aprovado`; S2 `aberto` |
