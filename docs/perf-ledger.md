@@ -25,14 +25,21 @@ mais tolerante)." Medida no trecho jogado, sem carga (`AGENTS.md` 7, métrica 0)
 
 | Classe | Jogável | Ideal |
 | --- | --- | --- |
-| Ação (Ocarina, Bananza, Pokopia) | `0,1% low` ≥ 25 FPS: nenhum quadro de jogo acima de 40 ms fora do 0,1% | média ≥ 30 FPS |
+| Ação (Ocarina, Bananza, Pokopia) | **quedas abaixo de 25 FPS (quadro acima de 40 ms) por minuto de jogo perto de zero** e `0,1% low` ≥ 25 FPS | média ≥ 30 FPS |
 | Por turnos (FE) | mais tolerante; o limite não foi dito (perguntar quando for decidir algo pelo FE) | média ≥ 30 FPS (o console mira 30, seção 7) |
 
-Leitura do planejador: "nunca abaixo de 25" vai para o `0,1% low`, não para o pior quadro absoluto. Uma travada isolada
-(shader novo, por exemplo) fica fora da conta e é tratada como defeito à parte. Se o usuário quiser o pior quadro, a
-tabela muda.
-**Onde estamos (uma partida, 7.11.15, `c572460`, `Bc3`):** Ocarina parado, 47 FPS de média e `1% low` de 34; andando,
-**22 FPS de média**, `0,1% low` ~11. Ainda injogável ao andar: o que falta é a média ao andar, não só a cauda.
+**A média não decide (usuário):** "imagina tá a 50 FPS e cai a 10 a cada 5 segundos. A média vai ser alta, mas o jogo
+vai ser injogável." Nesse exemplo a média fica perto de 49 FPS. Já o `0,1% low` dá 10 FPS (1 quadro em cada 250 é 0,4%
+dos quadros) e a contagem dá **12 quedas por minuto**. Por isso a meta é lida em duas medidas juntas:
+- **quedas por minuto**, contadas no CSV: quadros acima de 40 ms, e também acima de 50 e de 100 ms. Diz com que
+  frequência o jogo trava e não depende de quantos quadros a partida teve;
+- **`0,1% low`**, que diz quão fundo vai a pior queda e só vale com quadros suficientes (`AGENTS.md` 7, métrica 0).
+Uma travada que se repete conta sempre. Uma travada única (shader novo) aparece na contagem e é investigada como
+defeito; não se esconde na média.
+**Onde estamos (uma partida, 7.11.15, `c572460`, `Bc3`):** Ocarina parado, 47 FPS de média e **0 quedas por minuto**
+abaixo de 25. Andando, 22 FPS de média: **976 quadros por minuto acima de 40 ms**, ou seja, quase todo quadro, e nenhum
+acima de 100 ms. Ao andar o jogo não trava, ele é lento por inteiro: o que falta é a média ao andar. No braço
+`Uncompressed`: 23 quedas por minuto parado e 16 por minuto acima de 100 ms andando.
 
 ## 0. Como usar as métricas (leia antes de afirmar qualquer custo ou ganho)
 

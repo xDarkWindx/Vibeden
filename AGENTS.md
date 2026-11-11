@@ -15,8 +15,9 @@ está nos handoffs (seção 10). Leia este arquivo inteiro; dos outros docs, lei
   coisa linda no papel que não roda jogos." O projeto se mede por jogo que abre, mostra a imagem certa e roda rápido. A
   arquitetura é o meio de manter esse ganho quando o próximo jogo entra, não um fim. Quando as duas se chocam, ganha o
   que faz o jogo rodar, de forma declarada (seção 4.1).
-- **Meta de jogabilidade (usuário, 2026-11-11):** no trecho jogado, sem carga, `0,1% low` ≥ 25 FPS (abaixo disso é
-  injogável) e média ≥ 30 FPS como ideal; jogo por turnos (FE) tolera mais. Detalhe em `docs/perf-ledger.md`, "Meta de
+- **Meta de jogabilidade (usuário, 2026-11-11):** no trecho jogado, sem carga, quedas abaixo de 25 FPS (quadro acima
+  de 40 ms) por minuto perto de zero e `0,1% low` ≥ 25 FPS (abaixo disso é injogável); média ≥ 30 FPS como ideal; a média
+  sozinha não decide; jogo por turnos (FE) tolera mais. Detalhe em `docs/perf-ledger.md`, "Meta de
   jogabilidade".
 - **Ordem do trabalho que decorre disso:** (1) o que impede um jogo de referência de abrir ou de chegar ao jogo;
   (2) imagem ou som errados; (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza,
@@ -399,8 +400,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
 - **Métricas, nesta ordem (auditadas em 2026-11-10, `docs/perf-ledger.md` 3; cauda à frente da média pelo usuário em
   2026-11-11):**
-  0. **cauda no tempo de jogo, sem carga:** `0,1% low` e `1% low` (FPS médio dos piores 0,1% e 1% de quadros) e quadros
-     acima de 50 e de 100 ms por minuto, no CSV, **sobre todo o trecho jogado** (parado e andando), excluídas as telas
+  0. **cauda no tempo de jogo, sem carga:** quadros acima de 40, 50 e 100 ms **por minuto** (frequência das quedas),
+     `0,1% low` e `1% low` (FPS médio dos piores 0,1% e 1% de quadros: profundidade), no CSV, **sobre todo o trecho jogado** (parado e andando), excluídas as telas
      de carga. "Mais importante que a média é o 0,1% low nas horas que tá jogando" (usuário). O `0,1% low` só é número
      com pelo menos ~10 quadros na cauda (~10 mil quadros, ~5 min a 35 FPS); com menos ele é o pior quadro: diga
      quantos quadros entraram e decida pela contagem acima de 50 e 100 ms;
