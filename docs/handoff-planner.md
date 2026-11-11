@@ -4,9 +4,9 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina trava ao girar a câmera porque o coletor do cache de texturas apaga o que sai da tela: o teto de memória de vídeo é
-  7 GiB fixos no modo `Conservative`, e a cena passa do limite (`gpu-contract-inventory.md` 7.10.3, medido). O FE também vive acima dele.
-- Próximo passo: analisar o experimento com `Aggressive`; depois o desenho do padrão do teto e do alvo recriado a cada tamanho · quem: planejador.
+- Em curso: Ocarina a ~28 FPS girando a câmera com o teto de memória alto, ~21 com o padrão. Causa medida: o cache cria uma imagem por
+  tamanho de alvo de render e só o coletor as tira (`gpu-contract-inventory.md` 7.10.5). Rascunho de desenho em 7.10.6, com o revisor.
+- Próximo passo: fechar 7.10.6 depois do parecer e mandar ao codador · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -29,7 +29,6 @@ item sai daqui no mesmo commit.
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
-| **7.10, experimento do teto de memória** (a rodada a fazer agora) | opção `VRAM Usage Mode` em `Aggressive`; Ocarina girando a câmera e FE na praça, `base`: limites na linha `View resolution (P8)`, deleções do coletor, upload, `resolve`, travadas; FE: FPS no patamar | `gpu-contract-inventory.md` 7.10.3 |
 | **FE, saldo contra a âncora** | uma partida do pai na âncora `c95aa82` e uma do `dev` no mesmo dia (`vibeden.ps1 pai -Commit c95aa82`, uma vez; depois o pai fica lá). Cobre o passo 3 de 7.5-D2, o S13c e o que mais entrou desde `8dc7044`; antes do `main` | `perf-ledger.md` 2; `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |
@@ -58,7 +57,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora. M8, sem pressa.
-- Para o revisor: delta de S13c-B5 (`native-shader-gaps.md` S13.36, só a evidência do complemento) · espera: parecer.
+- Para o revisor: desenho de 7.10 (`gpu-contract-inventory.md` 7.10.6, peça nova, contrato) · espera: parecer. Pendente também: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

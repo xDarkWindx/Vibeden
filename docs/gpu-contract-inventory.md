@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); **medido: quem apaga é o coletor, com o teto de memória de vídeo em 7 GiB** (7.10.3); experimento do usuário com `VRAM Usage Mode` em `Aggressive` antes do desenho; **requisito: tem de servir a placa de 8 GB** (7.10.4) | 7.10.1, 7.10.2, 7.10.3, 7.10.4 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5): com o teto de 7 GiB o coletor apaga o que sai da tela; com o teto alto a memória enche a ~300 MiB/s de imagens novas. **Rascunho de desenho em 7.10.6, com o revisor.** Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.6 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5135,6 +5135,74 @@ O usuário pretende distribuir o emulador ("quem tem 8 GB vai sofrer?"). Consequ
   usa parado, cabe em 8 GB depois do item (1); se sobe sem parar, o lixo é o problema dominante. No FE, os 8,0 GiB
   usados incluem tudo o que o processo tem na placa (a medida vem do orçamento de memória do driver, não só das
   texturas): falta a repartição.
+
+#### 7.10.5 Experimento com o teto alto: as travadas caem, a memória enche em 30 s (planejador, 2026-11-11; build `d0ae8a1`; zip `vibeden-logs-20261111-062746`)
+
+Ocarina `062734`, `base`, `vram_usage_mode: Aggressive` (`Available VRAM: 13.92 GiB`; limites 11.800 e 13.438 MiB), cabana,
+girando a câmera de 91 a 148 s do log. Em `docs/logs/2026-11-11-p8-d0ae8a1/`. Uma partida; não é A/B (outro caminho).
+
+- **Quadro:** 28,1 FPS de média de 115 a 148 s, mediana 33,1 ms, p95 54 ms (com o teto baixo, 7.10.3: mediana 37,4 ms,
+  p95 105 ms). Nos 57 s girando, 8 quadros acima de 120 ms somam 3,1 s (eram 24 somando 8,5 s de 53 s); um de 1,58 s.
+- **O coletor some enquanto há memória, e a memória não para de subir:** 4.438 MiB parado (87 s); girando, 5.883, 6.641,
+  8.597, 10.423, 11.976, 12.896, 13.486 MiB em relatórios de 4 s, com **zero deleção** até passar do limite esperado aos
+  107 s. São ~300 MiB/s de imagens novas numa cabana fechada. Depois o coletor entra e o uso oscila entre 9,2 e 11,7 GiB.
+  **A cena não tem um tamanho estável: o que enche a memória é lixo** (medido). A pergunta de 7.10.4 está respondida:
+  o conjunto vivo é o de parado, ~4,4 GiB, e cabe em 8 GB; o resto é gerado.
+- **O gerador:** 18 a 104 imagens criadas por segundo o tempo todo; primeiros envios 56 a 292 MiB/s e reenvios no mesmo
+  endereço 69 a 231 MiB/s, idênticos. Quando o coletor volta a apagar, a origem "outro tamanho no mesmo endereço"
+  aparece a 13 a 37/s e passa da recriação pura (2 a 30/s). **Leitura (hipótese forte):** resolução dinâmica: ao girar,
+  o jogo muda o tamanho dos alvos de render a cada quadro, e cada tamanho novo é uma imagem a mais no cache, enviada da
+  memória do jogo e nunca apagada pela junção.
+- **O que sobra com a memória folgada (relatório de 131 s, 40,7 mil draws/s):** trás ocupada 74,8%: draws 30,7% (dos
+  quais `resolve` 8,0%), métodos fora de draw não atribuídos 22,7%, clear 8,1%, inline upload 6,2%, compute 4,6%,
+  composite 2,4%. A frente drena a trás 22,5 mil vezes por segundo (18,5 mil por `macro memory`) e espera 607 ms/s.
+- **Por que girar custa (medido):** parado o jogo manda 591 draws por quadro (41,6 FPS); girando, 1.366. O custo total da
+  trás por draw é ~21 µs contra ~11 µs no FE: metade do tempo da trás no Ocarina não está nos draws.
+
+#### 7.10.6 Rascunho do desenho: uma imagem nova não envia memória que ninguém vai ler, e o coletor tira primeiro o que foi substituído (planejador, 2026-11-11; classe contrato; espera revisão)
+
+**Problema verificado.** `JoinImages` chama `RefreshContents` em toda imagem nova (`texture_cache.h`, comentário
+`TODO: Only upload what we need`): um alvo de render criado com outro tamanho recebe a memória do jogo inteira antes de
+o jogo limpá-lo. A imagem de tamanho antigo não é resolvida como sobreposição (`ResolveOverlap` com tamanho estrito),
+fica como alias ou sobreposição ruim e só sai pelo coletor, que no modo normal **não** apaga imagem modificada pela GPU
+(`must_download`) e, acima do limite, a apaga com download e `Finish`. Efeito medido: 7.10.3 e 7.10.5.
+
+**Parte A, envio adiado (exata, sem relaxamento).** Uma imagem nova sem cópia de sobreposição a receber (nenhuma entrada
+em `join_copies_to_do` e nenhum alias) não passa por `RefreshContents` em `JoinImages`: continua `CpuModified`, e o
+envio acontece no primeiro `PrepareImage`, como já acontece com qualquer imagem marcada. Se esse primeiro uso for um
+clear completo de alvo de render (`UpdateRenderTargets`, `is_clear && IsFullClear`), `PrepareImage` com `invalidate` já
+limpa a marca sem enviar: o envio some exatamente quando o conteúdo ia ser coberto inteiro. Com cópias a receber, fica
+como hoje (o envio tem de vir antes das cópias). O conteúdo final é o mesmo de hoje em todos os casos.
+- A conferir na revisão: todo caminho que usa a imagem criada passa por `PrepareImage` antes de ler (views, blits de
+  `GetBlitImages`, DMA, `TryFindFramebufferImageView`), e o estado `Tracked`/não rastreada de uma imagem que fica
+  `CpuModified` depois de registrada é coerente com `WriteMemory` e `UntrackImage`.
+
+**Parte B, imagem substituída (mitigação declarada, `AGENTS.md` 4.1).** Uma imagem é **substituída** quando outra é
+criada no mesmo `gpu_addr`, com o mesmo formato, tipo, amostras, níveis e camadas e outra largura ou altura, e a antiga
+foi modificada pela GPU. A substituída: (1) é a primeira escolha do coletor, em qualquer modo, quando não é usada há N
+quadros (proposta: os 25 do modo de prioridade); (2) é apagada **sem download**.
+- **O que relaxa e para quem:** o conteúdo que só a GPU tinha, na forma antiga, não é escrito na memória do jogo. Só
+  importa a um jogo que redimensiona um alvo e depois lê pela CPU, ou amostra na forma antiga, o conteúdo de antes.
+- **Evidência:** 7.10.5 (300 MiB/s de imagens novas; memória de 4,4 para 13,5 GiB em 30 s; travadas com o teto baixo).
+- **Exato continua selecionável:** política L4 `superseded_images` com `collect` (padrão) e `keep` (hoje).
+- **Log e contadores:** valor efetivo na linha `[Policy]`; na linha `View resolution (P8)`, imagens marcadas como
+  substituídas, apagadas como substituídas e envios adiados que nunca aconteceram (clear completo primeiro).
+- **O que a derrubaria:** imagem errada num jogo de referência com `collect` e certa com `keep`; ou a memória
+  continuar subindo com ela ligada (o lixo é outro).
+
+**O que não muda:** a resolução de sobreposições e aliases; os limites e os modos do coletor para o que não é
+substituído; `WriteMemory`; o caminho acelerado e o assíncrono de envio; o padrão de `vram_usage_mode`.
+**Fora deste desenho, na fila:** teto proporcional à memória da placa; envio fora da thread de trás; os drenos
+`macro memory`; a repartição dos métodos fora de draw (P3).
+**Testes:** o cache de texturas não tem harness. A regra de substituição e a decisão "adia ou envia" saem para um
+cabeçalho puro (como `resolve_stats.h`), com casos e mutações; a fiação é conferida por leitura e pelo Windows.
+**Medidas (Windows):** Ocarina girando a câmera, `Conservative` e `Aggressive`: memória usada estável perto do patamar
+de parado, deleções "substituída", envios por segundo, `resolve`, quadros acima de 120 ms; imagem (sombras e o que usar
+alvos redimensionados). FE na praça contra a âncora. Bananza e Pokopia abrindo.
+**Perguntas ao revisor:** (1) a parte A é mesmo exata, ou há leitor da imagem recém-criada que não passa por
+`PrepareImage`; (2) o critério de "substituída" pega só alvos redimensionados, ou também um caso legítimo de duas
+formas vivas no mesmo endereço (atlas, níveis vistos como base); (3) apagar sem download pode deixar a memória do jogo
+pior do que hoje em algum caminho que a lê (DMA, `DownloadMemory` de vizinhos).
 
 ## 8. O que não foi aberto
 
