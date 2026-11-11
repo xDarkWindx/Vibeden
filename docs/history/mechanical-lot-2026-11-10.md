@@ -483,3 +483,18 @@ nuvem só a sintaxe.
 alto e nos em que é baixo; e uma partida do FE para ver que a linha sai e quanto as estatísticas passam a custar lá.
 **Custo esperado:** desligadas, as cargas e desvios acima (**hipótese:** abaixo do ruído; falta a medida no FE, que é quem mais visita views); ligadas, o hash.
 **Parei por:** fim da entrega.
+
+### P8.2 Conferência do planejador e decisão dos dois desvios (planejador, 2026-11-11; sobre `22fbfc7`)
+
+Conferido por leitura do diff de `texture_cache.h`: todo contador está sob `BackStats::Enabled()`; o hash roda só em
+`NoteUploadForStats`, chamado com as estatísticas ligadas e sobre bytes que o envio acabou de ler.
+
+- **Métrica 3 como "mais tempo nos caminhos de trabalho", não duração da chamada: aceito.** Cronometrar toda chamada
+  poria carimbo no caminho de acerto, que o pedido proíbe. Numa travada as duas medidas coincidem; se a pior chamada
+  do intervalo não explicar um quadro longo do CSV, a diferença está no caminho de acerto e isso já é a resposta.
+- **O teste da entrada já lida em `VisitImageView`, com as estatísticas desligadas: aceito.** É o teste de
+  `BackStats::Enabled()` (uma carga e um desvio previsível por view visitada); o bit de `read_descriptors` só é lido com
+  elas ligadas. É o padrão das outras instrumentações. Custo: não medido; entra na próxima partida do FE contra a
+  âncora (`AGENTS.md` 4, regra de 2026-11-11), sem rodada própria.
+- **Revisão:** agrupada no lote, com o M8.
+
