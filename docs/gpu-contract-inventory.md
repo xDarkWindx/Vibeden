@@ -5723,8 +5723,7 @@ Ocarina `072249`, `base`, `Conservative` (`Available VRAM: 7.00 GiB`), cabana, g
   em todos os relatórios, logo é criada por um caminho que não é o clear que a cobre (candidatos, sem medida: o motivo
   "canal ou aspecto", ou criação como textura amostrada antes de ser alvo); e a pior chamada de ~780 ms com 2 envios de
   34.408 KiB volta a cada ~16 s.
-- **Outros jogos no mesmo zip, build `d0ae8a1`, `base`:** Pokopia `071641` a 60 FPS; Kirby Air Riders `071800` a 60 FPS
-  (com `Userspace PANIC` no fim); Mario Tennis Fever `071937`, uma janela a 59 FPS e 36 leituras e escritas não mapeadas.
+- **Outros jogos no mesmo zip, build `d0ae8a1`, `base`:** Pokopia `071641` a 60 FPS; Kirby Air Riders `071800` **parado na tela de carga** (usuário; os 60 FPS são da tela de carga: 480 draws/s, `SetTerminateResult` 0x4201 e `Userspace PANIC` aos 35,8 s do log; o estado conhecido de `game-notes.md` G2); Mario Tennis Fever `071937`, uma janela a 59 FPS e 36 leituras e escritas não mapeadas.
 
 #### 7.10.16 Delta de 7.10-B5 e B6: o alarme segue a faixa, não um anel, e tem dois pontos de observação (planejador, 2026-11-11; sobre `65117c2`; volta ao revisor só por B5 e B6)
 
