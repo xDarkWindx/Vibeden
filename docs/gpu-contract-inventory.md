@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `bloqueado`; contrato; desenho com 7.10-B1 a B4 abertos (7.10.7); fechamento com o planejador. Medidas em 7.10.3 e 7.10.5. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.7 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). Rascunho 7.10.6 `bloqueado` em 7.10.7 (7.10-B1 a B4); **delta em 7.10.8, com o revisor**: decisão na criação por um clear que cobre a imagem, exata, sem mitigação. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.8 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5327,6 +5327,82 @@ chamam `UntrackImage`, a criação das duas formas lineares (`FindImage`/`AddIma
 e a inicialização Vulkan. Mantidos B1 a B4 e D1 a D4; nenhum achado adicional nesta conferência por leitura.
 B4 é obrigação documental de 4.1; B1 a B3 são os impedimentos técnicos. A eficácia no orçamento de 8 GB continua
 por demonstrar conforme D2, sem ser tratada como resultado do experimento de teto alto.
+
+#### 7.10.8 Delta de 7.10-B1 a B4: a decisão é tomada na criação por um clear que cobre a imagem; nada fica relaxado (planejador, 2026-11-11; sobre `8100a4c`; classe contrato; volta ao revisor só pelos [B])
+
+Os quatro bloqueantes de 7.10.7 são aceitos. O rascunho de 7.10.6 fica **substituído inteiro** por esta seção: as duas
+partes mudam de mecanismo, e a mitigação da parte B é **retirada**. Decisão do usuário (2026-11-11): a máquina dele
+fica em `vram_usage_mode: Conservative`, para o conserto ser medido no teto de 7 GiB.
+
+**Ideia única.** O caso medido é um alvo de render criado com outro tamanho e limpo em seguida. Num clear que escreve
+**todos** os bytes de uma imagem, duas coisas são verdade no hardware: os bytes que estavam na memória daquela imagem
+não importam mais, e qualquer imagem cuja memória esteja toda dentro dela foi sobrescrita. As duas decisões são tomadas
+**na criação da imagem pelo clear**, dentro de `JoinImages`, e em nenhum outro momento: não há estado adiado, marca
+persistente nem mudança no coletor.
+
+- **Predicado "o clear cobre a imagem" (fecha 7.10-B1).** Calculado por alvo, pelo rasterizador, com os mesmos
+  registradores que `RasterizerVulkan::Clear` usa para gravar o clear, e passado ao cache junto do pedido do alvo. Vale
+  para o alvo de cor de índice `clear_surface.RT` quando R, G, B e A estão ligados; vale para o alvo de profundidade
+  quando o clear escreve todos os aspectos que o formato tem (Z; e S com máscara de stencil inteira, se o formato tem
+  stencil). Em todos os casos: a imagem a criar tem um nível; o clear alcança todas as suas camadas; a área efetiva do
+  clear (scissor, se ligado, e área do framebuffer) contém a largura e a altura inteiras da imagem; uma amostra por
+  texel ou o caminho que o backend limpa por inteiro. **Qualquer dúvida é "não cobre".** Outro alvo ligado e não limpo,
+  canal ou aspecto parcial e área menor dão "não cobre", e a imagem é criada e enviada como hoje. O `IsFullClear` e o
+  `invalidate` das imagens que **já existiam** não mudam (o defeito preexistente que B1 aponta neles vira item à parte,
+  7.10-D5 abaixo).
+- **Criação por clear que cobre (fecha 7.10-B2).** Em `JoinImages`, quando o pedido traz o predicado verdadeiro e a
+  imagem nova não tem cópia de sobreposição nem alias a receber, no lugar de `RefreshContents` ela é **inicializada sem
+  bytes**: `runtime.TransitionImageLayout`, a mesma chamada do ramo MSAA sem envio; a marca `CpuModified` sai e a imagem
+  passa a `Tracked`, como depois de um envio. A imagem sai de `JoinImages` no mesmo estado de recurso que tem hoje,
+  então o `RescaleRenderTargets` que vem antes do `PrepareImageView` encontra uma imagem inicializada (o conteúdo que
+  ele copia é indefinido e vai ser limpo). Com cópia ou alias a receber, tudo como hoje.
+- **Imagens sobrescritas (substitui a parte B; fecha 7.10-B3).** Na mesma criação, toda imagem registrada cuja faixa
+  de memória do jogo (`cpu_addr` a `cpu_addr_end`) está **inteira dentro** da faixa da imagem nova é apagada, sem
+  download, pelo `DeleteImage` de sempre (que já invalida views e bancos e retém recursos de downloads enfileirados).
+  É exato: o clear escreve todos esses bytes, e a fonte deles passa a ser a imagem nova, que fica registrada e
+  modificada pela GPU; um leitor de comando (`ReadMacroMemory`, `RefreshParametersImpl`) que peça a faixa a recebe por
+  `DownloadMemory` da imagem nova. **Uma imagem maior que a nova, ou que passa da faixa dela, não é tocada:** a cauda
+  continua tendo a única versão dos seus bytes (o contraexemplo de B3), e ela segue as regras de hoje. Imagem esparsa,
+  remapeada ou em decodificação assíncrona também não é tocada.
+- **Condição de segurança da ordem:** a criação sem bytes e a deleção só valem se o clear for de fato gravado depois
+  de `UpdateRenderTargets`. O codador confere todas as saídas de `RasterizerVulkan::Clear` (e do `Clear` do OpenGL)
+  depois desse ponto; se existir saída sem gravar o clear, **para e relata**.
+- **7.10-B4:** não há mais mitigação: nada do desenho relaxa dado nem comando, e não existe política nova. Não entra
+  em `handoff-planner.md` 5; a retirada fica dita aqui.
+- **O que não muda:** o coletor, seus modos e limites; `IsFullClear` e `PrepareImage`; a resolução de sobreposições e
+  aliases; os caminhos de envio (acelerado, assíncrono, MSAA); `vram_usage_mode`.
+
+**Deixas de 7.10.7, decididas.**
+- **D1 (nome e validade da marca): sem objeto.** Não há marca; a decisão é do instante da criação.
+- **D2 (8 GB é critério, não conclusão): incorporada.** Retiro de 7.10.5 a frase "o conjunto vivo é ~4,4 GiB e cabe em
+  8 GB": o medido é o crescimento e a pressão; o patamar vivo é **hipótese**. Aceitação no Windows, com `Conservative`:
+  Ocarina girando e voltando às mesmas vistas por tempo de vários ciclos de coleta; memória usada estável abaixo do
+  limite esperado (4.710 MiB) ou, se acima, sem recriação contínua da mesma forma; imagem certa. Se a imagem maior que
+  sobra (a "escada" de tamanhos decrescentes) ainda encher a memória, o conserto de 8 GB continua pendente e isso é
+  dito, sem trocar a meta por subir o teto.
+- **D3 (custo e prioridade da coleta): sem objeto para o coletor,** que não muda. Custo novo: o predicado, uma vez por
+  clear; a varredura das imagens dentro da faixa, só quando uma imagem é criada por clear que cobre (usa o
+  `ForEachImageInRegion` que `JoinImages` já percorre). Medida: FE na praça contra a âncora; Ocarina.
+- **D4 (testes que discriminem): incorporada em parte.** Os dois predicados (cobertura do clear; faixa contida) saem
+  para um cabeçalho puro com casos e mutações: canal parcial, só Z num formato com stencil, máscara de stencil parcial,
+  outro índice de alvo, scissor menor, área do framebuffer menor, duas camadas, dois níveis; faixa igual, contida,
+  maior, deslocada. A fiação (a chamada de `TransitionImageLayout`, a ordem com o rescale, a deleção) é conferida por
+  leitura na revisão do diff e por contadores no Windows: **o cache de texturas não tem harness, e criar um não cabe
+  neste item.** Fica dito como limite, não como cobertura.
+- **7.10-D5 (novo, do planejador, a partir de B1):** o `invalidate` de `UpdateRenderTargets` para imagens existentes
+  usa só a geometria (`IsFullClear`) e descarta as marcas de um alvo que o clear não escreve inteiro. Preexistente,
+  deduzido, sem ocorrência medida: item aberto atrás deste (`handoff-planner.md` 5).
+
+**Contadores (linha `View resolution (P8)`):** alvos criados por clear que cobre (sem envio) e seus bytes; alvos
+criados por clear que não cobre, por motivo (canal ou aspecto, área, camadas ou níveis, cópia ou alias a receber);
+alvos criados fora de clear; imagens apagadas por estarem dentro da faixa, e seus bytes.
+**Medidas (Windows, `Conservative`):** as de D2; envios por segundo e `resolve` ao girar; quadros acima de 120 ms;
+FE contra a âncora; Bananza e Pokopia abrindo.
+**O que derrubaria:** os alvos novos do Ocarina não nascem de um clear que cobre (os contadores dizem qual motivo), ou
+nascem e a memória continua subindo: o lixo é outro, e o desenho seguinte parte desses números.
+**Pare se (codador):** saída do `Clear` sem gravar depois de `UpdateRenderTargets`; imagem criada pelo caminho de alvo
+de render que outro leitor alcance antes de o clear ser gravado; `TransitionImageLayout` indisponível no OpenGL de
+forma equivalente.
 
 ## 8. O que não foi aberto
 

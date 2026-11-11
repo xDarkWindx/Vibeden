@@ -4,9 +4,10 @@ Atualizado: 2026-11-10 (segunda sessão, depois da rodada de `8dc7044`) · `dev`
 
 ## 1. Agora
 
-- Em curso: Ocarina a ~28 FPS girando a câmera com o teto de memória alto, ~21 com o padrão. Causa medida: o cache cria uma imagem por
-  tamanho de alvo de render e só o coletor as tira (`gpu-contract-inventory.md` 7.10.5). Rascunho de desenho em 7.10.6, com o revisor.
-- Próximo passo: fechar 7.10.6 depois do parecer e mandar ao codador · quem: planejador.
+- Em curso: Ocarina a ~21 FPS girando a câmera no teto padrão de memória. Causa medida: uma imagem por tamanho de alvo de render, que só o
+  coletor tira (`gpu-contract-inventory.md` 7.10.5). Desenho bloqueado em 7.10.7; delta em 7.10.8, com o revisor. O usuário mantém
+  `vram_usage_mode: Conservative` para medir no teto de 7 GiB (2026-11-11).
+- Próximo passo: fechar 7.10.8 depois do parecer do delta e mandar ao codador · quem: planejador.
 - Depois, em ordem: barreira `0x942` e ISBERD; analisar as partidas de comparação (FE tranquilo, Pokopia) quando chegarem;
   7.9-B6; M5. **A rodada de otimização fica parada até o Ocarina rodar razoavelmente** (usuário, 2026-11-10;
   `perf-ledger.md` 5).
@@ -57,7 +58,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora. M8, sem pressa.
-- Para o revisor: desenho de 7.10 (`gpu-contract-inventory.md` 7.10.6, peça nova, contrato) · espera: parecer. Pendente também: delta de S13c-B5 (S13.36).
+- Para o revisor: delta de 7.10-B1 a B4 (`gpu-contract-inventory.md` 7.10.8) · espera: parecer. Pendente também: delta de S13c-B5 (S13.36).
 - Já voltaram: O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -93,6 +94,7 @@ item sai daqui no mesmo commit.
 | View nula substituta (dispositivo sem `nullDescriptor`) não tem a dimensão nem o array do descritor: todas as posições são criadas como 1D (preexistente) | baixa: não afeta a máquina do usuário; outros consumidores do substituto não auditados | `native-shader-gaps.md` S13.7 |
 | `query-publication-harness`: a mutação `flags-or-not-atomic` sobrevive (preexistente, vista na base `7a2499b`) | baixa; falta o caso que a derrube | `gpu-contract-inventory.md` 7.5.33 |
 | 7.5-B11: `IfEqual` e `IfNotEqual` com dois operandos que são queries ainda não publicadas encerram o render condicional do host e o draw sai sem comparação (preexistente) | média: crítico só deduzido; sobe se o Ocarina usar esses modos (falta contador por modo) | `gpu-contract-inventory.md` 7.5.39, 7.5.40 |
+| `UpdateRenderTargets` descarta as marcas de um alvo existente pelo clear usando só a geometria (`IsFullClear`), sem olhar canais, aspectos nem qual alvo o clear escreve (7.10-D5; preexistente, deduzido) | baixa: sem ocorrência medida | `gpu-contract-inventory.md` 7.10.7 (B1), 7.10.8 |
 | `JoinTextureInfo` não remapeia o `descriptor_index` das instruções do vértice B (preexistente; o S13c passa a recusar o caso que o expõe) | baixa: programa de dois vértices com textura de tabela é raro | `native-shader-gaps.md` S13.31 (S13c-B3), S13.33 |
 | Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
