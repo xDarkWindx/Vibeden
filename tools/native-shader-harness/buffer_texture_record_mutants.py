@@ -55,6 +55,12 @@ MUTATIONS = {
     'excluded-reported-as-a-case': ('        if (outcome == SingleRecordOutcome::Resolved || outcome == SingleRecordOutcome::Excluded) {', '        if (outcome == SingleRecordOutcome::Resolved) {'),
     'outcome-reported-without-a-limit': ('        if (logged >= LIMIT) {\n            return false;\n        }', ''),
     'outcomes-share-one-count': ('        u32& logged = outcomes[static_cast<size_t>(outcome)];', '        u32& logged = outcomes[0];'),
+    # S13.33, D6: a record that is not a handle binds the host's null ids with no lookup.
+    'null-record-still-looked-up': ('    block.views_reused = true;\n', ''),
+    'null-record-view-not-set': ('    std::ranges::fill(view_ids.subspan(block.view_ids, table.unique_tics.size()), NULL_IMAGE_VIEW_ID);\n', ''),
+    'null-record-sampler-not-set': ('    std::ranges::fill(sampler_ids.subspan(block.sampler_ids, table.unique_tscs.size()), NULL_SAMPLER_ID);\n', ''),
+    'null-record-ids-at-the-start': ('view_ids.subspan(block.view_ids, table.unique_tics.size())', 'view_ids.subspan(0, table.unique_tics.size())'),
+    'null-record-samplers-at-the-start': ('sampler_ids.subspan(block.sampler_ids, table.unique_tscs.size())', 'sampler_ids.subspan(0, table.unique_tscs.size())'),
     'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
     'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
 }

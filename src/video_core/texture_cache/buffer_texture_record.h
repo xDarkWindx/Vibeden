@@ -7,8 +7,12 @@
 #include <array>
 #include <optional>
 
+#include <span>
+
 #include "common/common_types.h"
 #include "shader_recompiler/shader_info.h"
+#include "video_core/texture_cache/compact_texture_table.h"
+#include "video_core/texture_cache/types.h"
 
 namespace VideoCommon {
 
@@ -139,6 +143,21 @@ template <typename Prepare, typename ReadWord, typename Split>
         return {Outcome::HandleOutsideLimits};
     }
     return {Outcome::Resolved, tic, tsc};
+}
+
+/// Binds the host's null view and null sampler to the block of a one-element descriptor whose record is not a handle
+/// (every outcome but Resolved), without looking anything up (S13.33, S13c-D6). The table of such a block is the excluded
+/// pair (0, 0), and zero as an index of the game is not the cache's null id: looked up like a table element, it would read
+/// the game's TIC 0 and TSC 0, which the shader does not use here and may hold anything (an image to create and prepare).
+/// So the block's resolved ids are put in place and the block is marked as having nothing to look up: CompactViewLookups
+/// adds no lookup for it and ExpandViewLookups keeps the ids. `view_ids` and `sampler_ids` are the draw's arrays, already
+/// sized for the block. The caller keeps the mark if it resolves the draw's views again, and keeps the block out of the
+/// resolved banks (as every one-element block is).
+inline void BindNullRecord(CompactTextureBlock& block, std::span<ImageViewId> view_ids, std::span<SamplerId> sampler_ids) {
+    const CompactTextureTable& table = *block.table;
+    std::ranges::fill(view_ids.subspan(block.view_ids, table.unique_tics.size()), NULL_IMAGE_VIEW_ID);
+    std::ranges::fill(sampler_ids.subspan(block.sampler_ids, table.unique_tscs.size()), NULL_SAMPLER_ID);
+    block.views_reused = true;
 }
 
 } // namespace VideoCommon

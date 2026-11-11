@@ -9856,6 +9856,70 @@ TEST_CASE("An index that read a constant buffer that is not bound is reported ev
     CHECK(other.TakeCbufUnbound(true));
 }
 
+// S13.33, S13c-D6: the null view of a record that is not a handle is the host's, bound with no lookup. The table of the
+// block is the excluded pair (0, 0), and left to the lookups it reads the game's TIC 0 and resolves its TSC 0.
+TEST_CASE("A record that is not a handle binds the host's null ids and looks nothing up", "[native-shader][buffer-texture-record]") {
+    struct View {
+        u32 index{};
+        bool blacklist{};
+        VideoCommon::ImageViewId id{};
+    };
+    VideoCommon::CompactTextureTable table;
+    const std::pair<u32, u32> pair{0U, 0U};
+    const u8 excluded = 1;
+    table.Build(std::span(&pair, 1), std::span(&excluded, 1));
+    REQUIRE(table.unique_tics.size() == 1);
+    REQUIRE(table.unique_tscs.size() == 1);
+    // A draw with an ordinary view, the block, and another ordinary view; the block's resolved ids sit after one slot of
+    // another block's, holding what a stale draw could have left.
+    std::vector<View> views{{5U}, {}, {6U}};
+    std::vector<VideoCommon::SamplerId> samplers(3, VideoCommon::SamplerId{41});
+    std::vector<VideoCommon::ImageViewId> view_ids{VideoCommon::ImageViewId{70}, VideoCommon::ImageViewId{71}};
+    std::vector<VideoCommon::SamplerId> sampler_ids{VideoCommon::SamplerId{80}, VideoCommon::SamplerId{81}};
+    VideoCommon::CompactTextureBlock block{.table = &table, .first_view = 1, .first_sampler = 1, .view_ids = 1, .sampler_ids = 1};
+    // Without the binding, the block asks for the game's TIC 0 (what D6 removes).
+    std::vector<View> fill;
+    std::vector<size_t> positions, offsets;
+    REQUIRE(VideoCommon::CompactViewLookups<View>(views, std::span(&block, 1), fill, positions, offsets));
+    REQUIRE(fill.size() == 3);
+    CHECK(fill[1].index == 0U);
+
+    VideoCommon::BindNullRecord(block, view_ids, sampler_ids);
+    CHECK(view_ids[1] == VideoCommon::NULL_IMAGE_VIEW_ID);
+    CHECK(sampler_ids[1] == VideoCommon::NULL_SAMPLER_ID);
+    CHECK(view_ids[0] == VideoCommon::ImageViewId{70}); // the other block's ids are not touched
+    CHECK(sampler_ids[0] == VideoCommon::SamplerId{80});
+    REQUIRE(VideoCommon::CompactViewLookups<View>(views, std::span(&block, 1), fill, positions, offsets));
+    // Only the two ordinary views are looked up, in their order.
+    REQUIRE(fill.size() == 2);
+    CHECK(fill[0].index == 5U);
+    CHECK(fill[1].index == 6U);
+    CHECK(positions == std::vector<size_t>{0, 2});
+    // The lookup gives its ids; the expansion gives each view its own and the block the null ones.
+    fill[0].id = VideoCommon::ImageViewId{90};
+    fill[1].id = VideoCommon::ImageViewId{91};
+    VideoCommon::ExpandViewLookups<View>(views, samplers, std::span<const VideoCommon::CompactTextureBlock>(&block, 1), fill, positions, offsets, view_ids, sampler_ids);
+    CHECK(views[0].id == VideoCommon::ImageViewId{90});
+    CHECK(views[2].id == VideoCommon::ImageViewId{91});
+    CHECK(views[1].id == VideoCommon::NULL_IMAGE_VIEW_ID);
+    CHECK(samplers[1] == VideoCommon::NULL_SAMPLER_ID);
+    CHECK(samplers[0] == VideoCommon::SamplerId{41});
+    CHECK(view_ids[1] == VideoCommon::NULL_IMAGE_VIEW_ID);
+    // The descriptor of the element is made from the null view and the null sampler.
+    std::vector<int> scratch;
+    u32 made = 0, added = 0;
+    (void)VideoCommon::PushCompactTextureBlock<int>(block, view_ids, sampler_ids, scratch,
+        [&](VideoCommon::ImageViewId view, VideoCommon::SamplerId sampler, u32) {
+            ++made;
+            CHECK(view == VideoCommon::NULL_IMAGE_VIEW_ID);
+            CHECK(sampler == VideoCommon::NULL_SAMPLER_ID);
+            return std::pair<int, bool>{1, false};
+        },
+        [&](const int&) { ++added; });
+    CHECK(made == 1);
+    CHECK(added == 1);
+}
+
 TEST_CASE("An exclusion field outside the record is a defect of the program, not of the draw", "[native-shader][buffer-texture-record]") {
     using Outcome = VideoCommon::SingleRecordOutcome;
     RecordMemory memory;

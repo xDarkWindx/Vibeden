@@ -420,6 +420,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     static thread_local std::vector<VideoCommon::CompactTextureBlock> compact_blocks;
     // Parallel to compact_blocks: whether the block is the one record of a one-element descriptor (S13c). Those stay out of
     // the resolved banks (a bank of one element that changes with the draw would miss every time and pay for the capture).
+    // A record that is not a handle (NullRecord) has the host's null ids put in place and nothing looked up (S13c-D6).
+    constexpr u8 TableBlock = 0, RecordBlock = 1, NullRecordBlock = 2;
     static thread_local std::vector<u8> compact_single;
     static thread_local std::vector<VideoCommon::ImageViewId> compact_view_ids;
     static thread_local std::vector<VideoCommon::SamplerId> compact_sampler_ids;
@@ -639,7 +641,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // against the current size of the table, made available (mapped, and written back if the GPU wrote it) and decoded in
         // place into a table of one element, rebuilt only when its (TIC, TSC, excluded) changes. Nothing here throws for
         // what the draw's data may hold: the cases are the null view, a counter and a limited log line each (item 5).
-        const auto single_record{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable& {
+        // What is made available is the record only. The constant buffer words of the index (and the root) are read from
+        // the CPU's view of the game's memory with no download, as ordinary handles are (S13.28 item 8): words the GPU
+        // wrote and that were not written back give another index than the shader computes, and nothing here detects it.
+        // That the record is available says nothing about the words that chose it.
+        const auto single_record{[&](const Shader::TextureDescriptor& desc) -> const SingleRecordHandle& {
             namespace BackStats = VideoCommon::BackStats;
             using Outcome = VideoCommon::SingleRecordOutcome;
             const auto count_case{[&](std::atomic<u64>& counter) {
@@ -728,14 +734,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             const u32 tsc = resolved ? record.tsc : 0U;
             if (cached->key.Matches(tic, tsc, excluded)) {
                 count_case(BackStats::shared.single_record_table_reused);
-                return cached->table;
+                return *cached;
             }
             const std::pair<u32, u32> pair{tic, tsc};
             const u8 excluded_flag = excluded ? 1 : 0;
             cached->table.Build(std::span(&pair, 1), std::span(&excluded_flag, 1));
             cached->key.Set(tic, tsc, excluded);
             count_case(BackStats::shared.single_record_table_built);
-            return cached->table;
+            return *cached;
         }};
         const auto resolve_sampler{[&](u32 tsc_index) LAMBDA_FORCEINLINE {
             if (const auto* const known = sampler_memo.Find(tsc_index)) {
@@ -756,7 +762,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }};
         // A compact table's block: its samplers resolve here, in binding order, one per distinct TSC
         // (or come from the resolved sampler bank); its views resolve with the draw's other views.
-        const auto add_compact_block{[&](const VideoCommon::CompactTextureTable& table, u32 count, bool single = false) {
+        const auto add_compact_block{[&](const VideoCommon::CompactTextureTable& table, u32 count, u8 kind) {
+            const bool single = kind != TableBlock;
             VideoCommon::CompactTextureBlock block{
                 .table = &table,
                 .first_view = view_count,
@@ -769,7 +776,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             const std::span<VideoCommon::SamplerId> ids(compact_sampler_ids.data() + block.sampler_ids,
                                                         num_samplers);
             u64 stamp = heap_reuse && !single ? texture_cache.TryReuseSamplerBank(table.tscs_hash, table.unique_tscs, ids) : 0;
-            if (stamp == 0) {
+            if (stamp == 0 && kind != NullRecordBlock) {
                 for (size_t slot = 0; slot < num_samplers; ++slot) {
                     ids[slot] = resolve_sampler(table.unique_tscs[slot]);
                 }
@@ -782,8 +789,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 compact_stats.unique_samplers += num_samplers;
             }
             compact_view_ids.resize(compact_view_ids.size() + table.unique_tics.size());
+            if (kind == NullRecordBlock) {
+                // The host's null view and sampler, in place: the game's TIC 0 and TSC 0 are not looked up (S13c-D6).
+                VideoCommon::BindNullRecord(block, compact_view_ids, compact_sampler_ids);
+            }
             compact_blocks.push_back(block);
-            compact_single.push_back(single ? 1 : 0);
+            compact_single.push_back(kind);
             view_count += count;
             sampler_count += count;
             if (views.size() < view_count) {
@@ -888,13 +899,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }
         for (const auto& desc : info.texture_descriptors) {
             if (desc.index_program != ~0U) {
-                // S13c: one element, the record the draw uses; its sampler and view resolve with the draw's others.
-                add_compact_block(single_record(desc), 1, true);
+                // S13c: one element, the record the draw uses; its sampler and view resolve with the draw's others, and a
+                // record that is not a handle (the key's pair is the excluded one) binds the null ones with no lookup.
+                const SingleRecordHandle& record = single_record(desc);
+                add_compact_block(record.table, 1, record.key.excluded ? NullRecordBlock : RecordBlock);
                 continue;
             }
             if (!desc.buffer_source.enabled && desc.count >= 16) {
                 if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
-                    add_compact_block(decoded->compact, desc.count);
+                    add_compact_block(decoded->compact, desc.count, TableBlock);
                     continue;
                 }
             }
@@ -902,7 +915,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 const BufferTextureHandles& decoded = buffer_handles(desc);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
-                add_compact_block(decoded.compact, desc.count);
+                add_compact_block(decoded.compact, desc.count, TableBlock);
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
@@ -989,7 +1002,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         resolve_views();
         if (any_reused && texture_cache.BankGeneration() != generation) {
             // The other lookups created, deleted or rescaled images: the reused ids may be stale.
-            for (auto& block : compact_blocks) {
+            for (size_t block_index = 0; block_index < compact_blocks.size(); ++block_index) {
+                if (compact_single[block_index] == NullRecordBlock) {
+                    continue; // its ids are the null ones, set in place: nothing was reused and nothing is looked up
+                }
+                auto& block = compact_blocks[block_index];
                 block.views_reused = false;
                 block.view_stamp = 0;
             }

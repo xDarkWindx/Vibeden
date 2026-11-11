@@ -33,7 +33,7 @@ fi
 
 flags="-std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I $out/fmtinc -I $out/spvinc -I $root/src"
 list="$out/sources.txt"
-(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo tools/native-shader-harness/log_stub.cpp) | sort -u > "$list"
+(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo src/common/cityhash.cpp; echo tools/native-shader-harness/log_stub.cpp) | sort -u > "$list"
 
 # Objects come from a generated Makefile with header dependency tracking (-MMD): a changed header rebuilds every
 # consumer, a failing compile fails this script (make stops, and .DELETE_ON_ERROR removes the half-written object), and

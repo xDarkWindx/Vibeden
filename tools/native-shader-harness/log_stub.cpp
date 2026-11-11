@@ -5,7 +5,15 @@
 // this a pass that logs on a path under test (GlobalMemoryToStorageBufferPass when a pointer is not found, inventory
 // 7.9.26) calls an unresolved symbol and the case dies with SIGSEGV. Nothing else is stubbed: a case that reaches the
 // SPIR-V backend, Settings or the video_core environments still crashes visibly.
+// The one other definition is the statistics switch, off: compact_texture_table.h (the [buffer-texture-record] cases of the
+// null record, native-shader-gaps.md S13.33 D6) reads it in Build, and back_thread_stats.cpp is not built here. With it off
+// nothing else of the statistics is touched.
 #include "common/logging.h"
+#include "video_core/back_thread_stats.h"
+
+namespace VideoCommon::BackStats {
+const int mode = 0;
+} // namespace VideoCommon::BackStats
 
 namespace Common::Log {
 void FmtLogMessageImpl(Class, Level, const char*, unsigned int, const char*, fmt::string_view, const fmt::format_args&) {}
