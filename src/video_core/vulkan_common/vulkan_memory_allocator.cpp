@@ -299,6 +299,45 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci) const
                         device.GetDispatchLoader());
 }
 
+vk::Image MemoryAllocator::TryCreateDedicatedImage(const VkImageCreateInfo &ci) const {
+    // Dedicated: a short-lived image the size of a whole texture would otherwise stay as a hole
+    // in a shared block after it is freed (Frizti/Fritchii 4f5c5314, TryCreateImage, measured
+    // there as about 1 GB of idle blocks; here it is read from allocator reserved vs allocated).
+    // Within the budget, so running out is a result the caller handles, not a driver page-out.
+    const VmaAllocationCreateInfo alloc_ci = {
+            .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+            .requiredFlags = 0,
+            .preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            .memoryTypeBits = 0,
+            .pool = VK_NULL_HANDLE,
+            .pUserData = nullptr,
+            .priority = 0.f,
+    };
+
+    VkImage handle{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo alloc_info{};
+    const VkResult result = vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+        return vk::Image{};
+    }
+    vk::Check(result);
+    CheckPlacement(allocator, allocation, alloc_info.size, "image");
+
+    if (GPU::Logging::IsActive() &&
+        Settings::values.gpu_log_memory_tracking.GetValue()) {
+        GPU::Logging::GPULogger::GetInstance().LogMemoryAllocation(
+            reinterpret_cast<uintptr_t>(alloc_info.deviceMemory),
+            static_cast<u64>(alloc_info.size),
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+        );
+    }
+
+    return vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
+                     device.GetDispatchLoader());
+}
+
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const {
     // MESA will do memcpy() if not marked as host cached, so just force mark it for most buffers
     auto const anv_flags = (usage == MemoryUsage::Stream

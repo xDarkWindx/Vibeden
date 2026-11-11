@@ -105,6 +105,16 @@ namespace Vulkan {
 
         vk::Image CreateImage(const VkImageCreateInfo &ci) const;
 
+        /**
+         * Creates an image in its own dedicated allocation, for a caller that has a fallback when
+         * memory runs out (inventory 7.11.12, item 2: the ASTC transcode's temporary).
+         *
+         * @returns an empty image on VK_ERROR_OUT_OF_DEVICE_MEMORY or VK_ERROR_OUT_OF_HOST_MEMORY
+         *          (including over the budget)
+         * @throw vk::Exception on any other failure
+         */
+        vk::Image TryCreateDedicatedImage(const VkImageCreateInfo &ci) const;
+
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
 
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
