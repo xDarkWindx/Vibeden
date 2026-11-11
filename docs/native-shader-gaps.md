@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado` no delta por S13c-B5 (S13.37: falta S13.36 e validação do complemento até `bb16eaa`); código atende B1 a B4; Windows de S13.32 é anterior ao delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.37 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `entregue`; resposta ao S13c-B5: relato S13.36 e linha de validação do complemento `14991c4..bb16eaa`, espera o parecer desse ponto; código atende B1 a B4 (S13.37); Windows de S13.32 é anterior ao delta | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2437,6 +2437,51 @@ muda de número, como S13.33 pedia. O relato aponta, com sonda, que isso não co
 - **`AGENTS.md` 6:** a linha do `ir_suite.sh` passa a dizer o que o stub define (acertado neste commit).
 - **Para a revisão do diff (delta de S13c-B1 a B4):** começa depois do complemento; alcance `4c4180d..` o commit do
   complemento, só os arquivos do S13c (os commits do passo 3 de 7.5-D2 estão intercalados e têm revisão própria).
+
+### S13.36 Relato: complemento do delta do S13c, o espelho do B3 e a palavra de cbuf além do tamanho ligado (codador, 2026-11-11; `14991c4..bb16eaa`)
+
+Pedido: S13.35, com S13.33 e S13.34. Classe contrato, complemento de delta, alcance fechado. Dois commits: `d1e425e` (a recusa espelhada) e `bb16eaa` (a palavra
+além do tamanho ligado). Este relato foi escrito depois do parecer S13.37 e é o que o S13c-B5 pede: as rodadas abaixo terminaram depois do push dos dois commits,
+e nenhum código mudou depois de `bb16eaa`.
+
+**O que mudou.**
+- **Espelho do S13c-B3** (`texture_pass.cpp`, `JoinTextureInfo`). O descritor de textura em buffer da origem que muda de número é recusado também quando o
+  descritor que tem o número antigo dele é de registro único: mesma linha `[BufferTexture] program refused: joining two vertex programs ...` e mesma
+  `NotImplementedException` ("Buffer-backed texture descriptor N of vertex B moves to M ... and a one-record descriptor has its number"). A recusa do registro
+  único da origem que muda de número (S13.34) fica como estava. Tabela cujo número antigo fica com outra tabela continua passando (lacuna de S13.29, item 7).
+- **Palavra de cbuf do índice além do tamanho ligado** (`buffer_texture_record.h`, `ClassifyIndexWord`; `vk_graphics_pipeline.cpp`, lambda `single_record`).
+  A palavra que termina depois de `ConstBufferInfo::size` lê **zero** e não é lida da memória do jogo. Usa o contador `single_record_cbuf_unbound` e a linha
+  limitada do B4, que agora diz qual dos dois foi: `constant buffer CB<n> of the record index is not bound and reads zero` ou `... is read past the bound size
+  and reads zero`. As duas causas dividem as 8 linhas.
+
+**Lacunas locais decididas.**
+1. **O número antigo é olhado na base no momento do `Add`,** não na lista final (verificado por leitura): um descritor da origem que entra depois cai além desse
+   número, ou muda de número e é recusado por si. Dá o mesmo resultado que olhar a lista juntada, sem segunda passada.
+2. **Só descritor em buffer da origem,** como S13.35 escreve: uma textura comum da origem que muda de número e deixa o número a um registro único **passa**, e o
+   caso de teste fixa isso como a lacuna antiga. É o mesmo efeito (o uso de B amostraria o descritor de A); tirar a condição é uma palavra, mas é alcance.
+3. **A raiz da tabela não ganhou o teste de tamanho:** S13.35 fala da palavra do índice. `single_record` continua lendo o ponteiro e o tamanho da tabela em
+   `cbuf_offset` e `cbuf_offset + 8` sem olhar o tamanho ligado do cbuf da raiz.
+4. **A conta do tamanho é em 64 bits** (`offset + 4 > size`): offset perto de 2^32 não dá a volta. Buffer ligado com tamanho 0 lê zero em qualquer offset.
+
+**Medido (eu, uma rodada cada, sobre `bb16eaa`).**
+- `ir_suite.sh`: `[buffer-texture-index]` 16 casos / 49.912 asserções; `[buffer-texture-record]` 12 / 191; `[buffer-texture-forms]` 29 / 50.506;
+  `[buffer-texture-view]` 1 / 493; as quatro etiquetas juntas **43 casos / 51.197**. Dois casos novos: o da junção espelhada (A uniforme e B variável na mesma
+  raiz, pelos programas, lança; os dois com tabela passam; e os lugares, à mão) e o da palavra além do tamanho.
+- Mutações, por asserção, controle 0: `texture_pass_mutants.py` **23 de 23** (eram 19; controle 0 de 16), com as 4 novas (a metade nova tirada, qualquer tabela
+  que muda recusada, sem a condição de buffer, sem a condição de mudar de número); `buffer_texture_record_mutants.py` **45 de 45** (eram 39; controle 0 de 12),
+  com as 6 novas (tamanho ignorado, só o primeiro byte, um a mais, soma em 32 bits, buffer desligado lido pelo tamanho, nome trocado na linha).
+- `msvc-check` sobre `14991c4`: 4 arquivos verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados (inclui `vk_graphics_pipeline.cpp`).
+- Não repeti: `index_program_mutants.py`, `buffer_texture_mutants.py`, `buffer_texture_view_mutants.py` e a sonda do dump (o código que cobrem não mudou desde S13.34).
+
+**Não compilou na nuvem:** `vk_graphics_pipeline.cpp` (só a sintaxe). Sem teste: a fiação do lambda (o `ClassifyIndexWord` chamado com `cbufs[bank].size`, a
+causa guardada do primeiro cbuf e o nome na linha).
+
+**Só o Windows confirma.** Além de S13.34: no Ocarina, a linha `Single records (S13c)` com `cbuf unbound` em zero e nenhuma linha `is read past the bound size`.
+**Se aparecer, importa:** quer dizer que o jogo liga um cbuf do índice com tamanho menor que o offset lido, e os registros passam a ser o de índice zero onde
+antes eram o da memória do jogo (hipótese de risco: o tamanho ligado é o registrador do jogo, e em S13.32 ele não era olhado). A contagem de
+`program refused: joining two vertex programs` continua sendo a condição de S13.35.
+**Custo esperado (hipótese, falta a medida no Ocarina):** uma comparação por palavra de cbuf lida pelo programa de índice, por descritor de registro único e por draw.
+**Parei por:** fim da entrega.
 
 ### S13.37 Parecer do delta de S13c-B1 a B4 sobre `bb16eaa` (revisor, 2026-11-10)
 
