@@ -258,7 +258,10 @@ void Report() {
                  "(counted, not deleted). "
                  "(10) of the area reason of (9), depth targets the clear would cover but for being larger than the "
                  "framebuffer area {:.0f}/s; the collector waited for the GPU {:.0f} times/s for {:.0f} us/s and "
-                 "downloaded {:.0f} images/s",
+                 "downloaded {:.0f} images/s. "
+                 "(11) images discarded without download for being inside a target created by a clear that covers it "
+                 "{:.0f}/s, {:.0f} KiB/s; discards refused because the record of ranges is full {:.0f}/s; images kept "
+                 "because bound as another target {:.0f}/s",
                  per_s(d.resolve_calls), per_s(d.resolve_views),
                  per_s(resent_n), kib_per_s(resent_bytes), share(same_bytes, resent_bytes), per_s(same_n),
                  kib_per_s(same_bytes), per_s(first_n), kib_per_s(first_bytes), per_s(unhashed), kib_per_s(unhashed_bytes),
@@ -291,7 +294,9 @@ void Report() {
                  kib_per_s(Take(shared.images_inside_covered_target_bytes)),
                  per_s(Take(shared.render_targets_depth_larger_than_area)),
                  per_s(Take(shared.collector_gpu_waits)), us_per_s(Take(shared.collector_gpu_wait_ticks)),
-                 per_s(Take(shared.collector_downloads)));
+                 per_s(Take(shared.collector_downloads)),
+                 per_s(Take(shared.images_deleted_by[7])), kib_per_s(Take(shared.contained_discarded_bytes)),
+                 per_s(Take(shared.contained_refused_full)), per_s(Take(shared.contained_kept_bound)));
     }
 
     {

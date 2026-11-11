@@ -27,10 +27,18 @@ P::Snapshot Resolve(const Env& env = {}) {
     return P::Resolve(Reader(env));
 }
 const P::StartSettings settings{"High", "Default", false, "Vulkan"};
+// The third policy (docs/gpu-contract-inventory.md 7.10.18) at its default, as every effective line ends.
+const std::string contained_text =
+    "experimental: mitigation: bytes of a discarded image that the new target does not cover are "
+    "not written back; a read of them through the GPU caches or as a command logs an error; "
+    "boundary: process)";
+const std::string contained_default =
+    ", contained_images=discard (origin: default; " + contained_text;
 const std::string effective_default =
     "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G "
     "below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; "
-    "compat; boundary: process)";
+    "compat; boundary: process)" +
+    contained_default;
 const std::string settings_default =
     "[Policy] settings at start: gpu_accuracy=High, dma_accuracy=Default, "
     "disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can "
@@ -360,6 +368,64 @@ TEST_CASE("policy metadata: invalid defaults modes and references are rejected",
     }
 }
 
+TEST_CASE("policy contained_images: discard by default, keep selectable, both said in the effective line",
+          "[policy-pure]") {
+    CHECK(Resolve().discard_contained_images);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep"}});
+        CHECK_FALSE(s.discard_contained_images);
+        CHECK(s.resolution.problems.empty());
+        // The other two keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text ==
+              "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: "
+              "mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on "
+              "(origin: default; compat; boundary: process), contained_images=keep (origin: "
+              "EDEN_POLICY; compat; boundary: process)");
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "contained_images=discard"}});
+        CHECK(s.discard_contained_images);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", contained_images=discard (origin: EDEN_POLICY; " +
+                                      contained_text));
+    }
+    {
+        // With the other two in the same input, in another order.
+        const auto s = Resolve(
+            {{"EDEN_POLICY", "contained_images=keep,held_write_merge=off,held_write_grain=legacy-64"}});
+        CHECK_FALSE(s.discard_contained_images);
+        CHECK_FALSE(s.held_write_merge);
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
+    }
+}
+
+TEST_CASE("policy contained_images: an unknown mode is an error and the default stays", "[policy-pure]") {
+    for (const char* raw : {"contained_images=off", "contained_images=", "contained_images=Keep",
+                            "contained_images=keep,contained_images=discard"}) {
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.discard_contained_images);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    // One bad item drops the whole input: a valid keep beside it does not apply.
+    const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep,held_write_merge=oops"}});
+    CHECK(s.discard_contained_images);
+    CHECK(s.held_write_merge);
+}
+
+TEST_CASE("policy contained_images: it has no alias, and the old aliases do not move it", "[policy-pure]") {
+    CHECK(P::kEntries[2].name == "contained_images");
+    CHECK(P::kEntries[2].alias.empty());
+    CHECK(P::kEntries[2].parse_alias == nullptr);
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
+    CHECK(s.discard_contained_images);
+}
+
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
     CHECK(P::Describe(Resolve(), {}, settings) ==
           std::vector<M::Message>{
@@ -377,7 +443,8 @@ TEST_CASE("policy messages: alias selection and preference", "[policy-pure]") {
           M::Message{M::Level::Info,
                      "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_DIRTY_GRAIN; "
                      "compat: known neighbour-byte loss; boundary: process), held_write_merge=off "
-                     "(origin: EDEN_HELD_WRITE_MERGE; compat; boundary: process)"});
+                     "(origin: EDEN_HELD_WRITE_MERGE; compat; boundary: process)" +
+                         contained_default});
     CHECK(lines[1] == M::Message{M::Level::Info, "[Policy] EDEN_DIRTY_GRAIN is an alias; prefer "
                                                  "EDEN_POLICY=held_write_grain=legacy-64"});
     CHECK(
@@ -396,7 +463,8 @@ TEST_CASE("policy messages: Policy provenance and new grain text", "[policy-pure
               M::Level::Info,
               "[Policy] effective: held_write_grain=grain-4 (origin: EDEN_POLICY; experimental: "
               "mitigation: G below 4 B or misaligned remains; boundary: process), "
-              "held_write_merge=off (origin: EDEN_POLICY; compat; boundary: process)"});
+              "held_write_merge=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                  contained_default});
     CHECK(P::LegacyGrainLine(s) ==
           M::Message{M::Level::Info,
                      "held_write_grain = grain-4 (origin: EDEN_POLICY; grain 4 B, transformation "
@@ -412,7 +480,8 @@ TEST_CASE("policy messages: rejected alias stays ERROR with a Policy override", 
     CHECK(lines[0].text.find("EDEN_DIRTY_GRAIN='8'") != std::string::npos);
     CHECK(lines[1].text == "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_POLICY; "
                            "compat: known neighbour-byte loss; boundary: process), "
-                           "held_write_merge=on (origin: default; compat; boundary: process)");
+                           "held_write_merge=on (origin: default; compat; boundary: process)" +
+                               contained_default);
     for (const auto& line : lines) {
         CHECK(line.text.find("default kept") == std::string::npos);
     }

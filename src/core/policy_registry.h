@@ -40,7 +40,16 @@ inline constexpr std::array<Machine::Mode, 2> kMergeModes{{
     {"on", "compat", ""},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 2> kEntries{{
+// docs/gpu-contract-inventory.md 7.10.18: a declared mitigation (AGENTS.md 4.1). "discard" deletes, without a
+// download, the images whose guest range lies inside a render target created by a clear that covers it; "keep" is the
+// exact behaviour. No alias: the choice was born in the registry.
+inline constexpr std::array<Machine::Mode, 2> kContainedImagesModes{{
+    {"discard", "experimental",
+     "mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of "
+     "them through the GPU caches or as a command logs an error"},
+    {"keep", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 3> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -57,12 +66,14 @@ inline constexpr std::array<Machine::Entry, 2> kEntries{{
      MergeAlias,
      "0 or 1",
      {}},
+    {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
     bool held_write_merge;
+    bool discard_contained_images;
 };
 
 template <class Reader>
@@ -90,7 +101,8 @@ Snapshot Resolve(Reader&& reader) {
         break;
     }
     const bool merge = resolution.selected[1].mode == 0;
-    return {std::move(resolution), std::move(typed), merge};
+    const bool discard_contained = resolution.selected[2].mode == 0;
+    return {std::move(resolution), std::move(typed), merge, discard_contained};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

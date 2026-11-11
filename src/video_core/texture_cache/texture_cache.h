@@ -16,6 +16,7 @@
 
 #include "common/alignment.h"
 #include "common/settings.h"
+#include "core/policy_registry.h"
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
@@ -25,6 +26,7 @@
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/compact_texture_table.h"
+#include "video_core/texture_cache/discard_watch.h"
 #include "video_core/texture_cache/lookup_memo.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/texture_cache_base.h"
@@ -754,6 +756,8 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
         }
         DeleteImage(id);
     }
+    // The only way out of the record of discarded images (7.10.18): what is unmapped can no longer be read.
+    discarded_ranges.Remove(cpu_addr, cpu_addr + size);
 }
 
 template <class P>
@@ -1873,7 +1877,9 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     // TODO: Only upload what we need
     const bool receives_contents = !join_copies_to_do.empty() || !join_left_aliased_ids.empty() ||
                                    !join_right_aliased_ids.empty();
-    if (IsCreatedByCoveringClear(target, new_image, receives_contents)) {
+    const bool created_by_covering_clear =
+        IsCreatedByCoveringClear(target, new_image, receives_contents);
+    if (created_by_covering_clear) {
         // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
         // from (docs/gpu-contract-inventory.md 7.10.11, step 1): the guest bytes would all be overwritten before
         // anything reads the image, so they are not uploaded. The image leaves here as it does after an upload:
@@ -1974,8 +1980,86 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         DeleteImage(copy_object.id);
     }
 
+    if (created_by_covering_clear) {
+        // Here and not where the image was initialized: the loops above still read the ids of the overlaps, and a
+        // contained image is usually one of them. The new image is not registered yet, so it is not a candidate.
+        DiscardContainedImages(*target, new_image_id);
+    }
     RegisterImage(new_image_id);
     return new_image_id;
+}
+
+template <class P>
+void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
+                                             ImageId new_image_id) {
+    if (!Core::Policy::Session().discard_contained_images) {
+        return;
+    }
+    const u64 new_begin = slot_images[new_image_id].cpu_addr;
+    const u64 new_end = slot_images[new_image_id].cpu_addr_end;
+    const DiscardedRanges::Shape new_shape = DiscardShape(slot_images[new_image_id].info, new_begin);
+    // An image bound as another target of the framebuffer being resolved is alive, whatever its range; deleting it
+    // would also make UpdateRenderTargets create it again, and two targets with the same range would delete each
+    // other without end. The view this target replaces (its own slot) is not a reason to keep.
+    const auto bound_elsewhere = [&](ImageId image_id) {
+        const auto is_view_of = [&](ImageViewId view_id) {
+            return view_id && view_id != NULL_IMAGE_VIEW_ID &&
+                   slot_image_views[view_id].image_id == image_id;
+        };
+        for (size_t index = 0; index < NUM_RT; ++index) {
+            if ((target.is_depth_stencil || index != target.color_index) &&
+                is_view_of(render_targets.color_buffer_ids[index])) {
+                return true;
+            }
+        }
+        return !target.is_depth_stencil && is_view_of(render_targets.depth_buffer_id);
+    };
+    boost::container::small_vector<ImageId, 16> contained;
+    ForEachImageInRegion(new_begin, new_end - new_begin, [&](ImageId image_id, ImageBase& image) {
+        if (True(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::Remapped |
+                                ImageFlagBits::AsynchronousDecode))) {
+            return;
+        }
+        if (ClearCover::RangeInside(image.cpu_addr, image.cpu_addr_end, new_begin, new_end)) {
+            contained.push_back(image_id);
+        }
+    });
+    const bool stats = BackStats::Enabled();
+    for (const ImageId image_id : contained) {
+        if (bound_elsewhere(image_id)) {
+            if (stats) {
+                BackStats::Add(BackStats::shared.contained_kept_bound, 1);
+            }
+            continue;
+        }
+        Image& image = slot_images[image_id];
+        // Recorded before it is deleted, and not deleted if it cannot be recorded: a discard nobody can alarm on
+        // is not allowed.
+        if (!discarded_ranges.Add(image.cpu_addr, image.cpu_addr_end,
+                                  DiscardShape(image.info, image.cpu_addr), new_shape)) {
+            const u64 refused = DiscardWatch::counters.refused_full.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (refused == 1) {
+                LOG_ERROR(HW_GPU,
+                          "[ContainedImages] the record of discarded ranges is full ({} ranges): images inside a "
+                          "new render target are kept from now on wherever they would need a new range, as with "
+                          "contained_images=keep. First one kept: {:#x}..{:#x}",
+                          DiscardedRanges::Set::MaxIntervals, image.cpu_addr, image.cpu_addr_end);
+            }
+            if (stats) {
+                BackStats::Add(BackStats::shared.contained_refused_full, 1);
+            }
+            continue;
+        }
+        if (stats) {
+            BackStats::Add(BackStats::shared.contained_discarded_bytes, image.guest_size_bytes);
+            delete_path_stats = ResolveStats::DeleteContained;
+        }
+        if (True(image.flags & ImageFlagBits::Tracked)) {
+            UntrackImage(image, image_id);
+        }
+        UnregisterImage(image_id);
+        DeleteImage(image_id);
+    }
 }
 
 template <class P>

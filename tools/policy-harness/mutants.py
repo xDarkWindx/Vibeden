@@ -43,6 +43,12 @@ MUTATIONS = [
     ("ignore-boundary", MACHINE, r'e.boundary != Boundary::Process', 'false'),
     ("grain-default-64", REGISTRY, r'kGrainModes,\s*0,', 'kGrainModes,\n     1,'),
     ("merge-default-off", REGISTRY, r'kMergeModes,\s*0,', 'kMergeModes,\n     1,'),
+    # contained_images (docs/gpu-contract-inventory.md 7.10.18).
+    ("contained-default-keep", REGISTRY, r'kContainedImagesModes, 0,', 'kContainedImagesModes, 1,'),
+    ("contained-projection-reversed", REGISTRY, r'resolution\.selected\[2\]\.mode == 0;', 'resolution.selected[2].mode != 0;'),
+    ("contained-projection-reads-merge", REGISTRY, r'resolution\.selected\[2\]\.mode == 0;', 'resolution.selected[1].mode == 0;'),
+    ("contained-mitigation-note-missing", REGISTRY, r'"mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of "\s*"them through the GPU caches or as a command logs an error"', '""'),
+    ("contained-classified-compat", REGISTRY, r'\{"discard", "experimental",', '{"discard", "compat",'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

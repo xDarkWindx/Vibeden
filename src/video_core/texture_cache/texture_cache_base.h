@@ -38,6 +38,7 @@
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/descriptor_table.h"
+#include "video_core/texture_cache/discarded_ranges.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/image_view_base.h"
@@ -389,6 +390,12 @@ private:
     [[nodiscard]] bool IsCreatedByCoveringClear(const RenderTargetRequest* target,
                                                 const ImageBase& image, bool receives_contents);
 
+    /// Deletes, without a download, the registered images whose guest range lies whole inside the render target
+    /// JoinImages has just created by a clear that covers it, and records each range in `discarded_ranges`
+    /// (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared mitigation, policy contained_images). Called at
+    /// the end of JoinImages, when the creation no longer holds the id of any other image.
+    void DiscardContainedImages(const RenderTargetRequest& target, ImageId new_image_id);
+
     /// The area a clear without a scissor reaches on the bound render targets, from the registers; zero when it
     /// cannot be told from them.
     [[nodiscard]] ClearCover::Area ClearCoverArea() const;
@@ -514,6 +521,10 @@ private:
     ::Common::unordered_map<ImageId, boost::container::small_vector<ImageViewId, 16>> sparse_views;
 
     DAddr virtual_invalid_space{};
+
+    /// Where images were discarded without a download (7.10.18): nothing leaves it but what UnmapMemory unmaps.
+    /// Touched under `mutex` like the rest of the cache.
+    DiscardedRanges::Set discarded_ranges;
 
     /// The clear of the UpdateRenderTargets call in progress, for the targets it resolves; null outside it.
     const ClearCover::Clear* render_target_clear{};

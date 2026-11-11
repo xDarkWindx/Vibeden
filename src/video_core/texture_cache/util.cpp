@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -1088,6 +1089,38 @@ boost::container::small_vector<SwizzleParameters, 16> FullUploadSwizzles(const I
         guest_offset += CalculateLevelSize(level_info, level);
     }
     return params;
+}
+
+DiscardedRanges::Shape DiscardShape(const ImageInfo& info, u64 origin) noexcept {
+    DiscardedRanges::Shape shape;
+    shape.origin = origin;
+    shape.width = info.size.width;
+    shape.height = info.size.height;
+    shape.format = static_cast<u32>(info.format);
+    if (info.type != ImageType::e2D || info.resources.levels != 1 || info.resources.layers != 1 ||
+        info.num_samples != 1 || info.size.depth != 1) {
+        return shape;
+    }
+    // The same quantities, from the same helpers, as SwizzleBlockLinearImage computes for level 0: the tiles, the
+    // block it shrinks for a small image, and the stride it gives the swizzle (alignment 1).
+    const Extent2D tile_size = DefaultBlockSize(info.format);
+    const u32 bytes_per_block = BytesPerBlock(info.format);
+    const LevelInfo level_info = MakeLevelInfo(info);
+    const Extent3D num_tiles = AdjustTileSize(info.size, tile_size);
+    const Extent3D block = AdjustMipBlockSize(num_tiles, level_info.block, 0, level_info.num_levels);
+    // A texel is written as one run of bytes from its first byte's place: only a power-of-two size up to the 16
+    // bytes the GOB keeps in a row stays inside one GOB.
+    if (tile_size.width != 1 || tile_size.height != 1 || block.depth != 0 ||
+        !std::has_single_bit(bytes_per_block) || bytes_per_block > 16) {
+        return shape;
+    }
+    const u32 stride = Common::AlignUpLog2(num_tiles.width, 1) * bytes_per_block;
+    shape.modeled = true;
+    shape.row_bytes = num_tiles.width * bytes_per_block;
+    shape.height = num_tiles.height;
+    shape.gobs_in_x = Common::DivCeilLog2(stride, GOB_SIZE_X_SHIFT);
+    shape.block_height = block.height;
+    return shape;
 }
 
 void SwizzleImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, const ImageInfo& info,

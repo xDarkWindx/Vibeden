@@ -14,6 +14,7 @@
 #include "common/scratch_buffer.h"
 
 #include "video_core/surface.h"
+#include "video_core/texture_cache/discarded_ranges.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/textures/texture.h"
@@ -85,6 +86,11 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 void SwizzleImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, const ImageInfo& info,
                   std::span<const BufferImageCopy> copies, std::span<const u8> memory,
                   Common::ScratchBuffer<u8>& tmp_buffer);
+
+/// The layout of an image whose first byte is at `origin`, as the record of discarded images compares layouts
+/// (docs/gpu-contract-inventory.md 7.10.18). It is modeled only for what SwizzleBlockLinearImage writes as one plain
+/// block of GOBs; the numbers are the ones that function gives the swizzle for level 0.
+[[nodiscard]] DiscardedRanges::Shape DiscardShape(const ImageInfo& info, u64 origin) noexcept;
 
 [[nodiscard]] bool IsBlockLinearSizeCompatible(const ImageInfo& new_info,
                                                const ImageInfo& overlap_info, u32 new_level,

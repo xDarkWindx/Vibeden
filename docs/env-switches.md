@@ -21,7 +21,8 @@ dos A/B em aberto estão em `tools/windows/vibeden.local.example.psd1`.
 
 | Variável | Efeito |
 | --- | --- |
-| `EDEN_POLICY=nome=modo,...` | `held_write_grain=grain-4/legacy-64`, `held_write_merge=on/off`. Nomes e modos exatos; regras na seção "L4, onda 1". |
+| `EDEN_POLICY=nome=modo,...` | `held_write_grain=grain-4/legacy-64`, `held_write_merge=on/off`, `contained_images=discard/keep`. Nomes e modos exatos; regras na seção "L4, onda 1". |
+| `EDEN_POLICY=contained_images=keep` | Volta ao comportamento exato de `docs/gpu-contract-inventory.md` 7.10.18. O padrão `discard` é uma **mitigação declarada**: ao criar um alvo de render por um clear que o cobre, as imagens com a faixa de memória do jogo inteira dentro dele são apagadas sem download; os bytes delas que o alvo novo não cobre não voltam para a memória do jogo. Leitura desses bytes pelos caches da GPU ou como comando gera `LOG_ERROR` (`[ContainedImages]`), com ou sem `EDEN_BACK_THREAD_STATS`. Sem apelido. |
 | `EDEN_DIRTY_GRAIN=4/64` | Apelido do grão (padrão `grain-4`, mitigação; `64` seleciona `legacy-64`, com defeito conhecido). Outro valor, inclusive vazio, é erro. |
 | `EDEN_HELD_WRITE_MERGE=0/1` | Apelido da junção das escritas seguradas do jogo antes de aplicá-las aos caches (ligada por padrão: regiões contíguas ou sobrepostas na mesma página de 4 KB viram uma; na praça, ~400 regiões por lote viram ~38). Só `0`/`1`; outro valor presente é erro. |
 
@@ -83,6 +84,7 @@ continua visível quando `EDEN_POLICY` seleciona um valor válido para o mesmo c
 Exemplos: `EDEN_POLICY=held_write_grain=legacy-64` equivale ao alias `EDEN_DIRTY_GRAIN=64`;
 `EDEN_POLICY=held_write_merge=off` equivale a `EDEN_HELD_WRITE_MERGE=0`.
 `EDEN_POLICY=held_write_grain=grain-4,held_write_merge=off` seleciona ambos.
+`contained_images` (7.10.18) entrou depois da onda 1, com as mesmas regras e sem apelido: `EDEN_POLICY=contained_images=keep`.
 Não há preset selecionável; split, High, Settings e as demais chaves continuam fora do registro.
 
 **D1:** o alias de merge agora aceita exatamente `0` e `1`. Textos que começam com `0` mas não

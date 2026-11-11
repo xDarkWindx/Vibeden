@@ -319,7 +319,7 @@ struct Shared {
     /// Images deleted by who deleted them (ResolveStats::DeletePath), images created by where they come from
     /// (ResolveStats::Origin), and the texture cache's memory as of its last TickFrame: used, and the two limits of
     /// its garbage collector (P8, metrics 7 and 8).
-    std::array<std::atomic<u64>, 7> images_deleted_by{};
+    std::array<std::atomic<u64>, 8> images_deleted_by{};
     std::array<std::atomic<u64>, 4> images_created_from{};
     /// Render targets created (docs/gpu-contract-inventory.md 7.10.11, step 1; P8, metric 9). Inside a clear, by
     /// what the cache decided: [0] the clear covers the image and it was created without an upload (and its guest
@@ -332,6 +332,10 @@ struct Shared {
     /// Of [3] above (area): depth targets the clear would cover but for being larger than the area every bound
     /// target has (docs/gpu-contract-inventory.md 7.10.19, step 3b).
     std::atomic<u64> render_targets_depth_larger_than_area{};
+    /// The discard of contained images (7.10.18, step 2; the images are images_deleted_by[7]): their guest bytes,
+    /// the discards refused because the record of ranges was full, and the images kept because they are bound as
+    /// another render target of the framebuffer being resolved.
+    std::atomic<u64> contained_discarded_bytes{}, contained_refused_full{}, contained_kept_bound{};
     /// The texture cache's collector (7.10.19, step 3a): its waits for the GPU (one Finish per image it downloads
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};

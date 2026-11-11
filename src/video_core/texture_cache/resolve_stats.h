@@ -165,6 +165,7 @@ enum DeletePath : u32 {
     DeleteUnmap,           ///< UnmapMemory: the game unmapped the range
     DeleteOverlapResolved, ///< JoinImages: an overlap copied into the new image
     DeleteOverlapIgnored,  ///< JoinImages: an overlap that is not merged (remapped, or the same range in a sparse one)
+    DeleteContained,       ///< JoinImages: inside a render target created by a clear that covers it; no download
     DeletePathCount,
 };
 
