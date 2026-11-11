@@ -188,6 +188,12 @@ padrão (4).
   nele vai ao `main` antes de o saldo voltar. A âncora só sobe: um `dev` validado mais rápido passa a ser a âncora, e ganho
   não vira folga para gastar depois. Quando uma correção muda o trabalho da cena (draws por quadro), a âncora é medida de
   novo e a troca fica registrada. Só o usuário rebaixa uma âncora.
+- **O que se cobra é o saldo, não o pai exato (usuário, 2026-11-11: "não precisa ter exatamente o mesmo pai; se rodar
+  melhor que o avô, tá top").** O braço antigo de uma medida de custo pode ser qualquer ancestral já medido; o preferido
+  é a **âncora** do jogo, que fica fixada na árvore pai (seção 7). Uma partida da âncora e uma do `dev` no mesmo dia
+  atualizam o saldo e cobrem de uma vez todos os itens que entraram desde a última medida. A/B de um item sozinho só
+  quando o saldo piora mais que o ruído e é preciso achar o culpado (bissecção), ou quando o item muda um padrão.
+  Continua valendo: os dois braços no mesmo dia (o nível do dia varia ~3,5%, `docs/perf-ledger.md` 2).
 - Comandos só em modo exato (command lists, parâmetros de macro, argumentos indiretos). Modo relaxado só para dado lido
   pela CPU do jogo, como concessão declarada (exceção: 4.1).
 - Uma política ou mitigação seleciona um comportamento que funciona, e pode ser a entrega enquanto o mecanismo exato não
@@ -328,6 +334,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   `vibeden-pai.exe`; `tools/windows/README.md`). À mão: `git -C E:\GitRepos\Vibeden-pai checkout <commit>`, depois
   `build -Tree Pai` e `deploy -Tree Pai`. O `update`/`all` só avança a árvore principal. Um `vibeden.ps1` novo no repositório só chega ao
   `vibeden-tools` quando o usuário o copia.
+  Fora de uma bissecção, a árvore pai fica na âncora do FE (`docs/perf-ledger.md` 2), para que qualquer rodada com o FE
+  possa incluir uma partida dela sem recompilar.
 - O usuário compila e roda com `tools/windows/vibeden.ps1` (perfis em `vibeden.local.psd1`, `Release`). Logs em
   `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis) e o CSV de quadros. Peça o zip
   de `logs -Pack`.

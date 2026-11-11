@@ -98,6 +98,10 @@ entre braços alternados. A partida `211858` do `dev`, 15 minutos antes e logo d
 FPS no patamar: estado da máquina (grau: medido por exclusão, o mesmo binário deu 18,88 depois), e é o tamanho do erro
 que uma partida solta pode ter.
 
+**`dev` `f2c2daf`, 2026-11-11, uma partida sem braço antigo no mesmo dia** (`docs/logs/2026-11-11-passo3-f2c2daf/`):
+19,2 a 19,7 FPS no patamar, 3.714 a 3.808 draws por quadro, trás 41,4 a 42,7 ms por quadro. Não foi demonstrada piora
+desde o `8dc7044`; não atualiza o saldo, que pede a âncora no mesmo dia (`AGENTS.md` 4, regra de 2026-11-11).
+
 Lançamentos entre a âncora e o `dev` (o que tem medida própria):
 
 | Item | Medida | Contra quê | Grau |
