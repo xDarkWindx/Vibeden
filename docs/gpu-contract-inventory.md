@@ -5881,6 +5881,17 @@ lugar da espera de 60 quadros. Os números deles são a melhor estimativa do que
 | 17: pool de `VkImage` para alvo recriado | fica | medido: criação de imagem 1 a 4 ms/s (7.10.3); não é o custo |
 | `fefw-recomp` 6 e 7 (`perf-ledger.md` 7): cache em disco de ASTC transcodificado; detalhe reduzido abaixo de 9 GiB | ficam | atacam o custo de recriar e o orçamento de 8 GB; entram se, com o passo 2, o coletor ainda apagar textura viva |
 
+**Acréscimos do segundo levantamento (`perf-ledger.md` 6.1, 2026-11-11; grau: mensagem de commit, não conferido):**
+
+| Item | Decisão | Motivo e medida que decide |
+| --- | --- | --- |
+| Eglantine `dbd9572`: apagar imagem sem percorrer as tabelas de todos os canais (362 → 3,7 µs por imagem) | **entra, passo 3c**, depois de ler o diff | o coletor já apaga 65 a 218 imagens/s no Ocarina e o passo 2 vai apagar mais; a 362 µs seriam 24 a 80 ms/s só de deleção. Falta medir o nosso tempo por deleção (contador na rodada do passo 2, se couber) |
+| Eglantine `446c34a`: liberar a imagem apagada quando a GPU passa dela, não 8 quadros depois | **candidato, passo 3d** | é o que faz a memória liberada pelo passo 2 valer na placa de 8 GB |
+| zortos `27226d2` (#141): o nosso passo 1, versão alvos de cor | já feito | serve de estimativa: lá os envios eram ~15% da trás |
+| Fritchii `05899fd3`: páginas "velhas" | fica | outro caminho para o mesmo envio; lá foi ligado e desligado; o nosso passo 1 mais o 3b cobrem o caso medido |
+| zortos `669751e2`, `78f38e07`: teto proporcional | fica | é o item do teto (7.10.4), agora com referência para portar |
+| zortos `db3fdb29`: swizzle mais rápido; Eglantine `e4a2b2e`: só as camadas escritas de ASTC | ficam, para a frente de custo de envio | atacam o tempo de reenviar o que o coletor apaga; entram se as travadas de ~0,8 s continuarem depois do passo 2 |
+
 **Adendo ao passo 2 (só contadores, sob `BackStats::Enabled()`; classe mecânica; commit próprio):** na linha
 `View resolution (P8)`, (a) esperas de GPU do coletor por segundo e o tempo delas, e imagens baixadas pelo coletor;
 (b) o motivo "área" separado em "o alvo de profundidade é maior que a área do framebuffer" e o resto. A rodada do passo 2

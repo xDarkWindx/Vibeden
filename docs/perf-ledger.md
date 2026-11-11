@@ -348,6 +348,38 @@ ponto no módulo `main` do Ocarina por build: são específicos do jogo e não e
 6. **Itens 19 e 20:** resolvem a carga, com a troca que o usuário observou (a cutscene inicial deles trava mais que a
    nossa nos primeiros 30 s: pagam a compilação com o jogo rodando).
 
+### 6.1 Segundo levantamento (2026-11-11): o que entrou nos forks depois, ou faltava na tabela
+
+Feito por um subagente (regra de `AGENTS.md` 2), só leitura. **Grau: mensagem completa e `--stat` de cada commit; corpo do
+diff aberto só em `d20c3270`, `1c8474ee` e `05899fd3`. O planejador não conferiu nenhum.** Lido: Fritchii, todos os 28
+commits de `52317bf` até a tag `fritchii-v5.8.4` (`4f5c5314`, 2026-11-11, ponta de `oot-gather-fix`); `zortos293/lichii`
+`nx2` (`babdb6b`, desde 2026-11-01; os outros 419 branches não); `Eglantine-Community/Eglantine` `nx2` (`6be10b5`) e as
+pontas de 19 branches `fix/*` e `perf/*`. `Frizti/Lichii` é o mesmo repositório que o Fritchii e `Djihads80/eglantine` é
+espelho do Eglantine. "Padrão" é o que a mensagem diz, não o código. Antes de portar, ler o diff na ponta.
+
+| Assunto nosso | Commit (onde) | Mecanismo, pela mensagem | Número citado | Padrão lá |
+| --- | --- | --- | --- | --- |
+| 7.10, envio em alvo novo | `27226d2` (zortos #141) | pula o envio do alvo de render novo que um clear sobrescreve inteiro (alvos de cor) | ~4 alvos por quadro; envios ~15% da trás; Kokiri 46,5 contra 40,2–42,5 FPS | — |
+| 7.10, envio em alvo novo | `05899fd3` (Fritchii; zortos #818) | páginas de imagem escrita pela GPU e descartada ficam marcadas "velhas"; imagem nova toda em páginas velhas nasce sem envio | Castle Town: ~400 alvos novos/s, ~9 GB enviados por 30 s | ligado, depois desligado por `34a36273`; estado atual não conferido |
+| 7.10, imagem substituída | `39b54e91` (Fritchii v5.8.x) | o item 15 passa a matar também a substituída que a CPU leu uma vez | 150–170 mil "mantidas" por janela, ~6.000 imagens, 11,1 GB | desligado |
+| 7.10, custo de apagar | `dbd9572` (Eglantine) | apagar imagem sem percorrer as tabelas de todos os canais | **362 µs → 3,7 µs por imagem apagada** | — |
+| 7.10, memória | `446c34a` (Eglantine) | imagem apagada é liberada quando a GPU passa dela, não 8 quadros depois | placa de 8 GB, Mario Kart World: VRAM 6,75 → 6,34 GB; quadros acima de 100 ms 22 → 15 | — |
+| 7.10, teto | `669751e2` (zortos #1129), `78f38e07` (#268) | teto do coletor proporcional ao orçamento em placas de 10 GiB ou mais; 5/8 do orçamento | Kokiri numa RX 6700 XT: 1% low 21,8 → 30,8; MKW numa RTX 5080: 53,0 → 58,7 FPS | ligado |
+| 7.10, pool | `3c09b127`, `1b65dfe8` (Fritchii) | o pool do item 17 passa a aceitar alvos de alocação dedicada; teto de 1,5 GiB | pool de 512 MiB despejava 1.150–1.400 imagens por 600 quadros | parcial |
+| custo de envio | `db3fdb29` (zortos #784) | swizzle e unswizzle block-linear em unidades de 16 B | 15,8 → 21,8 GB/s (RGBA8 1024²) | ligado |
+| custo de envio, ASTC | `e4a2b2e` (Eglantine), `6d4c595`, `d590d51` (zortos #296) | redecodifica só as camadas escritas de arrays ASTC grandes; reaproveita as imagens de decodificação; varredura mais barata | MKW: envios 15–16 GB → 0,2–0,5 GB por 600 quadros; VRAM 6,34 → 5,90 GB | — |
+| drenos `macro memory` | `1c8474ee` (Fritchii, EXP53) | a trás avalia a macro de renderização condicional; a frente deixa de drenar na leitura de DMA dela | a maior espera da frente lá: 116–246 ms/s; ganho não medido | desligado |
+| drenos `macro memory` | `274ce2d1` | **reverte** o estreitamento dos drenos de DMA de macro (o nosso item 4): sem ganho, ~20 mil dispatches/s entre a leitura e a escrita | — | revertido |
+| espera da trás | `3165a2b` (zortos #103) | escrita da CPU em página escrita pela GPU vira upload, não download | "o Ocarina escreve estruturas pequenas ao lado de dado de GPU ~230 vezes/s, o que deixava a trás esperando 60% do tempo" | — |
+| listas de comando | `3099486` (zortos #752), `266cb620`, `6baafdd7` | canal suspenso enquanto a cópia de uma lista escrita pela GPU não termina; a lista espera só as palavras que a GPU escreveu | ~2.400 esperas/s, um quarto do tempo em Kokiri | parte ligada |
+| locks dos caches (FE) | `e0c4c8e9` (item 8 ligado por padrão) | escritas do jogo em páginas nunca escritas pela GPU sem os mutexes | Castle Town: giro em lock 11,6% → 7,6%; 43,0 → 45,3 FPS | ligado |
+| locks dos caches (FE) | `e74510aa`, revertido em `4f5c5314` | bits por página para leituras do jogo sem mutex | **piorou: 56,0 → 53,4 FPS**; os bits custam mesmo desligados | revertido |
+| páginas quentes | `d20c3270` (EXP48; Eglantine `f27522b`) | páginas que a CPU reescreve todo quadro deixam de ser protegidas | Kokiri, A/B intercalado: quadro 25,9 → 24,7 ms; chamadas de proteção −71% | desligado; mexe no gerenciador de memória suja (W1 e P0) |
+| custo por draw | `c7e807d` (zortos #858), `079941f` (#412) | pula a sincronização de aliases quando nenhum mudou; pipeline procurado uma vez por draw | Bananza: ~7% da trás, 17,5 → 18,7 FPS; ~2,5% e ~3% da trás | — |
+| shaders (P7) | `0ab7736` (zortos #1036) | cache de shaders v2 como cache de pipelines: log com checksum, fila de compilação priorizada, binários do driver por `VK_KHR_pipeline_binary` | — | — |
+| shaders (P7) | `3fa6ab5d` e seguintes; `d2294dbf`, `4ec4b3b9`; `d03cd4cd`; `f253d02a` | pipelines ligados de bibliotecas por estágio (ligado na NVIDIA); caminho rápido de pipelines pré-compilados; carimbo da preparação por hash dos arquivos do tradutor; reconstrução de pipeline de compute sem segurar o dispatch | dispatch esperava até 2,8 s | ligados |
+| correção geral | `506a5ca5`, `f84b9056`; `c0fa5c09` | faixa de dispositivo velha do Switch 2 liberada (áreas brancas ao trocar de área); pipeline despejado mantém os slots de ponteiro de storage | — | ligados |
+
 ## 7. Ideias do `Goldoire/fefw-recomp` (levantamento de 2026-11-11, pedido do usuário)
 
 Recompilação estática do FE para Windows, com runtime próprio em Vulkan; não é emulador. Lido em `38fbde1` por um agente de
