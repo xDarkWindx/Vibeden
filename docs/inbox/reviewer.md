@@ -1,17 +1,11 @@
-# Pedidos em aberto ao revisor
+# Pedido em aberto ao revisor
 
-Escrito pelo planejador em 2026-11-11, sobre o `dev` no commit que traz este arquivo. Dois pedidos curtos e
-independentes; um parecer para cada.
+Escrito pelo planejador em 2026-11-11, sobre o `dev` no commit que traz este arquivo.
 
-**1. Segundo delta de 7.11-B2 (desenho).** Leia, em `docs/gpu-contract-inventory.md`, 7.11.4 (seu parecer) e 7.11.5
-(delta, que substitui o item de B2 de 7.11.3). O oráculo deixou de ser tolerância numérica e virou seis propriedades
-(índice ótimo na paleta do próprio bloco, modo do BC1, extremos na caixa, constante representável, alfa do BC3, bordas).
-Pergunta: elas valem para o shader de referência (`bc_encoder.comp` na tag `4f5c5314`), inclusive nos seus dois
-contraexemplos, e derrubam as mutações listadas? Entrega: parecer curto como seção nova em 7.11.
-
-**2. Delta de Tools-B1 e Tools-B2 (diff, ferramenta).** Leia `docs/history/tools-review-2026-11-11.md`, Tools.1 (seu
-parecer) e Tools.2 (relato do codador); commits `8c7ac8b` e `521e618`. Pergunta: a identidade do PDB por GUID e Age e a
-atribuição só a imagem viva no instante fecham os dois bloqueantes, com caso e mutação? Entrega: parecer curto como
-seção nova no mesmo arquivo.
-
-Uma linha no `validation-log.md` por parecer.
+**Terceiro delta de 7.11-B2 (desenho).** Leia, em `docs/gpu-contract-inventory.md`, 7.11.6 (seu parecer) e 7.11.7
+(delta, que substitui as propriedades de 7.11.5). O oráculo confere os campos do bloco (extremos e índices) contra
+paletas ideais em aritmética real, confere o alfa decodificado do BC1 sem exigir o modo, distingue o conjunto de texels
+do BC1 e do BC3 e acrescenta um modelo dos extremos (caixa, orientação, recuo /16, quantização) com zonas de
+ambiguidade só onde o `float` do shader pode decidir diferente. Pergunta: fecha os quatro pontos de 7.11.6 sem recusar a
+referência (`bc_encoder.comp`, tag `4f5c5314`) e as zonas não escondem as mutações listadas? Entrega: parecer curto
+como seção nova em 7.11 e uma linha no `validation-log.md`.

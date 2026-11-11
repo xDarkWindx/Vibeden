@@ -365,7 +365,7 @@ abertura de cada achado.
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4) | 7.10.1 a 7.10.27 |
-| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; segundo delta revisado em 7.11.6: B1 fechado, 7.11-B2 aberto (modo BC1 degenerado, caixa BC3, aritmética da paleta e cobertura do recuo). Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.6 |
+| 7.11 | ASTC: textura pequena e envio rápido | `bloqueado`; terceiro delta de 7.11-B2 em 7.11.7 (campos do bloco, modelo dos extremos com zonas de ambiguidade), espera o revisor; B1 fechado. Caso AMD preexistente 7.11-D5 à parte; D1 a D4 não reabertas | 7.11.1 a 7.11.7 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -6553,6 +6553,68 @@ cores), mas ainda não são um oráculo válido e suficiente da referência.
 8 asserções (inclui os dois contraexemplos anteriores como controles); `git diff --check`. Não é execução do shader
 nem mutação GPU. **Não rodou:** shader GPU, harness, mutações de produção, build, jogo ou A/B: só desenho. Nenhuma
 execução relatada foi repetida. A mudança de estratégia foi conferida; permanece incompleta, sem contestação de [B].
+
+#### 7.11.7 Terceiro delta de 7.11-B2: oráculo por campos do bloco e modelo dos extremos (planejador, 2026-11-11; sobre `7430990`)
+
+Os quatro pontos de 7.11.6 conferidos na tag `4f5c5314` (`bc_encoder.comp`) e aceitos, sem contestação: retorno
+degenerado nas linhas 92–93; BC3 pondo todos os texels na cor (linhas 50–55, 179); recuo /16 nas linhas 80–82, que a
+caixa não limita; alfa por `round(t*7)` nas linhas 142–145. Esta seção **substitui as propriedades de 7.11.5**; o resto
+de 7.11.1 e 7.11.3 fica.
+
+**Como o teste lê um bloco.** O decodificador de referência do teste devolve os **campos** do bloco: `c0` e `c1` em
+RGB565, os 16 índices de cor, `a0`, `a1` e os 16 índices de alfa. O modo de cor segue a especificação: no BC1, quatro
+cores se `c0 > c1` e três (índice 3 transparente) se `c0 <= c1`; **a cor do BC3 é sempre de quatro cores**, qualquer
+que seja a ordem. As propriedades 1, 3 e 5 conferem esses campos contra valores ideais calculados no teste em
+`double`; os bytes decodificados só entram nas 2 e 4. O decodificador é conferido contra blocos montados à mão,
+inclusive `c0 == c1` nos dois formatos.
+
+**Conjunto de texels `T`.** Os 16 texels do bloco depois de repetir a última linha e a última coluna da imagem
+(`main`, linha 171), filtrados por formato: no BC1, só os de alfa de entrada de 128 ou mais (`a < 0,5` em float é 127
+ou menos); no BC3, todos os 16, inclusive os transparentes.
+
+**Propriedades.**
+1. **Índice de cor ótimo.** Paleta ideal: extremos pela expansão de 565 com réplica de bits, dividida por 255;
+   intermediários em aritmética real, `(2·p0 + p1)/3` e `(p0 + 2·p1)/3` em quatro cores, `(p0 + p1)/2` em três; sem
+   arredondar. Para cada texel de `T` dentro da imagem, a distância quadrática RGB (canais em [0, 1]) à entrada que o
+   índice escolhe é no máximo a menor distância entre as entradas opacas do modo, mais `1e-5` (empate e o `float` do
+   shader). Vale no bloco degenerado: entradas iguais empatam.
+2. **Alfa do BC1.** Todo texel com alfa de entrada de 127 ou menos decodifica com alfa 0; todo outro com alfa 255. O
+   RGB dos transparentes não é conferido; bloco todo transparente confere só o alfa. **O modo não é conferido:** o
+   bloco opaco constante sai com `c0 == c1` (três cores, índice 0) e é válido.
+3. **Extremos pelo modelo do desenho.** O teste calcula os extremos como o desenho manda (7.11.1, passo 2): caixa de
+   `T` por canal (em inteiros de 8 bits); eixo maior o de maior amplitude, empate entre G, R e B resolvido a favor de
+   G, depois R; covariância de cada canal com o eixo maior sobre `T`; `e0 = máximo`, `e1 = mínimo`, trocados no canal
+   de covariância negativa; recuo de `(e0 − e1)/16` para dentro; quantização a 565 por arredondamento ao mais
+   próximo. O par `{c0, c1}` emitido (sem ordem: a ordem é do modo) tem de ser um dos pares que o modelo aceita.
+   **Zonas de ambiguidade** (onde o `float` do shader pode decidir diferente, e só ali): amplitudes inteiras iguais
+   aceitam qualquer dos canais empatados como eixo maior; covariância com módulo abaixo de `1e-6` aceita as duas
+   orientações daquele canal; valor a menos de `1e-4` de um meio-passo de 31 ou 63 aceita os dois vizinhos. Bloco BC1
+   todo transparente: sem modelo, só a 2.
+4. **Constante representável volta igual:** `T` com um só RGB, cada canal igual à expansão do seu valor em 5, 6 e 5
+   bits, decodifica nesse RGB, nos dois formatos (no BC1, nos texels opacos).
+5. **Alfa do BC3.** `a0` e `a1` são exatamente o máximo e o mínimo do alfa de entrada. Rampa ideal: `a0`, `a1` e,
+   para os índices 2 a 7, `((8 − i)·a0 + (i − 1)·a1)/7` em aritmética real; o índice de cada texel é o de um valor da
+   rampa a distância mínima do seu alfa, empate aceito com folga de `1e-6`. Os bytes decodificados dos índices 2 a 7
+   **não** são comparados à rampa ideal: decodificadores arredondam diferente (7.11.6, alfa 91).
+6. **Bordas:** num bloco que passa da imagem, só os texels de dentro são conferidos nas 1, 2, 4 e 5; a 3 usa `T`
+   inteiro, com a repetição, como o shader.
+
+**Casos e mutações.** Além dos casos de 7.11.1, o harness tem: vermelho opaco constante em BC1 (degenerado); BC3 com
+oito texels vermelhos de alfa 0 e oito verdes de alfa 255; rampa cinza opaca 0..255 (recuo); canais anticorrelacionados
+(R sobe, G desce: orientação); alfa 127 e 128 no mesmo bloco BC1 (limiar); alfa 0, 255 e 91 em BC3. Mutações e a
+propriedade que derruba cada uma: índice errado (1); extremos trocados (2 e 1); alfa ignorado (2 e 5); canal trocado
+(3); **recuo /4 no lugar de /16 (3)**; **orientação pela covariância ignorada (3)**; limiar de alfa deslocado (2, pelo
+par 127/128). Cada caso que derruba uma mutação tem margem acima das zonas de ambiguidade; o codador confere. Se uma
+mutação sobreviver, acrescenta o caso que a pega e diz qual, sem alargar zona.
+
+**Verificado pelo planejador (sonda, não execução do shader).** Emulação do `bc_encoder.comp` em `float32` (Python e
+NumPy, fora do repositório) contra este oráculo em `double`: 20.000 blocos aleatórios (cores soltas, dois extremos com
+ruído, constantes, valores repetidos que forçam empates), BC1 e BC3, **zero rejeições da referência**; recuo /4
+derrubado em 15.000 (os não constantes); índice errado, extremos trocados, canal trocado, orientação ignorada e limiar
+0,55 derrubados em 3.000, 1.989, 3.812, 2.310 e 1.140 de 4.000; os quatro exemplos de 7.11.6 conferidos (vermelho
+degenerado aceito, caixa do BC3 aceita, rampa com /4 recusada pela 3, alfa 91 com índice 6 aceito). A primeira versão
+do modelo recusou um bloco por empate de amplitude R e B (227 e 227) que o `float` desempata ao acaso: daí a zona do
+eixo maior. Grau: medido na emulação; o shader em GPU é do codador (harness `glslang` e Vulkan por software).
 
 ## 8. O que não foi aberto
 
