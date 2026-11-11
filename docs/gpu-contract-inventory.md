@@ -2820,6 +2820,10 @@ de 60 a 139 s do log) e FE `053719` (`base`, praça). O usuário não refez o br
   tem 867 `Unmapped Device ReadBlock` na cena, em rajadas. **Não sei o que dentro de `FillImageViews` custa** (criação
   de imagem, upload, decodificação, resolução de sobreposição): não há contador lá dentro. Hipótese, sem medida: imagens
   novas entrando quando a câmera gira.
+  **Hipótese retirada no mesmo dia:** o usuário observa que o FPS cai mesmo girando pelo mesmo eixo pela décima vez; o
+  que resta é trabalho refeito sobre views já conhecidas (os três caminhos estão em `perf-ledger.md` 4, P8). Nos mesmos
+  relatórios as cópias vindas de staging ficam em 33 a 82 MiB/s e **não** acompanham o `resolve` (são maiores nos
+  relatórios rápidos): o volume enviado, sozinho, não explica.
 - **Imagem e recusas.** Zero `program refused: joining two vertex programs` (a condição de S13.35 não disparou), zero
   linha de cbuf do índice, zero `Payload overflow`; `Single records (S13c)` com todos os casos de erro em zero. Continuam:
   59 programas recusados por limite de descritores ou forma, 5 `Unresolved ... Phi`, ISBERD (17), barreira (11),

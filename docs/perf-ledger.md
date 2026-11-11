@@ -212,6 +212,12 @@ Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENT
   consultadas e as que erraram o cache; imagens criadas e apagadas; uploads (quantos, bytes, tempo) separados em primeira
   vez e reenvio de imagem já existente; tempo de conversão ou decodificação por formato; tempo em resolução de
   sobreposição. Com isso se decide entre upload fora da thread, cache e pré-carga, e se algum item de 6 serve.
+  **Observação do usuário (2026-11-11):** o FPS cai girando pelo mesmo eixo pela décima vez, então não é textura nova. O
+  código tem três caminhos que refazem trabalho numa view já conhecida (verificado por leitura, `texture_cache.h`):
+  `VisitImageView` com `table.Read` devolvendo `is_new` (a entrada da tabela de TIC foi reescrita); `RefreshContents`
+  reenviando a imagem inteira porque uma escrita do jogo na mesma página a marcou `CpuModified` (`WriteMemory`); e
+  `SynchronizeAliases`. Os contadores têm de separar os três, e o reenvio tem de dizer **quantas imagens distintas** e
+  quantas vezes a mesma no intervalo, com os bytes: reenvio repetido da mesma imagem é o sinal de marcação falsa por página.
 - **P1, relatório por quadro:** o relatório de 4 s ganha os quadros apresentados no intervalo e imprime, por quadro, o que
   a ferramenta calcula por fora (tempo de quadro, draws, trás ocupada, espera pelo jogo, espera da frente, espera de lock).
   Só formatação de contadores que já existem mais a contagem de `OnPresent`.
