@@ -40,6 +40,33 @@ def read_lines(path):
         return handle.read().splitlines()
 
 
+SETTING = re.compile(r'LogSettings: ([M-])([C-]) (\w+)\.(\w+): (.*)$')
+# Always shown, changed or not: they decide which path the emulator takes for the things these reports measure
+# (docs/gpu-contract-inventory.md 7.10.24: one of them cost two days while it sat unseen in the menu).
+WATCHED = ('vram_usage_mode', 'astc_recompression', 'accelerate_astc', 'force_max_clock', 'use_asynchronous_shaders',
+           'gpu_accuracy', 'resolution_setup', 'use_disk_shader_cache')
+# Changed from the default but of no interest to a measurement.
+QUIET = ('log_filter', 'flush_line', 'volume', 'network_interface', 'serial_battery', 'serial_unit', 'rng_seed',
+         'custom_rtc_offset', 'language_index', 'region_index', 'time_zone_index')
+
+
+def settings_lines(lines):
+    """The options of the run, from the configuration the emulator logs when a game starts. The last print wins
+    (the per-game configuration is applied after the global one)."""
+    seen = {}
+    for line in lines:
+        if m := SETTING.search(line):
+            seen[m[4]] = (m[1] == 'M', m[2] == 'C', m[3], m[5].strip())
+    if not seen:
+        return ['   settings: the log has no configuration lines']
+    watched = ', '.join(f'{key}={seen[key][3]}' + ('' if not seen[key][0] else '*') for key in WATCHED if key in seen)
+    changed = ', '.join(f'{value[2]}.{key}={value[3]}' + (' (per game)' if value[1] else '')
+                        for key, value in sorted(seen.items())
+                        if value[0] and key not in WATCHED and key not in QUIET)
+    return [f'   settings watched (* = not the default): {watched}',
+            f'   other settings not at their default: {changed or "none"}']
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -73,6 +100,7 @@ def analyse(path, args):
     frames = [stamp for stamp in stamps if begin <= stamp <= end]
     ok = True
     out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log, {len(window)} reports']
+    out += settings_lines(lines)
     per_draw = [busy * 1e4 / draws for _, draws, busy, _, _ in window]
     draws_s = statistics.mean(r[1] for r in window)
     busy = statistics.mean(r[2] for r in window)

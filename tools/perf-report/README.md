@@ -9,6 +9,11 @@ python3 -I tools/perf-report/perf_report.py docs/logs/<round>/<run>.txt.gz [more
 python3 -I tools/perf-report/perf_report.py <run>.txt.gz --from 124 --to 148   # a scene below 40 thousand draws/s
 ```
 
+After the window it prints the options of the run, read from the configuration the emulator logs when a game starts: a
+fixed list that decides which path is measured (`WATCHED` in the script: video memory mode, ASTC recompression and
+decoding, forced clock, asynchronous shaders, resolution), each marked `*` when it is not at its default, and every other
+option changed from its default. Two runs are comparable only when these lines match.
+
 It is an analysis tool, not a harness: it has no test of its own. Its self-check compares the FPS it computes from the
 CSV with the `[FrameStats]` lines of the log and exits 1 when they differ by more than 3%; it also flags a window whose
 time per draw drifts one way by more than 5%. It only reads lines the emulator already logs: a counter the report does
