@@ -10,7 +10,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
-| P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `aberto`; mecânica (contadores); **é o limite do Ocarina desde o passo 3** | seção 4 |
+| P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `entregue`; respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). **Defeito do diagnóstico:** o hash lê o buffer de staging mapeado no upload acelerado e derruba o FE com as estatísticas ligadas; correção pedida | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
 | P3 | `other busy` da thread de trás, repartido | `aberto`; localizada; **é o segundo maior custo do Ocarina** | seção 4 |
 | P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |

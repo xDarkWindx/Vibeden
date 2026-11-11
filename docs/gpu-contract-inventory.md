@@ -364,6 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; **é o que trava o Ocarina ao girar a câmera** (medido, 7.10.1); falta o desenho | 7.10.1 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5015,6 +5016,50 @@ FE na praça, `Release`, `EDEN_BACK_THREAD_STATS=1`, método de `AGENTS.md` 7 (c
 | Vsync (evento que o jogo espera) | `Conductor::ProcessVsync` e `VsyncThread` (`core/hle/service/vi/conductor.cpp:76,86`), `VsyncManager::SignalVsync` (`vi/vsync_manager.cpp:15`), `GetDisplayVsyncEvent` (`vi/application_display_service.h:64`) |
 | Ritmo e duração do frame na apresentação | `nvdisp_disp0::Composite` (`nvdrv/devices/nvdisp_disp0.cpp:101-105`): `ReportFrameInterval`, `SpeedLimiter::DoSpeedLimiting`, `PerfStats::EndSystemFrame`/`BeginSystemFrame`; `core/perf_stats.cpp:131-138` |
 | Fatias de tempo de GPU do applet | `IWindowController::SetAppletGpuTimeSlice` é um stub (`am/service/window_controller.cpp:79-82`); `SetGpuTimeSliceBoost` em `am/service/applet_common_functions.cpp:87` (corpo não aberto) |
+
+### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
+
+#### 7.10.1 Medida no Ocarina com os contadores do P8 (planejador, 2026-11-11; build `db36b27`; zip `vibeden-logs-20261111-060133`)
+
+Partidas em `docs/logs/2026-11-11-p8-db36b27/`: Ocarina `055921` (`base`, cabana, girando a câmera pelo mesmo eixo; cena
+de 58 a 124 s do log) e FE `060126` (`base`, praça). Linha `View resolution (P8)` (`history/mechanical-lot-2026-11-10.md` P8.1).
+
+- **O que o `resolve` gasta é upload (medido, uma partida).** Em cada relatório o tempo do caminho "upload" (77 a 620
+  ms/s) acompanha o span `resolve` (10 a 63%); entrada de tabela nova custa 2 a 6 ms/s, criação 1 a 4 ms/s, aliases
+  zero. Parado, antes de girar (62 a 66 s): zero imagem criada, zero upload, `resolve` 2%.
+- **O cache cria e apaga imagens o tempo todo enquanto a câmera gira:** 39 a 166 imagens criadas/s e 20 a 218 apagadas/s;
+  primeiros envios 65 a 461 MiB/s; reenvios no mesmo endereço 24 a 275 MiB/s, **100% deles com os mesmos bytes do envio
+  anterior**, em todos os relatórios.
+- **Não é marcação por página nem tabela reescrita (as hipóteses 2 e 1 de P8 caem):** zero escrita marcou imagem como
+  modificada em toda a partida; entradas reescritas zero enquanto gira.
+- **A imagem campeã é a mesma em todos os relatórios e muda de tamanho:** endereço `0x8150c61000`, formato 105
+  (`D32_FLOAT`), quadrada, com lado 1179, 1919, 1569, 1767, 1617, 1543, 1892, 1905, 1553, 1868, 1842, 1500, 1615 e 1908
+  nos relatórios sucessivos, reenviada 3 a 17 vezes por intervalo de 4 s; 14 a 50 imagens distintas reenviadas por
+  intervalo. **Leitura (hipótese forte, falta ver o TIC ou o alvo de render):** um alvo de profundidade de resolução
+  variável (mapa de sombras ou buffer de resolução dinâmica) que o jogo redimensiona no mesmo endereço.
+- **O mecanismo (verificado por leitura, `texture_cache.h`, `JoinImages`):** uma imagem pedida com outro tamanho no mesmo
+  endereço é uma imagem nova; a antiga é apagada como sobreposição e a nova passa por `RefreshContents`, que envia a
+  memória do jogo inteira (o comentário `TODO: Only upload what we need` está lá desde o yuzu). Para um alvo que a GPU
+  vai limpar e desenhar, esse envio é trabalho jogado fora: são os bytes idênticos da métrica 1.
+- **As travadas longas:** a pior chamada tem 740 a 784 ms de trabalho com 2 imagens criadas e 2 envios de 34.408 KiB, e
+  volta a cada ~16 s (74, 90, 106 e 115 s). No CSV, 24 quadros acima de 120 ms somam 8,5 s de 53 s; mediana 36,3 ms.
+  **Interferência da ferramenta:** o hash da métrica 1 roda dentro desse tempo; as travadas de 0,8 a 1,4 s já existiam
+  no `f2c2daf`, sem o hash (7.5.52), então ele não as cria, mas a duração exata está inflada por ele.
+- **Fork de referência (lido, `Frizti/Fritchii` `f66ea63`, `texture_cache.h`):** `JoinImages` tem o mesmo `TODO` e o
+  mesmo `RefreshContents` incondicional. O `RefreshContents` deles tem caminhos que o nosso não tem (imagem `Unbacked`
+  que não envia nada, envio por camada escrita, envio em pedaços). Nenhum trata o redimensionamento no mesmo endereço;
+  não é porte direto.
+- **FE, a mesma partida piora por causa do diagnóstico (hipótese forte).** FE `060126`: 7 a 15 FPS com 2.752 draws por
+  quadro, `resolve` 21 a 43%, caminho "upload" 190 a 415 ms/s para 3 a 7 envios/s (~59 ms por envio; a pior chamada,
+  593 ms para 4 envios de 5.472 KiB: ~9 MiB/s). No caminho de upload acelerado (`UploadImageContents`, ramo
+  `AcceleratedUpload`) o `NoteUploadForStats` faz o hash de `mapped_span`, que é o **buffer de staging mapeado do
+  Vulkan**: leitura de memória de escrita combinada, lenta. O Ocarina usa o outro ramo (`swizzle_data`, memória comum) e
+  não sofre. O `f2c2daf`, uma hora antes e sem o P8, deu 19,2 a 19,7 FPS. **Correção pedida (mecânica):** nesse ramo,
+  não ler o buffer mapeado; contar como "não hasheado". Confirma-se com o FE de volta a ~19,5.
+- **O que fazer (rascunho de direção, sem desenho ainda):** não enviar a memória do jogo para uma imagem nova quando a
+  sobreposição apagada no mesmo endereço era um alvo modificado pela GPU e nenhuma escrita da CPU tocou a faixa desde o
+  último envio. É mudança de contrato do cache (quem é a fonte dos bytes de uma imagem recriada): pede desenho e
+  revisão. A alternativa de reaproveitar a imagem maior com uma view do tamanho pedido fica para o desenho comparar.
 
 ## 8. O que não foi aberto
 

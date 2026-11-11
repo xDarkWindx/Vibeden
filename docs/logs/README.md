@@ -33,6 +33,7 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
 | `2026-11-10-janelas-90c3bae/` | `dev` `90c3bae`, `Release` | FE na praça: `083807` `base` (sem chave) e `083643` `win0` (duas janelas do 7.9 em `0`). Ocarina até a cena 3D: `084219` `base` e `084023` `win0` | `gpu-contract-inventory.md` 7.9.30; `ocarina-plan.md` O0.20 |
+| `2026-11-11-p8-db36b27/` | `dev` `db36b27`, `Release` | Ocarina `055921` `base` (cabana, girando a câmera pelo mesmo eixo, com a linha `View resolution (P8)`); FE na praça `060126` `base` (lento por causa do hash do P8 no upload acelerado) | `gpu-contract-inventory.md` 7.10.1 |
 | `2026-11-11-passo3-f2c2daf/` | `dev` `f2c2daf`, `Release` | Ocarina `053437` `base` (cabana, andando e girando a câmera, com o passo 3 da oclusão e o delta do S13c); FE na praça `053719` `base` | `gpu-contract-inventory.md` 7.5.52 |
 | `2026-11-11-fe-ab-42b3a6b/` | `dev` `42b3a6b` e pai `8dc7044`, `Release` | FE na praça, `base`: `213538` `dev` e `213659` pai (a outra partida do pai, `213319`, e a partida lenta `211858` não entram) | `perf-ledger.md` 2 (FE) |
 | `2026-11-11-ocarina-s13c-42b3a6b/` | `dev` `42b3a6b`, `Release` | Ocarina, `211430` `base`: carga do save e ~90 s andando e girando a câmera na cabana inicial, com o S13c | `native-shader-gaps.md` S13.32; `gpu-contract-inventory.md` 7.5.45 |
