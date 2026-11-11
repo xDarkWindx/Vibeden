@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-11 · `dev` no commit do relato P8.3 (último código: `2cf94dc`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 · `dev` no commit do relato 7.10.12 (último código: `61bbd0e`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
+- Próximo passo: nenhum item em curso. 7.10 passo 1 entregue (`49c0f96..61bbd0e`, relato `gpu-contract-inventory.md` 7.10.12); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-11 · `dev` no commit do relato P8.3 (último código: `2cf9
 
 ## 3. Aguardando validação
 
+- 7.10 passo 1 (`49c0f96..61bbd0e`): build (`vk_rasterizer.cpp`, `gl_rasterizer.cpp` e os templates de `texture_cache.h` não compilam na nuvem); item (9) da linha `View resolution (P8)` no Ocarina girando a câmera em `Conservative`, envios e `resolve` contra `d0ae8a1`, imagem; FE na praça; Bananza e Pokopia abrindo (`gpu-contract-inventory.md` 7.10.12).
 - P8, correção e métricas 7 e 8 (`714ee65..2cf94dc`): build; FE na praça com as estatísticas de volta a ~19,5 FPS; itens (7) e (8) da linha `View resolution (P8)` no Ocarina girando a câmera (`history/mechanical-lot-2026-11-10.md` P8.3).
 - P8 (`2a2a69a..e60bd62` (base do prompt `0603ac6`)): build; a linha `View resolution (P8)` no log do Ocarina girando a câmera e do FE, com `EDEN_BACK_THREAD_STATS=1` (`history/mechanical-lot-2026-11-10.md` P8.1).
 - S13c, delta e complemento (`4c4180d..bb16eaa`): build e `tests.exe` (`[buffer-texture-index]`, `[buffer-texture-record]`); Ocarina andando ~30 s contra S13.32: linha `Single records (S13c)`, nenhuma linha `program refused: joining two vertex programs` nem `is not bound` ou `is read past the bound size`, recusas por motivo, imagem, FPS (`native-shader-gaps.md` S13.34 e S13.36).

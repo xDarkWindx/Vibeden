@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `desenho fechado` em 7.10.11** (alvo criado por clear que cobre não recebe bytes; aprovado em 7.10.9), com o codador. **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário sobre 7.10-B3) em 7.10.11, espera o delta do revisor. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.11 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | `aberto`; contrato; medido (7.10.3, 7.10.5). **Passo 1 `entregue`** (`49c0f96..61bbd0e`, relato 7.10.12; desenho fechado em 7.10.11): alvo criado por clear que cobre não recebe bytes, contadores no item (9) da linha P8; espera o parecer do diff e a rodada do Windows. **Passo 2** (apagar a imagem contida, com alarme; decisão do usuário sobre 7.10-B3) em 7.10.11, espera o delta do revisor. Requisito: servir a placa de 8 GB, medido em `Conservative` (7.10.4) | 7.10.1 a 7.10.12 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
 
@@ -5525,6 +5525,108 @@ delta do revisor só sobre o que é novo aqui).**
   leitura e contadores, com o mesmo limite dito em 7.10.8 (D4).
 - **Perguntas ao revisor (delta):** (1) `DownloadMemory` alcança todo leitor de comando, ou há leitura de comando
   que não passa por `FlushRegion`; (2) dono, thread e lifetime das entradas; (3) as obrigações de 4.1.
+
+#### 7.10.12 Relato: passo 1, alvo criado por clear que cobre nasce sem os bytes do jogo; contadores na linha P8 (codador, 2026-11-11; `49c0f96..61bbd0e`)
+
+Dois commits: `37fe178` (cabeçalho puro, casos, harness) e `61bbd0e` (fiação e contadores). Nenhuma imagem é apagada.
+Base do prompt: `6bb4c84`; a faixa foi rebaseada sobre `49c0f96` (só documentos), e o que rodou abaixo rodou antes do
+rebase, sobre os mesmos arquivos de `src` e `tools` (`git diff` vazio entre as duas pontas nesses caminhos).
+
+**O que mudou.**
+- **Predicado puro** (`video_core/texture_cache/clear_cover.h`, `ClearCover::Evaluate`): recebe o que o clear escreve
+  (`Clear`), a área que todos os alvos ligados têm (`Area`) e a forma da imagem a criar (`Target`); devolve `Covers` ou o
+  primeiro motivo, nesta ordem: canal ou aspecto (inclui alvo que o clear não escreve: outro índice de cor, profundidade num
+  clear só de cor), camadas ou níveis (mais de um nível, 3D, camada que o clear não alcança), área (retângulo ou área do
+  framebuffer menor que a imagem, mais de uma amostra, imagem sem texels). Máscara de stencil inteira é exatamente `0xFF`.
+  `RangeInside` é o segundo predicado de D4 (faixa contida), usado só para contar.
+- **Quem preenche.** `Clear`: cada rasterizador, antes de `UpdateRenderTargets`, com os registradores que o seu próprio
+  `Clear` lê (`MakeClearCover` em `vk_rasterizer.cpp` e em `gl_rasterizer.cpp`). `Area` e `Target`: o cache
+  (`TextureCache::ClearCoverArea`, `IsCreatedByCoveringClear`), que é quem monta o framebuffer e conhece a imagem criada.
+- **Caminho no cache.** `UpdateRenderTargets(is_clear, clear_cover)` guarda o ponteiro em `render_target_clear` só durante
+  `RescaleRenderTargets` (onde `FindColorBuffer` e `FindDepthBuffer` rodam); dali ele desce como argumento
+  (`RenderTargetRequest`) por `FindRenderTargetView`, `FindOrInsertImage`, `InsertImage` e `JoinImages`. Os outros
+  chamadores dessas funções passam nulo e não mudam.
+- **Criação sem bytes.** Em `JoinImages`, no lugar de `RefreshContents`: quando o predicado vale e `join_copies_to_do`,
+  `join_left_aliased_ids` e `join_right_aliased_ids` estão vazios, a marca `CpuModified` sai, `TrackImage`, e
+  `runtime.TransitionImageLayout`, na mesma ordem do ramo MSAA de `RefreshContents`. Sobreposição sem cópia nem alias
+  (`join_bad_overlap_ids`) não impede: ela não entrega conteúdo à imagem nova. Senão, `RefreshContents` como antes.
+- **Contadores** (`BackStats::shared`, só com as estatísticas ligadas), item **(9)** da linha `View resolution (P8)`:
+  alvos criados por clear que cobre e KiB não enviados; por clear que não cobre, por motivo (canal ou aspecto; camadas ou
+  níveis; área, amostras ou clear que pode não rodar; cópia ou alias a receber); alvos criados fora de clear; imagens
+  registradas com a faixa inteira dentro de um alvo criado por clear que cobre, e seus bytes de memória do jogo (fora as
+  esparsas, remapeadas e em decodificação assíncrona, como no passo 2). A imagem nova ainda não está registrada nesse
+  ponto e não se conta.
+
+**Saídas do `Clear` depois de `UpdateRenderTargets` (verificado por leitura em `61bbd0e`).**
+- **Vulkan** (`RasterizerVulkan::Clear`), três retornos antes do fim:
+  1. `clamp_rect_to_render_area` falso (retângulo vazio depois do recorte): **não ocorre com o predicado verdadeiro.** O
+     predicado exige origem em zero e extensão maior ou igual à da imagem, com `GetScissorState` sem escala (a mesma
+     função do `Clear`); a escala preserva a origem zero e a função de escala do scissor nunca fica abaixo de
+     `ResolutionScalingInfo::ScaleUp`. A área do framebuffer é `min(surface_clip, anexos)` (`Framebuffer::CreateFramebuffer`);
+     `ClearCoverArea` calcula o mesmo mínimo pelos registradores e devolve zero se a área reescalada arredondar para zero,
+     que é o único jeito de `render_area` zerar com alvo de tamanho não nulo.
+  2. `!use_depth && !use_stencil`, depois do clear de cor: o predicado do alvo de profundidade é falso (nenhum aspecto).
+  3. `aspect_flags == 0`: só sem aspecto pedido que o formato tenha; predicado falso.
+  Os caminhos parciais (`blit_image.ClearColor`, `blit_image.ClearDepthStencil`) só rodam com canal ou máscara parcial,
+  predicado falso. O clear adiado (`Scheduler::DeferColorClear`, `DeferDepthStencilClear`) só é desfeito por
+  `RealizeDeferredClear`, que `EndRenderPass`, `RequestRenderpass` e `FlushDeferredClear` chamam antes de qualquer outro
+  comando; `NotifySegment`, `CounterEnable` e `UpdateViewportsState`, entre o teste de `IsRenderPassActive` e o `Defer`, não
+  abrem render pass (`vk_query_cache.cpp` só pede contexto fora de render pass).
+- **OpenGL** (`RasterizerOpenGL::Clear`): nenhum retorno depois de `UpdateRenderTargets`.
+- **Achado fora da letra do desenho, tratado como dúvida: renderização condicional do host.** Com
+  `Maxwell3D::HostConditionalRendering()` verdadeiro, `DrawManager::Clear` não filtra o clear e o Vulkan o grava sob
+  `VK_EXT_conditional_rendering`: `vkCmdClearAttachments` só executa se a condição valer (o clear adiado, por `loadOp`,
+  não é afetado). É um clear gravado que pode não rodar. Não é uma saída do código do `Clear`, e a regra "qualquer dúvida é
+  não cobre" o resolve sem escopo novo: os dois `MakeClearCover` devolvem retângulo vazio nesse estado (motivo "área").
+  `HostConditionalRendering()` só é verdadeiro com condição real (`QueryCacheBase::AccelerateHostConditionalRendering`
+  devolve falso para sempre/nunca), então isso não desliga o caminho comum. **Peço ao revisor conferir este ponto.**
+- **Outras dúvidas resolvidas como "não cobre":** `clear_control.use_viewport_clip0` (nenhum backend aplica);
+  OpenGL com `rasterize_enable == 0` (`GL_RASTERIZER_DISCARD` faz o driver ignorar clears); OpenGL com
+  `rt_control.Map(RT) != RT` (o `glClearBufferfv(GL_COLOR, RT)` escreve o anexo mapeado, o Vulkan usa o slot `RT` direto);
+  OpenGL com mais de uma camada (o `Clear` ignora `layer_count`); algum alvo ligado pitch-linear (`FindImage` casa imagem
+  linear existente com tamanho arredondado, `IsPitchLinearSameSize`: o anexo pode ser menor que o registrador diz).
+- **Leitor antes do clear:** entre a criação e a gravação, na mesma thread e sob `texture_cache.mutex`, só `ScaleUp`/
+  `ScaleDown` (cópia de conteúdo indefinido de imagem inicializada, aceito em 7.10.9 B2) e `PrepareImageView`, que não lê
+  bytes (`RefreshContents` sai no teste de `CpuModified`; a imagem não tem alias). Nenhuma condição de "Pare se".
+- **`TransitionImageLayout` no OpenGL:** existe e é vazio (`gl_texture_cache.h`); o OpenGL não tem layout e a textura já
+  nasce com armazenamento. É o que o ramo MSAA de `RefreshContents` já usa nesse backend. Equivalente; não parei.
+
+**Verificado na nuvem.**
+- `sh tools/clear-cover-harness/run.sh`: 24 casos, 57 asserções, `-O2` e ASan+UBSan, ordem declarada e aleatória (sementes
+  11 e 12): tudo passa. Casos de D4 presentes: canal parcial, só Z com stencil, máscara parcial, outro índice, scissor
+  menor, área do framebuffer menor, duas camadas, dois níveis; faixa igual, contida, maior, deslocada.
+- `sh tools/clear-cover-harness/mutants.sh`: 41 mutações, todas derrubadas por asserção; controle sem mutação 0 de 24;
+  cada um dos 24 casos é derrubado por pelo menos uma mutação.
+- `sh tools/msvc-check/run.sh 6bb4c84`: `8 file(s): 6 checked, 0 partial, 2 not checked, 0 failed; 0 finding(s)`.
+- Sonda fora do repositório (não é harness, não conta como rodada): as quatro funções novas que a nuvem não compila no
+  lugar (`MakeClearCover` dos dois backends, `ClearCoverArea`, `IsCreatedByCoveringClear`), extraídas do texto real e
+  compiladas com `clang -fsyntax-only` e os avisos do `msvc-check` contra `maxwell_3d.h`, `image_base.h` e
+  `back_thread_stats.h` reais: nenhum erro ou aviso nas linhas delas.
+
+**Não verificado na nuvem (limite dito em 7.10.8, D4).** A fiação não tem harness: quem preenche as estruturas, a chamada
+de `TransitionImageLayout`, a ordem com o rescale e os contadores são leitura e Windows.
+
+**Não compilou na nuvem:** `vk_rasterizer.cpp` e `gl_rasterizer.cpp` (`not checked`); os corpos de template de
+`texture_cache.h` (analisados sem instanciar). `back_thread_stats.cpp` e os cabeçalhos passaram pelo `msvc-check`.
+
+**Só o Windows confirma:** o build; item (9) no Ocarina girando a câmera, em `Conservative` (cobre contra os outros
+motivos, KiB não enviados, bytes de imagens contidas por segundo); envios por segundo e `resolve` contra `d0ae8a1`; imagem
+certa no Ocarina; FE na praça contra o `d0ae8a1` do mesmo dia; Bananza e Pokopia abrindo. OpenGL: sem rodada prevista.
+
+**Custo.** Por clear (não por draw): montar `Clear` (leituras de registrador; no Vulkan, um `GetScissorState` a mais com
+scissor ligado) e dois armazenamentos de ponteiro. Por imagem criada: um teste de ponteiro; se for alvo de render dentro de
+clear, `ClearCoverArea` (até nove `ImageInfo`) e o predicado. Com as estatísticas ligadas, mais uma varredura
+`ForEachImageInRegion` por alvo criado por clear que cobre. Com tudo desligado continuam: o `MakeClearCover` por clear e o
+teste de ponteiro por criação. Não medido; a medida é a rodada acima.
+
+**Lacunas locais decididas.**
+- O predicado foi partido em três estruturas e a área do framebuffer é calculada pelo cache, não pelo rasterizador: o
+  cache é quem define o tamanho do framebuffer (`render_targets.size`) e quem conhece a imagem criada.
+- Uma amostra por texel é exigida sempre (a alternativa "ou o caminho que o backend limpa por inteiro" de 7.10.8 não foi
+  usada): com MSAA os tamanhos dos registradores e dos anexos deixam de ser comparáveis.
+- Com cópia ou alias a receber **e** predicado falso, o contador registra o motivo do predicado.
+- Os bytes das imagens contidas são os de memória do jogo (`guest_size_bytes`), não a conta do coletor.
+- Harness novo `tools/clear-cover-harness`, casos em `src/tests/video_core/clear_cover.cpp` (entram no `tests.exe`).
 
 ## 8. O que não foi aberto
 
