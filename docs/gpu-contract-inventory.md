@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`: os dois passos de 7.5-D2 (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3, com o revisor) |
+| 7.5 | contador de oclusão zerado a cada submissão | `bloqueado` no desenho do passo 3 (7.5-B12, parecer 7.5.46); os dois passos anteriores de 7.5-D2 mantêm o parecer `aprovado` (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3), 7.5.46 (parecer do desenho: B12; D18 a D21; volta só o delta de B12) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2450,6 +2450,133 @@ estacionária: a cena muda com a câmera).
   consumidor passa por `NotifyWFI`, que sela; então não deveria); ou a maior parte do `other busy` não ser o `Checkpoint`.
 - **Pare se (para o codador, depois do fechamento):** as marcas pedirem mudar o tamanho do `snapshot` ou a regra de quem
   sela; ou a liberação das referências de slot não puder esperar o pacote completar.
+
+#### 7.5.46 Parecer do desenho do passo 3 sobre `9983ab7` (revisor, 2026-11-10)
+
+**Veredito:** bloqueado. [B] aberto nesta peça: **7.5-B12**. O desenho dos passos 1 e 2 e o aceite de B7 a B10
+continuam valendo; este parecer é a rodada única do rascunho novo de 7.5.45, apoiado em 7.5.32 e 7.5.42.
+
+**Prioridade e evidência (verificado por leitura do log e do código):** agrupar resets atende à seção 1 de `AGENTS.md`:
+o Ocarina já chega à cena a cerca de 15 FPS e a trás limita o quadro; não é uma limpeza deduzida. Na partida
+`20261110-211430`, build `42b3a6b`, perfil `base`, o relatório de 121,535 s contém **27.548 reports/s**,
+**27.465 pacotes/s por reset**, 83 por sincronização, zero por lista cheia/cruzamento/pressão/banco e 261 + 143
+drenos/s. `PrepareCounter` dá 315.408 µs/s e `query prepare` 31,6% do tempo de parede nesse relatório.
+`SamplesStreamer::ResetCounter` chama `SealReportsForReset`, cujo `Checkpoint` interrompe o render pass e despacha
+o redutor. Isso sustenta o mecanismo do gargalo. Não prova a sequência exata de comandos de cada draw nem mede
+quanto do `other busy` vem dele; a rodada é uma partida com câmera em movimento, sem janela estacionária.
+As médias de FPS e os limites dessa medida permanecem em 7.5.45; nenhum ganho do passo 3 foi medido.
+
+- **[B] 7.5-B12: uma única entrada `snapshot[k]` não representa os reports dos dois lados de um reset na mesma
+  posição, nem simultaneamente o report anterior e o carry zerado.** **Evidência (verificado no contrato e em sonda):**
+  7.5.45 itens 2, 3 e 5 mantêm um valor por posição, `ReportOffset = k × 8`, o carry de saída igual ao último prefixo
+  e um reset que não acrescenta slice. `sample_segments.h:46–64`, `Report`, só identifica o report pela contagem de
+  slices para essa leitura; `SamplesStreamer::SyncWrites` (`vk_query_cache.cpp:354–364`) copia de `ReportOffset`.
+  Considere **endereços disjuntos**, ambos de 4 bytes: `draw(5), R1@A, Reset, R2@B`, sem draw entre reset e R2.
+  O valor observável é **R1 = 5 e R2 = 0**, como o caminho atual produz. No pacote único proposto, os dois reports
+  têm `k = 1` e leem o mesmo offset **8**. Nenhuma escolha do bit da posição 1 permite guardar os dois valores ali.
+  Endereços diferentes impedem a supressão por reescrita; B8 também não sela essas regiões disjuntas.
+  Há o mesmo conflito mesmo sem R2 nesse pacote: `draw(5), R1@A, Reset, sincronização` exige **snapshot de R1 = 5**,
+  mas **carry de saída = 0**, para que um report vazio do pacote seguinte não herde 5. Logo não pode continuar
+  valendo `carry = snapshot[count]` nesse caso. Marcar antes da leitura destrói R1; marcar depois preserva R1,
+  mas exige distinguir o estado posterior. A recorrência escrita também precisa dizer se a marca fica antes
+  ou depois do slice e de cada report, sem o codador decidir esse contrato.
+  **Fecha quando:** o delta definir a identidade/posição dos reports de ambos os lados da zeragem, a ordem da
+  aplicação das marcas, o valor de saída e a leitura efetiva no bind, com preservação de **5/0** no primeiro
+  exemplo, **5/0** para report anterior/carry no segundo e **5/7** no caso de B5 (`draw(5), R1, Reset, draw(7), R2`).
+  Cobrir também posição 0 com carry de entrada não zero e posição 256, nas rotas CPU e GPU, na cópia de valores e
+  no diagnóstico por report. A comparação CPU/GPU deve ser conferida contra esses valores observáveis, não só
+  contra a outra implementação do mesmo erro. Mutações devem pegar a perda da distinção e o carry antigo.
+  Não exijo aumentar o snapshot nem escolher uma implementação: se o desenho precisar mudar essa restrição ou
+  a afirmação de que `SyncWrites` fica intacto, o planejador precisa fechar a mudança de contrato antes de codar.
+
+A direção cabe no contrato de oclusão de 7.5: mantém o ledger produtor, a conclusão serializada pelo fencing,
+os mesmos bancos e a publicação de cada report. Não requer outro dono ou uma estrutura paralela; o bloqueante
+é a representação de valores observáveis na fronteira do reset.
+
+**B7 a B10 e contrato de 7.5 (verificado por leitura):**
+
+- **B7, progresso e fence:** retirar o selo de `Reset` não enche o anel, não registra report novo e não muda a reserva
+  feita por `PrepareReport`. A cauda continua contendo os reports; todo selo por sincronização, lista, cruzamento,
+  slices ou banco deve consumir a cauda inteira. Assim continua possível o invariante "cauda com report implica
+  lugar livre" e os predicados `SyncPending`/`FlushPending` continuam vendo o trabalho antes do commit do fence.
+  Não há motivo para dreno novo em um reset que só marca. A implementação deve manter o dreno fora dos locks e a
+  reavaliação da cauda quando um dreno existente faz commit e a sela; não reintroduzir o salto de `Presync` com anel cheio.
+- **B8, regiões:** o reset não pode limpar a lista nem a proteção contra cruzamento dos reports anteriores. A regra
+  vale para **todo o pacote**, atravessando marcas: regiões parcialmente cruzadas ainda selam antes de entrar;
+  idênticas seguem "o mais recente grava"; disjuntas continuam juntas. O caso de B12 usa regiões disjuntas justamente
+  para não ser resolvido por esse selo. Conferir as três relações também dos dois lados de uma marca.
+- **B9/B10, cópia e largura:** as marcas não justificam retirar `RecordQueryValueCopies` nem sua barreira
+  transferência/escrita → transferência/escrita antes de cada cópia, e não mudam os 4/8 bytes de `ReportWidth`
+  nas rotas GPU e `cpu_only`. Pode ser necessário mudar a escolha da origem do valor por causa de B12; a ordem,
+  os destinos e a largura continuam requisitos. Nenhum destes quatro bloqueantes anteriores é reaberto aqui.
+- **Dono, geração e lifetime:** `ValidateGeneration` compara a geração **do banco**, não `Packet::epoch`.
+  Cada `Begin` guarda `(banco, geração, slot)` e retém uma referência. Manter os slices anteriores à marca até
+  `Complete` é compatível: não chamar o `CloseReference` do descarte nesses slices; `Complete` fecha cada referência
+  uma vez após ler os resultados. A cauda descartada sem report continua liberada pelo produtor. O banco só recicla
+  sem referências e com o tick livre (`SamplesQueryBank::IsDead`). `MaxSlices = 256`, `MaxReports = 257` e o anel de
+  64 mantêm o orçamento físico; marcas não exigem outro banco nem espera. A máscara tem de pertencer à cauda/pacote,
+  tornar-se imutável no selo e viajar por valor na gravação diferida, como os parâmetros atuais do redutor.
+
+- **[D] 7.5-D18: o custo do FE precisa entrar no fechamento e na rodada, mesmo sem reset por report.**
+  **Verificado por leitura:** `Totals::Complete` e `QueriesSegmentSumPass::Run` são comuns ao FE; um teste de marca
+  por slice, uma máscara zerada/copiada por pacote e parâmetros novos também são pagos no pacote sem marca.
+  Com a representação de D19 seriam 36 bytes de máscara por pacote e, numa redução que testa a máscara,
+  até um teste por slice em cada rota CPU/GPU; não há ganho de selos por reset por report para compensar isso no FE.
+  Não se deve acrescentar varredura de marcas em `StartCounter` por draw. O rascunho só pede Ocarina na seção de medidas. A referência FE `091218` em `8dc7044` mostra 74–85 pacotes/s
+  por reports e 0–5 por pressão nos relatórios de 48,7 a 60,7 s, sem drenos; é **outro build**, anterior ao passo 2,
+  e só dá ordem de grandeza, não o custo do passo 3. Não se transfere o ganho do Ocarina ao FE. As linhas
+  posteriores à base desta revisão (`validation-log.md`, partida FE `211858`, `42b3a6b`) relatam reset em zero,
+  mas deixam o A/B devido; o log dessa partida não está na pasta de evidência deste pedido e não foi reanalisado.
+  **Alternativa:** explicitar o trabalho que permanece sem marcas, comparar no harness pacotes com a máscara vazia
+  ao caminho atual (valores e carry, inclusive entre pacotes) e medir o FE na praça, perfil `base`, contra a âncora
+  `c95aa82` e contra o mesmo lote sem o passo 3. Conferir draws por quadro, tempo de quadro/FPS e repartição, não só
+  µs/draw; lançar o saldo em `perf-ledger.md` antes do `main`. Repetir alternando os braços se o resultado decidir
+  o orçamento. Custo ainda não medido é [D]; não há evidência de custo acima do teto para um [B].
+- **[D] 7.5-D19: os bits cabem em parâmetros pequenos; fechar a fiação e sua captura.**
+  **Verificado por dimensionamento:** 257 bits são **9 palavras de 32 bits (36 bytes)**; com os dois parâmetros
+  atuais seriam **44 bytes**, abaixo do mínimo Vulkan de 128 bytes para push constants. Hoje o redutor usa três
+  storage buffers e uma faixa de push constants de 8 bytes (`vk_compute_pass.cpp:436–471`). **Hipótese de alternativa:**
+  transportar a máscara em push constants evita um buffer/descritor e upload extras; não há necessidade demonstrada
+  de mudar o layout de descritores por esses 36 bytes. Fechar representação host/GLSL, tamanho da faixa e captura
+  por valor no `scheduler.Record`; não capturar a máscara mutável da cauda por referência. Testar bits 31/32,
+  63/64 e 255/256 com o GLSL real e mutar a serialização, além de ignorar a marca. O modo sem marcas deve manter
+  o prefixo antigo; a medida do FE continua devida qualquer que seja a representação escolhida.
+- **[D] 7.5-D20: separar as zeragens internas da inicialização e das épocas descartadas.**
+  **Verificado por leitura:** a primeira execução também depende de `gpu_epoch != packet->epoch` para não ler
+  o buffer `carry` ainda não inicializado; a CPU começa com total zero. `Reset` sem report descarta a cauda e
+  incrementa a época. Trocar só essas verificações por marcas que acabaram de ser descartadas perderia a zeragem
+  da entrada. **Alternativa:** dizer no fechamento como o primeiro pacote e o primeiro depois de um descarte
+  entram com zero, como um selo limpa a máscara para o próximo pacote e como a conclusão de um pacote antigo
+  em voo continua usando seus próprios dados. Cobrir primeiro report sem reset explícito, descarte sem report
+  com carry anterior não zero, reset após selo por cruzamento/lista cheia e conclusão com publicação atrasada;
+  manter os testes de geração/refcount e progresso. Não achei consumidor externo que precise do número da
+  época mudar em cada reset com report: os usos de `epoch` estão no ledger, totais, adaptador/redutor e diagnóstico.
+- **[D] 7.5-D21: "from a reset = 0" sozinho não demonstra o agrupamento nem o ganho.**
+  **Verificado por orçamento:** com 27.548 reports/s, só o limite de 257 reports já pede cerca de 108 pacotes/s,
+  antes de considerar sincronizações, slices e bancos; não se deve exigir um pacote por fence. **Alternativa:**
+  medir reports **por pacote**, todos os motivos de selo e drenos, `PrepareCounter`, `query prepare`, `other busy`
+  e o quadro na cabana andando/girando. O selo por lista cheia, por cruzamento ou por banco pode substituir o
+  motivo antigo e esconder ausência de ganho. A captura deve manter uma janela/caminho comparável e os draws
+  por quadro; sem estacionariedade, usar razões para localizar o custo e declarar o limite da comparação de FPS.
+  `EDEN_QUERY_SEGMENT_VALUES=1` é triagem separada, pois acrescenta download por pacote; não misturar seu custo
+  com o perfil `base` usado para decidir desempenho. Imagem sem objetos sumindo/piscando continua necessária.
+- **Fora do diff:** não há diff nesta peça. Foram lidos os consumidores de fence, selo, cópia e conclusão para
+  conferir o alcance; nenhum novo crítico independente encontrado. B11 continua o item de 7.5.40, sem ocorrência
+  nova atribuída a ele.
+
+**Rodou:** sonda nova C++20 `-O2 -Wall -Wextra`, GCC 14.2.0, **5 asserções**, saída 0, sem avisos. Motivo:
+verificar a colisão entre reports anteriores/posteriores à marca, ausente do mapeamento proposto.
+O caminho **atual** (`SealReportsForReset`, `Ledger`, `Totals`) produziu 5 e 0; um `Packet` representando os dois
+reports na mesma posição, como o rascunho pede, passou por `ReportsToSync`/`ReportOffset` reais: duas escritas
+mantidas para destinos disjuntos, ambas lendo offset 8. A contradição entre snapshot final e carry foi conferida
+por esses valores e pelo contrato do redutor; não foi implementado um novo redutor na sonda. Fonte temporária
+fora do repositório, nenhum código commitado. Leitura do log e `.info` do Ocarina indicados em 7.5.45, da referência
+FE acima e dos desenhos/consumidores; `git diff --check` nos documentos.
+
+**Não rodou:** nenhum harness, mutante, sanitizer, `gpu.sh`, `fence.sh`, `msvc-check`, build Vulkan/MSVC, jogo ou
+A/B novo: esta peça ainda é desenho. Nenhum teste já relatado em 7.5.38/43 foi repetido. A sonda nova usa valores
+sintéticos e não executa GPU; as medidas de Windows citadas são do usuário, não desta sessão.
+Retorno só do delta de **7.5-B12**; o planejador decide D18 a D21 no fechamento, sem outra rodada por essas deixas.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 
