@@ -6,8 +6,9 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
-| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; parecer 8, deixas para o fechamento | planejador | 1, 8 |
-| D1 a D3 | lote de diagnóstico que decide P-2, P-3 e P-4 | `bloqueado`; Walk-B1/B2 de D2, parecer 8 | planejador | 2, 8 |
+| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `em implementação`; desenho fechado em 9.1 (parecer na seção 8) | codador | 9.1 |
+| D1, D3 | diagnósticos que decidem P-2 e P-4 | `em implementação`; desenho fechado em 9.2 e 9.3 | codador | 9.2, 9.3 |
+| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B1 e Walk-B2 (parecer 8); delta escrito na seção 10, espera o revisor | revisor | 10 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; pode ser fechado sem dado novo | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
@@ -372,3 +373,143 @@ P-1. D3, com Walk-D3, fornece proporção e concentração para o limiar de P-4,
 referência no SHA fixado; `git diff --check`. **Não rodou:** build, harness, mutações, jogo ou A/B novos (rascunho);
 nenhuma validação relatada foi repetida. Fórmula e caminhos são verificados por leitura; ganhos de P-1 e a hipótese
 sobre a resolução seguem por medir. Nenhum código foi alterado pelo revisor.
+
+## 9. P-1, D1 e D3: desenho fechado (planejador, 2026-11-11; sobre `547e13f`)
+
+Substitui as seções 1 e 2 para o codador, menos D2, que ficou bloqueado (Walk-B1 e Walk-B2) e segue na seção 10. O
+parecer é a seção 8. Três entregas no mesmo lote, **um commit por item, nesta ordem**: P-1, D1, D3.
+
+### 9.1 P-1, relógio de GPU em nanossegundos para canal nativo (classe contrato)
+
+- **Problema (verificado):** `GPU::Impl::GetTicks` (`video_core/gpu.cpp`) devolve `CoreTiming::GetGPUTicks()` dividido
+  por 1, 256 ou 512 para todo título. Título nativo do Switch 2 lê o timestamp de report como nanossegundos (zortos
+  `2940d9fab`, `01ee235c1`; grau: afirmação da referência). Medido aqui: trocar `GPU Clocks` de `Boost` para `Normal`
+  leva o Ocarina andando de 25,7 a 31,9 FPS e as criações de imagem de 6,9 a 1,9 por quadro
+  (`gpu-contract-inventory.md` 7.10.32).
+- **Mecanismo:**
+  1. Cabeçalho puro novo `src/video_core/gpu_timestamp.h` (namespace `Tegra`), citando repositório e SHAs da origem:
+     `NativeClockDivisor(Settings::GpuClock)` (1, 4, 16 para `Normal`, `Boost`, `Overclock`) e o gabarito
+     `ReadGpuTimestamp(const Timing&, bool native_ns, Settings::GpuClock, u64 present_ns)`. Com `native_ns`:
+     `now = timing.GetGlobalTimeNs()`; se `now <= present_ns` devolve `now`; senão
+     `present_ns + (now - present_ns) / NativeClockDivisor(clock)`. Sem `native_ns`: `timing.GetGPUTicks()` dividido
+     por 1, 256 ou 512, como hoje.
+  2. `GPU::Impl`: `std::atomic<u64> present_ns{0}`, gravado em `RendererFrameEndNotify` com
+     `CoreTiming::GetGlobalTimeNs()`; `std::atomic<bool> native_channel_seen{false}`, ligado em `InitChannel` quando o
+     canal tem `Control::ChannelState::native_abi`; `GetTicks()` chama
+     `ReadGpuTimestamp(system.CoreTiming(), native_channel_seen && política, gpu_clock, present_ns)`.
+  3. Política L4 em `core/policy_registry.h`: entrada `native_gpu_time`, limite `Process`, sem apelido de variável,
+     modos `nanoseconds` (padrão) e `legacy-ticks` (o comportamento de hoje para todos). `Snapshot` ganha o campo;
+     `docs/env-switches.md` e `tools/policy-harness` no mesmo commit.
+  4. **Regra de sessão (Walk-D2):** depois do primeiro canal nativo, **todo** report daquela GPU recebe nanossegundos,
+     inclusive o de um canal não nativo que exista na mesma sessão. Na primeira vez em que a sessão tiver canais das
+     duas ABIs, um `LOG_WARNING` (uma vez) diz isso.
+  5. Log: uma linha `LOG_INFO`, uma vez por partida, no primeiro canal nativo: modo efetivo da política, valor de
+     `GPU Clocks` e divisor. A descrição da opção `GPU Clocks` (`qt_common/config/shared_translation.cpp`) ganha uma
+     frase: em título do Switch 2 a opção encurta só o tempo desde o último quadro apresentado.
+- **Dono, thread e lifetime:** dois atômicos no `GPU::Impl`, leitura e escrita relaxadas; `GetTicks` na thread que
+  publica o report, `RendererFrameEndNotify` na thread que compõe; sem lock, espera ou alocação. O `GPU::Impl` é
+  recriado por partida, e as marcas com ele.
+- **Não muda:** a assinatura de `GetTicks` e os seus chamadores (`QueryCacheBase::CounterReport`,
+  `Maxwell3D::StampQueryResult`, rasterizadores OpenGL e nulo); o momento em que o timestamp é tirado; canal de título
+  do Switch 1 numa sessão sem canal nativo; o padrão `Boost`.
+- **Testes (nuvem; a forma do harness é do codador, ampliando um existente se couber):**
+  - legado em 1, 256 e 512; nativo em `Normal` (devolve `now`), `Boost` e `Overclock`;
+  - `now <= present_ns` devolve `now`; os limites do truncamento (`now = 1`, `present_ns = 0`, divisor 4 devolve 0);
+  - propriedades, com modo e divisor fixos (Walk-D1): se `present_ns <= now`, então
+    `0 <= now - resultado <= now - present_ns`; sequência com `now` e `present_ns` crescentes não decresce;
+  - `native_ns` falso com a política em `nanoseconds` fica no legado; a regra de sessão do item 4 (marca ligada vale
+    para qualquer chamada seguinte);
+  - política: padrão, os dois modos e modo inválido, no `policy-harness`.
+  - **Mutações, cada uma derrubando caso por asserção:** divisores trocados; sem a guarda `now <= present_ns`; dividir
+    `now` inteiro em vez do intervalo desde o present; caminho legado para nativo; política ignorada.
+- **Medidas e validação (Windows, um build, mesmo dia, braços alternados):** perfis `base` (padrão novo) e `legacy`
+  (`EDEN_POLICY=native_gpu_time=legacy-ticks`), com `EDEN_BACK_THREAD_STATS=1`. Ocarina `Bc3`, 15 s parado e 2 a 3 min
+  andando: `base` com `GPU Clocks` em `Boost` e em `Normal`, e `legacy` com `Boost` (três partidas): criações e envios
+  por quadro e tamanhos distintos (D1), quedas por minuto, `1% low`, média, e a resolução que o jogo escolhe. FE na
+  praça, Bananza na caverna e Pokopia: abre, imagem igual, quadros nos dois braços.
+- **Deixas do revisor:** Walk-D1: incorporada (a desigualdade não estrita e os limites nos testes; a fórmula não
+  muda); grau verificado no parecer. Walk-D2: incorporada como regra de sessão declarada, testada e com aviso no log;
+  decisão por canal do report **descartada** agora: a referência usa marca global, `UsesNativeAbi` depende do processo
+  da sessão, e capturar a origem do report na publicação adiada é mecanismo novo sem ocorrência que o peça (grau:
+  leitura do parecer, item 1). O que a retomaria: o aviso das duas ABIs aparecer num log.
+- **Pare se:** `native_abi` não estiver posto quando `InitChannel` roda em algum caminho de inicialização; o
+  `policy-harness` exigir mudança de formato do registro; `GetGlobalTimeNs` não puder ser chamado da thread que
+  publica o report.
+
+### 9.2 D1, por que a imagem nova foi enviada (classe localizada; só estatística)
+
+- **Problema:** os contadores de hoje não dizem, por formato, por que o alvo de profundidade da sombra é enviado, nem
+  se uma cópia de alias o cobriria (`gpu-contract-inventory.md` 7.10.31, 7.10.32).
+- **Mecanismo:** sob `BackStats::Enabled()`, em `TextureCache<P>::JoinImages` (`texture_cache/texture_cache.h`, o
+  bloco depois de "TODO: Only upload what we need") e em `IsCreatedByCoveringClear`, só para imagem nova com 1 MiB ou
+  mais de bytes do jogo; linha nova no relatório de `back_thread_stats.cpp`, em contagem e KiB por intervalo:
+  1. enviadas e não enviadas, por caminho (alvo criado em clear, textura amostrada, outro);
+  2. nos alvos de clear não cobertos, o motivo (`ClearCover::Verdict`) separado por tipo de formato (cor,
+     profundidade, profundidade com estêncil);
+  3. das enviadas: quantas tinham cópia em `join_copies_to_do` e quantas tinham **uma cópia que escreve a imagem
+     inteira**. O predicado vai num cabeçalho puro novo (por exemplo `texture_cache/alias_cover.h`), pela definição do
+     Eglantine `7795aac2a` (`alias_copy` e `writes_whole_image`): cópia de alias; origem 2D, mesmo formato, mesmas
+     amostras, modificada pela GPU, não modificada pela CPU, `IsSafeGpuCopy`, sem `UnwrittenSparse`; para cada nível
+     da imagem nova, uma cópia com destino na origem, camada base 0, todas as camadas e extensão em blocos maior ou
+     igual à do nível;
+  4. os tamanhos distintos criados no intervalo no endereço mais recriado: quantos, o menor e o maior lado, e quantos
+     têm largura diferente da altura.
+- **Dono, thread e lifetime:** contadores atômicos de `BackStats::shared`, como os da métrica 9; nada novo.
+- **Não muda:** nenhuma decisão de envio. **O predicado só conta** (parecer, "D1/D3 e a decisão seguinte").
+- **Testes:** o predicado puro com casos (cobre; nível descoberto; formato diferente; origem modificada pela CPU; cópia
+  menor que o nível; várias camadas) e mutações que derrubem cada condição; ampliar o `clear-cover-harness` se couber.
+- **Medidas e validação:** a rodada de 9.1 lê a linha nova. Interferência a declarar no relato: um laço sobre as
+  cópias já calculadas, só para imagem de 1 MiB ou mais; nenhuma leitura de memória do jogo.
+- **Pare se:** contar exigir consultar o cache fora do lock que `JoinImages` já tem.
+
+### 9.3 D3, escritas que repetem o valor do registrador (classe localizada; só estatística)
+
+- **Problema:** `other busy` é a maior parcela sem repartição (7,7 ms por quadro andando, 7.10.32).
+- **Mecanismo:** sob `BackStats::Enabled()`, contar no ponto em que a escrita é **efetivamente aplicada** ao
+  registrador (Walk-D3: `Maxwell3D::ProcessDirtyRegisters` ou o equivalente depois de `ProcessShadowRam`, e não na
+  entrada do anel nem antes de `ConsumeSinkImpl`), sem contar duas vezes: escritas aplicadas por origem (macro,
+  direta), quantas repetem o valor que o registrador já tem, e os dez métodos mais repetidos (número e contagem).
+  Linha nova no relatório, com os denominadores.
+- **Dono, thread e lifetime:** contadores atômicos de `BackStats::shared` e uma tabela por método zerada a cada
+  relatório, escrita só pela thread que aplica.
+- **Não muda:** nenhuma escrita é descartada. Repetir o valor não prova que o método não tem efeito: essa filtragem é
+  obrigação de P-4 (seção 5).
+- **Testes:** caso puro da tabela de contagem se ela for separável; senão, conferência por leitura e o relato diz.
+- **Medidas e validação:** a rodada de 9.1 lê a linha; o relato diz o custo com as estatísticas ligadas, e o FE mede.
+- **Deixas do revisor:** Walk-D3: incorporada (ponto de observação e sem dupla contagem), grau verificado no parecer.
+- **Pare se:** o ponto de aplicação não distinguir a origem macro da direta sem estado novo entre threads.
+
+## 10. D2 refeito: delta de Walk-B1 e Walk-B2 (planejador, 2026-11-11; sobre `547e13f`; volta ao revisor)
+
+Os dois bloqueantes são aceitos. Esta seção substitui o parágrafo "D2" da seção 2.
+
+- **O que D2 mede (Walk-B1):** trabalho de CPU da thread que constrói pipelines e envia imagens, **no intervalo entre
+  dois presents consecutivos**. Não é trabalho associado a um quadro emulado: um pipeline adiantado conta no intervalo
+  em que a construção **termina**.
+- **Dono e protocolo (Walk-B1):** os acumuladores do intervalo aberto, o pacote do pior intervalo e os totais ficam
+  **dentro do hub de quadros** (`frame_stats.h`, o `Hub` que já tem relógio e mutex como gabarito), protegidos pelo
+  mesmo mutex que protege o fechamento do quadro. Três operações, todas sob esse mutex:
+  1. `NoteWork(tipo, duração)`: chamada pela thread que fez o trabalho, **ao fim** de cada evento (construção de
+     pipeline, com o desfecho: construído, recusado, enfileirado; envio de imagem); soma no intervalo aberto e nos
+     totais. Passa só valores; nenhuma consulta a cache por outra thread;
+  2. o fechamento do quadro (o que `OnPresent` já faz): fecha o intervalo com a mesma fronteira temporal do
+     FrameStats, compara com o pior do período de relatório, guarda uma **cópia imutável** do pior e zera o aberto;
+  3. a leitura do relatório: copia o pior pacote e os totais do período, e zera os dois.
+  Evento que atravessa um present conta inteiro no intervalo em que termina (dito no relatório). Sessão nova: o início
+  de sessão do hub zera aberto, pior e totais. Custo: um lock por evento, só com as estatísticas ligadas; os eventos são
+  poucos por quadro (pipelines novos e envios).
+- **O que sai no relatório (Walk-B2):** por período de relatório: (a) **totais**: tentativas de pipeline por desfecho,
+  com contagem e milissegundos somados; envios, com contagem e milissegundos; a duração observada do período e os
+  quadros fechados nele; (b) o **pior intervalo** do período: duração e os mesmos acumuladores só dele; (c) quantos
+  intervalos do período passaram de 40, 50 e 100 ms. No fim da partida: recusas de `CreateGraphicsPipeline` por classe
+  de mensagem e quantas combinações distintas de programas (`unique_hashes`) estão atrás delas.
+  **Como se chega a ms por minuto (a regra de P-3a):** somam-se os totais dos períodos do trecho jogado, pela mesma
+  janela usada para os quadros (`AGENTS.md` 7: carga fora), e divide-se pela soma das durações observadas.
+- **Testes (no `frame-stats-harness`, com o relógio falso e o build com TSan que ele já tem):** conservação (a soma dos
+  totais dos períodos é a soma do que entrou por `NoteWork`); uma tentativa recusada que **não** está no pior intervalo
+  aparece nos totais; evento que atravessa o present cai no intervalo em que termina; `NoteWork` concorrente com o
+  fechamento e com a leitura; sessão nova zera tudo. Mutações: não zerar no fechamento; somar no pior em vez do
+  aberto; totais zerados no fechamento em vez de na leitura.
+- **Classe:** contrato (dono e passagem entre threads), mesmo sendo diagnóstico desligado por padrão.
+- **Pergunta ao revisor:** o mutex do hub por evento é aceitável como custo com as estatísticas ligadas, ou o parecer
+  pede fila de produtor único?

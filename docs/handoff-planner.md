@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-11 (rascunho de P-1 com o revisor; pré-desenhos de P-2 a P-5) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-11 (P-1, D1 e D3 com o codador; D2 com o revisor) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -8,9 +8,10 @@ Atualizado: 2026-11-11 (rascunho de P-1 com o revisor; pré-desenhos de P-2 a P-
   orçamento por quadro e a ordem P-0 a P-5, está em `perf-ledger.md` 2, "Plano do quadro andando do Ocarina"; a
   investigação que o sustenta, em `gpu-contract-inventory.md` 7.10.31. O passo 1 de 7.11 (ASTC na GPU) mediu bem
   (7.11.15) e o delta de 7.11-B4 está com o revisor.
-- Próximo passo: parecer do rascunho de **P-1** e do lote D1 a D3 (`ocarina-walk-design.md` 1 e 2; pedido em
-  `docs/inbox/reviewer.md`) · quem: revisor. Depois o fechamento e o prompt ao codador · quem: planejador. **P-0 feito**
-  (7.10.32): `GPU Clocks` em `Normal` dá 31,9 FPS andando contra 25,7 e fica como contorno do Ocarina.
+- Próximo passo: entrega de **P-1, D1 e D3** (`docs/inbox/coder.md`; fechamento em `ocarina-walk-design.md` 9) · quem:
+  codador. Parecer do delta de **D2** (`docs/inbox/reviewer.md`; seção 10) · quem: revisor. Enquanto isso, o desenho
+  do **S13d** (sombras: imagem errada e travadas) · quem: planejador. P-0 feito (7.10.32): `GPU Clocks` em `Normal`
+  fica como contorno do Ocarina.
 - Depois, em ordem: P-3a, P-2, P-4 e P-5 pelos pré-desenhos de `ocarina-walk-design.md` 3 a 6 (cada um diz o dado
   que o destrava); S13d (imagem errada e travadas); desenho curto do `bench`; barreira
   `0x942` e ISBERD; 7.9-B6; M5.
@@ -64,8 +65,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: nada agora (`docs/inbox/coder.md`); B4 entregue em `58d4021` (7.11.16).
-- Para o revisor: `docs/inbox/reviewer.md` (delta de 7.11-B4, `58d4021`; rascunho de P-1 e D1 a D3) · espera: pareceres.
+- Para o codador: `docs/inbox/coder.md` (P-1, D1 e D3; `ocarina-walk-design.md` 9) · espera: entrega no modelo 4.2.
+- Para o revisor: `docs/inbox/reviewer.md` (delta de Walk-B1 e Walk-B2, D2) · espera: parecer. 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
@@ -99,6 +100,7 @@ item sai daqui no mesmo commit.
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
+| **Ocarina sem sombras e com materiais chapados (usuário, 2026-11-11, duas capturas da mesma cabana: Fritchii v5.7 contra `e96dfaa`):** são os programas recusados (S13d, forma A: 54 programas, todos de sombra; 46 a 57 draws por quadro sem pipeline). Imagem errada vem antes de velocidade (`AGENTS.md` 1): o S13d é o próximo desenho do planejador, e é também o P-3 | **alta**; sem desenho | `native-shader-gaps.md` S13.27, S13.28; `perf-ledger.md` 2, "P-3 refinado" |
 | **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
 | 7.11, o que ficou fora do passo 1: envio por camada de arrays ASTC de 64 MiB ou mais (Eglantine `e4a2b2e`, muda o rastreio de escrita); `astc_decoder.comp` mais barato (zortos `d590d51`); varredura de opacidade para BC1; teto de temporários em voo; caso AMD de mips irregulares (7.11-D5) | cada um com a medida que o faz entrar; decidem depois da rodada do passo 1 | `gpu-contract-inventory.md` 7.11.11, 7.11.1, 7.11.3 |
 | Otimizações do Fritchii e do Lichii candidatas a porte (25 itens levantados; o primeiro é o `FlushCommands` que não submete vazio, +17 linhas) | para a rodada de otimização, depois do S13c | `perf-ledger.md` 6 |
