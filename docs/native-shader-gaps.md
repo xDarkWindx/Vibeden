@@ -26,7 +26,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S11 | HMMA compacto (`hmma-design.md`) | `aprovado`; falta o A/B; a queda do driver no Ocarina não vinha deste compute (`ocarina-plan.md` O0.17.1) | S11, S11.1, S11.2 |
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
-| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado`; S13c-B1 a B4 no parecer S13.31; retorno só do delta e do que a correção tocar | S13.28, S13.29, S13.30, S13.31 |
+| S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `bloqueado`; S13c-B1 a B4 no parecer S13.31; **medido no Windows** em S13.32 (de 0,3 para ~15 FPS, casos de erro em zero); retorno só do delta | S13.28, S13.29, S13.30, S13.31, S13.32 |
 | S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `aberto`; ordenar pelo efeito na imagem depois de medir o S13c | S13.27, S13.28 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
@@ -2252,3 +2252,21 @@ mutações 17 + 50 + 16 + 25 = **108**, controles em zero. Não são cobertura d
 Sem build integral de Vulkan, MSVC, jogo, imagem ou A/B na nuvem. A avaliação dos endereços e de `OpSelect`
 usa a semântica conferida no backend, não uma execução SPIR-V nova; a sonda de junção não executa Vulkan.
 `git diff --check` limpo. Retorno só do delta dos quatro [B] e do que a correção tocar.
+
+### S13.32 Rodada do Windows do S13c: de 0,3 para ~15 FPS, com a imagem (planejador, 2026-11-11; build `42b3a6b`; partida `20261110-211430`)
+
+**Medido, uma partida** (`docs/logs/2026-11-11-ocarina-s13c-42b3a6b/`; o usuário andou e girou a câmera na cabana inicial).
+
+- **O S13c fez o que prometia:** `Single records (S13c)` resolve 3 a 12 mil registros por segundo, com **todos os casos de
+  erro em zero** (índice indefinido, fora da tabela, não mapeado, handle fora dos limites, cbuf não ligado); a tabela de um
+  elemento é reaproveitada em ~80% dos usos; spans `handles` 1,4% e `push images` 0,9% (eram 63,7% e 23,6%); zero
+  `Payload overflow` (eram 2.422); a cena aparece ~10 a 15 s depois da carga do save (eram minutos).
+- **FPS: 14,6 a 15,2** nas duas janelas medidas (0,3 antes). Não é o alvo (43 do Fritchii na mesma sala): a thread de
+  trás continua no limite, agora pelo custo de oclusão, analisado em `gpu-contract-inventory.md` 7.5.45.
+- **O que ainda é recusado:** 25 linhas `program refused`, 11 `Unresolved ... Phi`, e ~1,5 mil draws por segundo sem
+  pipeline (5% dos draws): são a forma A (S13d, as sombras) e as recusas antigas (barreira `0x942`, ISBERD). Zero recusa
+  por operação ou tipo.
+- **Não medido:** a memória do processo (o usuário não informou nesta partida); o FE neste build; a imagem contra a de
+  `fe5aea3` (sem captura nova).
+- **Falta para o S13c:** fechar os quatro bloqueantes do parecer S13.31 (o diff foi revisado enquanto esta rodada era
+  analisada). A medida do Windows está feita e vale para o código como está em `42b3a6b`.

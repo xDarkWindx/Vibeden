@@ -358,7 +358,7 @@ abertura de cada achado.
 | 7.2 | avisos segurados em blocos de 64 B (problema B) | `encerrado` como mitigação: grão de 4 B é o padrão; resíduo abaixo de 4 B ou desalinhado declarado | 7.2; `t4-coherence-fix-plan.md`, resumo do topo |
 | 7.3 | um `Gather` por vez por gerenciador | `encerrado`; virou a regra **P0** (`AGENTS.md` 4) | 7.3 |
 | 7.4 | `Collect` que cruza 2 KiB perdia bytes (D1) | `encerrado`; corrigido em `dee6963`, A/B feito, chave removida | 7.4, 7.4.1 |
-| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`: os dois passos de 7.5-D2 (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17) |
+| 7.5 | contador de oclusão zerado a cada submissão | `aprovado`: os dois passos de 7.5-D2 (anel de 64 pacotes, 7.5.36; muitos reports por pacote com as correções B7 a B10, 7.5.43); deixas fechadas em 7.5.44; **falta o Windows** (três braços no Ocarina, FE contra a âncora); 7.5-B11 é item aberto à parte | 7.5, 7.5.15, 7.5.17, 7.5.18, 7.5.19, 7.5.20, 7.5.22, 7.5.23, 7.5.24, 7.5.25, 7.5.26, 7.5.27 (rascunho), 7.5.28 (parecer: [B] 7.5-B4 a B6 no passo 2), 7.5.29 (**passo 1, `desenho fechado`**: anel de 64 pacotes), 7.5.30 e 7.5.31 (delta e parecer, sem [B]), 7.5.32 (**passo 2, `desenho fechado`**: muitos reports por pacote; entra depois do passo 1), 7.5.33 (**relato do passo 1**, `7a2499b..f976522`: `aprovado` em 7.5.36, falta Windows), 7.5.34 (**relato do passo 2**, `2261a3f..3af9926`: `bloqueado` em 7.5.36, B7/B8); 7.5.35 (conferência do planejador e pontos para a revisão do diff dos dois passos); 7.5.36 (parecer: **passo 1 `aprovado`**, passo 2 `bloqueado` por 7.5-B7 e 7.5-B8); 7.5.37 (delta pedido ao codador); 7.5.39 (exame de rotina: [B] 7.5-B9, B10 e B11); 7.5.40 e 7.5.41 (delta B8/B9/B10 `aprovado` no desenho; implementação pendente; B11 independente); 7.5.41 (delta aprovado, sem [B]); 7.5.42 (**fechamento das correções do passo 2**: B7 a B10), 7.5.38 (**relato das correções**, `85b827e..d789fb1`: `entregue`, volta ao revisor como delta de B7 a B10); 7.5.38 (relato das correções B7 a B10: `entregue`, vai ao revisor como delta); 7.5.43 (parecer do delta: passo 2 `aprovado`, sem [B]; deixas 7.5-D14 a D17); 7.5.45 (**medida no Ocarina com o S13c**: o jogo zera o contador a cada report e cada `Reset` sela um pacote, 12 a 27 mil por segundo; rascunho do passo 3, com o revisor) |
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
@@ -2387,6 +2387,69 @@ Os dois passos de 7.5-D2 estão aprovados (7.5.36 e 7.5.43). Nenhuma deixa volta
 | 7.5-D15 | descartada por ora | ~0,3% de uma thread no pior caso (microbenchmark do revisor, hipótese para o jogo); mede-se nos três braços e, se `other busy` subir com os dois passos, é o primeiro lugar a olhar |
 | 7.5-D16 | incorporada | a recusa do `Ledger` ganha `LOG_CRITICAL` antes de relançar (`AGENTS.md` 5.1); M8 |
 | 7.5-D17 | incorporada | `libvulkan-dev` dito no README do harness e em `AGENTS.md` 6, neste commit |
+
+#### 7.5.45 Ocarina com o S13c: o jogo zera o contador depois de cada report, e cada `Reset` sela um pacote; rascunho do passo 3 (planejador, 2026-11-11; build `42b3a6b`; partida `20261110-211430`; classe contrato; espera revisão)
+
+**Medido, uma partida, perfil `base`, o usuário andando e girando a câmera dentro da cabana inicial** (log em
+`docs/logs/2026-11-11-ocarina-s13c-42b3a6b/`; `tools/perf-report`, janelas de 60 a 84 s e de 89 a 134 s do log, nenhuma
+estacionária: a cena muda com a câmera).
+
+| | `fe5aea3` (antes do S13c) | `42b3a6b` |
+| --- | --- | --- |
+| FPS | 0,3 | **14,6 a 15,2** (quadro médio de 66 a 68 ms, p95 de 112 a 128 ms) |
+| draws por quadro | — | 1.122 a 1.369 |
+| trás ocupada | — | 86 a 90%; 57 a 62 ms por quadro; ~50 µs por draw |
+| espera pelo jogo, por quadro | — | 0,1 a 0,8 ms: **a trás é o limite do quadro inteiro** |
+| `query prepare` | 0,2% | 13 a 18% nas janelas; 31,6% no relatório de pico |
+| `other busy` | — | 21 a 29% |
+| reports de oclusão | — | 12 a 27 mil por segundo |
+| **pacotes "from a reset"** | — | **12 a 27 mil por segundo** (27.465 de 27.548 reports no pico) |
+| pacotes por sincronização | — | 24 a 119 por segundo |
+| drenos com o anel cheio | ~2.400/s com o anel de 8 | 261/s; mais 143/s antes de report ou reset |
+
+- **O que o passo 1 e o passo 2 fizeram:** o anel de 64 cortou os drenos por orçamento (de ~2.400 para ~400 por
+  segundo). O passo 2 **não chegou a agir**: os pacotes por sincronização são dezenas por segundo e os por `Reset` são
+  praticamente um por report.
+- **Causa (verificado em `sample_segments.h`, `SealReportsForReset`, e no log):** o Ocarina faz, para cada draw testado,
+  draw, report e **zerar o contador**. A regra de 7.5.42 e 7.5-B5 é "`Reset` com report na cauda sela primeiro". Com um
+  `Reset` depois de cada report, cada report volta a ser um pacote: um render pass interrompido e um dispatch de compute
+  por draw, agora dentro de `ResetCounter` (que roda num método fora de draw: é parte do `other busy`).
+- **Rascunho do passo 3: o `Reset` não sela; ele marca.** O pacote passa a aceitar várias épocas:
+  1. `ResetCounter` com report na cauda **não sela**: encerra o slice ativo e registra uma **marca de zeragem** na posição
+     atual da cauda (o número de slices encerrados). Sem report na cauda, continua descartando a cauda como hoje.
+  2. O redutor (`queries_segment_sum.comp`) recebe as marcas do pacote (um bit por posição, 257 bits) e calcula o
+     prefixo **zerando a soma em cada marca**: `prefixo[k] = (marca em k ? 0 : prefixo[k-1]) + slice[k]`. A entrada do
+     pacote (`snapshot[0]`) é o `carry`, ou zero se a posição 0 tem marca. O `carry` de saída é o último prefixo.
+  3. Cada report continua lendo `snapshot[k]`: nada muda em `SyncWrites`, na largura, no cruzamento de regiões nem na
+     barreira (7.5.40). `Totals::Complete` faz a mesma conta na CPU, com as mesmas marcas.
+  4. A época (`epoch`) do pacote deixa de ser única: `Ledger::Reset` com marca não incrementa a época do pacote aberto; o
+     que hoje depende de "uma época por pacote" (o `reset_epoch` passado ao redutor, a troca de época em `Totals`) passa a
+     ser dito pelas marcas. Um `Reset` sem report na cauda mantém o comportamento de hoje (descarta e troca a época).
+  5. Orçamento: as marcas não consomem slices; um `Reset` sem draw entre dois reports dá `k` igual e valor zero para o
+     segundo, como hoje.
+  6. Quem sela continua igual: sincronização com report na cauda, lista de reports cheia, região que cruza, 256 slices,
+     bloqueio de banco. O invariante de 7.5-B7 (cauda com report implica lugar no anel) não muda.
+- **O que este rascunho precisa que o revisor confira:** (1) se algum consumidor depende de a época mudar a cada `Reset`
+  (a validação de geração dos bancos, `ValidateGeneration`, e as referências de slot liberadas no `Reset` de hoje:
+  `ResetCounter` chama `CloseReference` para os spans da cauda descartada; com a marca, os slices de antes da zeragem
+  continuam no pacote e são liberados quando ele completa); (2) o caso de 7.5-B5, `draw(5), R1, Reset, draw(7), R2`, tem
+  de publicar 5 e 7 **num pacote só**; (3) se 257 bits de marca por pacote cabem no descritor do redutor sem mudar o
+  layout de forma cara.
+- **Efeito esperado (hipótese):** os pacotes caem de ~27 mil para a ordem dos fences por segundo; somem o render pass e o
+  dispatch por draw; `query prepare` e a parte do `other busy` que é o `Checkpoint` do `Reset` caem. Não sei quanto do
+  `other busy` é isso: P3 de `perf-ledger.md` mediria.
+- **Testes (harness de segmentos e de progresso):** `draw(5), R1, Reset, draw(7), R2` num pacote, valores 5 e 7, CPU e GPU;
+  N ciclos (draw, report, reset) num pacote contra N pacotes de hoje (oráculo: o caminho atual); marca na posição 0, na
+  256, duas marcas seguidas, marca sem draw depois; `Reset` sem report na cauda continua descartando; `carry` de saída
+  depois de uma marca. Mutações: marca ignorada no redutor; marca ignorada na CPU; marca que zera depois de somar o slice;
+  `Reset` que volta a selar; `carry` de saída sem considerar a última marca. Controle 0.
+- **Medidas e validação (Windows):** a mesma cabana, andando e girando a câmera: pacotes "from a reset" perto de zero,
+  pacotes por sincronização, `query prepare`, `other busy`, tempo da trás por draw contra os ~50 µs de hoje, FPS;
+  triagem `EDEN_QUERY_SEGMENT_VALUES=1` (zero divergência); nada sumindo ou piscando.
+- **O que derrubaria:** o jogo ler o valor do report entre o report e o `Reset` de um jeito que exija o pacote selado (o
+  consumidor passa por `NotifyWFI`, que sela; então não deveria); ou a maior parte do `other busy` não ser o `Checkpoint`.
+- **Pare se (para o codador, depois do fechamento):** as marcas pedirem mudar o tamanho do `snapshot` ou a regra de quem
+  sela; ou a liberação das referências de slot não puder esperar o pacote completar.
 
 ### 7.6 Precondição W1: um escritor por gerenciador (achado do codador ao escrever o teste do T4.0)
 

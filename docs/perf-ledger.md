@@ -114,6 +114,11 @@ razões que não dependem do caminho, do `dev` `8dc7044` (`20261110-092024`, jan
 7.145 µs da trás por draw; `query prepare` 0,2% (o custo de oclusão sumiu do topo, mas a cena não anda o bastante para
 medir os passos); o custo é o bind da tabela de texturas (`native-shader-gaps.md` S13.23). Não serve de âncora.
 
+**Primeira âncora provisória do Ocarina: `dev` `42b3a6b` (2026-11-11, uma partida, `20261110-211430`, andando e girando a
+câmera na cabana inicial):** 14,6 a 15,2 FPS; 1.122 a 1.369 draws por quadro; trás ocupada 86 a 90%, ~50 µs por draw;
+`query prepare` 13 a 18%; `other busy` 21 a 29%. Provisória porque o caminho na cena não é reproduzível e 5% dos draws ainda
+são recusados (o trabalho da cena vai mudar com o S13d). O alvo continua sendo a referência abaixo.
+
 **Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 roda a mesma sala do Ocarina a **43 FPS**
 (quadro de 23,5 ms) na máquina do usuário, compilando shaders em segundo plano ("Building: 1 shader(s)", "Preparing shaders
 5%"), sem tela preta longa. Não é âncora nossa (outro emulador, sem os nossos contadores), mas fixa duas coisas: a máquina
