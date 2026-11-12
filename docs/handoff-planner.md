@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 destravados para desenho) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 destravados para desenho; Dump-B1 encerrado) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -13,8 +13,9 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   1. **Rodada do usuário, uma só para B2b, B3, D4 e D5** (roteiro na seção 3, "Rodada da noite de 2026-11-12") →
      analisar: as sombras e as luzes aparecem? Quais recusas sobram por chave? Contadores das duas mitigações; D4 e
      D5 na vista parada; Bananza sem piorar. Guardar as partidas (`docs/logs/README.md`), inclusive Bananza e Pokopia.
-     B3, D5 e os alvos de `BRX` estão aprovados (`d38d850`); com o revisor só o delta de Dump-B1 (ferramenta do zip de
-     dumps, `docs/dumps/README.md` Dump.2).
+     B3, D5 e os alvos de `BRX` estão aprovados (`d38d850`). A importação do zip de dumps está encerrada (Dump-B1
+     fechado no delta, `docs/dumps/README.md` Dump.3); o codador confirma a extração nova da sonda de handles (Dump-D1)
+     na próxima vez que a usar.
      **B4** (`ISBERD`) continua aberto, sem desenho; é o próximo de shader se as sombras não vierem inteiras.
   1b. **`SELF-CHECK` do `perf_report`** falha em partida com transição (relato 27 de `ocarina-walk-design.md`; o
      revisor confirmou que é fora do delta): decidir entre as duas correções que o codador propôs; mecânica, do
