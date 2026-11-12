@@ -8,6 +8,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
 | L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
+| Perf-report | alinhamento e conferência do CSV | `bloqueado`; Perf-B1, snap sem limite aceita janela incompatível | seção 3, item 7 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
 | P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `entregue`; respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). **Defeito do diagnóstico:** o hash lê o buffer de staging mapeado no upload acelerado e derruba o FE com as estatísticas ligadas; correção pedida | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
@@ -603,6 +604,42 @@ Comparações entre dois braços com a mesma demora até o primeiro present cont
 antes de 2026-11-12 e tirado de partida com menu ou carga longa:** refaça a conta com `perf_report.py` antes de usá-lo
 como âncora ou como meta. A tabela da seção 2 não foi reescrita: os números dela ficam como registro do método antigo, e a
 próxima rodada do saldo já usa o novo.
+
+
+**7. Parecer do diff do perf_report sobre `8208a0d` (revisor, 2026-11-12).**
+
+**Veredito: bloqueado. [B] aberto: Perf-B1.** Peça `1036299`, contra item 6 e pedido da caixa.
+A correção do Begin para o primeiro present é coerente com `frame_stats.h`, WindowAccumulator/CsvText, e com
+`Recorder::OnPresent`: a primeira amostra abre a janela, e o intervalo que a fecha pertence a ela (verificado por leitura).
+Excluir o parcial de End é correto. O bloqueante está na conferência nova, não nessa escolha de origem.
+
+- **[B] Perf-B1 — snap sem limite pode certificar o CSV de outra sequência (verificado por sonda).**
+  `perf_report.py`, analyse/snap ajusta cada limite ao timestamp mais próximo, sem limitar o deslocamento nem exigir
+  a duração que a linha declara. A checagem (b) usa o hi **não ajustado**, derivado da soma das próprias linhas do log;
+  ela não verifica a distância do timestamp escolhido no CSV. Assim, o desvio que (a) apagou não chega a (b).
+  **Contraexemplo novo, sem alterar a ferramenta nem dados reais:** log com primeiro present em 1 s, oito linhas
+  fechadas a cada 4 s, cada qual declarando 80 intervalos e max 600 ms; oito reports de trás a 5,9,…,33 s.
+  CSV com linha inicial `0,` e timestamps calculados pela soma dos frametimes: em cada par de lotes de 80 intervalos,
+  o primeiro soma 3.750 ms, o segundo 4.250 ms. Cada lote tem um intervalo de 600 ms no começo e 79 intervalos iguais
+  de `(total-600)/79` ms. É um CSV internamente consistente. Sua primeira janela real de pelo menos 4 s termina
+  em **4,350 s, com 81 intervalos**, não em 4,000 s com 80. snap(4) escolhe **3,750 s** e a contagem artificial volta
+  a 80. O mesmo acontece nas fronteiras ímpares seguintes; max continua 600 ms. analyse(--from 4 --to 33) retorna
+  **True**, sem SELF-CHECK FAILED, e imprime números por quadro, embora o CSV contradiga as janelas do log.
+  **Fecha quando:** conferir também as fronteiras/durações reais no CSV com erro limitado ao arredondamento acumulado
+  justificável, sem absorver um desvio de 250 ms como se fosse arredondamento de 1 ms. O contraexemplo deve falhar,
+  um par log/CSV compatível deve passar, e retirar a proteção deve derrubar o teste por asserção. As 13 partidas
+  relatadas devem continuar passando ou ter divergência explicada; não se exige outro jogo/rodada Windows.
+- **[D] Perf-D3 — “âncora certa” é mais forte que a evidência.** A origem é estimada pelas próprias linhas;
+  a mediana/tolerância de 0,25 s mede consistência temporal entre elas, não uma referência independente ao present.
+  A tolerância é explícita e não é sozinha [B]; não deve servir de tolerância ao snap dos timestamps do CSV.
+  Alternativa: chamar a checagem de consistência e declarar erro/precisão esperados; os textos “exatas” e “proves
+  the CSV belongs to the log” não são garantias de identidade. A compatibilidade dos números não substitui os metadados.
+- **Fora do diff:** não reabri Perf-D1/D2 do lote mecânico nem o método de escolher a janela de reports.
+
+**Rodou:** sonda sintética acima sobre analyse real, com assert de que o CSV errado foi aceito; leitura da emissão
+FrameStats/CSV e diff check. **Não rodou:** nenhuma repetição das 13 partidas e mutações relatadas no item 6 e
+validation-log; sem refazer o saldo ou as medidas publicadas, sem jogo/MSVC/GPU. O contraexemplo mostra uma falha
+na conferência, não prova que as novas medidas das partidas reais estejam erradas.
 
 ## 4. O que falta medir para localizar gargalos
 

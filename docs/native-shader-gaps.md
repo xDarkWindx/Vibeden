@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em desenho` (S15.34, porte dos estágios task/mesh do Fritchii); B5 `em desenho` (S15.33, `EXIT` em escopo aberto do Bananza no segundo modo) | S15.33, S15.34, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `bloqueado` no desenho por S15-B3/B4 (S15.36); B5 `aprovado` no desenho como extensão da mitigação (S15.35); fechamento ainda devido | S15.33 a S15.36, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5044,6 +5044,35 @@ uma partida com `barrier_noop_fallback=off` só se a imagem mudar. Cache de shad
 **Classe:** localizada (estende o gatilho de uma mitigação aprovada; muda o caminho de um programa de um jogo de
 referência). Uma revisão do desenho junto com o B4 e uma do diff.
 
+
+### S15.35 Parecer do desenho B5 sobre `8208a0d` (revisor, 2026-11-12)
+
+**Veredito: aprovado como extensão da mitigação declarada. [B] abertos: nenhum.** Peça S15.33; o fechamento do
+planejador e a revisão do diff continuam devidos. Não é aceite do código de uma cópia local nem da imagem do Bananza.
+
+**Verificado por leitura:** LowerToMaxwellPass recusa EXIT incondicional com barrier_tokens abertos. No modo NoOp,
+BSSY/BSYNC usam a pilha de pareamento própria; a pilha Maxwell fica vazia e essa recusa não ocorre. O tratamento de
+relocações/alvos pendentes, CALL e BRX já decide se a tradução continua depois do EXIT. Acrescentar só a terceira
+mensagem ao seletor mantém o retorno imediato dos programas aceitos em Tokens e a recusa em off. O teste real
+proposto e a adaptação do T3 distinguem essa extensão das outras recusas que continuam fora. Preservar a continuação
+após o EXIT e o descarte real do fragmento faz parte de conferir o diff, não apenas obter bool de sucesso.
+
+A justificativa é a amostra nova relatada do Bananza e a mesma aproximação do B2b, com política, log, contador e
+protocolo de cache existentes; a nova mensagem tem de entrar também nos comentários/notas do registro L4, além do
+texto de env-switches. A suposta impossibilidade de reconvergência errada não é assumida. O caso de um EXIT antes de
+BSYNC continua sujeito ao relaxamento declarado; nenhuma observação do corpus prova semântica coletiva em geral.
+
+- **[D] S15-D13 — custo/controle do A/B não depende de a imagem mudar.** Um fragmento antes recusado passa a executar;
+  o efeito pode ser só custo ou escrita/oclusão sem diferença visível. Alternativa: levar on/off com cache retirado
+  para a mesma rodada do Bananza e registrar imagem e custo comparáveis, em vez de condicionar o braço off à imagem.
+  É o mesmo limite de S15-D10; não há custo medido nesta revisão que faça disso um bloqueante.
+- **Fora do desenho:** nada crítico novo. A classificação localizada cabe ao delta do seletor sob a mitigação
+  existente; não autoriza incluir outras recusas nem alterar o modo Tokens.
+
+**Rodou:** só leitura do desenho e do lowering/chamadores, diff check. **Não rodou:** não repetidos driver/cópia local
+nem a inspeção do zip já relatados (Bananza passa com a extensão; Ocarina 56 aceitos/7 ISBERD e Kirby 2 aceitos iguais).
+Sem novo harness, mutação, IR, SPIR-V, jogo ou A/B. O teste real e o corpus serão conferidos no relato do codador.
+
 ### S15.34 B4, programas de task e mesh (`ISBERD`/`ISBEWR`): desenho de porte (planejador, 2026-11-12; rascunho para revisão; sobre `1036299`)
 
 **Problema (verificado).** Depois de B2b e B3, o que o zip do Ocarina ainda recusa são **7 programas, todos `native
@@ -5124,3 +5153,69 @@ não se aplica.
 vem do Fritchii sem explicação; aceitar como suposição da referência, dita no relato, ou exigir uma segunda fonte (o
 Eglantine também usa o `0xefc0`)? (b) A recusa nos backends GLSL e GLASM basta, ou eles precisam do estágio para compilar?
 (c) Contrato 4: o que o draw comum faz antes da decisão (queries, render condicional) vale para um draw de mesh?
+
+
+### S15.36 Parecer do desenho B4 sobre `8208a0d` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] abertos: S15-B3, S15-B4.** Peça S15.34, rodada única. A direção do porte nativo atende à
+prioridade de imagem e usa os consumidores existentes de tradução/cache/draw; M0 pode ordenar a execução, como o
+pedido autoriza. Os dois bloqueantes são contratos que precisam estar fechados antes do codador, não exigência de
+reescrever o porte nem de implementar fallback compute.
+
+**Referência conferida por leitura:** arquivos da tag Fritchii `fritchii-v5.8.4` citada (`4f5c531`), em particular
+shader_environment, shader_cache, vk_pipeline_cache, vk_graphics_pipeline, vk_rasterizer, vulkan_device,
+emit_spirv_mesh, emit_spirv e structured_control_flow. Não compilei nem executei o fork. O que ele faz é referência,
+não prova de correção do nosso caminho.
+
+- **[B] S15-B3 — falta o contrato de convergência do epílogo coletivo.** Na referência,
+  `emit_spirv_mesh.cpp`, MeshEpilogue começa com OpControlBarrier de workgroup e publica os outputs; TaskEpilogue
+  também precisa da conclusão coletiva. O próprio comentário aponta para `structured_control_flow.cpp`.
+  Nesse arquivo, GotoPass recebe converge_exits para Task/Mesh; BuildTree faz **todos os EXIT saltarem para um único
+  Return/epílogo**. O nosso BuildASL/GotoPass não tem essa opção e emite Return nos exits como antes. S15.34 lista
+  lowering/frontend do acesso e backend, mas deixa fora esse mecanismo do estruturador e não fixa como as lanes
+  que saem cedo alcançarão a barreira. Portar apenas a emissão prevista pode deixar invocações fora do epílogo
+  coletivo; bool de lowering e módulo válido não provam essa propriedade de execução.
+  **Fecha quando:** incluir a convergência de saídas Task/Mesh ou mecanismo equivalente no escopo/ordem, com condição
+  restrita aos estágios novos e sem alterar os outros. Definir o epílogo coletivo também para task sem mesh emitido,
+  e caso com saídas por ramos distintos que comprove um único ponto coletivo alcançado, mais mutação que reponha
+  os returns separados. Não se exige executor geral novo: CFG/ASL e emissão do epílogo podem proteger o mecanismo;
+  spirv-val e a rodada real continuam complementares.
+- **[B] S15-B4 — estado no hash não fecha a atualização nem a identidade do snapshot.** `ShaderCache::RefreshStages`
+  no nosso código retorna sem recalcular quando Dirty::Shaders está limpo; o hash da referência é calculado só
+  depois dessa guarda. O cabeçalho novo é memória do jogo fora do código do shader. S15.34 exige incluir bytes no
+  hash e ler estado ao construir o ambiente, mas não diz o que invalida a chave se MeshControl/A/B/Init, o endereço
+  ou os bytes do cabeçalho mudarem com os mesmos programas, nem como hash e ambiente usam **a mesma versão**.
+  `QueueGraphicsTranslation` faz Detach e entrega ambientes aos workers; uma leitura posterior do 3D ou da memória
+  para remontar esse estado quebraria a posse declarada. Testar só hashes iguais nos caminhos sem mesh não cobre isso.
+  **Fecha quando:** definir gatilhos de atualização dos novos registradores e da memória do cabeçalho, ponto/dono
+  da cópia, identidade da chave e transporte desse mesmo estado em ambiente destacado/cache em disco. Se o custo
+  for recalcular em todo draw de mesh, declarar/medir esse custo; não imponho um mecanismo específico. Testes devem
+  trocar só registrador/cabeçalho mantendo código/endereço de shader e observar chave/estado novo, e manter o snapshot
+  antigo estável depois de a origem mudar. É uma lacuna de contrato de memória/identidade, não escolha local de helper.
+- **[D] S15-D14 — validação do backend não pode se resumir à ausência de emissão.** O desenho permite não alcançar
+  SPIR-V e só declarar isso no relato. Alternativa: preparar ligação mínima do backend para emitir e validar pelo
+  menos task e mesh e o epílogo de S15-B3, com os limites do ambiente sintético ditos. O comparador de lowering dos sete
+  programas não prova payload/atributos/contagem de primitiva nem módulo válido.
+- **[D] S15-D15 — capacidade envolve mais que os dois bits.** Conferir limites de grupos (task presente ou mesh
+  sozinho), workgroup, payload, saídas e recursos usados pelos programas; definir recusa explícita para forma que
+  exceda o dispositivo, preservando comandos exatos. Não truncar contagem para caber. A referência também desliga
+  mesh nativo por padrão em drivers AMD, com comentário de resets/hangs; a tabela de S15.34 não registra essa
+  ressalva. Alternativa: delimitar o suporte testado e decidir seleção/falha do caminho por capacidades/driver, com
+  rastro. A informação do fork é risco relatado, não medição nossa em AMD; não infiro que a RTX do usuário falhe.
+
+**Respostas às perguntas:** (a) pode aceitar o cabeçalho como hipótese da referência, com tamanho/formato/consumidores
+explicitados e evidência que a derrubaria; segunda fonte não é requisito automático. A coerência da cópia é S15-B4.
+(b) GLSL/GLASM precisam reconhecer o enum e recusar antes de cair num default/estágio antigo; não precisam emitir
+mesh. Testar essa recusa e compilar os switches tocados. (c) alvos, binding de recursos, render condicional e oclusão
+são trabalhos de um draw gráfico; devem continuar no caminho existente quando compatíveis. `PrepareDraw` hoje chama
+PrepareCounter, Configure, UpdateDynamicStates, NotifySegment, HandleTransformFeedback e CounterEnable antes do draw.
+Não transportar cegamente vértices/índices/instâncias/transform feedback: HandleTransformFeedback usa os slots de
+tesselação e ativa StreamingByteCount, e esses slots ganham outro sentido no mesh. Listar os passos comuns/pulados e
+recusar combinação sem suporte; essa é a decisão pedida no contrato 4, não um porte literal do PrepareDraw do fork.
+O grupo do draw na referência vem de MakeDrawParams(..., is_indexed).num_vertices, portanto pode vir do count de
+índices: não confundir “não ligar buffers de vértice/índice” com ignorar o count que seleciona os grupos.
+
+**Rodou:** leitura comparada dos caminhos reais e da referência, contratos de memória/sincronização de
+architecture-plan 2.2 e diff check. **Não rodou:** nenhum código B4 (só desenho), harness, mutação, SPIR-V, GPU,
+MSVC, jogo ou A/B; não repetidos os números do levantamento. Fora do escopo investiguei o estruturador para seguir
+a barreira do epílogo: a dependência faltante está em S15-B3, não é auditoria geral dos shaders.
