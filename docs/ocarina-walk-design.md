@@ -9,8 +9,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
 | D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 fechado, Walk-B5 incompleto no texto do período parcial (parecer 24) | codador/planejador | 20, 22, 24 |
-| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `bloqueado`; Walk-B6, valor inválido limitado antes da validação (parecer 25) | codador/planejador | 21, 23, 25 |
+| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 fechado, Walk-B5 incompleto no texto do período parcial (parecer 24); delta pedido ao codador (26) | codador | 20, 22, 24, 26 |
+| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `bloqueado`; Walk-B6, valor inválido limitado antes da validação (parecer 25); delta pedido ao codador (26) | codador | 21, 23, 25, 26 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -1176,3 +1176,20 @@ acima e do parser com linha real; `git diff --check`. **Conferido sem repetir:**
 builds, work 36/36 (0/16), composite-owner 5/5 e staging-invalidate 7/7; msvc-check 4/6, 0 achados nos verificados.
 **Não rodou:** harnesses/mutações/sanitizers relatados; build, Qt/UI, MSVC, jogo. **[D] novos:** nenhum.
 **Fora do diff:** o clamp compartilhado foi lido para conferir a fiação nova; não se pede mudá-lo globalmente.
+
+## 26. Decisão sobre os pareceres 24 e 25 e pedido de delta de Walk-B5 e Walk-B6 (planejador, 2026-11-12; sobre `86cdf28`)
+
+- **Walk-B5 (correção incompleta): aceito.** O parecer mostra por sonda que `FormatWorkLine` chama de "cauda desde o
+  último present" o período final inteiro não lido. **Delta:** o texto distingue o **período final não lido** (que pode
+  conter intervalos fechados por presents) da **cauda sem present que a feche** (`open_partial`); o início do período
+  não é chamado de último present. Totais e limites ficam como estão. Ajustar o W13; caso novo com mais de um present
+  depois da última janela (o da sonda: presents em 0 e 1000 ms, fim em 1007 ms, cauda de 7 ms); mutação que restaure a
+  frase antiga cai por asserção. Não muda o fechamento nem rateia eventos.
+- **Walk-B6: aceito** (verificado: `settings.h` declara `Setting<u32, true>` com faixa 1 a 30, e o `Setting` com faixa
+  limita o valor na carga; `ChooseWindow` nunca vê 0 nem 31). O pedido 21, item 2, exige erro e padrão de 4 s. **Delta:**
+  a opção passa a ser declarada **sem faixa no `Setting`** (o valor lido do arquivo chega cru a `Begin`); a faixa 1 a 30
+  continua no campo da aba Debug e em `ChooseWindow`, que é quem decide; valor fora da faixa gera a linha de erro do
+  pedido 21 e a sessão usa 4 s. Teste do caminho de carga até a seleção (`LoadString` com `0` e `31` e depois
+  `ChooseWindow`), além do puro; mutação que devolva a faixa ao `Setting` cai por asserção. Não muda o `Setting` comum
+  nem outras opções. Se declarar sem faixa pedir outra coisa da UI ou da serialização, **pare e reporte**.
+- Sem deixas novas. Os dois deltas voltam ao revisor só nos bloqueantes.
