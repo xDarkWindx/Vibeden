@@ -39,7 +39,12 @@ const std::string native_time_text =
 const std::string barrier_noop_text =
     "experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "
     "reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process)";
-const std::string barrier_noop_default = ", barrier_noop_fallback=on (origin: default; " + barrier_noop_text;
+// The seventh (docs/native-shader-gaps.md S15.21) at its default ends every effective line.
+const std::string float_arm_text =
+    "experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's "
+    "bits would name; move the shader disk cache away when changing the mode; boundary: process)";
+const std::string float_arm_default = ", texture_handle_float_arm=accept (origin: default; " + float_arm_text;
+const std::string barrier_noop_default = ", barrier_noop_fallback=on (origin: default; " + barrier_noop_text + float_arm_default;
 // The fifth (docs/native-shader-gaps.md S13.47) at its default ends every effective line after the fourth.
 const std::string depth_on_color_default =
     ", buffer_table_depth_on_color=null (origin: default; compat; boundary: process)" + barrier_noop_default;
@@ -565,14 +570,16 @@ TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in 
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=off (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      float_arm_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "barrier_noop_fallback=on"}});
         CHECK(s.barrier_noop_fallback);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=on (origin: EDEN_POLICY; " + barrier_noop_text));
+        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=on (origin: EDEN_POLICY; " + barrier_noop_text +
+                                      float_arm_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,barrier_noop_fallback=off"}});
@@ -590,6 +597,49 @@ TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in 
     CHECK(P::kEntries[5].name == "barrier_noop_fallback");
     CHECK(P::kEntries[5].alias.empty());
     CHECK(P::kEntries[5].parse_alias == nullptr);
+}
+
+TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().texture_handle_float_arm_accept);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=refuse"}});
+        CHECK_FALSE(s.texture_handle_float_arm_accept);
+        CHECK(s.resolution.problems.empty());
+        // The other six keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=refuse (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=accept"}});
+        CHECK(s.texture_handle_float_arm_accept);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=accept (origin: EDEN_POLICY; " + float_arm_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "barrier_noop_fallback=off,texture_handle_float_arm=refuse"}});
+        CHECK_FALSE(s.texture_handle_float_arm_accept);
+        CHECK_FALSE(s.barrier_noop_fallback);
+    }
+    for (const char* raw : {"texture_handle_float_arm=on", "texture_handle_float_arm=", "texture_handle_float_arm=Refuse",
+                            "texture_handle_float_arm=refuse,texture_handle_float_arm=accept"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.texture_handle_float_arm_accept);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[6].name == "texture_handle_float_arm");
+    CHECK(P::kEntries[6].alias.empty());
+    CHECK(P::kEntries[6].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

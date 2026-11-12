@@ -66,6 +66,12 @@ MUTATIONS = [
     ("barrier-noop-projection-reads-depth", REGISTRY, r'resolution\.selected\[5\]\.mode == 0;', 'resolution.selected[4].mode == 0;'),
     ("barrier-noop-on-classified-compat", REGISTRY, r'\{"on", "experimental",\s*"mitigation: programs', '{"on", "compat",\n     "mitigation: programs'),
     ("barrier-noop-mitigation-note-missing", REGISTRY, r'"mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "\s*"reconvergence there is not proven; move the shader disk cache away when changing the mode"', '""'),
+    # texture_handle_float_arm (docs/native-shader-gaps.md S15.21).
+    ("float-arm-default-refuse", REGISTRY, r'kTextureHandleFloatArmModes, 0,', 'kTextureHandleFloatArmModes, 1,'),
+    ("float-arm-projection-reversed", REGISTRY, r'resolution\.selected\[6\]\.mode == 0;', 'resolution.selected[6].mode != 0;'),
+    ("float-arm-projection-reads-barrier", REGISTRY, r'resolution\.selected\[6\]\.mode == 0;', 'resolution.selected[5].mode == 0;'),
+    ("float-arm-accept-classified-compat", REGISTRY, r'\{"accept", "experimental",', '{"accept", "compat",'),
+    ("float-arm-mitigation-note-missing", REGISTRY, r'"mitigation: if the unproven arm runs, the use samples the other arms\' handle instead of what the arm\'s bits would "\s*"name; move the shader disk cache away when changing the mode"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

@@ -76,7 +76,18 @@ inline constexpr std::array<Machine::Mode, 2> kBarrierNoopFallbackModes{{
      "reconvergence there is not proven; move the shader disk cache away when changing the mode"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 6> kEntries{{
+// docs/native-shader-gaps.md S15.21 and S15.25 (B3): a buffer-backed texture handle reached through a Phi whose one
+// non-handle arm cannot be proven unreachable from the use, when that arm is the result of FPAdd32, FPMul32, FPFma32 or a
+// depth-compare sample. "accept" (the new default, a declared mitigation) resolves the use to the handle of the other
+// arms; "refuse" keeps the refusal of before. The shader disk cache does not tell the modes apart: move it away when
+// changing the mode. No alias.
+inline constexpr std::array<Machine::Mode, 2> kTextureHandleFloatArmModes{{
+    {"accept", "experimental",
+     "mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would "
+     "name; move the shader disk cache away when changing the mode"},
+    {"refuse", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 7> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -97,6 +108,7 @@ inline constexpr std::array<Machine::Entry, 6> kEntries{{
     {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_on_color", kBufferTableDepthOnColorModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"barrier_noop_fallback", kBarrierNoopFallbackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"texture_handle_float_arm", kTextureHandleFloatArmModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -107,6 +119,7 @@ struct Snapshot {
     bool native_gpu_nanoseconds;
     bool buffer_table_depth_on_color_bind;
     bool barrier_noop_fallback;
+    bool texture_handle_float_arm_accept;
 };
 
 template <class Reader>
@@ -138,8 +151,9 @@ Snapshot Resolve(Reader&& reader) {
     const bool native_nanoseconds = resolution.selected[3].mode == 0;
     const bool depth_on_color_bind = resolution.selected[4].mode == 1;
     const bool barrier_noop = resolution.selected[5].mode == 0;
+    const bool float_arm_accept = resolution.selected[6].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop};
+            barrier_noop, float_arm_accept};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
