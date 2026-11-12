@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aberto` | S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em desenho` (S15.34, porte dos estágios task/mesh do Fritchii); B5 `em desenho` (S15.33, `EXIT` em escopo aberto do Bananza no segundo modo) | S15.33, S15.34, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5003,3 +5003,124 @@ na nuvem de uma sessão com cache antigo.
   do `[native-shader]` de novo. **S15-D12: incorporada** (a linha de `EDEN_NATIVE_FRONTEND` em `env-switches.md` agora
   diz para tirar o cache antes de usar o frontend direto).
 
+
+### S15.33 B5, `EXIT` dentro de escopo aberto (Bananza) no segundo modo do B2b: desenho curto (planejador, 2026-11-12; rascunho para revisão; sobre `1036299`)
+
+**Problema (verificado).** O Bananza teve 22 recusas `native unclosed reconvergence scope` na partida `064330` de
+`d89f3c5` (`docs/logs/2026-11-12-s13d-shaders-d89f3c5`), **todas do mesmo programa**, `0x29173bc200`, que está no zip
+(`2026-11-11-jogos`, `040074a01bf12000_native_29173bc200_rejected_at_180.bin`). A forma é: `BSSY` (`0x945`) em `0x100`,
+desvios condicionais, descarte de fragmento (`0x95b`) em `0x170`, `EXIT` incondicional em `0x180`, `BSYNC` (`0x941`) em
+`0x190`. Quem recusa é `case 0x94d` de `LowerToMaxwellPass`: `if (!barrier_tokens.empty()) return fail(index, "native
+unclosed reconvergence scope")`. É uma recusa do modelo de tokens, a mesma família das duas que já abrem o segundo modo
+(S15.22).
+
+**Por que entra agora.** S15.18, pergunta 2, deixou essa recusa fora do segundo modo **por falta de amostra**, com a regra
+de entrar quando houvesse dump do Bananza e com os programas dele no comparador. A amostra existe e é a única recusa que o
+Bananza tem no zip.
+
+**Mecanismo.** Em `LowerToMaxwell`, a condição que abre o segundo modo passa a aceitar também `"native unclosed
+reconvergence scope"`. Nada mais muda: o segundo modo já trata o `EXIT` dentro do escopo como saída por thread (tabela de
+S15.16, `case 0x94d`), e o fim do programa continua decidido pelos desvios pendentes, pelos alvos de `CALL` e pelo `BRX`.
+**Medido nesta sessão** (cópia local de `lower_to_maxwell.h` com só essa mudança, `drv.cpp` com `barrier_noop_fallback =
+true`, todas as chegadas do zip): o programa do Bananza passa a `OK`; os 56 aceitos do Ocarina e os 2 do Kirby continuam
+aceitos; os 7 `ISBERD` do Ocarina continuam recusados.
+
+**O que não muda.** Programa que o primeiro modo aceita (nunca entra no segundo); as outras recusas de token ("native
+reconvergence token", "native nested reconvergence token", "native barrier cancellation bounds", sincronização de warp)
+continuam fora até ter amostra; a política (`barrier_noop_fallback`, padrão `on`) e o `off` que volta à recusa. **É a mesma
+mitigação declarada** (reconvergência não provada); `env-switches.md` cita a terceira mensagem no mesmo commit.
+
+**Testes.** (1) Caso com as palavras reais do programa do Bananza até o `BSYNC` e o `EXIT` final: `LowerToMaxwellPass` no
+primeiro modo recusa com a mensagem; `LowerToMaxwell` com a política aceita, `barrier_noop_mode == true`,
+`token_refusal` igual à mensagem; sem a política, recusa. (2) O T3 de S15.16 hoje afirma que essa mensagem **não** entra no
+segundo modo: passa a afirmar o contrário para ela, e continua afirmando para as outras. (3) Mutações: tirar a mensagem da
+condição (derruba 1); abrir o segundo modo para qualquer recusa (derruba o T3 nas outras mensagens). (4) Comparador
+sobre o zip (`drv.cpp` com a política): o resultado acima.
+
+**Medidas no Windows.** Bananza até a caverna, `base`: as 22 recusas somem e aparece a linha `lowered in the barrier
+no-op mode` para `0x29173bc200`; imagem igual ou melhor (o chão preto conhecido continua sendo critério de "não piorar");
+uma partida com `barrier_noop_fallback=off` só se a imagem mudar. Cache de shaders do Bananza fora do lugar.
+
+**Classe:** localizada (estende o gatilho de uma mitigação aprovada; muda o caminho de um programa de um jogo de
+referência). Uma revisão do desenho junto com o B4 e uma do diff.
+
+### S15.34 B4, programas de task e mesh (`ISBERD`/`ISBEWR`): desenho de porte (planejador, 2026-11-12; rascunho para revisão; sobre `1036299`)
+
+**Problema (verificado).** Depois de B2b e B3, o que o zip do Ocarina ainda recusa são **7 programas, todos `native
+geometry ISBERD mode`** (tradutor do `dev` com a política do B2b ligada, nesta sessão). Na partida, isso dá dezenas de
+milhares de recusas de pipeline gráfico (18.432 na partida de S13.49). **Esses programas são de mesh shading, não de
+geometria:** o Switch 2 tem estágios task e mesh. O jogo liga o `MeshControl` (registrador `0x1150` em diante) e põe o
+programa de task na posição do vértice e o de mesh na da tesselação (sem task, o de mesh fica na do vértice). Aqui não
+existe nada disso: nem o registrador, nem os estágios (`grep` sem resultado em `src`). O programa é traduzido no estágio da posição em
+que está (vértice ou tesselação) e o `ISBERD` cai em `case 0x923` de `LowerToMaxwellPass`, que só baixa a forma de
+geometria (`!geometry || insn.Bits(75, 5) || insn.Bits(40, 24)` recusa).
+
+**O que esses draws desenham: não se sabe.** É a primeira medida (abaixo, M0). O S15 pedia isso antes do desenho; o
+usuário pediu para desenhar já. O desenho segue, e M0 decide a ordem de implementação contra o resto, não o desenho.
+
+**Referência (lida nesta sessão, `Frizti/Fritchii` tag `fritchii-v5.8.4`, `4f5c531`; grau: leitura do código, sem
+execução).**
+
+| Peça | Onde no Fritchii | O que faz |
+| --- | --- | --- |
+| Registradores | `engines/maxwell_3d.h`: `MeshShaderA` `0x1150`, `MeshShaderB` `0x1154`, `MeshInitShader` `0x1158`, `IsMeshEnabled()` (bit 0 do `MeshControl`) | estado do mesh no 3D |
+| Escolha do estágio | `shader_environment.cpp`, `mesh_slot`: com `IsMeshEnabled()` e programa nativo, a posição `VertexB` vira `Task` se a de tesselação estiver ligada, senão `Mesh`; a de tesselação vira `Mesh`. Com a posição de geometria ligada, lê um cabeçalho de primitiva do endereço guardado nela (`reserved[0..1]`) | estágio e os três registradores no ambiente |
+| Chave do cache | `shader_cache.cpp`, `MeshStateHash`: os três registradores e o cabeçalho entram no hash dos programas de task e mesh | programa igual com estado de mesh diferente não colide |
+| Lowering | `lower_to_maxwell.h`, `case 0x923`/`0x927` fora de geometria e tesselação: vira a pseudo-instrução `0xefc0` (livre no Maxwell), com destino ou dado, `Ra`, offset, `.32`, `.ATTR`, `.SKEW`, `.O`, escrita; recusa região que não seja 0 ou 3, leitura fora da região 3 e escrita sem `.O` | `ISBERD` (leitura) e `ISBEWR` (escrita) do buffer de estágio |
+| Frontend Maxwell | `translate/impl/internal_stage_buffer_entry_read.cpp`: o `0xefc0` lido como acesso ao payload da task ou à saída do mesh, só nos estágios `Task`/`Mesh` | IR do acesso |
+| Backend SPIR-V | `emit_spirv_mesh.cpp` (732 linhas), `emit_spirv_context.cpp`, `emit_spirv.cpp`, `emit_spirv_special.cpp` | `TaskEXT`/`MeshEXT`, payload, saídas por vértice e por primitiva, topologia |
+| Pipeline | `vk_pipeline_cache.cpp`, `vk_graphics_pipeline.h` (`IsMeshPipeline`) | pipeline gráfico com estágios task/mesh, sem entrada de vértices |
+| Draw | `vk_rasterizer.cpp`: o vertex count do draw é o número de grupos de task; `DrawMeshTasksEXT(groups, 1, 1)`; draw indireto de mesh é recusado com motivo | despacho |
+| Dispositivo | `vulkan_device.h`: `VK_EXT_mesh_shader`, `taskShader` e `meshShader` | a 5060 Ti tem |
+
+**Escopo deste porte (porte próprio, `AGENTS.md` 4: toca o caminho de draw, o cache de pipelines e o tradutor, que todos os
+jogos usam).**
+
+- **Entra:** as linhas da tabela acima, no caminho com `VK_EXT_mesh_shader`.
+- **Fica fora, com o motivo:** a emulação por compute para placas sem a extensão (`mesh_fallback_limits.h`, arenas, sonda e
+  levantamento; a placa do usuário tem a extensão; a recusa nessas placas é por motivo e com contador); o draw indireto de
+  mesh (o Fritchii também recusa; recusa com motivo e contador aqui); `nx2_recipe` e `shader_warm` (arquivos de cache
+  próprios do fork); `EDEN_NX2_NO_MESH` e `EDEN_NX2_NO_MESH_FILE` (diagnóstico do fork; se um desligamento for preciso
+  para o A/B, entra como política L4 `mesh_draws=on/off`, não como `getenv`).
+- **Contratos que o desenho fixa** (o codador para e reporta se a leitura contradisser um deles):
+  1. **Só o programa nativo com `MeshControl` ligado muda de caminho.** Programa Maxwell, ou nativo com o bit desligado,
+     tem o mesmo estágio, o mesmo hash e o mesmo pipeline de hoje (teste de hash igual para os dois casos).
+  2. **A chave do pipeline e o hash dos programas incluem o estado de mesh** (os três registradores e o cabeçalho de
+     primitiva quando lido). O formato do cache em disco muda de versão: o cache antigo é descartado com linha de log, não
+     lido errado.
+  3. **Sem a extensão, ou num draw indireto de mesh, o draw é recusado com motivo e contador** (como os draws sem
+     pipeline hoje), nunca desenhado como vértice.
+  4. **O draw de mesh não passa pelo caminho de vértices** (índices, buffers de vértice, instâncias): o rasterizador decide
+     no começo do draw, pelo pipeline, e o resto do draw comum não vê o mesh. O que o draw comum faz antes da decisão
+     (render targets, queries, binding de recursos) continua igual; o codador lista no relato o que pulou e por quê.
+  5. **Thread:** tradução e criação de pipeline seguem as threads de hoje (a fila de tradução e os workers do cache); o
+     estado de mesh é lido do 3D no mesmo ponto em que o ambiente lê o resto dos registradores. Nada de leitura do 3D
+     fora desse ponto.
+- **Ordem de commits** (cada um compila e tem um efeito): (1) registradores e `IsMeshEnabled`; (2) estágios `Task`/`Mesh`
+  no `Shader::Stage` e nos `switch` que precisam deles, recusando em todo backend que não o SPIR-V; (3) lowering para o
+  `0xefc0` e o frontend; (4) backend SPIR-V; (5) ambiente, hash e chave do cache; (6) pipeline e draw; (7) linha de log
+  `[Mesh]` por partida: pipelines de mesh criados, draws de mesh por segundo, recusas por motivo.
+
+**Testes.** Lowering: as palavras reais dos 7 programas do zip (`ISBERD` `ff0?7923 00000000 00007800`) viram o
+`0xefc0` com os campos esperados, e cada forma recusada pelo Fritchii (região 1 e 2, leitura fora da região 3, escrita sem
+`.O`) recusa aqui com a mensagem; o caso de geometria e o de tesselação de hoje continuam iguais. Frontend: `ir_suite.sh`
+com o `0xefc0` num programa de mesh e num de task, contra o IR esperado. Backend: `spirv-val` do módulo de um programa de
+mesh e de um de task do zip, se o `ir_suite` alcançar a emissão (senão, dito no relato). Hash: contrato 1. Mutações: uma por
+contrato testável (estado de mesh fora do hash; estágio trocado; campo do `0xefc0` errado). Comparador: `drv.cpp` sobre o
+zip com o estágio de mesh: os 7 passam; nenhum aceito muda.
+
+**Medidas no Windows.**
+- **M0 (antes da implementação, barata, na próxima rodada):** Fritchii na cabana e no campo do Ocarina, uma partida normal
+  e uma com `EDEN_NX2_NO_MESH=1`, com uma captura de cada. A diferença é o que esses draws desenham. Se não aparecer nada
+  visível, o B4 fica atrás da velocidade (`AGENTS.md` 1, item 3).
+- **Depois:** Ocarina cabana e campo, `base`: as recusas de `ISBERD` somem; linha `[Mesh]` com pipelines e draws; imagem
+  contra a captura do Fritchii; FPS contra a partida anterior (desenhar mais custa: dentro do orçamento, ou mitigação).
+  FE, Bananza e Pokopia: linha `[Mesh]` com zero pipelines (o caminho não muda para eles) e nada pior.
+
+**Aproveitar a obra (`AGENTS.md` 4):** nada de `perf-ledger.md` 6 ou 7 é desta área (draw de mesh e estágios novos);
+não se aplica.
+
+**Perguntas para a revisão.** (a) O cabeçalho de primitiva lido do endereço da posição de geometria (`reserved[0..1]`)
+vem do Fritchii sem explicação; aceitar como suposição da referência, dita no relato, ou exigir uma segunda fonte (o
+Eglantine também usa o `0xefc0`)? (b) A recusa nos backends GLSL e GLASM basta, ou eles precisam do estágio para compilar?
+(c) Contrato 4: o que o draw comum faz antes da decisão (queries, render condicional) vale para um draw de mesh?
