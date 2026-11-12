@@ -4649,6 +4649,66 @@ TEST_CASE("Warp executor swizzled add follows the backend table for every code",
     }
 }
 
+// S15.7 T1: FSWZADD 0xeb, lane by lane over 32 lanes. By the NAK semantics (S15.4), lanes with id & 3 in {0, 3} receive
+// exactly b and lanes in {1, 2} receive b - a. The expected values come from that semantics, not from the executor.
+// The destination is R12, or R16 (the a source itself). The guard is checked word by word in T2 (red-type): the warp
+// executor runs one block and does not model a predicated instruction.
+TEST_CASE("Native swizzled add with move lanes gives b and b minus a by lane", "[native-shader]") {
+    const u32 word0 = GENERATE(0x100c7822U, 0x10107822U); // @PT R12; @PT R16 = a
+    const std::array<Native, 2> input{{{{word0, 0xebU, 5, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const u32 dest = (word0 >> 16) & 0xff;
+    std::array<std::array<u32, IR::NUM_REGS>, 32> registers{};
+    std::array<std::array<bool, 7>, 32> predicates{};
+    for (u32 lane = 0; lane < 32; ++lane) {
+        registers[lane][16] = std::bit_cast<u32>(1.5f + static_cast<float>(lane) * 3.0f);   // a
+        registers[lane][5] = std::bit_cast<u32>(-200.0f + static_cast<float>(lane) * 11.0f); // b
+        if (dest != 16) registers[lane][dest] = 0x12345678U;
+    }
+    const auto before = registers;
+    ExecuteNativeWarp(block, 0xffffffffU, registers, predicates);
+    for (u32 lane = 0; lane < 32; ++lane) {
+        INFO("lane " << lane);
+        const float a = std::bit_cast<float>(before[lane][16]), b = std::bit_cast<float>(before[lane][5]);
+        const bool move = (lane & 3) == 0 || (lane & 3) == 3;
+        REQUIRE(std::bit_cast<float>(registers[lane][dest]) == (move ? b : b - a));
+    }
+}
+
+// S15.7 T1b: the edges where the lowering of 0xeb (the negation of 0xd7) is not the hardware. This is the declared
+// mitigation of S15.7 (S15-D1): the hardware gives +0, +0 and b; the lowering gives -0, -0 and NaN.
+TEST_CASE("Native swizzled add with move lanes differs from hardware only at the documented edges", "[native-shader]") {
+    const std::array<Native, 2> input{{{{0x100c7822U, 0xebU, 5, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    const auto run = [&](float a, float b) {
+        std::array<std::array<u32, IR::NUM_REGS>, 32> registers{};
+        std::array<std::array<bool, 7>, 32> predicates{};
+        for (u32 lane = 0; lane < 32; ++lane) {
+            registers[lane][16] = std::bit_cast<u32>(a);
+            registers[lane][5] = std::bit_cast<u32>(b);
+        }
+        ExecuteNativeWarp(block, 0xffffffffU, registers, predicates);
+        return registers;
+    };
+    // a == b in lanes 1 and 2: the hardware's b - a is +0; the lowering gives -(a - b) = -0.
+    const auto equal = run(2.5f, 2.5f);
+    REQUIRE(equal[1][12] == 0x80000000U);
+    REQUIRE(equal[2][12] == 0x80000000U);
+    // b == +0 in lanes 0 and 3: the hardware moves +0; the lowering gives -(0 * a - b) = -0.
+    const auto zero = run(4.0f, 0.0f);
+    REQUIRE(zero[0][12] == 0x80000000U);
+    REQUIRE(zero[3][12] == 0x80000000U);
+    // a infinite in lanes 0 and 3: the hardware moves b; the lowering gives -(inf * 0 - b), a NaN.
+    const auto infinite = run(std::numeric_limits<float>::infinity(), 7.0f);
+    REQUIRE(std::isnan(std::bit_cast<float>(infinite[0][12])));
+    REQUIRE(std::isnan(std::bit_cast<float>(infinite[3][12])));
+    REQUIRE(std::bit_cast<float>(infinite[1][12]) == -std::numeric_limits<float>::infinity()); // b - a, as the hardware
+}
+
 TEST_CASE("Native quad butterfly and swizzled add retain horizontal and vertical differences", "[native-shader]") {
     const bool vertical = GENERATE(false, true);
     const std::array<Native, 3> input{{
@@ -12425,6 +12485,56 @@ TEST_CASE("Native global reduction still rejects types and combinations Maxwell 
     REQUIRE(rejected(kRegister, 0x0010e700U | (8U << 23))); // EXCH (bit 90 is part of the uniform-form flags)
     REQUIRE(rejected(kRegister, 0x0010f700)); // bit 76 (next to the type) is not accepted
 }
+// S15.7 T2: FSWZADD 0xeb is lowered as the 0x50f8 FSWZADD with the Maxwell byte 0xd7 and, on the same predicate, the
+// sign flip of the destination in place (LOP32I.XOR 0x80000000); it is counted as a declared mitigation. 0x66 and 0x5a emit
+// what they did and count nothing; any other byte is refused with the same message.
+TEST_CASE("Native swizzled add with move lanes lowers to a negated table entry under the same guard", "[native-shader][red-type]") {
+    const auto lower = [](u32 word0, u32 swizzle) {
+        const std::array<Native, 2> input{{Native{{word0, swizzle, 5, 0}}, VertexTransform.back()}};
+        return Shader::Ampere::LowerToMaxwell(input);
+    };
+    for (const u32 word0 : {0x100c7822U, 0x100c0822U, 0x10100822U}) { // @PT R12; @P0 R12; @P0 R16 = the a source
+        const auto lowered = lower(word0, 0xeb);
+        REQUIRE(lowered);
+        REQUIRE(lowered.relaxed_swizzled_moves == 1);
+        const u32 dest = (word0 >> 16) & 0xff, a = word0 >> 24, guard = (word0 >> 12) & 0xf;
+        bool found = false;
+        for (size_t i = 0; i + 1 < lowered.instructions.size(); ++i) {
+            const u64 add = lowered.instructions[i], flip = lowered.instructions[i + 1];
+            if ((add >> 48) != (0x50f8000000000000ULL >> 48)) continue;
+            found = true;
+            REQUIRE((add & 0xff) == dest);
+            REQUIRE(((add >> 8) & 0xff) == a);
+            REQUIRE(((add >> 20) & 0xff) == 5);
+            REQUIRE(((add >> 28) & 0xff) == 0xd7);
+            REQUIRE(((add >> 16) & 0xf) == guard);
+            REQUIRE(flip == (0x0400000000000000ULL | (u64{guard} << 16) | dest | (u64{dest} << 8) |
+                             (u64{0x80000000} << 20) | (u64{2} << 53)));
+        }
+        REQUIRE(found);
+    }
+    for (const auto& [swizzle, maxwell] : {std::pair<u32, u32>{0x66, 0x99}, std::pair<u32, u32>{0x5a, 0xa5}}) {
+        const auto lowered = lower(0x100c7822U, swizzle);
+        REQUIRE(lowered);
+        REQUIRE(lowered.relaxed_swizzled_moves == 0);
+        size_t adds = 0, flips = 0;
+        for (const u64 word : lowered.instructions) {
+            if ((word >> 48) == (0x50f8000000000000ULL >> 48)) {
+                ++adds;
+                REQUIRE(((word >> 28) & 0xff) == maxwell);
+            }
+            flips += (word >> 58) == (0x0400000000000000ULL >> 58) && ((word >> 20) & 0xffffffffULL) == 0x80000000ULL;
+        }
+        REQUIRE(adds == 1);
+        REQUIRE(flips == 0);
+    }
+    for (const u32 swizzle : {0x00U, 0x14U, 0xd7U}) {
+        const auto refused = lower(0x100c7822U, swizzle);
+        REQUIRE_FALSE(refused);
+        REQUIRE(refused.error == "native swizzled add mode");
+    }
+}
+
 // END pure-lowering
 
 // [merge-red-ops]: bits 87-89 pick the reduction operation. The unsigned minimum (0x0090e100) used to be a rejection in

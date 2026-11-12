@@ -31,6 +31,16 @@ FAMILIES = {
    'a2-one-component': ("    case 0x322:\n        operand(32, input.Bits(74, 2) + 1);", "    case 0x322:\n        operand(32, 1);"),
    'a2-quartet-crossing-accepted': ("        if (count > 1 && reg + count > reserved && reg / 4 != (reg + count - 1) / 4) {", "        if (count > 1 && reg + count > reserved && reg / 4 != (reg + count - 1) / 4 && input.Bits(0, 12) != 0x322) {"),
  }}),
+ # B1 (S15.7): FSWZADD 0xeb as the negation of 0xd7, guarded and counted.
+ 'b1-swizzled-add-moves': ('Native swizzled add*', {L: {
+   'b1-no-negation': ("                emit(0x0400000000000000ULL | predicate | dest | (u64{dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));\n                ++result.relaxed_swizzled_moves;", "                ++result.relaxed_swizzled_moves;"),
+   'b1-complement-byte': ("swizzle == 0x5a ? 0xa5U : 0xd7U;", "swizzle == 0x5a ? 0xa5U : 0x14U;"),
+   'b1-raw-byte-negated': ("swizzle == 0x5a ? 0xa5U : 0xd7U;", "swizzle == 0x5a ? 0xa5U : 0xebU;"),
+   'b1-flip-unguarded': ("                emit(0x0400000000000000ULL | predicate | dest | (u64{dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));", "                emit(0x0400000000000000ULL | (u64{7} << 16) | dest | (u64{dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));"),
+   'b1-not-counted': ("                ++result.relaxed_swizzled_moves;\n", ""),
+   'b1-refused': ("if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)", "if ((swizzle != 0x66 && swizzle != 0x5a) || insn.words[2] > 255)"),
+   'b1-any-byte-accepted': ("if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)", "if (insn.words[2] > 255)"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

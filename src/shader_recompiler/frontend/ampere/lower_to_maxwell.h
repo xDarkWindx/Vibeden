@@ -29,6 +29,8 @@ struct LoweredProgram {
     u32 uniform_floor_needed = ~0U;
     u32 error_offset{};
     std::string_view error;
+    /// FSWZADD 0xeb forms lowered as a negated table entry (native-shader-gaps.md S15.7, a declared mitigation).
+    u32 relaxed_swizzled_moves{};
 
     explicit operator bool() const { return error.empty(); }
 };
@@ -1366,12 +1368,22 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             break;
         }
         case 0x822: { // FSWZADD, bounded quad derivative sign patterns.
+            // The native byte has the codes of the Maxwell one (0 add, 1 and 2 the subtractions, 3 the move) with the
+            // lane order reversed, so 0x66 and 0x5a become 0x99 and 0xa5. The backend's table has no +b, so the 0xeb form
+            // (lanes 0 and 3 b, lanes 1 and 2 b - a) is lowered as the negation of 0xd7 (-b, a - b, a - b, -b): a declared
+            // mitigation, exact for finite operands up to the sign of zero (native-shader-gaps.md S15.4 item 3, S15.7).
             const u32 swizzle = insn.words[1];
-            if ((swizzle != 0x66 && swizzle != 0x5a) || insn.words[2] > 255)
+            if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)
                 return fail(index, "native swizzled add mode");
             // Maxwell encodes operand signs rather than the native operation enum.
+            const u32 maxwell = swizzle == 0x66 ? 0x99U : swizzle == 0x5a ? 0xa5U : 0xd7U;
             emit(base(0x50f8000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) |
-                 (u64{insn.Bits(64, 8)} << 20) | (u64{swizzle == 0x66 ? 0x99U : 0xa5U} << 28));
+                 (u64{insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
+            if (swizzle == 0xeb) {
+                // The destination's sign flipped in place (LOP32I.XOR 0x80000000), the negation this file already uses.
+                emit(0x0400000000000000ULL | predicate | dest | (u64{dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));
+                ++result.relaxed_swizzled_moves;
+            }
             break;
         }
         case 0xb6c: { // TXD, 2D and array-2D explicit gradients.
