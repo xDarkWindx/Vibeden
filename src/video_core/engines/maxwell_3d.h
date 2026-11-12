@@ -2542,6 +2542,20 @@ public:
             return IsShaderConfigEnabled(static_cast<std::size_t>(type));
         }
 
+        // Switch 2 task and mesh pipelines (B4, docs/native-shader-gaps.md S15.34 and S15.37; registers as read in
+        // Frizti/Fritchii fritchii-v5.8.4 4f5c531, clc597.h names): SET_MESH_CONTROL, SET_MESH_SHADER_A and _B,
+        // SET_MESH_INIT_SHADER. While mesh control is on, the vertex slot holds the task program (or the mesh program
+        // when there is no task), the tessellation slot the mesh program, and the geometry slot a pass-through header
+        // naming the per-primitive outputs.
+        static constexpr std::size_t MeshControl = 0x114c / 4;
+        static constexpr std::size_t MeshShaderA = 0x1150 / 4;
+        static constexpr std::size_t MeshShaderB = 0x1154 / 4;
+        static constexpr std::size_t MeshInitShader = 0x1158 / 4;
+
+        bool IsMeshEnabled() const {
+            return (reg_array[MeshControl] & 1) != 0;
+        }
+
         struct ConstantBuffer {
             u32 size;
             u32 address_high;

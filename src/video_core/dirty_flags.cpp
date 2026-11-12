@@ -64,6 +64,10 @@ void SetupDirtyRenderTargets(Maxwell3D::DirtyState::Tables& tables) {
 void SetupDirtyShaders(Maxwell3D::DirtyState::Tables& tables) {
     FillBlock(tables[0], OFF(pipelines), NUM(pipelines[0]) * Maxwell3D::Regs::MaxShaderProgram,
               Shaders);
+    // B4 (S15.37): task and mesh programs are translated with the four mesh registers, so writing them marks the
+    // shaders dirty (in table 1, as Fritchii 4f5c531 does). The geometry slot that holds the pass-through header's
+    // address is in the pipelines block above, which already marks them.
+    FillBlock(tables[1], Maxwell3D::Regs::MeshControl, 4, Shaders);
 }
 } // Anonymous namespace
 
