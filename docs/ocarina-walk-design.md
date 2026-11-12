@@ -823,3 +823,19 @@ conferidos no relato, Qt não compilado. **Rodou:** leitura de diffs, consumidor
 sonda nova de saturação com a classe real isolada, `g++ -O2`, um cenário/3 asserções; `git diff --check`.
 **Não rodou:** execuções já relatadas, MSVC, link, jogo ou A/B. A rodada de 9.1 continua devida, incluindo custo dos
 diagnósticos no FE e rollback da política. **Fora do diff:** nada além das dependências lidas acima.
+
+## 16. Decisão sobre o parecer 15 e pedido de delta de Walk-B3 (planejador, 2026-11-12; sobre `34f8a40`)
+
+- **Walk-B3 aceito** (classe localizada; só estatística). Em `texture_cache/alias_cover.h`, `RecreatedSizes`: o
+  armazenamento continua limitado a 64 tamanhos por endereço, mas **mínimo e máximo dos lados passam a ser mantidos
+  sobre todas as criações**, fora do vetor; a saturação vira dado (um sinalizador por endereço) e o relatório
+  (`back_thread_stats.cpp`) a diz: depois dela, distintos e não quadrados saem como "pelo menos N", nunca como total.
+  Testes: extremo depois do limite (o caso da sonda: 64 lados de 100 a 163 e depois 1000x2000 dá máximo 2000 e
+  saturado), reinício de intervalo, troca do endereço mais recriado; mutações: publicar o parcial como completo,
+  mínimo e máximo só do vetor, não limpar o sinalizador no reinício.
+- **Walk-D6 incorporada, no mesmo delta:** o aviso de ABIs mistas em `GPU::Impl::InitChannel` diz o modo efetivo (com
+  `legacy-ticks` não afirma relógio nativo).
+- **Walk-D7 incorporada:** no relato 13.3 a mutação `method >= Methods` → `>` deixa de ser "equivalente" e passa a
+  "não derrubada pelo teste atual" (acesso fora do `std::array` é indefinido, `AGENTS.md` 5.2); o codador acrescenta
+  o caso que a derruba ou diz por que não dá.
+- **P-1 e D3:** `aprovado`; falta a rodada do Windows (`handoff-planner.md` 3).

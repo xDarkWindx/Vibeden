@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; S13d-B1 fechado em S13.42; falta fechamento do planejador e implementação/validação | S13.39 a S13.42; S13.27, S13.29 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `em implementação`; desenho fechado em S13.43 (pareceres S13.40 e S13.42): limite do índice, elemento nulo na tabela, contagem pelos registros que cabem | S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -2857,3 +2857,67 @@ handle válidos, sem alterar comandos. O aumento de escopo do binding é o neces
 e a marca de exclusão; conferência das decisões e ordem dos commits; `git diff --check`. **Não rodou:** build,
 harness, mutações, dump ou jogo: desenho sem implementação; nenhuma execução antiga repetida. A validação de imagem,
 limites e custo de S13.39 continua devida. **Fora do delta:** nada.
+
+### S13.43 Desenho fechado do S13d (planejador, 2026-11-12; sobre `34f8a40`)
+
+Substitui S13.39 e S13.41 para o codador. Pareceres: S13.40 e S13.42. Porte nenhum: o caminho é o nosso; a referência
+(Fritchii `fritchii-v5.8.4`, `ir_opt/texture_pass.cpp`) usa uma textura fixa quando o handle muda em laço.
+
+- **Problema (verificado):** `ir_opt/texture_pass.cpp`, no ramo de tabela depois do registro único, recusa a tabela
+  cujo tamanho não é múltiplo do passo (`size % source->stride`). É o que recusa a forma A do Ocarina (as sombras:
+  40 dos 51 erros de `CreateGraphicsPipeline` por partida; "table size 98368 bytes, stride 96"). No mesmo arquivo, o
+  índice do descritor da tabela em buffer vai sem limite (`inst->SetArg(0, cbuf.buffer_source.enabled ? ... :
+  UMin(...))`) e `backend/spirv/emit_spirv_image.cpp`, `Texture`, faz `OpAccessChain` com ele. Em
+  `renderer_vulkan/vk_graphics_pipeline.cpp`, `ConfigureImpl`, `read_handle` lança para registro fora do buffer e para
+  TIC ou TSC acima do limite, e `buffer_handles` o chama para todo elemento antes de olhar as exclusões.
+- **Mecanismo, três commits nesta ordem:**
+  1. **Limite do índice.** Com `count > 1` e `buffer_source.enabled`, o argumento passa a
+     `UMin(dynamic_offset, count - 1)`. Sobe `Shader::Ampere::NATIVE_TRANSLATOR_SALT` (conferir em `native.h` e
+     `shader_environment.cpp` que o cache o consulta). Um comentário no ponto diz: índice fora da tabela lê o último
+     elemento; é escolha definida do host, não o que o console faria.
+  2. **Elemento nulo na tabela.** Função pura (em `texture_cache/buffer_texture_record.h` ou vizinho) que classifica um
+     elemento a partir das palavras, dos limites de TIC e TSC e das exclusões, nesta ordem: (a) palavras fora do
+     tamanho da tabela: nulo, "fora do buffer"; (b) exclusão que casa: nulo, "excluído", sem validar o handle;
+     (c) TIC ou TSC **acima** do limite (`>`, o limite é inclusivo): nulo, "handle fora das tabelas"; (d) o par.
+     Campo de exclusão malformado continua erro do draw. `buffer_handles` usa a função para todo elemento, inclusive o
+     de índice 0; o nulo entra com `excluded[index] = 1` e o par normalizado para `(0, 0)`.
+     **A preparação que hoje vem junto de `read_handle(desc, 0)` é preservada e separada da classificação** (S13d-D4):
+     validar raiz, tamanho e mapeamento, baixar os bytes coerentes, preencher `buffer_texture_bytes` e a base. "Fora do
+     buffer" é decidido **antes** de ler as palavras do registro. O `read_handle` que lança continua para os outros
+     chamadores. Contadores por motivo na linha `Back thread tables and ranges` e uma linha de log limitada por motivo
+     (endereço da tabela, índice, handle).
+  3. **Contagem pelos registros que cabem.** Em 64 bits, com as exclusões calculadas antes: `fim` = o maior fim entre o
+     handle (`offset + 4`) e os campos de exclusão ativos; `elementos = tamanho >= fim ? (tamanho - fim) / passo + 1 :
+     0`. Sai a recusa "the size is not a multiple of the stride"; entra "no whole record fits". Passo zero e campo
+     malformado são recusas próprias. Tamanho zero, acima de 32 bits, o teto de 16.384 e os três limites do dispositivo
+     ficam, comparados com a contagem nova; só depois o valor é estreitado. A linha `[BufferTexture]` do início
+     (`vk_pipeline_cache.cpp`) diz a regra nova.
+- **Dono, thread e lifetime:** não muda. Tradução onde já acontece; o binding na thread de trás, em `ConfigureImpl`.
+- **Não muda:** o registro único do S13c; o teto de 16.384; compute e OpenGL; o formato do cache em disco;
+  `compact_texture_table.h`; a regra para elemento excluído sem `nullDescriptor` (o codador diz qual é e a mantém).
+- **Testes:**
+  - `sh tools/native-shader-harness/ir_suite.sh '[buffer-texture-index]'` (`src/tests/video_core/native_shader.cpp`):
+    o caso `32 * 10 + 4` vira tabela de 10; `tamanho == fim` dá 1 e um byte a menos dá a recusa nova; sobra que cobre o
+    handle e não a exclusão posterior; valores perto de 2^32; teto e limites pela contagem nova; `UMin` com
+    `count - 1` no IR da tabela em buffer, ausente no registro único; o tamanho do Ocarina (98.368, passo 96) com o
+    deslocamento e as exclusões do dump, e a contagem dita no relato (1.024 ou 1.025).
+  - Função pura do elemento: um válido, TIC acima, TSC acima, **TIC e TSC exatamente no limite** (válidos), excluído
+    com handle inválido, fora do buffer.
+  - **Mutações, por asserção:** contagem com um a mais e um a menos; ignorar o deslocamento; ignorar a exclusão no
+    `fim`; sem `UMin`; `UMin` com `count`; validar antes de excluir; erro em vez de nulo; par do nulo não normalizado;
+    `>` por `>=` no limite.
+  - Sonda `tools/native-texture-handle-probe` no dump do Ocarina: quantos dos 54 programas passam a traduzir.
+- **Medidas e validação (Windows; o braço antigo é o pai no commit anterior ao item):** Ocarina na cabana, `Bc3`,
+  15 s parado e 2 a 3 min andando, duas partidas seguidas: sombras contra a captura do Fritchii; erros de
+  `CreateGraphicsPipeline` por partida (de 43–51 para ~11); draws sem pipeline por quadro; `Total Pipeline Count` maior
+  na segunda partida; as linhas `trabalho D2` (recusas em ms por minuto) e quadros acima de 70 ms na segunda partida;
+  custo: trás por quadro, spans `handles`, `push images`, `resolve`, linha `Back thread tables and ranges`, os
+  contadores de nulo; quedas por minuto, `1% low` e média. FE na praça: imagem igual, quadro contra a âncora.
+  **Derrubaria:** sombra ou textura errada num jogo de referência; queda do driver; custo acima de 5% no quadro do
+  Ocarina andando ou do FE (aí entra a reserva de S13.39, item 8, como mitigação com desenho).
+- **Deixas do revisor:** S13d-D1, D2 e D3: incorporadas (S13.41). Pergunta 2 de S13.39: `UMin(count - 1)`, sem elemento
+  nulo extra. S13d-D4: incorporada (item 2, a preparação preservada e a ordem da decisão "fora do buffer"); o caso do
+  limite exato está nos testes.
+- **Pare se:** o ramo de tabela tiver outro ponto, além de `read_handle` e do laço de exclusões, que lance por dado do
+  registro; separar a preparação da classificação exigir mudar quem baixa os bytes ou em que momento; a contagem nova
+  mudar o número de elementos de alguma tabela do FE; subir o sal pedir mudança de formato do cache.
