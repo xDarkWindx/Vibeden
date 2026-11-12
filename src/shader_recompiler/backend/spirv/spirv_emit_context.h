@@ -361,7 +361,9 @@ public:
     Id write_global_func_u32{};
     Id write_global_func_u32x2{};
     Id write_global_func_u32x4{};
-    std::array<Id, 11> global_atomic_funcs{}; // IAdd, SMin, UMin, SMax, UMax, And, Or, Xor, Exchange, Inc, Dec
+    // IAdd, SMin, UMin, SMax, UMax, And, Or, Xor, Exchange, Inc, Dec (u32), AddF32 (f32)
+    static constexpr size_t GLOBAL_ATOMIC_ADD_F32 = 11;
+    std::array<Id, 12> global_atomic_funcs{};
     Id write_global_subword_func{};
 
     bool need_input_position_indirect{};

@@ -1191,12 +1191,32 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id increment_function{CasFunction(*this, Operation::Increment, U32[1])};
         const Id decrement_function{CasFunction(*this, Operation::Decrement, U32[1])};
         for (size_t kind = 0; kind < global_atomic_funcs.size(); ++kind) {
-            const Id function_type{TypeFunction(U32[1], U64, U32[1])};
-            global_atomic_funcs[kind] =
-                OpFunction(U32[1], spv::FunctionControlMask::MaskNone, function_type);
+            const bool add_f32{kind == GLOBAL_ATOMIC_ADD_F32};
+            const Id type{add_f32 ? F32[1] : U32[1]};
+            const Id function_type{TypeFunction(type, U64, type)};
+            global_atomic_funcs[kind] = OpFunction(type, spv::FunctionControlMask::MaskNone, function_type);
             const Id addr{OpFunctionParameter(U64)};
-            const Id data{OpFunctionParameter(U32[1])};
+            const Id data{OpFunctionParameter(type)};
             define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer) {
+                if (add_f32) {
+                    // No float atomic is assumed: compare-exchange loop over the word's bits.
+                    const Id loop_header{OpLabel()};
+                    const Id continue_block{OpLabel()};
+                    const Id merge_block{OpLabel()};
+                    OpBranch(loop_header);
+                    AddLabel(loop_header);
+                    OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
+                    OpBranch(continue_block);
+                    AddLabel(continue_block);
+                    const Id old_bits{OpLoad(U32[1], ssbo_pointer)};
+                    const Id sum{OpFAdd(F32[1], OpBitcast(F32[1], old_bits), data)};
+                    const Id previous{OpAtomicCompareExchange(U32[1], ssbo_pointer, scope, u32_zero_value,
+                                                              u32_zero_value, OpBitcast(U32[1], sum), old_bits)};
+                    OpBranchConditional(OpIEqual(U1, previous, old_bits), merge_block, loop_header);
+                    AddLabel(merge_block);
+                    OpReturnValue(OpBitcast(F32[1], previous));
+                    return;
+                }
                 if (kind < operations.size()) {
                     OpReturnValue((this->*operations[kind])(U32[1], ssbo_pointer, scope, u32_zero_value, data));
                     return;
@@ -1219,7 +1239,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 AddLabel(merge_block);
                 OpReturnValue(previous);
             });
-            OpReturnValue(u32_zero_value);
+            // No tracked buffer holds the address: the old value reads as zero, as for the other global atomics.
+            OpReturnValue(add_f32 ? f32_zero_value : u32_zero_value);
             OpFunctionEnd();
         }
     }

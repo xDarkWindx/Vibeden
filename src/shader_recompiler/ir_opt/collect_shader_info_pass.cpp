@@ -435,7 +435,8 @@ void VisitUsages(Info& info, IR::Inst& inst) {
         info.uses_int64 = true;
         info.uses_global_memory = true;
         if (const IR::Opcode op{inst.GetOpcode()};
-            op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicExchange32) {
+            (op >= IR::Opcode::GlobalAtomicIAdd32 && op <= IR::Opcode::GlobalAtomicExchange32) ||
+            op == IR::Opcode::GlobalAtomicAddF32) {
             info.uses_global_atomics = true;
         }
         info.used_constant_buffer_types |= IR::Type::U32 | IR::Type::U32x2;

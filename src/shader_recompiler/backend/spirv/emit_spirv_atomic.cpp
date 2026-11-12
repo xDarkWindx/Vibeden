@@ -557,8 +557,15 @@ Id EmitGlobalAtomicExchange32x2(EmitContext&) {
     throw NotImplementedException("SPIR-V Instruction {}", __func__);
 }
 
-Id EmitGlobalAtomicAddF32(EmitContext&) {
-    throw NotImplementedException("SPIR-V Instruction {}", __func__);
+// Through the tracked storage buffer that holds the 64-bit address, as the integer global atomics (S15.47 item 2;
+// Eglantine-Community/Eglantine daily-20261112 c6d2acd and zortos293/lichii build-160 do the same).
+Id EmitGlobalAtomicAddF32(EmitContext& ctx, Id address, Id value) {
+    if (!ctx.profile.support_int64) {
+        LOG_WARNING(Shader_SPIRV, "Int64 not supported, ignoring memory operation");
+        return ctx.Const(0.0f);
+    }
+    return ctx.OpFunctionCall(ctx.F32[1], ctx.global_atomic_funcs[EmitContext::GLOBAL_ATOMIC_ADD_F32], address,
+                              value);
 }
 
 Id EmitGlobalAtomicAddF16x2(EmitContext&) {
