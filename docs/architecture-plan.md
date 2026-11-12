@@ -321,6 +321,8 @@ e resposta explícita quando não puder executar, nunca por outro caminho de ace
 
 ### 5.0 Ordem vigente (consolidada em 2026-11-09)
 
+**Desempenho:** a ordem detalhada fica em `perf-ledger.md`, "Mapa de desempenho" (2026-11-12); esta seção dá a ordem geral do projeto.
+
 Uma lista só, juntando a tabela original desta seção, o rumo de 5.1, a ordem de 5.2.2 e as duas decisões do usuário de
 2026-11-09. Onde esta lista e as subseções divergirem, vale esta; as subseções continuam sendo a fonte das condições e das
 evidências de cada passo. Estados: `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3.

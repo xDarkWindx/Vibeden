@@ -1,5 +1,7 @@
 # Plano: tirar trabalho da thread de trás da GPU (Fortune's Weave)
 
+**Ordem do trabalho de desempenho de hoje:** `perf-ledger.md`, "Mapa de desempenho". Este plano é registro e referência.
+
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
 - **Feito e padrão:** a fase 0 (`EDEN_BACK_THREAD_STATS`, `back_thread_stats.*`), o envio a cada 128 draws nos títulos

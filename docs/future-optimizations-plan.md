@@ -1,5 +1,7 @@
 # Próxima etapa de desempenho da thread de trás: opções B, C0 e C (requisitos, desenho e escolha)
 
+**Ordem do trabalho de desempenho:** `perf-ledger.md`, "Mapa de desempenho" (H1 e H2 são as opções daqui).
+
 **Estado (2026-11-09): `parado`.** Nada daqui foi implementado e nenhum portão de 10.4 rodou. É a leitura do passo 7 de
 `architecture-plan.md` 5.0 (pacote de draw na mesma thread), que começa depois dos jogos que param hoje.
 No Ocarina a opção B espera C-1 e C-3 (nota de 2026-11-12 em 10.8: a cadeia frente/trás já é quase serial).

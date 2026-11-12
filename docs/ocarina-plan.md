@@ -9,6 +9,8 @@ uso (causa da metade preta, fio da queda do driver); (4) os itens de kernel e de
 com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e, O1g) está em `video-plan.md`. Estados:
 `handoff-template.md` 2. O que falta rodar no Windows: `handoff-planner.md` 3.
 
+**Desempenho do Ocarina:** a ordem do trabalho e onde o tempo vai hoje estão em `perf-ledger.md`, "Mapa de desempenho" (2026-11-12). Este doc fica com o estado do Ocarina fora do desempenho (boot, áudio, vídeo, queda do driver).
+
 ## Quadro de itens
 
 | # | Item | Classe | Estado | Onde |
@@ -26,8 +28,8 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
 | O5 | **Queda do driver ao criar um pipeline gráfico** | localizada, com desenho | `aprovado`; conserto no `dev` (`09ad43f`), parecer O0.19.4 sem [B]; rodada de 2026-11-10 (`90c3bae`): duas partidas passam da carga sem queda e a linha da aproximação aparece (O0.20); FE com total zero; faltam `tests.exe "[native-interpolation]"` e o total no Bananza e no Pokopia | "Cena 3D e queda do driver", abaixo; O0.14 a O0.18.4; desenho fechado O0.19.2, relato O0.19.3, parecer do diff O0.19.4, deixas fechadas em O0.19.5 (O5-D8 e O5-D9 entregues: `history/mechanical-lot-2026-11-10.md` M7.1) |
 | O6 | **Cena 3D lavada, quase branca** | — | `aberto`; primeira leitura em O0.20: ~1 em 7 draws recusado, a maior família é nova (handle de textura de tabela escolhido por seleção, S13); o dump dos programas está em `docs/dumps/2026-11-10-ocarina-cena3d/`; falta ler a forma e desenhar | O0.20; `native-shader-gaps.md` S13 |
-| O8 | **Carga de ~2 a 3 minutos em preto, 15 GB de memória e 0,3 FPS** com S13 e S13b | localizada, com desenho | `aberto`; causa medida (S13c: a tabela de 180 mil registros ligada inteira por draw); conserto em desenho | O0.22; `native-shader-gaps.md` S13.23 |
-| O7 | **Cena 3D a ~7 FPS ao andar** | contrato (7.5) | `aberto`; a thread de trás satura, até 44% em `query prepare` (um pacote por draw) | O0.21; `gpu-contract-inventory.md` 7.5.26 |
+| O8 | **Carga de ~2 a 3 minutos em preto, 15 GB de memória e 0,3 FPS** com S13 e S13b | localizada, com desenho | `superado` como sintoma: a causa (S13c, a tabela de 180 mil registros ligada inteira por draw) foi corrigida e aprovada; falta a rodada do Windows de S13c (`handoff-planner.md` 3). Desempenho do Ocarina hoje: `perf-ledger.md`, "Mapa de desempenho" | O0.22; `native-shader-gaps.md` S13.23 |
+| O7 | **Cena 3D a ~7 FPS ao andar** | contrato (7.5) | `superado` como sintoma: os segmentos de oclusão (7.5-D2) saíram do topo; andando o jogo faz ~26 a 32 FPS e parado na saída da cabana 28,3 FPS (2026-11-12). A ordem do que falta está em `perf-ledger.md`, "Mapa de desempenho" | O0.21; `gpu-contract-inventory.md` 7.5.26 |
 
 ## Estado por assunto (consolidado em 2026-11-09)
 

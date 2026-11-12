@@ -362,9 +362,9 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **R2** (binding guarda a chave e o resultado, sem recalcular por draw): `em desenho`, 7.9.35, no revisor | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.35; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `em desenho`, 7.9.35, no revisor | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.35; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **R1** (alarme de faixa descartada sem trava e sem conferir duas vezes): `em desenho`, 7.10.34, no revisor | 7.10.1 a 7.10.34 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): `em desenho`, 7.10.34, no revisor | 7.10.1 a 7.10.34 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -5003,7 +5003,7 @@ FE na praça, `Release`, `EDEN_BACK_THREAD_STATS=1`, método de `AGENTS.md` 7 (c
   20,22)**: 1,2 ms a mais por quadro na trás e 0,9 ms fora dela. Continua dentro de 5%, por pouco. O ganho da prova, pela
   mesma conta, é de +3,8% em FPS.
 
-#### 7.9.35 R2: o binding de storage guarda o que custou calcular, em vez de recalcular a cada draw (planejador, 2026-11-12; rascunho para revisão; sobre `28cb388a`)
+#### 7.9.35 CQ2: o binding de storage guarda o que custou calcular, em vez de recalcular a cada draw (planejador, 2026-11-12; rascunho para revisão; sobre `28cb388a`)
 
 **Problema (medido e lido).** Perfil `084755` (Ocarina parado na saída da cabana, `perf-ledger.md` 9): `NativeStorageBinding`
 leva 4,28% da thread de trás. Dentro dele, `DeviceContiguousSize` dá 2,0% (1,18% de tempo próprio) e `GetMemoryLayoutSize`
@@ -5013,6 +5013,11 @@ do host (`DeviceContiguousSize`, com um cache de 32 entradas, substituição cir
 endereços. O resultado vai para `channel_state->storage_buffers[stage][index]`, **sem as entradas que o produziram**, e
 no draw seguinte tudo é recalculado, mesmo com o mesmo ponteiro e o mesmo mapeamento. O mesmo vale para
 `BindComputeStorageBuffer` em cada dispatch.
+
+**Referência que o rascunho não leu (achado ao montar o mapa, 2026-11-12):** o item 11 de `perf-ledger.md` 6, Fritchii
+`19c35831`, "memo de binding de constant e storage buffer enquanto nada muda", é o mesmo mecanismo. Pelo `AGENTS.md` 4 e
+11, o desenho tem de partir dele: ler o diff na tag mais nova, dizer o que se porta, o que muda e por quê (a chave aqui
+inclui o alcance provado do 7.9 e a geração do mapeamento). O revisor pode bloquear este rascunho até isso estar escrito.
 
 **Princípio (usuário, 2026-11-12): passar o valor entre as camadas, não recalcular.** O binding é função de entradas
 pequenas, conhecidas no ponto da chamada. O resultado viaja com elas na própria posição do binding, e a camada de memória
@@ -6558,7 +6563,7 @@ política `native_gpu_time=nanoseconds`: `220259` com `GPU Clocks` em `Boost` (2
 - **Validado nesta rodada:** build MSVC do lote; as linhas de log do relógio, de D1, D2 e D3 saem como especificado;
   Walk-B3 aparece na prática ("64 distinct sizes").
 
-#### 7.10.34 R1: o alarme de faixa descartada sem trava e sem conferir duas vezes a mesma lista (planejador, 2026-11-12; rascunho para revisão; sobre `28cb388a`)
+#### 7.10.34 CQ1: o alarme de faixa descartada sem trava e sem conferir duas vezes a mesma lista (planejador, 2026-11-12; rascunho para revisão; sobre `28cb388a`)
 
 **Problema (medido e lido).** Perfil `084755` (`perf-ledger.md` 9): `ObserveGpuRead` leva 0,83% da thread da frente (`GPU`,
 em `DmaPusher::Step`) e 0,69% de uma thread do jogo (em `SubmitGPFIFO`): ~0,2 ms por quadro em cada (estimativa). Lido em
@@ -6577,20 +6582,20 @@ em `DmaPusher::Step`) e 0,69% de uma thread do jogo (em `SubmitGPFIFO`): ~0,2 ms
 sabe quais páginas têm bytes descartados, e a submissão sabe que já conferiu as palavras que copiou.
 
 **Mecanismo.**
-- **R1a, o resultado da submissão viaja com as palavras.** A entrada submetida guarda que foi conferida, e o alarme, se
+- **CQ1a, o resultado da submissão viaja com as palavras.** A entrada submetida guarda que foi conferida, e o alarme, se
   houve, já foi contado e escrito. O `DmaPusher` só confere quando lê da memória, não quando executa a cópia da
   submissão. Isso é exato: a cópia foi lida e conferida no mesmo momento. Um descarte publicado depois não alcança bytes já
   copiados, e é isso que o comentário de `texture_cache.h` (observação 2) já diz.
-- **R1b, o cache de texturas publica um mapa de páginas.** Além do conjunto exato (que continua o mesmo), um bit por página
+- **CQ1b, o cache de texturas publica um mapa de páginas.** Além do conjunto exato (que continua o mesmo), um bit por página
   do dispositivo com bytes descartados, em `std::atomic<u64>` por palavra. Ele é escrito só pelo cache de texturas, sob o
   lock dele, nos mesmos pontos em que hoje se chama `Publish`, e alocado no primeiro descarte. Mais um contador atômico de
   páginas marcadas (o caminho vazio vira uma carga relaxada, de fato). O leitor, por página da faixa: traduz e testa o bit
   com carga relaxada. Só com o bit ligado ele carrega o `shared_ptr` (a trava) e faz a busca exata. Bit desligado com
   faixa descartada não pode acontecer: o bit é ligado **antes** de o conjunto novo ser publicado (ordem release/acquire),
   e desligado só **depois** de a faixa sair do conjunto.
-- **R1c, uma tradução só na submissão.** A conferência usa os endereços de dispositivo da mesma consulta que a cópia faz
+- **CQ1c, uma tradução só na submissão.** A conferência usa os endereços de dispositivo da mesma consulta que a cópia faz
   (`GetSubmappedRange` uma vez, e a cópia e a conferência andam sobre o resultado), em vez de traduzir duas vezes. Se isso
-  pedir mexer em `ReadBlockImpl`, que todos usam, R1c **não entra** e fica como está.
+  pedir mexer em `ReadBlockImpl`, que todos usam, CQ1c **não entra** e fica como está.
 
 **O que não muda.** Quais leituras disparam alarme, a mensagem, o contador e a linha do log (são a obrigação da mitigação
 `contained_images=discard`, 7.10.18 e `AGENTS.md` 4.1). O conjunto exato e o `Publish` continuam, só que com o mapa de
@@ -6603,7 +6608,7 @@ um leitor nunca toque memória liberada sem segurar referência.
 
 **Testes** (cabeçalho puro `discard_watch.h`, harness novo ou o `clear-cover-harness`, que já cobre `discarded_ranges.h`):
 mapa vazio → nenhuma busca nem carga do `shared_ptr` (contador de buscas em zero); página marcada → busca exata e alarme
-igual ao de hoje; faixa removida → bit desligado depois da remoção; R1a: entrada conferida na submissão não é conferida de
+igual ao de hoje; faixa removida → bit desligado depois da remoção; CQ1a: entrada conferida na submissão não é conferida de
 novo pelo pusher, e a lida da memória é. TSan com um escritor e dois leitores (o mapa e o conjunto). Mutações: ligar o bit
 depois do `Publish`; testar o bit antes de traduzir (página errada); conferir de novo a entrada já conferida.
 

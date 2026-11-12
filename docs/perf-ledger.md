@@ -5,6 +5,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
+| Mapa | **a ordem do trabalho de desempenho, num lugar só** (A a H) | vivo | "Mapa de desempenho", logo abaixo |
 | L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
 | L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
@@ -17,8 +18,95 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
 | P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4; Ocarina: `181030` (andando) e `084755` (parado na saída da cabana, seção 2) |
 | P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
-| R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
+| R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem; não confundir com CQ1 a CQ5 da seção 9) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
+| Lev-9 | código desde 10/11 e caminho quente: CQ1 a CQ5 | levantado; CQ1 e CQ2 em desenho (no revisor); ordem no mapa (B1 a B5) | seções 9 e 9.1 |
 | Lev-8 | API Vulkan (1.1/1.2 contra 1.3), estruturas de dados e número de chamadas no caminho quente | `encerrado`; nada a ganhar na API; candidatos E1 a E7 em P-5, escritas de macro em bloco em P-4, a opção B no Ocarina em `future-optimizations-plan.md` 10.8; corrige a leitura do laço do anel (8.3) | seção 8 |
+
+## Mapa de desempenho: o lugar único da ordem (planejador, 2026-11-12; pedido do usuário)
+
+**Regra deste mapa.** A **ordem** do trabalho de desempenho mora só aqui. O **estado** de cada item continua no quadro do doc
+dele (`AGENTS.md` 10, um fato num lugar), e a linha daqui aponta para lá. Quem muda a ordem muda esta seção; quem muda um
+estado muda o quadro do item e, se a ordem mudar, esta seção no mesmo commit. Os outros docs que falam de desempenho
+(`ocarina-walk-design.md`, `ocarina-plan.md`, `future-optimizations-plan.md`, `back-thread-split-plan.md`,
+`gpu-contract-inventory.md` 7, `native-shader-gaps.md` S15.44) apontam para cá quando o assunto é a ordem. Nada foi
+movido nem renumerado para montar o mapa: o código cita seções de `perf-ledger.md` e de `ocarina-walk-design.md` pelo
+número (`grep` de 2026-11-12).
+
+### M.1 Onde o tempo vai hoje (consolidado; grau em cada linha)
+
+- **Ocarina, parado na saída da cabana** (o ponto de medida reproduzível; partida `084755`, build `23e3908`; seção 2,
+  "Parado na saída da cabana"; medido, uma partida): **28,3 FPS, quadro de 35,4 ms.** O limite é a **cadeia de comandos**
+  entre a frente e a trás, não o jogo, porque a frente nunca espera o jogo mandar trabalho.
+  - **Frente:** 21 ms esperando drenos da trás (`semaphore acquire` 11,5; `macro memory` 9,2); 5,6 ms em
+    `ReleaseFences(true)`; 8,8 ms de trabalho próprio.
+  - **Trás:** 27,3 ms ocupada: `prepare draw` 11,2 (1.980 draws de 5,65 µs), `other busy` 10,6 (127,6 mil escritas de
+    macro), envio em linha 2,9, compute 2,0.
+  - **Para a meta:** média de 30 FPS pede ~2 ms a menos; `1% low` de 25 pede ~1,6 ms a menos no p99.
+- **Ocarina andando** (`gpu-contract-inventory.md` 7.10.32 e 7.10.33; medido, uma partida por braço): 31,9 FPS com
+  `GPU Clocks` em `Normal` e 266 quedas abaixo de 25 FPS por minuto. O custo é criar e reenviar a sombra de resolução
+  dinâmica e construir pipeline novo (as travadas).
+- **FE na praça** (seção 2; medido): ~19,5 FPS contra um teto de 30 no console; a trás é o limite em 82% do quadro. As
+  threads do jogo somam ~44 ms por quadro esperando os locks dos caches em `OnCPUWrite` (seção 3; quanto disso é "jogo" é
+  hipótese). Saldo do `dev` contra a âncora `c95aa82`: −4,3% em FPS pela ferramenta corrigida (seção 3, item 6).
+- **Bananza e Pokopia:** sem medida neste método (L3).
+- **Interferência das ferramentas:** as estatísticas custam até ~0,5 FPS no FE saudável; gravar perfil de CPU, ~20% (seção 2).
+
+### M.2 A fila, em ordem
+
+A ordem segue o `AGENTS.md` 1: o que faz um jogo rodar e mostrar a imagem certa vem antes (hoje: B2b, B3, B4, B5 em
+`native-shader-gaps.md` S15). No desempenho, primeiro as medidas que decidem o rumo, depois o que é barato e já medido, e
+por último o que é contrato. **Ganho** é por quadro no ponto de medida da linha, com o grau.
+
+| # | Item | Ganho esperado | Classe | Estado (no doc do item) | Depende de | Onde |
+| --- | --- | --- | --- | --- | --- | --- |
+| **A. Medidas que decidem (sem código, na rodada do usuário)** | | | | | | |
+| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | pedida | — | `ocarina-walk-design.md` 30 |
+| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | o usuário vai fazer | — | seção 9.1; `handoff-planner.md` 3, item (8) |
+| A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | pedida | — | seção 2, "Parado na saída da cabana" |
+| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | `aprovado`, falta Windows | — | `ocarina-walk-design.md` 30 a 36 |
+| **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
+| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | levantado; desenho depois do parecer de CQ1/CQ2 | — | seção 9.1 |
+| B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | localizada | CQ2 `em desenho` (no revisor); **falta conferir o item 11 do Fritchii (`19c35831`, o mesmo memo) e partir dele** | — | `gpu-contract-inventory.md` 7.9.35; seção 6, item 11 |
+| B3 | **CQ1**: alarme de faixa descartada sem trava e sem conferir duas vezes | ~0,2 ms na frente e ~0,2 ms numa thread do jogo | contrato (threads) | `em desenho` (no revisor) | mesma estrutura de CQ4 | `gpu-contract-inventory.md` 7.10.34 |
+| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | levantado | — | seção 9.1 |
+| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | levantado | — | seção 9.1 |
+| **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
+| C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | sem desenho | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
+| C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | sem desenho; junto com C-1 | A1 | idem |
+| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | sem desenho | A4 (D4) | `ocarina-walk-design.md` 5 e 30; fork: itens 9 e 16 da seção 6 |
+| C4 | **C-4 / P-5**: custo por draw (11,2 ms) | o que B1 a B4 não levarem; candidatos E1 a E7 | localizada a contrato | aberto | B1 a B4 medidos | `ocarina-walk-design.md` 6; seção 8.4; fork: item 10 |
+| **D. Ocarina andando (as quedas)** | | | | | | |
+| D1 | **P-2**: envio pulado da imagem nova que uma cópia escreve inteira; alvo substituído | 57% a 78% dos bytes enviados têm cópia que os cobre (medido, D1) | contrato | `aberto`, destravado; falta o desenho | — | `ocarina-walk-design.md` 4; fork: itens 14, 15, 18 e as linhas 7.10 da seção 6 |
+| D2 | **P-3**: travadas por pipeline recusado ou novo | o que sobrar depois do shader (S13d feito; B2b a B5) | — | depende do shader | rodada da noite | `ocarina-walk-design.md` 3; `native-shader-gaps.md` S15; fork: itens 19 a 21 |
+| **E. FE** | | | | | | |
+| E1 | **Saldo contra a âncora** antes do `main` (uma partida de cada braço no mesmo dia) | é obrigação, não ganho | medida | pedida | — | seção 2; `handoff-planner.md` 3 |
+| E2 | **Locks dos caches nas threads do jogo** (`OnCPUWrite`, ~44 ms por quadro somados) | não medido no quadro; hipótese de parte do tempo "do jogo" | contrato | sem desenho | P2 (seção 4) | seção 3; fork: itens 8 e 1 da seção 6 |
+| **F. Custo de desenhar mais (entra com a imagem)** | | | | | | |
+| F1 | **B4 mesh**: P1 a P6 de desempenho no desenho | o que o mesh custar vai ao saldo do Ocarina; P1 (poda das saídas) é o maior | contrato | `em desenho` (no revisor) | — | `native-shader-gaps.md` S15.44 |
+| **G. Ferramentas de medida** | | | | | | |
+| G1 | P7: carga e engasgo de shader (pipelines, etapas, cache em disco) | ferramenta | localizada | aberto | — | seção 5 |
+| G2 | P1 (relatório por quadro), P2 (espera por thread), P4 (só quadros), P5 (contador que dá a volta) | ferramenta | localizada | aberto | — | seção 4 |
+| **H. Estacionado (com o motivo)** | | | | | | |
+| H1 | Opção B (engine e rasterizador separados) | — | estrutural | `parado`: a cadeia já é quase serial; espera C-1 e C-3 | C1, C2 | `future-optimizations-plan.md` 2 e 10.8 |
+| H2 | Opções C0 e C (descriptor sets persistentes; heap bindless) | — | estrutural | `parado`: medir o custo por draw depois de B1 a B4 | C4 | `future-optimizations-plan.md` 3, 4, 10 |
+| H3 | Decodificação AV1 nas congeladas da abertura | — | — | segue no vídeo | — | `video-plan.md` (O1g, V-h) |
+| H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | os citados acima entram com o item; o resto espera triagem na rodada de otimização | — | seção 6 |
+| H5 | Trocar chamadas do Vulkan 1.1/1.2 por 1.3; assembly e constante mágica | nada a ganhar | — | `encerrado` | — | seção 8 |
+
+### M.3 Onde mora cada assunto de desempenho
+
+| Assunto | Doc e seção |
+| --- | --- |
+| Âncoras, saldo, partidas de comparação | este doc, seção 2 |
+| Como medir e o que cada métrica não vê | este doc, seções 0 e 3; `AGENTS.md` 7 |
+| O que falta medir (P1 a P7) | este doc, seções 4 e 5 |
+| Levantamentos: forks (6), `fefw-recomp` (7), API e estruturas (8), código desde 10/11 e caminho quente (9) | este doc |
+| Desenhos e diagnósticos do Ocarina (P-1 a P-5, D1 a D5, decisão C) | `ocarina-walk-design.md` (quadro no topo) |
+| Contratos de cache que um ganho toca (queries 7.5, storage 7.9 e CQ2, imagens 7.10 e CQ1, ASTC 7.11) | `gpu-contract-inventory.md` 7 |
+| Custo de shader e do mesh | `native-shader-gaps.md` (S13c, S15.44) |
+| Opções estruturais da thread de trás | `future-optimizations-plan.md` |
+| História do split frente/trás | `back-thread-split-plan.md` (referência) |
+| Estado do Ocarina fora do desempenho (boot, vídeo, queda do driver) | `ocarina-plan.md` |
 
 ## Meta de jogabilidade (usuário, 2026-11-11)
 
@@ -186,6 +274,9 @@ Lançamentos entre a âncora e o `dev` (o que tem medida própria):
   (`GPU`) gasta 54% do seu tempo em `Drain`, esperando a trás. Nenhuma thread `ImageTranscode`.
 
 #### Plano do quadro andando do Ocarina (planejador, 2026-11-11; revisão pedida pelo usuário)
+
+**A ordem desta seção foi substituída pelo mapa do topo (2026-11-12).** A tabela de orçamento, os passos P-0 a P-5 e a
+definição dos diagnósticos continuam aqui como registro de 2026-11-11, porque o código e `ocarina-walk-design.md` os citam.
 
 **Alvo:** andando, média ≥ 30 FPS, `1% low` ≥ 25 e quedas abaixo de 25 FPS por minuto perto de zero (meta do topo). A
 referência (Fritchii, mesma máquina) faz o quadro andando em ~20 ms, pior caso ~25 ms.
@@ -1060,9 +1151,9 @@ mais o perfil (uma partida).
 
 | # | O quê (commit) | Onde pesa | Medido no perfil | O que muda |
 | --- | --- | --- | --- | --- |
-| **R1** | Alarme de faixa descartada em leitura de comando (`42b19bec`, `fecf89ae`; 7.10.18) | thread `GPU` (frente) em cada lista de comandos; thread do jogo em cada `SubmitGPFIFO`; trás em cada draw indireto | `ObserveGpuRead`: 0,83% da `GPU` e 0,69% de uma `CPUCore`, ~0,2 ms por quadro em cada | `std::atomic<std::shared_ptr>` **não é lock-free no MSVC**: cada leitura trava, copia o ponteiro (incremento atômico) e destrava, ao contrário do comentário ("uma carga atômica e um desvio"). E o conjunto de faixas só encolhe quando a memória é desmapeada, então no Ocarina ele fica não vazio o tempo todo, e toda leitura traduz página a página com busca binária. Proposta: um bit de páginas com bytes descartados (um bit por página do dispositivo, escrito sob o lock do cache), consultado sem trava. Só a página marcada faz a busca exata. A emissão do alarme e o contador ficam iguais (obrigação de 4.1 da mitigação `contained_images`) |
-| **R2** | Alcance contíguo do binding nativo de storage (`8b57186a`, `31c1a792`; 7.9) | thread de trás, cada binding nativo de cada draw | `NativeStorageBinding` 4,28% da `GPUBack`; `DeviceContiguousSize` 2,0%, sendo 1,18% de tempo próprio; `GetMemoryLayoutSize` 0,64%; ~1 ms por quadro | O cache `contiguous_runs` tem **32** entradas com substituição circular e busca linear sob mutex. O Ocarina liga até 37 storage buffers num draw (o culling de folhagem, `shader_info.h`), então o cache provavelmente se descarta sozinho a cada draw (hipótese: o perfil mostra o percurso de páginas a cada chamada, não a taxa de acerto). Proposta: memória do resultado no próprio binding (endereço, pedido e `mapping_generation`), consultada antes de `GetMemoryLayoutSize` e de `DeviceContiguousSize`, com o cache de 32 como segundo nível; mais o contador de acertos e faltas na linha `Native storage bindings` |
-| **R3** | Tabela de texturas em buffer por draw (`2e5549cc`, `8574c452`; S13c, S13.43) | thread de trás, cada draw com tabela em buffer de mais de um elemento | **não aparece** neste perfil: nesse build a cabana não traduzia as formas com tabela (S13d veio depois) | A cada draw: `GetSubmappedRange`, `DownloadMemory` em cada faixa, cópia de toda a extensão da tabela para `buffer_texture_bytes` e comparação byte a byte com a do draw anterior, só para saber se a decodificação pode ser reaproveitada. Proposta: reaproveitar pela geração de escrita da faixa (o rastreador de memória sabe se a CPU ou a GPU escreveram ali desde a última decodificação), sem ler nem comparar. **Primeiro a medida:** na rodada com as sombras (B2b, B3), os contadores `decoded`/`reused` que já existem e os bytes copiados por segundo |
+| **CQ1** | Alarme de faixa descartada em leitura de comando (`42b19bec`, `fecf89ae`; 7.10.18) | thread `GPU` (frente) em cada lista de comandos; thread do jogo em cada `SubmitGPFIFO`; trás em cada draw indireto | `ObserveGpuRead`: 0,83% da `GPU` e 0,69% de uma `CPUCore`, ~0,2 ms por quadro em cada | `std::atomic<std::shared_ptr>` **não é lock-free no MSVC**: cada leitura trava, copia o ponteiro (incremento atômico) e destrava, ao contrário do comentário ("uma carga atômica e um desvio"). E o conjunto de faixas só encolhe quando a memória é desmapeada, então no Ocarina ele fica não vazio o tempo todo, e toda leitura traduz página a página com busca binária. Proposta: um bit de páginas com bytes descartados (um bit por página do dispositivo, escrito sob o lock do cache), consultado sem trava. Só a página marcada faz a busca exata. A emissão do alarme e o contador ficam iguais (obrigação de 4.1 da mitigação `contained_images`) |
+| **CQ2** | Alcance contíguo do binding nativo de storage (`8b57186a`, `31c1a792`; 7.9) | thread de trás, cada binding nativo de cada draw | `NativeStorageBinding` 4,28% da `GPUBack`; `DeviceContiguousSize` 2,0%, sendo 1,18% de tempo próprio; `GetMemoryLayoutSize` 0,64%; ~1 ms por quadro | O cache `contiguous_runs` tem **32** entradas com substituição circular e busca linear sob mutex. O Ocarina liga até 37 storage buffers num draw (o culling de folhagem, `shader_info.h`), então o cache provavelmente se descarta sozinho a cada draw (hipótese: o perfil mostra o percurso de páginas a cada chamada, não a taxa de acerto). Proposta: memória do resultado no próprio binding (endereço, pedido e `mapping_generation`), consultada antes de `GetMemoryLayoutSize` e de `DeviceContiguousSize`, com o cache de 32 como segundo nível; mais o contador de acertos e faltas na linha `Native storage bindings` |
+| **CQ3** | Tabela de texturas em buffer por draw (`2e5549cc`, `8574c452`; S13c, S13.43) | thread de trás, cada draw com tabela em buffer de mais de um elemento | **não aparece** neste perfil: nesse build a cabana não traduzia as formas com tabela (S13d veio depois) | A cada draw: `GetSubmappedRange`, `DownloadMemory` em cada faixa, cópia de toda a extensão da tabela para `buffer_texture_bytes` e comparação byte a byte com a do draw anterior, só para saber se a decodificação pode ser reaproveitada. Proposta: reaproveitar pela geração de escrita da faixa (o rastreador de memória sabe se a CPU ou a GPU escreveram ali desde a última decodificação), sem ler nem comparar. **Primeiro a medida:** na rodada com as sombras (B2b, B3), os contadores `decoded`/`reused` que já existem e os bytes copiados por segundo |
 
 **O que foi olhado e não é candidato:** D2 (`4900a706`: a busca extra no mapa de pipelines está no caminho lento, só
 quando um pipeline novo é construído); D3 e D4 (`efd0c3a0`, `3c7a9d3b`: tudo atrás de `BackStats::Enabled()`, e o custo
@@ -1071,14 +1162,14 @@ das estatísticas já está declarado na seção 0). O resto do caminho quente d
 `PushImageDescriptors` 1,4%) vem de antes de 10/11 ou do desenho do 7.9 já medido em A/B (7.9.30, 7.9.34). Fica para P-5.
 
 **Princípio dos redesenhos (usuário, 2026-11-12): passar o valor entre as camadas, não recalcular.** Quem já tem a
-resposta a entrega com o dado: o binding guarda a chave e o resultado (R2), a submissão leva o "já conferido" com as
-palavras e o cache de texturas publica um mapa de páginas (R1), e o rastreador de escrita diria se a tabela mudou (R3).
-**Desenhos:** R2 em `gpu-contract-inventory.md` 7.9.35, R1 em 7.10.34 (classe contrato por causa das threads), os dois no
+resposta a entrega com o dado: o binding guarda a chave e o resultado (CQ2), a submissão leva o "já conferido" com as
+palavras e o cache de texturas publica um mapa de páginas (CQ1), e o rastreador de escrita diria se a tabela mudou (CQ3).
+**Desenhos:** CQ2 em `gpu-contract-inventory.md` 7.9.35, CQ1 em 7.10.34 (classe contrato por causa das threads), os dois no
 revisor. **Medida pura:** o usuário vai gravar um perfil com as estatísticas desligadas (perfil `play`) na saída da
-cabana; ele dá o custo de R1 e R2 sem a interferência delas.
+cabana; ele dá o custo de CQ1 e CQ2 sem a interferência delas.
 
-**Ordem sugerida:** R2 (maior, localizado no cache de trechos, com contador que confirma ou derruba a hipótese do
-tamanho), R1 (pequeno, em duas threads que estão na cadeia do quadro), R3 depois da medida. Os três são **localizados**
+**Ordem sugerida:** CQ2 (maior, localizado no cache de trechos, com contador que confirma ou derruba a hipótese do
+tamanho), CQ1 (pequeno, em duas threads que estão na cadeia do quadro), CQ3 depois da medida. Os três são **localizados**
 (`AGENTS.md` 2): mudam como se chega a um resultado, não o resultado. Cada um tem teste de resultado igual e A/B contra a
 âncora na mesma rodada.
 
@@ -1090,10 +1181,10 @@ interferência do perfil dita na seção 9.
 
 | # | Onde | Medido | O que se faz hoje | Proposta (passar o valor, não recalcular) |
 | --- | --- | --- | --- | --- |
-| **R4** | `BufferCache::IsRegionGpuModified` (trás; chamado por `AccelerateInlineToMemory`, `InnerInvalidation` e `WriteMemory`) | 2,48% de tempo próprio da trás; **~830 mil consultas/s (~30 mil por quadro), 98,6% negativas, 100% dentro de uma página** | `lower_bound` num `boost::icl::interval_set` (árvore com saltos de ponteiro) a cada consulta | Um bit por página "pode ter faixa modificada pela GPU", mantido por quem escreve no conjunto, nos mesmos pontos, e consultado antes da árvore. Os 98,6% negativos viram um teste de bit, e só o positivo vai à árvore. **Mesma estrutura do R1b** (mapa de páginas na frente de um conjunto exato): uma classe só, dois consumidores |
-| **R2b** | Ligação de uniform, de vértice e de índice (`BindGraphicsUniformBuffer`, `UpdateVertexBuffer`, `UpdateIndexBuffer`) | 27% das chamadas de `GpuToCpuAddress` da trás, que leva 2,97% de tempo próprio; o R2 cobre outros 42% | Traduz o endereço de cada buffer a cada draw | A mesma chave do R2 (endereço, tamanho, `mapping_generation`) guardada na posição de cada binding; R2 e R2b viram uma regra só do cache de buffers |
-| **R3 (com a medida)** | Tabela de texturas em buffer (S13c) | 25,5 mil downloads de tabela/s; **0% de bytes iguais ao download anterior**; 7,4 mil reconstruções/s, todas de 1 elemento e 100% mudadas | Copia e compara os bytes para tentar reaproveitar a decodificação | Na cena medida o reaproveitamento por bytes **nunca acerta**: a comparação e a cópia guardada são custo puro. Proposta: para tabela de 1 elemento, decodificar direto, sem guardar nem comparar; o resto como no desenho de 9 (geração de escrita), quando houver tabela grande medida |
-| **R5** | `Maxwell3D::FrontWrite` (frente), a cada escrita de método (~127 mil por quadro) | `IsInstanceLoopMethod` é 6,9% do `FrontWrite`, que tem 8,76% de tempo próprio da frente | Duas classificações por método, cada uma num `switch` fora de linha (`IsInstanceLoopMethod`, `FrontHandledOutsideDrawManager`) | Uma tabela de um byte de classe por método, montada uma vez, consultada com uma leitura. Ganho pequeno; mudança mecânica com teste de tabela igual ao `switch` |
+| **CQ4** | `BufferCache::IsRegionGpuModified` (trás; chamado por `AccelerateInlineToMemory`, `InnerInvalidation` e `WriteMemory`) | 2,48% de tempo próprio da trás; **~830 mil consultas/s (~30 mil por quadro), 98,6% negativas, 100% dentro de uma página** | `lower_bound` num `boost::icl::interval_set` (árvore com saltos de ponteiro) a cada consulta | Um bit por página "pode ter faixa modificada pela GPU", mantido por quem escreve no conjunto, nos mesmos pontos, e consultado antes da árvore. Os 98,6% negativos viram um teste de bit, e só o positivo vai à árvore. **Mesma estrutura do CQ1b** (mapa de páginas na frente de um conjunto exato): uma classe só, dois consumidores |
+| **CQ2b** | Ligação de uniform, de vértice e de índice (`BindGraphicsUniformBuffer`, `UpdateVertexBuffer`, `UpdateIndexBuffer`) | 27% das chamadas de `GpuToCpuAddress` da trás, que leva 2,97% de tempo próprio; o CQ2 cobre outros 42% | Traduz o endereço de cada buffer a cada draw | A mesma chave do CQ2 (endereço, tamanho, `mapping_generation`) guardada na posição de cada binding; CQ2 e CQ2b viram uma regra só do cache de buffers |
+| **CQ3 (com a medida)** | Tabela de texturas em buffer (S13c) | 25,5 mil downloads de tabela/s; **0% de bytes iguais ao download anterior**; 7,4 mil reconstruções/s, todas de 1 elemento e 100% mudadas | Copia e compara os bytes para tentar reaproveitar a decodificação | Na cena medida o reaproveitamento por bytes **nunca acerta**: a comparação e a cópia guardada são custo puro. Proposta: para tabela de 1 elemento, decodificar direto, sem guardar nem comparar; o resto como no desenho de 9 (geração de escrita), quando houver tabela grande medida |
+| **CQ5** | `Maxwell3D::FrontWrite` (frente), a cada escrita de método (~127 mil por quadro) | `IsInstanceLoopMethod` é 6,9% do `FrontWrite`, que tem 8,76% de tempo próprio da frente | Duas classificações por método, cada uma num `switch` fora de linha (`IsInstanceLoopMethod`, `FrontHandledOutsideDrawManager`) | Uma tabela de um byte de classe por método, montada uma vez, consultada com uma leitura. Ganho pequeno; mudança mecânica com teste de tabela igual ao `switch` |
 
 **Olhado e não é candidato:** `ProcessDirtyRegisters` (o laço sobre as duas tabelas de dirty por escrita, enxuto, padrão do
 yuzu); o corpo do `FrontWrite` (acesso direto a vetores; a escrita que repete o valor já é descartada ali);
@@ -1104,5 +1195,5 @@ dormir (16.384 pausas, ~0,25 ms) é longo perto dos drenos medidos (10 a 106 µs
 girar no mesmo núcleo físico da trás, rouba ciclos dela. O perfil sem estatísticas e uma partida com o giro menor dizem se
 isso importa.
 
-**Ordem sugerida, pelo ganho medido por esforço:** R4 (o mais claro: 30 mil consultas por quadro, quase todas negativas),
-R2 com R2b, R1 (que reaproveita a estrutura do R4), R3 para tabela de 1 elemento, R5. Todos localizados, menos o R1 (threads).
+**Ordem sugerida, pelo ganho medido por esforço:** CQ4 (o mais claro: 30 mil consultas por quadro, quase todas negativas),
+CQ2 com CQ2b, CQ1 (que reaproveita a estrutura do CQ4), CQ3 para tabela de 1 elemento, CQ5. Todos localizados, menos o CQ1 (threads).

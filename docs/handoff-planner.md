@@ -21,8 +21,8 @@ Atualizado: 2026-11-12 (levantamento de API, estruturas e chamadas em `perf-ledg
      parcial (S15.41; `0f89289..853810b`; 66 de 66 programas do zip baixam); D16 a D18 decididas (S15.42); passo 4 feito
      (`10f0c48`, S15.43, diff de rotina na caixa do revisor); passos 5 a 8 com desenho de execução (S15.44, foco em
      desempenho, pedido do usuário) no revisor; aprovado, prompt ao codador (o usuário leva), pela ordem de S15.44. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
-     **R1 e R2** (redesenhos de desempenho do código desde 10/11, princípio do usuário "passar o valor entre as camadas";
-     `perf-ledger.md` 9; desenhos em `gpu-contract-inventory.md` 7.9.35 e 7.10.34) no revisor; R3 espera a medida.
+     **CQ1 e CQ2** (redesenhos de desempenho do código desde 10/11, princípio do usuário "passar o valor entre as camadas";
+     `perf-ledger.md` 9; desenhos em `gpu-contract-inventory.md` 7.9.35 e 7.10.34) no revisor; CQ3 espera a medida.
   2. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
@@ -41,6 +41,8 @@ Atualizado: 2026-11-12 (levantamento de API, estruturas e chamadas em `perf-ledg
   abriram neste build).
 
 ## 2. Leia antes de agir
+
+- `perf-ledger.md`, "Mapa de desempenho": a ordem única do trabalho de desempenho (A a H) e onde o tempo vai hoje.
 
 - `architecture-plan.md` 5.0: a ordem vigente, com o estado de cada passo.
 - `ocarina-plan.md`, "Estado por assunto": o que se sabe da queda e o próximo passo.

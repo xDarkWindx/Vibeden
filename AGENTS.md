@@ -475,7 +475,7 @@ o que for usar:
 | --- | --- |
 | Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
-| Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem | `docs/perf-ledger.md` |
+| Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem; **a ordem do trabalho de desempenho** | `docs/perf-ledger.md` (a ordem: "Mapa de desempenho", no topo) |
 | Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` (um zip só, `shaders.zip`; `tools/dumps/shader_zip.py` acrescenta, tira e extrai) |
 | Reler o log de uma rodada do Windows | `docs/logs/INDEX.md` (uma linha por partida: jogo, commit, perfil, números) e `docs/logs/README.md` (o que cada rodada é; regras do que entra) |
 | Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |

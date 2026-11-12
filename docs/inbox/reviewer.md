@@ -18,11 +18,14 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    codador e traz seis mudanças de desempenho em relação à referência (P1 a P6), cada uma com a medida que mostra o
    efeito. Perguntas no fim da seção. Este é o que destrava o codador; os itens 1 e 2 não têm pressa.
 
-4. **R2 e R1, redesenhos de desempenho (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.9.35 (o binding de storage
+4. **CQ2 e CQ1, redesenhos de desempenho (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.9.35 (o binding de storage
    guarda a chave e o resultado em vez de recalcular por draw; localizada) e 7.10.34 (o alarme de faixa descartada sem
    trava e sem conferir duas vezes a mesma lista; contrato, por causa das threads). Levantamento e medida do perfil em
    `perf-ledger.md` 9. Podem ir ao codador no mesmo lote do B4.
-   Acréscimo: `perf-ledger.md` 9.1 (o caminho quente inteiro) traz R4 (`IsRegionGpuModified`: 830 mil consultas/s, 98,6%
-   negativas, numa árvore) e R2b (a regra do R2 para uniform, vértice e índice). R4 e R1b propõem a mesma estrutura (mapa
-   de páginas na frente de um conjunto exato): vale olhar se o desenho do R1 deve nascer como essa classe comum. Os
-   desenhos de R4 e R2b vêm depois do parecer de R1 e R2.
+   Acréscimo: `perf-ledger.md` 9.1 (o caminho quente inteiro) traz CQ4 (`IsRegionGpuModified`: 830 mil consultas/s, 98,6%
+   negativas, numa árvore) e CQ2b (a regra do CQ2 para uniform, vértice e índice). CQ4 e CQ1b propõem a mesma estrutura (mapa
+   de páginas na frente de um conjunto exato): vale olhar se o desenho do CQ1 deve nascer como essa classe comum. Os
+   desenhos de CQ4 e CQ2b vêm depois do parecer de CQ1 e CQ2.
+   **Atenção no CQ2:** o item 11 de `perf-ledger.md` 6 (Fritchii `19c35831`, memo de binding de constant e storage) é o
+   mesmo mecanismo e o rascunho não o leu (nota no começo de 7.9.35). O planejador completa a leitura; o parecer pode
+   esperar por ela.

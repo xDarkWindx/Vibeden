@@ -4,6 +4,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 `gpu-contract-inventory.md` 7.10.28 a 7.10.31 e em `perf-ledger.md` 2 ("P-3 refinado"). Escrito pelo planejador em
 2026-11-11, sobre `cf8f507`. Linhas de código citadas valem nesse commit.
 
+**Ordem do trabalho de desempenho:** `perf-ledger.md`, "Mapa de desempenho" (lugar único da ordem, 2026-11-12). Este doc guarda os desenhos e o estado de cada item no quadro abaixo.
+
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
