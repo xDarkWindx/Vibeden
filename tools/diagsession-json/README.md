@@ -27,6 +27,8 @@ Send the JSON. The script is one file with no imports beyond the standard librar
 | `--deviation-pct P` | a second enters `load_over_time.deviations` when it is `P`% away from the median (default 15) |
 | `--symbols` / `--no-symbols` | require dbghelp (fail without it) / never resolve names. Default: resolve when on Windows |
 | `--symbol-path DIR` | extra folder with PDBs, repeatable |
+| `--symbol-cache DIR` | symbol server cache (`<pdb>\<GUID+age>\...`), repeatable, tried before the default: Visual Studio's `%TEMP%\SymbolCache` |
+| `--download-symbols` | fetch the PDBs still missing from the Microsoft symbol server into the first cache folder. Network access, off by default |
 | `--install-dir DIR` | emulator install folder, searched for PDBs together with its `symbols\<tree>` subfolders; default `E:\EmuRoms\Emuladores\Vibeden` |
 | `--grain N` | round unresolved RVAs down to a power of two, to group addresses of one function by hand |
 
@@ -65,7 +67,11 @@ owner with no start event), the switch is placed at the first event that shows t
   `E:\GitRepos\Vibeden\build\bin` and `E:\GitRepos\Vibeden-pai\build\bin`. Each is opened and used only when its GUID equals
   the one the trace recorded for the image, so a stale copy is skipped and the next one tried. When none matches (the
   tree was rebuilt and redeployed after the capture), the module stays `module+0xRVA` and `modules.info[].symbols` lists
-  what was tried. System and driver modules have no local PDB and stay as RVAs unless `--symbol-path` points to one.
+  what was tried. Windows modules (`ntdll.dll`, `kernel32.dll`, the kernel) get their names from a symbol server cache: the PDBs
+  Visual Studio already downloaded into `%TEMP%\SymbolCache` are found by the GUID and age the trace recorded, in its
+  own layout (`<pdb>\<key>\stripped\<pdb>`) and in the standard one (`<pdb>\<key>\<pdb>`). Those are public symbols:
+  names without sizes. What the cache lacks is fetched only with `--download-symbols`; a module the server does not
+  have (the NVIDIA driver, for one) stays `module+0xRVA` and its `symbols` field says the server had no such file.
 - **Callers above JIT code.** `[no-module]` is code outside every loaded image, which here is the JIT. The stack walk
   usually stops when it reaches such code, so those stacks are rooted at `[no-module]`. Self cost per frame is still right.
 - **Waiting.** Only sampled CPU is read: time blocked, sleeping or waiting on a lock is not in this data.
@@ -84,7 +90,7 @@ owner with no start event), the switch is placed at the first event that shows t
 python3 tools/diagsession-json/test_diagsession_json.py
 ```
 
-39 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
+44 cases over a synthetic ETL built in the test (event headers, process, thread, image, debug record, samples, stacks).
 The dbghelp calls themselves only run on Windows: the test covers the decision around them (PDB lookup, GUID match,
 fallback) with a stand-in backend, not `SymLoadModuleExW`/`SymFromAddrW`. Their first real run is recorded in
 `docs/history/validation-log.md` (2026-11-11).

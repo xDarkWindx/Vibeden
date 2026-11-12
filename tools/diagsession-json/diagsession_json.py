@@ -458,10 +458,11 @@ class DbgHelpSymbolizer:
     """Function names through dbghelp.dll (Windows). A PDB is used only when its GUID and Age are the
     ones the trace recorded for that image (the RSDS record has both), so a rebuild after the capture, or an
     incremental link that kept the GUID, cannot mislabel frames."""
-    def __init__(s, extra_dirs=()):
+    def __init__(s, extra_dirs=(), caches=(), server=None):
         import ctypes
         from ctypes import wintypes as w
         s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = set(); s.status = 'dbghelp'
+        s.caches = list(caches); s.server = server; s.downloaded = 0
         s.h = w.HANDLE(0x5D1A6)                      # any unique value: no live process is attached
         dh = s.dh = ctypes.WinDLL('dbghelp.dll', use_last_error=True)
         class SYMBOL_INFOW(ctypes.Structure):
@@ -516,15 +517,40 @@ class DbgHelpSymbolizer:
         if si.Size and disp.value >= si.Size: return None
         return si.Name or None
 
-    def candidates(s, name):
-        """Every existing file that could be this PDB: the recorded path, then the symbol folders."""
+    def candidates(s, name, guid=None, age=0):
+        """Every existing file that could be this PDB: the recorded path, the symbol folders, then the symbol
+        server caches, where a PDB sits under <name>\\<GUID><age>\\ (Visual Studio adds a stripped\\ level)."""
         base = name.replace('/', '\\').rsplit('\\', 1)[-1]
         cands = ([name] if os.path.isabs(name) else []) + [os.path.join(d, base) for d in s.dirs]
+        if guid:
+            for c in s.caches:
+                for key in dict.fromkeys((symbol_key(guid, age), symbol_key(guid, age).lower())):
+                    cands += [os.path.join(c, base, key, base), os.path.join(c, base, key, 'stripped', base)]
         seen = set(); out = []
         for c in cands:
             k = os.path.normcase(os.path.abspath(c))
             if k not in seen and os.path.isfile(c): seen.add(k); out.append(c)
         return out
+
+    def fetch(s, name, guid, age):
+        """Downloads one PDB from the symbol server into the first cache; returns the path, or the reason as text
+        in a tuple (None, why). Only called when no local candidate exists."""
+        import urllib.request, urllib.error
+        base = name.replace('/', '\\').rsplit('\\', 1)[-1]; key = symbol_key(guid, age)
+        if not base or base != os.path.basename(base) or base in ('.', '..'): return None, 'unusable pdb name %r' % name
+        dst = os.path.join(s.caches[0], base, key, base)
+        url = '%s/%s/%s/%s' % (s.server.rstrip('/'), urllib.request.quote(base), key, urllib.request.quote(base))
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Microsoft-Symbol-Server/10.0.0.0'})
+            with urllib.request.urlopen(req, timeout=60) as r: data = r.read()
+        except (urllib.error.URLError, OSError) as e:
+            return None, 'not on the symbol server (%s)' % (getattr(e, 'code', None) or getattr(e, 'reason', e))
+        if data[:27] != b'Microsoft C/C++ MSF 7.00\r\n\x1a': return None, 'the symbol server answered with something that is not a PDB'
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + '.part'
+        with open(tmp, 'wb') as f: f.write(data)
+        os.replace(tmp, dst); s.downloaded += 1
+        return dst, None
 
     def load(s, images):
         """Loads the PDB of every image that has one on disk; returns id(image) -> outcome text."""
@@ -532,7 +558,11 @@ class DbgHelpSymbolizer:
         for l in images:                   # in the order given: on a shared address range the first one wins
             dbg = l['pdb']; base, size = l['base'], l['size']
             if not dbg: rep[id(l)] = 'no debug record in the trace'; continue
-            cands = s.candidates(dbg[2])
+            cands = s.candidates(dbg[2], dbg[0], dbg[1])
+            if not cands and s.server and s.caches:
+                got, why = s.fetch(dbg[2], dbg[0], dbg[1])
+                if got: cands = [got]
+                else: rep[id(l)] = 'pdb not found: %s; %s' % (dbg[2], why); continue
             if not cands: rep[id(l)] = 'pdb not found: ' + dbg[2]; continue
             # dbghelp holds one module per address range, and two images can use the same range at different times.
             clash = next((o for o in taken if base < o['base'] + o['size'] and o['base'] < base + size), None)
@@ -550,7 +580,8 @@ class DbgHelpSymbolizer:
                 why.append('%s: guid %s age %s' % (pdb, got[0], got[1]) if got else '%s: identity unreadable' % pdb)
             else:
                 rep[id(l)] = 'no pdb matches the trace (guid %s age %s); tried %s' % (dbg[0], dbg[1], '; '.join(why))
-        s.status = 'dbghelp: %d module(s) with a matching PDB; see modules.info[].symbols' % len(s.loaded)
+        s.status = 'dbghelp: %d module(s) with a matching PDB%s; see modules.info[].symbols' % (
+            len(s.loaded), ', %d downloaded' % s.downloaded if s.server else '')
         return rep
 
     def name(s, image, rva):
@@ -564,6 +595,17 @@ DEFAULT_INSTALL = 'E:\\EmuRoms\\Emuladores\\Vibeden'
 # matter when the recorded path is not where the PDB is.
 DEFAULT_BUILD_DIRS = ['E:\\GitRepos\\Vibeden\\build\\bin', 'E:\\GitRepos\\Vibeden-pai\\build\\bin']
 
+MS_SYMBOL_SERVER = 'https://msdl.microsoft.com/download/symbols'
+
+def symbol_key(guid, age):
+    """Folder name a symbol server uses for one PDB build: the GUID as 32 hex digits, then the age in hex."""
+    return uuid.UUID(guid).hex.upper() + '%X' % age
+
+def default_caches():
+    """Where Visual Studio keeps the PDBs it downloads, unless told otherwise in its options."""
+    tmp = os.environ.get('TEMP') or os.environ.get('TMP')
+    return [os.path.join(tmp, 'SymbolCache')] if tmp else []
+
 def symbol_dirs(extra, install, build_dirs=()):
     dirs = list(extra)
     if install:
@@ -572,14 +614,14 @@ def symbol_dirs(extra, install, build_dirs=()):
         if os.path.isdir(sym): dirs += sorted(os.path.join(sym, d) for d in os.listdir(sym) if os.path.isdir(os.path.join(sym, d)))
     return dirs + list(build_dirs)
 
-def make_symbolizer(mode, dirs):
+def make_symbolizer(mode, dirs, caches=(), server=None):
     """mode: 'auto' (dbghelp when on Windows), 'on' (required), 'off'. Returns (symbolizer, note)."""
     if mode == 'off': return None, 'off (--no-symbols): frames are module+0xRVA'
     if os.name != 'nt':
         if mode == 'on': raise SystemExit('--symbols needs Windows (dbghelp.dll)')
         return None, 'off (not on Windows, no dbghelp.dll): frames are module+0xRVA'
     try:
-        return DbgHelpSymbolizer(dirs), None
+        return DbgHelpSymbolizer(dirs, caches, server), None
     except OSError as e:
         if mode == 'on': raise SystemExit('dbghelp.dll unavailable: %s' % e)
         return None, 'off (dbghelp.dll unavailable: %s): frames are module+0xRVA' % e
@@ -596,6 +638,12 @@ def main(argv=None):
     g.add_argument('--symbols', dest='symbols', action='store_const', const='on', default='auto', help='fail if dbghelp is unavailable')
     g.add_argument('--no-symbols', dest='symbols', action='store_const', const='off')
     ap.add_argument('--symbol-path', action='append', default=[], help='extra folder with PDBs (repeatable)')
+    ap.add_argument('--symbol-cache', action='append', default=[],
+                    help='symbol server cache folder (<pdb>\\<GUID+age>\\...), repeatable and tried before the default, '
+                         "which is Visual Studio's %%TEMP%%\\SymbolCache")
+    ap.add_argument('--download-symbols', action='store_true',
+                    help='fetch missing PDBs of Windows modules from the Microsoft symbol server into the first cache folder '
+                         '(network access; off by default)')
     ap.add_argument('--install-dir', default=DEFAULT_INSTALL,
                     help='emulator install folder, searched for PDBs with its symbols\\<tree> subfolders (default: %(default)s)')
     ap.add_argument('--min-pct', type=float, default=0.5, help='drop call tree nodes below this share')
@@ -614,7 +662,8 @@ def main(argv=None):
         for n in etls: tr.parse(z.read(n))
     else:
         tr.parse(open(a.input, 'rb').read())
-    sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir, DEFAULT_BUILD_DIRS))
+    sym, note = make_symbolizer(a.symbols, symbol_dirs(a.symbol_path, a.install_dir, DEFAULT_BUILD_DIRS),
+                                a.symbol_cache + default_caches(), MS_SYMBOL_SERVER if a.download_symbols else None)
     out = build(tr, a.process, a.top, a.min_pct, a.max_depth, a.grain, not a.no_thread_trees, a.deviation_pct,
                 sym, (a.from_s, a.to_s))
     if note: out['meta']['symbols'] = note

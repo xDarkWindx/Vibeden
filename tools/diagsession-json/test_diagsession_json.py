@@ -295,8 +295,8 @@ class Symbols(unittest.TestCase):
         """guids: one PDB identity per candidate file, in search order: a GUID (Age AGE_EXE, what the trace records) or a
         (GUID, Age) pair; None means dbghelp cannot open it."""
         class Fake(dj.DbgHelpSymbolizer):
-            def __init__(s): s.dirs = []; s.loaded = set(); s.closed = []; s.status = ''
-            def candidates(s, name): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
+            def __init__(s): s.dirs = []; s.caches = []; s.server = None; s.downloaded = 0; s.loaded = set(); s.closed = []; s.status = ''
+            def candidates(s, name, guid=None, age=0): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
             def _open(s, pdb, base, size):
                 g = guids[int(pdb[3:])]
                 if g is None: raise OSError('error 2')
@@ -346,7 +346,7 @@ class Symbols(unittest.TestCase):
         ims, _ = self._images(ev)
         a = next(l for l in ims if l['path'].endswith('plug_a.dll')); b = next(l for l in ims if l['path'].endswith('plug_b.dll'))
         self.assertEqual((a['pdb'][2], b['pdb'][2]), ('E:\\x\\a.pdb', 'E:\\x\\vibeden.pdb'))
-        sym = self._dbghelp([GUID_EXE]); sym.candidates = lambda name: ['pdb0']
+        sym = self._dbghelp([GUID_EXE]); sym.candidates = lambda name, guid=None, age=0: ['pdb0']
         rep = sym.load(ims)
         self.assertEqual(rep[id(b)], 'ok: pdb0')
         self.assertIn('address range was also used by', rep[id(a)])
@@ -358,10 +358,62 @@ class Symbols(unittest.TestCase):
             for f in ('vibeden.pdb', 'symbols/Pai/vibeden.pdb'): open(os.path.join(d, f), 'w').close()
             dirs = dj.symbol_dirs(['X'], d, ['B'])
             self.assertEqual(dirs, ['X', d, os.path.join(d, 'symbols', 'Main'), os.path.join(d, 'symbols', 'Pai'), 'B'])
-            sym = dj.DbgHelpSymbolizer.__new__(dj.DbgHelpSymbolizer); sym.dirs = dirs
+            sym = dj.DbgHelpSymbolizer.__new__(dj.DbgHelpSymbolizer); sym.dirs = dirs; sym.caches = []
             self.assertEqual(sym.candidates('E:\\gone\\vibeden.pdb'),
                              [os.path.join(d, 'vibeden.pdb'), os.path.join(d, 'symbols', 'Pai', 'vibeden.pdb')])
         self.assertEqual(dj.symbol_dirs([], None), [])
+
+    def test_symbol_server_cache_layouts(self):
+        # GUID 11111111-2222-3333-4444-555555555555, age 0x1a -> 1111111122223333444455555555555 5 + 1A
+        self.assertEqual(dj.symbol_key(GUID_EXE, 0x1a), '111111112222333344445555555555551A')
+        with tempfile.TemporaryDirectory() as d:
+            vs, std, other = (os.path.join(d, n) for n in ('vs', 'std', 'other'))
+            key = dj.symbol_key(GUID_EXE, 0x1a)        # has a letter, so the case of the folder matters here
+            files = [os.path.join(vs, 'ntdll.pdb', key.lower(), 'stripped', 'ntdll.pdb'),      # how Visual Studio stores it
+                     os.path.join(std, 'ntdll.pdb', key, 'ntdll.pdb'),                         # how symsrv stores it
+                     os.path.join(other, 'ntdll.pdb', dj.symbol_key(GUID_EXE, 0x1b), 'ntdll.pdb')]  # another build: not offered
+            for f in files: os.makedirs(os.path.dirname(f)); open(f, 'w').close()
+            sym = dj.DbgHelpSymbolizer.__new__(dj.DbgHelpSymbolizer); sym.dirs = []; sym.caches = [vs, std, other]
+            self.assertEqual(sym.candidates('ntdll.pdb', GUID_EXE, 0x1a), files[:2])
+            self.assertEqual(sym.candidates('ntdll.pdb'), [])
+
+    def test_download_into_the_cache(self):
+        import http.server, threading
+        pdb = b'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0' + b'x'*64
+        key = dj.symbol_key(GUID_EXE, AGE_EXE); seen = []
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(h):
+                seen.append(h.path)
+                body = {'/sym/vibeden.pdb/%s/vibeden.pdb' % key: pdb, '/sym/page.pdb/%s/page.pdb' % key: b'<html>'}.get(h.path)
+                h.send_response(200 if body else 404); h.end_headers()
+                if body: h.wfile.write(body)
+            def log_message(h, *a): pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                sym = self._dbghelp([GUID_EXE]); sym.caches = [d]; sym.server = 'http://127.0.0.1:%d/sym' % srv.server_port
+                sym.candidates = lambda name, guid=None, age=0: dj.DbgHelpSymbolizer.candidates(sym, name, guid, age)
+                sym._open = lambda pdb_, base, size: (GUID_EXE, AGE_EXE)
+                ims, at_ = self._images()
+                rep = sym.load(ims)
+                dst = os.path.join(d, 'vibeden.pdb', key, 'vibeden.pdb')
+                self.assertEqual(rep[id(at_[EXE])], 'ok: ' + dst)
+                with open(dst, 'rb') as f: self.assertEqual(f.read(), pdb)
+                self.assertIn('1 downloaded', sym.status)
+                self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + dst); self.assertEqual(len(seen), 1)   # second time from the cache
+                self.assertIn('not on the symbol server (404)', sym.fetch('gone.pdb', GUID_EXE, AGE_EXE)[1])
+                self.assertIn('not a PDB', sym.fetch('page.pdb', GUID_EXE, AGE_EXE)[1])
+                self.assertFalse(os.path.exists(os.path.join(d, 'page.pdb')))
+                self.assertIn('unusable pdb name', sym.fetch('..', GUID_EXE, AGE_EXE)[1])
+                # Without the option nothing is asked of the network, even with an empty cache.
+                off = self._dbghelp([]); off.caches = [d + '-empty']
+                n = len(seen); self.assertEqual(off.load(ims)[id(at_[EXE])], 'pdb not found: E:\\x\\vibeden.pdb'); self.assertEqual(len(seen), n)
+                bad = self._dbghelp([]); bad.caches = [d + '-other']; bad.server = sym.server
+                bad.candidates = lambda name, guid=None, age=0: []
+                tr = dj.Trace(); tr.parse(etl(base_events()[:-1] + [ev_dbgid(PID, EXE, GUID_EXE, AGE_EXE, 'gone.pdb')]))
+                rep = bad.load(dj.Resolver(tr, PID).images())
+                self.assertEqual([v for v in rep.values() if 'gone.pdb' in v], ['pdb not found: gone.pdb; not on the symbol server (404)'])
+        finally: srv.shutdown(); srv.server_close()
 
     def test_symbolizer_modes(self):
         self.assertEqual(dj.make_symbolizer('off', [])[0], None)
