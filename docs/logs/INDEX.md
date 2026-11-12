@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 6574 KiB em 13 pastas, 30 partidas.
+- Total guardado: 6839 KiB em 13 pastas, 30 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -67,6 +67,8 @@ está na linha da pasta no `README.md`.
 | --- | --- | --- | --- | --- | --- |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-vibeden-0edacc7.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `1c826c3e` | 220 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `86739479` | 218 |
+| `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4-no-mesh.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `2472b4af` | 194 |
+| `2026-11-12-porta-0edacc7` | `anexo-fritchii-v5.8.4-no-mesh-porta.txt.gz` | gz | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `11bc3592` | 70 |
 | `2026-11-12-noite-23e3908` | `anexo-fritchii-v5.8.4-no-mesh.txt.gz` | gz | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `4ad6a70e` | 65 |
 | `2026-11-12-noite-23e3908` | `anexo-fritchii-v5.8.4-gpu-profile.txt.gz` | gz | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `b3a04afe` | 77 |
 | `2026-11-12-noite-23e3908` | `anexo-bananza-caverna-23e3908.jpg` | jpg | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `5e8a9a33` | 235 |

@@ -13,8 +13,9 @@ Atualizado: 2026-11-12, noite (rodada de `23e3908` analisada; decisão do usuár
   B2b e B3 agem, mas sem sombra e custando ~11%. Faltam os objetos de mesh: a porta, o jarro, as folhagens e o gorro.
   E dois computes não viram pipeline em todo quadro. D4 e D5 vieram (`ocarina-walk-design.md` 37).
 - Próximo passo, em duas frentes, **sem rodada do usuário no meio**:
-  1. **Imagem.** Codador: B4 passos 5 a 8 pelo desenho fechado S15.48, depois os dois computes (achar no dump, portar),
-     pela ordem de `docs/inbox/coder.md`. Depois do B4: o `Phi` não recuperado (S13.39, item 11), se ainda faltar algo.
+  1. **Imagem.** Codador, pela ordem de `docs/inbox/coder.md`: primeiro os dois computes (achar no dump, portar), porque a
+     M0 mostrou que, sem mesh, a referência mantém a luz e a sombra (S15.47); depois o B4, passos 5 a 8, por S15.48
+     (a porta e as heras). Depois do B4: o `Phi` não recuperado (S13.39, item 11), se ainda faltar algo.
   2. **40 FPS na porta: ~11 ms a menos por quadro** (`perf-ledger.md` 2, "Porta da cabana em `0edacc7`"). ~3,6 ms
      são as mitigações de shader (decisão depois do B4, S15.47). O resto é o grupo C, redirecionado pelos dados:
      - C-2 mira os ~11 mil pares por quadro que só acumulam instância;
