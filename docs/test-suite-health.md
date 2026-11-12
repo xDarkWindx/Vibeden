@@ -495,3 +495,7 @@ UDP, sem relação com o trabalho de GPU); o caso segue fora da suíte padrão c
 3 falham como esperado** (os `[!shouldfail]`), 0 falhas. Inclui o antigo SIGSEGV do `DeviceMemoryManager` (G1, causa
 antes só por leitura, agora o caso passa), a história longa de QMD (`native_semaphore.cpp:128`, G3) e o
 `native_shader.cpp` completo. O caso `[udp-local]` segue fora (pendência baixa). **T1 fechado; marco vencido.**
+
+**Testes fora do `CMakeLists.txt` (revisão de rotina de 2026-11-12, Rot-D6):** `src/tests/video_core/fence_manager_deferred.cpp` e
+`src/tests/video_core/query_publication.cpp` só são compilados pelos harnesses (`query-publication-harness`), não pelo
+`tests.exe`. É de propósito enquanto dependerem de fakes do harness; quem os puser no `tests.exe` tira esta nota.

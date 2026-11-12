@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for diagsession_json.py against a synthetic ETL built here, event by event.
 
 Run: python3 tools/diagsession-json/test_diagsession_json.py

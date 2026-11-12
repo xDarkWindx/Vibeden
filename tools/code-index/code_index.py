@@ -19,12 +19,28 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 INDEX = os.path.join(ROOT, 'docs', 'code-index.md')
 MARK = 'Vibeden contributors'
 SKIP_DIRS = ('corpus',)
+# Code files with no SPDX header at all are ours by elimination (inherited code always has one), except these,
+# inherited without it. A file of ours without the header would be invisible to the index (review Rot-D1).
+CODE = re.compile(r'\.(h|hpp|cpp|inc|py|sh|ps1|psd1|comp|frag|vert)$')
+INHERITED_WITHOUT_SPDX = {
+    'src/dedicated_room/yuzu_room.h', 'src/video_core/host_shaders/present_area.frag',
+    'src/yuzu_room_standalone/main.cpp', 'tools/VectorDrawable2Svg.py',
+}
+INHERITED_DIRS_WITHOUT_SPDX = ('src/dynarmic/',)
 PATH = re.compile(r'`((?:src|tools)/[^`\s]+)`')
 
 
 def tracked_files():
     out = subprocess.run(['git', '-C', ROOT, 'ls-files', 'src', 'tools'], capture_output=True, text=True, check=True)
     return [line for line in out.stdout.splitlines() if not any(f'/{d}/' in line for d in SKIP_DIRS)]
+
+
+def no_spdx(path):
+    try:
+        with open(os.path.join(ROOT, path), encoding='utf-8', errors='replace') as handle:
+            return 'SPDX' not in handle.read(700)
+    except OSError:
+        return False
 
 
 def ours(path):
@@ -75,12 +91,17 @@ def main():
             print(f'| `{path}` | {description(path)} |')
         return 0
     stale = sorted(p for p in indexed if not os.path.exists(os.path.join(ROOT, p.rstrip('/'))))
+    headerless = sorted(p for p in tracked_files() if CODE.search(p) and p not in INHERITED_WITHOUT_SPDX
+                        and not p.startswith(INHERITED_DIRS_WITHOUT_SPDX) and no_spdx(p))
+    for path in headerless:
+        print(f'PROBLEM: {path} has no SPDX header; a file of ours carries "{MARK}" so the index can see it')
     for path in missing:
         print(f'PROBLEM: {path} is ours (SPDX "{MARK}") and is not in docs/code-index.md')
     for path in stale:
         print(f'PROBLEM: docs/code-index.md names {path}, which does not exist')
-    print(f'{len(files)} files of ours, {len(indexed)} paths in the index; {len(missing) + len(stale)} problem(s)')
-    return 1 if missing or stale else 0
+    problems = len(missing) + len(stale) + len(headerless)
+    print(f'{len(files)} files of ours, {len(indexed)} paths in the index; {problems} problem(s)')
+    return 1 if problems else 0
 
 
 if __name__ == '__main__':

@@ -73,3 +73,23 @@ tamanho na leitura da resposta (PDBs do sistema têm poucos MiB). A linha `symbo
 **Rot-D3, detalhe.** Exemplos: `12b1b7d`, `f7a91ba`, `fb9ca51`, `2b25317`, `22fbfc7`, `ada0dbd`, `ec5e32a`, `963ccb7`,
 `b5a584e`. A causa é a linha de entrega escrita antes do rebase sobre o `dev`. Alternativa: escrever a linha depois do
 rebase, ou corrigir acrescentando uma linha ("corrige o SHA da linha de <data>"), nunca editando.
+
+## Decisões do planejador sobre Rot-D1 a Rot-D8 (2026-11-12)
+
+- **Rot-D1, feita:** os 20 arquivos nossos sem cabeçalho (os `.py` do `diagsession-json`, os `extract.py` e os `fakes`
+  dos harnesses, o exemplo de configuração do Windows) ganharam o SPDX do projeto e entraram em `docs/code-index.md`. O
+  `code_index.py --check` passou a acusar todo arquivo de código sem SPDX nenhum, com a lista explícita das exceções
+  herdadas (dynarmic, room, `present_area.frag`, `VectorDrawable2Svg.py`), para não voltar a acontecer.
+- **Rot-D2, feita:** `EDEN_NATIVE_SHADER_CS` e `EDEN_NATIVE_SPIRV_OUT` em `env-switches.md`, como variáveis só de teste.
+- **Rot-D3, feita (regra):** `AGENTS.md` 2, "Histórico para voltar atrás": a linha da entrega é escrita depois do último
+  rebase, ou cita "(este commit)" ou o relato; linha antiga não se edita, SHA que mudou ganha linha nova.
+- **Rot-D4, feita no do planejador (203 → 109 linhas):** o lote do Windows foi para `docs/windows-pending.md` e o aberto
+  sem dono para `docs/backlog.md`, sem mudar texto; o excesso das seções 7 e 8 foi para
+  `history/handoff-planner-record.md`. O do codador é pedido ao codador (`inbox/coder.md`).
+- **Rot-D5, feita:** `native-texture-handle-probe` na lista de ferramentas de investigação do `AGENTS.md` 6.
+- **Rot-D6, feita (nota):** os dois testes fora do `CMakeLists.txt` ficam assim de propósito enquanto dependerem dos fakes
+  do harness; nota em `test-suite-health.md`.
+- **Rot-D7, do usuário:** os branches sobrando no remoto (12 `ccr-*`, `claude/quirky-pasteur-63hbxx`, `tempo`,
+  `tempo-o018`, `tempo-revert-79`, `tempo-s15b2b`) o usuário apaga; o proxy pode recusar a agente.
+- **Rot-D8, `parado`:** os sete atômicos de `image_upload_top_*` lidos sem trava podem misturar duas imagens no relatório.
+  Só importa se a linha for usada para decidir; aí entra o contador de versão par/ímpar que a revisão sugere.

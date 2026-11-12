@@ -16,6 +16,9 @@ Pareceres de `8e5cd7c7` e decisões em `native-shader-gaps.md` S15.52 (planejado
 4. **Depois, se der: S15-D33**, metadados do dump ao lado do `.ash` (endereço inicial, deslocamento, workgroup, memória
    compartilhada, `cbuf_values`), lidos pelo caso.
 
+**Seu handoff passa do teto (revisão de rotina, Rot-D4: 132 linhas, teto 40, `handoff-template.md` 1.8):** no fim da
+próxima entrega, deixe-o com só o estado atual e ponteiros; o resto vai para `history/` sem mudar texto.
+
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
 (`EDEN_NATIVE_SHADER_FIXTURES`), traduz e, com `EDEN_NATIVE_SPIRV_CHECK`, emite. Amplie-o para os `*_cs.ash` em vez de criar

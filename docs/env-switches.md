@@ -74,7 +74,7 @@ dos A/B em aberto estão em `tools/windows/vibeden.local.example.psd1`.
 
 `src/tests/video_core/native_shader.cpp` lê `EDEN_NATIVE_SHADER_FIXTURES` (pasta de fixtures; sem ela os casos que dependem de
 fixture não rodam), `EDEN_NATIVE_DESCRIPTOR_REPORT`, `EDEN_NATIVE_ARITHMETIC_REPORT` (caminho de um relatório a gravar) e
-`EDEN_NATIVE_SPIRV_CHECK`. Os harnesses usam nomes sem o prefixo `EDEN_` (`LIST_DIAG_FORCE_MUTANT`, `POLICY_EXPECT_*`,
+`EDEN_NATIVE_SPIRV_CHECK`; no caso `[.native-shader-captured]`, `EDEN_NATIVE_SHADER_CS` filtra os `*_cs.ash` da pasta pelo nome (só os que contêm o texto) e `EDEN_NATIVE_SPIRV_OUT` grava ali cada módulo emitido como `<nome>.spv` (desde `7bf28ea`; só teste, nunca o emulador). Os harnesses usam nomes sem o prefixo `EDEN_` (`LIST_DIAG_FORCE_MUTANT`, `POLICY_EXPECT_*`,
 `NATIVE_HMMA_SPIRV_OUT`, `NATIVE_IPA_SPIRV_OUT`), descritos no `run.sh` ou no README de cada um.
 
 ## L4, onda 1

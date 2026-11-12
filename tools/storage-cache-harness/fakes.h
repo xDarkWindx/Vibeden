@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Included by extract.py AFTER the actual cache page constants. Fake I/O sinks only.
 struct BufferId {
     size_t index{};

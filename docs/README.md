@@ -15,6 +15,8 @@ datadas ainda em uso. O que elas substituíram está em `history/*-record.md`, c
 | `handoff-template.md` | modelos de handoff e de passagem entre papéis; vocabulário fechado de estados | vivo |
 | `history/validation-log.md` | uma linha por entrega e por rodada: o que rodou e o que não rodou em cada commit | vivo, só se acrescenta |
 | `dumps/README.md` | dumps de `dump_guest_shaders` que um item em aberto precisa ler (zip, uso interno); como extrair e o que é cada arquivo | vivo |
+| `windows-pending.md` | o lote do Windows: o que falta mostrar numa rodada, por item (lugar único; era `handoff-planner.md` 3) | vivo |
+| `backlog.md` | itens abertos sem pedido nem dono (era `handoff-planner.md` 6) | vivo |
 | `code-index.md` | **índice do código nosso** (todo arquivo de `src/` e `tools/` com a marca do projeto) e dos pontos de entrada do código herdado em que nos apoiamos; conferido por `tools/code-index` | vivo |
 | `perf-ledger.md` | **comece aqui para desempenho: o "Mapa de desempenho" do topo é a ordem única do trabalho e diz onde o tempo vai hoje e onde mora cada assunto**; âncoras e saldo do orçamento de desempenho por jogo; auditoria das métricas; o que falta medir; candidatos de porte (6, 7) e o levantamento de API, estruturas e chamadas (8); código desde 10/11 e caminho quente, CQ1 a CQ5 (9) | vivo |
 | `logs/README.md` | logs de referência das rodadas do Windows, uma partida por braço, comprimidos; regras do que entra e sai | vivo |

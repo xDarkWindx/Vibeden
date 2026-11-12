@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Compile the actual cache recipes with fake allocation/driver sinks, never a copied decision.
 The complete BufferCache/rasterizers still require the emulator build. Fail closed on missing anchors.
 """

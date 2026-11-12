@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Local settings for tools/windows/vibeden.ps1. Copy to vibeden.local.psd1 (the script does it on the first run),
 # then edit. vibeden.local.psd1 is not committed.
 @{

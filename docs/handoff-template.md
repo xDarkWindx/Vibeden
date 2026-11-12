@@ -93,9 +93,10 @@ Regras do handoff:
 
 - **Seção 1** é a única obrigatória por inteiro: quem ler só ela não erra o próximo passo. Um "próximo passo" só; o resto vai em
   "Depois".
-- **Seção 3** existe só no handoff do planejador (é o lote Windows, lugar único dessas pendências). Nos outros: `nenhum`.
+- **Seção 3** existe só no handoff do planejador e aponta para `docs/windows-pending.md`, o lote Windows, lugar único
+  dessas pendências (desde 2026-11-12). Nos outros: `nenhum`.
 - **Seção 5** guarda só decisão que muda o que o próximo faz; a evidência fica na fonte, não se copia.
-- **Seção 6** é o que não tem pedido nem dono. Item que ganhou pedido sai daqui e passa a valer o quadro do doc dele.
+- **Seção 6** aponta para `docs/backlog.md`, que guarda o que não tem pedido nem dono. Item que ganhou pedido sai daqui e passa a valer o quadro do doc dele.
 - **Seção 7**: no máximo 5 linhas, as mais recentes; as demais ficam no doc do item.
 - **Seção 8**: só as desta tarefa. As gerais estão em `AGENTS.md` 11.
 - **Não entram:** lista de commits feitos, contagens, texto de parecer, "entrega anterior", como rodar os harnesses

@@ -189,6 +189,10 @@ padrão (4).
     nunca se reescreve): commit, item, o que rodou (harness e contagem, jogo, A/B), **o que não rodou e por quê**, e
     onde está o detalhe (seção do doc, nome do zip de logs). A linha da rodada do usuário é do planejador, no mesmo
     commit da análise, e diz quais itens pendentes de Windows a rodada validou.
+  - **Linha antiga não se edita, nem para trocar SHA depois de rebase (revisão de rotina de 2026-11-12, Rot-D3).** A linha
+    da entrega é escrita no último commit, **depois** do último rebase, e cita a faixa já final; quem não pode garantir
+    isso escreve "(este commit)" ou cita a seção do relato, que diz os SHAs. SHA que mudou por rebase depois de escrito se
+    corrige com uma linha nova que diz o SHA novo, nunca reescrevendo a antiga.
   - Commits pequenos, cada um compilável e com um efeito só, para que `git bisect` aponte um culpado.
   - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro. **O planejador guarda em `docs/logs/`, no
     commit da análise, toda partida que a análise usa como medida ou evidência** (uma por braço, comprimida), e não
@@ -388,7 +392,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   "Histórico para voltar atrás").
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
   `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22), `native-s7-probe`
-  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
+  (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5), `native-texture-handle-probe` (S13 e S15.17: forma do
+  handle de textura em buffer nos programas do zip).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
   serve; um harness que para em `catch2/catch_test_macros.hpp` só precisa disso). O `query-segments-harness` precisa também
@@ -529,7 +534,7 @@ de preencher; não invente campo, estado nem formato.
   ponteiros**. Não é diário: decisão e análise vão para o doc do item quando acontecem.
 - Atualize antes de parar: no fim de cada entrega, perto do limite de contexto e quando o assunto mudar. A atualização entra no
   último commit da sessão. Item que passa a `encerrado` sai do handoff nesse commit.
-- **Um fato, um lugar:** estado do item no quadro do topo do doc dele; pendência de Windows em `handoff-planner.md` 3; contagens
+- **Um fato, um lugar:** estado do item no quadro do topo do doc dele; pendência de Windows em `docs/windows-pending.md` (era `handoff-planner.md` 3 até 2026-11-12); contagens
   e medidas no relato ou parecer; o que rodou por commit em `history/validation-log.md`. O resto aponta.
 - **Doc de item** (`ocarina-plan.md`, `video-plan.md`, `native-shader-gaps.md`, `game-notes.md`,
   `gpu-contract-inventory.md` 7): quadro no topo, com uma linha por item (estado e onde ler). Quem muda o estado atualiza a

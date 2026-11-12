@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Extract complete unmodified puller functions, not a second parser. Hardware-only branches
 # retain their symbols and deliberately fail in the fixture if a test accidentally takes them.
 from pathlib import Path
