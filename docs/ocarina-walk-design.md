@@ -16,7 +16,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
-| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8, contagem de entregas; aceitos, delta pedido ao codador (34) | codador | 30, 31, 33, 34 |
+| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8: delta entregue (`ddd714c..4a18c53`, relato 35), espera o parecer do delta | revisor | 30, 31, 33, 34, 35 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -1567,3 +1567,58 @@ reais acima. Sem build/link Vulkan, MSVC, jogo ou A/B: Windows devido; custo D5 
   ler-se assim; os bytes de buffer continuam exatos. Sem mudar a conta.
 - **Walk-D10** (quieto não prova que pular a espera é seguro): de acordo; é o que o desenho de C-1 terá de provar.
 - Volta ao revisor só o delta dos dois bloqueantes.
+
+## 35. Relato: delta de Walk-B7 e Walk-B8 do D5 (codador, 2026-11-12; `ddd714c..4a18c53`)
+
+Dois commits, um por bloqueante, como pede a seção 34. Nenhum muda a espera nem a ordem da publicação de queries.
+
+**Walk-B7, `74c25a1`: o lote de queries conta depois de terminar.**
+- `QueryCacheBase::PopAsyncFlushes` roda o laço dos streamers dentro de `FenceWaitStats::RunQueryBatch(run, delivered)`
+  (cabeçalho puro). A função roda o lote e **só depois** soma 1 em `delivered_query_batches_total`; com as
+  estatísticas desligadas o ponteiro é nulo e nada é contado.
+- O laço é o mesmo de antes, movido para dentro da lambda: mesma ordem de dependências e mesmos `PopUnsyncedQueries`.
+- **Fronteira:** "todos os `PopUnsyncedQueries` do lote retornaram", isto é, o resultado concluído no host. Não é a
+  escrita na memória do jogo, que depende do streamer e das operações do fence que vêm depois. A linha passa a dizer
+  `query batches completed on the host/s`.
+- **Teste** `A query batch started before the baseline counts once it completes during the wait` (`fence_wait_stats.cpp`):
+  - uma thread entra no lote e fica presa numa variável de condição;
+  - a principal lê a base com o lote já iniciado, solta o lote e espera a thread terminar;
+  - a diferença tem de ser 1. Também confere que, com o ponteiro nulo, o lote roda sem contar.
+- Mutações, 2 de 2 por asserção, controle 0: contar antes de rodar (a do parecer); nunca contar.
+
+**Walk-B8, `4a18c53`: os bytes de imagem viram "tamanho no jogo", teto, à parte dos de buffer.** A conta não mudou.
+- Os totais que nunca são zerados ficam três:
+  - `delivered_buffer_bytes_total`: exato; as cópias do `buffer_cache.h` e os downloads de buffer do `texture_cache.h`;
+  - `delivered_image_guest_bytes_total`: o `guest_size_bytes` das imagens escritas de volta;
+  - `delivered_query_batches_total`.
+- A espera soma cada um no seu contador; `FenceWaitStats::Totals` ganhou `quiet_image_bytes` e `pending_image_bytes`.
+- **Linha nova:** `… delivered by pending waits N buffer download bytes/s, M guest-size bytes of images written back/s (a
+  ceiling: it includes linear padding) and K query batches completed on the host/s; by quiet waits … buffer bytes/s, …
+  image bytes/s and … batches/s`.
+- Mutações do texto, 2 de 2 por asserção, controle 0: imagem somada como buffer; imagem das esperas quietas perdida.
+- **Leitura de 30 com a decisão 34:** "bytes de download que a espera entregou" passa a ser "bytes de buffer, exatos, e
+  tamanho no jogo das imagens entregues, teto". O texto da seção 30 não foi editado: é do planejador.
+
+**Verificação:**
+- `frame-stats-harness`, 3 builds (`-O2`, TSan, ASan+UBSan): 75 casos / 5.380 asserções cada. O caso novo roda sob TSan
+  sem aviso.
+- `msvc-check` (base `a4db79c`): 8 de 8 verificados, 0 achados.
+- O `fence_manager.h` não mudou neste delta, então o `query-publication-harness` não foi repetido.
+
+**Não compilou na nuvem:** `back_thread_stats.cpp` e os templates de `query_cache.h`, `buffer_cache.h` e
+`texture_cache.h` (todos no `msvc-check`).
+
+**Windows:** a linha `Acquire fence waits (D5)` com os três campos novos, no Ocarina parado na saída da cabana (o roteiro
+da seção 30).
+
+```text
+Item: delta de Walk-B7 e Walk-B8 (D5). Commits: `ddd714c..4a18c53` (2 commits). Relato: `ocarina-walk-design.md` 35.
+Harnesses: frame-stats-harness: 75 casos / 5.380 asserções, 3 builds.
+Mutações: Walk-B7 2/2, Walk-B8 2/2, por asserção; controle 0 de 1 em cada.
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: back_thread_stats.cpp; templates de query_cache.h, buffer_cache.h, texture_cache.h.
+Só o Windows confirma: a linha "Acquire fence waits (D5)" com os campos novos.
+Custo esperado: nenhum caminho por draw tocado; com as estatísticas ligadas, um contador a mais por imagem entregue.
+Lacunas locais decididas: RunQueryBatch como função pura (o QueryCacheBase real não compila em nenhum harness); downloads de buffer do texture_cache contados como buffer.
+Parei por: fim da entrega.
+```
