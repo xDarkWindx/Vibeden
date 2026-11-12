@@ -66,6 +66,9 @@
         # A colour view bound as it is under a depth-compare descriptor of a buffer-backed texture table, as the
         # reference fork does (native-shader-gaps.md S13.47): the arm that shows whether the Ocarina shadows appear.
         bind     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'buffer_table_depth_on_color=bind' }
+        # The second lowering mode off (native-shader-gaps.md S15.22): programs the token model refuses stay refused.
+        # The other arm of the image comparison; move the game's disk shader cache away when switching.
+        nobarrier = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'barrier_noop_fallback=off' }
 
         # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
         # commented once its run is done, so the everyday list stays short.

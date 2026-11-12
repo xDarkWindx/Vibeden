@@ -16,7 +16,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
-| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8, contagem de entregas | codador | 30, 31, 33 |
+| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8, contagem de entregas; aceitos, delta pedido ao codador (34) | codador | 30, 31, 33, 34 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -1552,3 +1552,18 @@ três builds, D5 7/7 mutações com controle 0/1; fence harness 9/9 execuções 
 query-publication run.sh saída 0; msvc-check 12/12, zero achados. Esses testes não cobrem os dois pontos de contagem
 reais acima. Sem build/link Vulkan, MSVC, jogo ou A/B: Windows devido; custo D5 ainda não medido. O retorno ao revisor
 é só o delta de Walk-B7/B8 e o que a correção tocar, sem repetir D4.
+
+## 34. Decisão sobre os pareceres 32 e 33 e pedido de delta de Walk-B7 e Walk-B8 (planejador, 2026-11-12; sobre `e9011bf`)
+
+- **D4 aprovado (parecer 32).** Walk-D9 (custo por método sem medida): fica para a rodada, que compara o FPS da vista
+  com os ~28 de `084755`.
+- **Walk-B7: aceito.** O total de lotes de query sobe antes de o lote terminar; um lote iniciado antes da leitura de
+  base e concluído durante a espera conta zero. **Delta:** o incremento passa para depois da conclusão do lote; o
+  relatório diz a fronteira (resultado pronto no host, não publicação na memória do jogo, se for essa); teste com o
+  lote já iniciado antes da base; mutação que antecipa o incremento cai por asserção. Sem mudar a ordem funcional.
+- **Walk-B8: aceito, pela segunda saída do parecer.** O que a decisão de C-1 precisa é saber **se** a espera entrega
+  algo e a ordem de grandeza, não o byte exato. **Delta:** a métrica de textura é renomeada no log e no relato para
+  "tamanho no jogo das imagens entregues (teto: inclui o padding de imagens lineares)", e o pedido da seção 30 passa a
+  ler-se assim; os bytes de buffer continuam exatos. Sem mudar a conta.
+- **Walk-D10** (quieto não prova que pular a espera é seguro): de acordo; é o que o desenho de C-1 terá de provar.
+- Volta ao revisor só o delta dos dois bloqueantes.

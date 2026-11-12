@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`; parado pelo codador depois do commit 1 (S15.23: 8 dos 11 braços vêm de uma amostra, fora da lista fechada), à espera do planejador; B2b `entregue`; `6f12e66..d8612a6`, relato S15.24, espera a revisão do diff (sem caso de S15-D9: executor de um bloco); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`: commit 1 (sonda) entregue e parado (S15.23: em 8 dos 11 o braço é o resultado de uma amostra de profundidade); lista fechada estendida e codador liberado para os commits 2 e 3 (S15.25); B2b `entregue`; `6f12e66..d8612a6`, relato S15.24, espera a revisão do diff (sem caso de S15-D9: executor de um bloco); B4 `aberto` | S15, S15.1, S15.7 a S15.25, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4662,3 +4662,39 @@ Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; 
 Lacunas locais decididas: LowerToMaxwell com barrier_noop_fallback falso por padrão; RequireTokenRefusal nos 9 casos; sem caso de S15-D9 (executor de um bloco).
 Parei por: fim da entrega.
 ```
+
+### S15.25 Decisões sobre S15.23 (B3 parado) e S15.24 (B2b entregue) (planejador, 2026-11-12; sobre `e9011bf`)
+
+**B3: a lista fechada ganha o resultado da amostra de profundidade; o codador segue com os commits 2 e 3 de S15.21.**
+- *O que o commit 1 mostrou (relato S15.23, medido pelo codador):* com as tabelas de `BRX` servidas como em execução,
+  os recusados por `Phi` são os mesmos 11; em 8 deles o braço não excluído é o resultado de um
+  `BindlessImageSampleDrefImplicitLod` (o registrador do handle recebe, noutro caminho, o resultado de uma amostra),
+  em 3 é `FPFma32`. A parada foi correta.
+- *Decisão:* a lista de S15.21 passa a ser `FPAdd32`, `FPMul32`, `FPFma32` **e `BindlessImageSampleDrefImplicitLod`**
+  (o opcode visto, como o rastreador o enxerga; se no ponto da decisão a instrução já tiver outro nome, o codador usa
+  o equivalente e diz qual). Outras amostras e outros produtores continuam recusando até haver amostra.
+- *Por que cabe na mesma mitigação:* o argumento de S15.21 nunca foi o tipo, é o efeito declarado: se a aresta
+  executar, amostra-se `H` no lugar do que os bits do braço designariam. Um resultado de comparação de profundidade
+  (0.0 a 1.0) usado como handle seria TIC 0 com TSC 0 a 1016: não é o que um programa faz de propósito, e o laço do
+  filtro que reaproveita o registrador é a leitura mais simples (*hipótese*). Os forks resolvem estes mesmos programas
+  pegando o primeiro braço definido. Continua atrás de `texture_handle_float_arm`, com o contador.
+- *Acréscimo aos testes de S15.21:* **T1d**, o CFG de T1 com o braço produzido por uma amostra `Dref`: resolve para
+  `H` com `accept`, recusa com `refuse`; em T2 entra uma amostra **sem** comparação de profundidade como braço
+  (continua recusada). Mutação: aceitar qualquer amostra.
+- *Revisão:* a extensão da lista é escopo que o parecer S15.19 não viu; fica marcada aqui para a revisão do diff
+  conferir (o revisor pode bloquear lá). Não abre rodada de desenho: é a mesma heurística, com um produtor a mais e a
+  evidência do dump.
+
+**Alvos de `BRX` da captura: defeito confirmado** (S15.23, medido nas 294 tabelas do dump: o `.txt` e a captura tiram
+a base e erram por `cabeçalho / 16`; o CFG em execução está certo). Vira pedido ao codador, localizado, depois do B3:
+`program_capture.h`, `ResolveCaptureIndirectBranches`, alvos como o runtime os calcula, com teste que falha sem a
+correção e a lista do que consome esses alvos (extensão da captura além do primeiro `EXIT`, frontend direto, `.txt`).
+
+**B2b: entregue (S15.24), vai ao revisor; o padrão `on` fica.**
+- O caso de S15-D9 (líder sozinho no atômico, `SHFL` depois do join) **não tem cobertura na nuvem**: o executor de
+  warp roda um bloco só. O "pare" de S15.22 falava de o caso falhar; ele não existe. *Decisão:* `on` continua padrão
+  no `dev` (4.1: é o que faz os computes rodarem; `off` selecionável), com a lacuna dita; **o que decide é a rodada do
+  Ocarina** (luzes, sombras, comparação com `off`) e o Bananza sem mudança. Antes do `main`: a imagem conferida e, se
+  possível, o caso de S15-D9 num executor que rode mais de um bloco (fica em `handoff-planner.md` 6).
+- S15-D8 confirmado pelo codador: um programa baixado em `on` continua valendo com `off` enquanto o cache existir.
+  O roteiro do Windows manda tirar o cache a cada troca.

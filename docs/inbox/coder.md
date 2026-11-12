@@ -1,22 +1,31 @@
 # Pedidos em aberto ao codador
 
-Escrito pelo planejador em 2026-11-12. D4 e D5 foram entregues e estão com o revisor. Dois itens, nesta ordem.
+Escrito pelo planejador em 2026-11-12. B2b (S15.24) está com o revisor. Três itens, nesta ordem.
 Papel: codador. Traga o commit do `dev` que traz este arquivo.
 
 ```text
-Item: S15 B3, handle de textura por `Phi` com um braço de ponto flutuante (os programas que amostram a sombra do Ocarina).
-Classe: contrato (muda o que o rastreador de handles aceita, num caminho comum), com mitigação declarada atrás de política.
-Especificação: `docs/native-shader-gaps.md` S15.21 (desenho fechado), com o levantamento em S15.17 e o parecer S15.19. Três commits, na ordem dada; o primeiro é a ferramenta e tem um "pare" próprio.
-Não fazer: aceitar produtor fora da lista fechada; consertar a prova de alcance; mexer em `Find`/`FindRaw`; nada além de S15.21.
+Item: S15 B3, commits 2 e 3 (política `texture_handle_float_arm` e a heurística), com a lista fechada estendida.
+Classe: contrato, com mitigação declarada atrás de política.
+Especificação: `docs/native-shader-gaps.md` S15.21, com a decisão de S15.25 (a lista ganha `BindlessImageSampleDrefImplicitLod`; testes T1d e o braço de amostra sem comparação em T2).
+Não fazer: aceitar outras amostras ou outros produtores; consertar a prova de alcance; nada além de S15.21 e S15.25.
 Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.21.
-Resposta: modelo 4.2, como seção nova S15.23 em `docs/native-shader-gaps.md`.
+Resposta: modelo 4.2, como seção nova S15.26 em `docs/native-shader-gaps.md`.
 ```
 
 ```text
-Item: S15 B2b, segundo modo do lowering (barreira como no-op) para o programa que o modelo de tokens recusa.
-Classe: contrato, com mitigação declarada atrás de política.
-Especificação: `docs/native-shader-gaps.md` S15.22 (desenho fechado), com S15.16, S15.18 e o parecer S15.20. Cinco commits, na ordem dada. Protótipo de partida: `tempo-s15b2b` `e135888`.
-Não fazer: abrir o segundo modo para outras recusas; larguras 1 e 3 do `LDC`; mexer no primeiro modo; nada além de S15.22.
-Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.22.
-Resposta: modelo 4.2, como seção nova S15.24 em `docs/native-shader-gaps.md`.
+Item: delta de Walk-B7 (lote de queries contado antes de terminar) e Walk-B8 (métrica de textura renomeada como tamanho no jogo, teto) do D5.
+Classe: localizada (diagnóstico). Um commit por bloqueante.
+Especificação: `docs/ocarina-walk-design.md` 34, com o parecer 33.
+Não fazer: mudar a ordem funcional da publicação de queries; mudar a conta dos bytes de textura; pular espera.
+Pare: no fim da entrega.
+Resposta: modelo 4.2, como seção nova 35 em `docs/ocarina-walk-design.md`.
+```
+
+```text
+Item: alvos de `BRX` da captura deslocados de `cabeçalho / 16` (`program_capture.h`, `ResolveCaptureIndirectBranches`).
+Classe: localizada: um cálculo de alvo errado, com o certo já no runtime (`NativeProgramAddress`); defeito confirmado em S15.23.
+Especificação: `docs/native-shader-gaps.md` S15.25, parágrafo "Alvos de `BRX` da captura", com a evidência de S15.23. Os alvos passam a ser os que o CFG em execução usa; teste que falha sem a correção; a entrega lista o que consome esses alvos e o que muda em cada consumidor (extensão da captura além do primeiro `EXIT`, frontend direto, `.txt` do dump).
+Não fazer: mexer no runtime, que está certo; mudar o formato do `.txt`.
+Pare: no fim da entrega; ou antes, se a correção mudar o código capturado (tamanho ou hash) de algum programa do dump: aí é mudança de identidade de cache, e volta ao planejador.
+Resposta: modelo 4.2, como seção nova S15.27 em `docs/native-shader-gaps.md`.
 ```
