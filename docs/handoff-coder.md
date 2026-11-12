@@ -1,12 +1,12 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.27 (último código: `5be8dd5`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.md` S15.49 (último código: `9c1a7e3`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Entregue: S15 B2b (`6f12e66..d8612a6`, relato `native-shader-gaps.md` S15.24). B3 parado depois do commit 1 (`185ba38`, relato S15.23: 8 dos 11 braços vêm de uma amostra, fora da lista fechada). Antes: D4 e D5 (`3c7a9d3`, `9e34611`; relato `ocarina-walk-design.md` 31). Antes: rascunho do S15 B2b com protótipo (`native-shader-gaps.md` S15.16; protótipo `e135888` no branch `tempo-s15b2b`).
-- Próximo passo: o que o planejador mandar. Entregues antes nesta sessão: S15 lote A (`8b85993..1f3d433`, S15.1), B1 (`814f427..4ecbce1`, S15.9), B2a (`16ba3cd`, S15.10), delta de Walk-B4/B5 com D8 (`b74334e`, `ocarina-walk-design.md` 22) e a janela do FrameStats (`dcf8ee1`, 23). Delta de Walk-B3 entregue (`bf880af..a7fb228`, relato `ocarina-walk-design.md` 17). P-1, D1 e D3 (`356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13) e D2 (`4900a70`, relato 14) entregues; esperam a revisão do diff e a rodada de 9.1. Correção de 7.11-B4 entregue (`58d4021`, relato `gpu-contract-inventory.md` 7.11.16); espera o parecer do delta e a medida de custo no Windows. 7.11 passo 1 (`2d503e0..82db15b`, relato 7.11.13) já rodou no Windows (7.11.15). 7.10 passo 2 entregue (`3a7a07f..74fa5b0`, relato `gpu-contract-inventory.md` 7.10.20) com o adendo de 7.10.19 (`ce36789`); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
+- Entregue: B4 passos 5 a 8 (`2e76554..9c1a7e3`, relato `native-shader-gaps.md` S15.49), primeiro pedido de `docs/inbox/coder.md`.
+- Próximo passo: o segundo pedido da caixa (os dois computes recusados em todo quadro, S15.47 item 2), se o planejador mantiver.
+- Em espera desde antes: experimento O0.18.1 (braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018`; relato `ocarina-plan.md` O0.18.2), à espera da rodada do usuário; não é entrega.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -18,6 +18,7 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.
 
 ## 3. Aguardando validação
 
+- B4 passos 5 a 8 (`2e76554..9c1a7e3`): build com o MSVC (`vk_*`, `vulkan_device.cpp`, `vulkan_wrapper.cpp`, `shader_cache.cpp`, `shader_environment.cpp`, `back_thread_stats.cpp`, templates do buffer cache, `tests.exe` com `native_mesh.cpp` e os `mesh_*.cpp`); Ocarina na porta e na cabana com captura contra a referência: objetos de mesh, zero recusa do estágio 3, linhas `Task and mesh shaders`, `[Mesh] ... program` e `[Mesh] pipelines`, recusas novas de S15-B5 se houver; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]` em zero (S15.49).
 - S15 B2b (`d852da7..d8612a6`): build com o MSVC (`shader_environment.cpp`); Ocarina, cabana e campo, `on` e uma partida `off`, cache de shaders fora do lugar em cada troca: luzes e sombras, recusas de compute, linhas `lowered in the barrier no-op mode`; Bananza até a caverna sem regressão (S15.24).
 - D4 e D5 (`3c7a9d3`, `9e34611`): Ocarina parado na saída da cabana ~30 s, perfil `base`: as linhas `Draw ends (D4)` e `Acquire fence waits (D5)`; build com o MSVC (`back_thread_stats.cpp`, `vk_rasterizer.cpp`, templates dos caches) (`ocarina-walk-design.md` 31).
 - S13.47 (`88ccf5f`, `b9867e4`): Ocarina na cabana com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras, contadores por motivo, avisos por combinação (S13.48).
@@ -46,6 +47,7 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.
 
 ## 4. Passagens em aberto
 
+- Para o revisor: B4 passos 5 a 8, `2e76554..9c1a7e3`, relato `native-shader-gaps.md` S15.49 · espera: revisão do diff contra S15.48 (conferir as dez lacunas locais do relato, em especial as recusas de S15-B5 na tradução, o zero da contagem no prólogo da task e a lista do que o draw de mesh pula).
 - Para o revisor: S15 B3 commits 2 e 3, `5d77834..11b961f`, relato `native-shader-gaps.md` S15.26 · espera: revisão do diff contra S15.21 e S15.25 (lista estendida com a amostra `Dref`).
 - Para o revisor: delta de Walk-B7/B8 do D5, `ddd714c..4a18c53`, relato `ocarina-walk-design.md` 35 · espera: parecer só dos dois bloqueantes.
 - Para o revisor: alvos de `BRX` da captura, `5be8dd5`, relato `native-shader-gaps.md` S15.27 · espera: revisão do diff; para o planejador, se o sal sobe por causa do frontend direto.

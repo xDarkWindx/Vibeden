@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: desenho fechado em S15.48, ao codador.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47, S15.48 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: `entregue` (`2e76554..9c1a7e3`, relato S15.49); falta a revisão do diff e o Windows.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47, S15.48, S15.49 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5820,3 +5820,96 @@ Todas são as alternativas que o próprio parecer propôs, então vão ao codado
 - **Windows (uma rodada só, pela decisão do usuário em `handoff-planner.md` 1):** Ocarina na porta e na cabana, com
   captura contra a referência: a porta, o jarro, as folhagens e o gorro aparecem; zero recusa do estágio 3; linha
   `[Mesh]`; FPS contra `180606`.
+
+### S15.49 Relato: B4 passos 5 a 8, task e mesh do SPIR-V ao draw (codador, 2026-11-12; `2e76554..9c1a7e3`)
+
+Sobre `ce1e784`, pelo fechamento S15.48 (S15.44 com S15-B5 e S15-D19 a D22). Quatro commits, um por passo. Porte próprio
+do caminho nativo do Fritchii `fritchii-v5.8.4` (`4f5c531`), lido nesta sessão; nada do Fritchii foi executado.
+
+- **Passo 5, `2e76554`.** `MeshInfo` em `IR::Program`, preenchido por `SetMeshInfo` (`translate_program.cpp`, declarado
+  no `.h` para o teste) a partir de `Environment::MeshRegisters()` e `MeshPrimitiveHeader()`; base NVN `0x110` (task) e
+  `0x310` (mesh). Emissão em `emit_spirv_mesh.cpp` e `DefineMesh` (`spirv_emit_context.cpp`): `TaskEXT`/`MeshEXT`, SPIR-V
+  1.4 ou mais (abaixo disso, recusa com a versão), payload em `TaskPayloadWorkgroupEXT`, regiões em memória de grupo,
+  epílogos no `Return` único do passo 4, `PatchMeshInstructions` (o Sirit v1.0.5 não tem `OpSetMeshOutputsEXT` nem
+  `OpEmitMeshTasksEXT`; o patch exige achar o marcador exatamente uma vez). P1 a P3 como S15.44; o fragmento depois do mesh
+  declara `PerPrimitiveEXT` só nas genéricas que o mesh escreve por primitiva.
+- **Passo 6, `37e2de4`.** `video_core/mesh_state.h` (`MeshState`, `Hash`, `ProgramHash`, `NeedsRefresh`). `RefreshStages`
+  monta a cópia (registradores e, com a posição de geometria ligada, os 80 bytes do endereço dela) e a passa por valor ao
+  ambiente, também em `GetGraphicsEnvironments`. O ambiente escolhe o estágio: posição do vértice é task com a posição de
+  tesselação ligada, senão mesh; a de tesselação é mesh. O cache em disco grava registradores e cabeçalho dos ambientes de
+  task/mesh e sobe para a versão 38.
+- **Passo 7, `3886adc`.** Dispositivo, `vkCmdDrawMeshTasksEXT`, pipeline e draw (lista abaixo). Regras puras em
+  `video_core/mesh_draw.h`.
+- **Passo 8, `9c1a7e3`.** `video_core/mesh_stats.h` e a linha `[Mesh]` por relatório (exemplo exato no teste
+  `mesh_stats.cpp`), mais uma linha `[Mesh] task|mesh program` por programa novo com linhas escritas e declaradas (P1),
+  memória de grupo e payload contra os limites (P4) e endereços presos.
+
+**O draw de mesh (contrato 4, S15.48).** Faz, na ordem de hoje: `FlushWork`, `FlushCaching`, pipeline nulo e o caminho
+assíncrono/diferido, `PrepareCounter`, locks, `Configure` (uniform, storage, texture com produtores; alvos e render pass;
+descritores; push constants; barreiras), estados dinâmicos, `NotifySegment`, `HandleTransformFeedback` (no-op, porque
+transform feedback já recusou), `CounterEnable`, gravação, `FlushStorageWrites` e `TickWork`. **Pula:**
+`UpdateIndexBuffer`, `UpdateVertexBuffers` e `UpdateTransformFeedbackBuffers` dentro de `DoUpdateGraphicsBuffers` (o
+resto da função roda) e `BindHostGeometryBuffers` inteiro (índice, quad, vértice, transform feedback, indireto), e
+`TryNx2IndirectReset`. Os grupos (`MakeDrawParams(...).num_vertices`) vão por valor ao lambda gravado.
+
+**Lacunas locais decididas (para o revisor conferir):**
+1. **Recusas de S15-B5 na tradução** (`AddMeshLines`): bytes de system values A, cores, texturas de função fixa e o byte
+   reservado; distâncias de clip; system values C; `PrimitiveId`, camada e viewport **por vértice** (no EXT só existem por
+   primitiva); tamanho de ponto e posição **por primitiva**; uma genérica escrita por vértice e por primitiva (duas saídas
+   na mesma location); limites de vértices ou primitivas zero; acesso a memória compartilhada num programa task/mesh (o
+   tamanho dela não é conhecido sem QMD). Cada uma com mensagem própria. **Risco:** se um programa do Ocarina cair numa
+   delas, a recusa aparece com o nome no log; a referência descartava em silêncio. Os dumps recusados (`.bin`) não trazem o
+   SPH, então não deu para conferir na nuvem quais caem.
+2. **Desvio da referência:** o prólogo da task zera a contagem de grupos de mesh (palavra 1 do payload) antes da barreira,
+   para que uma task que não escreve contagem lance zero grupos (S15.37); na referência a memória fica indefinida.
+3. **Slot de geometria como cabeçalho sem código** (hash 0 com mesh ligado), como a referência. Cabeçalho em endereço não
+   mapeado: `RefreshStages` falha o draw com `LOG_ERROR`.
+4. **`ProgramHash` inclui o estágio:** o mesmo código é task com a tesselação ligada e mesh sem ela, com o mesmo estado.
+5. **Releitura do cabeçalho (S15-D16) dentro de `RefreshStages`**, no topo, antes do teste de `Dirty::Shaders`: é o mesmo
+   ponto do draw que o desenho pede (antes de `RefreshStages`), no dono da cópia. O teste do bit vem primeiro.
+6. **Sem a extensão e em driver AMD a recusa é do pipeline** (`NoteRefusal` com o motivo; nem se cria pipeline), e os
+   draws contam como "sem pipeline" no `Work outcomes`. O AMD deixa a extensão desligada já na criação do dispositivo.
+7. **Draws recusados** (indireto, transform feedback, grupos acima do limite) contam como `DrawConfigure` no `Work
+   outcomes` (não criei evento novo) e por motivo no `[Mesh]`, com aviso limitado a 8.
+8. **Draw instanciado de mesh** é lançado uma vez, como a referência, e contado no `[Mesh]` ("instanced (drawn once)"); não
+   é recusa. Desenhar uma vez pode faltar geometria, se ocorrer.
+9. **Pipeline:** estados dinâmicos de entrada de vértices, topologia, restart e pontos de controle saem da lista num
+   pipeline de mesh (regra do Vulkan); o push constant range e os `PushConstants` ganham os bits de task e mesh.
+10. **Linha de dispositivo:** `Task and mesh shaders: on|off (...)` com os limites, uma vez na criação.
+
+**Harnesses (nuvem, sobre `9c1a7e3`; o backend não mudou depois de `3886adc`):**
+- `native-shader-harness/ir_suite.sh`: os dois casos novos de `SetMeshInfo` e os dois do B4 antigos: 4 casos, 50
+  asserções.
+- `native-mesh-harness/run.sh` (novo; Sirit v1.0.5, SPIRV-Headers do `main`): 7 casos, 1.925 asserções; `spirv-val
+  --target-env vulkan1.3`: 7 módulos válidos (mesh, task, poda, `PrimitiveId`, genérica por primitiva, fragmento com e sem
+  `PerPrimitiveEXT`); **P6:** vértice, geometria e fragmento sem mesh idênticos palavra a palavra a `ce1e784`.
+- `mesh-state-harness/run.sh` (novo): `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12: 7 casos, 68 asserções.
+- **Mutações, todas por asserção, controle passando:** emissão 6 de 6 (sem poda; `PrimitiveId` fora da regra; clamp no
+  imediato; load para o índice do grupo; task terminando em `OpReturn`; fragmento sem `PerPrimitiveEXT`); tradução 3 de
+  3, à mão (`PrimitiveId` por vértice aceito; clip aceito; texturas de função fixa aceitas); `mesh-state` 10 de 10
+  (cabeçalho e `has_header` fora do hash; releitura só pela presença; estágio fora do `ProgramHash`; grupos sem recusa;
+  limite da task para todo draw; memória compartilhada sem conferência; AMD aceito; relatório sem zerar; pipeline recusado
+  contado como criado).
+- `msvc-check`: passo 5, 17 arquivos, 0 achados, e `--all-lines` em 6 (5 verificados, `gl_shader_cache.cpp` não
+  verificado: falta `glad`); passo 6, 7 arquivos e `--all-lines` em 4, 0 achados; passo 7, 16 arquivos (15 verificados,
+  `vulkan_wrapper.cpp` não verificado: falta `vk_enum_string_helper.h`) e `--all-lines` em 7, 0 achados; passo 8, 8
+  arquivos e `--all-lines` em 5, 0 achados.
+
+**Não rodou e por quê:** os programas reais do zip não passaram pela tradução e emissão completas: os recusados são `.bin`
+sem SPH e sem os registradores de mesh, e o `TranslateProgram` não roda no `ir_suite` (lê `Settings`). Os módulos do
+harness são montados no IR. Nada de GPU, driver ou jogo.
+
+**Não compila na nuvem** (primeira compilação real é o build do usuário): `vk_graphics_pipeline.cpp`,
+`vk_pipeline_cache.cpp`, `vk_rasterizer.cpp`, `pipeline_helper.h`, `vulkan_device.cpp`, `vulkan_wrapper.cpp`,
+`shader_cache.cpp`, `shader_environment.cpp`, `back_thread_stats.cpp`, os templates de `buffer_cache.h`,
+`gl_shader_cache.cpp` (só o argumento padrão novo), e os `tests.exe` novos (`native_mesh.cpp`, `mesh_state.cpp`,
+`mesh_draw.cpp`, `mesh_stats.cpp`).
+
+**Só o Windows confirma:** o build; o driver aceitar os módulos e o pipeline de mesh; a imagem na porta e na cabana (porta,
+jarro, folhagens, gorro); zero recusa "Unsupported native graphics shader stage 3"; as linhas `Task and mesh shaders: on`,
+`[Mesh] ... program` e `[Mesh] pipelines`; a recusa nova de S15-B5 em algum programa real (lacuna 1); o cache antigo
+descartado na versão 38; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]` em zero.
+
+**Custo esperado:** em todo draw de todo jogo, um teste do bit `MeshControl` no topo de `RefreshStages` e um `bool`
+(`IsMeshPipeline`) no `PrepareDraw`; o FE é o controle. Num draw de mesh, a releitura de 80 bytes e a comparação, e
+desenhar mais (a geometria que faltava). Medida: a rodada de S15.48.
