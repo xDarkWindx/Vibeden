@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12 (P-1, D1 e D3 entregues e com o revisor; D2 com o codador; delta do S13d com o revisor) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (P-1 e D1 a D3 entregues e com o revisor; delta do S13d com o revisor; falta a rodada do Windows) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -13,10 +13,10 @@ Atualizado: 2026-11-12 (P-1, D1 e D3 entregues e com o revisor; D2 com o codador
   1. **Parecer do diff de P-1, D1 e D3** (revisor; `docs/inbox/reviewer.md`, pedido 1; relato em
      `ocarina-walk-design.md` 13) → sem [B], o item passa a `aprovado` e falta só a rodada (seção 3). Com [B], pedido de
      delta ao codador.
-  2. **Entrega de D2** (codador; `docs/inbox/coder.md`; fechamento em `ocarina-walk-design.md` 12) → ler o relato e o
-     diff, conferir contagens e mutações, pedir a revisão do diff.
+  2. **Parecer do diff de D2** (revisor; `docs/inbox/reviewer.md`, pedido 3; relato em `ocarina-walk-design.md` 14) →
+     como no item 1. A rodada do Windows é a mesma de P-1 (seção 3), que já lê as linhas `trabalho D2`.
   3. **Parecer do delta de S13d-B1** (revisor; `native-shader-gaps.md` S13.41) → aprovado, escrever o desenho fechado
-     (S13.43, modelo `handoff-template.md` 4.5) juntando S13.39 e S13.41, e pôr na caixa do codador depois de D2.
+     (S13.43, modelo `handoff-template.md` 4.5) juntando S13.39 e S13.41, e pôr na caixa do codador (vazia desde a entrega de D2).
      **O S13d vem antes de P-2, P-4 e P-5**: imagem errada passa à frente de velocidade (`AGENTS.md` 1).
   4. **Rodada do Windows de P-1** (usuário) → analisar com `tools/perf-report` e as linhas novas de D1 e D3; escrever a
      seção da rodada em `gpu-contract-inventory.md` 7.10; com os números, completar o pré-desenho que eles destravam
@@ -41,7 +41,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **P-1, D1 e D3** (`356f8d6`, `503ce37`, `efd0c3a`; revisão do diff em curso) | um build, mesmo dia, braços alternados, `EDEN_BACK_THREAD_STATS=1`. **Ocarina** `Bc3`, 15 s parado e 2 a 3 min andando, três partidas: padrão novo com `GPU Clocks` em `Boost`; padrão novo com `Normal`; `EDEN_POLICY=native_gpu_time=legacy-ticks` com `Boost`. Ler: a linha de log do relógio no primeiro canal nativo; a linha `New images from a join, 1 MiB or more (D1)`; a linha de D3 (escritas que repetem o valor); criações e envios por quadro, quedas por minuto, `1% low`, média; a resolução que o jogo escolhe. **FE** na praça, **Bananza** na caverna e **Pokopia**, nos dois modos da política: abre, imagem igual, quadros | `ocarina-walk-design.md` 9.1 e 13 |
+| **P-1, D1, D3 e D2** (`356f8d6`, `503ce37`, `efd0c3a`, `4900a70`; revisão dos diffs em curso) | um build, mesmo dia, braços alternados, `EDEN_BACK_THREAD_STATS=1`. **Ocarina** `Bc3`, 15 s parado e 2 a 3 min andando, três partidas: padrão novo com `GPU Clocks` em `Boost`; padrão novo com `Normal`; `EDEN_POLICY=native_gpu_time=legacy-ticks` com `Boost`. Ler: a linha de log do relógio no primeiro canal nativo; a linha `New images from a join, 1 MiB or more (D1)`; a linha de D3 (escritas que repetem o valor); as linhas `[FrameStats] trabalho D2, janela #N` e a de recusas no fim da partida (D2); criações e envios por quadro, quedas por minuto, `1% low`, média; a resolução que o jogo escolhe. **FE** na praça, **Bananza** na caverna e **Pokopia**, nos dois modos da política: abre, imagem igual, quadros | `ocarina-walk-design.md` 9.1 e 13 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
@@ -74,8 +74,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: `docs/inbox/coder.md` (D2, `ocarina-walk-design.md` 12) · espera: entrega no modelo 4.2.
-- Para o revisor: `docs/inbox/reviewer.md` (diff de P-1, D1 e D3; delta de S13d-B1, S13.41) · espera: pareceres. Já voltaram: 7.11-B4 fechado (7.11.17); D2 aprovado (`ocarina-walk-design.md` 11).
+- Para o codador: nada agora (`docs/inbox/coder.md`); o próximo é o S13d.
+- Para o revisor: `docs/inbox/reviewer.md` (diff de P-1, D1 e D3; delta de S13d-B1, S13.41; diff de D2) · espera: pareceres. Já voltaram: 7.11-B4 fechado (7.11.17); D2 aprovado (`ocarina-walk-design.md` 11).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
