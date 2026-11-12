@@ -1524,6 +1524,18 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     // Name the program: without the key a failed compute pipeline cannot be found in a shader dump.
     LOG_ERROR(Render_Vulkan, "Compute pipeline {:016x} (key hash {:016x}) failed: {}", key.unique_hash, key.Hash(),
               exception.what());
+    // S15-D33: the dump above comes after the CFG, so a program the CFG refuses ("Failed to track indirect branch")
+    // never reached it. Dump it here, with the constant buffer reads made up to the failure (the code was read
+    // whole when the environment was built), so the cloud can translate it as the emulator did.
+    if (Settings::values.dump_guest_shaders) {
+        try {
+            env.Dump(key.Hash(), key.unique_hash);
+            LOG_INFO(Render_Vulkan, "Compute program {:016x} dumped after its failure", key.unique_hash);
+        } catch (const std::exception& dump_error) {
+            LOG_ERROR(Render_Vulkan, "Compute program {:016x} could not be dumped after its failure: {}",
+                      key.unique_hash, dump_error.what());
+        }
+    }
     return nullptr;
 }
 

@@ -120,8 +120,14 @@ static void DumpImpl(u64 /*pipeline_hash*/, u64 shader_hash, std::span<const u64
     const auto name{dump_dir /
                     fmt::format("{:016x}_{:016x}_{}.ash",
                                 Settings::GetCurrentProgramID(), shader_hash, prefix)};
-    std::fstream shader_file(name, std::ios::out | std::ios::binary);
     ASSERT(initial_offset % sizeof(u64) == 0);
+    if (code.size_bytes() <= initial_offset) {
+        // A program dumped before any code was cached (a failure path): nothing to write past the header.
+        LOG_ERROR(Common_Filesystem, "Dump of shader {:016x} skipped: {} bytes of code, initial offset {:#x}",
+                  shader_hash, code.size_bytes(), initial_offset);
+        return;
+    }
+    std::fstream shader_file(name, std::ios::out | std::ios::binary);
     const size_t jump_index = initial_offset / sizeof(u64);
     const size_t code_size = code.size_bytes() - initial_offset;
     shader_file.write(reinterpret_cast<const char*>(&code[jump_index]), code_size);
