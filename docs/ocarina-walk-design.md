@@ -15,8 +15,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
-| D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `entregue`; `3c7a9d3`; espera a revisão do diff e a linha no Windows | revisor | 30, 31 |
-| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `entregue`; `9e34611`; espera a revisão do diff e a linha no Windows | revisor | 30, 31 |
+| D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
+| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8, contagem de entregas | codador | 30, 31, 33 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -1457,3 +1457,98 @@ Custo esperado: um Enabled() por draw.end (~390 mil/s no Ocarina) desligado; lig
 Lacunas locais decididas: "outro" = backend não Vulkan; instâncias do diferido na emissão; queries contadas por lote de flush; bytes de textura pelo tamanho no jogo.
 Parei por: fim da entrega.
 ```
+
+
+## 32. Parecer do diff de D4 sobre `a34ce4a` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peça: `3c7a9d3`, contra o pedido 30 e o relato 31; D5 tem parecer
+separado em 33. Sem alteração de código pelo revisor.
+
+**Fidelidade (verificado por leitura):** `draw_manager.cpp`, `DrawEnd` conta o resultado depois de `ProcessDraw`,
+separa o inline e a acumulação de instâncias; `force_draw` impede contar o diferido novamente como método `draw.end`.
+`DrawDeferred` soma exatamente as instâncias que passa a `DrawEnd`. A declaração em `maxwell_3d.h` acompanha o retorno
+novo. `ProcessDraw` mantém `UpdateTopology`, `NoteDrawCondition`, a condição de execução e a chamada ao rasterizador;
+os retornos nativos mantêm a precedência count/instâncias/execução falhada/backend, inclusive o erro e a marca de falha.
+Os demais chamadores ignoram o resultado como permitido. O predicado e o retorno novo também rodam com stats desligado;
+não há relógio novo. Contadores pertencem à `BackStats::DrawThread`; `Report` copia e zera pela posse já existente.
+O teste puro protege a classificação e os acumuladores, não a fiação do método real; esse limite está no relato.
+
+- **[D] Walk-D9 — custo por método ainda sem medida (verificado no diff; tamanho do efeito é hipótese).**
+  A justificativa de 31 para adiar medida como custo fora do caminho quente não se aplica ao D4: é precisamente o
+  caminho de ~390 mil métodos/s que limita o Ocarina. Desligado ficam `Enabled()`/desvio e a mudança de retorno/checagens;
+  ligado o caso geral soma um contador, o inline soma dois e o diferido atualiza número e soma de instâncias.
+  Alternativa: incluir comparação na mesma vista parada com a base `fbc8be5`, stats nos dois braços, draws por quadro
+  comparáveis e método do `perf-ledger.md` 0; qualificar também o desligado quando houver medida dele. Os números
+  novos sozinhos não demonstram custo. Sem custo medido acima do orçamento, isso é [D], não bloqueante.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura do pedido, relato, diff completo, chamadores/posse e testes; `git diff --check` com
+`core.whitespace=cr-at-eol` (limpo; as seis linhas CRLF novas do texture cache são preservação de formato).
+**Não rodou:** nenhuma repetição dos harnesses, sanitizers, mutações e msvc-check já relatados em 31 e no registro
+`3c7a9d3`/`9e34611`; contagem relatada conferida: FrameStats 74 casos / 5.376 asserções, três builds, D4 7/7 mutações,
+controle 0/1. Sem build/link Vulkan ou MSVC, jogo ou A/B; a nuvem não roda a cena.
+
+## 33. Parecer do diff de D5 sobre `a34ce4a` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] abertos: Walk-B7, Walk-B8.** Peça: `9e34611`, contra o pedido 30 e o relato 31.
+Todos os bloqueantes desta revisão estão abaixo. D4 independe deles e está aprovado em 32.
+
+**O que confere (verificado por leitura):** `puller.cpp` mantém o dreno completo antes de acessar o rasterizador e
+mantém `ReleaseFences(true)`, releitura da palavra e duração anterior de `acquire_fence_ticks`; o diagnóstico fica fora
+desse timer. `FenceManager` mantém as operações, espera e ordem de execução anteriores. O contador em voo sobe com o
+`guard` preso antes de acordar a thread e desce depois das operações; inclui o fence já retirado da fila. `mode` é
+constante durante o processo, portanto ligar/desligar em tempo de execução não desequilibra esse contador.
+`DiagnosticFenceWork` acessa o estado do dono após o dreno; cache mutexes e `flush_guard` das queries protegem os estados
+compartilhados. `IsQuiet` ignora apenas a marca de coalescência isolada, cujo callback já executou; operações diferidas
+continuam tornando o estado pendente. Backend sem implementação é unknown. Nenhuma espera é pulada.
+Os contratos envolvidos são memória (caches/publicação) e sincronização (acquire/fences), `architecture-plan.md` 2.2;
+o diff acrescenta observação nos contratos existentes, sem política nova.
+
+- **[B] Walk-B7 — lote iniciado é contado como lote entregue (verificado).**
+  Em `query_cache/query_cache.h:574–587`, `PopAsyncFlushes` incrementa `delivered_query_batches_total` **antes** de
+  executar os `PopUnsyncedQueries`. A thread de fences pode parar entre esse incremento e a conclusão do lote;
+  `puller.cpp:256` lê então o total já incrementado, e `ReleaseFences(true)` espera esse trabalho terminar
+  (`fence_manager.h`, `ReleaseThreadFunc`: Pop antes de executar as operações). A subtração de `puller.cpp:267`
+  dá zero apesar de o lote terminar durante a espera. No caminho de samples, `vk_query_cache.cpp`,
+  `SamplesStreamer::PopUnsyncedQueries`/`Complete`, ainda há locks, sincronização e resultados por completar depois
+  do incremento. A contagem não é uma marca de conclusão/publicação.
+  **Sonda nova:** corpo real de `QueryCacheBase::PopAsyncFlushes` extraído sem alteração, C++20 `-O2`, stats ligado,
+  um streamer substituto retido por condition_variable dentro de `PopUnsyncedQueries`. Captura do baseline após entrar
+  no streamer, liberação e join: contador antes da conclusão **1**, lote concluído no intervalo **1**, delta **0**.
+  É sonda da fronteira do contador com dependências substitutas, não execução Vulkan nem prova de ocorrência no jogo.
+  **Fecha quando:** o total representa a conclusão da entrega que o relatório declara, com teste do lote já iniciado
+  antes do baseline e concluído durante a espera; a mutação que antecipa o incremento deve falhar. Explicitar se a
+  fronteira é resultado pronto no host ou publicação na memória do jogo. Contar lotes em vez de reports pode continuar
+  sendo uma unidade declarada; antecipar a conclusão não pode. Rever também o ponto de publicação das operações que
+  seguem o Pop, sem mudar a ordem funcional para satisfazer a estatística.
+- **[B] Walk-B8 — tamanho reservado da textura é apresentado como bytes escritos (verificado).**
+  `texture_cache.h:1088–1090` soma `image.guest_size_bytes` após `SwizzleImage`. Esse tamanho vem de
+  `image_base.cpp`, construtor, e `util.cpp`, `CalculateGuestSizeInBytes`; para `ImageType::Linear` é pitch × altura
+  em blocos. Já `SwizzlePitchLinearImage` escreve apenas width × bytes por pixel em cada linha, deixando o padding.
+  Exemplo alcançável pelo ramo linear: RGBA8, largura 4, altura 2, pitch 32: **32 B escritos**, **64 B contados**.
+  **Sonda nova:** corpos reais de `SwizzlePitchLinearImage` e `CalculateGuestSizeInBytes` extraídos sem alteração,
+  C++20 `-O2`; descritor linear acima, MemoryManager substituto somando os WriteBlockUnsafe e helpers de RGBA8
+  substitutos: confirmou **32 contra 64**. Sem GPU, sem medir frequência desse formato no Ocarina.
+  O ramo block-linear também pode incluir stride entre camadas; conferir a unidade em todos os layouts, não só neste
+  exemplo. **Fecha quando:** os bytes publicados no relatório correspondem às escritas reais dos caminhos suportados,
+  com caso de pitch maior que a linha e mutação que volta a usar o tamanho reservado; ou o planejador redefine
+  explicitamente essa métrica como tamanho/estimativa de imagens entregues, com nome e limites coerentes no log e
+  no pedido. O contador atual não cumpre os “bytes entregues à memória do jogo” da seção 30.
+- **[D] Walk-D10 — “quieto” é observação de trabalho pendente, não prova de que eliminar a espera seja seguro.**
+  (Verificado) a leitura é sequencial, enquanto a thread de fences pode concluir trabalho; sem nova produção pela trás,
+  isso pode superestimar pending. O fence de controle da espera anterior só sai de in-flight após callback e manutenção
+  do ring, podendo ainda ser visto depois de a frente acordar. Não inferir trabalho útil só de pending.
+  A amostra de estado precede o baseline dos totais, então trabalho pode terminar entre as duas; zero no intervalo não
+  prova ausência de trabalho na amostra. Alternativa: declarar esse limite ao analisar C-1 e investigar separadamente
+  os efeitos da submissão/invalidação antes de propor pular espera. O comentário `IsQuiet` (“only invalidate”) não
+  descreve toda a chamada atual: `WaitPendingFences(true)` ainda cria fence de controle no Vulkan.
+- **Fora do diff:** nada crítico independente encontrado; os caminhos de swizzle e de conclusão de queries foram
+  seguidos para conferir os novos pontos de contagem, e os defeitos acima são introduzidos pelos novos contadores.
+
+**Rodou:** duas sondas novas acima, cada uma com asserções e saída esperada, compiladas em `-O2`; leitura dos testes,
+chamadores, snapshot, relatórios e contadores; diff check com CRLF permitido, limpo. Nenhuma mudança de produção mantida.
+**Não rodou:** não repetidos os resultados conferíveis de 31/validation-log: FrameStats 74 casos / 5.376 asserções em
+três builds, D5 7/7 mutações com controle 0/1; fence harness 9/9 execuções de 6 casos / 21 asserções,
+query-publication run.sh saída 0; msvc-check 12/12, zero achados. Esses testes não cobrem os dois pontos de contagem
+reais acima. Sem build/link Vulkan, MSVC, jogo ou A/B: Windows devido; custo D5 ainda não medido. O retorno ao revisor
+é só o delta de Walk-B7/B8 e o que a correção tocar, sem repetir D4.
