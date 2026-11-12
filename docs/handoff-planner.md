@@ -16,7 +16,8 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   1b. **Entrega do lote A de S15** (codador, logo depois do S13d; `native-shader-gaps.md` S15 item 1) → conferir,
      pedir a revisão do diff; refazer a tabela de S15 com o que o `drv.cpp` mostrar. **B1** (`FSWZADD` `0xeb`): desenho curto em S15.4, com
      o revisor → quando o parecer voltar, fechar (modelo 4.5) e pôr o pedido na caixa do codador, atrás do lote A.
-     Do planejador, em seguida: o desenho curto de **B2a** e a lista das variantes da forma 1 antes de **B2b** (S15.3).
+     **B2a**: desenho curto em S15.5, também com o revisor, mesmo destino. Do planejador, em seguida: a lista das
+     variantes da forma 1 antes de desenhar **B2b** (S15.3).
      Vêm **antes** de P-2 e P-4 por serem imagem.
   2. **Entrega do delta de Walk-B4 e Walk-B5 e da janela configurável (padrão 4 s)** (codador, depois do S13d; `ocarina-walk-design.md` 20
      e 21) → conferir e

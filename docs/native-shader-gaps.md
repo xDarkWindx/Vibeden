@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `em implementação`; desenho fechado em S13.43 (pareceres S13.40 e S13.42): limite do índice, elemento nulo na tabela, contagem pelos registros que cabem | S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em desenho` (semântica resolvida pelo NAK; rascunho em S15.4, com o revisor); B2 a B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em desenho` (semântica resolvida pelo NAK; rascunho em S15.4, com o revisor); B2a `em desenho` (rascunho em S15.5, com o revisor); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3148,3 +3148,59 @@ serializada, lido em 7.10.31).
 
 **Classe:** localizada (geração de código de uma família hoje recusada, sem contrato, thread nem dono). Passa por uma
 rodada de revisão por ser tradutor de shader (seção 2, "desenho antes do codador").
+
+### S15.5 B2a, `BREAK` `0x942` seguido de uma sequência de moves: desenho curto (planejador, 2026-11-12; rascunho para revisão; sobre `3f9125d`)
+
+**Problema** (S15.3, forma 2; grau: relato do subagente, mais a leitura do planejador de `lower_to_maxwell.h`,
+`case 0x942`, em `3f9125d`). Quatro programas do dump (`11615dcc00`, `1161ddcc00`, `11c95b5000`, `11c9bb5000`) têm
+`@P0 BREAK B1`, ~20 instruções de dados com o mesmo guard e só então o `@P0 BRA` de saída. `prove_linear_exit` aceita
+**no máximo uma** instrução entre o `BREAK` e o `BRA` (`0x202`, `0x224` ou `0x424` em forma fixa) e não conhece o
+`0x802`; `prove_exit_path` exige o `BRA` logo depois do `BREAK`. Recusa: "native barrier cancellation exit path".
+
+**Por que a extensão é segura** (verificado na leitura): a prova só **libera** o `BREAK` (que não emite nada: o `SYNC`
+externo descarta o token interno); as instruções seguintes são traduzidas pelos próprios `case`, com o próprio
+predicado. O que a prova precisa garantir sobre o trecho entre o `BREAK` e o `BRA` é que (1) ninguém desvia nem sai no
+meio e (2) o predicado do guard não muda, para que o `BRA` seja tomado exatamente pelas lanes que tomaram o `BREAK`.
+Uma instrução da lista abaixo não é de controle e não escreve predicado, e isso vale para uma ou para várias.
+
+**Mecanismo.** Em `prove_linear_exit`, o `if` que pula uma instrução vira um laço que pula **uma sequência**, enquanto
+a instrução for uma destas, **com o guard igual ao do `BREAK`**:
+
+| Opcode | Forma exigida (a de hoje, onde já existe) |
+| --- | --- |
+| `0x202` MOV de registrador | `words[2] == 0xf00` |
+| `0x802` MOV imediato (**novo na lista**) | `words[2] == 0xf00` (mesma máscara do `0x202` em `ampere_isa_table.h`) |
+| `0x224` IMAD como move | `Bits(24, 8) == 255`, `words[1] == 255`, `words[2] == 0x078e00ff` |
+| `0x424` IMAD imediato como move | `Bits(24, 8) == 255`, `words[2] == 0x078e00ff` |
+
+- **Limite:** 64 instruções; acima disso a prova devolve falso (recusa pelo nome de hoje).
+- Instrução da lista com **guard diferente** (outro predicado, o negado, ou sem guard quando o `BREAK` tem) **não é
+  pulada**: a sequência termina ali e o que segue tem de ser o `BRA` (ou o par do `split_exit`), como hoje; se não for,
+  a prova cai. Opcode fora da lista, idem.
+- Tudo depois da sequência fica **como está**: `split_exit`, o guard e a segunda condição do `BRA`, o intervalo do
+  destino, `exclusive_cleanup`, a varredura até o join. `prove_exit_path` não muda.
+
+**O que não muda.** Programa aceito hoje emite as mesmas instruções: as duas provas só decidem aceitar ou recusar e o
+código depois delas é um só; uma sequência de comprimento 0 ou 1 das três formas antigas dá o resultado de hoje.
+`NATIVE_TRANSLATOR_SALT` não sobe (só programas recusados mudam). Fora do escopo, de propósito: qualquer instrução de
+dados que não seja move (o `0x820` da forma 1), o `EXIT` condicional e o resto de B2b.
+
+**Testes (5.3).** Junto de "Native split cancellation proves a forward cleanup after intervening data"
+(`native_shader.cpp`), no mesmo molde (lowering e execução do código emitido):
+- **T1, aceita e executa:** `BREAK` com guard, sequência de quatro moves com o mesmo guard (um de cada opcode da
+  tabela), `BRA` de saída: lowering aceito; na execução, as lanes do guard saem com os valores dos quatro moves e as
+  outras não os recebem. Um irmão com `BREAK` sem guard (predicado 7) e moves sem guard.
+- **T2, recusa** (cada um um `REQUIRE_FALSE` sobre o T1 com uma troca): um move do meio com guard negado; um com outro
+  predicado; um sem guard; um `0x820` no meio; uma instrução que escreve predicado no meio (comparação inteira); um
+  `0x947` no meio; um `0x202` com `words[2] != 0xf00`; 65 moves.
+- **Mutações que têm de derrubar casos:** tirar a comparação do guard no laço; aceitar qualquer opcode no laço; tirar o
+  limite; voltar ao `if` de uma instrução (derruba o T1).
+- **T3, dump:** `drv.cpp` sobre `dump_jogos_11-11.zip`: os 4 programas da forma 2 passam do lowering; os 9 da forma 1
+  continuam recusados pela mesma mensagem; a contagem dos outros grupos não muda. A entrega diz até onde cada um dos 4
+  chega com as ferramentas da nuvem (lowering, IR), porque passar do lowering não prova tradução certa.
+- `tools/msvc-check`. Windows: Ocarina, cena 3D; contagem de recusas por motivo e imagem (não se sabe o que esses
+  programas desenham nem se são os computes recusados ~170 vezes por segundo: a rodada diz).
+
+**Classe:** localizada (uma prova do lowering fica mais larga, numa lista fechada). **O que derrubaria:** um dos opcodes
+da tabela escrever predicado ou desviar em alguma forma que as máscaras acima deixem passar (o revisor confere contra
+`ampere_isa_table.h`).
