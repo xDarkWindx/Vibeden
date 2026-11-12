@@ -14,6 +14,7 @@ com `--check` e não commita com `PROBLEM`.
 | --- | --- |
 | **Duplicada** | o mesmo arquivo já está guardado (o `--check` acusa pelo conteúdo); outra partida do **mesmo braço** da mesma rodada (fica a que a análise cita; as outras só na linha do `history/validation-log.md`) |
 | **Irrelevante** | nenhuma seção de doc a cita como medida ou evidência (o `--check` avisa); partida de bisect; partida que só confirmou outra |
+| **Sem propósito** (usuário, 2026-11-12) | o problema que ela mostrava está resolvido **e** ela não é âncora, marco nem evidência de item aberto ou de mitigação ainda em medida; sai na limpeza seguinte, com os números já no doc da análise |
 | **Defeituosa** | log cortado ou `.gz` ilegível; sem o `.info`; partida com erro de roteiro ou de configuração que a análise descartou (dump ligado numa medida, perfil errado, cache quente num A/B de política); partida de um build com defeito de diagnóstico já corrigido, depois que outra a substitui |
 
 Partida descartada por defeito de roteiro **não se guarda**, mas a linha do `validation-log.md` diz que existiu e por
@@ -74,23 +75,17 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
-| `2026-11-10-janelas-90c3bae/` | `dev` `90c3bae`, `Release` | FE na praça: `083807` `base` (sem chave) e `083643` `win0` (duas janelas do 7.9 em `0`). Ocarina até a cena 3D: `084219` `base` e `084023` `win0` | `gpu-contract-inventory.md` 7.9.30; `ocarina-plan.md` O0.20 |
 | `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-bc3-…json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
-| `2026-11-11-710-passo1-50bbb39/` | `dev` `50bbb39`, `Release` | Ocarina `072249` `base`, `Conservative`, cabana, girando a câmera, com o passo 1 de 7.10 (item (9) da linha P8) | `gpu-contract-inventory.md` 7.10.15 |
-| `2026-11-11-p8-d0ae8a1/` | `dev` `d0ae8a1`, `Release` | Ocarina `062001` `base` (cabana, girando a câmera; linha `View resolution (P8)` com quem apaga e de onde vêm as criadas); FE na praça `062123` `base`; Ocarina `062734` `base` com `vram_usage_mode: Aggressive` (o braço do teto alto) | `gpu-contract-inventory.md` 7.10.3 e 7.10.5 |
 | `2026-11-11-passo3-f2c2daf/` | `dev` `f2c2daf`, `Release` | Ocarina `053437` `base` (cabana, andando e girando a câmera, com o passo 3 da oclusão e o delta do S13c); FE na praça `053719` `base` | `gpu-contract-inventory.md` 7.5.52 |
 | `2026-11-11-fe-ab-42b3a6b/` | `dev` `42b3a6b` e pai `8dc7044`, `Release` | FE na praça, `base`: `213538` `dev` e `213659` pai (a outra partida do pai, `213319`, e a partida lenta `211858` não entram) | `perf-ledger.md` 2 (FE) |
 | `2026-11-11-p1-clock-2258780/` | `dev` `2258780`, `Release` | Ocarina `Bc3`, política `nanoseconds`: `220259` com `GPU Clocks` em `Boost`, `220051` em `Normal`. FE: `213924` (`nanoseconds`), `215807` (`legacy-ticks`). Primeiras partidas com as linhas de D1, D2 e D3 | `gpu-contract-inventory.md` 7.10.33 |
 | `2026-11-12-s13d-shaders-d89f3c5/` | `dev` `d89f3c5`, `Release` | Ocarina `063707`, perfil `base`, sem dump: forma A traduzindo, aviso `aspect is not depth` no elemento 0 da tabela, recusas por motivo. Bananza `064330`, `base`, até a caverna: as 22 recusas "native unclosed reconvergence scope" (a partida do Ocarina com dump ligado, `064026`, e as do Kirby e do FE não entram: a primeira não serve de medida, as outras só mostraram que abrem) | `native-shader-gaps.md` S13.46 |
 | `2026-11-12-saida-cabana-23e3908/` | `dev` `23e3908`, `Release` | Ocarina `084755`, perfil `base`, `Bc3`, memória `Aggressive`, `GPU Clocks` em `Normal`, menu e carga até 47 s do log e depois **parado na frente da saída da cabana** até o fim (roteiro dito pelo usuário; ~1.980 draws por quadro, patamar de 28,3 FPS de 79,4 a 87,4 s; de 86,5 a 101,2 s cai a 22 a 23 FPS com bordas nítidas, provavelmente a captura do perfil; depois, 26,2 FPS). `perfil-cpu-…json.gz`: perfil de CPU da mesma partida (10,5 s, 67.184 amostras, PDB casado), saída de `tools/diagsession-json` | `perf-ledger.md` 2, "Parado na saída da cabana" |
 | `2026-11-12-bind-23e3908/` | `dev` `23e3908`, `Release` | Ocarina, perfil `bind` (`buffer_table_depth_on_color=bind`), andando: contadores de view nula por motivo em zero, recusas por chave | `native-shader-gaps.md` S13.49 |
-| `2026-11-11-p0-gpuclock-e96dfaa/` | `dev` `e96dfaa`, `Release` | Ocarina, `Bc3`, memória `Aggressive`, **GPU Clocks em `Normal`** (por jogo): `200155`, ~14 s parado e 82 s andando. O braço `Boost` é a `192139` da pasta `2026-11-11-710-keep-e96dfaa/` | `gpu-contract-inventory.md` 7.10.32 |
 | `2026-11-11-710-keep-e96dfaa/` | `dev` `e96dfaa`, `Release` | Ocarina, `Bc3`, memória `Aggressive`, ~15 s parado e ~18 s andando: `191910` com `contained_images=keep`, `192139` com o padrão `discard` | `gpu-contract-inventory.md` 7.10.30 |
 | `2026-11-11-711-passo1-c572460/` | `dev` `c572460`, `Release` | Ocarina, `base`, `Conservative`, `accelerate_astc=Gpu`, mesmo roteiro (carga, ~15 s parado, ~15 s andando): `180404` com `Bc3` (rota de 7.11), `175552` com `Uncompressed` | `gpu-contract-inventory.md` 7.11.15 |
 | `2026-11-11-ocarina-s13c-42b3a6b/` | `dev` `42b3a6b`, `Release` | Ocarina, `211430` `base`: carga do save e ~90 s andando e girando a câmera na cabana inicial, com o S13c | `native-shader-gaps.md` S13.32; `gpu-contract-inventory.md` 7.5.45 |
-| `2026-11-10-ocarina-s13b-fe5aea3/` | `dev` `fe5aea3`, `Release` | Ocarina, `182916` `base`: carga do save e ~200 s na cena 3D com S13, S13b e os dois passos de 7.5-D2 | `native-shader-gaps.md` S13.23 |
 | `2026-11-10-pai-alcance-8dc7044/` | `dev` `8dc7044` e pai `c95aa82`, `Release` | FE na praça: `091218` `dev` sem chave, `091337` pai, `091731` `dev` com `EDEN_NATIVE_SSBO_MARK_EXTENT=0`. Ocarina andando pela cena 3D: `092024` | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 |
-| `2026-11-09-revert79-45dca14/` | `tempo-revert-79` `45dca14` (7.9 revertido, 7.5 e E1 presentes), `Release` | FE na praça, `233815` `base`: o braço "sem o 7.9" da tabela de custos | `gpu-contract-inventory.md` 7.9.18 |
 
 Do zip `vibeden-logs-20261110-084225` **ficaram de fora**, por serem repetição: as nove partidas do bisect de 2026-11-09
 (`8728875` a `4eb1959`, `gpu-contract-inventory.md` 7.9.17) e a segunda partida do `45dca14` (sem CSV). Do zip
@@ -101,3 +96,25 @@ duplicado, nenhum `.gz` ilegível, todo log com `.info`, toda pasta com linha aq
 Saiu `2026-11-11-p8-db36b27/` (FE `060126`: partida de um build com defeito de diagnóstico, o hash do P8 no upload
 acelerado, corrigido em seguida; a FE `062123` de `2026-11-11-p8-d0ae8a1/` a substitui; os números dela continuam em
 `gpu-contract-inventory.md` 7.10.1 e o arquivo no histórico do git).
+
+**Segunda limpeza de 2026-11-12** (pedido do usuário: sair o que perdeu o propósito, isto é, problema resolvido que
+não é âncora nem marco). Saíram seis pastas; os arquivos continuam no histórico do git (último commit com elas:
+`c070aad`; `git show c070aad:docs/logs/<pasta>/<arquivo>`), e as seções citadas guardam os números:
+
+| Pasta que saiu | Por quê |
+| --- | --- |
+| `2026-11-09-revert79-45dca14` | braço "sem o 7.9" da tabela de custos do FE; a decisão do 7.9 está tomada e os números estão em `gpu-contract-inventory.md` 7.9.18 |
+| `2026-11-10-janelas-90c3bae` | A/B das janelas do 7.9 no FE e no Ocarina; padrão confirmado pelo usuário em 2026-11-10, números em 7.9.30 |
+| `2026-11-10-ocarina-s13b-fe5aea3` | rodada do S13b; substituída pela âncora provisória do Ocarina (`2026-11-11-ocarina-s13c-42b3a6b/`) |
+| `2026-11-11-p0-gpuclock-e96dfaa` | P-0, `GPU Clocks` em `Normal`; o problema foi resolvido pelo P-1 (rodada `2026-11-11-p1-clock-2258780/`), números em 7.10.32 |
+| `2026-11-11-710-passo1-50bbb39` | passo 1 de 7.10 no Ocarina; substituída pela do passo 2 (`2026-11-11-710-passo2-4ef53cd/`), números em 7.10.15 |
+| `2026-11-11-p8-d0ae8a1` | rodada do diagnóstico P8 que localizou as recriações; os passos 1 e 2 de 7.10 saíram dela, números em 7.10.3 |
+
+**Ficaram, e por quê:** `2026-11-10-pai-alcance-8dc7044/` (tem a partida da **âncora** do FE, `c95aa82`);
+`2026-11-11-fe-ab-42b3a6b/` (último saldo do FE); `2026-11-11-ocarina-s13c-42b3a6b/` (âncora provisória do Ocarina);
+`2026-11-12-saida-cabana-23e3908/` (ponto de medida atual do Ocarina, com o perfil de CPU); `2026-11-11-p1-clock-2258780/`
+(padrão novo com A/B devido antes do `main`); `2026-11-11-710-keep-e96dfaa/` (os dois braços da mitigação
+`contained_images`, em vigor); `2026-11-11-710-passo2-4ef53cd/` e `2026-11-11-711-passo1-c572460/` (7.10 e 7.11
+abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 passo 3, triagem pendente); as duas de
+2026-11-12 dos shaders (itens em curso).
+
