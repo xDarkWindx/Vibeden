@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto`, **de volta à fila** (S13.49: os computes da forma 1 são recusados em toda partida); investigação com protótipo pedida ao codador (S15.15); B3 `em desenho` (S15.17: braço de ponto flutuante no `Phi`; são os programas que amostram a sombra; com o revisor); B4 `aberto` | S15, S15.1, S15.7 a S15.17, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `em desenho`; rascunho com protótipo (segundo modo, barreira como no-op) com o revisor (S15.16); B3 `em desenho` (S15.17: braço de ponto flutuante no `Phi`; são os programas que amostram a sombra; com o revisor); B4 `aberto` | S15, S15.1, S15.7 a S15.17, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4014,6 +4014,183 @@ log por programa e contador no resultado do lowering (mitigação declarada, 4.1
 **Resposta:** seção nova S15.16, como rascunho de desenho (problema verificado, mecanismo, o que não muda, testes,
 perguntas em aberto), para uma rodada do revisor. **Pare** e reporte se o protótipo mostrar que o segundo modo muda a
 saída de algum programa já aceito.
+
+### S15.16 B2b, segundo modo do lowering (barreira como no-op): rascunho de desenho com protótipo (codador, 2026-11-12; sobre `1cb859b`; protótipo `e135888` no branch `tempo-s15b2b`)
+
+Rascunho para uma rodada do revisor (`AGENTS.md` 2, desenho de contrato, passo 1, autor codador). Nada no `dev` além deste
+texto. Protótipo e drivers: `tempo-s15b2b`, `lower_to_maxwell.h` e `tools/native-lowering-diff/s15b2b-proto/` (o `run.sh`
+reproduz as contagens abaixo sobre o zip descompactado). Linhas de código citadas em `1cb859b`.
+
+**Resumo.** A ideia fecha. O modelo de tokens não muda o fluxo por thread: protege a **pilha de SSY/PBK do CFG do Maxwell**.
+Nos 488 programas do zip que os dois modos aceitam, o segundo modo dá o mesmo grafo por thread e as mesmas palavras fora das
+barreiras (medido). Com três acréscimos (regra do `WARPSYNC`, `LDC` de largura 2, seletor do `I2F.U16`), os 13 programas
+passam do lowering, e os 9 computes chegam inteiros ao IR. O risco que sobra é o de sempre na reconvergência de operações de
+warp, e não é novo: o primeiro modo depende da mesma suposição (pergunta 3).
+
+#### 1. Problema verificado
+
+- **O que o token protege (verificado na leitura):** `control_flow.cpp`, `CFG::AnalyzeInst`: `SYNC` e `BRK` só desviam para
+  o alvo do token no topo da pilha do bloco (`Stack::Pop`); `CFG::AddLabel` guarda a pilha do **primeiro** caminho que chega a
+  um rótulo e ignora a dos outros. Uma pilha inconsistente num join faria um `SYNC` desviar para o lugar errado, em silêncio.
+  As provas de `case 0x942` (`prove_linear_exit`, `prove_exit_path`, a pré-varredura `cancellation_parent_scopes`) existem
+  para que isso não aconteça. Sem tokens emitidos, a pilha fica vazia e o problema não existe.
+- **No hardware**, `BSSY`, `BSYNC` e `BREAK` não mexem em registrador nem desviam por thread: `BSYNC` espera as outras lanes e
+  segue, `BREAK` tira a lane da espera. A única leitura dos registradores de barreira é o `BMOV`, que o lowering não aceita
+  (cai em "unsupported native opcode"; nenhum no zip, verificado). Como no-op, o programa por thread é o mesmo; o que se perde
+  é só a espera, isto é, a reconvergência (pergunta 3).
+- **Primeiro modo contra o segundo forçado, nos programas que os dois aceitam (medido, `cfg_cmp`, uma execução):** para os
+  488 programas do zip com barreira que os dois modos baixam, o CFG real do Maxwell, levado ao nível da instrução nativa com
+  `BSSY`/`BSYNC`/`BREAK` transparentes, tem **as mesmas arestas**, e cada instrução não-barreira emite **as mesmas palavras**
+  (deslocamento de desvio mascarado). Mutações do comparador: o `BSYNC` do segundo modo pulando uma instrução muda as arestas
+  nos 488; o `WARPSYNC` do segundo modo emitindo `NOP` muda as palavras nos 4 que o têm; controle sem mutação: 0.
+- **O IR não é idêntico (medido, `ir_drv`):** dos 391 programas com barreira que chegam ao IR nos dois modos, todos têm o
+  mesmo multiconjunto de operações de dados; 336 diferem só na cola do estruturador (`ConditionRef`, `LogicalNot`,
+  `LogicalOr`). Os blocos que o `SYNC` corta mudam a forma estruturada. Por isso o primeiro modo continua sendo o primeiro.
+
+#### 2. Mecanismo (o protótipo, a confirmar no fechamento)
+
+1. `LowerToMaxwellPass` ganha o modo de barreira (no protótipo, `bool barrier_noop`; no desenho, um `enum`). No segundo modo:
+   - `case 0x945` e `case 0x941` não emitem nada, mas **conferem o pareamento nativo** numa pilha própria de tokens, com as
+     mensagens de hoje: `BSSY` com token repetido, acima de 16 ou predicado recusa "native nested reconvergence token";
+     `BSYNC` fora de ordem ou predicado recusa "native reconvergence token". É sanidade da decodificação, não pilha do Maxwell.
+   - `case 0x942` não emite nada; o token tem de estar aberto ("native barrier cancellation scope", mensagem nova).
+   - a pré-varredura de `cancellation_parent_scopes` não roda.
+   - `case 0x948`, `WARPSYNC` de máscara cheia: emite o `MEMBAR` que o primeiro modo emite no join externo (o teste de
+     `last_outer_sync_token` não tem como valer sem tokens). Máscara parcial: caminho de hoje.
+   - Um desvio para uma instrução de barreira cai na próxima emitida (`source_instruction_offsets`); conferido pelo
+     comparador acima.
+2. `LowerToMaxwell` roda o primeiro modo (com o laço do piso uniforme de hoje). **Só** se ele recusar com "native barrier
+   cancellation exit path" ou "native barrier cancellation mode", roda o segundo modo e devolve o resultado dele. O resultado
+   leva `barrier_noop_mode` e `barrier_noops` (instruções descartadas); o desenho acrescenta a recusa do primeiro modo
+   (mensagem e offset) para o log.
+3. `shader_environment.cpp`, depois do lowering bem-sucedido: uma linha `LOG_INFO` por programa, no molde da do S15.7
+   (`key=…`, N barreiras descartadas, a recusa do primeiro modo). Se o segundo modo também recusar, a exceção leva a recusa
+   do segundo modo, marcada como tal (o dump de recusa já grava o offset dela).
+4. **Junto, porque sem eles os 9 computes não passam (perguntas 1, 2 e 4):**
+   - `case 0xb82`, `LDC` indexado de largura 2: aceita, repassada ao campo de tamanho do Maxwell (`U16`).
+   - `case 0x306`, `I2F` de 16 bits: o seletor nativo (bits 60-61) é a metade; o do Maxwell (bits 41-42) é o byte. Hoje
+     passa 1 para a metade alta e o frontend do Maxwell lança "Invalid U16 selector 1" (`integer_floating_point_conversion.cpp`,
+     `I2F`). O protótipo passa `seletor * 2`, como o Eglantine (`origin/nx2` `6be10b5c1`, `case 0x306`). Defeito
+     preexistente fora do segundo modo (ver "Fora do escopo").
+
+**O que não muda.** Programa aceito hoje não entra no segundo modo, e o `LDC` e o `I2F` só tocam formas que hoje recusam ou
+lançam. **Medido:** os 501 programas aceitos do zip, baixados com `geometry` falso e verdadeiro (1.002 lowerings), emitem as
+mesmas palavras no `dev` `1cb859b` e no protótipo (`hash.cpp`); os 13 recusados por barreira passam; os 6 `ISBERD` recusam
+com a mesma mensagem. `[native-shader]` caso a caso, mesmos objetos, header do `dev` contra o do protótipo: 399 de 408 com o
+mesmo código de saída; os 9 que mudam são todos asserções `REQUIRE_FALSE(LowerToMaxwell(...))` sobre formas de barreira que o
+primeiro modo recusa (lista em "Testes"). `NATIVE_TRANSLATOR_SALT` não sobe pelo mesmo motivo de S15.5.
+
+#### 3. As seis perguntas de S15.15
+
+**1. O que depende dos tokens e como fica sem eles (verificado na leitura, com o efeito medido no zip).**
+
+| Ponto | Primeiro modo | Segundo modo |
+| --- | --- | --- |
+| `case 0x945` / `0x941` | SSY ou PBK; SYNC ou BRK | nada; pareamento nativo conferido |
+| `case 0x942` e a pré-varredura | provas de saída; `cancellation_parent_scopes` | nada |
+| `case 0x948`, `WARPSYNC` cheio | `MEMBAR` só no join externo logo depois do `BSYNC`; solto, `NOP` se nada o alcança | `MEMBAR` sempre (mais ordem de memória que o solto; nos 4 aceitos do zip é a forma do join) |
+| `case 0x94d`, `EXIT` incondicional | recusa com escopo aberto ("native unclosed reconvergence scope") | não recusa: por thread, sair dentro do escopo é exato; o fim do programa continua decidido pelos desvios pendentes, pelos alvos de `CALL` e pelo `BRX` |
+| `case 0x944`, `CALL` | a forma de laço exige pilha vazia; a forma de limpeza dentro do escopo usa `barrier_targets` | a primeira passa a valer dentro de escopo nativo; a segunda não existe e cai na ligação geral (pode recusar; nenhum caso no zip) |
+| `case 0x950`, `RET` | exige pilha vazia | sempre vazia |
+| `BRA.DIV` | atalho sempre tomado | igual (não depende de token) |
+| `BRX` | tabela capturada | igual; a guarda de `NativeProgramAddress` (entrada num `MEMBAR` logo depois de `SYNC`) não dispara, porque não há `SYNC` |
+
+Programas do zip (`drv.cpp` e `ir_drv`, uma execução): os 9 da forma 1 e os 4 de "cancellation mode" de S15.9 passam
+**inteiros** pelo lowering. Antes de passar, o segundo modo parou no `WARPSYNC` (13 programas, resolvido pela regra acima) e
+os 9 computes no `LDC` de largura 2 (o que S15.11 item 3 previa). Total no zip: 53 aceitos, 6 `ISBERD`.
+
+**2. `LDC` indexado de largura 2 (verificado na leitura).** O Eglantine repassa ao Maxwell qualquer largura até 5
+(`case 0xb82`, `width << 48`); a numeração nativa (bits 73-75) e a do Maxwell (`load_constant.h`, `Size`: U8, S8, U16, S16,
+B32, B64) são a mesma. Nós aceitamos 0, 4 e 5. Porte: aceitar 2, que vira `GetCbuf` de 16 bits sem sinal
+(`LDC::Size::U16`; o backend tem `EmitGetCbufU16`). 1 e 3 (com sinal) caberiam pela mesma tabela, mas não aparecem no zip;
+proponho deixá-los recusados até haver amostra.
+
+**3. A semântica é a mesma para threads independentes?** Por thread, sim (item 1 do problema). A diferença está na
+reconvergência das operações de warp, e ela não é nova: como o grafo por thread dos dois modos é o mesmo, o segundo modo
+depende da mesma suposição que o primeiro, a de que o SPIR-V reconverge as invocações no merge estruturado. O que muda é a
+forma estruturada (cola do IR, item 1), e por isso a suposição não está provada para os 13. Inventário (script sobre o zip,
+verificado; "escopo com `BREAK`" é um `BSSY` cujo intervalo contém um `BREAK`):
+- **9 computes**, por programa: `VOTE`/`VOTEU` 7, `SHFL` 5, `REDUX` 1, `WARPSYNC` 6 ou 7, nenhum `FSWZADD`. São 5
+  agregações de atômico por warp:
+  - **2 em linha reta** (`VOTEU.ANY` → líder → `ATOMG` do líder → `POPC` da máscara → `SHFL` do líder), mais o `REDUX` logo
+    depois de um `VOTEU`: usam a máscara ativa de fato, então dão o valor certo para qualquer subconjunto de lanes ativas.
+    Não dependem de reconvergência (verificado na leitura das palavras).
+  - **3 que atravessam um escopo** (`VOTE` antes do `BSSY`, o líder faz o atômico dentro, `BSYNC`, `SHFL` do líder depois):
+    dependem de as lanes que votaram estarem juntas no `SHFL`. Se não estiverem, o `SHFL` lê o líder fora do grupo ativo e o
+    deslocamento sai errado. Em nenhuma das 3 há `BREAK` entre o voto e o `SHFL` (verificado): o escopo é um `if` simples,
+    a mesma forma que o primeiro modo já aceita em outros programas.
+- **4 fragmentos:** os `FSWZADD` (2 ou 8) e os `SHFL` (6 ou 12) ficam todos **antes** do escopo com o `BREAK`. Dos `TEX`
+  (candidatos a derivada implícita), 7 ficam dentro desse escopo e 6 depois.
+- **O protótipo não faz nada especial nesses pontos.** Proposta: a rodada no Windows decide, com a imagem e as recusas
+  (pergunta 5); se as sombras ou as luzes saírem erradas, o primeiro suspeito são as 3 agregações que atravessam escopo
+  (*hipótese*).
+
+**4. O fluxo resultante chega ao IR? (medido, `ir_drv`, frontend real, ambiente sintético com as tabelas de `BRX` do zip)**
+- **Os 9 computes chegam inteiros ao IR** (as duas cópias de cada um, `rejected_at` e `brx_stage0`). Antes, paravam no
+  `I2F.U16` da metade alta (item 4 do mecanismo).
+- **Os 4 fragmentos param no `texture_pass`, no mesmo lugar que os aceitos param neste ambiente:** "table size 0 bytes"
+  (o ambiente não tem o conteúdo do buffer constante da tabela; 74 aceitos param aí) e, nas capturas completas de
+  `…1151902400` e `…1152102400`, "Unresolved buffer-backed texture expression Phi" (família de B3; 23 aceitos param aí).
+- O CFG do Maxwell aceita os 13 sem pilha pendente (nenhum token é emitido). O SPIR-V não compila na nuvem.
+
+**5. Teste que distingue os modos e prova que um programa aceito no primeiro nunca entra no segundo.** Em
+`native_shader.cpp`:
+- **T1, aceito continua no primeiro modo:** os construtores dos casos de cancelamento que o primeiro modo aceita hoje
+  (Bananza e B2a): `barrier_noop_mode == false`, `SSY`/`PBK`/`SYNC`/`BRK` presentes nas palavras, as mesmas palavras de hoje.
+- **T2, forma D de S15.11 (`BREAK` do escopo de dentro com outro escopo aberto):** `LowerToMaxwellPass` no primeiro modo
+  recusa com "native barrier cancellation mode"; `LowerToMaxwell` aceita, `barrier_noop_mode == true`, a contagem certa,
+  nenhum `SSY`/`PBK`/`SYNC`/`BRK` nas palavras. No CFG traduzido, as lanes do `BREAK` chegam ao join externo pelo desvio e
+  as outras passam pelo join de dentro (o molde do T1 de S15.10).
+- **T3, recusa por outro motivo não entra no segundo modo:** "native reconvergence token", "native unclosed reconvergence
+  scope" e um opcode não suportado continuam com a mensagem do primeiro modo e `barrier_noop_mode == false`.
+- **T4, recusa no segundo modo:** a forma D com um `BSYNC` fora de ordem, um `BREAK` de token fechado e um `BMOV` recusam,
+  com `barrier_noop_mode == true`.
+- **T5, `LDC` de largura 2 e `I2F.U16` da metade alta**, testes de valor (o deslocamento de 16 bits; a metade alta lida).
+- **Os 9 casos que mudam** (`… exits the inner scope without revisiting it`, `… two nested barriers preserves the outer
+  join`, `… leaves the inner scope through exclusive cleanup`, `… reaches the parent join through exclusive code`,
+  `… retains its enclosing scopes at a parent join`, `… visits only its selected cleanup path`, `… proves a forward cleanup
+  after intervening data`, `… refuses a run with another guard, another instruction or too many moves`, `… discards only the
+  inner frame at a parent join`) passam a afirmar a recusa **do primeiro modo**, chamando a passagem dele. Cada um ganha a
+  asserção de que `LowerToMaxwell` cai no segundo modo.
+- **Mutações:** tentar de novo em qualquer recusa (derruba T3); rodar o segundo modo primeiro (derruba T1); emitir o
+  `SYNC` no segundo modo (derruba T2); tirar o pareamento (derruba T4); aceitar `LDC` de qualquer largura (derruba o caso de
+  recusa de 1 e 3).
+- **Corpus:** `cfg_cmp` e `hash.cpp` sobre o zip, como na seção 1 (488 iguais; 1.002 lowerings iguais). Sugiro levar o
+  `cfg_cmp` para `tools/native-lowering-diff/` como ferramenta de investigação; decisão do planejador.
+
+**6. Se não fechasse.** Fecha, pelos itens 1 e 4. O cancelamento por escopo (S15.11, formas D a I) mexeria na pré-varredura e
+nas duas provas para manter a pilha do Maxwell certa em formas que o segundo modo traduz por thread com o mesmo grafo. Ainda
+precisaria do `LDC` e do `I2F` e deixaria o risco da pergunta 3 igual. Não recomendo.
+
+#### 4. Perguntas em aberto (para o revisor e o fechamento)
+
+1. **Política ou padrão.** O segundo modo aceita programas que hoje não rodam. Isso é mudar um padrão (`AGENTS.md` 4)? Ou é
+   tradução exata por thread, como B1 e B2a, que entraram sem chave? Proponho uma chave L4 (`EDEN_POLICY`,
+   `barrier_noop_fallback=on|off`, padrão `on`) só para o A/B de imagem no Ocarina; o planejador decide.
+2. **Quais recusas abrem o segundo modo.** O protótipo usa as duas de S15.15. "native barrier cancellation bounds",
+   "native unclosed reconvergence scope" e "native warp synchronization mode/bypass" também são recusas do modelo de tokens;
+   nenhuma aparece no zip. Ficam fora até haver amostra?
+3. **`WARPSYNC` solto no segundo modo:** `MEMBAR` sempre (protótipo) ou `NOP` quando nada o alcança, como no primeiro modo?
+4. **O seletor do `I2F` vai junto ou como item à parte?** É defeito do primeiro modo, mas só esses 9 computes o alcançam
+   no zip.
+
+#### 5. Fora do escopo, achado na investigação
+
+- **`I2F.U16` da metade alta** (`case 0x306`): o seletor de metade vai cru para o campo de byte do Maxwell. É defeito
+  preexistente, mas barulhento: o frontend lança "Invalid U16 selector 1", o pipeline não é criado e a recusa aparece no
+  log; não erra em silêncio. Nenhum programa aceito do zip passa por ele (verificado: nenhum aceito parou nesse erro no
+  `ir_drv`). Grau da semântica (metade, não byte): *hipótese forte* (a checagem de hoje já limita o seletor de 16 bits a 0 e
+  1, e o Eglantine multiplica por 2).
+- **Alvos de `BRX` da captura em gráficos com cabeçalho** (`program_capture.h`, `ResolveCaptureIndirectBranches`): para
+  `…114ed26900` (cabeçalho `0x80`), a captura dá os alvos 911, 935 e 980, `(palavra - 0x80) / 16`. O CFG do Maxwell
+  resolve 919, 943 e 988, `palavra / 16` (`NativeProgramAddress`). Os blocos que começam logo depois de um `BRA`
+  incondicional e do próprio `BRX` são 919, 943 e 988, o que indica que o CFG está certo e a captura erra por
+  `cabeçalho / 16` (*hipótese*, leitura de um programa). Efeito possível: a extensão da captura além do primeiro `EXIT`, as
+  tabelas do frontend nativo (`EDEN_NATIVE_FRONTEND`) e os `.txt` do dump. O caminho padrão não usa esses alvos para
+  traduzir. Fica para o planejador.
+
+**Não rodou:** SPIR-V e jogo; comparação com Fritchii e Lichii (só o Eglantine foi lido, sem compilar); os 13 programas em
+`tests.exe`; `msvc-check` (nenhum código no `dev`).
 
 ### S15.17 B3, handle por `Phi` com um braço de ponto flutuante: levantamento e desenho curto (planejador, 2026-11-12; rascunho para revisão; sobre `1cb859b`)
 
