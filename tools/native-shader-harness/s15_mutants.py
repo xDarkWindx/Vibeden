@@ -41,6 +41,15 @@ FAMILIES = {
    'b1-refused': ("if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)", "if ((swizzle != 0x66 && swizzle != 0x5a) || insn.words[2] > 255)"),
    'b1-any-byte-accepted': ("if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)", "if (insn.words[2] > 255)"),
  }}),
+ # B2a (S15.5, S15.8): a run of guarded moves between the BREAK and the exit branch.
+ 'b2a-break-move-run': ('Native cancellation accepts a run*,Native cancellation refuses a run*', {L: {
+   'b2a-guard-ignored': ("                if (!guarded_move(move) || move.Bits(12, 4) != native_predicate) break;", "                if (!guarded_move(move)) break;"),
+   'b2a-any-opcode': ("                if (!guarded_move(move) || move.Bits(12, 4) != native_predicate) break;", "                if ((move.Bits(0, 12) == 0x947 || move.Bits(0, 12) == 0x941) || move.Bits(12, 4) != native_predicate) break;"),
+   'b2a-no-limit': ("                if (moves == max_moves) return false;\n", ""),
+   'b2a-one-move-only': ("                if (moves == max_moves) return false;", "                if (moves == 1) break;"),
+   'b2a-0x802-not-listed': ("return ((op == 0x202 || op == 0x802) && move.words[2] == 0xf00) ||", "return (op == 0x202 && move.words[2] == 0xf00) ||"),
+   'b2a-0x202-any-form': ("return ((op == 0x202 || op == 0x802) && move.words[2] == 0xf00) ||", "return (op == 0x202 || (op == 0x802 && move.words[2] == 0xf00)) ||"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

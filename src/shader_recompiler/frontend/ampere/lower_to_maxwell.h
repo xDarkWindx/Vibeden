@@ -4034,17 +4034,24 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             };
             const auto prove_linear_exit = [&]() {
             u32 branch_index = index + count;
-            const auto& move = code[branch_index];
-            const bool immediate_move = move.Bits(0, 12) == 0x424 && move.Bits(24, 8) == 255 &&
-                                        move.words[2] == 0x078e00ff;
-            const bool register_move = (move.Bits(0, 12) == 0x202 && move.words[2] == 0xf00) ||
-                (move.Bits(0, 12) == 0x224 && move.Bits(24, 8) == 255 &&
-                 move.words[1] == 255 && move.words[2] == 0x078e00ff);
-            if (immediate_move || register_move) {
-                if (move.Bits(12, 4) != native_predicate) return false;
+            // A run of moves with the BREAK's own guard may sit between it and the exit branch (S15.5, S15.8): none
+            // branches, exits or writes a predicate, so the branch is still taken by exactly the lanes that took the
+            // BREAK. Only these four forms, up to 64 of them; one with another guard ends the run, and what follows
+            // must then be the exit branch. The size is checked before every read.
+            const auto guarded_move = [](const Instruction& move) {
+                const u32 op = move.Bits(0, 12);
+                return ((op == 0x202 || op == 0x802) && move.words[2] == 0xf00) ||
+                       (op == 0x224 && move.Bits(24, 8) == 255 && move.words[1] == 255 && move.words[2] == 0x078e00ff) ||
+                       (op == 0x424 && move.Bits(24, 8) == 255 && move.words[2] == 0x078e00ff);
+            };
+            constexpr u32 max_moves = 64;
+            for (u32 moves = 0;; ++moves) {
+                if (branch_index >= code.size()) return false;
+                const auto& move = code[branch_index];
+                if (!guarded_move(move) || move.Bits(12, 4) != native_predicate) break;
+                if (moves == max_moves) return false;
                 ++branch_index;
             }
-            if (branch_index >= code.size()) return false;
             bool split_exit = false;
             if (count == 1 && native_predicate != 7 && cancel_condition == 7 && branch_index + 1 < code.size()) {
                 const auto& resume = code[branch_index];

@@ -6175,6 +6175,113 @@ TEST_CASE("Native split cancellation proves a forward cleanup after intervening 
 }
 
 
+namespace {
+// S15.5 and S15.8 (B2a): BSSY B0, BSSY B1, BREAK B1 under `guard`, the `moves`, BRA under `guard` to the outer join,
+// BSYNC B1, MOV R8 = 9 (the normal path's work), BSYNC B0. The branch goes straight to the outer join, so only the run
+// of moves between the BREAK and the branch is under test.
+std::vector<Native> BreakRunProgram(const std::vector<Native>& moves, u32 guard = 0) {
+    const u32 n = static_cast<u32>(moves.size());
+    const u32 sync1 = 4 + n, sync0 = 6 + n;
+    std::vector<Native> program;
+    program.push_back({{0x7945, sync0 * 16, 0x03800000, 0}});
+    program.push_back({{0x17945, sync1 * 16 - 16, 0x03800000, 0}});
+    program.push_back({{0x10942U | (guard << 12), 0, 0x03800000, 0}});
+    program.insert(program.end(), moves.begin(), moves.end());
+    program.push_back({{0x0947U | (guard << 12), 32, 0x03800000, 0}});
+    program.push_back({{0x17941, 0, 0x03800000, 0}});
+    program.push_back({{0x00087802, 9, 0xf00, 0}});
+    program.push_back({{0x7941, 0, 0x03800000, 0}});
+    program.push_back(VertexTransform.back());
+    return program;
+}
+// The four move forms of S15.5, under `guard`: MOV R2 = R4, MOV R3 = 0x1234, IMAD R5 (move form), IMAD R7 (immediate).
+std::vector<Native> FourMoves(u32 guard = 0) {
+    return {{{0x00020202U | (guard << 12), 4, 0xf00, 0}},
+            {{0x00030802U | (guard << 12), 0x1234, 0xf00, 0}},
+            {{0xff050224U | (guard << 12), 255, 0x078e00ff, 0}},
+            {{0xff070424U | (guard << 12), 0x55, 0x078e00ff, 0}}};
+}
+} // namespace
+
+TEST_CASE("Native cancellation accepts a run of guarded moves before the exit branch", "[native-shader]") {
+    // T1 (S15.5): the four forms, one each, with the BREAK's guard; and the sibling with no guard on either.
+    const u32 guard = GENERATE(0U, 7U);
+    const auto input = BreakRunProgram(FourMoves(guard), guard);
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    INFO("guard=" << guard << " offset=" << lowered.error_offset << " error=" << lowered.error);
+    REQUIRE(lowered);
+    // The moves keep their own guard in the emitted code.
+    for (u32 index = 3; index < 7; ++index) {
+        const u64 word = lowered.instructions.at(lowered.source_instruction_offsets.at(index));
+        REQUIRE(((word >> 16) & 0xf) == guard);
+    }
+    std::vector<u64> code(0x50 / 8);
+    for (const auto word : lowered.instructions) {
+        if ((code.size() * 8) % 32 == 0) code.push_back(0);
+        code.push_back(word);
+    }
+    class RunEnvironment final : public EmptyEnvironment {
+    public:
+        explicit RunEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Shader::Stage::VertexB; }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        const std::vector<u64>& code;
+    } env{code};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+    INFO(cfg.Dot());
+    const u32 offset = lowered.source_instruction_offsets[9];
+    const Shader::Maxwell::Location normal_work{0x50 + offset * 8 + ((offset + 1) / 3) * 8};
+    for (const bool p0 : {false, true}) {
+        const auto* block = &*cfg.Functions().front().blocks.begin();
+        bool worked{}, exited{};
+        for (u32 step = 0; step < 64 && block; ++step) {
+            worked |= !block->begin.IsVirtual() && block->Contains(normal_work);
+            if (block->end_class == Shader::Maxwell::Flow::EndClass::Exit) { exited = true; break; }
+            const auto [pred, inverted] = block->cond.GetPred();
+            REQUIRE(block->cond.GetFlowTest() == IR::FlowTest::T);
+            REQUIRE((pred == IR::Pred::P0 || pred == IR::Pred::PT));
+            const bool value = pred == IR::Pred::PT || p0;
+            block = value != inverted ? block->branch_true : block->branch_false;
+        }
+        INFO("P0=" << p0);
+        REQUIRE(exited);
+        // The lanes that take the BREAK leave by the branch and skip the normal path's work; the others do it.
+        REQUIRE(worked == (guard != 7 && !p0));
+    }
+}
+
+TEST_CASE("Native cancellation refuses a run with another guard, another instruction or too many moves", "[native-shader]") {
+    // T2 (S15.5, S15.8): each a change of the accepted program; all refused by the name of today.
+    const auto refused = [](const char* what, const std::vector<Native>& program) {
+        const auto lowered = Shader::Ampere::LowerToMaxwell(program);
+        INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.error == "native barrier cancellation exit path");
+    };
+    REQUIRE(Shader::Ampere::LowerToMaxwell(BreakRunProgram(FourMoves())));
+    const auto with = [](u32 at, Native instruction) {
+        auto moves = FourMoves();
+        moves[at] = instruction;
+        return BreakRunProgram(moves);
+    };
+    refused("!P0", with(1, {{0x00038802, 0x1234, 0xf00, 0}}));  // !P0
+    refused("P1", with(1, {{0x00031802, 0x1234, 0xf00, 0}}));  // P1
+    refused("no guard", with(1, {{0x00037802, 0x1234, 0xf00, 0}}));  // no guard while the BREAK has one
+    refused("0x820", with(2, {{0x021b0820, 0x3c88888a, 0x00410000, 0}})); // a 0x820 (FMUL with an immediate)
+    refused("comparison", with(2, {{0x0000020c, 0x00000005, 0x70000000, 0}})); // an integer comparison, which writes a predicate
+    refused("branch", with(2, {{0x00000947, 16, 0x03800000, 0}}));         // a branch inside the run
+    refused("other 0x202 form", with(0, {{0x00020202, 4, 0xf01, 0}}));               // a 0x202 of another form
+    // 64 moves are accepted, 65 are not.
+    std::vector<Native> moves(64, Native{{0x00020202, 4, 0xf00, 0}});
+    REQUIRE(Shader::Ampere::LowerToMaxwell(BreakRunProgram(moves)));
+    moves.push_back(moves.back());
+    refused("65 moves", BreakRunProgram(moves));
+    // A run that reaches the end of the program, with no branch after it: refused, with no read past the end.
+    const auto whole = BreakRunProgram(FourMoves());
+    const std::vector<Native> truncated(whole.begin(), whole.begin() + 7);
+    refused("truncated", truncated);
+}
+
 TEST_CASE("Native byte permutation inserts the low source byte without clobbering aliases", "[native-shader]") {
     for (u32 destination : {0U, 1U, 2U}) {
         const std::array<Native, 2> input{{{{0x00007816U | (destination << 16), 0x7054, 1, 0}}, VertexTransform.back()}};
