@@ -170,6 +170,10 @@ item sai daqui no mesmo commit.
 
 ## 8. Armadilhas desta tarefa
 
+- **Dump de shader que chega vai para o zip único** (usuário, 2026-11-12; `docs/dumps/README.md`):
+  `python3 -I tools/dumps/shader_zip.py add <origem> <zip>` no commit em que é recebido ou usado; nada de zip ao lado.
+  Ao encerrar um item de shader (implementado **e** validado no Windows), tirar os programas dele com `drop`, depois de
+  conferir que o caso de teste do repositório cobre a forma. Hoje nenhum item de S13 a S15 está `encerrado`: nada saiu.
 - **Guardar o log é parte de analisar a rodada** (usuário, 2026-11-12; `AGENTS.md` 2, "Histórico para voltar atrás";
   `docs/logs/README.md`): toda partida que a análise cita vai para `docs/logs/` no commit da análise, com a linha no
   `README.md` de lá, e o commit só sai depois de `python3 -I tools/logs-index/logs_index.py --check` sem `PROBLEM`.

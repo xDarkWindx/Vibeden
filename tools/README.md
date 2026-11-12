@@ -23,6 +23,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis
   (`diagsession-json/README.md`); a diagnosis tool, not a harness.
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).
+- `dumps/shader_zip.py`: the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop
+  programs that are done with, extract all or one arrival, check against the manifest).
 - `logs-index`: generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md`
   (`python3 -I tools/logs-index/logs_index.py --check`; the script's docstring says what fails and what only warns).
 - `common`: shared pieces of the harnesses (the mutation executor).

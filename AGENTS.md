@@ -180,7 +180,9 @@ padrão (4).
     guarda duplicada, irrelevante nem defeituosa; ficam sempre as âncoras, os marcos grandes e pelo menos duas partidas
     por jogo de referência (critérios em `docs/logs/README.md`; usuário, 2026-11-12). **Os perfis de CPU e os anexos
     (capturas de tela, outras evidências) têm o mesmo tratamento**: vão para a pasta da rodada (`perfil-cpu-<partida>…`,
-    `anexo-<o quê>…`; imagem recortada na janela do jogo), descritos na linha dela, e entram no índice. No mesmo
+    `anexo-<o quê>…`; imagem recortada na janela do jogo), descritos na linha dela, e entram no índice. Limite de `docs/logs`:
+    50 MiB. **Dumps de shader:** um zip só (`docs/dumps/shaders.zip`); o que chega é acrescentado a ele, e os programas
+    de um item saem quando o item está implementado e validado (`docs/dumps/README.md`). No mesmo
     commit: a linha da rodada no `README.md` de lá e `python3 -I tools/logs-index/logs_index.py --check`, que regenera
     o índice `docs/logs/INDEX.md` (jogo, commit, perfil, variáveis, números e `sha256` por partida) e acusa duplicata,
     arquivo quebrado, pasta sem linha e partida que nenhum doc cita.
@@ -470,7 +472,7 @@ o que for usar:
 | Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
 | Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem | `docs/perf-ledger.md` |
-| Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` |
+| Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` (um zip só, `shaders.zip`; `tools/dumps/shader_zip.py` acrescenta, tira e extrai) |
 | Reler o log de uma rodada do Windows | `docs/logs/INDEX.md` (uma linha por partida: jogo, commit, perfil, números) e `docs/logs/README.md` (o que cada rodada é; regras do que entra) |
 | Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |
 | Mexer num cache ou na coerência | `docs/gpu-contract-inventory.md` (o contrato responsável) e `docs/architecture-plan.md` 2.2 |

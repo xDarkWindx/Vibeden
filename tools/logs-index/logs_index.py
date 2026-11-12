@@ -21,7 +21,7 @@ get a third table: folder, file, kind, size. --check fails on an attachment abov
 folder's README row does not name, because a picture without a caption is not evidence.
 
 --check fails on: an unreadable .gz; two files with the same content; a log without its .info; a folder that is not in
-the table of docs/logs/README.md, or a row there without its folder; the whole directory above 20 MiB. It warns (without
+the table of docs/logs/README.md, or a row there without its folder; the whole directory above 50 MiB. It warns (without
 failing) about a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
 above 1 MiB, and a reference game with fewer than two runs kept. It reads files as data and runs nothing from them.
 """
@@ -43,7 +43,7 @@ PROFILE = re.compile(r'^perfil-cpu-(.+)\.json\.gz$')
 ATTACHMENT = re.compile(r'^anexo-(.+)\.(jpg|png|webp|csv|txt|json|gz)$')
 ATTACHMENT_LIMIT = 1024 * 1024
 RUN = re.compile(r'^(\d{8})-(\d{6})_([^_]+)_(.+)_([0-9a-f]{7,40})\.txt\.gz$')
-TOTAL_LIMIT = 20 * 1024 * 1024
+TOTAL_LIMIT = 50 * 1024 * 1024
 FOLDER_WARN = 1024 * 1024
 MIN_PER_GAME = 2  # runs kept per reference game, whatever their item's state (docs/logs/README.md)
 
@@ -217,7 +217,7 @@ def collect(root):
             warnings.append(f'{game}: {per_game.get(game, 0)} run(s) kept, below the floor of {MIN_PER_GAME} '
                             '(keep the next ones that arrive; never prune a game below it)')
     if total > TOTAL_LIMIT:
-        problems.append(f'docs/logs holds {total // 1024} KiB, above the 20 MiB limit')
+        problems.append(f'docs/logs holds {total // 1024} KiB, above the 50 MiB limit')
     return folders, runs, [item for item in profiles if item], attachments, problems, warnings, total
 
 

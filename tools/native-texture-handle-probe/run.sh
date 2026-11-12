@@ -14,10 +14,9 @@ dump=${1:-}
 if [ -z "$dump" ]; then
     dump="$out/dump"
     if [ ! -d "$dump" ]; then
-        mkdir -p "$dump"
-        unzip -oq "$root/docs/dumps/2026-11-10-ocarina-cena3d/dump_ocarina.zip" -d "$dump"
+        # The one archive of dumps; the arrival of 2026-11-10 is the corpus the counts of S13 and S15 were made on.
+        python3 -I "$root/tools/dumps/shader_zip.py" extract "$dump" --origin "${DUMP_ORIGIN:-2026-11-10-ocarina-cena3d}" >/dev/null
     fi
-    [ -d "$dump/dump" ] && dump="$dump/dump"
 fi
 NATIVE_IR_OUT="$ir" NATIVE_IR_BUILD_ONLY=1 sh "$root/tools/native-shader-harness/ir_suite.sh" >/dev/null
 python3 "$here/make_translate_copy.py" "$root/src/shader_recompiler/frontend/maxwell/translate_program.cpp" "$out/translate_copy.cpp"

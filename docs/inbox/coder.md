@@ -29,3 +29,11 @@ Não fazer: mexer no runtime, que está certo; mudar o formato do `.txt`.
 Pare: no fim da entrega; ou antes, se a correção mudar o código capturado (tamanho ou hash) de algum programa do dump: aí é mudança de identidade de cache, e volta ao planejador.
 Resposta: modelo 4.2, como seção nova S15.27 em `docs/native-shader-gaps.md`.
 ```
+
+**Aviso (2026-11-12), vale para todos os itens acima:** os dumps de shader viraram **um zip só**,
+`docs/dumps/shaders.zip` (`docs/dumps/README.md`). `docs/dumps/2026-11-10-ocarina-cena3d/dump_ocarina.zip` e
+`tools/native-lowering-diff/corpus/dump_jogos_11-11.zip` não existem mais. Para o corpus de cada um:
+`python3 -I tools/dumps/shader_zip.py extract <pasta> --origin 2026-11-10-ocarina-cena3d` (a sonda de handles já faz
+isso por padrão) e, para "o zip de S14", as chegadas `2026-11-10-ocarina-cena3d` e `2026-11-11-jogos`. As contagens
+dos relatos continuam reproduzíveis por chegada. Há uma chegada nova, `2026-11-12-ocarina-d89f3c5` (só `.bin` e `.txt`).
+
