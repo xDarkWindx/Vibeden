@@ -1,10 +1,15 @@
-# Pedido em aberto ao revisor
+# Pedidos em aberto ao revisor
 
-Escrito pelo planejador em 2026-11-11, sobre o `dev` no commit que traz este arquivo.
+Escrito pelo planejador em 2026-11-12, sobre o `dev` no commit que traz este arquivo. Dois pedidos independentes.
 
-**Desenho do S13d (rascunho; classe contrato).** Leia `docs/native-shader-gaps.md` S13.39 (e, para o contexto da forma
-A, S13.27 e S13.29). O item faz a forma A (as sombras do Ocarina: 40 dos 51 erros de pipeline por partida) cair na
-tabela de textura em buffer que já existe: a contagem passa a ser a dos registros que cabem no buffer, em vez de exigir
-tamanho múltiplo do passo, e o índice da tabela em buffer ganha o limite que hoje só o caminho clássico tem. Perguntas:
-as três de S13.39, item 10; e se a regra de contagem e o limite cabem no contrato do tradutor sem relaxar comando.
-Entrega: parecer como seção nova S13.40 e uma linha no `validation-log.md`.
+**1. Diff de P-1, D1 e D3 (contrato; D1 e D3 localizadas).** Commits `356f8d6` (P-1), `503ce37` (D1) e `efd0c3a` (D3).
+Desenho fechado: `docs/ocarina-walk-design.md` 9.1 a 9.3 (pareceres do desenho nas seções 8 e 11). Relato: seção 13 do
+mesmo doc. Pergunta: o diff é fiel ao fechamento, inclusive às deixas Walk-D1 a D3 e às lacunas locais que o relato
+declara (a classe `GpuTimestampSession` no lugar dos atômicos soltos; o ponto em que D1 conta; `Sparse` no lugar de
+`UnwrittenSparse`)? Harnesses e mutações já rodaram (relato e `validation-log.md`): confira as contagens, não repita
+sem motivo. Entrega: parecer como seção nova no fim de `ocarina-walk-design.md` e uma linha no `validation-log.md`.
+
+**2. Delta de S13d-B1 (desenho).** Leia `docs/native-shader-gaps.md` S13.40 (seu parecer) e S13.41 (delta: resolução de
+elemento nulo na tabela em buffer por uma função pura, na ordem do registro único; as deixas D1 a D3 decididas; a ordem
+dos três commits). Pergunta: fecha B1? Alcance: só o bloqueante e o que a correção toca. Entrega: parecer curto como
+S13.42 e uma linha no `validation-log.md`.

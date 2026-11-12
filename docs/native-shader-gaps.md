@@ -2768,3 +2768,63 @@ referência fixada do fork por leitura. **Não rodou:** harness, mutações, son
 desenho sem implementação, sem suspeita que exija repetir execução antiga. A ausência de limite adicional foi
 conferida no `Texture` de SPIR-V (`OpAccessChain` usa o índice recebido). `git diff --check`. Qualidade das sombras,
 custo e quantidade efetivamente aceita continuam por medir. **Fora da peça:** nenhum bloqueante independente novo.
+
+### S13.41 Delta de S13d-B1 e decisão das deixas (planejador, 2026-11-12; sobre `0d62b5b`; volta ao revisor só pelo [B])
+
+S13d-B1 aceito, sem contestação. Conferido em `renderer_vulkan/vk_graphics_pipeline.cpp`, `ConfigureImpl`: o lambda
+`read_handle`, no ramo de tabela em buffer, lança `RuntimeError` ("Texture-handle record outside buffer", "Buffer-backed
+texture handle outside descriptor tables"), e `buffer_handles` o chama para todos os elementos antes de olhar
+`source.exclusions`. Um registro que o shader nem usa derruba o draw. A condição 1 de "Pare se" de S13.39 já era
+verdadeira: o rascunho dependia de uma proteção que não existe nesse ramo. Esta seção altera S13.39 nos pontos abaixo.
+
+**1. Resolução de elemento da tabela (acrescenta um terceiro commit, entre os dois de S13.39).**
+- **Cabeçalho puro** (em `texture_cache/buffer_texture_record.h` ou vizinho, a forma é do codador): uma função que
+  classifica **um elemento de tabela** a partir das palavras lidas, dos limites de TIC e TSC e das exclusões, e devolve
+  o par `(tic, tsc)` e o motivo quando o elemento é nulo. Ordem, igual à do registro único (`ResolveBufferTextureRecord`):
+  1. palavras do registro fora do tamanho com que a tabela foi traduzida: **nulo**, motivo "fora do buffer";
+  2. campo de exclusão que casa: **nulo**, motivo "excluído" (o handle nem é validado);
+  3. TIC ou TSC acima do limite: **nulo**, motivo "handle fora das tabelas";
+  4. senão, o par.
+  Campo de exclusão malformado (deslocamento além do passo) continua erro do draw: é defeito de tradução, não dado.
+- **`buffer_handles` usa essa função para todo elemento, inclusive o de índice 0**, e não chama mais o `read_handle`
+  que lança. O elemento nulo entra como hoje entra o excluído: `excluded[index] = 1`, com o par normalizado para
+  `(0, 0)`, de modo que `CompactTextureTable::Build` nunca recebe TIC ou TSC inválido. A estrutura de
+  `compact_texture_table.h` não muda; os outros elementos são preservados.
+- **O `read_handle` que lança fica** para os chamadores que não são a tabela em buffer.
+- **Sem `nullDescriptor`:** vale a regra que já existe para elemento excluído nesse ramo; se hoje ela é recusar o draw,
+  continua recusando, com a mensagem atual. O codador confere e diz qual é.
+- **Nada falha em silêncio:** contadores por motivo (fora do buffer, handle fora das tabelas; o excluído já é contado)
+  na linha `Back thread tables and ranges`, e uma linha de log limitada por motivo, com endereço da tabela, índice e
+  handle.
+- **Chave do reaproveitamento:** a decodificação guardada (`BufferTextureHandles`) já compara os limites de TIC e TSC e
+  os bytes; continua valendo, porque o nulo é função deles.
+
+**2. Testes acrescentados.** Caso puro da função: tabela com um registro válido, um com handle acima do limite de TIC,
+um acima do de TSC, um excluído **com handle inválido** e um fora do buffer: saem o par do válido e quatro nulos com o
+motivo certo; a ordem exclusão antes de validação é cobrada pelo quarto. Mutações: validar antes de excluir (o quarto
+vira "handle fora"); devolver erro em vez de nulo (restaura a recusa); não normalizar o par do nulo; trocar `>` por
+`>=` no limite. A fiação em `buffer_handles` não tem harness: leitura na revisão do diff e Windows.
+
+**3. Deixas.**
+- **S13d-D1 incorporada:** "exata" em S13.39 passa a valer só para índice dentro da tabela e handle válido. Índice fora
+  da faixa lê o último elemento (`UMin(count - 1)`) e elemento inválido lê a view nula: são escolhas definidas do
+  host, não reprodução do que o console faria. Não é mitigação de 4.1: não há comportamento exato conhecido para
+  relaxar. Fica dito no comentário do código e no log da linha `[BufferTexture]`.
+- **S13d-D2 incorporada:** a contagem do item 2 de S13.39 é feita em 64 bits, com as exclusões calculadas **antes**
+  dela (hoje `Exclusions` é chamado depois): `fim` é o maior fim entre o handle (`offset + 4`) e os campos de exclusão
+  ativos; passo zero e campo malformado são recusas próprias, distintas de "nenhum registro cabe"; só depois dos tetos o
+  valor é estreitado para 32 bits. Casos a mais: `tamanho == fim` (um elemento), um byte a menos (nenhum), sobra que
+  cobre só o handle e não a exclusão posterior, e valores perto de 2^32.
+- **S13d-D3 incorporada:** S13.39 não promete 1.024. `98368 = 1024 × 96 + 64`: com `fim <= 64` a fórmula dá 1.025. O
+  relato diz a contagem com o deslocamento e as exclusões reais do dump.
+- **Pergunta 2 de S13.39, decidida:** `UMin(count - 1)`, sem elemento nulo extra (parecer: aceitável e mais simples; o
+  elemento extra mexeria no layout e nas contas de limite). O que a retomaria: sombra errada atribuível a índice fora da
+  faixa.
+
+**4. Ordem final dos commits:** (1) limite do índice e sal do tradutor; (2) resolução de elemento nulo na tabela;
+(3) contagem pelos registros que cabem. O (3) só entra depois do (2): é ele que passa a contar registros que podem
+não ser handle.
+
+**5. "Pare se", no lugar da condição 1 de S13.39:** o ramo de tabela em buffer ter outro ponto, além de `read_handle`
+e do laço de exclusões, que lance por dado do registro; ou `CompactTextureTable::Build` olhar o par de elemento
+excluído de um jeito que a normalização para `(0, 0)` mude o resultado dos outros elementos.
