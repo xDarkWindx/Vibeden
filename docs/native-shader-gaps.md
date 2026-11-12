@@ -5452,3 +5452,18 @@ build MSVC ou jogo. Antes do main, faltam terminar B4, revisar os diffs restante
   duas mensagens fixas, não só o comentário, e passou a incluir a terceira. Os comentários de `policy_registry.h` e de
   `shader_environment.cpp` dizem as três. `ir_suite.sh '*arrier*,*ancellation*,*open reconvergence scope*'`: 17 casos,
   500 asserções. `msvc-check`: 0 achados.
+
+### S15.40 Relato: B4 passo 4, convergência das saídas (planejador no papel de codador, 2026-11-12; `10f0c48`)
+
+`GotoPass` ganhou `converge_exits`. Ligado, ele põe um rótulo e um `Return` únicos no fim da raiz e troca todo `Exit` por um
+`Goto` incondicional para esse rótulo. `BuildASL` liga a opção só para `Task` e `Mesh` (como o Fritchii `4f5c531`). Teste,
+com o oráculo de ASL de S15-D17: `@P0 EXIT` e `EXIT` dão 1 `Return` em mesh e em task e 2 em `VertexB` e em `Fragment`
+(`BuildASL` chamado direto, porque o `TranslateProgram` não roda no `ir_suite`). Mutações: nunca convergir derruba o caso
+de mesh, convergir em todo estágio derruba o de `VertexB`, ambas por asserção. `msvc-check`: 0 achados. O módulo SPIR-V
+final (barreira, saídas e terminador de cada estágio) é o teste do passo 5.
+
+**Próximo: passo 5** (S15.37): porte de `emit_spirv_mesh.cpp` e das partes de `spirv_emit_context.cpp`, `emit_spirv.cpp`
+e `emit_spirv_special.cpp` do Fritchii `4f5c531` que tratam task e mesh (execution model, payload, saídas por vértice e
+por primitiva, `SetMeshOutputsEXT`, o `PatchMeshInstructions` que troca o `OpReturn` da task por
+`OpEmitMeshTasksEXT`), com SPIR-V 1.4 ou mais para esses módulos. Também o harness de emissão com o Sirit
+(S15-D14), no molde de `tools/native-hmma-harness`, com o oráculo de S15-D17 sobre o módulo serializado.
