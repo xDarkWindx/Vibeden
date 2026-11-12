@@ -27,11 +27,11 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**: a tabela aponta uma textura de cor (`R16_FLOAT`) num descritor de comparação e a regra do S13b liga nulo; experimento por política pedido ao codador (S13.47) | S13.46, S13.47, S13.45, S13.44, S13.43 |
-| S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue`; `88ccf5f`, `b9867e4` (relato S13.48); espera a revisão do diff | S13.48, S13.47, S13.46 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**, e não é pela view nula (S13.49); os suspeitos são B2b, B3 e B4 | S13.46, S13.49, S13.45, S13.44, S13.43 |
+| S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto` e fora da fila por ora (S15.11); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto`, **de volta à fila** (S13.49: os computes da forma 1 são recusados em toda partida); investigação com protótipo pedida ao codador (S15.15); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3217,6 +3217,25 @@ Lacunas locais decididas: BufferTextureViewWarnings puro; escolha nova UseColorU
 Parei por: fim da entrega.
 ```
 
+### S13.49 Rodada do experimento `bind`: não muda a imagem, e o caso é raro (planejador, 2026-11-12; build `23e3908`)
+
+Uma partida do usuário, Ocarina, perfil `bind`, andando desde o começo ("nada mudou no visual"). Zip
+`vibeden-logs-20261112-083624`; partida em `docs/logs/2026-11-12-bind-23e3908/`. Grau: medido, uma partida curta.
+
+- **A política estava ligada:** `[Policy] effective … buffer_table_depth_on_color=bind (origin: EDEN_POLICY; …)`.
+- **Os contadores novos ficam todos em `0/s` nos 12 relatórios:** `integer format`, `no view of the type`, `aspect is
+  not depth`, `no depth comparison` e **`bound colour under depth compare`**. Nenhum aviso por combinação.
+- **Leitura:** o caso de S13.46 (textura de cor sob descritor de comparação) acontece poucas vezes por sessão, abaixo de
+  uma por segundo; os 16 avisos de antes eram o teto de um evento raro, não o caminho das sombras. **Retirada** a
+  hipótese de S13.46 de que a view nula explica a falta de sombra. *Limite da medida:* o contador é por segundo e
+  arredonda para zero; não diz se houve 0 ou alguns eventos na partida.
+- **A política fica como está** (padrão `null`, `bind` selecionável): não há evidência para mudar o padrão nem para
+  removê-la; decide-se depois que as sombras aparecerem por outro caminho.
+- **O que continua recusado em toda partida** (contado nesta): 15 pipelines gráficos por `Phi` (B3); `ISBERD` de
+  geometria em 2 chaves (`0x115b4b3c00`, `0x1148c92100`; B4); computes com "native barrier cancellation exit path" em
+  2 chaves (`0x114996d600`, `0x114992d600`), 1.024 dispatches recusados nesta partida curta e 5.120 na de S13.46.
+  **A condição de S15.11 para o B2b voltar à fila está cumprida:** as recusas por segundo caem nas chaves da forma 1.
+
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
 **Evidência:** `dump_jogos_11-11.zip` (sha256 `d337618f…`), guardado **só como zip** em `tools/native-lowering-diff/corpus/dump_jogos_11-11.zip`
@@ -3922,3 +3941,39 @@ T2 distingue as recusas necessárias e a entrada truncada.
 com a mesma saída da base mais 2 novos; mutações 6/6, controle 0/2; ASan no truncado, com/sem bounds; 497 programas
 com mesmas palavras, quatro novos passando inteiros no lowering; msvc-check 2/2, 0 achados. **Não rodou:** execuções
 relatadas, novo build, IR dos quatro programas, forks ou jogo. **Fora do diff:** nada; não abrange S15.11.
+
+
+### S15.15 B2b volta à fila: pedido de investigação com protótipo ao codador (planejador, 2026-11-12; sobre `23e3908`)
+
+**Por que volta.** S13.49: os computes `0x114996d600` e `0x114992d600` (forma 1 de S15.11) são recusados em toda
+partida do Ocarina, milhares de dispatches. Os forks tratam a barreira como no-op e, em jogo, com as tabelas de `BRX`
+capturadas, é provável que os rodem (*hipótese*: na ferramenta eles só paravam no `BRX` sem o mapa). O Ocarina deles
+tem sombras e materiais; o nosso não. Não se sabe o que esses computes escrevem (*hipótese*: listas de luz).
+
+**O que se pede: rascunho de desenho por quem tem o código na mão** (`AGENTS.md` 2, desenho de contrato, passo 1: o
+codador é o autor quando a investigação pede protótipo). Não é implementação; nada vai ao `dev` além do doc.
+
+**A ideia a investigar primeiro (do planejador; grau: hipótese de solução):** um **segundo modo do lowering só para o
+programa que o modelo de tokens recusa**. Quando `LowerToMaxwell` falhar numa das recusas de barreira ("native barrier
+cancellation exit path", "native barrier cancellation mode"), tentar de novo o programa inteiro com `BSSY`, `BSYNC` e
+`BREAK` como no-ops, que é a regra de Eglantine `origin/nx2` `6be10b5c1`, Fritchii `fritchii-v5.8.4` e lichii
+(`lower_to_maxwell.h`, `case 0x945: case 0x941: case 0x942`), deixando o fluxo só para os `BRA`. Programa aceito hoje
+**não muda** (o segundo modo só roda depois da recusa); o que hoje não roda passa a rodar como nos forks, com linha de
+log por programa e contador no resultado do lowering (mitigação declarada, 4.1).
+
+**Perguntas que o rascunho tem de responder, com protótipo fora do `dev` (branch `tempo` ou cópia):**
+1. No segundo modo, o que mais no nosso lowering depende dos tokens (`barrier_tokens`, `barrier_targets`,
+   `barrier_sync_scopes`: `EXIT`, `BRX`, o atalho de `BRA.DIV`, os escopos não fechados) e como cada ponto se comporta
+   sem eles. Quais programas do zip passam inteiros (os 9 da forma 1 e os 4 de "cancellation mode" de S15.9).
+2. O `LDC` indexado de largura 2 (S15.11 item 3): o que os forks emitem para ele; porte.
+3. **A semântica é a mesma para threads independentes?** O argumento dos forks é que a reconvergência só importa para
+   operações de warp. Listar quais programas do segundo modo têm `SHFL`, `VOTE`, derivadas ou `FSWZADD` **depois** de
+   uma barreira, onde a ordem de reconvergência poderia mudar o valor, e o que o protótipo faz neles.
+4. O fluxo resultante é aceito pelo tradutor Maxwell até o IR (CFG redutível, sem pilha de SSY/PBK pendente)? Rodar a
+   tradução dos 13 programas até onde a nuvem alcança e dizer onde para.
+5. Que teste distingue o segundo modo do primeiro e prova que um programa aceito no primeiro nunca entra no segundo.
+6. Se a ideia não fechar, dizer por quê e qual é a alternativa (cancelamento por escopo, S15.11 formas D a I).
+
+**Resposta:** seção nova S15.16, como rascunho de desenho (problema verificado, mecanismo, o que não muda, testes,
+perguntas em aberto), para uma rodada do revisor. **Pare** e reporte se o protótipo mostrar que o segundo modo muda a
+saída de algum programa já aceito.
