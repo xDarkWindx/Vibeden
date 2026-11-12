@@ -14,8 +14,16 @@ com `--check` e não commita com `PROBLEM`.
 | --- | --- |
 | **Duplicada** | o mesmo arquivo já está guardado (o `--check` acusa pelo conteúdo); outra partida do **mesmo braço** da mesma rodada (fica a que a análise cita; as outras só na linha do `history/validation-log.md`) |
 | **Irrelevante** | nenhuma seção de doc a cita como medida ou evidência (o `--check` avisa); partida de bisect; partida que só confirmou outra |
-| **Sem propósito** (usuário, 2026-11-12) | o problema que ela mostrava está resolvido **e** ela não é âncora, marco nem evidência de item aberto ou de mitigação ainda em medida; sai na limpeza seguinte, com os números já no doc da análise |
+| **Sem propósito** (usuário, 2026-11-12) | o problema que ela mostrava está resolvido **e** ela não é âncora, marco grande, uma das duas últimas do jogo, nem evidência de item aberto ou de mitigação ainda em medida; sai na limpeza seguinte, com os números já no doc da análise |
 | **Defeituosa** | log cortado ou `.gz` ilegível; sem o `.info`; partida com erro de roteiro ou de configuração que a análise descartou (dump ligado numa medida, perfil errado, cache quente num A/B de política); partida de um build com defeito de diagnóstico já corrigido, depois que outra a substitui |
+
+**O que fica mesmo com o item encerrado (usuário, 2026-11-12):**
+- **âncoras** de cada jogo (`perf-ledger.md` 2) e a partida do último saldo;
+- **marcos grandes**: a primeira partida em que um jogo abre, chega à cena ou mostra uma imagem que antes não mostrava
+  (sombras, vídeo, áudio), e a de cada avanço do `main`; a linha do `README.md` diz "marco" e de quê;
+- **pelo menos duas partidas por jogo de referência** (FE, Bananza, Pokopia, Ocarina), as mais recentes que valem como
+  comparação: nenhuma limpeza baixa um jogo disso, e enquanto um jogo tiver menos de duas, a próxima partida dele que
+  chegar é guardada mesmo sem item que a cite (o `--check` avisa qual jogo está abaixo).
 
 Partida descartada por defeito de roteiro **não se guarda**, mas a linha do `validation-log.md` diz que existiu e por
 que não serve. Na dúvida entre guardar e não guardar uma partida que um doc cita, guarde: são ~200 KiB.

@@ -13,8 +13,8 @@ works on the window of the scene.
 
 --check fails on: an unreadable .gz; two files with the same content; a log without its .info; a folder that is not in
 the table of docs/logs/README.md, or a row there without its folder; the whole directory above 20 MiB. It warns (without
-failing) about a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, and a folder
-above 1 MiB. It reads files as data and runs nothing from them.
+failing) about a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
+above 1 MiB, and a reference game with fewer than two runs kept. It reads files as data and runs nothing from them.
 """
 import argparse
 import gzip
@@ -32,6 +32,7 @@ GAMES = {
 RUN = re.compile(r'^(\d{8})-(\d{6})_([^_]+)_(.+)_([0-9a-f]{7,40})\.txt\.gz$')
 TOTAL_LIMIT = 20 * 1024 * 1024
 FOLDER_WARN = 1024 * 1024
+MIN_PER_GAME = 2  # runs kept per reference game, whatever their item's state (docs/logs/README.md)
 
 
 def sha(path):
@@ -158,6 +159,13 @@ def collect(root):
         total += size
         if size > FOLDER_WARN:
             warnings.append(f'folder above 1 MiB: {folder} ({size // 1024} KiB)')
+    per_game = {}
+    for run in runs:
+        per_game[run['game']] = per_game.get(run['game'], 0) + 1
+    for game in sorted(set(GAMES.values())):
+        if per_game.get(game, 0) < MIN_PER_GAME:
+            warnings.append(f'{game}: {per_game.get(game, 0)} run(s) kept, below the floor of {MIN_PER_GAME} '
+                            '(keep the next ones that arrive; never prune a game below it)')
     if total > TOTAL_LIMIT:
         problems.append(f'docs/logs holds {total // 1024} KiB, above the 20 MiB limit')
     return folders, runs, problems, warnings, total
