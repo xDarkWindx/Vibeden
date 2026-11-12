@@ -273,10 +273,34 @@ inline bool SameArray(const BufferTextureAddress& a, const BufferTextureAddress&
 /// uniformity proof. The pass reports them with the other counts of a program (nothing here is silent).
 struct FormCounts {
     u32 next_record{}, uniform_wrapper{}, shift_product{}, address_select{}, refused_non_uniform{};
+    /// S15.21/S15.25 (policy texture_handle_float_arm=accept, a declared mitigation): uses resolved although a Phi arm
+    /// that is not a handle could not be proven unreachable, because that arm is one of the listed producers.
+    u32 float_arms_accepted{};
     [[nodiscard]] bool Any() const {
-        return next_record || uniform_wrapper || shift_product || address_select || refused_non_uniform;
+        return next_record || uniform_wrapper || shift_product || address_select || refused_non_uniform ||
+               float_arms_accepted;
     }
 };
+
+/// The producers whose result, as the one non-handle arm of a handle Phi that the reachability proof cannot exclude,
+/// the policy texture_handle_float_arm=accept lets through (native-shader-gaps.md S15.21, S15.25): the arithmetic and
+/// the depth-compare sample seen in the Ocarina's shadow programs. A closed list: any other producer keeps refusing.
+/// `arm` is the arm with its BitCasts already removed. The type proves nothing (a float's bits can be a valid handle);
+/// accepting it is the declared relaxation.
+inline bool AcceptedUnprovenArm(IR::Value arm) {
+    arm = arm.Resolve();
+    const auto* inst = arm.TryInstRecursive();
+    if (!inst) return false;
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::FPAdd32:
+    case IR::Opcode::FPMul32:
+    case IR::Opcode::FPFma32:
+    case IR::Opcode::BindlessImageSampleDrefImplicitLod:
+        return true;
+    default:
+        return false;
+    }
+}
 
 inline bool IsTrue(IR::Value value) {
     value = value.Resolve();
@@ -434,7 +458,9 @@ inline bool BuildIndexProgram(IR::Value value, std::vector<u32>& code, u32& node
 
 class Tracker {
 public:
-    explicit Tracker(IR::Program& program_) : program{program_}, index{program_} {}
+    /// `accept_unproven_arms`: policy texture_handle_float_arm=accept (FindForUse, AcceptedUnprovenArm).
+    explicit Tracker(IR::Program& program_, bool accept_unproven_arms_ = false)
+        : program{program_}, index{program_}, accept_unproven_arms{accept_unproven_arms_} {}
 
     /// The address of a handle, with its record index ready for the consumer (the bias of S13.2 form A added).
     std::optional<BufferTextureAddress> Find(IR::Value value) {
@@ -630,6 +656,7 @@ public:
         IR::Inst* source_inst{};
         const IR::Block* root{};
         std::vector<std::pair<const IR::Block*, const IR::Block*>> invalid_edges;
+        std::vector<IR::Value> invalid_arms; // the value of each invalid edge's arm, its BitCasts removed
         std::unordered_set<const IR::Inst*> visiting;
         size_t budget = 4096;
         const auto collect = [&](auto&& self, IR::Value current,
@@ -660,13 +687,21 @@ public:
             }
             if (!edge.first || !edge.second) return false;
             invalid_edges.push_back(edge);
+            invalid_arms.push_back(current);
             return true;
         };
         if (!collect(collect, value, {}, 0) || !source || invalid_edges.empty()) return {};
         ControlFlowReachability paths{program, index, root, use};
-        for (const auto& [from, to] : invalid_edges)
-            if (!paths.ExcludesEdge(from, to)) return {};
-        return Counted(Materialize(source_inst, *source));
+        // The proof first; an arm it cannot exclude passes only under the policy and only for a listed producer.
+        bool unproven = false;
+        for (size_t i = 0; i < invalid_edges.size(); ++i) {
+            if (paths.ExcludesEdge(invalid_edges[i].first, invalid_edges[i].second)) continue;
+            if (!accept_unproven_arms || !AcceptedUnprovenArm(invalid_arms[i])) return {};
+            unproven = true;
+        }
+        const auto result = Counted(Materialize(source_inst, *source));
+        if (result && unproven) ++counts.float_arms_accepted;
+        return result;
     }
 
     using CbufReader = std::function<std::optional<u32>(u32, u32)>;
@@ -785,6 +820,7 @@ private:
     std::unordered_map<const IR::Inst*, std::optional<BufferTextureAddress>> final_cache;
     std::unordered_set<const IR::Inst*> active;
     FormCounts counts;
+    bool accept_unproven_arms{};
 };
 
 inline bool ContainsLoadedHandle(IR::Value value) {

@@ -208,6 +208,8 @@ int main(int argc, char** argv) {
                 host.max_descriptor_set_samplers = host.max_per_stage_resources = static_cast<u32>(std::stoul(limit, nullptr, 0));
         }
         host.ApplyDescriptorLimitPolicy();
+        // S15.21: FLOAT_ARM=accept judges as the policy texture_handle_float_arm=accept (unset or refuse: the refusal).
+        host.accept_float_handle_arm = std::getenv("FLOAT_ARM") && std::string{std::getenv("FLOAT_ARM")} == "accept";
         ++total;
         try {
             Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
@@ -227,7 +229,7 @@ int main(int argc, char** argv) {
                     // replicate TranslateProgram up to GlobalMemoryToStorageBufferPass
                     
                     auto program = TranslateUpToTexture(ip2, bp2, env2, cfg2, host);
-                    Optimization::BufferTexture::Tracker tracker{program};
+                    Optimization::BufferTexture::Tracker tracker{program, host.accept_float_handle_arm};
                     for (auto* block : program.blocks) for (auto& inst : block->Instructions()) {
                         switch (inst.GetOpcode()) {
                         case IR::Opcode::BindlessImageSampleImplicitLod: case IR::Opcode::BindlessImageSampleExplicitLod:
@@ -274,7 +276,7 @@ int main(int argc, char** argv) {
             Env env3{code, stage, brx_words};
             Maxwell::Flow::CFG cfg3{env3, flow3, 0x50};
             auto program = TranslateUpToTexture(ip3, bp3, env3, cfg3, host);
-            Optimization::BufferTexture::Tracker tracker{program};
+            Optimization::BufferTexture::Tracker tracker{program, host.accept_float_handle_arm};
             int uses = 0, singles = 0;
             // The identity Descriptors::Add gives a buffer-backed descriptor (texture_pass.cpp): type, depth, root (constant
             // buffer and offset), field, stride, size query and index program. A table's size and count are constant buffer
@@ -334,7 +336,8 @@ int main(int argc, char** argv) {
             }
         } catch (const std::exception& e3) { outcomes[std::string("decision-probe-error: ") + e3.what()]++; }
     }
-    std::printf("programs: %d (CBUF_WORDS %s, DEVICE_LIMIT %s)\n", total, std::getenv("CBUF_WORDS") ? std::getenv("CBUF_WORDS") : "unset",
+    std::printf("programs: %d (FLOAT_ARM %s, CBUF_WORDS %s, DEVICE_LIMIT %s)\n", total,
+                std::getenv("FLOAT_ARM") ? std::getenv("FLOAT_ARM") : "unset (refuse)", std::getenv("CBUF_WORDS") ? std::getenv("CBUF_WORDS") : "unset",
                 std::getenv("DEVICE_LIMIT") ? std::getenv("DEVICE_LIMIT") : "unset (fallback policy)");
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
     // S15.21: the programs with indirect branches, and how their .txt targets relate to the words the CFG branches by.

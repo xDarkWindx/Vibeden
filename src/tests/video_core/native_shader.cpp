@@ -8725,6 +8725,175 @@ TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[n
 }
 
 
+namespace {
+// S15.21 and S15.25 (B3): the shape of the Ocarina's shadow programs. A handle H from a table reaches the sample through a
+// Phi whose other arm, on the edge clobber -> merge, is not a handle; the second branch depends on another register (R3),
+// so the reachability proof cannot exclude that edge. `arm` builds the other arm in the clobber block.
+enum class UnprovenArm {
+    FPAdd, FPAddOne, FPMul, FPFma, DepthSample, ColorSample, LoadStorage, CbufWord, Constant, IntegerBehindCasts,
+    Undefined, OtherTable, FPNeg, FPMax,
+};
+struct UnprovenArmProgram {
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block entry{pool}, root{pool}, clobber{pool}, merge{pool}, sample{pool}, exit{pool};
+    IR::Program program;
+    IR::Inst* phi{};
+    explicit UnprovenArmProgram(UnprovenArm arm) {
+        entry.AddBranch(&root);
+        root.AddBranch(&clobber);
+        root.AddBranch(&merge);
+        clobber.AddBranch(&merge);
+        merge.AddBranch(&sample);
+        merge.AddBranch(&exit);
+        sample.AddBranch(&exit);
+        IR::IREmitter ir{root};
+        const auto load_at = [&](IR::IREmitter& at, IR::Block& block, u32 root_offset) {
+            const auto index = at.GetReg(IR::Reg::R1);
+            const auto pointer = at.GetCbuf(at.Imm32(0U), at.Imm32(root_offset));
+            const auto relative = at.IAdd(at.IMul(index, at.Imm32(160U)), at.Imm32(152U));
+            const auto offset = at.ISub(at.IAdd(pointer, relative), at.BitwiseAnd(pointer, at.Imm32(0xfffffff0U)));
+            const auto load = block.PrependNewInst(block.end(), IR::Opcode::LoadStorage64, {at.Imm32(0U), offset});
+            return IR::U32{at.CompositeExtract(IR::Value{&*load}, 0)};
+        };
+        const IR::U32 handle = load_at(ir, root, 0x510U);
+        const auto first_condition = ir.ConditionRef(ir.IEqual(ir.GetReg(IR::Reg::R2), ir.Imm32(1U)));
+        IR::IREmitter bad{clobber};
+        const auto as_handle = [&](IR::F32 value) { return bad.BitCast<IR::U32>(value); };
+        const auto x = bad.BitCast<IR::F32>(bad.GetReg(IR::Reg::R4));
+        IR::U32 invalid;
+        switch (arm) {
+        case UnprovenArm::FPAdd: invalid = as_handle(bad.FPAdd(x, bad.Imm32(0.25f))); break;
+        // Bits 0x3f800000: TIC 0, TSC 1016, a valid handle by its packing (S15-B2).
+        case UnprovenArm::FPAddOne: invalid = as_handle(bad.FPAdd(bad.Imm32(1.0f), bad.Imm32(0.0f))); break;
+        case UnprovenArm::FPMul: invalid = as_handle(bad.FPMul(x, bad.Imm32(0.5f))); break;
+        case UnprovenArm::FPFma: invalid = as_handle(bad.FPFma(x, bad.Imm32(0.5f), bad.Imm32(1.0f))); break;
+        case UnprovenArm::DepthSample: {
+            const auto sampled = clobber.PrependNewInst(clobber.end(), IR::Opcode::BindlessImageSampleDrefImplicitLod,
+                {handle, bad.CompositeConstruct(x, x), x, IR::Value{}, IR::Value{}});
+            sampled->SetFlags(IR::TextureInstInfo{});
+            invalid = as_handle(IR::F32{IR::Value{&*sampled}});
+            break;
+        }
+        case UnprovenArm::ColorSample: {
+            const auto sampled = clobber.PrependNewInst(clobber.end(), IR::Opcode::BindlessImageSampleImplicitLod,
+                {handle, bad.CompositeConstruct(x, x), IR::Value{}, IR::Value{}});
+            sampled->SetFlags(IR::TextureInstInfo{});
+            invalid = as_handle(IR::F32{bad.CompositeExtract(IR::Value{&*sampled}, 0)});
+            break;
+        }
+        case UnprovenArm::LoadStorage: {
+            const auto load = clobber.PrependNewInst(clobber.end(), IR::Opcode::LoadStorage32,
+                {bad.Imm32(0U), bad.GetReg(IR::Reg::R5)});
+            invalid = IR::U32{IR::Value{&*load}};
+            break;
+        }
+        case UnprovenArm::CbufWord: invalid = bad.GetCbuf(bad.Imm32(2U), bad.Imm32(16U)); break;
+        case UnprovenArm::Constant: invalid = bad.Imm32(0x1234U); break;
+        case UnprovenArm::IntegerBehindCasts: {
+            const auto load = clobber.PrependNewInst(clobber.end(), IR::Opcode::LoadStorage32,
+                {bad.Imm32(0U), bad.GetReg(IR::Reg::R5)});
+            invalid = bad.BitCast<IR::U32>(bad.BitCast<IR::F32>(IR::U32{IR::Value{&*load}}));
+            break;
+        }
+        case UnprovenArm::Undefined: invalid = IR::U32{IR::Value{&*clobber.PrependNewInst(clobber.end(), IR::Opcode::UndefU32, {})}}; break;
+        case UnprovenArm::OtherTable: invalid = load_at(bad, clobber, 0x520U); break;
+        case UnprovenArm::FPNeg: invalid = as_handle(bad.FPNeg(x)); break;
+        case UnprovenArm::FPMax: invalid = as_handle(bad.FPMax(x, bad.Imm32(0.5f), {})); break;
+        }
+        phi = &*merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+        phi->SetFlags(IR::Type::U32);
+        phi->AddPhiOperand(&root, handle);
+        phi->AddPhiOperand(&clobber, invalid);
+        IR::IREmitter merge_ir{merge};
+        const auto second_condition = merge_ir.ConditionRef(merge_ir.IEqual(merge_ir.GetReg(IR::Reg::R3), merge_ir.Imm32(2U)));
+        IR::IREmitter sample_ir{sample};
+        IR::TextureInstInfo flags{};
+        flags.type.Assign(Shader::TextureType::Color2D);
+        (void)sample_ir.ImageSampleExplicitLod(IR::U32{IR::Value{phi}},
+            sample_ir.CompositeConstruct(sample_ir.Imm32(0.0f), sample_ir.Imm32(1.0f)), sample_ir.Imm32(0.0f), {}, flags);
+        program.stage = Shader::Stage::Fragment;
+        program.blocks = {&entry, &root, &clobber, &merge, &sample, &exit};
+        program.post_order_blocks = {&exit, &sample, &merge, &clobber, &root, &entry};
+        program.info.storage_buffers_descriptors.push_back({0, 0x510, 1, false});
+        program.info.storage_buffers_descriptors.push_back({0, 0x520, 1, false});
+        IR::AbstractSyntaxNode first, second;
+        first.type = second.type = IR::AbstractSyntaxNode::Type::If;
+        first.data.if_node = {first_condition, &clobber, &merge};
+        second.data.if_node = {second_condition, &sample, &exit};
+        program.syntax_list = {first, second};
+    }
+    std::optional<Shader::Optimization::BufferTextureAddress> Find(bool accept, u32* accepted = nullptr) {
+        Shader::Optimization::BufferTexture::Tracker tracker{program, accept};
+        auto result = tracker.FindForUse(IR::Value{phi}, &sample);
+        if (accepted) *accepted = tracker.Forms().float_arms_accepted;
+        return result;
+    }
+};
+} // namespace
+
+TEST_CASE("Texture handle Phi with an unproven arithmetic or depth-sample arm resolves only under the policy",
+          "[native-shader][buffer-texture-forms]") {
+    // T1, T1c, T1d (S15.21, S15.25). The refusal without the policy is what shows the proof fails on this edge.
+    for (const auto arm : {UnprovenArm::FPAdd, UnprovenArm::FPAddOne, UnprovenArm::FPMul, UnprovenArm::FPFma,
+                           UnprovenArm::DepthSample}) {
+        INFO("arm=" << static_cast<int>(arm));
+        UnprovenArmProgram refused{arm};
+        u32 accepted = 99;
+        REQUIRE_FALSE(refused.Find(false, &accepted));
+        REQUIRE(accepted == 0);
+        UnprovenArmProgram resolved{arm};
+        const auto source = resolved.Find(true, &accepted);
+        REQUIRE(source);
+        // The handle of the table arm (root 0x510). For FPAddOne the arm's bits 0x3f800000 are a valid handle (TIC 0,
+        // TSC 1016) the console would sample if the edge ran; resolving to H is the chosen, declared behaviour (T1c).
+        REQUIRE(source->cbuf_offset == 0x510);
+        REQUIRE(accepted == 1);
+    }
+}
+
+TEST_CASE("Texture handle Phi keeps refusing every other unproven arm under the policy", "[native-shader][buffer-texture-forms]") {
+    // T2 (S15.21, S15.25): integers, loads, words, constants, Undefined, another table, a colour sample, and F32 outside
+    // the list.
+    for (const auto arm : {UnprovenArm::LoadStorage, UnprovenArm::CbufWord, UnprovenArm::Constant,
+                           UnprovenArm::IntegerBehindCasts, UnprovenArm::Undefined, UnprovenArm::OtherTable,
+                           UnprovenArm::ColorSample, UnprovenArm::FPNeg, UnprovenArm::FPMax}) {
+        INFO("arm=" << static_cast<int>(arm));
+        UnprovenArmProgram program{arm};
+        u32 accepted = 99;
+        REQUIRE_FALSE(program.Find(true, &accepted));
+        REQUIRE(accepted == 0);
+    }
+}
+
+TEST_CASE("Texture pass takes the unproven-arm choice from the host", "[native-shader][buffer-texture-forms]") {
+    // The policy reaches the Tracker through HostTranslateInfo; without it the pass refuses as before.
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            if (offset == 0x518) return 40960;
+            REQUIRE(offset == 0x51c);
+            return 0;
+        }
+    };
+    for (const bool accept : {false, true}) {
+        INFO("accept=" << accept);
+        RootEnvironment env;
+        UnprovenArmProgram program{UnprovenArm::FPFma};
+        Shader::HostTranslateInfo host;
+        host.ApplyDescriptorLimitPolicy();
+        host.support_buffer_texture_handles = true;
+        host.accept_float_handle_arm = accept;
+        if (accept) {
+            REQUIRE_NOTHROW(Shader::Optimization::TexturePass(env, program.program, host));
+            REQUIRE(program.program.info.texture_descriptors.size() == 1);
+        } else {
+            REQUIRE_THROWS_AS(Shader::Optimization::TexturePass(env, program.program, host), Shader::NotImplementedException);
+        }
+    }
+}
+
+
 TEST_CASE("A repeated buffer handle keeps its original index through Phi", "[native-shader]") {
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block root{pool}, left{pool}, right{pool}, merge{pool}, sample{pool}, exit{pool};

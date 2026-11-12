@@ -48,6 +48,9 @@ struct HostTranslateInfo {
     /// The host binds a typed null view (Vulkan nullDescriptor). Buffer-backed array and depth-compare sampling need it
     /// (docs/native-shader-gaps.md S13.11): a table slot whose view cannot serve the form binds that null view.
     bool support_null_descriptor{};
+    /// Policy texture_handle_float_arm=accept (native-shader-gaps.md S15.21, S15.25, a declared mitigation): a handle Phi
+    /// whose one unproven arm is a listed arithmetic or depth-compare sample result resolves to the other arms' handle.
+    bool accept_float_handle_arm{};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {

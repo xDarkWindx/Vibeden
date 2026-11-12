@@ -634,9 +634,10 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
         if (BufferTexture::ContainsLoadedHandle(inst.Arg(0))) {
             const auto* root = inst.Arg(0).TryInstRecursive();
             const auto& forms = buffer_tracker.Forms();
-            throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {})",
+            throw NotImplementedException("Unresolved buffer-backed texture expression {} after {} references ({} recovered origins; forms acted on: {} next-record, {} uniform-wrapper, {} shift-product, {} address-select; wrappers refused for lack of a uniformity proof: {}; float arms accepted without an exclusion proof: {})",
                 root ? IR::NameOf(root->GetOpcode()) : "immediate", buffer_references, buffer_tracker.ResolvedCount(),
-                forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform);
+                forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select, forms.refused_non_uniform,
+                forms.float_arms_accepted);
         }
         std::optional<ConstBufferAddr> track_addr;
         try {
@@ -860,10 +861,11 @@ void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, u32 buffer_
     }
     LOG_INFO(Shader,
              "[BufferTexture] {}: handle uses resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
-             "address-select {}; uniform wrappers refused for lack of a proof {}; {} of {} uses are one record read for "
-             "each draw (S13c), the rest tables",
+             "address-select {}; uniform wrappers refused for lack of a proof {}; float arms accepted without an exclusion "
+             "proof {} (policy texture_handle_float_arm); {} of {} uses are one record read for each draw (S13c), the rest "
+             "tables",
              outcome, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
-             forms.refused_non_uniform, single_records, buffer_references);
+             forms.refused_non_uniform, forms.float_arms_accepted, single_records, buffer_references);
 }
 } // Anonymous namespace
 
@@ -875,7 +877,8 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     TextureInstVector to_replace;
     u32 buffer_references{};
     u32 single_records{};
-    BufferTexture::Tracker buffer_tracker{program};
+    // Policy texture_handle_float_arm (native-shader-gaps.md S15.21, S15.25): the host decides; off unless it says.
+    BufferTexture::Tracker buffer_tracker{program, host_info.accept_float_handle_arm};
     for (IR::Block* const block : program.post_order_blocks) {
         env.track_cache.clear();
         for (IR::Inst& inst : block->Instructions()) {

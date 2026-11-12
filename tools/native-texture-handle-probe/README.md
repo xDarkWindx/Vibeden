@@ -39,3 +39,7 @@ Stage: header 0 is compute, else the digit (4 fragment, 3 geometry, else vertex)
 how many the lowering refuses, how many tables the tracker placed, and whether the `.txt` targets are `word / 16` (what the
 Maxwell CFG branches to) or `(word - base) / 16` (the capture's convention; on the 2026-11-10 dump all 294 tables are the latter,
 `docs/native-shader-gaps.md` S15.23).
+
+`FLOAT_ARM=accept` judges as the policy `texture_handle_float_arm=accept` (S15.21, S15.25); unset, the refusal. On the
+2026-11-10 dump, with `CBUF_WORDS=0:1320=98368 DEVICE_LIMIT=1048576`, the 11 programs refused by `Phi` pass with it and
+no other program changes (S15.26).

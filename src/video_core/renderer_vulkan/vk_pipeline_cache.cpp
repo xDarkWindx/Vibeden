@@ -40,6 +40,7 @@
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
+#include "core/policy_registry.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/back_thread_stats.h"
@@ -529,6 +530,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
         .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
         .support_null_descriptor = device.HasNullDescriptor(),
+        .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
