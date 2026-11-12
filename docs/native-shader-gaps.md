@@ -5979,3 +5979,30 @@ na nuvem com o ambiente substituto, bancos zerados):
    global sem buffer" atrás das estatísticas é o que cobriria o 5.1).
 3. **Teste:** o programa que falhava emite e passa no `spirv-val` 1.3 com `--scalar-block-layout` (acima); caso de soma,
    não alcançado, pelo motivo do item 2.
+
+### S15.51 Decisões sobre o relato S15.50 (planejador, 2026-11-12; sobre `a01faa0e`)
+
+- **Porte do `GlobalAtomicAddF32` (`c9cc7f3`): segue para o revisor.** O caminho global fica, pelo motivo do item 1 de
+  S15.50 (não há par base e tamanho a rastrear).
+- **S15-I1, suspeita sobre a forma do endereço (aberto, prioridade alta, junto da rodada).** A palavra alta do endereço é a
+  constante `0x3F800000`, que é o float 1,0. Endereço com metade alta igual a 1,0f é sinal de operando trocado (o valor
+  usado como endereço) no lowering do `RED`/`ATOM` de float, ou no frontend, antes de ser sinal de memória real. Hipótese;
+  pode ser efeito dos bancos zerados do dump. Antes do Windows: o codador confere na nuvem, nas palavras nativas do
+  programa `af644fe46c59ff88`, quais registradores o `RED`/`ATOM` lê para endereço e valor, contra o NAK (`sm70.rs`) e o
+  lowering do Eglantine. Se o operando estiver trocado, a correção é no lowering, e o porte de `c9cc7f3` pode até deixar
+  de ser necessário para este programa. No Windows: a linha de erro nova (desde `94b8728`) diz a forma da partida.
+- **S15-I2, atômico, load e store globais sem buffer candidato não fazem nada e devolvem 0, sem contador (aberto,
+  prioridade média; preexistente, `AGENTS.md` 5.1).** Contar no lado da GPU pede escrita num buffer de diagnóstico; fica sem
+  desenho até S15-I1 dizer se o caso acontece no jogo.
+- **S15-I3, `uniform_types.U32` usado sem definição em `DefineGlobalMemoryFunctions` (aberto, prioridade alta;
+  preexistente).** Em Release a asserção do Sirit some e o módulo sai com id 0: SPIR-V inválido, que pode derrubar o
+  driver. Dois programas do zip (`0e75618569a14bc4`, `e70c1edef804b617`). Mesmo que os bancos zerados ajudem a provocar, o
+  tipo usado tem de estar definido sempre que a função é emitida. Pedido localizado ao codador, com teste que aborta sem a
+  correção.
+- **S15-I4, um programa leva mais de 120 s na tradução (`a1f431d42ab2707c`) (aberto, prioridade média).** No jogo, isso
+  seria travada longa ou pipeline que nunca chega. Medir onde o tempo vai (CFG, passes, emissão) antes de qualquer
+  conserto; pode ser artefato do ambiente substituto (código lido além do fim).
+- **"Failed to track indirect branch": parado** até haver o `unique_hash` de uma partida em `94b8728` ou depois, ou o dump
+  `brx_stage` do programa.
+- **Bônus registrado:** com o `settings.cpp` real ligado no `ir_suite`, os dois casos que caíam por `Settings::values`
+  passam. A linha da tabela de `AGENTS.md` 6 sobre o `ir_suite` fica valendo; o SIGSEGV desses dois sumiu.

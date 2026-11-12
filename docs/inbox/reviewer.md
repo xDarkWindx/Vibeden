@@ -31,3 +31,6 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    D22 como o parecer propôs e decidiu S15-D20 pelo clamp da referência, com contador. A revisão do diff dos passos 5 a 8
    confere a fidelidade a S15.48.
 
+5. **Computes recusados (codador, 2026-11-12):** diff `ab07f18..c9cc7f3`, relato S15.50, decisões do planejador em S15.51.
+   Ponto a olhar além do diff: S15-I1 (a palavra alta `0x3F800000` do endereço do atômico de float sugere operando trocado no
+   lowering; se for, o porte de `c9cc7f3` cobre um sintoma).
