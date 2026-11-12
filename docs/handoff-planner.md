@@ -23,11 +23,10 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      (`ocarina-walk-design.md` 4: começar pela regra da cópia que cobre) e de **P-4** (seção 5: identificar `0x585`,
      `0x586` e `0x35e`), seguindo a seção 0 daquele doc. P-2 antes de P-4.
   4. **Desempenho do Ocarina, vista parada na saída da cabana** (`perf-ledger.md` 2, "Parado na saída da cabana";
-     partida `084755`): o quadro de 35,4 ms está fechado por thread e o limite é a cadeia de comandos, não o jogo.
-     Terceira leitura: com este trabalho por quadro o teto é ~37 FPS; o dobro pede saber se a referência desenha
-     menos nesta vista (C-R). Segunda leitura feita (R1 a R9 lá): o FPS absoluto inclui o custo das estatísticas e os pares de draw podem ser
-     instâncias. Decidir a ordem proposta (C-00 a C-4): a espera de fence antes de suspender o canal (5,6 ms por quadro) vem
-     antes do P-4, cuja premissa caiu (`ocarina-walk-design.md` 5, nota de 2026-11-12). Nada disso tem desenho.
+     partida `084755`): o limite é a cadeia de comandos; com este trabalho por quadro o teto é ~37 FPS. **Ordem decidida
+     em `ocarina-walk-design.md` 30:** C-R (a referência na mesma vista) decide o rumo e vem antes de qualquer desenho;
+     as sombras (item 1) continuam à frente; os diagnósticos D4 e D5 estão com o codador (seção 30 → relato 31 →
+     revisão do diff → rodada). C-1 a C-4 sem desenho até C-R e D4/D5.
 - Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
   S13d; P-5 com perfil novo; desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não

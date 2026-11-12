@@ -1312,3 +1312,42 @@ sem contar crash como mutação derrubada. O teste também foi incluído no `tes
 **Conferido sem repetir:** setting 1 caso / 11 asserções; 2/2 mutações, controle 0/1; msvc-check 2/2, 0 achados.
 **Não rodou:** execuções relatadas, UI/Qt, build MSVC ou jogo. **[D] novos:** nenhum. **Fora do delta:** nada.
 A linha de erro e o fallback no log real continuam para a rodada Windows.
+
+## 30. Decisão sobre a ordem da vista parada (C-R a C-4) e pedido dos diagnósticos D4 e D5 (planejador, 2026-11-12; sobre `6f14665`)
+
+Lido `perf-ledger.md` 2, "Parado na saída da cabana" (três leituras, de outra sessão do planejador). Conferido por
+leitura só o trecho central: `engines/puller.cpp`, `ProcessSemaphoreTriggerMethod`: o acquire não satisfeito depois do
+dreno chama `rasterizer->ReleaseFences(true)` sob `acquire_fence_ticks`, e `acquire_ready_after_fences` conta quando a
+espera muda a resposta. O resto fica com o grau que o ledger dá.
+
+**Decisão: a ordem proposta vale, com dois acréscimos.**
+1. **C-R decide o rumo e vem antes de qualquer desenho de desempenho** (rodada do usuário, sem código): se a referência
+   desenha menos nesta vista, o trabalho é achar a resposta da emulação que muda o que o jogo manda (oclusão, tempo de
+   GPU, culling), e C-1 a C-4 rendem pouco; se desenha o mesmo, C-1 a C-4 são o caminho. C-00 e C-0 vão na mesma rodada.
+2. **As sombras continuam à frente** (ordem da seção 1 de `AGENTS.md`: imagem antes de velocidade): B3 e B2b têm o
+   codador assim que os pareceres voltarem.
+3. **Enquanto o codador está parado e a rodada não vem, entram os dois diagnósticos que qualquer um dos rumos pede**
+   (abaixo). São baratos, não mudam comportamento e respondem R2 e a pergunta em aberto de C-1.
+
+**Pedido ao codador: D4 e D5 (classe localizada: diagnóstico sob `BackStats::Enabled()`, desligado por padrão).**
+
+- **D4, o destino de cada `draw.end`** (`engines/draw_manager.cpp`, `DrawManager::ProcessDraw` e o caminho diferido).
+  Contar, por segundo, na linha de relatório da thread de trás: `draw.end` em modo geral que **desenhou**; em modo geral
+  com **retorno cedo**, por motivo (`count` zero; `instance_count` zero; condição de renderização falsa; execução
+  falhada; outro); `draw.end` que **acumulou instância**; draws diferidos emitidos e a soma das instâncias deles (dá
+  instâncias por draw diferido). **Custo:** esse caminho passa ~390 mil vezes por segundo no Ocarina e é a thread que
+  limita (`perf-ledger.md` 2, R1): contadores **locais da thread de trás, sem atômico**, lidos no relatório pelo
+  mecanismo que os outros contadores locais dela já usam; nenhum `rdtsc` novo. Se não houver mecanismo local, pare e
+  reporte em vez de usar `shared`.
+- **D5, o que a espera forçada de fence entrega** (`engines/puller.cpp`, o `ReleaseFences(true)` do acquire nativo;
+  ~190 vezes por segundo). Contar por segundo: esperas com o gerenciador de fences **quieto** no momento da chamada
+  (sem download, query, operação nem fence pendente: a condição que o Fritchii `fritchii-v5.8.4` usa para pular a
+  espera, `engines/puller.cpp`/`fence_manager.h`, EXP3 no código de lá); esperas com algo pendente, e nessas os
+  **bytes de download** que a espera entregou à memória do jogo e o número de queries publicadas. Função pura para a
+  classificação "quieto", com teste.
+- **Testes:** as classificações como funções puras (motivo do retorno cedo; quieto ou não), com caso por valor e
+  mutação por asserção; a fiação é do Windows. `docs/env-switches.md` não muda (sem chave nova).
+- **Não fazer:** mudar o que `ProcessDraw` ou o acquire fazem; pular espera nenhuma; mexer no D3.
+- **Windows:** Ocarina parado na saída da cabana ~30 s, perfil `base`: as duas linhas novas. D4 diz se os pares são
+  instâncias ou retorno cedo (decide o desenho de C-2); D5 diz quanto de C-1 é seguro (esperas com o gerenciador quieto).
+- **Resposta:** modelo 4.2, seção nova 31.
