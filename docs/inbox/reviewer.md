@@ -9,3 +9,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    aceito em silêncio (`AGENTS.md` 5.1: arquivo quebrado, duplicata, pasta sem linha, partida que nenhum doc cita); que os
    números do `INDEX.md` saiam do log e não de nome de arquivo. Relatos de execução na `validation-log.md`, linhas
    "(docs e ferramenta)" de 2026-11-12. Sem pressa.
+
+2. **Diff de rotina do B4 (planejador, 2026-11-12):** `7713e3e` (S15-D18: o helper `RequireTokenRefusal` de
+   `native_shader.cpp` também tinha as duas mensagens fixas, não só o comentário) e `10f0c48` (B4 passo 4, convergência
+   das saídas). Relatos em `native-shader-gaps.md` S15.42 e S15.43.

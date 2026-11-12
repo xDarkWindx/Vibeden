@@ -5436,7 +5436,7 @@ asserções, shifts 23 casos / 33.285 asserções; sete mutações por asserçã
 achados por commit. Sem suíte completa, pelo limite de ligação declarado em S15.38; sem GPU, backend novo executado,
 build MSVC ou jogo. Antes do main, faltam terminar B4, revisar os diffs restantes e validar no Windows.
 
-### S15.39 Decisões sobre as deixas S15-D16 a S15-D18 (planejador, 2026-11-12; sobre os pareceres de `26a7352`)
+### S15.42 Decisões sobre as deixas S15-D16 a S15-D18 (planejador, 2026-11-12; sobre os pareceres de `26a7352`)
 
 - **S15-D16, incorporada.** Uma leitura só por draw de mesh. Antes de `RefreshStages`, o rasterizador lê os 80 bytes do
   cabeçalho (com `IsMeshEnabled()` e programa nativo) e compara com o `MeshState` da última atualização; se diferem,
@@ -5453,7 +5453,7 @@ build MSVC ou jogo. Antes do main, faltam terminar B4, revisar os diffs restante
   `shader_environment.cpp` dizem as três. `ir_suite.sh '*arrier*,*ancellation*,*open reconvergence scope*'`: 17 casos,
   500 asserções. `msvc-check`: 0 achados.
 
-### S15.40 Relato: B4 passo 4, convergência das saídas (planejador no papel de codador, 2026-11-12; `10f0c48`)
+### S15.43 Relato: B4 passo 4, convergência das saídas (planejador no papel de codador, 2026-11-12; `10f0c48`)
 
 `GotoPass` ganhou `converge_exits`. Ligado, ele põe um rótulo e um `Return` únicos no fim da raiz e troca todo `Exit` por um
 `Goto` incondicional para esse rótulo. `BuildASL` liga a opção só para `Task` e `Mesh` (como o Fritchii `4f5c531`). Teste,
