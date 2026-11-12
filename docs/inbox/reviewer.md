@@ -17,3 +17,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 3. **B4, desenho de execução dos passos 5 a 8 (planejador, 2026-11-12):** `native-shader-gaps.md` S15.44. Detalha S15.37 para o
    codador e traz seis mudanças de desempenho em relação à referência (P1 a P6), cada uma com a medida que mostra o
    efeito. Perguntas no fim da seção. Este é o que destrava o codador; os itens 1 e 2 não têm pressa.
+
+4. **R2 e R1, redesenhos de desempenho (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.9.35 (o binding de storage
+   guarda a chave e o resultado em vez de recalcular por draw; localizada) e 7.10.34 (o alarme de faixa descartada sem
+   trava e sem conferir duas vezes a mesma lista; contrato, por causa das threads). Levantamento e medida do perfil em
+   `perf-ledger.md` 9. Podem ir ao codador no mesmo lote do B4.

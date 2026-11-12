@@ -1070,6 +1070,13 @@ das estatísticas já está declarado na seção 0). O resto do caminho quente d
 (`BindHostGraphicsUniformBuffer` 2,4%, `SynchronizeAndMarkStorageBinding` 1,5%, `FillImageViews` 1,3%,
 `PushImageDescriptors` 1,4%) vem de antes de 10/11 ou do desenho do 7.9 já medido em A/B (7.9.30, 7.9.34). Fica para P-5.
 
+**Princípio dos redesenhos (usuário, 2026-11-12): passar o valor entre as camadas, não recalcular.** Quem já tem a
+resposta a entrega com o dado: o binding guarda a chave e o resultado (R2), a submissão leva o "já conferido" com as
+palavras e o cache de texturas publica um mapa de páginas (R1), e o rastreador de escrita diria se a tabela mudou (R3).
+**Desenhos:** R2 em `gpu-contract-inventory.md` 7.9.35, R1 em 7.10.34 (classe contrato por causa das threads), os dois no
+revisor. **Medida pura:** o usuário vai gravar um perfil com as estatísticas desligadas (perfil `play`) na saída da
+cabana; ele dá o custo de R1 e R2 sem a interferência delas.
+
 **Ordem sugerida:** R2 (maior, localizado no cache de trechos, com contador que confirma ou derruba a hipótese do
 tamanho), R1 (pequeno, em duas threads que estão na cadeia do quadro), R3 depois da medida. Os três são **localizados**
 (`AGENTS.md` 2): mudam como se chega a um resultado, não o resultado. Cada um tem teste de resultado igual e A/B contra a
