@@ -14,9 +14,10 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      S13.43) → ler o relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na
      seção 3 (roteiro em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
   1b. **Entrega do lote A de S15** (codador, logo depois do S13d; `native-shader-gaps.md` S15 item 1) → conferir,
-     pedir a revisão do diff; refazer a tabela de S15 com o que o `drv.cpp` mostrar. Do planejador, em paralelo: o
-     desenho curto de **B1** (`FSWZADD` `0xeb`) e o primeiro passo de **B2** (qual ramo da prova do `0x942` falha),
-     que vêm **antes** de P-2 e P-4 por serem imagem.
+     pedir a revisão do diff; refazer a tabela de S15 com o que o `drv.cpp` mostrar. **B1** (`FSWZADD` `0xeb`): desenho curto em S15.4, com
+     o revisor → quando o parecer voltar, fechar (modelo 4.5) e pôr o pedido na caixa do codador, atrás do lote A.
+     Do planejador, em seguida: o desenho curto de **B2a** e a lista das variantes da forma 1 antes de **B2b** (S15.3).
+     Vêm **antes** de P-2 e P-4 por serem imagem.
   2. **Entrega do delta de Walk-B4 e Walk-B5 e da janela configurável (padrão 4 s)** (codador, depois do S13d; `ocarina-walk-design.md` 20
      e 21) → conferir e
      pedir a revisão do delta (só os bloqueantes).
@@ -107,6 +108,7 @@ item sai daqui no mesmo commit.
 | 7.10, resolução dinâmica: porte próprio do envio pulado quando a cópia de um alias cobre a imagem nova (Eglantine `7795aac2a`) e o passo 3b (profundidade maior que a área); ~19% da trás do Ocarina andando é criar e reenviar imagem | **alta** (meta de jogabilidade: Ocarina a 22 FPS andando); contrato; é o passo **P-2** do plano, depois de P-1 e com os dados de D1 (7.10.31 corrigiu: o envio caro é o alvo `D32_FLOAT` criado num clear que não o cobre; falta saber o motivo e se há cópia que o cubra) | `perf-ledger.md` 2, "Plano do quadro andando"; `gpu-contract-inventory.md` 7.10.28, 7.10.31 |
 | Add-on "dynamic fps" do Ocarina (o Fritchii o traz ligado por padrão; acerta a velocidade do jogo com FPS variável): ver como é distribuído e se cabe aqui como dado por título | baixa, depois da imagem e do quadro | `ocarina-walk-design.md` 7 |
 | 7.11-D7: falta de memória ao criar as views do temporário do ASTC lança exceção em vez de cair na CPU | baixa: sem ocorrência; volta se aparecer numa placa de 8 GB | `gpu-contract-inventory.md` 7.11.14, 7.11.15 |
+| Tabela do `FSWZADD` do Maxwell (`spirv_emit_context.cpp`, `fswzadd_lut_*`): os códigos 0 e 3 dão `-a-b` e `-b`; o NAK (`sm50.rs`) diz `a+b` e `b` | baixa: só deduzido, nenhum programa visto usa esses códigos; volta se um jogo do Switch 1 os usar ou quando o `FSWZADD` nativo pedir outro byte | `native-shader-gaps.md` S15.4, item 5 |
 | 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |
 | 7.5-D2 / O7: no Ocarina um pacote de segmentos por draw leva até 44% da thread de trás; ~7 FPS ao andar | **alta** (meta 2); contrato; leitura do caminho antes do rascunho | `gpu-contract-inventory.md` 7.5.26; `ocarina-plan.md` O0.21 |
 | 7.9, segundo passo da prova: `BitFieldUExtract` (metades de 16 bits), `Phi`, `SelectU32`; motivo dominante dos descritores sem prova no FE e no Ocarina | média; só com custo medido nos 480 bindings/s que ficam na janela | `gpu-contract-inventory.md` 7.9.34 |

@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `em implementação`; desenho fechado em S13.43 (pareceres S13.40 e S13.42): limite do índice, elemento nulo na tabela, contagem pelos registros que cabem | S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 a B4 `aberto`, cada um com o primeiro passo dito | S15, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em desenho` (semântica resolvida pelo NAK; rascunho em S15.4, com o revisor); B2 a B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3077,3 +3077,74 @@ barreira aberta; `EXIT` com modo especial; `0x944`, `0x949`, `0x958`, `0x950`, `
   programas fazem (1.835 a 2.694 instruções; a forma 2 tem opcodes `0xb60`/`0xb66`, que parecem de textura, não
   conferido); **se são os computes recusados ~170 vezes por segundo no log** e se algum preenche as listas que as
   sombras leem (a hipótese de S15, item 3, continua sem confirmação).
+
+### S15.4 B1, `FSWZADD` `0xeb`: semântica resolvida pelo NAK e desenho curto (planejador, 2026-11-12; rascunho para revisão; sobre `31acae0`)
+
+**Segunda fonte, lida.** Mesa, `src/nouveau/compiler/nak/`, pelo espelho `chaotic-cx/mesa-mirror` no GitHub (`main` em
+2026-11-12; o GitLab do freedesktop continua recusado pelo proxy; o SHA do espelho não foi obtido):
+- `ir.rs`, `FSwzAddOp`: `Add`, `SubRight` (imprime `subr`), `SubLeft` (imprime `sub`), `MoveLeft` (imprime `mov2`).
+- `sm70_encode.rs`, `impl SM70Op for OpFSwzAdd`: opcode `0x822`; códigos `Add = 0`, `SubLeft = 1`, `SubRight = 2`,
+  `MoveLeft = 3`; a operação da **lane i fica nos bits `(3 - i) * 2`** do byte (lane 0 nos bits altos).
+- `sm50.rs`, `impl SM50Op for OpFSwzAdd` (Maxwell, `0x50f8`): os **mesmos códigos**, com a lane i nos bits `28 + 2i`
+  (lane 0 nos bits baixos).
+- `from_nir.rs`, `ddx`: `srcs = [vizinho pelo SHFL, x]`, `ops = [SubLeft, SubRight, SubLeft, SubRight]`. Na lane 0 a
+  derivada é `x1 - x0 = srcs[0] - srcs[1]`, logo **`SubLeft` é `a - b` e `SubRight` é `b - a`**. O byte nativo sai
+  `0x66` e o do Maxwell `0x99`; para `ddy`, `0x5a` e `0xa5`: os valores que o nosso lowering já usa.
+
+**O que isso decide** (grau por linha):
+1. *Verificado em duas fontes (NAK e o comentário do Eglantine):* nativo `0 = a + b`, `1 = a - b`, `2 = b - a`.
+2. *Verificado no Eglantine, coerente com o NAK:* nativo `3 = b`. O NAK chama de "move" (`mov2`), sem dizer o sinal por
+   extenso; um "move" negado não teria esse nome, e o Eglantine cita a saída do `nvdisasm` (`ZP`). **O que derrubaria:**
+   uma leitura do `nvdisasm` ou do hardware que mostre `-b`.
+3. *Verificado no NAK:* do byte nativo para o do Maxwell **os códigos não mudam; muda a ordem das lanes** (os pares de
+   2 bits são invertidos de posição). O "complemento" do nosso lowering e a "troca 1 ↔ 2" do Eglantine são coincidências
+   que dão o byte certo só em `0x66` e `0x5a`. **Retirada** a descrição "o byte do Maxwell é o complemento" (S15.2 e os
+   comentários de `lower_to_maxwell.h` e `ops_float.cpp`).
+4. *Consequência para `0xeb`* (`11 10 10 11`, palíndromo em pares: a ordem das lanes não importa): **lanes 0 e 3
+   recebem `b`; lanes 1 e 2 recebem `b - a`.** As duas fontes concordam nisso sem depender do item 3.
+5. *A tabela do nosso backend* (`0: -a-b`, `3: -b`) tem os sinais dos códigos 0 e 3 ao contrário do NAK para o próprio
+   Maxwell. Nenhum programa aceito hoje usa esses códigos pelo caminho nativo (só `0x99`/`0xa5` saem do lowering). Para
+   jogos do Switch 1 é um defeito **só deduzido**, sem ocorrência: entra em `handoff-planner.md` 6, não neste item.
+
+**Mecanismo (sem opcode novo, sem mexer na tabela nem no backend).** Com a tabela de hoje, `0xeb` sai exato em duas
+operações: um `FSwizzleAdd` com o byte **`0xd7`** (lanes 0 e 3 no código 3, `-b`; lanes 1 e 2 no código 1, `a - b`),
+seguido da **negação** do resultado: `-(-b) = b` e `-(a - b) = b - a`.
+- `lower_to_maxwell.h`, `case 0x822`: `0xeb` passa a ser aceito e emite o `0x50f8` com `0xd7` no destino e, em seguida,
+  a negação do destino sobre ele mesmo, **as duas instruções com o predicado da original**. A segunda só lê o destino,
+  então destino igual a uma das fontes não pede registrador de rascunho. A forma da negação é a que o arquivo já usa
+  (lacuna local do codador, dita na entrega).
+- `ops_float.cpp`, `Visitor::FSWZADD`: `0xeb` aceito; `F(dest, FPNeg(FSwizzleAdd(a, b, 0xd7)))`.
+- Os comentários dos dois lugares passam a dizer a regra do item 3 e a citar esta seção e os arquivos do NAK.
+- **Qualquer outro byte continua recusado pelo nome de hoje.** A regra geral (inverter os pares) só entra quando um
+  programa real pedir outro byte, porque os códigos 0 e 3 dependem do sinal da tabela.
+
+**O que não muda:** `0x66` e `0x5a` (mesmas instruções emitidas, bit a bit); o `FSWZADD` do Maxwell, a tabela e
+`EmitFSwizzleAdd`; os folds de `constant_propagation_pass.cpp` (só casam `0x99` e `0xa5`; o `0xd7` passa por eles sem
+casar, e a negação fica entre ele e um consumidor de gradiente). `NATIVE_TRANSLATOR_SALT` **não sobe**: só programas
+antes recusados mudam, e recusa não vai para o cache (`vk_pipeline_cache.cpp`, falha de `CreateGraphicsPipeline` não é
+serializada, lido em 7.10.31).
+
+**Limites declarados.**
+- *Zero com sinal:* onde `a == b`, o hardware dá `+0` e a forma negada dá `-0`. Só difere para quem lê o bit de sinal.
+- *`a` não finito nas lanes 0 e 3:* a tabela calcula `0 * a + (-1) * b`; com `a` infinito ou NaN sai NaN, e o hardware
+  daria `b`. É propriedade da tabela herdada, não da negação. **Hipótese:** não ocorre nos 27 programas (não se sabe o
+  que `a` carrega). O que derrubaria: imagem com artefato de NaN num passe que use esses programas; o destino então é
+  uma operação nativa própria com seleção por lane no backend (S15.2, item 3).
+- *Custo:* uma multiplicação por `-1` a mais por uso, em programas que hoje não rodam. Sem A/B próprio; entra na próxima
+  medida do Ocarina.
+
+**Testes (5.3; valor esperado escrito a partir dos itens 1, 2 e 4, não copiado do lowering).**
+- **T1, valor por lane** (ampliar o caso "Native quad butterfly and swizzled add retain horizontal and vertical
+  differences" de `native_shader.cpp`, ou um irmão dele, pela `ir_suite.sh`): `a` e `b` distintos entre si e por lane,
+  byte `0xeb`, 32 lanes: lanes com `id & 3` em `{0, 3}` dão exatamente `b`; em `{1, 2}`, `b - a`. Tem de falhar com o
+  byte `0xd7` sem a negação, com `0x14` (o complemento) e com a negação sem trocar o byte.
+- **T2, lowering puro** (`[red-type]`, `native-shader-harness`): `0xeb` emite as duas instruções, com o predicado nas
+  duas (caso com predicado diferente de "sempre") e com destino igual à fonte `a`; `0x66` e `0x5a` emitem exatamente o
+  de hoje; um byte fora dos três (por exemplo `0x00`) continua recusado com a mesma mensagem.
+- **T3, dump:** `drv.cpp` sobre `dump_jogos_11-11.zip`: os 27 programas do grupo `FSWZADD` deixam de parar em "native
+  swizzled add mode"; a entrega diz em que cada um para depois, se parar (contagem por motivo).
+- `tools/msvc-check` sobre a entrega. Windows: Ocarina, cena 3D; a linha de recusas do log perde o grupo; imagem
+  comparada com a de hoje (não se sabe ainda que passe esses programas desenham: a entrega do T3 e a rodada dizem).
+
+**Classe:** localizada (geração de código de uma família hoje recusada, sem contrato, thread nem dono). Passa por uma
+rodada de revisão por ser tradutor de shader (seção 2, "desenho antes do codador").
