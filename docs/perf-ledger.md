@@ -1048,3 +1048,29 @@ valem nos dois desfechos de C-R; **a ordem não muda**: C-R e as rodadas sem có
 O D4 mostrar que os pares são instâncias acumuladas e não retornos cedo (muda a forma do corte, não o tamanho); C-00 com a
 vista sem estatísticas bem acima de 28 FPS (muda os números absolutos); um perfil novo, sem a captura no trecho lento, com
 outra repartição; uma linha `Split handoffs` com `slept` acima de zero na ociosidade (muda 8.3).
+
+## 9. Código desde 2026-11-10 revisto pelo desempenho (planejador, 2026-11-12; pedido do usuário; sobre `b3acd9f`)
+
+**Método.** Os 117 commits de código com data de autoria desde 10/11, separados pelo que roda por draw, por leitura de
+comando ou por escrita de registrador, e cruzados com o perfil de CPU da partida `084755` (Ocarina parado na saída da
+cabana, build `23e3908`, `docs/logs/2026-11-12-saida-cabana-23e3908/`). Os percentuais são do tempo de **uma** thread no
+perfil. Esse perfil tem interferência de ~20% no FPS (seção 2, "Parado na saída da cabana"), então os ms por quadro abaixo
+são estimativa: percentual da thread × tempo de CPU dela no perfil ÷ quadros. Grau: leitura do código nesta sessão,
+mais o perfil (uma partida).
+
+| # | O quê (commit) | Onde pesa | Medido no perfil | O que muda |
+| --- | --- | --- | --- | --- |
+| **R1** | Alarme de faixa descartada em leitura de comando (`42b19bec`, `fecf89ae`; 7.10.18) | thread `GPU` (frente) em cada lista de comandos; thread do jogo em cada `SubmitGPFIFO`; trás em cada draw indireto | `ObserveGpuRead`: 0,83% da `GPU` e 0,69% de uma `CPUCore`, ~0,2 ms por quadro em cada | `std::atomic<std::shared_ptr>` **não é lock-free no MSVC**: cada leitura trava, copia o ponteiro (incremento atômico) e destrava, ao contrário do comentário ("uma carga atômica e um desvio"). E o conjunto de faixas só encolhe quando a memória é desmapeada, então no Ocarina ele fica não vazio o tempo todo, e toda leitura traduz página a página com busca binária. Proposta: um bit de páginas com bytes descartados (um bit por página do dispositivo, escrito sob o lock do cache), consultado sem trava. Só a página marcada faz a busca exata. A emissão do alarme e o contador ficam iguais (obrigação de 4.1 da mitigação `contained_images`) |
+| **R2** | Alcance contíguo do binding nativo de storage (`8b57186a`, `31c1a792`; 7.9) | thread de trás, cada binding nativo de cada draw | `NativeStorageBinding` 4,28% da `GPUBack`; `DeviceContiguousSize` 2,0%, sendo 1,18% de tempo próprio; `GetMemoryLayoutSize` 0,64%; ~1 ms por quadro | O cache `contiguous_runs` tem **32** entradas com substituição circular e busca linear sob mutex. O Ocarina liga até 37 storage buffers num draw (o culling de folhagem, `shader_info.h`), então o cache provavelmente se descarta sozinho a cada draw (hipótese: o perfil mostra o percurso de páginas a cada chamada, não a taxa de acerto). Proposta: memória do resultado no próprio binding (endereço, pedido e `mapping_generation`), consultada antes de `GetMemoryLayoutSize` e de `DeviceContiguousSize`, com o cache de 32 como segundo nível; mais o contador de acertos e faltas na linha `Native storage bindings` |
+| **R3** | Tabela de texturas em buffer por draw (`2e5549cc`, `8574c452`; S13c, S13.43) | thread de trás, cada draw com tabela em buffer de mais de um elemento | **não aparece** neste perfil: nesse build a cabana não traduzia as formas com tabela (S13d veio depois) | A cada draw: `GetSubmappedRange`, `DownloadMemory` em cada faixa, cópia de toda a extensão da tabela para `buffer_texture_bytes` e comparação byte a byte com a do draw anterior, só para saber se a decodificação pode ser reaproveitada. Proposta: reaproveitar pela geração de escrita da faixa (o rastreador de memória sabe se a CPU ou a GPU escreveram ali desde a última decodificação), sem ler nem comparar. **Primeiro a medida:** na rodada com as sombras (B2b, B3), os contadores `decoded`/`reused` que já existem e os bytes copiados por segundo |
+
+**O que foi olhado e não é candidato:** D2 (`4900a706`: a busca extra no mapa de pipelines está no caminho lento, só
+quando um pipeline novo é construído); D3 e D4 (`efd0c3a0`, `3c7a9d3b`: tudo atrás de `BackStats::Enabled()`, e o custo
+das estatísticas já está declarado na seção 0). O resto do caminho quente da trás no mesmo perfil
+(`BindHostGraphicsUniformBuffer` 2,4%, `SynchronizeAndMarkStorageBinding` 1,5%, `FillImageViews` 1,3%,
+`PushImageDescriptors` 1,4%) vem de antes de 10/11 ou do desenho do 7.9 já medido em A/B (7.9.30, 7.9.34). Fica para P-5.
+
+**Ordem sugerida:** R2 (maior, localizado no cache de trechos, com contador que confirma ou derruba a hipótese do
+tamanho), R1 (pequeno, em duas threads que estão na cadeia do quadro), R3 depois da medida. Os três são **localizados**
+(`AGENTS.md` 2): mudam como se chega a um resultado, não o resultado. Cada um tem teste de resultado igual e A/B contra a
+âncora na mesma rodada.
