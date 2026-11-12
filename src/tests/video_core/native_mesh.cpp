@@ -277,6 +277,14 @@ TEST_CASE("Constant stage buffer addresses index directly and clamp past their r
         const auto insts{Parse(task.Emit())};
         return std::pair{CountUMin(insts), task.program.mesh.emit_stats.constant_clamps};
     };
+    // The clamped constant is the last word (31), which no other part of this task module uses.
+    const auto task_constants = [](u32 byte) {
+        MeshProgram task{Shader::Stage::Task};
+        task.ir.IsbeWriteAttribute(task.ir.Imm32(byte), task.ir.Imm32(7));
+        return Parse(task.Emit());
+    };
+    REQUIRE_FALSE(HasConstant(task_constants(0), 31));
+    REQUIRE(HasConstant(task_constants(128), 31));
     REQUIRE(task_write([](MeshProgram& p) { return p.ir.Imm32(0); }) == std::pair<size_t, u32>{0, 0});
     REQUIRE(task_write([](MeshProgram& p) { return p.ir.Imm32(124); }) == std::pair<size_t, u32>{0, 0});
     REQUIRE(task_write([](MeshProgram& p) { return p.ir.Imm32(128); }) == std::pair<size_t, u32>{0, 1});
