@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: `entregue` (`a227302..b1c7b83`, relato S15.49); falta a revisão do diff e o Windows.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47, S15.48, S15.49 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: `bloqueado` por S15-B6 (limites combinados e de saída fora de `CheckPipeline`), parecer S15.52; S15-D23 pede decisão antes da rodada. Computes (`ab07f18..c9cc7f3`): `bloqueado` por S15-B7 (o caso novo traduz os dumps fora de fase; S15-I1 e S15-I4 retirados; o programa recusado no jogo não está identificado), parecer S15.54. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.54 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6006,3 +6006,162 @@ na nuvem com o ambiente substituto, bancos zerados):
   `brx_stage` do programa.
 - **Bônus registrado:** com o `settings.cpp` real ligado no `ir_suite`, os dois casos que caíam por `Settings::values`
   passam. A linha da tabela de `AGENTS.md` 6 sobre o `ir_suite` fica valendo; o SIGSEGV desses dois sumiu.
+
+### S15.52 Parecer do diff B4 passos 5 a 8 sobre `7c84528` (revisor, 2026-11-12)
+
+**Veredito:** bloqueado. [B] abertos: S15-B6. Peça: `a227302..b1c7b83` e `a3a52aa`, contra o fechamento S15.48. Volta
+só o delta de S15-B6. O porte foi conferido contra o Fritchii `fritchii-v5.8.4` (`4f5c531`), clonado nesta revisão:
+`emit_spirv_mesh.cpp`, `DefineMesh`, `AddMeshLines`, o bloco de task/mesh de `TranslateProgram`, `MeshStateHash`, a
+escolha do estágio em `GraphicsEnvironment` e o draw. No caminho nativo, epílogos, layout das regiões (grupos de 32,
+`mesh_primitive_base`, mapa com 4 bytes de cabeçalho), marcadores e `PatchMeshInstructions` são os da referência
+(verificado por leitura lado a lado). As dez lacunas do relato S15.49 conferem com o código.
+
+**Fidelidade a S15.48 (verificado por leitura):** S15-B5 (`PrimitiveId` conservado quando o fragmento lê; camada e
+viewport sempre; o resto recusado em `AddMeshLines`); S15-D19 (a poda só invalida `MeshLineTarget::variable`; `FirstWord`
+e `CopyLines` usam o número original de linhas; a dependência vem de `RuntimeInfo::mesh_consumer_loads`); S15-D20
+(`RegionIndex` prende e conta; o endereço 3 de `EmitIsbeWriteMapU32` fica fora da regra); S15-D21 (texto "ignored, not
+demonstrated"); a lista do draw (`FlushWork`, `FlushCaching`, pipeline nulo antes de `IsMeshPipeline`, `Configure` sem
+pular recurso, `FlushStorageWrites`, `TickWork`, grupos por valor no lambda; `UpdateGraphicsBuffers` pula só índice,
+vértice e transform feedback). Todo `switch` sem `default` sobre o estágio tem `Task` e `Mesh` (varredura abaixo).
+
+- **[B] S15-B6: os limites combinados e o de saída não são conferidos, contra S15-D22 de S15.48** ("a conta de memória
+  compartilhada inclui o payload e os limites combinados"). Evidência (verificado): `mesh_draw.h`, `Limits` e
+  `CheckPipeline` têm só `maxTaskPayloadSize`, `maxTaskSharedMemorySize` e `maxMeshSharedMemorySize`;
+  `vulkan_device.cpp` não lê `maxTaskPayloadAndSharedMemorySize`, `maxMeshPayloadAndSharedMemorySize`,
+  `maxMeshOutputMemorySize` nem `maxMeshPayloadAndOutputMemorySize`; o payload de um programa de mesh não entra em
+  conta nenhuma. Um pipeline acima de um desses limites vai ao driver como uso inválido, em vez de ser recusado com
+  motivo (S15-D15). O layout canônico de P1 e o mapa de 4 bytes por byte de P4 fazem a memória de grupo crescer com o
+  número de linhas, então o limite combinado é o primeiro a ser alcançado (hipótese sobre os programas reais; nenhum
+  foi emitido). Fecha quando: `Limits` e `CheckPipeline` conferem os dois limites combinados de payload e memória de
+  grupo e o de memória de saída (saídas declaradas depois da poda, pela regra de tamanho da extensão), cada um com
+  motivo próprio, caso de teste no limite e um acima, e mutação; a linha `[Mesh] ... program` mostra os valores contra
+  eles.
+- **[D] S15-D23 (risco para a rodada única): recusas onde a referência conserva a linha e descarta a saída.**
+  `AddMeshLines` recusa `PrimitiveId`, camada e viewport por vértice e tamanho de ponto e posição por primitiva. Na
+  referência essas linhas ficam no layout e a saída é descartada, com o comentário "per-primitive values in vertex
+  lines have no vertex output" (`spirv_emit_context.cpp`, `DefineMesh`), que sugere caso visto em jogo (hipótese). O
+  dump não traz SPH, então ninguém sabe se os programas do Ocarina têm esses bits. Se tiverem, a porta e as heras
+  continuam ausentes na rodada, com a recusa no log. A recusa veio da minha redação de S15-B5 e do fechamento; o que
+  S15-B5 proibia era apagar **em silêncio**. Alternativa (`AGENTS.md` 4.1): para essas duas formas, conservar a linha,
+  não declarar saída, escrever uma linha de aviso por programa com os bits e contar no `[Mesh] ... program`. A recusa
+  continua para o que a referência também recusa (system values C) e para os bytes que ela nem lê (system values A,
+  cores, texturas de função fixa), onde o layout seria desconhecido.
+- **[D] S15-D24: nenhum programa real de mesh passou pela tradução e pela emissão.** O relato diz isso; desde `ab07f18`
+  o `ir_suite` roda `TranslateProgram` com o `Settings` real e o backend. Alternativa barata antes do Windows: passar os
+  `_rejected_at_` de estágio 3 do zip pelo lowering, por `TranslateProgram` como `Mesh` e por `EmitSPIRV`, com SPH e
+  registradores sintéticos. Não prova layout, mas mostra recusa de instrução, o "Shared memory access" de `SetMeshInfo`
+  e o marcador achado uma vez em código real.
+- **[D] S15-D25: otimização da referência que não veio.** Lá a chave do pipeline de task e mesh ignora os atributos de
+  vértice (`shader_cache.cpp`, `VertexAttributeMaskOf`: "Ocarina of Time: 191 keys for 31 sets of shaders, split only
+  by the attribute registers", relato deles). Aqui a chave leva o estado de atributos, então o mesmo conjunto de
+  programas compila várias vezes (custo de compilação e de draws pulados enquanto compila, não de quadro). Alternativa:
+  ler `[Mesh] pipelines` contra o número de programas na rodada e portar a máscara se a razão for parecida.
+- **[D] S15-D26: aproximações que só deixam rastro com as estatísticas ligadas.** O clamp constante (S15-D20), o draw
+  instanciado lançado uma vez e o `first != 0` ignorado só aparecem atrás de `BackStats::Enabled()`. No perfil `play`
+  nada os registra (`AGENTS.md` 4.1 pede a linha de log do relaxamento). Alternativa: uma linha de aviso na primeira
+  ocorrência de cada um, fora das estatísticas; a do clamp é por programa, na criação do pipeline, e não custa por draw.
+- **[D] S15-D27: cabeçalho de primitiva não mapeado escreve dois `LOG_ERROR` por draw, sem limite.**
+  `ShaderCache::ReadMeshState` é chamado na releitura e de novo no refresh. Alternativa: limitar como os outros avisos
+  do caminho nativo (os primeiros 8 e depois por potência de dois).
+- **[D] S15-D28: estados dinâmicos depois de um pipeline de mesh (hipótese; portabilidade).** O pipeline de mesh não
+  tem topologia, restart, pontos de controle nem entrada de vértices como dinâmicos (regra do Vulkan). Pelo texto da
+  especificação, o que foi posto antes fica indefinido depois de ligar um pipeline sem o estado dinâmico, e o
+  rastreador só repõe o que um registrador sujou. Na NVIDIA o estado persiste. Alternativa: sujar esses quatro estados
+  quando o pipeline ligado deixa de ser de mesh.
+- **[D] S15-D29: a contagem que a task entrega a `OpEmitMeshTasksEXT` não tem teto.** Vem da palavra 1 do payload em
+  execução; acima de `maxMeshWorkGroupCount` ou de `maxMeshWorkGroupTotalCount` é comportamento indefinido no driver.
+  A referência também não limita. Alternativa: `OpUMin` com o limite do dispositivo, declarado como o clamp de
+  primitivas.
+- **[D] S15-D30: duas suposições herdadas da referência, só para o relato dizer.** O módulo de mesh declara o payload
+  de task mesmo sem task no pipeline; e um mesh na posição do vértice (sem task) usa a base NVN `0x310` da posição de
+  tesselação. Iguais à referência (verificado); nenhuma demonstrada.
+
+**Fora do diff:** nada crítico. **Rodou:** leitura do diff inteiro e da referência; varredura de todo `switch` sobre
+`Shader::Stage` em `src` (25 no total; os 7 sem `default` têm `Task` e `Mesh`). Não repeti os harnesses: contagens do
+relato S15.49 conferidas com a linha do `validation-log.md` (`ir_suite` 4 casos / 50 asserções; `native-mesh-harness`
+7 casos / 2.088 asserções; `mesh-state-harness` 7 casos / 68 asserções; mutações 7, 3 e 10). **Não rodou:** nenhum
+programa real, GPU, driver, MSVC nem jogo. Próximos ids: S15-B7 e S15-D31.
+
+### S15.53 Parecer do lote mecânico `0edacc7` e `94b8728` sobre `7c84528` (revisor, 2026-11-12)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- **`0edacc7`** (os seis `switch` com `Task` e `Mesh`): o comportamento antigo se mantém (verificado no diff): os
+  quatro seguidos de `throw InvalidArgument` caem nele, e os construtores de contexto GLSL e GLASM lançam
+  `NotImplementedException` no lugar de seguir com nome de estágio vazio (a entrada desses backends já recusa antes).
+  Varredura de `src` em `7c84528`: 25 `switch` com `case` de `Stage`, 7 sem `default`, e os 7 têm `Task` e `Mesh`
+  (verificado; os mapeamentos de `StageName`, `AddNVNStorageBuffers` e `CollectShaderInfoPass` mudaram depois, no
+  passo 5 do B4, e entram no parecer S15.52).
+- **`94b8728`** (texto de erro): os 76 `throw NotImplementedException("SPIR-V Instruction")` viraram
+  `("SPIR-V Instruction {}", __func__)`, um a um, sem outro efeito (verificado: 76 linhas tiradas, 76 postas, nenhuma
+  sem `__func__`); o construtor formata com `fmt::runtime` e acrescenta " is not implemented"; nada no código compara
+  o texto antigo. O erro do pipeline de compute passa a levar `key.unique_hash` e `key.Hash()`, os nomes do dump.
+- **[D] S15-D31:** a regra que `0edacc7` descobriu (o `msvc-check` só olha linhas mudadas, então um enumerador novo
+  não acusa `switch` de outro arquivo) não está em `tools/msvc-check/README.md`. Alternativa: uma linha lá, com o
+  `--all-lines` nos consumidores do tipo mudado, como S15.48 já pediu ao codador.
+
+**Rodou:** leitura dos dois diffs; a varredura dos `switch` (script descartável, não commitado). Não repeti o
+`msvc-check` do relato (8 arquivos, 0 achados, `validation-log.md`). **Não rodou:** MSVC; o texto novo num log real.
+
+### S15.54 Parecer do diff dos computes recusados sobre `7c84528` (revisor, 2026-11-12)
+
+**Veredito:** bloqueado. [B] abertos: S15-B7. Peça: `ab07f18..c9cc7f3`, relato S15.50, decisões S15.51. O ponto pedido
+(S15-I1) levou ao bloqueante: a causa não está no lowering, está no teste novo.
+
+- **[B] S15-B7: o caso estendido de `7bf28ea` traduz os dumps de compute fora de fase, e tudo o que S15.50 concluiu
+  dele é artefato.** Evidência (verificado):
+  1. `shader_environment.cpp`: num título nativo, `ComputeEnvironment` põe `initial_offset` e `start_address` em
+     `sizeof(sph)` (`0x50`), e `DumpImpl` grava o código a partir de `initial_offset`. A primeira palavra do `.ash` é a
+     do endereço `0x50`.
+  2. `frontend/maxwell/location.h`: palavra de escalonamento é todo endereço múltiplo de `0x20`, em valor absoluto.
+  3. O caso carrega o arquivo no endereço 0 e começa o CFG em 0. Resultado: uma instrução real em cada quatro é
+     pulada como escalonamento, e as palavras de escalonamento (zeros nos índices 2, 6, 10 do arquivo) são decodificadas
+     como instruções.
+  4. No `af644fe46c59ff88`, as palavras dizem: `LD_C` de 64 bits em `0xd00` do arquivo (`cbuf0[0x30]` para o par
+     R220:R221), `MOV` R250 e R251 em `0xe78` e `0xe80`, `RED` de float em `0xe88` com endereço R250:R251 e valor R0.
+     O `LD_C` e o segundo `MOV` caem em índice múltiplo de 4 e somem na fase errada. R251 fica com o `MOV32I
+     0x3f800000` de `0xe38`: **é daí a "palavra alta 1,0f" de S15-I1.**
+  5. Sonda desta revisão (worktree descartável, nada commitado): dez palavras zero na frente e CFG em `0x50`. O IR do
+     `af644fe46c59ff88` passa de 257 blocos e 1.734 linhas para 31 blocos e 1.027 linhas, com `GetCbufU32x2 #0` e
+     **`StorageAtomicAddF32`**; não há `GlobalAtomicAddF32` nenhum.
+  6. Os 118 `*_cs.ash`, um por processo, com emissão:
+
+     | Braço | Passam | Falham no CFG | Abortam no Sirit | Estouram o tempo |
+     | --- | --- | --- | --- | --- |
+     | `7c84528`, fase do commit (repete S15.50) | 59 | 56 | 2 | 1 |
+     | `7c84528`, fase certa | 114 | 0 | 4 | 0 |
+     | `7bf28ea` (antes do porte), fase certa | 114 | 0 | 4 | 0 |
+
+  Consequências, para o planejador marcar em S15.51: (a) **S15-I1 cai** (`retirado`): não há operando trocado no lowering; (b) **S15-I4 cai** (`retirado`): o programa
+  `a1f431d42ab2707c` passa em menos de 2 s; (c) os 56 "sem tabelas de BRX" não existem; (d) o "teste que falha sem o
+  porte" falha por um programa que o jogo não tem: na fase certa o `af644fe46c59ff88` emite **antes e depois** de
+  `c9cc7f3` (`AGENTS.md` 5.3); (e) o programa que o Ocarina recusa com "SPIR-V Instruction is not implemented" **não
+  está identificado**: nenhum dos 118 chega a um emissor não implementado com os bancos zerados.
+  Fecha quando: o caso carrega o dump no endereço em que ele foi gravado e falha se a fase estiver errada (por
+  exemplo, exige zero em toda posição de escalonamento do arquivo lido); o relato S15.50 é refeito sobre a rodada
+  nova; e o porte `c9cc7f3` ganha evidência própria ou é dito como o que é: emissor de uma instrução que o frontend
+  pode gerar, sem ocorrência demonstrada.
+- **O porte `c9cc7f3` em si (verificado por leitura):** a variante `AddF32` de `DefineGlobalMemoryFunctions` repete o
+  laço de compare-exchange do incremento inteiro, soma em float sobre os bits e devolve o valor antigo, como os
+  atômicos inteiros. Não vi defeito nela. Fica presa só por S15-B7 (correção sem ocorrência verificada, `AGENTS.md` 1).
+- **S15-I3 continua, com outra lista (verificado na fase certa, nos dois commits):** abortam
+  `2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a` e `bbb043c34e2d2e47`, todos do Ocarina; os dois de S15.51
+  (`0e75618569a14bc4`, `e70c1edef804b617`) passam. A pilha de um deles: `OpAccessChain` com tipo de id 0 dentro de
+  `base_address` de `DefineGlobalMemoryFunctions`, ou seja `uniform_types.U32x2` (o `U32` da linha do tamanho é o
+  vizinho). Em Release a asserção some e o módulo sai com id 0. Se depende dos bancos zerados, é hipótese.
+- **[D] S15-D32: o pedido 1 de `inbox/coder.md` perdeu o objeto.** Ele manda conferir os registradores do `RED` contra
+  o NAK por causa do `0x3F800000`. Alternativa: trocar pelo conserto do caso (S15-B7) e pela lista nova de S15-I3.
+- **[D] S15-D33: o dump não basta para reproduzir o que depende do ambiente.** Faltam os valores de cbuf que a
+  tradução leu, o endereço inicial, o workgroup e a memória compartilhada (S15.50 já lista). O ambiente guarda os
+  valores lidos em `cbuf_values` para o cache em disco. Alternativa: `Dump` grava ao lado do `.ash` um arquivo pequeno
+  com `start_address`, `initial_offset`, workgroup, memória compartilhada e `cbuf_values`; o caso passa a ler isso em
+  vez de supor. Sem isso, o segundo compute ("Failed to track indirect branch") e o do emissor não implementado só se
+  identificam pelo log de uma partida em `94b8728` ou depois, que já nomeia a função e o `unique_hash`.
+- **Fora do diff:** o caso antigo de `native-graphics-shader-<N>.bin` não foi tocado pela fase (lê outro formato).
+
+**Rodou:** decodificação das palavras do `af644fe46c59ff88` (script descartável); `ir_suite.sh` num worktree com a
+sonda de fase, IR antes e depois; os 118 `*_cs.ash` com `EDEN_NATIVE_SPIRV_CHECK`, um por processo, nos três braços da
+tabela (backend do `native-mesh-harness`, Sirit v1.0.5); `spirv-val --target-env vulkan1.3 --scalar-block-layout` nos
+114 módulos da fase certa em `7c84528`: 114 válidos; `gdb` num dos quatro abortos. Parte mecânica por subagente (Sonnet,
+esforço médio); conferi os IRs, as três somas e o `spirv-val` nos arquivos. **Não rodou:** GPU, MSVC, jogo. A repetição do braço do commit foi de propósito: era a suspeita (o relato não batia com as
+palavras do programa). Próximos ids: S15-B8 e S15-D34.
