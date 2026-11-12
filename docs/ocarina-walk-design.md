@@ -9,7 +9,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
 | D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 e Walk-B5 (parecer 18): bordas do relatório; delta pedido na seção 20. Os números já usados em 7.10.33 não dependem delas | codador | 12, 14, 18, 20 |
+| D2 | diagnóstico que decide P-3 | `entregue`; delta de Walk-B4 e Walk-B5 com Walk-D8 em `b74334e` (relato 22); espera o parecer do delta | revisor | 12, 14, 18, 20, 22 |
+| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `entregue`; `dcf8ee1` (relato 23); espera a revisão do diff | revisor | 21, 23 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -1019,3 +1020,103 @@ refletia bem o que ele via ao comparar partidas curtas, e ele quer poder mudá-l
 - **Ordem:** commit próprio, **depois** do delta de Walk-B4 e Walk-B5 (mexe nos mesmos arquivos).
 - **Pare se:** a opção precisar ser lida em outra thread que não a do `Begin`, ou o `policy-harness`/os testes de
   configuração exigirem mudança de formato.
+
+## 22. Relato: delta de Walk-B4 e Walk-B5, com Walk-D8 (codador, 2026-11-12; `953d04d..b74334e`)
+
+Um commit, `b74334e`, pela seção 20; o ponto de fechamento do período e o que D2 soma não mudaram, e nada se rateia.
+
+- **B5, limites do período (`frame_stats.h`).** `WorkPeriod` troca os carimbos absolutos por `start_t_us` e `end_t_us` em
+  **microssegundos desde o primeiro present da sessão**, que é a base do `t_ms` do CSV e das janelas (`Session::Add`:
+  `origin_`), e ganha `timed`: falso enquanto a sessão não teve present, e aí não há início, fim nem duração. O fim de
+  uma leitura nunca fica antes do início (`max(now, início)`).
+- **B5, trabalho antes do primeiro present.** `Session::NoteWork` antes do primeiro present soma num acumulador próprio
+  (`before_first_`), fora do intervalo aberto e dos totais; a primeira leitura depois dele o publica em
+  `before_first_present` (só quando não é zero) e o zera. Numa sessão sem present, todo o trabalho sai ali. A conservação
+  continua: totais mais `before_first_present` de todas as leituras somam o que entrou (W1).
+- **B5, a linha (`FormatWorkLine`, agora em `frame_stats.h`).** Período completo: `periodo de t=A ms a t=B ms, C s (t: desde
+  o primeiro present da sessao, a base do t_ms do CSV e das janelas)`. Cauda: `janela #N parcial: de t=A ms (o ultimo
+  present) ao fim da sessao em t=B ms, C s` e o fecho `Cauda da sessao: do ultimo present ao fim, sem present que a feche`,
+  sem "de um present a outro". Sem present: `nenhum present na sessao: inicio, fim e duracao do periodo indisponiveis`.
+  O trabalho anterior sai como `antes do primeiro present (em nenhum intervalo e fora do periodo): …`.
+- **Walk-D8 (incorporada).** A linha termina com o alcance dos tempos: decorridos na thread de trás, em
+  `BuildNewGraphicsPipeline` (preparo e espera incluídos) e no envio de `RefreshContents`; tradução que fica no worker conta
+  como enfileirada e sua duração não entra; `QueueAsyncDecode` e `QueueAsyncUnswizzle` não são cronometrados. **Regra de uso
+  (a de 12 e do relato 14, com a ressalva):** `60 × ms_recusados / s_observados` com os totais das linhas `trabalho D2`
+  cujas janelas estão inteiras no trecho jogado, lido como tempo da thread de trás nessas tentativas, não como CPU de todas
+  as threads nem de todos os envios. O texto da seção 12 não foi editado (é o desenho fechado do planejador).
+- **B4 (`FormatOutsideSessionLine`, em `frame_stats.h`).** O aviso do destrutor do `Recorder` passa a ser essa função e
+  imprime, além dos campos antigos, `trabalho_d2_antes_do_inicio` e `trabalho_d2_tardio`.
+- **Lacuna local:** as duas linhas saíram de `frame_stats_session.cpp` (que não compila na nuvem) para funções puras no
+  header, com `FormatTally`, para que os testes vejam o texto que o log recebe; `frame_stats_session.cpp` só as chama.
+
+**Testes (`src/tests/video_core/frame_stats.cpp`):** W1, W5, W6 e W12 passam ao contrato novo (W12: o trabalho anterior sai
+em `before_first_present` e só na primeira leitura). Novos: W13 (limites na base do CSV com o primeiro present a 1 s do
+relógio, o trabalho anterior à parte, o texto da janela completa e da cauda, inclusive o alcance de D8), W14 (sessão sem
+present com relógio em 9e12 µs: `timed` falso, linha "indisponiveis", nenhum número de uptime) e W15 (aviso com só trabalho
+antes de `Begin`, inclusive recusa, e com só trabalho depois de `End`, com os valores reais).
+
+**Verificação:** `frame-stats-harness`, três builds (`-O2`, TSan, ASan+UBSan): 66 casos / 5.289 asserções cada.
+`work-mutants.sh`: 32 de 32 por asserção, controle 0 de 15; das novas, as que a seção 20 nomeia (devolver o trabalho
+anterior ao total da primeira janela; duração contra zero; omitir início; omitir fim) e mais oito (nunca publicar o anterior;
+publicá-lo duas vezes; carimbos absolutos; linha sem o anterior; cauda com o texto do período completo; linha sem present
+com duração; aviso que zera e que troca os dois campos). Saiu a mutação `first-present-keeps-earlier-work`: o trabalho
+anterior não entra mais no intervalo aberto, então ela ficou sem efeito. `msvc-check 953d04d`: 3 arquivos, 3 verificados, 0
+achados. `perf_report.py` não lê essas linhas (conferido).
+
+**Não rodou:** o destrutor do `Recorder` e as chamadas de `FormatWorkLine` em `frame_stats_session.cpp` só por leitura (o
+arquivo não compila na nuvem; o `msvc-check` o analisou); jogo.
+
+```text
+Item: delta de Walk-B4 e Walk-B5, com Walk-D8. Commits: `953d04d..b74334e` (1 commit). Relato: `ocarina-walk-design.md` 22.
+Harnesses: frame-stats-harness, 3 builds: 66 casos / 5.289 asserções cada.
+Mutações: work-mutants 32/32 (controle 0/15), por asserção.
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: frame_stats_session.cpp (analisado pelo msvc-check).
+Só o Windows confirma: as linhas trabalho D2 com t=A a t=B e o aviso de fora da sessão num log real.
+Custo esperado: nenhum novo no caminho por evento (uma comparação a mais em NoteWork, com as estatísticas ligadas).
+Lacunas locais decididas: FormatWorkLine e FormatOutsideSessionLine como funções puras no header.
+Parei por: fim da entrega.
+```
+
+## 23. Relato: janela do FrameStats como opção de Debug, padrão 4 s (codador, 2026-11-12; `b74334e..dcf8ee1`)
+
+Um commit, `dcf8ee1`, pela seção 21.
+
+- **Opção:** `Settings::values.frame_stats_window_s` (`common/settings.h`, `Setting<u32, true>`, categoria `Debugging`,
+  padrão 4, de 1 a 30). Texto em `shared_translation.cpp`. **Lacuna local:** a aba Debug é montada à mão
+  (`configure_debug.ui`), então a linha da tradução sozinha não põe o campo na tela; entrou um `QSpinBox`
+  (`frame_stats_window_spinbox`, sufixo " s", 1 a 30) ao lado do `debug_knobs`, lido e gravado em `configure_debug.cpp` como
+  os vizinhos. O `Setting` com faixa já prende o valor ao carregar (`settings_setting.h`).
+- **Sessão (`frame_stats.h`):** `kWindowUs` virou `kDefaultWindowUs` (4 s) com a faixa em segundos; `SessionConfig` ganhou
+  `window_us`; `WindowAccumulator` e `Session` guardam o valor; `Session::WindowUs()` o expõe. `ChooseWindow(segundos)` é a
+  regra pura: dentro da faixa, o valor; fora, o padrão e `in_range` falso.
+- **Leitura:** só em `Recorder::Begin` (`frame_stats_session.cpp`), uma vez; fora da faixa, `LOG_ERROR` e o padrão. A linha
+  `ligado` e o `window_us=` do cabeçalho do CSV usam o valor da sessão. Nenhuma outra leitura da opção (verificado por
+  `grep`).
+- **Junto:** os testes que fixavam 5 s passam 5 s explícitos (`FiveSecondWindows()`); `perf_report.py` lê o tamanho da linha
+  `ligado` ("FPS by window (4 s; …)", ou "size not in the log"); `vibeden.ps1` não fixava 5 s (conferido); `AGENTS.md` 7,
+  `perf-ledger.md` e `frame-stats-design.md` dizem que o tamanho é o da opção.
+
+**Testes:** T9b (`[frame_stats][frame_stats_work]`): janela padrão de 4 s com fronteira em 3.999.999 e 4.000.000 µs, uma
+janela de 2 s, e `ChooseWindow` em 0, 1, 4, 30 e 31.
+
+**Verificação:** `frame-stats-harness`, três builds: 67 casos / 5.315 asserções cada. `work-mutants.sh`: 36 de 36, controle 0
+de 16, com as quatro novas (janela fixa de 5 s no acumulador, sessão que ignora a janela da configuração, faixa aceita, padrão
+5). `composite-owner-mutants` 5/5 e `staging-invalidate-mutants` 7/7 (mesmo arquivo de teste), controles 0. `perf_report.py`
+com um log sintético com e sem a linha `ligado`. `msvc-check b74334e`: 6 arquivos, 4 verificados, 2 não verificados
+(`shared_translation.cpp` e `configure_debug.cpp`: sem Qt na nuvem), 0 achados.
+
+**Pare se, conferido:** a opção só é lida em `Begin`; nenhum teste de configuração nem o `policy-harness` enumera as opções de
+Debugging (`grep`), então nada pediu mudança de formato.
+
+```text
+Item: janela do FrameStats (seção 21). Commits: `b74334e..dcf8ee1` (1 commit). Relato: `ocarina-walk-design.md` 23.
+Harnesses: frame-stats-harness, 3 builds: 67 casos / 5.315 asserções cada.
+Mutações: work-mutants 36/36 (controle 0/16); composite-owner 5/5; staging-invalidate 7/7; por asserção.
+msvc-check: 6 file(s): 4 checked, 0 partial, 2 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: shared_translation.cpp, configure_debug.cpp (Qt), frame_stats_session.cpp, configure_debug.ui.
+Só o Windows confirma: o campo na aba Debug, a linha "ligado ... janela 4 s" e janelas de 4 s no log e no CSV.
+Custo esperado: nenhum (uma leitura de opção por sessão).
+Lacunas locais decididas: QSpinBox na aba Debug montada à mão; ChooseWindow puro.
+Parei por: fim da entrega.
+```
