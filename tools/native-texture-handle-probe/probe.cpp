@@ -33,7 +33,38 @@ public:
     bool HasNativeRegisterCopies() const override { return Ampere::HasNativeAddressMap(code); }
     u64 ReadInstruction(u32 a) override { return code.at(a / 8); }
     u32 TranslateProgramAddress(u32 a) const override { if (!Ampere::HasNativeAddressMap(code)) return a; auto t = Ampere::NativeProgramAddress(code, a); if (!t) throw std::logic_error("bad target"); return *t; }
-    u32 ReadCbufValue(u32 b, u32 o) override { reads.insert({b, o}); return 0; }
+    u32 ReadCbufValue(u32 b, u32 o) override {
+        reads.insert({b, o});
+        const auto it = Words().find({b, o});
+        return it == Words().end() ? 0U : it->second;
+    }
+    // CBUF_WORDS="<bank>:<offset>=<value>,..." (decimal or 0x): constant buffer words to answer instead of zero, for the size
+    // word of a table root (S13d, S13.43: the Ocarina form A reads its table at cb0+1312, size word at cb0+1320).
+    static const std::map<std::pair<u32, u32>, u32>& Words() {
+        static const std::map<std::pair<u32, u32>, u32> words = [] {
+            std::map<std::pair<u32, u32>, u32> parsed;
+            const char* text = std::getenv("CBUF_WORDS");
+            std::string all = text ? text : "";
+            size_t at = 0;
+            while (at < all.size()) {
+                const size_t end = std::min(all.find(',', at), all.size());
+                const std::string item = all.substr(at, end - at);
+                u32 bank{}, offset{}, value{};
+                const size_t colon = item.find(':'), equal = item.find('=');
+                if (colon == std::string::npos || equal == std::string::npos || equal < colon) {
+                    std::fprintf(stderr, "CBUF_WORDS: malformed item '%s'\n", item.c_str());
+                    std::exit(2);
+                }
+                bank = static_cast<u32>(std::stoul(item.substr(0, colon), nullptr, 0));
+                offset = static_cast<u32>(std::stoul(item.substr(colon + 1, equal - colon - 1), nullptr, 0));
+                value = static_cast<u32>(std::stoul(item.substr(equal + 1), nullptr, 0));
+                parsed[{bank, offset}] = value;
+                at = end + 1;
+            }
+            return parsed;
+        }();
+        return words;
+    }
     TextureType ReadTextureType(u32) override { return TextureType::Color2D; }
     TexturePixelFormat ReadTexturePixelFormat(u32) override { return {}; }
     bool IsTexturePixelFormatInteger(u32) override { return false; }
@@ -97,7 +128,7 @@ int main(int argc, char** argv) {
     // S13c (S13.28): what each use of a buffer-backed handle becomes, by the same decision TexturePass takes.
     int uses_total = 0, uses_single = 0, programs_with_uses = 0, programs_all_single = 0, programs_some_single = 0, programs_no_single = 0;
     int max_descriptors = 0, vertex_with_uses = 0, vertex_with_single = 0;
-    std::map<std::string, int> not_single_reason, descriptors_histogram, nodes_histogram, table_strides;
+    std::map<std::string, int> not_single_reason, descriptors_histogram, nodes_histogram, table_strides, table_layouts;
     std::vector<std::filesystem::path> files;
     for (auto& e : std::filesystem::directory_iterator(argv[1])) {
         auto n = e.path().filename().string();
@@ -123,6 +154,13 @@ int main(int argc, char** argv) {
         // S13.11: the forms that need the null descriptor are judged with it unless NULL_DESCRIPTOR=0.
         host.support_null_descriptor = !std::getenv("NULL_DESCRIPTOR") || std::atoi(std::getenv("NULL_DESCRIPTOR")) != 0;
         host.min_ssbo_alignment = 16;
+        // S13d (S13.43): the device limits the pass compares a table with. Zero (the default here) refuses every table;
+        // DEVICE_LIMIT=<n> sets the three descriptor limits, else the translator's fallback policy applies.
+        if (const char* limit = std::getenv("DEVICE_LIMIT")) {
+            host.max_per_stage_descriptor_sampled_images = host.max_descriptor_set_sampled_images =
+                host.max_descriptor_set_samplers = host.max_per_stage_resources = static_cast<u32>(std::stoul(limit, nullptr, 0));
+        }
+        host.ApplyDescriptorLimitPolicy();
         ++total;
         try {
             Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
@@ -131,7 +169,7 @@ int main(int argc, char** argv) {
         } catch (const std::exception& e) {
             std::string m = e.what();
             std::string key = m.substr(0, m.find(" after "));
-            if (key.size() > 90) key.resize(90);
+            if (key.size() > 200) key.resize(200);
             outcomes[key]++;
             if (m.find("Unresolved buffer-backed") != std::string::npos || m.find("Buffer-backed texture") != std::string::npos) {
                 // second run, up to the texture pass, to get the shape
@@ -220,6 +258,23 @@ int main(int argc, char** argv) {
                     auto why = WhyNotUniform(source->index);
                     not_single_reason[why.empty() ? "a program of more than 64 nodes" : why]++;
                     ++table_strides[std::to_string(source->stride)];
+                    // S13d (S13.43): what the count of a table is made from: the root, the field of the handle, the stride
+                    // and the exclusion fields (offset, mask, value, equal or not), with CBUF_WORDS as the reader.
+                    std::string layout = "cb" + std::to_string(source->cbuf_index) + "+" + std::to_string(source->cbuf_offset) +
+                                         " field " + std::to_string(source->offset) + " stride " + std::to_string(source->stride) + " exclusions";
+                    const auto exclusions = tracker.Exclusions(*source, block, [&](u32 bank, u32 offset) -> std::optional<u32> {
+                        return env3.ReadCbufValue(bank, offset);
+                    });
+                    bool any = false;
+                    for (const auto& field : exclusions) {
+                        if (!field.mask) continue;
+                        char text[96];
+                        std::snprintf(text, sizeof(text), " {%u, %#x, %#x, %s}", field.offset, field.mask, field.value, field.not_equal ? "!=" : "==");
+                        layout += text;
+                        any = true;
+                    }
+                    if (!any) layout += " none";
+                    ++table_layouts[layout];
                     descriptors.insert({static_cast<int>(fl.type.Value()), fl.is_depth.Value() ? 1 : 0, source->cbuf_index, source->cbuf_offset, source->offset, source->stride, query, std::vector<u32>{~0U}});
                 }
             }
@@ -232,7 +287,8 @@ int main(int argc, char** argv) {
             }
         } catch (const std::exception& e3) { outcomes[std::string("decision-probe-error: ") + e3.what()]++; }
     }
-    std::printf("programs: %d\n", total);
+    std::printf("programs: %d (CBUF_WORDS %s, DEVICE_LIMIT %s)\n", total, std::getenv("CBUF_WORDS") ? std::getenv("CBUF_WORDS") : "unset",
+                std::getenv("DEVICE_LIMIT") ? std::getenv("DEVICE_LIMIT") : "unset (fallback policy)");
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== sampling pairs of the programs the buffer-backed path refused, by verdict of the table (uses, programs; null descriptor %s)\n", std::getenv("NULL_DESCRIPTOR") && std::atoi(std::getenv("NULL_DESCRIPTOR")) == 0 ? "off" : "on"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
     std::printf("== forms that acted on the second look (uses, programs): next-record %d %d, uniform-wrapper %d %d, shift-product %d %d, address-select %d %d; wrappers refused without a proof %d %d\n",
@@ -247,6 +303,7 @@ int main(int argc, char** argv) {
     std::printf("== why a use is not one record (uses)\n"); for (auto& [k, v] : not_single_reason) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== nodes of the index program (uses)\n"); for (auto& [k, v] : nodes_histogram) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== stride of the uses that stay tables (uses; the size of the table is the cbuf word, which the dump does not have)\n"); for (auto& [k, v] : table_strides) std::printf("%5d  %s\n", v, k.c_str());
+    std::printf("== layout of the uses that stay tables (uses; root, handle field, stride, exclusion fields)\n"); for (auto& [k, v] : table_layouts) std::printf("%5d  %s\n", v, k.c_str());
     std::printf("== families (programs)\n"); for (auto& [k, v] : fam) std::printf("%5zu  %s\n", v.size(), k.c_str());
     std::printf("== distinct unresolved handle shapes (per use)\n");
     for (auto& [k, v] : shapes) std::printf("%5d  [%s] %s\n", v, example[k].c_str(), k.c_str());

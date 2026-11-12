@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -77,6 +78,32 @@ inline SampleSupport Support(IR::Opcode op, TextureType type, bool is_depth, boo
     }
     if (needs_null && !null_descriptor) return SampleSupport::NeedsNullDescriptor;
     return SampleSupport::Accepted;
+}
+
+/// How many elements a buffer-backed table whose record index is not the same for the whole draw has, or why it has none
+/// (docs/native-shader-gaps.md S13.43, item 3). The table holds the records whose read words (the handle, at `offset`,
+/// and each active exclusion field) end inside `size` bytes: the buffer may be shared with records of another stride, so
+/// its size need not be a multiple of this one. Computed in 64 bits; the caller compares it with the cap and the limits
+/// of the device before narrowing it. A refusal leaves `elements` at zero.
+struct TableRecordCount {
+    u64 elements{};
+    const char* refusal{};
+};
+
+[[nodiscard]] inline TableRecordCount CountTableRecords(u32 size, u32 size_high, u32 offset, u32 stride,
+                                                       const std::array<BufferTextureExclusion, 4>& exclusions) {
+    if (!size) return {0, "the size word is zero"};
+    if (size_high) return {0, "the size does not fit in 32 bits"};
+    if (!stride) return {0, "the stride is zero"};
+    u64 record_end = u64{offset} + sizeof(u32);
+    for (const auto& field : exclusions) {
+        if (!field.mask) continue;
+        if (field.offset > stride || stride - field.offset < sizeof(u32))
+            return {0, "an exclusion field is outside the record"};
+        record_end = (std::max)(record_end, u64{field.offset} + sizeof(u32));
+    }
+    if (u64{size} < record_end) return {0, "no whole record fits"};
+    return {(u64{size} - record_end) / stride + 1, nullptr};
 }
 
 inline std::optional<u32> Constant(IR::Value value) {

@@ -24,6 +24,18 @@ SPEC = '[buffer-texture-forms]'
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # S13.43 item 3 (S13d): the records of a table that fit in its size.
+    'count-one-too-many': ('    return {(u64{size} - record_end) / stride + 1, nullptr};', '    return {(u64{size} - record_end) / stride + 2, nullptr};'),
+    'count-one-too-few': ('    return {(u64{size} - record_end) / stride + 1, nullptr};', '    return {(u64{size} - record_end) / stride, nullptr};'),
+    'count-ignores-the-handle-field': ('    u64 record_end = u64{offset} + sizeof(u32);', '    u64 record_end = sizeof(u32);'),
+    'count-ignores-the-exclusions': ('        record_end = (std::max)(record_end, u64{field.offset} + sizeof(u32));\n', ''),
+    'count-takes-inactive-exclusions': ('        if (!field.mask) continue;\n        if (field.offset > stride || stride - field.offset < sizeof(u32))\n            return {0, "an exclusion field', '        if (field.offset > stride || stride - field.offset < sizeof(u32))\n            return {0, "an exclusion field'),
+    'count-in-32-bits': ('    u64 record_end = u64{offset} + sizeof(u32);', '    u64 record_end = static_cast<u32>(offset + sizeof(u32));'),
+    'count-no-fit-accepted': ('    if (u64{size} < record_end) return {0, "no whole record fits"};\n', '    if (u64{size} < record_end) return {1, nullptr};\n'),
+    'count-multiple-of-the-stride-required': ('    if (u64{size} < record_end) return {0, "no whole record fits"};\n', '    if (u64{size} < record_end || size % stride) return {0, "no whole record fits"};\n'),
+    'count-malformed-exclusion-accepted': ('            return {0, "an exclusion field is outside the record"};\n', '            continue;\n'),
+    'count-size-word-not-checked': ('    if (!size) return {0, "the size word is zero"};\n', ''),
+    'count-high-word-not-checked': ('    if (size_high) return {0, "the size does not fit in 32 bits"};\n', ''),
     # Form A: the field past the stride.
     'next-record-bias-dropped': ('bias = static_cast<u32>(records);', 'bias = 0;'),
     'next-record-offset-kept': ('        offset %= stride;\n', '        (void)stride;\n'),

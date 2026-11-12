@@ -532,8 +532,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).
+    // S13d (S13.43 item 3): a table counts the records whose read words fit in the size, and an index past it reads the
+    // last element.
     LOG_INFO(Render_Vulkan, "[BufferTexture] handles {}, null descriptor {} (array and depth-compare forms {}); a table "
-             "whose record index is not the same for the whole draw is refused above {} elements (one-record handles have no cap)",
+             "whose record index is not the same for the whole draw counts the records whose handle and exclusion words fit "
+             "in its size (an element that is not a handle samples a null view, an index past the table reads its last "
+             "element) and is refused above {} elements (one-record handles have no cap)",
              host_info.support_buffer_texture_handles ? "supported" : "unsupported",
              host_info.support_null_descriptor ? "present" : "absent",
              // Both are needed: a device with the null descriptor and no handle support accepts neither.

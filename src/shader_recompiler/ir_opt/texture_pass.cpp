@@ -600,35 +600,34 @@ TextureInst MakeInst(Environment& env, IR::Program& program, IR::Block* block, I
             }
             const u32 size = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 8);
             const u32 size_high = ReadCbufCached(env, source->cbuf_index, source->cbuf_offset + 12);
-            const u32 elements = source->stride ? size / source->stride : 0;
-            const char* refusal = nullptr;
+            // S13d (docs/native-shader-gaps.md S13.43, item 3): the table holds the records whose read words (the handle and
+            // the active exclusion fields) end inside the buffer; the buffer may be shared with records of another stride,
+            // so its size need not be a multiple of this one. The bind decodes each element against the same size, and an
+            // element that is not a handle samples the null view (item 2). In 64 bits, narrowed only after every check.
+            const auto exclusions = buffer_tracker.Exclusions(*source, block,
+                [&](u32 bank, u32 offset) -> std::optional<u32> { return ReadCbufCached(env, bank, offset); });
+            const auto table = BufferTexture::CountTableRecords(size, size_high, source->offset, source->stride, exclusions);
+            const u64 elements = table.elements;
+            const char* refusal = table.refusal;
             u32 limit = 0;
-            if (!size) refusal = "the size word is zero";
-            else if (size_high) refusal = "the size does not fit in 32 bits";
-            else if (!source->stride || size % source->stride) refusal = "the size is not a multiple of the stride";
-            else if (elements > host_info.max_buffer_texture_elements) {
-                refusal = "above the cap of table elements";
-                limit = host_info.max_buffer_texture_elements;
-            } else if (elements > host_info.max_per_stage_descriptor_sampled_images) {
-                refusal = "above the per-stage sampled image limit";
-                limit = host_info.max_per_stage_descriptor_sampled_images;
-            } else if (elements > host_info.max_descriptor_set_sampled_images) {
-                refusal = "above the descriptor set sampled image limit";
-                limit = host_info.max_descriptor_set_sampled_images;
-            } else if (elements > host_info.max_descriptor_set_samplers) {
-                refusal = "above the descriptor set sampler limit";
-                limit = host_info.max_descriptor_set_samplers;
-            }
+            const auto above = [&](u32 bound, const char* why) {
+                if (refusal || elements <= bound) return;
+                refusal = why;
+                limit = bound;
+            };
+            above(host_info.max_buffer_texture_elements, "above the cap of table elements");
+            above(host_info.max_per_stage_descriptor_sampled_images, "above the per-stage sampled image limit");
+            above(host_info.max_descriptor_set_sampled_images, "above the descriptor set sampled image limit");
+            above(host_info.max_descriptor_set_samplers, "above the descriptor set sampler limit");
             if (refusal) {
-                throw NotImplementedException("Buffer-backed texture array bounds or descriptor limits: table size {} bytes, stride {}, {} elements ({}{}); the record index is not the same for the whole draw",
-                                              size, source->stride, elements, refusal,
+                throw NotImplementedException("Buffer-backed texture array bounds or descriptor limits: table size {} bytes, stride {}, field {}, {} elements ({}{}); the record index is not the same for the whole draw",
+                                              size, source->stride, source->offset, elements, refusal,
                                               limit ? fmt::format(", limit {}", limit) : std::string{});
             }
             addr.dynamic_offset = source->index;
-            addr.count = elements;
+            addr.count = static_cast<u32>(elements); // at most the cap, a u32
             addr.buffer_source = {source->offset, source->stride, size, true, query};
-            addr.buffer_source.exclusions = buffer_tracker.Exclusions(*source, block,
-                [&](u32 bank, u32 offset) -> std::optional<u32> { return ReadCbufCached(env, bank, offset); });
+            addr.buffer_source.exclusions = exclusions;
             ++buffer_references;
             return TextureInst{addr, &inst, block};
         }

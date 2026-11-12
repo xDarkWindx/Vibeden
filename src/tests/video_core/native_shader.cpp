@@ -3628,7 +3628,9 @@ TEST_CASE("Buffer-backed texture arrays retain record indices and root descripto
     if (failure == 4) host.support_buffer_texture_handles = false;
     // S13c: a constant index is the same for the whole draw, so it is one record read at each draw and the size of the
     // table (read here as a failing word, a size that is not a multiple, a limit) is not looked at.
-    const bool refused = failure == 4 || (!constant_index && failure != 0);
+    // S13d (S13.43 item 3): a size that is not a multiple of the stride is a table of the records whose handle fits in it,
+    // 256 here (the last handle ends at byte 255 * 160 + 156 = 40956).
+    const bool refused = failure == 4 || (!constant_index && (failure == 2 || failure == 3));
     if (refused) {
         REQUIRE_THROWS_AS(Shader::Optimization::TexturePass(env, program, host), Shader::NotImplementedException);
     } else {
@@ -3653,7 +3655,7 @@ TEST_CASE("Buffer-backed texture arrays retain record indices and root descripto
         } else {
             REQUIRE(desc.count == 256);
             REQUIRE(desc.index_program == ~0U);
-            REQUIRE(desc.buffer_source.size == 40960);
+            REQUIRE(desc.buffer_source.size == (failure == 1 ? 40959U : 40960U));
             for (const auto& inst : block.Instructions()) {
                 if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod || inst.GetOpcode() == IR::Opcode::ImageQueryDimensions)
                     REQUIRE(TableIndex(inst, program.info) == index.Resolve());
@@ -9538,10 +9540,196 @@ TEST_CASE("A table refusal says which condition failed", "[native-shader][buffer
         CHECK(run.refusal.find(text) != std::string::npos);
     };
     says(0U, {}, "the size word is zero");
-    says(32U * 10U + 4U, {}, "not a multiple of the stride");
+    // S13.43 item 3: the handle (byte 8 of a 32-byte record) ends at byte 12; a smaller size holds no record.
+    says(11U, {}, "no whole record fits");
     says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_per_stage_descriptor_sampled_images = 1000; }, "per-stage sampled image limit");
     says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_descriptor_set_sampled_images = 1000; }, "descriptor set sampled image limit");
     says(32U * 2000U, [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_descriptor_set_samplers = 1000; }, "descriptor set sampler limit");
+}
+
+TEST_CASE("A table counts the records whose handle fits in its size, not a multiple of the stride", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // S13.43 item 3. The handle of a 32-byte record is at byte 8, so a record needs 12 bytes past its start.
+    // Only non-throwing assertions here: the lambda is called inside CHECK, where a REQUIRE would surface as an exception.
+    const auto count_of = [](u32 size) -> u32 {
+        const auto run = RunOneRecord({VaryingRecord}, size);
+        INFO(run.refusal);
+        const bool one_table_use =
+            run.refusal.empty() && run.info.texture_descriptors.size() == 1 && run.index_clamps.size() == 1;
+        CHECK(one_table_use);
+        if (!one_table_use) return 0;
+        const auto& desc = run.info.texture_descriptors.front();
+        CHECK(desc.index_program == ~0U);
+        CHECK(desc.buffer_source.size == size); // the size the bind validates against, as it was
+        const auto& clamp = run.index_clamps.front();
+        if (desc.count == 1) {
+            CHECK_FALSE(clamp.has_value()); // one element keeps no index
+        } else {
+            CHECK(clamp.has_value());
+            CHECK(clamp.value_or(0U) == desc.count - 1);
+        }
+        return desc.count;
+    };
+    CHECK(count_of(32U * 10U + 4U) == 10U); // what was refused as "not a multiple of the stride"
+    CHECK(count_of(12U) == 1U);              // the size is exactly the end of the first handle
+    CHECK(count_of(32U * 9U + 12U) == 10U);  // the last handle ends at the last byte
+    CHECK(count_of(32U * 9U + 11U) == 9U);   // one byte short of it
+    CHECK(count_of(32U * 10U) == 10U);       // a multiple counts as before
+    for (u32 rest = 0; rest < 32U; ++rest) {
+        INFO("rest " << rest);
+        CHECK(count_of(12U + 32U * 4U + rest) == 5U);
+    }
+}
+
+TEST_CASE("The cap and the device limits judge the count of the records that fit", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // 16.384 records: exactly at the cap, with a tail that does not hold another handle.
+    auto run = RunOneRecord({VaryingRecord}, 16384U * 32U + 11U, BigHost);
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 16384U);
+    // A tail that holds one more handle is one more element, above the cap.
+    run = RunOneRecord({VaryingRecord}, 16384U * 32U + 12U, BigHost);
+    INFO(run.refusal);
+    CHECK(run.refusal.find("16385 elements") != std::string::npos);
+    CHECK(run.refusal.find("cap of table elements") != std::string::npos);
+    // The same at a device limit.
+    const auto per_stage = [](Shader::HostTranslateInfo& host) { BigHost(host); host.max_per_stage_descriptor_sampled_images = 1000; };
+    run = RunOneRecord({VaryingRecord}, 1000U * 32U - 20U, per_stage); // 999 records and the handle of the 1000th
+    REQUIRE(run.refusal.empty());
+    CHECK(run.info.texture_descriptors.front().count == 1000U);
+    run = RunOneRecord({VaryingRecord}, 1000U * 32U + 12U, per_stage);
+    CHECK(run.refusal.find("per-stage sampled image limit") != std::string::npos);
+    CHECK(run.refusal.find("1001 elements") != std::string::npos);
+}
+
+TEST_CASE("The count of a table's records takes the handle field, the exclusion fields and 64 bits", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    using Shader::Optimization::BufferTexture::CountTableRecords;
+    using Exclusion = Shader::BufferTextureExclusion;
+    const std::array<Exclusion, 4> none{};
+    const auto count = [](u32 size, u32 offset, u32 stride, const std::array<Exclusion, 4>& exclusions) {
+        const auto result = CountTableRecords(size, 0, offset, stride, exclusions);
+        INFO((result.refusal ? result.refusal : "accepted"));
+        CHECK(result.refusal == nullptr);
+        return result.elements;
+    };
+    // The handle field decides alone with no exclusion: its end, then whole strides.
+    CHECK(count(12U, 8U, 32U, none) == 1U);
+    CHECK(count(32U * 10U + 4U, 8U, 32U, none) == 10U);
+    CHECK(count(28U, 24U, 32U, none) == 1U);        // the field at byte 24 ends at 28
+    CHECK(count(32U + 27U, 24U, 32U, none) == 1U);  // the second record's handle ends at 60
+    CHECK(count(32U + 28U, 24U, 32U, none) == 2U);
+    // An exclusion field after the handle ends the record later: a tail that holds the handle and not the field is not
+    // an element.
+    std::array<Exclusion, 4> tag{};
+    tag[1] = Exclusion{20, 1U, 1U, false};
+    CHECK(count(24U, 8U, 32U, tag) == 1U);
+    CHECK(count(32U * 9U + 12U, 8U, 32U, tag) == 9U); // the tenth handle fits, its tag does not
+    CHECK(count(32U * 9U + 24U, 8U, 32U, tag) == 10U);
+    // An exclusion before the handle does not move the end; an inactive one (mask zero) is not a field.
+    std::array<Exclusion, 4> early{};
+    early[0] = Exclusion{0, 1U, 1U, false};
+    early[2] = Exclusion{28, 0U, 0U, false};
+    CHECK(count(32U * 9U + 12U, 8U, 32U, early) == 10U);
+    // Near 2^32: the end of a field at the last word of a 2^32 - 4 stride is 2^32, which does not wrap to zero.
+    const auto far = CountTableRecords(0xffffffffU, 0, 0xfffffffcU, 0xfffffffcU, none);
+    CHECK(far.refusal != nullptr);
+    CHECK(far.elements == 0U);
+    CHECK(count(0xffffffffU, 0U, 4U, none) == 0x3fffffffU); // (2^32 - 1 - 4) / 4 + 1
+    CHECK(count(0xffffffffU, 0xfffffff8U, 0xfffffffcU, none) == 1U);
+    // The Ocarina form A (S13.39): a 98.368-byte buffer read with a stride of 96, the handle at byte 0 of the record and no
+    // exclusion field (tools/native-texture-handle-probe on the S13 dump). 98.368 is not a multiple of 96; the 1.025th
+    // handle ends at byte 1024 * 96 + 4 = 98.308, inside the buffer.
+    CHECK(count(98368U, 0U, 96U, none) == 1025U);
+    // The refusals, each its own.
+    const auto refused = [](u32 size, u32 high, u32 offset, u32 stride, const std::array<Exclusion, 4>& exclusions) {
+        const auto result = CountTableRecords(size, high, offset, stride, exclusions);
+        CHECK(result.elements == 0U);
+        return std::string{result.refusal ? result.refusal : ""};
+    };
+    CHECK(refused(0U, 0U, 8U, 32U, none) == "the size word is zero");
+    CHECK(refused(64U, 1U, 8U, 32U, none) == "the size does not fit in 32 bits");
+    CHECK(refused(64U, 0U, 8U, 0U, none) == "the stride is zero");
+    CHECK(refused(11U, 0U, 8U, 32U, none) == "no whole record fits");
+    CHECK(refused(23U, 0U, 8U, 32U, tag) == "no whole record fits");
+    std::array<Exclusion, 4> outside{};
+    outside[0] = Exclusion{30, 1U, 1U, false};
+    CHECK(refused(1024U, 0U, 8U, 32U, outside) == "an exclusion field is outside the record");
+    outside[0] = Exclusion{28, 1U, 1U, false}; // the last word of the record is inside
+    CHECK(count(32U, 8U, 32U, outside) == 1U);
+}
+
+TEST_CASE("A table whose exclusion field ends past its handle counts the records that hold both", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    // S13.43 item 3, through TexturePass: 160-byte records, the handle at byte 8 and a tag at byte 144 that the sample is
+    // guarded by (form A of S13.2). The tag ends at byte 148, so a tail that holds the next handle and not its tag is not
+    // an element.
+    const bool guarded = GENERATE(false, true);
+    const u32 size = 160U * 4U + 12U;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block entry{pool}, root{pool}, sample{pool}, exit{pool};
+    entry.AddBranch(&root);
+    root.AddBranch(&sample);
+    root.AddBranch(&exit);
+    sample.AddBranch(&exit);
+    IR::IREmitter ir{root};
+    const auto index = ir.GetReg(IR::Reg::R1);
+    const auto pointer = ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x510U));
+    const auto load_field = [&](u32 field, IR::Opcode opcode) {
+        const auto relative = ir.IAdd(ir.IMul(index, ir.Imm32(160U)), ir.Imm32(field));
+        const auto offset = ir.ISub(ir.IAdd(pointer, relative), ir.BitwiseAnd(pointer, ir.Imm32(0xfffffff0U)));
+        const auto load = root.PrependNewInst(root.end(), opcode, {ir.Imm32(0U), offset});
+        return IR::Value{&*load};
+    };
+    const IR::U32 handle{ir.CompositeExtract(load_field(8U, IR::Opcode::LoadStorage64), 0)};
+    const IR::U32 tag{load_field(144U, IR::Opcode::LoadStorage32)};
+    const auto condition = guarded ? ir.IEqual(tag, ir.Imm32(1U)) : IR::U1{ir.Imm1(true)};
+    const auto reference = ir.ConditionRef(condition);
+    IR::IREmitter sample_ir{sample};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(Shader::TextureType::Color2D);
+    sample_ir.Reference(sample_ir.ImageSampleExplicitLod(
+        handle, sample_ir.CompositeConstruct(sample_ir.Imm32(0.0f), sample_ir.Imm32(1.0f)), sample_ir.Imm32(0.0f), {}, flags));
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.blocks = {&entry, &root, &sample, &exit};
+    program.post_order_blocks = {&exit, &sample, &root, &entry};
+    program.info.storage_buffers_descriptors.push_back({0, 0x510, 1, false});
+    IR::AbstractSyntaxNode branch;
+    branch.type = IR::AbstractSyntaxNode::Type::If;
+    branch.data.if_node = {reference, &sample, &exit};
+    program.syntax_list = {branch};
+    class RootEnvironment final : public EmptyEnvironment {
+    public:
+        u32 size{};
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            REQUIRE(bank == 0);
+            return offset == 0x518 ? size : 0U;
+        }
+    } env;
+    env.size = size;
+    Shader::HostTranslateInfo host;
+    host.ApplyDescriptorLimitPolicy();
+    host.support_buffer_texture_handles = true;
+    // A refusal is caught and asserted on, so a mutant that refuses fails an assertion instead of throwing.
+    std::string refusal;
+    try {
+        Shader::Optimization::TexturePass(env, program, host);
+    } catch (const Shader::NotImplementedException& error) {
+        refusal = error.what();
+    }
+    INFO(refusal);
+    REQUIRE(refusal.empty());
+    REQUIRE(program.info.texture_descriptors.size() == 1);
+    const auto& desc = program.info.texture_descriptors.front();
+    CHECK(desc.index_program == ~0U);
+    CHECK(desc.buffer_source.stride == 160U);
+    CHECK(desc.buffer_source.offset == 8U);
+    const auto active = std::ranges::count_if(desc.buffer_source.exclusions, [](const auto& field) { return field.mask != 0; });
+    if (guarded) {
+        REQUIRE(active == 1);
+        CHECK(desc.buffer_source.exclusions[0].offset == 144U);
+        CHECK(desc.count == 4U); // (652 - 148) / 160 + 1
+    } else {
+        REQUIRE(active == 0);
+        CHECK(desc.count == 5U); // (652 - 12) / 160 + 1
+    }
 }
 
 TEST_CASE("A record index with too many nodes falls to the table", "[native-shader][buffer-texture-forms][buffer-texture-index]") {

@@ -23,3 +23,10 @@ use: one record read for each draw (`UniformExpression` of the index and `BuildI
 as one record; the descriptors a program would have (since S13.33 by the identity `Descriptors::Add` uses: type, depth, root, field, stride, size query and index program; the size and count of a table are constant buffer words the dump lacks, so tables that differ only there count once, and the number is not a proof of a device limit); how many vertex programs have a buffer-backed use and a one-record use (what the refusal of a vertex join, S13c-B3, could reach; the dump does not say which vertex programs are joined); why a use is not one record
 (the first opcode that is not a constant or a constant buffer word, or "a program of more than 64 nodes"); the node count of the programs; and the stride
 of the uses that stay tables. The size of a table is a constant buffer word that the dump does not have, so the cap is not judged here.
+
+Since S13d (S13.43) two knobs make the array-bounds check judge real numbers instead of refusing every table:
+`CBUF_WORDS="<bank>:<offset>=<value>,..."` answers those constant buffer words instead of zero (for the Ocarina form A, the size
+word of the root `cb0+1312`: `CBUF_WORDS=0:1320=98368`), and `DEVICE_LIMIT=<n>` sets the three descriptor limits the pass compares
+a table with (unset: the translator's fallback policy, 1.024). The first line says which were set. The probe also prints the layout
+of each use that stays a table (root, handle field, stride and exclusion fields, the latter found with `CBUF_WORDS` as the reader),
+which is what the count of the table is made from. Refusal lines are cut at 200 characters (90 before).
