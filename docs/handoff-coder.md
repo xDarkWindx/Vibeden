@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 · `dev` no commit dos relatos `ocarina-walk-design.md` 22 e 23 (último código: `dcf8ee1`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 27 (último código: `56da84c`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -42,8 +42,7 @@ Atualizado: 2026-11-12 · `dev` no commit dos relatos `ocarina-walk-design.md` 2
 
 ## 4. Passagens em aberto
 
-- Para o revisor: delta de Walk-B4 e Walk-B5 com Walk-D8, `b74334e`, relato `ocarina-walk-design.md` 22 · espera: parecer só de B4 e B5 (conferir a base de tempo publicada, o trabalho anterior ao primeiro present à parte e a sessão sem present).
-- Para o revisor: janela do FrameStats, `dcf8ee1`, relato `ocarina-walk-design.md` 23 · espera: revisão do diff contra 21 (conferir a leitura só no `Begin` e o campo na aba Debug montada à mão).
+- Para o revisor: deltas de Walk-B5 (`56da84c`) e Walk-B6 (`3012c31`), relato `ocarina-walk-design.md` 27 · espera: parecer só dos dois bloqueantes.
 - Para o revisor: S15 B2a, `5cb1b61..16ba3cd`, relato `native-shader-gaps.md` S15.10 · espera: revisão do diff contra S15.5 e S15.8 (conferir as quatro máscaras contra `ampere_isa_table.h` e a checagem de tamanho antes de cada leitura).
 - Para o revisor: S15 B1, `814f427..4ecbce1`, relato `native-shader-gaps.md` S15.9 · espera: revisão do diff contra S15.7 (conferir a negação sob o mesmo predicado, o oráculo do commit 1 e o fold de gradiente, que não alcança o `0xd7`).
 - Para o revisor: S15 lote A, `8b85993..1f3d433`, relato `native-shader-gaps.md` S15.1 · espera: revisão do diff (conferir o offset do `ATOMS` no campo do Maxwell e a recusa com `stride`; os campos do `AST` na tabela de pressão).

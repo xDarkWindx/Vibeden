@@ -9,8 +9,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
 | D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 fechado, Walk-B5 incompleto no texto do período parcial (parecer 24); delta pedido ao codador (26) | codador | 20, 22, 24, 26 |
-| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `bloqueado`; Walk-B6, valor inválido limitado antes da validação (parecer 25); delta pedido ao codador (26) | codador | 21, 23, 25, 26 |
+| D2 | diagnóstico que decide P-3 | `entregue`; delta de Walk-B5 em `56da84c` (relato 27); espera o parecer só de B5 | revisor | 20, 22, 24, 26, 27 |
+| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `entregue`; delta de Walk-B6 em `3012c31` (relato 27); espera o parecer só de B6 | revisor | 21, 23, 25, 26, 27 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -1193,3 +1193,58 @@ builds, work 36/36 (0/16), composite-owner 5/5 e staging-invalidate 7/7; msvc-ch
   `ChooseWindow`), além do puro; mutação que devolva a faixa ao `Setting` cai por asserção. Não muda o `Setting` comum
   nem outras opções. Se declarar sem faixa pedir outra coisa da UI ou da serialização, **pare e reporte**.
 - Sem deixas novas. Os dois deltas voltam ao revisor só nos bloqueantes.
+
+## 27. Relato: deltas de Walk-B5 e Walk-B6 (codador, 2026-11-12; `606e8af..56da84c`)
+
+Dois commits, um por bloqueante, pela seção 26.
+
+**Walk-B6, `3012c31` (janela; localizada).** `settings.h` declara `frame_stats_window_s` como `Setting<u32>` **sem faixa**,
+com o comentário do porquê: o `Setting` com faixa prende o valor na carga (`settings_setting.h`, `SetValue` com
+`std::clamp`), e 0 ou 31 chegavam a `Begin` como 1 ou 30. Agora o valor cru chega a `ChooseWindow`, que dá a linha de erro
+de 21 e 4 s. A faixa 1 a 30 continua no `QSpinBox` da aba Debug. Nada muda no `Setting` comum nem em outra opção. **Pare se,
+conferido:** a UI e a serialização não pediram nada além do campo (`Setting<u32>` sem faixa é o tipo de `serial_unit`;
+`configure_debug.cpp` e `shared_translation.cpp` não mudaram). Efeito de UI, por leitura: um valor fora da faixa no
+arquivo aparece no campo preso à faixa do `QSpinBox`, e só volta ao arquivo assim se o jogador aplicar a configuração.
+
+- **Teste do caminho de carga:** `src/tests/video_core/frame_stats_setting.cpp` (também no `tests.exe`, `CMakeLists.txt`):
+  o membro real de `Settings::Values` recebe `LoadString("0")`, `"31"`, `"7"` e `"30"`, como o carregador da
+  configuração, e o valor vai a `ChooseWindow`, como em `Begin`: 0 e 31 chegam crus, saem fora da faixa e com 4 s.
+- **Como roda na nuvem (lacuna local):** `tools/frame-stats-harness/setting.sh` compila o caso com o `settings.cpp` e o
+  `settings_common.cpp` reais (o `settings.cpp` pede fmt 10, baixado uma vez como no `ir_suite.sh`; o logger e o sistema de
+  arquivos que ele alcança ficam sem resolver, e o caso não os chama). `setting-mutants.py`, no executor comum, muta o
+  `settings.h`. O build do harness principal (`-Werror`, fmt 9) não serve para esse caso. Linha em `tools/README.md`.
+- **Verificação:** `setting.sh`: 1 caso / 11 asserções. `setting-mutants.py`: 2 de 2 por asserção (a faixa de volta ao
+  `Setting`; padrão diferente de 4), controle 0 de 1. `msvc-check 8128e17` (antes do rebase sobre `606e8af`, que só trouxe docs): 2 arquivos, 2 verificados, 0 achados.
+
+**Walk-B5, `56da84c` (D2; contrato).** `FlushWork` passa a dar também `last_present_t_us` (o último present da sessão, na
+base do CSV). A linha do fim (`FormatWorkLine`) separa:
+- **o período final não lido:** `periodo final nao lido de t=A ms (o fim da ultima janela) ao fim da sessao em t=B ms, C s`,
+  com os intervalos fechados nele e os totais;
+- **a cauda:** `cauda sem present que a feche, de t=L ms (o ultimo present) a t=B ms (D ms), nao e quadro: …`, com o
+  trabalho de `open_partial`;
+- o fecho: `Periodo final: o que nenhuma janela leu, com os intervalos fechados nele; a cauda e o intervalo depois do ultimo
+  present; …`. Sem present, a cauda sai sem limites (já não havia início nem fim).
+
+Totais, limites, fechamento e onde cada evento conta não mudaram.
+
+- **Testes:** o W13 foi corrigido (o último present é t=5120 ms, não 5008; o período final tem 7 intervalos fechados e a
+  cauda 7 ms). W16 é a sonda do parecer 24: presents em 0 e 1000 ms, fim em 1007 ms, nenhuma janela fechada; período final de
+  0 a 1007 ms com 1 intervalo fechado, cauda de 1000 a 1007 ms (7 ms), e a frase antiga ausente.
+- **Verificação:** `frame-stats-harness`, três builds: 68 casos / 5.331 asserções cada. `work-mutants.sh`: 40 de 40 por
+  asserção, controle 0 de 17; novas: o início do período chamado de último present, a cauda a partir do início do período,
+  `last_present_t_us` não preenchido, a duração da cauda igual à do período; `tail-says-present-to-present` passou a apontar
+  para o fecho novo. `msvc-check` sobre o commit do B6: 2 arquivos, 2 verificados, 0 achados.
+
+**Não rodou:** jogo; a UI (o `.ui` e `configure_debug.cpp` não mudaram neste delta); `frame_stats_session.cpp` não mudou.
+
+```text
+Item: deltas de Walk-B5 e Walk-B6. Commits: `606e8af..56da84c` (2 commits). Relato: `ocarina-walk-design.md` 27.
+Harnesses: frame-stats-harness 3 builds, 68 casos / 5.331 asserções; setting.sh 1 caso / 11 asserções.
+Mutações: work-mutants 40/40 (controle 0/17); setting-mutants 2/2 (controle 0/1); por asserção.
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (cada commit).
+Não compilou na nuvem: nenhum arquivo novo dessa lista; o settings.cpp compila no setting.sh.
+Só o Windows confirma: a linha do fim com período final e cauda separados; 0 no arquivo dá erro e 4 s.
+Custo esperado: nenhum.
+Lacunas locais decididas: setting.sh e setting-mutants.py para o caminho de carga; o membro real de Settings::Values.
+Parei por: fim da entrega.
+```
