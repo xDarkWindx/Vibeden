@@ -2925,8 +2925,8 @@ Substitui S13.39 e S13.41 para o codador. Pareceres: S13.40 e S13.42. Porte nenh
 
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
-**Evidência:** `dump_jogos_11-11.zip` (sha256 `d337618f…`), guardado em `tools/native-lowering-diff/corpus/2026-11-12-ocarina/` (só os 59
-`rejected_at` e os 9 `brx_stage0`; o resto e o porquê no README de lá). O zip tem 2050 arquivos: 2009 do Ocarina, 18 do Kirby
+**Evidência:** `dump_jogos_11-11.zip` (sha256 `d337618f…`), guardado **só como zip** em `tools/native-lowering-diff/corpus/dump_jogos_11-11.zip`
+(12 MB; nada descompactado no git). Para rodar a ferramenta, descompacte numa pasta fora do repositório e passe a pasta ao `run.sh`. O zip tem 2050 arquivos: 2009 do Ocarina, 18 do Kirby
 Air Riders, 23 do `0400d4201c6ea000`. **Medido** (uma execução de `tools/native-lowering-diff/drv.cpp`, só o nosso tradutor, sem referência):
 dos 59 programas recusados, **2 passam** (os dois do Kirby, famílias do S12) e **57 do Ocarina continuam recusados**. O `dump_guest_shaders`
 guarda só a **primeira** recusa de cada programa: consertar uma família pode mostrar a seguinte no mesmo programa (como no S10.2).
@@ -2943,7 +2943,7 @@ Os 465 `brx_stage4` e os 9 `stage0` são programas **aceitos** com desvio indire
 **O que falta, em ordem de custo (sugestão, não decisão):** (1) `ATOMS.POPC` com offset (mecânica pequena, 3 programas); (2) `AST` na tabela de
 pressão (localizada, 8); (3) `FSWZADD` `0xeb` (27, o maior ganho, mas pede a semântica por lane derivada antes); (4) `0x942` e ISBERD task/mesh
 (desenho próprio, 13 e 6). Nenhum entra sem os critérios do S10.2: um commit por família, teste com a palavra real, mutação, `native-lowering-diff`
-contra Eglantine e Lichii sobre este corpus e `ir_suite.sh` caso a caso.
+contra Eglantine e Lichii sobre o corpus do zip e `ir_suite.sh` caso a caso.
 
 **Não rodei:** referências (Eglantine, Lichii) sobre o corpus, `ir_suite.sh`, jogo. **Retirada:** nenhuma. **Cai se:** a rodada no Windows mostrar que
 o `FSWZADD` `0xeb` não é o que trava as cenas (o contador por programa é só a primeira recusa).
