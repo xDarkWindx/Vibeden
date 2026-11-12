@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 · `dev` no commit dos pareceres S13.50 e caminhada 28/29, sobre `1cb859b` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit dos pareceres S15.19/20, sobre `fbc8be5` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: nenhum; S13.47 e deltas Walk-B5/B6 aprovados.
-- Próximo passo: conferir linhas corrigidas no Windows · quem: usuário/planejador · pronto quando: fim D2 distingue período/cauda e entrada inválida da janela gera erro e 4 s.
-- Depois, em ordem: novas entregas pedidas na caixa; pendências em `handoff-planner.md` 3; âncora do perf_report reportada em caminhada 27 com o planejador.
-- Bloqueio: nenhum nas três peças; Walk-B5/B6 fechados em 28/29; Walk-B4 em 24 e B3 em 19; S15-B1, S13d-B1 e Walk-B1/B2 fechados.
+- Em curso: S15-B2, desenho B3 · com planejador · volta: contrato do braço F32 válido e o que o ajuste tocar.
+- Próximo passo: fechar S15-B2 · quem: planejador · pronto quando: relaxamento real e caso alcançável definidos; decidir S15-D5 e fechar B2b com D6 a D9.
+- Depois, em ordem: B3 antes do B2b; novas entregas na caixa; pendências em `handoff-planner.md` 3; âncora do perf_report com planejador (caminhada 27).
+- Bloqueio: S15-B2; B2b aprovado como mitigação, S15-B1 fechado; Walk-B5/B6 fechados em 28/29, B4 em 24, B3 em 19.
 ## 2. Leia antes de agir
 - `ocarina-walk-design.md` 28/29: D2 e janela aprovados; próximos ids Walk-B7/D9; perf_report reportado em 27.
-- `native-shader-gaps.md` S13.50: experimento aprovado, próximos ids S13d-B2/D9; S15.12/13/14 aprovados, S15-B2/D5; 7.11-B5/D8.
+- `native-shader-gaps.md` S15.19/20: B3 bloqueado, B2b aprovado; próximos ids S15-B3/D10; S13.50 aprovado (S13d-B2/D9); 7.11-B5/D8.
 - `perf-ledger.md` 0 e 2: conferir custo/ganho e saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: alcance escrito aprovado, B5 fechado, B6 preexistente; próximos ids 7.9-B7/D18.
 - `gpu-contract-inventory.md` 7.5.50/49/47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador/usuário: D2/janela aprovados em caminhada 28/29; S13.47 aprovado em S13.50 · espera: linhas Windows e decisão S13d-D8; S15/S13d com pendências no handoff do planejador.
+- Para planejador: B3 S15-B2, S15.19 · espera: delta; B2b aprovado em S15.20, D6 a D9 no fechamento; D2/janela/S13.47 aprovados, pendências Windows no handoff do planejador.
 - Para planejador/usuário: P-1/D1/D3 aprovados · caminhada 15/19 · espera: validações de `handoff-planner.md` 3; Walk-D6/D7 incorporadas em 17/19.
 - Para planejador/usuário: 7.11 (`58d4021`, 7.11.17), passo 3 de 7.5-D2 (`814d815`, 7.5.50) e S13c (`bb16eaa`, S13.38) aprovados · espera: validações de `handoff-planner.md` 3; D6 preservada/D7 adiada em 7.11.15 e D22/D23 em 7.5.50.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044`, 7.9.33 · espera: ordenação por AGENTS 1.

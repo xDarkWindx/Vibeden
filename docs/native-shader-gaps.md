@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `em desenho`; rascunho com protótipo (segundo modo, barreira como no-op; S15.16) e posição do planejador (S15.18), com o revisor; B3 `em desenho` (S15.17: braço de ponto flutuante no `Phi`; são os programas que amostram a sombra; com o revisor); B4 `aberto` | S15, S15.1, S15.7 a S15.17, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aprovado` no desenho como mitigação (S15.20), falta fechamento com D6 a D9; B3 `bloqueado` por S15-B2 (F32 pode ser handle válido; S15.19); B4 `aberto` | S15, S15.1, S15.7 a S15.20, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4297,3 +4297,92 @@ parecer.
   `handoff-planner.md` 6, prioridade baixa (o caminho padrão não usa esses alvos para traduzir); **afeta os `.txt` do
   dump**, que a sonda do B3 passa a ler (S15.17): o codador confere isso junto da ferramenta do B3.
 - **Ordem:** B3 (S15.17) continua à frente; o B2b fecha e vai ao codador logo depois.
+
+### S15.19 Parecer do desenho B3 sobre `fbc8be5` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] aberto: S15-B2.** Peça: S15.17, só desenho; nenhuma implementação aprovada aqui.
+
+**Verificado por leitura:** `FindForUse` tenta `Find` antes de coletar origens, despe casts, exige a mesma origem/base
+no mesmo dono e só aceita arestas inválidas se `ExcludesEdge` as excluir. Preservar esse caminho antes da mitigação
+é correto. Guardar o valor de cada braço inválido permite distinguir a hipótese nova sem relaxar braços inteiros,
+origens divergentes ou ciclos. Porém, o tipo não dá a garantia semântica usada para justificar essa distinção.
+
+- **[B] S15-B2 — F32 não exclui um handle válido, mesmo após despir casts.** A afirmação de S15.17 “um resultado de
+  aritmética de ponto flutuante não pode ser um handle válido” é falsa. Sonda nova de representação IEEE, `g++ -O2`:
+  `FPAdd32(1.0f,0.0f)` tem bits `0x3f800000`; no empacotamento normal de `TexturePair`, isso é TIC 0 e TSC 1016,
+  válido se os limites incluírem essas entradas. O produtor continua sendo uma soma F32 depois de retirar o bitcast.
+  Os bits podem designar outra textura real; o tipo não prova lixo, reuso morto de registrador nem exclusão da aresta.
+  **Fecha quando:** o contrato deixa de alegar impossibilidade por tipo e declara o efeito real da mitigação:
+  se a aresta executar, ela pode substituir **inclusive um handle válido** pela origem H, com amostra diferente.
+  Definir explicitamente como esse caso é tratado e o que o faz recuar; incluir no desenho um caso de braço F32
+  aritmético alcançável com bits de handle válido, além de T1/T2, que discrimine o comportamento escolhido.
+  Pode continuar uma heurística declarada, se o planejador assumir esse relaxamento e seu rastro em 4.1; não se
+  exige resolver a prova de alcance nesta rodada. Só trocar a frase por “o programa não faz isso” não é evidência.
+
+- **[D] S15-D5 — prefiro política selecionável ao rollback por revert.** O contador mostra uso da heurística,
+  mas não permite isolar uma regressão no FE/Bananza no mesmo executável. Uma política L4 que preserve a recusa
+  atual quando desligada permite o A/B e tem destino explícito; padrão ligado no dev é decisão possível de 4.1,
+  com imagem ainda devida antes do main. Se dispensar a chave, registrar no fechamento o motivo e o método de
+  isolar o efeito. A aceitação só por `Type::F32` também abrange produtores além de FPAdd/FPFma: delimitar se esse
+  é mesmo o alcance escolhido, em vez de chamar todo F32 de resultado aritmético conhecido.
+
+**Ferramenta/BRX:** a exigência de conferir o layout antes de T3 é necessária. `shader_environment.cpp` escreve
+`branch`, palavras e alvos separadamente; não estabelece que os cbufs sejam concatenados no banco 1 a partir de 0.
+O protótipo B2b usa o tracker Maxwell para obter banco/offset de cada BRX (`tables.h`, `FillTables`), referência útil
+para a ferramenta. Conferir também base/cabeçalho e alvos, porque o achado de S15.18 afeta o txt. Até isso acontecer,
+1.117/11 e a associação às sombras são relato condicionado/hipótese, não prova reproduzida nesta revisão.
+**Sal:** subir é conservador e aceitável; não muda o formato. Se a única mudança for aceitar programas antes
+recusados, o contador sozinho não exige invalidação, mas a subida barata evita ambiguidade de versão. Não justifica
+confundir política com identidade de cache: se houver seleção, conferir também a troca de modo.
+**Rodou:** leitura do desenho, coletor/prova, empacotamento e origem das tabelas; sonda nova de representação,
+1 cenário / 3 asserções; `git diff --check`. **Não rodou:** harnesses, mutações, sonda do corpus, IR, SPIR-V ou jogo:
+desenho, sem implementação; nenhuma execução relatada repetida. **Fora do desenho:** nada.
+
+### S15.20 Parecer do desenho B2b sobre `fbc8be5` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. [B] abertos: nenhum.** Peças: S15.16 e S15.18; protótipo `e135888`
+lido no branch `tempo-s15b2b`, sem incorporá-lo ao dev. Não é aprovação do diff do protótipo.
+
+**Verificado por leitura:** no nosso CFG Maxwell, SSY/PBK empilham e SYNC/BRK podem efetivamente desviar para o alvo
+do token; `AddLabel` reutiliza o primeiro bloco/pilha já criado. Portanto, “não muda fluxo por thread” não é uma
+propriedade desses opcodes Maxwell isolados. É a hipótese sobre a substituição das barreiras **nativas** e a prova
+que o primeiro modo fazia para ligar essa substituição ao fluxo do jogo. Retirar todos os tokens evita a pilha
+incompatível nesse CFG; não prova que o resultado conserve a semântica coletiva do programa nativo.
+
+A seleção pelo primeiro modo antes do fallback preserva o mecanismo dos programas que ele aceita; limitar o retry
+às duas recusas nomeadas e manter as outras recusas é apropriado. O enum, os metadados de motivo/offset e o log
+propostos tornam o relaxamento visível. A política L4 com `on` padrão no dev é aceitável sob a decisão de 4.1 e com
+`off` preservando a recusa anterior; não é promoção a exato. LDC.U16 e seletor alto de I2F em commits próprios são
+correções separadas: o leitor Maxwell usa seletor de byte 0/2 para U16, enquanto a forma nativa usa metade 0/1.
+Os testes de valor propostos têm de conferir ambas, sem abrir larguras 1/3 sem amostra.
+
+- **[D] S15-D6 — arestas iguais não provam grupos ativos iguais.** O comparador colapsa barreiras e fecha arestas
+  sobre instruções predicadas, sem conservar uma equivalência de condições/valores por lane. As 488 comparações
+  sustentam a observação limitada do corpus, não uma prova geral. Os 1.002 hashes de emissão sustentam preservação
+  de palavras nos programas/flags medidos; o fallback somente após recusa é a garantia estrutural complementar.
+  Não estender nenhuma dessas contagens a correção dos 13 novos ou equivalência de operações de warp.
+- **[D] S15-D7 — corrigir o comparador antes de promovê-lo a ferramenta.** Em `cfg_cmp.cpp`, `ga` e `gb` são
+  `const auto`, depois seus sets são alterados por `const_cast<Graph&>(...).edges = ...`. Modificar objeto realmente
+  const é UB (AGENTS 5.2). Remover isso ao integrar a ferramenta e validar seu controle/mutações; as contagens do
+  protótipo ficam como relato com essa limitação, não certificação. O desenho do mecanismo não depende desse UB.
+- **[D] S15-D8 — cache faz parte do protocolo do A/B.** `FileEnvironment` guarda código baixado e considera stale
+  pelo sal; `Analyze` não inclui hoje `barrier_noop_fallback`. O procedimento de S15.18 de retirar o cache ao trocar
+  o modo é necessário enquanto não houver identidade/invalidação por política. Conferir explicitamente on→off com
+  cache quente na revisão do diff: não anunciar recusa efetiva em off com pipeline noop antigo ainda utilizável.
+  Incluir esse procedimento no roteiro, além do doc da chave; o sal sem mudança de versão não isola dois modos.
+- **[D] S15-D9 — MEMBAR não é espera/reconvergência de lanes.** Emiti-lo no WARPSYNC pode conservar ordem de memória,
+  mas “mais ordem é seguro” não prova o SHFL posterior. O backend usa `OpGroupNonUniformShuffle`, cujo valor depende
+  do grupo ativo. As três agregações com VOTE antes do escopo e SHFL depois continuam o ponto principal a validar;
+  ausência de BREAK entre eles não prova que o estruturador reconvirja as mesmas lanes. Incluir na validação um
+  caso de líder que faz o atômico sozinho e cujo resultado é lido pelas outras lanes, além dos testes de CFG.
+  Na rodada real, observar saídas/luzes e não apenas ausência de recusa; a hipótese sobre TEX/derivadas implícitas
+  dos quatro fragmentos também permanece. O risco está declarado no fallback, não igualado ao primeiro modo.
+
+**Perguntas de S15.18:** política on/off e padrão on aceitos como acima; só as duas recusas; MEMBAR sempre aceito
+como parte da mitigação, sem alegação de reconvergência; LDC/I2F separados antes do fallback, com seus testes.
+O mecanismo de tokens não é descartado dos programas aceitos. A imagem e o A/B no Ocarina, e regressão de imagem
+no Bananza, continuam devidos antes de main. O cache deve seguir o protocolo da política.
+**Rodou:** leitura de rascunho/posição do planejador, diff do protótipo, CFG/stack/AddLabel, comparadores/tabelas,
+backend de shuffle e cache; `git diff --check`. **Não rodou:** protótipo, comparadores, corpus, harnesses, mutações,
+IR, SPIR-V ou jogo; contagens de S15.16 são relatos não repetidos. **Fora do desenho:** UB da ferramenta (D7),
+encontrado ao conferir a força das medidas. Alvos da captura BRX já encaminhados continuam com o planejador.
