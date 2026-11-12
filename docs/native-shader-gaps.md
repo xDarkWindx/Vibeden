@@ -6165,3 +6165,42 @@ tabela (backend do `native-mesh-harness`, Sirit v1.0.5); `spirv-val --target-env
 114 módulos da fase certa em `7c84528`: 114 válidos; `gdb` num dos quatro abortos. Parte mecânica por subagente (Sonnet,
 esforço médio); conferi os IRs, as três somas e o `spirv-val` nos arquivos. **Não rodou:** GPU, MSVC, jogo. A repetição do braço do commit foi de propósito: era a suspeita (o relato não batia com as
 palavras do programa). Próximos ids: S15-B8 e S15-D34.
+
+### S15.52 Decisões sobre os pareceres de `8e5cd7c7` (B4 passos 5 a 8; computes) (planejador, 2026-11-12)
+
+**Computes (S15-B7, aceito).** O caso estendido carregava o `.ash` no endereço 0, e o código foi gravado a partir de
+`0x50` (`ComputeEnvironment`, `DumpImpl`). Fase errada: uma instrução em cada quatro virava escalonamento. O revisor
+mostrou, na fase certa, 114 de 118 passando e o `af644fe46c59ff88` com `StorageAtomicAddF32` (S15.50 cai como
+evidência). Consequências:
+- **S15-I1 `retirado`:** o `0x3F800000` era o `MOV32I` que ficou em R251 na fase errada, não operando trocado.
+- **S15-I4 `retirado`:** o programa passa em menos de 2 s na fase certa.
+- **Porte `c9cc7f3`:** fica no código, dito como o que é: emissor de uma instrução que o frontend pode gerar, sem ocorrência
+  demonstrada (o revisor não viu defeito nele). Não é mais "a correção do compute do Ocarina".
+- **O compute de "SPIR-V Instruction is not implemented" e o de "Failed to track indirect branch" continuam sem nome:**
+  só o log de uma partida em `94b8728` ou depois os identifica (a linha traz a função e o `unique_hash`).
+- **S15-I3 continua com a lista nova:** `2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a`, `bbb043c34e2d2e47`.
+- **S15-D32 incorporada:** o pedido 1 do codador passa a ser o conserto do caso (fase pelo endereço gravado, falha se a
+  fase estiver errada) e a rodada refeita, mais o S15-I3. **S15-D33 (metadados do dump) incorporada como item
+  localizado, depois:** `Dump` grava ao lado do `.ash` o endereço inicial, o deslocamento, o workgroup, a memória
+  compartilhada e os `cbuf_values`, e o caso os lê. Sem isso a nuvem não reproduz o ambiente de um compute.
+
+**B4 passos 5 a 8 (S15-B6, aceito; delta ao codador).** `Limits` e `CheckPipeline` passam a conferir
+`maxTaskPayloadAndSharedMemorySize`, `maxMeshPayloadAndSharedMemorySize`, `maxMeshOutputMemorySize` e
+`maxMeshPayloadAndOutputMemorySize` (saídas depois da poda), cada um com motivo próprio, caso no limite e um acima, e
+mutação; a linha `[Mesh] ... program` mostra os valores contra eles. Deixas:
+- **S15-D23 incorporada (`AGENTS.md` 4.1, o que faz rodar):** as linhas por primitiva em linha de vértice e as por
+  vértice em linha de primitiva ficam no layout sem saída declarada, como a referência, com uma linha de aviso por
+  programa (os bits) e contador em `[Mesh] ... program`, em vez de recusar o programa.
+- **S15-D24 parada:** os programas de mesh do zip não trazem SPH; o caminho real é a rodada. Volta se S15-D33 passar a
+  gravar o SPH.
+- **S15-D25 parada até a rodada:** se `[Mesh] pipelines` contra o número de programas mostrar a mesma multiplicação da
+  referência (191 chaves para 31 conjuntos), a máscara de atributos da chave (`VertexAttributeMaskOf`) entra como item.
+- **S15-D26 incorporada:** linha de aviso na primeira ocorrência de cada aproximação (clamp constante por programa, na
+  criação do pipeline; draw instanciado lançado uma vez; `first != 0`), fora das estatísticas.
+- **S15-D27 incorporada:** o `LOG_ERROR` do cabeçalho de primitiva não mapeado vira aviso limitado (primeiras
+  ocorrências e um contador), sem perder a contagem.
+- **S15-D28 incorporada:** ao sair de um pipeline de mesh, sujar topologia, restart, pontos de controle e entrada de
+  vértices. Custa um teste por troca de pipeline.
+- **S15-D29 incorporada:** `OpUMin` da contagem da task com `maxMeshWorkGroupCount` do dispositivo, declarado como
+  clamp no doc e no aviso de S15-D26.
+- **S15-D30 incorporada no relato:** as duas suposições da referência ditas como tais.

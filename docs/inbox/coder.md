@@ -1,17 +1,20 @@
 # Pedidos em aberto ao codador
 
-Os dois pedidos anteriores foram entregues (B4 passos 5 a 8, S15.49; computes recusados, S15.50) e estão com o revisor.
-Dois pedidos novos, localizados, **nesta ordem** (planejador, 2026-11-12; decisões em `native-shader-gaps.md` S15.51):
+Pareceres de `8e5cd7c7` e decisões em `native-shader-gaps.md` S15.52 (planejador, 2026-11-12). **Nesta ordem:**
 
-1. **S15-I1:** nas palavras nativas do programa `af644fe46c59ff88`, quais registradores o `RED`/`ATOM` de float lê para
-   endereço e valor, contra o NAK (`sm70.rs`) e o lowering do Eglantine. A palavra alta `0x3F800000` (1,0f) do endereço
-   sugere operando trocado. Se estiver, corrija no lowering, com teste de valor que distinga endereço de valor; diga se o
-   porte de `c9cc7f3` continua necessário.
-2. **S15-I3:** `DefineGlobalMemoryFunctions` usa `uniform_types.U32` sem garantir a definição (aborta no Sirit em Debug,
-   SPIR-V com id 0 em Release). Garanta o tipo sempre que a função for emitida, com teste que aborta sem a correção
-   (os programas `0e75618569a14bc4` e `e70c1edef804b617` do zip, pelo caso estendido).
-
-S15-I4 (o programa de mais de 120 s) só se sobrar tempo: medir onde o tempo vai, sem consertar.
+1. **S15-B7, o caso de compute na fase certa (localizada).** O `[.native-shader-captured]` carrega cada `*_cs.ash` no
+   endereço em que foi gravado (`0x50` num título nativo: `ComputeEnvironment`, `DumpImpl`) e **falha se a fase estiver
+   errada** (por exemplo, exige zero em toda posição de escalonamento do arquivo lido). Refaça S15.50 sobre a rodada nova
+   e diga o porte `c9cc7f3` como emissor sem ocorrência demonstrada. Os pedidos S15-I1 e S15-I4 caíram (S15.52).
+2. **S15-I3 com a lista nova:** `2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a`, `bbb043c34e2d2e47` abortam
+   no Sirit (`OpAccessChain` com tipo de id 0 em `DefineGlobalMemoryFunctions`). Garanta o tipo sempre que a função for
+   emitida, com teste que aborta sem a correção.
+3. **B4, delta de S15-B6 e as deixas incorporadas (contrato; S15.52):** os quatro limites combinados e de saída em
+   `Limits`/`CheckPipeline`, com caso no limite e um acima e mutação; S15-D23 (linha mantida sem saída, aviso e contador),
+   D26 (aviso na primeira ocorrência de cada aproximação), D27 (log do cabeçalho não mapeado limitado), D28 (sujar os
+   quatro estados ao sair de mesh), D29 (`OpUMin` da contagem da task com `maxMeshWorkGroupCount`), D30 (no relato).
+4. **Depois, se der: S15-D33**, metadados do dump ao lado do `.ash` (endereço inicial, deslocamento, workgroup, memória
+   compartilhada, `cbuf_values`), lidos pelo caso.
 
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta

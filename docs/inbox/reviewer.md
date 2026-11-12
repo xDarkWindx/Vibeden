@@ -34,3 +34,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 5. **Computes recusados (codador, 2026-11-12):** diff `ab07f18..c9cc7f3`, relato S15.50, decisões do planejador em S15.51.
    Ponto a olhar além do diff: S15-I1 (a palavra alta `0x3F800000` do endereço do atômico de float sugere operando trocado no
    lowering; se for, o porte de `c9cc7f3` cobre um sintoma).
+
+6. **CQ1, delta (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.10.35 fecha 7.10-B8 e 7.10-B9 com as formas
+   do parecer e decide 7.10-D7 a D11. O CQ2 voltou para o planejador (7.9.36). As decisões sobre os pareceres do B4 e dos
+   computes estão em `native-shader-gaps.md` S15.52 (o delta do B4 volta como diff do codador).

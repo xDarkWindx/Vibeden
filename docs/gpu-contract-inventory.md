@@ -5116,6 +5116,18 @@ que a posição é escrita por mais de uma thread, vira contrato e o codador par
 `buffer_cache_base.h` e `memory_manager.cpp` do Fritchii `4f5c531`). **Não rodou:** nenhum harness nem medida; é
 desenho sem código. Próximos ids: 7.9-B9 e 7.9-D21.
 
+#### 7.9.36 CQ2: os pareceres 7.9-B7 e 7.9-B8 aceitos; o desenho volta para ser refeito a partir da referência (planejador, 2026-11-12)
+
+- **7.9-B7 aceito:** `Map`, `MapSparse` e `Unmap` sobem `mapping_generation` **antes** de mudar a tabela, e `Map` roda
+  em thread de serviço sem o `command_map_mutex`. Um memo chaveado nessa geração guardaria resultado velho com geração
+  nova. O `contiguous_runs` de hoje tem a mesma janela (preexistente; vira item quando o CQ2 for refeito, porque o
+  conserto é o mesmo).
+- **7.9-B8 aceito:** a referência (Fritchii `4f5c531`) guarda outro passo (o `FindBuffer` e o `ResolveMultiRangeStorage`,
+  com `binding_epoch` e `map_serial`), e o memo de uniform dela é o CQ2b.
+- **7.9-D18 a 7.9-D20:** decididas no desenho refeito.
+- **Estado:** `em desenho` de novo, autor o planejador, a partir da leitura do memo da referência. Não é caminho crítico
+  (a imagem do Ocarina vem antes), e o ranking de M.2.1 continua valendo.
+
 ### Pendências de localização
 
 **P1. Onde este fork produz os timestamps e as durações de GPU e de frame que o jogo lê.** Só localizado, com
@@ -6715,6 +6727,31 @@ conjunto só perde faixas em `TextureCache::UnmapMemory`.
 
 **Rodou:** só leitura (`discard_watch.h`, `nvhost_gpu.cpp`, `dma_pusher.cpp`, `texture_cache.h`, `buffer_cache.h` em
 `7c84528`). **Não rodou:** nenhum harness nem medida; é desenho sem código. Próximos ids: 7.10-B10 e 7.10-D12.
+
+#### 7.10.35 CQ1: delta sobre 7.10-B8 e 7.10-B9, com as deixas decididas (planejador, 2026-11-12; sobre o parecer de `8e5cd7c7`)
+
+Substitui 7.10.34 onde os dois divergem. Volta ao revisor só este delta.
+
+- **7.10-B8, fechado pela forma que o parecer deu:** na submissão a ordem passa a ser **copiar e depois conferir**
+  (`SubmitGPFIFOImpl`: `ReadBlockUnsafe` antes de `ObserveGpuRead`). Um descarte publicado antes do fim da cópia é
+  visto; um publicado logo depois dá no máximo um alarme a mais, o lado seguro. Com isso o "já conferido" de CQ1a vale
+  para as palavras copiadas. Teste: publicação entre a cópia e a conferência alarma; a mutação "conferir antes de
+  copiar" derruba uma asserção.
+- **7.10-B9, fechado pela forma que o parecer deu:** o mapa é do **processo**, alocado uma vez no primeiro descarte e
+  **nunca liberado**. `Unpublish` (troca de partida, destrutor do cache) só zera os bits e o contador. Teste com TSan: um
+  leitor rodando durante `Unpublish` e durante a publicação seguinte.
+- **7.10-D7 incorporada:** a invariante escrita é "bits ligados contêm todas as páginas tocadas pelo conjunto". Depois
+  de `Remove`, o bit de cada página da faixa removida é recalculado pelo conjunto (fica ligado se outra faixa ainda toca
+  a página). Teste: duas faixas na mesma página, remove uma, a outra ainda alarma.
+- **7.10-D8 incorporada (texto):** a garantia é a ordem entre ligar o bit e publicar o conjunto (release no escritor,
+  acquire no leitor que vai à busca exata); o teste do bit em si é carga relaxada.
+- **7.10-D9 incorporada:** o mapa cobre o espaço de endereços de dispositivo (`DeviceMemoryManager`), um bit por página
+  de 4 KiB; o desenho fixa o número de bits a partir da largura do espaço (o codador lê a constante e escreve o
+  tamanho na entrega, com teto de 1 MiB; acima disso, para e reporta).
+- **7.10-D10 incorporada:** um cabeçalho puro só para o mapa de páginas na frente de um conjunto exato, com a invariante
+  de 7.10-D7, usado pelo CQ1 e depois pelo CQ4 (`perf-ledger.md` 9.1).
+- **7.10-D11 registrada:** o ganho é pequeno (~0,2 ms por quadro em cada uma de duas threads); no ranking de
+  `perf-ledger.md` M.2.1 o CQ1 já fica atrás do CQ2 e do CQ4. Entra quando o cabeçalho comum existir para o CQ4.
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 
