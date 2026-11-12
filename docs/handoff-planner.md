@@ -22,6 +22,10 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
      (`ocarina-walk-design.md` 4: começar pela regra da cópia que cobre) e de **P-4** (seção 5: identificar `0x585`,
      `0x586` e `0x35e`), seguindo a seção 0 daquele doc. P-2 antes de P-4.
+  4. **Desempenho do Ocarina, vista parada na saída da cabana** (`perf-ledger.md` 2, "Parado na saída da cabana";
+     partida `084755`): o quadro de 35,4 ms está fechado por thread e o limite é a cadeia de comandos, não o jogo.
+     Decidir a ordem proposta lá (C-0 a C-4): a espera de fence antes de suspender o canal (5,6 ms por quadro) vem
+     antes do P-4, cuja premissa caiu (`ocarina-walk-design.md` 5, nota de 2026-11-12). Nada disso tem desenho.
 - Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
   S13d; P-5 com perfil novo; desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
@@ -77,7 +81,9 @@ item sai daqui no mesmo commit.
 ## 4. Passagens em aberto
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
-  `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
+  `perf-ledger.md` 2) · espera: zip de `logs -Pack`. Ocarina, C-0: parado na frente da saída da cabana, ~30 s depois do
+  aquecimento, `Force maximum clocks` desligado e ligado, alternando, duas partidas por braço, sem gravar perfil
+  (`perf-ledger.md` 2, "Parado na saída da cabana"). O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: `docs/inbox/coder.md` (S13d, `native-shader-gaps.md` S13.43; depois o delta de Walk-B4 e Walk-B5, `ocarina-walk-design.md` 20) · espera: entregas no modelo 4.2.
 - Para o revisor: nada agora (`docs/inbox/reviewer.md`). Já voltaram: P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 bloqueado por Walk-B4 e Walk-B5 (seção 18); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).

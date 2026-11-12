@@ -14,7 +14,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
-| P-4 | escritas de registrador repetidas no anel | `aberto`; **destravado**: D3 mediu 48% das escritas de macro repetindo o valor, 65% em três métodos (7.10.33); falta completar o desenho | planejador | 5 |
+| P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -286,6 +286,21 @@ segundo desenho, depois.
 
 **Obrigações:** classe contrato (ordem e exatidão de comandos); teste que compare o estado final dos registradores com e
 sem o descarte numa sequência gravada; contador de escritas descartadas; A/B no FE e no Ocarina.
+
+**Premissa revista (planejador, 2026-11-12; partida `084755`, build `23e3908`; análise em `perf-ledger.md` 2, "Parado na
+saída da cabana", itens 5 e 6).** Os dois itens de "Falta conferir" e a regra de decisão acima ficam respondidos assim:
+- **Retirado: "descartar na frente a escrita que repete o valor".** Já existe: `Maxwell3D::FrontWrite` retorna antes do
+  anel quando o método não está na `execution_mask`, o registrador e a sombra já têm o valor e não há laço de instância
+  pendente (verificado; vem do commit do split). O D3 conta o que a trás aplica, depois desse filtro.
+- **Os três métodos de 7.10.33 são gatilhos:** `0x585` é `draw.end`, `0x586` é `draw.begin`, `0x35e` é
+  `vertex_buffer.count` (verificado em `engines/maxwell_3d.h`); os dez mais repetidos são todos gatilhos (draw, dados e
+  bind de constant buffer, report, clear de report) e somam 91% das repetições. A regra "acima de 20% repete" não mede
+  o que pode ser descartado.
+- **O que sobra para o P-4:** de cada sete pares `draw.begin`/`draw.end` só um vira draw (medido); os outros retornam
+  cedo em `DrawManager::ProcessDraw`, por hipótese com `count` zero (objeto cortado pelo culling). Primeiro o
+  diagnóstico **D4** (localizada, sob `BackStats::Enabled()`): retornos cedo de `ProcessDraw` por motivo (`count` zero,
+  `instance_count` zero, condição falsa, execução falhada) e pares por draw. Depois o desenho: par vazio resolvido na
+  frente ou pares em bloco (`split_batch` da referência). Continua contrato: comandos exatos (`AGENTS.md` 4).
 
 ## 6. P-5: custo por draw e esperas das threads do jogo (ponteiros)
 
