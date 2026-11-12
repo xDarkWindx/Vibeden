@@ -17,6 +17,7 @@
 #include "video_core/accuracy_parts.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/gpu_split.h"
+#include "video_core/macro_turing.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 
@@ -99,10 +100,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     VideoCommon::BackStats::is_draw_thread = false;
 #ifdef ARCHITECTURE_x86_64
     // Front macros run compiled (macro_turing_jit.h) only.
-    const char* jit = std::getenv("EDEN_MME_JIT");
     // Macro parameters the GPU wrote are re-read before a macro runs (VideoCommon::NativeMacroRefresh),
     // which flushes the back's caches: macros then stay on the back, as in mode 1.
-    front_macros = mode == '2' && (jit == nullptr || jit[0] != '0') && !VideoCommon::NativeMacroRefresh() &&
+    front_macros = mode == '2' && Tegra::TuringMacroJitEnabled() && !VideoCommon::NativeMacroRefresh() &&
                    !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::MacroParameters);
 #endif
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",

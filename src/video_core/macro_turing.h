@@ -8,11 +8,22 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <span>
 #include <string_view>
 #include <functional>
 
 namespace Tegra {
+
+/// EDEN_MME_JIT=0 runs native macros through TuringMacroInterpreter instead of compiled code. The one reader of the
+/// key (Smell-D8): the macro engines and the GPU thread split ask here, so they cannot disagree on its value.
+inline bool TuringMacroJitEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("EDEN_MME_JIT");
+        return value == nullptr || value[0] != '0';
+    }();
+    return enabled;
+}
 
 // TU104/GA10x MME has two ALUs and two outputs per 96-bit instruction.
 class TuringMacroInterpreter {

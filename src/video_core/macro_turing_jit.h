@@ -18,15 +18,6 @@
 
 namespace Tegra {
 
-/// EDEN_MME_JIT=0 runs native macros through TuringMacroInterpreter instead of compiled code.
-inline bool TuringMacroJitEnabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_MME_JIT");
-        return value == nullptr || value[0] != '0';
-    }();
-    return enabled;
-}
-
 // x86-64 code for the TU104/GA10x MME: every instruction of the uploaded macro memory compiled
 // once (each a block that falls through to the next one, branches and loops through a jump
 // table), with the semantics of TuringMacroInterpreter. Emits (method writes), register reads
