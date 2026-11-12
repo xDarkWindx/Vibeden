@@ -9,8 +9,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
 | D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `entregue`; delta de Walk-B5 em `56da84c` (relato 27); espera o parecer só de B5 | revisor | 20, 22, 24, 26, 27 |
-| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `entregue`; delta de Walk-B6 em `3012c31` (relato 27); espera o parecer só de B6 | revisor | 21, 23, 25, 26, 27 |
+| D2 | diagnóstico que decide P-3 | `aprovado`; Walk-B5 fechado no parecer 28; linhas corrigidas a conferir no Windows | usuário | 26, 27, 28 |
+| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `aprovado`; Walk-B6 fechado no parecer 29; UI/erro no arquivo a conferir no Windows | usuário | 26, 27, 29 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -1262,3 +1262,36 @@ Custo esperado: nenhum.
 Lacunas locais decididas: setting.sh e setting-mutants.py para o caminho de carga; o membro real de Settings::Values.
 Parei por: fim da entrega.
 ```
+
+## 28. Parecer do delta de Walk-B5 sobre `1cb859b` (revisor, 2026-11-12)
+
+**Veredito: aprovado. Walk-B5 fechado; [B] abertos no delta: nenhum.** Peça: `56da84c`, contra pedido 26 e relato 27.
+**Verificado por leitura:** `FlushWork` copia o último present real, relativo à origem do CSV, separado do início do
+período. A linha identifica o período final não lido, seus intervalos/totais e, à parte, a cauda desde esse último
+present, com duração própria e o trabalho de `open_partial`. O início do período já não é chamado de último present.
+Sem present os limites continuam indisponíveis. Acumulação, conservação e fechamento não foram alterados.
+W13 agora distingue t=5008 do último present t=5120; W16 cobre período de 1007 ms com intervalo fechado de 1000 ms
+e cauda de 7 ms, incluindo o texto e ausência da frase anterior. As quatro mutações novas discriminam os erros
+corrigidos. Quando nenhuma janela fechou, t=0 é o início da sessão de presents; “fim da última janela” é uma descrição
+genérica desse limite, sem confundi-lo com o último present nem alterar o recorte publicado.
+**Rodou:** só leitura de diff, formatação, testes/mutações e registro; `git diff --check`. **Conferido sem repetir:**
+68 casos / 5.331 asserções em três builds; work 40/40, controle 0/17; msvc-check 2/2, 0 achados.
+**Não rodou:** execuções relatadas, build, MSVC ou jogo. **[D] novos:** nenhum. **Fora do delta:** o problema de âncora
+do `perf_report` já reportado em 27 não é resolvido por este delta e permanece com o planejador; não se atribui a
+correção dele à aprovação de D2. A linha real do fim fica para a rodada Windows.
+
+## 29. Parecer do delta de Walk-B6 sobre `1cb859b` (revisor, 2026-11-12)
+
+**Veredito: aprovado. Walk-B6 fechado; [B] abertos no delta: nenhum.** Peça: `3012c31`, contra pedido 26 e relato 27.
+**Verificado por leitura:** só esta opção deixa de ter faixa no `Setting`; `LoadString`/`SetValue` passam 0 e 31 crus
+até `ChooseWindow`, que seleciona 4 s com `in_range=false`. `Recorder::Begin` já usa esse resultado para o erro e
+para configurar a sessão. O campo Qt continua em 1–30; outras opções e o `Setting` comum não mudaram. Não houve
+mudança de formato nem de outra thread leitora.
+O caso novo usa o membro real de `Settings::Values`, carrega texto e chama a seleção da sessão, em vez de apenas
+simular o clamp. Cobre padrão, 0/31 e 7/30; a mutação restaura a declaração com faixa no header real. O harness liga
+os settings reais; os símbolos não resolvidos de log/FS ficam fora do caminho exercitado, limitação declarada,
+sem contar crash como mutação derrubada. O teste também foi incluído no `tests.exe` e a ferramenta registrada.
+**Rodou:** só leitura de diff, carga/seleção, UI preservada, CMake, runners/mutações e registro; `git diff --check`.
+**Conferido sem repetir:** setting 1 caso / 11 asserções; 2/2 mutações, controle 0/1; msvc-check 2/2, 0 achados.
+**Não rodou:** execuções relatadas, UI/Qt, build MSVC ou jogo. **[D] novos:** nenhum. **Fora do delta:** nada.
+A linha de erro e o fallback no log real continuam para a rodada Windows.

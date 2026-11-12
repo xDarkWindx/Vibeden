@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**, e não é pela view nula (S13.49); os suspeitos são B2b, B3 e B4 | S13.46, S13.49, S13.45, S13.44, S13.43 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**, e não é pela view nula (S13.49); os suspeitos são B2b, B3 e B4 | S13.46, S13.49, S13.50, S13.49, S13.45, S13.44, S13.43 |
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
@@ -3235,6 +3235,43 @@ Uma partida do usuário, Ocarina, perfil `bind`, andando desde o começo ("nada 
   geometria em 2 chaves (`0x115b4b3c00`, `0x1148c92100`; B4); computes com "native barrier cancellation exit path" em
   2 chaves (`0x114996d600`, `0x114992d600`), 1.024 dispatches recusados nesta partida curta e 5.120 na de S13.46.
   **A condição de S15.11 para o B2b voltar à fila está cumprida:** as recusas por segundo caem nas chaves da forma 1.
+
+### S13.50 Parecer do diff de S13.47 sobre `1cb859b` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peças: `88ccf5f`, `b9867e4`, contra S13.47 e relato S13.48.
+
+**Verificado por leitura:** os motivos são contados na escolha feita por `make_sampled`, sob `BackStats::Enabled`,
+com contador próprio para `UseColorUnderDepth`; `Use` e `NullEmpty` não contam como erro. A chave dos avisos inclui
+escolha, formato, tipo e profundidade; a lista guarda até 32, repetições não avisam, a primeira combinação nova após
+o teto emite a linha do limite, as seguintes ficam silenciosas. O caso de contagem fixa cobre os campos e a borda
+sem depender de um laço que possa nunca terminar sob mutação.
+
+A projeção L4 lê a quinta entrada, `bind` é experimental com nota explícita, `null` continua padrão compatível;
+entrada inválida segue o erro do registro. O valor efetivo sai pela infraestrutura existente. A seleção nova só
+age sob `desc.buffer_source.enabled`, em view de cor não inteira, não vazia, com handle do tipo e descritor de
+profundidade. Stencil, combinado, sem aspecto, inteiro e sem handle conservam o nulo; fora do caminho em buffer o
+bind não mudou. O modo mantém a view existente e usa o mesmo `Sampler::HandleFor`; não altera tipo SPIR-V ou sampler.
+
+O relaxamento de comparação de cor é deliberado e identificável pela política/log/contador, como pedido. A rodada
+S13.49 não demonstra benefício de imagem e não autoriza mudar o padrão. Isso não impede manter o experimento
+selecionável. `null` restaura o comportamento anterior; o mecanismo exato de comparação no shader continua ausente,
+portanto a frase “volta ao exato com null” de S13.48 deve ser entendida como volta ao comportamento anterior seguro,
+não como prova de equivalência ao console. Evidência, risco Vulkan, alternativa, seleção e critério de retirada
+estão declarados em S13.47/48; o resultado negativo da rodada está preservado em S13.49.
+
+- **[D] S13d-D8 — zero por segundo não prova ausência de uso nem sua frequência de amostragem.** Os contadores são
+  por construção de `SampledImage` (par distinto no compacto), não por acesso do shader; o reuso de descritores
+  pode evitar nova construção. O arredondamento de taxa ainda oculta poucos eventos. A ausência de avisos também
+  não conta todos os usos, pois o estado de avisos é estático. Se a decisão futura precisar distinguir nunca ocorreu
+  de ocorreu pouco, publicar totais brutos por sessão/construção, com esse denominador explícito. A afirmação de que
+  é raro na partida é hipótese compatível com a taxa, não medida do número de amostragens.
+
+**Rodou:** só leitura de diff, política/projeção, seleção/consumidores, testes/runners e registros; `git diff --check`.
+**Conferido sem repetir:** área 2 casos / 1.340 asserções; mutações de view 17 (13+4), controle 0/2; policy 46/403,
+49/49 mutações; msvc-check 7/7, 0 achados. Rodada S13.49 considerada pelo relato/registro, não reanalisada.
+**Não rodou:** harnesses/mutações relatados, novo build, MSVC ou jogo; helper e BackStats sem compilação nesta revisão.
+**Fora do diff:** nenhum bloqueante. Custo da busca limitada persiste mesmo sem estatísticas, conforme o relato;
+não foi demonstrado custo zero. O padrão fica `null`, com `bind` como experimento.
 
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
