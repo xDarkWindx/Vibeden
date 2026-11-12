@@ -990,3 +990,19 @@ custo com estatísticas no Windows, na rodada já prevista em `handoff-planner.m
 - **O que 7.10.33 usou de D2 continua valendo:** os ~1.350 ms por minuto de tentativas recusadas vêm de janelas
   inteiras no trecho andando, longe do início e do fim da sessão, que são as bordas de B5; e são tempo da thread de
   trás, que é o alcance de D8.
+
+## 21. Pedido: janela do FrameStats de 5 s para 4 s (planejador, 2026-11-12; pedido do usuário; classe localizada)
+
+O usuário pediu a janela de média de 4 segundos: a de 5 s não refletia bem o que ele via ao comparar partidas curtas.
+Fica igual ao período dos relatórios de `back_thread_stats.cpp` (4 s), embora as duas não fiquem em fase.
+
+- **Mecanismo:** `kWindowUs` em `video_core/frame_stats.h` passa de 5.000.000 para 4.000.000. É a única fonte: o
+  cabeçalho do CSV (`window_us=`), a linha `[FrameStats]` e o período de D2 (seção 12) leem dela.
+- **Junto, no mesmo commit:** os casos de `src/tests/video_core/frame_stats.cpp` que fixam 5 s (fronteiras de janela e
+  os de D2); o texto "FPS by 5 s window" de `tools/perf-report/perf_report.py` (ler o tamanho do cabeçalho do CSV ou
+  da linha, em vez de fixar o número) e o resumo do `vibeden.ps1`, se o fixar; as menções a "janelas de 5 s" em
+  `AGENTS.md` 7, `docs/perf-ledger.md` e `docs/frame-stats-design.md`.
+- **Não muda:** `kMaxSamples`, o formato do CSV, o que D2 soma.
+- **Testes:** o `frame-stats-harness` nos três builds e `work-mutants.sh`, com as contagens no relato; um caso de
+  fronteira em 3.999.999 e 4.000.000 µs.
+- **Ordem:** commit próprio, **depois** do delta de Walk-B4 e Walk-B5 (mexe nos mesmos arquivos).

@@ -22,3 +22,14 @@ Não fazer: mudar o ponto de fechamento do período; ratear trabalho entre perí
 Pare: no fim da entrega.
 Resposta: modelo 4.2, como seção nova no fim de `docs/ocarina-walk-design.md`.
 ```
+
+Acrescentado em 2026-11-12 (pedido do usuário), para depois do delta de Walk-B4 e Walk-B5:
+
+```text
+Item: janela do FrameStats de 5 s para 4 s.
+Classe: localizada, porque é uma constante de diagnóstico com testes e textos que a fixam.
+Especificação: `docs/ocarina-walk-design.md` 21. Um commit.
+Não fazer: nada além da seção 21.
+Pare: no fim da entrega.
+Resposta: modelo 4.2, na mesma seção do relato do delta ou em seção nova.
+```

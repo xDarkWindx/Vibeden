@@ -13,7 +13,8 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   1. **Entrega do S13d** (codador; `docs/inbox/coder.md`, primeiro bloco; desenho fechado em `native-shader-gaps.md`
      S13.43) → ler o relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na
      seção 3 (roteiro em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
-  2. **Entrega do delta de Walk-B4 e Walk-B5** (codador, depois do S13d; `ocarina-walk-design.md` 20) → conferir e
+  2. **Entrega do delta de Walk-B4 e Walk-B5 e da janela de 4 s** (codador, depois do S13d; `ocarina-walk-design.md` 20
+     e 21) → conferir e
      pedir a revisão do delta (só os bloqueantes).
   3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
