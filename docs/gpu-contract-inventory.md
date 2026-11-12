@@ -6199,7 +6199,7 @@ Uma partida por braço, caminhos e durações diferentes: vale pelas razões por
 #### 7.10.25 O mesmo perfil de CPU em JSON (`tools/diagsession-json`): números por thread e três pistas novas (planejador, 2026-11-11)
 
 O usuário converteu a captura de 7.10.23 com a ferramenta nova (`AGENTS.md` 7). Arquivo:
-`docs/logs/2026-11-11-710-passo2-4ef53cd/perfil-cpu-bc3-795968c104ea44c6.json.gz`. 26,5 s, amostra de 1 ms, 6,2 núcleos
+`docs/logs/2026-11-11-710-passo2-4ef53cd/perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz`. 26,5 s, amostra de 1 ms, 6,2 núcleos
 ocupados em média, nomes de função resolvidos para o `vibeden.exe`. Braço `astc_recompression=Bc3`. **Só CPU amostrada:
 espera e bloqueio não aparecem** (limite dito no README da ferramenta).
 

@@ -11,6 +11,15 @@ variables from the .info, the watched settings that are not at their default, an
 numbers are over the WHOLE CSV, load screens included: they locate a run, they do not replace tools/perf-report, which
 works on the window of the scene.
 
+CPU profiles (perfil-cpu-<run stem>[_<note>].json.gz, the output of tools/diagsession-json) get a table of their own:
+the run they belong to, duration, samples, cores busy, whether the names came from a matching PDB, and the busiest
+threads. --check fails on a profile that is not readable JSON of that tool; it warns about a profile whose name does
+not carry the stem of a run kept in the same folder, and about one captured without a matching PDB.
+
+Attachments (anexo-<what>.<jpg|png|webp|csv|txt|json|gz>: screenshots and other evidence that goes with a round)
+get a third table: folder, file, kind, size. --check fails on an attachment above 1 MiB and warns about one the
+folder's README row does not name, because a picture without a caption is not evidence.
+
 --check fails on: an unreadable .gz; two files with the same content; a log without its .info; a folder that is not in
 the table of docs/logs/README.md, or a row there without its folder; the whole directory above 20 MiB. It warns (without
 failing) about a run no doc cites outside docs/logs and the validation log, a run without a frame CSV, a folder
@@ -19,6 +28,7 @@ above 1 MiB, and a reference game with fewer than two runs kept. It reads files 
 import argparse
 import gzip
 import hashlib
+import json
 import os
 import re
 import sys
@@ -29,6 +39,9 @@ GAMES = {
     '0400A3A01EE4C000': 'Pokopia',
     '0400486024DEC000': 'Ocarina',
 }
+PROFILE = re.compile(r'^perfil-cpu-(.+)\.json\.gz$')
+ATTACHMENT = re.compile(r'^anexo-(.+)\.(jpg|png|webp|csv|txt|json|gz)$')
+ATTACHMENT_LIMIT = 1024 * 1024
 RUN = re.compile(r'^(\d{8})-(\d{6})_([^_]+)_(.+)_([0-9a-f]{7,40})\.txt\.gz$')
 TOTAL_LIMIT = 20 * 1024 * 1024
 FOLDER_WARN = 1024 * 1024
@@ -113,8 +126,28 @@ def log_numbers(lines):
     return GAMES.get(game, game or '?'), last, failed, rejected
 
 
+def read_profile(path, folder, name, tail, digest, problems):
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8') as file:
+            data = json.load(file)
+        meta = data['meta']
+        if meta.get('tool') != 'diagsession-json':
+            raise ValueError('not a diagsession-json file')
+        threads = sorted(data.get('threads', []), key=lambda item: item.get('pct_of_process', 0), reverse=True)
+        return {
+            'folder': folder, 'name': name, 'tail': tail, 'sha': digest[:8], 'kib': os.path.getsize(path) // 1024,
+            'process': meta.get('process', '?'), 'seconds': float(meta.get('duration_s', 0)),
+            'samples': int(meta.get('samples_process', 0)), 'cores': float(meta.get('avg_cores_busy', 0)),
+            'pdb': 'matching PDB' in str(meta.get('symbols', '')),
+            'threads': ', '.join(f"{item.get('name', '?')} {item.get('pct_of_process', 0):.0f}%" for item in threads[:4]),
+        }
+    except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
+        problems.append(f'unreadable profile: {folder}/{name} ({error})')
+        return None
+
+
 def collect(root):
-    runs, problems, warnings = [], [], []
+    runs, profiles, attachments, problems, warnings = [], [], [], [], []
     hashes = {}
     total = 0
     folders = sorted(name for name in os.listdir(root) if os.path.isdir(os.path.join(root, name)))
@@ -130,6 +163,17 @@ def collect(root):
             if digest in hashes:
                 problems.append(f'duplicate content: {folder}/{name} and {hashes[digest]}')
             hashes[digest] = f'{folder}/{name}'
+            attachment_match = ATTACHMENT.match(name)
+            if attachment_match:
+                attachments.append({'folder': folder, 'name': name, 'kind': attachment_match.group(2),
+                                    'sha': digest[:8], 'kib': os.path.getsize(path) // 1024})
+                if os.path.getsize(path) > ATTACHMENT_LIMIT:
+                    problems.append(f'attachment above 1 MiB: {folder}/{name}')
+                continue
+            profile_match = PROFILE.match(name)
+            if profile_match:
+                profiles.append(read_profile(path, folder, name, profile_match.group(1), digest, problems))
+                continue
             match = RUN.match(name)
             if not match:
                 continue
@@ -150,7 +194,7 @@ def collect(root):
                 warnings.append(f'no frame CSV: {folder}/{name}')
             game, last, failed, rejected = log_numbers(lines)
             runs.append({
-                'folder': folder, 'run': match.group(2), 'tree': match.group(3), 'profile': match.group(4),
+                'folder': folder, 'stem': name[:-len('.txt.gz')], 'run': match.group(2), 'tree': match.group(3), 'profile': match.group(4),
                 'commit': (info.get('Commit') or match.group(5))[:7], 'build': info.get('BuildType', '?'),
                 'env': '; '.join(info['env']), 'watched': info['watched'], 'game': game, 'log_seconds': last,
                 'failed': failed, 'rejected': rejected, 'frames': frames, 'sha': digest[:8],
@@ -159,6 +203,12 @@ def collect(root):
         total += size
         if size > FOLDER_WARN:
             warnings.append(f'folder above 1 MiB: {folder} ({size // 1024} KiB)')
+    stems = {(run['folder'], run['stem']) for run in runs}
+    for profile in [item for item in profiles if item]:
+        if not any(folder == profile['folder'] and profile['tail'].startswith(stem) for folder, stem in stems):
+            warnings.append(f"profile not tied to a run kept in its folder: {profile['folder']}/{profile['name']}")
+        if not profile['pdb']:
+            warnings.append(f"profile without a matching PDB (names are module+RVA): {profile['folder']}/{profile['name']}")
     per_game = {}
     for run in runs:
         per_game[run['game']] = per_game.get(run['game'], 0) + 1
@@ -168,7 +218,7 @@ def collect(root):
                             '(keep the next ones that arrive; never prune a game below it)')
     if total > TOTAL_LIMIT:
         problems.append(f'docs/logs holds {total // 1024} KiB, above the 20 MiB limit')
-    return folders, runs, problems, warnings, total
+    return folders, runs, [item for item in profiles if item], attachments, problems, warnings, total
 
 
 def check_readme(root, folders, problems):
@@ -180,6 +230,14 @@ def check_readme(root, folders, problems):
             problems.append(f'folder without a row in docs/logs/README.md: {folder}')
     for folder in sorted(listed - set(folders)):
         problems.append(f'row in docs/logs/README.md without its folder: {folder}')
+
+
+def check_attachments(root, attachments, warnings):
+    with open(os.path.join(root, 'README.md'), encoding='utf-8') as file:
+        text = file.read()
+    for item in attachments:
+        if item['name'] not in text:
+            warnings.append(f"attachment the README does not describe: {item['folder']}/{item['name']}")
 
 
 def check_citations(docs, runs, warnings):
@@ -208,7 +266,7 @@ def readme_cells(root):
     return cells
 
 
-def write_index(root, runs, total):
+def write_index(root, runs, profiles, attachments, total):
     analysed = readme_cells(root)
     out = [
         '# Índice das partidas guardadas em `docs/logs`',
@@ -238,6 +296,40 @@ def write_index(root, runs, total):
         out.append(f"| {run['game']} | `{run['folder']}` | `{run['run']}` | `{run['commit']}` | {profile} | "
                    f"{run['watched'] or '—'} | {run['log_seconds']:.0f} | {numbers} | {run['failed']} | "
                    f"{run['rejected']} | {analysed.get(run['folder'], '—')} | `{run['sha']}` | {run['kib']} |")
+    out += [
+        '',
+        '## Perfis de CPU',
+        '',
+        'Saídas de `tools/diagsession-json` guardadas com a partida de que são (o nome do arquivo leva o da partida).',
+        'O que o perfil traz e não traz (espera não aparece; pilhas pelo JIT perdem os chamadores) está no `README.md`',
+        'daquela ferramenta. "Threads" são as quatro que mais usaram CPU, em % do processo.',
+        '',
+        '| Pasta | Perfil | Processo | Duração (s) | Amostras | Núcleos ocupados | PDB casado | Threads | Analisada em | '
+        '`sha256` | KiB |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ]
+    for profile in sorted(profiles, key=lambda item: (item['folder'], item['name']), reverse=True):
+        out.append(f"| `{profile['folder']}` | `{profile['name']}` | {profile['process']} | {profile['seconds']:.1f} | "
+                   f"{profile['samples']} | {profile['cores']:.1f} | {'sim' if profile['pdb'] else '**não**'} | "
+                   f"{profile['threads']} | {analysed.get(profile['folder'], '—')} | `{profile['sha']}` | "
+                   f"{profile['kib']} |")
+    if not profiles:
+        out.append('| — | nenhum guardado | | | | | | | | | |')
+    out += [
+        '',
+        '## Anexos',
+        '',
+        'Capturas de tela e outras evidências que acompanham uma rodada (`anexo-<o quê>.<ext>`). O que cada um mostra',
+        'está na linha da pasta no `README.md`.',
+        '',
+        '| Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |',
+        '| --- | --- | --- | --- | --- | --- |',
+    ]
+    for item in sorted(attachments, key=lambda entry: (entry['folder'], entry['name']), reverse=True):
+        out.append(f"| `{item['folder']}` | `{item['name']}` | {item['kind']} | {analysed.get(item['folder'], '—')} | "
+                   f"`{item['sha']}` | {item['kib']} |")
+    if not attachments:
+        out.append('| — | nenhum guardado | | | | |')
     with open(os.path.join(root, 'INDEX.md'), 'w', encoding='utf-8') as file:
         file.write('\n'.join(out) + '\n')
 
@@ -248,15 +340,16 @@ def main():
     parser.add_argument('--root', default=os.path.join(os.path.dirname(__file__), '..', '..', 'docs', 'logs'))
     args = parser.parse_args()
     root = os.path.normpath(args.root)
-    folders, runs, problems, warnings, total = collect(root)
+    folders, runs, profiles, attachments, problems, warnings, total = collect(root)
+    check_attachments(root, attachments, warnings)
     check_readme(root, folders, problems)
     check_citations(os.path.dirname(root), runs, warnings)
-    write_index(root, runs, total)
+    write_index(root, runs, profiles, attachments, total)
     for line in warnings:
         print('warning: ' + line)
     for line in problems:
         print('PROBLEM: ' + line)
-    print(f'{len(runs)} runs in {len(folders)} folders, {total // 1024} KiB; '
+    print(f'{len(runs)} runs and {len(profiles)} CPU profile(s) and {len(attachments)} attachment(s) in {len(folders)} folders, {total // 1024} KiB; '
           f'{len(problems)} problem(s), {len(warnings)} warning(s)')
     return 1 if args.check and problems else 0
 

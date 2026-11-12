@@ -178,7 +178,9 @@ padrão (4).
   - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro. **O planejador guarda em `docs/logs/`, no
     commit da análise, toda partida que a análise usa como medida ou evidência** (uma por braço, comprimida), e não
     guarda duplicada, irrelevante nem defeituosa; ficam sempre as âncoras, os marcos grandes e pelo menos duas partidas
-    por jogo de referência (critérios em `docs/logs/README.md`; usuário, 2026-11-12). No mesmo
+    por jogo de referência (critérios em `docs/logs/README.md`; usuário, 2026-11-12). **Os perfis de CPU e os anexos
+    (capturas de tela, outras evidências) têm o mesmo tratamento**: vão para a pasta da rodada (`perfil-cpu-<partida>…`,
+    `anexo-<o quê>…`; imagem recortada na janela do jogo), descritos na linha dela, e entram no índice. No mesmo
     commit: a linha da rodada no `README.md` de lá e `python3 -I tools/logs-index/logs_index.py --check`, que regenera
     o índice `docs/logs/INDEX.md` (jogo, commit, perfil, variáveis, números e `sha256` por partida) e acusa duplicata,
     arquivo quebrado, pasta sem linha e partida que nenhum doc cita.

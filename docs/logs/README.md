@@ -25,6 +25,27 @@ com `--check` e não commita com `PROBLEM`.
   comparação: nenhuma limpeza baixa um jogo disso, e enquanto um jogo tiver menos de duas, a próxima partida dele que
   chegar é guardada mesmo sem item que a cite (o `--check` avisa qual jogo está abaixo).
 
+**Perfis de CPU (usuário, 2026-11-12): o mesmo tratamento das partidas.** O JSON que o usuário manda
+(`tools/diagsession-json`) é guardado no commit da análise que o usa, comprimido, **na pasta da partida de que é**, com
+o nome `perfil-cpu-<nome da partida>[_<nota>].json.gz` (o nome da partida é o do log, sem `.txt`), e a linha da pasta
+no `README.md` diz que trecho foi capturado. Valem os mesmos critérios: não entra duplicado, irrelevante (nenhum doc o
+usa) nem defeituoso (JSON ilegível; captura **sem PDB casado**, em que as funções saem como `módulo+RVA`; captura do
+processo errado); sai na limpeza quando o problema que mostrou está resolvido e ele não é de âncora nem de marco. O
+índice tem uma tabela só deles (duração, amostras, núcleos ocupados, PDB, threads que mais pesam, onde foi analisado),
+e o `--check` acusa perfil ilegível e avisa do que não está preso a uma partida guardada ou veio sem PDB.
+
+**Anexos (usuário, 2026-11-12): capturas de tela e outras evidências entram junto do log.** O que o usuário manda
+além do log e do perfil (imagem do jogo, da tela de configuração, lista de eventos do Nsight, um trecho de saída) e que
+a análise usa vai para a pasta da rodada como `anexo-<o quê>.<ext>` (`jpg`, `png`, `webp`, `csv`, `txt`, `json`, `gz`),
+e a linha da pasta no `README.md` **diz o que cada anexo mostra** (build, cena, o que olhar). Regras próprias:
+- imagem **recortada na janela do jogo ou do emulador** antes de guardar (a captura de tela inteira traz o resto da
+  área de trabalho do usuário, que não entra no repositório), em JPEG de qualidade ~85 quando for foto de jogo;
+- até 1 MiB por anexo (o `--check` falha acima disso); par de comparação (nosso build contra a referência) conta como
+  uma evidência e fica junto;
+- mesmos critérios de entrada e de saída das partidas; a imagem de **marco** (a primeira vez que algo aparece certo) e
+  a de referência de um defeito aberto ficam enquanto o item existir.
+O índice tem uma tabela de anexos, e o `--check` avisa do anexo que o `README.md` não descreve.
+
 Partida descartada por defeito de roteiro **não se guarda**, mas a linha do `validation-log.md` diz que existiu e por
 que não serve. Na dúvida entre guardar e não guardar uma partida que um doc cita, guarde: são ~200 KiB.
 
@@ -64,8 +85,8 @@ da pasta, na tabela abaixo, e na seção da coluna "Analisada em".
 - **Sai** a pasta de uma rodada quando o item que a usa passa a `encerrado` e outra rodada mais nova serve de referência
   (quem consolida o doc do item, `AGENTS.md` 10, apaga a pasta no mesmo commit). O histórico do git a guarda.
 - **Forma:** uma pasta por rodada, `<data>-<assunto>-<commit curto>`. O log vai comprimido (`gzip -9`, `.txt.gz`); o
-  `.info` e o CSV de quadros vão como estão, com os nomes que o `vibeden.ps1` deu. Nada de dump de processo, cache de
-  shaders ou imagem.
+  `.info` e o CSV de quadros vão como estão, com os nomes que o `vibeden.ps1` deu. Nada de dump de processo nem de cache
+  de shaders; imagem só como anexo (abaixo, "Anexos").
 - **Tamanho:** uma rodada passa de 1 MiB só com motivo dito na tabela; a pasta inteira fica abaixo de ~20 MiB. Perto
   disso, tire as rodadas mais velhas antes de pôr outra.
 - **Toda pasta tem linha na tabela abaixo**, no commit que a cria: build, o que cada partida é e a seção que a analisa.
@@ -98,15 +119,15 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
-| `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-bc3-…json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
+| `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
 | `2026-11-11-passo3-f2c2daf/` | `dev` `f2c2daf`, `Release` | Ocarina `053437` `base` (cabana, andando e girando a câmera, com o passo 3 da oclusão e o delta do S13c); FE na praça `053719` `base` | `gpu-contract-inventory.md` 7.5.52 |
 | `2026-11-11-fe-ab-42b3a6b/` | `dev` `42b3a6b` e pai `8dc7044`, `Release` | FE na praça, `base`: `213538` `dev` e `213659` pai (a outra partida do pai, `213319`, e a partida lenta `211858` não entram) | `perf-ledger.md` 2 (FE) |
 | `2026-11-11-p1-clock-2258780/` | `dev` `2258780`, `Release` | Ocarina `Bc3`, política `nanoseconds`: `220259` com `GPU Clocks` em `Boost`, `220051` em `Normal`. FE: `213924` (`nanoseconds`), `215807` (`legacy-ticks`). Primeiras partidas com as linhas de D1, D2 e D3 | `gpu-contract-inventory.md` 7.10.33 |
 | `2026-11-12-s13d-shaders-d89f3c5/` | `dev` `d89f3c5`, `Release` | Ocarina `063707`, perfil `base`, sem dump: forma A traduzindo, aviso `aspect is not depth` no elemento 0 da tabela, recusas por motivo. Bananza `064330`, `base`, até a caverna: as 22 recusas "native unclosed reconvergence scope" (a partida do Ocarina com dump ligado, `064026`, e as do Kirby e do FE não entram: a primeira não serve de medida, as outras só mostraram que abrem) | `native-shader-gaps.md` S13.46 |
 | `2026-11-12-saida-cabana-23e3908/` | `dev` `23e3908`, `Release` | Ocarina `084755`, perfil `base`, `Bc3`, memória `Aggressive`, `GPU Clocks` em `Normal`, menu e carga até 47 s do log e depois **parado na frente da saída da cabana** até o fim (roteiro dito pelo usuário; ~1.980 draws por quadro, patamar de 28,3 FPS de 79,4 a 87,4 s; de 86,5 a 101,2 s cai a 22 a 23 FPS com bordas nítidas, provavelmente a captura do perfil; depois, 26,2 FPS). `perfil-cpu-…json.gz`: perfil de CPU da mesma partida (10,5 s, 67.184 amostras, PDB casado), saída de `tools/diagsession-json` | `perf-ledger.md` 2, "Parado na saída da cabana" |
 | `2026-11-12-bind-23e3908/` | `dev` `23e3908`, `Release` | Ocarina, perfil `bind` (`buffer_table_depth_on_color=bind`), andando: contadores de view nula por motivo em zero, recusas por chave | `native-shader-gaps.md` S13.49 |
-| `2026-11-11-710-keep-e96dfaa/` | `dev` `e96dfaa`, `Release` | Ocarina, `Bc3`, memória `Aggressive`, ~15 s parado e ~18 s andando: `191910` com `contained_images=keep`, `192139` com o padrão `discard` | `gpu-contract-inventory.md` 7.10.30 |
-| `2026-11-11-711-passo1-c572460/` | `dev` `c572460`, `Release` | Ocarina, `base`, `Conservative`, `accelerate_astc=Gpu`, mesmo roteiro (carga, ~15 s parado, ~15 s andando): `180404` com `Bc3` (rota de 7.11), `175552` com `Uncompressed` | `gpu-contract-inventory.md` 7.11.15 |
+| `2026-11-11-710-keep-e96dfaa/` | `dev` `e96dfaa`, `Release` | Ocarina, `Bc3`, memória `Aggressive`, ~15 s parado e ~18 s andando: `191910` com `contained_images=keep`, `192139` com o padrão `discard`. Anexos: `anexo-cabana-vibeden-e96dfaa.jpg` (a cabana inicial neste build: sem sombras, materiais chapados) e `anexo-cabana-fritchii-v5.7.jpg` (a mesma cabana no Fritchii v5.7, a imagem de referência); capturas do usuário de 2026-11-11, recortadas na janela do jogo | `gpu-contract-inventory.md` 7.10.30; capturas: `handoff-planner.md` 6 ("Ocarina sem sombras") e `native-shader-gaps.md` S13.39 |
+| `2026-11-11-711-passo1-c572460/` | `dev` `c572460`, `Release` | Ocarina, `base`, `Conservative`, `accelerate_astc=Gpu`, mesmo roteiro (carga, ~15 s parado, ~15 s andando): `180404` com `Bc3` (rota de 7.11), `175552` com `Uncompressed`. `perfil-cpu-20261111-181030_…_ocarina.json.gz`: perfil de CPU de uma terceira partida do mesmo build, só andando, `Bc3` (14,7 s; o log dessa partida não foi enviado) | `gpu-contract-inventory.md` 7.11.15; perfil: `perf-ledger.md` 2, "Perfil de CPU só andando" |
 | `2026-11-11-ocarina-s13c-42b3a6b/` | `dev` `42b3a6b`, `Release` | Ocarina, `211430` `base`: carga do save e ~90 s andando e girando a câmera na cabana inicial, com o S13c | `native-shader-gaps.md` S13.32; `gpu-contract-inventory.md` 7.5.45 |
 | `2026-11-10-pai-alcance-8dc7044/` | `dev` `8dc7044` e pai `c95aa82`, `Release` | FE na praça: `091218` `dev` sem chave, `091337` pai, `091731` `dev` com `EDEN_NATIVE_SSBO_MARK_EXTENT=0`. Ocarina andando pela cena 3D: `092024` | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 |
 

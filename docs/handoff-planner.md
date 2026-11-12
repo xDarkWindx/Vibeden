@@ -130,7 +130,7 @@ item sai daqui no mesmo commit.
 | Dois `vkQueueSubmit` por fence real (`InnerFence::Queue` e depois `FlushCommands`), o segundo quase sempre vazio | média; localizada, com medida | `gpu-contract-inventory.md` 7.5.22, "Fora do diff" |
 | `clip_distance_written` é `static` no cabeçalho (uma cópia por unidade, corrida entre threads que traduzem); frontend Ampere direto lê centroid como centro sem contar | baixa; localizadas | `ocarina-plan.md` O0.19.1, "Fora do diff" |
 | `BindComputeStorageBuffer` liga os bits `enabled` e `written` antes do `return` de "cbuf index is not enabled": o dispatch usa o `Binding` do dispatch anterior naquele índice (verificado; preexistente, vem do upstream) | média; localizada, sem pedido | `gpu-contract-inventory.md` 7.9.21, "Fora do diff", e 7.9.22 |
-| **Ocarina sem sombras e com materiais chapados (usuário, 2026-11-11, duas capturas da mesma cabana: Fritchii v5.7 contra `e96dfaa`):** são os programas recusados (S13d, forma A: 54 programas, todos de sombra; 46 a 57 draws por quadro sem pipeline). Imagem errada vem antes de velocidade (`AGENTS.md` 1) | **alta**; S13d `em desenho` (S13.39, com o revisor); o que sobrar na imagem depois dele está em S13.39, item 11 | `native-shader-gaps.md` S13.39; `perf-ledger.md` 2, "P-3 refinado" |
+| **Ocarina sem sombras e com materiais chapados (usuário, 2026-11-11, duas capturas da mesma cabana: Fritchii v5.7 contra `e96dfaa`; guardadas em `docs/logs/2026-11-11-710-keep-e96dfaa/`, `anexo-cabana-*.jpg`):** são os programas recusados (S13d, forma A: 54 programas, todos de sombra; 46 a 57 draws por quadro sem pipeline). Imagem errada vem antes de velocidade (`AGENTS.md` 1) | **alta**; S13d `em desenho` (S13.39, com o revisor); o que sobrar na imagem depois dele está em S13.39, item 11 | `native-shader-gaps.md` S13.39; `perf-ledger.md` 2, "P-3 refinado" |
 | **Ocarina, cena 3D lavada (O6):** 152 programas do dump recusados no handle de textura; resolvido o handle, 129 param em profundidade e `ColorArray2D` no caminho em buffer (S13b) | **alta** (meta 2) | `native-shader-gaps.md` S13.1, S13.2; `ocarina-plan.md` O0.20 |
 | 7.11, o que ficou fora do passo 1: envio por camada de arrays ASTC de 64 MiB ou mais (Eglantine `e4a2b2e`, muda o rastreio de escrita); `astc_decoder.comp` mais barato (zortos `d590d51`); varredura de opacidade para BC1; teto de temporários em voo; caso AMD de mips irregulares (7.11-D5) | cada um com a medida que o faz entrar; decidem depois da rodada do passo 1 | `gpu-contract-inventory.md` 7.11.11, 7.11.1, 7.11.3 |
 | Otimizações do Fritchii e do Lichii candidatas a porte (25 itens levantados; o primeiro é o `FlushCommands` que não submete vazio, +17 linhas) | para a rodada de otimização, depois do S13c | `perf-ledger.md` 6 |
@@ -173,7 +173,8 @@ item sai daqui no mesmo commit.
 - **Guardar o log é parte de analisar a rodada** (usuário, 2026-11-12; `AGENTS.md` 2, "Histórico para voltar atrás";
   `docs/logs/README.md`): toda partida que a análise cita vai para `docs/logs/` no commit da análise, com a linha no
   `README.md` de lá, e o commit só sai depois de `python3 -I tools/logs-index/logs_index.py --check` sem `PROBLEM`.
-  Não guardar duplicada, irrelevante nem defeituosa. Caso que motivou: a partida do Bananza de `d89f3c5`, citada em
+  Não guardar duplicada, irrelevante nem defeituosa. Perfis de CPU e anexos (capturas, outras evidências) entram do
+  mesmo jeito, na pasta da rodada; captura de tela **recortada na janela do jogo** antes de guardar. Caso que motivou: a partida do Bananza de `d89f3c5`, citada em
   S13.46 pelas 22 recusas, ficou fora do repositório até a limpeza de 2026-11-12.
 
 - **Antes de concluir a causa de um custo, ache o caminho no código e a regra que recusa.** Em 2026-11-11 o planejador

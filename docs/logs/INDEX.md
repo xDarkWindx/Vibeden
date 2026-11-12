@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 3946 KiB em 11 pastas, 23 partidas.
+- Total guardado: 4375 KiB em 11 pastas, 23 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -30,10 +30,32 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | Ocarina | `2026-11-11-p1-clock-2258780` | `220259` | `2258780` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 113 | 2668 | 46.4 | 329 | 4.0 (26) | 75 | 93 | `gpu-contract-inventory.md` 7.10.33 | `b9bb1250` | 171 |
 | Ocarina | `2026-11-11-p1-clock-2258780` | `220051` | `2258780` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 105 | 3491 | 47.3 | 258 | 4.7 (34) | 93 | 108 | `gpu-contract-inventory.md` 7.10.33 | `de50a8b2` | 204 |
 | Ocarina | `2026-11-11-ocarina-s13c-42b3a6b` | `211430` | `42b3a6b` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 139 | 2554 | 29.0 | 552 | 1.0 (25) | 88 | 93 | `native-shader-gaps.md` S13.32; `gpu-contract-inventory.md` 7.5.45 | `fd983258` | 130 |
-| Ocarina | `2026-11-11-711-passo1-c572460` | `180404` | `c572460` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 78 | 2538 | 54.3 | 342 | 4.3 (25) | 65 | 88 | `gpu-contract-inventory.md` 7.11.15 | `b5aee736` | 141 |
-| Ocarina | `2026-11-11-711-passo1-c572460` | `175552` | `c572460` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 105 | 2972 | 51.6 | 301 | 4.5 (29) | 90 | 94 | `gpu-contract-inventory.md` 7.11.15 | `eea597d7` | 166 |
+| Ocarina | `2026-11-11-711-passo1-c572460` | `180404` | `c572460` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 78 | 2538 | 54.3 | 342 | 4.3 (25) | 65 | 88 | `gpu-contract-inventory.md` 7.11.15; perfil: `perf-ledger.md` 2, "Perfil de CPU só andando" | `b5aee736` | 141 |
+| Ocarina | `2026-11-11-711-passo1-c572460` | `175552` | `c572460` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 105 | 2972 | 51.6 | 301 | 4.5 (29) | 90 | 94 | `gpu-contract-inventory.md` 7.11.15; perfil: `perf-ledger.md` 2, "Perfil de CPU só andando" | `eea597d7` | 166 |
 | Ocarina | `2026-11-11-710-passo2-4ef53cd` | `083706` | `4ef53cd` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 96 | 2209 | 59.7 | 352 | 3.0 (22) | 54 | 81 | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 | `af65464e` | 137 |
 | Ocarina | `2026-11-11-710-passo2-4ef53cd` | `082639` | `4ef53cd` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 111 | 2900 | 41.8 | 201 | 1.4 (29) | 62 | 92 | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 | `44a69f29` | 170 |
-| Ocarina | `2026-11-11-710-keep-e96dfaa` | `192139` | `e96dfaa` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 2669 | 51.8 | 242 | 4.2 (26) | 70 | 92 | `gpu-contract-inventory.md` 7.10.30 | `6c20235d` | 148 |
-| Ocarina | `2026-11-11-710-keep-e96dfaa` | `191910` | `e96dfaa` | `Main` `keep`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=contained_images=keep` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 2581 | 52.4 | 258 | 4.2 (25) | 65 | 90 | `gpu-contract-inventory.md` 7.10.30 | `16d870a2` | 144 |
+| Ocarina | `2026-11-11-710-keep-e96dfaa` | `192139` | `e96dfaa` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 2669 | 51.8 | 242 | 4.2 (26) | 70 | 92 | `gpu-contract-inventory.md` 7.10.30; capturas: `handoff-planner.md` 6 ("Ocarina sem sombras") e `native-shader-gaps.md` S13.39 | `6c20235d` | 148 |
+| Ocarina | `2026-11-11-710-keep-e96dfaa` | `191910` | `e96dfaa` | `Main` `keep`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=contained_images=keep` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 2581 | 52.4 | 258 | 4.2 (25) | 65 | 90 | `gpu-contract-inventory.md` 7.10.30; capturas: `handoff-planner.md` 6 ("Ocarina sem sombras") e `native-shader-gaps.md` S13.39 | `16d870a2` | 144 |
 | Ocarina | `2026-11-10-pai-alcance-8dc7044` | `092024` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 154 | 2580 | 28.0 | 483 | 1.8 (25) | 376 | 93 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `d5fd8a37` | 150 |
+
+## Perfis de CPU
+
+Saídas de `tools/diagsession-json` guardadas com a partida de que são (o nome do arquivo leva o da partida).
+O que o perfil traz e não traz (espera não aparece; pilhas pelo JIT perdem os chamadores) está no `README.md`
+daquela ferramenta. "Threads" são as quatro que mais usaram CPU, em % do processo.
+
+| Pasta | Perfil | Processo | Duração (s) | Amostras | Núcleos ocupados | PDB casado | Threads | Analisada em | `sha256` | KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `2026-11-12-saida-cabana-23e3908` | `perfil-cpu-20261112-084755_Main_base_23e3908_ocarina.json.gz` | vibeden.exe | 10.5 | 67184 | 6.4 | sim | CPUCore_0 15%, GPUBack 13%, CPUCore_4 13%, CPUCore_5 12% | `perf-ledger.md` 2, "Parado na saída da cabana" | `b256aa88` | 49 |
+| `2026-11-11-711-passo1-c572460` | `perfil-cpu-20261111-181030_Main_base_c572460_ocarina.json.gz` | vibeden.exe | 14.7 | 87701 | 6.0 | sim | CPUCore_0 15%, GPUBack 14%, CPUCore_5 13%, CPUCore_4 12% | `gpu-contract-inventory.md` 7.11.15; perfil: `perf-ledger.md` 2, "Perfil de CPU só andando" | `acf939eb` | 51 |
+| `2026-11-11-710-passo2-4ef53cd` | `perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz` | vibeden.exe | 26.5 | 165206 | 6.2 | sim | CPUCore_0 13%, CPUCore_5 11%, CPUCore_4 10%, GPUBack 10% | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 | `9344d45a` | 54 |
+
+## Anexos
+
+Capturas de tela e outras evidências que acompanham uma rodada (`anexo-<o quê>.<ext>`). O que cada um mostra
+está na linha da pasta no `README.md`.
+
+| Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
+| --- | --- | --- | --- | --- | --- |
+| `2026-11-11-710-keep-e96dfaa` | `anexo-cabana-vibeden-e96dfaa.jpg` | jpg | `gpu-contract-inventory.md` 7.10.30; capturas: `handoff-planner.md` 6 ("Ocarina sem sombras") e `native-shader-gaps.md` S13.39 | `a9512e6d` | 188 |
+| `2026-11-11-710-keep-e96dfaa` | `anexo-cabana-fritchii-v5.7.jpg` | jpg | `gpu-contract-inventory.md` 7.10.30; capturas: `handoff-planner.md` 6 ("Ocarina sem sombras") e `native-shader-gaps.md` S13.39 | `bc1043cb` | 188 |
