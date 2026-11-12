@@ -4852,3 +4852,56 @@ Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; 
 Lacunas locais decididas: política por HostTranslateInfo (falso por padrão fora do Vulkan); amostra sem comparação testada pelo componente extraído; contador uma vez por uso.
 Parei por: fim da entrega.
 ```
+
+### S15.27 Relato: alvos de `BRX` da captura como o runtime os calcula (codador, 2026-11-12; `e9b815f..5be8dd5`)
+
+**Commit `5be8dd5`** (`program_capture.h`, `ResolveCaptureIndirectBranches`).
+- O índice do alvo passa a ser `valor / 16`, qualquer que seja o cabeçalho. O valor da tabela é o deslocamento em bytes a
+  partir da instrução 0, a base relativa do `BRX` (o `LowerToMaxwell` confere que ela é 0); é esse o endereço que o
+  programa traduzido usa (`NativeProgramAddress`).
+- A regra antiga tirava `header_size` quando todo valor passava dele. Saiu.
+- `CaptureIndirectResult::base` fica sempre 0. O `header_size` continua no parâmetro, para não mexer nos chamadores.
+
+**Teste** `Native capture takes BRX targets as the run-time does, whatever the header` (`native_shader.cpp`):
+- um `IMNMX`/`SHF`/`LDC`/`BRX` reconhecido pelo rastreador da captura, o primeiro `EXIT` na instrução 4 e o bloco de
+  cauda (9 e 10) que a tabela seleciona (valores `0x90` e `0xa0`, os dois acima de `0x80`);
+- com cabeçalho `0x80` e com 0: a captura estende até 11 instruções e os alvos são `{9, 10}`;
+- com a regra antiga (o `program_capture.h` de antes posto de volta), o caso cai por asserção: a captura fica em 5
+  instruções e os alvos seriam 1 e 2.
+
+**A captura não muda (medido; driver avulso que refaz `ProgramCaptureState` e `ResolveCaptureIndirectBranches` sobre cada
+`brx_stage*.bin` dos dois dumps do repositório, usando o próprio `.bin` como memória do jogo e o `.txt` como tabelas):**
+- O driver reproduz o dump: com o código de antes, os 728 arquivos saem com o tamanho do `.bin` gravado.
+- Com a correção, **nenhum programa muda de tamanho nem de hash do código capturado** (474 programas distintos). A
+  condição de parada do pedido, "a correção mudar o código capturado", não ocorreu.
+- **Os alvos mudam:** nas 560 tabelas, os alvos novos são `palavra/16`, e nenhum fica fora da captura. Mudaram as 551
+  tabelas dos 465 programas com cabeçalho `0x80`; as 9 dos computes (cabeçalho 0) ficaram iguais.
+
+**Quem consome esses alvos e o que muda em cada um:**
+
+| Consumidor | Onde | O que muda |
+| --- | --- | --- |
+| A extensão da captura além do primeiro `EXIT` | `ResolveCaptureIndirectBranches`, o `furthest` | o alvo mais distante agora é o certo. Nos dois dumps a extensão não mudou, mas um programa cujo bloco de cauda ficava até 8 instruções além do último alvo antigo passa a ser capturado inteiro, em vez de parar antes e lançar "Invalid native indirect branch address" na tradução |
+| O frontend direto | `shader_environment.cpp`, `native_indirect_tables` → `NativeIndirectTargetsAt` → `AnalyzeFlow` (`frontend/ampere/translate.cpp`, `flow.cpp`) e a chave `VerdictKey` em memória | os blocos de destino dos `BRX` passam a ser os certos. Só com `EDEN_NATIVE_FRONTEND=ampere/auto/compare`; o padrão (`lower`) não usa esses alvos |
+| O cache de shaders em disco | `shader_environment.cpp`, gravação e leitura de `native_indirect_tables` (`FileEnvironment`) | um cache gravado antes guarda os alvos antigos, que só o frontend direto lê. O `NATIVE_TRANSLATOR_SALT` **não** subiu: o código baixado e a identidade não mudam no caminho padrão. Fica para o planejador decidir se sobe por causa do frontend direto |
+| O dump | `shader_environment.cpp`, o `.txt` de `brx_stage` | mesmo formato; `base` passa a ser `0x0` e os alvos são `palavra/16` |
+| O log | `native BRX at instruction …` | `base 0x0` |
+
+**Verificação:**
+- `[native-shader]` caso a caso com a correção: 413 casos com o mesmo código de saída da rodada anterior (412 passam e
+  5 quebram como na base; contando os novos do B3) e os 4 novos passam.
+- `msvc-check` (base `312cb25`): 2 de 2, 0 achados.
+
+**Não rodou:** jogo; o frontend direto (fora do padrão).
+
+```text
+Item: alvos de BRX da captura. Commits: `e9b815f..5be8dd5` (1 commit). Relato: `native-shader-gaps.md` S15.27.
+Harnesses: [native-shader] caso a caso 413 iguais + novos; driver de captura sobre os dois dumps: 474 programas com o mesmo código capturado, 560 tabelas com alvos palavra/16.
+Mutações: a regra antiga derruba o caso novo por asserção.
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada no caminho padrão (o código capturado dos dumps não muda); com EDEN_NATIVE_FRONTEND, os alvos novos.
+Custo esperado: nenhum.
+Lacunas locais decididas: header_size mantido no parâmetro; base sempre 0; sal não sobe (decisão ao planejador).
+Parei por: fim da entrega.
+```

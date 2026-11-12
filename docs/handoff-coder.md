@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.24 (último código: `d8612a6`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.27 (último código: `5be8dd5`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -46,6 +46,9 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S15.
 
 ## 4. Passagens em aberto
 
+- Para o revisor: S15 B3 commits 2 e 3, `5d77834..11b961f`, relato `native-shader-gaps.md` S15.26 · espera: revisão do diff contra S15.21 e S15.25 (lista estendida com a amostra `Dref`).
+- Para o revisor: delta de Walk-B7/B8 do D5, `ddd714c..4a18c53`, relato `ocarina-walk-design.md` 35 · espera: parecer só dos dois bloqueantes.
+- Para o revisor: alvos de `BRX` da captura, `5be8dd5`, relato `native-shader-gaps.md` S15.27 · espera: revisão do diff; para o planejador, se o sal sobe por causa do frontend direto.
 - Para o revisor: S15 B2b, `6f12e66..d8612a6`, relato `native-shader-gaps.md` S15.24 · espera: revisão do diff contra S15.22 (conferir o retry só nas duas recusas, o pareamento no modo sem tokens, `RequireTokenRefusal` nos 9 casos e a falta do caso de S15-D9).
 - Para o planejador: S15 B3 parado (`native-shader-gaps.md` S15.23) · espera: decisão sobre o braço que é resultado de amostra; achado dos alvos de `BRX` da captura confirmado (S15.23).
 - Para o revisor: D4 e D5, `fbc8be5..9e34611`, relato `ocarina-walk-design.md` 31 · espera: revisão do diff contra a seção 30 (conferir `ProcessDraw` com a mesma ordem de checagens, o contador de fences em voo só com as estatísticas, e a leitura do estado das fences pela frente depois do dreno).
