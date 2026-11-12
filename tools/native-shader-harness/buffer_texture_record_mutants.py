@@ -70,6 +70,30 @@ MUTATIONS = {
     'index-word-past-size-named-not-bound': ('    case IndexWordSource::PastBoundSize: return "is read past the bound size";', '    case IndexWordSource::PastBoundSize: return "is not bound";'),
     'record-stride-ignored': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{*index} * 32;'),
     'index-narrowed': ('    const u64 record = u64{*index} * source.stride;', '    const u64 record = u64{static_cast<u16>(*index)} * source.stride;'),
+    # S13.43 item 2 (S13d): the elements of a buffer-backed table.
+    'table-validated-before-the-tag': (
+        '    for (const auto& field : source.exclusions) {\n        if (field.mask && field.Matches(read(element_start + field.offset))) {\n            return TableElement{TableElementOutcome::Excluded};\n        }\n    }\n    const auto [element_tic, element_tsc] = split(read(element_start + source.offset));\n    if (element_tic > tic_limit || element_tsc > tsc_limit) {\n        return TableElement{TableElementOutcome::HandleOutsideLimits};\n    }',
+        '    const auto [element_tic, element_tsc] = split(read(element_start + source.offset));\n    if (element_tic > tic_limit || element_tsc > tsc_limit) {\n        return TableElement{TableElementOutcome::HandleOutsideLimits};\n    }\n    for (const auto& field : source.exclusions) {\n        if (field.mask && field.Matches(read(element_start + field.offset))) {\n            return TableElement{TableElementOutcome::Excluded};\n        }\n    }'),
+    'table-tic-limit-exclusive': ('    if (element_tic > tic_limit || element_tsc > tsc_limit) {', '    if (element_tic >= tic_limit || element_tsc > tsc_limit) {'),
+    'table-tsc-limit-exclusive': ('    if (element_tic > tic_limit || element_tsc > tsc_limit) {', '    if (element_tic > tic_limit || element_tsc >= tsc_limit) {'),
+    'table-tic-limit-ignored': ('    if (element_tic > tic_limit || element_tsc > tsc_limit) {', '    if (element_tsc > tsc_limit) {'),
+    'table-tsc-limit-ignored': ('    if (element_tic > tic_limit || element_tsc > tsc_limit) {', '    if (element_tic > tic_limit) {'),
+    'table-outside-check-missing': ('    if (element_start + element_end > size) {\n        return TableElement{TableElementOutcome::OutsideBuffer};\n    }\n', ''),
+    'table-outside-off-by-one': ('    if (element_start + element_end > size) {', '    if (element_start + element_end >= size) {'),
+    'table-outside-ignores-the-tag-words': ('        element_end = (std::max)(element_end, u64{field.offset} + sizeof(u32));\n', ''),
+    'table-outside-checked-after-reading': (
+        '    if (element_start + element_end > size) {\n        return TableElement{TableElementOutcome::OutsideBuffer};\n    }\n    for (const auto& field : source.exclusions) {\n        if (field.mask && field.Matches(read(element_start + field.offset))) {',
+        '    for (const auto& field : source.exclusions) {\n        if (element_start + element_end > size) {\n            (void)read(element_start + source.offset);\n            return TableElement{TableElementOutcome::OutsideBuffer};\n        }\n        if (field.mask && field.Matches(read(element_start + field.offset))) {'),
+    'table-invalid-exclusion-accepted': ('        if (field.offset > source.stride || source.stride - field.offset < sizeof(u32)) {\n            return TableElement{TableElementOutcome::InvalidExclusion};\n        }\n', ''),
+    'table-null-is-an-error': ('        handles.emplace_back(0U, 0U);\n        excluded[index] = 1;', '        result.invalid_exclusion = true;\n        return result;'),
+    'table-null-pair-not-normalized': ('        handles.emplace_back(0U, 0U);', '        handles.emplace_back(split(read(u64{index} * source.stride + source.offset)));'),
+    'table-null-not-excluded': ('        handles.emplace_back(0U, 0U);\n        excluded[index] = 1;', '        handles.emplace_back(0U, 0U);'),
+    'table-null-not-reported': ('        on_null(index, element.outcome);\n', ''),
+    'table-first-element-skipped': ('    for (u32 index = 0; index < count; ++index) {\n        const TableElement element', '    for (u32 index = 1; index < count; ++index) {\n        const TableElement element'),
+    'table-stale-handles-kept': ('    handles.clear();\n    handles.reserve(count);', '    handles.reserve(count);'),
+    'table-warnings-unlimited': ('        if (lines >= LIMIT) {\n            return false;\n        }', ''),
+    'table-warnings-share-one-count': ('        u32& lines = logged_by_outcome[static_cast<size_t>(outcome)];', '        u32& lines = logged_by_outcome[0];'),
+    'table-excluded-logged': ('        if (outcome == TableElementOutcome::Handle || outcome == TableElementOutcome::Excluded) {', '        if (outcome == TableElementOutcome::Handle) {'),
 }
 
 if __name__ == '__main__':

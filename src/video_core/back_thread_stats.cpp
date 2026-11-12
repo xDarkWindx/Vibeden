@@ -178,6 +178,8 @@ void Report() {
              "Back thread tables and ranges: handle table downloads {:.1f}/s, {:.0f} us each, {:.0f} "
              "draws since the last compute dispatch, bytes same as the last download {:.0f}%; "
              "compact table builds {:.0f}/s, {:.0f} elements, {:.1f}% changed ({:.0f}/s resized); "
+             "null table elements decoded (S13d): outside the buffer {:.0f}/s, excluded by tag {:.0f}/s, "
+             "handle past the TIC or TSC table {:.0f}/s; "
              "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%",
              per_s(d.table_downloads), avg(d.table_download_ticks, d.table_downloads) / ticks_per_us,
              avg(d.table_draws_since_compute, d.table_downloads),
@@ -189,7 +191,9 @@ void Report() {
              d.build_elements != 0 ? static_cast<double>(d.build_changed) * 100.0 /
                                          static_cast<double>(d.build_elements)
                                    : 0.0,
-             per_s(d.build_resized), per_s(gm_queries),
+             per_s(d.build_resized), per_s(Take(shared.table_element_outside)),
+             per_s(Take(shared.table_element_excluded)), per_s(Take(shared.table_element_handle_limits)),
+             per_s(gm_queries),
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_true)) * 100.0 /
                                    static_cast<double>(gm_queries)
                              : 0.0,

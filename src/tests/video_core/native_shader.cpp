@@ -9934,6 +9934,132 @@ TEST_CASE("The one-element table is kept for the same pair and rebuilt for anoth
     CHECK_FALSE(key.Matches(0, 0, false));
 }
 
+// ---- S13d, the elements of a buffer-backed table (buffer_texture_record.h, S13.43 item 2).
+
+namespace {
+// The table of RecordMemory read from its start (offsets, not addresses), as the bind reads buffer_texture_bytes.
+VideoCommon::TableElement ClassifyElement(RecordMemory& memory, u32 index, const Shader::BufferTextureSource& source, u64 size,
+                                          u32 tic_limit = 0xfffff, u32 tsc_limit = 0xfff) {
+    return VideoCommon::ClassifyTableElement(
+        index, source, size, tic_limit, tsc_limit,
+        [&](u64 offset) -> u32 {
+            memory.reads.push_back(kRecordBase + offset);
+            const auto it = memory.words.find(kRecordBase + offset);
+            return it == memory.words.end() ? 0U : it->second;
+        },
+        [](u32 raw) { return std::pair<u32, u32>{raw & 0xfffffU, raw >> 20}; });
+}
+struct DecodedTable {
+    VideoCommon::TableDecode decode;
+    std::vector<std::pair<u32, u32>> handles{{9U, 9U}}; // stale contents the decode must replace
+    std::vector<u8> excluded{7U};
+    std::vector<std::pair<u32, VideoCommon::TableElementOutcome>> nulls;
+};
+DecodedTable DecodeTable(RecordMemory& memory, u32 count, const Shader::BufferTextureSource& source, u64 size,
+                         u32 tic_limit = 0xfffff, u32 tsc_limit = 0xfff) {
+    DecodedTable table;
+    table.decode = VideoCommon::DecodeTableElements(
+        count, source, size, tic_limit, tsc_limit,
+        [&](u64 offset) -> u32 {
+            const auto it = memory.words.find(kRecordBase + offset);
+            return it == memory.words.end() ? 0U : it->second;
+        },
+        [](u32 raw) { return std::pair<u32, u32>{raw & 0xfffffU, raw >> 20}; }, table.handles, table.excluded,
+        [&](u32 index, VideoCommon::TableElementOutcome outcome) { table.nulls.emplace_back(index, outcome); });
+    return table;
+}
+} // namespace
+
+TEST_CASE("A table element is its handle, or the null view for a handle past the TIC or TSC table, at the limit it is not", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    RecordMemory memory;
+    memory.Put(3, 8, 100U | (5U << 20));
+    const auto source = RecordSource();
+    const auto element = ClassifyElement(memory, 3, source, 0x1000, 100, 5); // TIC and TSC exactly at their limits
+    REQUIRE(element.outcome == Outcome::Handle);
+    CHECK(element.tic == 100U);
+    CHECK(element.tsc == 5U);
+    REQUIRE(memory.reads.size() == 1);
+    CHECK(memory.reads.front() == kRecordBase + 3 * 32 + 8);
+    CHECK(ClassifyElement(memory, 3, source, 0x1000, 99, 5).outcome == Outcome::HandleOutsideLimits);  // TIC above
+    CHECK(ClassifyElement(memory, 3, source, 0x1000, 100, 4).outcome == Outcome::HandleOutsideLimits); // TSC above
+}
+
+TEST_CASE("A table element whose tag excludes it is the null view and its handle is not looked at", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    RecordMemory memory;
+    memory.Put(2, 8, 0xfffffU | (0xfffU << 20)); // past both limits below
+    memory.Put(2, 20, 1U);                        // the tag
+    const auto source = RecordSource({Shader::BufferTextureExclusion{20, 1U, 1U, false}});
+    CHECK(ClassifyElement(memory, 2, source, 0x1000, 10, 10).outcome == Outcome::Excluded);
+    REQUIRE(memory.reads.size() == 1);
+    CHECK(memory.reads.front() == kRecordBase + 2 * 32 + 20);
+    // Without the tag, the same handle is past the limits.
+    memory.Put(2, 20, 0U);
+    CHECK(ClassifyElement(memory, 2, source, 0x1000, 10, 10).outcome == Outcome::HandleOutsideLimits);
+}
+
+TEST_CASE("A table element whose words end past the table is the null view and nothing of it is read", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    RecordMemory memory;
+    memory.Put(9, 8, 0x42U);
+    memory.Put(9, 20, 0U);
+    // The handle ends at byte 12 of the record and the exclusion field at byte 24: element 9 needs 9 * 32 + 24 bytes.
+    const auto source = RecordSource({Shader::BufferTextureExclusion{20, 1U, 1U, false}});
+    CHECK(ClassifyElement(memory, 9, source, 9 * 32 + 24).outcome == Outcome::Handle);
+    memory.reads.clear();
+    CHECK(ClassifyElement(memory, 9, source, 9 * 32 + 23).outcome == Outcome::OutsideBuffer);
+    CHECK(memory.reads.empty());
+    // With no exclusion, the handle word alone decides.
+    CHECK(ClassifyElement(memory, 9, RecordSource(), 9 * 32 + 12).outcome == Outcome::Handle);
+    memory.reads.clear();
+    CHECK(ClassifyElement(memory, 9, RecordSource(), 9 * 32 + 11).outcome == Outcome::OutsideBuffer);
+    CHECK(memory.reads.empty());
+    // An exclusion field outside the record is a defect of the program, whatever the size.
+    const auto malformed = RecordSource({Shader::BufferTextureExclusion{30, 1U, 1U, false}});
+    CHECK(ClassifyElement(memory, 0, malformed, 0x1000).outcome == Outcome::InvalidExclusion);
+}
+
+TEST_CASE("A table decodes every element, the first included, and its null elements are the excluded zero pair", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    RecordMemory memory;
+    const auto source = RecordSource({Shader::BufferTextureExclusion{20, 1U, 1U, false}});
+    memory.Put(0, 8, 0xfffffU);            // element 0: TIC past the limit
+    memory.Put(1, 8, 7U | (3U << 20));     // element 1: a handle
+    memory.Put(2, 8, 0x55U | (0xfffU << 20));
+    memory.Put(2, 20, 1U);                 // element 2: excluded, its handle past the TSC limit
+    memory.Put(3, 8, 8U | (4U << 20));     // element 3: a handle
+    // Element 4 ends at 4 * 32 + 24 bytes: one byte short.
+    const auto table = DecodeTable(memory, 5, source, 4 * 32 + 23, 100, 10);
+    REQUIRE_FALSE(table.decode.invalid_exclusion);
+    REQUIRE(table.handles.size() == 5);
+    REQUIRE(table.excluded.size() == 5);
+    const std::vector<std::pair<u32, u32>> handles{{0, 0}, {7, 3}, {0, 0}, {8, 4}, {0, 0}};
+    const std::vector<u8> excluded{1, 0, 1, 0, 1};
+    CHECK(table.handles == handles);
+    CHECK(table.excluded == excluded);
+    const std::vector<std::pair<u32, Outcome>> nulls{
+        {0, Outcome::HandleOutsideLimits}, {2, Outcome::Excluded}, {4, Outcome::OutsideBuffer}};
+    CHECK(table.nulls == nulls);
+    CHECK(table.decode.outcomes[static_cast<size_t>(Outcome::Handle)] == 2);
+    CHECK(table.decode.outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)] == 1);
+    CHECK(table.decode.outcomes[static_cast<size_t>(Outcome::Excluded)] == 1);
+    CHECK(table.decode.outcomes[static_cast<size_t>(Outcome::OutsideBuffer)] == 1);
+    // A malformed exclusion field stops the decode and says so; the caller throws.
+    const auto malformed = DecodeTable(memory, 5, RecordSource({Shader::BufferTextureExclusion{30, 1U, 1U, false}}), 0x1000);
+    CHECK(malformed.decode.invalid_exclusion);
+}
+
+TEST_CASE("The log lines of null table elements are limited for each outcome and say nothing of handles and tags", "[native-shader][buffer-texture-record]") {
+    using Outcome = VideoCommon::TableElementOutcome;
+    VideoCommon::TableElementWarnings warnings;
+    CHECK_FALSE(warnings.Take(Outcome::Handle));
+    CHECK_FALSE(warnings.Take(Outcome::Excluded));
+    for (u32 i = 0; i < VideoCommon::TableElementWarnings::LIMIT; ++i) CHECK(warnings.Take(Outcome::OutsideBuffer));
+    CHECK_FALSE(warnings.Take(Outcome::OutsideBuffer));
+    CHECK(warnings.Take(Outcome::HandleOutsideLimits)); // its own count
+}
+
 // S13.33, S13c-B4: a constant buffer of the index that is not bound reads zero, and that zero may name a valid record:
 // the bind says so for the first draws whatever the record resolves to.
 TEST_CASE("An index that read a constant buffer that is not bound is reported even when the record resolves", "[native-shader][buffer-texture-record]") {

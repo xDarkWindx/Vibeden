@@ -8,6 +8,8 @@
 #include <optional>
 
 #include <span>
+#include <utility>
+#include <vector>
 
 #include "common/common_types.h"
 #include "shader_recompiler/shader_info.h"
@@ -174,6 +176,128 @@ template <typename Prepare, typename ReadWord, typename Split>
     }
     return {Outcome::Resolved, tic, tsc};
 }
+
+/// What the bind of a buffer-backed table (a descriptor of more than one element, indexed per invocation) does with one
+/// element (docs/native-shader-gaps.md S13.43, item 2). The table counts the records whose read words fit in the buffer
+/// as it was when the program was translated, and the buffer is shared with records of other strides: an element may
+/// hold bytes that are not a handle. Such an element samples the null view, as an excluded one does; it is counted and
+/// logged by the caller, and the draw goes on.
+enum class TableElementOutcome : u8 {
+    Handle,              ///< The element's handle: its TIC and TSC
+    OutsideBuffer,       ///< A word the element reads (the handle or an exclusion field) ends past the table: null view
+    Excluded,            ///< The element's tag excludes it (its handle is not looked at): null view
+    HandleOutsideLimits, ///< The handle is past the TIC or TSC table of the draw: null view
+    InvalidExclusion,    ///< An exclusion field outside the record: a defect of the program, not of the draw (the caller throws)
+};
+
+inline constexpr size_t TABLE_ELEMENT_OUTCOMES = 5;
+
+struct TableElement {
+    TableElementOutcome outcome{};
+    u32 tic{};
+    u32 tsc{};
+};
+
+[[nodiscard]] constexpr const char* TableElementOutcomeName(TableElementOutcome outcome) {
+    switch (outcome) {
+    case TableElementOutcome::Handle: return "a handle";
+    case TableElementOutcome::OutsideBuffer: return "outside the buffer";
+    case TableElementOutcome::Excluded: return "excluded by its tag";
+    case TableElementOutcome::HandleOutsideLimits: return "the handle is past the TIC or TSC table";
+    case TableElementOutcome::InvalidExclusion: return "an exclusion field is outside the record";
+    }
+    return "unknown";
+}
+
+/// Classifies the element `index` of a buffer-backed table of `size` bytes, in this order (S13.43, item 2): an exclusion
+/// field outside the record is a defect of the program; (a) a word the element reads that ends past `size` gives the null
+/// view, decided before any word of the record is read; (b) an exclusion that matches gives the null view, without
+/// looking at the handle; (c) a TIC or TSC above its limit (the limits are inclusive: the last valid index) gives the null
+/// view; (d) otherwise the pair. `read(offset)` reads the word at `offset` bytes from the start of the table and
+/// `split(word)` gives the (TIC, TSC) pair. Pure of everything else, so a test can run it over a model of the memory.
+template <typename ReadWord, typename Split>
+[[nodiscard]] TableElement ClassifyTableElement(u32 index, const Shader::BufferTextureSource& source, u64 size,
+                                                u32 tic_limit, u32 tsc_limit, ReadWord&& read, Split&& split) {
+    const u64 element_start = u64{index} * source.stride; // below 2^64: both factors are 32 bits
+    u64 element_end = u64{source.offset} + sizeof(u32);
+    for (const auto& field : source.exclusions) {
+        if (!field.mask) continue;
+        if (field.offset > source.stride || source.stride - field.offset < sizeof(u32)) {
+            return TableElement{TableElementOutcome::InvalidExclusion};
+        }
+        element_end = (std::max)(element_end, u64{field.offset} + sizeof(u32));
+    }
+    if (element_start + element_end > size) {
+        return TableElement{TableElementOutcome::OutsideBuffer};
+    }
+    for (const auto& field : source.exclusions) {
+        if (field.mask && field.Matches(read(element_start + field.offset))) {
+            return TableElement{TableElementOutcome::Excluded};
+        }
+    }
+    const auto [element_tic, element_tsc] = split(read(element_start + source.offset));
+    if (element_tic > tic_limit || element_tsc > tsc_limit) {
+        return TableElement{TableElementOutcome::HandleOutsideLimits};
+    }
+    return TableElement{TableElementOutcome::Handle, element_tic, element_tsc};
+}
+
+/// What decoding a buffer-backed table gave: how many elements of each outcome and, when the program is defective, that.
+struct TableDecode {
+    bool invalid_exclusion{};
+    std::array<u64, TABLE_ELEMENT_OUTCOMES> outcomes{};
+};
+
+/// Decodes the `count` elements of a buffer-backed table into `handles` and `excluded` (S13.43, item 2): every element,
+/// the first included, goes through ClassifyTableElement; a handle is its pair, and every other outcome is a null element,
+/// excluded with the pair (0, 0), so that bytes which are not a handle never name a TIC or TSC to look up. `on_null(index,
+/// outcome)` is told of each null element (the caller counts and logs). An exclusion field outside the record stops the
+/// decode and says so: the caller throws, as for a defect of the program.
+template <typename ReadWord, typename Split, typename OnNull>
+[[nodiscard]] TableDecode DecodeTableElements(u32 count, const Shader::BufferTextureSource& source, u64 size, u32 tic_limit,
+                                              u32 tsc_limit, ReadWord&& read, Split&& split,
+                                              std::vector<std::pair<u32, u32>>& handles, std::vector<u8>& excluded,
+                                              OnNull&& on_null) {
+    TableDecode result;
+    handles.clear();
+    handles.reserve(count);
+    excluded.assign(count, 0);
+    for (u32 index = 0; index < count; ++index) {
+        const TableElement element = ClassifyTableElement(index, source, size, tic_limit, tsc_limit, read, split);
+        if (element.outcome == TableElementOutcome::InvalidExclusion) {
+            result.invalid_exclusion = true;
+            return result;
+        }
+        ++result.outcomes[static_cast<size_t>(element.outcome)];
+        if (element.outcome == TableElementOutcome::Handle) {
+            handles.emplace_back(element.tic, element.tsc);
+            continue;
+        }
+        handles.emplace_back(0U, 0U);
+        excluded[index] = 1;
+        on_null(index, element.outcome);
+    }
+    return result;
+}
+
+/// The limited log lines of the null elements of buffer-backed tables: each outcome that is not a handle logs its first
+/// LIMIT occurrences (S13.43, item 2). An excluded element is the shader's own choice, not a case.
+struct TableElementWarnings {
+    static constexpr u32 LIMIT = 8;
+    std::array<u32, TABLE_ELEMENT_OUTCOMES> logged_by_outcome{};
+
+    [[nodiscard]] bool Take(TableElementOutcome outcome) {
+        if (outcome == TableElementOutcome::Handle || outcome == TableElementOutcome::Excluded) {
+            return false;
+        }
+        u32& lines = logged_by_outcome[static_cast<size_t>(outcome)];
+        if (lines >= LIMIT) {
+            return false;
+        }
+        ++lines;
+        return true;
+    }
+};
 
 /// Binds the host's null view and null sampler to the block of a one-element descriptor whose record is not a handle
 /// (every outcome but Resolved), without looking anything up (S13.33, S13c-D6). The table of such a block is the excluded

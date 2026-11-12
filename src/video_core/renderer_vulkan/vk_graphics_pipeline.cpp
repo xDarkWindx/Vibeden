@@ -509,47 +509,55 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StorageBind);
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        // Buffer-backed texture array: validates the root, the size and the mapping, downloads the bytes the GPU wrote (when
+        // `download`, the first element of the descriptor) and reads the records into buffer_texture_bytes, with the base in
+        // buffer_texture_base. It reads no record: what the elements are is decided after it (S13.43, S13d-D4).
+        const auto prepare_buffer_table{[&](const Shader::TextureDescriptor& desc, bool download) {
+            ASSERT(cbufs[desc.cbuf_index].enabled);
+            const auto& source = desc.buffer_source;
+            const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
+            const GPUVAddr base = gpu_memory->Read<u64>(root);
+            if (gpu_memory->Read<u64>(root + 8) != source.size || !base ||
+                base + source.size < base || !gpu_memory->IsFullyMappedRange(base, source.size))
+                throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
+            if (download) {
+                GPUVAddr expected = base;
+                for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
+                    const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
+                    if (range_address != expected || !range_size || !device_address)
+                        throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
+                    namespace BackStats = VideoCommon::BackStats;
+                    const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                    buffer_cache.DownloadMemory(*device_address, range_size);
+                    if (download_start != 0) {
+                        auto& draw_stats = BackStats::draw_thread;
+                        ++draw_stats.table_downloads;
+                        draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
+                        draw_stats.table_draws_since_compute +=
+                            draw_stats.draw_serial - draw_stats.last_compute_serial;
+                    }
+                    expected += range_size;
+                }
+                if (expected != base + source.size)
+                    throw Shader::RuntimeError("Incomplete texture-handle buffer mapping");
+            }
+            buffer_texture_desc = &desc;
+            buffer_texture_base = base;
+            const u64 span = (std::min)(u64{source.size},
+                u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
+            buffer_texture_bytes.resize(span);
+            gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+            if (download && VideoCommon::BackStats::Enabled()) {
+                NoteHandleTableBytes(base, buffer_texture_bytes);
+            }
+        }};
         const auto read_handle{[&](const auto& desc, u32 index) {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&>) {
                 if (desc.buffer_source.enabled) {
                     const auto& source = desc.buffer_source;
                     if (index == 0 || buffer_texture_desc != &desc) {
-                        const GPUVAddr root = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
-                        const GPUVAddr base = gpu_memory->Read<u64>(root);
-                        if (gpu_memory->Read<u64>(root + 8) != source.size || !base ||
-                            base + source.size < base || !gpu_memory->IsFullyMappedRange(base, source.size))
-                            throw Shader::RuntimeError("Buffer-backed texture array changed or is unmapped");
-                        if (index == 0) {
-                            GPUVAddr expected = base;
-                            for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(base, source.size)) {
-                                const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
-                                if (range_address != expected || !range_size || !device_address)
-                                    throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
-                                namespace BackStats = VideoCommon::BackStats;
-                                const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-                                buffer_cache.DownloadMemory(*device_address, range_size);
-                                if (download_start != 0) {
-                                    auto& draw_stats = BackStats::draw_thread;
-                                    ++draw_stats.table_downloads;
-                                    draw_stats.table_download_ticks += BackStats::Stamp() - download_start;
-                                    draw_stats.table_draws_since_compute +=
-                                        draw_stats.draw_serial - draw_stats.last_compute_serial;
-                                }
-                                expected += range_size;
-                            }
-                            if (expected != base + source.size)
-                                throw Shader::RuntimeError("Incomplete texture-handle buffer mapping");
-                        }
-                        buffer_texture_desc = &desc;
-                        buffer_texture_base = base;
-                        const u64 span = (std::min)(u64{source.size},
-                            u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
-                        buffer_texture_bytes.resize(span);
-                        gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
-                        if (index == 0 && VideoCommon::BackStats::Enabled()) {
-                            NoteHandleTableBytes(base, buffer_texture_bytes);
-                        }
+                        prepare_buffer_table(desc, index == 0);
                     }
                     const u64 offset = source.offset + u64{index} * source.stride;
                     if (offset + sizeof(u32) > source.size)
@@ -579,13 +587,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             return TexturePair(read_handle_word(addr), via_header_index);
         }};
-        // Buffer-backed texture array: validates, downloads and reads the records (read_handle at
-        // index 0, as before), then reuses the handles and exclusions decoded at the last draw when
-        // the records and every other input are unchanged. Records outside the bytes read (a
-        // clipped span) are read from memory, so such arrays are always decoded again.
+        // Buffer-backed texture array: validates, downloads and reads the records (prepare_buffer_table, as read_handle at
+        // index 0 did), then reuses the handles and exclusions decoded at the last draw when the records and every other
+        // input are unchanged. Records outside the bytes read (a clipped span) are read from memory, so such arrays are
+        // always decoded again. Every element, the first included, is classified by ClassifyTableElement: what is not a
+        // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
+        // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
+        static VideoCommon::TableElementWarnings table_element_warnings;
         const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles& {
             const auto& source = desc.buffer_source;
-            const auto first = read_handle(desc, 0);
+            prepare_buffer_table(desc, true);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
             auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
@@ -610,23 +621,33 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             decoded.tsc_limit = tsc_limit;
             decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
                                 buffer_texture_bytes.size();
-            decoded.handles.reserve(desc.count);
-            decoded.handles.push_back(first);
-            for (u32 index = 1; index < desc.count; ++index) {
-                decoded.handles.push_back(read_handle(desc, index));
+            using Outcome = VideoCommon::TableElementOutcome;
+            const auto decode = VideoCommon::DecodeTableElements(
+                desc.count, source, source.size, tic_limit, tsc_limit,
+                [&](u64 offset) { return read_buffer_texture_word(offset); },
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 index, Outcome outcome) {
+                    if (!table_element_warnings.Take(outcome)) return;
+                    // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
+                    const u64 offset = u64{index} * source.stride + source.offset;
+                    const bool readable = outcome != Outcome::OutsideBuffer;
+                    LOG_WARNING(Render_Vulkan,
+                                "Buffer-backed texture table {:#x} (CB{}+{:#x}, field {:#x}, stride {}, {} bytes, {} elements): element {} is {}; handle {}; sampling a null view",
+                                buffer_texture_base, desc.cbuf_index, desc.cbuf_offset, source.offset, source.stride,
+                                source.size, desc.count, index, VideoCommon::TableElementOutcomeName(outcome),
+                                readable ? fmt::format("{:#010x}", read_buffer_texture_word(offset))
+                                         : std::string{"not read"});
+                });
+            if (decode.invalid_exclusion) {
+                throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
-            decoded.excluded.assign(desc.count, 0);
-            for (u32 index = 0; index < desc.count; ++index) {
-                for (const auto& exclusion : source.exclusions) {
-                    if (!exclusion.mask) continue;
-                    if (exclusion.offset > source.stride || source.stride - exclusion.offset < sizeof(u32))
-                        throw Shader::RuntimeError("Invalid buffer texture exclusion field");
-                    const u32 word = read_buffer_texture_word(u64{index} * source.stride + exclusion.offset);
-                    if (exclusion.Matches(word)) {
-                        decoded.excluded[index] = 1;
-                        break;
-                    }
-                }
+            if (VideoCommon::BackStats::Enabled()) {
+                namespace BackStats = VideoCommon::BackStats;
+                const auto& outcomes = decode.outcomes;
+                BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
+                BackStats::Add(BackStats::shared.table_element_excluded, outcomes[static_cast<size_t>(Outcome::Excluded)]);
+                BackStats::Add(BackStats::shared.table_element_handle_limits,
+                               outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
             decoded.bytes = buffer_texture_bytes;
             decoded.compact.Build(decoded.handles, decoded.excluded);
