@@ -1235,6 +1235,20 @@ Totais, limites, fechamento e onde cada evento conta não mudaram.
   `last_present_t_us` não preenchido, a duração da cauda igual à do período; `tail-says-present-to-present` passou a apontar
   para o fecho novo. `msvc-check` sobre o commit do B6: 2 arquivos, 2 verificados, 0 achados.
 
+**`SELF-CHECK FAILED` do `perf_report` (pedido de passagem na caixa; reportado, não corrigido, porque a causa é outra).**
+Não é a janela de 4 s contra os relatórios de 4 s da thread de trás: a conferência (`analyse`) só pega linhas `[FrameStats]`
+com `begin + 5 <= t <= end`, o que com janelas de 4 s fica apenas mais conservador. **A causa (verificado na partida do
+Ocarina `063707`, `docs/logs/2026-11-12-s13d-shaders-d89f3c5`; as do Bananza e do FE não estão no repositório e o branch
+`logs` não existe mais no remoto):** `analyse` soma ao `t_ms` do CSV o horário da linha `[FrameStats] ligado` (o `Begin`,
+7,544 s nessa partida), mas o `t_ms = 0` do CSV é o **primeiro present**, que nessa partida está em 15,48 s (as cinco
+primeiras janelas dão 15,480 a 15,482 s: horário da linha menos a soma das durações). O CSV fica ~7,9 s adiantado em relação
+aos relatórios, e a ferramenta mede outro trecho: na janela de 90 a 110 s, 469 quadros e 29,59 FPS com a âncora da
+ferramenta, contra 603 quadros e 30,18 FPS com o primeiro present. No Ocarina estável a diferença fica abaixo dos 3% da
+conferência; numa partida com transição (carga, troca de cena) passa, que é o que o `SELF-CHECK` acusou. **Afeta todos os
+números por quadro da ferramenta** (FPS, draws por quadro, tempos por quadro) desde que ela existe, não só depois da janela
+de 4 s. **Correção sugerida (não aplicada):** ancorar o CSV pela primeira linha de janela (horário da linha `#1` menos a
+duração dela), ou fazer o `ligado`/a linha `#1` publicar o horário do primeiro present. Fica com o planejador.
+
 **Não rodou:** jogo; a UI (o `.ui` e `configure_debug.cpp` não mudaram neste delta); `frame_stats_session.cpp` não mudou.
 
 ```text
