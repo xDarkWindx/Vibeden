@@ -5435,3 +5435,20 @@ Fritchii 4f5c531, diff check. **Não rodou:** nenhuma repetição do ir_suite re
 asserções, shifts 23 casos / 33.285 asserções; sete mutações por asserção (1+3+3); comparador 66/66, msvc-check sem
 achados por commit. Sem suíte completa, pelo limite de ligação declarado em S15.38; sem GPU, backend novo executado,
 build MSVC ou jogo. Antes do main, faltam terminar B4, revisar os diffs restantes e validar no Windows.
+
+### S15.39 Decisões sobre as deixas S15-D16 a S15-D18 (planejador, 2026-11-12; sobre os pareceres de `26a7352`)
+
+- **S15-D16, incorporada.** Uma leitura só por draw de mesh. Antes de `RefreshStages`, o rasterizador lê os 80 bytes do
+  cabeçalho (com `IsMeshEnabled()` e programa nativo) e compara com o `MeshState` da última atualização; se diferem,
+  marca `Dirty::Shaders`. A amostra lida é **passada** ao `RefreshStages`, que monta a cópia canônica com ela e com os
+  registradores, sem ler a memória de novo. Assim, detecção e cópia usam os mesmos bytes, e hash e ambiente nunca saem de
+  versões diferentes. Custo: 80 bytes e uma comparação por draw de mesh, mais nada na atualização.
+- **S15-D17, incorporada** (o oráculo do teste (2) de S15.37 muda). No ASL: um `Return` comum, alcançado por todos os
+  `Exit`. No módulo SPIR-V final: **mesh** termina com barreira, publicação das saídas e `OpReturn`; **task** termina
+  com barreira e `OpEmitMeshTasksEXT`, que é o terminador, **sem** `OpReturn` nesse caminho (como o
+  `PatchMeshInstructions` do Fritchii troca os marcadores e o `OpReturn`). O teste confere o módulo serializado, não só
+  a contagem antes da troca.
+- **S15-D18, feita** (`git log` desta seção): o helper `RequireTokenRefusal` de `native_shader.cpp` também tinha as
+  duas mensagens fixas, não só o comentário, e passou a incluir a terceira. Os comentários de `policy_registry.h` e de
+  `shader_environment.cpp` dizem as três. `ir_suite.sh '*arrier*,*ancellation*,*open reconvergence scope*'`: 17 casos,
+  500 asserções. `msvc-check`: 0 achados.
