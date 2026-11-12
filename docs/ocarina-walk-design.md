@@ -297,10 +297,12 @@ saída da cabana", itens 5 e 6).** Os dois itens de "Falta conferir" e a regra d
   bind de constant buffer, report, clear de report) e somam 91% das repetições. A regra "acima de 20% repete" não mede
   o que pode ser descartado.
 - **O que sobra para o P-4:** de cada sete pares `draw.begin`/`draw.end` só um vira draw (medido); os outros retornam
-  cedo em `DrawManager::ProcessDraw`, por hipótese com `count` zero (objeto cortado pelo culling). Primeiro o
-  diagnóstico **D4** (localizada, sob `BackStats::Enabled()`): retornos cedo de `ProcessDraw` por motivo (`count` zero,
-  `instance_count` zero, condição falsa, execução falhada) e pares por draw. Depois o desenho: par vazio resolvido na
-  frente ou pares em bloco (`split_batch` da referência). Continua contrato: comandos exatos (`AGENTS.md` 4).
+  cedo em `DrawManager::ProcessDraw` (objeto cortado) **ou** são instâncias de um laço que vira um draw diferido; a
+  segunda leitura (`perf-ledger.md` 2, R2) tem indícios das duas. Primeiro o diagnóstico **D4** (localizada, sob
+  `BackStats::Enabled()`): `draw.end` por modo (geral desenhado, geral com retorno cedo por motivo: `count` zero,
+  `instance_count` zero, condição falsa, execução falhada; instância acumulada), instâncias por draw diferido e pares
+  por draw. Depois o desenho: laço de instância acumulado na frente, par vazio resolvido na frente ou pares em bloco
+  (`split_batch` da referência). Continua contrato: comandos exatos (`AGENTS.md` 4).
 
 ## 6. P-5: custo por draw e esperas das threads do jogo (ponteiros)
 

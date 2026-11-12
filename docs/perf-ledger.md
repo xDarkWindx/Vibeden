@@ -382,10 +382,10 @@ sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no
    viram draw**. Não é laço de instância: 99,1% dos `draw.begin` repetem o valor do anterior (supondo um begin por end; o
    D3 só conta as repetições), e o laço alterna `First` e `Subsequent`. Em modo geral cada `draw.end` chama `DrawManager::ProcessDraw` (`engines/draw_manager.cpp`),
    que para título nativo retorna cedo com `count` zero (ou `instance_count` zero, condição falsa ou execução falhada).
-   **Hipótese preferida: são os objetos cortados pelo compute de culling**, que deixam `count` zero no registro que a
-   macro lê; bate com `vertex_buffer.count` repetindo o valor 290 mil vezes por segundo. Cada par vazio custa pelo menos
+   ~~Hipótese preferida: são os objetos cortados pelo compute de culling.~~ **Retirado na segunda leitura (abaixo,
+   item R2):** o argumento contra o laço de instância estava errado; as duas hipóteses ficam abertas. Cada par vazio custa pelo menos
    três entradas no anel (begin, count, end): 1,0 de 3,0 milhões de escritas de macro aplicadas por segundo, um terço do
-   `other busy`, mais o trabalho da macro na frente. O motivo do retorno cedo não tem contador (o que existe,
+   `other busy`, mais o trabalho da macro na frente. O destino do par (instância acumulada ou retorno cedo) não tem contador (o que existe,
    `skipped_draws`, é de `EDEN_TEXTURE_TABLE_STATS` e só conta condição falsa). A referência manda "pares em blocos"
    (`split_batch`, `ocarina-walk-design.md` 5): é o desenho que sobra para o P-4.
 7. **Parado, o que P-2 e P-3 atacam não aparece (medido no perfil, percentual da thread de trás, 85% de um núcleo):**
@@ -405,13 +405,85 @@ sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no
 
 | # | O quê | Tamanho possível | Classe e próximo passo |
 | --- | --- | --- | --- |
+| C-00 | sem código: a mesma vista com o perfil `play` (sem `EDEN_BACK_THREAD_STATS`), alternando com `base` (segunda leitura, R1) | diz o FPS real da vista e o custo do diagnóstico | rodada do usuário, duas partidas por braço; vem antes de tudo |
 | C-0 | sem código: a mesma vista com `Force maximum clocks` desligado, alternando com ligado | desconhecido; mede o item 8 e o tempo por espera de fence (0,80 ms) | rodada do usuário, duas partidas por braço |
 | C-1 | não bloquear a frente em `ReleaseFences(true)` quando a espera não pode mudar a resposta | até 5,6 ms por quadro (35,4 → ~29,8 ms, ~33,5 FPS; **teto, hipótese**) | contrato (semântica do acquire e ordem dos fences); antes do desenho, um contador: bytes de download que cada espera forçada entrega e se alguém os lê antes do próximo fence natural; ler o EXP3 e o EXP12 da referência (`engines/puller.cpp`, `fence_manager.h`) |
-| C-2 | P-4 refeito: o par de draw vazio barato (motivo do retorno cedo contado; depois, pares em bloco ou grupo vazio resolvido na frente) | até ~1/3 do `other busy` (~3,5 ms) mais parte da frente; **hipótese** | diagnóstico localizado primeiro (D4: retornos cedo de `ProcessDraw` por motivo e pares por draw); o desenho é contrato (comandos exatos, `AGENTS.md` 4) |
-| C-3 | acquire satisfeito sem dreno | dentro dos 2,5 ms de sobreposição perdida | contrato; depois de C-1 |
+| C-2 | P-4 refeito: o par `draw.begin`/`draw.end` que não vira draw sozinho, barato (instâncias acumuladas na frente ou par vazio resolvido na frente, conforme D4) | de ~1/3 a ~2/5 do `other busy` (3,5 a 4,4 ms) mais parte da frente; **hipótese** | diagnóstico localizado primeiro (D4, especificado em R2); o desenho é contrato (comandos exatos, `AGENTS.md` 4) |
+| C-3 | acquire satisfeito sem dreno; acquire que só outro canal pode satisfazer suspenso sem dreno (R3) | dentro dos 2,5 ms de sobreposição perdida, mais o que C-1 não pegar | contrato; junto com C-1 no mesmo desenho (R3) |
 | C-4 | P-5: custo por draw (5,65 µs; buffers são 39% do draw no perfil) | 11,2 ms por quadro é a maior parcela da trás | perfil sem a captura junto; candidatos em `ocarina-walk-design.md` 6 |
 
-**O que derrubaria estas leituras:** uma segunda partida na mesma vista com outro patamar ou outra repartição (é uma
+**Segunda leitura, por outros ângulos (planejador, 2026-11-12, pedido do usuário; mesma partida e captura; nada
+rodado de novo no Windows).** Refeita contra o código, contra as outras partidas de `docs/logs/` e contra as próprias
+medidas, à procura do que a primeira leitura deixou passar. Duas correções (R1, R2), o resto reforça ou refina.
+
+- **R1. O próprio diagnóstico pesa na thread que limita, e o 28,3 FPS é com ele ligado (hipótese, estimada; não
+  medida).** Com `EDEN_BACK_THREAD_STATS=1`, `GpuSplit::BackLoopImpl` lê `__rdtsc` a cada entrada do anel (4,5 milhões
+  por segundo nesta vista) e o D3 faz um ou dois `fetch_add` atômicos em contadores compartilhados a cada escrita de
+  registrador aplicada (`BackStats::NoteRegisterWrite`, 3,4 milhões por segundo), fora os ~26 spans por draw. Pelo
+  custo típico dessas instruções, ~8% a 10% do segundo da thread de trás, **~3 ms por quadro**, e a trás é o caminho
+  crítico. Indício: o `other busy` por escrita de macro foi de ~75 ns (`e96dfaa`, antes do D3) para ~82 ns
+  (`2258780`) e ~90 ns (`23e3908`), mas as cenas diferem. No FE a regra de 0 dizia "até ~0,5 FPS"; o Ocarina passa
+  cinco vezes mais entradas pelo anel por quadro. **Consequência:** "faltam ~2 ms para 30" (primeira leitura) não
+  está demonstrado nem desmentido: a vista pode já estar perto de 30 sem as estatísticas. Pede C-00. O orçamento por
+  parcela (a tabela acima) continua valendo em proporção, mas inclui esse custo, quase todo dentro do `other busy`.
+- **R2. Os pares `draw.begin`/`draw.end` podem ser instâncias, não objetos cortados (correção).** A primeira leitura
+  descartou o laço de instância porque "o laço alterna `First` e `Subsequent`". Errado: num laço de N instâncias o
+  primeiro `draw.begin` é `First` e os N−1 seguintes são `Subsequent` com o mesmo valor, que repetem entre si; com
+  grupos de ~400 instâncias a repetição passa de 99%. Os dados não decidem, mas há dois indícios a favor das
+  instâncias: (a) no perfil, draws saem pelo caminho diferido (`ProcessDirtyRegisters` → `DrawDeferred` → `DrawEnd`):
+  0,57% da thread de trás contra 37,16% pelo `draw.end` direto, ~1,5% dos draws, ~30 grupos por quadro (com custo
+  por draw igual, ~400 pares por grupo); (b) os pares a mais escrevem `vertex_buffer.count` (290 mil repetições por
+  segundo), e os draws comuns são indexados (`index_buffer.count`, 65 mil, perto dos 56 mil draws). Grama e
+  partículas numa vista para fora da cabana desenhadas por laço de instância bateriam com isso. **Se forem
+  instâncias, os pares são trabalho necessário** e o caminho é acumular o laço na frente e mandar um draw de N
+  instâncias à trás; se forem cortados, é resolver o par vazio na frente. O custo estimado é o mesmo (3 ou 4 entradas
+  do anel por par). **D4 precisa contar:** `draw.end` por modo (geral desenhado, geral com retorno cedo por motivo,
+  instância acumulada); instâncias por draw diferido; pares por draw.
+- **R3. Os canais que suspendem esperam outro canal, que a frente ainda não leu (verificado no log).** Os acquires
+  registrados no log: às 73,9 s o canal 1 pede `11463` com a palavra em `11444` (19 atrás) e retoma 1,3 ms depois; às
+  96,8 s, 19 atrás e 1,8 ms. A palavra anda 19 de uma vez: são liberações de outro canal, que a frente só interpreta
+  depois de suspender este. Para esses acquires nem o dreno nem a espera de fence podem mudar a resposta, o que
+  explica o "ready after releasing fences 0/s". **Suspender sem drenar e sem esperar é seguro por construção** (o
+  canal volta a ser consultado, com dreno, em `CanResumeNativeAcquire`; a referência diz o mesmo do seu
+  `AcquireLearning`: "always safe, the drain told it nothing"); o custo de errar é só latência. C-1 e C-3 viram um
+  desenho só: decidir na frente, antes do dreno, se alguma liberação já enviada ao anel pode satisfazer o acquire.
+- **R4. A espera forçada não é só GPU, e ela também submete (verificado no código).** `WaitPendingFences(true)`
+  (`fence_manager.h`) cria um fence, faz o worker do Vulkan gravar e submeter o que está pendente e bloqueia até a
+  thread de fences processar esse fence. Os 0,80 ms somam a gravação no worker (média de 105 µs do registro à
+  submissão), a GPU terminando a fila e a thread de fences acordando. O "Wait(tick) on other threads" (216 por
+  segundo, 0,83 ms cada) tem o perfil dessa thread esperando (atribuição não conferida). **Ao tirar a espera, a
+  submissão tem de ficar**: sem ela, trabalho pendente que um guest espera ficaria parado até o próximo flush.
+- **R5. A GPU do host não aparece como limite (hipótese forte).** Sete vezes por quadro a espera forçada esvazia a
+  fila e a GPU termina tudo em ~0,8 ms, contando o worker. Uma GPU saturada daria esperas longas. Ela fica ociosa
+  nessas sete janelas; o uso não foi anotado.
+- **R6. A serialização de 2,5 ms está confirmada por outra medida.** Os 66,6 mil episódios de trás ociosa por segundo
+  (3,3 µs em média) somam os 22% de ociosidade. O "drain end to next publish" de 6,9 µs é quase todo a espera de fence
+  (190 esperas de 0,8 ms divididas por 25,9 mil drenos dão 5,9 µs); sobra ~1 µs por dreno. A latência de acordar (8,5
+  e 9,2 µs) só vale para quem dormiu: 3% dos drenos da frente e 0,3% dos episódios da trás. Nenhum custo escondido na
+  passagem.
+- **R7. "Trabalho próprio da frente, 8,8 ms" é teto.** É o tempo que a frente não passa em dreno nem em espera de
+  fence; inclui esperas de lock. O log tem 74 a 77 ms/s de espera em locks "other" (2,6 a 2,7 ms por quadro) sem
+  atribuição por thread; se forem da frente, o trabalho dela é ~6 ms. No perfil a frente aparece só 58% em CPU contra
+  ~84% esperados pelo log (100% menos a espera de fence, que dorme): ~26% do tempo dela fora de CPU sem explicação
+  (sono em dreno longo durante a captura, ou espera de lock). Não muda a conta do quadro, que se fecha pela ociosidade
+  da trás.
+- **R8. O retrato vale para as outras partidas recentes, andando também (medido).** Nos relatórios acima de 30 mil
+  draws/s de `200155` (`e96dfaa`), `220051` (`2258780`), `063707` (`d89f3c5`) e `083604` (`23e3908`): trás ocupada 54%
+  a 83%, espera de fence 102 a 356 ms/s, dreno de semáforo 186 a 299 ms/s. A espera de fence (C-1) pesa andando tanto
+  quanto parado.
+- **R9. O S13d acrescenta trabalho nesta vista.** Hoje 1.687 draws por segundo são recusados por falta de pipeline
+  (~60 por quadro); com as sombras traduzidas eles passam a custar ~0,3 ms por quadro na trás, mais o que os
+  programas de sombra pedirem. A vista não fica mais rápida com o S13d.
+- **Mantido depois da segunda leitura:** o limite é a cadeia de comandos (a frente não espera o jogo; R5 tira a GPU);
+  a espera de fence é a maior parcela removível; os drenos custam ~2,5 ms de sobreposição; a premissa antiga do P-4 caiu
+  (a frente já descarta a repetição sem efeito, verificado).
+- **Fora do escopo, deixado como pergunta:** a macro lê a memória do jogo 22 mil vezes por segundo depois de um dreno
+  (`FrontRunMacro`, "indirect draw arguments a culling dispatch wrote"); o dreno garante que a trás gravou o dispatch,
+  não que a GPU o executou. Com 12 µs por dreno não há espera de GPU nessas leituras. Se a macro lê argumentos que a
+  GPU escreve, ou ela lê dado velho ou o caminho de `ReadBlock` resolve a coerência de outra forma; não conferido.
+
+**O que derrubaria estas leituras:** C-00 mostrando a vista sem as estatísticas muito acima de 28 FPS (muda as
+contas absolutas, não a ordem); D4 contando os pares; uma segunda partida na mesma vista com outro patamar ou outra repartição (é uma
 partida e uma captura); `ready after releasing fences` diferente de zero em outro jogo nativo (Bananza, Pokopia: sem log
 com essa linha em `docs/logs/`); o contador D4 mostrando que os pares sem draw não são `count` zero; C-0 sem mudança
 (tira a hipótese do item 8, não as outras).
