@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `entregue`; relato S13.44 (limite do índice, elemento nulo na tabela, contagem pelos registros que cabem; 1.025 elementos no Ocarina) | S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
@@ -3027,6 +3027,57 @@ Custo esperado: decodificação de tabela em buffer (por draw que não reusa a t
 Lacunas locais decididas: funções puras CountTableRecords e DecodeTableElements; TableIndex; contadores na decodificação.
 Parei por: fim da entrega.
 ```
+
+### S13.45 Parecer do diff do S13d sobre `c392820` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peças: `acc2ff8`, `8574c45`, `018037b`, contra S13.43 e relato S13.44.
+A aprovação é do diff; imagem, limites reais e custo continuam pendentes no Windows.
+
+**Fidelidade (verificado por leitura).** Os três efeitos estão separados e na ordem fechada. O índice da tabela passa
+por `UMin(index, count-1)`, sem o shift clássico; o registro único permanece fora desse clamp. O sal sobe para
+`…a00006`; `GenericEnvironment::Analyze` e a leitura do cache o consultam para programas nativos. A escolha fora do
+domínio está declarada como comportamento do host, sem alegar equivalência ao console.
+
+`prepare_buffer_table` conserva o código e a ordem anteriores: raiz/tamanho/mapeamento, download coerente por segmento,
+base e bytes. `buffer_handles` chama essa preparação antes de decodificar; os outros chamadores de `read_handle`
+conservam os erros e a condição de download de índice 0. O classificador confere o fim de todas as palavras antes
+que o callback leia qualquer uma; a exclusão precede o handle, e os limites TIC/TSC são inclusivos. O índice 0 passa
+pelo mesmo classificador. Campo de exclusão malformado continua erro; os outros nulos têm par `(0,0)` e marca de
+exclusão. Contadores na decodificação e avisos limitados estão ligados. A opção de não logar exclusão pela tag é
+compatível com seu significado de escolha do shader; ela continua contada. S13d-D4 atendida, inclusive teste dos limites exatos.
+
+`CountTableRecords` calcula fim/contagem em u64 e recebe as exclusões antes de contar; teto e três limites precedem
+o estreitamento. O handle chega com campo normalizado dentro do passo (`MakeAddress` e select); exclusões ativas
+fora dele recusam. Para tamanhos anteriormente aceitos, múltiplos do passo, a contagem permanece igual. A afirmação
+sobre FE é dedução desse invariante, não resultado de uma execução do FE. A regra sem `nullDescriptor` não foi
+relaxada: `BufferTexture::Support` ainda recusa os tipos que precisam do nulo tipado.
+
+- **[D] S13d-D5 — o nulo da tabela ainda resolve índices zero do jogo.** Conferida a cadeia `DecodeTableElements`
+  → `CompactTextureTable::Build` → `add_compact_block`/`CompactViewLookups` → `VisitImageView`/`GetSamplerId`:
+  o `(0,0)` entra nos bancos, e o TIC 0 pode criar/preparar uma imagem antes de a expansão substituir a view por
+  `NULL_IMAGE_VIEW_ID`. O sampler vem da TSC 0. A chave de par distingue válido `(0,0)` de excluído `(0,0)`, portanto
+  não confunde os resultados amostrados por essa identidade. É a limitação já descrita em S13c-D6, agora na tabela.
+  Não demonstrei crash nem amostragem errada; fica [D], sem promover o risco hipotético a bloqueante. A aprovação não
+  prova que interpretar TIC/TSC arbitrárias seja inofensivo. Alternativa: propagar os IDs nulos do host sem lookup
+  dos elementos excluídos, preservando consultas dos elementos válidos, com caso que observe quais consultas ocorrem.
+- **[D] S13d-D6 — fallback de 1.024 não aceita a forma A de 1.025.** A conta `(98368-4)/96+1=1025` está correta;
+  o último handle termina em 98.308. Não cabe truncar para 1.024 para fazer passar. O limite de reserva permanece
+  conservador e a recusa é explícita. Confirmar os limites reais e a ausência de `limit 1024` na rodada; a sonda
+  com `DEVICE_LIMIT=1048576` não prova que o dispositivo do usuário anuncia esse valor. Não se pede trocar a política.
+- **[D] S13d-D7 — invalidar cache de Maxwell se ele alcançar este caminho.** O clamp muda o caminho comum de
+  `TexturePass`, mas o sal alterado só invalida programas nativos. Não há ocorrência demonstrada de tabela em buffer
+  num programa Maxwell de referência. Manter a limitação registrada; se aparecer, a identidade do cache também
+  precisa cobrir essa mudança. Não é evidência de falha nas partidas nativas tratadas aqui.
+
+**Validação conferida, sem repetir:** casos do IR/clamp, registro único, limites, cauda com exclusão, u64 e 1.025;
+classificação antes de ler, tag antes do handle, limite exato, nulo normalizado e índice 0. Runners/mutações e registro
+conferidos contra S13.44: 53 casos / 51.794 asserções na área; 390 casos com o mesmo código de saída da base e
+9 novos passando (isso não significa suíte inteira saudável); record 64/64, controle 0/17; texture_pass 28/28, 0/20;
+contagem 11/11 novas, 0/33. `msvc-check` 9/9, 0 achados; sonda 868/868 com o limite aumentado, conforme relato.
+**Rodou:** só leitura de diffs, preparação, consumidores, cache, testes e runners; `git diff --check` dos documentos.
+**Não rodou:** testes, mutações e sonda já relatados; novo build, MSVC, link, jogo ou A/B. Os três .cpp indicados em
+S13.44 continuam sem compilação nesta revisão. **Fora do diff:** consumidores da tabela e do cache lidos para D5/D7;
+nenhum outro achado. A rodada de S13.43 permanece devida, com sombras, nulos, segunda partida e custo FE/Ocarina.
 
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
