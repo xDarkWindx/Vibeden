@@ -111,9 +111,9 @@ uma sessão por `Hub` basta; a segunda sessão do processo é outro `Hub` (outra
 derivam `d_i` da mesma função; o teste 8.7/T10 recalcula as janelas **a partir das linhas do CSV** e exige igualdade bit a bit com as janelas do log. Só a
 **exibição** converte µs em ms (inteiros: `d/1000` e `d%1000` com 3 casas; o FPS e o 1% low são divisões feitas no fim, uma vez).
 
-**Janela:** a 1ª amostra da sessão abre a janela 1 (não há intervalo antes dela). O intervalo `d_i` pertence à janela em que **termina**. Quando `t_i − t_abertura ≥ 5 000 000` µs
-(exatamente 5 s fecha), `d_i` entra na janela, ela fecha e a seguinte abre em `t_i`. Por construção `soma(d) == duração` da janela. Sem timer: sem amostra, sem linha. Um
-buraco vira uma janela longa (duração real), nunca uma de 5 s inventada.
+**Janela:** a 1ª amostra da sessão abre a janela 1 (não há intervalo antes dela). O intervalo `d_i` pertence à janela em que **termina**. Quando `t_i − t_abertura ≥` a janela da sessão (opção de Debug `frame_stats_window_s`, padrão 4 s, de 1 a 30 s, lida no
+`Begin`; era fixa em 5 000 000 µs até 2026-11-12, `ocarina-walk-design.md` 21) (exatamente a janela fecha), `d_i` entra na janela, ela fecha e a seguinte abre em `t_i`. Por construção `soma(d) == duração` da janela. Sem timer: sem amostra, sem linha. Um
+buraco vira uma janela longa (duração real), nunca uma do tamanho da janela inventada.
 
 **Postos em inteiros (nenhum `ceil` em ponto flutuante; `0.99 * n` em `double` não é exato):** ordenado crescente, `n` intervalos;
 - `rank_p99 = (99·n + 99) / 100` (divisão inteira) → o valor é `ordenado[rank_p99 − 1]`;

@@ -910,6 +910,10 @@ struct Values {
     Setting<s32> gpu_log_ring_buffer_size{linkage, 512, "gpu_log_ring_buffer_size",
                                            Category::Debugging};
 
+    // The window of the [FrameStats] lines and of the D2 period, in seconds; read when a session begins and only used with
+    // EDEN_BACK_THREAD_STATS=1 (docs/ocarina-walk-design.md 21).
+    Setting<u32, true> frame_stats_window_s{linkage, 4, 1, 30, "frame_stats_window_s", Category::Debugging};
+
     SwitchableSetting<u16, true> debug_knobs{linkage,
                                            0,
                                            0,

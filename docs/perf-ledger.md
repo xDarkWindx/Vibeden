@@ -76,7 +76,7 @@ Vale para os três papéis. O porquê de cada regra está na auditoria da seçã
 | medir contra o pai de cada item | cada item passou e o lote somou −7,5% | saldo contra âncora (seção 2) |
 | medir o Ocarina parado | 30 FPS parado, 7 andando: os draws por quadro quadruplicam | ponto de medida de `AGENTS.md` 7 |
 | ler um relatório solto | um relatório de 4 s varia 3 a 4% dentro da partida | média dos cinco, ou mesma posição |
-| usar `1% low` ou `p99` de uma janela de 5 s | é um quadro só | cauda sobre o trecho jogado inteiro, sem carga (`AGENTS.md` 7, item 0); mediana e p95 da janela inteira |
+| usar `1% low` ou `p99` de uma janela do FrameStats (opção de Debug, padrão 4 s; 5 s até 2026-11-12) | é um quadro só | cauda sobre o trecho jogado inteiro, sem carga (`AGENTS.md` 7, item 0); mediana e p95 da janela inteira |
 | comparar FPS com as estatísticas ligadas com FPS de jogador | as estatísticas custam até ~0,5 FPS no FE | perfil `play` quando a meta está no limite |
 | confiar num contador sem olhar a ordem de grandeza | `buffer downloads queued` dá ~2^64 bytes no FE | número impossível invalida a linha; reporte (P5) |
 
@@ -342,7 +342,7 @@ Para separar "o emulador é o limite" de "esta cena é pesada": o usuário vai r
    posição; nunca um relatório solto.
 3. **Janela que não é estacionária passava sem aviso.** Na partida com as janelas em `0` o custo por draw sobe 26% do
    primeiro ao quinto relatório. A ferramenta agora marca isso.
-4. **`1% low` e `p99` das janelas de 5 s não servem para decidir:** com ~100 quadros por janela, são um quadro só. Na
+4. **`1% low` e `p99` das janelas de 5 s (hoje do tamanho da opção de Debug, padrão 4 s) não servem para decidir:** com ~100 quadros por janela, são um quadro só. Na
    janela inteira de 20 s (~390 quadros) a mediana e o p95 servem.
 5. **A meta do usuário é medida com as estatísticas ligadas.** Elas custam até ~0,5 FPS no FE saudável e mais num build
    doente (`gpu-contract-inventory.md` 7.9.8, F8). Perto do limite da meta, vale uma partida no perfil `play`.

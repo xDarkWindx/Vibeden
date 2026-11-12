@@ -415,7 +415,7 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   3. **tempo da thread de trás por draw** (`busy` ÷ draws/s): localiza dentro da trás e só vale quando ela é o limite. É
      **cego a custo nas threads do jogo** (com as janelas do 7.9 em `0` o FE perde 35% do FPS e ele não se mexe). Entre
      partidas, ±0,5% na média dos cinco relatórios; um relatório solto varia 3 a 4%.
-- `1% low` e `p99` das janelas de 5 s são um quadro só: não decidem nada. A cauda (item 0) é sobre o trecho jogado inteiro;
+- `1% low` e `p99` das janelas do FrameStats (tamanho da opção de Debug, padrão 4 s; eram 5 s até 2026-11-12) são um quadro só: não decidem nada. A cauda (item 0) é sobre o trecho jogado inteiro;
   mediana e p95 da janela inteira servem para a média.
 - As estatísticas custam até ~0,5 FPS no FE saudável. Perto do limite de uma meta, confirme com uma partida no perfil `play`.
 - Uma rodada por configuração é triagem. Repita, alternando os braços, quando o resultado for inesperado ou decidir algo.

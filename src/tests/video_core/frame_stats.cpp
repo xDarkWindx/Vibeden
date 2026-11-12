@@ -45,9 +45,15 @@ struct Run {
     std::vector<PushStatus> statuses;
 };
 
+/// The 5 s window most cases were written for; the default of the option is 4 s (docs/ocarina-walk-design.md 21).
+SessionConfig FiveSecondWindows(SessionConfig config = {}) {
+    config.window_us = 5'000'000;
+    return config;
+}
+
 /// Begin, one Push per stamp, End (which reads `end_stamp` from the clock when given).
 Run RunStamps(const std::vector<u64>& stamps, std::optional<u64> end_stamp = std::nullopt,
-              SessionConfig config = {}) {
+              SessionConfig config = FiveSecondWindows()) {
     std::vector<u64> script = stamps;
     if (end_stamp) {
         script.push_back(*end_stamp);
@@ -303,6 +309,43 @@ TEST_CASE("T9 boundary at exactly 5 s", "[frame_stats]") {
     }
 }
 
+TEST_CASE("T9b the window is the session's: 4 s by default, with its boundary, and any other", "[frame_stats][frame_stats_work]") {
+    // docs/ocarina-walk-design.md 21: the default window is 4 s; exactly 4 s closes it, one microsecond less does not.
+    {
+        const Run run = RunStamps({0, 3'999'999, 4'000'000}, std::nullopt, SessionConfig{});
+        REQUIRE(run.windows.size() == 1);
+        CHECK(run.windows[0].stats.n == 2);
+        CHECK(run.windows[0].duration == 4'000'000);
+        CHECK(run.session->WindowUs() == 4'000'000);
+    }
+    {
+        const Run run = RunStamps({0, 3'999'999}, 3'999'999, SessionConfig{});
+        CHECK(run.windows.empty());
+        REQUIRE(run.partial);
+        CHECK(run.partial->partial);
+    }
+    // Another window: 2 s closes two windows in 4.5 s of presents.
+    {
+        SessionConfig config;
+        config.window_us = 2'000'000;
+        const Run run = RunStamps({0, 1'000'000, 2'000'000, 3'000'000, 4'000'000, 4'500'000}, std::nullopt, config);
+        REQUIRE(run.windows.size() == 2);
+        CHECK(run.windows[0].duration == 2'000'000);
+        CHECK(run.windows[1].duration == 2'000'000);
+        CHECK(run.session->WindowUs() == 2'000'000);
+    }
+    // The option's value: inside 1 to 30 s it is the window; outside, the default and the caller says so.
+    CHECK(ChooseWindow(4).window_us == 4'000'000);
+    CHECK(ChooseWindow(4).in_range);
+    CHECK(ChooseWindow(1).window_us == 1'000'000);
+    CHECK(ChooseWindow(30).window_us == 30'000'000);
+    CHECK_FALSE(ChooseWindow(0).in_range);
+    CHECK(ChooseWindow(0).window_us == kDefaultWindowUs);
+    CHECK_FALSE(ChooseWindow(31).in_range);
+    CHECK(ChooseWindow(31).window_us == kDefaultWindowUs);
+    CHECK(kDefaultWindowUs == 4'000'000);
+}
+
 TEST_CASE("T10 conservation and the CSV derives the same windows", "[frame_stats]") {
     std::vector<u64> stamps;
     u64 t = 1'000'000'000;  // an absolute clock far from 0
@@ -390,7 +433,7 @@ TEST_CASE("T13 equal stamps: every derived value is defined", "[frame_stats]") {
 
 TEST_CASE("T14 a clock that goes backwards is rejected and counted", "[frame_stats]") {
     TestHub hub{ScriptClock({100, 50})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     CHECK(hub.Push().status == PushStatus::Accepted);
     CHECK(hub.Push().status == PushStatus::Regressed);
     const auto snap = hub.ActiveSnapshot();
@@ -433,7 +476,7 @@ TEST_CASE("T16 the clock is read under the mutex; every call takes it once", "[f
     mutex = &hub.MutexForTest();
 
     int before = mutex->acquisitions;
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     CHECK(mutex->acquisitions == before + 1);
     before = mutex->acquisitions;
     (void)hub.Push();
@@ -480,7 +523,7 @@ TEST_CASE("T17 a late call reaches only its own Hub", "[frame_stats]") {
 
 TEST_CASE("T18 two instances, the same script, the same result", "[frame_stats]") {
     const auto script = [](TestHub& hub) {
-        SessionConfig config{7, 4, 100};
+        SessionConfig config{7, 4, 100, 5'000'000};
         REQUIRE(hub.Begin(config) == BeginStatus::Ok);
         hub.Skip(SkipReason::NoSwapchainFormat);
         hub.Skip(SkipReason::WindowHidden);
@@ -508,15 +551,15 @@ TEST_CASE("T19 lifecycle", "[frame_stats]") {
     TestHub hub{ScriptClock({10, 20, 30, 40})};
     CHECK(hub.Push().status == PushStatus::BeforeStart);
     CHECK(hub.Counters().before_start == 1);
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     CHECK(hub.Push().status == PushStatus::Accepted);
     const auto live = hub.ActiveSnapshot();
-    CHECK(hub.Begin({}) == BeginStatus::AlreadyActive);
+    CHECK(hub.Begin(FiveSecondWindows()) == BeginStatus::AlreadyActive);
     REQUIRE(hub.ActiveSnapshot());
     CHECK(*hub.ActiveSnapshot() == *live);
     CHECK(hub.Push().status == PushStatus::Accepted);  // still accepting
     REQUIRE(hub.End().ok);
-    CHECK(hub.Begin({}) == BeginStatus::Closed);
+    CHECK(hub.Begin(FiveSecondWindows()) == BeginStatus::Closed);
     CHECK(hub.State() == HubState::Closed);
     CHECK_FALSE(hub.End().ok);
 }
@@ -588,8 +631,8 @@ TEST_CASE("T20 stress with the real mutex (invariants, not a schedule)", "[frame
 
 TEST_CASE("T21 the cap counts what it drops; the windows do not notice", "[frame_stats]") {
     const std::vector<u64> stamps = Steps(250, 10'000);
-    const Run capped = RunStamps(stamps, std::nullopt, SessionConfig{1, 7, 100});
-    const Run free = RunStamps(stamps, std::nullopt, SessionConfig{1, 7, kMaxSamples});
+    const Run capped = RunStamps(stamps, std::nullopt, SessionConfig{1, 7, 100, 5'000'000});
+    const Run free = RunStamps(stamps, std::nullopt, SessionConfig{1, 7, kMaxSamples, 5'000'000});
     CHECK(capped.session->Log().Size() == 100);
     CHECK(capped.session->Log().Dropped() == 150);
     CHECK(capped.windows == free.windows);
@@ -631,7 +674,7 @@ TEST_CASE("T22 blocks and the first one pre-allocated", "[frame_stats]") {
             stamps.push_back(i * 3);
         }
         TestHub hub{ScriptClock(stamps)};
-        REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+        REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
         const auto fresh = hub.ActiveSnapshot();
         REQUIRE(fresh);
         CHECK(fresh->allocated_blocks == 1);  // before any sample
@@ -765,7 +808,7 @@ TEST_CASE("T27 early-exit counters are separate, and per Hub", "[frame_stats]") 
     hub.Skip(SkipReason::NoSwapchainFormat);
     hub.Skip(SkipReason::WindowHidden);
     hub.Skip(SkipReason::WindowHidden);
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     for (int i = 0; i < 3; ++i) {
         hub.Skip(SkipReason::NoSwapchainFormat);
     }
@@ -822,7 +865,7 @@ TEST_CASE("W1 conservation: the periods and the end add up to what came in", "[f
     const u64 presents = script.size();
     script.push_back(1'000'000 + 12'010'000); // End
     TestHub hub{ScriptClock(script)};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     std::mt19937 rng(11);
     WorkTally entered;
     std::vector<WorkPeriod> periods;
@@ -863,7 +906,7 @@ TEST_CASE("W1 conservation: the periods and the end add up to what came in", "[f
 TEST_CASE("W2 a refused build outside the worst interval is in the totals", "[frame_stats][frame_stats_work]") {
     // Intervals of 10, 80 and 10 ms; the refusal ends in the last one, the worst is the 80 ms one.
     TestHub hub{ScriptClock({0, 10'000, 90'000, 100'000, 100'500})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     (void)hub.Push();
     hub.NoteWork(WorkKind::PipelineBuilt, 30'000);
@@ -885,7 +928,7 @@ TEST_CASE("W2 a refused build outside the worst interval is in the totals", "[fr
 TEST_CASE("W3 an event that crosses a present counts in the interval it ends in", "[frame_stats][frame_stats_work]") {
     // The upload began before the present at 20 ms and ends after it: it is noted after the Push.
     TestHub hub{ScriptClock({0, 20'000, 70'000, 71'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     (void)hub.Push();                         // closes 0..20 ms with nothing in it
     hub.NoteWork(WorkKind::ImageUpload, 25'000);
@@ -899,7 +942,7 @@ TEST_CASE("W3 an event that crosses a present counts in the interval it ends in"
 
 TEST_CASE("W4 exactly 40, 50 and 100 ms are not drops; one microsecond more is", "[frame_stats][frame_stats_work]") {
     TestHub hub{ScriptClock({0, 40'000, 80'001, 130'001, 180'002, 280'002, 380'003, 400'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     for (int i = 0; i < 7; ++i) {
         (void)hub.Push();
     }
@@ -914,7 +957,7 @@ TEST_CASE("W4 exactly 40, 50 and 100 ms are not drops; one microsecond more is",
 
 TEST_CASE("W5 reading twice does not count twice", "[frame_stats][frame_stats_work]") {
     TestHub hub{ScriptClock({0, 16'000, 17'000, 18'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     hub.NoteWork(WorkKind::PipelineQueued, 300);
     (void)hub.Push();
@@ -932,7 +975,7 @@ TEST_CASE("W5 reading twice does not count twice", "[frame_stats][frame_stats_wo
 
 TEST_CASE("W6 the end without a next present: the open interval apart, not an interval", "[frame_stats][frame_stats_work]") {
     TestHub hub{ScriptClock({0, 16'000, 30'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     hub.NoteWork(WorkKind::PipelineBuilt, 100);
     (void)hub.Push();
@@ -955,7 +998,7 @@ TEST_CASE("W7 work before Begin and after End is rejected and counted", "[frame_
     hub.NoteWork(WorkKind::ImageUpload, 5);
     hub.NoteRefusal("x", 1);
     CHECK_FALSE(hub.ReadWork().has_value());
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     EndResult end = hub.End();
     REQUIRE(end.work.has_value());
@@ -972,15 +1015,15 @@ TEST_CASE("W7 work before Begin and after End is rejected and counted", "[frame_
 TEST_CASE("W8 a new session starts with nothing", "[frame_stats][frame_stats_work]") {
     // A closed Hub is terminal; the next game's GPU has its own.
     TestHub first{ScriptClock({0, 16'000, 17'000})};
-    REQUIRE(first.Begin({}) == BeginStatus::Ok);
+    REQUIRE(first.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)first.Push();
     first.NoteWork(WorkKind::PipelineBuilt, 900);
     first.NoteRefusal("a", 1);
     (void)first.Push();
     (void)first.End();
-    CHECK(first.Begin({}) == BeginStatus::Closed);
+    CHECK(first.Begin(FiveSecondWindows()) == BeginStatus::Closed);
     TestHub second{ScriptClock({100, 200})};
-    REQUIRE(second.Begin({}) == BeginStatus::Ok);
+    REQUIRE(second.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)second.Push();
     EndResult end = second.End();
     REQUIRE(end.work.has_value());
@@ -991,7 +1034,7 @@ TEST_CASE("W8 a new session starts with nothing", "[frame_stats][frame_stats_wor
 
 TEST_CASE("W9 the worst interval is the longest closed one, with its own work", "[frame_stats][frame_stats_work]") {
     TestHub hub{ScriptClock({0, 30'000, 60'000, 90'000, 91'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     (void)hub.Push();
     hub.NoteWork(WorkKind::ImageUpload, 1);
     (void)hub.Push(); // 30 ms, first
@@ -1011,7 +1054,7 @@ TEST_CASE("W10 refusals by class of message, with the distinct program combinati
     CHECK(RefusalClass("x0 y12z") == "x# y#z");
     CHECK(RefusalClass("") == "");
     TestHub hub{ScriptClock({0, 1'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     hub.NoteRefusal("a #", 10);
     hub.NoteRefusal("b", 20);
     hub.NoteRefusal("a #", 11);
@@ -1029,7 +1072,7 @@ TEST_CASE("W10 refusals by class of message, with the distinct program combinati
 TEST_CASE("W11 NoteWork from other threads against presents and reads (real mutex)", "[frame_stats][frame_stats_work]") {
     std::atomic<u64> now{0};
     Hub<std::function<u64()>, std::mutex> hub{[&now] { return now.fetch_add(1'000) + 1'000; }};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     constexpr int kThreads = 3;
     constexpr int kEach = 4000;
     std::atomic<bool> go{false};
@@ -1074,7 +1117,7 @@ TEST_CASE("W11 NoteWork from other threads against presents and reads (real mute
 TEST_CASE("W12 work before the first present is in no interval and apart from the first period", "[frame_stats][frame_stats_work]") {
     // Walk-B5: it is reported apart (before_first_present), not in the totals of the period that starts at that present.
     TestHub hub{ScriptClock({0, 16'000, 17'000})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     hub.NoteWork(WorkKind::PipelineBuilt, 500); // the loading screen, before any present
     (void)hub.Push();
     (void)hub.Push();                           // the first interval: nothing ended in it
@@ -1099,7 +1142,7 @@ TEST_CASE("W13 the report line publishes the period's limits on the CSV's time b
     }
     script.push_back(1'000'000 + 320 * 16'000 + 7'000); // End, 7 ms after the last present
     TestHub hub{ScriptClock(script)};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     hub.NoteWork(WorkKind::PipelineRefused, 5'000);
     std::optional<WorkPeriod> first;
     u32 window = 0;
@@ -1145,7 +1188,7 @@ TEST_CASE("W13 the report line publishes the period's limits on the CSV's time b
 TEST_CASE("W14 a session with no present has no period limits, and its work is all before the first present", "[frame_stats][frame_stats_work]") {
     // Walk-B5: the clock is far from zero (as steady_clock is); the duration is unavailable, never the time since its epoch.
     TestHub hub{ScriptClock({9'000'000'000'000ULL})};
-    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
     hub.NoteWork(WorkKind::PipelineBuilt, 300);
     hub.NoteRefusal("x", 1);
     EndResult end = hub.End();
@@ -1180,7 +1223,7 @@ TEST_CASE("W15 the warning of calls outside the session prints the D2 work with 
     }
     {
         TestHub hub{ScriptClock({0, 1'000})};
-        REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+        REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
         (void)hub.Push();
         (void)hub.End();
         hub.NoteRefusal("x", 1);

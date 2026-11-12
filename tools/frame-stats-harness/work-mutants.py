@@ -53,6 +53,11 @@ MUTATIONS = {
     "line-omits-before-first": ("    if (p.before_first_present) {\n        text += \"; antes do primeiro present", "    if (false) {\n        text += \"; antes do primeiro present"),
     "tail-says-present-to-present": ('    text += p.partial ? ". Cauda da sessao', '    text += false ? ". Cauda da sessao'),
     "untimed-line-prints-duration": ("    if (!p.timed) {\n        text += \"nenhum present", "    if (false) {\n        text += \"nenhum present"),
+    # docs/ocarina-walk-design.md 21: the window is the session's, from the option.
+    "window-fixed": ("        if (t - open_t_ < window_us_) {", "        if (t - open_t_ < 5'000'000) {"),
+    "session-ignores-config-window": ("          windows_{config.window_us} {}", "          windows_{} {}"),
+    "window-out-of-range-accepted": ("    if (seconds < kMinWindowSeconds || seconds > kMaxWindowSeconds) {", "    if (seconds < kMinWindowSeconds) {"),
+    "window-default-five": ("inline constexpr u32 kDefaultWindowSeconds = 4;", "inline constexpr u32 kDefaultWindowSeconds = 5;"),
     # Walk-B4: the D2 counters in the warning of calls outside the session.
     "outside-line-zeroes-work": ("static_cast<unsigned long long>(c.work_before_start), static_cast<unsigned long long>(c.work_late));",
                                  "0ULL, 0ULL);"),

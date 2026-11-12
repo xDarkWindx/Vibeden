@@ -32,8 +32,13 @@ using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 
-/// A window closes on the interval that makes it last at least this long (exactly 5 s closes).
-inline constexpr u64 kWindowUs = 5'000'000;
+/// A window closes on the interval that makes it last at least the session's window (exactly that long closes). The
+/// window is the Debug option's, read once when the session begins (docs/ocarina-walk-design.md 21); these are its default
+/// and its range, in seconds.
+inline constexpr u32 kDefaultWindowSeconds = 4;
+inline constexpr u32 kMinWindowSeconds = 1;
+inline constexpr u32 kMaxWindowSeconds = 30;
+inline constexpr u64 kDefaultWindowUs = u64{kDefaultWindowSeconds} * 1'000'000;
 /// Samples per FrameLog block (512 KiB): no vector that reallocates and copies inside a frame.
 inline constexpr std::size_t kBlockSamples = 65536;
 /// Most samples the CSV keeps (32 MiB). Past it samples are counted, never cut silently.
@@ -108,9 +113,11 @@ struct WindowResult {
 
 /// Groups intervals into windows. The first stamp of the session opens window 1 (no interval
 /// precedes it); an interval belongs to the window in which it ends; the interval that makes
-/// `t - open >= kWindowUs` closes the window and the next one opens at that stamp.
+/// `t - open >= window_us` closes the window and the next one opens at that stamp.
 class WindowAccumulator {
 public:
+    explicit WindowAccumulator(u64 window_us = kDefaultWindowUs) : window_us_{window_us} {}
+
     /// The session's first stamp (relative time, us).
     void Open(u64 t) {
         open_t_ = t;
@@ -119,7 +126,7 @@ public:
     /// An interval ending at the relative time `t`; returns the window it closed, if any.
     [[nodiscard]] std::optional<WindowResult> Add(u64 interval, u64 t) {
         intervals_.push_back(interval);
-        if (t - open_t_ < kWindowUs) {
+        if (t - open_t_ < window_us_) {
             return std::nullopt;
         }
         return Close(t, false);
@@ -138,6 +145,7 @@ public:
     }
 
 private:
+    u64 window_us_;
     std::optional<WindowResult> Close(u64 t, bool partial) {
         WindowResult r;
         r.index = ++index_;
@@ -321,7 +329,21 @@ struct SessionConfig {
     u32 number{};  ///< The `sessao N` label (chosen by the caller, not by the Hub)
     std::size_t block_samples{kBlockSamples};
     u64 max_samples{kMaxSamples};
+    u64 window_us{kDefaultWindowUs};  ///< The window of the FrameStats lines and of the D2 period, for the whole session
 };
+
+/// The session's window from the Debug option's value in seconds: the value inside the range, else the default with
+/// `in_range` false (the caller logs it: nothing falls back in silence).
+struct WindowChoice {
+    u64 window_us{kDefaultWindowUs};
+    bool in_range{true};
+};
+[[nodiscard]] inline WindowChoice ChooseWindow(u32 seconds) {
+    if (seconds < kMinWindowSeconds || seconds > kMaxWindowSeconds) {
+        return WindowChoice{kDefaultWindowUs, false};
+    }
+    return WindowChoice{u64{seconds} * 1'000'000, true};
+}
 
 struct SessionSnapshot {
     u32 number{};
@@ -341,7 +363,8 @@ struct SessionSnapshot {
 class Session {
 public:
     explicit Session(const SessionConfig& config)
-        : number_{config.number}, log_{config.block_samples, config.max_samples} {}
+        : number_{config.number}, window_us_{config.window_us}, log_{config.block_samples, config.max_samples},
+          windows_{config.window_us} {}
 
     /// A stamp from the clock (absolute us); false when it went backwards.
     /// The window it closes, if any, is returned through `closed`.
@@ -461,6 +484,10 @@ public:
     [[nodiscard]] u32 Number() const {
         return number_;
     }
+    /// The window of this session, us (the option's value when it began).
+    [[nodiscard]] u64 WindowUs() const {
+        return window_us_;
+    }
     [[nodiscard]] const FrameLog& Log() const {
         return log_;
     }
@@ -519,6 +546,7 @@ private:
     RefusalSummary refusals_;
 
     u32 number_;
+    u64 window_us_;
     FrameLog log_;
     WindowAccumulator windows_;
     std::vector<WindowResult> history_;

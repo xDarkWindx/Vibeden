@@ -15,6 +15,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/scm_rev.h"
+#include "common/settings.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/frame_stats_session.h"
 
@@ -132,7 +133,17 @@ Recorder::~Recorder() {
 
 void Recorder::Begin() {
     const u32 number = ++g_session_counter;
-    const BeginStatus status = hub_.Begin(SessionConfig{number});
+    // The window is read from the Debug option here, once: a change with the game running applies to the next session.
+    const u32 seconds = Settings::values.frame_stats_window_s.GetValue();
+    const WindowChoice window = ChooseWindow(seconds);
+    if (!window.in_range) {
+        LOG_ERROR(Render_Vulkan, "[FrameStats] window of {} s is outside {} to {} s: using the default of {} s", seconds,
+                  kMinWindowSeconds, kMaxWindowSeconds, kDefaultWindowSeconds);
+    }
+    SessionConfig config;
+    config.number = number;
+    config.window_us = window.window_us;
+    const BeginStatus status = hub_.Begin(config);
     if (status != BeginStatus::Ok) {
         LOG_ERROR(Render_Vulkan,
                   "[FrameStats] Begin refused ({}): the existing session is left as it is",
@@ -144,7 +155,7 @@ void Recorder::Begin() {
              "[FrameStats] ligado: sessao {}, cadencia de conclusao do Composite na CPU (nao e "
              "tempo de GPU, nem entrega a fila de apresentacao, nem exibicao); janela {} s, teto "
              "{} amostras, csv em {}",
-             number, kWindowUs / 1'000'000, kMaxSamples,
+             number, window.window_us / 1'000'000, kMaxSamples,
              Common::FS::PathToUTF8String(Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir)));
 }
 
@@ -177,7 +188,7 @@ void Recorder::End(u64 title_id, const std::string& title, bool title_known) {
         CsvMeta meta;
         meta.header = Format("# frametimes: commit=%s key=EDEN_BACK_THREAD_STATS window_us=%llu "
                              "max_samples=%llu sessao=%u",
-                             Common::g_scm_rev, static_cast<unsigned long long>(kWindowUs),
+                             Common::g_scm_rev, static_cast<unsigned long long>(session.WindowUs()),
                              static_cast<unsigned long long>(kMaxSamples), session.Number());
         meta.tail_us = end.tail_us;
         RealFs fs;

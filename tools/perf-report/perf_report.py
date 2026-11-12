@@ -68,6 +68,8 @@ def settings_lines(lines):
 
 
 FRAME_WINDOW = re.compile(r'^\[ *([\d.]+)\].*\[FrameStats\] #\d+[^:]*: (\d+) intervalos, ([\d.]+) FPS')
+# The session's window, from the line FrameStats prints when it starts (the Debug option; 4 s by default, 5 s before it).
+FRAME_WINDOW_SIZE = re.compile(r'\[FrameStats\] ligado: .*janela (\d+) s')
 # Lines that mean a run should not be read as a clean measurement, counted for the summary.
 SIGNS = (('alarms of the contained-image discard', '[ContainedImages] alarm'),
          ('native draws that failed', 'Native graphics draw failed'),
@@ -79,14 +81,17 @@ SIGNS = (('alarms of the contained-image discard', '[ContainedImages] alarm'),
 
 def summary(path):
     """What a run was, whatever the game and whether or not it has the statistics: the options, the signs of
-    trouble and the frame rate of each 5 s window. For the end of a run on the user's machine."""
+    trouble and the frame rate of each FrameStats window (its size is the session's). For the end of a run on the user's
+    machine."""
     lines = read_lines(path)
     out = [f'== {path}'] + settings_lines(lines)
     counts = [(label, sum(1 for line in lines if needle in line)) for label, needle in SIGNS]
     out.append('   signs: ' + (', '.join(f'{n} {label}' for label, n in counts if n) or 'none of the ones counted'))
     windows = [(float(m[1]), int(m[2]), float(m[3])) for line in lines if (m := FRAME_WINDOW.match(line))]
     if windows:
-        out.append('   FPS by 5 s window (time in the log): '
+        sizes = {m[1] for line in lines if (m := FRAME_WINDOW_SIZE.search(line))}
+        size = f'{sizes.pop()} s' if len(sizes) == 1 else ('size not in the log' if not sizes else 'sizes ' + '/'.join(sorted(sizes)) + ' s')
+        out.append(f'   FPS by window ({size}; time in the log): '
                    + ' '.join(f'{t:.0f}s:{fps:.0f}' for t, _, fps in windows))
     else:
         out.append('   no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)')

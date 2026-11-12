@@ -94,6 +94,8 @@ void ConfigureDebug::SetConfiguration() {
         Settings::values.disable_shader_loop_safety_checks.GetValue());
     ui->perform_vulkan_check->setChecked(Settings::values.perform_vulkan_check.GetValue());
     ui->debug_knobs_spinbox->setValue(Settings::values.debug_knobs.GetValue());
+    ui->frame_stats_window_spinbox->setValue(
+        static_cast<int>(Settings::values.frame_stats_window_s.GetValue()));
 
     ui->gpu_log_level->setEnabled(runtime_lock);
     ui->gpu_log_level->setCurrentIndex(
@@ -141,6 +143,7 @@ void ConfigureDebug::ApplyConfiguration() {
     Settings::values.serial_battery = ui->serial_battery_edit->text().toUInt();
     Settings::values.serial_unit = ui->serial_board_edit->text().toUInt();
     Settings::values.debug_knobs = ui->debug_knobs_spinbox->value();
+    Settings::values.frame_stats_window_s = static_cast<u32>(ui->frame_stats_window_spinbox->value());
     Settings::values.gpu_log_level =
         static_cast<Settings::GpuLogLevel>(ui->gpu_log_level->currentIndex());
     Settings::values.gpu_log_shader_dumps = ui->gpu_log_shader_dumps->isChecked();
