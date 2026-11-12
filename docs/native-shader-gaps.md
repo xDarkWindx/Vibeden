@@ -5880,12 +5880,13 @@ resto da função roda) e `BindHostGeometryBuffers` inteiro (índice, quad, vér
 **Harnesses (nuvem, sobre `9c1a7e3`; o backend não mudou depois de `3886adc`):**
 - `native-shader-harness/ir_suite.sh`: os dois casos novos de `SetMeshInfo` e os dois do B4 antigos: 4 casos, 50
   asserções.
-- `native-mesh-harness/run.sh` (novo; Sirit v1.0.5, SPIRV-Headers do `main`): 7 casos, 1.925 asserções; `spirv-val
+- `native-mesh-harness/run.sh` (novo; Sirit v1.0.5, SPIRV-Headers do `main`): 7 casos, 2.088 asserções (1.925 antes do
+  reforço de S15-D20 em `59c2931`); `spirv-val
   --target-env vulkan1.3`: 7 módulos válidos (mesh, task, poda, `PrimitiveId`, genérica por primitiva, fragmento com e sem
   `PerPrimitiveEXT`); **P6:** vértice, geometria e fragmento sem mesh idênticos palavra a palavra a `ce1e784`.
 - `mesh-state-harness/run.sh` (novo): `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12: 7 casos, 68 asserções.
-- **Mutações, todas por asserção, controle passando:** emissão 6 de 6 (sem poda; `PrimitiveId` fora da regra; clamp no
-  imediato; load para o índice do grupo; task terminando em `OpReturn`; fragmento sem `PerPrimitiveEXT`); tradução 3 de
+- **Mutações, todas por asserção, controle passando:** emissão 7 de 7 (sem poda; `PrimitiveId` fora da regra; clamp no
+  imediato; imediato fora da região sem o clamp, pedido em `01865f6`; load para o índice do grupo; task terminando em `OpReturn`; fragmento sem `PerPrimitiveEXT`); tradução 3 de
   3, à mão (`PrimitiveId` por vértice aceito; clip aceito; texturas de função fixa aceitas); `mesh-state` 10 de 10
   (cabeçalho e `has_header` fora do hash; releitura só pela presença; estágio fora do `ProgramHash`; grupos sem recusa;
   limite da task para todo draw; memória compartilhada sem conferência; AMD aceito; relatório sem zerar; pipeline recusado
