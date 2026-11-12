@@ -249,10 +249,12 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     // D5, statistics only: the fence manager's state before the wait, and what the wait delivered.
                     // The back is drained and the counters below grow only when fences complete.
                     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
-                    u64 bytes_before = 0, batches_before = 0;
+                    u64 bytes_before = 0, image_bytes_before = 0, batches_before = 0;
                     if (probe) {
                         fence_work = dma_pusher.rasterizer->FenceWorkForStats();
-                        bytes_before = BackStats::shared.delivered_download_bytes_total.load(std::memory_order_relaxed);
+                        bytes_before = BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed);
+                        image_bytes_before =
+                            BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed);
                         batches_before = BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed);
                     }
                     {
@@ -263,7 +265,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (probe) {
                         BackStats::NoteAcquireFenceWait(
                             VideoCommon::FenceWaitStats::Classify(fence_work),
-                            BackStats::shared.delivered_download_bytes_total.load(std::memory_order_relaxed) - bytes_before,
+                            BackStats::shared.delivered_buffer_bytes_total.load(std::memory_order_relaxed) - bytes_before,
+                            BackStats::shared.delivered_image_guest_bytes_total.load(std::memory_order_relaxed) -
+                                image_bytes_before,
                             BackStats::shared.delivered_query_batches_total.load(std::memory_order_relaxed) - batches_before);
                     }
                 }

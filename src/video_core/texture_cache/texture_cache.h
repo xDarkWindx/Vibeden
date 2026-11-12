@@ -1087,7 +1087,7 @@ void TextureCache<P>::PopAsyncFlushes() {
                     download_buffer.mapped_span.subspan(download_buffer.offset);
                 SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
                 if (BackStats::Enabled()) {
-                    BackStats::Add(BackStats::shared.delivered_download_bytes_total, image.guest_size_bytes); // D5
+                    BackStats::Add(BackStats::shared.delivered_image_guest_bytes_total, image.guest_size_bytes); // D5, a ceiling
                 }
             } else {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
@@ -1096,7 +1096,7 @@ void TextureCache<P>::PopAsyncFlushes() {
                 gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
                                              buffer_info.size);
                 if (BackStats::Enabled()) {
-                    BackStats::Add(BackStats::shared.delivered_download_bytes_total, buffer_info.size); // D5
+                    BackStats::Add(BackStats::shared.delivered_buffer_bytes_total, buffer_info.size); // D5
                 }
                 slot_buffer_downloads.erase(download_info.object_id);
             }

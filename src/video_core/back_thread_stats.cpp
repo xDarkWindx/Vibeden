@@ -588,6 +588,8 @@ void Report() {
         fence_waits.coalesced = Take(shared.fence_wait_coalesced);
         fence_waits.quiet_bytes = Take(shared.fence_wait_quiet_bytes);
         fence_waits.pending_bytes = Take(shared.fence_wait_pending_bytes);
+        fence_waits.quiet_image_bytes = Take(shared.fence_wait_quiet_image_bytes);
+        fence_waits.pending_image_bytes = Take(shared.fence_wait_pending_image_bytes);
         fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
         fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
         LOG_INFO(Render_Vulkan, "{}", FenceWaitStats::Report(fence_waits, seconds));

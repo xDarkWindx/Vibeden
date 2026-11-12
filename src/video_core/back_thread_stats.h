@@ -232,10 +232,13 @@ struct Shared {
     std::atomic<u64> fence_wait_quiet{}, fence_wait_pending{}, fence_wait_unknown{}, fence_wait_coalesced{};
     std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::Reason::Count)> fence_wait_reasons{};
     std::atomic<u64> fence_wait_quiet_bytes{}, fence_wait_pending_bytes{};
+    std::atomic<u64> fence_wait_quiet_image_bytes{}, fence_wait_pending_image_bytes{};
     std::atomic<u64> fence_wait_quiet_batches{}, fence_wait_pending_batches{};
-    /// Never reset (the D5 waits read them before and after): download bytes written to guest memory when a fence
-    /// completed (buffer and texture caches, PopAsyncFlushes), and query flush batches published.
-    std::atomic<u64> delivered_download_bytes_total{}, delivered_query_batches_total{};
+    /// Never reset (the D5 waits read them before and after), counted where a fence's downloads are written to guest
+    /// memory (PopAsyncFlushes): buffer bytes, exact (the buffer cache's copies and the texture cache's buffer
+    /// downloads); the guest size of the images written back, a ceiling (it includes the padding a linear image's pitch
+    /// leaves, Walk-B8); and query flush batches completed on the host (FenceWaitStats::RunQueryBatch).
+    std::atomic<u64> delivered_buffer_bytes_total{}, delivered_image_guest_bytes_total{}, delivered_query_batches_total{};
     // The semaphore word read from guest memory before the drain (statistics only).
     std::atomic<u64> acquire_ready_before{}; ///< Already satisfied before draining
     std::atomic<u64> acquire_changed{};      ///< The drain changed the word
@@ -654,17 +657,19 @@ private:
 };
 
 /// D5: one forced fence wait of an unmet native acquire, with what was delivered during it (any thread).
-inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes, u64 batches) {
+inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes, u64 image_bytes, u64 batches) {
     using Kind = FenceWaitStats::WaitNote::Kind;
     switch (note.kind) {
     case Kind::Quiet:
         Add(shared.fence_wait_quiet, 1);
         Add(shared.fence_wait_quiet_bytes, bytes);
+        Add(shared.fence_wait_quiet_image_bytes, image_bytes);
         Add(shared.fence_wait_quiet_batches, batches);
         break;
     case Kind::Pending:
         Add(shared.fence_wait_pending, 1);
         Add(shared.fence_wait_pending_bytes, bytes);
+        Add(shared.fence_wait_pending_image_bytes, image_bytes);
         Add(shared.fence_wait_pending_batches, batches);
         for (size_t reason = 0; reason < note.reasons.size(); ++reason) {
             if (note.reasons[reason]) {

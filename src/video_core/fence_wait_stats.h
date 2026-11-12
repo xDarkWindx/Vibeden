@@ -53,8 +53,12 @@ struct Totals {
     std::uint64_t unknown{}; ///< The backend gives no fence state (OpenGL)
     std::array<std::uint64_t, static_cast<std::size_t>(Reason::Count)> reasons{}; ///< Among pending; not exclusive
     std::uint64_t coalesced{};      ///< Waits with a coalesced mark, quiet or not
-    std::uint64_t quiet_bytes{};    ///< Download bytes written to guest memory during quiet waits (expected 0)
+    std::uint64_t quiet_bytes{};    ///< Buffer download bytes written to guest memory during quiet waits (expected 0)
     std::uint64_t pending_bytes{};
+    /// The guest size of the images written back during the waits: a ceiling, as it includes the padding a linear
+    /// image's pitch leaves unwritten (Walk-B8).
+    std::uint64_t quiet_image_bytes{};
+    std::uint64_t pending_image_bytes{};
     std::uint64_t quiet_batches{};  ///< Query flush batches published during quiet waits (expected 0)
     std::uint64_t pending_batches{};
 };
@@ -96,9 +100,11 @@ inline std::string Report(const Totals& t, double seconds) {
         << reason(Reason::UncommittedOperations) << "/s, committed flushes " << reason(Reason::CommittedFlushes)
         << "/s, uncommitted flushes " << reason(Reason::UncommittedFlushes) << "/s), unknown " << rate(t.unknown)
         << "/s, coalesced mark " << rate(t.coalesced) << "/s; delivered by pending waits "
-        << rate(t.pending_bytes) << " download bytes/s and " << rate(t.pending_batches)
-        << " query batches completed on the host/s; by quiet waits " << rate(t.quiet_bytes) << " bytes/s and "
-        << rate(t.quiet_batches) << " batches/s";
+        << rate(t.pending_bytes) << " buffer download bytes/s, " << rate(t.pending_image_bytes)
+        << " guest-size bytes of images written back/s (a ceiling: it includes linear padding) and "
+        << rate(t.pending_batches) << " query batches completed on the host/s; by quiet waits " << rate(t.quiet_bytes)
+        << " buffer bytes/s, " << rate(t.quiet_image_bytes) << " image bytes/s and " << rate(t.quiet_batches)
+        << " batches/s";
     return out.str();
 }
 
