@@ -628,6 +628,13 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
         throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {}",
                                    program_base, lowered.error_offset, lowered.error);
     }
+    // S15.7 (a declared mitigation): the FSWZADD 0xeb forms are lowered as a negated table entry.
+    if (lowered.relaxed_swizzled_moves > 0) {
+        LOG_INFO(Shader,
+                 "ampere frontend: key={:016x} lowers {} swizzled adds with move lanes (0xeb) as a negated table entry; "
+                 "signed zero and a non-finite first operand differ from hardware",
+                 native_program_key, lowered.relaxed_swizzled_moves);
+    }
     auto result = std::make_shared<LoweredNativeCode>();
     result->diagnostic_key = native_program_key;
     result->texture_bound = lowered.required_texture_buffer;
