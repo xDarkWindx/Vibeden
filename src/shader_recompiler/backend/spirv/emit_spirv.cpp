@@ -632,6 +632,8 @@ void RecordMeshStats(const EmitContext& ctx, IR::Program& program) {
         }
     }
     stats.constant_clamps = ctx.mesh_constant_clamps;
+    stats.vertex_locations = ctx.mesh_vertex_locations;
+    stats.primitive_locations = ctx.mesh_primitive_locations;
     stats.payload_bytes = ctx.mesh_info.payload_words * 4;
     const u32 regions{ctx.stage == Stage::Mesh ? ctx.mesh_attribute_words + ctx.mesh_map_bytes + 1 : 0};
     stats.workgroup_bytes = regions * 4 + program.shared_memory_size;

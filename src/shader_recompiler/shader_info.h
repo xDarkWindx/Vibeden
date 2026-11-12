@@ -284,6 +284,9 @@ struct MeshInfo {
     u32 topology{}; ///< SET_MESH_SHADER_A output topology (0 = points, 1 = lines, 4 = triangles)
     boost::container::static_vector<u32, 136> vertex_lines;
     boost::container::static_vector<u32, 136> primitive_lines;
+    /// S15-D23: lines kept in the layout without an output (PrimitiveId, layer or viewport per vertex; point size or
+    /// position per primitive), as the reference does; the translation warns once per program.
+    u32 dropped_lines{};
 
     /// Vertex indices per primitive, which is also its byte count in the map region.
     [[nodiscard]] u32 PrimitiveVertices() const noexcept {
@@ -298,6 +301,8 @@ struct MeshInfo {
         u32 constant_clamps{};  ///< stage buffer accesses with a constant address past their region, clamped (S15-D20)
         u32 workgroup_bytes{};  ///< workgroup memory of the stage buffer regions and the program (P4)
         u32 payload_bytes{};    ///< task payload (task output, mesh input)
+        u32 vertex_locations{};    ///< per-vertex output variables declared (S15-B6, output memory)
+        u32 primitive_locations{}; ///< per-primitive output variables declared, primitive indices excluded
     } emit_stats;
 };
 

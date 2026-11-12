@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cstddef>
 #include <memory>
@@ -345,10 +346,11 @@ void TightenOutputVertices(IR::Program& program) {
 }
 // The lines of a 32-element group in a mesh program's stage buffer: one per attribute an output map enables, in
 // attribute order (system values B, then generics), as Frizti/Fritchii fritchii-v5.8.4 (4f5c531) AddMeshLines.
-// S15-B5 (docs/native-shader-gaps.md S15.48): an output the emission has no target for is refused with its own reason,
-// never dropped as a dead generic. Per vertex: position and point size (PrimitiveId, layer and viewport are per
-// primitive in VK_EXT_mesh_shader). Per primitive: PrimitiveId, layer and viewport.
-void AddMeshLines(const ProgramHeader& sph, bool per_primitive, boost::container::static_vector<u32, 136>& lines) {
+// S15-B5 (docs/native-shader-gaps.md S15.48): an output nothing can carry is refused with its own reason, never dropped
+// as a dead generic. S15-D23 (S15.52): PrimitiveId, layer and viewport per vertex, and point size and position per
+// primitive, have no output in VK_EXT_mesh_shader; like the reference, their lines stay in the layout without an
+// output, and the count is returned for a warning.
+u32 AddMeshLines(const ProgramHeader& sph, bool per_primitive, boost::container::static_vector<u32, 136>& lines) {
     const char* const kind{per_primitive ? "primitive header" : "mesh program header"};
     const auto* const bytes{reinterpret_cast<const u8*>(&sph)};
     const size_t systemb{offsetof(ProgramHeader, vtg.omap_systemb)};
@@ -378,12 +380,7 @@ void AddMeshLines(const ProgramHeader& sph, bool per_primitive, boost::container
     }
     const u32 systemb_bits{sph.vtg.omap_systemb.raw};
     // Bits 0..2: PrimitiveId, Layer, ViewportIndex; 3: PointSize; 4..7: position.
-    const u32 unsupported{per_primitive ? (systemb_bits & 0xf8u) : (systemb_bits & 0x07u)};
-    if (unsupported != 0) {
-        const char* const what{per_primitive ? "per-primitive point size or position"
-                                             : "per-vertex PrimitiveId, layer or viewport"};
-        throw NotImplementedException("Mesh {} system value outputs {:#04x} in the {}", what, unsupported, kind);
-    }
+    const u32 without_output{per_primitive ? (systemb_bits & 0xf8u) : (systemb_bits & 0x07u)};
     for (u32 bit = 0; bit < 8; ++bit) {
         if (((systemb_bits >> bit) & 1) != 0) {
             lines.push_back(static_cast<u32>(IR::Attribute::PrimitiveId) + bit);
@@ -397,6 +394,7 @@ void AddMeshLines(const ProgramHeader& sph, bool per_primitive, boost::container
             }
         }
     }
+    return static_cast<u32>(std::popcount(without_output));
 }
 
 } // Anonymous namespace
@@ -438,8 +436,14 @@ void SetMeshInfo(IR::Program& program, Environment& env) {
                                       "{:#010x})",
                                       program.mesh.max_vertices, program.mesh.max_primitives, shader_a);
     }
-    AddMeshLines(env.SPH(), false, program.mesh.vertex_lines);
-    AddMeshLines(env.MeshPrimitiveHeader(), true, program.mesh.primitive_lines);
+    program.mesh.dropped_lines = AddMeshLines(env.SPH(), false, program.mesh.vertex_lines) +
+                                 AddMeshLines(env.MeshPrimitiveHeader(), true, program.mesh.primitive_lines);
+    if (program.mesh.dropped_lines != 0) {
+        LOG_WARNING(Shader, "Mesh program keeps {} header lines without an output (system values B: {:#04x} per "
+                            "vertex, {:#04x} per primitive), as the reference does",
+                    program.mesh.dropped_lines, env.SPH().vtg.omap_systemb.raw & 0x07u,
+                    env.MeshPrimitiveHeader().vtg.omap_systemb.raw & 0xf8u);
+    }
     // A generic location is either per vertex or per primitive: two outputs at one location are invalid SPIR-V.
     const auto generic_of = [](u32 line) -> std::optional<u32> {
         const auto attribute{static_cast<IR::Attribute>(line)};

@@ -26,6 +26,12 @@ constexpr Limits Device() {
     limits.max_mesh_output_primitives = 256;
     limits.max_task_workgroup_count = 4194304;
     limits.max_mesh_workgroup_count = 4194304;
+    limits.max_task_payload_and_shared_memory_size = 32768;
+    limits.max_mesh_payload_and_shared_memory_size = 45056;
+    limits.max_mesh_output_memory_size = 32768;
+    limits.max_mesh_payload_and_output_memory_size = 48128;
+    limits.mesh_output_per_vertex_granularity = 32;
+    limits.mesh_output_per_primitive_granularity = 32;
     return limits;
 }
 
@@ -34,7 +40,10 @@ constexpr Program Task() {
 }
 
 constexpr Program Mesh() {
-    return {.workgroup_size = 32, .workgroup_bytes = 16384, .max_vertices = 64, .max_primitives = 126};
+    // 64 vertices (two groups of 32) with 3 locations, 126 primitives (padded to 128) with 1: 16 bytes per location
+    // per element, 3072 + 2048 bytes.
+    return {.workgroup_size = 32, .payload_bytes = 4096, .workgroup_bytes = 16384, .max_vertices = 64,
+            .max_primitives = 126, .vertex_output_locations = 3, .primitive_output_locations = 1};
 }
 
 PipelineRefusal Check(const std::function<void(Limits&, Program&, Program&)>& change) {
@@ -64,8 +73,36 @@ TEST_CASE("Task and mesh pipelines past a device limit are refused by reason", "
     REQUIRE(Check([](Limits&, Program&, Program& m) { m.max_vertices = 257; }) == PipelineRefusal::OutputVertices);
     REQUIRE(Check([](Limits&, Program&, Program& m) { m.max_primitives = 257; }) ==
             PipelineRefusal::OutputPrimitives);
-    // A task program's payload is not a mesh limit: a mesh program with a large payload is fine.
-    REQUIRE(Check([](Limits&, Program&, Program& m) { m.payload_bytes = 65536; }) == PipelineRefusal::None);
+}
+
+TEST_CASE("Combined payload, shared and output memory limits of task and mesh pipelines", "[mesh-state][mesh-draw]") {
+    // S15-B6: at the limit is accepted, one word past it is refused, each by its own reason.
+    REQUIRE(OutputMemoryBytes(Device(), Mesh()) == 3072 + 2048);
+    REQUIRE(Check([](Limits& l, Program& t, Program&) {
+                l.max_task_payload_and_shared_memory_size = t.payload_bytes + t.workgroup_bytes;
+            }) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program& t, Program&) {
+                l.max_task_payload_and_shared_memory_size = t.payload_bytes + t.workgroup_bytes - 4;
+            }) == PipelineRefusal::TaskPayloadAndShared);
+    REQUIRE(Check([](Limits& l, Program&, Program& m) {
+                l.max_mesh_payload_and_shared_memory_size = m.payload_bytes + m.workgroup_bytes;
+            }) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program&, Program& m) {
+                l.max_mesh_payload_and_shared_memory_size = m.payload_bytes + m.workgroup_bytes - 4;
+            }) == PipelineRefusal::MeshPayloadAndShared);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.max_mesh_output_memory_size = 5120; }) ==
+            PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.max_mesh_output_memory_size = 5116; }) ==
+            PipelineRefusal::OutputMemory);
+    // The granularity pads the counts: 33 vertices take two groups of 32, like 64.
+    REQUIRE(Check([](Limits& l, Program&, Program& m) {
+                m.max_vertices = 33;
+                l.max_mesh_output_memory_size = 5116;
+            }) == PipelineRefusal::OutputMemory);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.max_mesh_payload_and_output_memory_size = 9216; }) ==
+            PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.max_mesh_payload_and_output_memory_size = 9212; }) ==
+            PipelineRefusal::PayloadAndOutput);
 }
 
 TEST_CASE("Mesh draws are refused by reason, never truncated", "[mesh-state][mesh-draw]") {

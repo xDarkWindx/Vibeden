@@ -122,6 +122,9 @@ struct RuntimeInfo {
     VaryingState mesh_consumer_loads;
     /// Fragment program after a mesh program: the generic inputs the mesh writes per primitive (PerPrimitiveEXT).
     std::bitset<32> per_primitive_generics{};
+    /// Task program (S15-D29, docs/native-shader-gaps.md S15.52): the mesh workgroup count it launches is clamped to
+    /// this device limit (maxMeshWorkGroupCount x); 0 leaves it as the program wrote it.
+    u32 mesh_max_task_launch{};
 };
 
 } // namespace Shader

@@ -256,6 +256,9 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
         }
         info.convert_depth_mode = gl_ndc;
         break;
+    case Shader::Stage::Task:
+        info.mesh_max_task_launch = device.MeshLimits().max_mesh_workgroup_count;
+        break;
     case Shader::Stage::Mesh: {
         // B4 (docs/native-shader-gaps.md S15.44 P1 and S15.48): what the fragment program of this pipeline reads
         // decides which mesh outputs exist; without a fragment program, only what the rasterizer consumes.
@@ -1067,21 +1070,46 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 .workgroup_bytes = stats.workgroup_bytes,
                 .max_vertices = program.mesh.max_vertices,
                 .max_primitives = program.mesh.max_primitives,
+                .vertex_output_locations = stats.vertex_locations,
+                .primitive_output_locations = stats.primitive_locations,
             }};
             const auto refusal{VideoCommon::MeshDraw::CheckPipeline(device.MeshLimits(), mesh_program)};
+            // S15-D26: the approximations of the emission leave a line, statistics on or off.
+            if (stats.constant_clamps != 0) {
+                LOG_WARNING(Render_Vulkan,
+                            "{} program {:016x}: {} constant stage buffer addresses past their region clamped to its "
+                            "last element at translation, as the reference does",
+                            program.stage == Shader::Stage::Task ? "Task" : "Mesh", key.unique_hashes[index],
+                            stats.constant_clamps);
+            }
+            static std::atomic<bool> warned_launch{};
+            if (program.stage == Shader::Stage::Task && !warned_launch.exchange(true)) {
+                LOG_WARNING(Render_Vulkan, "Task programs launch at most {} mesh workgroups (maxMeshWorkGroupCount); "
+                                           "a larger count is clamped",
+                            device.MeshLimits().max_mesh_workgroup_count);
+            }
             if (VideoCommon::BackStats::Enabled()) {
                 const bool task{program.stage == Shader::Stage::Task};
                 VideoCommon::MeshStats::NotePipeline(VideoCommon::MeshStats::Get(), task, refusal,
                                                      stats.constant_clamps);
                 // P1 and P4 per new program: the lines it writes against the ones it declares, and its memory.
                 const auto& limits{device.MeshLimits()};
+                const u64 output{task ? 0 : VideoCommon::MeshDraw::OutputMemoryBytes(limits, mesh_program[0])};
                 LOG_INFO(Render_Vulkan,
-                         "[Mesh] {} program {:016x}: lines written {}, declared {}; workgroup memory {} of {} bytes, "
-                         "payload {} of {} bytes; constant addresses clamped {}; {}",
+                         "[Mesh] {} program {:016x}: lines written {}, declared {}, kept without output {}; "
+                         "workgroup memory {} of {} bytes, payload {} of {} bytes, payload and workgroup {} of {}; "
+                         "outputs {} of {} bytes ({} vertex and {} primitive locations), payload and outputs {} of {}; "
+                         "constant addresses clamped {}; {}",
                          task ? "task" : "mesh", key.unique_hashes[index], stats.written_lines,
-                         stats.declared_lines, stats.workgroup_bytes,
+                         stats.declared_lines, program.mesh.dropped_lines, stats.workgroup_bytes,
                          task ? limits.max_task_shared_memory_size : limits.max_mesh_shared_memory_size,
-                         stats.payload_bytes, limits.max_task_payload_size, stats.constant_clamps,
+                         stats.payload_bytes, limits.max_task_payload_size,
+                         stats.payload_bytes + stats.workgroup_bytes,
+                         task ? limits.max_task_payload_and_shared_memory_size
+                              : limits.max_mesh_payload_and_shared_memory_size,
+                         output, limits.max_mesh_output_memory_size, stats.vertex_locations,
+                         stats.primitive_locations, stats.payload_bytes + output,
+                         limits.max_mesh_payload_and_output_memory_size, stats.constant_clamps,
                          VideoCommon::MeshDraw::Name(refusal));
             }
             if (refusal != VideoCommon::MeshDraw::PipelineRefusal::None) {

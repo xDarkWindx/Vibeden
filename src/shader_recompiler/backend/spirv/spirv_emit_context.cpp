@@ -644,6 +644,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     if (primitive_vertices == 1) {
         mesh_point_size = DefineVariable(*this, TypeArray(F32[1], vertex_count), spv::BuiltIn::PointSize,
                                          spv::StorageClass::Output);
+        ++mesh_vertex_locations;
     }
     // P1 (S15.44, with S15-B5 and S15-D19 in S15.48): what the consumer cannot see is neither declared nor copied.
     // Kept: the generics the fragment reads, the builtins the rasterizer consumes (position, point size, layer,
@@ -655,6 +656,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
         if (!Sirit::ValidId(variable)) {
             variable = DefineVariable(*this, TypeArray(U32[1], primitive_count), builtin, spv::StorageClass::Output);
             Decorate(variable, spv::Decoration::PerPrimitiveEXT);
+            ++mesh_primitive_locations;
         }
         return MeshLineTarget{variable, ~0U, false};
     };
@@ -673,6 +675,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
                 if (per_primitive) {
                     Decorate(variable, spv::Decoration::PerPrimitiveEXT);
                 }
+                ++(per_primitive ? mesh_primitive_locations : mesh_vertex_locations);
             }
             return {variable, IR::GenericAttributeElement(attribute), true};
         }
@@ -688,6 +691,12 @@ void EmitContext::DefineMesh(const IR::Program& program) {
                 return per_primitive_builtin(primitive_layer, spv::BuiltIn::Layer);
             case IR::Attribute::ViewportIndex:
                 return per_primitive_builtin(primitive_viewport, spv::BuiltIn::ViewportIndex);
+            case IR::Attribute::PointSize:
+            case IR::Attribute::PositionX:
+            case IR::Attribute::PositionY:
+            case IR::Attribute::PositionZ:
+            case IR::Attribute::PositionW:
+                return {}; // S15-D23: kept in the layout, no per-primitive output
             default:
                 break;
             }
@@ -700,6 +709,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
                 if (!Sirit::ValidId(output_position)) {
                     output_position = DefineVariable(*this, TypeArray(F32[4], vertex_count), spv::BuiltIn::Position,
                                                      spv::StorageClass::Output);
+                    ++mesh_vertex_locations;
                 }
                 return {output_position,
                         static_cast<u32>(attribute) - static_cast<u32>(IR::Attribute::PositionX), true};
@@ -707,8 +717,13 @@ void EmitContext::DefineMesh(const IR::Program& program) {
                 if (!Sirit::ValidId(mesh_point_size)) {
                     mesh_point_size = DefineVariable(*this, TypeArray(F32[1], vertex_count), spv::BuiltIn::PointSize,
                                                      spv::StorageClass::Output);
+                    ++mesh_vertex_locations;
                 }
                 return {mesh_point_size, ~0U, true};
+            case IR::Attribute::PrimitiveId:
+            case IR::Attribute::Layer:
+            case IR::Attribute::ViewportIndex:
+                return {}; // S15-D23: kept in the layout, no per-vertex output
             default:
                 break;
             }

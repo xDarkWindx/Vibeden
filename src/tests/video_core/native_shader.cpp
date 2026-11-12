@@ -16307,7 +16307,8 @@ TEST_CASE("Mesh info comes from the mesh registers and the lines from the two he
 }
 
 TEST_CASE("Mesh outputs without an emission target are refused, never dropped", "[native-shader][native-mesh]") {
-    // S15-B5: each case below sets one thing on a valid environment, and only that thing refuses.
+    // S15-B5: each case below sets one thing on a valid environment, and only that thing refuses (or, S15-D23, is
+    // kept and counted).
     const auto refuses = [](const std::function<void(MeshEnvironment&)>& change) {
         MeshEnvironment env{ValidMeshEnvironment()};
         change(env);
@@ -16327,11 +16328,22 @@ TEST_CASE("Mesh outputs without an emission target are refused, never dropped", 
     REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapColor] = 0x01; }));
     REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapFixed] = 0x01; }));
     REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapReserved] = 0x01; }));
-    for (u8 bit = 0; bit < 3; ++bit) { // PrimitiveId, layer and viewport exist only per primitive
-        REQUIRE(refuses([=](MeshEnvironment& env) { env.Header()[OmapSystemB] |= static_cast<u8>(1U << bit); }));
+    // S15-D23: PrimitiveId, layer and viewport per vertex, and point size and position per primitive, are kept in the
+    // layout without an output and counted, not refused.
+    for (u8 bit = 0; bit < 3; ++bit) {
+        MeshEnvironment env{ValidMeshEnvironment()};
+        env.Header()[OmapSystemB] |= static_cast<u8>(1U << bit);
+        const IR::Program program{MeshProgram(env)};
+        REQUIRE(program.mesh.dropped_lines == 1);
+        REQUIRE(program.mesh.vertex_lines.size() == 10);
+        REQUIRE(program.mesh.vertex_lines.front() == static_cast<u32>(IR::Attribute::PrimitiveId) + bit);
     }
-    for (u8 bit = 3; bit < 8; ++bit) { // point size and position exist only per vertex
-        REQUIRE(refuses([=](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemB] |= static_cast<u8>(1U << bit); }));
+    for (u8 bit = 3; bit < 8; ++bit) {
+        MeshEnvironment env{ValidMeshEnvironment()};
+        env.PrimitiveHeader()[OmapSystemB] |= static_cast<u8>(1U << bit);
+        const IR::Program program{MeshProgram(env)};
+        REQUIRE(program.mesh.dropped_lines == 1);
+        REQUIRE(program.mesh.primitive_lines.size() == 4);
     }
     REQUIRE(refuses([](MeshEnvironment& env) { SetOutputGeneric(env.PrimitiveHeader(), 0, 0x2); })); // generic 0 twice
     REQUIRE(refuses([](MeshEnvironment& env) { env.Registers()[0] = (env.Registers()[0] & ~0xfU) | 2U; })); // topology

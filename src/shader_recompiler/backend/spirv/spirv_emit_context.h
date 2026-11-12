@@ -418,6 +418,8 @@ public:
     u32 mesh_map_bytes{};
     u32 mesh_primitive_base{}; ///< first word of the per-primitive groups
     u32 mesh_constant_clamps{}; ///< constant stage buffer addresses past their region (S15-D20)
+    u32 mesh_vertex_locations{};    ///< per-vertex output variables declared (S15-B6)
+    u32 mesh_primitive_locations{}; ///< per-primitive output variables declared, indices excluded
     std::vector<MeshLineTarget> mesh_vertex_targets;
     std::vector<MeshLineTarget> mesh_primitive_targets;
     std::array<Id, 2> mesh_outputs_marker{};

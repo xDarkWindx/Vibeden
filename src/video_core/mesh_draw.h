@@ -25,6 +25,13 @@ struct Limits {
     std::uint32_t max_mesh_output_primitives{};
     std::uint32_t max_task_workgroup_count{}; ///< x of maxTaskWorkGroupCount
     std::uint32_t max_mesh_workgroup_count{}; ///< x of maxMeshWorkGroupCount
+    // S15-B6 (docs/native-shader-gaps.md S15.52): the combined limits and the output memory.
+    std::uint32_t max_task_payload_and_shared_memory_size{};
+    std::uint32_t max_mesh_payload_and_shared_memory_size{};
+    std::uint32_t max_mesh_output_memory_size{};
+    std::uint32_t max_mesh_payload_and_output_memory_size{};
+    std::uint32_t mesh_output_per_vertex_granularity{1};
+    std::uint32_t mesh_output_per_primitive_granularity{1};
 };
 
 /// One task or mesh program of a pipeline, as the translation and the emission left it.
@@ -35,7 +42,24 @@ struct Program {
     std::uint32_t workgroup_bytes{}; ///< stage buffer regions and the program's own shared memory
     std::uint32_t max_vertices{};
     std::uint32_t max_primitives{};
+    std::uint32_t vertex_output_locations{};    ///< output variables per vertex the module declares, after pruning
+    std::uint32_t primitive_output_locations{}; ///< per primitive, primitive indices excluded
 };
+
+/// Output memory of a mesh program by the rule of VK_EXT_mesh_shader ("Mesh Shader Output"): every output except the
+/// primitive indices counts, at four scalars per location, over the vertex and primitive counts padded to the device
+/// granularities: n_v * 4 * align(m_v, g_v) + n_p * 4 * align(m_p, g_p), with n = 4 * locations. A built-in counts as a
+/// whole location (an upper bound for the scalar ones: an assumption, the rule does not say how built-ins are packed).
+[[nodiscard]] constexpr std::uint64_t OutputMemoryBytes(const Limits& limits, const Program& program) {
+    const auto align = [](std::uint64_t value, std::uint64_t granularity) {
+        granularity = granularity == 0 ? 1 : granularity;
+        return (value + granularity - 1) / granularity * granularity;
+    };
+    return std::uint64_t{program.vertex_output_locations} * 16 *
+               align(program.max_vertices, limits.mesh_output_per_vertex_granularity) +
+           std::uint64_t{program.primitive_output_locations} * 16 *
+               align(program.max_primitives, limits.mesh_output_per_primitive_granularity);
+}
 
 enum class PipelineRefusal : std::uint8_t {
     None,
@@ -47,6 +71,10 @@ enum class PipelineRefusal : std::uint8_t {
     SharedMemory,
     OutputVertices,
     OutputPrimitives,
+    TaskPayloadAndShared,
+    MeshPayloadAndShared,
+    OutputMemory,
+    PayloadAndOutput,
     Count,
 };
 
@@ -69,6 +97,10 @@ enum class DrawRefusal : std::uint8_t {
         "task/mesh shared memory above the device limit",
         "mesh vertices above maxMeshOutputVertices",
         "mesh primitives above maxMeshOutputPrimitives",
+        "task payload and shared memory above maxTaskPayloadAndSharedMemorySize",
+        "mesh payload and shared memory above maxMeshPayloadAndSharedMemorySize",
+        "mesh outputs above maxMeshOutputMemorySize",
+        "mesh payload and outputs above maxMeshPayloadAndOutputMemorySize",
     };
     return names[static_cast<std::size_t>(refusal)];
 }
@@ -105,6 +137,10 @@ enum class DrawRefusal : std::uint8_t {
             if (program.workgroup_bytes > limits.max_task_shared_memory_size) {
                 return PipelineRefusal::SharedMemory;
             }
+            if (std::uint64_t{program.payload_bytes} + program.workgroup_bytes >
+                limits.max_task_payload_and_shared_memory_size) {
+                return PipelineRefusal::TaskPayloadAndShared;
+            }
             continue;
         }
         if (program.workgroup_size > limits.max_mesh_workgroup_size) {
@@ -118,6 +154,18 @@ enum class DrawRefusal : std::uint8_t {
         }
         if (program.max_primitives > limits.max_mesh_output_primitives) {
             return PipelineRefusal::OutputPrimitives;
+        }
+        // The mesh module declares the task payload too (its input region), so it counts in both combined limits.
+        if (std::uint64_t{program.payload_bytes} + program.workgroup_bytes >
+            limits.max_mesh_payload_and_shared_memory_size) {
+            return PipelineRefusal::MeshPayloadAndShared;
+        }
+        const std::uint64_t output{OutputMemoryBytes(limits, program)};
+        if (output > limits.max_mesh_output_memory_size) {
+            return PipelineRefusal::OutputMemory;
+        }
+        if (program.payload_bytes + output > limits.max_mesh_payload_and_output_memory_size) {
+            return PipelineRefusal::PayloadAndOutput;
         }
     }
     return PipelineRefusal::None;

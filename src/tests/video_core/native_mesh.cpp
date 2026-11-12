@@ -212,6 +212,21 @@ TEST_CASE("Task module ends in the mesh task launch after the barrier", "[native
     const auto entry{std::ranges::find(insts, spv::Op::OpEntryPoint, &SpvInst::op)};
     REQUIRE(entry->operands.at(0) == static_cast<u32>(spv::ExecutionModel::TaskEXT));
     REQUIRE(task.program.mesh.emit_stats.payload_bytes == 128);
+    REQUIRE(CountUMin(insts) == 0); // no device limit given: the count is the program's
+}
+
+TEST_CASE("Task launches are clamped to the device's mesh workgroup count", "[native-mesh-spirv]") {
+    // S15-D29: the count the task leaves in its payload goes through OpUMin with maxMeshWorkGroupCount.
+    MeshProgram task{Shader::Stage::Task};
+    task.ir.IsbeWriteAttribute(task.ir.Imm32(4), task.ir.Imm32(3));
+    Shader::RuntimeInfo runtime_info{};
+    runtime_info.mesh_max_task_launch = 65535;
+    const std::vector<u32> code{task.Emit(runtime_info)};
+    Save(code, "task_launch_clamped");
+    const auto insts{Parse(code)};
+    REQUIRE(CountUMin(insts) == 1);
+    REQUIRE(HasConstant(insts, 65535));
+    REQUIRE(Count(insts, spv::Op::OpEmitMeshTasksEXT) == 1);
 }
 
 TEST_CASE("Mesh outputs no consumer reads are pruned, the line layout is kept", "[native-mesh-spirv]") {
@@ -236,6 +251,35 @@ TEST_CASE("Mesh outputs no consumer reads are pruned, the line layout is kept", 
     REQUIRE_FALSE(HasConstant(insts, 5 * 32));
     REQUIRE(mesh.program.mesh.emit_stats.written_lines == 7);
     REQUIRE(mesh.program.mesh.emit_stats.declared_lines == 6);
+    // S15-B6: output memory counts the declared locations: position, generic 0 and generic 2.
+    REQUIRE(mesh.program.mesh.emit_stats.vertex_locations == 3);
+    REQUIRE(mesh.program.mesh.emit_stats.primitive_locations == 0);
+}
+
+TEST_CASE("Mesh lines with no output in the extension stay in the layout without one", "[native-mesh-spirv]") {
+    // S15-D23: a layer line per vertex and a position line per primitive (the translation warns and counts them);
+    // the other lines keep their places: the generic after the layer is still read from line 5 (word offset 160).
+    MeshProgram mesh{Shader::Stage::Mesh};
+    mesh.program.mesh.vertex_lines.assign(std::begin(PositionLines), std::end(PositionLines));
+    mesh.program.mesh.vertex_lines.insert(mesh.program.mesh.vertex_lines.begin(),
+                                          static_cast<u32>(IR::Attribute::Layer));
+    mesh.program.mesh.vertex_lines.push_back(Generic(1, 0));
+    mesh.program.mesh.primitive_lines.push_back(static_cast<u32>(IR::Attribute::PositionX));
+    mesh.program.mesh.primitive_lines.push_back(static_cast<u32>(IR::Attribute::PrimitiveId));
+    Shader::RuntimeInfo runtime_info{};
+    runtime_info.mesh_consumer_loads.Set(static_cast<IR::Attribute>(Generic(1, 0)), true);
+    runtime_info.mesh_consumer_loads.Set(IR::Attribute::PrimitiveId, true);
+    const std::vector<u32> code{EmitMesh(mesh, runtime_info)};
+    Save(code, "mesh_lines_without_output");
+    const auto insts{Parse(code)};
+    REQUIRE(Decorated(insts, spv::Decoration::BuiltIn, static_cast<u32>(spv::BuiltIn::Layer)).empty());
+    REQUIRE(Decorated(insts, spv::Decoration::BuiltIn, static_cast<u32>(spv::BuiltIn::PrimitiveId)).size() == 1);
+    REQUIRE(Decorated(insts, spv::Decoration::Location, 1).size() == 1);
+    REQUIRE(HasConstant(insts, 5 * 32));
+    REQUIRE(mesh.program.mesh.emit_stats.written_lines == 8);
+    REQUIRE(mesh.program.mesh.emit_stats.declared_lines == 6);
+    REQUIRE(mesh.program.mesh.emit_stats.vertex_locations == 2);
+    REQUIRE(mesh.program.mesh.emit_stats.primitive_locations == 1);
 }
 
 TEST_CASE("Mesh PrimitiveId is kept when the fragment reads it, and only then", "[native-mesh-spirv]") {

@@ -139,8 +139,12 @@ void ConvertDepth(EmitContext& ctx, Id vertex) {
 
 void TaskEpilogue(EmitContext& ctx) {
     Barrier(ctx);
-    // The mesh workgroup count is word 1 of the output region (byte 4).
-    const Id count{ctx.OpLoad(ctx.U32[1], PayloadWord(ctx, ctx.Const(1U)))};
+    // The mesh workgroup count is word 1 of the output region (byte 4). Above the device limit the launch is undefined
+    // behaviour, so it is clamped to it (S15-D29: a declared clamp, as the primitive count's).
+    Id count{ctx.OpLoad(ctx.U32[1], PayloadWord(ctx, ctx.Const(1U)))};
+    if (ctx.runtime_info.mesh_max_task_launch != 0) {
+        count = ctx.OpUMin(ctx.U32[1], count, ctx.Const(ctx.runtime_info.mesh_max_task_launch));
+    }
     const Id one{ctx.Const(1U)};
     // Marker for OpEmitMeshTasksEXT count, 1, 1, payload (PatchMeshInstructions).
     ctx.OpStore(count, one);
