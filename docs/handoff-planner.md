@@ -10,10 +10,10 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   do quadro andando do Ocarina"; os desenhos em `ocarina-walk-design.md` (quadro no topo) e em `native-shader-gaps.md`
   S13.39.
 - Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
-  1. **Sombras do Ocarina: três frentes de shader, todas recusadas em toda partida** (`native-shader-gaps.md` S13.49):
-     **B2b** (computes da barreira; rascunho do codador S15.16 e posição S15.18, com o revisor → fechar e pedir a
-     implementação depois do B3), **B3** (15 pipelines por `Phi`: são os programas que amostram a sombra; desenho curto em S15.17, com o revisor → fechar e pedir ao codador, **à frente do B2b**) e
-     **B4** (`ISBERD` de geometria, 2 chaves). A política `buffer_table_depth_on_color` não resolve (S13.49).
+  1. **Sombras do Ocarina: entregas do codador, nesta ordem** (`docs/inbox/coder.md`): **B3** (handle por `Phi`,
+     fechado em `native-shader-gaps.md` S15.21; relato S15.23) e **B2b** (segundo modo do lowering, fechado em S15.22;
+     relato S15.24) → conferir (em especial os "pare" de cada um), pedir a revisão do diff e a rodada do Ocarina
+     (cache de shaders fora do lugar; A/B de imagem pelas políticas). **B4** (`ISBERD`) continua aberto, sem desenho.
   1b. **`SELF-CHECK` do `perf_report`** falha em partida com transição (relato 27 de `ocarina-walk-design.md`; o
      revisor confirmou que é fora do delta): decidir entre as duas correções que o codador propôs; mecânica, do
      planejador. S13.47 e os deltas de Walk-B5/B6 estão aprovados (pareceres de 2026-11-12, `6c9e06c`).
@@ -25,8 +25,7 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   4. **Desempenho do Ocarina, vista parada na saída da cabana** (`perf-ledger.md` 2, "Parado na saída da cabana";
      partida `084755`): o limite é a cadeia de comandos; com este trabalho por quadro o teto é ~37 FPS. **Ordem decidida
      em `ocarina-walk-design.md` 30:** C-R (a referência na mesma vista) decide o rumo e vem antes de qualquer desenho;
-     as sombras (item 1) continuam à frente; os diagnósticos D4 e D5 estão com o codador (seção 30 → relato 31 →
-     revisão do diff → rodada). C-1 a C-4 sem desenho até C-R e D4/D5.
+     as sombras (item 1) continuam à frente; os diagnósticos D4 e D5 foram entregues (relato 31) e estão com o revisor; depois, a rodada. C-1 a C-4 sem desenho até C-R e D4/D5.
 - Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
   S13d; P-5 com perfil novo; desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
@@ -53,6 +52,7 @@ item sai daqui no mesmo commit.
 | **S13.47** (`88ccf5f`, `b9867e4`) | feito (S13.49): política ligada no log, contadores por motivo presentes e em zero, imagem igual. Nada pendente além do parecer | `native-shader-gaps.md` S13.49 |
 | **S15 B2a** (`16ba3cd`; aprovado) | lote A e B1 validados no log de `d89f3c5` (S13.46). Falta do B2a: confirmar por chave que os 4 programas saíram de "native barrier cancellation exit path" (as 13 linhas da partida são de outras chaves?) | `native-shader-gaps.md` S15.10, S13.46 |
 | **Janela do FrameStats** (`dcf8ee1`) e delta de D2 (`b74334e`; os dois bloqueados por Walk-B5 e Walk-B6, delta pedido; a rodada vale para o campo e as janelas de 4 s, não para valor inválido nem para o texto da cauda) | `janela 4 s` confirmada no log de `d89f3c5`; falta: aba Debug com o campo da janela (1 a 30 s, padrão 4); no log, `ligado ... janela 4 s` e relatórios a cada 4 s; linhas de trabalho D2 com `t=A a t=B`; o `perf_report` lê a rodada sem aviso de janela | `ocarina-walk-design.md` 22 e 23 |
+| **D4 e D5** (`3c7a9d3`, `9e34611`; diff com o revisor) | Ocarina parado na saída da cabana ~30 s, perfil `base`: a linha do destino dos `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, instâncias por draw diferido) e a da espera forçada de fence (quieto ou não, bytes entregues); FPS contra os ~28 de `084755` (custo dos contadores) | `ocarina-walk-design.md` 30 e 31 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passos 1 e 2 no FE** | FE feito sem alarme (19,0 FPS em `041a316`, −2% contra a manhã, sem par no mesmo dia). Falta: par com a âncora `c95aa82` no mesmo dia, antes do `main` | `history/validation-log.md`, linha de `041a316` |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |

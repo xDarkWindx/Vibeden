@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aprovado` no desenho como mitigação (S15.20), falta fechamento com D6 a D9; B3 `bloqueado` por S15-B2 (F32 pode ser handle válido; S15.19); B4 `aberto` | S15, S15.1, S15.7 a S15.20, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação` (desenho fechado S15.21, com S15-B2 aceito: heurística declarada atrás de política); B2b `em implementação` (desenho fechado S15.22, depois do B3); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4386,3 +4386,98 @@ no Bananza, continuam devidos antes de main. O cache deve seguir o protocolo da 
 backend de shuffle e cache; `git diff --check`. **Não rodou:** protótipo, comparadores, corpus, harnesses, mutações,
 IR, SPIR-V ou jogo; contagens de S15.16 são relatos não repetidos. **Fora do desenho:** UB da ferramenta (D7),
 encontrado ao conferir a força das medidas. Alvos da captura BRX já encaminhados continuam com o planejador.
+
+### S15.21 B3, handle por `Phi` com braço de ponto flutuante: desenho fechado (planejador, 2026-11-12; sobre `5f8e55a`)
+
+Substitui S15.17 como o que o codador lê (o levantamento e os forks ficam lá). Incorpora o parecer S15.19.
+
+- **Problema (relato do subagente, leitura do planejador em `buffer_texture.h`, `Tracker::FindForUse`):** nos programas
+  de fragmento com `BRX` que amostram a tabela da forma A com comparação de profundidade, o handle chega por uma cadeia
+  de `Phi` em que todos os braços são a origem `H`, menos um, resultado de `FPFma32`/`FPAdd32` atrás de
+  `BitCastU32F32`. `ExcludesEdge` não consegue excluir a aresta desse braço; `FindForUse` devolve vazio e o pipeline é
+  recusado (15 combinações por sessão, S13.46 e S13.49).
+- **Retirado (S15-B2, aceito):** "um resultado de ponto flutuante não pode ser um handle válido" é falso (os bits de
+  `1.0f` são TIC 0 e TSC 1016). O tipo não prova nada sobre o braço. O que segue é **heurística declarada**.
+- **Mecanismo, três commits nesta ordem:**
+  1. **Ferramenta.** `tools/native-texture-handle-probe` lê também os `…_brx_stage<N>.bin` com o `.txt`. O banco e o
+     deslocamento de cada tabela de `BRX` no cbuf saem **do rastreador do Maxwell**, como no protótipo do B2b
+     (`tempo-s15b2b`, `tools/native-lowering-diff/s15b2b-proto/tables.h`, `FillTables`), não da concatenação que o
+     subagente inferiu; confere-se também a base, o cabeçalho e os alvos (o achado de S15.16, "Fora do escopo", afeta
+     o `.txt`). A entrega diz quantos programas a sonda recusa com `Phi` **depois** dessa correção; se não forem os
+     11 (ou forem outros), **pare e reporte antes do commit 2**.
+  2. **Política L4** `texture_handle_float_arm` (`core/policy_registry.h`), modos `accept` (**padrão**,
+     `experimental`) e `refuse` (`compat`: o de hoje). `docs/env-switches.md` no mesmo commit, dizendo que o cache de
+     shaders em disco tem de sair do lugar ao trocar o modo (o sal não distingue os modos).
+  3. **A heurística.** Em `FindForUse`, cada aresta inválida guarda o valor do braço (já sem os `BitCast`). Com a
+     política em `accept`, uma aresta cuja exclusão **falha** é aceita se o produtor do braço está na **lista
+     fechada** `FPAdd32`, `FPMul32`, `FPFma32` (os produtores vistos; qualquer outro produtor `F32` continua recusando
+     até haver amostra). O handle resolvido é o da origem `H`. Contador `float arms accepted without an exclusion
+     proof N` na linha `[BufferTexture] handles resolved` e no texto de recusa. `NATIVE_TRANSLATOR_SALT` sobe.
+- **Mitigação declarada (4.1; S15-B2 e S15-D5).** *Evidência:* as 15 recusas por sessão e os 11 programas do dump.
+  *O que fica relaxado, dito pelo efeito:* se a aresta do braço de ponto flutuante **executar**, o programa amostra a
+  textura da origem `H` em vez da que os bits do braço designariam, **inclusive se esses bits forem um handle
+  válido**; a amostra sai diferente do console, sem aviso em execução. *Padrão `accept` e por quê:* é o que faz os
+  programas que amostram a sombra traduzirem, e os forks de referência fazem mais que isso (pegam o primeiro braço
+  definido, qualquer que seja). *Como voltar:* `EDEN_POLICY=texture_handle_float_arm=refuse` (a recusa de hoje), com
+  o cache fora do lugar. *Rastro:* a linha `[Policy] effective` e o contador. *O que derrubaria:* sombra ou textura
+  errada num passe destes programas que suma com `refuse`; um programa em que o braço seja alcançável de fato. *O
+  exato:* consertar a prova de alcance no CFG com `BRX` (causa da falha desconhecida); fica em aberto.
+- **Dono, thread e lifetime:** não muda (tradução).
+- **Não muda:** `Find`, `FindRaw` e a ordem (a prova continua sendo tentada primeiro); braço não excluído que seja
+  inteiro, carga, palavra de cbuf, constante, `Undefined` ou `F32` fora da lista: recusa; origens de tabelas ou donos
+  diferentes, ciclos: recusa. Com `refuse`, tudo como hoje.
+- **Testes:**
+  - **T1:** CFG pequeno com `Phi(H, BitCastU32F32(FPAdd32(...)))` em que a prova de exclusão falha (o caso confere que
+    falha): com `accept` resolve para a tabela de `H` e conta 1; com `refuse` é recusado com a mensagem de hoje.
+  - **T1c (S15-B2):** o mesmo CFG com o braço `FPAdd32(1.0f, 0.0f)` (bits `0x3f800000`, um handle válido) numa aresta
+    **alcançável**: com `accept` o uso resolve para `H`, e a asserção diz no comentário que o console amostraria o
+    handle do braço; é o comportamento escolhido, fixado para não mudar em silêncio.
+  - **T2, recusas mantidas com `accept`:** braço `LoadStorage32`; palavra de cbuf; constante; inteiro atrás de dois
+    casts; `Undefined`; `H'` de outra tabela; `FPNeg32` e `FPMax32` (F32 fora da lista).
+  - **Mutações:** aceitar qualquer braço não excluído; aceitar qualquer produtor `F32`; decidir pelo tipo antes de
+    despir os casts; não contar; ignorar a política.
+  - **T3:** a sonda do commit 1 sobre o dump de 2026-11-10: os programas recusados por `Phi` passam do `TexturePass`
+    com `accept`; nenhum outro muda de resultado.
+  - `policy-harness` com a política nova; `ir_suite.sh` nos casos da área, caso a caso contra a base; `msvc-check`.
+- **Medidas e validação:** Windows, Ocarina, cabana, cache de shaders fora do lugar: **sombras**; recusas de pipeline
+  por sessão sem a classe do `Phi`; o contador; uma partida com `refuse` para o A/B de imagem. FE e Bananza abrindo
+  com o contador em zero.
+- **Deixas do revisor:** S15-B2: aceito (acima; T1c). S15-D5: incorporada (política; lista fechada de produtores).
+  Ferramenta/`BRX`: incorporada (commit 1 e o "pare"). Sal: sobe.
+- **Pare se:** o commit 1 mudar o conjunto dos recusados; algum dos recusados tiver produtor fora da lista; o caso
+  mínimo de T1 não reproduzir a falha da prova.
+
+### S15.22 B2b, segundo modo do lowering (barreira como no-op): desenho fechado (planejador, 2026-11-12; sobre `5f8e55a`)
+
+- **O desenho é S15.16 (seções 1 a 3) com as posições de S15.18**, aprovado em S15.20 como mitigação declarada. O
+  codador lê os três e este acréscimo. Protótipo de partida: `tempo-s15b2b` `e135888`.
+- **Commits, nesta ordem:** (1) `LDC` indexado de largura 2 (`case 0xb82`), teste de valor; (2) seletor do `I2F` de
+  16 bits (`case 0x306`: metade nativa 0/1 vira byte 0/2 do Maxwell), teste de valor das duas metades; larguras 1 e 3
+  do `LDC` continuam recusadas; (3) política L4 `barrier_noop_fallback=on|off`, padrão `on`, com `env-switches.md`;
+  (4) o segundo modo (`enum`, pareamento nativo conferido, `MEMBAR` no `WARPSYNC` cheio, retry **só** nas recusas
+  "native barrier cancellation exit path" e "native barrier cancellation mode", `barrier_noop_mode`, contagem, recusa
+  do primeiro modo guardada, linha `LOG_INFO` por programa em `shader_environment.cpp`); (5) `cfg_cmp` e `hash.cpp` em
+  `tools/native-lowering-diff/`, com linha em `tools/README.md` e em `AGENTS.md` 6.
+- **Mitigação declarada (4.1):** *evidência:* os computes recusados em toda partida (S13.49) e os 13 programas do zip.
+  *Relaxado:* a reconvergência das lanes nos programas que o primeiro modo recusa não é provada; `MEMBAR` conserva
+  ordem de memória, **não** é espera de lanes (S15-D9). *Padrão `on`:* faz os programas rodarem; `off` é a recusa de
+  hoje. *Rastro:* `[Policy] effective`, a linha por programa e a contagem. *O que derrubaria:* luz, sombra ou
+  deslocamento de atômico errados que somem com `off`.
+- **Deixas do revisor:**
+  - **S15-D6: incorporada.** O relato e os comentários não chamam "mesmas arestas" de prova: é observação do corpus; a
+    garantia estrutural é o retry só depois da recusa (T1 e T3 de S15.16).
+  - **S15-D7: incorporada.** `cfg_cmp.cpp` perde o `const_cast` sobre objeto `const` antes de entrar no `dev`; o
+    controle e as mutações do comparador rodam de novo e as contagens são relatadas de novo (488 e 1.002 passam a ser
+    as da ferramenta corrigida).
+  - **S15-D8: incorporada.** `env-switches.md` e o roteiro do Windows dizem que o cache de shaders em disco sai do
+    lugar ao trocar o modo; a entrega confere `on` → `off` com cache quente e diz o que acontece (se o pipeline do
+    segundo modo continuar utilizável em `off`, isso vai escrito no doc da chave como limite, não escondido).
+  - **S15-D9: incorporada.** Caso novo no executor de warp: um líder (`VOTE` antes do escopo) faz o atômico sozinho
+    dentro do escopo e as outras lanes leem o resultado por `SHFL` depois do join, no segundo modo; o esperado vem da
+    semântica nativa. Se o executor não modelar a forma, a entrega diz o que ficou sem cobertura.
+- **Testes e medidas:** T1 a T5, mutações e corpus de S15.16; o caso de S15-D9; `policy-harness`; `msvc-check`.
+  Windows: Ocarina, cabana e campo, cache fora do lugar: luzes e sombras, recusas de compute por chave (as duas chaves
+  de S13.49 somem), a linha por programa; uma partida com `off`. **Bananza até a caverna**: imagem igual e nenhuma
+  linha do segundo modo além das esperadas (é o jogo que mais usa o primeiro modo).
+- **Pare se:** um programa aceito hoje mudar de saída; o comparador corrigido der contagem diferente da relatada; o
+  caso de S15-D9 falhar (aí o segundo modo não entra como padrão sem decisão do planejador).

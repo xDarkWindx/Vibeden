@@ -1,17 +1,12 @@
 # Pedido em aberto ao revisor
 
-**Desenho curto do B3, handle por `Phi` com um braço de ponto flutuante** (2026-11-12): `docs/native-shader-gaps.md`
-S15.17. Uma rodada, [B] e [D]. O que mais interessa: se "braço de tipo `F32` depois de despir os casts" é estreito o
-bastante (há valor `F32` que possa ser handle?); se a aceitação deve ficar atrás de política ou basta o contador; se o
-sal precisa subir; e a exigência de conferir o layout das tabelas de `BRX` na sonda antes de o T3 valer. É o item com
-mais chance de trazer as sombras do Ocarina.
+**Diff de D4 e D5** (2026-11-12): `3c7a9d3` (destino de cada `draw.end`) e `9e34611` (o que a espera forçada de fence
+entrega); relato `docs/ocarina-walk-design.md` 31; pedido na seção 30. Localizada, diagnóstico sob
+`BackStats::Enabled()`. O que mais interessa: o custo com tudo desligado e ligado no caminho do `draw.end` (~390 mil
+por segundo no Ocarina: um `Enabled()` e um incremento sem atômico); que `ProcessDraw` e o acquire fazem o mesmo de
+antes (o diff muda o valor de retorno de `ProcessDraw` e toca `fence_manager.h`, `query_cache.h` e, com CRLF,
+`texture_cache.h`); a classificação "quieto".
 
-**Rascunho de desenho do B2b, segundo modo do lowering (barreira como no-op)** (2026-11-12): `docs/native-shader-gaps.md`
-S15.16 (codador, com protótipo em `tempo-s15b2b` `e135888`) e S15.18 (posição do planejador nas quatro perguntas em
-aberto). Classe contrato, uma rodada. O que mais interessa: a afirmação central (o token protege a pilha do CFG do
-Maxwell, não o fluxo por thread); a pergunta 3 (as 3 agregações de atômico por warp que atravessam um escopo); se as
-medidas "488 com as mesmas arestas" e "1.002 lowerings iguais" sustentam "programa aceito não muda"; a política com
-padrão `on`. Depois do B3.
-
-Voltaram: S13.47 aprovado (S13d-D8: o contador por segundo não prova ausência; anotado em S13.49) e os deltas de
-Walk-B5 e Walk-B6 aprovados (D2 e a janela do FrameStats ficam à espera do Windows).
+Voltaram: B3 bloqueado por S15-B2 (aceito; desenho fechado em S15.21 com a heurística declarada, política e o caso do
+braço com bits de handle válido) e B2b aprovado (fechado em S15.22 com D6 a D9). A conferência dos dois fechamentos é
+na revisão dos diffs.

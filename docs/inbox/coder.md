@@ -1,14 +1,22 @@
 # Pedidos em aberto ao codador
 
-Escrito pelo planejador em 2026-11-12. O rascunho do B2b (S15.16) e o desenho do B3 (S15.17) estão com o revisor; os
-pedidos de implementação deles saem depois dos pareceres, **B3 primeiro**, e passam à frente deste.
+Escrito pelo planejador em 2026-11-12. D4 e D5 foram entregues e estão com o revisor. Dois itens, nesta ordem.
+Papel: codador. Traga o commit do `dev` que traz este arquivo.
 
 ```text
-Papel: codador. Traga o commit do `dev` que traz este arquivo.
-Item: D4 (destino de cada `draw.end`) e D5 (o que a espera forçada de fence do acquire nativo entrega), diagnósticos.
-Classe: localizada, porque é contagem sob `BackStats::Enabled()` sem mudar comportamento; o caminho do D4 é quente (ver "Custo").
-Especificação: `docs/ocarina-walk-design.md` 30, com `docs/perf-ledger.md` 2, "Parado na saída da cabana" (itens 3 e 6, R2).
-Não fazer: mudar o que `ProcessDraw` ou o acquire fazem; contador atômico no caminho do `draw.end`; nada além da seção 30.
-Pare: no fim da entrega; ou antes, se não houver mecanismo de contador local da thread de trás.
-Resposta: modelo 4.2, como seção nova 31 em `docs/ocarina-walk-design.md`. Dois commits, um por diagnóstico.
+Item: S15 B3, handle de textura por `Phi` com um braço de ponto flutuante (os programas que amostram a sombra do Ocarina).
+Classe: contrato (muda o que o rastreador de handles aceita, num caminho comum), com mitigação declarada atrás de política.
+Especificação: `docs/native-shader-gaps.md` S15.21 (desenho fechado), com o levantamento em S15.17 e o parecer S15.19. Três commits, na ordem dada; o primeiro é a ferramenta e tem um "pare" próprio.
+Não fazer: aceitar produtor fora da lista fechada; consertar a prova de alcance; mexer em `Find`/`FindRaw`; nada além de S15.21.
+Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.21.
+Resposta: modelo 4.2, como seção nova S15.23 em `docs/native-shader-gaps.md`.
+```
+
+```text
+Item: S15 B2b, segundo modo do lowering (barreira como no-op) para o programa que o modelo de tokens recusa.
+Classe: contrato, com mitigação declarada atrás de política.
+Especificação: `docs/native-shader-gaps.md` S15.22 (desenho fechado), com S15.16, S15.18 e o parecer S15.20. Cinco commits, na ordem dada. Protótipo de partida: `tempo-s15b2b` `e135888`.
+Não fazer: abrir o segundo modo para outras recusas; larguras 1 e 3 do `LDC`; mexer no primeiro modo; nada além de S15.22.
+Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.22.
+Resposta: modelo 4.2, como seção nova S15.24 em `docs/native-shader-gaps.md`.
 ```
