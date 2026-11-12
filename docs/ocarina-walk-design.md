@@ -15,6 +15,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
+| D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `entregue`; `3c7a9d3`; espera a revisão do diff e a linha no Windows | revisor | 30, 31 |
+| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `entregue`; `9e34611`; espera a revisão do diff e a linha no Windows | revisor | 30, 31 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -1351,3 +1353,107 @@ espera muda a resposta. O resto fica com o grau que o ledger dá.
 - **Windows:** Ocarina parado na saída da cabana ~30 s, perfil `base`: as duas linhas novas. D4 diz se os pares são
   instâncias ou retorno cedo (decide o desenho de C-2); D5 diz quanto de C-1 é seguro (esperas com o gerenciador quieto).
 - **Resposta:** modelo 4.2, seção nova 31.
+
+## 31. Relato: D4 e D5, destino de cada `draw.end` e o que a espera forçada de fence entrega (codador, 2026-11-12; `fbc8be5..9e34611`)
+
+Dois commits, um por diagnóstico, os dois só com `EDEN_BACK_THREAD_STATS`. `docs/env-switches.md` não muda (sem chave nova).
+
+**D4, `3c7a9d3`.** Cabeçalho puro `video_core/draw_end_outcomes.h`: `Outcome` (desenhou; condição falsa; `count` zero;
+`instance_count` zero; execução nativa falhada; outro, que é o backend não Vulkan), `ClassifyNative`, `Counters`,
+`NoteEnd`/`NoteAccumulated`/`NoteDeferred` e `Report`.
+- **Mecanismo local, sem atômico (verificado):** os contadores ficam em `BackStats::DrawThread::draw_end`. A
+  `DrawThread` é da thread que prepara draws (`back_thread_stats.h`, nota de posse), e `DrawManager` roda nela: com o
+  split, a frente manda o método pelo anel (`Maxwell3D::FrontWrite`, `split.Method`) e a trás chama
+  `ProcessMethodCall`; sem o split, é a thread da GPU. O `Report` da mesma thread lê e zera, como os outros contadores
+  locais. A linha nova vem logo depois de `Work outcomes`: `Draw ends (D4): drew …/s, returned early (condition false,
+  count zero, instance count zero, execution failed, other), inline index among them …/s; instances accumulated …/s;
+  deferred draws …/s with … instances/s (… per draw)`.
+- **O que conta:** `DrawEnd` vindo do método `draw.end` (`force_draw` falso). Em modo geral ou de índice inline, conta
+  pelo que `ProcessDraw` fez (o inline também é contado à parte); em modo de instância, conta como instância acumulada.
+  `DrawDeferred` conta o draw diferido e as suas instâncias (`instance_count + 1`, o valor que ele passa a `DrawEnd`). O
+  `DrawEnd` forçado do diferido não entra de novo em `ends`.
+- **`ProcessDraw` faz o mesmo de antes (verificado na leitura do diff):** passou a devolver o `Outcome`, e as checagens do
+  caminho nativo vão por `ClassifyNative` na mesma ordem (`count`, instâncias, execução falhada, backend). A configuração
+  do backend só é lida quando as anteriores passam (lambda), como antes. `Other` continua marcando
+  `native_execution_failed` e logando o mesmo erro. Os outros chamadores (`DrawArray`, `DrawIndex`, `DrawIndexSmall`)
+  ignoram o retorno.
+- **Lacuna local decidida:** "outro" é só o backend não Vulkan, o único retorno cedo restante do código. As instâncias
+  do diferido entram quando ele é emitido, não quando desenha (o resultado do `ProcessDraw` dele não entra em `ends`).
+
+**D5, `9e34611`.** Cabeçalho puro `video_core/fence_wait_stats.h`: `FenceWork` (fences em voo, operações não
+consolidadas, flushes consolidados e não consolidados, marca de coalescência), `IsQuiet`, `Classify` e `Report`.
+- **"Quieto"** = nada em voo, nenhuma operação pendente e nenhum flush, consolidado ou não. É a condição do Fritchii
+  `fritchii-v5.8.4` (`FenceManager::FencesQuiet`, modo estrito, a que o EXP3 usa para pular o dreno; lido no código de
+  lá). A marca de coalescência sozinha não conta, como lá: as operações dela já rodaram. Ela aparece à parte, mesmo assim.
+- **Estado no momento da chamada:** `RasterizerInterface::FenceWorkForStats` (virtual com padrão vazio, contado como
+  `unknown`; o Vulkan devolve `FenceManager::DiagnosticFenceWork`). Quem lê é a frente, depois do dreno completo e logo
+  antes do `ReleaseFences(true)` que ela já chamava: a mesma thread lê o que a chamada seguinte também lê
+  (`ShouldWait`, `ShouldFlush`, `uncommitted_operations`, `coalesced_pending`).
+- **Fences em voo:** `fences_in_flight_stats`, atômico relaxado, mantido **só com as estatísticas ligadas** (sobe no
+  `SignalFence`, com `guard` preso, e desce depois das operações do fence, na thread de fences ou em
+  `TryReleasePendingFences`). A fila `fences` não serve: a thread de fences tira o fence dela antes de esperá-lo.
+- **O que a espera entregou:** a diferença, entre antes e depois da chamada, de dois contadores que nunca são zerados.
+  São alimentados onde os fences terminam: bytes de download escritos na memória do jogo (`buffer_cache.h`, junto de
+  `buffer_download_copied_bytes`; `texture_cache.h`, `PopAsyncFlushes`, com o `guest_size_bytes` da imagem ou o tamanho
+  do download de buffer) e lotes de flush de queries publicados (`QueryCacheBase::PopAsyncFlushes`, máscara não nula).
+  Com a trás drenada, não chega trabalho novo durante a espera.
+- **Linha nova**, junto da dos drenos: `Acquire fence waits (D5): quiet …/s, pending …/s (fences in flight, uncommitted
+  operations, committed flushes, uncommitted flushes), unknown …/s, coalesced mark …/s; delivered by pending waits …
+  download bytes/s and … query batches/s; by quiet waits … bytes/s and … batches/s`. As entregas das esperas quietas
+  conferem a própria classificação: o esperado é 0.
+- **A espera não muda:** mesma chamada, mesma leitura da palavra, mesmo `acquire_fence_ticks` (o escopo do tempo cobre
+  exatamente o de antes).
+- **Lacunas locais decididas:** "queries publicadas" conta **lotes** de flush (um por fence com trabalho de query), não
+  cada report. Contar cada um pediria mexer nos três `PopUnsyncedQueries` do `vk_query_cache.cpp`. Os bytes de textura
+  são os do endereço do jogo (`guest_size_bytes`), não os da cópia não swizzled.
+
+**Testes** (`src/tests/video_core/draw_end_outcomes.cpp` e `fence_wait_stats.cpp`, no `tests.exe` e no
+`frame-stats-harness`):
+- **D4:** ordem das checagens e nenhuma leitura do backend antes da hora; contadores separados, com o fora de faixa
+  contado como "outro"; texto do relatório.
+- **D5:** "quieto" campo a campo, inclusive a marca sozinha; classificação com cada motivo e o backend desconhecido;
+  texto do relatório.
+
+**Verificação:**
+- `frame-stats-harness`, 3 builds (`-O2`, TSan, ASan+UBSan): 74 casos / 5.376 asserções cada (base `fbc8be5`: 68 /
+  5.331, conforme a linha do registro de `3012c31`).
+- Mutações, por asserção, sobre os cabeçalhos reais:
+  - D4, 7 de 7 (troca de `count` e instâncias; backend lido antes da execução falhada; fora de faixa descartado; inline
+    não contado; instâncias do diferido perdidas; razão por draw errada; execução falhada ignorada), controle 0 de 1.
+  - D5, 7 de 7 (marca contando como pendência; em voo ignorado; consolidados ignorados; desconhecido como quieto;
+    motivos trocados; marca perdida; bytes trocados no relatório), controle 0 de 1.
+- `query-publication-harness`, que usa o `fence_manager.h` real: `fence.sh` 9 de 9 execuções com 6 casos / 21
+  asserções; `run.sh` com saída 0. Ele achou um `#include` que faltava no `fence_manager.h` (o stub de
+  `back_thread_stats.h` do harness não traz o `fence_wait_stats.h`); corrigido antes do commit final.
+- `msvc-check`: `fbc8be5` → `3c7a9d3`, 6 de 6 verificados, 0 achados; `3c7a9d3` → `9e34611`, 12 de 12 verificados, 0
+  achados (com os cabeçalhos do Vulkan e do ffmpeg instalados).
+
+**Custo:**
+- **Desligado:** um `Enabled()` (uma carga e um desvio) por `draw.end` e por draw diferido, no caminho de ~390 mil por
+  segundo do Ocarina; nenhum `rdtsc` novo. `ProcessDraw` tem os mesmos desvios de antes, mais o valor de retorno. No
+  fence, nos caches e no acquire, só desvios sob `Enabled()`.
+- **Ligado:** um incremento sem atômico por `draw.end`. O D5 adiciona um atômico relaxado por fence, um por download
+  entregue e um por lote de queries, mais a leitura do estado (dois locks dos caches) em ~190 esperas por segundo.
+- Não medido; vai na próxima rodada do Ocarina com as estatísticas, como pede `AGENTS.md` 2 para custo desprezível fora
+  do caminho de medida.
+
+**Não compilou na nuvem:** `back_thread_stats.cpp`, `vk_rasterizer.cpp`/`.h` e os templates de `buffer_cache.h`,
+`texture_cache.h` e `query_cache.h`. Todos passaram pelo `msvc-check`.
+
+**Windows:** Ocarina parado na saída da cabana ~30 s, perfil `base`, com `EDEN_BACK_THREAD_STATS=1`: as linhas
+`Draw ends (D4)` e `Acquire fence waits (D5)`.
+- **D4:** a soma `drew` mais os retornos cedo deve bater com os `draw.end` em modo geral; com `draws/s`, diz se os pares
+  são instâncias acumuladas ou retorno cedo (decide o desenho de C-2).
+- **D5:** quantas esperas são quietas (quanto de C-1 é seguro) e se as quietas entregam 0.
+
+```text
+Item: D4 e D5. Commits: `fbc8be5..9e34611` (2 commits). Relato: `ocarina-walk-design.md` 31.
+Harnesses: frame-stats-harness: 74 casos / 5.376 asserções, 3 builds; query-publication-harness: fence.sh 9/9 (6 casos / 21 asserções), run.sh saída 0.
+Mutações: D4 7 de 7 e D5 7 de 7 derrubadas por asserção; controle 0 de 1 em cada.
+msvc-check: 3c7a9d3: 6 file(s): 6 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 9e34611: 12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: back_thread_stats.cpp, vk_rasterizer.cpp e .h, templates de buffer_cache.h, texture_cache.h e query_cache.h (todos no msvc-check).
+Só o Windows confirma: as linhas "Draw ends (D4)" e "Acquire fence waits (D5)" no Ocarina parado na saída da cabana.
+Custo esperado: um Enabled() por draw.end (~390 mil/s no Ocarina) desligado; ligado, um incremento sem atômico por draw.end; não medido.
+Lacunas locais decididas: "outro" = backend não Vulkan; instâncias do diferido na emissão; queries contadas por lote de flush; bytes de textura pelo tamanho no jogo.
+Parei por: fim da entrega.
+```
