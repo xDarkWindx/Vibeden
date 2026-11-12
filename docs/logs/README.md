@@ -162,3 +162,57 @@ não é âncora nem marco). Saíram seis pastas; os arquivos continuam no histó
 abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 passo 3, triagem pendente); as duas de
 2026-11-12 dos shaders (itens em curso).
 
+
+
+## Estado do verificador
+
+| Item | Estado | Quem age | Fonte |
+| --- | --- | --- | --- |
+| logs_index.py | `bloqueado`; Logs-B1/B2, arquivo quebrado aceito sem diagnóstico | planejador | Logs.1 |
+
+### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] abertos: Logs-B1, Logs-B2.** Peças `c070aad`, `91f9bc5`, `ddd714c`, `e9b815f`,
+partes de `bc77d94`/`8c7948b` de logs_index.py, versão atual lida integralmente. Pedido da caixa: conferir falhas,
+avisos, origem dos números e nenhum arquivo quebrado aceito em silêncio. É revisão da ferramenta, independente do B4.
+
+**O que confere por leitura:** o --check retorna 1 quando problems não está vazio; gzip reconhecido ilegível,
+.info ausente, JSON de perfil ilegível, hash duplicado, pasta/linha ausente, anexo acima de 1 MiB e total acima de
+50 MiB entram em problems. Piso por jogo, falta de CSV, citação ausente, pasta acima de 1 MiB, perfil sem ligação/PDB
+e anexo sem descrição são avisos. Jogo/tempo/recusas vêm do log, quadros e tempos vêm do CSV inteiro; as notas dizem
+que isso não é a janela de medida. A associação entre análise e pasta vem da tabela deste README. Identificação de
+perfil/árvore segue o nome da partida; commit prefere .info. Isso não implica validar integridade de todos os arquivos.
+
+- **[B] Logs-B1 — CSV parcialmente quebrado é indexado como se fosse inteiro.**
+  (Verificado) frame_numbers ignora qualquer linha cujo segundo campo não converte para float, sem distinguir
+  cabeçalho/linha inicial de dado inválido. Se sobrar um intervalo, publica os números do subconjunto e não avisa.
+  **Sonda nova isolada**, main real com --root/--check em scratch: log gzip legível com nome esperado, .info e CSV
+  `t_ms,frametime_ms; 0,; 16.667,16.667; 33.334,BROKEN` (ponto e vírgula aqui separa linhas). Exit **0**, **0 problems**,
+  nenhuma mensagem sobre corrupção e um quadro publicado no índice. Os avisos eram só citação/piso por jogo.
+  Os números deixam de ser do CSV inteiro e o teste de integridade esconde uma falha (AGENTS 5.1).
+  **Fecha quando:** distinguir linhas legítimas de metadados/primeiro present de uma linha de dados ilegível,
+  recusar CSV quebrado explicitamente em --check e não publicar métricas parciais como válidas; testar CSV legível,
+  ausência de CSV (aviso como hoje) e corrupção depois de um intervalo válido. A mutação que ignora a linha inválida
+  precisa derrubar asserção. Não exige validar roteiro, nem refazer a análise perf-report dentro do índice.
+- **[B] Logs-B2 — gzip com nome não reconhecido some da verificação.**
+  (Verificado) collect calcula hash/tamanho e depois salta arquivos que não são anexo/perfil nem combinam com RUN.
+  **Sonda nova isolada:** fixture com partida completa válida mais `broken.txt.gz` contendo bytes “not gzip”.
+  --check retorna **0**, **0 problems**, e o nome não aparece nem nos avisos nem no índice. A regra de arquivo
+  ilegível não pode depender silenciosamente de o nome já estar correto; o pedido explicitamente inclui arquivo
+  quebrado/nada aceito sem diagnóstico. **Fecha quando:** tratar entradas fora do formato permitido de forma
+  explícita (validar conteúdo aplicável ou recusar/diagnosticar a entrada); gzip ilegível guardado como log não
+  pode passar pelo --check. Adicionar caso reconhecido ilegível e caso de nome inesperado, sem proibir os arquivos
+  auxiliares válidos. A mutação que volta a saltar silenciosamente o caso deve falhar. Não houve mudança em dados reais.
+- **[D] Logs-D1 — .info vazio passa e o commit cai no nome do arquivo.** Sonda isolada: .info vazio, --check 0 e
+  commit abcdef0 do filename no INDEX, sem aviso de metadata incompleta. Alternativa: exigir os campos prometidos
+  ou avisar claramente quando usa fallback; não apresentar isso como commit conferido no conteúdo da partida.
+  Os números de quadro continuam vindo do CSV; esta deixa é sobre identificação, não uma acusação de cálculo pelo nome.
+- **Fora do lote:** nada crítico novo. Retenção por estado do item/roteiro permanece decisão humana; o índice não
+  prova que uma partida é uma âncora nem que duas partidas são comparáveis. As falhas acima bloqueiam o verificador,
+  não o jogo nem os diffs de shader aprovados.
+
+**Rodou:** três fixtures novas em scratch chamando o script real com --root e --check; cada qual saiu 0/0 problems,
+com as falhas descritas, e assert do status; leitura de todas as funções e regras, diff check.
+**Não rodou:** não repetidos os checks de dados reais/defeitos plantados já relatados na validation-log, não refeito
+INDEX.md real, nenhuma exclusão/migração de logs, nenhum jogo, MSVC ou GPU. Nenhum resultado desta revisão demonstra
+corrupção dos logs já guardados. Corrigir como delta dos bloqueantes, sem exigir revisão nova da retenção inteira.

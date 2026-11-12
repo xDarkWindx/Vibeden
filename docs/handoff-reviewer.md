@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 · `dev` no commit dos deltas Perf/B4 e diffs B5/B4 parcial, sobre `a64d908` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit dos pareceres B4/P1/P2/draw e índice, sobre `b3acd9f` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: B4, passos 4 a 8 · com planejador/codador · volta: relato e diffs pelo fechamento S15.37 e parecer S15.40.
-- Próximo passo: incorporar S15-D16/D17 e seguir B4 · quem: planejador · pronto quando: critérios de leitura/cópia e teste do terminador ajustados para o codador.
-- Depois, em ordem: B5 aprovado no diff em S15.39; B4 parcial aprovado em S15.41; B3/D5/BRX/B2b mantidos; Windows em `handoff-planner.md` 3.
-- Bloqueio: nenhum nas peças revistas; B4 ainda depende da implementação e revisão dos passos 4 a 8.
+- Em curso: B4 S15-B5 e índice Logs-B1/B2 · com planejador · volta: deltas dos bloqueantes e o que tocarem.
+- Próximo passo: fechar a poda de P1 · quem: planejador · pronto quando: preservar PrimitiveId e demais linhas consumidas, pelos critérios de S15.45.
+- Depois, em ordem: corrigir Logs-B1/B2; B4 passo 4 aprovado em S15.46 e passos 1 a 3 em S15.41; B5/B3/D5/BRX/B2b mantidos; Windows em `handoff-planner.md` 3.
+- Bloqueio: S15-B5 no desenho S15.44; Logs-B1/B2 só no verificador. S15-B3/B4 continuam fechados.
 ## 2. Leia antes de agir
 - `ocarina-walk-design.md` 36: delta D5 aprovado; próximos ids Walk-B9/D12; Walk-D9/D10 mantidos.
-- `native-shader-gaps.md` S15.39/40/41: B5, delta B4 e etapa parcial aprovados; S15-D16/D17/D18; próximos ids S15-B5/D19.
+- `native-shader-gaps.md` S15.45/46: perguntas P1/P2/draw e passo 4; próximos ids S15-B6/D23; S15.37/42 mantidos.
 - `perf-ledger.md` 0 e 2: método/saldo; custo acima do orçamento é [B] (AGENTS 2).
 - `gpu-contract-inventory.md` 7.9.33: alcance escrito aprovado, B5 fechado, B6 preexistente; próximos ids 7.9-B7/D18.
-- `gpu-contract-inventory.md` 7.5.50/49/47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
+- `logs/README.md` Logs.1: verificador bloqueado; próximos ids Logs-B3/D2; acervo real não alterado.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: S15-D16/D17/D18 (S15.39/40), ajuste do fechamento/textos; S15-D13 (A/B B5) vigente. Walk-D11 e S15-D9/D10/Walk-D9/D10 mantidos.
+- Para planejador: S15-B5/D19–D22 (S15.45), Logs-B1/B2/D1 (Logs.1), deltas/decisões; S15-D13 e Walk-D11/S15-D9/D10/Walk-D9/D10 mantidos.
 - Para planejador/usuário: P-1/D1/D3 aprovados · caminhada 15/19 · espera: validações de `handoff-planner.md` 3; Walk-D6/D7 incorporadas em 17/19.
 - Para planejador/usuário: 7.11 (`58d4021`, 7.11.17), passo 3 de 7.5-D2 (`814d815`, 7.5.50) e S13c (`bb16eaa`, S13.38) aprovados · espera: validações de `handoff-planner.md` 3; D6 preservada/D7 adiada em 7.11.15 e D22/D23 em 7.5.50.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044`, 7.9.33 · espera: ordenação por AGENTS 1.

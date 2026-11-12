@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `entregue` (S15.43); passos 5 a 8 com desenho de execução no revisor (S15.44); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.44, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5602,3 +5602,107 @@ GLSL e GLASM (recusam na entrada, passo 2). **Aproveitar a obra (`AGENTS.md` 4):
 ponto, posição)? (b) P2: recusar o imediato fora da região, em vez de prender como a referência, pode recusar programa que
 roda no console? A alternativa seria prender com contador na tradução. (c) Passo 7: algum passo do draw comum que o mesh
 precise e que esteja fora da lista?
+
+
+### S15.45 Parecer do desenho dos passos 5 a 8 sobre `b3acd9f` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] aberto: S15-B5.** Peça S15.44; novas decisões P1 a P6 e detalhamento de S15.37/42.
+Não reabri a convergência/posse já aprovadas. Este parecer responde às três perguntas; volta só o delta de S15-B5 e o
+que ele tocar, não o desenho inteiro. As deixas são decididas pelo planejador no fechamento.
+
+**(a) P1 — a lista não está completa.**
+- **[B] S15-B5 — preservar só genéricas lidas e builtins do rasterizador perde PrimitiveId lido pelo fragmento.**
+  (Verificado por leitura) `IR::Attribute` inclui PrimitiveId; `spirv_emit_context.cpp`, DefineInputs, o declara
+  como entrada quando info.loads o pede. Na referência fritchii-v5.8.4 (`4f5c531`), DefineMeshOutputs/target
+  trata PrimitiveId como saída por primitiva, com PerPrimitiveEXT, além de Layer e ViewportIndex.
+  Em P1, PrimitiveId não é genérica e não é builtin consumido pela rasterização da lista; portanto pode ser podado
+  embora o fragmento precise do valor escrito pelo mesh. Caso verificável: cabeçalho escreve PrimitiveId com valor
+  próprio, fragmento lê PrimitiveId e nenhuma genérica. A interface precisa conservar esse valor, não inventar ID
+  sequencial nem deixar entrada sem produtor.
+  **Fecha quando:** a regra conserva também builtins consumidos pelo fragmento, em particular PrimitiveId, e o
+  teste de poda cobre esse caso, além do teste da genérica 0. Definir o tratamento das demais linhas não genéricas
+  do cabeçalho: conservar as suportadas, ou recusar explicitamente a forma sem suporte; não apagá-las por default
+  como se fossem genéricas mortas. A mutação que retira PrimitiveId da regra deve derrubar a asserção.
+
+Posição, camada, viewport, clip e tamanho de ponto em pontos continuam necessários conforme o estado/programa.
+PrimitivePoint/Line/TriangleIndicesEXT e a contagem de primitivas são a estrutura de emissão, não saídas mortas pelo
+fragmento. Não acrescento CullDistance ou CullPrimitiveEXT sem codificação/IR identificados: se aparecerem no porte,
+precisam de mapeamento ou recusa própria. A lista atual do nosso IR tem também ViewportMask e VprsTableIndex;
+verificar suporte/efeito ao encontrar essas linhas. ClipDistance está no nosso IR mas o target de mesh da referência
+lida não o implementa: “manter clip” precisa de emissão real ou de recusa, não só de manter um nome na máscara.
+
+- **[D] S15-D19 — P1 deve podar a interface, preservando o layout interno.** A referência endereça atributos por
+  grupo de 32 e pelo número original de linhas (CopyLines e acessos ISBE). Alternativa: manter a lista/layout
+  canônicos e omitir só variáveis e cópias de saída, ou provar uma remapagem completa. Encolher a lista e reutilizar
+  o índice/stride antigo muda os valores. Testar poda de uma linha intermediária com outra linha viva depois dela.
+  A dependência do fragmento cabe no RuntimeInfo do pipeline: o código atual traduz todos os programas antes de
+  emitir e a chave já contém o hash do fragmento. Não transformar isso num cache de módulo de mesh independente
+  do consumidor. A máscara PerPrimitiveEXT do fragmento também deve corresponder à interface efetivamente conservada.
+
+**(b) P2 — recusa pode ser um limite de suporte; não é prova do console.**
+- **[D] S15-D20 — a diferença de comportamento precisa ser explícita.** Recusar constante fora da região pode
+  recusar um programa que funcione no console (por exemplo, acesso num ramo que não ocorre nesta execução, ou
+  comportamento de limites do hardware que ainda não conhecemos). A referência prender no último word não prova
+  que esse seja o hardware; em escrita, o clamp pode ainda sobrescrever dado válido. Ambas as decisões cabem como
+  suporte conservador ou aproximação declarada, respectivamente; não são só eliminação de OpUMin.
+  Se mantiver recusa: informar opcode/região/endereço/limite e conferir que os programas-alvo não ganham recusa nova.
+  Se mantiver o clamp da referência também no imediato: log/contador de **acessos traduzidos com clamp constante**,
+  sem dizer que o ramo executou. O contador em execução pode faltar; o de tradução é possível.
+
+Para imediatos dentro da região, especializar como em P2/P3 é coerente com a receita da referência: o acesso mesh
+em endereço 0 devolve o índice do grupo e pode eliminar o load, e os outros acessos podem usar índice constante.
+Os limites e a unidade devem ser por operação: payload/atributos usam endereço de byte convertido a word; mapa U8
+usa byte; `EmitIsbeWriteMapU32` da referência trata **endereço 3 como contagem de primitivas**, não como store U32
+comum no array. Não submetê-lo a uma regra genérica de alinhamento/bounds que recuse a forma aceita.
+Testar primeiro/último endereço válido, o primeiro fora e essa forma especial, com o tamanho derivado de MeshInfo;
+conservar layout/tamanho apesar da poda P1. A declaração do clamp dinâmico deve permanecer como limite da tradução,
+sem anunciar exatidão de um comportamento de hardware ainda não verificado.
+
+**(c) Draw — a lista cobre os blocos conceituais, mas Configure não é só geometria.**
+(Verificado por leitura no nosso código.) Preservar FlushWork e FlushCaching antes de consultar o pipeline; testar
+pipeline nulo antes de IsMeshPipeline e manter o caminho assíncrono/deferred existente. No Configure, conservar:
+
+- atualização de uniform/storage/texture buffers e seus produtores/sincronização;
+- resolução/atualização de alvos, seleção de framebuffer e RequestRenderpass;
+- layout/atualização/binding de descritores, pipeline, push constants de rescaling/render area e barreiras;
+- a validação de estado gráfico que já protege o draw, e os locks dos caches.
+`DoUpdateGraphicsBuffers` mistura UpdateIndexBuffer/UpdateVertexBuffers/UpdateTransformFeedbackBuffers com as
+atualizações de recursos de todos os estágios; não se pode pular a função inteira para economizar a parte de
+geometria. Depois do draw, manter FlushStorageWrites (task/mesh também podem escrever storage), o ciclo das
+queries e TickWork/saídas de escopo. Preservar a recusa nativa real e distinguir o adiamento assíncrono de falha.
+Transform feedback, indireto, driver/extensão e limite de grupos continuam com as recusas do desenho; não emitir
+acidentalmente o comando comum. Capturar grupos/estado necessários por valor na gravação para o worker, como no
+caminho existente, sem ler depois um bool mutável do próximo draw.
+
+- **[D] S15-D21 — P5 é suposição, não equivalência demonstrada.** O controle `first != 0` é útil para saber se o
+  atalho da referência é exercido; se der não zero, não concluir que ignorá-lo é seguro. Alternativa: manter o
+  suporte explicitamente limitado ou fechar a semântica de base antes de anunciar equivalência. O contador não
+  corrige resultado e não é motivo para dispensar imagem/caso com first não zero. Não há ocorrência medida aqui.
+- **[D] S15-D22 — escopo do custo e da medida.** “Custo zero além do teste de bit” no passo 8 só pode descrever o
+  diagnóstico desligado, não o caminho mesh: os 80 bytes/comparação do passo 6 continuam mesmo sem estatísticas.
+  P1/P3 reduzem trabalho emitido, mas isso não demonstra ganho/limite superior de tempo contra o driver do fork;
+  medir como pede a rodada. P4 corretamente conserva o mapa expandido; contabilizar toda a memória compartilhada
+  e os limites combinados com payload, não só o array de atributos. P6 protege os módulos antigos, mas não mede
+  o teste de bit por draw no host; o FE é o controle desse custo no caminho comum.
+
+**Rodou:** leitura do desenho, pipeline/Configure/buffer cache/IR e emissão da referência Fritchii
+fritchii-v5.8.4 (`4f5c531`), incluindo targets, CopyLines e acessos ISBE; diff check. **Não rodou:** desenho sem
+implementação: nenhum harness/mutação, SPIR-V, GPU, MSVC, jogo ou A/B. Não repeti os levantamentos relatados.
+O bloqueante é requisito de interface, com contraexemplo deduzido do código; não é alegação de falha já medida no Ocarina.
+
+### S15.46 Parecer do diff S15-D18 e B4 passo 4 sobre `b3acd9f` (revisor, 2026-11-12)
+
+**Veredito: aprovado nesta etapa. [B] abertos: nenhum.** Peças `7713e3e`, `10f0c48`; relatos S15.42/43.
+
+**Verificado por leitura:** RequireTokenRefusal inclui a mesma terceira mensagem que o seletor efetivo já usa;
+não afrouxa a aceitação das outras classes. Comentários do registro e ambiente acompanham B5.
+GotoPass com converge_exits cria um rótulo e Return no fim da raiz, constrói o corpo antes dele e transforma Exit
+em Goto incondicional para esse alvo. Return de função mantém o ramo próprio. BuildASL só liga em Task/Mesh;
+os outros estágios conservam o caminho anterior. O teste chega ao CFG/BuildASL reais e exige um Return em cada
+estágio novo, dois em VertexB/Fragment. As duas mutações relatadas distinguem a opção desligada e ligada globalmente.
+Isso protege a convergência do ASL, sem alegar validação da barreira/terminador no SPIR-V ainda não implementado.
+
+**[D] novo:** nenhum. **Fora do diff:** nada. **Rodou:** só leitura e diff check. **Não rodou:** não repetidos
+17 casos / 500 asserções, convergência 1 caso / 4 asserções, duas mutações por asserção e msvc-check sem achados
+relatados no registro. Sem TranslateProgram completo, módulo SPIR-V final, GPU, MSVC ou jogo. Passos 5 a 8
+continuam dependendo do fechamento do desenho S15.44; S15-B3/B4 não foram reabertos.
