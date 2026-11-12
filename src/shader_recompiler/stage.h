@@ -17,6 +17,11 @@ enum class Stage : u32 {
     Compute,
 
     VertexA,
+
+    // Switch 2 task and mesh programs, bound in the vertex and tessellation slots while the mesh control register is on
+    // (B4, docs/native-shader-gaps.md S15.37). Outside MaxStageTypes, like VertexA: no slot index of their own.
+    Task,
+    Mesh,
 };
 constexpr u32 MaxStageTypes = 6;
 

@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <spirv/unified1/spirv.hpp11>
+#include "shader_recompiler/backend/stage_support.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/texture_cache/buffer_texture_view.h"
@@ -16006,4 +16007,17 @@ TEST_CASE("Native scalar bindless 2D depth-compare sampling keeps XY, the handle
         if (offset) REQUIRE(inst.Arg(4).Inst()->Arg(0).Inst()->Arg(0).Inst()->Arg(0).Reg() == IR::Reg{b + 1}); // the packed offsets
     }
     REQUIRE(samples == 1);
+}
+
+TEST_CASE("Backends without the task and mesh stages refuse them at their entry", "[native-shader]") {
+    // B4 (S15.37, answer (b) of S15.36): GLSL and GLASM call this first, so a task or mesh program never reaches a
+    // switch over the stage that would treat it as an older stage.
+    for (const Shader::Stage stage : {Shader::Stage::Task, Shader::Stage::Mesh}) {
+        REQUIRE_THROWS_AS(Shader::Backend::RefuseTaskAndMesh(stage, "GLSL"), Shader::NotImplementedException);
+    }
+    for (const Shader::Stage stage : {Shader::Stage::VertexA, Shader::Stage::VertexB, Shader::Stage::TessellationControl,
+                                      Shader::Stage::TessellationEval, Shader::Stage::Geometry, Shader::Stage::Fragment,
+                                      Shader::Stage::Compute}) {
+        REQUIRE_NOTHROW(Shader::Backend::RefuseTaskAndMesh(stage, "GLSL"));
+    }
 }
