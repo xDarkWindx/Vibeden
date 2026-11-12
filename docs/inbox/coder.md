@@ -18,4 +18,14 @@ só, no fim.
    mesh). Cada passo em commit próprio. **`msvc-check` da entrega e `--all-lines` nos arquivos que usam um tipo
    mudado** (o `dev` ficou sem compilar no MSVC por `88a65d5`). Os programas reais estão em `docs/dumps/shaders.zip`
    (66 de 66 baixam, S15.41).
+**Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
+`[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
+(`EDEN_NATIVE_SHADER_FIXTURES`), traduz e, com `EDEN_NATIVE_SPIRV_CHECK`, emite. Amplie-o para os `*_cs.ash` em vez de criar
+outro carregador. Linkar o `settings.cpp` real no `ir_suite` é o caminho certo; se der certo, diga se os dois casos que hoje
+caem por `Settings::values` ("actual shader frontend", "reconvergence register names") passam a rodar. **Separe no
+relato:** "SPIR-V Instruction is not implemented" é emissão e reproduz offline; "Failed to track indirect branch" depende
+dos valores de cbuf, e sem cbuf no dump uma falha dessas na nuvem não é evidência. Confira em `shader_environment.cpp`
+(`DumpImpl`) se o dump grava cbuf de compute; se não grava, diga isso e pare nessa parte. A entrega também diz que o item 2
+(B4) veio antes do item 1, ao contrário da ordem pedida.
+
 Lembrete que continua valendo: os dumps de shader são um zip só, `docs/dumps/shaders.zip` (`docs/dumps/README.md`).

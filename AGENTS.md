@@ -164,6 +164,16 @@ padrão (4).
     `validation-log.md`, revisão de desenho) e saídas para outros agentes. Uma correção que achar vai no parecer como
     diff sugerido, com o que verificou, para o codador aplicar.
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
+- **Procure antes de construir (usuário, 2026-11-12).** Antes de criar ferramenta, harness, sonda, helper, estrutura de dados
+  ou caminho de carga de dados, procure se já existe, e diga na entrega o que achou e o que reaproveitou (ou por que não
+  serviu). Onde procurar, nesta ordem: as tabelas da seção 6 e `tools/README.md` (harnesses e ferramentas); os casos de
+  teste da área (`grep -n 'TEST_CASE' src/tests/...` e as tags, inclusive as ocultas `[.…]`, como
+  `[.native-shader-captured]`, que carrega dumps com cbuf pela variável `EDEN_NATIVE_SHADER_FIXTURES`); as variáveis
+  `EDEN_*` de `docs/env-switches.md`; as estruturas de `src/common` e do cache da área (conjuntos de intervalos, tabelas de
+  página, rastreadores de memória, caches de resultado como `contiguous_runs`); e os forks de referência pela lista de
+  `docs/perf-ledger.md` 6 e pela ponta mais nova de cada um (seção 4 e 11). Achou algo parecido mas insuficiente:
+  amplie-o, em commit próprio, em vez de criar um paralelo. Caso que motivou a regra: um redesenho de desempenho
+  desenhado do zero quando o Fritchii já tinha o mesmo memo (`docs/gpu-contract-inventory.md` 7.9.35).
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
   por hábito. A/B só com chance real de custo (caminho quente, padrão novo, trabalho a mais por draw ou por quadro);
