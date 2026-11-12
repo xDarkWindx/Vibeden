@@ -8,7 +8,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `entregue` (`356f8d6`, relato 13.1); espera a revisão do diff e a rodada de 9.1 | revisor | 9.1, 13 |
 | D1, D3 | diagnósticos que decidem P-2 e P-4 | `entregue` (`503ce37`, `efd0c3a`, relatos 13.2 e 13.3); espera a revisão do diff e a rodada de 9.1 | revisor | 9.2, 9.3, 13 |
-| D2 | diagnóstico que decide P-3 | `em implementação`; desenho fechado em 12 (pareceres 8 e 11) | codador | 12 |
+| D2 | diagnóstico que decide P-3 | `entregue` (`4900a70`, relato 14); espera a revisão do diff e a rodada de 9.1 | revisor | 12, 14 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `bloqueado`; S13d-B1, delta em `native-shader-gaps.md` S13.41 com o revisor | revisor | `native-shader-gaps.md` S13.39 a S13.41 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; perde peso se o S13d tirar 40 das 51 recusas; decidir com D2 | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
@@ -711,3 +711,58 @@ com `EDEN_BACK_THREAD_STATS=1`. A partida de `legacy` confirma que o modo é sel
 effective` (`native_gpu_time=legacy-ticks`) e pela linha `GPU timestamp:` do primeiro canal nativo. As linhas D1 e D3
 saem de toda partida com estatísticas. FE, Bananza e Pokopia: abrir, imagem e quadros (9.1); no FE, nenhuma linha
 `GPU timestamp:` (sem canal nativo).
+
+## 14. Relato: D2 (codador, 2026-11-12; `4900a70`)
+
+Implementado pela seção 12, um commit. Nenhuma condição de "Pare se" disparou: `Hub::Push` é chamado só por
+`Recorder::OnPresent`, que só `RendererVulkan::Composite` chama (`renderer_vulkan.cpp:272`); nenhum evento termina
+dentro de uma região crítica do hub (verificado por leitura).
+
+- **Hub (`frame_stats.h`), por sessão, sob o mutex dele:** `WorkTally` (contagem e µs por tipo: pipeline construído,
+  recusado, enfileirado; envio de imagem), os acumuladores do intervalo aberto, o pior intervalo fechado do período
+  (`WorstInterval`, cópia por valor), os totais do período e quantos intervalos passaram de 40, 50 e 100 ms (estrito).
+  Operações: `NoteWork`, `NoteRefusal`, `ReadWork`; o fechamento está em `Session::Add`, que `Push` já chama; `End`
+  devolve o período não lido (`partial`) com o intervalo aberto à parte (`open_partial`), sem contá-lo como intervalo.
+  `NoteWork` e `NoteRefusal` antes de `Begin` e depois de `End` são rejeitadas e contadas (`work_before_start`,
+  `work_late`), e entram no aviso que o `Recorder` já dá no destrutor. Sessão nova começa zerada (o hub fechado não é
+  reaberto). O `Begin` não lê o relógio: o primeiro período começa no primeiro present, e o trabalho anterior a ele fica
+  só nos totais.
+- **Lacuna local decidida: o período do relatório é a janela do FrameStats.** A leitura acontece em `Push`, na mesma
+  seção crítica que fecha a janela de 5 s, e sai no log logo depois da linha da janela, com o mesmo número (`[FrameStats]
+  trabalho D2, janela #N`). Motivo: assim o período vai de um present a outro e se alinha com as janelas e o CSV, que são
+  o recorte pelo qual a carga já é tirada (Walk-D4: somar só períodos inteiros dentro do trecho jogado). Consequência
+  para o texto pedido no item 4 de 12: os totais de um período **não** incluem eventos do intervalo aberto, porque o
+  período fecha num present; só a linha de fim (`parcial`) os inclui, e mostra o aberto à parte. A linha diz isso.
+  `ReadWork` continua uma operação do hub, testada sozinha (W5).
+- **Eventos.** Pipeline: o tempo de `PipelineCache::BuildNewGraphicsPipeline` na thread de trás, medido em
+  `CurrentGraphicsPipelineSlowPath`; o desfecho é lido do cache depois da chamada (sem a chave: enfileirado; chave com
+  pipeline nulo: recusado; com pipeline: construído). Envio: o tempo da parte de `TextureCache::RefreshContents` que
+  envia (o staging, `UploadImageContents`, a conferência da reserva do transcode e a barreira). Dois carimbos de
+  `steady_clock` por evento, só com as estatísticas ligadas e com o `Recorder` posto.
+- **Recusas no fim da partida.** Nos três `return nullptr` de `CreateGraphicsPipeline` (programa de geometria nativo sem
+  suporte, shader com problema conhecido, `Shader::Exception`) e no `catch` de `TranslateGraphicsPipeline`. A classe da
+  mensagem troca cada sequência de dígitos (e um `0x` com os dígitos hex) por `#` (`RefusalClass`, **lacuna local**:
+  9.2 não define classe). A combinação é um hash dos `unique_hashes` (só os programas, sem o estado fixo). Uma linha no
+  `End`: `[FrameStats] recusas de pipeline grafico na sessao`, por classe, com recusas e combinações distintas.
+- **Fiação.** O rasterizador põe o `Recorder` da GPU (`gpu.FrameStats()`) nos dois caches (`SetFrameStats`). O
+  `Recorder` é declarado antes do renderizador no `GPU::Impl` e vive mais que os caches e as threads de tradução. O mutex
+  do hub é folha: o cache de texturas o toma sob o próprio lock, e nada toma outro lock sob o do hub. O OpenGL não põe o
+  `Recorder` (não conta).
+- **Testes** (`frame-stats-harness`, os três builds: `-O2`, TSan, ASan+UBSan): 63 casos / 5.245 asserções; 12 novos
+  (W1 a W12): conservação sobre 12 s com eventos aleatórios (as janelas e o fim somam o que entrou, períodos contíguos,
+  cada intervalo fechado em um período); recusa fora do pior aparece nos totais; evento que atravessa o present; limites
+  exatos de 40, 50 e 100 ms; ler duas vezes; fim sem present seguinte; chamadas antes e depois da sessão; sessão nova
+  zerada; pior com empate; classe de mensagem e combinações; `NoteWork` de três threads contra `Push` e `ReadWork` com
+  o mutex real (TSan). Mutações (`work-mutants.sh`, novo): **21 de 21 derrubadas por asserção**, entre elas as quatro de
+  12 (não zerar o aberto no fechamento; somar no pior em vez do aberto; zerar os totais no fechamento em vez da leitura;
+  `End` sem devolver os totais). Uma sobrevivente inicial (o trabalho antes do primeiro present entrando no primeiro
+  intervalo) ganhou o caso W12.
+- **`msvc-check`** sobre a entrega: 9 arquivos, 9 verificados; um achado (captura de lambda sem uso em
+  `frame_stats_session.cpp`, C5233) corrigido antes do commit; depois, **0 achados**. Objetos com g++ 13 de
+  `vk_pipeline_cache.cpp`, `vk_rasterizer.cpp`, `frame_stats_session.cpp` e das duas instanciações do cache.
+- **Não rodou:** link e MSVC; a fiação (medida em `CurrentGraphicsPipelineSlowPath` e `RefreshContents`, as recusas) não
+  tem harness: leitura e a rodada.
+- **Interferência a medir** (a rodada de 9.1 já tem as três partidas do Ocarina e o FE): com as estatísticas ligadas, um
+  lock do hub e dois carimbos por pipeline novo e por envio de imagem, e uma busca linear numa lista pequena por recusa.
+- **Como usar (regra de P-3a):** `60 × ms_recusados / s_observados` com os totais das linhas `trabalho D2` cujas janelas
+  estão inteiras no trecho jogado.
