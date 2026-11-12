@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (relato S15.1); B1 `entregue` (relato S15.9; 23 dos 27 traduzem inteiros, 4 param no `BREAK` de token 2); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.1, S15.7, S15.8, S15.9, S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (relato S15.1); B1 `entregue` (relato S15.9; 23 dos 27 traduzem inteiros, 4 param no `BREAK` de token 2); B2a `entregue` (relato S15.10; os 4 programas traduzem inteiros); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.1, S15.7, S15.8, S15.9, S15.10, S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3606,6 +3606,57 @@ Não compilou na nuvem: nenhum (shader_environment.cpp passou pelo msvc-check).
 Só o Windows confirma: a linha "lowers N swizzled adds" no Ocarina, o grupo fora das recusas, a imagem contra a de hoje.
 Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; uma instrução a mais por FSWZADD 0xeb).
 Lacunas locais decididas: negação por LOP32I.XOR; guarda só no T2; frontend direto sem caso.
+Parei por: fim da entrega.
+```
+
+### S15.10 Relato: B2a, `BREAK` seguido de uma sequência de moves (codador, 2026-11-12; `5cb1b61..16ba3cd`)
+
+Um commit, `16ba3cd` (`lower_to_maxwell.h`, `prove_linear_exit`). O `if` que pulava uma instrução virou um laço que pula
+até 64 moves das quatro formas de S15.5 (`0x202` e `0x802` com `words[2] == 0xf00`; `0x224` e `0x424` nas formas de move
+de hoje) com o guard igual ao do `BREAK`. Move com outro guard, ou instrução fora da lista, termina a sequência; o que vem
+depois tem de ser o `BRA` (ou o par do `split_exit`), como antes. O tamanho é testado antes de cada leitura (S15-D2). A
+pré-varredura de `cancellation_parent_scopes`, o atalho do começo do `case 0x942` e `prove_exit_path` não mudaram.
+
+**Forma real (verificado no zip, `…11615dcc00` em `0x8a80`):** `@P0 BREAK B1`, 13 `@P0 MOV` de registrador e um `@P0 MOV`
+imediato (`00530802 c61c4000 00000f00`), depois `@P0 BRA`.
+
+**Testes (`native_shader.cpp`):** um construtor (`BreakRunProgram`: BSSY B0 e B1, `BREAK`, os moves, `BRA` ao join externo,
+caminho normal com um `MOV` marcador) e dois casos.
+- T1 `Native cancellation accepts a run of guarded moves before the exit branch`: as quatro formas, uma de cada, com `@P0` e
+  com o irmão sem guard; os moves emitidos mantêm o guard; no CFG traduzido, as lanes do `BREAK` saem pelo desvio e pulam o
+  trabalho do caminho normal, as outras o fazem. **Lacuna local:** o T1 confere caminho (CFG), não valor dos registradores:
+  os moves são traduzidos pelos próprios `case`, que não mudaram, e o executor de valores não roda um programa com desvio.
+- T2 `Native cancellation refuses a run with another guard, another instruction or too many moves`: `!P0`, `P1`, sem guard,
+  `0x820`, comparação inteira (escreve predicado), `0x947` no meio, `0x202` de outra forma, 65 moves (64 aceitos), e a
+  sequência que chega ao fim do programa. Todas com a mensagem de hoje.
+- A sequência que termina no fim do programa rodou também sob ASan num driver avulso: recusa limpa; com a checagem de
+  tamanho tirada, `heap-buffer-overflow`.
+
+**Verificação:**
+- Mutações, `s15_mutants.py`, família `b2a-break-move-run`: 6 de 6, controle 0 de 2, por asserção (guard ignorado; qualquer
+  opcode; sem limite; volta a um move só; `0x802` fora da lista; `0x202` de qualquer forma).
+- `[native-shader]` caso a caso contra `5cb1b61`: 405 casos com o mesmo código de saída, inclusive os de cancelamento, mais os
+  2 novos. `run.sh` sem aviso no TU gerado. `msvc-check 5cb1b61`: 2 arquivos, 2 verificados, 0 achados.
+- **Programas já aceitos emitem o mesmo (S15.8 item 3):** um driver avulso traduziu cada programa do zip com o header de antes
+  (`5cb1b61`) e o de agora: os 497 aceitos antes emitem as mesmas palavras (hash por programa).
+- `drv.cpp` sobre o zip: os 4 da forma 2 passam do lowering **inteiros**; os 9 da forma 1 continuam em `exit path`; os outros
+  grupos não mudam. Total: 40 aceitos, 9 `exit path`, 6 `ISBERD`, 4 `cancellation mode` (o `BREAK` de token 2 de S15.9).
+  **Até onde chegam:** o fim do lowering. A tradução para IR deles não rodou na nuvem: são `.bin` recusados, sem estágio no
+  nome, e a sonda de texturas só traduz `.ash` de vértice e fragmento.
+
+**Pare se, conferido:** os 4 passaram só com o laço; nenhum programa aceito mudou de saída.
+
+**Não rodou:** comparação com os forks; jogo.
+
+```text
+Item: S15 B2a. Commits: `5cb1b61..16ba3cd` (1 commit). Relato: `native-shader-gaps.md` S15.10.
+Harnesses: [native-shader] caso a caso igual à base mais 2 novos; run.sh sem aviso; ASan no caso truncado.
+Mutações: b2a 6/6 (controle 0/2), por asserção.
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: a contagem de recusas por motivo no Ocarina e a imagem.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução).
+Lacunas locais decididas: construtor BreakRunProgram; T1 por caminho do CFG, não por valor.
 Parei por: fim da entrega.
 ```
 
