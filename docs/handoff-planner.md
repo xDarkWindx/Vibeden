@@ -12,7 +12,7 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
 - Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
   1. **Sombras do Ocarina: três frentes de shader, todas recusadas em toda partida** (`native-shader-gaps.md` S13.49):
      **B2b** (computes da barreira; rascunho com protótipo pedido ao codador, S15.15 → quando vier S15.16, conferir e
-     mandar ao revisor), **B3** (15 pipelines por `Phi`; levantamento do subagente em curso → pré-desenho ou porte) e
+     mandar ao revisor), **B3** (15 pipelines por `Phi`: são os programas que amostram a sombra; desenho curto em S15.17, com o revisor → fechar e pedir ao codador, **à frente do B2b**) e
      **B4** (`ISBERD` de geometria, 2 chaves). A política `buffer_table_depth_on_color` não resolve (S13.49).
   1b. **Parecer de S13.47 e dos deltas de Walk-B5/B6** (revisor; `docs/inbox/reviewer.md`) → decidir as deixas.
      O `SELF-CHECK` do `perf_report` falha em partida com transição (relato 27 de `ocarina-walk-design.md`): decidir

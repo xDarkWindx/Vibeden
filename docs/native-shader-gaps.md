@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto`, **de volta à fila** (S13.49: os computes da forma 1 são recusados em toda partida); investigação com protótipo pedida ao codador (S15.15); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto`, **de volta à fila** (S13.49: os computes da forma 1 são recusados em toda partida); investigação com protótipo pedida ao codador (S15.15); B3 `em desenho` (S15.17: braço de ponto flutuante no `Phi`; são os programas que amostram a sombra; com o revisor); B4 `aberto` | S15, S15.1, S15.7 a S15.17, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4014,3 +4014,82 @@ log por programa e contador no resultado do lowering (mitigação declarada, 4.1
 **Resposta:** seção nova S15.16, como rascunho de desenho (problema verificado, mecanismo, o que não muda, testes,
 perguntas em aberto), para uma rodada do revisor. **Pare** e reporte se o protótipo mostrar que o segundo modo muda a
 saída de algum programa já aceito.
+
+### S15.17 B3, handle por `Phi` com um braço de ponto flutuante: levantamento e desenho curto (planejador, 2026-11-12; rascunho para revisão; sobre `1cb859b`)
+
+Levantamento por subagente (sonda `native-texture-handle-probe` numa cópia fora do repositório, com duas mudanças: baixa
+os `.bin` de `BRX` com `LowerToMaxwell` e serve as palavras do `.txt` como o cbuf das tabelas de desvio). Grau: **relato
+de execução do subagente**; o planejador leu `buffer_texture.h`, `FindForUse`, e o `texture_pass.cpp` do Fritchii.
+
+**Problema (relato, com a leitura do código conferida).**
+- **A sonda como está não vê estes programas:** sobre os `.ash` do dump de 2026-11-10 dá 868 de 868 aceitos. Os
+  recusados são programas de fragmento **com desvio indireto** (`…_brx_stage4.bin` e `.txt`); com as tabelas de desvio
+  zeradas o CFG sai outro e a prova passa. Com as tabelas reais: 1.117 programas, **11 recusados com a mensagem do log**
+  (`Unresolved buffer-backed texture expression Phi after 0 references (1 recovered origins; …)`), todos de estágio 4.
+  O log de hoje tem 15 combinações; o dump é de dois dias antes (*não se casou chave a chave*).
+- **São os programas que amostram a sombra:** cada um tem 25 usos recusados, todos amostras, com
+  `BindlessImageSampleDrefImplicitLod` (comparação de profundidade) em todos; o handle é **o da tabela da forma A**
+  (`cb0+1312`, passo 96, campo 0). *Hipótese forte:* é o filtro da sombra; o S13d destravou a tabela, e estes são os
+  consumidores dela que continuam fora.
+- **A forma:** a raiz é uma cadeia de `Phi` (3 a 5 níveis) em que todos os braços são o mesmo valor `H` (o handle, que
+  `Track` resolve: "1 recovered origins"), menos um, `G`, que é um **temporário de ponto flutuante**
+  (`BitCastU32F32(FPFma32/FPAdd32 …)`) definido no corpo do laço da sombra: reuso de registrador pelo compilador do jogo.
+- **Onde cai** (`buffer_texture.h`, `Tracker::FindForUse`): `collect` aceita `G` como aresta inválida (um braço que
+  não é origem), e depois `ControlFlowReachability::ExcludesEdge(from, to)` **não consegue provar** que essa aresta não
+  chega ao uso: `FindForUse` devolve vazio e `MakeInst` lança. Não é estouro de limite do provador (21 a 35 variáveis).
+  **Por que a prova falha não foi determinado** (*hipótese:* a correlação passa pelo seletor do `BRX` e pelas variáveis
+  de goto). 9 programas têm 1 aresta inválida por uso; 2 têm até 16, com parte dos usos provável e parte não.
+- **Forks:** Fritchii `fritchii-v5.8.4`, Eglantine e Lichii têm o mesmo `texture_pass.cpp` neste ponto: sem prova, o
+  `Phi` vira **o primeiro braço definido** (preferindo o embaralhado), "aproximação" declarada por eles. Resolveriam
+  estes programas pegando `H`.
+
+**Mecanismo.** Em `FindForUse`, cada aresta inválida passa a guardar **o valor do braço** (já sem os `BitCast`, como
+`collect` o vê). Na verificação final, uma aresta cuja prova de exclusão falha é **aceita mesmo assim se o valor do braço
+é do tipo `F32`** (resultado de uma instrução de ponto flutuante). Qualquer outro braço não excluído continua
+recusando, como hoje.
+- **Por que é defensável:** um handle é uma palavra inteira lida de uma tabela; um resultado de aritmética de ponto
+  flutuante não pode ser um handle válido. Se esse braço chegasse ao uso, o console amostraria com lixo; o programa do
+  jogo não faz isso, o braço só existe porque o registrador foi reusado. É mais estreito que a regra dos forks (que
+  pegam um braço sem olhar o tipo).
+- **Por que ainda é mitigação (4.1):** não há prova de que o braço não executa. *Evidência:* os 11 programas e as 15
+  recusas por sessão (S13.46, S13.49). *Relaxado:* a exigência de prova, só para braço `F32`. *Padrão:* aceitar, porque
+  é o que faz os programas da sombra rodarem; o exato (consertar a prova de alcance para o CFG com `BRX`) não existe e
+  a causa da falha é desconhecida. *Como voltar:* reverter o commit; não há forma exata selecionável. *Rastro:*
+  contador novo na linha `[BufferTexture] handles resolved` (`float arms accepted without an exclusion proof N`) e no
+  texto de recusa, ao lado dos outros. *O que derrubaria:* sombra errada ou amostra de lixo num passe que use estes
+  programas; um programa em que o braço `F32` seja alcançável de fato.
+- `NATIVE_TRANSLATOR_SALT` **sobe**: o caminho comum de `FindForUse` muda, e um programa hoje aceito com outra forma
+  não muda de saída, mas a contagem que vai na mensagem muda; e programa recusado não fica em cache (não é necessário
+  por isso, sobe por prudência barata). *O revisor pode pedir para não subir.*
+
+**O que não muda.** Braço não excluído que seja inteiro (outra tabela, palavra de cbuf, carga de storage, constante,
+`Undefined`): recusa. Origens em blocos donos diferentes, tabelas diferentes, ciclos: recusa (`collect` como está).
+`Find` e `FindRaw` (o caminho sem uso): como estão. A prova continua sendo tentada primeiro; a aceitação por tipo só
+entra quando ela falha.
+
+**Ferramenta (commit próprio, antes).** `tools/native-texture-handle-probe` passa a ler também os
+`…_brx_stage<N>.bin` com o `.txt` das tabelas, para que estes programas apareçam na sonda. O layout das tabelas no cbuf
+(o subagente as concatenou a partir do deslocamento 0 do banco 1, **inferido**) tem de ser conferido contra o que o
+emulador faz em execução (`shader_environment.cpp`, o bloco dos desvios indiretos) antes de valer; a entrega diz como
+conferiu. Sem isso o T3 não existe.
+
+**Testes (5.3).**
+- **T1** (`native_shader.cpp`, junto de `Texture Phi specialization` e dos casos de `FindForUse`): um CFG pequeno em
+  que o uso recebe `Phi(H, G)` com `G` resultado de `FPAdd32` atrás de `BitCastU32F32`, numa forma em que a prova de
+  exclusão **falha** (o caso tem de conferir que falha, senão não testa a regra nova): resolve para a tabela de `H`,
+  e o contador novo conta 1.
+- **T2, recusas mantidas** (mesmo CFG, trocando `G`): `LoadStorage32` de outro lugar; palavra de cbuf; constante;
+  `BitCastU32F32(BitCastF32U32(LoadStorage32))` (inteiro por trás de dois casts); `Undefined`; segundo braço `H'` de
+  outra tabela. Todos continuam recusados com a mensagem de hoje.
+- **Mutações:** aceitar qualquer braço não excluído; aceitar pelo tipo **antes** de despir os casts; não contar.
+- **T3, dump:** a sonda nova sobre o dump de 2026-11-10: os 11 passam do `TexturePass`; nenhum outro programa muda de
+  resultado (1.104 aceitos continuam aceitos; as 2 recusas de lowering continuam).
+- `ir_suite.sh` nos casos da área, caso a caso contra a base; `msvc-check`. Windows: Ocarina, cabana: **sombras**;
+  a linha de recusas de pipeline por sessão sem a classe do `Phi`; o contador novo; FE e Bananza abrindo (o caminho é
+  comum; neles o contador deve ficar em zero).
+
+**Aproveitar a obra (4):** nada de `perf-ledger.md` 6 e 7 cai neste ponto do rastreador.
+
+**Classe:** contrato (muda o que o rastreador de handles aceita, num caminho que o FE usa). **Pare se:** o caso mínimo
+de T1 não conseguir reproduzir a falha da prova sem `BRX`; a conferência do layout das tabelas mostrar que os 11 não
+são recusados com as tabelas certas.
