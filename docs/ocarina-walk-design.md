@@ -1267,6 +1267,8 @@ conferência; numa partida com transição (carga, troca de cena) passa, que é 
 números por quadro da ferramenta** (FPS, draws por quadro, tempos por quadro) desde que ela existe, não só depois da janela
 de 4 s. **Correção sugerida (não aplicada):** ancorar o CSV pela primeira linha de janela (horário da linha `#1` menos a
 duração dela), ou fazer o `ligado`/a linha `#1` publicar o horário do primeiro present. Fica com o planejador.
+**Decidido e aplicado pelo planejador (2026-11-12):** a primeira opção, com a mediana de todas as janelas fechadas e
+a conferência trocada por duas exatas (`perf-ledger.md` 3, item 6).
 
 **Não rodou:** jogo; a UI (o `.ui` e `configure_debug.cpp` não mudaram neste delta); `frame_stats_session.cpp` não mudou.
 

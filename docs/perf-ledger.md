@@ -577,6 +577,33 @@ Para separar "o emulador é o limite" de "esta cena é pesada": o usuário vai r
   (2026-11-10): o uso da GPU fica em ~70%, em todos os builds que ele olhou.** Não está saturada, mas não está ociosa: um
   ganho grande na CPU pode esbarrar nela. Grau: observação do usuário, sem número por cena; falta medir por jogo (P6).
 
+**6. O CSV estava desalinhado do log (achado do codador no relato 27 de `ocarina-walk-design.md`; corrigido pelo
+planejador em 2026-11-12).** O `perf_report` punha o `t_ms = 0` do CSV no horário da linha `[FrameStats] ligado` (o
+`Begin` da sessão), mas o zero do CSV é o **primeiro present**. Entre os dois ficam o menu e as telas de carga (de 0 a 8 s
+nas partidas guardadas), então a ferramenta contava os quadros de outro trecho. Hoje a âncora é o horário de cada linha de
+janela fechada menos a soma das durações (mediana das janelas), e a conferência foi trocada. Antes ela comparava a média de
+FPS das janelas com a do trecho e só acusava trecho que não fosse estável. Agora são duas conferências exatas: (a) janela
+por janela, em tempo do CSV, a contagem de intervalos e o maior intervalo batem com a linha (o CSV é desta partida);
+(b) cada linha cai a até 0,25 s de âncora + durações (a âncora está certa). Mutações, nas 13 partidas guardadas com janela:
+âncora deslocada ±0,3 s ou +2 s derrubam 13 de 13; âncora no `Begin` derruba 12 de 13 (na que sobra os dois horários
+ficam a menos de 0,25 s); o CSV de outra partida é acusado; sem mutação, 0 falhas (eram 3). **Efeito nos números já
+publicados (grau: medido, ferramenta antiga contra nova, mesmas partidas):**
+
+| Partida | Antes | Agora |
+| --- | --- | --- |
+| FE `091337` (âncora `c95aa82`) | 20,15 FPS, 3.765 draws/quadro | 20,49 FPS, 3.703 |
+| FE `091218` (`8dc7044`) | 19,32 FPS, 3.773 | 19,60 FPS, 3.719 |
+| FE `053719` (`f2c2daf`) | 19,64 FPS, `SELF-CHECK` falhava | 21,12 FPS |
+| FE `215807` (`2258780`, `nativetime`) | 18,97 FPS, 162 quadros | 19,89 FPS, 238 quadros |
+| Ocarina `063707` (`d89f3c5`) | 29,71 FPS, 483 quadros | 30,24 FPS, 604 quadros |
+| Ocarina `064330` (`d89f3c5`) | 26,17 FPS, `SELF-CHECK` falhava | 28,17 FPS |
+
+Comparações entre dois braços com a mesma demora até o primeiro present continuam valendo. A âncora contra o `dev` de
+2026-11-10, por exemplo, sai −4,3% em FPS em vez de −4,0%, dentro do ruído de ±0,5% por braço. **Número absoluto citado
+antes de 2026-11-12 e tirado de partida com menu ou carga longa:** refaça a conta com `perf_report.py` antes de usá-lo
+como âncora ou como meta. A tabela da seção 2 não foi reescrita: os números dela ficam como registro do método antigo, e a
+próxima rodada do saldo já usa o novo.
+
 ## 4. O que falta medir para localizar gargalos
 
 Em ordem de valor por custo. Diagnóstico continua desligado por padrão (`AGENTS.md` 4).

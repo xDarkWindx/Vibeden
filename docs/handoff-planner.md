@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 destravados para desenho; Dump-B1 encerrado) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (`perf_report` realinhado ao primeiro present, `perf-ledger.md` 3 item 6; caixas do codador e do revisor vazias; desenhos de shader em curso a pedido do usuário) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -17,9 +17,6 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      fechado no delta, `docs/dumps/README.md` Dump.3); o codador confirma a extração nova da sonda de handles (Dump-D1)
      na próxima vez que a usar.
      **B4** (`ISBERD`) continua aberto, sem desenho; é o próximo de shader se as sombras não vierem inteiras.
-  1b. **`SELF-CHECK` do `perf_report`** falha em partida com transição (relato 27 de `ocarina-walk-design.md`; o
-     revisor confirmou que é fora do delta): decidir entre as duas correções que o codador propôs; mecânica, do
-     planejador. S13.47 e os deltas de Walk-B5/B6 estão aprovados (pareceres de 2026-11-12, `6c9e06c`).
   3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
@@ -93,7 +90,7 @@ item sai daqui no mesmo commit.
   mesmo trabalho por quadro ou menos); **C-00** perfil `play` contra `base` (o custo das
   estatísticas, R1) e **C-0** `Force maximum clocks` desligado contra ligado (`perf-ledger.md` 2, "Parado na saída da
   cabana"). O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: `docs/inbox/coder.md` (S13d, `native-shader-gaps.md` S13.43; depois o delta de Walk-B4 e Walk-B5, `ocarina-walk-design.md` 20) · espera: entregas no modelo 4.2.
+- Para o codador: nada agora (`docs/inbox/coder.md`).
 - Para o revisor: nada agora (`docs/inbox/reviewer.md`). Já voltaram: P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 bloqueado por Walk-B4 e Walk-B5 (seção 18); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 

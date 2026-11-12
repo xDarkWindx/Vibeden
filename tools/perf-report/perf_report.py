@@ -12,6 +12,7 @@ Usage: perf_report.py LOG[.gz] [LOG ...] [--threshold 40000] [--from S --to S]
 The CSV is LOG + '.frametimes1.csv' (strip '.gz' first). Exit code 1 when a self-check fails.
 """
 import argparse
+import bisect
 import gzip
 import re
 import statistics
@@ -31,7 +32,6 @@ PERCENT = [
     ('lock wait span', r'lock wait ([\d.]+)%'),
     ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%'),
 ]
-FRAME_STATS = re.compile(r'\[\s*([\d.]+)\].*\[FrameStats\] #\d+ [\d.]+ s: \d+ intervalos, ([\d.]+) FPS')
 
 
 def read_lines(path):
@@ -98,6 +98,41 @@ def summary(path):
     return '\n'.join(out)
 
 
+# Closed windows only: the partial one is printed by End, not by a present, so its time is not the window's end.
+WINDOW_LINE = re.compile(r'^\[ *([\d.]+)\].*\[FrameStats\] #\d+ ([\d.]+) s: (\d+) intervalos.*, max ([\d.]+) ms')
+
+
+def csv_origin(lines):
+    """The log time of the CSV's t_ms = 0, which is the session's first present, not its Begin (the menu and the
+    loading screens sit between the two: 7.9 s in the Ocarina run 063707, ocarina-walk-design.md 27). Windows are
+    contiguous from that present and each closed [FrameStats] #N line is written by the present that closes it, so the line's
+    time minus the durations so far is the first present; the median over the session's windows absorbs log jitter.
+    Only the first session of the log is read, as before. Falls back to the Begin line, said so, when no window closed."""
+    start = next((k for k, line in enumerate(lines) if '[FrameStats] ligado' in line), None)
+    if start is None:
+        return None, None, []
+    stop = next((k for k in range(start + 1, len(lines)) if '[FrameStats] ligado' in lines[k]), len(lines))
+    origins, windows, total = [], [], 0.0
+    for line in lines[start + 1:stop]:
+        if m := WINDOW_LINE.match(line):
+            total += float(m[2])
+            origins.append(float(m[1]) - total)
+            windows.append((total - float(m[2]), total, int(m[3]), float(m[4]), float(m[1])))
+    if not origins:
+        begin = float(re.match(r'\[\s*([\d.]+)\]', lines[start])[1])
+        return begin, [], ('   CSV anchored at the session Begin (no closed window in the log): per-frame figures may be '
+                       'shifted by the time to the first present')
+    origins.sort()
+    origin = origins[len(origins) // 2]
+    spread = origins[-1] - origins[0]
+    note = f'   CSV t=0 (first present) at {origin:.3f} s of the log'
+    if spread > 0.05:
+        note += f'; the windows disagree by {spread:.3f} s (median used)'
+    # Each closed window: its limits on the CSV's time base (exact: sums of its intervals), its interval count, its
+    # longest interval and the log time of its line.
+    return origin, windows, note
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -115,22 +150,24 @@ def analyse(path, args):
         return f'{path}: only {len(window)} reports in the window', False
     begin, end = window[0][0] - 4.0, window[-1][0]
 
-    session = next((line for line in lines if '[FrameStats] ligado' in line), None)
+    offset, closed, anchor_note = csv_origin(lines)
     csv_path = (path[:-3] if path.endswith('.gz') else path) + '.frametimes1.csv'
-    stamps = []
-    if session:
-        offset = float(re.match(r'\[\s*([\d.]+)\]', session)[1])
+    stamps, intervals = [], []
+    if offset is not None:
         try:
             with open(csv_path, encoding='utf-8-sig') as handle:
                 for row in handle:
                     cells = row.strip().split(',')
                     if len(cells) == 2 and cells[1] and cells[0][0].isdigit():
                         stamps.append(float(cells[0]) / 1000.0 + offset)
+                        intervals.append(float(cells[1]))
         except OSError:
             pass
     frames = [stamp for stamp in stamps if begin <= stamp <= end]
     ok = True
     out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log, {len(window)} reports']
+    if anchor_note:
+        out.append(anchor_note)
     out += settings_lines(lines)
     per_draw = [busy * 1e4 / draws for _, draws, busy, _, _ in window]
     draws_s = statistics.mean(r[1] for r in window)
@@ -142,12 +179,39 @@ def analyse(path, args):
         out.append(f'   frames {len(gaps)}: {fps:.2f} FPS, mean {frame_ms:.1f} ms, median {1000 * gaps[len(gaps) // 2]:.1f} ms, '
                    f'p95 {1000 * gaps[int(len(gaps) * 0.95)]:.1f} ms')
         out.append(f'   draws per frame {draws_s / fps:.0f} (compare runs only when this matches)')
-        matches = [m for m in map(FRAME_STATS.match, lines) if m]
-        logged = [float(m[2]) for m in matches if begin + 5 <= float(m[1]) <= end]
-        if logged and abs(statistics.mean(logged) - fps) > 0.03 * fps:
-            ok = False
-            out.append(f'   SELF-CHECK FAILED: the CSV gives {fps:.2f} FPS, the [FrameStats] lines {statistics.mean(logged):.2f} '
-                       '(the window is not stationary, or the CSV and the log are not from the same run)')
+        # Self-check: the CSV rows of each closed FrameStats window inside the analysed span must be the intervals the
+        # log counted for it. It proves the CSV belongs to the log and is anchored right; whether the span is steady is
+        # the NOT STATIONARY check below, not this one.
+        checked = [w for w in closed if begin <= w[0] + offset and w[1] + offset <= end]
+        if checked:
+            # 1. The CSV is this run's: on its own time base each window has as many rows as the line counts and the
+            #    same longest interval (printed to 0.1 ms).
+            #    The durations are printed to 1 ms and their sum drifts, so each limit is snapped to the CSV row nearest
+            #    to it: a window closes on a present, which is a row.
+            rel = [t - offset for t in stamps]
+
+            def snap(t):
+                k = bisect.bisect_left(rel, t)
+                return min(rel[max(k - 1, 0):k + 1], key=lambda r: abs(r - t), default=t)
+            wrong = 0
+            for lo, hi, n, longest, _ in checked:
+                lo, hi = (snap(lo) if lo > 0 else -1.0), snap(hi)
+                inside = [ms for t, ms in zip(rel, intervals) if lo < t <= hi]
+                if len(inside) != n or abs(max(inside, default=-1.0) - longest) > 0.06:
+                    wrong += 1
+            if wrong:
+                ok = False
+                out.append(f'   SELF-CHECK FAILED: {wrong} of {len(checked)} FrameStats windows in the span do not match the '
+                           'CSV (interval count or longest interval): the CSV is not from this run')
+            # 2. The anchor: each line is printed right after the present that closes its window, so it sits at the
+            #    anchor plus the durations so far. Log jitter is tens of ms; 0.25 s still catches the Begin anchor
+            #    (seconds off when there is a menu or a load before the first present).
+            off = max(abs(line_t - (offset + hi)) for _, hi, _, _, line_t in checked)
+            if off > 0.25:
+                ok = False
+                out.append(f'   SELF-CHECK FAILED: a FrameStats line is {off:.2f} s from where the anchor puts its window end')
+        else:
+            out.append('   self-check not run: no closed FrameStats window inside the span')
     else:
         fps = frame_ms = None
         out.append('   no frame CSV for this window: per-frame figures are missing')
