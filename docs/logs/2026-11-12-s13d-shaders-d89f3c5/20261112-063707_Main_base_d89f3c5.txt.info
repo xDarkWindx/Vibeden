@@ -1,0 +1,39 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    d89f3c549141f41edfa9fae201eb9a82e2cbad7b
+# Branch:    dev
+# Subject:   docs: route the five coder deliveries to the reviewer and list their Windows round
+# Built:     2026-11-12 06:30:28
+# Deployed:  2026-11-12 06:30:31 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [   7.544017] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process)
+# [   7.544032] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   7.544043] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-12-06-36_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261112-063707_Main_base_d89f3c5.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-063707_Main_base_d89f3c5.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 91 native draws that failed, 87 native shaders rejected, 1 userspace panics, 346 unmapped device reads
+#    FPS by window (4 s; time in the log): 19s:46 24s:54 28s:51 32s:56 36s:59 40s:60 44s:36 48s:6 52s:25 56s:42 60s:27 64s:24 68s:19 72s:22 76s:26 80s:39 84s:31 88s:29 92s:30 96s:32 100s:31 104s:28 108s:30 112s:30 114s:34
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-063707_Main_base_d89f3c5.txt
+#    window 90..110 s of the log, 5 reports
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 483: 29.71 FPS, mean 33.7 ms, median 31.2 ms, p95 48.1 ms
+#    draws per frame 1333 (compare runs only when this matches)
+#    back thread: busy 76.2%, 39594 draws/s, 19.95 us per draw (per report: 24.67 14.81 16.53 23.34 20.42; sd 21.3%)
+#    back thread per frame: busy 25.7 ms, not busy 8.0 ms
+#    other busy (methods outside draws, not attributed): 24.5%
+#    front waiting on the back (split drains): 61.1% of a second, 20.6 ms per frame
+#    front waiting for guest submissions: 0.5% of a second, 0.2 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 23.4% of a second, 7.9 ms per frame
+#    other threads in Wait(tick): 20.1% of a second, 6.8 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.3%
+#    lock wait span: 0.4%
+#    Vulkan worker busy: 17.5%
+#

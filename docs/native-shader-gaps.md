@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; Windows feito (S13.46): a forma A traduz (54 recusas viram 15, todas do `Phi`), sem `limit 1024`; **a sombra não aparece**: a tabela aponta uma textura de cor (`R16_FLOAT`) num descritor de comparação e a regra do S13b liga nulo; experimento por política pedido ao codador (S13.47) | S13.46, S13.47, S13.45, S13.44, S13.43 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto` e fora da fila por ora (S15.11); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
@@ -3078,6 +3078,82 @@ contagem 11/11 novas, 0/33. `msvc-check` 9/9, 0 achados; sonda 868/868 com o lim
 **Não rodou:** testes, mutações e sonda já relatados; novo build, MSVC, link, jogo ou A/B. Os três .cpp indicados em
 S13.44 continuam sem compilação nesta revisão. **Fora do diff:** consumidores da tabela e do cache lidos para D5/D7;
 nenhum outro achado. A rodada de S13.43 permanece devida, com sombras, nulos, segunda partida e custo FE/Ocarina.
+
+### S13.46 Rodada no Windows do S13d e dos shaders de S15: os programas traduzem, a sombra não aparece (planejador, 2026-11-12; build `d89f3c5`)
+
+Rodada do usuário ("não mudou nada perceptível no jogo"): zips `vibeden-logs-20261112-064032` (Ocarina, duas partidas;
+a segunda com `dump_guest_shaders`) e `vibeden-logs-20261112-064913` (Bananza, Kirby Air Riders, FE), mais um zip de
+dump. Partida de referência em `docs/logs/2026-11-12-s13d-shaders-d89f3c5/` (Ocarina `063707`, sem dump). Grau: medido,
+uma partida por jogo; contagens lidas nos logs.
+
+**O que a rodada confirma (medido):**
+- **A forma A traduz.** As recusas de pipeline gráfico por sessão caíram de 54 em 48 combinações (7.10.33) para **15**
+  (todas `Unresolved buffer-backed texture expression Phi`, o B3), mais 3 (uma combinação) na partida com dump: tabela de
+  180.225 elementos, acima do teto de 16.384. Nenhuma linha `limit 1024`: o dispositivo aceita a tabela de 1.025
+  (S13d-D6 resolvida). Linha `[BufferTexture]` com a regra nova presente.
+- **Nenhum elemento nulo decodificado:** os três contadores `null table elements decoded (S13d)` ficam em 0/s e não há
+  linha `Buffer-backed texture table … element N is …`.
+- **B1 no ar:** 10 linhas `lowers 2 swizzled adds with move lanes (0xeb)`; nenhuma recusa "native swizzled add mode",
+  "native shared increment mode" nem "native register shadowing mode" (lote A e B1 validados no log).
+- **Janela do FrameStats:** `janela 4 s` na linha `ligado` das cinco partidas.
+- FE, Bananza e Kirby abrem; FE e Kirby sem recusa de pipeline. Bananza: 22 recusas "native unclosed reconvergence
+  scope" (não há partida anterior do Bananza guardada para dizer se é de antes; **não conferido**).
+
+**Por que a sombra não aparece (verificado no log e no código; a causa da imagem é hipótese).** Os programas da forma A
+agora rodam, e a view que eles recebem é **nula**. O aviso de `pipeline_helper.h`, `make_sampled`, sai 16 vezes (o teto
+dele) nas duas partidas, sempre o mesmo caso:
+
+`Buffer-backed texture entry 0 (CB0+0x520, field 0x0) has format 40, expected type 2 with depth, … 256x256 layers 1;
+sampling a null view (aspect is not depth)`
+
+- `CB0+0x520` é o `cb0+1312` da forma A (S13.44). O descritor é de comparação de profundidade; o elemento 0 da tabela
+  aponta uma textura **de cor**, `R16_FLOAT` (formato 40 de `surface.h`), 256×256 (índices de TIC 7981, 8105, 10888).
+- `SelectBufferTextureView` (`texture_cache/buffer_texture_view.h`) devolve `NullNotDepth` para descritor de
+  profundidade com view de aspecto de cor: regra do S13b (S13.7: a VUID 06479 do Vulkan pede o recurso de comparação de
+  profundidade no formato). **A regra faz o que foi desenhada para fazer; o jogo é que compara contra uma textura de cor.**
+- **O Fritchii liga a view como está** (`fritchii-v5.8.4`, `pipeline_helper.h`, `PushImageDescriptors`:
+  `image_view.Handle(desc.type)` e `sampler.HandleFor(image_view, desc.is_depth)`, sem olhar o aspecto), e é ele que
+  mostra as sombras na placa do usuário. Pela especificação o resultado é indefinido; na NVIDIA, pelo que o fork mostra,
+  a comparação sai contra o canal R.
+- **O que não se sabe:** (1) se todos os usos caem nesse caso: o aviso tem teto de 16 e todos foram o elemento 0; não há
+  contador por motivo; (2) se essa textura de 256×256 é mesmo o mapa de sombra (o alvo `D32_FLOAT` de 1.343 a 1.920 de
+  7.10 é outro) ou um padrão para luzes sem sombra; (3) se ligar a view basta para a sombra aparecer, ou se ainda
+  faltam os 15 programas do `Phi`, os 6 de `ISBERD` (18.432 recusas na partida) e os computes da barreira (5.120).
+
+**Outros números da partida (Ocarina `063707`, sem dump):** janela 90 a 110 s: 29,7 FPS, 1.333 draws por quadro; 91 draws
+falhados, 48 linhas de recusa de `ISBERD`. A partida com dump (17,4 FPS, 2.684 draws) não serve de medida. O
+`perf_report` acusa `SELF-CHECK FAILED` no Bananza e no FE (CSV contra as linhas `[FrameStats]`): a conferir se é a
+janela de 4 s contra os relatórios de 5 s da thread de trás; vai ao codador junto do delta do FrameStats.
+
+**Decisão: experimento por política, porte do comportamento do fork, e o diagnóstico que faltou** (pedido em S13.47).
+
+### S13.47 Pedido: view de cor num descritor de comparação da tabela em buffer, como política, e contagem por motivo (planejador, 2026-11-12; caminho curto de compatibilidade; sobre `8128e17`)
+
+- **Origem:** Fritchii `fritchii-v5.8.4`, `src/video_core/renderer_vulkan/pipeline_helper.h`, `PushImageDescriptors`
+  (liga a view do registro seja qual for o aspecto). Porte próprio, pequeno; o padrão de hoje **não muda** neste pedido.
+- **O que o jogo mostra hoje:** S13.46 (sem sombras; 16 de 16 avisos são `aspect is not depth` no elemento 0 da forma A).
+- **Mecanismo, dois commits:**
+  1. **Diagnóstico.** Em `make_sampled`: contar por motivo as escolhas diferentes de `Use` e de `NullEmpty`
+     (`NullInteger`, `NullNoHandle`, `NullNotDepth`, `NullNoDepthCompare`) na linha `Back thread tables and ranges`, sob
+     `BackStats::Enabled()`; e trocar o teto "os 16 primeiros avisos" por **um aviso por combinação distinta** de
+     (escolha, formato, tipo do descritor, profundidade), até 32 combinações, depois uma linha dizendo que o teto foi
+     atingido. Sem isso a rodada não diz se o caso é um ou vários.
+  2. **Política L4** `buffer_table_depth_on_color` (`core/policy_registry.h`), modos `null` (padrão, `compat`: o de
+     hoje) e `bind` (`experimental`): com `bind`, um descritor de profundidade cuja view tem aspecto **de cor**, formato
+     não inteiro e handle do tipo é ligado como está (a entrada de `SelectBufferTextureView` ganha o modo; stencil
+     puro e formato inteiro continuam nulos nos dois modos). A linha `[Policy] effective` mostra o valor; o contador do
+     commit 1 ganha `bound color under depth compare` para o modo `bind`. `docs/env-switches.md` no mesmo commit.
+- **Mitigação declarada (4.1), só no modo `bind`:** amostrar com comparação um formato sem o recurso de comparação de
+  profundidade é indefinido pelo Vulkan (VUID 06479); o exato seria comparar no shader contra o canal lido. Fica como
+  experimento até a rodada; o destino (virar padrão por propriedade do dispositivo, ou o mecanismo exato) decide-se com
+  a imagem. Nada muda para quem não liga a política.
+- **Testes:** os casos de `SelectBufferTextureView` ampliados com o modo (cor × profundidade × `null`/`bind`; stencil
+  e inteiro iguais nos dois); mutações: `bind` aceitando stencil; `bind` aceitando inteiro; `null` aceitando cor.
+  `policy-harness` com a política nova. Combinações distintas do aviso: função pura com caso (33 combinações).
+- **Não fazer:** mudar o padrão; mexer no caminho clássico (fora da tabela em buffer); comparar no shader.
+- **Pare se:** o modo `bind` pedir mudança no sampler (`HandleFor`) ou no tipo da imagem no SPIR-V.
+- **Windows:** Ocarina, cabana, com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras; a linha dos
+  contadores por motivo; a validação do Vulkan, se ligada, vai reclamar da VUID no modo `bind` (esperado).
 
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
