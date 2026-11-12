@@ -7,7 +7,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; diff em 15, falta rodada Windows de 9.1 | usuário | 9.1, 13, 15 |
-| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15; delta pedido na seção 16 | codador | 9.2, 13.2, 15, 16 |
+| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15; delta entregue (`bf880af`, relato 17), espera o parecer do delta | revisor | 9.2, 13.2, 15, 16, 17 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
 | D2 | diagnóstico que decide P-3 | `entregue` (`4900a70`, relato 14); espera a revisão do diff e a rodada de 9.1 | revisor | 12, 14 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
@@ -689,8 +689,9 @@ Implementado pelo desenho fechado 9.1 a 9.3, um commit por item, nesta ordem: P-
   dois contadores por escrita aplicada, e um contador por método repetido; o custo é medido na rodada (o FE mede).
 - **Testes.** `src/tests/video_core/register_write_stats.cpp` (também no `tests.exe`), por `tools/register-write-harness`
   (novo): 3 casos / 32 asserções, `-O2` e ASan+UBSan, sementes 11 e 12. Mutações: **8 de 8 derrubadas por asserção**.
-  Fora, por ser equivalente: trocar `method >= Methods` por `>` faz o índice `Methods` cair no membro seguinte,
-  `outside`, que fica com a mesma contagem; nenhuma asserção separa os dois (comportamento indefinido que coincide).
+  Fora, **não derrubada pelo teste atual** (corrigido pela deixa Walk-D7, seção 16; antes dito "equivalente", o que
+  estava errado): trocar `method >= Methods` por `>` faz o índice `Methods` sair do `std::array`, comportamento
+  indefinido que aqui cai no membro seguinte, `outside`, com a mesma contagem; nenhuma asserção separa os dois. Ver 17.
 - A contagem em `ProcessDirtyRegisters` e a origem não têm harness: leitura na revisão e a rodada.
 
 ### 13.4 O que rodou e o que não
@@ -839,3 +840,39 @@ diagnósticos no FE e rollback da política. **Fora do diff:** nada além das de
   "não derrubada pelo teste atual" (acesso fora do `std::array` é indefinido, `AGENTS.md` 5.2); o codador acrescenta
   o caso que a derruba ou diz por que não dá.
 - **P-1 e D3:** `aprovado`; falta a rodada do Windows (`handoff-planner.md` 3).
+
+## 17. Relato: delta de Walk-B3, com Walk-D6 e Walk-D7 (codador, 2026-11-12; `c8a4447..a7fb228`)
+
+Pedido: seção 16. Três commits, um efeito cada.
+
+- **Walk-B3, `bf880af`.** Em `texture_cache/alias_cover.h`, `RecreatedSizes` continua guardando no máximo 64 tamanhos
+  por endereço. O menor e o maior lado passam a ser mantidos sobre **todas** as criações, fora da lista. Um tamanho
+  distinto que acha a lista cheia liga um sinalizador por endereço (`saturated`); um tamanho já guardado não liga. O
+  sinalizador sai em `Top::saturated` e no campo novo `BackStats::shared.join_top_saturated`. O trecho do relatório
+  sobre os tamanhos vem de uma função pura nova, `AliasCover::DescribeSizes` (`back_thread_stats.cpp` a chama). Depois
+  da saturação ela diz "at least N distinct sizes" e "at least M not square", e acrescenta que a lista parou de guardar.
+  Os lados não ganham ressalva, porque agora cobrem tudo. **Lacuna local:** o texto numa função pura do cabeçalho, para
+  que a mutação "publicar o parcial como completo" caia por asserção, e não só na leitura do log.
+- **Testes** (`clear-cover-harness`, 65 casos ao todo, 12 do D1; `-O2` e ASan+UBSan, ordem declarada e sementes 11 e
+  12). Três casos novos e o caso antigo ampliado. O caso da sonda do revisor dá maior lado 2000, saturado e "at least 64
+  distinct sizes". Uma lista cheia que recebe um tamanho que já tem não satura. Outro endereço que passa a ser o mais
+  recriado chega sem o sinalizador, e o intervalo novo zera tudo. O texto é conferido nos dois estados. Mutações de D1:
+  **34 de 34 derrubadas por asserção**, seis novas: parcial publicado como completo; saturação nunca ligada; saturação
+  não publicada; lados sem a conta fora da lista; lados só dos tamanhos guardados; sinalizador que sobrevive ao
+  reinício do intervalo. As cinco antigas da tabela foram reescritas para o código novo.
+- **Walk-D6, `2531bc7`.** O aviso de ABIs mistas em `GPU::Impl::InitChannel` diz o modo efetivo. Com
+  `native_gpu_time=legacy-ticks`: "every report of the GPU stays in GPU ticks". Com `nanoseconds`: o texto de antes,
+  dizendo nanossegundos. Só texto.
+- **Walk-D7, `a7fb228`.** O relato 13.3 foi corrigido: a mutação `method >= Methods` → `>` é "não derrubada pelo teste
+  atual", não "equivalente". **Por que nenhum caso a derruba por asserção (medido nesta sessão):** com a mutação, o
+  índice `Methods` escreve fora do `std::array`, dentro do mesmo objeto (no membro `outside`), e a contagem observável
+  coincide. O teste existente que chama `NoteRepeat(Methods)` passa no `-O2` e passa no ASan+UBSan, porque o ASan não
+  olha dentro de um objeto. Com `-D_GLIBCXX_ASSERTIONS`, a verificação de limites do `std::array` aborta o processo.
+  Isso não é derrubada por asserção (o executor recusa sinal), mas faz o harness falhar. O build com sanitizers do
+  `tools/register-write-harness/run.sh` passou a ter `-D_GLIBCXX_ASSERTIONS`. Conferido: com a mutação aplicada à mão,
+  o `run.sh` sai com 1 (aborto); sem ela, passa (3 casos / 32 asserções em todas as rodadas). O `mutants.py` diz isso no
+  comentário da mutação que fica de fora.
+- **`msvc-check`** sobre `6b72b28`: 6 arquivos, 6 verificados, **0 achados**.
+- **Não rodou:** link, MSVC e jogo. A linha `New images from a join` com a saturação aparece na próxima rodada com
+  estatísticas. O texto do D6 só aparece numa sessão com as duas ABIs, que nenhum jogo de referência tem.
+

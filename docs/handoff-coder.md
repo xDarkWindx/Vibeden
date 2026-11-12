@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 14 (último código: `4900a70`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 17 (último código: `a7fb228`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: experimento descartável O0.18.1 (relato `ocarina-plan.md` O0.18.2): braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018` (o `origin/tempo`, com o braço A/B `ccbfeed`, intocado). À espera da rodada do usuário. Não é entrega.
-- Próximo passo: nenhum item em curso. P-1, D1 e D3 (`356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13) e D2 (`4900a70`, relato 14) entregues; esperam a revisão do diff e a rodada de 9.1. Correção de 7.11-B4 entregue (`58d4021`, relato `gpu-contract-inventory.md` 7.11.16); espera o parecer do delta e a medida de custo no Windows. 7.11 passo 1 (`2d503e0..82db15b`, relato 7.11.13) já rodou no Windows (7.11.15). 7.10 passo 2 entregue (`3a7a07f..74fa5b0`, relato `gpu-contract-inventory.md` 7.10.20) com o adendo de 7.10.19 (`ce36789`); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
+- Próximo passo: S13d (`native-shader-gaps.md` S13.43), segundo pedido da caixa. Delta de Walk-B3 entregue (`bf880af..a7fb228`, relato `ocarina-walk-design.md` 17). P-1, D1 e D3 (`356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13) e D2 (`4900a70`, relato 14) entregues; esperam a revisão do diff e a rodada de 9.1. Correção de 7.11-B4 entregue (`58d4021`, relato `gpu-contract-inventory.md` 7.11.16); espera o parecer do delta e a medida de custo no Windows. 7.11 passo 1 (`2d503e0..82db15b`, relato 7.11.13) já rodou no Windows (7.11.15). 7.10 passo 2 entregue (`3a7a07f..74fa5b0`, relato `gpu-contract-inventory.md` 7.10.20) com o adendo de 7.10.19 (`ce36789`); espera o parecer do diff e a rodada do Windows. Delta do S13c e complemento entregues (`4c4180d..1958bed` e `14991c4..bb16eaa`, relatos `native-shader-gaps.md` S13.34 e S13.36); espera o parecer do S13c-B5 e a rodada do Windows.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
 
@@ -37,6 +37,7 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 14 
 
 ## 4. Passagens em aberto
 
+- Para o revisor: delta de Walk-B3 (com Walk-D6 e Walk-D7), `bf880af..a7fb228`, relato `ocarina-walk-design.md` 17 · espera: parecer só de Walk-B3.
 - Para o revisor: D2, `4900a70`, relato `ocarina-walk-design.md` 14 · espera: revisão do diff contra 12 (conferir o período alinhado à janela, decidido no relato; o mutex do hub como folha sob o lock do cache de texturas; o desfecho lido do cache depois de `BuildNewGraphicsPipeline`).
 - Para o revisor: P-1, D1 e D3, `356f8d6..efd0c3a`, relato `ocarina-walk-design.md` 13 · espera: revisão do diff contra 9.1 a 9.3 (conferir a regra de sessão e a política no `GPU::Impl`; a contagem do D1 depois de `AddImageAlias`; a origem do D3 pelo bit `Direct` e por `CallMacroMethod`).
 - Para o revisor: delta de 7.11-B4, `58d4021`, relato `gpu-contract-inventory.md` 7.11.16 · espera: parecer só de B4 (conferir o escopo da guarda em `RefreshContents` e a exclusão do OpenGL).
