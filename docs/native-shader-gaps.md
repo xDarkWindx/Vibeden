@@ -5959,3 +5959,23 @@ de novo depois do porte: 7 casos, 2.088 asserções, 7 módulos válidos; `ir_su
 **Só o Windows confirma:** a linha de erro do compute some no log e o `Work outcomes` perde ~1 recusa por quadro; o efeito
 na imagem (sombra, exposição) é hipótese de S15.47. **Custo:** só nos programas com atômico de float global (um laço de
 compare-exchange por acesso).
+
+**Respostas ao pedido de `6fdbaf9` sobre o `GlobalAtomicAddF32`** (codador, 2026-11-12; lido no IR do programa traduzido
+na nuvem com o ambiente substituto, bancos zerados):
+1. **Por que o `GlobalMemoryToStorageBufferPass` não converteu:** o endereço não é um ponteiro de storage buffer lido de um
+   cbuf. No IR, a palavra baixa é `(cbuf4[0x14] >> 16) * (cbuf4[0x1c] & 0xffff) << 16` mais `(cbuf4[0x14] & 0xffff) *
+   (cbuf4[0x1c] & 0xffff)`, e a palavra alta é a constante `0x3F800000`. O passe rastreia o endereço até um par base e
+   tamanho num cbuf (as posições NVN ou um ponteiro rastreado); aqui não há par a achar, com qualquer valor de cbuf, então
+   consertar o passe não é o caminho para esta forma. **Grau:** verificado no IR da nuvem; a palavra alta constante pode
+   ser efeito do dump (sem os registradores uniformes e os bancos reais), e só o log do Windows com a linha de erro nova
+   mostra a forma da partida. O porte do caminho global fica.
+2. **Quando nenhum buffer candidato contém o endereço:** a função percorre os storage buffers do programa (no nativo,
+   escolhe a base mais próxima abaixo do endereço) e, sem nenhum, **não faz o atômico e devolve 0**, sem contador nem log.
+   É falha silenciosa (`AGENTS.md` 5.1), a mesma que os atômicos inteiros, os loads e os stores globais já têm. **Com a
+   forma acima, a palavra alta `0x3F800000` não cai em buffer nenhum**: se a partida mostrar essa forma, o pipeline passa a
+   existir mas o atômico não tem efeito. **Teste que mostra isso:** não há; o executor de valor da nuvem
+   (`hmma_spirv_interpreter.h`) não interpreta `DefineGlobalMemoryFunctions` (buffers, `OpPtrAccessChain` e o laço), então
+   não dá para afirmar o valor devolvido por teste. Fica para o revisor e o planejador decidirem (contador de "atômico
+   global sem buffer" atrás das estatísticas é o que cobriria o 5.1).
+3. **Teste:** o programa que falhava emite e passa no `spirv-val` 1.3 com `--scalar-block-layout` (acima); caso de soma,
+   não alcançado, pelo motivo do item 2.
