@@ -991,18 +991,31 @@ custo com estatísticas no Windows, na rodada já prevista em `handoff-planner.m
   inteiras no trecho andando, longe do início e do fim da sessão, que são as bordas de B5; e são tempo da thread de
   trás, que é o alcance de D8.
 
-## 21. Pedido: janela do FrameStats de 5 s para 4 s (planejador, 2026-11-12; pedido do usuário; classe localizada)
+## 21. Pedido: janela do FrameStats configurável na aba Debug, padrão de 4 s (planejador, 2026-11-12; pedido do usuário; classe localizada)
 
-O usuário pediu a janela de média de 4 segundos: a de 5 s não refletia bem o que ele via ao comparar partidas curtas.
-Fica igual ao período dos relatórios de `back_thread_stats.cpp` (4 s), embora as duas não fiquem em fase.
+O usuário pediu a janela de média de 4 segundos e, em seguida, que ela fique **na configuração de Debug**: a de 5 s não
+refletia bem o que ele via ao comparar partidas curtas, e ele quer poder mudá-la sem recompilar.
 
-- **Mecanismo:** `kWindowUs` em `video_core/frame_stats.h` passa de 5.000.000 para 4.000.000. É a única fonte: o
-  cabeçalho do CSV (`window_us=`), a linha `[FrameStats]` e o período de D2 (seção 12) leem dela.
-- **Junto, no mesmo commit:** os casos de `src/tests/video_core/frame_stats.cpp` que fixam 5 s (fronteiras de janela e
-  os de D2); o texto "FPS by 5 s window" de `tools/perf-report/perf_report.py` (ler o tamanho do cabeçalho do CSV ou
-  da linha, em vez de fixar o número) e o resumo do `vibeden.ps1`, se o fixar; as menções a "janelas de 5 s" em
-  `AGENTS.md` 7, `docs/perf-ledger.md` e `docs/frame-stats-design.md`.
-- **Não muda:** `kMaxSamples`, o formato do CSV, o que D2 soma.
-- **Testes:** o `frame-stats-harness` nos três builds e `work-mutants.sh`, com as contagens no relato; um caso de
-  fronteira em 3.999.999 e 4.000.000 µs.
+- **Mecanismo:**
+  1. Opção nova em `common/settings.h`, categoria `Debugging`: a janela do FrameStats em segundos, inteiro, **padrão
+     4**, faixa de 1 a 30. Aparece na aba Debug da configuração (`qt_common/config/shared_translation.cpp`: nome e uma
+     frase: "tamanho da janela das linhas `[FrameStats]` e do período do diagnóstico D2; só age com
+     `EDEN_BACK_THREAD_STATS=1`").
+  2. `kWindowUs` de `video_core/frame_stats.h` deixa de ser constante global e passa a valor da sessão: lido da opção
+     **uma vez, no início da sessão** (onde o `Recorder` faz o `Begin`), e guardado na configuração da sessão
+     (`SessionConfig`). Mudar a opção com o jogo aberto vale para a partida seguinte. Valor fora da faixa: erro no log e
+     o padrão (nada falha em silêncio).
+  3. O cabeçalho do CSV (`window_us=`), a linha `[FrameStats]` e o período de D2 usam o valor da sessão.
+- **Junto, no mesmo commit:** os casos de `src/tests/video_core/frame_stats.cpp` passam a dar a janela ao hub (os que
+  fixam 5 s continuam válidos com 5 s explícito; acrescentar fronteira em 3.999.999 e 4.000.000 µs e um caso com outra
+  janela); `tools/perf-report/perf_report.py` lê o tamanho da janela do cabeçalho do CSV ou da linha, em vez de fixar
+  "5 s"; o resumo do `vibeden.ps1`, se o fixar; as menções a "janelas de 5 s" em `AGENTS.md` 7, `docs/perf-ledger.md`
+  e `docs/frame-stats-design.md` passam a dizer que o tamanho é o da opção (padrão 4 s).
+- **Não muda:** `kMaxSamples`, o formato do CSV, o que D2 soma, o período de 4 s dos relatórios de
+  `back_thread_stats.cpp`.
+- **Dono, thread e lifetime:** o valor é da sessão, lido no `Begin`; nenhuma leitura da opção fora dele.
+- **Testes:** o `frame-stats-harness` nos três builds e `work-mutants.sh`, com as contagens no relato; mutação: ignorar
+  a janela da sessão e usar um valor fixo.
 - **Ordem:** commit próprio, **depois** do delta de Walk-B4 e Walk-B5 (mexe nos mesmos arquivos).
+- **Pare se:** a opção precisar ser lida em outra thread que não a do `Begin`, ou o `policy-harness`/os testes de
+  configuração exigirem mudança de formato.

@@ -26,8 +26,8 @@ Resposta: modelo 4.2, como seção nova no fim de `docs/ocarina-walk-design.md`.
 Acrescentado em 2026-11-12 (pedido do usuário), para depois do delta de Walk-B4 e Walk-B5:
 
 ```text
-Item: janela do FrameStats de 5 s para 4 s.
-Classe: localizada, porque é uma constante de diagnóstico com testes e textos que a fixam.
+Item: janela do FrameStats configurável na aba Debug, padrão de 4 s.
+Classe: localizada, porque é uma opção de diagnóstico lida uma vez por sessão, com testes e textos que hoje fixam 5 s.
 Especificação: `docs/ocarina-walk-design.md` 21. Um commit.
 Não fazer: nada além da seção 21.
 Pare: no fim da entrega.
