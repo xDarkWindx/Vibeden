@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle (índice por iteração de laço, 500 usos em 54 programas, todos comparação de profundidade: as sombras) fica recusada depois do S13c | `em desenho`; rascunho S13.39, espera o revisor: a forma A cai na tabela que já existe (contagem pelos registros que cabem, índice limitado). Motivo da prioridade: as sombras faltam na imagem e cada tentativa recusada é traduzida na thread de trás, sem cache (`perf-ledger.md` 2, "P-3 refinado") | S13.39; S13.27, S13.28 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `bloqueado`; S13d-B1 em S13.40: a tabela atual lança para handle inválido, não produz view nula; fechar o mecanismo antes do codador | S13.39, S13.40; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -2706,3 +2706,65 @@ FE (o dump e os testes dizem); (4) subir o sal exigir mudança de formato do cac
   imagem depois da rodada deste item: se as sombras aparecerem e o relevo continuar chapado, são os próximos.
 - **P-3a (lembrar a recusa, `ocarina-walk-design.md` 3):** perde peso se este item tirar 40 das 51 recusas; decidir
   com D2.
+
+### S13.40 Parecer do desenho S13d sobre `7fcabc4b` (revisor, 2026-11-11)
+
+**Veredito: bloqueado por S13d-B1.** Alcance: S13.39, com S13.27/29 como contexto. Uma rodada completa do
+rascunho; o porte de P-1/D1/D3 e os pré-desenhos do item 11 não são esta revisão.
+
+**Prioridade e encaixe:** aceitar a forma A ataca imagem ausente e traduções repetidas medidas. Contagem e índice
+pertencem a `TexturePass`, que já prova a origem e cria o descritor. Reusar a tabela compacta e os consumidores de
+binding existentes é adequado; não exige subsistema paralelo. Não é execução de command list nem mudança de
+argumento indireto: o dado alterado é a escolha de recurso pelo shader. Exatidão só é demonstrável para acessos
+cujos campos estão no buffer e cujos índices/handles são válidos.
+
+- **[B] S13d-B1 — a condição 1 de “Pare se” já está satisfeita no código atual.**
+  `GraphicsPipeline::ConfigureImpl`, lambda `read_handle` (`vk_graphics_pipeline.cpp`, linhas 554–560 neste commit),
+  lança `RuntimeError` quando TIC ou TSC passam do limite. `buffer_handles` chama `read_handle` para **todos** os
+  elementos antes de conferir `source.exclusions` (linhas 614–633). Portanto, um registro que o shader nem usa, ou
+  que está excluído pelo tag, pode descartar o draw; não vira view nula. O plano conta todos os registros cujos campos
+  cabem no buffer compartilhado, incluindo bytes de outros usos, e depende precisamente dessa proteção. O registro
+  único tem classificação nula, mas ela não é usada no ramo de tabela. Isso é leitura de caminho explícito, não
+  hipótese de que algum TIC do dump seja inválido.
+  **Fecha quando:** o fechamento define a resolução de elemento inválido/excluído no binding da tabela, preserva os
+  outros elementos e diz o diagnóstico e como o nulo chega ao payload/compactação. Acrescentar caso de tabela com
+  registro válido, handle fora do TIC/TSC e registro excluído com handle inválido: o draw continua e só os elementos
+  correspondentes são nulos; mutação que restaure a recusa derruba o caso. Manter a recusa de formato/dispositivo
+  sem `nullDescriptor` onde S13b a exige. Não se pede trocar a estrutura de `compact_texture_table.h`: o planejador
+  pode usar sua representação de exclusão/nulo existente, mas precisa fechar essa fiação antes de mandar codar.
+
+**Respostas às três perguntas.**
+1. **Contagem:** a fórmula é a cardinalidade correta dos índices não negativos com
+   `índice * passo + fim <= tamanho`, sem precisar saber o tamanho lógico de cada vetor compartilhado. O fim inclui
+   todas as palavras realmente lidas, inclusive exclusões ativas. Não autoriza ler padding nem presume que todo
+   registro fisicamente coberto contém um handle válido: B1 é necessário por isso. O binding ainda confere o tamanho
+   atual e o mapeamento como hoje. Não relaxa comandos.
+2. **Limite do índice:** `UMin(count-1)` é uma defesa simples e coerente com o caminho clássico; é aceitável como
+   escolha explícita para índices fora do domínio, sem chamar essa escolha de reprodução exata da leitura original.
+   Dentro do domínio não muda o índice. Um elemento nulo extra aproxima o tratamento do registro único, mas exige
+   outro elemento no layout/payload e refazer as contas de limites. Não é obrigatório acrescentá-lo neste passo;
+   registrar a decisão e o efeito fora da faixa no fechamento, sem alterar o registro único do S13c.
+3. **Commit separado:** sim, facilita medir e bissetar o efeito em jogos que já rodam, com bump do sal do tradutor
+   conferido em `native.h` e `shader_environment.cpp` (o cache consulta esse sal). Não prova que o FE não tenha
+   índice fora da faixa; conferir IR/cache e manter o A/B e a imagem pedidos. A segunda mudança deve preservar a
+   contagem dos casos do FE ou parar como o desenho já manda.
+
+**Deixas para o fechamento.**
+- **[D] S13d-D1 — declarar o alcance da palavra “exata”.** A seleção dinâmica preserva os índices válidos e é mais
+  geral que o fallback fixo do fork (conferido em `texture_pass.cpp`, tag `4f5c5314`, comentário “changes in a loop”).
+  Clamp de índice inválido escolhe a última textura; não se deduz sua semântica no guest da ausência de UB no host.
+  Se necessário como mitigação, registrar o domínio relaxado e o destino conforme AGENTS 4.1; nada disso afrouxa comandos.
+- **[D] S13d-D2 — contas largas e exclusões antes da contagem.** Calcular `offset+4`, fins de exclusão e cardinalidade
+  em 64 bits, validar passo/campos e só então estreitar depois dos tetos. Hoje `Exclusions` é chamado depois da conta:
+  o fechamento precisa trazê-las para o cálculo, mantendo a distinção entre campo malformado e nenhum registro que
+  cabe. Testar `tamanho==fim`, um byte a menos, sobra que inclui só o handle e exclusão posterior, e proximidade de 2^32.
+- **[D] S13d-D3 — não fixar 1.024 elementos como resultado novo sem os campos.** `98368 = 1024*96 + 64`;
+  se `fim<=64`, a fórmula dá **1.025**, senão dá 1.024 (para fim válido dentro do passo). A contagem do risco 5 é a
+  antiga; usar o offset normalizado e as exclusões do dump no relato. Para o teste `32*10+4`, o helper atual usa
+  offset 8, fim 12, portanto a expectativa de 10 está consistente. Não prometer a mesma contagem para outro campo.
+
+**Rodou:** leitura de desenho, contexto, tracker, tabela/registro único no runtime, índices IR/SPIR-V, limites e sal;
+referência fixada do fork por leitura. **Não rodou:** harness, mutações, sonda do dump, build, jogo ou A/B:
+desenho sem implementação, sem suspeita que exija repetir execução antiga. A ausência de limite adicional foi
+conferida no `Texture` de SPIR-V (`OpAccessChain` usa o índice recebido). `git diff --check`. Qualidade das sombras,
+custo e quantidade efetivamente aceita continuam por medir. **Fora da peça:** nenhum bloqueante independente novo.
