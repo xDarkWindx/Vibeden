@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação` (desenho fechado S15.21, com S15-B2 aceito: heurística declarada atrás de política); B2b `em implementação` (desenho fechado S15.22, depois do B3); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`; parado pelo codador depois do commit 1 (S15.23: 8 dos 11 braços vêm de uma amostra, fora da lista fechada), à espera do planejador; B2b `em implementação` (desenho fechado S15.22, depois do B3); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4481,3 +4481,71 @@ Substitui S15.17 como o que o codador lê (o levantamento e os forks ficam lá).
   linha do segundo modo além das esperadas (é o jogo que mais usa o primeiro modo).
 - **Pare se:** um programa aceito hoje mudar de saída; o comparador corrigido der contagem diferente da relatada; o
   caso de S15-D9 falhar (aí o segundo modo não entra como padrão sem decisão do planejador).
+
+### S15.23 Relato: B3 parado depois do commit 1, porque 8 dos 11 braços não excluídos vêm de fora da lista fechada (codador, 2026-11-12; `343e797..185ba38`)
+
+**Parei por:** "Pare se" de S15.21, segunda condição. Entrou só o commit 1 (ferramenta). Política e heurística (commits 2 e
+3) não foram escritas.
+
+**Commit 1, `185ba38`** (`tools/native-texture-handle-probe`, `brx_tables.h` e `probe.cpp`). A sonda lê também os
+`…_brx_stage<N>.bin` com o `.txt`:
+- baixa o código nativo com o `LowerToMaxwell` real e o dispõe como `shader_environment.cpp` (cabeçalho zerado, mapa de
+  endereços depois do código);
+- serve as palavras de cada tabela no banco e no deslocamento que o rastreador do Maxwell (`TrackIndirectBranchTable`) acha
+  para aquele `BRX`, que é a resposta do ambiente do jogo em execução. Não usa a concatenação a partir do zero que o
+  subagente inferiu.
+
+**Conferência (medido, uma execução sobre o dump de 2026-11-10, `docs/dumps/2026-11-10-ocarina-cena3d`):**
+- 1.122 programas: 868 `.ash` e 254 `brx` (249 de estágio 4 e 5 de compute). Os 5 computes e 2 cópias recusam no lowering
+  pela barreira (B2b).
+- 294 tabelas, todas achadas pelo rastreador.
+- **11 recusados com `Unresolved buffer-backed texture expression Phi`**, o mesmo número do levantamento. Todos são
+  `brx_stage4`, com 25 usos cada, todos `BindlessImageSampleDrefImplicitLod` sobre a tabela da forma A (`cb0+1312`,
+  passo 96): `…114c4aa000`, `…114c4da800`, `…114dcdd400`, `…114ed26900`, `…11501b8700`, `…1151fb3a00`, `…115607a700`,
+  `…115609a800`, `…11573f1000`, `…1159b29d00`, `…1159b80a00`.
+- Os outros 102 recusados param no tamanho da tabela, uma palavra de cbuf que o dump não tem (como nos `.ash`); 1.002
+  aceitos.
+
+**O produtor do braço não excluído (medido; cópia instrumentada de `buffer_texture.h` fora do repositório, que imprime,
+para cada aresta que `ExcludesEdge` não exclui, o opcode do braço já sem os `BitCast`):**
+
+| Programas | Produtor do braço | Na lista de S15.21? |
+| --- | --- | --- |
+| 8 (`…114c4aa000`, `…114c4da800`, `…114dcdd400`, `…114ed26900`, `…1151fb3a00`, `…115607a700`, `…1159b29d00`, `…1159b80a00`) | `BindlessImageSampleDrefImplicitLod`: o resultado de uma amostra de profundidade | não |
+| 3 (`…11501b8700`, `…115609a800`, `…11573f1000`) | `FPFma32` | sim |
+
+- Nos 8, o registrador que leva o handle a uma amostra é o mesmo que recebe o resultado de uma amostra num outro caminho.
+  *Hipótese:* o laço do filtro de sombra, em que o destino do `TEX` reaproveita o registrador do handle. O braço é um
+  `F32` (o resultado do `Dref` é um float), mas não é aritmética.
+- A heurística de S15.21 resolveria só os 3 programas de `FPFma32`. Os 8 continuariam recusados.
+
+**Achado na conferência dos alvos (medido; leitura dos 254 `.bin`):**
+- Nas 294 tabelas, os alvos do `.txt` são `(palavra − base)/16`, e em nenhuma são `palavra/16`. O CFG do Maxwell, em
+  execução, desvia para `palavra/16`, porque `NativeProgramAddress` usa o endereço como índice nativo.
+- Dos 949 alvos distintos, os `palavra/16` começam todos logo depois de uma instrução que não segue adiante (`BRA`,
+  `BRX`, `EXIT` ou `RET` incondicional), e 303 são a instrução logo depois do próprio `BRX`. Os `(palavra − base)/16` caem
+  no meio de um bloco em 934 de 949.
+- **O runtime está certo; quem erra por `cabeçalho / 16` é a captura** (`program_capture.h`,
+  `ResolveCaptureIndirectBranches`, que tira a base). Isso confirma a hipótese de S15.16, "Fora do escopo".
+- A sonda segue o runtime. O que a captura usa com esses alvos: a extensão do programa além do primeiro `EXIT`, as
+  tabelas do frontend nativo (`EDEN_NATIVE_FRONTEND`) e o `.txt` do dump. Não toquei; fica para o planejador abrir
+  como item.
+
+**O que o planejador precisa decidir** (não escolhi):
+- incluir as amostras na lista fechada, o que muda o argumento da mitigação: o braço passa a ser o valor de uma amostra;
+- entregar só os 3 programas de `FPFma32` com a lista como está;
+- ou voltar ao exato: entender por que a prova de alcance falha nesses CFG com `BRX`.
+
+**Verificação:** a sonda roda. Não há código de produção nesta entrega, então não há mutação nem `msvc-check`.
+
+```text
+Item: S15 B3. Commits: `343e797..185ba38` (1 commit: a ferramenta). Relato: `native-shader-gaps.md` S15.23.
+Harnesses: nenhum (ferramenta de investigação; sonda sobre o dump de 2026-11-10: 1.122 programas, 11 recusados por Phi).
+Mutações: nenhuma (sem código de produção).
+msvc-check: não rodou (só tools/).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada desta entrega.
+Custo esperado: nenhum caminho tocado.
+Lacunas locais decididas: estágio pelo cabeçalho (0 = compute) e pelo dígito do nome.
+Parei por: "Pare se" de S15.21 — 8 dos 11 recusados têm o braço produzido por BindlessImageSampleDrefImplicitLod, fora da lista fechada.
+```
