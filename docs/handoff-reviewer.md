@@ -1,5 +1,5 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 (noite) · `dev` no commit dos pareceres S15.52 a S15.54, 7.9.36 e 7.10.35, sobre `7c84528` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (noite) · `dev` no commit do exame de rotina da semana, sobre `8e5cd7c` (pareceres S15.52 a S15.54, 7.9.36 e 7.10.35) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 - Em curso: nenhum; as cinco peças de `inbox/reviewer.md` têm parecer (a do índice de logs já tinha: Logs.1).
@@ -11,7 +11,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit dos pareceres S15.52 a S15.54,
 - `gpu-contract-inventory.md` 7.9.36 e 7.10.35: desenhos CQ2 e CQ1; próximos ids 7.9-B9/D21 e 7.10-B10/D12.
 - `ocarina-walk-design.md` 36: delta D5 aprovado; próximos ids Walk-B9/D12; Walk-D9/D10 mantidos.
 - `perf-ledger.md` 0 e 2: método/saldo; custo acima do orçamento é [B] (AGENTS 2).
-- `logs/README.md` Logs.1: verificador bloqueado; próximos ids Logs-B3/D2; acervo real não alterado.
+- `logs/README.md` Logs.1: verificador bloqueado; próximos ids Logs-B3/D2. `history/review-week-2026-11-12.md`: exame de rotina da semana, Rot-D1 a D8 com o planejador; próximo id Rot-D9.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto

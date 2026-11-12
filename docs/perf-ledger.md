@@ -12,7 +12,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | Perf-report | alinhamento e conferência do CSV | `encerrado`; Perf-B1 fechado no delta | seção 3, itens 7 a 9 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
-| P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `entregue`; respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). **Defeito do diagnóstico:** o hash lê o buffer de staging mapeado no upload acelerado e derruba o FE com as estatísticas ligadas; correção pedida | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
+| P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `aprovado` por leitura no exame de rotina de 2026-11-12 (`history/review-week-2026-11-12.md` 3; Rot-D8); respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). O defeito do diagnóstico (o hash lia o buffer de staging mapeado no upload acelerado e derrubava o FE com as estatísticas ligadas) foi corrigido em `87ea070` | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
 | P3 | `other busy` da thread de trás, repartido | `aberto`; localizada; **é o segundo maior custo do Ocarina** | seção 4; seção 2, "Parado na saída da cabana", itens 5 e 6: é volume do anel, e um terço são pares de draw vazios |
 | P4 | modo só de quadros, sem os carimbos | `aberto`; localizada | seção 4 |
 | P5 | contador `buffer downloads queued` dando a volta | `aberto`; localizada | seção 4; `gpu-contract-inventory.md` 7.9.30 |
