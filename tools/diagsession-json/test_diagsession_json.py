@@ -295,7 +295,7 @@ class Symbols(unittest.TestCase):
         """guids: one PDB identity per candidate file, in search order: a GUID (Age AGE_EXE, what the trace records) or a
         (GUID, Age) pair; None means dbghelp cannot open it."""
         class Fake(dj.DbgHelpSymbolizer):
-            def __init__(s): s.dirs = []; s.caches = []; s.server = None; s.downloaded = 0; s.loaded = set(); s.closed = []; s.status = ''
+            def __init__(s): s.dirs = []; s.caches = []; s.server = None; s.downloaded = 0; s.unreachable = None; s.loaded = set(); s.closed = []; s.status = ''
             def candidates(s, name, guid=None, age=0): return ['pdb%d' % i for i in range(len(guids))] if name.endswith('vibeden.pdb') else []
             def _open(s, pdb, base, size):
                 g = guids[int(pdb[3:])]
@@ -401,19 +401,81 @@ class Symbols(unittest.TestCase):
                 with open(dst, 'rb') as f: self.assertEqual(f.read(), pdb)
                 self.assertIn('1 downloaded', sym.status)
                 self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + dst); self.assertEqual(len(seen), 1)   # second time from the cache
-                self.assertIn('not on the symbol server (404)', sym.fetch('gone.pdb', GUID_EXE, AGE_EXE)[1])
+                self.assertEqual(sym.fetch('gone.pdb', GUID_EXE, AGE_EXE), (None, 'symbol server: does not have it (404)'))
                 self.assertIn('not a PDB', sym.fetch('page.pdb', GUID_EXE, AGE_EXE)[1])
                 self.assertFalse(os.path.exists(os.path.join(d, 'page.pdb')))
                 self.assertIn('unusable pdb name', sym.fetch('..', GUID_EXE, AGE_EXE)[1])
-                # Without the option nothing is asked of the network, even with an empty cache.
+                # A PDB recorded in a folder that exists here was built here: the server is not asked.
+                n = len(seen)
+                self.assertIn('built on this machine', sym.fetch(os.path.join(d, 'mine.pdb'), GUID_EXE, AGE_EXE)[1]); self.assertEqual(len(seen), n)
+                # With downloading off nothing is asked, even with an empty cache.
                 off = self._dbghelp([]); off.caches = [d + '-empty']
-                n = len(seen); self.assertEqual(off.load(ims)[id(at_[EXE])], 'pdb not found: E:\\x\\vibeden.pdb'); self.assertEqual(len(seen), n)
+                self.assertEqual(off.load(ims)[id(at_[EXE])], 'pdb not found: E:\\x\\vibeden.pdb'); self.assertEqual(len(seen), n)
+                # Nothing local and the server lacks it: both facts in the outcome.
                 bad = self._dbghelp([]); bad.caches = [d + '-other']; bad.server = sym.server
-                bad.candidates = lambda name, guid=None, age=0: []
                 tr = dj.Trace(); tr.parse(etl(base_events()[:-1] + [ev_dbgid(PID, EXE, GUID_EXE, AGE_EXE, 'gone.pdb')]))
                 rep = bad.load(dj.Resolver(tr, PID).images())
-                self.assertEqual([v for v in rep.values() if 'gone.pdb' in v], ['pdb not found: gone.pdb; not on the symbol server (404)'])
+                self.assertEqual([v for v in rep.values() if 'gone.pdb' in v], ['pdb not found: gone.pdb; symbol server: does not have it (404)'])
         finally: srv.shutdown(); srv.server_close()
+
+    def test_local_copy_that_does_not_match_falls_back_to_the_server(self):
+        import http.server, threading
+        key = dj.symbol_key(GUID_EXE, AGE_EXE); seen = []
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(h):
+                seen.append(h.path); h.send_response(200); h.end_headers(); h.wfile.write(b'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0')
+            def log_message(h, *a): pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                ims, at_ = self._images()
+                stale = ('99999999-2222-3333-4444-555555555555', AGE_EXE)
+                sym = self._dbghelp([stale]); sym.caches = [d]; sym.server = 'http://127.0.0.1:%d' % srv.server_port
+                dst = os.path.join(d, 'vibeden.pdb', key, 'vibeden.pdb')
+                sym._open = lambda pdb, base, size: (GUID_EXE, AGE_EXE) if pdb == dst else stale
+                self.assertEqual(sym.load(ims)[id(at_[EXE])], 'ok: ' + dst)
+                self.assertEqual((seen, sym.closed), (['/vibeden.pdb/%s/vibeden.pdb' % key], [EXE]))
+                # The downloaded file does not match either: said once, and the server is not asked again for it.
+                sym2 = self._dbghelp([stale]); sym2.caches = [d]; sym2.server = sym.server
+                sym2.candidates = lambda name, guid=None, age=0: dj.DbgHelpSymbolizer.candidates(sym2, name, guid, age)
+                sym2._open = lambda pdb, base, size: stale
+                out = sym2.load(ims)[id(at_[EXE])]
+                self.assertIn('no pdb matches the trace', out); self.assertIn('already there', out); self.assertEqual(len(seen), 1)
+        finally: srv.shutdown(); srv.server_close()
+
+    def test_unreachable_server_is_asked_once(self):
+        import socket
+        sock = socket.socket(); sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]; sock.close()    # nobody listens here
+        with tempfile.TemporaryDirectory() as d:
+            sym = self._dbghelp([]); sym.caches = [d]; sym.server = 'http://127.0.0.1:%d' % port
+            self.assertIn('unreachable', sym.fetch('a.pdb', GUID_EXE, AGE_EXE)[1])
+            self.assertEqual(sym.fetch('b.pdb', GUID_EXE, AGE_EXE), (None, None))
+            ims, at_ = self._images(); sym.load(ims)
+            self.assertIn('unreachable', sym.status)
+
+    def test_only_images_with_frames_are_loaded(self):
+        asked = []
+        class Rec(FakeSymbolizer):
+            def load(self, images): asked.extend(l['path'].rsplit('\\', 1)[-1] for l in images); return {}
+        ev = base_events() + [ev_image(PID, 0x7FFC00000000, 0x1000, '\\x\\never_sampled.dll'),
+                              ev_sample(at(0), T_GPU, EXE+0x1000), ev_stack(at(0), PID, T_GPU, [EXE+0x1000, DLL+0x10]),
+                              ev_sample(at(1), T_OTHER, KRN+0x40)]
+        run(ev, symbolizer=Rec())
+        self.assertEqual(sorted(asked), ['ntdll.dll', 'vibeden.exe'])       # not never_sampled.dll, not the kernel
+
+    def test_download_is_the_default(self):
+        got = []
+        old = dj.make_symbolizer
+        dj.make_symbolizer = lambda mode, dirs, caches=(), server=None: (got.append(server), (None, 'x'))[1]
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                f = os.path.join(d, 't.etl')
+                with open(f, 'wb') as h: h.write(etl(scenario()))
+                err = sys.stderr; sys.stderr = io.StringIO()
+                try: dj.main([f]); dj.main([f, '--no-download-symbols'])
+                finally: sys.stderr = err
+        finally: dj.make_symbolizer = old
+        self.assertEqual(got, [dj.MS_SYMBOL_SERVER, None])
 
     def test_symbolizer_modes(self):
         self.assertEqual(dj.make_symbolizer('off', [])[0], None)

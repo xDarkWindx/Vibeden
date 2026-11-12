@@ -331,7 +331,20 @@ def build(tr, target, top, min_pct, max_depth, grain, per_thread, tol, symbolize
     proc = max(match, key=lambda p: by_proc[id(p)])
     pid = proc['pid']
     rs = Resolver(tr, pid, symbolizer.name if symbolizer else None)
-    sym_report = symbolizer.load(rs.images()) if symbolizer else {}
+    sym_report = {}
+    if symbolizer:
+        # Only the images some frame of this process lands in: a process maps hundreds, and a missing PDB may be
+        # fetched from the network.
+        used = set(); seen = set()
+        for (ts, tid, ip, cpu), (th, pr) in zip(tr.samples, owner):
+            if pr is not proc: continue
+            for a in tr.stack(ts, tid) or (ip,):
+                if not rs.shared:
+                    if a in seen: continue
+                    seen.add(a)
+                l = rs.mod(a, ts)
+                if l is not None: used.add(id(l))
+        sym_report = symbolizer.load([l for l in rs.images() if id(l) in used])
     dur = max((tr.t1 - tr.t0)/tr.perf_freq, 1e-9)
     ms = (tr.interval_100ns or 10000)/10000.0
     w0 = window[0] or 0.0; w1 = dur if window[1] is None else min(window[1], dur)
@@ -462,7 +475,7 @@ class DbgHelpSymbolizer:
         import ctypes
         from ctypes import wintypes as w
         s.ct = ctypes; s.dirs = list(extra_dirs); s.loaded = set(); s.status = 'dbghelp'
-        s.caches = list(caches); s.server = server; s.downloaded = 0
+        s.caches = list(caches); s.server = server; s.downloaded = 0; s.unreachable = None
         s.h = w.HANDLE(0x5D1A6)                      # any unique value: no live process is attached
         dh = s.dh = ctypes.WinDLL('dbghelp.dll', use_last_error=True)
         class SYMBOL_INFOW(ctypes.Structure):
@@ -533,19 +546,29 @@ class DbgHelpSymbolizer:
         return out
 
     def fetch(s, name, guid, age):
-        """Downloads one PDB from the symbol server into the first cache; returns the path, or the reason as text
-        in a tuple (None, why). Only called when no local candidate exists."""
+        """Downloads one PDB from the symbol server into the first cache. Returns (path, None), or (None, why);
+        why is None when downloading is off."""
         import urllib.request, urllib.error
+        if not s.server or not s.caches: return None, None
         base = name.replace('/', '\\').rsplit('\\', 1)[-1]; key = symbol_key(guid, age)
-        if not base or base != os.path.basename(base) or base in ('.', '..'): return None, 'unusable pdb name %r' % name
+        if not base or base != os.path.basename(base) or base in ('.', '..'): return None, 'symbol server: unusable pdb name %r' % name
+        # A PDB whose recorded folder exists here was built on this machine: no server has it, and its name is
+        # nobody else's business.
+        if os.path.isabs(name) and os.path.isdir(os.path.dirname(name)): return None, 'symbol server: not asked, the PDB was built on this machine'
         dst = os.path.join(s.caches[0], base, key, base)
+        if os.path.exists(dst): return None, 'symbol server: not asked, %s is already there' % dst
         url = '%s/%s/%s/%s' % (s.server.rstrip('/'), urllib.request.quote(base), key, urllib.request.quote(base))
         try:
             req = urllib.request.Request(url, headers={'User-Agent': 'Microsoft-Symbol-Server/10.0.0.0'})
-            with urllib.request.urlopen(req, timeout=60) as r: data = r.read()
+            with urllib.request.urlopen(req, timeout=30) as r: data = r.read()
+        except urllib.error.HTTPError as e:
+            return None, 'symbol server: does not have it (%s)' % e.code
         except (urllib.error.URLError, OSError) as e:
-            return None, 'not on the symbol server (%s)' % (getattr(e, 'code', None) or getattr(e, 'reason', e))
-        if data[:27] != b'Microsoft C/C++ MSF 7.00\r\n\x1a': return None, 'the symbol server answered with something that is not a PDB'
+            # No answer at all: do not wait once per module.
+            s.unreachable = 'symbol server: unreachable (%s), not asked again in this run' % getattr(e, 'reason', e)
+            s.server = None
+            return None, s.unreachable
+        if data[:27] != b'Microsoft C/C++ MSF 7.00\r\n\x1a': return None, 'symbol server: answered with something that is not a PDB'
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.part'
         with open(tmp, 'wb') as f: f.write(data)
@@ -559,17 +582,19 @@ class DbgHelpSymbolizer:
             dbg = l['pdb']; base, size = l['base'], l['size']
             if not dbg: rep[id(l)] = 'no debug record in the trace'; continue
             cands = s.candidates(dbg[2], dbg[0], dbg[1])
-            if not cands and s.server and s.caches:
-                got, why = s.fetch(dbg[2], dbg[0], dbg[1])
-                if got: cands = [got]
-                else: rep[id(l)] = 'pdb not found: %s; %s' % (dbg[2], why); continue
-            if not cands: rep[id(l)] = 'pdb not found: ' + dbg[2]; continue
             # dbghelp holds one module per address range, and two images can use the same range at different times.
             clash = next((o for o in taken if base < o['base'] + o['size'] and o['base'] < base + size), None)
             if clash:
                 rep[id(l)] = 'not loaded: its address range was also used by %s, whose PDB is loaded' % clash['path']; continue
-            why = []
-            for pdb in cands:
+            why = []; fetched = False
+            while True:
+                if not cands and not fetched:       # nothing local fits: ask the symbol server once
+                    fetched = True
+                    got, note = s.fetch(dbg[2], dbg[0], dbg[1])
+                    if got: cands = [got]
+                    elif note: why.append(note)
+                if not cands: break
+                pdb = cands.pop(0)
                 try: got = s._open(pdb, base, size)
                 except OSError as e: why.append('%s: dbghelp could not load it (%s)' % (pdb, e)); continue
                 if got is not None and tuple(got) == (dbg[0], dbg[1]):
@@ -578,10 +603,12 @@ class DbgHelpSymbolizer:
                 # Age): its names would be wrong, so it is not used and the next candidate is tried.
                 s._close(base)
                 why.append('%s: guid %s age %s' % (pdb, got[0], got[1]) if got else '%s: identity unreadable' % pdb)
-            else:
-                rep[id(l)] = 'no pdb matches the trace (guid %s age %s); tried %s' % (dbg[0], dbg[1], '; '.join(why))
-        s.status = 'dbghelp: %d module(s) with a matching PDB%s; see modules.info[].symbols' % (
-            len(s.loaded), ', %d downloaded' % s.downloaded if s.server else '')
+            if id(l) not in rep:
+                tried = [w for w in why if not w.startswith('symbol server: ')]
+                rep[id(l)] = ('no pdb matches the trace (guid %s age %s); tried %s' % (dbg[0], dbg[1], '; '.join(why)) if tried
+                              else 'pdb not found: ' + '; '.join([dbg[2]] + why))
+        s.status = 'dbghelp: %d module(s) with a matching PDB%s%s; see modules.info[].symbols' % (
+            len(s.loaded), ', %d downloaded' % s.downloaded if s.downloaded else '', '; ' + s.unreachable if s.unreachable else '')
         return rep
 
     def name(s, image, rva):
@@ -641,9 +668,9 @@ def main(argv=None):
     ap.add_argument('--symbol-cache', action='append', default=[],
                     help='symbol server cache folder (<pdb>\\<GUID+age>\\...), repeatable and tried before the default, '
                          "which is Visual Studio's %%TEMP%%\\SymbolCache")
-    ap.add_argument('--download-symbols', action='store_true',
-                    help='fetch missing PDBs of Windows modules from the Microsoft symbol server into the first cache folder '
-                         '(network access; off by default)')
+    ap.add_argument('--no-download-symbols', dest='download_symbols', action='store_false',
+                    help='never use the network. By default a PDB with no matching local copy is fetched from the Microsoft '
+                         'symbol server into the first cache folder, for the modules the profile touches')
     ap.add_argument('--install-dir', default=DEFAULT_INSTALL,
                     help='emulator install folder, searched for PDBs with its symbols\\<tree> subfolders (default: %(default)s)')
     ap.add_argument('--min-pct', type=float, default=0.5, help='drop call tree nodes below this share')
