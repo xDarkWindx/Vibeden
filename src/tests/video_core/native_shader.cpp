@@ -392,11 +392,13 @@ void ExecuteNativeWarp(IR::Block& block, u32 active,
                     break;
                 }
                 case IR::Opcode::FSwizzleAdd: {
+                    // The multipliers of the backend's table (spirv_emit_context.cpp, fswzadd_lut_a and fswzadd_lut_b),
+                    // indexed by the 2-bit code of the lane: code 3 is -b, not zero (native-shader-gaps.md S15-B1, S15.7).
+                    static constexpr std::array<float, 4> lut_a{-1.0f, 1.0f, -1.0f, 0.0f};
+                    static constexpr std::array<float, 4> lut_b{-1.0f, -1.0f, 1.0f, -1.0f};
                     const u32 mode = (c >> ((lane & 3) * 2)) & 3;
                     const float x = std::bit_cast<float>(a), y = std::bit_cast<float>(b);
-                    const float ma = mode == 0 || mode == 2 ? -1.0f : mode == 1 ? 1.0f : 0.0f;
-                    const float mb = mode == 0 || mode == 1 ? -1.0f : mode == 2 ? 1.0f : 0.0f;
-                    result[lane] = std::bit_cast<u32>(x * ma + y * mb);
+                    result[lane] = std::bit_cast<u32>(x * lut_a[mode] + y * lut_b[mode]);
                     break;
                 }
                 case IR::Opcode::ShuffleDown: result[lane] = args[0][lane + b <= c ? lane + b : lane]; break;
@@ -4619,6 +4621,33 @@ TEST_CASE("Native half FMA ReLU accepts packed immediates without losing input a
     }
 }
 
+
+// S15.7 commit 1 (S15-B1): the warp executor's FSwizzleAdd is the backend's table, checked on IR built by hand (no native
+// translation): each of the four codes in lanes of its own, with a and b distinct and non-zero, so code 3 tells -b from 0.
+TEST_CASE("Warp executor swizzled add follows the backend table for every code", "[native-shader]") {
+    // 0xe4: lane 0 code 0, lane 1 code 1, lane 2 code 2, lane 3 code 3; the others put one code in every lane.
+    const u32 swizzle = GENERATE(0xe4U, 0x00U, 0x55U, 0xaaU, 0xffU);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    const IR::F32 a{ir.BitCast<IR::F32>(ir.GetReg(IR::Reg::R1))};
+    const IR::F32 b{ir.BitCast<IR::F32>(ir.GetReg(IR::Reg::R2))};
+    ir.SetReg(IR::Reg::R3, ir.BitCast<IR::U32>(ir.FSwizzleAdd(a, b, ir.Imm32(swizzle))));
+    std::array<std::array<u32, IR::NUM_REGS>, 32> registers{};
+    std::array<std::array<bool, 7>, 32> predicates{};
+    for (u32 lane = 0; lane < 32; ++lane) {
+        registers[lane][1] = std::bit_cast<u32>(3.0f + static_cast<float>(lane));
+        registers[lane][2] = std::bit_cast<u32>(100.0f + static_cast<float>(lane) * 7.0f);
+    }
+    ExecuteNativeWarp(block, 0xffffffffU, registers, predicates);
+    for (u32 lane = 0; lane < 32; ++lane) {
+        const float x = 3.0f + static_cast<float>(lane), y = 100.0f + static_cast<float>(lane) * 7.0f;
+        const u32 code = (swizzle >> ((lane & 3) * 2)) & 3;
+        const float expected = code == 0 ? -x - y : code == 1 ? x - y : code == 2 ? y - x : -y;
+        INFO("lane " << lane << " code " << code);
+        REQUIRE(std::bit_cast<float>(registers[lane][3]) == expected);
+    }
+}
 
 TEST_CASE("Native quad butterfly and swizzled add retain horizontal and vertical differences", "[native-shader]") {
     const bool vertical = GENERATE(false, true);
