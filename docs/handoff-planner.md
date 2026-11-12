@@ -17,9 +17,11 @@ Atualizado: 2026-11-12 (S13d e delta de Walk-B3 com o codador; D2 com o revisor;
   3. **Entrega do S13d** (codador; segundo bloco da caixa; desenho fechado em `native-shader-gaps.md` S13.43) → ler o
      relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na seção 3 (o
      roteiro está em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
-  4. **Rodada do Windows de P-1** (usuário) → analisar com `tools/perf-report` e as linhas novas de D1 e D3; escrever a
-     seção da rodada em `gpu-contract-inventory.md` 7.10; com os números, completar o pré-desenho que eles destravam
-     (`ocarina-walk-design.md` 4 para D1, 5 para D3), seguindo a seção 0 daquele doc.
+  4. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). Falta do usuário: o Ocarina com
+     `EDEN_POLICY=native_gpu_time=legacy-ticks` **neste build**, em `Boost` e em `Normal` (decide o padrão da política);
+     e a imagem do FE nos dois braços. Do planejador, agora destravados pelos números: completar o desenho de **P-2**
+     (`ocarina-walk-design.md` 4: começar pela regra da cópia que cobre) e de **P-4** (seção 5: identificar `0x585`,
+     `0x586` e `0x35e`), seguindo a seção 0 daquele doc. P-2 antes de P-4.
 - Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
   S13d; P-5 com perfil novo; desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
@@ -40,7 +42,7 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **P-1, D1, D3 e D2** (`356f8d6`, `503ce37`, `efd0c3a`, `4900a70`; P-1 e D3 aprovados; D1 com delta de Walk-B3; D2 em revisão) | um build, mesmo dia, braços alternados, `EDEN_BACK_THREAD_STATS=1`. **Ocarina** `Bc3`, 15 s parado e 2 a 3 min andando, três partidas: padrão novo com `GPU Clocks` em `Boost`; padrão novo com `Normal`; `EDEN_POLICY=native_gpu_time=legacy-ticks` com `Boost`. Ler: a linha de log do relógio no primeiro canal nativo; a linha `New images from a join, 1 MiB or more (D1)`; a linha de D3 (escritas que repetem o valor); as linhas `[FrameStats] trabalho D2, janela #N` e a de recusas no fim da partida (D2); criações e envios por quadro, quedas por minuto, `1% low`, média; a resolução que o jogo escolhe. **FE** na praça, **Bananza** na caverna e **Pokopia**, nos dois modos da política: abre, imagem igual, quadros | `ocarina-walk-design.md` 9.1 e 13 |
+| **P-1 (padrão da política)** | build e linhas de log validados; Ocarina com `nanoseconds` em `Boost` e `Normal` e FE nos dois braços feitos (7.10.33). **Falta:** Ocarina com `EDEN_POLICY=native_gpu_time=legacy-ticks` neste build, `GPU Clocks` em `Boost` e em `Normal`, 15 s parado e 2 a 3 min andando; FE: a mesma cena nos dois braços e a imagem (resolução, detalhe); Bananza e Pokopia nos dois braços | `gpu-contract-inventory.md` 7.10.33 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |

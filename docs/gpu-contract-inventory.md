@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.34; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); ordem em `perf-ledger.md`, "Plano do quadro andando" | 7.10.1 a 7.10.32 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando" | 7.10.1 a 7.10.33 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -6455,6 +6455,51 @@ jogo** (única diferença para a partida `192139` de 7.10.30, que tinha `Boost`)
   continua aberto (P-1); o contorno fica dito aqui (`AGENTS.md` 4).
 - **Meta:** andando, 266 quadros por minuto ainda passam de 40 ms e a velocidade certa do jogo pede 60 FPS. Com a
   criação reduzida, as duas maiores parcelas da thread de trás passam a ser `other busy` (7,7 ms) e os draws (7,0 ms).
+
+#### 7.10.33 Rodada do build com P-1 e D1 a D3: os diagnósticos decidem P-2, P-3 e P-4; o relógio novo não estabilizou a sombra (planejador, 2026-11-12; build `2258780`; zip `vibeden-logs-20261111-220303`)
+
+Build `2258780` (P-1 `356f8d6`, D1, D3, D2 `4900a70`, e a correção de 7.11-B4), `Release`, `EDEN_BACK_THREAD_STATS=1`,
+`CPU Clocks` em `Normal`. Partidas em `docs/logs/2026-11-11-p1-clock-2258780/`. **Ocarina**, `Bc3`, memória `Aggressive`,
+política `native_gpu_time=nanoseconds`: `220259` com `GPU Clocks` em `Boost` (22 s andando) e `220051` com `Normal`
+(30 s andando). **Não veio o braço `legacy-ticks` do Ocarina neste build.** **FE**: `213924` (`nanoseconds`, `Boost`) e
+`215807` (`legacy-ticks`, `Boost`). Uma partida por braço, trechos curtos.
+
+| Ocarina andando | novo, `Boost` (`220259`) | novo, `Normal` (`220051`) | antigo, `Boost` (`192139`, `e96dfaa`) | antigo, `Normal` (`200155`, `e96dfaa`) |
+| --- | --- | --- | --- | --- |
+| Média; mediana do quadro | 20,2 FPS; 47,6 ms | 25,2 FPS; 37,1 ms | 25,7 FPS; 36,8 ms | 31,9 FPS; 30,5 ms |
+| Quadros acima de 40 / 100 ms, por minuto | 862 / 33 | 610 / 16 | 617 / 7 | 266 / 4 |
+| `1% low` (quadros na cauda) | 5,8 (4) | 5,7 (7) | 6,7 (4) | 10,5 (26) |
+| Lados da sombra no endereço mais recriado | 1.406 a 1.920, 64 ou mais distintos (saturado, Walk-B3) | 1.461 a 1.920 | 1.343 a 1.915 | 1.349 a 1.915 |
+
+- **P-1, hipótese da âncora: não confirmada.** Com o relógio da referência a sombra continua varrendo a faixa, nos dois
+  valores de `GPU Clocks`, e o quadro não é melhor que o das partidas de ontem. Pelo critério de
+  `ocarina-walk-design.md` 9.1 isso derrubaria o padrão novo. **Não decido ainda:** os braços antigos são de outro
+  build (`e96dfaa`, sem a correção de 7.11-B4, que mudou o staging de todo envio, e sem D1 a D3 e D2 ligados). Falta o
+  Ocarina com `legacy-ticks` **neste** build, em `Boost` e em `Normal`. Sem ele não dá para separar o relógio do resto.
+- **FE (uma partida por braço, lugares possivelmente diferentes):** com `nanoseconds`, 23,9 FPS e **2.645 draws por
+  quadro**; com `legacy-ticks`, 19,0 FPS e 3.834 draws por quadro. O jogo desenha menos com o relógio novo: ele reage
+  ao tempo de GPU que passou a ler. Abre e, segundo o usuário, está normal. **A conferir:** se a imagem perdeu
+  resolução ou detalhe, e a mesma cena nos dois braços.
+- **D1 decide P-2 (medido):** andando, as imagens novas de 1 MiB ou mais enviadas são metade alvos criados em clear e
+  metade texturas amostradas (30 a 65 por segundo cada, 127 a 296 MiB/s cada). **De 57% a 78% dos bytes enviados têm
+  uma cópia de alias que escreve a imagem inteira** (190 a 332 MiB/s): o envio é sobrescrito. Nos alvos de clear não
+  cobertos o motivo é "área" (cor 7 a 29/s, profundidade 13 a 26/s); "canal ou aspecto" é pequeno; metade dos tamanhos
+  não é quadrada (largura arredondada). **Decisão:** o P-2 começa pela regra da cópia que cobre (Eglantine `7795aac2a`).
+- **D2 decide P-3 (medido):** na `220051`, andando (janelas de 77,5 a 102,6 s), **55 tentativas recusadas somam 680 ms
+  em 30 s: ~1.350 ms por minuto**, ~12 ms cada, contra o limiar de ~5 ms por minuto. Os piores intervalos são delas:
+  304 ms com 268 ms de recusa; 194 ms com 110 ms. No fim da partida: 54 recusas da classe "not a multiple of the
+  stride" em **48 combinações distintas** de programas (34 em 31 na `220259`). Quase toda recusa é de um programa
+  diferente: lembrar a recusa por programa dentro da sessão (P-3a) não ajudaria; o conserto é o S13d. Os envios de
+  imagem somam 74 a 219 ms por segundo andando (3 a 11 ms por quadro).
+- **D3 decide P-4 (medido):** das escritas de macro aplicadas (1,9 a 2,5 milhões por segundo), **48% a 49% repetem o
+  valor do registrador**; das diretas, 28%. Três métodos concentram 65% das repetições: `0x585` e `0x586` (~330 mil/s
+  cada) e `0x35e` (~245 mil/s). Acima do limiar de 20%: o P-4 merece desenho, começando por identificar esses três e
+  se a escrita deles tem efeito além do valor.
+- **Travadas (relato do usuário: "não dá mais aquelas travadas de ir pra 7, 10, 15 FPS por um segundo"):** nestas duas
+  partidas os números não mostram isso (16 a 33 quadros por minuto acima de 100 ms; segundos de 15 e 16 FPS). Pode
+  valer para outras partidas ou para a carga; fica como relato.
+- **Validado nesta rodada:** build MSVC do lote; as linhas de log do relógio, de D1, D2 e D3 saem como especificado;
+  Walk-B3 aparece na prática ("64 distinct sizes").
 
 ### 7.11 ASTC: textura pequena e envio rápido ao mesmo tempo
 
