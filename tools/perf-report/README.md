@@ -18,11 +18,19 @@ option changed from its default. Two runs are comparable only when these lines m
 mean trouble (alarms of the contained-image discard, failed draws, refused programs, panics) and the FPS of each FrameStats
 window (its size, from the log's `ligado` line). `vibeden.ps1 run` calls it when the emulator closes, so the user sees at once whether the run is worth sending.
 
-It is an analysis tool, not a harness: it has no test of its own. The CSV's `t_ms = 0` is the session's first present,
-not the `[FrameStats] ligado` line (a menu or loading screens sit between them); the tool places it from the closed
-`[FrameStats] #N` lines (each printed by the present that closes its window: line time minus the durations so far, median
-over the windows) and prints where it put it. Two self-checks exit 1: (a) for each closed window inside the analysed
-span, the CSV rows in it and its longest interval match the line (the CSV belongs to the run); (b) each such line sits
-within 0.25 s of the anchor plus the durations (the anchor is right). Mutations and effect on the published numbers:
-`docs/perf-ledger.md` 3, item 6. It also flags a window whose time per draw drifts one way by more than 5%. It only reads
-lines the emulator already logs: a counter the report does not print is not there.
+It is an analysis tool, not a harness. The CSV's `t_ms = 0` is the session's first present, not the `[FrameStats] ligado`
+line (a menu or loading screens sit between them). The tool replays the windows from the CSV by the recorder's own rule
+(`frame_stats.h`, `WindowAccumulator`) and requires each closed `[FrameStats] #N` line to match its replayed window:
+interval count, duration (to the 1 ms it is printed with) and longest interval. A mismatch is `SELF-CHECK FAILED` and exit
+1, and no per-frame figure is printed. The first present's log time is each line's time minus its replayed close time
+(median). A line more than 0.25 s from that is also a failure: that is a consistency check between the log clock and the
+presents, not a proof of the anchor. It also flags a window whose time per draw drifts one way by more than 5%. It only
+reads lines the emulator already logs: a counter the report does not print is not there.
+
+Test of the self-check (synthetic log/CSV pairs, including the counterexample of `docs/perf-ledger.md` 3 item 7):
+
+```sh
+python3 -I tools/perf-report/test_perf_report.py
+```
+
+Mutations and the effect on published numbers: `docs/perf-ledger.md` 3, items 6 and 8.

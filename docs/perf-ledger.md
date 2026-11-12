@@ -8,7 +8,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
 | L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
-| Perf-report | alinhamento e conferência do CSV | `bloqueado`; Perf-B1, snap sem limite aceita janela incompatível | seção 3, item 7 |
+| Perf-report | alinhamento e conferência do CSV | `entregue`; delta de Perf-B1 com o revisor | seção 3, itens 7 e 8 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
 | P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `entregue`; respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). **Defeito do diagnóstico:** o hash lê o buffer de staging mapeado no upload acelerado e derruba o FE com as estatísticas ligadas; correção pedida | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
@@ -640,6 +640,25 @@ Excluir o parcial de End é correto. O bloqueante está na conferência nova, n�
 FrameStats/CSV e diff check. **Não rodou:** nenhuma repetição das 13 partidas e mutações relatadas no item 6 e
 validation-log; sem refazer o saldo ou as medidas publicadas, sem jogo/MSVC/GPU. O contraexemplo mostra uma falha
 na conferência, não prova que as novas medidas das partidas reais estejam erradas.
+
+**8. Delta de Perf-B1 e decisão sobre Perf-D3 (planejador, 2026-11-12; sobre `e629322`).** **Perf-B1:** a conferência
+não aproxima mais nada. `check_csv` reproduz, a partir do CSV, as janelas pela regra do próprio gravador
+(`frame_stats.h`, `WindowAccumulator`: a janela fecha no primeiro present com `t - abertura >= janela`). Cada janela
+reproduzida tem de ser a linha do log, uma a uma: mesma contagem, mesma duração até o arredondamento de 1 ms da impressão
+(0,6 ms de tolerância, sem acúmulo, porque cada duração vem do `t_ms` do CSV, que tem 1 µs) e mesmo maior intervalo
+(0,05 ms). Isso vale para **todas** as janelas fechadas da sessão, não só as do trecho. A origem também passa a ser exata:
+horário da linha menos o fim reproduzido da janela (mediana). O ajuste ao quadro mais próximo saiu. Teste novo,
+`tools/perf-report/test_perf_report.py` (6 casos): um par compatível passa e acha o primeiro present; o contraexemplo do
+item 7 falha (a primeira janela do CSV fecha em 4,350 s com 81 intervalos); uma janela que termina 5 ms depois, com
+contagem e máximo iguais, falha; um máximo diferente, com contagem e fim iguais, falha; uma linha 0,5 s fora do relógio
+falha; e o `analyse` inteiro recusa o contraexemplo com `--from 4 --to 33`. Mutações (cópia do script, sem cache de
+bytecode): sem a conferência de identidade, só a contagem, tolerância de duração de 0,3 s, sem o máximo, sem a
+consistência, origem no `Begin`: cada uma derruba casos por asserção; o controle sem mutação passa. Nas 13 partidas
+guardadas com janela, todas as janelas de cada sessão batem com o CSV e nenhuma falha; os números por quadro ficam os do
+item 6, a menos de 1 quadro (o `063707` dá 605 quadros e 30,23 FPS). **Perf-D3: incorporada.** A conferência de 0,25 s
+agora se chama consistência entre o relógio do log e os presents, e não aparece mais como prova da âncora. A prova de que
+o CSV é da partida é a identidade janela a janela, que é mais forte que antes, mas continua sendo comparação de
+números, não metadados (o commit no cabeçalho do CSV não é conferido contra o log; fica como está).
 
 ## 4. O que falta medir para localizar gargalos
 
