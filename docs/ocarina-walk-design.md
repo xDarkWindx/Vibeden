@@ -7,10 +7,10 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; diff em 15, falta rodada Windows de 9.1 | usuário | 9.1, 13, 15 |
-| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15 | codador/planejador | 9.2, 13.2, 15 |
+| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15; delta pedido na seção 16 | codador | 9.2, 13.2, 15, 16 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
 | D2 | diagnóstico que decide P-3 | `entregue` (`4900a70`, relato 14); espera a revisão do diff e a rodada de 9.1 | revisor | 12, 14 |
-| P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; desenho S13d-B1 fechado em S13.42; falta fechamento e implementação | planejador | `native-shader-gaps.md` S13.39 a S13.42 |
+| P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; perde peso se o S13d tirar 40 das 51 recusas; decidir com D2 | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
