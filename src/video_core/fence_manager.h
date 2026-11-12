@@ -19,6 +19,7 @@
 
 #include "video_core/fence_shutdown.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/fence_wait_stats.h"
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -148,6 +149,9 @@ public:
             func();
         }
         fences.push(std::move(new_fence));
+        if (BackStats::Enabled()) {
+            fences_in_flight_stats.fetch_add(1, std::memory_order_relaxed);
+        }
         if (should_flush) {
             rasterizer.FlushCommands();
         }
@@ -192,6 +196,18 @@ public:
             wait_cv.wait(
                 lk, [&wait_finished] { return wait_finished.load(std::memory_order_relaxed); });
         }
+    }
+
+    /// D5 statistics: what WaitPendingFences(true) would have to wait for. Owner thread only (the GPU thread after a
+    /// full drain of the split, the one that then calls it). Fences in flight are counted only with the statistics on.
+    FenceWaitStats::FenceWork DiagnosticFenceWork() const {
+        return {
+            .fences_in_flight = fences_in_flight_stats.load(std::memory_order_relaxed) != 0,
+            .uncommitted_operations = !uncommitted_operations.empty(),
+            .committed_flushes = ShouldWait(),
+            .uncommitted_flushes = ShouldFlush(),
+            .coalesced_pending = coalesced_pending,
+        };
     }
 
 protected:
@@ -252,6 +268,9 @@ private:
                 delayed_destruction_ring.Push(std::move(current_fence));
             }
             fences.pop();
+            if (BackStats::Enabled()) {
+                fences_in_flight_stats.fetch_sub(1, std::memory_order_relaxed);
+            }
         }
     }
 
@@ -284,6 +303,10 @@ private:
             {
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
+            }
+            // After its downloads and operations: until then the fence still has work to deliver.
+            if (BackStats::Enabled()) {
+                fences_in_flight_stats.fetch_sub(1, std::memory_order_relaxed);
             }
         }
     }
@@ -320,6 +343,8 @@ private:
 
     bool coalesced_pending{};
     u32 coalesced_count{};
+    std::atomic<u32> fences_in_flight_stats{}; ///< D5 statistics: queued fences whose operations have not run
+
     std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
     std::queue<TFence> fences;
     std::deque<std::function<void()>> uncommitted_operations;

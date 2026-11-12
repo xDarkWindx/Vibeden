@@ -16,6 +16,7 @@
 #include "common/settings.h"
 #include "video_core/cache_types.h"
 #include "video_core/engines/fermi_2d.h"
+#include "video_core/fence_wait_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/rasterizer_download_area.h"
@@ -114,6 +115,12 @@ public:
 
     /// Release all pending fences.
     virtual void ReleaseFences(bool force = true) = 0;
+
+    /// D5 statistics: what ReleaseFences(true) would wait for, called by the thread that then calls it. Empty when
+    /// the backend does not say (counted as unknown).
+    [[nodiscard]] virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> FenceWorkForStats() {
+        return std::nullopt;
+    }
 
     /// Notify rasterizer that all caches should be flushed to Switch memory
     virtual void FlushAll() = 0;

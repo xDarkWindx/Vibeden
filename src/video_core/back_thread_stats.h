@@ -22,6 +22,7 @@
 
 #include "common/common_types.h"
 #include "video_core/draw_end_outcomes.h"
+#include "video_core/fence_wait_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/work_outcomes.h"
@@ -226,6 +227,15 @@ struct Shared {
     std::atomic<u64> acquire_ready_after_fences{};
     std::atomic<u64> acquire_suspended{};
     std::atomic<u64> acquire_fence_ticks{}; ///< The front in ReleaseFences(true) for an acquire
+    /// D5 (docs/ocarina-walk-design.md 30): those fence waits by the fence manager's state at the call
+    /// (FenceWaitStats::Totals, field by field), and what they delivered.
+    std::atomic<u64> fence_wait_quiet{}, fence_wait_pending{}, fence_wait_unknown{}, fence_wait_coalesced{};
+    std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::Reason::Count)> fence_wait_reasons{};
+    std::atomic<u64> fence_wait_quiet_bytes{}, fence_wait_pending_bytes{};
+    std::atomic<u64> fence_wait_quiet_batches{}, fence_wait_pending_batches{};
+    /// Never reset (the D5 waits read them before and after): download bytes written to guest memory when a fence
+    /// completed (buffer and texture caches, PopAsyncFlushes), and query flush batches published.
+    std::atomic<u64> delivered_download_bytes_total{}, delivered_query_batches_total{};
     // The semaphore word read from guest memory before the drain (statistics only).
     std::atomic<u64> acquire_ready_before{}; ///< Already satisfied before draining
     std::atomic<u64> acquire_changed{};      ///< The drain changed the word
@@ -642,6 +652,34 @@ private:
     std::atomic<u64>& counter;
     u64 start;
 };
+
+/// D5: one forced fence wait of an unmet native acquire, with what was delivered during it (any thread).
+inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes, u64 batches) {
+    using Kind = FenceWaitStats::WaitNote::Kind;
+    switch (note.kind) {
+    case Kind::Quiet:
+        Add(shared.fence_wait_quiet, 1);
+        Add(shared.fence_wait_quiet_bytes, bytes);
+        Add(shared.fence_wait_quiet_batches, batches);
+        break;
+    case Kind::Pending:
+        Add(shared.fence_wait_pending, 1);
+        Add(shared.fence_wait_pending_bytes, bytes);
+        Add(shared.fence_wait_pending_batches, batches);
+        for (size_t reason = 0; reason < note.reasons.size(); ++reason) {
+            if (note.reasons[reason]) {
+                Add(shared.fence_wait_reasons[reason], 1);
+            }
+        }
+        break;
+    case Kind::Unknown:
+        Add(shared.fence_wait_unknown, 1);
+        break;
+    }
+    if (note.coalesced) {
+        Add(shared.fence_wait_coalesced, 1);
+    }
+}
 
 /// Times a cache lock acquisition outside draws: construct before the lock, call Acquired after it.
 class LockTimer {

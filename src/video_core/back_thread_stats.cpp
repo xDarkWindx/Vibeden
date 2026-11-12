@@ -577,6 +577,21 @@ void Report() {
              per_s(Take(shared.acquire_release_source[ReleaseQmdAdd])),
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])));
+    {
+        FenceWaitStats::Totals fence_waits{};
+        fence_waits.quiet = Take(shared.fence_wait_quiet);
+        fence_waits.pending = Take(shared.fence_wait_pending);
+        fence_waits.unknown = Take(shared.fence_wait_unknown);
+        for (size_t reason = 0; reason < fence_waits.reasons.size(); ++reason) {
+            fence_waits.reasons[reason] = Take(shared.fence_wait_reasons[reason]);
+        }
+        fence_waits.coalesced = Take(shared.fence_wait_coalesced);
+        fence_waits.quiet_bytes = Take(shared.fence_wait_quiet_bytes);
+        fence_waits.pending_bytes = Take(shared.fence_wait_pending_bytes);
+        fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
+        fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
+        LOG_INFO(Render_Vulkan, "{}", FenceWaitStats::Report(fence_waits, seconds));
+    }
     const u64 drains_seen = shared.drains.load(std::memory_order_relaxed);
     const u64 front_slept = Take(shared.front_slept);
     const u64 front_wake = Take(shared.front_wake);

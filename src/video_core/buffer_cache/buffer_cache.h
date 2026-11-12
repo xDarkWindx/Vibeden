@@ -755,6 +755,7 @@ void BufferCache<P>::PopAsyncBuffers() {
                                            end - start);
             if (VideoCommon::BackStats::Enabled()) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.delivered_download_bytes_total, end - start);
             }
         });
         async_downloads.Subtract(device_addr, copy.size, [&](DAddr start, DAddr end) {

@@ -30,6 +30,7 @@
 #include "video_core/query_cache/query_stream.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/accuracy_parts.h"
+#include "video_core/back_thread_stats.h"
 
 namespace VideoCommon {
 
@@ -569,6 +570,9 @@ void QueryCacheBase<Traits>::PopAsyncFlushes() {
     }
     if (mask == 0) {
         return;
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.delivered_query_batches_total, 1); // D5 statistics
     }
     u64 ran_mask = ~mask;
     while (mask) {

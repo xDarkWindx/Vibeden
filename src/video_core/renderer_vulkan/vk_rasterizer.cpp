@@ -1370,6 +1370,10 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     fence_manager.WaitPendingFences(force);
 }
 
+std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::FenceWorkForStats() {
+    return fence_manager.DiagnosticFenceWork();
+}
+
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
                                                 VideoCommon::CacheType which) {
     if (VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::FlushOnInvalidate)) {

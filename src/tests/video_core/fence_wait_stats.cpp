@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h.
+#include <optional>
+#include <catch2/catch_test_macros.hpp>
+#include "video_core/fence_wait_stats.h"
+using namespace VideoCommon::FenceWaitStats;
+
+namespace {
+bool Has(const WaitNote& note, Reason reason) {
+    return note.reasons[static_cast<std::size_t>(reason)];
+}
+} // namespace
+
+TEST_CASE("Fence wait is quiet only with nothing in flight and no fence work pending", "[fence-wait-stats]") {
+    CHECK(IsQuiet(FenceWork{}));
+    // A coalesced mark alone has no operation left: still quiet (Fritchii's FencesQuiet).
+    CHECK(IsQuiet(FenceWork{.coalesced_pending = true}));
+    CHECK_FALSE(IsQuiet(FenceWork{.fences_in_flight = true}));
+    CHECK_FALSE(IsQuiet(FenceWork{.uncommitted_operations = true}));
+    CHECK_FALSE(IsQuiet(FenceWork{.committed_flushes = true}));
+    CHECK_FALSE(IsQuiet(FenceWork{.uncommitted_flushes = true}));
+}
+
+TEST_CASE("Fence wait classification keeps each pending reason and the unknown backend apart", "[fence-wait-stats]") {
+    CHECK(Classify(std::nullopt).kind == WaitNote::Kind::Unknown);
+    const WaitNote quiet = Classify(FenceWork{.coalesced_pending = true});
+    CHECK(quiet.kind == WaitNote::Kind::Quiet);
+    CHECK(quiet.coalesced);
+    for (std::size_t i = 0; i < quiet.reasons.size(); ++i) CHECK_FALSE(quiet.reasons[i]);
+
+    const WaitNote flight = Classify(FenceWork{.fences_in_flight = true, .uncommitted_flushes = true});
+    CHECK(flight.kind == WaitNote::Kind::Pending);
+    CHECK_FALSE(flight.coalesced);
+    CHECK(Has(flight, Reason::FencesInFlight));
+    CHECK_FALSE(Has(flight, Reason::UncommittedOperations));
+    CHECK_FALSE(Has(flight, Reason::CommittedFlushes));
+    CHECK(Has(flight, Reason::UncommittedFlushes));
+
+    const WaitNote operations = Classify(FenceWork{.uncommitted_operations = true, .committed_flushes = true});
+    CHECK(operations.kind == WaitNote::Kind::Pending);
+    CHECK_FALSE(Has(operations, Reason::FencesInFlight));
+    CHECK(Has(operations, Reason::UncommittedOperations));
+    CHECK(Has(operations, Reason::CommittedFlushes));
+    CHECK_FALSE(Has(operations, Reason::UncommittedFlushes));
+}
+
+TEST_CASE("Fence wait report gives each field as a rate", "[fence-wait-stats]") {
+    Totals t{};
+    t.quiet = 4;
+    t.pending = 8;
+    t.reasons = {12, 16, 20, 24};
+    t.unknown = 28;
+    t.coalesced = 32;
+    t.pending_bytes = 4096;
+    t.pending_batches = 36;
+    t.quiet_bytes = 40;
+    t.quiet_batches = 44;
+    CHECK(Report(t, 4.0) ==
+          "Acquire fence waits (D5): quiet 1/s, pending 2/s (fences in flight 3/s, uncommitted operations 4/s, "
+          "committed flushes 5/s, uncommitted flushes 6/s), unknown 7/s, coalesced mark 8/s; delivered by pending "
+          "waits 1024 download bytes/s and 9 query batches/s; by quiet waits 10 bytes/s and 11 batches/s");
+}

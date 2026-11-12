@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iomanip>
+#include <locale>
+#include <optional>
+#include <sstream>
+#include <string>
+
+// D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native
+// semaphore acquire (engines/puller.cpp, ReleaseFences(true)) had to wait for, and what it delivered.
+namespace VideoCommon::FenceWaitStats {
+
+/// The fence manager's state when the wait is called (FenceManager::DiagnosticFenceWork).
+struct FenceWork {
+    bool fences_in_flight{};       ///< Fences queued or still being waited on by the fence thread
+    bool uncommitted_operations{}; ///< Operations waiting for the next fence
+    bool committed_flushes{};      ///< Downloads or queries tied to a queued fence (ShouldWait)
+    bool uncommitted_flushes{};    ///< Downloads or queries the next fence would commit (ShouldFlush)
+    bool coalesced_pending{};      ///< A coalesced signal whose fence is not created yet (no operation left)
+};
+
+/// Quiet: the wait could only invalidate the GPU cache, as nothing is in flight and no fence work is pending. The
+/// condition of Fritchii fritchii-v5.8.4 (FenceManager::FencesQuiet, strict, used by its EXP3 to skip the drain): a
+/// coalesced mark alone does not count, as its operations already ran.
+[[nodiscard]] constexpr bool IsQuiet(const FenceWork& work) {
+    return !work.fences_in_flight && !work.uncommitted_operations && !work.committed_flushes &&
+           !work.uncommitted_flushes;
+}
+
+enum class Reason : std::uint8_t { FencesInFlight, UncommittedOperations, CommittedFlushes, UncommittedFlushes, Count };
+
+/// One report window, from the shared counters.
+struct Totals {
+    std::uint64_t quiet{};
+    std::uint64_t pending{};
+    std::uint64_t unknown{}; ///< The backend gives no fence state (OpenGL)
+    std::array<std::uint64_t, static_cast<std::size_t>(Reason::Count)> reasons{}; ///< Among pending; not exclusive
+    std::uint64_t coalesced{};      ///< Waits with a coalesced mark, quiet or not
+    std::uint64_t quiet_bytes{};    ///< Download bytes written to guest memory during quiet waits (expected 0)
+    std::uint64_t pending_bytes{};
+    std::uint64_t quiet_batches{};  ///< Query flush batches published during quiet waits (expected 0)
+    std::uint64_t pending_batches{};
+};
+
+/// Which counters one wait adds to (the shared atomics mirror Totals field by field).
+struct WaitNote {
+    enum class Kind : std::uint8_t { Quiet, Pending, Unknown } kind{};
+    std::array<bool, static_cast<std::size_t>(Reason::Count)> reasons{};
+    bool coalesced{};
+};
+
+[[nodiscard]] constexpr WaitNote Classify(const std::optional<FenceWork>& work) {
+    WaitNote note{};
+    if (!work) {
+        note.kind = WaitNote::Kind::Unknown;
+        return note;
+    }
+    note.coalesced = work->coalesced_pending;
+    if (IsQuiet(*work)) {
+        note.kind = WaitNote::Kind::Quiet;
+        return note;
+    }
+    note.kind = WaitNote::Kind::Pending;
+    note.reasons[static_cast<std::size_t>(Reason::FencesInFlight)] = work->fences_in_flight;
+    note.reasons[static_cast<std::size_t>(Reason::UncommittedOperations)] = work->uncommitted_operations;
+    note.reasons[static_cast<std::size_t>(Reason::CommittedFlushes)] = work->committed_flushes;
+    note.reasons[static_cast<std::size_t>(Reason::UncommittedFlushes)] = work->uncommitted_flushes;
+    return note;
+}
+
+inline std::string Report(const Totals& t, double seconds) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(0);
+    const auto rate = [&](std::uint64_t value) { return static_cast<double>(value) / seconds; };
+    const auto reason = [&](Reason r) { return rate(t.reasons[static_cast<std::size_t>(r)]); };
+    out << "Acquire fence waits (D5): quiet " << rate(t.quiet) << "/s, pending " << rate(t.pending)
+        << "/s (fences in flight " << reason(Reason::FencesInFlight) << "/s, uncommitted operations "
+        << reason(Reason::UncommittedOperations) << "/s, committed flushes " << reason(Reason::CommittedFlushes)
+        << "/s, uncommitted flushes " << reason(Reason::UncommittedFlushes) << "/s), unknown " << rate(t.unknown)
+        << "/s, coalesced mark " << rate(t.coalesced) << "/s; delivered by pending waits "
+        << rate(t.pending_bytes) << " download bytes/s and " << rate(t.pending_batches)
+        << " query batches/s; by quiet waits " << rate(t.quiet_bytes) << " bytes/s and " << rate(t.quiet_batches)
+        << " batches/s";
+    return out.str();
+}
+
+} // namespace VideoCommon::FenceWaitStats
