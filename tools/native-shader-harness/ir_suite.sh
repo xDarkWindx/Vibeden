@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Cloud build of src/tests/video_core/native_shader.cpp (the WHOLE file) against the real shader_recompiler
+# Cloud build of src/tests/video_core/native_shader.cpp (the WHOLE file, or the one NATIVE_IR_TEST names) against the real shader_recompiler
 # frontend (IR, Maxwell translation, Flow CFG, Ampere lowering), so the native-shader cases that need the IR run
 # here and not only in tests.exe. Settings is the real common/settings.cpp (TranslateProgram and the SPIR-V backend
 # read Settings::values; before it was linked, a case that reached TranslateProgram died with SIGSEGV). The SPIR-V
@@ -15,11 +15,14 @@
 # Needs g++, make, Catch2 3, curl (for the fmt 10 and SPIRV-Headers headers, fetched once) and ~3 minutes the first time.
 # Usage: sh tools/native-shader-harness/ir_suite.sh '<Catch2 test spec>'      (default: the S1/G2 cases)
 # Env:   NATIVE_IR_OUT  work directory (default ${TMPDIR:-/tmp}/native-ir)
+#        NATIVE_IR_TEST  test file of src/tests/video_core to build (default native_shader.cpp); the hidden case of
+#                        dumped shaders, [.native-shader-captured], is native_shader_captured.cpp (Smell-D12)
 #        NATIVE_IR_BACKEND_OBJ  SPIR-V backend and Sirit objects to link (for EDEN_NATIVE_SPIRV_CHECK)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root="$here/../.."
 out=${NATIVE_IR_OUT:-"${TMPDIR:-/tmp}/native-ir"}
+test=${NATIVE_IR_TEST:-native_shader.cpp}
 spec=${1:-"Native full warp*,Native scalar attribute*,Native predicated loop*,Native unsigned global*,Native mip count*,Native global reduction*"}
 mkdir -p "$out/fmtinc/fmt" "$out/spvinc/spirv/unified1" "$out/obj"
 
@@ -63,7 +66,7 @@ done
 make -s -f "$mk" -j "$(nproc)"
 [ "${NATIVE_IR_BUILD_ONLY:-0}" = 1 ] && exit 0
 rm -f "$out/native_shader.o" "$out/native_ir"
-g++ $flags -c "$root/src/tests/video_core/native_shader.cpp" -o "$out/native_shader.o"
+g++ $flags -c "$root/src/tests/video_core/$test" -o "$out/native_shader.o"
 backend_objects=""
 [ -n "${NATIVE_IR_BACKEND_OBJ:-}" ] && backend_objects=$(ls "$NATIVE_IR_BACKEND_OBJ"/*.o)
 g++ -o "$out/native_ir" "$out/native_shader.o" "$out"/obj/*.o $backend_objects -lCatch2Main -lCatch2 -pthread -Wl,--unresolved-symbols=ignore-all 2> "$out/link.log" ||

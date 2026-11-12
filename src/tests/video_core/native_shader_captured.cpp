@@ -1,0 +1,275 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The hidden case of dumped native shaders (S15-B7, Smell-D12 in docs/history/code-smells-2026-11-12.md 6): a captured
+// graphics pair and the dumped compute programs of a fixture directory (EDEN_NATIVE_SHADER_FIXTURES), through the CFG,
+// TranslateProgram and, with EDEN_NATIVE_SPIRV_CHECK, EmitSPIRV. Moved out of native_shader.cpp so that
+// tools/native-shader-harness/ir_suite.sh builds it alone (NATIVE_IR_TEST=native_shader_captured.cpp).
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "common/common_types.h"
+#include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "shader_recompiler/frontend/ampere/program_address_map.h"
+#include "shader_recompiler/frontend/ampere/program_capture.h"
+#include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "shader_recompiler/frontend/maxwell/translate_program.h"
+#include "shader_recompiler/host_translate_info.h"
+#include "shader_recompiler/profile.h"
+#include "shader_recompiler/program_header.h"
+#include "native_shader_environment.h"
+
+namespace {
+namespace IR = Shader::IR;
+using Native = Shader::Ampere::Instruction;
+using NativeShaderTests::EmptyEnvironment;
+} // Anonymous namespace
+
+TEST_CASE("Captured native shader pair compiles through existing control flow and shader IR", "[.native-shader-captured]") {
+    const char* directory = std::getenv("EDEN_NATIVE_SHADER_FIXTURES");
+    REQUIRE(directory != nullptr);
+    class FixtureEnvironment final : public EmptyEnvironment {
+    public:
+        FixtureEnvironment(const std::vector<u64>& code_, std::span<const u8> header, Shader::Stage stage_)
+            : code{code_} {
+            std::memcpy(&sph, header.data(), sizeof(sph));
+            stage = stage_;
+            start_address = 0;
+            is_proprietary_driver = true;
+        }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        u32 TranslateProgramAddress(u32 address) const override {
+            const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
+            if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
+            return *translated;
+        }
+        u32 LocalMemorySize() const override { return static_cast<u32>(sph.LocalMemorySize()) + sph.common3.shader_local_memory_crs_size; }
+        u32 TextureBoundBuffer() const override { return texture_bank; }
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            if (bank == 0 && !cbuf0.empty()) {
+                REQUIRE(offset % 4 == 0);
+                return cbuf0.at(offset / 4);
+            }
+            if (bank == 1 && !cbuf1.empty()) {
+                REQUIRE(offset % 4 == 0);
+                REQUIRE(offset / 4 < cbuf1.size());
+                return cbuf1.at(offset / 4);
+            }
+            INFO("constant bank=" << bank << " offset=" << offset);
+            if (const auto found = extra_cbufs.find(bank); found != extra_cbufs.end()) {
+                REQUIRE(offset % 4 == 0);
+                return found->second.at(offset / 4);
+            }
+            if (dumped_compute) return 0; // the dump has no constant buffers: zero, as in a fresh bank
+            REQUIRE(bank == texture_bank);
+            return 0; // Synthetic texture handle; only compilation is tested here.
+        }
+        Shader::TextureType ReadTextureType(u32) override { return Shader::TextureType::Color2D; }
+        u32 SharedMemorySize() const override { return dumped_compute ? 0xC000 : 0; }
+        std::array<u32, 3> WorkgroupSize() const override { return dumped_compute ? std::array<u32, 3>{32, 1, 1} : std::array<u32, 3>{}; }
+        bool dumped_compute{};
+        const std::vector<u64>& code;
+        std::unordered_map<u32, std::vector<u32>> extra_cbufs;
+        u32 texture_bank{2};
+        std::vector<u32> cbuf0;
+        std::vector<u32> cbuf1;
+    };
+    const bool has_pair = std::filesystem::exists(std::filesystem::path{directory} / "native-graphics-shader-1.bin");
+    for (const int stage : {1, 5}) {
+        if (!has_pair) break; // a directory with only dumped compute programs (below)
+        const auto path = std::filesystem::path{directory} / ("native-graphics-shader-" + std::to_string(stage) + ".bin");
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        REQUIRE(file.good());
+        const auto size = static_cast<size_t>(file.tellg());
+        REQUIRE(size >= 0x90);
+        std::vector<u8> bytes(size);
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+        std::vector<Native> input((size - 0x80) / 16);
+        std::memcpy(input.data(), bytes.data() + 0x80, input.size() * 16);
+        const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+        INFO("stage=" << stage << " offset=" << lowered.error_offset << " error=" << lowered.error);
+        REQUIRE(lowered);
+        Shader::Ampere::ProgramCaptureState capture;
+        u32 captured_size{};
+        for (u32 i = 0; i < input.size(); ++i) {
+            const auto status = capture.Observe(input[i], i);
+            REQUIRE(status != Shader::Ampere::ProgramCaptureState::Result::InvalidTarget);
+            if (status == Shader::Ampere::ProgramCaptureState::Result::Complete) {
+                captured_size = (i + 1) * sizeof(Native);
+                break;
+            }
+        }
+        REQUIRE(captured_size == lowered.source_size);
+        std::vector<u64> code(0x50 / 8);
+        for (const u64 word : lowered.instructions) {
+            if ((code.size() * 8) % 32 == 0) code.push_back(0);
+            code.push_back(word);
+        }
+        code.push_back(0);
+        Shader::Ampere::AppendNativeAddressMap(code, lowered.source_instruction_offsets);
+        FixtureEnvironment env{code, std::span{bytes}.first(0x50), stage == 1 ? Shader::Stage::VertexB : Shader::Stage::Fragment};
+        if (lowered.required_texture_buffer != ~0U) env.texture_bank = lowered.required_texture_buffer;
+        auto constants_path = std::filesystem::path{directory} / ("cbuf1-" + std::to_string(stage) + ".bin");
+        if (!std::filesystem::exists(constants_path)) constants_path = std::filesystem::path{directory} / "cbuf1.bin";
+        std::ifstream constants(constants_path, std::ios::binary | std::ios::ate);
+        if (constants) {
+            env.cbuf1.resize(static_cast<size_t>(constants.tellg()) / 4);
+            constants.seekg(0);
+            constants.read(reinterpret_cast<char*>(env.cbuf1.data()), env.cbuf1.size() * 4);
+        }
+        auto roots_path = std::filesystem::path{directory} / ("cbuf0-" + std::to_string(stage) + ".bin");
+        if (!std::filesystem::exists(roots_path)) roots_path = std::filesystem::path{directory} / "cbuf0.bin";
+        std::ifstream roots(roots_path, std::ios::binary | std::ios::ate);
+        if (roots) {
+            env.cbuf0.resize(static_cast<size_t>(roots.tellg()) / 4);
+            roots.seekg(0);
+            roots.read(reinterpret_cast<char*>(env.cbuf0.data()), env.cbuf0.size() * 4);
+        }
+        for (u32 bank = 2; bank < Shader::Info::MAX_CBUFS; ++bank) {
+            auto bank_path = std::filesystem::path{directory} / ("cbuf" + std::to_string(bank) + "-" + std::to_string(stage) + ".bin");
+            if (!std::filesystem::exists(bank_path)) bank_path = std::filesystem::path{directory} / ("cbuf" + std::to_string(bank) + ".bin");
+            std::ifstream bank_constants(bank_path, std::ios::binary | std::ios::ate);
+            if (!bank_constants) continue;
+            auto& words = env.extra_cbufs[bank];
+            words.resize(static_cast<size_t>(bank_constants.tellg()) / 4);
+            bank_constants.seekg(0);
+            bank_constants.read(reinterpret_cast<char*>(words.data()), words.size() * 4);
+        }
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+        Shader::ObjectPool<IR::Inst> inst_pool;
+        Shader::ObjectPool<IR::Block> block_pool;
+        Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+        Shader::HostTranslateInfo host;
+        host.support_buffer_texture_handles = !env.cbuf0.empty();
+        host.support_int64 = true;
+        host.support_float64 = true;
+        host.support_float16 = true;
+        auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+        if (const char* report = std::getenv("EDEN_NATIVE_DESCRIPTOR_REPORT")) {
+            std::ofstream output(report, std::ios::app);
+            for (const auto& descriptor : program.info.texture_descriptors) {
+                if (!descriptor.buffer_source.enabled) continue;
+                output << "stage=" << stage << " type=" << static_cast<u32>(descriptor.type)
+                       << " query=" << descriptor.buffer_source.width_query
+                       << " field=" << descriptor.buffer_source.offset
+                       << " count=" << descriptor.count << '\n';
+                for (const auto& guard : descriptor.buffer_source.exclusions) if (guard.mask)
+                    output << " exclusion offset=" << guard.offset << " mask=" << guard.mask
+                           << " value=" << guard.value << " not_equal=" << guard.not_equal << '\n';
+            }
+        }
+        REQUIRE(program.stage == env.ShaderStage());
+        REQUIRE_FALSE(program.blocks.empty());
+        REQUIRE_FALSE(program.post_order_blocks.empty());
+        if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
+            Shader::Profile profile;
+            profile.supported_spirv = 0x00010300;
+            profile.support_int64 = true;
+            const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
+            REQUIRE(binary.size() > 5);
+            REQUIRE(binary[0] == 0x07230203);
+        }
+    }
+
+    // Dumped compute programs (S15.47 item 2, S15-B7): every <title>_<hash>_cs.ash in the directory (or the ones whose
+    // name contains EDEN_NATIVE_SHADER_CS), already lowered to Maxwell words, through the CFG, TranslateProgram and, with
+    // EDEN_NATIVE_SPIRV_CHECK and the backend linked (ir_suite.sh NATIVE_IR_BACKEND_OBJ), EmitSPIRV. DumpImpl writes the
+    // code from the environment's initial offset, which a native compute program puts at sizeof(SPH) = 0x50
+    // (ComputeEnvironment): the file is loaded at 0x50 and the CFG starts there, and its trailing address map serves
+    // the branch targets as in the emulator. Scheduling words sit at absolute
+    // addresses that are multiples of 0x20 (location.h) and the lowering leaves them zero, so a nonzero word there means
+    // the phase is wrong and the program is reported as such, not translated. The dump has no constant buffers,
+    // workgroup size nor shared memory size: banks read zero, the workgroup is 32x1x1 and shared memory 48 KiB, so a
+    // result that depends on them (an indirect branch tracked through a constant buffer) is no evidence. Every program is
+    // tried; the failures are listed together.
+    std::vector<std::string> failures;
+    size_t compute_programs{};
+    const char* only = std::getenv("EDEN_NATIVE_SHADER_CS");
+    std::vector<std::filesystem::path> dumped;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        const auto name = entry.path().filename().string();
+        if (name.ends_with("_cs.ash") && (!only || name.find(only) != std::string::npos)) dumped.push_back(entry.path());
+    }
+    std::ranges::sort(dumped);
+    for (const auto& path : dumped) {
+        constexpr u32 dump_start = 0x50;
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        std::vector<u64> code(dump_start / 8 + static_cast<size_t>(file.tellg()) / 8);
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(code.data() + dump_start / 8),
+                  static_cast<std::streamsize>((code.size() - dump_start / 8) * 8));
+        // DumpImpl pads the file with zero words; a native program ends with its address map (entries, count, magic),
+        // which the lowering appended after the code and which maps branch targets as in the emulator.
+        while (code.size() > dump_start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) {
+            code.pop_back();
+        }
+        size_t program_end = code.size();
+        if (Shader::Ampere::HasNativeAddressMap(code)) {
+            program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
+        }
+        u32 misplaced{};
+        for (size_t index = dump_start / 8; index < program_end; ++index) {
+            if ((index * 8) % 0x20 == 0 && code[index] != 0) ++misplaced;
+        }
+        if (misplaced != 0) {
+            failures.push_back(path.filename().string() + " phase: " + std::to_string(misplaced) +
+                               " nonzero words at scheduling positions");
+            continue;
+        }
+        const std::array<u8, 0x50> no_header{};
+        FixtureEnvironment env{code, no_header, Shader::Stage::Compute};
+        env.dumped_compute = true;
+        ++compute_programs;
+        const char* step = "cfg";
+        try {
+            Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+            Shader::ObjectPool<IR::Inst> inst_pool;
+            Shader::ObjectPool<IR::Block> block_pool;
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_start};
+            step = "translate";
+            Shader::HostTranslateInfo host;
+            host.support_int64 = true;
+            host.support_float64 = true;
+            host.support_float16 = true;
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
+                step = "emit";
+                Shader::Profile profile;
+                profile.supported_spirv = 0x00010600;
+                profile.support_int64 = true;
+                // The user's NVIDIA card: 32-lane subgroups with vote and shuffles (what the HMMA paths ask for).
+                profile.max_subgroup_size = 32;
+                profile.support_vote = true;
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
+                if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
+                    std::filesystem::create_directories(out);
+                    std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
+                    module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
+                }
+            }
+        } catch (const std::exception& error) {
+            failures.push_back(path.filename().string() + " " + step + ": " + error.what());
+        }
+    }
+    std::string list;
+    for (const auto& failure : failures) list += failure + "\n";
+    INFO("dumped compute programs " << compute_programs << ", failed " << failures.size() << "\n" << list);
+    REQUIRE((has_pair || compute_programs != 0));
+    CHECK(failures.empty());
+}

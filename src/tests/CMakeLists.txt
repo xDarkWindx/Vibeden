@@ -49,6 +49,8 @@ add_executable(tests
     video_core/fence_shutdown.cpp
     video_core/query_segments.cpp
     video_core/native_shader.cpp
+    video_core/native_shader_captured.cpp
+    video_core/native_shader_environment.h
     video_core/native_av1.cpp
     video_core/native_swizzle.cpp
     video_core/nvn_storage_descriptor.cpp

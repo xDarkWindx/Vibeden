@@ -11,7 +11,7 @@ descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice e
 
 | Precisa de | Já existe | Onde |
 | --- | --- | --- |
-| Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão; `EDEN_NATIVE_DESCRIPTOR_REPORT` escreve os descritores | `src/tests/video_core/native_shader.cpp` |
+| Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão; `EDEN_NATIVE_DESCRIPTOR_REPORT` escreve os descritores; na nuvem, `NATIVE_IR_TEST=native_shader_captured.cpp ir_suite.sh` compila só ele | `src/tests/video_core/native_shader_captured.cpp` |
 | Baixar (lowering) um programa nativo e ver se aceita, para o zip inteiro | `drv.cpp` (aceita ou recusa por arquivo), `hash.cpp`, `cfg_cmp.cpp`, `modes.sh` | `tools/native-lowering-diff/` |
 | Ler e mexer no zip de dumps | `shader_zip.py` (`extract`, `add`, `drop`, `check`) | `tools/dumps/` |
 | Rodar casos do tradutor e do IR sem o emulador | `ir_suite.sh '<filtro>'` (stub de log; `TranslateProgram` não liga por `Settings::values`) | `tools/native-shader-harness/` |
@@ -127,6 +127,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
+| `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`, fase pelo endereço gravado), separado de `native_shader.cpp` (Smell-D12) |
+| `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
 | `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
 | `src/tests/video_core/query_segments_cases.h` | Scenarios of the occlusion packet (inventory 7.5.47) shared by the CPU test (query_segments.cpp) and the harness that |
