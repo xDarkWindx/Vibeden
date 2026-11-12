@@ -27,6 +27,8 @@ struct BufferTextureViewInput {
     bool integer_format;         ///< The view's format is an integer one
     ViewAspect aspect;           ///< The aspect the view was created with
     bool supports_depth_compare; ///< The view's format supports depth comparison sampling
+    /// Policy buffer_table_depth_on_color=bind (S13.47): a colour view in a depth descriptor is bound as it is
+    bool bind_color_under_depth{};
 };
 
 /// What to bind for that record.
@@ -36,7 +38,10 @@ enum class BufferTextureView : u8 {
     NullInteger,       ///< The null view; an integer format cannot serve a float sample
     NullNoHandle,      ///< The null view; the view has no handle of the descriptor's type
     NullNotDepth,      ///< The null view; a depth descriptor and a view whose aspect is not exactly depth
-    NullNoDepthCompare ///< The null view; a depth view whose format cannot be sampled with comparison
+    NullNoDepthCompare, ///< The null view; a depth view whose format cannot be sampled with comparison
+    /// The record's colour view in a depth descriptor, bound as it is (policy buffer_table_depth_on_color=bind, S13.47):
+    /// sampling with comparison a format without that support is undefined by Vulkan; a declared mitigation
+    UseColorUnderDepth,
 };
 
 /// The selection of the view of a buffer-backed table record. The table binds every record, including records this
@@ -49,7 +54,11 @@ constexpr BufferTextureView SelectBufferTextureView(const BufferTextureViewInput
     if (in.integer_format) return BufferTextureView::NullInteger;
     if (!in.has_handle) return BufferTextureView::NullNoHandle;
     if (in.descriptor_depth) {
-        if (in.aspect != ViewAspect::Depth) return BufferTextureView::NullNotDepth;
+        if (in.aspect != ViewAspect::Depth) {
+            // Only a colour view, and only with the policy: stencil-only, combined and aspect-less views stay null.
+            if (in.aspect == ViewAspect::Color && in.bind_color_under_depth) return BufferTextureView::UseColorUnderDepth;
+            return BufferTextureView::NullNotDepth;
+        }
         if (!in.supports_depth_compare) return BufferTextureView::NullNoDepthCompare;
     }
     return BufferTextureView::Use;
@@ -63,6 +72,7 @@ constexpr const char* BufferTextureViewName(BufferTextureView view) {
     case BufferTextureView::NullNoHandle: return "no view of the type";
     case BufferTextureView::NullNotDepth: return "aspect is not depth";
     case BufferTextureView::NullNoDepthCompare: return "no depth comparison";
+    case BufferTextureView::UseColorUnderDepth: return "bound colour under depth compare";
     }
     return "unknown";
 }

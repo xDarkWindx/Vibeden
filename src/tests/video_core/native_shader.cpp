@@ -9156,8 +9156,9 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     using VideoCommon::BufferTextureView;
     using VideoCommon::ViewAspect;
     // Named cases of S13.11 and S13.15 first, then the whole matrix against the rule written out.
-    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty = false) {
-        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare});
+    const auto select = [](bool depth, bool handle, bool integer, ViewAspect aspect, bool compare, bool empty = false,
+                           bool bind = false) {
+        return VideoCommon::SelectBufferTextureView({depth, empty, handle, integer, aspect, compare, bind});
     };
     // An empty record binds the null view without counting as a refusal.
     REQUIRE(select(false, false, false, ViewAspect::None, false, true) == BufferTextureView::NullEmpty);
@@ -9177,22 +9178,36 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     REQUIRE(select(false, true, false, ViewAspect::Color, false) == BufferTextureView::Use);
     REQUIRE(select(false, true, false, ViewAspect::Depth, false) == BufferTextureView::Use);
     REQUIRE(select(false, true, true, ViewAspect::Color, false) == BufferTextureView::NullInteger);
+    // S13.47, policy buffer_table_depth_on_color: with bind, a colour view in a depth descriptor is bound as it is;
+    // stencil, combined, aspect-less and integer views stay null, and without bind the colour view does too.
+    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, true) == BufferTextureView::UseColorUnderDepth);
+    REQUIRE(select(true, true, false, ViewAspect::Stencil, true, false, true) == BufferTextureView::NullNotDepth);
+    REQUIRE(select(true, true, false, ViewAspect::DepthStencil, true, false, true) == BufferTextureView::NullNotDepth);
+    REQUIRE(select(true, true, false, ViewAspect::None, true, false, true) == BufferTextureView::NullNotDepth);
+    REQUIRE(select(true, true, true, ViewAspect::Color, false, false, true) == BufferTextureView::NullInteger);
+    REQUIRE(select(true, false, false, ViewAspect::Color, false, false, true) == BufferTextureView::NullNoHandle);
+    REQUIRE(select(true, true, false, ViewAspect::Color, false, false, false) == BufferTextureView::NullNotDepth);
+    // A colour descriptor is the same in both modes.
+    REQUIRE(select(false, true, false, ViewAspect::Color, false, false, true) == BufferTextureView::Use);
 
     constexpr std::array aspects{ViewAspect::None, ViewAspect::Color, ViewAspect::Depth, ViewAspect::Stencil,
                                  ViewAspect::DepthStencil};
     u32 cases{};
     for (const bool empty : {false, true}) for (const bool depth : {false, true}) for (const bool handle : {false, true})
-    for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true}) {
+    for (const bool integer : {false, true}) for (const ViewAspect aspect : aspects) for (const bool compare : {false, true})
+    for (const bool bind : {false, true}) {
         const bool use = !empty && handle && !integer && (!depth || (aspect == ViewAspect::Depth && compare));
-        const auto chosen = select(depth, handle, integer, aspect, compare, empty);
+        const bool colour_under_depth = !empty && handle && !integer && depth && aspect == ViewAspect::Color && bind;
+        const auto chosen = select(depth, handle, integer, aspect, compare, empty, bind);
         INFO("empty " << empty << " depth " << depth << " handle " << handle << " integer " << integer << " aspect "
-             << static_cast<int>(aspect) << " compare " << compare);
+             << static_cast<int>(aspect) << " compare " << compare << " bind " << bind);
         REQUIRE((chosen == BufferTextureView::Use) == use);
+        REQUIRE((chosen == BufferTextureView::UseColorUnderDepth) == colour_under_depth);
         REQUIRE((chosen == BufferTextureView::NullEmpty) == empty);
         REQUIRE(std::string_view{VideoCommon::BufferTextureViewName(chosen)} != "unknown");
         ++cases;
     }
-    REQUIRE(cases == 160);
+    REQUIRE(cases == 320);
 }
 
 // S13.47: one warning per distinct combination of (choice, format, descriptor type, depth), up to 32, then one line for

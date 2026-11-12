@@ -56,7 +56,17 @@ inline constexpr std::array<Machine::Mode, 2> kNativeGpuTimeModes{{
     {"nanoseconds", "experimental", "new default; A/B against legacy-ticks owed before main"},
     {"legacy-ticks", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 4> kEntries{{
+// docs/native-shader-gaps.md S13.47: a depth-compare descriptor of a buffer-backed table whose record is a colour view
+// (Ocarina form A: R16_FLOAT). "null" binds the null view, as S13b decided (VUID 06479: comparison needs a format with
+// depth-comparison support); "bind" binds the colour view as it is, as Frizti/Fritchii fritchii-v5.8.4 does
+// (pipeline_helper.h, PushImageDescriptors): undefined by Vulkan, an experiment until the round. No alias.
+inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthOnColorModes{{
+    {"null", "compat", ""},
+    {"bind", "experimental",
+     "mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the exact "
+     "comparison would be in the shader"},
+}};
+inline constexpr std::array<Machine::Entry, 5> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -75,6 +85,7 @@ inline constexpr std::array<Machine::Entry, 4> kEntries{{
      {}},
     {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"buffer_table_depth_on_color", kBufferTableDepthOnColorModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -83,6 +94,7 @@ struct Snapshot {
     bool held_write_merge;
     bool discard_contained_images;
     bool native_gpu_nanoseconds;
+    bool buffer_table_depth_on_color_bind;
 };
 
 template <class Reader>
@@ -112,7 +124,8 @@ Snapshot Resolve(Reader&& reader) {
     const bool merge = resolution.selected[1].mode == 0;
     const bool discard_contained = resolution.selected[2].mode == 0;
     const bool native_nanoseconds = resolution.selected[3].mode == 0;
-    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds};
+    const bool depth_on_color_bind = resolution.selected[4].mode == 1;
+    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

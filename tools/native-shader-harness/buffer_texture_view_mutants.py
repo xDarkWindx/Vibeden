@@ -35,6 +35,11 @@ MUTATIONS = {
     'warning-repeats-said': ('            return Action::Repeat;', '            return Action::Log;'),
     'warning-without-limit': ('        if (seen.size() < LIMIT) {', '        if (true) {'),
     'warning-limit-said-again': ('        if (!limit_said) {\n            limit_said = true;', '        if (true) {\n            limit_said = true;'),
+    # S13.47: the bind mode of buffer_table_depth_on_color.
+    'bind-accepts-stencil': ('if (in.aspect == ViewAspect::Color && in.bind_color_under_depth)', 'if ((in.aspect == ViewAspect::Color || in.aspect == ViewAspect::Stencil) && in.bind_color_under_depth)'),
+    'bind-accepts-integer': ('if (in.integer_format) return BufferTextureView::NullInteger;', 'if (in.integer_format && !in.bind_color_under_depth) return BufferTextureView::NullInteger;'),
+    'null-accepts-colour': ('if (in.aspect == ViewAspect::Color && in.bind_color_under_depth)', 'if (in.aspect == ViewAspect::Color)'),
+    'bind-binds-as-plain-use': ('return BufferTextureView::UseColorUnderDepth;', 'return BufferTextureView::Use;'),
     'warning-ignores-format': ('        bool operator==(const Combination&) const = default;',
                                '        bool operator==(const Combination& o) const { return choice == o.choice && type == o.type && depth == o.depth; }'),
 }

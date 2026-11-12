@@ -35,7 +35,13 @@ const std::string contained_text =
 // The fourth (docs/ocarina-walk-design.md 9.1, P-1) at its default ends every effective line after the third.
 const std::string native_time_text =
     "experimental: new default; A/B against legacy-ticks owed before main; boundary: process)";
-const std::string native_time_default = ", native_gpu_time=nanoseconds (origin: default; " + native_time_text;
+// The fifth (docs/native-shader-gaps.md S13.47) at its default ends every effective line after the fourth.
+const std::string depth_on_color_default = ", buffer_table_depth_on_color=null (origin: default; compat; boundary: process)";
+const std::string depth_on_color_text =
+    "experimental: mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the "
+    "exact comparison would be in the shader; boundary: process)";
+const std::string native_time_default =
+    ", native_gpu_time=nanoseconds (origin: default; " + native_time_text + depth_on_color_default;
 const std::string contained_default =
     ", contained_images=discard (origin: default; " + contained_text + native_time_default;
 const std::string effective_default =
@@ -444,14 +450,15 @@ TEST_CASE("policy native_gpu_time: nanoseconds by default, legacy-ticks selectab
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(
-            ", native_gpu_time=legacy-ticks (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", native_gpu_time=legacy-ticks (origin: EDEN_POLICY; compat; boundary: process)" + depth_on_color_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=nanoseconds"}});
         CHECK(s.native_gpu_nanoseconds);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_gpu_time=nanoseconds (origin: EDEN_POLICY; " + native_time_text));
+        CHECK(lines[0].text.ends_with(", native_gpu_time=nanoseconds (origin: EDEN_POLICY; " + native_time_text +
+                                      depth_on_color_default));
     }
     {
         // With the others in the same input, in another order.
@@ -483,6 +490,56 @@ TEST_CASE("policy native_gpu_time: it has no alias, and the old aliases do not m
     CHECK(P::kEntries[3].parse_alias == nullptr);
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
     CHECK(s.native_gpu_nanoseconds);
+}
+
+TEST_CASE("policy buffer_table_depth_on_color: null by default, bind selectable, said in the effective line",
+          "[policy-pure]") {
+    CHECK_FALSE(Resolve().buffer_table_depth_on_color_bind);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind"}});
+        CHECK(s.buffer_table_depth_on_color_bind);
+        CHECK(s.resolution.problems.empty());
+        // The other four keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=bind (origin: EDEN_POLICY; " + depth_on_color_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=null"}});
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=null (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        // With the others in the same input, in another order.
+        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks,buffer_table_depth_on_color=bind,"
+                                                "contained_images=keep"}});
+        CHECK(s.buffer_table_depth_on_color_bind);
+        CHECK_FALSE(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.discard_contained_images);
+    }
+}
+
+TEST_CASE("policy buffer_table_depth_on_color: an unknown mode is an error and the default stays; no alias",
+          "[policy-pure]") {
+    for (const char* raw : {"buffer_table_depth_on_color=on", "buffer_table_depth_on_color=", "buffer_table_depth_on_color=Bind",
+                            "buffer_table_depth_on_color=bind,buffer_table_depth_on_color=null"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,native_gpu_time=oops"}});
+    CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+    CHECK(P::kEntries[4].name == "buffer_table_depth_on_color");
+    CHECK(P::kEntries[4].alias.empty());
+    CHECK(P::kEntries[4].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

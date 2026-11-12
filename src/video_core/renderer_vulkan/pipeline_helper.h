@@ -15,6 +15,7 @@
 
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "core/policy_registry.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/shader_info.h"
 #include "shader_recompiler/exception.h"
@@ -416,8 +417,13 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                     .integer_format = VideoCore::Surface::IsPixelFormatInteger(image_view.format),
                     .aspect = ToViewAspect(image_view.ViewAspectMask()),
                     .supports_depth_compare = image_view.SupportsDepthComparison(),
+                    .bind_color_under_depth = Core::Policy::Session().buffer_table_depth_on_color_bind,
                 });
+                if (choice == VideoCommon::BufferTextureView::UseColorUnderDepth && VideoCommon::BackStats::Enabled()) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_view_color_under_depth, 1);
+                }
                 if (choice != VideoCommon::BufferTextureView::Use &&
+                    choice != VideoCommon::BufferTextureView::UseColorUnderDepth &&
                     choice != VideoCommon::BufferTextureView::NullEmpty) {
                     namespace BackStats = VideoCommon::BackStats;
                     if (BackStats::Enabled()) {
@@ -451,7 +457,9 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                             VideoCommon::BufferTextureViewWarnings::LIMIT);
                     }
                 }
-                if (choice != VideoCommon::BufferTextureView::Use) vk_image_view = VK_NULL_HANDLE;
+                if (choice != VideoCommon::BufferTextureView::Use &&
+                    choice != VideoCommon::BufferTextureView::UseColorUnderDepth)
+                    vk_image_view = VK_NULL_HANDLE;
             }
             if (vk_image_view == VK_NULL_HANDLE) {
                 const VkImageView null_image_view{texture_cache.GetImageView(VideoCommon::NULL_IMAGE_VIEW_ID).Handle(desc.type)};

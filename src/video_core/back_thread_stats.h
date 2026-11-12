@@ -421,6 +421,8 @@ struct Shared {
     /// sampled image is made for one (per distinct pair of a compact table, per element otherwise).
     std::atomic<u64> buffer_view_null_integer{}, buffer_view_null_no_handle{}, buffer_view_null_not_depth{};
     std::atomic<u64> buffer_view_null_no_depth_compare{};
+    /// ... and records whose colour view is bound under a depth comparison (policy buffer_table_depth_on_color=bind).
+    std::atomic<u64> buffer_view_color_under_depth{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies

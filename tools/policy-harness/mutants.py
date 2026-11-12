@@ -54,6 +54,12 @@ MUTATIONS = [
     ("native-time-projection-reversed", REGISTRY, r'resolution\.selected\[3\]\.mode == 0;', 'resolution.selected[3].mode != 0;'),
     ("native-time-projection-reads-contained", REGISTRY, r'resolution\.selected\[3\]\.mode == 0;', 'resolution.selected[2].mode == 0;'),
     ("native-time-classified-compat", REGISTRY, r'\{"nanoseconds", "experimental",', '{"nanoseconds", "compat",'),
+    # buffer_table_depth_on_color (docs/native-shader-gaps.md S13.47).
+    ("depth-on-color-default-bind", REGISTRY, r'kBufferTableDepthOnColorModes, 0,', 'kBufferTableDepthOnColorModes, 1,'),
+    ("depth-on-color-projection-reversed", REGISTRY, r'resolution\.selected\[4\]\.mode == 1;', 'resolution.selected[4].mode != 1;'),
+    ("depth-on-color-projection-reads-native", REGISTRY, r'resolution\.selected\[4\]\.mode == 1;', 'resolution.selected[3].mode == 1;'),
+    ("depth-on-color-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",', '{"bind", "compat",'),
+    ("depth-on-color-mitigation-note-missing", REGISTRY, r'"mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan \(VUID 06479\); the exact "\s*"comparison would be in the shader"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
