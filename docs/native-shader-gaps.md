@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.7, S15.8, S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (relato S15.1); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.1, S15.7, S15.8, S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3158,6 +3158,65 @@ por segundo, e a imagem contra a captura do Fritchii.
 
 **Não verifiquei:** o comportamento do Eglantine e do Lichii nessas famílias; a semântica real das lanes do `FSWZADD`;
 qual ramo da prova do `0x942` falha; se o compute recusado é o das listas de luz. Tudo isso está nos passos acima.
+
+### S15.1 Relato: lote A, `ATOMS.POPC.INC` com offset (A1) e `AST` na tabela de pressão (A2) (codador, 2026-11-12; `c392820..08bc9c8`)
+
+Dois commits, um por família, pelos critérios do S10.2.
+
+**A1, `ccb27b3` (`lower_to_maxwell.h`, `case 0xf8c`).** Palavra real: `0aff7f8c 00000400 0d00003f` (`ATOMS.POPC.INC [R10 + 4]`,
+sem `stride`). O offset imediato (`Bits(40,24)`) vai ao `ATOMS` do Maxwell como `offset >> 2` nos bits 30..51, como no
+`case 0x38c` (verificado: `atomic_operations_shared_memory.cpp` lê `BitField<30, 22>` e multiplica por 4). Igual ao vizinho,
+só sem escala de endereço: offset com `stride`, ou desalinhado, continua "native shared increment mode" (o `0x38c` também só
+aceita `stride` 0; decidir a ordem escala-depois-offset seria semântica que os vizinhos não têm). O byte baixo da segunda
+palavra (fonte) continua exigido zero.
+
+**A2, `1f3d433` (`register_pressure.h`, `PrepareRegisterPressure`).** Palavras reais: `ff007322 000070e8 00000cff`
+(`a[0x70]` de R232, 4 componentes), `ff007322 000070f4 00000cff` (de R244, 4), `ff007322 000100e8 000004ff` e
+`ff007322 0000f0e8 000004ff` (de R232, 2), vértice RZ. A entrada lê os campos que o lowering usa (`case 0x322`): dado em 32
+com `Bits(74,2)+1` componentes, `Ra` em 24 (tem de ser RZ), vértice em 64. O S9-B1 (quarteto que cruza a fronteira da
+reserva) vale para o `AST` pela mesma checagem comum (verificado no teste: R230..R233 recusa).
+
+**Testes (`native_shader.cpp`):** `Native shared increment keeps an aligned immediate offset and refuses the others` (valor
+na memória compartilhada, com as palavras ao redor semeadas; recusa de desalinhado e de offset com `stride`) e `Native
+attribute stores shadow source registers above the reserve` (as quatro palavras reais, com um `UIMAD UR16` antes, que baixa a
+reserva para R200 como nos programas do jogo: o valor guardado tem de ser o do banco de sombra; sem o prefixo o R232 nem passa
+pela sombra e o caso não pegaria a falta da correção).
+
+**Verificação:**
+- Mutações, `tools/native-shader-harness/s15_mutants.py` (novo, no molde do `s12_mutants.py`): A1 5 de 5, controle 0 de 2; A2 4
+  de 4, controle 0 de 2; todas por asserção.
+- `[native-shader]` caso a caso contra a base `c392820`: 399 casos com o mesmo código de saída, mais os 2 novos passando.
+- `tools/native-shader-harness/run.sh`: 3 casos / 61 asserções. `msvc-check c392820`: 3 arquivos, 3 verificados, 0 achados.
+- `tools/native-lowering-diff/drv.cpp`, só o nosso tradutor, sobre o zip de S14 (59 programas recusados):
+
+  | Recusa | Antes (S14) | Depois do lote A |
+  | --- | --- | --- |
+  | `native swizzled add mode` | 27 | 27 |
+  | `native barrier cancellation exit path` | 13 | 13 |
+  | `native register shadowing mode` | 8 | 0 |
+  | `native geometry ISBERD mode` | 6 | 6 |
+  | `native shared increment mode` | 3 | 0 |
+  | aceitos inteiros | 2 | 13 |
+
+  Os 11 programas do lote A passam **inteiros** (nenhuma recusa seguinte apareceu neles).
+
+**Não rodou:** a comparação com o Eglantine e o Lichii (`run.sh` da ferramenta): o classificador da sessão recusou compilar e
+executar o código baixado dos forks; só o lado nosso rodou. Jogo (Windows).
+
+**Só o Windows confirma:** que as linhas `Native graphics shader rejected` e `Native compute shader rejected` com essas duas
+mensagens somem da partida do Ocarina.
+
+```text
+Item: S15 lote A. Commits: `c392820..08bc9c8` (2 commits). Relato: `native-shader-gaps.md` S15.1.
+Harnesses: [native-shader] caso a caso igual à base mais 2 novos; run.sh 3 casos / 61 asserções.
+Mutações: A1 5/5, A2 4/4 (controle 0/2 cada), por asserção.
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: as duas mensagens somem da partida do Ocarina.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução).
+Lacunas locais decididas: offset com stride recusado (como o 0x38c); s15_mutants.py novo.
+Parei por: fim da entrega.
+```
 
 ### S15.2 B1, `FSWZADD` `0xeb`: o que as fontes dizem e o conflito que falta resolver (planejador, 2026-11-12; pré-desenho; sobre `d0c4867`)
 
