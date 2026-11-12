@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
@@ -13,6 +14,18 @@
 // D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native
 // semaphore acquire (engines/puller.cpp, ReleaseFences(true)) had to wait for, and what it delivered.
 namespace VideoCommon::FenceWaitStats {
+
+/// One query flush batch (QueryCacheBase::PopAsyncFlushes): `run` pops every streamer of the batch, and only then is the
+/// batch counted in `delivered` (null: the statistics are off). The boundary is "every streamer's PopUnsyncedQueries has
+/// returned", that is the results completed on the host; it is not a claim that they are written to guest memory, which
+/// depends on the streamer and on the fence operations that follow (Walk-B7, ocarina-walk-design.md 33 to 35).
+template <typename Run>
+void RunQueryBatch(Run&& run, std::atomic<std::uint64_t>* delivered) {
+    run();
+    if (delivered) {
+        delivered->fetch_add(1, std::memory_order_relaxed);
+    }
+}
 
 /// The fence manager's state when the wait is called (FenceManager::DiagnosticFenceWork).
 struct FenceWork {
@@ -84,8 +97,8 @@ inline std::string Report(const Totals& t, double seconds) {
         << "/s, uncommitted flushes " << reason(Reason::UncommittedFlushes) << "/s), unknown " << rate(t.unknown)
         << "/s, coalesced mark " << rate(t.coalesced) << "/s; delivered by pending waits "
         << rate(t.pending_bytes) << " download bytes/s and " << rate(t.pending_batches)
-        << " query batches/s; by quiet waits " << rate(t.quiet_bytes) << " bytes/s and " << rate(t.quiet_batches)
-        << " batches/s";
+        << " query batches completed on the host/s; by quiet waits " << rate(t.quiet_bytes) << " bytes/s and "
+        << rate(t.quiet_batches) << " batches/s";
     return out.str();
 }
 

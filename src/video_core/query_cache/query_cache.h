@@ -571,22 +571,24 @@ void QueryCacheBase<Traits>::PopAsyncFlushes() {
     if (mask == 0) {
         return;
     }
-    if (BackStats::Enabled()) {
-        BackStats::Add(BackStats::shared.delivered_query_batches_total, 1); // D5 statistics
-    }
-    u64 ran_mask = ~mask;
-    while (mask) {
-        impl->ForEachStreamerIn(mask, [&mask, &ran_mask](StreamerInterface* streamer) {
-            u64 dep_mask = streamer->GetDependenceMask();
-            if ((dep_mask & ~ran_mask) != 0) {
-                return;
+    // D5 statistics: the batch is counted once all of its streamers have popped (FenceWaitStats::RunQueryBatch).
+    FenceWaitStats::RunQueryBatch(
+        [&] {
+            u64 ran_mask = ~mask;
+            while (mask) {
+                impl->ForEachStreamerIn(mask, [&mask, &ran_mask](StreamerInterface* streamer) {
+                    u64 dep_mask = streamer->GetDependenceMask();
+                    if ((dep_mask & ~ran_mask) != 0) {
+                        return;
+                    }
+                    u64 index = streamer->GetId();
+                    ran_mask |= (1ULL << index);
+                    mask &= ~(1ULL << index);
+                    streamer->PopUnsyncedQueries();
+                });
             }
-            u64 index = streamer->GetId();
-            ran_mask |= (1ULL << index);
-            mask &= ~(1ULL << index);
-            streamer->PopUnsyncedQueries();
-        });
-    }
+        },
+        BackStats::Enabled() ? &BackStats::shared.delivered_query_batches_total : nullptr);
 }
 
 // Invalidation

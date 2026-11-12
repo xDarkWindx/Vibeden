@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 // D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h.
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/fence_wait_stats.h"
 using namespace VideoCommon::FenceWaitStats;
@@ -59,5 +64,42 @@ TEST_CASE("Fence wait report gives each field as a rate", "[fence-wait-stats]") 
     CHECK(Report(t, 4.0) ==
           "Acquire fence waits (D5): quiet 1/s, pending 2/s (fences in flight 3/s, uncommitted operations 4/s, "
           "committed flushes 5/s, uncommitted flushes 6/s), unknown 7/s, coalesced mark 8/s; delivered by pending "
-          "waits 1024 download bytes/s and 9 query batches/s; by quiet waits 10 bytes/s and 11 batches/s");
+          "waits 1024 download bytes/s and 9 query batches completed on the host/s; by quiet waits 10 bytes/s and 11 "
+          "batches/s");
+}
+
+TEST_CASE("A query batch started before the baseline counts once it completes during the wait", "[fence-wait-stats]") {
+    // Walk-B7: the fence thread is inside the batch when the front reads its baseline; the batch completes while the
+    // front waits. The batch must show in the difference, so it is counted after it ran, not when it began.
+    std::atomic<std::uint64_t> delivered{};
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false, release = false, done = false;
+    std::thread fence_thread{[&] {
+        RunQueryBatch(
+            [&] {
+                std::unique_lock lock{mutex};
+                entered = true;
+                changed.notify_all();
+                changed.wait(lock, [&] { return release; });
+                done = true;
+            },
+            &delivered);
+    }};
+    std::uint64_t baseline{};
+    {
+        std::unique_lock lock{mutex};
+        changed.wait(lock, [&] { return entered; });
+        baseline = delivered.load(std::memory_order_relaxed);
+        CHECK_FALSE(done);
+        release = true;
+        changed.notify_all();
+    }
+    fence_thread.join();
+    CHECK(done);
+    CHECK(delivered.load(std::memory_order_relaxed) - baseline == 1);
+    // With the statistics off nothing is counted and the batch still runs.
+    bool ran = false;
+    RunQueryBatch([&] { ran = true; }, nullptr);
+    CHECK(ran);
 }
