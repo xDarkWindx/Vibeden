@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`; parado pelo codador depois do commit 1 (S15.23: 8 dos 11 braços vêm de uma amostra, fora da lista fechada), à espera do planejador; B2b `em implementação` (desenho fechado S15.22, depois do B3); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`; parado pelo codador depois do commit 1 (S15.23: 8 dos 11 braços vêm de uma amostra, fora da lista fechada), à espera do planejador; B2b `entregue`; `6f12e66..d8612a6`, relato S15.24, espera a revisão do diff (sem caso de S15-D9: executor de um bloco); B4 `aberto` | S15, S15.1, S15.7 a S15.22, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4548,4 +4548,117 @@ Só o Windows confirma: nada desta entrega.
 Custo esperado: nenhum caminho tocado.
 Lacunas locais decididas: estágio pelo cabeçalho (0 = compute) e pelo dígito do nome.
 Parei por: "Pare se" de S15.21 — 8 dos 11 recusados têm o braço produzido por BindlessImageSampleDrefImplicitLod, fora da lista fechada.
+```
+
+### S15.24 Relato: B2b, segundo modo do lowering (barreira como no-op), com `LDC.U16` e o seletor do `I2F` (codador, 2026-11-12; `6f12e66..d8612a6`)
+
+Cinco commits, na ordem de S15.22. Partida: o protótipo `e135888` (`tempo-s15b2b`), reescrito.
+
+1. **`d852da7`, `LDC` indexado de largura 2** (`case 0xb82`). A largura 2 (`U16`) é repassada ao campo de tamanho do
+   Maxwell, que tem a mesma numeração; 1 e 3 continuam recusadas.
+   - Teste `Native indexed constant load reads an unsigned half and keeps refusing the signed widths`: valor (`0xf678`
+     de uma palavra `0x1234f678`) e recusa das larguras 1, 3, 6 e 7.
+   - A máquina escalar do teste ganhou `GetCbufU16`.
+2. **`b3166a9`, seletor do `I2F` de 16 bits** (`case 0x306`): a metade nativa 0/1 vira o byte 0/2 do Maxwell; o caso de
+   8 bits não muda.
+   - Teste `Native half float conversions select both halves, signed and unsigned`: as duas metades, com e sem sinal,
+     numa palavra em que cada metade tem o bit de sinal ligado.
+   - A máquina ganhou `ConvertF32S32`.
+3. **`dcc1ef5`, política L4 `barrier_noop_fallback`**: `on` (padrão, `experimental`, com a nota da mitigação) e `off`
+   (`compat`, a recusa de antes); sem apelido.
+   - `env-switches.md` no mesmo commit, com o protocolo do cache.
+   - Caso `policy barrier_noop_fallback: …` e a cadeia das linhas efetivas dos casos existentes, que agora terminam na
+     sexta política.
+   - Cinco mutações novas no `policy-harness/mutants.py`.
+4. **`92dff5e`, o segundo modo** (`lower_to_maxwell.h`, `shader_environment.cpp`).
+   - `enum class BarrierMode { Tokens, NoOp }` em `LowerToMaxwellPass`. No `NoOp`:
+     - `BSSY`/`BSYNC`/`BREAK` não emitem nada;
+     - o pareamento nativo é conferido com as mensagens do primeiro modo; um `BREAK` de token fechado recusa com
+       "native barrier cancellation scope";
+     - o `WARPSYNC` de máscara cheia vira o `MEMBAR` que o primeiro modo emite no join externo.
+   - `LowerToMaxwell` ganhou o argumento `barrier_noop_fallback` (falso por padrão): só com ele, e só depois de uma das
+     duas recusas, roda o `NoOp`. O resultado leva `barrier_mode`, `barrier_noops` e a recusa do primeiro modo
+     (`token_refusal`, `token_refusal_offset`).
+   - `shader_environment.cpp` passa `Core::Policy::Session().barrier_noop_fallback` e loga uma linha por programa:
+     `ampere frontend: key=… lowered in the barrier no-op mode: N barrier instructions dropped or made memory barriers
+     (barrier no-op mode, policy barrier_noop_fallback=on; the token model refused instruction 0x…: …); lane
+     reconvergence there is not proven`. Quando o segundo modo também recusa, a exceção leva o mesmo sufixo.
+   - **Lacuna local:** o padrão do argumento é falso, para que os outros chamadores (ferramentas e testes) continuem no
+     primeiro modo; a política entra só por `shader_environment.cpp`.
+5. **`d8612a6`, ferramentas** em `tools/native-lowering-diff/` (`modes.sh`, `hash.cpp`, `cfg_cmp.cpp`, `tables.h`), com
+   linha em `tools/README.md` e em `AGENTS.md` 6. O `cfg_cmp` não usa mais `const_cast` sobre objeto `const` (S15-D7):
+   os dois grafos são variáveis, fechadas e comparadas.
+
+**Testes do segundo modo** (`native_shader.cpp`):
+- **T1** `Native barrier no-op mode never takes a program the token mode accepts`: o programa de B2a, com e sem guarda,
+  com a política ligada, continua no modo de tokens, com as mesmas palavras e os tokens do Maxwell.
+- **T2** `… lowers a break with another inner scope open` (forma D de S15.11, três escopos):
+  - o primeiro modo recusa com "native barrier cancellation mode" no `BREAK`; sem a política, continua recusado;
+  - com ela, aceita sem `SSY`/`PBK`/`SYNC`/`BRK`, com 7 instruções descartadas e a recusa guardada;
+  - no CFG traduzido, as lanes de `P0` pulam o trabalho e as outras o fazem.
+- **T3/T4** `… is not opened by other refusals and still refuses a malformed program`:
+  - "native unclosed reconvergence scope", "native reconvergence token", "native nested reconvergence token" e opcode
+    não suportado ficam no primeiro modo, com a mesma mensagem;
+  - `BSYNC` fora de ordem, `BREAK` de token fechado e `BMOV` (leitura de registrador de barreira) recusam no segundo
+    modo.
+- **Os 9 casos de S15.16 que mudariam:** cada `REQUIRE_FALSE(LowerToMaxwell(x))` virou `RequireTokenRefusal(x)`, 20
+  pontos mais o laço de B2a. A função confere três coisas:
+  - a recusa do primeiro modo;
+  - com a política, que as duas recusas de barreira abrem o segundo modo com a recusa guardada;
+  - que as outras recusas continuam como estão.
+
+**S15-D9 (líder sozinho no atômico, `SHFL` depois do join): sem cobertura na nuvem.** `ExecuteNativeWarp` roda um bloco
+só, com uma máscara de lanes fixa. Não modela fluxo de controle entre blocos nem a reconvergência das lanes depois do
+join, que é justamente o comportamento do SPIR-V em dúvida. Um caso que encadeasse os blocos com máscaras escolhidas à
+mão assumiria a resposta. O que fica sem cobertura: a reconvergência no merge estruturado das 3 agregações por compute
+que atravessam um escopo (S15.16, pergunta 3). Só a rodada decide (luzes, sombras, deslocamentos de atômico). O "Pare
+se" de S15.22 fala de o caso **falhar**; ele não existe, e a decisão de deixar `on` como padrão assim fica com o
+planejador.
+
+**S15-D8, cache quente de `on` para `off` (verificado por leitura).** O único lugar que chama o `LowerToMaxwell` é o
+`GenericEnvironment::LowerNativeCode`. O `FileEnvironment` lê do disco o código já baixado e não baixa de novo. Logo, um
+programa baixado em `on` continua rodando sem tokens depois de trocar para `off`, enquanto o cache existir. Está no
+`env-switches.md` e precisa estar no roteiro do Windows: tirar o cache do lugar ao trocar o modo.
+
+**Verificação:**
+- `[native-shader]` caso a caso, mesmos objetos, base `a34ce4a` contra `d8612a6`:
+  - os 408 casos da base dão o mesmo código de saída (403 passam; os 5 que quebram por chegar a código não ligado no
+    harness quebram igual);
+  - os 5 novos passam: 31, 20, 16, 12 e 6 asserções.
+- Mutações, por caso derrubado:
+  - commit 1: tirar a largura 2; aceitar qualquer largura. 2 de 2.
+  - commit 2: seletor cru (cai pela exceção do frontend); sempre a metade alta (por asserção). 2 de 2.
+  - commit 4, 8 de 8 (controle 0 de 5): tentar de novo em qualquer recusa; segundo modo primeiro; `SYNC` emitido no
+    segundo modo; sem pareamento; `BREAK` de qualquer token; recusa não guardada; política ignorada; sem contagem.
+  - comparador, com o header final: `BSYNC` que pula uma instrução muda as arestas nos 488; `WARPSYNC` como `NOP` muda
+    as palavras nos 4 que o têm; controle 0.
+- `policy-harness`: `run.sh`, 47 casos / 435 asserções nos builds e os processos isolados; `mutants.sh`, 54 de 54
+  derrubadas (5 novas), base 0 de 49.
+- `modes.sh` sobre o zip, com a ferramenta corrigida:
+  - 1.002 lowerings aceitos na base iguais no `d8612a6`; 52 recusados passam a aceitos; 12 continuam recusados (os 6
+    `ISBERD`, com e sem `geometry`);
+  - 488 programas com o mesmo grafo e as mesmas palavras nos dois modos;
+  - as mesmas contagens do protótipo, agora da ferramenta corrigida (S15-D6: é observação do corpus, não prova).
+- `msvc-check` (base `a34ce4a`): 5 de 5 verificados, 0 achados.
+
+**Não rodou:** SPIR-V e jogo; o caso de S15-D9 (acima).
+
+**Windows** (`Release`, cache de shaders **fora do lugar** em cada troca de modo):
+- **Ocarina, cabana e campo, `on`:**
+  - luzes e sombras;
+  - as duas chaves de compute de S13.49 fora das recusas;
+  - as linhas `lowered in the barrier no-op mode`.
+- **Ocarina, uma partida com `EDEN_POLICY=barrier_noop_fallback=off`** (cache fora do lugar), para o A/B de imagem.
+- **Bananza até a caverna, `on`:** imagem igual e nenhuma linha do segundo modo além das esperadas.
+
+```text
+Item: S15 B2b. Commits: `6f12e66..d8612a6` (5 commits). Relato: `native-shader-gaps.md` S15.24.
+Harnesses: [native-shader] caso a caso 408 iguais à base + 5 novos; policy-harness 47 casos / 435 asserções; modes.sh 1.002 iguais, 488 mesmo grafo.
+Mutações: LDC 2/2, I2F 2/2, segundo modo 8/8 (controle 0), política 5/5 novas (54/54 no total), comparador 2/2 (controle 0).
+msvc-check: 5 file(s): 5 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: shader_environment.cpp (no msvc-check).
+Só o Windows confirma: luzes e sombras do Ocarina com on e off; recusas de compute; Bananza sem regressão.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; uma segunda tentativa de lowering só nos programas recusados por barreira).
+Lacunas locais decididas: LowerToMaxwell com barrier_noop_fallback falso por padrão; RequireTokenRefusal nos 9 casos; sem caso de S15-D9 (executor de um bloco).
+Parei por: fim da entrega.
 ```
