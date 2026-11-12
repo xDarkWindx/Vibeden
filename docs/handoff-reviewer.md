@@ -11,7 +11,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit do exame de rotina da semana, 
 - `gpu-contract-inventory.md` 7.9.36 e 7.10.35: desenhos CQ2 e CQ1; próximos ids 7.9-B9/D21 e 7.10-B10/D12.
 - `ocarina-walk-design.md` 36: delta D5 aprovado; próximos ids Walk-B9/D12; Walk-D9/D10 mantidos.
 - `perf-ledger.md` 0 e 2: método/saldo; custo acima do orçamento é [B] (AGENTS 2).
-- `logs/README.md` Logs.1: verificador bloqueado; próximos ids Logs-B3/D2. `history/review-week-2026-11-12.md`: exame de rotina da semana, Rot-D1 a D8 com o planejador; próximo id Rot-D9.
+- `logs/README.md` Logs.1: verificador bloqueado; próximos ids Logs-B3/D2. `history/review-week-2026-11-12.md`: exame de rotina (Rot-D1 a D8; próximo Rot-D9). `history/code-smells-2026-11-12.md`: maus cheiros (Smell-D1 a D21; próximo Smell-D22), com o planejador.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto

@@ -5,8 +5,10 @@ pesados. Árvore lida: `d1c6e1a`. É leitura e contagem; nada rodou além de bus
 daqui é [B]:** são deixas (`Smell-D<n>`) para o planejador ordenar pela regra de `AGENTS.md` 1 (o que faz jogo rodar
 vem antes de limpeza). Onde um cheiro já é [B] ou item de outro parecer, a linha aponta para ele.
 
-**Estado:** primeira parte (caminhos quentes herdados: tradutor nativo, caches, rasterizador, pipeline). A varredura
-dos arquivos de diagnóstico, políticas, áudio e do parser de contêiner entra na seção 4, num commit seguinte.
+**Estado:** completo. Seções 1 a 3: caminhos quentes herdados (tradutor nativo, caches, rasterizador, pipeline), lidos
+pelo revisor. Seção 4: arquivos de diagnóstico, políticas, áudio, vídeo e o parser de contêiner, varridos por subagente
+(Sonnet, esforço médio; 35 arquivos lidos inteiros) e conferidos pelo revisor onde está dito. Seção 5: por onde atacar
+os de estrutura.
 
 ## 1. Os que podem virar defeito ou custo (em ordem)
 
@@ -40,3 +42,69 @@ dos arquivos de diagnóstico, políticas, áudio e do parser de contêiner entra
 - `register_write_repeats` (global sem atômico): a ordem entre a frente e a trás está explicada no comentário e passa
   pelo dreno.
 - As três leituras de ambiente novas desde 2026-11-10 são feitas uma vez, em construtor.
+
+## 4. Diagnóstico, políticas, áudio, vídeo e contêiner
+
+**Conferidos pelo revisor no código (verificado por leitura em `d1c6e1a`):**
+
+| # | Cheiro | Evidência | O que caberia |
+| --- | --- | --- | --- |
+| Smell-D15 | **Árvore de diretórios do contêiner NUP aceita um filho com vários pais e depois expande cada aresta.** Uma cadeia de ~40 níveis com dois filhos iguais por nível monta 2^40 nós | `nup_container.cpp`: `ValidateDirTree` recusa ciclo e profundidade, mas no caso `Done` só atualiza a altura; `BuildDirTree` é recursiva por aresta. Porte do Eglantine (`3991c93`). Só com arquivo forjado (o TOC tem hash) | recusar diretório referenciado duas vezes, ou montar cada nó uma vez |
+| Smell-D16 | **Tamanho descomprimido do arquivo do contêiner sem teto.** `std::vector<u8> out(uncompressed_size)` com o valor do TOC; `VerifyIntegrity` lê o membro inteiro para a memória para conferir o hash | `nup_container.cpp`, `NupVfsFile::Decompress` e `VerifyIntegrity`; `Parse` limita o extent contra o tamanho do arquivo, não o `size` | teto pelo tamanho do extent e pela razão máxima do zstd; hash em blocos |
+| Smell-D17 | **Pacote H.264 recusado fica na fila.** `SendPacket` falha, a função lança sem tirar o pacote; o próximo `PumpOutput` manda o mesmo. Se a recusa for permanente, a fila de 8 enche e o stream para (hipótese: depende do motivo da recusa) | `native_video_decoder.cpp`, `DecodePendingH264`: o `pop_front` só existe no caminho de sucesso | tirar o pacote recusado e contar; ou distinguir "tente de novo" de "inválido" |
+| Smell-D18 | **Três threads criadas e encerradas por quadro de vídeo** na conversão para RGBA | `native_video_decoder.cpp`: `std::array<std::jthread, ConversionThreads - 1>` dentro do laço de quadros; custo não medido no arquivo | um grupo de threads do decodificador, reaproveitado |
+| Smell-D19 | **A janela do relatório da thread de trás não recomeça na partida seguinte.** `window_time` e `window_stamp` são estáticos do arquivo; o primeiro relatório da segunda partida divide os contadores pelo tempo desde a partida anterior | `back_thread_stats.cpp`, `Report`; mesma família de Smell-D4 | zerar a janela e os contadores onde a sessão começa |
+| Smell-D20 | **Tetos silenciosos na descoberta de exclusões da tabela de texturas.** Mais de 32 candidatos, a quarta exclusão, profundidade 32, 256 visitados: a lista volta parcial, sem contador. Um handle com exclusão não descoberta amostraria registro que devia ser excluído (hipótese sobre o efeito) | `buffer_texture.h`, `Tracker::Exclusions` | contar por motivo em `FormCounts`, que já existe para "nada aqui é silencioso" |
+| Smell-D21 | **`read_cbuf` chamado depois de o operando falhar** | `index_program.h`, `EvaluateIndexProgram`, caso `Cbuf`: `operand()` marca falha e a leitura ainda acontece com zero | sair antes da leitura |
+
+**Do relato do subagente, não conferidos por mim (grau: relato; cada um diz o que o confirma):**
+
+- textos de diagnóstico em buffer fixo que cortam em silêncio: `list_diag/protocol.h`, `SummaryLines` (`char b[320]` e
+  `b[900]` com dezenas de `%llu`); `frame_stats.h`, `Format` (512 bytes, usado em mensagem de erro com o caminho do CSV);
+- `list_diag/protocol.h`: `Retire` copia `p.len` bytes para um vetor de 64 sem conferir o limite (só o escritor o
+  garante); `NotePop` faz `(end - 1) >> 12` e laço por página, que dá a volta se `end <= start`; `PushForced` avança a
+  cabeça ao descartar um evento e o `Drain` para no buraco;
+- `nx2_audio_services.h`: o comentário diz que todo acesso ao stream é sob o mutex, e `AcquireStateChangeEvent` e
+  `AcquireDataEvent` leem sem ele; `AcquireSinkStream` sem teste de nulo; o buffer do jogo só é conferido como mapeado
+  em `CreateStream`, e o temporizador de 5 ms segue lendo;
+- `native_video_decoder.cpp`: escrita NV12 com largura ímpar igual à do pool; `192` como cópia privada do número de
+  syncpoints, com `return` silencioso acima dele; `h264_timestamps` só perde entrada quando o quadro sai; limitadores
+  `static` de função (o mesmo de Smell-D4);
+- `nup.cpp`, `BuildNacp`: a cópia do publisher para o developer feita duas vezes; rejeições de `Parse` sem linha dizendo
+  qual conferência falhou;
+- `policy_registry.h`: `Resolve` lê `selected[0..6]` por posição, sem `static_assert` que amarre à tabela;
+- `back_thread_stats.cpp`: índices de `images_deleted_by[...]` escritos à mão na ordem dos argumentos do formato;
+- `storage_buffer_size.h`: contadores e orçamentos de log globais do processo (Smell-D4); `EffectiveStorageRangeLimit`
+  com página zero dá a volta;
+- `upload_reorder_flow.h`, `RunInlineMemory`: `static_cast<u32>(copy_size)` ao lado de um `memcpy` com o valor inteiro;
+- `frame_stats.h`, `Session::NoteRefusal`: busca linear num vetor sem teto, sob o mutex que o caminho de apresentação
+  também pega.
+
+**Lidos e sem achado (relato):** a aritmética de máscara e de shift de `gpu_dirty_memory_manager.h` e de
+`usage_tracker.h`, os orçamentos de `sample_segments.h`, o parser de `common/policy.h`, as gerações de `ledger.h`.
+
+**Padrões que se repetem:** texto de diagnóstico em buffer fixo; estado estático que não recomeça com a partida; teto
+ou retorno antecipado sem contador; tamanho vindo de arquivo, do jogo ou de outra camada usado sem conferência local;
+número mágico ou posição sem ligação com a fonte.
+
+## 5. Por onde atacar os de estrutura
+
+Regra comum: passos mecânicos, um efeito por commit, com prova de saída idêntica antes e depois, feitos quando o
+próximo item já for mexer na área (`AGENTS.md` 4, "aproveitar a obra").
+
+- **Smell-D9 (lowering).** Rede: `tools/native-lowering-diff` sobre o zip ("programa aceito não muda"). (1) funções
+  `constexpr` para as codificações mais repetidas; (2) nomes para os registradores de rascunho e um verificador, só de
+  teste, de rascunho pego duas vezes na sequência de uma instrução; (3) um `case` por função, por família, com tabela
+  de opcode, uma família por vez quando o S15 tocar nela; (4) motivo de recusa por enumeração mais o ponto de origem;
+  (5) a linha 166 vira coluna da tabela de opcodes.
+- **Smell-D10 (`ConfigureImpl`).** Os 12 `static thread_local` numa estrutura só, do rasterizador; o caminho de tabela
+  em buffer numa classe própria com teste; os fatos do pipeline calculados no construtor, com caminho curto para
+  pipeline sem recurso nativo; recusa por draw com código de retorno em vez de exceção (resolve Smell-D3 junto).
+- **Smell-D11 (`Report`).** O molde de `mesh_stats.h`: contadores, `Report(contadores, segundos)` e teste do formato,
+  um grupo de linhas por vez.
+- **Smell-D12 (arquivo de teste).** Partir pelas tags, com cabeçalho comum para os ajudantes; o caso dos dumps em
+  arquivo próprio, com o carregador que confere a fase (S15-B7); o `ir_suite.sh` compila só o arquivo do caso.
+- **Smell-D13 e D14.** Um ajudante único de leitura de chave (valida, falha com erro, escreve a configuração efetiva);
+  as duas instruções de mesh acrescentadas ao Sirit.
+- **Ordem sugerida:** a estrutura de rascunho do `ConfigureImpl` e as linhas do `Report` (baratas e sem risco); os
+  passos 1 e 2 do lowering antes da próxima família do S15; o arquivo de teste quando o codador for acrescentar casos.
