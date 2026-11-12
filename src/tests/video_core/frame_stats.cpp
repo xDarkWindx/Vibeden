@@ -805,6 +805,9 @@ WorkTally SumPeriods(const std::vector<WorkPeriod>& periods) {
     WorkTally sum;
     for (const WorkPeriod& p : periods) {
         sum.AddAll(p.totals);
+        if (p.before_first_present) {
+            sum.AddAll(*p.before_first_present);
+        }
     }
     return sum;
 }
@@ -823,7 +826,7 @@ TEST_CASE("W1 conservation: the periods and the end add up to what came in", "[f
     std::mt19937 rng(11);
     WorkTally entered;
     std::vector<WorkPeriod> periods;
-    hub.NoteWork(WorkKind::PipelineBuilt, 7); // before the first present: totals only
+    hub.NoteWork(WorkKind::PipelineBuilt, 7); // before the first present: apart from every period's totals
     entered.Add(WorkKind::PipelineBuilt, 7);
     for (u64 i = 0; i < presents; ++i) {
         PushResult r = hub.Push();
@@ -847,7 +850,7 @@ TEST_CASE("W1 conservation: the periods and the end add up to what came in", "[f
     CHECK(SumPeriods(periods) == entered);
     // The periods follow one another without a gap.
     for (std::size_t i = 1; i < periods.size(); ++i) {
-        CHECK(periods[i].start_us == periods[i - 1].end_us);
+        CHECK(periods[i].start_t_us == periods[i - 1].end_t_us);
     }
     // Every closed interval is in exactly one period; the open one is not an interval.
     u64 intervals = 0;
@@ -924,7 +927,7 @@ TEST_CASE("W5 reading twice does not count twice", "[frame_stats][frame_stats_wo
     CHECK(second->totals == WorkTally{});
     CHECK_FALSE(second->worst.has_value());
     CHECK(second->intervals == 0);
-    CHECK(second->start_us == first->end_us);
+    CHECK(second->start_t_us == first->end_t_us);
 }
 
 TEST_CASE("W6 the end without a next present: the open interval apart, not an interval", "[frame_stats][frame_stats_work]") {
@@ -943,7 +946,8 @@ TEST_CASE("W6 the end without a next present: the open interval apart, not an in
     CHECK(end.work->totals == Tally({{WorkKind::PipelineBuilt, 100}, {WorkKind::PipelineRefused, 200}}));
     REQUIRE(end.work->worst.has_value());
     CHECK(end.work->worst->work == Tally({{WorkKind::PipelineBuilt, 100}}));
-    CHECK(end.work->end_us == 30'000);
+    CHECK(end.work->timed);
+    CHECK(end.work->end_t_us == 30'000);
 }
 
 TEST_CASE("W7 work before Begin and after End is rejected and counted", "[frame_stats][frame_stats_work]") {
@@ -1067,7 +1071,8 @@ TEST_CASE("W11 NoteWork from other threads against presents and reads (real mute
     CHECK(total == u64{kThreads} * kEach);
 }
 
-TEST_CASE("W12 work before the first present is in no interval, only in the totals", "[frame_stats][frame_stats_work]") {
+TEST_CASE("W12 work before the first present is in no interval and apart from the first period", "[frame_stats][frame_stats_work]") {
+    // Walk-B5: it is reported apart (before_first_present), not in the totals of the period that starts at that present.
     TestHub hub{ScriptClock({0, 16'000, 17'000})};
     REQUIRE(hub.Begin({}) == BeginStatus::Ok);
     hub.NoteWork(WorkKind::PipelineBuilt, 500); // the loading screen, before any present
@@ -1077,5 +1082,113 @@ TEST_CASE("W12 work before the first present is in no interval, only in the tota
     REQUIRE(p.has_value());
     REQUIRE(p->worst.has_value());
     CHECK(p->worst->work == WorkTally{});
-    CHECK(p->totals == Tally({{WorkKind::PipelineBuilt, 500}}));
+    CHECK(p->totals == WorkTally{});
+    REQUIRE(p->before_first_present.has_value());
+    CHECK(*p->before_first_present == Tally({{WorkKind::PipelineBuilt, 500}}));
+    // Reported once: the next read has none.
+    const auto next = hub.ReadWork();
+    REQUIRE(next.has_value());
+    CHECK_FALSE(next->before_first_present.has_value());
+}
+
+TEST_CASE("W13 the report line publishes the period's limits on the CSV's time base", "[frame_stats][frame_stats_work]") {
+    // Walk-B5. The first present at 1 s of the clock is t = 0, as the CSV's t_ms. 5 ms of work before it.
+    std::vector<u64> script;
+    for (u64 i = 0; i <= 320; ++i) {
+        script.push_back(1'000'000 + i * 16'000); // 5.12 s of presents: one window closes at t = 5.008 s
+    }
+    script.push_back(1'000'000 + 320 * 16'000 + 7'000); // End, 7 ms after the last present
+    TestHub hub{ScriptClock(script)};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    hub.NoteWork(WorkKind::PipelineRefused, 5'000);
+    std::optional<WorkPeriod> first;
+    u32 window = 0;
+    for (u64 i = 0; i <= 320; ++i) {
+        PushResult r = hub.Push();
+        if (r.work) {
+            first = r.work;
+            window = r.window->index;
+        }
+    }
+    hub.NoteWork(WorkKind::ImageUpload, 2'000);
+    EndResult end = hub.End();
+    REQUIRE(first.has_value());
+    REQUIRE(end.work.has_value());
+    CHECK(first->timed);
+    CHECK(first->start_t_us == 0);
+    CHECK(first->end_t_us == 313 * 16'000);
+    CHECK(first->totals == WorkTally{});
+    REQUIRE(first->before_first_present.has_value());
+    const std::string line = FormatWorkLine(*first, window);
+    INFO(line);
+    CHECK(line.find("periodo de t=0.000 ms a t=5008.000 ms, 5.008 s") != std::string::npos);
+    CHECK(line.find("a base do t_ms do CSV") != std::string::npos);
+    CHECK(line.find("antes do primeiro present (em nenhum intervalo e fora do periodo): pipelines construidos 0 (0.0 ms), "
+                    "recusados 1 (5.0 ms)") != std::string::npos);
+    CHECK(line.find("de um present a outro") != std::string::npos);
+    CHECK(line.find("BuildNewGraphicsPipeline") != std::string::npos); // what the times cover (Walk-D8)
+    // The tail: its own text, its own limits, no "from a present to another".
+    CHECK(end.work->partial);
+    CHECK(end.work->start_t_us == 313 * 16'000);
+    CHECK(end.work->end_t_us == 320 * 16'000 + 7'000);
+    const std::string tail = FormatWorkLine(*end.work, 2);
+    INFO(tail);
+    CHECK(tail.find("janela #2 parcial: de t=5008.000 ms (o ultimo present) ao fim da sessao em t=5127.000 ms, 0.119 s") !=
+          std::string::npos);
+    CHECK(tail.find("Cauda da sessao") != std::string::npos);
+    CHECK(tail.find("de um present a outro") == std::string::npos);
+    CHECK(tail.find("antes do primeiro present") == std::string::npos);
+    CHECK(tail.find("intervalo aberto no fim (nao e quadro): pipelines construidos 0 (0.0 ms), recusados 0 (0.0 ms), "
+                    "enfileirados 0 (0.0 ms); envios de imagem 1 (2.0 ms)") != std::string::npos);
+}
+
+TEST_CASE("W14 a session with no present has no period limits, and its work is all before the first present", "[frame_stats][frame_stats_work]") {
+    // Walk-B5: the clock is far from zero (as steady_clock is); the duration is unavailable, never the time since its epoch.
+    TestHub hub{ScriptClock({9'000'000'000'000ULL})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    hub.NoteWork(WorkKind::PipelineBuilt, 300);
+    hub.NoteRefusal("x", 1);
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    CHECK_FALSE(end.work->timed);
+    CHECK(end.work->start_t_us == 0);
+    CHECK(end.work->end_t_us == 0);
+    CHECK(end.work->totals == WorkTally{});
+    REQUIRE(end.work->before_first_present.has_value());
+    CHECK(*end.work->before_first_present == Tally({{WorkKind::PipelineBuilt, 300}}));
+    const std::string line = FormatWorkLine(*end.work, 0);
+    INFO(line);
+    CHECK(line.find("nenhum present na sessao: inicio, fim e duracao do periodo indisponiveis") != std::string::npos);
+    CHECK(line.find("9000000") == std::string::npos);
+    CHECK(line.find(" s (t:") == std::string::npos);
+}
+
+TEST_CASE("W15 the warning of calls outside the session prints the D2 work with its values", "[frame_stats][frame_stats_work]") {
+    // Walk-B4: only D2 work before Begin, with a refusal; then only D2 work after End, with a refusal.
+    {
+        TestHub hub{ScriptClock({0, 1'000})};
+        hub.NoteWork(WorkKind::ImageUpload, 5);
+        hub.NoteRefusal("x", 1);
+        hub.NoteWork(WorkKind::PipelineBuilt, 5);
+        const HubCounters c = hub.Counters();
+        REQUIRE(c.Any());
+        const std::string line = FormatOutsideSessionLine(3, c);
+        INFO(line);
+        CHECK(line.find("[FrameStats] sessao 3: fora da sessao:") != std::string::npos);
+        CHECK(line.find("trabalho_d2_antes_do_inicio=3 trabalho_d2_tardio=0") != std::string::npos);
+        CHECK(line.find("antes_do_inicio=0 chamadas_tardias=0") != std::string::npos);
+    }
+    {
+        TestHub hub{ScriptClock({0, 1'000})};
+        REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+        (void)hub.Push();
+        (void)hub.End();
+        hub.NoteRefusal("x", 1);
+        hub.NoteWork(WorkKind::PipelineRefused, 9);
+        const HubCounters c = hub.Counters();
+        REQUIRE(c.Any());
+        const std::string line = FormatOutsideSessionLine(4, c);
+        INFO(line);
+        CHECK(line.find("trabalho_d2_antes_do_inicio=0 trabalho_d2_tardio=2") != std::string::npos);
+    }
 }

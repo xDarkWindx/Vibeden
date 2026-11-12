@@ -259,11 +259,18 @@ struct WorstInterval {
 inline constexpr u64 kDropLimitsUs[3] = {40'000, 50'000, 100'000};
 
 /// One read of the work: the totals of the period, its worst closed interval, the drops.
+/// The period's limits are on the time base of the CSV's t_ms and of the windows: microseconds since the session's first
+/// present (Walk-B5, docs/ocarina-walk-design.md 20). Before any present there is no such base: `timed` is false and the
+/// period has no start, end or duration.
 struct WorkPeriod {
-    WorkTally totals{};
+    WorkTally totals{};                  ///< Work that ended in the period (after the session's first present)
+    /// Work that ended before the session's first present: in no interval and in no period, reported apart (only by the
+    /// first read after it, and only when there was some).
+    std::optional<WorkTally> before_first_present;
     std::optional<WorstInterval> worst;  ///< Only closed intervals
-    u64 start_us{};                      ///< The clock (absolute us) where the period began
-    u64 end_us{};                        ///< ... and where it was read
+    bool timed{};                        ///< The session had a present: the limits below exist
+    u64 start_t_us{};                    ///< Where the period began, us since the first present
+    u64 end_t_us{};                      ///< ... and where it was read
     u64 intervals{};                     ///< Intervals closed in the period
     u64 over[3]{};                       ///< Of those, above each kDropLimitsUs
     bool partial{};                      ///< Read by the end of the session
@@ -345,9 +352,7 @@ public:
             last_abs_ = abs;
             windows_.Open(0);
             log_.Append(0);
-            // D2: work before the first present ended in no interval; it stays in the totals only. The
-            // first period starts here (Begin reads no clock).
-            open_work_ = {};
+            // D2: the first period starts here (Begin reads no clock). Work before it was kept apart (NoteWork).
             period_start_ = abs;
             return true;
         }
@@ -367,8 +372,13 @@ public:
         return true;
     }
 
-    /// D2: work that ended now, in the open interval and in the period's totals.
+    /// D2: work that ended now, in the open interval and in the period's totals; before the session's first present,
+    /// apart from both (Walk-B5): it ended in no interval, and the first period starts at that present.
     void NoteWork(WorkKind kind, u64 duration_us) {
+        if (!has_first_) {
+            before_first_.Add(kind, duration_us);
+            return;
+        }
         open_work_.Add(kind, duration_us);
         period_totals_.Add(kind, duration_us);
     }
@@ -391,9 +401,16 @@ public:
     [[nodiscard]] WorkPeriod ReadWork(u64 now_abs) {
         WorkPeriod p;
         p.totals = period_totals_;
+        if (before_first_ != WorkTally{}) {
+            p.before_first_present = before_first_;
+        }
+        before_first_ = {};
         p.worst = worst_;
-        p.start_us = period_start_;
-        p.end_us = now_abs;
+        p.timed = has_first_;
+        if (has_first_) {
+            p.start_t_us = period_start_ - origin_;
+            p.end_t_us = std::max(now_abs, period_start_) - origin_;
+        }
         p.intervals = period_intervals_;
         std::copy(std::begin(period_over_), std::end(period_over_), std::begin(p.over));
         period_totals_ = {};
@@ -494,6 +511,7 @@ private:
 
     WorkTally open_work_;
     WorkTally period_totals_;
+    WorkTally before_first_;
     std::optional<WorstInterval> worst_;
     u64 period_start_{};
     u64 period_intervals_{};
@@ -735,6 +753,74 @@ inline std::string Format(const char* fmt, ...) {
                   static_cast<unsigned long long>(s.n), fps.c_str(),
                   ms(s.sum) / static_cast<double>(s.n), ms(s.median), ms(s.p99), ms(s.max),
                   low.c_str(), static_cast<unsigned long long>(s.over_2x), ms(s.limit_2x));
+}
+
+/// D2: the count and the milliseconds of each kind of work.
+[[nodiscard]] inline std::string FormatTally(const WorkTally& t) {
+    const auto at = [](WorkKind kind) { return static_cast<int>(kind); };
+    const auto ms = [](u64 us) { return static_cast<double>(us) / 1000.0; };
+    return Format("pipelines construidos %llu (%.1f ms), recusados %llu (%.1f ms), enfileirados %llu (%.1f ms); "
+                  "envios de imagem %llu (%.1f ms)",
+                  static_cast<unsigned long long>(t.count[at(WorkKind::PipelineBuilt)]), ms(t.us[at(WorkKind::PipelineBuilt)]),
+                  static_cast<unsigned long long>(t.count[at(WorkKind::PipelineRefused)]), ms(t.us[at(WorkKind::PipelineRefused)]),
+                  static_cast<unsigned long long>(t.count[at(WorkKind::PipelineQueued)]), ms(t.us[at(WorkKind::PipelineQueued)]),
+                  static_cast<unsigned long long>(t.count[at(WorkKind::ImageUpload)]), ms(t.us[at(WorkKind::ImageUpload)]));
+}
+
+/// D2 (docs/ocarina-walk-design.md 12 and 20): one report period, for the FrameStats window `window` (0: the session
+/// ended before any window line). The limits are printed on the CSV's time base; a period with no present says that its
+/// limits do not exist; the end-of-session tail says that it is a tail. What the times cover is said too (Walk-D8).
+[[nodiscard]] inline std::string FormatWorkLine(const WorkPeriod& p, u32 window) {
+    std::string text = Format("[FrameStats] trabalho D2, janela #%u%s: ", window, p.partial ? " parcial" : "");
+    if (!p.timed) {
+        text += "nenhum present na sessao: inicio, fim e duracao do periodo indisponiveis";
+    } else {
+        const double seconds = static_cast<double>(p.end_t_us - p.start_t_us) / 1e6;
+        text += p.partial ? Format("de t=%s ms (o ultimo present) ao fim da sessao em t=%s ms, %.3f s",
+                                   MsText(p.start_t_us).c_str(), MsText(p.end_t_us).c_str(), seconds)
+                          : Format("periodo de t=%s ms a t=%s ms, %.3f s", MsText(p.start_t_us).c_str(),
+                                   MsText(p.end_t_us).c_str(), seconds);
+        text += " (t: desde o primeiro present da sessao, a base do t_ms do CSV e das janelas)";
+    }
+    text += Format("; %llu intervalos fechados (%llu acima de 40 ms, %llu acima de 50, %llu acima de 100); totais: ",
+                   static_cast<unsigned long long>(p.intervals), static_cast<unsigned long long>(p.over[0]),
+                   static_cast<unsigned long long>(p.over[1]), static_cast<unsigned long long>(p.over[2]));
+    text += FormatTally(p.totals);
+    if (p.before_first_present) {
+        text += "; antes do primeiro present (em nenhum intervalo e fora do periodo): ";
+        text += FormatTally(*p.before_first_present);
+    }
+    if (p.worst) {
+        text += Format("; pior intervalo %.1f ms, so dele: ", static_cast<double>(p.worst->duration_us) / 1000.0);
+        text += FormatTally(p.worst->work);
+    } else {
+        text += "; nenhum intervalo fechado";
+    }
+    if (p.open_partial) {
+        text += "; intervalo aberto no fim (nao e quadro): ";
+        text += FormatTally(*p.open_partial);
+    }
+    text += p.partial ? ". Cauda da sessao: do ultimo present ao fim, sem present que a feche; um evento conta no intervalo "
+                        "em que termina, e o pior so olha intervalos fechados"
+                      : ". Um evento conta no intervalo em que termina; o periodo vai de um present a outro, e o pior so "
+                        "olha intervalos fechados";
+    text += ". Tempos: decorridos na thread de tras, em BuildNewGraphicsPipeline (preparo e espera incluidos) e no envio "
+            "de RefreshContents; traducao que fica no worker conta como enfileirada e sua duracao nao entra; envios "
+            "assincronos (QueueAsyncDecode, QueueAsyncUnswizzle) nao sao cronometrados";
+    return text;
+}
+
+/// The calls that reached the Recorder outside its session (before Begin, after End), the D2 work among them (Walk-B4).
+[[nodiscard]] inline std::string FormatOutsideSessionLine(u32 session, const HubCounters& c) {
+    return Format("[FrameStats] sessao %u: fora da sessao: antes_do_inicio=%llu chamadas_tardias=%llu "
+                  "saidas_antecipadas_antes sem_formato=%llu janela_oculta=%llu depois sem_formato=%llu "
+                  "janela_oculta=%llu trabalho_d2_antes_do_inicio=%llu trabalho_d2_tardio=%llu",
+                  session, static_cast<unsigned long long>(c.before_start),
+                  static_cast<unsigned long long>(c.late_calls),
+                  static_cast<unsigned long long>(c.skipped_before_start[0]),
+                  static_cast<unsigned long long>(c.skipped_before_start[1]),
+                  static_cast<unsigned long long>(c.skipped_late[0]), static_cast<unsigned long long>(c.skipped_late[1]),
+                  static_cast<unsigned long long>(c.work_before_start), static_cast<unsigned long long>(c.work_late));
 }
 
 // ---------------------------------------------------------------------------------------------

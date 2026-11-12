@@ -94,42 +94,6 @@ std::string LocalDate() {
     return "data-desconhecida";
 }
 
-double Ms(u64 us) {
-    return static_cast<double>(us) / 1000.0;
-}
-
-std::string FormatTally(const WorkTally& t) {
-    const auto at = [](WorkKind kind) { return static_cast<int>(kind); };
-    return fmt::format("pipelines construidos {} ({:.1f} ms), recusados {} ({:.1f} ms), enfileirados {} ({:.1f} ms); "
-                       "envios de imagem {} ({:.1f} ms)",
-                       t.count[at(WorkKind::PipelineBuilt)], Ms(t.us[at(WorkKind::PipelineBuilt)]),
-                       t.count[at(WorkKind::PipelineRefused)], Ms(t.us[at(WorkKind::PipelineRefused)]),
-                       t.count[at(WorkKind::PipelineQueued)], Ms(t.us[at(WorkKind::PipelineQueued)]),
-                       t.count[at(WorkKind::ImageUpload)], Ms(t.us[at(WorkKind::ImageUpload)]));
-}
-
-/// D2 (docs/ocarina-walk-design.md 12): one report period. The period is the FrameStats window
-/// `window` (0: the session ended before any window line).
-std::string FormatWorkLine(const WorkPeriod& p, u32 window) {
-    std::string text = fmt::format(
-        "[FrameStats] trabalho D2, janela #{}{}: periodo de {:.3f} s com {} intervalos fechados ({} acima de 40 ms, "
-        "{} acima de 50, {} acima de 100); totais: {}",
-        window, p.partial ? " parcial" : "", static_cast<double>(p.end_us - p.start_us) / 1e6, p.intervals,
-        p.over[0], p.over[1], p.over[2], FormatTally(p.totals));
-    if (p.worst) {
-        text += fmt::format("; pior intervalo {:.1f} ms, so dele: {}", Ms(p.worst->duration_us),
-                            FormatTally(p.worst->work));
-    } else {
-        text += "; nenhum intervalo fechado";
-    }
-    if (p.open_partial) {
-        text += fmt::format("; intervalo aberto no fim (nao e quadro): {}", FormatTally(*p.open_partial));
-    }
-    text += ". Um evento conta no intervalo em que termina; o periodo vai de um present a outro, e o pior so olha "
-            "intervalos fechados";
-    return text;
-}
-
 /// D2: the refused pipeline builds of the session, by class of message.
 std::string FormatRefusalLine(const RefusalSummary& refusals) {
     if (refusals.entries.empty()) {
@@ -162,12 +126,7 @@ Recorder::~Recorder() {
     // line was already written by then). Nothing is dropped without a line.
     const HubCounters c = hub_.Counters();
     if (c.Any()) {
-        LOG_WARNING(Render_Vulkan,
-                    "[FrameStats] sessao {}: fora da sessao: antes_do_inicio={} chamadas_tardias={} "
-                    "saidas_antecipadas_antes sem_formato={} janela_oculta={} depois sem_formato={} "
-                    "janela_oculta={}",
-                    number_, c.before_start, c.late_calls, c.skipped_before_start[0],
-                    c.skipped_before_start[1], c.skipped_late[0], c.skipped_late[1]);
+        LOG_WARNING(Render_Vulkan, "{}", FormatOutsideSessionLine(number_, c));
     }
 }
 
