@@ -5788,7 +5788,7 @@ Todas são as alternativas que o próprio parecer propôs, então vão ao codado
   O `EmitIsbeWriteMapU32` com **endereço 3 é a contagem de primitivas**, como na referência, e fica fora da regra
   genérica de limites. Limites e unidade são por operação: payload e atributos em word (vindo de byte); mapa U8 em
   byte. Testes: primeiro e último endereço válido, o primeiro fora (clamp e contador) e a forma do endereço 3, com o
-  tamanho tirado de `MeshInfo`. **O que derrubaria:** imagem errada num jogo que o clamp explique; então vira recusa com
+  tamanho tirado de `MeshInfo`. **Isto substitui, no teste (d) de S15.44, só "um imediato fora da região recusa"** (passa a prender e contar); o resto de (d) fica: imediato dentro da região sem `OpUMin`, dinâmico com `OpUMin`. A mutação correspondente: tirar o clamp do imediato fora da região derruba uma asserção. **O que derrubaria:** imagem errada num jogo que o clamp explique; então vira recusa com
   opcode, região e endereço no log.
 - **S15-D21 (incorporada):** P5 é suposição. O contador de `first != 0` fica, e o relato e o log dizem "não
   demonstrado". Se ele der diferente de zero num jogo, abre item.
