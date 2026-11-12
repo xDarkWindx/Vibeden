@@ -17,7 +17,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `gpu-timestamp-harness` (`run.sh` and `mutants.py`; the native GPU report timestamp of P-1),
   `register-write-harness` (`run.sh` and `mutants.py`; the repeated register write table of D3).
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
-- Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13).
+- Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13). O corpus de entrada do `native-lowering-diff` está em `native-lowering-diff/corpus/` (um dump por pasta, com README).
 - `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis
   (`diagsession-json/README.md`); a diagnosis tool, not a harness.
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).

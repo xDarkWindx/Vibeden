@@ -32,7 +32,7 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
 - `ocarina-plan.md`, "Estado por assunto": o que se sabe da queda e o próximo passo.
 - `video-plan.md` 2 e 3: quadro e plano do vídeo.
 - `gpu-contract-inventory.md` 7.0: estado dos achados 7.1 a 7.9.
-- `native-shader-gaps.md`, quadro: S10 a S12, vivos.
+- `native-shader-gaps.md`, quadro: S10 a S14, vivos (S14: recusas do dump de 2026-11-12, só leitura).
 
 ## 3. Aguardando validação
 
