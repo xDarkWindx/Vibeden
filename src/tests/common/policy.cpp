@@ -35,8 +35,14 @@ const std::string contained_text =
 // The fourth (docs/ocarina-walk-design.md 9.1, P-1) at its default ends every effective line after the third.
 const std::string native_time_text =
     "experimental: new default; A/B against legacy-ticks owed before main; boundary: process)";
+// The sixth (docs/native-shader-gaps.md S15.22) at its default ends every effective line.
+const std::string barrier_noop_text =
+    "experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "
+    "reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process)";
+const std::string barrier_noop_default = ", barrier_noop_fallback=on (origin: default; " + barrier_noop_text;
 // The fifth (docs/native-shader-gaps.md S13.47) at its default ends every effective line after the fourth.
-const std::string depth_on_color_default = ", buffer_table_depth_on_color=null (origin: default; compat; boundary: process)";
+const std::string depth_on_color_default =
+    ", buffer_table_depth_on_color=null (origin: default; compat; boundary: process)" + barrier_noop_default;
 const std::string depth_on_color_text =
     "experimental: mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the "
     "exact comparison would be in the shader; boundary: process)";
@@ -506,14 +512,16 @@ TEST_CASE("policy buffer_table_depth_on_color: null by default, bind selectable,
         CHECK(s.native_gpu_nanoseconds);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=bind (origin: EDEN_POLICY; " + depth_on_color_text));
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=bind (origin: EDEN_POLICY; " + depth_on_color_text +
+                                      barrier_noop_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=null"}});
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=null (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", buffer_table_depth_on_color=null (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      barrier_noop_default));
     }
     {
         // With the others in the same input, in another order.
@@ -540,6 +548,48 @@ TEST_CASE("policy buffer_table_depth_on_color: an unknown mode is an error and t
     CHECK(P::kEntries[4].name == "buffer_table_depth_on_color");
     CHECK(P::kEntries[4].alias.empty());
     CHECK(P::kEntries[4].parse_alias == nullptr);
+}
+
+TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().barrier_noop_fallback);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "barrier_noop_fallback=off"}});
+        CHECK_FALSE(s.barrier_noop_fallback);
+        CHECK(s.resolution.problems.empty());
+        // The other five keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "barrier_noop_fallback=on"}});
+        CHECK(s.barrier_noop_fallback);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", barrier_noop_fallback=on (origin: EDEN_POLICY; " + barrier_noop_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,barrier_noop_fallback=off"}});
+        CHECK_FALSE(s.barrier_noop_fallback);
+        CHECK(s.buffer_table_depth_on_color_bind);
+    }
+    for (const char* raw : {"barrier_noop_fallback=1", "barrier_noop_fallback=", "barrier_noop_fallback=Off",
+                            "barrier_noop_fallback=off,barrier_noop_fallback=on"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.barrier_noop_fallback);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[5].name == "barrier_noop_fallback");
+    CHECK(P::kEntries[5].alias.empty());
+    CHECK(P::kEntries[5].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

@@ -66,7 +66,17 @@ inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthOnColorModes{{
      "mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the exact "
      "comparison would be in the shader"},
 }};
-inline constexpr std::array<Machine::Entry, 5> kEntries{{
+// docs/native-shader-gaps.md S15.22 (B2b): a native program the reconvergence-token model refuses at a barrier
+// ("native barrier cancellation exit path" or "... mode") is lowered again with BSSY, BSYNC and BREAK as no-ops, as
+// Eglantine origin/nx2 6be10b5c1 does. "on" is the new default (a declared mitigation); "off" is the refusal of before.
+// The shader cache in disk does not tell the modes apart: move it away when changing the mode. No alias.
+inline constexpr std::array<Machine::Mode, 2> kBarrierNoopFallbackModes{{
+    {"on", "experimental",
+     "mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "
+     "reconvergence there is not proven; move the shader disk cache away when changing the mode"},
+    {"off", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 6> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -86,6 +96,7 @@ inline constexpr std::array<Machine::Entry, 5> kEntries{{
     {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_on_color", kBufferTableDepthOnColorModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"barrier_noop_fallback", kBarrierNoopFallbackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -95,6 +106,7 @@ struct Snapshot {
     bool discard_contained_images;
     bool native_gpu_nanoseconds;
     bool buffer_table_depth_on_color_bind;
+    bool barrier_noop_fallback;
 };
 
 template <class Reader>
@@ -125,7 +137,9 @@ Snapshot Resolve(Reader&& reader) {
     const bool discard_contained = resolution.selected[2].mode == 0;
     const bool native_nanoseconds = resolution.selected[3].mode == 0;
     const bool depth_on_color_bind = resolution.selected[4].mode == 1;
-    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind};
+    const bool barrier_noop = resolution.selected[5].mode == 0;
+    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
+            barrier_noop};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

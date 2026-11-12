@@ -60,6 +60,12 @@ MUTATIONS = [
     ("depth-on-color-projection-reads-native", REGISTRY, r'resolution\.selected\[4\]\.mode == 1;', 'resolution.selected[3].mode == 1;'),
     ("depth-on-color-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",', '{"bind", "compat",'),
     ("depth-on-color-mitigation-note-missing", REGISTRY, r'"mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan \(VUID 06479\); the exact "\s*"comparison would be in the shader"', '""'),
+    # barrier_noop_fallback (docs/native-shader-gaps.md S15.22).
+    ("barrier-noop-default-off", REGISTRY, r'kBarrierNoopFallbackModes, 0,', 'kBarrierNoopFallbackModes, 1,'),
+    ("barrier-noop-projection-reversed", REGISTRY, r'resolution\.selected\[5\]\.mode == 0;', 'resolution.selected[5].mode != 0;'),
+    ("barrier-noop-projection-reads-depth", REGISTRY, r'resolution\.selected\[5\]\.mode == 0;', 'resolution.selected[4].mode == 0;'),
+    ("barrier-noop-on-classified-compat", REGISTRY, r'\{"on", "experimental",\s*"mitigation: programs', '{"on", "compat",\n     "mitigation: programs'),
+    ("barrier-noop-mitigation-note-missing", REGISTRY, r'"mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "\s*"reconvergence there is not proven; move the shader disk cache away when changing the mode"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
