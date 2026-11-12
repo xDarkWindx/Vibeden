@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <spirv/unified1/spirv.hpp11>
+#include "shader_recompiler/frontend/maxwell/structured_control_flow.h"
 #include "shader_recompiler/backend/stage_support.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
@@ -16145,4 +16146,36 @@ TEST_CASE("Native unsigned 64-bit funnel right shift keeps the low word", "[nati
             REQUIRE(machine.regs[17] == high);
         }
     }
+}
+
+TEST_CASE("Task and mesh programs converge every exit on one return", "[native-shader]") {
+    // B4 (S15.37, S15-B3; ASL oracle of S15-D17): @P0 EXIT, then EXIT. Task and mesh programs get one Return that both
+    // exits reach (their epilogue lives there); every other stage keeps one Return per exit.
+    constexpr u64 Exit = 0xe30000000000000fULL;
+    std::vector<u64> code(0x50 / 8);
+    for (const u64 word : {Exit | (u64{0} << 16), Exit | (u64{7} << 16)}) {
+        if ((code.size() * 8) % 32 == 0) code.push_back(0);
+        code.push_back(word);
+    }
+    const auto returns = [&](Shader::Stage stage) {
+        class ExitEnvironment final : public EmptyEnvironment {
+        public:
+            ExitEnvironment(const std::vector<u64>& code_, Shader::Stage stage_) : code{code_} { stage = stage_; }
+            u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+            const std::vector<u64>& code;
+        } env{code, stage};
+        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+        Shader::ObjectPool<IR::Inst> inst_pool;
+        Shader::ObjectPool<IR::Block> block_pool;
+        Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+        Shader::HostTranslateInfo host;
+        const auto list = Shader::Maxwell::BuildASL(inst_pool, block_pool, env, cfg, host);
+        u32 count = 0;
+        for (const auto& node : list) count += node.type == IR::AbstractSyntaxNode::Type::Return;
+        return count;
+    };
+    REQUIRE(returns(Shader::Stage::Mesh) == 1);
+    REQUIRE(returns(Shader::Stage::Task) == 1);
+    REQUIRE(returns(Shader::Stage::VertexB) == 2);
+    REQUIRE(returns(Shader::Stage::Fragment) == 2);
 }
