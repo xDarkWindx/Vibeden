@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12 (S13d e delta de Walk-B3 com o codador; D2 com o revisor; falta a rodada de P-1) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 destravados para desenho) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -10,14 +10,12 @@ Atualizado: 2026-11-12 (S13d e delta de Walk-B3 com o codador; D2 com o revisor;
   do quadro andando do Ocarina"; os desenhos em `ocarina-walk-design.md` (quadro no topo) e em `native-shader-gaps.md`
   S13.39.
 - Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
-  1. **Entrega do delta de Walk-B3** (codador; `docs/inbox/coder.md`, primeiro bloco; `ocarina-walk-design.md` 16) →
-     conferir e pedir a revisão do delta (só o bloqueante).
-  2. **Parecer do diff de D2** (revisor; `docs/inbox/reviewer.md`; relato em `ocarina-walk-design.md` 14) → sem [B], D2
-     passa a `aprovado`; com [B], delta ao codador.
-  3. **Entrega do S13d** (codador; segundo bloco da caixa; desenho fechado em `native-shader-gaps.md` S13.43) → ler o
-     relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na seção 3 (o
-     roteiro está em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
-  4. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). Falta do usuário: o Ocarina com
+  1. **Entrega do S13d** (codador; `docs/inbox/coder.md`, primeiro bloco; desenho fechado em `native-shader-gaps.md`
+     S13.43) → ler o relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na
+     seção 3 (roteiro em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
+  2. **Entrega do delta de Walk-B4 e Walk-B5** (codador, depois do S13d; `ocarina-walk-design.md` 20) → conferir e
+     pedir a revisão do delta (só os bloqueantes).
+  3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). Falta do usuário: o Ocarina com
      `EDEN_POLICY=native_gpu_time=legacy-ticks` **neste build**, em `Boost` e em `Normal` (decide o padrão da política);
      e a imagem do FE nos dois braços. Do planejador, agora destravados pelos números: completar o desenho de **P-2**
      (`ocarina-walk-design.md` 4: começar pela regra da cópia que cobre) e de **P-4** (seção 5: identificar `0x585`,
@@ -75,8 +73,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. O perfil de CPU (P6) fica para a rodada de otimização.
-- Para o codador: `docs/inbox/coder.md` (delta de Walk-B3; depois o S13d, `native-shader-gaps.md` S13.43) · espera: entregas no modelo 4.2.
-- Para o revisor: `docs/inbox/reviewer.md` (diff de D2) · espera: parecer. Já voltaram: P-1 e D3 aprovados, D1 bloqueado por Walk-B3 (`ocarina-walk-design.md` 15); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
+- Para o codador: `docs/inbox/coder.md` (S13d, `native-shader-gaps.md` S13.43; depois o delta de Walk-B4 e Walk-B5, `ocarina-walk-design.md` 20) · espera: entregas no modelo 4.2.
+- Para o revisor: nada agora (`docs/inbox/reviewer.md`). Já voltaram: P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 bloqueado por Walk-B4 e Walk-B5 (seção 18); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes

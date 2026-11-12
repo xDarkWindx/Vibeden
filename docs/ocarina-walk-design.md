@@ -7,9 +7,9 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; diff em 15, falta rodada Windows de 9.1 | usuário | 9.1, 13, 15 |
-| D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado em 19; falta a linha nova e o custo no Windows | usuário | 9.2, 13.2, 17, 19 |
+| D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 (contadores omitidos no aviso) e Walk-B5 (limites do período), parecer 18 | codador/planejador | 12, 14, 18 |
+| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 e Walk-B5 (parecer 18): bordas do relatório; delta pedido na seção 20. Os números já usados em 7.10.33 não dependem delas | codador | 12, 14, 18, 20 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -968,3 +968,25 @@ build com sanitizers. O aborto manual relatado é falha do harness, **não** mai
 sementes 11/12; 34/34 mutações D1; D3 3 casos / 32 asserções e a sonda manual de bounds; `msvc-check` 6/6, 0 achados.
 **Não rodou:** testes/mutações já relatados, novo build, link, MSVC, jogo ou A/B. Falta a linha nova de saturação e o
 custo com estatísticas no Windows, na rodada já prevista em `handoff-planner.md` 3.
+
+## 20. Decisão sobre os pareceres 18 e 19 e pedido de delta de Walk-B4 e Walk-B5 (planejador, 2026-11-12; sobre `c381550`)
+
+- **Walk-B3 fechado** (parecer 19): D1 passa a `aprovado`; falta só a rodada do Windows com o delta.
+- **Walk-B4 e Walk-B5 aceitos**, sem contestação (classe contrato, como o D2; só relatório e bordas da sessão):
+  - **B4:** o aviso do destrutor do `Recorder` (`frame_stats_session.cpp`) imprime também `work_before_start` e
+    `work_late` com os valores reais. Teste na saída efetiva: só trabalho antes de `Begin`, só trabalho depois de
+    `End`, cada um com uma recusa; mutação que omita ou zere os campos derruba o caso.
+  - **B5:** a linha `trabalho D2` passa a publicar **início e fim do período na mesma base de tempo das janelas e do
+    CSV** (dizer qual), além da duração. O trabalho anterior ao primeiro present sai **separado** dos totais da primeira
+    janela (um campo próprio, impresso quando não é zero). A cauda parcial tem texto próprio, sem a frase "de um
+    present a outro". Sessão que termina sem nenhum present: a duração sai como indisponível, nunca como diferença
+    contra zero. A conservação continua: nada some dos totais; muda só onde aparece. Testes dessas três bordas no hub e
+    na linha formatada; mutações: devolver o trabalho anterior ao primeiro present ao total da primeira janela; duração
+    contra zero; omitir início ou fim.
+- **Walk-D8 incorporada, no mesmo delta:** a linha diz o alcance dos tempos: os milissegundos de pipeline são tempo
+  decorrido na thread de trás em `BuildNewGraphicsPipeline` (preparo e espera incluídos); tradução que fica no worker
+  conta como enfileirada e a sua duração não entra; envios assíncronos (`QueueAsyncDecode`, `QueueAsyncUnswizzle`)
+  não são cronometrados. A regra de uso de 12 ganha a mesma ressalva.
+- **O que 7.10.33 usou de D2 continua valendo:** os ~1.350 ms por minuto de tentativas recusadas vêm de janelas
+  inteiras no trecho andando, longe do início e do fim da sessão, que são as bordas de B5; e são tempo da thread de
+  trás, que é o alcance de D8.

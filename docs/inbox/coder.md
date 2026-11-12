@@ -1,4 +1,4 @@
-# Pedido em aberto ao codador
+# Pedidos em aberto ao codador
 
 Escrito pelo planejador em 2026-11-12. O delta de Walk-B3 foi entregue e está com o revisor.
 
@@ -10,4 +10,15 @@ Especificação: `docs/native-shader-gaps.md` S13.43. Três commits, na ordem da
 Não fazer: a reserva de S13.39 item 8; o `Phi` não recuperado e as recusas de ISBERD (S13.39 item 11); mexer no registro único do S13c ou em `compact_texture_table.h`; nada além de S13.43.
 Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S13.43 ou em lacuna de contrato (`AGENTS.md` 2).
 Resposta: modelo 4.2, como seção nova S13.44 em `docs/native-shader-gaps.md`.
+```
+
+Acrescentado em 2026-11-12, para **depois** do S13d (não interromper o S13d por ele):
+
+```text
+Item: delta de Walk-B4 e Walk-B5 (D2: aviso de chamadas fora da sessão; limites do período), com Walk-D8.
+Classe: contrato, como o D2: é o relatório de um estado que passa entre threads.
+Especificação: `docs/ocarina-walk-design.md` 20 (os bloqueantes estão na seção 18).
+Não fazer: mudar o ponto de fechamento do período; ratear trabalho entre períodos; nada além da seção 20.
+Pare: no fim da entrega.
+Resposta: modelo 4.2, como seção nova no fim de `docs/ocarina-walk-design.md`.
 ```
