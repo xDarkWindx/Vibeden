@@ -1,0 +1,59 @@
+0400486024dec000_native_1147ada600_rejected_at_420.bin REJ 420 native shared increment mode
+0400486024dec000_native_11482d9200_rejected_at_3c0.bin REJ 3c0 native shared increment mode
+0400486024dec000_native_11482da600_rejected_at_420.bin REJ 420 native shared increment mode
+0400486024dec000_native_1149092100_rejected_at_50.bin REJ 50 native geometry ISBERD mode
+0400486024dec000_native_1149892100_rejected_at_50.bin REJ 50 native geometry ISBERD mode
+0400486024dec000_native_114992d600_rejected_at_ab0.bin REJ ab0 native barrier cancellation exit path
+0400486024dec000_native_1149a25e00_rejected_at_0.bin REJ 0 native geometry ISBERD mode
+0400486024dec000_native_1149d2d600_rejected_at_ab0.bin REJ ab0 native barrier cancellation exit path
+0400486024dec000_native_1149d3c300_rejected_at_a50.bin REJ a50 native barrier cancellation exit path
+0400486024dec000_native_1149d6d600_rejected_at_b00.bin REJ b00 native barrier cancellation exit path
+0400486024dec000_native_1149d7d000_rejected_at_ac0.bin REJ ac0 native barrier cancellation exit path
+0400486024dec000_native_114a52d600_rejected_at_ab0.bin REJ ab0 native barrier cancellation exit path
+0400486024dec000_native_114a53c300_rejected_at_a50.bin REJ a50 native barrier cancellation exit path
+0400486024dec000_native_114a56d600_rejected_at_b00.bin REJ b00 native barrier cancellation exit path
+0400486024dec000_native_114a57d000_rejected_at_ac0.bin REJ ac0 native barrier cancellation exit path
+0400486024dec000_native_114ecc5b00_rejected_at_3400.bin REJ 3400 native register shadowing mode
+0400486024dec000_native_114f4c5b00_rejected_at_3400.bin REJ 3400 native register shadowing mode
+0400486024dec000_native_1151902400_rejected_at_1af0.bin REJ 1af0 native swizzled add mode
+0400486024dec000_native_1152102400_rejected_at_1af0.bin REJ 1af0 native swizzled add mode
+0400486024dec000_native_11550c6800_rejected_at_3320.bin REJ 3320 native register shadowing mode
+0400486024dec000_native_11558c6800_rejected_at_3320.bin REJ 3320 native register shadowing mode
+0400486024dec000_native_1155f81400_rejected_at_19f0.bin REJ 19f0 native swizzled add mode
+0400486024dec000_native_115607a700_rejected_at_11b0.bin REJ 11b0 native swizzled add mode
+0400486024dec000_native_115609a800_rejected_at_1ab0.bin REJ 1ab0 native swizzled add mode
+0400486024dec000_native_1156781400_rejected_at_19f0.bin REJ 19f0 native swizzled add mode
+0400486024dec000_native_115687a700_rejected_at_11b0.bin REJ 11b0 native swizzled add mode
+0400486024dec000_native_115689a800_rejected_at_1ab0.bin REJ 1ab0 native swizzled add mode
+0400486024dec000_native_115762e000_rejected_at_3290.bin REJ 3290 native register shadowing mode
+0400486024dec000_native_1158e6c800_rejected_at_43a0.bin REJ 43a0 native register shadowing mode
+0400486024dec000_native_115966c800_rejected_at_43a0.bin REJ 43a0 native register shadowing mode
+0400486024dec000_native_1159b29d00_rejected_at_13e0.bin REJ 13e0 native swizzled add mode
+0400486024dec000_native_1159b80a00_rejected_at_1400.bin REJ 1400 native swizzled add mode
+0400486024dec000_native_115a329d00_rejected_at_13e0.bin REJ 13e0 native swizzled add mode
+0400486024dec000_native_115a380a00_rejected_at_1400.bin REJ 1400 native swizzled add mode
+0400486024dec000_native_115b4b3c00_rejected_at_10.bin REJ 10 native geometry ISBERD mode
+0400486024dec000_native_115b845300_rejected_at_3be0.bin REJ 3be0 native register shadowing mode
+0400486024dec000_native_115b8b3c00_rejected_at_10.bin REJ 10 native geometry ISBERD mode
+0400486024dec000_native_115c0b3c00_rejected_at_10.bin REJ 10 native geometry ISBERD mode
+0400486024dec000_native_11607ba200_rejected_at_6b0.bin REJ 6b0 native swizzled add mode
+0400486024dec000_native_11607bc400_rejected_at_6e0.bin REJ 6e0 native swizzled add mode
+0400486024dec000_native_1160fba200_rejected_at_6b0.bin REJ 6b0 native swizzled add mode
+0400486024dec000_native_1160fbc400_rejected_at_6e0.bin REJ 6e0 native swizzled add mode
+0400486024dec000_native_11615dcc00_rejected_at_8a80.bin REJ 8a80 native barrier cancellation exit path
+0400486024dec000_native_1161ddcc00_rejected_at_8a80.bin REJ 8a80 native barrier cancellation exit path
+0400486024dec000_native_11c95b5000_rejected_at_9750.bin REJ 9750 native barrier cancellation exit path
+0400486024dec000_native_11c9bb5000_rejected_at_9750.bin REJ 9750 native barrier cancellation exit path
+0400486024dec000_native_11f159ab00_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f15a1300_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f15a5e00_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f15aa900_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f19fab00_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f1a01300_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f1a05e00_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_11f1a0a900_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_1226415e00_rejected_at_5a0.bin REJ 5a0 native swizzled add mode
+0400486024dec000_native_1255c30500_rejected_at_6b0.bin REJ 6b0 native swizzled add mode
+0400486024dec000_native_1255c32700_rejected_at_6e0.bin REJ 6e0 native swizzled add mode
+040077201be50000_native_11cc243400_rejected_at_40.bin OK 0 
+040077201be50000_native_11cc5fc300_rejected_at_410.bin OK 0 
