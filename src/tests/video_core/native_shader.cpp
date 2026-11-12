@@ -808,7 +808,6 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
         }
         u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
         u32 TranslateProgramAddress(u32 address) const override {
-            if (dumped_compute) return address; // a dumped .ash has no native address map
             const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
             if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
             return *translated;
@@ -942,12 +941,17 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
         }
     }
 
-    // Dumped compute programs (S15.47 item 2): every <title>_<hash>_cs.ash in the directory (or the ones whose name
-    // contains EDEN_NATIVE_SHADER_CS), already lowered to Maxwell words, through the CFG, TranslateProgram and, with
-    // EDEN_NATIVE_SPIRV_CHECK and the backend linked (ir_suite.sh NATIVE_IR_BACKEND_OBJ), EmitSPIRV. The dump has no
-    // constant buffers, workgroup size, shared memory size, native address map nor BRX tables: banks read zero, the
-    // workgroup is 32x1x1 and shared memory 48 KiB, so a failure in the CFG of a program with indirect branches is the
-    // missing tables, not the translator. Every program is tried; the failures are listed together.
+    // Dumped compute programs (S15.47 item 2, S15-B7): every <title>_<hash>_cs.ash in the directory (or the ones whose
+    // name contains EDEN_NATIVE_SHADER_CS), already lowered to Maxwell words, through the CFG, TranslateProgram and, with
+    // EDEN_NATIVE_SPIRV_CHECK and the backend linked (ir_suite.sh NATIVE_IR_BACKEND_OBJ), EmitSPIRV. DumpImpl writes the
+    // code from the environment's initial offset, which a native compute program puts at sizeof(SPH) = 0x50
+    // (ComputeEnvironment): the file is loaded at 0x50 and the CFG starts there, and its trailing address map serves
+    // the branch targets as in the emulator. Scheduling words sit at absolute
+    // addresses that are multiples of 0x20 (location.h) and the lowering leaves them zero, so a nonzero word there means
+    // the phase is wrong and the program is reported as such, not translated. The dump has no constant buffers,
+    // workgroup size nor shared memory size: banks read zero, the workgroup is 32x1x1 and shared memory 48 KiB, so a
+    // result that depends on them (an indirect branch tracked through a constant buffer) is no evidence. Every program is
+    // tried; the failures are listed together.
     std::vector<std::string> failures;
     size_t compute_programs{};
     const char* only = std::getenv("EDEN_NATIVE_SHADER_CS");
@@ -958,10 +962,30 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
     }
     std::ranges::sort(dumped);
     for (const auto& path : dumped) {
+        constexpr u32 dump_start = 0x50;
         std::ifstream file(path, std::ios::binary | std::ios::ate);
-        std::vector<u64> code(static_cast<size_t>(file.tellg()) / 8);
+        std::vector<u64> code(dump_start / 8 + static_cast<size_t>(file.tellg()) / 8);
         file.seekg(0);
-        file.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(code.size() * 8));
+        file.read(reinterpret_cast<char*>(code.data() + dump_start / 8),
+                  static_cast<std::streamsize>((code.size() - dump_start / 8) * 8));
+        // DumpImpl pads the file with zero words; a native program ends with its address map (entries, count, magic),
+        // which the lowering appended after the code and which maps branch targets as in the emulator.
+        while (code.size() > dump_start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) {
+            code.pop_back();
+        }
+        size_t program_end = code.size();
+        if (Shader::Ampere::HasNativeAddressMap(code)) {
+            program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
+        }
+        u32 misplaced{};
+        for (size_t index = dump_start / 8; index < program_end; ++index) {
+            if ((index * 8) % 0x20 == 0 && code[index] != 0) ++misplaced;
+        }
+        if (misplaced != 0) {
+            failures.push_back(path.filename().string() + " phase: " + std::to_string(misplaced) +
+                               " nonzero words at scheduling positions");
+            continue;
+        }
         const std::array<u8, 0x50> no_header{};
         FixtureEnvironment env{code, no_header, Shader::Stage::Compute};
         env.dumped_compute = true;
@@ -971,7 +995,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
             Shader::ObjectPool<IR::Inst> inst_pool;
             Shader::ObjectPool<IR::Block> block_pool;
-            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0};
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_start};
             step = "translate";
             Shader::HostTranslateInfo host;
             host.support_int64 = true;
