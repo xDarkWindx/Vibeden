@@ -617,6 +617,7 @@ struct ScalarNativeMachine {
             case IR::Opcode::GetSignFromOp: result = (arg(0) & 0x80000000U) != 0; break;
             case IR::Opcode::GetOverflowFromOp: { const auto* sum = inst.Arg(0).Inst(); result = ((get(sum->Arg(0)) ^ arg(0)) & (get(sum->Arg(1)) ^ arg(0)) & 0x80000000U) != 0; break; }
             case IR::Opcode::GetCbufU8: result = constants.at((arg(0) << 32) | arg(1)) & 0xff; break;
+            case IR::Opcode::GetCbufU16: result = constants.at((arg(0) << 32) | arg(1)) & 0xffff; break;
             case IR::Opcode::GetCbufU32: result = constants.at((arg(0) << 32) | arg(1)); break;
             case IR::Opcode::GetCbufU32x2: result = constants.at((arg(0) << 32) | arg(1)) | (u64{constants.at((arg(0) << 32) | (arg(1) + 4))} << 32); break;
             case IR::Opcode::CompositeConstructU32x2: result = arg(0) | (arg(1) << 32); break;
@@ -4875,6 +4876,26 @@ TEST_CASE("Native indexed constant load adds a signed byte displacement", "[nati
     machine.constants[(u64{3} << 32) | 0x14] = 0x12345678;
     machine.Execute(block);
     REQUIRE(machine.regs[7] == 0x12345678);
+}
+
+
+TEST_CASE("Native indexed constant load reads an unsigned half and keeps refusing the signed widths", "[native-shader]") {
+    // The Ocarina computes' form (S15.22): width 2 (U16) in bits 73-75. The word has both halves set so a 32-bit read,
+    // a sign extension or the high half would each give another value.
+    std::array<Native, 2> input{{{{0x30077b82, 0x00fe0500, 0x00000400, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    ScalarNativeMachine machine;
+    machine.regs[48] = 0x800;
+    machine.constants[(u64{3} << 32) | 0x14] = 0x1234f678;
+    machine.Execute(block);
+    REQUIRE(machine.regs[7] == 0xf678);
+    for (const u32 width : {1U, 3U, 6U, 7U}) {
+        input[0].words[2] = width << 9 | 0x000U;
+        INFO("width=" << width);
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    }
 }
 
 
