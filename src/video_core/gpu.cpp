@@ -148,10 +148,18 @@ struct GPU::Impl {
             }
         }
         if (note.mixed_abis) {
-            LOG_WARNING(HW_GPU,
-                        "GPU timestamp: this session has native and Switch 1 channels; after the first native "
-                        "channel every report of the GPU, a Switch 1 channel's included, follows the native "
-                        "clock (session rule, docs/ocarina-walk-design.md 9.1)");
+            // Walk-D6: said by the effective mode, so a session with the policy at legacy-ticks is not told it
+            // runs on the native clock.
+            if (timestamp_session.PolicyNanoseconds()) {
+                LOG_WARNING(HW_GPU,
+                            "GPU timestamp: this session has native and Switch 1 channels; after the first native "
+                            "channel every report of the GPU, a Switch 1 channel's included, is in nanoseconds "
+                            "(session rule, docs/ocarina-walk-design.md 9.1)");
+            } else {
+                LOG_WARNING(HW_GPU,
+                            "GPU timestamp: this session has native and Switch 1 channels; with the policy "
+                            "native_gpu_time=legacy-ticks every report of the GPU stays in GPU ticks");
+            }
         }
     }
 
