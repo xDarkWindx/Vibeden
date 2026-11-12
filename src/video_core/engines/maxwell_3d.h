@@ -22,6 +22,7 @@
 #include "common/math_util.h"
 #include "video_core/engines/const_buffer_info.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/draw_end_outcomes.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
 #include "video_core/macro.h"
@@ -3101,7 +3102,8 @@ public:
         void DrawIndexSmall(Maxwell3D& maxwell3d, u32 argument);
         void DrawTexture(Maxwell3D& maxwell3d);
         void UpdateTopology(Maxwell3D& maxwell3d);
-        void ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed, u32 instance_count);
+        /// What it did with the draw (D4 statistics; the caller decides whether to count it).
+        VideoCommon::DrawEndOutcomes::Outcome ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed, u32 instance_count);
         void ProcessDrawIndirect(Maxwell3D& maxwell3d);
         State draw_state{};
         DrawTextureState draw_texture_state{};

@@ -58,6 +58,7 @@ add_executable(tests
     video_core/staging_invalidate.cpp
     video_core/composite_owner.cpp
     video_core/work_outcomes.cpp
+    video_core/draw_end_outcomes.cpp
     video_core/frame_stats.cpp
     video_core/frame_stats_setting.cpp
     video_core/upload_reorder.cpp

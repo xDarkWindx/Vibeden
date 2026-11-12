@@ -123,6 +123,7 @@ void Report() {
                          : std::string{"n/a"},
              pct(d.lock_hold));
     LOG_INFO(Render_Vulkan, "{}", WorkOutcomes::Report(d.work_outcomes, seconds));
+    LOG_INFO(Render_Vulkan, "{}", DrawEndOutcomes::Report(d.draw_end, seconds));
     LOG_INFO(Render_Vulkan, "Composite off-owner: {} (before any TickWork: {})", Take(shared.composite_off_owner),
              Take(shared.composite_no_owner));
     LOG_INFO(Render_Vulkan, "Back thread draw spans (% of wall time): {}", spans);

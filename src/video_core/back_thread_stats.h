@@ -21,6 +21,7 @@
 #endif
 
 #include "common/common_types.h"
+#include "video_core/draw_end_outcomes.h"
 #include "video_core/held_shape.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/work_outcomes.h"
@@ -147,6 +148,7 @@ struct DrawThread {
     u64 resolve_worst_uploads{};
     u64 resolve_worst_upload_bytes{};
     u64 resolve_worst_new_entries{};
+    DrawEndOutcomes::Counters draw_end{}; ///< D4: where each draw.end went (engines/draw_manager.cpp)
 };
 extern DrawThread draw_thread;
 

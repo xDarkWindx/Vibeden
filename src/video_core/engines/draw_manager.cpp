@@ -10,6 +10,7 @@
 #include <set>
 
 #include "common/settings.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/rasterizer_interface.h"
@@ -96,6 +97,10 @@ void Maxwell3D::DrawManager::Clear(Maxwell3D& maxwell3d, u32 layer_count) {
 void Maxwell3D::DrawManager::DrawDeferred(Maxwell3D& maxwell3d) {
     if (draw_state.draw_mode != DrawMode::Instance || draw_state.instance_count == 0) {
         return;
+    }
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::DrawEndOutcomes::NoteDeferred(VideoCommon::BackStats::draw_thread.draw_end,
+                                                   draw_state.instance_count + 1);
     }
     DrawEnd(maxwell3d, draw_state.instance_count + 1, true);
     draw_state.instance_count = 0;
@@ -233,9 +238,19 @@ void Maxwell3D::DrawManager::DrawBegin(Maxwell3D& maxwell3d) {
 }
 
 void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, bool force_draw) {
+    namespace Outcomes = VideoCommon::DrawEndOutcomes;
+    // D4, statistics only: a draw.end (not the deferred draw, which DrawDeferred counts) by what it led to.
+    const auto note_end = [force_draw](Outcomes::Outcome outcome, bool inline_index) {
+        if (!force_draw && VideoCommon::BackStats::Enabled()) {
+            Outcomes::NoteEnd(VideoCommon::BackStats::draw_thread.draw_end, outcome, inline_index);
+        }
+    };
     switch (draw_state.draw_mode) {
     case DrawMode::Instance:
         if (!force_draw) {
+            if (VideoCommon::BackStats::Enabled()) {
+                Outcomes::NoteAccumulated(VideoCommon::BackStats::draw_thread.draw_end);
+            }
             break;
         }
         [[fallthrough]];
@@ -244,10 +259,10 @@ void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, b
         draw_state.base_index = maxwell3d.regs.global_base_vertex_index;
         if (draw_state.draw_indexed) {
             draw_state.index_buffer = maxwell3d.regs.index_buffer;
-            ProcessDraw(maxwell3d, true, instance_count);
+            note_end(ProcessDraw(maxwell3d, true, instance_count), false);
         } else {
             draw_state.vertex_buffer = maxwell3d.regs.vertex_buffer;
-            ProcessDraw(maxwell3d, false, instance_count);
+            note_end(ProcessDraw(maxwell3d, false, instance_count), false);
         }
         draw_state.draw_indexed = false;
         break;
@@ -258,7 +273,7 @@ void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, b
         draw_state.index_buffer.count = u32(draw_state.inline_index_draw_indexes.size() / 4);
         draw_state.index_buffer.format = Maxwell3D::Regs::IndexFormat::UnsignedInt;
         maxwell3d.dirty.flags[VideoCommon::Dirty::IndexBuffer] = true;
-        ProcessDraw(maxwell3d, true, instance_count);
+        note_end(ProcessDraw(maxwell3d, true, instance_count), true);
         draw_state.inline_index_draw_indexes.clear();
         break;
     }
@@ -321,24 +336,33 @@ void Maxwell3D::DrawManager::UpdateTopology(Maxwell3D& maxwell3d) {
     }
 }
 
-void Maxwell3D::DrawManager::ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed, u32 instance_count) {
+VideoCommon::DrawEndOutcomes::Outcome Maxwell3D::DrawManager::ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed,
+                                                                          u32 instance_count) {
+    using VideoCommon::DrawEndOutcomes::Outcome;
     LOG_TRACE(HW_GPU, "called, topology={}, count={}", draw_state.topology, draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count);
     UpdateTopology(maxwell3d);
     NoteDrawCondition(maxwell3d);
-    if (maxwell3d.ShouldExecute()) {
-        auto& native = maxwell3d.GetNativeMacroEngine();
-        if (native.native_turing) {
-            const auto count = draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
-            if (!count || !instance_count) return;
-            if (native.native_execution_failed) return;
-            if (Settings::values.renderer_backend.GetValue() != Settings::RendererBackend::Vulkan) {
-                native.native_execution_failed = true;
-                LOG_ERROR(HW_GPU, "Native graphics shaders require the experimental Vulkan path");
-                return;
-            }
-        }
-        maxwell3d.rasterizer->Draw(draw_indexed, instance_count);
+    if (!maxwell3d.ShouldExecute()) {
+        return Outcome::ConditionFalse;
     }
+    auto& native = maxwell3d.GetNativeMacroEngine();
+    if (native.native_turing) {
+        const auto count = draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
+        // The checks in their order of always; the backend setting is read only when the others pass.
+        const Outcome outcome = VideoCommon::DrawEndOutcomes::ClassifyNative(
+            count, instance_count, native.native_execution_failed, [] {
+                return Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+            });
+        if (outcome == Outcome::Other) {
+            native.native_execution_failed = true;
+            LOG_ERROR(HW_GPU, "Native graphics shaders require the experimental Vulkan path");
+        }
+        if (outcome != Outcome::Drawn) {
+            return outcome;
+        }
+    }
+    maxwell3d.rasterizer->Draw(draw_indexed, instance_count);
+    return Outcome::Drawn;
 }
 
 void Maxwell3D::DrawManager::ProcessDrawIndirect(Maxwell3D& maxwell3d) {
