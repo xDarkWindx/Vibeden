@@ -5915,14 +5915,14 @@ descartado na versão 38; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]
 (`IsMeshPipeline`) no `PrepareDraw`; o FE é o controle. Num draw de mesh, a releitura de 80 bytes e a comparação, e
 desenhar mais (a geometria que faltava). Medida: a rodada de S15.48.
 
-### S15.50 Relato: os computes recusados em todo quadro (codador, 2026-11-12; `b546af8..a289cf5`)
+### S15.50 Relato: os computes recusados em todo quadro (codador, 2026-11-12; `ab07f18..c9cc7f3`)
 
 Pedido 1 de `docs/inbox/coder.md` (S15.47 item 2). Classe localizada; não mexeu em contrato.
 
 **Como (sugestão do usuário):** o caso `[.native-shader-captured]` de `native_shader.cpp` passou a ler também os
 `*_cs.ash` de `EDEN_NATIVE_SHADER_FIXTURES` (filtro opcional `EDEN_NATIVE_SHADER_CS`) e a passá-los pelo CFG, pelo
-`TranslateProgram` e, com `EDEN_NATIVE_SPIRV_CHECK`, pelo `EmitSPIRV`, listando as falhas juntas (`59704be`). Para isso o
-`ir_suite.sh` liga o `common/settings.cpp` real e, com `NATIVE_IR_BACKEND_OBJ`, o backend e o Sirit (`b546af8`). **Bônus:**
+`TranslateProgram` e, com `EDEN_NATIVE_SPIRV_CHECK`, pelo `EmitSPIRV`, listando as falhas juntas (`7bf28ea`). Para isso o
+`ir_suite.sh` liga o `common/settings.cpp` real e, com `NATIVE_IR_BACKEND_OBJ`, o backend e o Sirit (`ab07f18`). **Bônus:**
 os dois casos que caíam em SIGSEGV por `Settings` ("actual shader frontend" e "reconvergence register names") passam: 2
 casos, 104 asserções.
 
@@ -5939,10 +5939,10 @@ porte); 1 estoura 120 s (`a1f431d42ab2707c`).
 `EmitGlobalAtomicAddF32`: um `RED`/`ATOM` de float por endereço global cru. **Grau:** verificado na nuvem com o ambiente
 substituto; que é **o** programa da partida só o log do Windows confirma (desde `94b8728` a linha traz o `unique_hash`). O
 Fritchii v5.8.4 também recusa; o Eglantine `daily-20261112` (`c6d2acd`) e o lichii `build-160` resolvem pela mesma via dos
-atômicos globais inteiros. **Porte próprio** (`a289cf5`): a função do atômico global ganha a variante `AddF32`, que acha o
+atômicos globais inteiros. **Porte próprio** (`c9cc7f3`): a função do atômico global ganha a variante `AddF32`, que acha o
 storage buffer rastreado pelo endereço e faz um laço de compare-exchange sobre os bits da palavra; sem buffer, devolve zero,
 como as outras. **Teste que falha sem o porte:** o caso estendido com o zip e `EDEN_NATIVE_SHADER_CS=af644fe46c59ff88` falha
-na emissão sem `a289cf5` e passa com ele; o módulo passa no `spirv-val --target-env vulkan1.3 --scalar-block-layout` (sem
+na emissão sem `c9cc7f3` e passa com ele; o módulo passa no `spirv-val --target-env vulkan1.3 --scalar-block-layout` (sem
 `--scalar-block-layout` o validador recusa o layout dos blocos de cbuf, que é o de sempre do backend).
 
 **Achado 2, o "Failed to track indirect branch":** **não deu para identificar na nuvem.** Os 22 programas com "Token could

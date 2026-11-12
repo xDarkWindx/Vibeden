@@ -5,7 +5,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.
 ## 1. Agora
 
 - Entregue: B4 passos 5 a 8 (`a227302..b1c7b83`, relato `native-shader-gaps.md` S15.49), primeiro pedido de `docs/inbox/coder.md`.
-- Entregue: computes recusados (`b546af8..a289cf5`, relato `native-shader-gaps.md` S15.50): um portado (`GlobalAtomicAddF32`); o do "Failed to track indirect branch" precisa do `unique_hash` de uma partida em `94b8728` ou depois.
+- Entregue: computes recusados (`ab07f18..c9cc7f3`, relato `native-shader-gaps.md` S15.50): um portado (`GlobalAtomicAddF32`); o do "Failed to track indirect branch" precisa do `unique_hash` de uma partida em `94b8728` ou depois.
 - Próximo passo: o que o planejador mandar.
 - Em espera desde antes: experimento O0.18.1 (braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018`; relato `ocarina-plan.md` O0.18.2), à espera da rodada do usuário; não é entrega.
 - Depois, em ordem: o que o planejador mandar.
@@ -19,7 +19,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.
 
 ## 3. Aguardando validação
 
-- Computes (`a289cf5`): no log do Ocarina, a recusa "EmitGlobalAtomicAddF32" some; a linha de "Failed to track indirect branch" com o `unique_hash` (S15.50).
+- Computes (`c9cc7f3`): no log do Ocarina, a recusa "EmitGlobalAtomicAddF32" some; a linha de "Failed to track indirect branch" com o `unique_hash` (S15.50).
 - B4 passos 5 a 8 (`a227302..b1c7b83`): build com o MSVC (`vk_*`, `vulkan_device.cpp`, `vulkan_wrapper.cpp`, `shader_cache.cpp`, `shader_environment.cpp`, `back_thread_stats.cpp`, templates do buffer cache, `tests.exe` com `native_mesh.cpp` e os `mesh_*.cpp`); Ocarina na porta e na cabana com captura contra a referência: objetos de mesh, zero recusa do estágio 3, linhas `Task and mesh shaders`, `[Mesh] ... program` e `[Mesh] pipelines`, recusas novas de S15-B5 se houver; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]` em zero (S15.49).
 - S15 B2b (`d852da7..d8612a6`): build com o MSVC (`shader_environment.cpp`); Ocarina, cabana e campo, `on` e uma partida `off`, cache de shaders fora do lugar em cada troca: luzes e sombras, recusas de compute, linhas `lowered in the barrier no-op mode`; Bananza até a caverna sem regressão (S15.24).
 - D4 e D5 (`3c7a9d3`, `9e34611`): Ocarina parado na saída da cabana ~30 s, perfil `base`: as linhas `Draw ends (D4)` e `Acquire fence waits (D5)`; build com o MSVC (`back_thread_stats.cpp`, `vk_rasterizer.cpp`, templates dos caches) (`ocarina-walk-design.md` 31).
@@ -49,7 +49,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.
 
 ## 4. Passagens em aberto
 
-- Para o revisor: computes recusados, `b546af8..a289cf5`, relato `native-shader-gaps.md` S15.50 · espera: revisão do diff (conferir o laço de compare-exchange do `AddF32`, o retorno zero sem buffer e o caso estendido).
+- Para o revisor: computes recusados, `ab07f18..c9cc7f3`, relato `native-shader-gaps.md` S15.50 · espera: revisão do diff (conferir o laço de compare-exchange do `AddF32`, o retorno zero sem buffer e o caso estendido).
 - Para o planejador: achado 3 de S15.50 (dois computes abortam em `DefineGlobalMemoryFunctions`) e o hash que falta para o segundo compute · espera: decisão.
 - Para o revisor: B4 passos 5 a 8, `a227302..b1c7b83`, relato `native-shader-gaps.md` S15.49 · espera: revisão do diff contra S15.48 (conferir as dez lacunas locais do relato, em especial as recusas de S15-B5 na tradução, o zero da contagem no prólogo da task e a lista do que o draw de mesh pula).
 - Para o revisor: S15 B3 commits 2 e 3, `5d77834..11b961f`, relato `native-shader-gaps.md` S15.26 · espera: revisão do diff contra S15.21 e S15.25 (lista estendida com a amostra `Dref`).
