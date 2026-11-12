@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (S15.1: os 11 programas passam inteiros); B1 `entregue` (S15.9: 23 de 27 passam, 4 param num `BREAK` aninhado); B2a `entregue` (S15.10: os 4 passam); os três com o revisor; no zip, 40 de 59 aceitos; B2b `aberto` e fora da fila por ora (S15.11); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B2b `aberto` e fora da fila por ora (S15.11); B3 e B4 `aberto` | S15, S15.1, S15.7 a S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3730,3 +3730,57 @@ load mode"). Com esse também contornado, os 9 passam do lowering. Os forks pass
 
 **Não verificado:** tradução em IR ou SPIR-V de qualquer um dos 13; correção da aceitação forçada; se os forks
 aceitariam os 9 em jogo; a classificação dos destinos dos desvios (conferida à mão pelo subagente em 2 dos 9).
+
+### S15.12 Parecer do diff do lote A sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peças: `ccb27b3`, `1f3d433`, contra S15 item 1, S10.2 e relato S15.1.
+**Verificado por leitura:** o offset de ATOMS é byte offset de 24 bits, alinhado, convertido nos 22 bits do campo
+Maxwell por `offset >> 2`; o leitor Maxwell multiplica por quatro e interpreta o campo relativo com sinal quando
+há registrador de endereço. O byte baixo continua restrito; offset com stride e desalinhado recusam. A forma antiga
+sem offset mantém a escala do endereço. AST entra na tabela de pressão com dado em 32, número de componentes em
+74, Ra em 24 e vértice em 64, conforme o case real; o teste força reserva R200 e distingue banco de sombra de
+registradores baixos. A guarda comum S9-B1 permanece, incluindo recusa do quarteto cruzado. Nenhum mecanismo de
+reconvergência ou reserva foi trocado. Os dois helpers/testes são escolhas locais compatíveis.
+**[D] novos:** nenhum. Comparação com forks não executada, conforme limitação explícita do relato; a aceitação aqui
+é sustentada pela codificação e pelos testes de valor, não por suposta equivalência com execução nos forks.
+**Rodou:** só leitura do diff, consumidores, testes, runner e registro; `git diff --check`. **Conferido sem repetir:**
+399 casos com a mesma saída da base, 2 novos; run 3 casos / 61 asserções; mutações A1 5/5 e A2 4/4, controles 0/2;
+msvc-check 3/3, 0 achados; sonda relatada com 11 programas novos aceitos inteiros. **Não rodou:** execuções já
+relatadas, novo build, forks ou jogo. **Fora do diff:** nada. Imagem/recusas no Windows continuam devidas.
+
+### S15.13 Parecer do diff de B1 sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S15-B1 fechado; [B] abertos: nenhum.** Peças: `e660f99`, `50d8660`, `08fa37b`, `4ecbce1`,
+contra S15.7 e relato S15.9.
+**Verificado por leitura:** o oráculo agora reproduz as duas tabelas do backend, e o teste independente de IR cobre
+os quatro códigos, inclusive `-b` no 3. O lowering aceita só os três bytes fechados; `0xeb` emite `0xd7` seguido de
+XOR do sinal no próprio destino, ambos com o predicado da original. Não há rascunho nem perda por alias com a fonte.
+T2 confere as palavras e mata a negação sem guard; T1/T1b conferem valores e as bordas declaradas. O frontend direto
+usa `FPNeg(FSwizzleAdd(...))`, como fechado. Contador e linhas de tradução anunciam a mitigação e seus limites;
+S15-D1 e o rastro de 4.1 incorporados, sem prometer exatidão geral dos floats. Os bytes antigos e os folds permanecem.
+- **[D] S15-D3 — cobertura do frontend direto e de execução predicada é parcial.** O caminho experimental direto
+  não tem caso próprio; o executor de warp não executa predicação, então a prova do guard de T2 é estrutural.
+  Isso não invalida a codificação conferida, mas os testes não provam a execução completa desse frontend. Manter
+  essa limitação ao interpretar a entrega; acrescentar cobertura se esse caminho virar padrão ou houver defeito nele.
+**Rodou:** só leitura de diff, oráculo, testes/mutações, consumidor e log; `git diff --check`. **Conferido sem repetir:**
+401 casos com a mesma saída da base mais 4 novos; run 4/104; mutações B1 7/7, controle 0/3, e mutação manual do
+oráculo por asserção; msvc-check 4/4, 0 achados. Sonda: 23/27 aceitos inteiros; os quatro BREAK seguintes são alcance
+não resolvido, não regressão demonstrada deste lote. **Não rodou:** testes relatados, novo build, forks ou jogo.
+**Fora do diff:** nada; S15.11 não foi revisado. Imagem e rastro num log real continuam devidos no Windows.
+
+### S15.14 Parecer do diff de B2a sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peça: `16ba3cd`, contra S15.5/S15.8 e relato S15.10.
+**Verificado por leitura:** teste de tamanho antes de cada leitura; 64 moves aceitos, 65 recusados; só as quatro
+formas e o guard do BREAK passam. Os ramos depois da sequência continuam com as provas de antes, inclusive segunda
+condição, destino, cleanup e split. Pré-varredura e atalho inicial não mudaram. S15-D2 incorporada. A mudança só
+alarga a prova; os moves passam pelos próprios cases sem reescrita nova. T1 verifica o CFG e os predicados emitidos;
+T2 distingue as recusas necessárias e a entrada truncada.
+- **[D] S15-D4 — a prova de execução nova cobre caminho, não valores.** A lacuna é declarada e aceitável para esta
+  mudança da prova, com tradutores dos moves preservados; não apresentar T1 como execução dos valores dos quatro
+  programas reais. O relato de 497 programas com palavras iguais sustenta a preservação da emissão antiga, não
+  prova imagem dos quatro novos; essa confirmação continua na rodada do Ocarina.
+**Rodou:** só leitura do diff, cases, testes, runner e registro; `git diff --check`. **Conferido sem repetir:** 405 casos
+com a mesma saída da base mais 2 novos; mutações 6/6, controle 0/2; ASan no truncado, com/sem bounds; 497 programas
+com mesmas palavras, quatro novos passando inteiros no lowering; msvc-check 2/2, 0 achados. **Não rodou:** execuções
+relatadas, novo build, IR dos quatro programas, forks ou jogo. **Fora do diff:** nada; não abrange S15.11.

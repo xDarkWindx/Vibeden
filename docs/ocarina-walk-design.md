@@ -9,8 +9,8 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; padrão `nanoseconds` **confirmado pelo usuário em 2026-11-12**; rodada em `gpu-contract-inventory.md` 7.10.33 (a hipótese de estabilizar a sombra não se confirmou); falta a imagem do FE e o Pokopia | usuário | 9.1, 13, 15 |
 | D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado no parecer 19; falta a rodada do Windows com o delta | usuário | 9.2, 13.2, 15 a 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `entregue`; delta de Walk-B4 e Walk-B5 com Walk-D8 em `b74334e` (relato 22); espera o parecer do delta | revisor | 12, 14, 18, 20, 22 |
-| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `entregue`; `dcf8ee1` (relato 23); espera a revisão do diff | revisor | 21, 23 |
+| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 fechado, Walk-B5 incompleto no texto do período parcial (parecer 24) | codador/planejador | 20, 22, 24 |
+| Janela | janela do FrameStats como opção de Debug, padrão 4 s | `bloqueado`; Walk-B6, valor inválido limitado antes da validação (parecer 25) | codador/planejador | 21, 23, 25 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -1120,3 +1120,59 @@ Custo esperado: nenhum (uma leitura de opção por sessão).
 Lacunas locais decididas: QSpinBox na aba Debug montada à mão; ChooseWindow puro.
 Parei por: fim da entrega.
 ```
+
+## 24. Parecer do delta de Walk-B4/B5 sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. Walk-B4 fechado; Walk-B5 permanece aberto, correção incompleta.** Peça: `b74334e`,
+contra pedido 20 e relato 22. Alcance só do delta; Walk-D8 incorporada na linha.
+
+**Verificado por leitura:** a formatação pura é chamada efetivamente pelo destrutor e imprime os dois contadores D2.
+O trabalho anterior ao primeiro present fica separado e é publicado/zerado na leitura; os totais conservam o que
+entrou. Os limites passam à base do CSV, sem duração contra zero quando não houve present. O texto identifica os
+tempos da thread de trás, o worker e os uploads assíncronos fora do cronômetro. A extração para o header permite
+que os testes confiram a mesma saída usada pelo logger. Nada disso precisa ser refeito.
+
+- **[B] Walk-B5 (delta incompleto) — o período parcial ainda é chamado de cauda desde o último present.**
+  `FlushWork` devolve todo o período não lido desde a última janela, incluindo intervalos fechados; só `open_partial`
+  é o trabalho desde o último present. `FormatWorkLine` rotula `start_t_us` como “o ultimo present” e o período
+  inteiro como “Cauda da sessao: do ultimo present ao fim”. Sonda nova no hub/formatador reais: presents em t=0 e
+  t=1000 ms, fim em t=1007 ms; a linha diz **t=0 (o ultimo present)** e 1,007 s de cauda. O último present foi
+  t=1000 e a cauda tem 7 ms. Os números representam o período, mas a classificação e a frase são falsas. O próprio
+  W13 fixa a frase errada: t=5008 rotulado último present, embora o último seja t=5120.
+  **Fecha quando:** distinguir no texto período final não lido (com intervalos fechados) da cauda sem present que
+  o fecha; não chamar o início do período de último present. Conservar totais e limites corretos; ajustar W13 e
+  cobrir mais de um present depois da última janela, com mutação que restaure a classificação falsa derrubada
+  por asserção. Não se pede mudar o fechamento nem ratear eventos. Sem divergência com o pedido, é correção
+  incompleta do mesmo B5, não novo bloqueante nem reabertura de D2.
+
+**Rodou:** leitura de diff/fiação/testes/mutações/registro; sonda nova `g++ -O2` do hub e formatadores reais, por
+suspeita do rótulo da cauda; `git diff --check`. **Conferido sem repetir:** 66 casos / 5.289 asserções nos três builds,
+32/32 mutações, controle 0/15; msvc-check 3/3, 0 achados. **Não rodou:** harnesses/mutações/sanitizers relatados,
+novo build do emulador, MSVC ou jogo. **[D] novos:** nenhum. **Fora do delta:** nada.
+
+## 25. Parecer do diff da janela de Debug sobre `d89f3c5` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] aberto: Walk-B6.** Peça: `dcf8ee1`, contra pedido 21 e relato 23. Independente de B5.
+
+**Verificado por leitura:** campo Qt, leitura/aplicação e persistência pela categoria Debugging estão ligados;
+faixa 1–30 e padrão 4 na UI. `Begin` lê uma vez e copia a janela para a sessão; acumulador, linha ligado e cabeçalho
+CSV usam a configuração da sessão. A alteração com o jogo aberto vale para a seguinte. A janela de BackStats
+não foi alterada. O `perf-report` reconhece o tamanho da linha ligado: sonda dirigida com linha gerada pelo
+`FormatWindowLine` real confirmou `FPS by window (4 s; ...)`. O XML foi lido; a UI não foi executada nesta revisão.
+
+- **[B] Walk-B6 — o Setting elimina o valor inválido antes do erro e do fallback exigidos.**
+  `settings.h` declara `Setting<u32,true>` com faixa 1–30. `Setting::LoadString` chama `SetValue`, que usa
+  `std::clamp` em `settings_setting.h`; `GetValue` já retorna o extremo da faixa. Assim, `ChooseWindow` no Begin
+  não vê o valor inválido: **0 vira 1 s; 31 vira 30 s**, ambos `in_range=true`, em vez de erro e padrão de 4 s
+  do item 2 de 21. Não é erro da regra pura, mas da fiação da validação. Sonda com corpo real de `SetValue`
+  extraído sem alteração, instanciado com a faixa da opção, e `ChooseWindow` real confirmou as duas conversões
+  (2 entradas / 4 asserções). Não substitui teste completo do carregamento de configuração.
+  **Fecha quando:** a entrada inválida real produz o erro exigido e seleciona 4 s; a UI pode continuar limitada
+  a 1–30. Cobrir o caminho de carga/Setting até a seleção da sessão, além do teste puro, com 0 e 31; mutação
+  que restaure o clamp silencioso deve falhar. Não se exige alterar o comportamento das demais opções.
+
+**Rodou:** leitura de diff, Setting/carga, Qt/XML, testes/runner/registro; sondas dirigidas do Setting/ChooseWindow
+acima e do parser com linha real; `git diff --check`. **Conferido sem repetir:** 67 casos / 5.315 asserções nos três
+builds, work 36/36 (0/16), composite-owner 5/5 e staging-invalidate 7/7; msvc-check 4/6, 0 achados nos verificados.
+**Não rodou:** harnesses/mutações/sanitizers relatados; build, Qt/UI, MSVC, jogo. **[D] novos:** nenhum.
+**Fora do diff:** o clamp compartilhado foi lido para conferir a fiação nova; não se pede mudá-lo globalmente.
