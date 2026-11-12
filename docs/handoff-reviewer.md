@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 · `dev` no commit dos pareceres perf-report/B5/B4, sobre `8208a0d` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit dos deltas Perf/B4 e diffs B5/B4 parcial, sobre `a64d908` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: Perf-B1 e desenho B4 S15-B3/B4 · com planejador · volta: deltas dos bloqueantes e o que tocarem.
-- Próximo passo: fechar os deltas dos bloqueantes · quem: planejador · pronto quando: critérios de perf-ledger 3.7 e S15.36 atendidos, com pedido na caixa.
-- Depois, em ordem: B5 aprovado no desenho em S15.35, fechamento devido; B3/D5/BRX/B2b aprovados nos pareceres anteriores; Windows em `handoff-planner.md` 3.
-- Bloqueio: Perf-B1 no perf-report; S15-B3/B4 no desenho B4. B5 não depende desses bloqueantes.
+- Em curso: B4, passos 4 a 8 · com planejador/codador · volta: relato e diffs pelo fechamento S15.37 e parecer S15.40.
+- Próximo passo: incorporar S15-D16/D17 e seguir B4 · quem: planejador · pronto quando: critérios de leitura/cópia e teste do terminador ajustados para o codador.
+- Depois, em ordem: B5 aprovado no diff em S15.39; B4 parcial aprovado em S15.41; B3/D5/BRX/B2b mantidos; Windows em `handoff-planner.md` 3.
+- Bloqueio: nenhum nas peças revistas; B4 ainda depende da implementação e revisão dos passos 4 a 8.
 ## 2. Leia antes de agir
 - `ocarina-walk-design.md` 36: delta D5 aprovado; próximos ids Walk-B9/D12; Walk-D9/D10 mantidos.
-- `native-shader-gaps.md` S15.35/36: B5 aprovado no desenho, B4 bloqueado; próximos ids S15-B5/D16; B3/B2b em S15.30/28.
-- `perf-ledger.md` 3, item 7: Perf-B1 e sonda de janela incompatível; próximos ids Perf-B2/D4; método/saldo em 0 e 2.
+- `native-shader-gaps.md` S15.39/40/41: B5, delta B4 e etapa parcial aprovados; S15-D16/D17/D18; próximos ids S15-B5/D19.
+- `perf-ledger.md` 0 e 2: método/saldo; custo acima do orçamento é [B] (AGENTS 2).
 - `gpu-contract-inventory.md` 7.9.33: alcance escrito aprovado, B5 fechado, B6 preexistente; próximos ids 7.9-B7/D18.
 - `gpu-contract-inventory.md` 7.5.50/49/47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para planejador: Perf-B1/D3 (ledger 3.7), S15-B3/B4 e D13–D15 (S15.35/36); espera: deltas/fechamento. Walk-D11 e S15-D9/D10/Walk-D9/D10 mantidos.
+- Para planejador: S15-D16/D17/D18 (S15.39/40), ajuste do fechamento/textos; S15-D13 (A/B B5) vigente. Walk-D11 e S15-D9/D10/Walk-D9/D10 mantidos.
 - Para planejador/usuário: P-1/D1/D3 aprovados · caminhada 15/19 · espera: validações de `handoff-planner.md` 3; Walk-D6/D7 incorporadas em 17/19.
 - Para planejador/usuário: 7.11 (`58d4021`, 7.11.17), passo 3 de 7.5-D2 (`814d815`, 7.5.50) e S13c (`bb16eaa`, S13.38) aprovados · espera: validações de `handoff-planner.md` 3; D6 preservada/D7 adiada em 7.11.15 e D22/D23 em 7.5.50.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044`, 7.9.33 · espera: ordenação por AGENTS 1.

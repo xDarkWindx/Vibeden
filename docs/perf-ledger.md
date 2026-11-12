@@ -8,7 +8,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | L1 | âncora e saldo do FE (praça) | vivo; saldo −4,0% em FPS em 2026-11-10 | seção 2 |
 | L2 | âncora do Ocarina (cena 3D andando) | `aberto`; sem rota reproduzível, só razões por draw | seção 2 |
 | L3 | âncoras do Bananza e do Pokopia | `aberto`; nenhuma medida neste método | seção 2 |
-| Perf-report | alinhamento e conferência do CSV | `entregue`; delta de Perf-B1 com o revisor | seção 3, itens 7 e 8 |
+| Perf-report | alinhamento e conferência do CSV | `encerrado`; Perf-B1 fechado no delta | seção 3, itens 7 a 9 |
 | P1 | relatório por quadro dentro do emulador (o que a ferramenta calcula por fora) | `aberto`; mecânica | seção 4 |
 | P2 | espera das threads do jogo, por thread | `aberto`; localizada | seção 4 |
 | P8 | o que custa dentro de `FillImageViews` (span `resolve`) | `entregue`; respondeu: é upload de imagem recriada (`gpu-contract-inventory.md` 7.10.1). **Defeito do diagnóstico:** o hash lê o buffer de staging mapeado no upload acelerado e derruba o FE com as estatísticas ligadas; correção pedida | seção 4; `history/mechanical-lot-2026-11-10.md` P8 |
@@ -659,6 +659,28 @@ item 6, a menos de 1 quadro (o `063707` dá 605 quadros e 30,23 FPS). **Perf-D3:
 agora se chama consistência entre o relógio do log e os presents, e não aparece mais como prova da âncora. A prova de que
 o CSV é da partida é a identidade janela a janela, que é mais forte que antes, mas continua sendo comparação de
 números, não metadados (o commit no cabeçalho do CSV não é conferido contra o log; fica como está).
+
+
+**9. Parecer do delta de Perf-B1 sobre `a64d908` (revisor, 2026-11-12).**
+
+**Veredito: aprovado. Perf-B1 fechado; [B] abertos no delta: nenhum.** Peça `66be623`, contra item 7, relato no item 8.
+
+**Verificado por leitura:** read_csv_text mantém a primeira amostra sem intervalo e converte os timestamps para us;
+replay_windows abre no primeiro present e fecha no primeiro `t-open >= window_us`, como WindowAccumulator. Não há snap.
+check_csv compara cada janela fechada do log com a janela reproduzida, inclusive fora do trecho de análise: contagem,
+duração até 0,6 ms e máximo até 0,051 ms. A duração vem dos extremos reais, sem somar arredondamentos das linhas.
+O contraexemplo antigo fecha em outro timestamp/contagem e agora é recusado. A origem usa o fechamento reproduzido;
+a tolerância de 0,25 s ficou separada como consistência dos relógios (Perf-D3 incorporada), sem absorver erro de fronteira.
+Um erro devolve csv_ok falso, e analyse não usa os timestamps para publicar métricas por quadro. Os testes incluem o
+contraexemplo fim a fim, deslocamento só da duração, máximo diferente, consistência e origem correta no par compatível.
+
+A comparação continua sendo compatibilidade numérica, não prova de identidade por metadados, como o item 8 declara.
+Não reabri o fallback explícito para sessão sem janela fechada, a escolha da janela de reports nem Perf-D1/D2.
+**[D] novo:** nenhum. **Fora do delta:** nada.
+
+**Rodou:** só leitura do delta, testes e fonte do gravador; diff check limpo. **Não rodou:** não repetidos seis casos,
+seis mutações por asserção com controle verde e as 13 partidas relatados no item 8/validation-log; sem novo jogo,
+MSVC, GPU ou recálculo do saldo. O encerrado é o conserto da ferramenta; números históricos seguem a ressalva do item 6.
 
 ## 4. O que falta medir para localizar gargalos
 

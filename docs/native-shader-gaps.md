@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em curso`: fechamento S15.37 (delta com o revisor); passos 1 a 3 e as formas de shift entregues (S15.38), com 66 de 66 programas do zip baixando; passos 4 a 8 depois do delta; B5 `entregue` (`e629322`; o relato está no pedido ao revisor), diff com o revisor | S15.33 a S15.38, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41, faltam passos 4 a 8 e Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.41, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5338,3 +5338,100 @@ nesse harness: para nos dois casos que alcançam o `TranslateProgram` não ligad
 
 **Falta:** os passos 4 a 8 (estruturador, SPIR-V, estado de mesh, pipeline e draw, linha `[Mesh]`), depois do parecer do
 delta S15.37.
+
+
+### S15.39 Parecer do diff B5 sobre `a64d908` (revisor, 2026-11-12)
+
+**Veredito: aprovado como extensão da mitigação. [B] abertos: nenhum.** Peça `e629322`, desenho S15.33 aprovado em
+S15.35, relato na caixa e validation-log. Só esta extensão do B2b.
+
+**Verificado por leitura:** LowerToMaxwell mantém sucesso/off antes do retry; a lista passa de duas a três mensagens,
+com `native unclosed reconvergence scope`. Motivo/offset continuam sendo preservados pelo mesmo caminho. O teste com
+as palavras reais do Bananza exige a recusa Tokens no EXIT, a recusa em off e o resultado NoOp com a recusa original;
+o T3 mantém as outras recusas fechadas. A tradução e o tratamento de EXIT/descarte/BRA não foram alterados no pass;
+a extensão reaproveita o comportamento do NoOp já aprovado. A chave e o protocolo de cache constam em env-switches.
+
+- **[D] S15-D18 — texto da lista de recusas:** o comentário de RequireTokenRefusal e as notas da política ainda falam nas duas recusas do B2b;
+  alinhar à terceira mensagem quando tocar esses textos. A seleção efetiva está correta; não é bloqueante.
+- **Fora do diff:** nada. S15-D13 continua: colher custo/controle on/off mesmo se a imagem não mudar, cache retirado.
+
+**Rodou:** só leitura e diff check. **Não rodou:** não repetidos 9 casos / 154 asserções de barreira, as duas mutações
+por asserção e msvc-check 2/2 sem achados relatados; comparador da cópia local em S15.33 não foi reexecutado. Sem novo
+SPIR-V, MSVC ou jogo. Bananza até a caverna e imagem/custo seguem no Windows antes do main.
+
+### S15.40 Parecer do delta de desenho S15-B3/B4 sobre `a64d908` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S15-B3 e S15-B4 fechados no desenho; [B] abertos no delta: nenhum.** Peça S15.37, contra
+S15.36. O código dos passos 4 a 8 ainda terá revisão própria. Não é aceite da implementação futura nem do jogo.
+
+**S15-B3 (verificado no desenho e por leitura da referência):** converge_exits é restrito a Task/Mesh, reúne Exit
+num só rótulo/Return da árvore e mantém Return de função capturada separado; epílogos coletivos têm barreira e
+publicação. Task sem contagem emite zero grupos, comportamento agora exigido e que a implementação deve inicializar
+explicitamente. Os casos com saídas em ramos diferentes e VertexB protegem o mecanismo, sem exigir executor geral.
+O harness de emissão com Sirit deixa de ser opcional quanto a emitir os módulos; limites do sintético e spirv-val
+quando disponível continuam explícitos. Isso fecha a dependência omitida do estruturador no rascunho.
+
+**S15-B4 (verificado no desenho contra RefreshStages/Detach):** MeshState por valor identifica control/A/B/init,
+presença e conteúdo do cabeçalho; hash e ambiente recebem a mesma cópia. A tabela de dirty cobre registradores e
+endereço, e a detecção por draw cobre a mudança dos bytes sem escrita de registrador. Workers/cache em disco
+transportam o valor; não remontam estado lendo o 3D. Os testes positivos de mudança de estado, NeedsRefresh e cópia
+estável completam os testes negativos sem mesh. É um contrato suficiente para implementar; a fiação real ainda deve
+ser conferida no diff, inclusive cache quente após mudança apenas do cabeçalho.
+
+- **[D] S15-D16 — esclarecer a leitura de detecção e o custo.** O texto diz “ninguém mais lê” depois de dar a cópia a
+  RefreshStages, mas também prevê releitura pelo rasterizador antes dele. Pelo mecanismo descrito são duas funções:
+  detecção e construção da cópia canônica de hash/ambiente. Alternativa: deixar explícita essa separação ou passar a
+  amostra já lida. Se houver duas leituras, o custo é 80 bytes por draw mais a leitura em atualização, não só 80 em
+  todas as circunstâncias. Nenhuma delas pode tornar hash e ambiente de versões diferentes; S15-B4 já exige isso.
+- **[D] S15-D17 — teste do terminador deve distinguir ASL e módulo final.** No ASL é adequado exigir um Return
+  comum. No SPIR-V final de task, EmitMeshTasksEXT é terminador: a referência `emit_spirv.cpp`, PatchMeshInstructions,
+  substitui os dois stores marcadores **e o OpReturn** por OpEmitMeshTasksEXT. Portanto a frase do teste (2) que exige
+  um OpReturn também no módulo de task deve ser alinhada ao mecanismo: barreira/epílogo único seguido de
+  EmitMeshTasksEXT, sem Return adicional nesse caminho; mesh mantém seu terminador de retorno apropriado. Isso é
+  ajuste do oráculo, não mudança da convergência aprovada nem pedido de mecanismo novo. Não aceitar teste que só
+  conte o Return antes do patch e anuncie cobertura do módulo serializado.
+
+**D14/D15 e Vulkan 1.3:** incorporadas no desenho: emissão mínima, limites/refusa sem truncar grupos e recusa
+explícita em AMD enquanto o porte não inclui fallback. Vulkan 1.3 + VK_EXT_mesh_shader e SPIR-V 1.4 ou mais são
+compatíveis para o caminho novo; testar com alvo Vulkan 1.3 no validator e não deixar o emissor escolher uma versão
+posterior sem conferir. Isso não muda automaticamente o requisito de versão do emulador inteiro. Os limites devem
+ser aplicados integralmente ao pipeline/draw (tamanho e produto de invocações, grupos por eixo/total e memória),
+quando a implementação os materializar. Não é autorização para clamping de comandos.
+
+**Rodou:** leitura do delta e dos pontos de atualização/snapshot atuais; releitura de TaskEpilogue e
+PatchMeshInstructions na tag Fritchii fritchii-v5.8.4 (`4f5c531`); diff check. **Não rodou:** desenho sem código
+destes mecanismos, sem harness novo, mutações, emissão/validação SPIR-V, driver, MSVC, jogo ou A/B. Não reabri o resto
+de S15.34; as deixas não voltam como rodada própria, o planejador decide e a revisão do diff confere.
+
+### S15.41 Parecer do diff B4 passos 1 a 3 e shifts sobre `a64d908` (revisor, 2026-11-12)
+
+**Veredito: aprovado nesta etapa. [B] abertos: nenhum.** Peças `0f89289`, `88a65d5`, `3067a67`, `853810b`, relato
+S15.38. A entrega antecipada foi autorizada pelo usuário; não implementa os mecanismos de S15-B3/B4 nem conclui B4.
+
+**Verificado por leitura:** offsets de mesh são índices de palavra (endereço/4) e FillBlock da tabela 1 cobre as
+quatro palavras contíguas; o bloco pipelines da tabela 0 já cobre o endereço da posição de geometria. IsMeshEnabled
+apenas consulta o bit. Task/Mesh são acrescentados sem renumerar os sete enums antigos/MaxStageTypes; GLSL e GLASM
+chamam a recusa no início, antes de criar seu contexto. Vulkan recebe os dois bits de estágio; nenhum ambiente ainda
+produz esses estágios no caminho do jogo, e o backend SPIR-V novo recusa os acessos até a etapa de emissão.
+
+O lowering preserva a via geometry de ISBERD, recusa ISBEWR nela e codifica os campos da via nova em 0xefc0, como a
+referência. Decode reconhece o pseudo-op; o frontend só o aceita em Task/Mesh e constrói endereço/IR das três
+escritas e da leitura. As escritas são marcadas com efeitos no IR, protegendo-as da eliminação por falta de uso.
+Os stubs dos backends não fingem sucesso. Os testes conferem a palavra emitida, Decode, recusas específicas e a
+seleção dos opcodes do IR/guarda de estágio. A hipótese da referência sobre SKEW ignorado está declarada; não é
+promovida a semântica comprovada por este parecer.
+
+O 0xc19 usa uniform_register local, conservando os caminhos 0x219/0xa19; o teste distingue UR4 de R4 e confere o
+resultado para shifts abaixo/acima de 32. O ramo U64 baixo de 0x819 só entra na forma nova com imediato até 32,
+sem tocar o ramo antigo aceito; a palavra Maxwell coincide com a receita da referência. O teste usa o valor U64
+concatenado como oráculo independente, incluindo 0/32 e pares assimétricos. Os shifts são tradução reutilizável,
+sem condição pelo jogo. O backend de task/mesh ainda não existe e “66/66 baixam” não é evidência de saída gráfica.
+
+**[D] novo:** nenhum nesta etapa. **Fora do diff:** não reabri os backends inteiros nem a cobertura geral dos sete
+estágios antigos. A política de cache/identidade do B4 continua reservada à etapa 6.
+
+**Rodou:** leitura do diff completo, testes e integração CMake/opcodes, comparação com os casos do lowering do
+Fritchii 4f5c531, diff check. **Não rodou:** nenhuma repetição do ir_suite relatado: task/mesh/buffer 6 casos / 72
+asserções, shifts 23 casos / 33.285 asserções; sete mutações por asserção (1+3+3); comparador 66/66, msvc-check sem
+achados por commit. Sem suíte completa, pelo limite de ligação declarado em S15.38; sem GPU, backend novo executado,
+build MSVC ou jogo. Antes do main, faltam terminar B4, revisar os diffs restantes e validar no Windows.
