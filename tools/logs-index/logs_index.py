@@ -197,7 +197,19 @@ def check_citations(docs, runs, warnings):
             warnings.append(f"no doc cites run {run['run']} of {run['folder']}")
 
 
+def readme_cells(root):
+    """Folder -> the "analysed in" cell of its row in README.md (the last cell of the row)."""
+    cells = {}
+    with open(os.path.join(root, 'README.md'), encoding='utf-8') as file:
+        for line in file:
+            match = re.match(r'^\| `([^`/]+)/` \|', line)
+            if match:
+                cells[match.group(1)] = line.rstrip('\n').rstrip('|').split('|')[-1].strip()
+    return cells
+
+
 def write_index(root, runs, total):
+    analysed = readme_cells(root)
     out = [
         '# Índice das partidas guardadas em `docs/logs`',
         '',
@@ -210,18 +222,22 @@ def write_index(root, runs, total):
         '- `sha256` é do `.txt.gz` (oito primeiros dígitos).',
         f'- Total guardado: {total // 1024} KiB em {len(set(run["folder"] for run in runs))} pastas, {len(runs)} partidas.',
         '',
-        '| Pasta | Partida | Jogo | Commit | Perfil e variáveis | Fora do padrão | Log (s) | Quadros | FPS mediano | '
-        '>40 ms/min | `1% low` | Draws falhados | Recusas de shader | `sha256` | KiB |',
-        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+        '- Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida',
+        '  mostrou (copiada da linha da pasta no `README.md`).',
+        '',
+        '| Jogo | Pasta | Partida | Commit | Perfil e variáveis | Fora do padrão | Log (s) | Quadros | FPS mediano | '
+        '>40 ms/min | `1% low` | Draws falhados | Recusas de shader | Analisada em | `sha256` | KiB |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ]
-    for run in sorted(runs, key=lambda item: (item['folder'], item['run']), reverse=True):
+    newest_first = sorted(runs, key=lambda item: (item['folder'], item['run']), reverse=True)
+    for run in sorted(newest_first, key=lambda item: item['game']):
         frames = run['frames']
         numbers = (f"{frames['frames']} | {frames['median_fps']:.1f} | {frames['over40_per_min']:.0f} | "
                    f"{frames['low1_fps']:.1f} ({frames['low1_frames']})") if frames else '— | — | — | —'
         profile = f"`{run['tree']}` `{run['profile']}`" + (f": `{run['env']}`" if run['env'] else '')
-        out.append(f"| `{run['folder']}` | `{run['run']}` | {run['game']} | `{run['commit']}` | {profile} | "
+        out.append(f"| {run['game']} | `{run['folder']}` | `{run['run']}` | `{run['commit']}` | {profile} | "
                    f"{run['watched'] or '—'} | {run['log_seconds']:.0f} | {numbers} | {run['failed']} | "
-                   f"{run['rejected']} | `{run['sha']}` | {run['kib']} |")
+                   f"{run['rejected']} | {analysed.get(run['folder'], '—')} | `{run['sha']}` | {run['kib']} |")
     with open(os.path.join(root, 'INDEX.md'), 'w', encoding='utf-8') as file:
         file.write('\n'.join(out) + '\n')
 

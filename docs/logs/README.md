@@ -41,6 +41,21 @@ Os números de quadro do índice são do CSV inteiro, com as telas de carga: ser
 `tools/perf-report` na janela da cena, que está no doc da análise. Esta tabela do `README.md` continua dizendo **o que
 cada rodada é** (roteiro, braços, onde foi analisada); o índice não substitui isso.
 
+## Consultas comuns
+
+```sh
+grep '| Ocarina |' docs/logs/INDEX.md                      # todas as partidas de um jogo, a mais nova primeiro
+grep -i 'EDEN_POLICY' docs/logs/INDEX.md                    # partidas com alguma política ligada
+grep '`23e3908`' docs/logs/INDEX.md                         # o que há de um commit
+zgrep -l 'unclosed reconvergence' docs/logs/*/*.txt.gz      # em quais partidas uma mensagem aparece
+zgrep -c 'Native graphics draw failed' docs/logs/*/*.txt.gz # contagem de uma mensagem por partida
+python3 -I tools/perf-report/perf_report.py docs/logs/<pasta>/<partida>.txt.gz   # os números da janela da cena
+git log --diff-filter=D --name-only --format='%h %s' -- docs/logs   # partidas que saíram, e em que commit
+```
+
+O que o índice **não** responde: o roteiro da partida (parado, andando, onde) e o que ela mostrou; isso está na linha
+da pasta, na tabela abaixo, e na seção da coluna "Analisada em".
+
 ## Regras
 
 - **Entra** a partida que uma seção de doc cita como medida ou como evidência de um defeito: no máximo **uma por braço** de
