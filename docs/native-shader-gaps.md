@@ -3003,3 +3003,37 @@ por segundo, e a imagem contra a captura do Fritchii.
 
 **Não verifiquei:** o comportamento do Eglantine e do Lichii nessas famílias; a semântica real das lanes do `FSWZADD`;
 qual ramo da prova do `0x942` falha; se o compute recusado é o das listas de luz. Tudo isso está nos passos acima.
+
+### S15.2 B1, `FSWZADD` `0xeb`: o que as fontes dizem e o conflito que falta resolver (planejador, 2026-11-12; pré-desenho; sobre `d0c4867`)
+
+Lido pelo planejador no `dev` e no Eglantine (`origin/nx2`, `frontend/ampere/lower_to_maxwell.h`, `case 0x822`). O código
+do NAK (Mesa) **não foi alcançado desta sessão** (o GitLab do freedesktop é recusado pelo proxy e o espelho no GitHub não
+respondeu): a segunda fonte independente continua faltando.
+
+**Fatos conferidos.**
+- **O nosso backend** (`backend/spirv/emit_spirv_warp.cpp`, `EmitFSwizzleAdd`; tabela em `spirv_emit_context.cpp`): o
+  código de cada lane (2 bits do byte, lane = id da thread no quad, lane 0 nos bits baixos) escolhe um par de
+  multiplicadores: **0: `-a-b`; 1: `a-b`; 2: `-a+b`; 3: `-b`**. É a tabela herdada do yuzu para o `FSWZADD` do Maxwell.
+- **O nosso lowering nativo** (`lower_to_maxwell.h`, `case 0x822`, e `ops_float.cpp`, `Visitor::FSWZADD`): o byte do
+  Maxwell é o **complemento** do byte nativo (`0x66` → `0x99`, `0x5a` → `0xa5`). Em códigos de lane: nativo 1 ↔ 2 e
+  nativo 0 ↔ 3.
+- **O lowering do Eglantine:** aceita qualquer byte e **troca só 1 ↔ 2** (`((s & 0x55) << 1) | ((s & 0xaa) >> 1)`);
+  0 e 3 ficam como estão. O comentário de lá dá a semântica nativa por lane como "0 = a+b, 1 = a-b, 2 = b-a, 3 = b
+  (nvdisasm PP/PN/NP/ZP)" e diz que no Maxwell 1 e 2 são ao contrário.
+- **Consequência:** para os bytes que só usam os códigos 1 e 2 (`0x66`, `0x5a`), complemento e troca dão **o mesmo
+  byte**: os dois lowerings concordam, e é só isso que os nossos testes cobrem. Para a forma nova (`0xeb`, lanes
+  3, 2, 2, 3) eles **divergem**: o complemento manda o nativo 3 para o código 0 (`-a-b`); a troca o mantém em 3 (`-b`).
+- **A tabela não bate com a semântica do comentário:** pelo comentário, nativo 3 é `+b` e nativo 0 é `+a+b`; a tabela só
+  tem `-b` e `-a-b`. Para 1 e 2 a troca de sinal equivale a trocar as lanes de lugar, e as derivadas saem certas; para
+  0 e 3 o sinal é o resultado. **Nenhum dos dois lowerings, com a tabela de hoje, produz `+b` ou `+a+b`.**
+
+**O que falta decidir (não desenhar antes):**
+1. A semântica nativa dos códigos 0 e 3, por uma segunda fonte: `FSwzAddOp` e a codificação do `OpFSwzAdd` no NAK
+   (`src/nouveau/compiler/nak/ir.rs` e `sm70_encode.rs` do Mesa). Quem tiver rede lê e cita o arquivo e a versão.
+2. Uma prova por uso: nos 27 programas do dump, o que consome o resultado do `0xeb` (por exemplo, um valor de vizinho
+   reconstruído a partir da própria lane) fixa o sinal sem depender de comentário de fork.
+3. Com isso, o caminho: o caso nativo ganha a sua própria operação com a tabela de quatro pares pela semântica nativa
+   (`+a+b`, `a-b`, `b-a`, `+b`, se a leitura do Eglantine se confirmar), sem passar pelo byte do Maxwell; o `FSWZADD`
+   do Maxwell e a sua tabela **não mudam** (jogos do Switch 1 dependem dela).
+4. Testes de valor que distingam `a` de `b` e o sinal em cada um dos quatro códigos e em cada lane, com o valor esperado
+   escrito a partir da semântica decidida em 1 e 2 (não copiado do lowering); `0x66` e `0x5a` continuam dando o que dão.
