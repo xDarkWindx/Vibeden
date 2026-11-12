@@ -113,6 +113,10 @@ void AddNVNStorageBuffers(IR::Program& program) {
             return 0x510u;
         case Stage::Compute:
             return 0x310u;
+        case Stage::Task:
+        case Stage::Mesh:
+            // No mapping yet (B4, docs/native-shader-gaps.md S15.44): falls to the invalid-stage path below.
+            break;
         }
         throw InvalidArgument("Invalid stage {}", program.stage);
     }()};

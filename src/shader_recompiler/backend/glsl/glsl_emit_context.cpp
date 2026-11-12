@@ -318,6 +318,11 @@ EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile
             header += "layout(early_fragment_tests)in;";
         }
         break;
+    case Stage::Task:
+    case Stage::Mesh:
+        // Refused at the GLSL entry (RefuseTaskAndMesh); never reached, but never silent either. Placed before
+        // Compute, whose case declares locals.
+        throw NotImplementedException("GLSL has no task or mesh stage");
     case Stage::Compute:
         stage_name = "cs";
         const u32 local_x{(std::max)(program.workgroup_size[0], 1u)};

@@ -80,6 +80,10 @@ EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile
     case Stage::Compute:
         stage_name = "invocation";
         break;
+    case Stage::Task:
+    case Stage::Mesh:
+        // Refused at the GLASM entry (RefuseTaskAndMesh); never reached, but never silent either.
+        throw NotImplementedException("GLASM has no task or mesh stage");
     }
     const std::string_view attr_stage{stage == Stage::Fragment ? "fragment" : "vertex"};
     const VaryingState loads{info.loads.mask | info.passthrough.mask};

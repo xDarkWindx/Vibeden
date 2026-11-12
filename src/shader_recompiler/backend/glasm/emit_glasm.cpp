@@ -342,6 +342,10 @@ std::string_view StageHeader(Stage stage) {
         return "!!NVfp5.0\n";
     case Stage::Compute:
         return "!!NVcp5.0\n";
+    case Stage::Task:
+    case Stage::Mesh:
+        // No mapping yet (B4, docs/native-shader-gaps.md S15.44): falls to the invalid-stage path below.
+        break;
     }
     throw InvalidArgument("Invalid stage {}", stage);
 }
