@@ -911,8 +911,11 @@ struct Values {
                                            Category::Debugging};
 
     // The window of the [FrameStats] lines and of the D2 period, in seconds; read when a session begins and only used with
-    // EDEN_BACK_THREAD_STATS=1 (docs/ocarina-walk-design.md 21).
-    Setting<u32, true> frame_stats_window_s{linkage, 4, 1, 30, "frame_stats_window_s", Category::Debugging};
+    // EDEN_BACK_THREAD_STATS=1 (docs/ocarina-walk-design.md 21). Declared without a range on purpose: a ranged Setting
+    // clamps on load, so 0 or 31 from the file would become 1 or 30 in silence. The value reaches the session raw and
+    // FrameStats::ChooseWindow decides, logging an error and using 4 s outside 1 to 30 (Walk-B6, 26); the Debug tab's
+    // field keeps the range.
+    Setting<u32> frame_stats_window_s{linkage, 4, "frame_stats_window_s", Category::Debugging};
 
     SwitchableSetting<u16, true> debug_knobs{linkage,
                                            0,

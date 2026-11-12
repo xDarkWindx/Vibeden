@@ -59,6 +59,7 @@ add_executable(tests
     video_core/composite_owner.cpp
     video_core/work_outcomes.cpp
     video_core/frame_stats.cpp
+    video_core/frame_stats_setting.cpp
     video_core/upload_reorder.cpp
     video_core/clear_cover.cpp
     video_core/discarded_ranges.cpp
