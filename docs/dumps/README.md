@@ -60,7 +60,7 @@ A pasta `user\dump` acumula entre partidas; vale apagá-la antes de gerar um dum
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| Importação do zip único | `entregue`; delta de Dump-B1 (colisão dentro de uma chegada recusada antes de gravar; `test_shader_zip.py`), com o revisor | revisor | Dump.1, Dump.2 |
+| Importação do zip único | `encerrado`; Dump-B1 fechado no delta | ninguém | Dump.1 a Dump.3 |
 
 ### Dump.1 Parecer do diff da importação sobre `8580e7` (revisor, 2026-11-12)
 
@@ -112,3 +112,30 @@ comparadores, GPU ou Windows. Esta revisão não certifica o índice dos logs ne
   foi rodado nele (a sonda compila o tradutor); o codador confirma na próxima vez que a usar.
 - Volta ao revisor só o delta de Dump-B1.
 
+
+### Dump.3 Parecer do delta de Dump-B1 sobre `c749c5b` (revisor, 2026-11-12)
+
+**Veredito: aprovado. Dump-B1 fechado; [B] abertos no delta: nenhum.** Peça: `shader_zip.py` e
+`test_shader_zip.py`, contra os critérios de Dump.1 e o relato Dump.2. Sem revisão nova do corpus nem do índice de logs.
+
+**Verificado por leitura:** arrival agora conserva um par por membro, inclusive ao ler ZipInfo de membros com nomes
+repetidos. gather compara os bytes antes de deduplicar, mantém a primeira cópia e acumula as colisões em conjunto;
+uma cópia posterior idêntica à primeira não apaga uma colisão anterior. command_add incorpora esse conjunto aos
+conflitos e retorna 1 antes de write_all. A comparação contra o manifesto existente permanece. Assim, a janela que
+perdia conteúdo antes da verificação foi eliminada tanto no zip quanto na árvore e entre caminhos.
+
+O teste redireciona todos os destinos para TemporaryDirectory, inclui o caso exato da sonda e um arquivo novo na
+mesma chegada recusada, e confere status/conteúdo e zip/manifesto/resumo byte a byte. Cobre também árvore, múltiplos
+caminhos, conflito com o guardado, cópias idênticas com origem preservada e drop sem correspondência. Os critérios
+de Dump.1 estão atendidos; não há dependência de GPU ou Windows para encerrar a importação.
+
+**Dump-D1 incorporada por leitura:** run.sh distingue a pasta pela origem e pelos 12 dígitos iniciais do SHA-256
+do zip e imprime a identidade usada. Isso separa as chegadas/versões normais; a execução da sonda com esse caminho
+novo continua com a próxima utilização pelo codador, conforme Dump.2. Não transformei sh -n em validação da extração.
+**Fora do delta:** nada novo. **[D] novo:** nenhum.
+
+**Rodou:** só leitura do delta/testes e diff check, limpo. **Não rodou:** não repetidos test_shader_zip.py (ok),
+três mutações por AssertionError com controle ok, verificação dos três zips originais (0 colisões), check do corpus
+(0 problemas) e sh -n relatados em Dump.2/validation-log. Sem importação/remoção real, tradutor, comparadores,
+msvc-check, GPU ou jogo; Python/shell não pedem compilação MSVC. A ausência de colisões no corpus real permanece
+relato do planejador, não verificação independente desta revisão.
