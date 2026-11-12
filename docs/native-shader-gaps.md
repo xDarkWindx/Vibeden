@@ -3037,3 +3037,43 @@ respondeu): a segunda fonte independente continua faltando.
    do Maxwell e a sua tabela **não mudam** (jogos do Switch 1 dependem dela).
 4. Testes de valor que distingam `a` de `b` e o sinal em cada um dos quatro códigos e em cada lane, com o valor esperado
    escrito a partir da semântica decidida em 1 e 2 (não copiado do lowering); `0x66` e `0x5a` continuam dando o que dão.
+
+### S15.3 B2, `BREAK` `0x942`: por que as duas provas falham nos 13 programas (planejador, 2026-11-12; pré-desenho; sobre `93ee077`)
+
+Investigação por subagente, com o `tools/native-lowering-diff/drv.cpp` sobre o dump e cópias instrumentadas do cabeçalho
+fora do repositório (nada commitado; árvore conferida limpa). Grau: **relato de execução do subagente**; o planejador não
+repetiu. Linhas de `frontend/ampere/lower_to_maxwell.h` valem em `93ee077`.
+
+**Os 13 não têm a mesma forma.** Todos têm `@P0 BREAK B1` (`00010942 00000000 03800000`), mas o que vem depois difere:
+
+| Forma | Programas | O que vem depois do `BREAK` | Onde a prova cai |
+| --- | --- | --- | --- |
+| 2 | 4 (`11615dcc00`, `1161ddcc00`, `11c95b5000`, `11c9bb5000`) | ~20 instruções de dados com o mesmo guard `@P0` (MOV `0x202` e um `0x802`) e então `@P0 BRA` para o `BSYNC` externo | `prove_exit_path` exige `BRA` logo depois do `BREAK` (~l.3933); `prove_linear_exit` só pula **uma** MOV, e `0x802` não está na lista dela |
+| 1 | 9 (`114992d600`, `1149d2d600`, `114a52d600`, `1149d3c300`, `114a53c300`, `1149d6d600`, `114a56d600`, `1149d7d000`, `114a57d000`) | `@!P0 BRA` para o join interno, comparações, desvios, e adiante um **`@P0 EXIT` condicional** (`0x94d`) | `prove_linear_exit` não acha o `BRA` incondicional que o split exige (~l.4050); a busca de `prove_exit_path` devolve falso ao encontrar qualquer `EXIT` (~l.4001), mesmo o condicional, que o lowering de `EXIT` sabe emitir |
+
+**Protótipo (fora do repositório, só para medir alcance, não é implementação):**
+- **(a)** em `prove_linear_exit`, pular uma **sequência** de instruções de dados com o guard do `BREAK` (no protótipo, só
+  MOV `0x202`, `0x224`, `0x424`, `0x802`, sem escrita de predicado) antes do `BRA` de saída: **os 4 programas da forma 2
+  passam inteiros** pelo lowering.
+- **(b)** em `prove_exit_path`, tratar o `EXIT` **condicional** sem modo especial como "o ramo tomado termina, o não
+  tomado continua": o primeiro `BREAK` da forma 1 passa.
+- **(a) e (b) juntos não fecham a forma 1:** os 9 passam a recusar em `BREAK`s posteriores, com outras variantes (por
+  exemplo `@!P5 BREAK; @!P5 FMUL imediato (0x820); @!P5 BRA`, que pede aceitar qualquer instrução de dados com o mesmo
+  guard, não só MOV). Não se sabe quantas variantes faltam.
+
+**O que qualquer extensão tem de continuar recusando** (do relato, a conferir no desenho): instrução de controle no meio
+da sequência; guard diferente do do `BREAK`; instrução que escreva predicado (mudaria o guard do `BRA`); `BRA` de saída
+com guard ou condição diferente; destino fora de [fim dos escopos internos, `BSYNC` externo]; `EXIT` incondicional com
+barreira aberta; `EXIT` com modo especial; `0x944`, `0x949`, `0x958`, `0x950`, `0x948`.
+
+**Como isso vira trabalho:**
+- **B2a (desenho curto, pequeno): a extensão (a) generalizada** para "sequência de instruções de dados sem escrita de
+  predicado, com o guard do `BREAK`". Fecha a forma 2 (4 programas) e uma das variantes da forma 1. Os casos novos ficam
+  junto de "Native split cancellation proves a forward cleanup after intervening data" (`native_shader.cpp`).
+- **B2b (desenho próprio): `EXIT` condicional na busca** e as variantes seguintes da forma 1. É iterativo: cada `BREAK`
+  aceito pode revelar o próximo. Antes de desenhar, rodar o protótipo até o fim num programa da forma 1 e **listar todas
+  as variantes**, para desenhar uma regra só.
+- **O que não se sabe:** se "passa pelo lowering" é tradução correta (não rodou a suíte de IR nem mutações); o que esses
+  programas fazem (1.835 a 2.694 instruções; a forma 2 tem opcodes `0xb60`/`0xb66`, que parecem de textura, não
+  conferido); **se são os computes recusados ~170 vezes por segundo no log** e se algum preenche as listas que as
+  sombras leem (a hipótese de S15, item 3, continua sem confirmação).
