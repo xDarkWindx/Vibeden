@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`3e9e620`, `96413da`, relato S15.55). Computes: delta de S15-B7 `entregue` (`06fc224`) e S15-I3 corrigido (`e5bc76a`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`0510abb`, `14902c4`, relato S15.55). Computes: delta de S15-B7 `entregue` (`b6a8d57`) e S15-I3 corrigido (`770f6be`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6205,7 +6205,7 @@ mutação; a linha `[Mesh] ... program` mostra os valores contra eles. Deixas:
   clamp no doc e no aviso de S15-D26.
 - **S15-D30 incorporada no relato:** as duas suposições da referência ditas como tais.
 
-### S15.55 Relato: deltas de S15-B7, S15-I3 e S15-B6, deixas do B4 (codador, 2026-11-12; `06fc224..96413da`)
+### S15.55 Relato: deltas de S15-B7, S15-I3 e S15-B6, deixas do B4 (codador, 2026-11-12; `b6a8d57..14902c4`)
 
 Pedido de `docs/inbox/coder.md` (decisões S15.52), itens 1 a 3; o item 4 (S15-D33) ficou para depois (abaixo). **Ordem da
 entrega anterior:** o B4 (então pedido 2) veio antes dos computes (pedido 1), ao contrário da ordem pedida; desta vez a
@@ -6216,7 +6216,7 @@ ordem foi a do pedido.
 (`shader_environment.cpp`) grava **só o código** de um compute, sem cbuf, endereço inicial, workgroup nem memória
 compartilhada: por isso um "Failed to track indirect branch" não se reproduz na nuvem e não houve tentativa.
 
-**1. S15-B7, o caso na fase certa (`06fc224`).** O `.ash` é carregado em `0x50` (o `initial_offset` de
+**1. S15-B7, o caso na fase certa (`b6a8d57`).** O `.ash` é carregado em `0x50` (o `initial_offset` de
 `ComputeEnvironment`), o preenchimento de zeros do `DumpImpl` sai, e o mapa de endereços nativo do fim do arquivo passa a
 servir os alvos de desvio (o atalho de identidade que eu tinha posto saiu). Palavra não zero numa posição de escalonamento
 do programa (antes do mapa) acusa o programa como fora de fase, sem traduzir. **Mutação:** carregar em 0 acusa os dois
@@ -6228,7 +6228,7 @@ conclusões de S15.50 sobre o `af644fe46c59ff88`, os 56 "sem tabelas" e o tempo 
 porte `c9cc7f3` (`GlobalAtomicAddF32` pelo caminho global) fica como emissor de uma instrução que o frontend pode gerar,
 sem ocorrência demonstrada em programa do jogo;** o caso de emissão do item 2 o exercita (sem ele a emissão lança).
 
-**2. S15-I3 (`e5bc76a`).** A causa: sem aliasing de descritores (`Profile::support_descriptor_aliasing`, falso no caso
+**2. S15-I3 (`770f6be`).** A causa: sem aliasing de descritores (`Profile::support_descriptor_aliasing`, falso no caso
 de teste e em driver com `has_broken_descriptor_aliasing`), o módulo só declara a visão de 16 bytes do cbuf e a de 32 bits
 dos storage buffers; `DefineGlobalMemoryFunctions` lia base e tamanho do descritor NVN pelas visões de 8 e 4 bytes do cbuf
 e definia as funções globais de 64 e 128 bits sobre visões de storage inexistentes. Agora as palavras do descritor vêm da
@@ -6241,7 +6241,7 @@ asserção do Sirit sem a correção e passa com ela (os dois módulos válidos)
 validar. **Grau:** que os quatro abortavam pelo perfil sem aliasing está verificado; na placa do usuário eles não
 abortariam (hipótese de que esse não é um dos computes recusados no jogo).
 
-**3. B4, delta de S15-B6 e as deixas (`3e9e620`, `96413da`).**
+**3. B4, delta de S15-B6 e as deixas (`0510abb`, `14902c4`).**
 - **S15-B6:** `Limits` e `CheckPipeline` (`mesh_draw.h`) conferem `maxTaskPayloadAndSharedMemorySize`,
   `maxMeshPayloadAndSharedMemorySize` (o módulo de mesh declara o payload também), `maxMeshOutputMemorySize` e
   `maxMeshPayloadAndOutputMemorySize`, cada um com motivo próprio. A memória de saída segue a regra da extensão (Vulkan-Docs,
@@ -6267,7 +6267,7 @@ abortariam (hipótese de que esse não é um dos computes recusados no jogo).
   na posição do vértice (sem task) usa a base NVN `0x310` da posição de tesselação. Iguais ao Fritchii `4f5c531`; nenhuma
   demonstrada.
 
-**Harnesses (sobre `96413da`):** `ir_suite` com os casos de task/mesh e os dois que voltaram a rodar com o `Settings`: 6
+**Harnesses (sobre `14902c4`):** `ir_suite` com os casos de task/mesh e os dois que voltaram a rodar com o `Settings`: 6
 casos, 165 asserções; `native-mesh-harness`: 10 casos, 3.888 asserções, 11 módulos válidos (`--scalar-block-layout`), P6
 idêntico a `8679193`; `mesh-state-harness`: 8 casos, 77 asserções (`-O2`, ASan+UBSan, sementes 11 e 12). Mutações por
 asserção: emissão 9 de 9, `mesh-state` 14 de 14, tradução 1 de 1 (S15-D23) e a da fase (acima); o caso de S15-I3 aborta

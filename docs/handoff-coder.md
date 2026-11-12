@@ -1,11 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.md` S15.55 (último código: `96413da`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.md` S15.55 (último código: `14902c4`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Entregue: pedidos 1 a 3 de `docs/inbox/coder.md` (S15.52): caso de compute na fase certa (`06fc224`), S15-I3 (`e5bc76a`), delta de S15-B6 e deixas D23, D26 a D29 do B4 (`3e9e620`, `96413da`); relato `native-shader-gaps.md` S15.55.
-- Próximo passo: o item 4 da caixa (S15-D33, metadados do dump ao lado do `.ash`), se o planejador mantiver.
+- Entregue: pedidos 1 a 3 de `docs/inbox/coder.md` (S15.52): caso de compute na fase certa (`b6a8d57`), S15-I3 (`770f6be`), delta de S15-B6 e deixas D23, D26 a D29 do B4 (`0510abb`, `14902c4`); relato `native-shader-gaps.md` S15.55.
+- Pausado a pedido do usuário. Faltam do pedido atual (acréscimos de `835d960` à caixa): Smell-D6 (`drawing_indirect` e `drawing_instances` por argumento de `PrepareDraw`), Smell-D7 (grupos de mesh pela contagem crua, sem a conversão de quads, com contador), Smell-D12 (o caso dos dumps de compute em arquivo próprio, compilável sozinho pelo `ir_suite.sh`; nada começado no código), o corte deste handoff ao teto (Rot-D4) e os itens 4 e 5 da caixa.
 - Em espera desde antes: experimento O0.18.1 (braços P `aa6cfdb` e G `a61beda` no branch `tempo-o018`; relato `ocarina-plan.md` O0.18.2), à espera da rodada do usuário; não é entrega.
 - Depois, em ordem: o que o planejador mandar.
 - Bloqueio: nenhum.
@@ -48,7 +48,7 @@ Atualizado: 2026-11-12 (noite) · `dev` no commit do relato `native-shader-gaps.
 
 ## 4. Passagens em aberto
 
-- Para o revisor: deltas de S15-B7 (`06fc224`), S15-B6 com as deixas do B4 (`3e9e620`, `96413da`) e S15-I3 (`e5bc76a`), relato `native-shader-gaps.md` S15.55 · espera: parecer só desses pontos (conferir a regra da memória de saída e a suposição dos built-ins; a ordem nova da leitura do tamanho com aliasing).
+- Para o revisor: deltas de S15-B7 (`b6a8d57`), S15-B6 com as deixas do B4 (`0510abb`, `14902c4`) e S15-I3 (`770f6be`), relato `native-shader-gaps.md` S15.55 · espera: parecer só desses pontos (conferir a regra da memória de saída e a suposição dos built-ins; a ordem nova da leitura do tamanho com aliasing).
 - Para o revisor: computes recusados, `ab07f18..c9cc7f3`, relato `native-shader-gaps.md` S15.50 · espera: revisão do diff (conferir o laço de compare-exchange do `AddF32`, o retorno zero sem buffer e o caso estendido).
 - Para o planejador: achado 3 de S15.50 (dois computes abortam em `DefineGlobalMemoryFunctions`) e o hash que falta para o segundo compute · espera: decisão.
 - Para o revisor: B4 passos 5 a 8, `a227302..b1c7b83`, relato `native-shader-gaps.md` S15.49 · espera: revisão do diff contra S15.48 (conferir as dez lacunas locais do relato, em especial as recusas de S15-B5 na tradução, o zero da contagem no prólogo da task e a lista do que o draw de mesh pula).
