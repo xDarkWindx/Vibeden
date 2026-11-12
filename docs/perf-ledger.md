@@ -93,6 +93,30 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | `parado` (os citados acima entram com o item; o resto espera triagem na rodada de otimização) | — | seção 6 |
 | H5 | Trocar chamadas do Vulkan 1.1/1.2 por 1.3; assembly e constante mágica | nada a ganhar | — | `encerrado` | — | seção 8 |
 
+### M.2.1 Ranking por ganho estimado (Ocarina parado na saída da cabana, quadro de 35,4 ms; planejador, 2026-11-12)
+
+O ganho de cada linha é o teto ou a estimativa dita, **não somável**: a cadeia frente/trás é quase serial (seção 8.5), e
+um ganho só aparece no quadro se tirar tempo da thread que limita naquele momento. A ordem de execução continua a de M.2
+(medidas primeiro, depois o barato, depois o contrato). Este ranking só diz onde está o dinheiro.
+
+| Pos. | Item | Ganho estimado por quadro | Grau | Thread | Esforço |
+| --- | --- | --- | --- | --- | --- |
+| 1 | C-1 (`ReleaseFences(true)` sem bloquear quando não muda a resposta) | até 5,6 ms | teto, hipótese | frente | contrato |
+| 2 | C-2 (pares de draw vazios; o antigo P-4) | 3,5 a 4,4 ms | hipótese (1/3 a 2/5 do `other busy`) | trás | contrato |
+| 3 | C-3 (acquire sem dreno) | até ~2,5 ms | teto, hipótese | frente e trás | contrato, junto com C-1 |
+| 4 | CQ2 + CQ2b (binding guarda chave e resultado; item 11 do Fritchii) | ~1 ms ou mais | estimativa do perfil (4,3% da trás, mais parte de 2,97%) | trás | localizada |
+| 5 | CQ4 (`IsRegionGpuModified` com mapa de páginas) | ~0,7 ms | estimativa do perfil (2,48% da trás; 98,6% negativas) | trás | localizada |
+| 6 | CQ1 (alarme de faixa descartada) | ~0,2 ms na frente, mais ~0,2 ms numa thread do jogo | estimativa do perfil | frente e jogo | contrato |
+| 7 | CQ3 (tabela de 1 elemento sem copiar nem comparar) | pequeno, não medido | o reaproveitamento nunca acerta (0%) | trás | localizada |
+| 8 | CQ5 (classe do método numa tabela) | pequeno | estimativa do perfil (6,9% do `FrontWrite`) | frente | mecânica |
+| — | C-4 (custo por draw, 11,2 ms) | o que sobrar depois de 4, 5 e 7 | — | trás | aberto |
+| — | P-2 (Ocarina **andando**: envio pulado) | não comparável: outra cena; 57% a 78% dos bytes enviados têm cópia que os cobre | medido (D1) | trás | contrato |
+| — | Giro do `Drain` antes de dormir | desconhecido | hipótese (a frente gira no núcleo da trás?) | frente | medida primeiro |
+
+**Para a meta da cabana** (média de 30 FPS: ~2 ms; `1% low` de 25: ~1,6 ms no p99), os itens 4 e 5 juntos já chegam
+perto na thread de trás, se ela for o limite naquele trecho. Os itens 1 a 3 têm o ganho maior, mas dependem de C-R e
+D4/D5 (grupo A) e são contrato.
+
 ### M.3 Onde mora cada assunto de desempenho
 
 | Assunto | Doc e seção |
