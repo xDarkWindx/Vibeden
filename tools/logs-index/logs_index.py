@@ -38,6 +38,9 @@ GAMES = {
     '040074A01BF12000': 'Bananza',
     '0400A3A01EE4C000': 'Pokopia',
     '0400486024DEC000': 'Ocarina',
+    '0400D4201C6EA000': 'Mario Tennis Fever',
+    '040077201BE50000': 'Kirby Air Riders',
+    '0400E88025B1A000': 'StarFox',
 }
 PROFILE = re.compile(r'^perfil-cpu-(.+)\.json\.gz$')
 ATTACHMENT = re.compile(r'^anexo-(.+)\.(jpg|png|webp|csv|txt|json|gz)$')
@@ -212,7 +215,7 @@ def collect(root):
     per_game = {}
     for run in runs:
         per_game[run['game']] = per_game.get(run['game'], 0) + 1
-    for game in sorted(set(GAMES.values())):
+    for game in ('FE', 'Bananza', 'Pokopia', 'Ocarina'):
         if per_game.get(game, 0) < MIN_PER_GAME:
             warnings.append(f'{game}: {per_game.get(game, 0)} run(s) kept, below the floor of {MIN_PER_GAME} '
                             '(keep the next ones that arrive; never prune a game below it)')

@@ -405,6 +405,10 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
   `logs\` da instalação, cada um com um `.info` (árvore, commit, tipo de build, variáveis, e o resumo da partida que o
   script imprime ao fechar o jogo) e o CSV de quadros. As rodadas chegam por `vibeden.ps1 logs -Push`, que as manda para o
   branch `logs` (o usuário diz o hash curto; como ler: `docs/logs/README.md`); o zip de `logs -Pack` é a alternativa.
+- **Duas cópias do FE na máquina do usuário (2026-11-12):** a **de medida** é carregada pela pasta (arquivo `main`), com o
+  save na praça; o log a mostra como `Booting game: 04007EF01F8AE000 | main (64-bit)`, sem o nome do jogo, porque
+  título carregado pela pasta não traz metadados (o ID continua certo). A outra é a que o usuário joga normalmente,
+  com outro save: partida dela não serve de medida da praça. O Pokopia também é carregado pela pasta.
 - Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **andando**
   pela cena 3D depois do save (parado engana: os draws por quadro sobem ~4 vezes ao andar,
   `docs/gpu-contract-inventory.md` 7.5.26); fechar pelo menu.

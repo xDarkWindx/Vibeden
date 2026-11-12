@@ -36,6 +36,9 @@ GAMES = {
     '040074a01bf12000': 'Bananza',
     '0400a3a01ee4c000': 'Pokopia',
     '0400486024dec000': 'Ocarina',
+    '0400d4201c6ea000': 'Mario Tennis Fever',
+    '040077201be50000': 'Kirby Air Riders',
+    '0400e88025b1a000': 'StarFox',
 }
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)  # entries carry no time: the same content gives the same archive
 

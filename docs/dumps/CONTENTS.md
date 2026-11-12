@@ -7,9 +7,9 @@ e a chegada que trouxe cada um, é `shaders.manifest.tsv`.
 
 | Jogo | `.ash` (programa por estágio) | `brx` `.bin` | `brx` `.txt` | recusados (`rejected_at`) | outros | Total |
 | --- | --- | --- | --- | --- | --- | --- |
-| 040077201be50000 | 16 | 0 | 0 | 2 | 0 | 18 |
-| 0400d4201c6ea000 | 23 | 0 | 0 | 0 | 0 | 23 |
 | Bananza | 0 | 32 | 32 | 1 | 0 | 65 |
+| Kirby Air Riders | 16 | 0 | 0 | 2 | 0 | 18 |
+| Mario Tennis Fever | 23 | 0 | 0 | 0 | 0 | 23 |
 | Ocarina | 1004 | 725 | 725 | 63 | 0 | 2517 |
 
 | Chegada (origem) | Arquivos que ela trouxe e ainda estão |
