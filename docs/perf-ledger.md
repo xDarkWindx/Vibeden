@@ -91,6 +91,7 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | H2 | Opções C0 e C (descriptor sets persistentes; heap bindless) | — | estrutural | `parado`: medir o custo por draw depois de B1 a B4 | C4 | `future-optimizations-plan.md` 3, 4, 10 |
 | H3 | Decodificação AV1 nas congeladas da abertura | — | — | `aberto` (segue em `video-plan.md`) | — | `video-plan.md` (O1g, V-h) |
 | H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | `parado` (os citados acima entram com o item; o resto espera triagem na rodada de otimização) | — | seção 6 |
+| H6 | Soma atômica de float por compare-exchange (`f32_add_cas` no storage e, desde o item 1 do codador, no global) no lugar do atômico float nativo (`VK_EXT_shader_atomic_float`) | não medido; o laço repete sob disputa | localizada | `parado` (retoma quando um compute com essa soma aparecer no perfil) | — | `inbox/coder.md` (nota do item 1); `emit_spirv_atomic.cpp` |
 | H5 | Trocar chamadas do Vulkan 1.1/1.2 por 1.3; assembly e constante mágica | nada a ganhar | — | `encerrado` | — | seção 8 |
 
 ### M.2.1 Ranking por ganho estimado (Ocarina parado na saída da cabana, quadro de 35,4 ms; planejador, 2026-11-12)

@@ -28,4 +28,21 @@ dos valores de cbuf, e sem cbuf no dump uma falha dessas na nuvem não é evidê
 (`DumpImpl`) se o dump grava cbuf de compute; se não grava, diga isso e pare nessa parte. A entrega também diz que o item 2
 (B4) veio antes do item 1, ao contrário da ordem pedida.
 
+**Sobre o `GlobalAtomicAddF32` do item 1 (planejador, 2026-11-12, lido em `emit_spirv_atomic.cpp` e
+`spirv_emit_context.cpp`):** portar pelo mesmo caminho dos atômicos globais inteiros (`global_atomic_funcs` com `define_body`,
+corpo de compare-exchange como o `f32_add_cas` do storage) está de acordo. A entrega precisa ainda:
+1. **Dizer por que o `GlobalMemoryToStorageBufferPass` não converteu** esse atômico (a forma do endereço) e se consertar o
+   passe seria o caminho melhor. Convertido, o atômico vira operação direta num storage buffer; pelo caminho global, cada
+   atômico percorre todos os buffers candidatos (no nativo, escolhe a base mais próxima abaixo do endereço) antes do laço
+   de compare-exchange. Se o passe não puder converter, o porte do caminho global fica, com o motivo escrito.
+2. **Dizer o que acontece quando nenhum buffer candidato contém o endereço.** No caminho nativo de `define_body`, um
+   endereço abaixo de todas as bases não acessa nada, e o atômico devolve o valor padrão sem efeito. Isso já vale para os
+   atômicos inteiros, mas é falha silenciosa (`AGENTS.md` 5.1). Escreva isso no relato como limitação conhecida, com o
+   teste que a mostra, para o revisor e o planejador decidirem.
+3. **Teste que falha sem o porte:** no mínimo, o compute que hoje falha emite e passa no `spirv-val`; se o executor de
+   valor alcançar, um caso de soma.
+Desempenho, para depois e não nesta entrega: o atômico float nativo (`VK_EXT_shader_atomic_float`,
+`shaderBufferFloat32AtomicAdd`, presente na placa do usuário) no lugar do compare-exchange, no storage e no global. Está no
+mapa de `perf-ledger.md`.
+
 Lembrete que continua valendo: os dumps de shader são um zip só, `docs/dumps/shaders.zip` (`docs/dumps/README.md`).
