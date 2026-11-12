@@ -1,0 +1,238 @@
+# Índice do código: arquivos, estruturas e ferramentas
+
+**Para que serve (usuário, 2026-11-12).** Antes de criar arquivo, ferramenta, harness, helper ou estrutura, procure aqui
+(`AGENTS.md` 6, "Procure antes de construir"). **Quem cria, apaga ou renomeia um arquivo nosso** (cabeçalho SPDX
+"Vibeden contributors") em `src/` ou `tools/` atualiza este índice **no mesmo commit** e roda
+`python3 -I tools/code-index/code_index.py --check` (sem `PROBLEM`). `--skeleton` imprime as linhas que faltam, com a
+descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice em `docs/README.md`; os harnesses, as tabelas do
+`AGENTS.md` 6.
+
+## 1. Pontos de entrada e estruturas que já existem (curado; o código herdado não tem a marca e não é listado inteiro)
+
+| Precisa de | Já existe | Onde |
+| --- | --- | --- |
+| Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão; `EDEN_NATIVE_DESCRIPTOR_REPORT` escreve os descritores | `src/tests/video_core/native_shader.cpp` |
+| Baixar (lowering) um programa nativo e ver se aceita, para o zip inteiro | `drv.cpp` (aceita ou recusa por arquivo), `hash.cpp`, `cfg_cmp.cpp`, `modes.sh` | `tools/native-lowering-diff/` |
+| Ler e mexer no zip de dumps | `shader_zip.py` (`extract`, `add`, `drop`, `check`) | `tools/dumps/` |
+| Rodar casos do tradutor e do IR sem o emulador | `ir_suite.sh '<filtro>'` (stub de log; `TranslateProgram` não liga por `Settings::values`) | `tools/native-shader-harness/` |
+| Emitir SPIR-V com o backend real e validar | harnesses com o Sirit: `native-hmma-harness`, `native-mesh-harness`, `native-interpolation-harness` | `tools/` |
+| Conjunto de intervalos (inserir, apagar, intersectar) | `Common::RangeSet` (`boost::icl`; `Intersects` é `lower_bound`, sem filtro por página) | `src/common/range_sets.h`, `.inc` |
+| Faixas descartadas pelo cache de texturas e a cópia publicada para outras threads | `DiscardedRanges::Set`, `DiscardWatch::Publish`/`ObserveGpuRead` | `src/video_core/texture_cache/discarded_ranges.h`, `discard_watch.h` |
+| Trecho contíguo GPU→dispositivo, com cache | `MemoryManager::DeviceContiguousSize` (32 entradas `contiguous_runs`) e `mapping_generation` (sobe em `Map`, `MapSparse`, `Unmap`) | `src/video_core/memory_manager.h`, `.cpp` |
+| Memória modificada pela GPU ou pela CPU, por página | `memory_tracker_base.h` e `word_manager.h`; `BufferCache::IsRegionGpuModified` (`gpu_modified_ranges`) | `src/video_core/buffer_cache/` |
+| Estatísticas da thread de trás e do quadro | `BackStats` (`Enabled()`, `Stamp()`, `Add`), FrameStats (`frame_stats.h`), D2 a D5 | `src/video_core/back_thread_stats.h`, `frame_stats.h`, `fence_wait_stats.h` |
+| Escolha de comportamento com valor padrão, log e A/B | políticas L4 (`EDEN_POLICY`) | `src/core/policy_registry.h`; `docs/l4-policy-design.md` |
+| Anel entre a frente e a trás da GPU | `GpuSplit` (`Reserve`, `Commit`, `Drain`, `WaitForBack`) | `src/video_core/gpu_split.h`, `.cpp` |
+| Números de uma rodada do Windows | `perf_report.py` | `tools/perf-report/` |
+| Índice e regras dos logs guardados | `logs_index.py --check` | `tools/logs-index/` |
+| Perfil de CPU do Visual Studio em JSON | `diagsession_json.py` | `tools/diagsession-json/` |
+| Build do MSVC aproximado na nuvem | `msvc-check/run.sh` | `tools/msvc-check/` |
+| Portes de fork já levantados | a lista por item, com SHA | `docs/perf-ledger.md` 6 e 6.1; `docs/future-optimizations-plan.md` 9 |
+
+## 2. Código nosso em `src/`, por pasta (gerado e conferido por `tools/code-index`)
+
+A descrição vem do primeiro comentário do arquivo; quando ele não diz o que o arquivo é, a linha foi completada à mão.
+
+
+### `src/common/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
+
+### `src/core/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/core/held_write_policy.h` | The grain of the dirty manager: the bytes one bit of a transformation's u32 mask stands for. A |
+| `src/core/policy_registry.h` | Adapters reuse the leaf parsers; they do not introduce a second lexical rule. |
+| `src/core/virtual_address_range.h` | Retain the existing empty-range behavior: an unaligned base still checks its page. |
+
+### `src/core/hle/kernel/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/core/hle/kernel/address_arbiter_contract.h` | K1: helpers puros da arbitragem de endereço (metade baixa, alinhamento por tipo, comparação de 64 bits), testados no `address-arbiter-harness` |
+
+### `src/core/hle/service/am/service/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/core/hle/service/am/service/native_video_codec_name.h` | Codecs a game can name in the Configure (101) buffer of the native video decoder. Only Av1 and Vp9 are |
+
+### `src/core/hle/service/audio/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/core/hle/service/audio/nx2_audio_services.h` | Switch 2 audio services "auddmg:u" (virtual output devices) and "audsmx:u" (sound mixer streams), O1c of |
+| `src/core/hle/service/audio/nx2_sysmix_ring.h` | Pure parts of the Switch 2 sound mixer ("audsmx:u") and virtual device ("auddmg:u") services: the arithmetic of the |
+
+### `src/shader_recompiler/backend/spirv/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/shader_recompiler/backend/spirv/emit_spirv_mesh.cpp` | Switch 2 task and mesh programs (B4, docs/native-shader-gaps.md S15.44, closed in S15.48). Port of the native |
+
+### `src/shader_recompiler/backend/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/shader_recompiler/backend/stage_support.h` | B4 (docs/native-shader-gaps.md S15.37): the Switch 2 task and mesh stages have a SPIR-V backend only. A backend |
+
+### `src/shader_recompiler/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/shader_recompiler/index_program.h` | A record index computed for each draw (docs/native-shader-gaps.md S13.25 and S13.28). The expression of the index of a |
+
+### `src/tests/common/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/tests/common/policy.cpp` | testes das políticas L4 (`policy-harness`) |
+| `src/tests/common/policy_legacy_l4.h` | Frozen oracle from e4b5fd4. Never used by production or updated with its parsers. |
+| `src/tests/common/policy_session_peer.cpp` | A second translation unit must observe the same object, not just equal defaults. |
+| `src/tests/common/policy_session_peer.h` | acesso de teste ao estado da sessão de políticas (snapshot), para os testes de `policy.cpp` |
+
+### `src/tests/core/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/tests/core/address_arbiter_contract.cpp` | testes do K1 (`[k1-kernel]`, opt-in) |
+| `src/tests/core/address_arbiter_kernel.cpp` | Explicit opt-in: initializes guest kernel memory and real timers, without loading a game. |
+| `src/tests/core/address_arbiter_wrappers.cpp` | ifdef K1_WRAPPER_EXTRACT |
+| `src/tests/core/native_video_codec_name.cpp` | testes do nome do codec no `Configure` do decodificador nativo (`native-video-name-harness`) |
+| `src/tests/core/nx2_sysmix_ring.cpp` | O1c (docs/ocarina-plan.md): the pure parts of the Switch 2 sound mixer and virtual device services. The service objects |
+
+### `src/tests/video_core/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/tests/video_core/alias_cover.cpp` | D1 (docs/ocarina-walk-design.md 9.2) against the real video_core/texture_cache/alias_cover.h. |
+| `src/tests/video_core/clear_cover.cpp` | "The clear covers the image" and "the range lies inside": the two pure decisions of |
+| `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
+| `src/tests/video_core/composite_owner.cpp` | Inventory 7.8 step 1: the production tracker (video_core/composite_owner.h) with real threads. |
+| `src/tests/video_core/discarded_ranges.cpp` | The record of the images discarded without a download and the question an alarm asks of it |
+| `src/tests/video_core/download_staging.cpp` | teste do staging de download: espera e invalida antes da leitura da CPU (`[download]`) |
+| `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
+| `src/tests/video_core/fence_manager_deferred.cpp` | 7.5.11 B2: FenceManager::SignalFenceCoalescedDeferred, the REAL video_core/fence_manager.h with stand-ins for the |
+| `src/tests/video_core/fence_shutdown.cpp` | teste do desligamento do gerenciador de fences sem notificação perdida (`[fence-shutdown]`) |
+| `src/tests/video_core/fence_wait_stats.cpp` | D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h. |
+| `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
+| `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
+| `src/tests/video_core/gpu_timestamp.cpp` | docs/ocarina-walk-design.md 9.1 (P-1): the GPU timestamp of reports, against the real |
+| `src/tests/video_core/hmma_spirv_interpreter.h` | Test-only interpreter of the ACTUAL software HMMA function emitted by Sirit. No HMMA algorithm is implemented here: |
+| `src/tests/video_core/mesh_draw.cpp` | B4 step 7 (docs/native-shader-gaps.md S15.44, S15-D15): video_core/mesh_draw.h, the pipeline and draw refusals of |
+| `src/tests/video_core/mesh_state.cpp` | B4 step 6 (docs/native-shader-gaps.md S15.37 S15-B4, S15.44): video_core/mesh_state.h, the copy of the mesh state |
+| `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
+| `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
+| `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
+| `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
+| `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
+| `src/tests/video_core/query_segments_cases.h` | Scenarios of the occlusion packet (inventory 7.5.47) shared by the CPU test (query_segments.cpp) and the harness that |
+| `src/tests/video_core/register_write_stats.cpp` | D3 (docs/ocarina-walk-design.md 9.3) against the real video_core/register_write_stats.h. |
+| `src/tests/video_core/staging_invalidate.cpp` | Inventory 7.7.4/7.7.5: the immutable invalidation descriptor and InvalidateForRead are the production |
+| `src/tests/video_core/upload_reorder.cpp` | T4.2: the upload reordering against the usage tracker (docs/t4-coherence-fix-plan.md, 10.5 and 10.5.13). |
+| `src/tests/video_core/work_outcomes.cpp` | testes da classificação dos resultados de trabalho (`[work-outcomes]`) |
+
+### `src/video_core/buffer_cache/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |
+| `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
+
+### `src/video_core/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/composite_owner.h` | Inventory 7.8, step 1: observe which thread runs Composite relative to the thread that runs TickWork. |
+| `src/video_core/download_staging.h` | The wait may be empty only when the caller already owns a completed fence (async pop). |
+| `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. The |
+| `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. Otherwise a stop |
+| `src/video_core/fence_wait_stats.h` | D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native |
+| `src/video_core/frame_stats.h` | Completion cadence of RendererVulkan::Composite on the CPU (docs/frame-stats-design.md). |
+| `src/video_core/frame_stats_session.cpp` | Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature, |
+| `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
+| `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
+| `src/video_core/held_write_merge.h` | Compatibility signature; the leaf owns the strict parser and the registry reports errors. |
+| `src/video_core/mesh_draw.h` | Task and mesh pipelines and draws (B4 step 7, docs/native-shader-gaps.md S15.44 and S15.48; S15-D15 in S15.37): |
+| `src/video_core/mesh_state.h` | The state a Switch 2 task or mesh program is translated with (B4, docs/native-shader-gaps.md S15.37 S15-B4, S15-D16 |
+| `src/video_core/mesh_stats.h` | The [Mesh] line (B4 step 8, docs/native-shader-gaps.md S15.44 and S15.48): task and mesh pipelines and draws per |
+| `src/video_core/register_write_stats.h` | D3 (docs/ocarina-walk-design.md 9.3), statistics only: the 3D engine's register writes that repeat |
+| `src/video_core/staging_invalidate.h` | Immutable CPU-visibility descriptor of a download staging allocation (inventory 7.7.4/7.7.5). |
+| `src/video_core/work_outcomes.h` | These are observations of existing exits, not instructions to execute or retry work. |
+
+### `src/video_core/host_shaders/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/host_shaders/queries_segment_sum.comp` | version 450 |
+
+### `src/video_core/list_diag/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/list_diag/blkcmp_flow.h` | The flow of the blkcmp capture (docs/list-diag-design.md, 3.8 and 12.3), taken out of BufferCache::BlkcmpCapture so that the harness |
+| `src/video_core/list_diag/cmd.h` | Private command-list diagnostic. The reference is never an execution source. |
+| `src/video_core/list_diag/config.h` | The configuration of the diagnostic (docs/list-diag-design.md, 12.2): a strict resolver, pure (no log, no globals). The environment |
+
+### `src/video_core/query_cache/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/query_cache/query_publication.h` | Test hook point. The production build instantiates the sections with NoHook, an empty inline |
+| `src/video_core/query_cache/sample_segments.h` | Steps of one packet. A packet is a sequence of steps: a slice (one occlusion query) or a zeroing (a Reset of the |
+
+### `src/video_core/renderer_vulkan/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/renderer_vulkan/query_value_copy.h` | The dependency between two copies of query values (inventory 7.5.40 part 2, 7.5-B9): a transfer write that |
+
+### `src/video_core/texture_cache/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/texture_cache/alias_cover.h` | D1 (docs/ocarina-walk-design.md 9.2): statistics only. Whether one alias copy of a joined image |
+| `src/video_core/texture_cache/bc_transcode.h` | Pure layout of the GPU ASTC -> BC1/BC3 transcode (inventory 7.11.12, item 4): where each level's |
+| `src/video_core/texture_cache/buffer_texture_record.h` | What the draw does with the one record of a buffer-backed texture table that a one-element descriptor names |
+| `src/video_core/texture_cache/buffer_texture_view.h` | The aspect an image view was created with, as the backend reports it (Vulkan: ImageView::ViewAspectMask). |
+| `src/video_core/texture_cache/clear_cover.h` | "The clear covers the image" (docs/gpu-contract-inventory.md 7.10.8 and 7.10.11, step 1). |
+| `src/video_core/texture_cache/discard_watch.h` | The alarms of the discard of contained images (docs/gpu-contract-inventory.md 7.10.18, step 2; a declared |
+| `src/video_core/texture_cache/discarded_ranges.h` | The record of the images discarded without a download (docs/gpu-contract-inventory.md 7.10.16 and 7.10.18, step 2). |
+| `src/video_core/texture_cache/resolve_stats.h` | What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on: |
+| `src/video_core/texture_cache/upload_staging.h` | Inventory 7.11-B4 (docs/gpu-contract-inventory.md 7.11.14, 7.11.15): the input staging buffer of |
+
+## 3. Ferramentas nossas em `tools/`, por pasta
+
+Uma linha por ferramenta; o que cada uma cobre e como rodar está no `README.md` dela, no `tools/README.md` e nas tabelas do `AGENTS.md` 6.
+
+| Ferramenta | O que é | Arquivos |
+| --- | --- | --- |
+| `code-index` | confere que este índice lista todo arquivo nosso de `src/` e `tools/` e nada que sumiu (`--check`); `--skeleton` dá as linhas que faltam | `tools/code-index/code_index.py` |
+| `bc-encoder-harness` | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia para a imagem BC nem scheduler de produção | `tools/bc-encoder-harness/gpu.cpp` |
+| `clear-cover-harness` | cabeçalhos puros de 7.10: `texture_cache/clear_cover.h` (o clear cobre a imagem; faixa contida) e `texture_cache/discarded_ranges.h` (conjunto de intervalos dos descartes, função de cobertura, consulta da cópia publicada | `tools/clear-cover-harness/mutants.py`, `tools/clear-cover-harness/mutants.sh`, `tools/clear-cover-harness/run.sh` |
+| `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `tools/command-list-harness/fakes/common/settings.h`, `tools/command-list-harness/fakes/core/core.h`, `tools/command-list-harness/fakes/video_core/control/channel_state.h`, `tools/command-list-harness/fakes/video_core/engines/kepler_compute.h`, `tools/command-list-harness/fakes/video_core/engines/maxwell_3d.h`, `tools/command-list-harness/fakes/video_core/gpu.h`, `tools/command-list-harness/fakes/video_core/guest_memory.h`, `tools/command-list-harness/fakes/video_core/memory_manager.h`, `tools/command-list-harness/fakes/video_core/rasterizer_interface.h`, `tools/command-list-harness/integration.cpp`, `tools/command-list-harness/mutants.py`, `tools/command-list-harness/run.sh` |
+| `common` | shared pieces of the harnesses (the mutation executor). | `tools/common/catch2_executor.py`, `tools/common/catch2_executor_controls.cpp`, `tools/common/header_mutants.py` |
+| `dumps` | the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop programs that are done with, extract all or one arrival, check against the manifest); its tests are `python3 -I tools/dumps/test_ | `tools/dumps/shader_zip.py`, `tools/dumps/test_shader_zip.py` |
+| `frame-stats-harness` | Mutation check for inventory 7.8 step 1 (video_core/composite_owner.h) on the shared executor | `tools/frame-stats-harness/composite-owner-mutants.py`, `tools/frame-stats-harness/composite-owner-mutants.sh`, `tools/frame-stats-harness/run.sh`, `tools/frame-stats-harness/setting-mutants.py`, `tools/frame-stats-harness/setting.sh`, `tools/frame-stats-harness/staging-invalidate-mutants.py`, `tools/frame-stats-harness/staging-invalidate-mutants.sh`, `tools/frame-stats-harness/work-mutants.py`, `tools/frame-stats-harness/work-mutants.sh` |
+| `gpu-timestamp-harness` | P-1: `video_core/gpu_timestamp.h` real (fórmula do timestamp de report e regra de sessão); não cobre a fiação no `GPU::Impl` nem a política (essa é do `policy-harness`) | `tools/gpu-timestamp-harness/run.sh` |
+| `logs-index` | generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md` (`python3 -I tools/logs-index/logs_index.py --check`; the script's docstring says what fails and what only warns). | `tools/logs-index/logs_index.py` |
+| `memory-tracker-harness` | `memory_tracker_base.h` e `word_manager.h` reais | `tools/memory-tracker-harness/extract.py`, `tools/memory-tracker-harness/mutants.py`, `tools/memory-tracker-harness/mutants.sh`, `tools/memory-tracker-harness/run.sh`, `tools/memory-tracker-harness/stub/video_core/host1x/gpu_device_memory_manager.h` |
+| `mesh-state-harness` | B4 passos 6 a 8: `video_core/mesh_state.h` real (hash, cópia, decisão de releitura do cabeçalho), `video_core/mesh_draw.h` (recusas de pipeline e de draw de task/mesh contra os limites do dispositivo) e `video_core/mesh_ | `tools/mesh-state-harness/mutants.py`, `tools/mesh-state-harness/run.sh` |
+| `msvc-check` | approximation of the MSVC build with clang (`msvc-check/README.md`). | `tools/msvc-check/check.py`, `tools/msvc-check/run.sh`, `tools/msvc-check/selftest.py` |
+| `native-lowering-diff` | Investigation tool (native-shader-gaps.md S15.16, S15.22): for every native program both barrier modes lower, compare the per-thread control flow the real | `tools/native-lowering-diff/cfg_cmp.cpp`, `tools/native-lowering-diff/drv.cpp`, `tools/native-lowering-diff/hash.cpp`, `tools/native-lowering-diff/modes.sh`, `tools/native-lowering-diff/run.sh`, `tools/native-lowering-diff/tables.h` |
+| `native-mesh-harness` | B4 passo 5: emissão SPIR-V de task e mesh com o backend real (`native_mesh.cpp`): epílogos, terminador, poda P1, P2/P3, `PerPrimitiveEXT` do fragmento; `spirv-val --target-env vulkan1.3`; P6 (`p6_words.cpp`, com `NATIVE_ | `tools/native-mesh-harness/mutants.py`, `tools/native-mesh-harness/p6_words.cpp`, `tools/native-mesh-harness/run.sh` |
+| `native-s7-probe` | Builds tools/native-s7-probe/s7_probe.cpp against the frontend objects of tools/native-shader-harness/ir_suite.sh | `tools/native-s7-probe/run.sh`, `tools/native-s7-probe/s7_probe.cpp` |
+| `native-shader-harness` | Mutation check of the buffer-backed texture handle forms (docs/native-shader-gaps.md S13.1 and S13.2) on the shared | `tools/native-shader-harness/buffer_texture_mutants.py`, `tools/native-shader-harness/buffer_texture_record_mutants.py`, `tools/native-shader-harness/buffer_texture_view_mutants.py`, `tools/native-shader-harness/extract.py`, `tools/native-shader-harness/index_program_mutants.py`, `tools/native-shader-harness/ir_mutants.py`, `tools/native-shader-harness/ir_mutants.sh`, `tools/native-shader-harness/ir_suite.sh`, `tools/native-shader-harness/log_stub.cpp`, `tools/native-shader-harness/mutants.py`, `tools/native-shader-harness/mutants.sh`, `tools/native-shader-harness/pass_unit.cpp`, `tools/native-shader-harness/run.sh`, `tools/native-shader-harness/storage_caps_mutants.py`, `tools/native-shader-harness/store_extent_mutants.py`, `tools/native-shader-harness/texture_pass_mutants.py`, `tools/native-shader-harness/texture_pass_unit.cpp` |
+| `native-texture-handle-probe` | The captured BRX tables of a dumped native program (<key>_brx_stage<N>.bin and .txt, shader_environment.cpp), placed | `tools/native-texture-handle-probe/brx_tables.h`, `tools/native-texture-handle-probe/make_translate_copy.py`, `tools/native-texture-handle-probe/probe.cpp`, `tools/native-texture-handle-probe/run.sh`, `tools/native-texture-handle-probe/stubs.cpp` |
+| `perf-report` | the figures of a Windows round from its log and frame CSV (`perf-report/README.md`). | `tools/perf-report/perf_report.py`, `tools/perf-report/test_perf_report.py` |
+| `policy-harness` | Mutate copies; compile each; run every target alone; count only normal assertion failures as kills. | `tools/policy-harness/mutants.py`, `tools/policy-harness/mutants.sh`, `tools/policy-harness/run.sh`, `tools/policy-harness/scenarios.py` |
+| `qmd-harness` | casos do escalonador de QMD nativo (G3 do T1) | `tools/qmd-harness/mutants.py`, `tools/qmd-harness/mutants.sh`, `tools/qmd-harness/run.sh` |
+| `query-segments-harness` | segmentos de oclusão, publicação de queries e o `fence_manager.h` real | `tools/query-segments-harness/gpu.cpp`, `tools/query-segments-harness/progress.cpp` |
+| `register-write-harness` | D3: `video_core/register_write_stats.h` real (tabela dos métodos que repetem o valor do registrador, só estatística); não cobre a contagem em `Maxwell3D::ProcessDirtyRegisters` nem a origem da escrita | `tools/register-write-harness/mutants.py`, `tools/register-write-harness/run.sh` |
+| `storage-cache-harness` | binding de storage por ponteiro nativo | `tools/storage-cache-harness/cases.cpp`, `tools/storage-cache-harness/mutants.py`, `tools/storage-cache-harness/run.sh` |
+| `upload-reorder-harness` | The mutations of docs/t4-coherence-fix-plan.md 10.5.9, made on COPIES of the real headers in a scratch directory (nothing of the | `tools/upload-reorder-harness/mutants.sh`, `tools/upload-reorder-harness/run.sh` |
+| `upload-staging-harness` | 7.11-B4: a guarda `texture_cache/upload_staging.h` com a lógica real de reuso do `StagingBufferPool` do Vulkan (`Request`, `FreeDeferred`, `GetStagingBuffer`, `TryGetReservedBuffer`, `GetCache`, extraídos sem alteração)  | `tools/upload-staging-harness/pool.cpp` |
+

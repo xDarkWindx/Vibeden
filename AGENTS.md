@@ -166,7 +166,8 @@ padrão (4).
 - **Teste novo:** cobre algo que nenhum caso existente cobre; prefira ampliar um caso ou harness existente a criar outro.
 - **Procure antes de construir (usuário, 2026-11-12).** Antes de criar ferramenta, harness, sonda, helper, estrutura de dados
   ou caminho de carga de dados, procure se já existe, e diga na entrega o que achou e o que reaproveitou (ou por que não
-  serviu). Onde procurar, nesta ordem: as tabelas da seção 6 e `tools/README.md` (harnesses e ferramentas); os casos de
+  serviu). Onde procurar, nesta ordem: **`docs/code-index.md`** (todo arquivo nosso e as estruturas do código herdado em que
+  nos apoiamos); as tabelas da seção 6 e `tools/README.md` (harnesses e ferramentas); os casos de
   teste da área (`grep -n 'TEST_CASE' src/tests/...` e as tags, inclusive as ocultas `[.…]`, como
   `[.native-shader-captured]`, que carrega dumps com cbuf pela variável `EDEN_NATIVE_SHADER_FIXTURES`); as variáveis
   `EDEN_*` de `docs/env-switches.md`; as estruturas de `src/common` e do cache da área (conjuntos de intervalos, tabelas de
@@ -174,6 +175,10 @@ padrão (4).
   `docs/perf-ledger.md` 6 e pela ponta mais nova de cada um (seção 4 e 11). Achou algo parecido mas insuficiente:
   amplie-o, em commit próprio, em vez de criar um paralelo. Caso que motivou a regra: um redesenho de desempenho
   desenhado do zero quando o Fritchii já tinha o mesmo memo (`docs/gpu-contract-inventory.md` 7.9.35).
+- **Índice do código sempre em dia (usuário, 2026-11-12).** Quem cria, apaga ou renomeia um arquivo nosso (cabeçalho SPDX
+  "Vibeden contributors") em `src/` ou `tools/`, em qualquer papel, atualiza `docs/code-index.md` no mesmo commit e roda
+  `python3 -I tools/code-index/code_index.py --check` sem `PROBLEM` (`--skeleton` dá as linhas que faltam). Estrutura ou
+  ponto de entrada novo do código herdado que outro agente vá precisar entra na seção 1 de lá.
 - **Windows:** junte num build tudo o que está pronto (lote) e diga, por item, o que cada rodada precisa mostrar.
   Jogo só quando a mudança pode alterar o que o jogo faz ou mostra; escolha o jogo que passa pelo caminho, não os três
   por hábito. A/B só com chance real de custo (caminho quente, padrão novo, trabalho a mais por draw ou por quadro);
@@ -377,6 +382,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `upload-staging-harness` (`run.sh`, `mutants.py`) | 7.11-B4: a guarda `texture_cache/upload_staging.h` com a lógica real de reuso do `StagingBufferPool` do Vulkan (`Request`, `FreeDeferred`, `GetStagingBuffer`, `TryGetReservedBuffer`, `GetCache`, extraídos sem alteração) e relógio de ticks substituto; não cobre o `RefreshContents` real nem a GPU | `gpu-contract-inventory.md` 7.11 |
 
 - Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
+- Índice e verificador do código nosso, que não é harness: `tools/code-index` (confere `docs/code-index.md`; seção 2,
+  "Índice do código sempre em dia").
 - Índice e verificador dos logs guardados, que não é harness: `tools/logs-index` (gera `docs/logs/INDEX.md`; seção 2,
   "Histórico para voltar atrás").
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
@@ -486,6 +493,7 @@ o que for usar:
 | Tarefa | Leia |
 | --- | --- |
 | Achar um doc ou o estado de um item | `docs/README.md` (índice por área) e o quadro do topo do doc do item |
+| Achar um arquivo, uma estrutura, um teste ou uma ferramenta antes de criar outro | `docs/code-index.md` |
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
 | Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem; **a ordem do trabalho de desempenho** | `docs/perf-ledger.md` (a ordem: "Mapa de desempenho", no topo) |
 | Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` (um zip só, `shaders.zip`; `tools/dumps/shader_zip.py` acrescenta, tira e extrai) |

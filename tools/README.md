@@ -28,6 +28,8 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - `dumps/shader_zip.py`: the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop
   programs that are done with, extract all or one arrival, check against the manifest); its tests are
   `python3 -I tools/dumps/test_shader_zip.py`.
+- `code-index`: checks that `docs/code-index.md` lists every file of ours (SPDX "Vibeden contributors") in `src/` and
+  `tools/` and nothing that is gone (`--check`); `--skeleton` prints the missing rows.
 - `logs-index`: generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md`
   (`python3 -I tools/logs-index/logs_index.py --check`; the script's docstring says what fails and what only warns).
 - `common`: shared pieces of the harnesses (the mutation executor).
