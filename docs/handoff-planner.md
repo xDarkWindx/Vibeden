@@ -169,6 +169,12 @@ item sai daqui no mesmo commit.
 
 ## 8. Armadilhas desta tarefa
 
+- **Guardar o log é parte de analisar a rodada** (usuário, 2026-11-12; `AGENTS.md` 2, "Histórico para voltar atrás";
+  `docs/logs/README.md`): toda partida que a análise cita vai para `docs/logs/` no commit da análise, com a linha no
+  `README.md` de lá, e o commit só sai depois de `python3 -I tools/logs-index/logs_index.py --check` sem `PROBLEM`.
+  Não guardar duplicada, irrelevante nem defeituosa. Caso que motivou: a partida do Bananza de `d89f3c5`, citada em
+  S13.46 pelas 22 recusas, ficou fora do repositório até a limpeza de 2026-11-12.
+
 - **Antes de concluir a causa de um custo, ache o caminho no código e a regra que recusa.** Em 2026-11-11 o planejador
   atribuiu os envios caros do Ocarina a um caso dos forks sem olhar o contador: o envio era de um alvo criado em clear,
   por outro motivo (`gpu-contract-inventory.md` 7.10.31). O mesmo dia mostrou o caminho certo: ler a mensagem de erro,

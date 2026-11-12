@@ -4,6 +4,34 @@ Logs de rodadas do Windows que algum doc usa como evidência, guardados para que
 zip de novo. **Não é arquivo morto:** o usuário continua guardando os zips de `logs -Pack` (`AGENTS.md` 2); aqui só entra o
 que vale reler.
 
+## Quem guarda, quando e o que não entra (usuário, 2026-11-12)
+
+**O planejador guarda a partida no mesmo commit da análise, sempre que a análise a usa**: é parte de analisar uma
+rodada, não um passo opcional. Antes de guardar, e a cada rodada, ele confere pela lista abaixo; ao fim roda o índice
+com `--check` e não commita com `PROBLEM`.
+
+| Não entra | Como reconhecer |
+| --- | --- |
+| **Duplicada** | o mesmo arquivo já está guardado (o `--check` acusa pelo conteúdo); outra partida do **mesmo braço** da mesma rodada (fica a que a análise cita; as outras só na linha do `history/validation-log.md`) |
+| **Irrelevante** | nenhuma seção de doc a cita como medida ou evidência (o `--check` avisa); partida de bisect; partida que só confirmou outra |
+| **Defeituosa** | log cortado ou `.gz` ilegível; sem o `.info`; partida com erro de roteiro ou de configuração que a análise descartou (dump ligado numa medida, perfil errado, cache quente num A/B de política); partida de um build com defeito de diagnóstico já corrigido, depois que outra a substitui |
+
+Partida descartada por defeito de roteiro **não se guarda**, mas a linha do `validation-log.md` diz que existiu e por
+que não serve. Na dúvida entre guardar e não guardar uma partida que um doc cita, guarde: são ~200 KiB.
+
+## Índice
+
+`INDEX.md`, nesta pasta, tem uma linha por partida: jogo, commit, perfil e variáveis, configurações fora do padrão,
+duração, quadros, FPS mediano, quedas, recusas, `sha256` e tamanho. É **gerado**; não se edita à mão:
+
+```sh
+python3 -I tools/logs-index/logs_index.py --check     # regenera docs/logs/INDEX.md e confere as regras
+```
+
+Os números de quadro do índice são do CSV inteiro, com as telas de carga: servem para achar a partida. A medida é a do
+`tools/perf-report` na janela da cena, que está no doc da análise. Esta tabela do `README.md` continua dizendo **o que
+cada rodada é** (roteiro, braços, onde foi analisada); o índice não substitui isso.
+
 ## Regras
 
 - **Entra** a partida que uma seção de doc cita como medida ou como evidência de um defeito: no máximo **uma por braço** de
@@ -50,11 +78,10 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 | `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-bc3-…json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
 | `2026-11-11-710-passo1-50bbb39/` | `dev` `50bbb39`, `Release` | Ocarina `072249` `base`, `Conservative`, cabana, girando a câmera, com o passo 1 de 7.10 (item (9) da linha P8) | `gpu-contract-inventory.md` 7.10.15 |
 | `2026-11-11-p8-d0ae8a1/` | `dev` `d0ae8a1`, `Release` | Ocarina `062001` `base` (cabana, girando a câmera; linha `View resolution (P8)` com quem apaga e de onde vêm as criadas); FE na praça `062123` `base`; Ocarina `062734` `base` com `vram_usage_mode: Aggressive` (o braço do teto alto) | `gpu-contract-inventory.md` 7.10.3 e 7.10.5 |
-| `2026-11-11-p8-db36b27/` | `dev` `db36b27`, `Release` | FE na praça `060126` `base`: lento por causa do hash do P8 no upload acelerado (a partida do Ocarina desse build foi substituída pela de `d0ae8a1`) | `gpu-contract-inventory.md` 7.10.1 |
 | `2026-11-11-passo3-f2c2daf/` | `dev` `f2c2daf`, `Release` | Ocarina `053437` `base` (cabana, andando e girando a câmera, com o passo 3 da oclusão e o delta do S13c); FE na praça `053719` `base` | `gpu-contract-inventory.md` 7.5.52 |
 | `2026-11-11-fe-ab-42b3a6b/` | `dev` `42b3a6b` e pai `8dc7044`, `Release` | FE na praça, `base`: `213538` `dev` e `213659` pai (a outra partida do pai, `213319`, e a partida lenta `211858` não entram) | `perf-ledger.md` 2 (FE) |
 | `2026-11-11-p1-clock-2258780/` | `dev` `2258780`, `Release` | Ocarina `Bc3`, política `nanoseconds`: `220259` com `GPU Clocks` em `Boost`, `220051` em `Normal`. FE: `213924` (`nanoseconds`), `215807` (`legacy-ticks`). Primeiras partidas com as linhas de D1, D2 e D3 | `gpu-contract-inventory.md` 7.10.33 |
-| `2026-11-12-s13d-shaders-d89f3c5/` | `dev` `d89f3c5`, `Release` | Ocarina `063707`, perfil `base`, sem dump: forma A traduzindo, aviso `aspect is not depth` no elemento 0 da tabela, recusas por motivo | `native-shader-gaps.md` S13.46 |
+| `2026-11-12-s13d-shaders-d89f3c5/` | `dev` `d89f3c5`, `Release` | Ocarina `063707`, perfil `base`, sem dump: forma A traduzindo, aviso `aspect is not depth` no elemento 0 da tabela, recusas por motivo. Bananza `064330`, `base`, até a caverna: as 22 recusas "native unclosed reconvergence scope" (a partida do Ocarina com dump ligado, `064026`, e as do Kirby e do FE não entram: a primeira não serve de medida, as outras só mostraram que abrem) | `native-shader-gaps.md` S13.46 |
 | `2026-11-12-saida-cabana-23e3908/` | `dev` `23e3908`, `Release` | Ocarina `084755`, perfil `base`, `Bc3`, memória `Aggressive`, `GPU Clocks` em `Normal`, menu e carga até 47 s do log e depois **parado na frente da saída da cabana** até o fim (roteiro dito pelo usuário; ~1.980 draws por quadro, patamar de 28,3 FPS de 79,4 a 87,4 s; de 86,5 a 101,2 s cai a 22 a 23 FPS com bordas nítidas, provavelmente a captura do perfil; depois, 26,2 FPS). `perfil-cpu-…json.gz`: perfil de CPU da mesma partida (10,5 s, 67.184 amostras, PDB casado), saída de `tools/diagsession-json` | `perf-ledger.md` 2, "Parado na saída da cabana" |
 | `2026-11-12-bind-23e3908/` | `dev` `23e3908`, `Release` | Ocarina, perfil `bind` (`buffer_table_depth_on_color=bind`), andando: contadores de view nula por motivo em zero, recusas por chave | `native-shader-gaps.md` S13.49 |
 | `2026-11-11-p0-gpuclock-e96dfaa/` | `dev` `e96dfaa`, `Release` | Ocarina, `Bc3`, memória `Aggressive`, **GPU Clocks em `Normal`** (por jogo): `200155`, ~14 s parado e 82 s andando. O braço `Boost` é a `192139` da pasta `2026-11-11-710-keep-e96dfaa/` | `gpu-contract-inventory.md` 7.10.32 |
@@ -68,3 +95,9 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 Do zip `vibeden-logs-20261110-084225` **ficaram de fora**, por serem repetição: as nove partidas do bisect de 2026-11-09
 (`8728875` a `4eb1959`, `gpu-contract-inventory.md` 7.9.17) e a segunda partida do `45dca14` (sem CSV). Do zip
 `vibeden-logs-20261110-092030`: a primeira partida de cada braço alternado (`090920` e `091047`), repetidas pelas guardadas.
+
+**Limpeza de 2026-11-12** (planejador, pedido do usuário): conferidas as 18 pastas (34 partidas): nenhum arquivo
+duplicado, nenhum `.gz` ilegível, todo log com `.info`, toda pasta com linha aqui e toda partida citada por um doc.
+Saiu `2026-11-11-p8-db36b27/` (FE `060126`: partida de um build com defeito de diagnóstico, o hash do P8 no upload
+acelerado, corrigido em seguida; a FE `062123` de `2026-11-11-p8-d0ae8a1/` a substitui; os números dela continuam em
+`gpu-contract-inventory.md` 7.10.1 e o arquivo no histórico do git).

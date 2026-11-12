@@ -175,8 +175,12 @@ padrão (4).
     onde está o detalhe (seção do doc, nome do zip de logs). A linha da rodada do usuário é do planejador, no mesmo
     commit da análise, e diz quais itens pendentes de Windows a rodada validou.
   - Commits pequenos, cada um compilável e com um efeito só, para que `git bisect` aponte um culpado.
-  - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro. As partidas que um doc usa como evidência,
-    uma por braço, vão comprimidas para `docs/logs/` no commit da análise (regras em `docs/logs/README.md`).
+  - O usuário guarda os zips de `logs -Pack` das rodadas citadas no registro. **O planejador guarda em `docs/logs/`, no
+    commit da análise, toda partida que a análise usa como medida ou evidência** (uma por braço, comprimida), e não
+    guarda duplicada, irrelevante nem defeituosa (critérios em `docs/logs/README.md`; usuário, 2026-11-12). No mesmo
+    commit: a linha da rodada no `README.md` de lá e `python3 -I tools/logs-index/logs_index.py --check`, que regenera
+    o índice `docs/logs/INDEX.md` (jogo, commit, perfil, variáveis, números e `sha256` por partida) e acusa duplicata,
+    arquivo quebrado, pasta sem linha e partida que nenhum doc cita.
 
 ## 3. Repositório
 
@@ -356,6 +360,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `upload-staging-harness` (`run.sh`, `mutants.py`) | 7.11-B4: a guarda `texture_cache/upload_staging.h` com a lógica real de reuso do `StagingBufferPool` do Vulkan (`Request`, `FreeDeferred`, `GetStagingBuffer`, `TryGetReservedBuffer`, `GetCache`, extraídos sem alteração) e relógio de ticks substituto; não cobre o `RefreshContents` real nem a GPU | `gpu-contract-inventory.md` 7.11 |
 
 - Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
+- Índice e verificador dos logs guardados, que não é harness: `tools/logs-index` (gera `docs/logs/INDEX.md`; seção 2,
+  "Histórico para voltar atrás").
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
   `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22), `native-s7-probe`
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
@@ -462,7 +468,7 @@ o que for usar:
 | Saber o que rodou num commit | `docs/history/validation-log.md` |
 | Custo de desempenho de um item; saldo do orçamento; o que as métricas medem e o que não medem | `docs/perf-ledger.md` |
 | Ler os programas de shader de um jogo (dump do usuário) | `docs/dumps/README.md` |
-| Reler o log de uma rodada do Windows | `docs/logs/README.md` (só as partidas de referência; regras do que entra) |
+| Reler o log de uma rodada do Windows | `docs/logs/INDEX.md` (uma linha por partida: jogo, commit, perfil, números) e `docs/logs/README.md` (o que cada rodada é; regras do que entra) |
 | Variável de ambiente, linha `[Policy]` | `docs/env-switches.md` |
 | Mexer num cache ou na coerência | `docs/gpu-contract-inventory.md` (o contrato responsável) e `docs/architecture-plan.md` 2.2 |
 | Escritas seguradas, grão, T4 | `docs/t4-coherence-fix-plan.md`, resumo no topo e a seção citada |
