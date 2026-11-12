@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `bloqueado` no desenho por S15-B3/B4 (S15.36); B5 `aprovado` no desenho como extensão da mitigação (S15.35); fechamento ainda devido | S15.33 a S15.36, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em desenho`: fechamento S15.37 responde S15-B3/B4 e incorpora D14/D15, delta com o revisor; B5 `entregue` (`e629322`; o relato está no pedido ao revisor), diff com o revisor | S15.33 a S15.37, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5219,3 +5219,77 @@ O grupo do draw na referência vem de MakeDrawParams(..., is_indexed).num_vertic
 architecture-plan 2.2 e diff check. **Não rodou:** nenhum código B4 (só desenho), harness, mutação, SPIR-V, GPU,
 MSVC, jogo ou A/B; não repetidos os números do levantamento. Fora do escopo investiguei o estruturador para seguir
 a barreira do epílogo: a dependência faltante está em S15-B3, não é auditoria geral dos shaders.
+
+### S15.37 B4: desenho fechado (planejador, 2026-11-12; sobre `66be623`; responde a S15.36)
+
+Substitui S15.34 onde os dois divergem; o resto de S15.34 (problema, referência, o que fica fora, contratos 1, 2, 3 e 5,
+M0 e as medidas) continua valendo. **Isto traz mecanismo que o revisor não viu (a convergência das saídas e a releitura do
+cabeçalho por draw): delta de desenho antes do código (`AGENTS.md` 2).**
+
+**S15-B3, convergência das saídas (incorporado).** Entra o mecanismo da referência (`structured_control_flow.cpp` do
+Fritchii `4f5c531`, `GotoPass` com `converge_exits`, conferido por leitura nesta sessão). Com a opção ligada, `BuildTree`
+põe no fim da raiz um rótulo seguido de um único `Return`, e todo bloco de classe `Exit` vira `Goto` incondicional para esse
+rótulo em vez de `Return`. A opção é ligada **só** quando o estágio é `Task` ou `Mesh`; nos outros estágios a árvore é a de
+hoje. Os epílogos ficam nesse único ponto de saída:
+- **mesh:** `OpControlBarrier` de workgroup, depois a publicação das saídas (`SetMeshOutputsEXT` e os atributos), como em
+  `emit_spirv_mesh.cpp`, `MeshEpilogue`;
+- **task:** `OpControlBarrier` de workgroup, depois `EmitMeshTasksEXT` com a contagem que o programa deixou. Se o programa
+  não escreveu contagem nenhuma, são **zero grupos** (task que não emite mesh). A forma vem da referência e é hipótese
+  dela; o relato diz onde a contagem é lida.
+
+O retorno de função capturada (`EndClass::Return`, com o `return_label` de hoje) não muda: só o `Exit` converge.
+**Testes:** (1) programa de mesh com dois `EXIT` em ramos distintos: a árvore estruturada tem exatamente um `Return` e os
+dois `Exit` viram `Goto` para o mesmo rótulo; o mesmo programa como `VertexB` mantém dois `Return`; um programa de task
+igual converge. (2) Emissão: o módulo de mesh e o de task têm um único `OpReturn` na função principal, e é o
+`OpControlBarrier` do epílogo que vem antes dele (harness de emissão, abaixo). (3) Mutações: `converge_exits` desligado
+para mesh derruba (1) e (2); ligado para todos os estágios derruba o caso `VertexB`.
+
+**S15-B4, estado de mesh no hash e no ambiente (incorporado).** Um tipo só, `video_core/mesh_state.h` (cabeçalho puro,
+testável fora do emulador): `MeshState { u32 control, shader_a, shader_b, init; bool has_header; std::array<u32, 20>
+header; }`, com igualdade e `Hash()`.
+- **Dono e ponto da cópia:** `ShaderCache::RefreshStages`, na thread da GPU, monta **um** `MeshState` por chamada,
+  quando há programa nativo e `IsMeshEnabled()`: os quatro registradores e, com a posição de geometria ligada, os 80
+  bytes lidos do endereço de `reserved[0..1]` dela. Ninguém mais lê esse estado do 3D ou da memória.
+- **Identidade:** o `unique_hash` dos programas de task e de mesh é o hash do código combinado com `MeshState::Hash()`
+  dessa cópia, como faz a referência. Programa nativo sem mesh e programa Maxwell ficam com o hash de hoje (contrato 1).
+- **Transporte:** o ambiente recebe a mesma cópia **por valor** quando é construído, nesse mesmo `RefreshStages`.
+  `Detach`/`QueueGraphicsTranslation` levam o valor junto, e os workers nunca releem o 3D nem a memória. O cache em disco
+  grava o `MeshState` do ambiente e sobe de versão (contrato 2).
+- **Gatilhos de atualização:** (a) **registradores:** `MeshControl` até `MeshInitShader` (`0x114c` a `0x1158`) marcam
+  `Dirty::Shaders` na tabela de dirty, como na referência (`dirty_flags.cpp`). O endereço do cabeçalho está nos
+  registradores da posição de geometria, e o codador confere se eles já marcam `Dirty::Shaders`; se não marcam, entram na
+  tabela. (b) **memória do cabeçalho:** a escrita da CPU nesses 80 bytes não passa por registrador nenhum. Por isso, **em
+  cada draw com `IsMeshEnabled()` e programa nativo**, o rasterizador relê os 80 bytes antes de `RefreshStages` e compara
+  com o `MeshState` da última atualização. Se forem diferentes, marca `Dirty::Shaders`. **Custo declarado:** num draw de
+  mesh, uma leitura de 80 bytes e uma comparação; em todo draw, um teste do bit `MeshControl`. Medido na rodada (linha
+  `[Mesh]`: draws de mesh por segundo e releituras que mudaram algo).
+- **Testes** (harness novo do `mesh_state.h`, `tools/mesh-state-harness`): o hash muda quando muda só um dos quatro
+  registradores, só uma palavra do cabeçalho ou só `has_header`, com o mesmo código; a cópia guardada não muda quando a
+  origem muda depois; a decisão de releitura (`NeedsRefresh(last, now)`) marca quando o cabeçalho difere e não marca
+  quando é igual. Mutações: tirar o cabeçalho do hash; comparar só os registradores na releitura; guardar uma referência
+  em vez da cópia.
+
+**Contrato 4, com a resposta (c) do revisor.** O draw de mesh passa pelo que é de um draw gráfico: alvos, `Configure`,
+estados dinâmicos, binding de recursos, render condicional e queries (`PrepareCounter`, `NotifySegment`,
+`CounterEnable`). Pula a ligação de vértices e de índices e as instâncias. Com **transform feedback ligado**, o draw de mesh
+é **recusado** com motivo e contador, porque `HandleTransformFeedback` usa as posições de tesselação, que no mesh têm outro
+sentido. O número de grupos é `MakeDrawParams(..., is_indexed).num_vertices`, como na referência: pode vir da contagem de
+índices, e não se ignora essa contagem. O relato lista o que o draw comum faz e o que foi pulado.
+
+**S15-D14 (incorporada).** Harness de emissão com o Sirit, no molde de `tools/native-hmma-harness`: emite um módulo de
+task e um de mesh com o epílogo e os passa pelo `spirv-val` quando houver; o relato diz o que o ambiente sintético não
+cobre.
+
+**S15-D15 (incorporada).** Na criação do pipeline, o programa é conferido contra os limites do dispositivo:
+`maxTaskWorkGroupSize`, `maxMeshWorkGroupSize`, `maxTaskPayloadSize`, `maxMeshOutputVertices`,
+`maxMeshOutputPrimitives` e a memória compartilhada. Pipeline que excede é recusado com motivo e contador. No draw, uma
+contagem de grupos acima de `maxTaskWorkGroupCount` (ou de `maxMeshWorkGroupCount` sem task) é recusada com motivo e
+contador, nunca truncada. **Driver AMD:** a referência desliga o mesh nativo por padrão nos drivers da AMD (comentário de
+resets e travamentos, relato dela) e cai na emulação por compute, que aqui não entra. Aqui, num driver AMD o draw de mesh é
+recusado com motivo, com uma linha no log; o suporte testado é NVIDIA (a placa do usuário). Isso cai se alguém testar AMD.
+
+**Ordem dos commits (substitui a de S15.34):** (1) registradores, `IsMeshEnabled` e a tabela de dirty; (2) estágios
+`Task`/`Mesh` no `Shader::Stage`, com GLSL e GLASM recusando antes de qualquer `default` (resposta (b), com teste da
+recusa); (3) lowering para o `0xefc0` e o frontend; (4) `converge_exits` no estruturador (S15-B3); (5) backend SPIR-V com
+os epílogos e o harness de emissão; (6) `mesh_state.h`, o hash, o ambiente e o cache em disco, com o harness (S15-B4);
+(7) pipeline, limites (D15) e draw (contrato 4); (8) linha `[Mesh]`.

@@ -16,9 +16,9 @@ Atualizado: 2026-11-12 (`perf_report` realinhado ao primeiro present, `perf-ledg
      B3, D5 e os alvos de `BRX` estão aprovados (`d38d850`). A importação do zip de dumps está encerrada (Dump-B1
      fechado no delta, `docs/dumps/README.md` Dump.3); o codador confirma a extração nova da sonda de handles (Dump-D1)
      na próxima vez que a usar.
-     **B4** (`ISBERD`, estágios task/mesh) e **B5** (`EXIT` em escopo aberto, Bananza) com desenho no revisor (S15.34,
-     S15.33). Depois do parecer: fechar os dois e mandar ao codador, B5 primeiro (pequeno). Pedido do usuário
-     (2026-11-12): desenhar todo shader que falta para rodar o máximo possível; no zip só sobram esses dois.
+     **B5** implementado (`e629322`, pelo planejador no papel de codador, a pedido do usuário); diff com o revisor; entra
+     na rodada (Bananza). **B4** (task/mesh): fechamento S15.37 com o revisor como delta; aprovado, implementar pela
+     ordem de S15.37. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
   3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
@@ -93,7 +93,7 @@ item sai daqui no mesmo commit.
   estatísticas, R1) e **C-0** `Force maximum clocks` desligado contra ligado (`perf-ledger.md` 2, "Parado na saída da
   cabana"). O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: nada agora (`docs/inbox/coder.md`).
-- Para o revisor: `docs/inbox/reviewer.md` (diff do `perf_report`, desenhos S15.33 e S15.34). Já voltaram: P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 bloqueado por Walk-B4 e Walk-B5 (seção 18); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
+- Para o revisor: `docs/inbox/reviewer.md` (deltas de Perf-B1 e do B4, diff do B5). Já voltaram: P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 bloqueado por Walk-B4 e Walk-B5 (seção 18); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).
 
 ## 5. Decisões vigentes
