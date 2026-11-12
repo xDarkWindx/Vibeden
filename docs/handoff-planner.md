@@ -13,6 +13,10 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   1. **Entrega do S13d** (codador; `docs/inbox/coder.md`, primeiro bloco; desenho fechado em `native-shader-gaps.md`
      S13.43) → ler o relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na
      seção 3 (roteiro em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
+  1b. **Entrega do lote A de S15** (codador, logo depois do S13d; `native-shader-gaps.md` S15 item 1) → conferir,
+     pedir a revisão do diff; refazer a tabela de S15 com o que o `drv.cpp` mostrar. Do planejador, em paralelo: o
+     desenho curto de **B1** (`FSWZADD` `0xeb`) e o primeiro passo de **B2** (qual ramo da prova do `0x942` falha),
+     que vêm **antes** de P-2 e P-4 por serem imagem.
   2. **Entrega do delta de Walk-B4 e Walk-B5 e da janela configurável (padrão 4 s)** (codador, depois do S13d; `ocarina-walk-design.md` 20
      e 21) → conferir e
      pedir a revisão do delta (só os bloqueantes).

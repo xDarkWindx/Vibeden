@@ -12,6 +12,17 @@ Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S13.43 o
 Resposta: modelo 4.2, como seção nova S13.44 em `docs/native-shader-gaps.md`.
 ```
 
+Acrescentado em 2026-11-12, para **logo depois do S13d** (imagem antes de diagnóstico):
+
+```text
+Item: S15 lote A: `ATOMS.POPC.INC` com offset (A1) e `AST` `0x322` na tabela de pressão (A2).
+Classe: localizada por família, porque cada uma estende um caso que o tradutor já trata.
+Especificação: `docs/native-shader-gaps.md` S15, item 1, com as linhas de S14 e os critérios do S10.2. Um commit por família.
+Não fazer: `FSWZADD`, `BREAK` `0x942`, o `Phi` e o `ISBERD` (S15, itens 2 a 5); nada além do item 1.
+Pare: no fim da entrega; ou antes, se o offset do `ATOMS` ou a fonte do `AST` pedirem semântica que os casos vizinhos não têm.
+Resposta: modelo 4.2, como seção nova S15.1 em `docs/native-shader-gaps.md`, com a tabela de S15 refeita pelo `drv.cpp` sobre o zip.
+```
+
 Acrescentado em 2026-11-12, para **depois** do S13d (não interromper o S13d por ele):
 
 ```text

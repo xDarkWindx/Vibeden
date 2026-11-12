@@ -30,6 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `em implementação`; desenho fechado em S13.43 (pareceres S13.40 e S13.42): limite do índice, elemento nulo na tabela, contagem pelos registros que cabem | S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 a B4 `aberto`, cada um com o primeiro passo dito | S15, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -2947,3 +2948,58 @@ contra Eglantine e Lichii sobre o corpus do zip e `ir_suite.sh` caso a caso.
 
 **Não rodei:** referências (Eglantine, Lichii) sobre o corpus, `ir_suite.sh`, jogo. **Retirada:** nenhuma. **Cai se:** a rodada no Windows mostrar que
 o `FSWZADD` `0xeb` não é o que trava as cenas (o contador por programa é só a primeira recusa).
+
+## S15. Plano de implementação das famílias que faltam no Ocarina (planejador, 2026-11-12; sobre `8d1e538`)
+
+Junta três fontes: o dump de S14 (primeira recusa de cada programa), o log da partida `220051` (o que pesa em jogo,
+`gpu-contract-inventory.md` 7.10.33) e a leitura do Fritchii `fritchii-v5.8.4` por subagente (grau: **relato**, salvo
+onde diz "conferido"). O S13d (as sombras, S13.43) já está com o codador e fica fora desta lista.
+
+| Família | No dump (programas) | No log `220051` (~100 s) | Onde recusa (nosso) | O que o Fritchii faz (relato) |
+| --- | --- | --- | --- | --- |
+| `FSWZADD` `0xeb` | 27 | 9 linhas | `frontend/ampere/lower_to_maxwell.h`, `case 0x822`: só `0x66` e `0x5a` (conferido); `ops_float.cpp`, `Visitor::FSWZADD` | aceita qualquer byte, troca os códigos 1 e 2 e usa a mesma tabela de sinais que a nossa (`e52e389b5`) |
+| `BREAK` `0x942` | 13 | 24 linhas; **166 a 183 dispatches de compute recusados por segundo** | `lower_to_maxwell.h`, `case 0x942`: nem `prove_linear_exit` nem `prove_exit_path` fecham | não emite nada (no-op), sem prova |
+| `AST` `0x322` | 8 | não aparece (escondida atrás de outra recusa?) | `register_pressure.h`, `PrepareRegisterPressure`: `0x322` fora da tabela | não lido |
+| `ISBERD` task/mesh | 6 | 47 linhas | `lower_to_maxwell.h`, `case 0x923`: só a forma de geometria | pseudo-op `0xefc0` e estágios `Task`/`Mesh` inteiros, em ~20 arquivos (`eb02d1dd5`) |
+| `ATOMS.POPC.INC` com offset | 3 | não aparece | `lower_to_maxwell.h`, `case 0xf8c`: exige `words[1] == 0` | não lido |
+| Handle por `Phi` não recuperado | — (é recusa de pipeline) | 11 recusas, 11 combinações | `ir_opt/texture_pass.cpp`, `MakeInst`; `ir_opt/buffer_texture.h`, `Tracker` | `ResolveConditionalPhi` (exato num diamante) e `BuildHandleProgram` (escolhe uma entrada: aproximação) |
+
+**Ordem e o motivo.** Imagem errada vem antes de velocidade (`AGENTS.md` 1), e o dump só mostra a primeira recusa de cada
+programa: depois de cada família, rodar de novo `tools/native-lowering-diff/drv.cpp` sobre o zip e atualizar esta tabela.
+
+1. **Lote A, direto ao codador, classe localizada por família, um commit cada, pelos critérios do S10.2** (teste com a
+   palavra real, mutação, `native-lowering-diff` contra Eglantine e Lichii sobre o zip, `ir_suite.sh` caso a caso):
+   - **A1, `ATOMS.POPC.INC` com offset (3 programas):** aceitar offset imediato alinhado, como o `case 0x38c` já faz
+     (`offset >> 2`); desalinhado continua recusa. Teste de valor com offset diferente de zero.
+   - **A2, `AST` `0x322` na tabela de pressão (8 programas):** entrada em `PrepareRegisterPressure` (fonte em
+     `Bits(32,8)`, componentes `Bits(74,2)+1`), respeitando S9-B1 (quarteto que cruza a fronteira da reserva recusa).
+   Vão **depois do S13d e antes** do delta de D2 e da janela do FrameStats.
+2. **B1, `FSWZADD` `0xeb` (27 programas, o maior grupo; desenho curto antes).** A tabela do backend
+   (`backend/spirv/spirv_emit_context.cpp`, `fswzadd_lut_a` e `fswzadd_lut_b`, conferida) só expressa `-a-b`, `a-b`,
+   `-a+b` e `-b`. A forma nova tem lanes 3, 2, 2, 3; se a numeração for a do NAK (0 soma, 1 e 2 subtrações, 3 passa
+   `a`), os códigos 0 e 3 **não cabem** na tabela, e o truque atual (`~subop` vira o byte do Maxwell) dá resultado
+   errado para eles. O fork troca bits e usa a mesma tabela: **não é prova de correção**. Passos do desenho:
+   (a) fixar a semântica por lane com duas fontes independentes (o NAK do Mesa e o Eglantine ou Lichii), escrita no
+   doc; (b) decidir o caminho: tabela própria de quatro operações para o caso nativo, em vez do byte do Maxwell;
+   (c) teste de valor que distinga `a` de `b` em cada lane e nos quatro códigos; (d) os dois casos já aceitos
+   (`0x66`, `0x5a`) têm de dar o mesmo valor de hoje.
+3. **B2, `BREAK` `0x942` (13 programas; desenho próprio, já pedido em S12).** Sobe de prioridade por uma **hipótese a
+   conferir**: esses computes falham ~170 vezes por segundo, e as sombras (forma A) leem listas de um buffer que um
+   compute preenche. Se for esse o compute, o S13d sozinho não mostra sombra. Primeiro passo, sem desenho: instrumentar
+   a prova num build local (ou no `drv.cpp`) para dizer **qual ramo falha** nos 13 e se é a mesma forma
+   (`@P0 BREAK`, token 1, sem condição). O no-op do fork não se porta (S10.2: decisão já tomada); a saída é estender
+   `prove_exit_path` para a forma encontrada, com os testes da família (`native_shader.cpp`, casos de barreira).
+4. **B3, handle por `Phi` (11 recusas).** Sem a forma, não desenhar: rodar `tools/native-texture-handle-probe` no dump
+   e dizer o que é a entrada do `Phi` que não é carga de tabela ("0 references, 1 recovered origins": uma entrada é
+   origem, a outra não é origem nem aresta excluível). Se for diamante com condição conhecida, o `ResolveConditionalPhi`
+   do fork é a referência; escolher uma entrada, como o `BuildHandleProgram` de lá, seria mitigação declarada.
+5. **B4, `ISBERD` de task/mesh (6 programas, 47 linhas no log).** É o maior: pede estágios `Task` e `Mesh` no tradutor,
+   no backend SPIR-V e no cache de pipelines (o fork mexe em ~20 arquivos). Fica por último, com desenho próprio e
+   porte próprio; antes dele, saber **o que esses programas desenham** (se é geometria visível da cena ou efeito).
+
+**O que a rodada do Windows deve dizer depois de cada passo:** a linha de recusas por classe no fim da partida (D2), as
+linhas `Native graphics shader rejected` e `Native compute shader rejected` por mensagem, os draws e dispatches recusados
+por segundo, e a imagem contra a captura do Fritchii.
+
+**Não verifiquei:** o comportamento do Eglantine e do Lichii nessas famílias; a semântica real das lanes do `FSWZADD`;
+qual ramo da prova do `0x942` falha; se o compute recusado é o das listas de luz. Tudo isso está nos passos acima.
