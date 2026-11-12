@@ -5914,3 +5914,48 @@ descartado na versão 38; FPS contra `180606`; FE, Bananza e Pokopia com `[Mesh]
 **Custo esperado:** em todo draw de todo jogo, um teste do bit `MeshControl` no topo de `RefreshStages` e um `bool`
 (`IsMeshPipeline`) no `PrepareDraw`; o FE é o controle. Num draw de mesh, a releitura de 80 bytes e a comparação, e
 desenhar mais (a geometria que faltava). Medida: a rodada de S15.48.
+
+### S15.50 Relato: os computes recusados em todo quadro (codador, 2026-11-12; `b546af8..a289cf5`)
+
+Pedido 1 de `docs/inbox/coder.md` (S15.47 item 2). Classe localizada; não mexeu em contrato.
+
+**Como (sugestão do usuário):** o caso `[.native-shader-captured]` de `native_shader.cpp` passou a ler também os
+`*_cs.ash` de `EDEN_NATIVE_SHADER_FIXTURES` (filtro opcional `EDEN_NATIVE_SHADER_CS`) e a passá-los pelo CFG, pelo
+`TranslateProgram` e, com `EDEN_NATIVE_SPIRV_CHECK`, pelo `EmitSPIRV`, listando as falhas juntas (`59704be`). Para isso o
+`ir_suite.sh` liga o `common/settings.cpp` real e, com `NATIVE_IR_BACKEND_OBJ`, o backend e o Sirit (`b546af8`). **Bônus:**
+os dois casos que caíam em SIGSEGV por `Settings` ("actual shader frontend" e "reconvergence register names") passam: 2
+casos, 104 asserções.
+
+**O que o dump não traz** (por isso parte dos 118 não diz nada): constant buffers, tamanho de workgroup e de memória
+compartilhada, o mapa de endereços nativo e as tabelas de BRX. O caso lê zero nos bancos, usa 32x1x1 e 48 KiB, e lança ao
+ler além do código.
+
+**Resultado nos 118 `*_cs.ash` do zip, um por vez, com o porte:** 59 passam até a emissão; 34 param no CFG lendo além do
+código e 22 no CFG com "Token could not be found" (programas com desvio indireto, sem as tabelas: artefato do dump); 2
+abortam numa asserção do Sirit em `DefineGlobalMemoryFunctions` (`0e75618569a14bc4`, `e70c1edef804b617`; já abortavam sem o
+porte); 1 estoura 120 s (`a1f431d42ab2707c`).
+
+**Achado 1, o "SPIR-V Instruction is not implemented":** `0400486024dec000_af644fe46c59ff88_cs.ash` para em
+`EmitGlobalAtomicAddF32`: um `RED`/`ATOM` de float por endereço global cru. **Grau:** verificado na nuvem com o ambiente
+substituto; que é **o** programa da partida só o log do Windows confirma (desde `94b8728` a linha traz o `unique_hash`). O
+Fritchii v5.8.4 também recusa; o Eglantine `daily-20261112` (`c6d2acd`) e o lichii `build-160` resolvem pela mesma via dos
+atômicos globais inteiros. **Porte próprio** (`a289cf5`): a função do atômico global ganha a variante `AddF32`, que acha o
+storage buffer rastreado pelo endereço e faz um laço de compare-exchange sobre os bits da palavra; sem buffer, devolve zero,
+como as outras. **Teste que falha sem o porte:** o caso estendido com o zip e `EDEN_NATIVE_SHADER_CS=af644fe46c59ff88` falha
+na emissão sem `a289cf5` e passa com ele; o módulo passa no `spirv-val --target-env vulkan1.3 --scalar-block-layout` (sem
+`--scalar-block-layout` o validador recusa o layout dos blocos de cbuf, que é o de sempre do backend).
+
+**Achado 2, o "Failed to track indirect branch":** **não deu para identificar na nuvem.** Os 22 programas com "Token could
+not be found" são candidatos, mas sem as tabelas de BRX todos falham igual. Falta: o `unique_hash` da linha de erro de uma
+partida em `94b8728` ou depois, ou o dump `brx_stage` do programa. **Parei aqui**, como o pedido manda.
+
+**Achado 3 (fora do pedido, preexistente):** os dois programas que abortam usam o tamanho do storage buffer NVN lido do
+cbuf 0 com `uniform_types.U32` sem esse tipo definido. Num build Release a asserção do Sirit some e o módulo sairia com id 0
+(SPIR-V inválido). Pode ser artefato dos bancos zerados; fica para o planejador decidir se vira item.
+
+**Harnesses:** caso estendido nos 118 (acima) e no `af644fe46c59ff88` sozinho: 1 caso, 3 asserções; `native-mesh-harness`
+de novo depois do porte: 7 casos, 2.088 asserções, 7 módulos válidos; `ir_suite` B4: 4 casos, 50 asserções.
+`msvc-check` do porte: 6 arquivos, 0 achados. **Não compila na nuvem:** nada novo (o backend compila no harness).
+**Só o Windows confirma:** a linha de erro do compute some no log e o `Work outcomes` perde ~1 recusa por quadro; o efeito
+na imagem (sombra, exposição) é hipótese de S15.47. **Custo:** só nos programas com atômico de float global (um laço de
+compare-exchange por acesso).
