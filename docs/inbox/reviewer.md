@@ -9,4 +9,7 @@ Três deltas (2026-11-12, planejador):
    Bananza. `ir_suite.sh '*arrier*'`: 9 casos, 154 asserções. Mutações (por asserção): tirar a mensagem derruba o caso
    novo (`native_shader.cpp:6481`); abrir o segundo modo para qualquer recusa derruba o T3 (`:6495`). `msvc-check`:
    2 arquivos, 2 verificados, 0 achados. `env-switches.md` atualizado. Comparador sobre o zip: S15.33.
-3. **B4, delta do desenho:** S15.37 responde S15-B3 e S15-B4 e incorpora D14 e D15. Só esses pontos.
+3. **B4, delta do desenho:** S15.37 responde S15-B3 e S15-B4 e incorpora D14 e D15. Só esses pontos. O alvo de Vulkan
+   (1.3 com `VK_EXT_mesh_shader`, pedido do usuário) está no fim de S15.37.
+4. **B4, diff dos passos 1 a 3 e das duas formas de shift:** `0f89289..853810b`, relato S15.38. Feito antes do parecer do
+   delta, a pedido do usuário; os passos 1 a 3 não tocam S15-B3 nem S15-B4.

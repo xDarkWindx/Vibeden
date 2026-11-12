@@ -17,8 +17,8 @@ Atualizado: 2026-11-12 (`perf_report` realinhado ao primeiro present, `perf-ledg
      fechado no delta, `docs/dumps/README.md` Dump.3); o codador confirma a extração nova da sonda de handles (Dump-D1)
      na próxima vez que a usar.
      **B5** implementado (`e629322`, pelo planejador no papel de codador, a pedido do usuário); diff com o revisor; entra
-     na rodada (Bananza). **B4** (task/mesh): fechamento S15.37 com o revisor como delta; aprovado, implementar pela
-     ordem de S15.37. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
+     na rodada (Bananza). **B4** (task/mesh): fechamento S15.37 com o revisor como delta; passos 1 a 3 e as formas de shift
+     feitos (S15.38, `0f89289..853810b`; 66 de 66 programas do zip baixam); passos 4 a 8 depois do parecer. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
   3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**

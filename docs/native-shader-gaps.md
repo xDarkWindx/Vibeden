@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em desenho`: fechamento S15.37 responde S15-B3/B4 e incorpora D14/D15, delta com o revisor; B5 `entregue` (`e629322`; o relato está no pedido ao revisor), diff com o revisor | S15.33 a S15.37, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `em curso`: fechamento S15.37 (delta com o revisor); passos 1 a 3 e as formas de shift entregues (S15.38), com 66 de 66 programas do zip baixando; passos 4 a 8 depois do delta; B5 `entregue` (`e629322`; o relato está no pedido ao revisor), diff com o revisor | S15.33 a S15.38, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5293,3 +5293,48 @@ recusado com motivo, com uma linha no log; o suporte testado é NVIDIA (a placa 
 recusa); (3) lowering para o `0xefc0` e o frontend; (4) `converge_exits` no estruturador (S15-B3); (5) backend SPIR-V com
 os epílogos e o harness de emissão; (6) `mesh_state.h`, o hash, o ambiente e o cache em disco, com o harness (S15-B4);
 (7) pipeline, limites (D15) e draw (contrato 4); (8) linha `[Mesh]`.
+
+**Alvo de Vulkan (usuário, 2026-11-12: "compatibilidade com Vulkan 1.3 pra cima").** O caminho de mesh é a extensão
+`VK_EXT_mesh_shader` sobre Vulkan 1.3. Os módulos de task e mesh são SPIR-V 1.4 ou mais (o 1.3 já aceita), com
+`SPV_EXT_mesh_shader`. Placa 1.3 sem a extensão (ou sem `taskShader`/`meshShader`) recusa o draw de mesh com motivo e
+contador (contrato 3), e o resto do jogo segue igual. Nada do caminho novo pede mais que 1.3 mais essa extensão.
+
+### S15.38 Relato: B4 passos 1 a 3 e as duas formas de shift escondidas atrás do `ISBERD` (planejador no papel de codador, a pedido do usuário, 2026-11-12; `0f89289..853810b`)
+
+Feito **antes do parecer do delta S15.37**, a pedido do usuário. Os passos 1 a 3 não dependem dos pontos do delta
+(S15-B3 e S15-B4 são os passos 4 a 6); o revisor vê tudo junto no diff (`AGENTS.md` 2).
+
+- **Passo 1, `0f89289`:** `MeshControl`, `MeshShaderA`/`B`, `MeshInitShader` e `IsMeshEnabled()` em `maxwell_3d.h`. Os
+  quatro marcam `Dirty::Shaders` (tabela 1, `dirty_flags.cpp`). **Conferido para S15.37 (b):** a posição de geometria, onde
+  mora o endereço do cabeçalho, já marca `Dirty::Shaders` pelo bloco `pipelines` da tabela 0. Sem teste próprio: são só
+  declarações, e nada as lê ainda. O primeiro leitor é o passo 6, que traz o teste.
+- **Passo 2, `88a65d5`:** `Stage::Task` e `Stage::Mesh` (fora de `MaxStageTypes`, como `VertexA`).
+  `backend/stage_support.h` (`RefuseTaskAndMesh`) é chamado na entrada do GLSL e do GLASM. O Vulkan mapeia os dois
+  estágios para os bits de task e mesh. Teste: os dois estágios recusam e os sete antigos passam. Mutação: tirar `Task` da
+  recusa derruba o teste.
+- **Passo 3, `3067a67`:** fora da geometria, `ISBERD`/`ISBEWR` viram o `0xefc0` (codificação do Fritchii `4f5c531`). O
+  frontend (`ISBE_nx2`) gera `IsbeRead`, `IsbeWriteAttribute`, `IsbeWriteMapU8` e `IsbeWriteMapU32` em task e mesh e recusa
+  em qualquer outro estágio. GLSL e GLASM têm esboços (nunca alcançados). O SPIR-V recusa até o passo 5
+  (`emit_spirv_mesh.cpp`, novo). **Suposição da referência:** o `.SKEW` (bit 78) vai no campo e não é lido. Testes com as
+  palavras reais (uma leitura, duas escritas), as seis recusas, cada uma por uma regra só, e o `ISBEWR` na geometria; e o
+  frontend nos três destinos de escrita e na recusa fora de task/mesh. Mutações: aceitar a região 1, tirar o `.O` do
+  campo, tirar a guarda de estágio: cada uma derruba por asserção.
+- **Formas escondidas, `853810b`:** com o `ISBERD` resolvido, três dos sete programas paravam em `SHF.R.U32` com shift
+  em registrador uniforme (`0xc19`) e depois em `SHF.R.U64` com imediato (a palavra baixa do funnel). O `0xc19` entrou no
+  caso `0x219`/`0xa19` que já existia, com o mapeamento uniforme daqui. Os casos `0x219` e `0xa19` ficaram idênticos (o
+  Fritchii reescreveu esse caso, e a reescrita **não** foi portada). O funnel é o ramo do Fritchii no começo do
+  `case 0x819`. Testes de valor com as palavras reais (shifts de 0 a 63 no primeiro, de 0 a 32 no segundo). Mutações:
+  registrador cru em vez do uniforme, sem o ramo, palavras trocadas: cada uma derruba por asserção.
+
+**Comparador** (`drv.cpp` com `barrier_noop_fallback`, todas as chegadas do zip): **66 de 66 programas baixam** (Ocarina 63,
+Bananza 1, Kirby 2). Antes desta série eram 58, mais o do Bananza com o B5. Baixar não prova imagem: os programas de
+task/mesh só rodam depois dos passos 4 a 8.
+
+**Harness:** `ir_suite.sh` por área: os casos de task/mesh e do buffer de estágio (6 casos, 72 asserções); os de shift
+(23 casos, 33.285 asserções); os de barreira (9 casos, 154 asserções, no B5). A suíte `[native-shader]` inteira não roda
+nesse harness: para nos dois casos que alcançam o `TranslateProgram` não ligado ("actual shader frontend" e
+"reconvergence register names", ambos preexistentes, linha 901 do registro). `msvc-check` sobre cada commit: 0 achados (os
+`.inc` só compilam dentro de quem os inclui).
+
+**Falta:** os passos 4 a 8 (estruturador, SPIR-V, estado de mesh, pipeline e draw, linha `[Mesh]`), depois do parecer do
+delta S15.37.
