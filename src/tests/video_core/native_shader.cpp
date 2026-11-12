@@ -4800,6 +4800,54 @@ TEST_CASE("Native capture distinguishes forward branches from call targets beyon
 }
 
 
+TEST_CASE("Native capture takes BRX targets as the run-time does, whatever the header", "[native-shader]") {
+    // S15.27: a table value is the byte offset from instruction 0, the address the BRX branches to (relative base 0), and
+    // the translated program branches to value / 16 (NativeProgramAddress). With a 0x80-byte header the capture used to
+    // take the header off and put the targets 8 instructions early, so it did not reach the tail block they select.
+    using Capture = Shader::Ampere::ProgramCaptureState;
+    const Native exit = VertexTransform.back();
+    const Native move{{0x00087802, 9, 0xf00, 0}};
+    std::vector<Native> memory{
+        {{0x00017817, 3, 0x03800000, 0}},                  // 0 IMNMX R1 = min(.., 3)
+        {{0x01027819, 2, 0x000006ff, 0}},                  // 1 SHF R2 = R1 << 2
+        {{0x02037b82, (2U << 22) | (0x40U << 6), 0x00000800, 0}}, // 2 LDC R3 = c2[R2 + 0x40]
+        {{0x03007949, 0xffffffc0, 0x0383ffff, 0}},        // 3 BRX R3, relative base instruction 0
+        exit,                                              // 4 the first EXIT: the first capture ends here
+        move, exit, move, exit,                            // 5 to 8
+        move, exit};                                       // 9, 10: the tail block the table selects
+    for (const u32 header : {0x80U, 0U}) {
+        INFO("header=" << header);
+        std::vector<Native> native;
+        Capture capture;
+        for (u32 index = 0; index < memory.size(); ++index) {
+            native.push_back(memory[index]);
+            if (capture.Observe(memory[index], index) == Capture::Result::Complete) break;
+        }
+        REQUIRE(native.size() == 5);
+        const auto result = Shader::Ampere::ResolveCaptureIndirectBranches(
+            native, capture, header,
+            [&](u32 index) -> std::optional<Native> {
+                if (index < memory.size()) return memory[index];
+                return std::nullopt;
+            },
+            [](u32 bank, u32 offset) -> u32 {
+                REQUIRE(bank == 2);
+                // The table: instructions 9 and 10, the same entry twice; its values are 0x90 and 0xa0, both above the
+                // header, so the old rule took 0x80 off and got 1 and 2.
+                const std::array<u32, 4> table{0x90, 0xa0, 0x90, 0xa0};
+                REQUIRE(offset >= 0x40);
+                REQUIRE((offset - 0x40) / 4 < table.size());
+                return table[(offset - 0x40) / 4];
+            });
+        REQUIRE(result.tables.size() == 1);
+        REQUIRE(result.base == 0);
+        REQUIRE(result.extended);
+        REQUIRE(native.size() == 11);
+        REQUIRE(result.tables[0].targets == std::vector<u32>{9, 10});
+    }
+}
+
+
 TEST_CASE("Native implicit volume sample preserves XYZ and all four split channels", "[native-shader]") {
     const std::array<Native, 2> input{{{{0x0a0a7b60, 0x5080400e, 0x041e0f0c, 0}}, VertexTransform.back()}};
     Shader::ObjectPool<IR::Inst> pool;

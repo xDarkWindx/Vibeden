@@ -140,11 +140,13 @@ inline std::vector<CaptureIndirectBranch> TrackCaptureIndirectBranches(std::span
 
 // Reads the table of every tracked BRX in `native`, extends `native` (already captured through its first
 // terminating EXIT) through the furthest in-range target and returns the per-BRX target indices.
-// Table values are offsets from the program base: they include the `header_size` bytes before instruction 0.
-// A non-zero entry below `header_size` can only be an offset from instruction 0, which selects that convention
-// instead. When there is no table, every target is already inside the capture, or the tail cannot be read to a
-// terminating EXIT, `native` and `capture` are left untouched, so shaders that capture correctly today are
-// not affected.
+// A table value is the byte offset of its target from instruction 0, the address the BRX branches to (its relative
+// base is instruction 0, LowerToMaxwell checks it), so the target is value / 16 whatever the header: what the
+// translated program does at run time (NativeProgramAddress takes the address as an instruction index). Taking the
+// header off, as this did before, put every target of a program with a header 8 instructions early
+// (native-shader-gaps.md S15.23, S15.27). `header_size` is kept for the callers; `base` is always 0.
+// When there is no table, every target is already inside the capture, or the tail cannot be read to a
+// terminating EXIT, `native` and `capture` are left untouched.
 template <typename ReadInstruction, typename ReadCbuf>
 CaptureIndirectResult ResolveCaptureIndirectBranches(std::vector<Instruction>& native, ProgramCaptureState& capture,
                                                      u32 header_size, ReadInstruction&& read_instruction,
@@ -163,11 +165,8 @@ CaptureIndirectResult ResolveCaptureIndirectBranches(std::vector<Instruction>& n
     result.tables = read_tables();
     if (result.tables.empty())
         return result;
-    result.base = header_size;
-    for (const auto& table : result.tables)
-        for (const u32 value : table.values)
-            if (value && value < header_size)
-                result.base = 0;
+    (void)header_size;
+    result.base = 0;
     const auto entry_index = [&](u32 value) -> std::optional<u32> {
         if (!value || value < result.base || (value - result.base) % sizeof(Instruction))
             return {};
