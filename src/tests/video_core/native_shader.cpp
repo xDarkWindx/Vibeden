@@ -4426,6 +4426,29 @@ TEST_CASE("Native histogram shared increment scales its address and increments o
 }
 
 
+TEST_CASE("Native shared increment keeps an aligned immediate offset and refuses the others", "[native-shader]") {
+    // native-shader-gaps.md S15 A1: the Ocarina word (2026-11-12 dump), ATOMS.POPC.INC [R10 + 4] with no stride.
+    const std::array<Native, 2> input{{{{0x0aff7f8c, 0x00000400, 0x0d00003f, 0}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    // Every word around the target is seeded, so a misplaced increment changes a word instead of reading an unknown one.
+    ScalarNativeMachine machine;
+    machine.regs[10] = 16;
+    std::unordered_map<u64, u32> expected;
+    for (u64 address = 0; address <= 128; address += 4) expected[address] = machine.shared[address] = 100 + static_cast<u32>(address);
+    machine.Execute(block);
+    expected[20] += 1;
+    REQUIRE(machine.shared == expected);
+    // An offset that is not word aligned, and an offset with a scaled address, stay refused.
+    for (const Native refused : {Native{{0x0aff7f8c, 0x00000200, 0x0d00003f, 0}}, Native{{0x0aff7f8c, 0x00000400, 0x0d00403f, 0}}}) {
+        const std::array<Native, 2> other{{refused, VertexTransform.back()}};
+        const auto lowered = Shader::Ampere::LowerToMaxwell(other);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.error == "native shared increment mode");
+    }
+}
+
 TEST_CASE("Native histogram uniform leading bit and comparison select the highest active lane", "[native-shader]") {
     const std::array<Native, 3> input{{{{0x000472bd, 4, 0x080e0000, 0}},
         {{0x02007c0c, 4, 0x0bf02070, 0}}, VertexTransform.back()}};

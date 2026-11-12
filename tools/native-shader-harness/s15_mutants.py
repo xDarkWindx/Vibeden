@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""S15 per-family sensitivity (docs/native-shader-gaps.md S15) on the shared assertion-only executor; production headers are never edited.
+
+Usage: python3 s15_mutants.py [family-or-mutation-name...]  (run ir_suite.sh once first for the objects)
+Each family names its Catch2 spec; a mutation counts only when it dies by an assertion (header_mutants classifier)."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/common'))
+import header_mutants
+IR = Path(os.environ.get('NATIVE_IR_OUT', '/tmp/native-ir'))
+OUT = Path(os.environ.get('NATIVE_S15_MUTANTS_OUT', '/tmp/native-s15-mutants'))
+L = 'lower_to_maxwell.h'
+# family -> (catch2 spec, {file: {mutation: (old, new)}})
+FAMILIES = {
+ # A1: ATOMS.POPC.INC with an aligned immediate offset and no stride.
+ 'a1-shared-increment-offset': ('Native shared increment keeps*,Native histogram shared increment*', {L: {
+   'a1-offset-refused': ("            if (dest != 255 || (insn.words[1] & 0xffU) || (insn.words[2] & ~0xc000U) != 0x0d00003f ||", "            if (dest != 255 || insn.words[1] || (insn.words[2] & ~0xc000U) != 0x0d00003f ||"),
+   'a1-offset-dropped': ("                (u64{offset >> 2} << 30));\n            break;\n        }\n        case 0x38c:", "                (u64{0} << 30));\n            break;\n        }\n        case 0x38c:"),
+   'a1-offset-not-scaled': ("                (u64{offset >> 2} << 30));\n            break;\n        }\n        case 0x38c:", "                (u64{offset} << 30));\n            break;\n        }\n        case 0x38c:"),
+   'a1-misaligned-accepted': ("                (offset & 3) || (offset && stride))\n                return fail(index, \"native shared increment mode\");", "                (offset && stride))\n                return fail(index, \"native shared increment mode\");"),
+   'a1-offset-with-stride-accepted': ("                (offset & 3) || (offset && stride))\n                return fail(index, \"native shared increment mode\");", "                (offset & 3))\n                return fail(index, \"native shared increment mode\");"),
+ }}),
+}
+if __name__ == '__main__':
+    names = set(sys.argv[1:])
+    known = set(FAMILIES) | {m for _, groups in FAMILIES.values() for g in groups.values() for m in g}
+    if names - known:
+        print(f'EXECUTOR ERROR: unknown: {names - known}', file=sys.stderr); raise SystemExit(2)
+    build = subprocess.run(['sh', str(ROOT / 'tools/native-shader-harness/ir_suite.sh')], env={**os.environ, 'NATIVE_IR_BUILD_ONLY': '1'})
+    if build.returncode: raise SystemExit(2)
+    for family, (spec, groups) in FAMILIES.items():
+        for file, mutations in groups.items():
+            sel = [x for x in sys.argv[1:] if x in mutations]
+            if names and family not in names and not sel: continue
+            rel = 'shader_recompiler/frontend/ampere/' + file
+            code = header_mutants.main(ROOT, ROOT / 'src' / rel, rel, ROOT / 'src/tests/video_core/native_shader.cpp',
+                spec, mutations, OUT / (family + '-' + Path(file).stem), 'S15 ' + family + ' ' + file, sel,
+                warnings=['-w', '-DFMT_HEADER_ONLY'], extra_includes=[IR / 'fmtinc', IR / 'spvinc'], compile_args=['-O0', '-g0'],
+                link_args=[*[str(p) for p in sorted((IR / 'obj').glob('*.o'))], '-Wl,--unresolved-symbols=ignore-all'])
+            if code: raise SystemExit(code)
