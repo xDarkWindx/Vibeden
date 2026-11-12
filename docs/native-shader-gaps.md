@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`: commit 1 (sonda) entregue e parado (S15.23: em 8 dos 11 o braço é o resultado de uma amostra de profundidade); lista fechada estendida e codador liberado para os commits 2 e 3 (S15.25); B2b `entregue`; `6f12e66..d8612a6`, relato S15.24, espera a revisão do diff (sem caso de S15-D9: executor de um bloco); B4 `aberto` | S15, S15.1, S15.7 a S15.25, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`: commit 1 (sonda) entregue e parado (S15.23: em 8 dos 11 o braço é o resultado de uma amostra de profundidade); lista fechada estendida e codador liberado para os commits 2 e 3 (S15.25); B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aberto` | S15, S15.1, S15.7 a S15.25, S15.28, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4698,3 +4698,74 @@ correção e a lista do que consome esses alvos (extensão da captura além do p
   possível, o caso de S15-D9 num executor que rode mais de um bloco (fica em `handoff-planner.md` 6).
 - S15-D8 confirmado pelo codador: um programa baixado em `on` continua valendo com `off` enquanto o cache existir.
   O roteiro do Windows manda tirar o cache a cada troca.
+
+
+### S15.28 Parecer do diff do B2b sobre `5d77834` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. [B] abertos: nenhum.** Peça: `d852da7`, `b3166a9`, `dcc1ef5`,
+`92dff5e`, `d8612a6`, contra S15.22 (S15.16/S15.18 e S15-D6 a D9), relato S15.24 e decisão S15.25.
+S15.26 e S15.27 estão reservadas aos relatos dos pedidos da caixa do codador; este parecer não revisa B3 nem os alvos
+capturados de BRX. Nenhuma mudança de código feita pelo revisor.
+
+**Fidelidade ao fechamento (verificado por leitura):**
+- `lower_to_maxwell.h`, `LowerToMaxwell`: a tentativa Tokens roda primeiro, inclusive as repetições por reserva de
+  uniformes. Sucesso retorna imediatamente, antes da tentativa NoOp; `off` também retorna o primeiro resultado.
+  Só as mensagens exatas `native barrier cancellation exit path` e `native barrier cancellation mode` permitem
+  retry. O NoOp guarda motivo/offset do primeiro modo inclusive quando também recusa. Cada modo começa sua própria
+  reserva em 216. Não há fallback genérico para opcode, token ou outra recusa.
+- `LowerToMaxwellPass`: o NoOp retira BSSY/BSYNC/BREAK da emissão, mantém abertura única/ordem dos tokens e exige
+  token aberto no BREAK; WARPSYNC cheio emite MEMBAR. Não mexe na via Tokens fora das correções LDC/I2F e do
+  parâmetro novo. EXIT dentro de escopo e os caminhos CALL/RET sem pilha Maxwell seguem a escolha explícita de
+  S15.16, não uma prova de reconvergência. Os offsets de origem continuam sendo marcados antes da instrução,
+  inclusive para as instruções sem emissão, e a relocação usa esse mapa.
+- LDC largura 2 chega a `Size::U16` de `load_constant.cpp`, que usa GetCbuf de 16 bits sem sinal; larguras 1/3
+  continuam recusadas. No I2F, apenas size 1 multiplica a metade por dois; os seletores de byte e de palavra não
+  mudam. `integer_floating_point_conversion.cpp` exige 0/2 para U16 e extrai a partir de selector × 8.
+  Os testes de valor distinguem largura, metade e sinal; a recusa das larguras sem amostra continua exercitada.
+- `policy_registry.h`: sexta entrada, fronteira de processo, on experimental por padrão e off compat, sem alias;
+  projeção tipada e nota da mitigação entram no Describe. `GenericEnvironment::LowerNativeCode` é o chamador de
+  produção e passa a política; as outras chamadas do lowering conservam o argumento padrão falso. A linha por
+  programa e as exceções trazem o modo e a recusa que o abriu; a contagem inclui barreiras retiradas e WARPSYNC
+  convertido, como o texto do log declara. É uma escolha na L4 consumida no lowering existente, sem seleção por jogo.
+- Os testes T1/T2/T3/T4 distinguem preservação dos tokens/palavras, entrada no NoOp, fluxo por predicado, motivos
+  de recusa preservados e erro posterior no NoOp. `RequireTokenRefusal` não transforma automaticamente toda recusa
+  antiga em aceitação: nas duas classes confere a entrada/metadados do retry, nas outras confere o primeiro modo;
+  a aceitação da forma D é exigida separadamente. O caso de fluxo visita os blocos para P0 verdadeiro/falso;
+  não é teste de reconvergência de um warp.
+
+**Deixas do desenho e limites:**
+- **S15-D6 mantida:** os 488 grafos fecham arestas através de instruções predicadas e tornam as barreiras transparentes;
+  `cfg_cmp` não conserva equivalência das máscaras ativas. As 1.002 emissões iguais são observação relatada do corpus;
+  a garantia estrutural de não retentar aceitos vem do seletor acima. Não provam correção dos programas novos.
+- **S15-D7 incorporada (verificado):** `ga`/`gb` são variáveis, sem o const_cast sobre objeto const. `hash.cpp`,
+  `cfg_cmp.cpp`, `tables.h` e `modes.sh` estão integrados e documentados como investigação, não harness. Os totais e
+  controles/mutações da ferramenta corrigida foram refeitos em S15.24; não reutilizei como prova a execução do protótipo.
+- **S15-D8 incorporada (verificado por leitura):** `FileEnvironment::Deserialize` restaura o código baixado;
+  `ReadInstruction` usa esse código. A identidade/salt não inclui a política. Assim, **on → off com cache quente não
+  restabelece a recusa** dos programas NoOp armazenados. `env-switches.md`, S15.24 e o roteiro exigem retirar o cache
+  a cada troca. A conferência desta revisão é estática, não uma partida com cache quente. Off continua selecionável
+  sob esse protocolo explícito, aceito no fechamento; não anunciar recusa efetiva só pela linha da política.
+- **S15-D9 permanece sem cobertura, sem [B] novo.** O desenho já aceita o relaxamento como mitigação e manda declarar
+  a lacuna se o executor não modelar a forma; S15.25 mantém on explicitamente com essa lacuna. Sem evidência de
+  resultado errado, não converto a hipótese em bloqueante nem exijo executor novo para este diff. MEMBAR continua
+  sem ser espera de lanes; o caso por bloco não resolve o risco das agregações. Antes do main, cumprir a rodada de
+  imagem do Ocarina on/off, cabana/campo e luzes/sombras, e Bananza até a caverna sem regressão; o caso específico
+  com líder/atômico/SHFL continua aberto com o planejador. Se aparecer deslocamento/valor errado atribuível ao NoOp,
+  a consequência é [B], e a validação de um caso mínimo dessa ocorrência pode ser feita sem construir um executor geral.
+- **[D] S15-D10 — custo de programas novos não é só a segunda tradução (verificado; tamanho do efeito é hipótese).**
+  Não há instrumentação nova por draw/report/dispatch, mas os programas que antes recusavam passam a executar e podem
+  acrescentar trabalho de GPU, efeitos de atômico e criação de pipelines. A estimativa de custo apenas de tradução
+  em S15.24 não limita isso. Alternativa: aproveitar o A/B on/off de imagem do Ocarina com cache retirado, comparando
+  trecho e draws por quadro e registrando tempo de quadro/cauda segundo `perf-ledger.md` 0; separar compilação a frio
+  da execução. Medida acima do orçamento é [B] pela regra geral; não há medida nesta revisão.
+- **Fora do diff:** nada crítico novo; os consumidores Maxwell e o cache foram lidos para conferir o diff.
+
+**Rodou:** só leitura do diff completo, desenho/decisão, chamadores, cache e testes; `git diff --check` com
+`core.whitespace=cr-at-eol`, limpo. **Não rodou:** nenhuma repetição dos resultados conferíveis de S15.24 e da linha
+`d852da7..d8612a6` no validation-log: 408 casos com o mesmo status da base (403 passam, 5 atingem código não ligado),
+5 novos passam (31/20/16/12/6 asserções relatadas); mutações LDC 2/2, I2F 2/2, NoOp 8/8, comparador 2/2,
+controles zero; política 47 casos / 435 asserções e 54/54 mutações, base 0/49; corpus 1.002 iguais e 488 grafos iguais;
+msvc-check 5/5, zero achados. O mutante I2F de seletor cru cai por exceção do frontend, como o relato distingue.
+Sem suspeita que justificasse repetir suítes; sem build/link SPIR-V, MSVC, GPU, jogo ou A/B novo.
+`shader_environment.cpp` só analisado pelo msvc-check do codador, sem compilação real na nuvem. O aprovado é o diff
+como mitigação no dev; imagem, custo e o protocolo de cache continuam devidos no Windows antes do main.
