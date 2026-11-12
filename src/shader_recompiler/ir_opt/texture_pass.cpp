@@ -1055,7 +1055,12 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             const auto insert_point{IR::Block::InstructionList::s_iterator_to(*inst)};
             IR::IREmitter ir{*texture_inst.block, insert_point};
             const IR::U32 shift{ir.Imm32(size_shift)};
-            inst->SetArg(0, cbuf.buffer_source.enabled ? IR::Value{cbuf.dynamic_offset} :
+            // A buffer-backed table is indexed by the record number itself (no shift). It is clamped to the last element
+            // as the classic array is: an index past the table reads the last element instead of indexing past the
+            // descriptor array (undefined in Vulkan). That is a defined choice of the host, not what the console does
+            // with such an index (docs/native-shader-gaps.md S13.43, item 1).
+            inst->SetArg(0, cbuf.buffer_source.enabled ?
+                IR::Value{ir.UMin(cbuf.dynamic_offset, ir.Imm32(count - 1))} :
                 IR::Value{ir.UMin(ir.ShiftRightLogical(cbuf.dynamic_offset, shift), ir.Imm32(count - 1))});
         } else {
             inst->SetArg(0, IR::Value{});

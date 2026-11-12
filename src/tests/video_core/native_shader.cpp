@@ -3549,6 +3549,20 @@ TEST_CASE("Texture handle tracking cannot substitute a buffer address for loaded
 }
 
 
+namespace {
+// S13.43 item 1: the record index of a buffer-backed table reaches the sampling instruction through UMin(index, count - 1),
+// count being the elements of the instruction's descriptor. Gives the index under the clamp.
+IR::Value TableIndex(const IR::Inst& inst, const Shader::Info& info) {
+    const auto* clamp = inst.Arg(0).Resolve().TryInstRecursive();
+    REQUIRE(clamp);
+    REQUIRE(clamp->GetOpcode() == IR::Opcode::UMin32);
+    const auto& desc = info.texture_descriptors.at(inst.Flags<IR::TextureInstInfo>().descriptor_index);
+    REQUIRE(clamp->Arg(1).IsImmediate());
+    REQUIRE(clamp->Arg(1).U32() == desc.count - 1);
+    return clamp->Arg(0).Resolve();
+}
+} // namespace
+
 TEST_CASE("Buffer-backed texture arrays retain record indices and root descriptor bounds", "[native-shader]") {
     const bool decomposed = GENERATE(false, true);
     const bool constant_index = GENERATE(false, true);
@@ -3642,7 +3656,7 @@ TEST_CASE("Buffer-backed texture arrays retain record indices and root descripto
             REQUIRE(desc.buffer_source.size == 40960);
             for (const auto& inst : block.Instructions()) {
                 if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod || inst.GetOpcode() == IR::Opcode::ImageQueryDimensions)
-                    REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+                    REQUIRE(TableIndex(inst, program.info) == index.Resolve());
             }
         }
     }
@@ -3705,7 +3719,7 @@ TEST_CASE("Buffer texture choices preserve their select and Phi indices", "[nati
         u32 samples{};
         for (const auto& inst : merge.Instructions()) if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod) {
             ++samples;
-            const auto* choice = inst.Arg(0).InstRecursive();
+            const auto* choice = TableIndex(inst, program.info).InstRecursive();
             REQUIRE(choice->GetOpcode() == (phi_choice ? IR::Opcode::Phi : IR::Opcode::SelectU32));
             if (phi_choice) {
                 REQUIRE(choice->PhiBlock(0) == &left);
@@ -8273,10 +8287,10 @@ TEST_CASE("Texture Phi specialization requires an infeasible incoming edge", "[n
         REQUIRE(program.info.texture_descriptors.size() == 1);
         for (const auto& inst : sample.Instructions()) if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod) {
             if (records == 0) {
-                REQUIRE(inst.Arg(0).Resolve() == index.Resolve());
+                REQUIRE(TableIndex(inst, program.info) == index.Resolve());
                 continue;
             }
-            const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+            const auto* sum = TableIndex(inst, program.info).TryInstRecursive();
             REQUIRE(sum);
             REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
             REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
@@ -8627,7 +8641,7 @@ TEST_CASE("The record bias of a Phi of handles never lands among the Phi of its 
     for (const IR::Inst& inst : merge.Instructions()) {
         if (inst.GetOpcode() != IR::Opcode::ImageSampleExplicitLod) continue;
         ++samples;
-        const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+        const auto* sum = TableIndex(inst, program.info).TryInstRecursive();
         REQUIRE(sum);
         REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
         REQUIRE(Shader::Optimization::BufferTexture::Constant(sum->Arg(1)) == 1U);
@@ -8756,7 +8770,7 @@ TEST_CASE("The pass samples the next record when the handle field lies past the 
     REQUIRE(desc.buffer_source.offset == 16);
     for (const auto& inst : h.block.Instructions()) {
         if (inst.GetOpcode() != IR::Opcode::ImageSampleExplicitLod) continue;
-        const auto* sum = inst.Arg(0).Resolve().TryInstRecursive();
+        const auto* sum = TableIndex(inst, h.program.info).TryInstRecursive();
         REQUIRE(sum);
         REQUIRE(sum->GetOpcode() == IR::Opcode::IAdd32);
         REQUIRE(sum->Arg(0).Resolve() == index.Resolve());
@@ -9347,6 +9361,10 @@ struct OneRecordRun {
     std::string refusal;
     Shader::Info info;
     std::vector<u32> use_descriptors; ///< The descriptor number each sampling instruction was left with, in program order
+    /// For each sampling instruction, in program order: the bound of the UMin its descriptor index went through when that
+    /// UMin's other operand is the record index the expression gave (S13.43 item 1), nothing otherwise (one element: no
+    /// index at all; or an index that is not clamped).
+    std::vector<std::optional<u32>> index_clamps;
 };
 // A fragment program that samples, once for each entry of `indexes`, the record that the expression names: the handle of
 // a table with 32-byte records and the field at byte 8, as the Ocarina programs read it. `table_size` is the size word
@@ -9365,8 +9383,10 @@ OneRecordRun RunOneRecord(const std::vector<std::function<IR::U32(HandleBuilder&
     } env;
     env.size = table_size;
     HandleBuilder h;
+    std::vector<IR::Value> record_indexes;
     for (const auto& make_index : indexes) {
         const IR::U32 index = make_index(h);
+        record_indexes.push_back(IR::Value{index});
         const IR::U32 handle{h.ir.CompositeExtract(
             h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(8U))), 0)};
         IR::TextureInstInfo flags{};
@@ -9391,7 +9411,18 @@ OneRecordRun RunOneRecord(const std::vector<std::function<IR::U32(HandleBuilder&
     run.info = h.program.info;
     for (IR::Inst& inst : h.block.Instructions()) {
         if (inst.GetOpcode() == IR::Opcode::ImageSampleExplicitLod) {
+            const size_t use = run.use_descriptors.size();
             run.use_descriptors.push_back(inst.Flags<IR::TextureInstInfo>().descriptor_index);
+            std::optional<u32> clamp;
+            const IR::Value index = inst.Arg(0).Resolve();
+            if (!index.IsImmediate() && !index.IsEmpty()) {
+                const IR::Inst* const umin = index.InstRecursive();
+                if (umin->GetOpcode() == IR::Opcode::UMin32 && umin->Arg(1).IsImmediate() &&
+                    use < record_indexes.size() && umin->Arg(0).Resolve() == record_indexes[use].Resolve()) {
+                    clamp = umin->Arg(1).U32();
+                }
+            }
+            run.index_clamps.push_back(clamp);
         }
     }
     return run;
@@ -9423,6 +9454,9 @@ TEST_CASE("A record index of constants and constant buffer words is one record r
     CHECK(desc.buffer_source.offset == 8);
     CHECK(desc.cbuf_index == 0);
     CHECK(desc.cbuf_offset == 0x510);
+    // One element: the instruction keeps no index at all, so there is nothing to clamp (S13.43 item 1).
+    REQUIRE(run.index_clamps.size() == 1);
+    CHECK_FALSE(run.index_clamps.front().has_value());
 }
 
 TEST_CASE("A record index that changes inside the draw stays a table", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
@@ -9434,6 +9468,10 @@ TEST_CASE("A record index that changes inside the draw stays a table", "[native-
     CHECK(desc.index_program == ~0U);
     CHECK(desc.buffer_source.size == 100U * 32U);
     CHECK(run.info.index_programs.empty());
+    // The record index of the table is clamped to the last element, with no shift (S13.43 item 1).
+    REQUIRE(run.index_clamps.size() == 1);
+    REQUIRE(run.index_clamps.front().has_value());
+    CHECK(*run.index_clamps.front() == 99U);
 }
 
 TEST_CASE("One record and a table in one program are two descriptors", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
@@ -9447,6 +9485,11 @@ TEST_CASE("One record and a table in one program are two descriptors", "[native-
     }
     CHECK(singles == 1);
     CHECK(tables == 1);
+    // In one program, the use of the table is clamped and the use of one record keeps no index (S13.43 item 1).
+    REQUIRE(run.index_clamps.size() == 2);
+    CHECK_FALSE(run.index_clamps[0].has_value());
+    REQUIRE(run.index_clamps[1].has_value());
+    CHECK(*run.index_clamps[1] == 99U);
 }
 
 TEST_CASE("Uses with the same record index share a descriptor and a program, other indexes do not", "[native-shader][buffer-texture-forms][buffer-texture-index]") {
