@@ -4,15 +4,18 @@
 #
 # Cloud build of src/tests/video_core/native_shader.cpp (the WHOLE file) against the real shader_recompiler
 # frontend (IR, Maxwell translation, Flow CFG, Ampere lowering), so the native-shader cases that need the IR run
-# here and not only in tests.exe. The SPIR-V backend, the video_core environments and Settings are not built: the
-# link ignores unresolved symbols, so a case that reaches one of them crashes (a SIGSEGV is visible), it does not pass
-# by accident. The logger is log_stub.cpp, which drops the message (a pass may log on a path under test).
+# here and not only in tests.exe. Settings is the real common/settings.cpp (TranslateProgram and the SPIR-V backend
+# read Settings::values; before it was linked, a case that reached TranslateProgram died with SIGSEGV). The SPIR-V
+# backend is linked only with NATIVE_IR_BACKEND_OBJ (the object directory tools/native-mesh-harness/run.sh builds,
+# with Sirit). The video_core environments are not built: the link ignores unresolved symbols, so a case that reaches
+# them crashes (a SIGSEGV is visible), it does not pass by accident. The logger is log_stub.cpp, which drops the message (a pass may log on a path under test).
 # Run only the cases you need; ignore the rest of the file.
 #
 # NATIVE_IR_BUILD_ONLY=1 builds just the objects (the mutants runner calls it first so it never links stale ones).
 # Needs g++, make, Catch2 3, curl (for the fmt 10 and SPIRV-Headers headers, fetched once) and ~3 minutes the first time.
 # Usage: sh tools/native-shader-harness/ir_suite.sh '<Catch2 test spec>'      (default: the S1/G2 cases)
 # Env:   NATIVE_IR_OUT  work directory (default ${TMPDIR:-/tmp}/native-ir)
+#        NATIVE_IR_BACKEND_OBJ  SPIR-V backend and Sirit objects to link (for EDEN_NATIVE_SPIRV_CHECK)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root="$here/../.."
@@ -33,7 +36,7 @@ fi
 
 flags="-std=c++20 -O0 -g0 -w -DFMT_HEADER_ONLY -I $out/fmtinc -I $out/spvinc -I $root/src"
 list="$out/sources.txt"
-(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo src/common/cityhash.cpp; echo tools/native-shader-harness/log_stub.cpp) | sort -u > "$list"
+(cd "$root" && find src/shader_recompiler/frontend src/shader_recompiler/ir_opt -name '*.cpp'; find src/shader_recompiler -maxdepth 1 -name '*.cpp'; echo src/common/assert.cpp; echo src/common/cityhash.cpp; echo src/common/settings.cpp; echo src/common/settings_common.cpp; echo tools/native-shader-harness/log_stub.cpp) | sort -u > "$list"
 
 # Objects come from a generated Makefile with header dependency tracking (-MMD): a changed header rebuilds every
 # consumer, a failing compile fails this script (make stops, and .DELETE_ON_ERROR removes the half-written object), and
@@ -61,6 +64,8 @@ make -s -f "$mk" -j "$(nproc)"
 [ "${NATIVE_IR_BUILD_ONLY:-0}" = 1 ] && exit 0
 rm -f "$out/native_shader.o" "$out/native_ir"
 g++ $flags -c "$root/src/tests/video_core/native_shader.cpp" -o "$out/native_shader.o"
-g++ -o "$out/native_ir" "$out/native_shader.o" "$out"/obj/*.o -lCatch2Main -lCatch2 -pthread -Wl,--unresolved-symbols=ignore-all 2> "$out/link.log" ||
+backend_objects=""
+[ -n "${NATIVE_IR_BACKEND_OBJ:-}" ] && backend_objects=$(ls "$NATIVE_IR_BACKEND_OBJ"/*.o)
+g++ -o "$out/native_ir" "$out/native_shader.o" "$out"/obj/*.o $backend_objects -lCatch2Main -lCatch2 -pthread -Wl,--unresolved-symbols=ignore-all 2> "$out/link.log" ||
     { cat "$out/link.log"; exit 1; }
 "$out/native_ir" "$spec"
