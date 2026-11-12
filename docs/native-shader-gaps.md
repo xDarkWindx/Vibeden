@@ -3159,7 +3159,7 @@ por segundo, e a imagem contra a captura do Fritchii.
 **Não verifiquei:** o comportamento do Eglantine e do Lichii nessas famílias; a semântica real das lanes do `FSWZADD`;
 qual ramo da prova do `0x942` falha; se o compute recusado é o das listas de luz. Tudo isso está nos passos acima.
 
-### S15.1 Relato: lote A, `ATOMS.POPC.INC` com offset (A1) e `AST` na tabela de pressão (A2) (codador, 2026-11-12; `c392820..08bc9c8`)
+### S15.1 Relato: lote A, `ATOMS.POPC.INC` com offset (A1) e `AST` na tabela de pressão (A2) (codador, 2026-11-12; `8b85993..1f3d433`)
 
 Dois commits, um por família, pelos critérios do S10.2.
 
@@ -3207,7 +3207,7 @@ executar o código baixado dos forks; só o lado nosso rodou. Jogo (Windows).
 mensagens somem da partida do Ocarina.
 
 ```text
-Item: S15 lote A. Commits: `c392820..08bc9c8` (2 commits). Relato: `native-shader-gaps.md` S15.1.
+Item: S15 lote A. Commits: `8b85993..1f3d433` (2 commits). Relato: `native-shader-gaps.md` S15.1.
 Harnesses: [native-shader] caso a caso igual à base mais 2 novos; run.sh 3 casos / 61 asserções.
 Mutações: A1 5/5, A2 4/4 (controle 0/2 cada), por asserção.
 msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
