@@ -1081,3 +1081,28 @@ cabana; ele dá o custo de R1 e R2 sem a interferência delas.
 tamanho), R1 (pequeno, em duas threads que estão na cadeia do quadro), R3 depois da medida. Os três são **localizados**
 (`AGENTS.md` 2): mudam como se chega a um resultado, não o resultado. Cada um tem teste de resultado igual e A/B contra a
 âncora na mesma rodada.
+
+### 9.1 O caminho quente inteiro: laços e buscas (planejador, 2026-11-12; pedido do usuário; mesmo perfil `084755` e o log da partida)
+
+Tempo próprio por função nas threads que fazem o quadro (trás, frente, worker do Vulkan, jogo). Os números de chamadas vêm
+da linha `Back thread tables and ranges` da mesma partida (relatórios de 103,8 a 111,8 s). Grau: medido numa partida, com a
+interferência do perfil dita na seção 9.
+
+| # | Onde | Medido | O que se faz hoje | Proposta (passar o valor, não recalcular) |
+| --- | --- | --- | --- | --- |
+| **R4** | `BufferCache::IsRegionGpuModified` (trás; chamado por `AccelerateInlineToMemory`, `InnerInvalidation` e `WriteMemory`) | 2,48% de tempo próprio da trás; **~830 mil consultas/s (~30 mil por quadro), 98,6% negativas, 100% dentro de uma página** | `lower_bound` num `boost::icl::interval_set` (árvore com saltos de ponteiro) a cada consulta | Um bit por página "pode ter faixa modificada pela GPU", mantido por quem escreve no conjunto, nos mesmos pontos, e consultado antes da árvore. Os 98,6% negativos viram um teste de bit, e só o positivo vai à árvore. **Mesma estrutura do R1b** (mapa de páginas na frente de um conjunto exato): uma classe só, dois consumidores |
+| **R2b** | Ligação de uniform, de vértice e de índice (`BindGraphicsUniformBuffer`, `UpdateVertexBuffer`, `UpdateIndexBuffer`) | 27% das chamadas de `GpuToCpuAddress` da trás, que leva 2,97% de tempo próprio; o R2 cobre outros 42% | Traduz o endereço de cada buffer a cada draw | A mesma chave do R2 (endereço, tamanho, `mapping_generation`) guardada na posição de cada binding; R2 e R2b viram uma regra só do cache de buffers |
+| **R3 (com a medida)** | Tabela de texturas em buffer (S13c) | 25,5 mil downloads de tabela/s; **0% de bytes iguais ao download anterior**; 7,4 mil reconstruções/s, todas de 1 elemento e 100% mudadas | Copia e compara os bytes para tentar reaproveitar a decodificação | Na cena medida o reaproveitamento por bytes **nunca acerta**: a comparação e a cópia guardada são custo puro. Proposta: para tabela de 1 elemento, decodificar direto, sem guardar nem comparar; o resto como no desenho de 9 (geração de escrita), quando houver tabela grande medida |
+| **R5** | `Maxwell3D::FrontWrite` (frente), a cada escrita de método (~127 mil por quadro) | `IsInstanceLoopMethod` é 6,9% do `FrontWrite`, que tem 8,76% de tempo próprio da frente | Duas classificações por método, cada uma num `switch` fora de linha (`IsInstanceLoopMethod`, `FrontHandledOutsideDrawManager`) | Uma tabela de um byte de classe por método, montada uma vez, consultada com uma leitura. Ganho pequeno; mudança mecânica com teste de tabela igual ao `switch` |
+
+**Olhado e não é candidato:** `ProcessDirtyRegisters` (o laço sobre as duas tabelas de dirty por escrita, enxuto, padrão do
+yuzu); o corpo do `FrontWrite` (acesso direto a vetores; a escrita que repete o valor já é descartada ali);
+`GpuSplit::Execute` (o despacho do anel); `GetCNTPCT` na thread do jogo (7,86%: é um `rdtsc` com multiplicação, e o custo é o
+jogo consultando o relógio; hoje a frente nunca espera o jogo, então isso não limita o quadro); `GpuSplit::Drain` na frente
+(56% de tempo próprio, mas já gira com `Pause()` e depois dorme). **Medida, não conserto:** o giro do `Drain` antes de
+dormir (16.384 pausas, ~0,25 ms) é longo perto dos drenos medidos (10 a 106 µs), então a frente quase nunca dorme. Se ela
+girar no mesmo núcleo físico da trás, rouba ciclos dela. O perfil sem estatísticas e uma partida com o giro menor dizem se
+isso importa.
+
+**Ordem sugerida, pelo ganho medido por esforço:** R4 (o mais claro: 30 mil consultas por quadro, quase todas negativas),
+R2 com R2b, R1 (que reaproveita a estrutura do R4), R3 para tabela de 1 elemento, R5. Todos localizados, menos o R1 (threads).
