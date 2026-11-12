@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `em implementação`; desenho fechado em S13.43 (pareceres S13.40 e S13.42): limite do índice, elemento nulo na tabela, contagem pelos registros que cabem | S13.43; S13.39 a S13.42; S13.27, S13.29 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `entregue`; relato S13.44 (limite do índice, elemento nulo na tabela, contagem pelos registros que cabem; 1.025 elementos no Ocarina) | S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em desenho` (semântica resolvida pelo NAK; rascunho em S15.4, com o revisor); B2a `em desenho` (rascunho em S15.5, com o revisor); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
@@ -2923,6 +2923,110 @@ Substitui S13.39 e S13.41 para o codador. Pareceres: S13.40 e S13.42. Porte nenh
 - **Pare se:** o ramo de tabela tiver outro ponto, além de `read_handle` e do laço de exclusões, que lance por dado do
   registro; separar a preparação da classificação exigir mudar quem baixa os bytes ou em que momento; a contagem nova
   mudar o número de elementos de alguma tabela do FE; subir o sal pedir mudança de formato do cache.
+
+### S13.44 Relato: S13d, a forma A (sombras do Ocarina) na tabela de textura em buffer (codador, 2026-11-12; `4b792cb..018037b`)
+
+Três commits, na ordem de S13.43. Base do prompt: `ed445f6`; os três commits foram rebaseados sobre `4b792cb` (o `dev` só ganhou docs no meio).
+
+**1. Limite do índice (`IDX1`).** `texture_pass.cpp`, onde o índice do descritor é posto na instrução: com `count > 1` e
+`buffer_source.enabled`, o argumento é `UMin(dynamic_offset, count - 1)`, sem o deslocamento do clássico, com o comentário de
+que é escolha definida do host (verificado). `NATIVE_TRANSLATOR_SALT` sobe de `…a00005` para `…a00006`; o cache o consulta
+em `shader_environment.cpp`, `GenericEnvironment::Analyze` (o hash do programa nativo leva o sal) e na leitura do cache
+(`stale = salt != NATIVE_TRANSLATOR_SALT`): sem mudança de formato (verificado). Os casos que esperavam o índice cru na
+instrução (`Buffer-backed texture arrays retain record indices…`, `Buffer texture choices preserve…`, os três de
+`[buffer-texture-forms]` com viés) passam por um helper de teste, `TableIndex`, que exige o `UMin` com `count - 1`.
+
+**2. Elemento nulo na tabela (`IDX2`).** `buffer_texture_record.h`: `ClassifyTableElement` (campo de exclusão malformado é
+defeito do programa; (a) palavras além do tamanho: nulo, decidido antes de ler o registro; (b) exclusão que casa: nulo, sem
+olhar o handle; (c) TIC ou TSC acima do limite inclusivo: nulo; (d) o par), `DecodeTableElements` (todo elemento, o 0
+inclusive; nulo com `excluded = 1` e par `(0, 0)`; pára e avisa no campo malformado) e `TableElementWarnings` (8 linhas por
+motivo). `vk_graphics_pipeline.cpp`, `ConfigureImpl`: a preparação que vinha com `read_handle(desc, 0)` virou
+`prepare_buffer_table(desc, download)`, com o mesmo código na mesma ordem (raiz, tamanho, mapeamento, download, bytes, base);
+`buffer_handles` a chama e depois decodifica; `read_handle` continua lançando para os outros chamadores e chama a mesma
+preparação. O campo malformado continua `throw` ("Invalid buffer texture exclusion field"). Contadores por motivo
+(`table_element_outside`, `_excluded`, `_handle_limits`) na linha `Back thread tables and ranges`, contados na decodificação
+(não no reuso da tabela decodificada); linha de log `Buffer-backed texture table <base> (CB…, field, stride, bytes,
+elements): element N is <motivo>; handle <palavra | not read>; sampling a null view`.
+
+**3. Contagem pelos registros que cabem (`IDX3`).** `buffer_texture.h`, `CountTableRecords` (função pura): tamanho zero,
+palavra alta, passo zero, campo de exclusão fora do registro e "no whole record fits" são recusas próprias; `fim = max(campo do
+handle + 4, campos de exclusão ativos + 4)` e `elementos = (tamanho - fim) / passo + 1`, em 64 bits. `texture_pass.cpp`
+calcula as exclusões antes, passa a contagem ao teto e aos três limites (agora num `above` comum) e só depois estreita. A
+mensagem de recusa passou a dizer também o campo (`field N`). A linha `[BufferTexture]` do início diz a regra nova.
+`tools/native-texture-handle-probe`: `CBUF_WORDS` e `DEVICE_LIMIT` (README).
+
+**Pare se, conferido (verificado):**
+- No ramo de tabela, o que lança além de `read_handle` e do laço de exclusões é a preparação (raiz, tamanho, mapeamento: não é
+  dado do registro) e `CompactViewLookups` (inconsistência interna). Nada mais lê o registro.
+- Separar a preparação não mudou quem baixa nem quando: o download continua na primeira chamada do descritor no draw, antes de
+  qualquer leitura de registro.
+- A contagem nova não muda tabela que já era aceita: o campo do handle fica a até `passo - 4` (`buffer_texture.h`,
+  `MakeAddress` e o caso de select) e o de exclusão também (senão é recusa), então `fim <= passo`, e para `tamanho = k × passo`
+  dá `(k × passo - fim) / passo + 1 = k`. O FE não pode mudar por aqui (dedução do código; o dump do FE não está no repositório).
+- O sal não pediu mudança de formato do cache.
+
+**Ocarina (sonda sobre o dump de S13, `CBUF_WORDS=0:1320=98368`):** os 500 usos da forma A, em 54 programas, são `cb0+1312
+field 0 stride 96`, **sem campo de exclusão**. Contagem: **1.025** (o 1.025º handle termina no byte 98.308). Com
+`DEVICE_LIMIT=1048576`, 868 de 868 programas traduzem (antes, os 54 caíam na recusa da tabela). Com a política de reserva do
+tradutor (limites 1.024, quando o dispositivo diz 0), os 54 continuam recusados, agora por "above the per-stage sampled image
+limit, limit 1024": a tabela tem um elemento a mais que esse limite. O limite real da RTX 5060 Ti não está no log; `NVIDIA`
+costuma reportar 1.048.576 (hipótese). O elemento 1.024 começa no byte 98.304, que na leitura de passo 32 é o byte 0 do
+registro 3.072, não um campo de handle: se não for handle válido, a decodificação o dá como nulo; se for, é a textura que o
+índice fora da tabela lê pelo `UMin` (hipótese; o jogo não deveria chegar a ele).
+
+**Regra para elemento excluído sem `nullDescriptor` (mantida, verificado):** o elemento nulo usa `NULL_IMAGE_VIEW_ID`, a view
+nula do cache (imagem 2D de cor); por isso `BufferTexture::Support` recusa na tradução, sem `nullDescriptor`, as formas que
+precisariam de nulo tipado (`ColorArray2D` e `Dref` com profundidade). A forma A é `Dref` de `Color2D` com profundidade: só
+entra com `nullDescriptor`.
+
+**Pontos para o planejador:**
+1. **Lookup do TIC 0 e do TSC 0 (verificado no código, efeito hipótese).** O par normalizado `(0, 0)` entra em `unique_tics` e
+   `unique_tscs` (`compact_texture_table.h`, `Build`), então uma tabela com elemento nulo faz o cache resolver o TIC 0 e o TSC
+   0 do jogo, como um elemento comum; a view usada é a nula, mas o lookup pode criar uma imagem do TIC 0. Antes, o excluído
+   resolvia o próprio handle; o nulo por limite ou fora do buffer derrubava o draw. É o problema que S13c-D6 resolveu para o
+   registro único (`BindNullRecord`); para a tabela, mexer em `compact_texture_table.h` estava fora do escopo.
+2. **Programas não nativos (hipótese).** O sal só entra no hash de programas nativos (`Analyze`); um programa Maxwell que
+   chegasse à tabela em buffer guardaria o código antigo no cache. Não achei jogo que faça isso; `CACHE_VERSION` não foi tocado.
+3. **A política de reserva de 1.024** recusa a tabela de 1.025 do Ocarina num dispositivo que reporte 0 nos limites. A rodada
+   mostra se é o caso (a recusa diria "limit 1024").
+
+**Lacunas locais decididas:** `CountTableRecords` em `buffer_texture.h` e `DecodeTableElements` em `buffer_texture_record.h`
+(funções puras, para que a contagem, o "erro em vez de nulo" e o par normalizado tenham mutação por asserção na nuvem); o
+helper de teste `TableIndex`; contadores na decodificação e não por draw; o excluído pela tag conta mas não gera linha de log
+(é escolha do shader); a mensagem de recusa ganhou o campo; o `failure == 1` de `Buffer-backed texture arrays retain…`
+(tamanho 40.959) passa a ser tabela de 256 no commit 3; um caso novo de `TexturePass` com campo de exclusão real (programa
+com o `If` da tag, no molde de `Heterogeneous buffer texture records…`) cobre a ligação das exclusões à contagem.
+
+**Verificação (nuvem):**
+- `ir_suite.sh '[buffer-texture-index],[buffer-texture-forms],[buffer-texture-record]'` mais os dois casos antigos: 53 casos / 51.794 asserções.
+- `[native-shader]` caso a caso, contra a base `ed445f6` no mesmo executor: 390 casos com o mesmo código de saída nos dois
+  (as falhas e `SIGSEGV` que já existiam são as mesmas), mais 9 novos passando.
+- Mutações, todas por asserção: `buffer_texture_record_mutants.py` 64 de 64 (19 novas do item 2), controle 0 de 17;
+  `texture_pass_mutants.py` 28 de 28, controle 0 de 20 (novas: as duas do índice, as duas da ligação das exclusões à contagem, `limit-one-too-few`, `per-stage-limit-ignored`; as do teto e da recusa reescritas para o código novo; as 4 que passam pelo caso com tag refeitas depois do último ajuste do caso); `buffer_texture_mutants.py`, as 11 novas da contagem: 11 de 11, controle 0 de 33. As do item 1 (sem `UMin`;
+  `UMin` com `count`) também derrubaram 2 casos cada na mão, antes de virar mutação permanente.
+- `msvc-check 4b792cb` (depois do rebase): 9 arquivos, 9 verificados, 0 achados.
+- Dois casos novos foram ajustados para falhar por asserção sob mutação, não por exceção (o executor recusa `REQUIRE` dentro de lambda chamado em `CHECK`, `FAIL_CHECK` e `REQUIRE_NOTHROW` que lança).
+- Sonda: acima.
+
+**Não rodou:** jogo e `tests.exe` (Windows); a suíte inteira de `buffer_texture_mutants.py` (só as 11 novas; os padrões antigos
+continuam únicos no arquivo, conferido); `vk_graphics_pipeline.cpp`, `vk_pipeline_cache.cpp` e `back_thread_stats.cpp` não
+compilam na nuvem (o `msvc-check` os analisou).
+
+**Para o Windows (S13.43, "Medidas e validação"):** o log da partida diz se o limite do dispositivo aceita 1.025 (nenhuma linha
+`limit 1024`); as linhas `Buffer-backed texture table … element N is …` e os três contadores novos em `Back thread tables and
+ranges` dizem quantos elementos viram nulos; a primeira partida depois do build retraduz tudo (o sal mudou).
+
+```text
+Item: S13d. Commits: `4b792cb..018037b` (3 commits). Relato: `native-shader-gaps.md` S13.44.
+Harnesses: ir_suite da área: 53 casos / 51.794 asserções; [native-shader] caso a caso igual à base mais 9 novos.
+Mutações: record 64/64 (controle 0/17); texture_pass 28 de 28, controle 0 de 20 (novas: as duas do índice, as duas da ligação das exclusões à contagem, `limit-one-too-few`, `per-stage-limit-ignored`; as do teto e da recusa reescritas para o código novo; as 4 que passam pelo caso com tag refeitas depois do último ajuste do caso); buffer_texture (novas) 11 de 11, controle 0 de 33; todas por asserção.
+msvc-check: 9 file(s): 9 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (sobre `4b792cb`).
+Não compilou na nuvem: vk_graphics_pipeline.cpp, vk_pipeline_cache.cpp, back_thread_stats.cpp.
+Só o Windows confirma: sombras do Ocarina, limite do dispositivo >= 1.025, nulos por partida, FE igual.
+Custo esperado: decodificação de tabela em buffer (por draw que não reusa a tabela), Ocarina e FE; medir como S13.43.
+Lacunas locais decididas: funções puras CountTableRecords e DecodeTableElements; TableIndex; contadores na decodificação.
+Parei por: fim da entrega.
+```
 
 ## S14. Recusas do dump do Ocarina de 2026-11-12 (planejador, 2026-11-12; leitura sobre `4aeb944f`, nada implementado)
 
