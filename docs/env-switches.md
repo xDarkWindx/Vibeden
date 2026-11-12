@@ -42,7 +42,7 @@ dos A/B em aberto estão em `tools/windows/vibeden.local.example.psd1`.
 | `EDEN_NX2_AV1_DECODER=gav1\|ffmpeg` | Experimento O1g: escolhe o backend AV1 na abertura; padrão gav1, ffmpeg usa dav1d/Cpu ou hardware/Gpu. Loga configuração efetiva e fallback de abertura; erro posterior segue decode_error. Remover depois do A/B decidir o backend. |
 | `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` | Depois do fim de um vídeo, a liberação de imagem do decodificador completa na hora (`native_video_decoder.cpp`). Desligado por padrão. |
 | `EDEN_MME_JIT=0` | Macros nativas no interpretador em vez do código compilado. |
-| `EDEN_NATIVE_FRONTEND=lower/ampere/auto/compare` | Frontend de shaders nativos (padrão `lower`). |
+| `EDEN_NATIVE_FRONTEND=lower/ampere/auto/compare` | Frontend de shaders nativos (padrão `lower`). **Antes de usar `ampere`, `auto` ou `compare`, tire o cache de shaders em disco do jogo do lugar:** um cache gravado antes de `5be8dd5` guarda os alvos de `BRX` deslocados, que só o frontend direto lê, e o sal não subiu (`native-shader-gaps.md` S15.27, S15.29). O padrão `lower` não usa esses alvos. |
 | `EDEN_NO_HEAP_REUSE=1` | Desliga o reaproveitamento de bancos de texturas e dos descritores (para isolar textura errada). |
 | `EDEN_WINDOW_TITLE` | Título da janela no vibeden-cli (usado internamente pelo próprio frontend). |
 

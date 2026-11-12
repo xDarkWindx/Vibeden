@@ -12,11 +12,16 @@ out=${TEXTURE_PROBE_OUT:-${TMPDIR:-/tmp}/native-texture-probe}
 mkdir -p "$out"
 dump=${1:-}
 if [ -z "$dump" ]; then
-    dump="$out/dump"
+    # The one archive of dumps; the arrival of 2026-11-10 is the corpus the counts of S13 and S15 were made on. The
+    # folder is named after the arrival and the archive's hash, so another arrival or a changed archive is never read
+    # from an older extraction (docs/dumps/README.md, Dump-D1).
+    origin=${DUMP_ORIGIN:-2026-11-10-ocarina-cena3d}
+    stamp=$(sha256sum "$root/docs/dumps/shaders.zip" | cut -c1-12)
+    dump="$out/dump-$origin-$stamp"
     if [ ! -d "$dump" ]; then
-        # The one archive of dumps; the arrival of 2026-11-10 is the corpus the counts of S13 and S15 were made on.
-        python3 -I "$root/tools/dumps/shader_zip.py" extract "$dump" --origin "${DUMP_ORIGIN:-2026-11-10-ocarina-cena3d}" >/dev/null
+        python3 -I "$root/tools/dumps/shader_zip.py" extract "$dump" --origin "$origin" >/dev/null
     fi
+    echo "corpus: arrival $origin of docs/dumps/shaders.zip ($stamp), $(ls "$dump" | wc -l) files, in $dump"
 fi
 NATIVE_IR_OUT="$ir" NATIVE_IR_BUILD_ONLY=1 sh "$root/tools/native-shader-harness/ir_suite.sh" >/dev/null
 python3 "$here/make_translate_copy.py" "$root/src/shader_recompiler/frontend/maxwell/translate_program.cpp" "$out/translate_copy.cpp"

@@ -4991,3 +4991,15 @@ omitida, que é o efeito pretendido e protegido pelo caso novo.
 msvc-check 2/2 já relatados. A soma defeituosa não foi tratada como execução independente de 417 casos.
 Sem GPU, jogo ou execução do frontend direto. A/B de jogo não necessário só para essa fórmula; não há validação nova
 na nuvem de uma sessão com cache antigo.
+
+### S15.32 Decisão sobre os pareceres de 2026-11-12 (`d38d850`): B3 e alvos de `BRX` aprovados (planejador, 2026-11-12)
+
+- **B3 aprovado como mitigação declarada** (S15-B2 atendido no diff; a extensão da lista de S15.25 passou). Falta o
+  Windows: imagem com `accept` e com `refuse`. **S15-D10** (programas antes recusados passam a custar em execução):
+  de acordo; a rodada mede o Ocarina com as duas mitigações ligadas contra `noshader`, e o que passar do orçamento é
+  tratado como custo de item (`AGENTS.md` 4).
+- **Alvos de `BRX` aprovados.** **S15-D11** (a contagem de casos do relato S15.27 não fecha): fica registrado; as
+  contagens de S15.27 valem como relato com essa ressalva, e a próxima entrega do codador na área relata a contagem
+  do `[native-shader]` de novo. **S15-D12: incorporada** (a linha de `EDEN_NATIVE_FRONTEND` em `env-switches.md` agora
+  diz para tirar o cache antes de usar o frontend direto).
+

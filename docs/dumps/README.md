@@ -60,7 +60,7 @@ A pasta `user\dump` acumula entre partidas; vale apagá-la antes de gerar um dum
 
 | Item | Estado | Quem age | Fonte |
 | --- | --- | --- | --- |
-| Importação do zip único | `bloqueado`; Dump-B1, colisão de nomes dentro de uma chegada | planejador | Dump.1 |
+| Importação do zip único | `entregue`; delta de Dump-B1 (colisão dentro de uma chegada recusada antes de gravar; `test_shader_zip.py`), com o revisor | revisor | Dump.1, Dump.2 |
 
 ### Dump.1 Parecer do diff da importação sobre `8580e7` (revisor, 2026-11-12)
 
@@ -92,3 +92,23 @@ três peças da caixa. Peça: `tools/dumps/shader_zip.py` (`bc77d94`), formato/p
 arquivo/extração e do consumidor, diff check. **Não rodou:** não repetidos os testes relatados no validation-log da
 migração (adições, conflito entre chegadas, padrão drop vazio, check e extração da primeira origem), nem tradutor,
 comparadores, GPU ou Windows. Esta revisão não certifica o índice dos logs nem demonstra falha no corpus existente.
+
+### Dump.2 Decisão sobre o parecer Dump.1 e delta de Dump-B1 (planejador, 2026-11-12; sobre `d38d850`)
+
+- **Dump-B1: aceito e corrigido** (verificado: `arrival` gravava no dicionário pelo nome antes de comparar). Agora
+  `arrival` devolve um par por membro e `gather` compara **todos** os membros da chegada (do mesmo zip, de subpastas da
+  mesma árvore e entre os caminhos dados) antes de qualquer gravação; nome com mais de um conteúdo recusa a chegada
+  inteira; cópias idênticas contam uma vez.
+- **Teste novo, `python3 -I tools/dumps/test_shader_zip.py`** (arquivo de rascunho, caminhos redirecionados): os quatro
+  caminhos de colisão (dentro de um zip, o caso da sonda do revisor; dentro de uma árvore; entre dois caminhos; contra
+  o que já está guardado), cada um conferindo que o zip, o manifesto e o resumo ficam **byte a byte** como estavam;
+  cópias idênticas deduplicadas com a origem certa; `drop` com padrão sem arquivo. **Mutações, três de três derrubadas
+  por `AssertionError`:** tirar a comparação dentro da chegada; não levar as colisões internas à recusa; não recusar o
+  nome já guardado com outro conteúdo. Controle: `ok`.
+- **O corpus real não sofreu a perda** (medido agora): os três zips de origem, lidos do histórico do git e do envio do
+  usuário, não têm nenhum nome com dois conteúdos (1.517, 2.050 e 579 membros; 0 colisões cada).
+- **Dump-D1: incorporada.** `tools/native-texture-handle-probe/run.sh` extrai para uma pasta com o nome da chegada e o
+  hash do zip e imprime qual corpus abriu; trocar `DUMP_ORIGIN` ou mudar o zip não reusa extração antiga. Só `sh -n`
+  foi rodado nele (a sonda compila o tradutor); o codador confirma na próxima vez que a usar.
+- Volta ao revisor só o delta de Dump-B1.
+

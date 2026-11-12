@@ -70,19 +70,32 @@ def read_archive():
 
 
 def arrival(path):
-    """Name -> bytes of every file of a zip or of a directory tree (base names: the dump is flat)."""
-    files = {}
+    """(name, bytes) of every file of a zip or of a directory tree, one pair per member. The dump is flat, so the
+    name is the base name; two members with the same base name both come back, for the caller to compare."""
+    members = []
     if os.path.isdir(path):
-        for base, _, names in os.walk(path):
-            for name in names:
+        for base, _, names in sorted(os.walk(path)):
+            for name in sorted(names):
                 with open(os.path.join(base, name), 'rb') as file:
-                    files[name] = file.read()
+                    members.append((name, file.read()))
     else:
         with zipfile.ZipFile(path) as archive:
             for info in archive.infolist():
                 if not info.is_dir():
-                    files[os.path.basename(info.filename)] = archive.read(info)
-    return files
+                    members.append((os.path.basename(info.filename), archive.read(info)))
+    return members
+
+
+def gather(paths):
+    """Name -> bytes of an arrival, and the names that came with more than one content anywhere in it (inside one
+    zip, across subfolders of one tree, or across the paths given). Identical copies count once."""
+    incoming, clashes = {}, set()
+    for path in paths:
+        for name, data in arrival(path):
+            if name in incoming and incoming[name] != data:
+                clashes.add(name)
+            incoming.setdefault(name, data)
+    return incoming, clashes
 
 
 def kind(name):
@@ -141,12 +154,8 @@ def command_add(args):
     files, entries = read_archive(), read_manifest()
     added = same = 0
     conflicts = []
-    incoming = {}
-    for path in args.paths:
-        for name, data in arrival(path).items():
-            if name in incoming and digest(incoming[name]) != digest(data):
-                conflicts.append(name + ' (two contents inside the arrival)')
-            incoming[name] = data
+    incoming, clashes = gather(args.paths)
+    conflicts += [name + ' (more than one content inside the arrival)' for name in sorted(clashes)]
     for name, data in incoming.items():
         if name in entries:
             if entries[name]['sha'] == digest(data):
@@ -154,7 +163,7 @@ def command_add(args):
             else:
                 conflicts.append(name)
     if conflicts:
-        print(f'REFUSED, nothing changed: {len(conflicts)} file(s) already kept with another content:')
+        print(f'REFUSED, nothing changed: {len(conflicts)} file(s) with more than one content (kept or inside the arrival):')
         for name in sorted(conflicts)[:20]:
             print('  ' + name)
         return 1
