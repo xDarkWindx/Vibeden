@@ -1087,11 +1087,34 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         AddLabel();
         const size_t num_buffers{info.storage_buffers_descriptors.size()};
         const u64 ssbo_align_mask{~(profile.min_ssbo_alignment - 1U)};
+        // S15-I3 (docs/native-shader-gaps.md S15.51 and S15.52): words of the constant buffer that holds a storage
+        // buffer's address and size, through the view the module declared. Without descriptor aliasing only the
+        // 16-byte view exists (DefineConstantBuffers), and the 8- and 4-byte views used to be read through an undefined
+        // type (an id of 0 in Release builds: invalid SPIR-V).
+        const auto cbuf_word{[&](u32 cbuf_index, u32 byte_offset) {
+            if (Sirit::ValidId(cbufs[cbuf_index].U32)) {
+                return OpLoad(U32[1], OpAccessChain(uniform_types.U32, cbufs[cbuf_index].U32, zero,
+                                                    Const(byte_offset / 4)));
+            }
+            if (!Sirit::ValidId(cbufs[cbuf_index].U32x4)) {
+                throw LogicError("Constant buffer {} has no view for a storage buffer descriptor", cbuf_index);
+            }
+            const Id vector{OpLoad(U32[4], OpAccessChain(uniform_types.U32x4, cbufs[cbuf_index].U32x4, zero,
+                                                         Const(byte_offset / 16)))};
+            return OpCompositeExtract(U32[1], vector, (byte_offset % 16) / 4);
+        }};
         const auto base_address{[&](size_t index) {
             const auto& ssbo{info.storage_buffers_descriptors[index]};
-            const Id ssbo_addr_pointer{OpAccessChain(uniform_types.U32x2, cbufs[ssbo.cbuf_index].U32x2,
-                                                     zero, Const(ssbo.cbuf_offset / 8))};
-            const Id unaligned_addr{OpBitcast(U64, OpLoad(U32[2], ssbo_addr_pointer))};
+            Id words{};
+            if (Sirit::ValidId(cbufs[ssbo.cbuf_index].U32x2)) {
+                const Id ssbo_addr_pointer{OpAccessChain(uniform_types.U32x2, cbufs[ssbo.cbuf_index].U32x2,
+                                                         zero, Const(ssbo.cbuf_offset / 8))};
+                words = OpLoad(U32[2], ssbo_addr_pointer);
+            } else {
+                words = OpCompositeConstruct(U32[2], cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset),
+                                             cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset + 4));
+            }
+            const Id unaligned_addr{OpBitcast(U64, words)};
             return OpBitwiseAnd(U64, unaligned_addr, Constant(U64, ssbo_align_mask));
         }};
         const auto access{[&](size_t index, Id ssbo_addr, Id cond) {
@@ -1104,7 +1127,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
             const Id ssbo_pointer{OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index)};
-            callback(ssbo_pointer);
+            callback(ssbo_pointer, ssbo_id, ssbo_index);
             AddLabel(else_label);
         }};
         if (info.native_global_bounds) {
@@ -1131,11 +1154,8 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             if (!UsesNvnStorageDescriptor(info, ssbo)) {
                 continue;
             }
-            const Id ssbo_size_cbuf_offset{Const(ssbo.cbuf_offset / 4 + 2)};
-            const Id ssbo_size_pointer{OpAccessChain(uniform_types.U32, cbufs[ssbo.cbuf_index].U32,
-                                                     zero, ssbo_size_cbuf_offset)};
             const Id ssbo_addr{base_address(index)};
-            const Id ssbo_size{OpUConvert(U64, OpLoad(U32[1], ssbo_size_pointer))};
+            const Id ssbo_size{OpUConvert(U64, cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset + 8))};
             const Id ssbo_end{OpIAdd(U64, ssbo_addr, ssbo_size)};
             const Id cond{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, ssbo_addr),
                                        OpULessThan(U1, addr, ssbo_end))};
@@ -1147,7 +1167,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id func_id{OpFunction(type, spv::FunctionControlMask::MaskNone, function_type)};
         const Id addr{OpFunctionParameter(U64)};
         define_body(ssbo_member, addr, element_pointer, shift,
-                    [&](Id ssbo_pointer) { OpReturnValue(OpLoad(type, ssbo_pointer)); });
+                    [&](Id ssbo_pointer, Id, Id) { OpReturnValue(OpLoad(type, ssbo_pointer)); });
         OpReturnValue(ConstantNull(type));
         OpFunctionEnd();
         return func_id;
@@ -1157,7 +1177,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id func_id{OpFunction(void_id, spv::FunctionControlMask::MaskNone, function_type)};
         const Id addr{OpFunctionParameter(U64)};
         const Id data{OpFunctionParameter(type)};
-        define_body(ssbo_member, addr, element_pointer, shift, [&](Id ssbo_pointer) {
+        define_body(ssbo_member, addr, element_pointer, shift, [&](Id ssbo_pointer, Id, Id) {
             OpStore(ssbo_pointer, data);
             OpReturn();
         });
@@ -1165,8 +1185,44 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         OpFunctionEnd();
         return func_id;
     }};
+    // S15-I3: without descriptor aliasing only the 32-bit storage view exists (DefineStorageBuffers), so the 64- and
+    // 128-bit functions read and write their words through it instead of an undefined element type.
+    const auto define_words{[&](Id type, u32 words) {
+        const Id element_pointer{storage_types.U32.element};
+        const Id load_type{TypeFunction(type, U64)};
+        const Id load_func{OpFunction(type, spv::FunctionControlMask::MaskNone, load_type)};
+        const Id load_addr{OpFunctionParameter(U64)};
+        define_body(&StorageDefinitions::U32, load_addr, element_pointer, 2, [&](Id, Id ssbo_id, Id word) {
+            std::array<Id, 4> values{};
+            for (u32 element = 0; element < words; ++element) {
+                const Id index{OpIAdd(U32[1], word, Const(element))};
+                values[element] = OpLoad(U32[1], OpAccessChain(element_pointer, ssbo_id, zero, index));
+            }
+            OpReturnValue(OpCompositeConstruct(type, std::span<const Id>(values.data(), words)));
+        });
+        OpReturnValue(ConstantNull(type));
+        OpFunctionEnd();
+        const Id write_type{TypeFunction(void_id, U64, type)};
+        const Id write_func{OpFunction(void_id, spv::FunctionControlMask::MaskNone, write_type)};
+        const Id write_addr{OpFunctionParameter(U64)};
+        const Id data{OpFunctionParameter(type)};
+        define_body(&StorageDefinitions::U32, write_addr, element_pointer, 2, [&](Id, Id ssbo_id, Id word) {
+            for (u32 element = 0; element < words; ++element) {
+                const Id index{OpIAdd(U32[1], word, Const(element))};
+                OpStore(OpAccessChain(element_pointer, ssbo_id, zero, index),
+                        OpCompositeExtract(U32[1], data, element));
+            }
+            OpReturn();
+        });
+        OpReturn();
+        OpFunctionEnd();
+        return std::make_pair(load_func, write_func);
+    }};
     const auto define{
         [&](DefPtr ssbo_member, const StorageTypeDefinition& type_def, Id type, size_t size) {
+            if (!Sirit::ValidId(type_def.element)) {
+                return define_words(type, static_cast<u32>(size / sizeof(u32)));
+            }
             const Id element_type{type_def.element};
             const u32 shift{static_cast<u32>(std::countr_zero(size))};
             const Id load_func{define_load(ssbo_member, element_type, type, shift)};
@@ -1197,7 +1253,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             global_atomic_funcs[kind] = OpFunction(type, spv::FunctionControlMask::MaskNone, function_type);
             const Id addr{OpFunctionParameter(U64)};
             const Id data{OpFunctionParameter(type)};
-            define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer) {
+            define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer, Id, Id) {
                 if (add_f32) {
                     // No float atomic is assumed: compare-exchange loop over the word's bits.
                     const Id loop_header{OpLabel()};
@@ -1253,7 +1309,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id value{OpFunctionParameter(U32[1])};
         const Id bit_offset{OpFunctionParameter(U32[1])};
         const Id bit_count{OpFunctionParameter(U32[1])};
-        define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer) {
+        define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2, [&](Id ssbo_pointer, Id, Id) {
             const Id begin_label{OpLabel()};
             const Id body_label{OpLabel()};
             const Id continue_label{OpLabel()};

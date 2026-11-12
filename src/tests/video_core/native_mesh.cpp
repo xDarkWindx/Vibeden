@@ -375,3 +375,52 @@ TEST_CASE("Fragment inputs a mesh writes per primitive are PerPrimitiveEXT, and 
     REQUIRE(Decorated(plain, spv::Decoration::PerPrimitiveEXT).empty());
     REQUIRE_FALSE(has_capability(plain));
 }
+
+TEST_CASE("Raw global accesses read their storage descriptor through the constant buffer view the module has",
+          "[native-spirv-emit]") {
+    // S15-I3 (docs/native-shader-gaps.md S15.52): without descriptor aliasing the module declares only the 16-byte view
+    // of a constant buffer and the 32-bit view of a storage buffer; the raw global functions read the descriptor's base
+    // and size and the buffer's 64-bit words through those views. Before, they used undefined types (a Sirit assertion,
+    // or an id of 0 in Release). The float atomic add of c9cc7f3 goes through the same functions.
+    for (const bool aliasing : {false, true}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        IR::Program program;
+        program.stage = Shader::Stage::Compute;
+        program.workgroup_size = {32, 1, 1};
+        const IR::U64 address{ir.PackUint2x32(ir.CompositeConstruct(ir.LocalInvocationIdX(), ir.Imm32(0x10)))};
+        const IR::F32 old_value{ir.GlobalAtomicF32Add(address, ir.Imm32(1.5f), IR::FpControl{})};
+        ir.WriteGlobal64(address, IR::Value{ir.CompositeConstruct(ir.BitCast<IR::U32>(old_value), ir.Imm32(7))});
+        auto& info{program.info};
+        info.uses_global_memory = true;
+        info.uses_global_atomics = true;
+        info.uses_int64 = true;
+        info.uses_local_invocation_id = true;
+        info.stores_global_memory = true;
+        // NVN storage slot 0 of a compute program: its base address and size in constant buffer 0 at 0x310.
+        info.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = 0x310, .count = 1, .is_written = true});
+        info.nvn_buffer_base = 0x310;
+        info.nvn_buffer_used.set(0);
+        info.constant_buffer_mask = 1;
+        info.constant_buffer_used_sizes[0] = 0x400;
+        info.constant_buffer_descriptors.push_back({.index = 0, .count = 1});
+        info.used_constant_buffer_types = IR::Type::U32 | IR::Type::U32x2;
+        info.used_storage_buffer_types = IR::Type::U32 | IR::Type::U32x2 | IR::Type::U32x4;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        program.syntax_list.push_back({{.block = &block}, IR::AbstractSyntaxNode::Type::Block});
+        program.syntax_list.push_back({{}, IR::AbstractSyntaxNode::Type::Return});
+        Shader::Profile profile{};
+        profile.supported_spirv = 0x00010600;
+        profile.support_int64 = true;
+        profile.support_descriptor_aliasing = aliasing;
+        profile.min_ssbo_alignment = 16;
+        const std::vector<u32> code{Shader::Backend::SPIRV::EmitSPIRV(profile, program)};
+        Save(code, aliasing ? "compute_global_aliasing" : "compute_global_no_aliasing");
+        const auto insts{Parse(code)};
+        INFO("aliasing=" << aliasing);
+        REQUIRE(Count(insts, spv::Op::OpAtomicCompareExchange) >= 1);
+        REQUIRE(Count(insts, spv::Op::OpFAdd) >= 1);
+    }
+}

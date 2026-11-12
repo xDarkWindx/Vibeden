@@ -55,11 +55,11 @@ rm -f "$out/mesh"
 $cxx -I "$root/src" "$root/src/tests/video_core/native_mesh.cpp" "$out"/obj/*.o "$ir"/obj/*.o -lCatch2Main -lCatch2 -pthread \
     -Wl,--unresolved-symbols=ignore-all -o "$out/mesh"
 rm -rf "$out/modules"
-NATIVE_MESH_SPIRV_OUT="$out/modules" "$out/mesh" '[native-mesh-spirv]'
+NATIVE_MESH_SPIRV_OUT="$out/modules" "$out/mesh" '[native-mesh-spirv],[native-spirv-emit]'
 if [ -n "${SPIRV_VAL:-}" ]; then
     n=0
-    for file in "$out"/modules/*.spv; do "$SPIRV_VAL" --target-env vulkan1.3 "$file"; n=$((n + 1)); done
-    echo "spirv-val (vulkan1.3): $n modules valid"
+    for file in "$out"/modules/*.spv; do "$SPIRV_VAL" --target-env vulkan1.3 --scalar-block-layout "$file"; n=$((n + 1)); done
+    echo "spirv-val (vulkan1.3, scalar block layout as the backend uses it): $n modules valid"
 else
     echo "spirv-val: not run (SPIRV_VAL unset)"
 fi
