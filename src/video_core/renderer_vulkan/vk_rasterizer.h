@@ -141,6 +141,8 @@ public:
     bool TryNx2IndirectReset();
     /// The draw being prepared is indirect (DrawIndirect): a mesh pipeline refuses it (B4, S15.37 contract 3).
     bool drawing_indirect{};
+    /// Instances of the draw being prepared (Draw): a mesh draw launches its groups once (counted in [Mesh]).
+    u32 drawing_instances{1};
 
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;

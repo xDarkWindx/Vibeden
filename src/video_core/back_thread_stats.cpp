@@ -11,6 +11,7 @@
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/mesh_stats.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
@@ -593,6 +594,8 @@ void Report() {
         fence_waits.quiet_batches = Take(shared.fence_wait_quiet_batches);
         fence_waits.pending_batches = Take(shared.fence_wait_pending_batches);
         LOG_INFO(Render_Vulkan, "{}", FenceWaitStats::Report(fence_waits, seconds));
+        // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
+        LOG_INFO(Render_Vulkan, "{}", MeshStats::Report(MeshStats::Get(), seconds));
     }
     const u64 drains_seen = shared.drains.load(std::memory_order_relaxed);
     const u64 front_slept = Take(shared.front_slept);

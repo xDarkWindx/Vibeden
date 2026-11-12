@@ -21,6 +21,8 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/memory_manager.h"
+#include "video_core/back_thread_stats.h"
+#include "video_core/mesh_stats.h"
 #include "video_core/shader_cache.h"
 #include "video_core/shader_environment.h"
 #include "video_core/texture_cache/util.h"
@@ -95,7 +97,9 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         MeshState now;
         if (!ReadMeshState(now) || NeedsRefresh(mesh_state, now.has_header, now.header)) {
             dirty[VideoCommon::Dirty::Shaders] = true;
-            ++mesh_header_refreshes;
+            if (BackStats::Enabled()) {
+                MeshStats::Add(MeshStats::Get().header_refreshes);
+            }
         }
     }
     if (!dirty[VideoCommon::Dirty::Shaders]) {

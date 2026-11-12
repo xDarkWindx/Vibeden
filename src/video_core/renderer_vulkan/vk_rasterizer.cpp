@@ -47,6 +47,7 @@
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/mesh_stats.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -574,8 +575,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     // vertex (or index) count, as the reference reads them. Refused draws are never drawn as vertices nor truncated.
     const bool mesh{pipeline->IsMeshPipeline()};
     u32 mesh_groups{};
+    bool mesh_first_nonzero{};
     if (mesh) {
-        mesh_groups = MakeDrawParams(maxwell3d->draw_manager.draw_state, 1, is_indexed).num_vertices;
+        const DrawParams mesh_params{MakeDrawParams(maxwell3d->draw_manager.draw_state, 1, is_indexed)};
+        mesh_groups = mesh_params.num_vertices;
+        mesh_first_nonzero = (is_indexed ? mesh_params.first_index : mesh_params.base_vertex) != 0;
         const VideoCommon::MeshDraw::Draw mesh_draw{
             .indirect = drawing_indirect,
             .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
@@ -588,6 +592,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
             if (logged++ < 8) {
                 LOG_WARNING(Render_Vulkan, "Mesh draw refused: {} ({} groups)", VideoCommon::MeshDraw::Name(refusal),
                             mesh_groups);
+            }
+            if (BackStats::Enabled()) {
+                VideoCommon::MeshStats::NoteDrawRefusal(VideoCommon::MeshStats::Get(), refusal);
             }
             note_outcome(WorkEvent::DrawConfigure);
             return;
@@ -631,6 +638,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     BackStats::Mark(BackStats::Queries);
     if (mesh) {
         scheduler.Record([mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(mesh_groups, 1, 1); });
+        if (BackStats::Enabled()) {
+            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_groups, mesh_first_nonzero,
+                                             drawing_instances > 1);
+        }
     } else {
         draw_func();
     }
@@ -642,6 +653,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    drawing_instances = instance_count;
     PrepareDraw(is_indexed, [this, is_indexed, instance_count] {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         const u32 num_instances{instance_count};
@@ -678,6 +690,7 @@ void RasterizerVulkan::DrawIndirect() {
     const auto& params = maxwell3d->draw_manager.indirect_state;
     buffer_cache.SetDrawIndirect(&params);
     drawing_indirect = true;
+    drawing_instances = 1;
     SCOPE_EXIT {
         drawing_indirect = false;
     };

@@ -44,6 +44,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/frame_stats_session.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/mesh_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -1044,9 +1045,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             !device.IsExtMeshShaderSupported()) {
             // S15.37 contract 3: no task or mesh pipeline without the extension; its draws are skipped as draws
             // without a pipeline, with this reason.
-            NoteRefusal(key, VideoCommon::MeshDraw::Name(device.MeshLimits().amd_driver
-                                                             ? VideoCommon::MeshDraw::PipelineRefusal::AmdDriver
-                                                             : VideoCommon::MeshDraw::PipelineRefusal::NoExtension));
+            const auto refusal{device.MeshLimits().amd_driver ? VideoCommon::MeshDraw::PipelineRefusal::AmdDriver
+                                                              : VideoCommon::MeshDraw::PipelineRefusal::NoExtension};
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::MeshStats::NotePipeline(VideoCommon::MeshStats::Get(),
+                                                     program.stage == Shader::Stage::Task, refusal, 0);
+            }
+            NoteRefusal(key, VideoCommon::MeshDraw::Name(refusal));
             return nullptr;
         }
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
@@ -1064,6 +1069,21 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
                 .max_primitives = program.mesh.max_primitives,
             }};
             const auto refusal{VideoCommon::MeshDraw::CheckPipeline(device.MeshLimits(), mesh_program)};
+            if (VideoCommon::BackStats::Enabled()) {
+                const bool task{program.stage == Shader::Stage::Task};
+                VideoCommon::MeshStats::NotePipeline(VideoCommon::MeshStats::Get(), task, refusal,
+                                                     stats.constant_clamps);
+                // P1 and P4 per new program: the lines it writes against the ones it declares, and its memory.
+                const auto& limits{device.MeshLimits()};
+                LOG_INFO(Render_Vulkan,
+                         "[Mesh] {} program {:016x}: lines written {}, declared {}; workgroup memory {} of {} bytes, "
+                         "payload {} of {} bytes; constant addresses clamped {}; {}",
+                         task ? "task" : "mesh", key.unique_hashes[index], stats.written_lines,
+                         stats.declared_lines, stats.workgroup_bytes,
+                         task ? limits.max_task_shared_memory_size : limits.max_mesh_shared_memory_size,
+                         stats.payload_bytes, limits.max_task_payload_size, stats.constant_clamps,
+                         VideoCommon::MeshDraw::Name(refusal));
+            }
             if (refusal != VideoCommon::MeshDraw::PipelineRefusal::None) {
                 NoteRefusal(key, VideoCommon::MeshDraw::Name(refusal));
                 return nullptr;

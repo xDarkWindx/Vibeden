@@ -110,8 +110,6 @@ protected:
     /// B4 (docs/native-shader-gaps.md S15.37 S15-B4): the mesh state the current task and mesh programs were refreshed
     /// with, the one copy the environments take. Off (control 0) while the mesh bit is off or the program is not native.
     MeshState mesh_state{};
-    /// Mesh draws whose primitive header changed in memory since the last refresh (S15-D16), for the [Mesh] line.
-    u64 mesh_header_refreshes{};
 
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 

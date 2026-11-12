@@ -12,8 +12,10 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
-HEADERS = {'mesh_state.h': root / 'src/video_core/mesh_state.h', 'mesh_draw.h': root / 'src/video_core/mesh_draw.h'}
-CASES = [str(root / 'src/tests/video_core/mesh_state.cpp'), str(root / 'src/tests/video_core/mesh_draw.cpp')]
+HEADERS = {'mesh_state.h': root / 'src/video_core/mesh_state.h', 'mesh_draw.h': root / 'src/video_core/mesh_draw.h',
+           'mesh_stats.h': root / 'src/video_core/mesh_stats.h'}
+CASES = [str(root / 'src/tests/video_core/mesh_state.cpp'), str(root / 'src/tests/video_core/mesh_draw.cpp'),
+         str(root / 'src/tests/video_core/mesh_stats.cpp')]
 MUTANTS = {
     'header out of the hash': ('mesh_state.h', 'std::array<std::uint32_t, 5 + HeaderWords> words{', 'std::array<std::uint32_t, 5> words{'),
     'has_header out of the hash': ('mesh_state.h', 'has_header ? 1U : 0U}', '0U}'),
@@ -25,6 +27,10 @@ MUTANTS = {
     'shared memory unchecked': ('mesh_draw.h', 'if (program.workgroup_bytes > limits.max_mesh_shared_memory_size) {',
                                 'if (false) {'),
     'AMD driver accepted': ('mesh_draw.h', 'if (limits.amd_driver) {', 'if (false) {'),
+    'report keeps the counts': ('mesh_stats.h', 'return counter.exchange(0, std::memory_order_relaxed);',
+                                'return counter.load(std::memory_order_relaxed);'),
+    'refused pipeline counted as built': ('mesh_stats.h', 'if (refusal == MeshDraw::PipelineRefusal::None) {',
+                                          'if (true) {'),
 }
 
 
