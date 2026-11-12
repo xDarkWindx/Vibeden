@@ -70,14 +70,16 @@ std::pair<bool,bool> HalfPredicateOracle(bool low, bool high, bool accumulator, 
 }
 
 
-// S15.22: a program the reconvergence-token mode refuses. Without the fallback it stays refused; with it, the two barrier
-// refusals open the no-op mode (accepted or not, with the token refusal kept) and every other refusal stays as it was.
+// S15.22, S15.33: a program the reconvergence-token mode refuses. Without the fallback it stays refused; with it, the two
+// barrier refusals and the EXIT inside an open scope open the no-op mode (accepted or not, with the token refusal kept)
+// and every other refusal stays as it was.
 void RequireTokenRefusal(std::span<const Shader::Ampere::Instruction> program) {
     const auto tokens = Shader::Ampere::LowerToMaxwell(program);
     INFO("token refusal at " << tokens.error_offset << ": " << tokens.error);
     REQUIRE_FALSE(tokens);
     const auto fallback = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
-    if (tokens.error == "native barrier cancellation exit path" || tokens.error == "native barrier cancellation mode") {
+    if (tokens.error == "native barrier cancellation exit path" || tokens.error == "native barrier cancellation mode" ||
+        tokens.error == "native unclosed reconvergence scope") {
         REQUIRE(fallback.barrier_mode == Shader::Ampere::BarrierMode::NoOp);
         REQUIRE(fallback.token_refusal == tokens.error);
         REQUIRE(fallback.token_refusal_offset == tokens.error_offset);

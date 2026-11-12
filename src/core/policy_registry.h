@@ -66,8 +66,9 @@ inline constexpr std::array<Machine::Mode, 2> kBufferTableDepthOnColorModes{{
      "mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan (VUID 06479); the exact "
      "comparison would be in the shader"},
 }};
-// docs/native-shader-gaps.md S15.22 (B2b): a native program the reconvergence-token model refuses at a barrier
-// ("native barrier cancellation exit path" or "... mode") is lowered again with BSSY, BSYNC and BREAK as no-ops, as
+// docs/native-shader-gaps.md S15.22 (B2b) and S15.33 (B5): a native program the reconvergence-token model refuses at a
+// barrier ("native barrier cancellation exit path" or "... mode") or at an EXIT inside an open scope ("native unclosed
+// reconvergence scope") is lowered again with BSSY, BSYNC and BREAK as no-ops, as
 // Eglantine origin/nx2 6be10b5c1 does. "on" is the new default (a declared mitigation); "off" is the refusal of before.
 // The shader cache in disk does not tell the modes apart: move it away when changing the mode. No alias.
 inline constexpr std::array<Machine::Mode, 2> kBarrierNoopFallbackModes{{

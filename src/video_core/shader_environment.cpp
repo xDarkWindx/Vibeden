@@ -596,8 +596,9 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
     }
     // Geometry programs accept their own instructions (OUT, LEPC, the exit stub, ISBERD).
     const bool geometry = stage == Shader::Stage::Geometry;
-    // Policy barrier_noop_fallback (native-shader-gaps.md S15.22): a program the reconvergence-token model refuses at a
-    // barrier is lowered again with BSSY/BSYNC/BREAK as no-ops, a declared mitigation.
+    // Policy barrier_noop_fallback (native-shader-gaps.md S15.22, S15.33): a program the reconvergence-token model refuses
+    // at a barrier, or at an EXIT inside an open scope, is lowered again with BSSY/BSYNC/BREAK as no-ops, a declared
+    // mitigation.
     auto lowered = Shader::Ampere::LowerToMaxwell(native, verified_traps, true, geometry,
                                                   program_base + native_header_size,
                                                   Core::Policy::Session().barrier_noop_fallback);
