@@ -16021,3 +16021,87 @@ TEST_CASE("Backends without the task and mesh stages refuse them at their entry"
         REQUIRE_NOTHROW(Shader::Backend::RefuseTaskAndMesh(stage, "GLSL"));
     }
 }
+
+namespace {
+// B4 (S15.37): one native instruction followed by the EXIT of the vertex transform, lowered outside the geometry stage.
+Shader::Ampere::LoweredProgram LowerStageBufferAccess(Native access) {
+    return Shader::Ampere::LowerToMaxwell(std::vector<Native>{access, VertexTransform.back()});
+}
+
+class StageEnvironment : public EmptyEnvironment {
+public:
+    explicit StageEnvironment(Shader::Stage stage_) { stage = stage_; }
+};
+} // namespace
+
+TEST_CASE("Native task and mesh stage buffer accesses lower to the pseudo instruction", "[native-shader]") {
+    // Words from the Ocarina's mesh programs (dump 2026-11-10-ocarina-cena3d, the seven ISBERD refusals of S15.34).
+    constexpr u64 Pseudo = 0xefc0000000000000ULL | (u64{7} << 16);
+    const struct {
+        Native native;
+        u64 expected;
+    } cases[]{
+        // ISBERD.32.ATTR.SKEW R1, [RZ]: read of the input attribute region.
+        {{{0xff017923, 0x00000000, 0x00007800, 0x000ea200}},
+         Pseudo | 1 | (u64{255} << 8) | (u64{1} << 44) | (u64{1} << 45) | (u64{1} << 46)},
+        // ISBEWR.32.ATTR.O [R2 + 0x10], R1: write of the output attribute region.
+        {{{0x02007927, 0x00001001, 0x0000b800, 0x0001e600}},
+         Pseudo | 1 | (u64{2} << 8) | (u64{0x10} << 20) | (u64{1} << 44) | (u64{1} << 45) | (u64{1} << 47) |
+             (u64{1} << 48)},
+        // ISBEWR.U8.O [R12 + 4], R13: byte write of the map region.
+        {{{0x0c007927, 0x0000040d, 0x00008000, 0x000fe800}},
+         Pseudo | 13 | (u64{12} << 8) | (u64{4} << 20) | (u64{1} << 47) | (u64{1} << 48)},
+    };
+    for (const auto& [native, expected] : cases) {
+        const auto lowered = LowerStageBufferAccess(native);
+        INFO(lowered.error << " offset=" << lowered.error_offset);
+        REQUIRE(lowered);
+        REQUIRE(lowered.instructions.front() == expected);
+        REQUIRE(Shader::Maxwell::Decode(expected) == Shader::Maxwell::Opcode::ISBE_nx2);
+    }
+    // Forms the reference refuses, each by one rule only: a write to region 1, a read outside region 3, a write without
+    // .O, a read with .O, a bit outside the known ones, a read into RZ.
+    for (const Native refused : {Native{{0x02007927, 0x00001001, 0x00009800, 0}}, Native{{0xff017923, 0, 0x00000800, 0}},
+                                 Native{{0x02007927, 0x00001001, 0x00003800, 0}},
+                                 Native{{0xff017923, 0, 0x0000f800, 0}}, Native{{0xff017923, 0, 0x00017800, 0}},
+                                 Native{{0xffff7923, 0, 0x00007800, 0}}}) {
+        const auto lowered = LowerStageBufferAccess(refused);
+        INFO(std::hex << refused.words[0] << ' ' << refused.words[2]);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.error == "native stage buffer access mode");
+    }
+    // The geometry stage keeps its own form, and has no ISBEWR.
+    const auto geometry_write = Shader::Ampere::LowerToMaxwell(
+        std::vector<Native>{Native{{0x02007927, 0x00001001, 0x0000b800, 0}}, VertexTransform.back()}, {}, false, true);
+    REQUIRE_FALSE(geometry_write);
+    REQUIRE(geometry_write.error == "native geometry ISBERD mode");
+}
+
+TEST_CASE("The stage buffer pseudo instruction translates only in task and mesh programs", "[native-shader]") {
+    const auto translate = [](Shader::Stage stage, u64 word) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        StageEnvironment env{stage};
+        Shader::Maxwell::TranslatorVisitor visitor{env, block};
+        visitor.ISBE_nx2(word);
+        std::vector<IR::Opcode> opcodes;
+        for (const IR::Inst& inst : block) opcodes.push_back(inst.GetOpcode());
+        return opcodes;
+    };
+    constexpr u64 Read = 0xefc0000000000000ULL | (u64{7} << 16) | 1 | (u64{255} << 8) | (u64{1} << 44) | (u64{1} << 45);
+    constexpr u64 Write = 0xefc0000000000000ULL | (u64{7} << 16) | 1 | (u64{2} << 8) | (u64{0x10} << 20) | (u64{1} << 47) |
+                          (u64{1} << 48);
+    const auto has = [](const std::vector<IR::Opcode>& opcodes, IR::Opcode opcode) {
+        return std::ranges::find(opcodes, opcode) != opcodes.end();
+    };
+    for (const Shader::Stage stage : {Shader::Stage::Task, Shader::Stage::Mesh}) {
+        REQUIRE(has(translate(stage, Read), IR::Opcode::IsbeRead));
+        REQUIRE(has(translate(stage, Write), IR::Opcode::IsbeWriteMapU8));
+        REQUIRE(has(translate(stage, Write | (u64{1} << 44)), IR::Opcode::IsbeWriteMapU32));
+        REQUIRE(has(translate(stage, Write | (u64{1} << 44) | (u64{1} << 45)), IR::Opcode::IsbeWriteAttribute));
+        REQUIRE_THROWS_AS(translate(stage, Write | (u64{1} << 45)), Shader::NotImplementedException);
+    }
+    for (const Shader::Stage stage : {Shader::Stage::VertexB, Shader::Stage::Geometry, Shader::Stage::Fragment}) {
+        REQUIRE_THROWS_AS(translate(stage, Read), Shader::NotImplementedException);
+    }
+}

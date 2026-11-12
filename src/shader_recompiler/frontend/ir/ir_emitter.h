@@ -80,6 +80,11 @@ public:
     [[nodiscard]] U32 GetAttributeU32(IR::Attribute attribute);
     [[nodiscard]] U32 GetAttributeU32(IR::Attribute attribute, const U32& vertex);
     void SetAttribute(IR::Attribute attribute, const F32& value, const U32& vertex);
+    // Stage buffer of Switch 2 task and mesh programs (B4): linear byte addresses in the region the access names.
+    [[nodiscard]] U32 IsbeRead(const U32& address);
+    void IsbeWriteAttribute(const U32& address, const U32& value);
+    void IsbeWriteMapU8(const U32& address, const U32& value);
+    void IsbeWriteMapU32(const U32& address, const U32& value);
 
     [[nodiscard]] F32 GetAttributeIndexed(const U32& phys_address);
     [[nodiscard]] F32 GetAttributeIndexed(const U32& phys_address, const U32& vertex);

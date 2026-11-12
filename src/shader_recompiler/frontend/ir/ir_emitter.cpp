@@ -309,6 +309,22 @@ void IREmitter::SetAttribute(IR::Attribute attribute, const F32& value, const U3
     Inst(Opcode::SetAttribute, attribute, value, vertex);
 }
 
+U32 IREmitter::IsbeRead(const U32& address) {
+    return Inst<U32>(Opcode::IsbeRead, address);
+}
+
+void IREmitter::IsbeWriteAttribute(const U32& address, const U32& value) {
+    Inst(Opcode::IsbeWriteAttribute, address, value);
+}
+
+void IREmitter::IsbeWriteMapU8(const U32& address, const U32& value) {
+    Inst(Opcode::IsbeWriteMapU8, address, value);
+}
+
+void IREmitter::IsbeWriteMapU32(const U32& address, const U32& value) {
+    Inst(Opcode::IsbeWriteMapU32, address, value);
+}
+
 F32 IREmitter::GetAttributeIndexed(const U32& phys_address) {
     return GetAttributeIndexed(phys_address, Imm32(0));
 }

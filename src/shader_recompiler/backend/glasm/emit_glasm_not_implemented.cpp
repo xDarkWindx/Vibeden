@@ -101,4 +101,22 @@ void EmitTensorMulAdd(EmitContext&, IR::Inst&, const IR::Value&, const IR::Value
     throw NotImplementedException("Compact software HMMA is unsupported by this backend");
 }
 
+// B4 (docs/native-shader-gaps.md S15.37): task and mesh stage buffer accesses; this backend refuses those stages at its
+// entry (backend/stage_support.h), so these are never reached.
+void EmitIsbeRead(EmitContext& ctx) {
+    NotImplemented();
+}
+
+void EmitIsbeWriteAttribute(EmitContext& ctx) {
+    NotImplemented();
+}
+
+void EmitIsbeWriteMapU8(EmitContext& ctx) {
+    NotImplemented();
+}
+
+void EmitIsbeWriteMapU32(EmitContext& ctx) {
+    NotImplemented();
+}
+
 } // namespace Shader::Backend::GLASM

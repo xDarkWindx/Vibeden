@@ -2019,14 +2019,35 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (!geometry) return fail(index, "unsupported native opcode");
             emit(0x50b0000000000f00ULL | predicate); // NOP
             break;
-        case 0x923: // ISBERD: a vertex's stage buffer entry, which only ALD reads.
-            // Ra passes through, as Maxwell's ISBERD does (task and mesh forms are not lowered).
-            if (!geometry || insn.Bits(75, 5) || insn.Bits(40, 24))
-                return fail(index, "native geometry ISBERD mode");
-            if (dest != 255) {
-                emit(base(0x5c98000000000000ULL) | (u64{15} << 39) | (u64{insn.Bits(24, 8)} << 20));
+        case 0x923: // ISBERD
+        case 0x927: { // ISBEWR
+            if (geometry) {
+                // A vertex's stage buffer entry, which only ALD reads. Ra passes through, as Maxwell's ISBERD does.
+                if (opcode != 0x923 || insn.Bits(75, 5) || insn.Bits(40, 24))
+                    return fail(index, "native geometry ISBERD mode");
+                if (dest != 255) {
+                    emit(base(0x5c98000000000000ULL) | (u64{15} << 39) | (u64{insn.Bits(24, 8)} << 20));
+                }
+                break;
             }
+            // B4 (docs/native-shader-gaps.md S15.37; encoding as Frizti/Fritchii fritchii-v5.8.4 4f5c531 reads it):
+            // the stage buffer of task and mesh programs. Ampere: Ra 24-31, offset 40-63, ISBERD dest 16-23, ISBEWR
+            // data 32-39; 75 = .32 (else U8), 76-77 = 3 .ATTR (0 the map region), 78 = .SKEW, 79 = .O (output buffer).
+            // Kept as a pseudo instruction (Maxwell 0xefc0, free there) that the frontend reads for the task and mesh
+            // stages only and refuses in any other: data/dest 0-7, Ra 8-15, offset 20-43, .32 44, .ATTR 45, .SKEW 46,
+            // .O 47, write 48.
+            const bool write = opcode == 0x927;
+            const u32 region = insn.Bits(76, 2);
+            const bool output = insn.Bits(79, 1) != 0;
+            if ((insn.words[2] & ~0xf800U) != 0 || (region != 0 && region != 3) || write != output ||
+                (!write && region != 3) || (!write && dest == 255))
+                return fail(index, "native stage buffer access mode");
+            emit(0xefc0000000000000ULL | predicate | (write ? u64{insn.Bits(32, 8)} : u64{dest}) |
+                 (u64{insn.Bits(24, 8)} << 8) | (u64{insn.Bits(40, 24)} << 20) |
+                 (u64{insn.Bits(75, 1)} << 44) | (u64{region == 3} << 45) |
+                 (u64{insn.Bits(78, 1)} << 46) | (u64{output} << 47) | (u64{write} << 48));
             break;
+        }
         case 0x95b: // Fragment discard; execution predicate is preserved.
             if (insn.words[1] || insn.words[2] != 0x03800000)
                 return fail(index, "native fragment discard mode");
