@@ -11,13 +11,13 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
 | D2 | diagnóstico que decide P-3 | `aprovado`; Walk-B5 fechado no parecer 28; linhas corrigidas a conferir no Windows | usuário | 26, 27, 28 |
 | Janela | janela do FrameStats como opção de Debug, padrão 4 s | `aprovado`; Walk-B6 fechado no parecer 29; UI/erro no arquivo a conferir no Windows | usuário | 26, 27, 29 |
-| P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
+| P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; Windows feito (S13.46): a forma A traduz, **a sombra não aparece**; os suspeitos são B2b, B3 e B4 (`native-shader-gaps.md` S15), na rodada da noite de 2026-11-12 | usuário | `native-shader-gaps.md` S13.43, S13.46, S13.49 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
-| P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
+| P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6) e, desde 2026-11-12, as escritas de macro em bloco (`perf-ledger.md` 8.5); um desenho só para os dois, depois da rodada do D4 e de C-R | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
 | D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `aprovado`; Walk-B7/B8 fechados no delta; faltam linha e medida no Windows | usuário | 30, 31, 33 a 36 |
-| P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
+| P-5 | custo por draw e esperas das threads do jogo | `aberto`; ponteiros e os candidatos E1 a E7 de `perf-ledger.md` 8.4 (estruturas e chamadas por draw); espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
 
@@ -306,6 +306,34 @@ saída da cabana", itens 5 e 6).** Os dois itens de "Falta conferir" e a regra d
   por draw. Depois o desenho: laço de instância acumulado na frente, par vazio resolvido na frente ou pares em bloco
   (`split_batch` da referência). Continua contrato: comandos exatos (`AGENTS.md` 4).
 
+**Escritas de macro em bloco (planejador, 2026-11-12, pedido do usuário; contexto em `perf-ledger.md` 8.5).** Segundo
+corte do volume do anel, para o mesmo desenho dos pares (aproveitar a obra, `AGENTS.md` 4: os dois mexem em
+`Maxwell3D::FrontWrite`, `GpuSplit::MacroWrite` e `GpuSplit::Execute`).
+- **Como é hoje (verificado em `4899646`):** a escrita **comum** a um registrador fora da `execution_mask` (a máscara vem de
+  `Maxwell3D::IsMethodExecutable`) vai para o `method_sink` da engine na trás e é aplicada em lote por `ConsumeSinkImpl`
+  (sombra e `ProcessDirtyRegisters`, em ordem) antes do próximo método executável. A escrita **de macro**, executável ou
+  não, vai como entrada `Direct` (`GpuSplit::MacroWrite`); a trás chama `ConsumeSinkTimed` e depois `CallMethod` virtual
+  (`ProcessShadowRam`, `ProcessDirtyRegisters` e o `switch` de `ProcessMethodCall`) para cada uma. A frente já descarta a
+  escrita de macro sem efeito que repete o valor (`FrontWrite`); o resto chega uma a uma.
+- **Proposta:** a frente junta as escritas de macro seguidas a registradores fora da `execution_mask` numa entrada só
+  (método e argumento por escrita, como o `Multi` faz para um método); a trás aplica a sombra e o
+  `ProcessDirtyRegisters` de cada uma, em ordem, sem a chamada virtual nem o `switch`. Gatilhos e métodos executáveis
+  continuam uma entrada cada, na mesma posição.
+- **O que o desenho tem de provar:** (a) que `ProcessMethodCall` não faz nada para método fora da `execution_mask` (é a
+  mesma premissa do `method_sink`, que o caminho comum já usa; conferir o `default` do `switch`); (b) a ordem com o draw
+  diferido: `ProcessDirtyRegisters` emite o `DrawDeferred` antes da escrita de método fora do laço de instância, e o bloco
+  tem de fazer o mesmo, escrita a escrita; (c) a sombra: o bloco leva o argumento cru, como hoje, porque o modo
+  `Replay` lê a sombra da trás; (d) as falhas nativas: a escrita `Direct` hoje não limpa as flags (`ClearNativeFailures`),
+  e o bloco não pode passar a limpar; (e) que nada na trás lê registrador entre duas escritas do mesmo bloco.
+- **Referência:** o Fritchii conta `split_batch.macro_sunk` (`video_core/gpu_split.cpp`, `ReportBatched`, tag
+  `fritchii-v5.8.4`); ler o diff (`git log -S split_batch`) antes do desenho (`AGENTS.md` 4 e 11).
+- **Tamanho (hipótese):** parte dos 10,6 ms do `other busy`; ~1,5 a 3 ms por quadro depois do corte dos pares (que já
+  leva parte dessas escritas), mais `Reserve`/`Commit` na frente. A medida que decide é a contagem de escritas de macro
+  fora da `execution_mask` por quadro, que o D3 não separa: um contador de uma linha sob `BackStats::Enabled()` no
+  mesmo build do desenho.
+- **Classe:** contrato (ordem e exatidão de comandos, `AGENTS.md` 4); teste que compare o estado final dos registradores e
+  das flags de dirty com e sem o bloco numa sequência gravada; A/B no FE e no Ocarina.
+
 ## 6. P-5: custo por draw e esperas das threads do jogo (ponteiros)
 
 Só depois de P-1 a P-4, com perfil de CPU novo. Medido hoje, andando: 7,5 ms por quadro em draws (1.444 draws, ~5,2 µs
@@ -313,7 +341,16 @@ cada, sem `resolve` nem pipeline) e 8,6 ms por quadro de threads do jogo esperan
 `perf-ledger.md` 6 e 6.1: zortos `c7e807d` (pular a sincronização de aliases quando nenhum mudou) e `079941f` (pipeline
 procurado uma vez por draw); item 8 (`a34e72fe` e seguintes: escritas do jogo em páginas nunca escritas pela GPU sem os
 mutexes); item 3 (`c338269b`: `FlushCommands` não submete vazio). A frente espera a trás 26 ms por quadro andando e a
-trás fica ociosa ~6,5 ms: a serialização entre as duas não tem medida própria, e pede uma antes de qualquer desenho.
+trás fica ociosa ~6,5 ms. ~~A serialização entre as duas não tem medida própria.~~ **Medida desde 2026-11-12** na vista
+parada (`perf-ledger.md` 2, "Parado na saída da cabana", item 2 e R6): as duas threads só se sobrepõem 6,3 ms por quadro.
+
+**Candidatos de estrutura e de chamadas por draw (planejador, 2026-11-12; `perf-ledger.md` 8.4, perfil `084755`):** E1
+`DeviceContiguousSize` (mutex, varredura linear e passeio por página a cada binding de storage nativo; contrato 7.9); E2
+`FlushCaching` por draw (coerência; primeiro um contador); E3 `IsRegionGpuModified` (árvore, filtro por bitmap); E4 chave do
+pipeline recalculada em todo draw sem dirty; E5 `FindBuffer` (configuração lida a cada chamada; storage e texture buffers
+resolvidos em todo draw); E6 teste de VPRS por pipeline; E7 LRU e aliases (já o zortos `c7e807d` acima). Juntos, ~4% a 8%
+da trás como teto (hipótese). E5 (a configuração) e E6 são mecânicos e podem ir num lote; E1, E3 e E4 são localizados, cada
+um com teste; E2 é contrato.
 
 ## 7. Fora dos itens
 

@@ -2,6 +2,7 @@
 
 **Estado (2026-11-09): `parado`.** Nada daqui foi implementado e nenhum portão de 10.4 rodou. É a leitura do passo 7 de
 `architecture-plan.md` 5.0 (pacote de draw na mesma thread), que começa depois dos jogos que param hoje.
+No Ocarina a opção B espera C-1 e C-3 (nota de 2026-11-12 em 10.8: a cadeia frente/trás já é quase serial).
 
 **De onde vem este doc.** Junta dois textos sobre as mesmas três opções, antes separados:
 - os **requisitos de contrato** de cada opção (escrito em 2026-11-05 sobre `60a12ae`, a partir de uma recomendação do revisor):
@@ -615,3 +616,16 @@ de B e C **não se multiplicam**: C tira trabalho justamente do rasterizador que
 | B + C multiplicados | Não se multiplicam; recalcular estágios depois de C |
 | B: leituras além das macros (QMD `ReadBlock`, canal, CPU) | Listadas; harness com leitura depois de escrita entre engines |
 | GPU "67% × 1,5" | Só cenário; portão G4 |
+
+### 10.8 Nota de 2026-11-12: a opção B no Ocarina com a cadeia quase serial (planejador)
+
+Os números de 10.1 a 10.5 são do FE no eden-fefw. No Ocarina, vista parada na saída da cabana (`perf-ledger.md` 2, partida
+`084755`; medido, uma partida), o quadro de 35,4 ms é frente própria 8,8 + trás ocupada 27,3 + espera de fence 5,6 −
+sobreposição 6,3: as duas threads do split já trabalham juntas só 6,3 ms por quadro, serializadas por ~1.000 drenos por
+quadro (900 de `macro memory`, 108 de `semaphore acquire`) e pela espera de fence do acquire nativo. **Consequência
+(dedução):** uma terceira thread separando engine e rasterizador (B) teria de esvaziar mais um estágio a cada um desses
+drenos; no Ocarina, hoje, ela acrescenta bolhas antes de dividir trabalho. O que rende antes dela é tirar trabalho e tirar
+pontos de serialização (`perf-ledger.md` 8.5: pares de draw vazios, escritas de macro em bloco, C-1 e C-3). **Quando
+reavaliar B:** depois de C-1 e C-3, se a sobreposição medida entre frente e trás subir para perto do trabalho da frente e a
+trás continuar acima de ~80% do quadro. O que derrubaria: um jogo de referência com poucos drenos por quadro e a trás no
+limite (o FE não suspende canal, 0/s, mas não foi medido por esta conta).

@@ -18,6 +18,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4; Ocarina: `181030` (andando) e `084755` (parado na saída da cabana, seção 2) |
 | P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
 | R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
+| Lev-8 | API Vulkan (1.1/1.2 contra 1.3), estruturas de dados e número de chamadas no caminho quente | `encerrado`; nada a ganhar na API; candidatos E1 a E7 em P-5, escritas de macro em bloco em P-4, a opção B no Ocarina em `future-optimizations-plan.md` 10.8; corrige a leitura do laço do anel (8.3) | seção 8 |
 
 ## Meta de jogabilidade (usuário, 2026-11-11)
 
@@ -382,9 +383,10 @@ sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no
    `vertex_buffer.count`, `0x5f7` e `0x5f8` `index_buffer.first` e `.count`, `0x8e4` e `0x8e5` dados de constant
    buffer, `0x6c3` `report_semaphore.query`, `0x54c` `clear_report_value`, `0x904` `bind_groups`. Somam 91% das
    repetições (1,33 de 1,46 milhão por segundo na `084755`). Sobra no máximo ~4% das escritas de macro para descartar.
-   **"Não mandar a escrita que repete o valor" não paga.** O `other busy` é volume: 60 a 80 ns por entrada do anel (o laço
-   `BackLoopImpl` e o `Execute` próprios são 21,6% da thread de trás no perfil) vezes 128 mil escritas de macro por
-   quadro.
+   **"Não mandar a escrita que repete o valor" não paga.** O `other busy` é volume: 60 a 80 ns por entrada do anel vezes
+   128 mil escritas de macro por quadro. ~~O laço `BackLoopImpl` e o `Execute` próprios são 21,6% da thread de trás no
+   perfil.~~ **Retirado em 8.3:** quase todo o tempo próprio de `BackLoopImpl` é o spin da trás ociosa (`slept 0%` no log);
+   o volume continua, a prova pelo perfil não.
 6. **O que há nesse volume: sete pares `draw.begin`/`draw.end` para cada draw que chega ao rasterizador (medido).** No
    patamar são 392 mil `draw.end` por segundo contra 56 mil draws: **336 mil pares por segundo, 11,9 mil por quadro, não
    viram draw**. Não é laço de instância: 99,1% dos `draw.begin` repetem o valor do anterior (supondo um begin por end; o
@@ -397,7 +399,7 @@ sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no
    `skipped_draws`, é de `EDEN_TEXTURE_TABLE_STATS` e só conta condição falsa). A referência manda "pares em blocos"
    (`split_batch`, `ocarina-walk-design.md` 5): é o desenho que sobra para o P-4.
 7. **Parado, o que P-2 e P-3 atacam não aparece (medido no perfil, percentual da thread de trás, 85% de um núcleo):**
-   laço do anel 21,6; draws 37,0 (dentro de `ConfigureImpl` 26,3: buffers 14,4, texturas e handles 7,0; `FlushCaching`
+   laço do anel 21,6 (quase todo spin da trás ociosa, 8.3); draws 37,0 (dentro de `ConfigureImpl` 26,3: buffers 14,4, texturas e handles 7,0; `FlushCaching`
    4,0; achar o pipeline 2,6); outros métodos do 3D 14,2 (report de oclusão 3,2; `ProcessDirtyRegisters` 2,8;
    renderização condicional 2,0; clear 1,6); compute 16,3 (inline upload 8,3; dispatch nativo 7,8). **Zero criação de
    imagem, zero envio, zero pipeline novo** (andando eram 18,6% e 4,1%). Este é o piso da vista: com P-2 e o S13d
@@ -941,3 +943,108 @@ o runtime grava registros tipados e uma thread os reproduz em Vulkan. Não exist
 Fora do alcance de um emulador de comandos: a tradução do código do jogo, a thread que só grava registros NVN, o patch de 60 e
 120 FPS como recurso do runtime (para nós seria um cheat do jogo, depois de a praça chegar a 30).
 
+
+## 8. API Vulkan, estruturas de dados e número de chamadas (planejador, 2026-11-12; pedido do usuário; sobre `4899646`)
+
+Três perguntas do usuário, em sequência: (a) há chamadas Vulkan 1.1 ou 1.2 no caminho quente que valha trocar por versões
+ou novidades do 1.3? (b) há ineficiência de algoritmo ou de estrutura de dados, ou lugar para um "hack" (assembly,
+constante mágica)? (c) dá para melhorar a arquitetura geral cortando chamadas? Fontes: leitura do código em `4899646` e a
+partida `084755` com o perfil de CPU dela (`docs/logs/2026-11-12-saida-cabana-23e3908/`; uma partida, uma captura, com as
+estatísticas ligadas; a captura caiu provavelmente no trecho lento de 86,5 a 101,2 s, seção 2). Nada rodou no Windows.
+Percentuais "da trás" são da thread `GPUBack` no perfil.
+
+### 8.1 API Vulkan: trocar 1.1/1.2 por 1.3 não rende (verificado no código)
+
+- **Já em uso:** timeline semaphore (1.2) nas fences e no submit (`vk_master_semaphore.cpp`, `MasterSemaphore::Wait` e
+  `SubmitQueueTimeline`); estado dinâmico estendido 1 e 2, núcleo do 1.3, ligados por padrão (`dyna_state = EDS2` em
+  `common/settings.h`; `RasterizerVulkan::UpdateDynamicStates`); `vkCmdBindVertexBuffers2`
+  (`BufferCacheRuntime::BindVertexBuffers`); sincronização 2 pelo wrapper (`vulkan_wrapper.h`,
+  `CommandBuffer::PipelineBarrier`, tradução 1:1 das máscaras); descritores além do 1.3 (`VK_EXT_descriptor_buffer`, push
+  descriptors e update templates em `GraphicsPipeline::ConfigureImpl`).
+- **Não usados, e por que não rendem agora:** *dynamic rendering* no lugar de render pass e framebuffer: a CPU por draw não
+  muda (`Scheduler::RequestRenderpass` já sai cedo comparando três campos); ganharia só na primeira vez de cada combinação
+  de alvos; muda a chave dos pipelines e invalida o cache em disco (contrato). *Máscaras finas do sync2* (as barreiras de
+  `BufferCacheRuntime::PreCopyBarrier`/`PostCopyBarrier` são "tudo → transfer → tudo"): aliviam a GPU, que não é o limite
+  (~70% de uso, usuário), e existem também no sync1. *`pipeline_creation_cache_control`* (`FAIL_ON_PIPELINE_COMPILE_REQUIRED`):
+  mexe nas travadas (P7), não na média; com shaders síncronos (padrão, `use_asynchronous_shaders = false`) o ganho é pequeno.
+- **Candidato fora do 1.3, sem código:** o EDS3 está **desligado por padrão** (`dyna_state = EDS2`). Na NVIDIA ele torna
+  dinâmicos blend, color write, logic op e outros, o que reduz as variantes de pipeline: menos compilação ao andar, efeito
+  nas travadas, não na média. Medida que decide, numa rodada que já for acontecer: Ocarina andando na cabana, EDS3 contra
+  EDS2 (opção do emulador), pipelines criados e quadros acima de 40 ms por minuto. Risco conhecido: os desvios para AMD em
+  `UpdateDynamicStates`. `VK_EXT_graphics_pipeline_library` é a ferramenta de verdade contra o engasgo de shader: item
+  grande, fora desta seção.
+- Coerente com o alvo do caminho de mesh pedido pelo usuário (1.3 mais `VK_EXT_mesh_shader`, `native-shader-gaps.md` S15.37).
+
+### 8.2 Assembly e constante mágica: não pagam aqui
+
+O MSVC x64 não aceita assembly inline, e os intrínsecos que importam já são usados (`__rdtsc`, `Pause`). O custo da cadeia
+é acesso à memória (árvores, tabelas de página, mutex) e volume (8.5), não aritmética. As constantes que existem são ajuste
+de comportamento, não truque: o spin de 8.192 `Pause` em `GpuSplit::BackLoopImpl`, a devolução do anel a cada 4.096
+palavras, os 32 trechos de `MemoryManager::contiguous_runs`, `DRAWS_TO_DISPATCH`. No `CPUCore_0`, `GetCNTPCT` com
+`GetClockTicks` (~11%) e as leituras pelo caminho lento (`Read32` → `HandleRasterizerDownload`, `IsCommittedPage`, ~8%) têm
+cara de espera ativa do jogo (hipótese, item 1 da seção 2): acelerá-las só faz o jogo girar mais vezes, e a frente nunca
+espera o jogo.
+
+### 8.3 Correção: o "laço do anel" do perfil é quase todo espera da trás (verificado no log e no código)
+
+Os itens 5 e 7 de "Parado na saída da cabana" (seção 2) contaram o tempo próprio de `BackLoopImpl` e `Execute` (21,6% da
+trás; `BackLoopImpl` sozinho tem 17,5%) como custo do volume do anel. **Não é.** (a) No log da partida, a linha
+`Split handoffs` diz `back idle 76576 times/s (2.9 us each), slept 0% of them` aos 83,8 s, e o mesmo "0%" aos 87,8, 91,8 e
+95,8 s: a trás **nunca dorme**; toda a ociosidade dela (20,6% a 22,5% do tempo) é o spin de até 8.192 `Pause`, que mora
+no corpo de `BackLoopImpl` (episódios de ~3 µs, bem abaixo do fim do spin). (b) Com as estatísticas ligadas, o mesmo corpo
+lê `__rdtsc` a cada entrada (R1). O trabalho próprio do laço é o `Execute` (4,4%) e pouco mais. **Continua valendo:** o
+`other busy` é volume (60 a 80 ns por entrada, conta das estatísticas, não do perfil) e os pares vazios (item 6). **Muda:**
+o que um "anel mais barato por entrada" pode render é bem menor que os 21,6% sugeriam; "menos entradas" (8.5) continua.
+Observação, sem medida: nos ~21% ociosos a trás ocupa um núcleo lógico inteiro girando, ao lado das seis threads do jogo e
+da frente (16 lógicos, 8 físicos).
+
+### 8.4 Estruturas no caminho quente da trás (perfil `084755`; código verificado em `4899646`)
+
+| # | Ponto | Perfil (% da trás) | O que é | Ideia | Classe; destino |
+| --- | --- | --- | --- | --- | --- |
+| E1 | `MemoryManager::DeviceContiguousSize` | 2,5 próprio, mais `GpuToCpuAddress`; inclusive via `NativeStorageBinding` 2,2 e `ComputeStorageBufferBinding` 2,3 | trava um `std::mutex` a cada binding de storage nativo, varre 32 trechos em linha e, na falta, anda a tabela página por página até 2× o pedido (`WalkContiguousRun`); qualquer mudança de mapeamento invalida todos os trechos; o único chamador é `BufferCache::NativeStorageBinding` | saltar pelo `big_page_continuous`, que o `MemoryManager` já mantém; cache do último acerto; o mutex só se outra thread chamar (conferir a thread dona) | localizada no contrato 7.9 (`gpu-contract-inventory.md`; no FE já tinha 2,3%, 7.9.34); P-5 |
+| E2 | `MemoryManager::FlushCaching` por draw | 4,0 no draw, 2,0 na renderização condicional | o acumulador vira `RasterizerVulkan::InnerInvalidation` nos quatro caches, com dois locks, a cada draw que acha algo pendente | primeiro um contador: sequências e bytes por flush; depois decidir se agrupar compensa | contrato (coerência); P-5 |
+| E3 | `BufferCache::IsRegionGpuModified` | 2,5 próprio (inline upload, invalidação) | `RangeSet::Intersects`, busca em árvore a cada consulta | bitmap por página como filtro negativo; a árvore só com o bit ligado | localizada; P-5 |
+| E4 | chave do pipeline | `CurrentGraphicsPipeline` 2,6 inclusive (`RefreshStages` 1,0) | `FixedPipelineState::Refresh` relê o estado fixo e `Next` compara a chave **em todo draw**, sem dirty (`PipelineCache::CurrentGraphicsPipeline`); os shaders já são protegidos por `Dirty::Shaders` | recalcular só quando um registrador da chave muda | localizada, com risco de imagem (flag de dirty faltando dá pipeline errado): teste que compare as duas chaves; P-5 |
+| E5 | `BufferCache::FindBuffer` | parte de `UpdateGraphicsBuffers` (1,4 a 1,6) | lê `Settings::IsGPUFenceBehaviorAccurate()` a cada chamada; storage e texture buffers são resolvidos em todo draw (uniform e vertex pulam quando nada mudou) | a configuração lida uma vez por draw (mecânica); dirty para storage com cuidado (o binding nativo muda por outros caminhos) | mecânica e localizada; P-5 |
+| E6 | `GraphicsPipeline::ConfigureImpl` | pequeno | `any_of` nos estágios procurando a saída VPRS a cada draw; o resultado é fixo por pipeline | calcular na criação do pipeline | mecânica; P-5 |
+| E7 | `TextureCache::VisitImageView` | ~0,5 | `LeastRecentlyUsedCache::Touch` e `SynchronizeAliases` em todo acesso | já listado em P-5 (zortos `c7e807d`); mover na LRU uma vez por quadro | localizada; P-5 |
+
+Juntos: **~4% a 8% da trás, 1 a 2 ms por quadro, como teto (hipótese).** Ajudam a chegar aos 30 FPS da vista, mas não
+substituem C-1 (5,6 ms) nem C-2 (3,5 a 4,4 ms).
+
+### 8.5 A cadeia é quase serial: o que isso diz sobre cortar chamadas (medido na seção 2; consequências deduzidas)
+
+Pela conta da seção 2, o quadro de 35,4 ms é frente própria 8,8 + trás ocupada 27,3 + espera de fence 5,6 − sobreposição
+6,3: as duas threads trabalham juntas só 6,3 ms por quadro, e ~1.000 drenos por quadro (900 de `macro memory`, 108 de
+`semaphore acquire`) mais a espera de fence serializam o resto. Consequências:
+- **Mover trabalho de uma thread para a outra não rende** enquanto for assim: cada microssegundo, em qualquer uma das duas,
+  entra no quadro.
+- **A opção B (terceira thread) piora no Ocarina hoje:** cada dreno teria de esvaziar mais um estágio
+  (`future-optimizations-plan.md` 10.8).
+- **Rende:** menos trabalho (menos entradas no anel, menos `draw.end` vazios, menos custo fixo por draw) e menos pontos de
+  serialização (C-1, C-3).
+
+Volume por quadro na vista (medido, seção 2): ~160 mil entradas no anel (4,5 milhões por segundo); ~128 mil escritas de
+macro aplicadas na trás (~64 por draw); ~13,9 mil `draw.end`, dos quais 1.980 viram draw; 5,65 µs fixos por draw.
+
+| Corte | O que some | Tamanho (hipótese) | Destino |
+| --- | --- | --- | --- |
+| Pares `draw.begin`/`draw.end` vazios resolvidos na frente | ~12 mil pares por quadro, cada um com pelo menos três entradas, uma macro na frente e um `ProcessDraw` que retorna cedo | 3,5 a 4,4 ms na trás e parte da frente | C-2, com o D4 |
+| Escritas de macro em bloco (novo) | hoje cada escrita de macro é uma entrada `Direct` que a trás passa por `CallMethod` virtual, sombra, dirty e o `switch` de `ProcessMethodCall`, mesmo para registrador sem efeito; a escrita comum a registrador sem efeito já vai em lote pelo `method_sink` | parte dos 10,6 ms do `other busy`: talvez 1,5 a 3 ms depois do corte de cima, mais `Reserve`/`Commit` na frente | P-4, no mesmo desenho dos pares (`ocarina-walk-design.md` 5) |
+| Chave do pipeline só com dirty; VPRS por pipeline | E4 e E6 | ~0,4 ms | P-5 |
+| Menos drenos e esperas | espera de fence e acquires já satisfeitos que drenam (51%) | até 5,6 ms, mais parte dos 2,5 ms de paralelismo perdido | C-1, C-3 |
+
+**Não fazer agora:** segurar os locks dos caches por vários draws (corta 2 a 4 lock/unlock por draw, que sem disputa custam
+pouco, e alonga a espera das threads do jogo em `OnCPUWrite`, 8,6 ms por quadro andando, `ocarina-walk-design.md` 6);
+juntar a gravação dos comandos Vulkan (o worker está em ~21% de um núcleo, fora do caminho crítico); B, C0 e C.
+
+**Teto (conta, não previsão):** com os pares, as escritas em bloco e as esperas perto do estimado, a vista sai de 35 para
+25 a 28 ms (36 a 40 FPS), perto do teto de 36,6 FPS da terceira leitura. Os cortes baixam o custo por unidade de trabalho e
+valem nos dois desfechos de C-R; **a ordem não muda**: C-R e as rodadas sem código primeiro (`ocarina-walk-design.md` 30).
+
+### 8.6 O que derrubaria estas leituras
+
+O D4 mostrar que os pares são instâncias acumuladas e não retornos cedo (muda a forma do corte, não o tamanho); C-00 com a
+vista sem estatísticas bem acima de 28 FPS (muda os números absolutos); um perfil novo, sem a captura no trecho lento, com
+outra repartição; uma linha `Split handoffs` com `slept` acima de zero na ociosidade (muda 8.3).
