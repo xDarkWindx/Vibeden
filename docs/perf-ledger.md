@@ -60,8 +60,8 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | # | Item | Ganho esperado | Classe | Estado (no doc do item) | Depende de | Onde |
 | --- | --- | --- | --- | --- | --- | --- |
 | **A. Medidas que decidem (sem código, na rodada do usuário)** | | | | | | |
-| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | `aberto` (pedida ao usuário) | — | `ocarina-walk-design.md` 30 |
-| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | `aberto` (o usuário vai fazer) | — | seção 9.1; `handoff-planner.md` 3, item (8) |
+| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | **feito** (2026-11-12): mesmo trabalho por quadro na referência (~1.750 contra 1.624 draws), a 42 a 45 FPS; a diferença é custo, então C-1 a C-4 são o caminho | — | seção 2, "Noite de 2026-11-12" |
+| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | **feito** (2026-11-12, `171936`): a repartição da trás é a mesma com e sem estatísticas (diferenças de até ~1 ponto) | — | seção 2, "Noite de 2026-11-12" |
 | A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | `aberto` (pedida ao usuário) | — | seção 2, "Parado na saída da cabana" |
 | A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | `aprovado` (falta Windows) | — | `ocarina-walk-design.md` 30 a 36 |
 | **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
@@ -639,9 +639,63 @@ partida e uma captura); `ready after releasing fences` diferente de zero em outr
 com essa linha em `docs/logs/`); o contador D4 mostrando que os pares sem draw não são `count` zero; C-0 sem mudança
 (tira a hipótese do item 8, não as outras).
 
+#### Noite de 2026-11-12: a referência na mesma cabana (C-R) e o perfil sem estatísticas (planejador, 2026-11-12; build `23e3908`)
+
+Partidas em `docs/logs/2026-11-12-noite-23e3908/`. **Build:** todas são de `23e3908`, o executável compilado de manhã.
+O `dev` não compilava no MSVC desde `88a65d5` (B4, passo 2; `C4062` nos `switch` sobre o estágio, corrigido em
+`0edacc7`), então o build da tarde falhou e o executável antigo continuou instalado. Por isso **nada de B2b, B3, B5, D4 e
+D5 rodou**. Os perfis `nophi`, `nobarrier` e `noshader` deram `unknown policy` no log (erro, não silêncio) e rodaram o
+padrão: as cinco partidas do Ocarina têm a mesma configuração, e só uma é guardada.
+
+- **Ocarina `171710`, `base`, parado na saída da cabana** (janela de 49 a 69 s, medido, uma partida): **31,5 FPS,
+  quadro de 31,8 ms**, 1.624 draws por quadro. A trás fica ocupada 24,3 ms por quadro (76%), a frente espera a trás
+  18,8 ms por quadro, e o `other busy` é 29%. Cauda de 45 a 75,5 s: 70 quadros por minuto acima de 40 ms, 4 acima de
+  50 ms, nenhum acima de 100 ms; `1% low` de 21,3 FPS (9 quadros). Não é saldo contra `084755` (28,3 FPS, ~1.980 draws
+  por quadro): a câmera não estava no mesmo lugar.
+- **A referência, Fritchii v5.8.4 (`oot-gather-fix-4f5c53149b`), na cabana, mesma máquina** (anexos da pasta; medido,
+  uma partida por braço; o lugar da câmera é o do usuário, não o mesmo quadro). Com `EDEN_NX2_GPU_PROFILE=1`: 41,4 e 42,4
+  FPS nas duas janelas de 10 s depois do aquecimento (`ReportWorstFrame`: 414 e 424 quadros, 2 e 0 acima de 33 ms) e
+  ~74 mil draws/s na trás, **~1.750 draws por quadro**. Sem o perfil, com `EDEN_NX2_NO_MESH=1`: 44,6 a 44,9 FPS. Nas
+  duas partidas, o log mostra o patch embutido "Dynamic FPS by Dark (built-in)" aplicado: é o add-on que o usuário tinha
+  desligado nas comparações anteriores. Ele muda o passo da lógica do jogo, não os draws (hipótese).
+- **C-R respondido (A1): a diferença é custo, não trabalho.** A referência faz o mesmo trabalho por quadro, ou um pouco
+  mais (~1.750 contra 1.624 draws), a 42 a 45 FPS. A trás dela gasta ~905 a 928 ms de CPU por segundo, 154 ms deles em
+  espera do split, para ~74 mil draws/s. São ~10,4 µs por draw sem a espera, contra os nossos 15,0 µs (`busy` ÷ draws/s).
+  A comparação é hipótese: os dois contam a trás com instrumentos diferentes. **Consequência:** C-1 a C-4 (M.2, grupo C)
+  são o caminho para os 40 FPS. Na cabana, 40 FPS pedem ~6,8 ms a menos por quadro (de 31,8 para 25 ms).
+- **M0 do B4 sem resposta.** O log do Fritchii não tem linha que confirme a `EDEN_NX2_NO_MESH`, e não vieram capturas.
+  Os ~3 FPS a mais da segunda partida misturam o custo do perfil com o do mesh.
+- **Perfil de CPU sem estatísticas (A2), partida `171936`, perfil `play`, parado na saída da cabana** (13,9 s, 91.691
+  amostras, PDB casado; medido, uma captura). A repartição da trás é **a mesma** do perfil `084755`, que tinha as
+  estatísticas ligadas: cada função difere em até ~1 ponto. Em `171936`, contra `084755`:
+  - laço da trás: 15,6% de tempo próprio, contra 17,2%;
+  - `Execute`: 5,4% de tempo próprio, contra 4,4%;
+  - draw: 36,6% inclusivo, contra 37,2%;
+  - `ConfigureImpl` com storage: 17,8%, contra 17,2%;
+  - `ConfigureImpl` de vértice e fragmento: 8,0%, contra 9,1%;
+  - `KeplerCompute::CallMethod`: 16,9%, contra 16,3%; dentro dele, `DispatchNativeCompute` dá 7,2% e
+    `AccelerateInlineToMemory` 7,9%;
+  - `ProcessMethodCall`: 8,7%; dentro dele, `CounterReport` dá 3,2%;
+  - `ProcessDirtyRegisters`: 2,7%.
+  As estatísticas não deformam onde a trás gasta, então a seção 9.1 e o ranking de M.2.1 continuam valendo.
+  `AccelerateInlineToMemory` (8% da trás) é quem chama o `IsRegionGpuModified` do CQ4. Falta medir quanto dele é o
+  próprio envio.
+- **O que derrubaria:** uma partida da referência no mesmo quadro com outra contagem de draws; os ~10 µs por draw da
+  referência sendo artefato da instrumentação dela (só um perfil de CPU dela diria; `diagsession_json.py --process`).
+
 ### Bananza e Pokopia
 
 Nenhuma medida por este método. Antes de qualquer item que custe no caminho deles, uma partida de âncora.
+
+**Primeiras partidas por este método (`23e3908`, 2026-11-12, `docs/logs/2026-11-12-noite-23e3908/`; medido, uma partida
+cada; não são âncora, porque o build é velho):**
+- **Bananza `172143`**, `base`, `Conservative`, parado na caverna onde o save carrega (janela de 62 a 82 s): **32,3 FPS**,
+  7.488 draws por quadro, a trás em 86,5% e 3,57 µs por draw, e a frente esperando a trás 19,8 ms por quadro: o limite é
+  a trás. Cauda de 62 a 90,5 s: 9 quadros por minuto acima de 40 ms, 2,1 acima de 100 ms; `1% low` de 18,0 (9 quadros).
+  Na captura (`anexo-bananza-caverna-23e3908.jpg`), o chão em volta da plataforma sai preto: provavelmente o defeito
+  conhecido (hipótese).
+- **Pokopia `172427`**, `base`: abre e roda **a 60 FPS travado** (janela de 76 a 96 s: 59,8 FPS, 2.666 draws por quadro,
+  a trás em 48%, a frente esperando o jogo 8,6 ms por quadro). Folga de sobra.
 
 ### Partidas de comparação pedidas ao usuário (2026-11-10)
 

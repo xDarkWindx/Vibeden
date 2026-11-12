@@ -1,0 +1,40 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    23e3908f92fca7cd37d759caed56ef37222ca073
+# Branch:    dev
+# Subject:   tools: add the bind profile for the depth-on-colour experiment
+# Built:     2026-11-12 08:33:37
+# Deployed:  2026-11-12 08:33:41 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [   7.918029] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process)
+# [   7.918044] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   7.918053] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-12-17-24_Pokémon Pokopia_0400A3A01EE4C000_s1.csv -> 20261112-172427_Main_base_23e3908.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-172427_Main_base_23e3908.txt
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: none of the ones counted
+#    FPS by window (4 s; time in the log): 13s:2 17s:60 21s:27 25s:60 29s:53 33s:25 37s:57 41s:60 45s:60 49s:60 53s:56 57s:58 61s:58 65s:54 69s:45 73s:51 77s:59 81s:60 85s:60 89s:60 93s:60 97s:60 101s:60 104s:60
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-172427_Main_base_23e3908.txt
+#    window 76..96 s of the log, 5 reports
+#    CSV t=0 (first present) at 8.996 s of the log; 23 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 1195: 59.79 FPS, mean 16.7 ms, median 16.7 ms, p95 17.8 ms
+#    draws per frame 2666 (compare runs only when this matches)
+#    back thread: busy 48.0%, 159399 draws/s, 3.01 us per draw (per report: 3.05 2.99 3.01 3.04 2.99; sd 0.9%)
+#    back thread per frame: busy 8.0 ms, not busy 8.7 ms
+#    other busy (methods outside draws, not attributed): 8.1%
+#    front waiting on the back (split drains): 39.7% of a second, 6.6 ms per frame
+#    front waiting for guest submissions: 51.7% of a second, 8.6 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 0.6% of a second, 0.1 ms per frame
+#    other threads in Wait(tick): 9.2% of a second, 1.5 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.0 ms per frame
+#    query prepare span: 0.6%
+#    lock wait span: 0.5%
+#    Vulkan worker busy: 19.2%
+#

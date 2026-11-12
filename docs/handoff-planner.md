@@ -1,40 +1,30 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12 (levantamento de API, estruturas e chamadas em `perf-ledger.md` 8; estados conferidos contra os commits do dia; caixa do codador vazia, a do revisor com um pedido; desenhos de shader em curso a pedido do usuário) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12, noite (rodada de `23e3908` analisada; decisão do usuário: nenhuma rodada até sombras e 40 FPS na cabana; o `dev` voltou a compilar em `0edacc7`) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: **Ocarina abaixo da meta e com a imagem errada.** Andando: 31,9 FPS com o contorno `GPU Clocks` em `Normal`
-  (25,7 em `Boost`), 266 quedas abaixo de 25 FPS por minuto; faltam as sombras (meta: `1% low` ≥ 25, quedas perto de
-  zero, e 60 FPS para a velocidade certa do jogo). O plano e o orçamento por quadro estão em `perf-ledger.md` 2, "Plano
-  do quadro andando do Ocarina"; os desenhos em `ocarina-walk-design.md` (quadro no topo) e em `native-shader-gaps.md`
-  S13.39.
-- Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
-  1. **Rodada do usuário, uma só para B2b, B3, D4 e D5** (roteiro na seção 3, "Rodada da noite de 2026-11-12") →
-     analisar: as sombras e as luzes aparecem? Quais recusas sobram por chave? Contadores das duas mitigações; D4 e
-     D5 na vista parada; Bananza sem piorar. Guardar as partidas (`docs/logs/README.md`), inclusive Bananza e Pokopia.
-     B3, D5 e os alvos de `BRX` estão aprovados (`d38d850`). A importação do zip de dumps está encerrada (Dump-B1
-     fechado no delta, `docs/dumps/README.md` Dump.3); o codador confirma a extração nova da sonda de handles (Dump-D1)
-     na próxima vez que a usar.
-     **B5** (`e629322`) aprovado como extensão da mitigação (S15.39); entra na rodada (Bananza). **B4** (task/mesh):
-     delta do desenho aprovado (S15.40, S15-B3 e S15-B4 fechados); passos 1 a 3 e as formas de shift aprovados como etapa
-     parcial (S15.41; `0f89289..853810b`; 66 de 66 programas do zip baixam); D16 a D18 decididas (S15.42); passo 4 feito
-     (`10f0c48`, S15.43, diff de rotina na caixa do revisor); passos 5 a 8 com desenho de execução (S15.44, foco em
-     desempenho, pedido do usuário) no revisor; aprovado, prompt ao codador (o usuário leva), pela ordem de S15.44. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
-     **CQ1 e CQ2** (redesenhos de desempenho do código desde 10/11, princípio do usuário "passar o valor entre as camadas";
-     `perf-ledger.md` 9; desenhos em `gpu-contract-inventory.md` 7.9.35 e 7.10.34) no revisor; CQ3 espera a medida.
-  2. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
-     `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
-     Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
-     (`ocarina-walk-design.md` 4: começar pela regra da cópia que cobre), seguindo a seção 0 daquele doc. O **P-4** já tem
-     os métodos identificados (seção 5, premissa revista) e espera D4 e C-R (item 3).
-  3. **Desempenho do Ocarina, vista parada na saída da cabana** (`perf-ledger.md` 2, "Parado na saída da cabana";
-     partida `084755`): o limite é a cadeia de comandos; com este trabalho por quadro o teto é ~37 FPS. **Ordem decidida
-     em `ocarina-walk-design.md` 30:** C-R (a referência na mesma vista) decide o rumo e vem antes de qualquer desenho;
-     as sombras (item 1) continuam à frente; D4 e D5 estão aprovados (pareceres 32 e 36) e entram na rodada do item 1. C-1 a C-4 sem
-     desenho até C-R e D4/D5. O levantamento de 2026-11-12 (`perf-ledger.md` 8) não muda a ordem: acrescenta as escritas de
-     macro em bloco ao desenho do P-4 (junto dos pares vazios), os candidatos E1 a E7 ao P-5, e corrige a leitura do laço do
-     anel (8.3: o tempo próprio de `BackLoopImpl` é o spin da trás ociosa, `slept 0%`).
+- **Decisão do usuário (2026-11-12, noite): nenhuma rodada nova até um build em que se esperem as sombras na cabana
+  e pelo menos 40 FPS parado nela** (a referência faz 42 a 45 ali, `perf-ledger.md` 2, "Noite de 2026-11-12"). Não
+  pedir partida, captura nem teste antes disso. Quando chegar a hora, o roteiro é curto: Ocarina na cabana, com captura;
+  o resto só se a análise precisar.
+- Em curso: **Ocarina sem sombras e a 31,5 FPS parado na saída da cabana** (`23e3908`, partida `171710`). O que a rodada
+  de 2026-11-12 à noite respondeu: C-R (a referência faz o mesmo trabalho por quadro a 42 a 45 FPS, então a diferença é
+  custo) e o perfil sem estatísticas (a repartição da trás não muda). O que não respondeu: nada de B2b, B3, B5, D4 e D5
+  rodou, porque o build era o da manhã (o `dev` não compilava no MSVC até `0edacc7`); a M0 do B4 ficou sem capturas.
+- Próximo passo, em duas frentes, **sem rodada do usuário no meio**:
+  1. **Sombras.** B2b, B3 e B5 estão no `dev`, compilam desde `0edacc7` e nunca rodaram no Windows. B4 passos 5 a 8:
+     desenho de execução S15.44 no revisor; depois, prompt ao codador. O `Phi` não recuperado (S13.39, item 11) vem
+     pelo que faltar. Cada peça passa pelo `msvc-check` **com `--all-lines` nos arquivos que dependem de um cabeçalho
+     mudado** (seção 5).
+  2. **40 FPS na cabana: ~6,8 ms a menos por quadro.** C-R destravou o grupo C de `perf-ledger.md` M.2 (C-1 a C-4). Sem
+     os dados de D4 e D5, os desenhos de C-1 e C-2 partem da leitura do código e dos forks (`perf-ledger.md` 6, itens 4,
+     5, 9 e 16); D4 e D5 medem na mesma rodada das sombras. Em paralelo vão os localizados CQ2 + CQ2b e CQ4 (no
+     revisor) e o CQ3. Mitigações declaradas são permitidas (`AGENTS.md` 4.1).
+  3. **Antes de chamar o usuário:** o build inteiro passa no `msvc-check`; o roteiro manda conferir o commit no título
+     da janela antes da primeira partida.
+- Também em aberto: P-2 (Ocarina andando, `ocarina-walk-design.md` 4) e a imagem do FE com o P-1, sem rodada até a
+  decisão acima.
 - Depois, em ordem: o `Phi` não recuperado (S13.39, item 11), pelo que faltar na imagem depois de B2b, B3 e B4; P-5 com
   perfil novo (E5 e E6 de `perf-ledger.md` 8.4 cabem num lote mecânico antes dele); desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
 - Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
@@ -57,15 +47,15 @@ item sai daqui no mesmo commit.
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **P-1** (`356f8d6`; padrão `nanoseconds` confirmado pelo usuário) | build e linhas de log validados; Ocarina e FE rodaram (7.10.33); Bananza abre e está na velocidade do console (relato). **Falta:** a imagem do FE com o padrão novo (o jogo passa a desenhar menos: resolução, detalhe); Pokopia abrindo; antes do `main`, uma partida do Ocarina com `legacy-ticks` neste build para o saldo | `gpu-contract-inventory.md` 7.10.33 |
+| **P-1** (`356f8d6`; padrão `nanoseconds` confirmado pelo usuário) | build e linhas de log validados; Ocarina e FE rodaram (7.10.33); Bananza abre e está na velocidade do console (relato); Pokopia abre a 60 FPS (`172427`, `23e3908`). **Falta:** a imagem do FE com o padrão novo (o jogo passa a desenhar menos: resolução, detalhe); antes do `main`, uma partida do Ocarina com `legacy-ticks` neste build para o saldo | `gpu-contract-inventory.md` 7.10.33 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3). **Novo, sem revisão e sem rodada (`234990c`):** na mesma conversão, `ntdll.dll` e `kernel32.dll` com `symbols: ok: ...\SymbolCache\...` e frames `ntdll.dll!Função`; se sair `no pdb matches ... age`, a igualdade de idade dos PDBs `stripped` não vale e volta ao codador; o download agora é o padrão (`e` seguinte a `234990c`): a linha deve trazer `N downloaded` na primeira conversão e não na segunda | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S15 B2a** (`16ba3cd`; aprovado) | lote A e B1 validados no log de `d89f3c5` (S13.46). Falta do B2a: confirmar por chave que os 4 programas saíram de "native barrier cancellation exit path" (as 13 linhas da partida são de outras chaves?) | `native-shader-gaps.md` S15.10, S13.46 |
 | **Janela do FrameStats** (`dcf8ee1`, deltas `56da84c` e `3012c31`; aprovados) | feito: `janela 4 s` no log de `d89f3c5` e o campo na aba Debug (usuário, 2026-11-12). Falta só, sem pressa: a linha de erro com valor inválido no arquivo de configuração e o texto do período final do D2 num log real | `ocarina-walk-design.md` 22, 23, 27 |
-| **Rodada da noite de 2026-11-12** (B2b, B3, D4 e D5 aprovados) | Build do `dev`, Release. **Cache de shaders do Ocarina fora do lugar antes de cada partida do Ocarina** (as políticas mudam a tradução). (1) Ocarina, perfil `base`, cabana e campo, andando ~30 s: sombras, luzes e materiais; captura da cabana. (2) Ocarina, perfil `noshader` (as duas mitigações desligadas), mesmo trajeto: a imagem de antes, para comparar; se (1) mudou e der tempo, `nophi` e `nobarrier` separados dizem qual das duas fez o quê. (3) Ocarina, `base`, parado na saída da cabana ~30 s: linhas de D4 e D5. (4) Bananza até a caverna, `base`: nada pior que o de sempre (chão preto incluído). (5) Pokopia abrindo, `base` (falta partida guardada dele). (6) Se der: Fritchii parado na saída da cabana com `EDEN_NX2_GPU_PROFILE=1`. (7) **M0 do B4:** Fritchii na cabana e no campo, uma partida normal e uma com `EDEN_NX2_NO_MESH=1`, captura de cada (o que os draws de mesh desenham; `native-shader-gaps.md` S15.34). (8) **Perfil de CPU com as estatísticas desligadas** (usuário vai fazer): Ocarina, perfil `play`, parado na saída da cabana, ~10 s depois do aquecimento; converter com `diagsession_json.py` **antes de recompilar**; mede R1 e R2 sem a interferência das estatísticas (`perf-ledger.md` 9). Envie: `logs -Push` e as capturas | `native-shader-gaps.md` S15.24, S15.26, S15.29; `ocarina-walk-design.md` 30 |
+| **Rodada da noite de 2026-11-12** (B2b, B3, D4 e D5 aprovados) | **Rodou no build errado** (`23e3908`, o da manhã; `perf-ledger.md` 2, "Noite de 2026-11-12"). Feitos ali: C-R, o perfil sem estatísticas e o Pokopia abrindo. Fica para a próxima rodada, que só acontece quando houver sombras e ≥40 FPS esperados na cabana (seção 1): Ocarina na cabana com captura (sombras, luzes, materiais; recusas por chave); linhas de D4 e D5 parado na saída da cabana; Bananza até a caverna (B2b e B5 mexem nele); a M0 do B4 com capturas, se ainda for útil. **Antes da primeira partida, conferir o commit no título da janela** | `native-shader-gaps.md` S15.24, S15.26, S15.29; `ocarina-walk-design.md` 30 |
 | **B2b** (`d852da7..d8612a6`; aprovado como mitigação, S15.28) | **cache de shaders do Ocarina fora do lugar a cada troca de modo.** Ocarina, cabana e campo, perfil `base` (padrão `on`): luzes, sombras e materiais contra antes; no log, as recusas de compute das chaves `0x114996d600` e `0x114992d600` somem e aparece a linha por programa do segundo modo; depois uma partida com `EDEN_POLICY=barrier_noop_fallback=off`, para comparar a imagem. Bananza até a caverna: imagem **igual à de antes, com o chão preto que ele já tem** (usuário, 2026-11-12: o Bananza nunca esteve certo; o critério é não piorar, e dizer se algo melhorou); anotar se as 22 recusas "unclosed reconvergence scope" continuam | `native-shader-gaps.md` S15.24, S15.25 |
 | **D4 e D5** (`3c7a9d3` e `9e34611`, com o delta `74c25a1`/`4a18c53`; aprovados, pareceres 32 e 36) | Ocarina parado na saída da cabana ~30 s, perfil `base`: a linha do destino dos `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, instâncias por draw diferido) e a da espera forçada de fence (quieto ou não, bytes entregues); FPS contra os ~28 de `084755` (custo dos contadores) | `ocarina-walk-design.md` 30 e 31 |
-| **Logs por jogo** (`docs/logs/README.md`: pelo menos duas partidas por jogo de referência) | Bananza tem 1 e Pokopia 0: guardar as próximas partidas deles que chegarem (Bananza até a caverna; Pokopia abrindo), mesmo sem item que as cite | `docs/logs/INDEX.md`; aviso do `logs_index.py --check` |
+| **Logs por jogo** (`docs/logs/README.md`: pelo menos duas partidas por jogo de referência) | Bananza tem 2 (`064330`, `172143`); o Pokopia tem 1 (`172427`): guardar a próxima partida dele que chegar | `docs/logs/INDEX.md`; aviso do `logs_index.py --check` |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passos 1 e 2 no FE** | FE feito sem alarme (19,0 FPS em `041a316`, −2% contra a manhã, sem par no mesmo dia). Falta: par com a âncora `c95aa82` no mesmo dia, antes do `main` | `history/validation-log.md`, linha de `041a316` |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |
@@ -73,7 +63,7 @@ item sai daqui no mesmo commit.
 | **7.5-D2, passo 3** | Ocarina feito (7.5.52). Falta: triagem de valores de oclusão | `gpu-contract-inventory.md` 7.5.52 |
 | **7.5-D2, custo de oclusão** | Ocarina andando ~30 s, perfil `base`, três braços: antes (`7a2499b`), só o passo 1 (`f976522`), os dois (`dev`); linha `Sample segments (7.5.32)`: reports e pacotes por segundo, drenos; fences e submits por quadro, `PrepareCounter`, `other busy`, FPS; triagem `EDEN_QUERY_SEGMENT_VALUES=1` no Ocarina e no FE (zero divergência); FE na praça contra a âncora; nada de objeto sumindo ou piscando | `gpu-contract-inventory.md` 7.5.33, 7.5.34 |
 | **S13 e S13b** | build; linha `[BufferTexture] handles supported, null descriptor present`; Ocarina andando ~30 s: imagem; contagem de `Unresolved buffer-backed texture expression` (zero), `operation or type`, `needs the null descriptor` (zero), `aggregate descriptor limits`, `sampling a null view` com motivo, `rejected (no pipeline ...)`; FE abrindo; âncora do Ocarina refeita | `native-shader-gaps.md` S13.16 |
-| **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34). Falta: Bananza e Pokopia abrindo; `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
+| **7.9, janelas e alcance provado** | A/B feitos (7.9.30, 7.9.34); Bananza e Pokopia abrem (`172143` e `172427`, `23e3908`). Falta: `tests.exe "[storage-write-extent]" "[store-extent]" "[storage-ranges]"` | `gpu-contract-inventory.md` 7.9.34 |
 | **O5** | Ocarina feito (duas partidas passam da carga, linha presente; FE com total zero). Falta: `tests.exe "[native-interpolation]"`; total da linha no Bananza e no Pokopia | `ocarina-plan.md` O0.20 |
 | **7.5, delta de 7.5-B2** | linhas presentes e zero `Query work born inside a fence commit` no FE e no Ocarina; o Ocarina passa do save (7.9.30). Falta: comparar fences e submits por quadro com 7.5.20 e a triagem de valores abaixo | `gpu-contract-inventory.md` 7.5.23, 7.5.24 |
 | Build MSVC e `tests.exe "[native-shader]" "[nx2-audio]" "[native-av1]" "[upload-reorder]"` | compila o que a nuvem não compila; contagens iguais às dos relatos | relato de cada item |
@@ -94,13 +84,9 @@ item sai daqui no mesmo commit.
 
 ## 4. Passagens em aberto
 
-- Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
-  `perf-ledger.md` 2) · espera: zip de `logs -Pack`. Ocarina parado na frente da saída da cabana, ~30 s depois do
-  aquecimento, sem gravar perfil, duas partidas por braço, alternando: **C-R** o Fritchii na mesma vista com `EDEN_NX2_GPU_PROFILE=1` (o que decide a meta de 2×:
-  mesmo trabalho por quadro ou menos); **C-00** perfil `play` contra `base` (o custo das
-  estatísticas, R1) e **C-0** `Force maximum clocks` desligado contra ligado (`perf-ledger.md` 2, "Parado na saída da
-  cabana"). O perfil de CPU (P6) fica para a rodada de otimização. Sem pressa, numa rodada do Ocarina andando que já
-  for acontecer: EDS3 contra EDS2 (opção do emulador; pipelines criados e quedas por minuto, `perf-ledger.md` 8.1).
+- Para o usuário: **nada até a decisão da seção 1** (sombras e ≥40 FPS na cabana). O que estava pedido e não
+  rodou (C-00, C-0, FE tranquilo, EDS3 contra EDS2, o saldo do FE contra a âncora) entra nessa rodada só se ainda
+  servir para decidir algo; C-R foi feito (`perf-ledger.md` 2, "Noite de 2026-11-12").
 - Para o codador: nada agora (`docs/inbox/coder.md`).
 - Para o revisor: `docs/inbox/reviewer.md` (a revisão de lote do `logs_index.py`, que entrou sem revisão). Já voltaram:
   Perf-B1 fechado (`perf-ledger.md` 3 item 9), B5, delta do B4 e passos 1 a 3 do B4 aprovados (S15.39 a S15.41); P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 aprovado depois de Walk-B4 e Walk-B5 (pareceres 18, 24 e 28); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
@@ -121,6 +107,8 @@ item sai daqui no mesmo commit.
 | Ordem do trabalho: jogos que param antes do pacote de draw; ensaios de compilação no fim | pedido do usuário; perfil com o limite fora da trás | `architecture-plan.md` 5.0 |
 | Binding de ponteiro nativo ligado até o limite do host; marca e sincronização por janela de 8 MiB como padrão, **confirmado pelo usuário em 2026-11-10**; a marca usa o alcance escrito provado quando existe | vídeo do Ocarina cortado ou dado atrasado visível com as janelas; FE fora do orçamento contra o pai | `gpu-contract-inventory.md` 7.9.22, 7.9.30, 7.9.34 |
 | Orçamento de desempenho cumulativo contra âncora fixa; a métrica que decide é o tempo de quadro, não o tempo da trás por draw (usuário e auditoria de 2026-11-10) | — | `AGENTS.md` 4 e 7; `perf-ledger.md` |
+| **Nenhuma rodada do usuário até um build em que se esperem as sombras na cabana e ≥40 FPS parado nela** (usuário, 2026-11-12, noite: "não me amole mais até aparecer as sombras e o jogo rodar a pelo menos 40 FPS na cabana") | pedido do usuário | seção 1 |
+| **O `dev` compila no MSVC antes de qualquer roteiro, e o roteiro manda conferir o commit no título da janela** (2026-11-12: o `dev` ficou sem compilar desde `88a65d5` e o usuário rodou uma noite inteira no build da manhã sem saber). Quem muda um `enum` ou outro tipo num cabeçalho roda o `msvc-check --all-lines` nos arquivos que usam esse tipo, porque o modo padrão só olha as linhas mudadas | — | `history/validation-log.md`, 2026-11-12 (`0edacc7`); seção 6 (lacuna do `msvc-check`) |
 | **Velocidade e compatibilidade vencem arquitetura rígida** (usuário, 2026-11-10): mitigação declarada é decisão do planejador; na dúvida entre exato e lento e relaxado e rápido, o rápido | pedido do usuário | `AGENTS.md` 1, 4 e 4.1 |
 | HMMA compacto como padrão; inline só sob guarda de predicado | custo na GPU no A/B do S11 | `hmma-design.md`; `native-shader-gaps.md` S11.1 |
 
