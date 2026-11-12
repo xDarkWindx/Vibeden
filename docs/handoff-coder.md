@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 27 (último código: `56da84c`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit do relato `native-shader-gaps.md` S13.48 (último código: `b9867e4`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
@@ -17,6 +17,7 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 27 
 
 ## 3. Aguardando validação
 
+- S13.47 (`88ccf5f`, `b9867e4`): Ocarina na cabana com `EDEN_POLICY=buffer_table_depth_on_color=bind` e sem: sombras, contadores por motivo, avisos por combinação (S13.48).
 - Delta de D2 (`b74334e`) e janela (`dcf8ee1`): build com o MSVC (`frame_stats_session.cpp`, `configure_debug.cpp`, `shared_translation.cpp`, o `.ui`); o campo na aba Debug; linha `ligado ... janela 4 s`; linhas `trabalho D2` com `t=A a t=B`; janelas de 4 s no log e no CSV (`ocarina-walk-design.md` 22 e 23).
 - S15 B2a (`16ba3cd`): Ocarina, cena 3D: recusas `native barrier cancellation exit path` por partida, imagem (S15.10).
 - S15 B1 (`814f427..4ecbce1`): Ocarina, cena 3D: a linha `lowers N swizzled adds with move lanes`, nenhuma `native swizzled add mode`, imagem contra a de hoje (S15.9).
@@ -42,6 +43,7 @@ Atualizado: 2026-11-12 · `dev` no commit do relato `ocarina-walk-design.md` 27 
 
 ## 4. Passagens em aberto
 
+- Para o revisor: S13.47, `88ccf5f`, `b9867e4`, relato `native-shader-gaps.md` S13.48 · espera: revisão do diff (conferir a escolha nova só para cor com a política, o aviso por combinação e a nota de mitigação).
 - Para o revisor: deltas de Walk-B5 (`56da84c`) e Walk-B6 (`3012c31`), relato `ocarina-walk-design.md` 27 · espera: parecer só dos dois bloqueantes.
 - Para o revisor: S15 B2a, `5cb1b61..16ba3cd`, relato `native-shader-gaps.md` S15.10 · espera: revisão do diff contra S15.5 e S15.8 (conferir as quatro máscaras contra `ampere_isa_table.h` e a checagem de tamanho antes de cada leitura).
 - Para o revisor: S15 B1, `814f427..4ecbce1`, relato `native-shader-gaps.md` S15.9 · espera: revisão do diff contra S15.7 (conferir a negação sob o mesmo predicado, o oráculo do commit 1 e o fold de gradiente, que não alcança o `0xd7`).
