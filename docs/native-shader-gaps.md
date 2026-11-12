@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: `bloqueado` por S15-B6 (limites combinados e de saída fora de `CheckPipeline`), parecer S15.52; S15-D23 pede decisão antes da rodada. Computes (`ab07f18..c9cc7f3`): `bloqueado` por S15-B7 (o caso novo traduz os dumps fora de fase; S15-I1 e S15-I4 retirados; o programa recusado no jogo não está identificado), parecer S15.54. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.54 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`3e9e620`, `96413da`, relato S15.55). Computes: delta de S15-B7 `entregue` (`06fc224`) e S15-I3 corrigido (`e5bc76a`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6204,3 +6204,79 @@ mutação; a linha `[Mesh] ... program` mostra os valores contra eles. Deixas:
 - **S15-D29 incorporada:** `OpUMin` da contagem da task com `maxMeshWorkGroupCount` do dispositivo, declarado como
   clamp no doc e no aviso de S15-D26.
 - **S15-D30 incorporada no relato:** as duas suposições da referência ditas como tais.
+
+### S15.55 Relato: deltas de S15-B7, S15-I3 e S15-B6, deixas do B4 (codador, 2026-11-12; `06fc224..96413da`)
+
+Pedido de `docs/inbox/coder.md` (decisões S15.52), itens 1 a 3; o item 4 (S15-D33) ficou para depois (abaixo). **Ordem da
+entrega anterior:** o B4 (então pedido 2) veio antes dos computes (pedido 1), ao contrário da ordem pedida; desta vez a
+ordem foi a do pedido.
+
+**Procure antes de construir:** ampliei o caso `[.native-shader-captured]` (não há carregador novo) e o caso de emissão
+`[native-spirv-emit]` de `native_mesh.cpp` (o mesmo binário do `native-mesh-harness`); o `DumpImpl`
+(`shader_environment.cpp`) grava **só o código** de um compute, sem cbuf, endereço inicial, workgroup nem memória
+compartilhada: por isso um "Failed to track indirect branch" não se reproduz na nuvem e não houve tentativa.
+
+**1. S15-B7, o caso na fase certa (`06fc224`).** O `.ash` é carregado em `0x50` (o `initial_offset` de
+`ComputeEnvironment`), o preenchimento de zeros do `DumpImpl` sai, e o mapa de endereços nativo do fim do arquivo passa a
+servir os alvos de desvio (o atalho de identidade que eu tinha posto saiu). Palavra não zero numa posição de escalonamento
+do programa (antes do mapa) acusa o programa como fora de fase, sem traduzir. **Mutação:** carregar em 0 acusa os dois
+programas de teste (117 e 1.903 palavras fora do lugar). **S15.50 refeito sobre a fase certa** (zip inteiro, um programa
+por processo, `EDEN_NATIVE_SPIRV_CHECK`, backend do `native-mesh-harness`), antes do item 2: **114 de 118 até a emissão,
+4 abortam** (`2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a`, `bbb043c34e2d2e47`), nenhum falha no CFG e nenhum
+estoura o tempo; os 114 módulos passam no `spirv-val` 1.3 com `--scalar-block-layout`. Bate com a tabela de S15.54. As
+conclusões de S15.50 sobre o `af644fe46c59ff88`, os 56 "sem tabelas" e o tempo de 120 s caem (S15.52 já as retirou). **O
+porte `c9cc7f3` (`GlobalAtomicAddF32` pelo caminho global) fica como emissor de uma instrução que o frontend pode gerar,
+sem ocorrência demonstrada em programa do jogo;** o caso de emissão do item 2 o exercita (sem ele a emissão lança).
+
+**2. S15-I3 (`e5bc76a`).** A causa: sem aliasing de descritores (`Profile::support_descriptor_aliasing`, falso no caso
+de teste e em driver com `has_broken_descriptor_aliasing`), o módulo só declara a visão de 16 bytes do cbuf e a de 32 bits
+dos storage buffers; `DefineGlobalMemoryFunctions` lia base e tamanho do descritor NVN pelas visões de 8 e 4 bytes do cbuf
+e definia as funções globais de 64 e 128 bits sobre visões de storage inexistentes. Agora as palavras do descritor vêm da
+visão que existe (componente do vetor de 16 bytes quando falta a de 4), e as funções largas leem e escrevem palavra a
+palavra pela visão de 32 bits quando a larga falta; cbuf sem visão nenhuma lança com mensagem em vez de emitir id 0. **Com
+aliasing (a placa do usuário), as instruções são as mesmas de antes, com a leitura do tamanho emitida depois da da base**
+(ordem diferente, mesma semântica; os P6 não têm acesso global e não cobrem isso). **Teste:** caso novo de
+`native_mesh.cpp` com um compute de atômico de float e store de 64 bits por endereço cru, nos dois perfis; aborta na
+asserção do Sirit sem a correção e passa com ela (os dois módulos válidos). Os quatro programas do zip passam a emitir e
+validar. **Grau:** que os quatro abortavam pelo perfil sem aliasing está verificado; na placa do usuário eles não
+abortariam (hipótese de que esse não é um dos computes recusados no jogo).
+
+**3. B4, delta de S15-B6 e as deixas (`3e9e620`, `96413da`).**
+- **S15-B6:** `Limits` e `CheckPipeline` (`mesh_draw.h`) conferem `maxTaskPayloadAndSharedMemorySize`,
+  `maxMeshPayloadAndSharedMemorySize` (o módulo de mesh declara o payload também), `maxMeshOutputMemorySize` e
+  `maxMeshPayloadAndOutputMemorySize`, cada um com motivo próprio. A memória de saída segue a regra da extensão (Vulkan-Docs,
+  "Mesh Shader Output", lida nesta sessão): `n_v·4·align(m_v, g_v) + n_p·4·align(m_p, g_p)`, com `n` = 4 × locations,
+  índices de primitiva fora; as locations são as que a emissão declara depois da poda (contadas em `DefineMesh`).
+  **Suposição:** built-in conta como uma location inteira (a regra não diz como built-ins escalares se agrupam; é limite
+  superior, então pode recusar um programa no limite exato). O dispositivo lê e loga os quatro e as granularidades; a linha
+  `[Mesh] ... program` mostra cada valor contra o limite. Casos no limite e um acima, por motivo; a granularidade (33
+  vértices ocupam dois grupos). Mutações: os quatro limites e a granularidade.
+- **S15-D23:** as linhas de `PrimitiveId`, camada e viewport por vértice e de tamanho de ponto e posição por primitiva
+  ficam no layout sem saída, com `LOG_WARNING` por programa (os bits) e contagem em `MeshInfo::dropped_lines`, mostrada na
+  linha `[Mesh] ... program`. Caso de tradução (a linha fica, a contagem é 1) e de emissão (camada por vértice e posição por
+  primitiva sem saída; a genérica seguinte continua na linha 5). Mutação: contagem zerada cai por asserção.
+- **S15-D26:** aviso fora das estatísticas no primeiro draw de mesh com `first != 0`, no primeiro instanciado, em cada
+  programa com endereço constante preso (na criação do pipeline) e no primeiro pipeline de task (o teto de D29).
+- **S15-D27:** o erro do cabeçalho não mapeado sai nas 8 primeiras vezes e depois em potências de dois, com a contagem.
+- **S15-D28:** o primeiro pipeline comum depois de um de mesh repõe topologia, primitive restart e entrada de vértices
+  (`StateTracker::InvalidatePrimitiveTopology` e as flags sujas). Pontos de controle não são estado dinâmico aqui.
+- **S15-D29:** `OpUMin` da contagem lançada pela task com `maxMeshWorkGroupCount` (x), por `RuntimeInfo::mesh_max_task_launch`.
+  Caso e mutação. O total (`maxMeshWorkGroupTotalCount`) não é lido: com y e z em 1, só vale se for menor que x (hipótese
+  de que não é).
+- **S15-D30 (suposições da referência):** o módulo de mesh declara o payload de task mesmo sem task no pipeline; e um mesh
+  na posição do vértice (sem task) usa a base NVN `0x310` da posição de tesselação. Iguais ao Fritchii `4f5c531`; nenhuma
+  demonstrada.
+
+**Harnesses (sobre `96413da`):** `ir_suite` com os casos de task/mesh e os dois que voltaram a rodar com o `Settings`: 6
+casos, 165 asserções; `native-mesh-harness`: 10 casos, 3.888 asserções, 11 módulos válidos (`--scalar-block-layout`), P6
+idêntico a `8679193`; `mesh-state-harness`: 8 casos, 77 asserções (`-O2`, ASan+UBSan, sementes 11 e 12). Mutações por
+asserção: emissão 9 de 9, `mesh-state` 14 de 14, tradução 1 de 1 (S15-D23) e a da fase (acima); o caso de S15-I3 aborta
+sem a correção (asserção do Sirit, não do Catch2). `msvc-check`: 17 arquivos, 0 achados; `--all-lines` em
+`vk_pipeline_cache.cpp`, `vk_rasterizer.cpp`, `vulkan_device.cpp`, `vk_state_tracker.cpp`, `shader_cache.cpp`,
+`vk_graphics_pipeline.cpp`, `vk_scheduler.cpp`: 7 de 7, 0 achados.
+
+**Não compila na nuvem:** `vk_*`, `vulkan_device.cpp`, `shader_cache.cpp`. **Só o Windows confirma:** a linha do
+dispositivo com os quatro limites; as linhas `[Mesh] ... program` (incluindo "kept without output"); os avisos de D26 e
+D29; a imagem da porta e das heras; e os dois computes do jogo, que só o log de uma partida em `94b8728` ou depois nomeia.
+
+**Item 4, S15-D33 (metadados do dump), não feito** nesta entrega.
