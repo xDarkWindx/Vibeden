@@ -13972,6 +13972,52 @@ TEST_CASE("Native float arithmetic and attribute loads shadow registers above th
 }
 
 
+// S15 A2: AST (the store side of ALD) naming source registers above the reserve. The words are the four forms the
+// 2026-11-12 Ocarina dump refuses with "native register shadowing mode": a[0x70] from R232 and from R244 with 4 components,
+// a[0x100] and a[0xf0] from R232 with 2, vertex RZ. The stored values must be the guest's (shadow bank) registers, and the
+// registers below the reserve come back unchanged. A source that straddles a quartet boundary above the reserve is refused
+// (S9-B1), as for ALD.
+TEST_CASE("Native attribute stores shadow source registers above the reserve", "[native-shader]") {
+    struct Form { Native word; u32 source, address, components; };
+    const auto [word, source, address, components] = GENERATE(
+        Form{{{0xff007322, 0x000070e8, 0x00000cff, 0}}, 232, 0x70, 4},
+        Form{{{0xff007322, 0x000070f4, 0x00000cff, 0}}, 244, 0x70, 4},
+        Form{{{0xff007322, 0x000100e8, 0x000004ff, 0}}, 232, 0x100, 2},
+        Form{{{0xff007322, 0x0000f0e8, 0x000004ff, 0}}, 232, 0xf0, 2});
+    // A UIMAD naming UR16 drops the reserve to R200, as in the Ocarina programs, so the sources are shadowed.
+    const std::array<Native, 3> input{{
+        {{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}, word, VertexTransform.back()}};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+    INFO("source=R" << source << " error=" << lowered.error);
+    REQUIRE(lowered);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block, true);
+    ScalarNativeMachine machine;
+    for (u32 reg = 0; reg < 256; ++reg) {
+        machine.regs[reg] = 0x1000U + reg;
+        machine.regs[256 + reg] = 0xdead0000U + reg;
+    }
+    machine.regs[216 + 4] = 1; // UR4
+    const auto before = machine.regs;
+    machine.Execute(block);
+    for (u32 component = 0; component < components; ++component) {
+        INFO("component " << component);
+        REQUIRE(machine.attributes.at(address / 4 + component) == 0xdead0000U + source + component);
+    }
+    // Only the components are stored, and the low registers the rewrite borrowed are restored.
+    u32 stored{};
+    for (const auto& [attribute, value] : machine.attributes) stored += attribute >= address / 4 && attribute < address / 4 + 4;
+    REQUIRE(stored == components);
+    for (u32 reg = 0; reg < 200; ++reg) REQUIRE(machine.regs[reg] == before[reg]);
+    // R230..R233 crosses the quartet boundary at R232 above the reserve: refused, as ALD is.
+    const std::array<Native, 3> crossing{{
+        {{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}, {{0xff007322, 0x000070e6, 0x00000cff, 0}}, VertexTransform.back()}};
+    const auto refused = Shader::Ampere::LowerToMaxwell(crossing, {}, true);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == "native register shadowing mode");
+}
+
 // S6: IADD3 naming registers above the reserve. 0x810 is the Ocarina word 98ce7810 (R206 = R152 + 0x20) that was refused with
 // "register shadowing mode"; 0x210 is the register-source twin. A UIMAD naming UR16 drops the reserve to R200, so R206 and
 // R210..R213 live in the shadow bank; distinct sources tell Ra, Rb and Rc apart and the registers below the reserve must

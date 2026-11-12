@@ -24,6 +24,13 @@ FAMILIES = {
    'a1-misaligned-accepted': ("                (offset & 3) || (offset && stride))\n                return fail(index, \"native shared increment mode\");", "                (offset && stride))\n                return fail(index, \"native shared increment mode\");"),
    'a1-offset-with-stride-accepted': ("                (offset & 3) || (offset && stride))\n                return fail(index, \"native shared increment mode\");", "                (offset & 3))\n                return fail(index, \"native shared increment mode\");"),
  }}),
+ # A2: AST in the register pressure table (shadowed data registers), S9-B1 kept.
+ 'a2-attribute-store-shadow': ('Native attribute stores shadow*,Native attribute loads refuse*', {'register_pressure.h': {
+   'a2-ast-not-in-table': ("    case 0x322:\n        operand(32, input.Bits(74, 2) + 1); operand(24); operand(64); break;\n", ""),
+   'a2-data-field-wrong': ("    case 0x322:\n        operand(32, input.Bits(74, 2) + 1);", "    case 0x322:\n        operand(16, input.Bits(74, 2) + 1);"),
+   'a2-one-component': ("    case 0x322:\n        operand(32, input.Bits(74, 2) + 1);", "    case 0x322:\n        operand(32, 1);"),
+   'a2-quartet-crossing-accepted': ("        if (count > 1 && reg + count > reserved && reg / 4 != (reg + count - 1) / 4) {", "        if (count > 1 && reg + count > reserved && reg / 4 != (reg + count - 1) / 4 && input.Bits(0, 12) != 0x322) {"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

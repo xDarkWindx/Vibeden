@@ -71,6 +71,10 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(16); operand(24); operand(64); break;
     case 0x321: // ALD: Rd.. (1 to 4 components), Ra (must stay RZ), Rb vertex
         operand(16, input.Bits(74, 2) + 1); operand(24); operand(32); break;
+    // S15 A2: AST, the store side of ALD (Ocarina graphics: AST from R232 with 4 and 2 components, from R244 with 4).
+    // Rb data (1 to 4 components) at 32, Ra (must stay RZ) at 24, the vertex at 64, as the lowering reads them.
+    case 0x322:
+        operand(32, input.Bits(74, 2) + 1); operand(24); operand(64); break;
     case 0x83b:
         operand(16, input.Bits(72, 2) == 1 ? 2 : 4); operand(24); break;
     case 0x23c:
