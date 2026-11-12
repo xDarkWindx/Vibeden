@@ -85,11 +85,17 @@ template <typename ReadCbuf>
         case IndexOp::Cbuf: {
             const u32 index = operand();
             const u32 offset = operand();
+            if (failed) {
+                break; // Smell-D21: a missing operand reads nothing (and must not count as a read of the buffer)
+            }
             push_value({read_cbuf(index, offset), true});
             break;
         }
         case IndexOp::CbufDynamic: {
             const u32 index = operand();
+            if (failed) {
+                break; // Smell-D21: as for Cbuf
+            }
             const Value offset = pop();
             // The shader reads the aligned word: the backend divides a computed offset by the width of the element.
             // An undefined offset reads nothing (and must not count as a read of the buffer).

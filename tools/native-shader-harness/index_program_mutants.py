@@ -37,6 +37,9 @@ MUTATIONS = {
     'dynamic-cbuf-offset-aligned-to-8': ('Value{read_cbuf(index, offset.word & ~3U), true}', 'Value{read_cbuf(index, offset.word & ~7U), true}'),
     'leftover-value-accepted': ('if (failed || size != 1 || !stack[0].defined) {', 'if (failed || size == 0 || !stack[0].defined) {'),
     'unknown-operation-accepted': ('            failed = true; // an operation code this evaluator does not know', '            break;'),
+    # Smell-D21: a constant buffer read whose operands are missing reads nothing.
+    'cbuf-read-after-missing-operand': ('            if (failed) {\n                break; // Smell-D21: a missing operand', '            if (false) {\n                break; // Smell-D21: a missing operand'),
+    'dynamic-cbuf-read-after-missing-operand': ('            if (failed) {\n                break; // Smell-D21: as for Cbuf', '            if (false) {\n                break; // Smell-D21: as for Cbuf'),
     'missing-operand-accepted': ('            if (pc >= code.size()) {\n                failed = true;\n                return 0;\n            }', '            if (pc >= code.size()) {\n                return 0;\n            }'),
     'underflow-accepted': ('        if (size == 0) {\n            failed = true;\n            return undefined;\n        }', '        if (size == 0) {\n            return Value{0U, true};\n        }'),
     'minimum-as-maximum': ('case IndexOp::UMin: push(a < b ? a : b); break;', 'case IndexOp::UMin: push(a > b ? a : b); break;'),

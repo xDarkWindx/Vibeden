@@ -9905,6 +9905,13 @@ TEST_CASE("An index program that is malformed or leaves no value evaluates to no
     }
     CHECK_FALSE(Shader::EvaluateIndexProgram(overflow, zero).has_value());                                         // overflow
     CHECK(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 41, op(IndexOp::Immediate), 1, op(IndexOp::Add)}, zero) == 42U);
+    // Smell-D21: a constant buffer read whose operands are missing evaluates to nothing and reads nothing.
+    u32 reads = 0;
+    const auto counted = [&](u32, u32) -> u32 { ++reads; return 0; };
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Cbuf), 1}, counted).has_value());
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Cbuf)}, counted).has_value());
+    CHECK_FALSE(Shader::EvaluateIndexProgram(std::vector<u32>{op(IndexOp::Immediate), 8, op(IndexOp::CbufDynamic)}, counted).has_value());
+    CHECK(reads == 0);
 }
 
 // ---- S13c, the decision in TexturePass (docs/native-shader-gaps.md S13.28).
