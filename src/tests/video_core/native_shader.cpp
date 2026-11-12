@@ -16105,3 +16105,42 @@ TEST_CASE("The stage buffer pseudo instruction translates only in task and mesh 
         REQUIRE_THROWS_AS(translate(stage, Read), Shader::NotImplementedException);
     }
 }
+
+TEST_CASE("Native uniform register shift amount of a zero-high right shift", "[native-shader]") {
+    // S15.38: SHF.R.U32 R0, R0, UR4, RZ from the Ocarina's mesh programs (0xc19, uniform shift amount).
+    const std::array<Native, 2> input{{{{0x00007c19, 0x00000004, 0x080016ff, 0x000fc800}}, VertexTransform.back()}};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    TranslateScalarNative(input, block);
+    for (u32 shift : {0U, 1U, 10U, 31U, 32U, 33U, 63U}) {
+        for (u32 value : {0U, 1U, 0x7fffffffU, 0x80000000U, 0xdeadbeefU}) {
+            ScalarNativeMachine machine;
+            machine.regs[0] = value;
+            machine.regs[220] = shift; // UR4
+            machine.regs[4] = 5;       // R4, which the shift must not read
+            machine.Execute(block);
+            INFO("shift=" << shift << " value=" << value);
+            REQUIRE(machine.regs[0] == (shift < 32 ? value >> shift : 0U));
+        }
+    }
+}
+
+TEST_CASE("Native unsigned 64-bit funnel right shift keeps the low word", "[native-shader]") {
+    // S15.38: SHF.R.U64 R14, R14, imm, R17 from the Ocarina's mesh programs (imm 21 there); the low word of R17:R14 >> imm.
+    for (u32 shift : {0U, 1U, 21U, 31U, 32U}) {
+        const std::array<Native, 2> input{{{{0x0e0e7819, shift, 0x00001211, 0x020fe200}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const auto [low, high] : {std::pair{0x89abcdefU, 0x01234567U}, std::pair{0xffffffffU, 0U},
+                                       std::pair{0U, 0xffffffffU}, std::pair{0x80000001U, 0x80000001U}}) {
+            ScalarNativeMachine machine;
+            machine.regs[14] = low;
+            machine.regs[17] = high;
+            machine.Execute(block);
+            INFO("shift=" << shift << " low=" << low << " high=" << high);
+            REQUIRE(machine.regs[14] == static_cast<u32>(((u64{high} << 32) | low) >> shift));
+            REQUIRE(machine.regs[17] == high);
+        }
+    }
+}

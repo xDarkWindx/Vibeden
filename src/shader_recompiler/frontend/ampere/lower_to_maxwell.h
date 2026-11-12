@@ -1680,13 +1680,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(base(0x3828000000000000ULL) | (u64{insn.words[1]} << 8) |
                 (u64{1} << 39) | (u64{1} << 40));
             break;
-        case 0x219: case 0xa19: { // U32 shifts with a zero word outside the selected result.
+        case 0x219: case 0xa19: case 0xc19: { // U32 shifts with a zero word outside the selected result.
+            // 0xc19 takes the shift from a uniform register (S15.38: the Ocarina's mesh programs, behind their ISBERD;
+            // the form as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts it, with the uniform bank bit in words[2]).
             const u32 low = insn.Bits(24, 8), high = insn.Bits(64, 8);
-            const u32 shift = opcode == 0xa19 ? materialize(2, 0, 251, false, false) : insn.Bits(32, 8);
+            const u32 shift = opcode == 0xa19   ? materialize(2, 0, 251, false, false)
+                              : opcode == 0xc19 ? uniform_register(insn.Bits(32, 8))
+                                                : insn.Bits(32, 8);
             const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
-            if ((opcode == 0x219 && insn.words[1] > 255) ||
+            const u32 known_bits = 0x000118ffU | (opcode == 0xc19 ? 0x08000000U : 0U);
+            if ((opcode != 0xa19 && insn.words[1] > 255) || shift == ~0U ||
                 (opcode == 0xa19 && insn.Bits(62, 2)) || insn.Bits(73, 2) != 3 ||
-                (insn.words[2] & ~0x000118ffU) != 0x00000600U ||
+                (insn.words[2] & ~known_bits) != 0x00000600U ||
                 (right ? (high_result ? low != 255 : high != 255) : (high_result || high != 255)))
                 return fail(index, "native register shift mode");
             emit(base(right ? 0x5cf8000000000000ULL : 0x5bf8000000000000ULL) |
@@ -3415,6 +3420,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         }
         case 0x819: { // SHF.HI, immediate shift
             const bool is_signed = insn.Bits(73, 2) == 2;
+            if (!insn.Bits(80, 1) && insn.Bits(76, 1) && insn.Bits(73, 2) == 1 && !insn.Bits(75, 1) &&
+                insn.words[1] <= 32) {
+                // SHF.R.U64 low word of the funnel (Rc:Ra) >> imm (S15.38: the Ocarina's mesh programs; ported from
+                // Frizti/Fritchii fritchii-v5.8.4 4f5c531). The translator reads bits 20-38 as the immediate, so the
+                // U64 clamp (bit 38) would turn every shift into 63; shifts up to 32 need no clamp.
+                emit(base(0x38f8000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.words[1]} << 20) |
+                     (u64{insn.Bits(64, 8)} << 39));
+                break;
+            }
             if (!insn.Bits(80, 1) && insn.Bits(76, 1) && insn.Bits(64, 8) == 255 &&
                 insn.Bits(73, 2) == 3 && !insn.Bits(75, 1) && insn.words[1] <= 32) {
                 emit(base(0x3828000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.words[1]} << 20));
