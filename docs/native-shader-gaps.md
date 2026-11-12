@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (relato S15.1); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.1, S15.7, S15.8, S15.11, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `entregue` (relato S15.1); B1 `entregue` (relato S15.9; 23 dos 27 traduzem inteiros, 4 param no `BREAK` de token 2); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.1, S15.7, S15.8, S15.9, S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3548,6 +3548,66 @@ Substitui S15.4 como o que o codador lê (S15.4 e S15.2 ficam como registro da s
      mesmo resultado antes e depois, e a contagem por motivo do `drv.cpp` igual fora dos 4 programas.
 - **Pare se:** os 4 programas da forma 2 não passarem só com o laço (pediria mexer na pré-varredura: volta ao
   planejador); algum programa hoje aceito mudar de saída.
+
+### S15.9 Relato: B1, `FSWZADD` `0xeb` como a negação do `0xd7` (codador, 2026-11-12; `814f427..4ecbce1`)
+
+Quatro commits, na ordem de S15.7.
+
+1. **`e660f99`, oráculo (S15-B1).** `ExecuteNativeWarp`, caso `FSwizzleAdd`, indexa as duas tabelas do backend
+   (`lut_a = {-1, 1, -1, 0}`, `lut_b = {-1, -1, 1, -1}`); antes o código 3 dava `mb = 0`. Caso novo, sobre IR montado à mão:
+   `Warp executor swizzled add follows the backend table for every code` (bytes `0xe4`, `0x00`, `0x55`, `0xaa`, `0xff`; `a`
+   e `b` distintos e não nulos por lane). Mutação pedida (restaurar `mb = 0` no código 3): derruba 2 seções por asserção. Os
+   códigos 0, 1 e 2 já batiam com a tabela: nenhuma outra divergência (verificado no código e no caso).
+2. **`50d8660`, lowering.** `case 0x822`: `0xeb` emite o `0x50f8` com o byte `0xd7` e, no mesmo predicado, o
+   `LOP32I.XOR 0x80000000` do destino sobre ele mesmo, a negação que `materialize` já usa no arquivo (sem registrador de
+   rascunho). `LoweredProgram::relaxed_swizzled_moves` conta os `0xeb`. `0x66` e `0x5a` emitem o de hoje; outro byte recusa
+   com a mesma mensagem.
+3. **`08fa37b`, frontend direto.** `ops_float.cpp`, `Visitor::FSWZADD`: `0xeb` vira `FPNeg(FSwizzleAdd(a, b, 0xd7))`, com uma
+   linha `LOG_INFO` por instrução aceita. O comentário diz a regra de S15.4 item 3.
+4. **`4ecbce1`, rastro.** `shader_environment.cpp`, depois do `LowerToMaxwell` bem-sucedido: `ampere frontend: key=… lowers N
+   swizzled adds with move lanes (0xeb) as a negated table entry; signed zero and a non-finite first operand differ from
+   hardware`.
+
+**Testes (`native_shader.cpp`):** T1 `Native swizzled add with move lanes gives b and b minus a by lane` (32 lanes, destino R12
+e destino igual à fonte `a`; o esperado vem da semântica do NAK); T1b `… differs from hardware only at the documented edges`
+(`-0` com `a == b` nas lanes 1 e 2 e com `b == +0` nas lanes 0 e 3; NaN com `a` infinito nas lanes 0 e 3; cada asserção com o
+valor do hardware no comentário); T2 `… lowers to a negated table entry under the same guard` (`[red-type]`: as duas
+instruções com o predicado da original em `@PT` e `@P0`, destino igual a `a`, o contador, `0x66`/`0x5a` sem negação e
+contador 0, `0x00`/`0x14`/`0xd7` recusados). **O guarda só é conferido palavra a palavra (T2):** o executor de warp roda um
+bloco só e não modela instrução predicada (lacuna local; os casos de T1 com `@P0` saíram por isso).
+
+**Pare se, conferido (verificado):** a negação não pede rascunho; nenhum fold casa o `0xd7`: `FoldFSwizzleAdd` só age em
+`0x99` e `0xA5`, e `FindGradient3DDerivatives` exige que a coordenada seja o próprio `FSwizzleAdd`, mas o valor do `0xeb`
+chega ao consumidor já passado pelo XOR (lowering) ou pelo `FPNeg` (frontend direto); o caso do commit 1 não mostrou outra
+divergência.
+
+**Verificação:**
+- Mutações, `s15_mutants.py`, família `b1-swizzled-add-moves`: 7 de 7, controle 0 de 3, por asserção (sem negação; byte
+  `0x14`; byte `0xeb` cru negado; inversão sem o predicado; sem contar; `0xeb` recusado; qualquer byte aceito). Mais a
+  mutação do oráculo, à mão (acima).
+- `[native-shader]` caso a caso contra a base `814f427`: 401 casos com o mesmo código de saída, mais os 4 novos passando.
+- `run.sh`: 4 casos / 104 asserções, sem aviso no TU gerado. `msvc-check 814f427`: 4 arquivos, 4 verificados, 0 achados.
+- `drv.cpp` sobre o zip: dos 27 programas, **23 traduzem inteiros** e **4 passam a parar em `native barrier cancellation
+  mode`**, `BREAK` `0x942` com token 2 (`00020942 00000000 03800000`; programas `…151902400`, `…152102400`, `…155f81400`,
+  `…156781400`). Total no zip: 36 aceitos, 13 `exit path`, 6 `ISBERD`, 4 `cancellation mode`.
+
+**Lacunas locais decididas:** a forma da negação (`LOP32I.XOR`, a de `materialize`); o guarda conferido só no T2; o frontend
+direto (`EDEN_NATIVE_FRONTEND=ampere`, fora do padrão) sem caso próprio: não há gancho para traduzi-lo nos testes, ele só
+compila no `ir_suite`.
+
+**Não rodou:** a comparação com Eglantine e Lichii (o classificador da sessão recusa compilar o código dos forks); jogo.
+
+```text
+Item: S15 B1. Commits: `814f427..4ecbce1` (4 commits). Relato: `native-shader-gaps.md` S15.9.
+Harnesses: [native-shader] caso a caso igual à base mais 4 novos; run.sh 4 casos / 104 asserções.
+Mutações: b1 7/7 (controle 0/3); oráculo 1/1 à mão; por asserção.
+msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum (shader_environment.cpp passou pelo msvc-check).
+Só o Windows confirma: a linha "lowers N swizzled adds" no Ocarina, o grupo fora das recusas, a imagem contra a de hoje.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; uma instrução a mais por FSWZADD 0xeb).
+Lacunas locais decididas: negação por LOP32I.XOR; guarda só no T2; frontend direto sem caso.
+Parei por: fim da entrega.
+```
 
 ### S15.11 B2b, forma 1 do `BREAK` (9 programas): levantamento das variantes e decisão de ordem (planejador, 2026-11-12; pré-desenho; sobre `ad22221`)
 
