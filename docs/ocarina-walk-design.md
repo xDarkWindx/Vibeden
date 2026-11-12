@@ -1692,3 +1692,37 @@ permanecem as anteriores.
 asserção com controle 0/1 em cada, msvc-check 8/8 sem achados (35/validation-log). Sem build dos templates/cache,
 back_thread_stats.cpp, MSVC, GPU, jogo ou A/B; os arquivos citados só passaram pelo msvc-check relatado. O harness de
 fences não foi repetido pelo codador nem por mim: fence_manager.h não mudou. A linha nova ainda pede Windows.
+
+
+## 37. D4 e D5 no Windows (planejador, 2026-11-12, noite; `0edacc7`, partida `180606`, parado na porta da cabana)
+
+Partida em `docs/logs/2026-11-12-porta-0edacc7/`, perfil `base`, 27,75 FPS. Relatórios de 71 e 75 s do log (medido,
+uma partida; as outras duas da rodada dão a mesma forma).
+
+- **D4, destino dos `draw.end` (por segundo, e por quadro a 27,75 FPS):**
+
+  | Destino | Por segundo | Por quadro |
+  | --- | --- | --- |
+  | desenhou | 46.192 | ~1.665 |
+  | retorno cedo, condição falsa | 11.236 | ~405 |
+  | retorno cedo, `count` zero | 831 | ~30 |
+  | retorno cedo, instância zero, execução falhou, outro | 0 | 0 |
+  | **instâncias acumuladas** | **312.602** | **~11.260** |
+
+  Os draws diferidos são 1.012/s, com 313.614 instâncias/s, ~310 por draw.
+- **Leitura de D4 (hipótese de custo; o volume é medido):** os pares vazios (`count` zero), que eram a premissa de
+  C-2, são só ~30 por quadro. **O volume está no acúmulo de instâncias:** ~11 mil pares `draw.begin`/`draw.end` por
+  quadro chegam pelo anel e a trás os processa um a um, para fechar ~3 draws instanciados. É o candidato natural ao
+  `other busy` (27% da trás nesta partida). **C-2 muda de alvo:** tornar barato o par que só acumula instância (na
+  frente, ou em lote), em vez dos pares vazios. Antes do desenho: como as referências tratam esse par
+  (`perf-ledger.md` 6, itens 9 e 16, `split_batch` do Fritchii) e quanto o par custa no perfil (`DrawManager` fora do
+  `ProcessDraw`).
+- **D5, esperas forçadas de fence nos acquires:** 55/s quietas e 138/s pendentes, nenhuma desconhecida. As pendentes
+  aparecem por fences em voo (39/s), operações não confirmadas (55/s), flushes confirmados (39/s) e flushes não
+  confirmados (110/s); uma espera pode ter mais de um motivo. **As pendentes entregam ~41 MB/s de download de buffer**
+  e 0 bytes de imagem.
+- **Leitura de D5:** só as quietas (~28%) são o caso seguro de C-1: a espera não entrega nada. As pendentes entregam
+  dado real, e pular a espera nelas pede saber se o leitor precisa desse dado, que é a pergunta de C-3. O teto de C-1
+  cai para ~28% do que `perf-ledger.md` M.2.1 estimava (hipótese).
+- **O que derrubaria:** o par de instância sair barato no perfil (aí o `other busy` está em outro lugar); as esperas
+  quietas não custarem o que o teto supõe.

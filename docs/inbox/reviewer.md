@@ -1,6 +1,6 @@
 # Pedido em aberto ao revisor
 
-Um pedido (2026-11-12, planejador). As quatro peças anteriores (Perf-B1, B5, delta do B4, passos 1 a 3 do B4) voltaram
+Pedidos em aberto (2026-11-12, planejador). Já voltaram: S15.45 (desenho dos passos 5 a 8 do B4, fechado pelo planejador em S15.48) e S15.46 (S15-D18 e passo 4, aprovados). As quatro peças anteriores (Perf-B1, B5, delta do B4, passos 1 a 3 do B4) voltaram
 aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.39 a S15.41).
 
 1. **`tools/logs-index/logs_index.py`, revisão de lote (classe mecânica; nunca passou pelo revisor):** `c070aad`
@@ -10,15 +10,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    números do `INDEX.md` saiam do log e não de nome de arquivo. Relatos de execução na `validation-log.md`, linhas
    "(docs e ferramenta)" de 2026-11-12. Sem pressa.
 
-2. **Diff de rotina do B4 (planejador, 2026-11-12):** `7713e3e` (S15-D18: o helper `RequireTokenRefusal` de
-   `native_shader.cpp` também tinha as duas mensagens fixas, não só o comentário) e `10f0c48` (B4 passo 4, convergência
-   das saídas). Relatos em `native-shader-gaps.md` S15.42 e S15.43.
-
-3. **B4, desenho de execução dos passos 5 a 8 (planejador, 2026-11-12):** `native-shader-gaps.md` S15.44. Detalha S15.37 para o
-   codador e traz seis mudanças de desempenho em relação à referência (P1 a P6), cada uma com a medida que mostra o
-   efeito. Perguntas no fim da seção. Este é o que destrava o codador; os itens 1 e 2 não têm pressa.
-
-4. **CQ2 e CQ1, redesenhos de desempenho (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.9.35 (o binding de storage
+2. **CQ2 e CQ1, redesenhos de desempenho (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.9.35 (o binding de storage
    guarda a chave e o resultado em vez de recalcular por draw; localizada) e 7.10.34 (o alarme de faixa descartada sem
    trava e sem conferir duas vezes a mesma lista; contrato, por causa das threads). Levantamento e medida do perfil em
    `perf-ledger.md` 9. Podem ir ao codador no mesmo lote do B4.
@@ -29,3 +21,13 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    **Atenção no CQ2:** o item 11 de `perf-ledger.md` 6 (Fritchii `19c35831`, memo de binding de constant e storage) é o
    mesmo mecanismo e o rascunho não o leu (nota no começo de 7.9.35). O planejador completa a leitura; o parecer pode
    esperar por ela.
+
+3. **Lote mecânico do planejador (2026-11-12, noite), revisão agrupada:** `0edacc7` (os seis `switch` sobre o estágio
+   com `Task` e `Mesh`: o build do usuário quebrava por `C4062`; conferir que o comportamento antigo se mantém e que
+   nenhum `switch` sobre `Shader::Stage` ficou sem os dois) e `94b8728` (os 76 emissores SPIR-V "not implemented" com o
+   nome da função; o erro do pipeline de compute com `unique_hash` e o hash da chave). Relatos na `validation-log.md`,
+   linhas de 2026-11-12 desses commits. Sem pressa; não bloqueia o B4.
+4. **Fechamento S15.48 (só conferência no diff do B4, sem rodada própria):** o planejador incorporou S15-B5, D19, D21 e
+   D22 como o parecer propôs e decidiu S15-D20 pelo clamp da referência, com contador. A revisão do diff dos passos 5 a 8
+   confere a fidelidade a S15.48.
+

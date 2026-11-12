@@ -63,7 +63,7 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | **feito** (2026-11-12): mesmo trabalho por quadro na referência (~1.750 contra 1.624 draws), a 42 a 45 FPS; a diferença é custo, então C-1 a C-4 são o caminho | — | seção 2, "Noite de 2026-11-12" |
 | A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | **feito** (2026-11-12, `171936`): a repartição da trás é a mesma com e sem estatísticas (diferenças de até ~1 ponto) | — | seção 2, "Noite de 2026-11-12" |
 | A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | `aberto` (pedida ao usuário) | — | seção 2, "Parado na saída da cabana" |
-| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | `aprovado` (falta Windows) | — | `ocarina-walk-design.md` 30 a 36 |
+| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | **feito** (`0edacc7`, `180606`): ~11 mil pares por quadro só acumulam instância; os vazios são ~30; 28% das esperas forçadas são quietas, e as pendentes entregam ~41 MB/s | — | `ocarina-walk-design.md` 37 |
 | **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
 | B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `aberto` (desenho depois do parecer de CQ1/CQ2) | — | seção 9.1 |
 | B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | localizada | CQ2 `em desenho` (no revisor); **falta conferir o item 11 do Fritchii (`19c35831`, o mesmo memo) e partir dele** | — | `gpu-contract-inventory.md` 7.9.35; seção 6, item 11 |
@@ -682,6 +682,21 @@ padrão: as cinco partidas do Ocarina têm a mesma configuração, e só uma é 
   próprio envio.
 - **O que derrubaria:** uma partida da referência no mesmo quadro com outra contagem de draws; os ~10 µs por draw da
   referência sendo artefato da instrumentação dela (só um perfil de CPU dela diria; `diagsession_json.py --process`).
+
+#### Porta da cabana em `0edacc7`: o B2b e o B3 ligados, e D4 e D5 (planejador, 2026-11-12, noite)
+
+Partidas em `docs/logs/2026-11-12-porta-0edacc7/` (medido, uma partida por braço). **Parado na porta da cabana:**
+- `180606`, `base`: **27,75 FPS, quadro de 36,0 ms**, 1.724 draws por quadro, trás a 16,62 µs por draw;
+- `180931`, `noshader`: 30,85 FPS, 32,4 ms, 1.747 draws, 14,33 µs.
+- Girando no próprio eixo (`180438`, `base`): 27,4 FPS, p95 de 57 ms.
+
+A referência faz **45 FPS na mesma porta** (captura do usuário, `anexo-porta-fritchii-v5.8.4.jpg`; o número é o do
+contador dela, não do nosso método). **Para 40 FPS faltam ~11 ms por quadro.** Deles:
+- ~3,6 ms são as duas mitigações de shader. A decisão sobre elas está em `native-shader-gaps.md` S15.47 e depende do
+  B4;
+- o resto é da cadeia frente/trás. D4 e D5 (`ocarina-walk-design.md` 37) mudam o grupo C de M.2: C-2 passa a mirar os
+  ~11 mil pares por quadro que só acumulam instância, e C-1 fica limitado às esperas quietas (~28%).
+O B4 vai desenhar mais (a porta, objetos), e isso custa: o saldo se mede na rodada do B4.
 
 ### Bananza e Pokopia
 

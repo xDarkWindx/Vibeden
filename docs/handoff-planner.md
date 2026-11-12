@@ -8,21 +8,22 @@ Atualizado: 2026-11-12, noite (rodada de `23e3908` analisada; decisão do usuár
   e pelo menos 40 FPS parado nela** (a referência faz 42 a 45 ali, `perf-ledger.md` 2, "Noite de 2026-11-12"). Não
   pedir partida, captura nem teste antes disso. Quando chegar a hora, o roteiro é curto: Ocarina na cabana, com captura;
   o resto só se a análise precisar.
-- Em curso: **Ocarina sem sombras e a 31,5 FPS parado na saída da cabana** (`23e3908`, partida `171710`). O que a rodada
-  de 2026-11-12 à noite respondeu: C-R (a referência faz o mesmo trabalho por quadro a 42 a 45 FPS, então a diferença é
-  custo) e o perfil sem estatísticas (a repartição da trás não muda). O que não respondeu: nada de B2b, B3, B5, D4 e D5
-  rodou, porque o build era o da manhã (o `dev` não compilava no MSVC até `0edacc7`); a M0 do B4 ficou sem capturas.
+- Em curso: **Ocarina sem sombra, sem objetos de mesh e a 27,75 FPS parado na porta da cabana** (`0edacc7`, partida
+  `180606`; a referência faz 45 ali). A rodada em `0edacc7` (`native-shader-gaps.md` S15.47) mostrou três coisas.
+  B2b e B3 agem, mas sem sombra e custando ~11%. Faltam os objetos de mesh: a porta, o jarro, as folhagens e o gorro.
+  E dois computes não viram pipeline em todo quadro. D4 e D5 vieram (`ocarina-walk-design.md` 37).
 - Próximo passo, em duas frentes, **sem rodada do usuário no meio**:
-  1. **Sombras.** B2b, B3 e B5 estão no `dev`, compilam desde `0edacc7` e nunca rodaram no Windows. B4 passos 5 a 8:
-     desenho de execução S15.44 no revisor; depois, prompt ao codador. O `Phi` não recuperado (S13.39, item 11) vem
-     pelo que faltar. Cada peça passa pelo `msvc-check` **com `--all-lines` nos arquivos que dependem de um cabeçalho
-     mudado** (seção 5).
-  2. **40 FPS na cabana: ~6,8 ms a menos por quadro.** C-R destravou o grupo C de `perf-ledger.md` M.2 (C-1 a C-4). Sem
-     os dados de D4 e D5, os desenhos de C-1 e C-2 partem da leitura do código e dos forks (`perf-ledger.md` 6, itens 4,
-     5, 9 e 16); D4 e D5 medem na mesma rodada das sombras. Em paralelo vão os localizados CQ2 + CQ2b e CQ4 (no
-     revisor) e o CQ3. Mitigações declaradas são permitidas (`AGENTS.md` 4.1).
-  3. **Antes de chamar o usuário:** o build inteiro passa no `msvc-check`; o roteiro manda conferir o commit no título
-     da janela antes da primeira partida.
+  1. **Imagem.** Codador: B4 passos 5 a 8 pelo desenho fechado S15.48, depois os dois computes (achar no dump, portar),
+     pela ordem de `docs/inbox/coder.md`. Depois do B4: o `Phi` não recuperado (S13.39, item 11), se ainda faltar algo.
+  2. **40 FPS na porta: ~11 ms a menos por quadro** (`perf-ledger.md` 2, "Porta da cabana em `0edacc7`"). ~3,6 ms
+     são as mitigações de shader (decisão depois do B4, S15.47). O resto é o grupo C, redirecionado pelos dados:
+     - C-2 mira os ~11 mil pares por quadro que só acumulam instância;
+     - C-1 fica nas esperas quietas;
+     - C-3 decide as pendentes, que entregam dado.
+     Desenhar C-2 primeiro (o maior volume medido), começando pelas referências (`perf-ledger.md` 6, itens 9 e 16).
+     Em paralelo, os localizados CQ2 + CQ2b e CQ4 (no revisor) e o CQ3.
+  3. **Antes de chamar o usuário:** o build inteiro passa no `msvc-check`, e o roteiro manda conferir o commit no
+     título da janela antes da primeira partida.
 - Também em aberto: P-2 (Ocarina andando, `ocarina-walk-design.md` 4) e a imagem do FE com o P-1, sem rodada até a
   decisão acima.
 - Depois, em ordem: o `Phi` não recuperado (S13.39, item 11), pelo que faltar na imagem depois de B2b, B3 e B4; P-5 com
@@ -52,9 +53,8 @@ item sai daqui no mesmo commit.
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3). **Novo, sem revisão e sem rodada (`234990c`):** na mesma conversão, `ntdll.dll` e `kernel32.dll` com `symbols: ok: ...\SymbolCache\...` e frames `ntdll.dll!Função`; se sair `no pdb matches ... age`, a igualdade de idade dos PDBs `stripped` não vale e volta ao codador; o download agora é o padrão (`e` seguinte a `234990c`): a linha deve trazer `N downloaded` na primeira conversão e não na segunda | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
 | **S15 B2a** (`16ba3cd`; aprovado) | lote A e B1 validados no log de `d89f3c5` (S13.46). Falta do B2a: confirmar por chave que os 4 programas saíram de "native barrier cancellation exit path" (as 13 linhas da partida são de outras chaves?) | `native-shader-gaps.md` S15.10, S13.46 |
 | **Janela do FrameStats** (`dcf8ee1`, deltas `56da84c` e `3012c31`; aprovados) | feito: `janela 4 s` no log de `d89f3c5` e o campo na aba Debug (usuário, 2026-11-12). Falta só, sem pressa: a linha de erro com valor inválido no arquivo de configuração e o texto do período final do D2 num log real | `ocarina-walk-design.md` 22, 23, 27 |
-| **Rodada da noite de 2026-11-12** (B2b, B3, D4 e D5 aprovados) | **Rodou no build errado** (`23e3908`, o da manhã; `perf-ledger.md` 2, "Noite de 2026-11-12"). Feitos ali: C-R, o perfil sem estatísticas e o Pokopia abrindo. Fica para a próxima rodada, que só acontece quando houver sombras e ≥40 FPS esperados na cabana (seção 1): Ocarina na cabana com captura (sombras, luzes, materiais; recusas por chave); linhas de D4 e D5 parado na saída da cabana; Bananza até a caverna (B2b e B5 mexem nele); a M0 do B4 com capturas, se ainda for útil. **Antes da primeira partida, conferir o commit no título da janela** | `native-shader-gaps.md` S15.24, S15.26, S15.29; `ocarina-walk-design.md` 30 |
-| **B2b** (`d852da7..d8612a6`; aprovado como mitigação, S15.28) | **cache de shaders do Ocarina fora do lugar a cada troca de modo.** Ocarina, cabana e campo, perfil `base` (padrão `on`): luzes, sombras e materiais contra antes; no log, as recusas de compute das chaves `0x114996d600` e `0x114992d600` somem e aparece a linha por programa do segundo modo; depois uma partida com `EDEN_POLICY=barrier_noop_fallback=off`, para comparar a imagem. Bananza até a caverna: imagem **igual à de antes, com o chão preto que ele já tem** (usuário, 2026-11-12: o Bananza nunca esteve certo; o critério é não piorar, e dizer se algo melhorou); anotar se as 22 recusas "unclosed reconvergence scope" continuam | `native-shader-gaps.md` S15.24, S15.25 |
-| **D4 e D5** (`3c7a9d3` e `9e34611`, com o delta `74c25a1`/`4a18c53`; aprovados, pareceres 32 e 36) | Ocarina parado na saída da cabana ~30 s, perfil `base`: a linha do destino dos `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, instâncias por draw diferido) e a da espera forçada de fence (quieto ou não, bytes entregues); FPS contra os ~28 de `084755` (custo dos contadores) | `ocarina-walk-design.md` 30 e 31 |
+| **Rodada do B4** (a próxima, e a única até as sombras e os 40 FPS; seção 1) | Ocarina na porta e na cabana com captura contra a referência: objetos de mesh, sombra, luz; zero recusa do estágio 3; os dois computes; FPS contra `180606`; a partida `noshader` só se a imagem mudar (decide as mitigações, S15.47). Bananza até a caverna (B2b e B5 mexem nele) e Pokopia abrindo. **Conferir o commit no título da janela antes da primeira partida** | `native-shader-gaps.md` S15.47, S15.48 |
+| **B2b** e **B3** (aprovados como mitigação, S15.28 e S15.30) | Validado no Ocarina (`0edacc7`, S15.47): agem, sem sombra, ~11% de custo. Falta: Bananza com o padrão `on` (nada pior; as 22 recusas "unclosed reconvergence scope" deveriam sumir com o B5); a decisão de manter ou desligar, na rodada do B4 | `native-shader-gaps.md` S15.24, S15.25, S15.47 |
 | **Logs por jogo** (`docs/logs/README.md`: pelo menos duas partidas por jogo de referência) | Bananza tem 2 (`064330`, `172143`); o Pokopia tem 1 (`172427`): guardar a próxima partida dele que chegar | `docs/logs/INDEX.md`; aviso do `logs_index.py --check` |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passos 1 e 2 no FE** | FE feito sem alarme (19,0 FPS em `041a316`, −2% contra a manhã, sem par no mesmo dia). Falta: par com a âncora `c95aa82` no mesmo dia, antes do `main` | `history/validation-log.md`, linha de `041a316` |
@@ -87,7 +87,7 @@ item sai daqui no mesmo commit.
 - Para o usuário: **nada até a decisão da seção 1** (sombras e ≥40 FPS na cabana). O que estava pedido e não
   rodou (C-00, C-0, FE tranquilo, EDS3 contra EDS2, o saldo do FE contra a âncora) entra nessa rodada só se ainda
   servir para decidir algo; C-R foi feito (`perf-ledger.md` 2, "Noite de 2026-11-12").
-- Para o codador: nada agora (`docs/inbox/coder.md`).
+- Para o codador: `docs/inbox/coder.md` (B4 passos 5 a 8 por S15.48; os dois computes).
 - Para o revisor: `docs/inbox/reviewer.md` (a revisão de lote do `logs_index.py`, que entrou sem revisão). Já voltaram:
   Perf-B1 fechado (`perf-ledger.md` 3 item 9), B5, delta do B4 e passos 1 a 3 do B4 aprovados (S15.39 a S15.41); P-1, D3 e D1 aprovados (`ocarina-walk-design.md` 15 e 19); D2 aprovado depois de Walk-B4 e Walk-B5 (pareceres 18, 24 e 28); S13d-B1 fechado (S13.42); 7.11-B4 fechado (7.11.17).
 - Já voltaram: Tools-B1/B2 fechados e conversor aprovado (Tools.3); 7.11-B1 a B3 fechados e desenho aprovado (7.11.10); O5 aprovado (O0.19.4), delta do 7.5 aprovado (7.5.25), janelas do 7.9 aprovadas, 7.9-B4 fechado (7.9.29); rascunho do alcance provado bloqueado só por 7.9-B5 (7.9.24), fechado em 7.9.26; lote mecânico M1 a M4 e M7 aprovado (Lote.1), M1-D1 resolvida (bytecode retirado).

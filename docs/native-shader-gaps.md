@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. **B4 passos 5 a 8: desenho fechado em S15.48, ao codador.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47, S15.48 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5706,3 +5706,106 @@ Isso protege a convergência do ASL, sem alegar validação da barreira/terminad
 17 casos / 500 asserções, convergência 1 caso / 4 asserções, duas mutações por asserção e msvc-check sem achados
 relatados no registro. Sem TranslateProgram completo, módulo SPIR-V final, GPU, MSVC ou jogo. Passos 5 a 8
 continuam dependendo do fechamento do desenho S15.44; S15-B3/B4 não foram reabertos.
+
+
+### S15.47 Rodada em `0edacc7`: B2b e B3 no Windows, na porta da cabana (planejador, 2026-11-12, noite)
+
+Partidas em `docs/logs/2026-11-12-porta-0edacc7/`, Ocarina, cache de shaders fora do lugar (relato do usuário):
+- `180438`, `base`, girando no próprio eixo;
+- `180606`, `base`, parado na porta da cabana;
+- `180931`, `noshader` (as duas mitigações desligadas), parado na porta.
+Capturas da mesma porta: `anexo-porta-vibeden-0edacc7.jpg` (a nossa, `base`) e `anexo-porta-fritchii-v5.8.4.jpg` (a
+referência).
+
+**As mitigações agem (verificado no log):**
+- B2b: 6 programas `lowered in the barrier no-op mode`.
+- B3: 25 braços aceitos (`float arms accepted without an exclusion proof 25`).
+- As 42 recusas gráficas de "native barrier cancellation mode" e as 29 de `Phi` não resolvido, que aparecem no
+  `noshader`, somem no `base`.
+- Draws sem pipeline: de 1.918/s (62 por quadro) para 627/s (23 por quadro). Os programas recuperados desenham.
+
+**A imagem não mudou no essencial (captura do usuário).** Continua sem sombra. Contra a referência na mesma porta,
+faltam:
+- a porta de madeira;
+- o jarro à esquerda;
+- as folhagens nas paredes;
+- o cesto à direita;
+- o gorro do Link.
+A luz sai alaranjada e estourada; a referência é mais escura, com oclusão de ambiente. Objeto ausente começa por draw
+e shader (`AGENTS.md` 8), e o log aponta duas lacunas:
+
+1. **Task e mesh (B4, passos 5 a 8).** São 43 recusas "Unsupported native graphics shader stage 3": o estágio 3 é
+   `Maxwell::ShaderType::Tessellation`, o slot onde o jogo prende o programa de mesh (S15.37). Elas derrubam os 23
+   draws por quadro que sobram sem pipeline. Tantos objetos ausentes de uma vez combinam com geometria desenhada por
+   mesh (hipótese forte). A M0 não chegou a responder: a partida `NO_MESH` do Fritchii veio sem captura (`perf-ledger.md`
+   2, "Noite de 2026-11-12"). **É a primeira peça da imagem.** O desenho fechado está em S15.48.
+2. **Dois programas de compute que não viram pipeline, em todo quadro.** São 55 a 57 dispatches recusados por segundo
+   (`Work outcomes`: ~2 por quadro). Os motivos são `CreateComputePipeline: SPIR-V Instruction is not implemented` e
+   `Failed to track indirect branch is not implemented`; o segundo está no registro desde O0.14 (`ocarina-plan.md`) e
+   nunca foi atacado. Um compute recusado em todo quadro pode explicar a luz estourada (exposição automática) ou a
+   falta de sombra (hipóteses, sem prova). O log não dizia quais programas nem qual instrução. Desde `94b8728`, os
+   emissores dizem o nome da função e o erro do compute diz o `unique_hash` e o hash da chave. **Achar os dois no dump**
+   (os 118 `*_cs.ash` de `shaders.zip`) **é trabalho de nuvem**: vai ao codador em `docs/inbox/coder.md`.
+
+**Custo das mitigações (medido, uma partida por braço, parado na porta).** Com draws por quadro comparáveis (1.724 no
+`base` e 1.747 no `noshader`, 1,3% de diferença):
+- `base`: 27,75 FPS, quadro de 36,0 ms, trás a 16,62 µs por draw;
+- `noshader`: 30,85 FPS, quadro de 32,4 ms, trás a 14,33 µs por draw.
+**As duas mitigações custam ~11% do quadro**, acima do orçamento de 5% por item, sem ganho visível ainda. Hipótese: os
+programas recuperados usam o caminho de tabela em buffer e comparação de profundidade, que é mais caro por draw.
+**Decisão (planejador):** o padrão continua `on` até o B4 entrar, porque a imagem vem antes da velocidade (`AGENTS.md`
+1). Na rodada do B4, a captura da porta diz o que cada uma traz:
+- se a sombra e os objetos aparecerem sem elas, viram `off`;
+- se aparecerem só com elas, o custo vira item de desempenho, com perfil.
+**O que derrubaria:** uma segunda partida de cada braço com outro resultado (o nível do dia varia ~3,5%).
+
+### S15.48 B4, passos 5 a 8: desenho fechado (planejador, 2026-11-12, noite; fecha S15.44 com o parecer S15.45)
+
+**É o que o codador lê.** O desenho de execução é S15.44 (P1 a P6, a ordem dos passos e os testes), com as decisões
+abaixo no lugar do que elas contradizem. Nenhuma decisão traz mecanismo, dono, thread ou contrato que o revisor não viu.
+Todas são as alternativas que o próprio parecer propôs, então vão ao codador sem delta.
+
+- **S15-B5 (incorporado): o que P1 conserva.** A interface do mesh conserva:
+  (a) as genéricas lidas pelo fragmento;
+  (b) os builtins que a rasterização consome: posição, camada, viewport, tamanho de ponto e as primitivas e a contagem
+  (a estrutura da emissão);
+  (c) **os builtins que o fragmento lê, em particular `PrimitiveId`**, como saída por primitiva (`PerPrimitiveEXT`),
+  como na referência `fritchii-v5.8.4` (`4f5c531`, `DefineMeshOutputs`).
+  As outras linhas não genéricas do cabeçalho (`ClipDistance` sem emissão real, `CullDistance`, `CullPrimitiveEXT`,
+  `ViewportMask`, `VprsTableIndex`) são **recusadas com motivo próprio** quando o programa as escreve e o caminho não
+  as emite. Nunca são podadas como genérica morta.
+  Testes: o fragmento lê `PrimitiveId` e nenhuma genérica; e a genérica 0. A mutação que tira `PrimitiveId` da regra
+  derruba uma asserção.
+- **S15-D19 (incorporada):** a poda omite só as variáveis e as cópias de saída. O layout canônico (índice, grupo de 32,
+  stride, número original de linhas) não muda. A dependência do fragmento vem pelo `RuntimeInfo` do pipeline (a chave
+  já tem o hash do fragmento); não nasce cache de módulo de mesh independente do consumidor. A máscara `PerPrimitiveEXT`
+  do fragmento corresponde à interface conservada. Teste: poda de uma linha intermediária com outra linha viva depois
+  dela.
+- **S15-D20 (decidida: clamp da referência, declarado).** Endereço constante fora da região: **prende como a
+  referência**, porque é o que faz a referência rodar o jogo e recusar pode perder draws que o console desenha
+  (`AGENTS.md` 4.1: na dúvida, o rápido e compatível). É aproximação declarada, não exatidão de hardware. Leva um
+  contador de tradução, "acessos traduzidos com clamp constante", na linha `[Mesh]`, sem afirmar que o ramo executou.
+  O `EmitIsbeWriteMapU32` com **endereço 3 é a contagem de primitivas**, como na referência, e fica fora da regra
+  genérica de limites. Limites e unidade são por operação: payload e atributos em word (vindo de byte); mapa U8 em
+  byte. Testes: primeiro e último endereço válido, o primeiro fora (clamp e contador) e a forma do endereço 3, com o
+  tamanho tirado de `MeshInfo`. **O que derrubaria:** imagem errada num jogo que o clamp explique; então vira recusa com
+  opcode, região e endereço no log.
+- **S15-D21 (incorporada):** P5 é suposição. O contador de `first != 0` fica, e o relato e o log dizem "não
+  demonstrado". Se ele der diferente de zero num jogo, abre item.
+- **S15-D22 (incorporada):** "custo zero" só descreve o diagnóstico desligado. A conta de memória compartilhada inclui
+  o payload e os limites combinados. O FE é o controle do teste de bit por draw no caminho comum. A medida é a da
+  rodada.
+- **Draw (parecer S15.45 (c), incorporado como requisito):**
+  - antes de consultar o pipeline, `FlushWork` e `FlushCaching`;
+  - pipeline nulo testado antes de `IsMeshPipeline`, e o caminho assíncrono e diferido de sempre;
+  - no `Configure`, nada do que não é geometria é pulado: buffers uniform, storage e texture com seus produtores,
+    alvos e render pass, descritores, push constants, barreiras e locks. `DoUpdateGraphicsBuffers` não se pula
+    inteiro;
+  - depois do draw, `FlushStorageWrites`, queries e `TickWork`;
+  - transform feedback, indireto e limite de grupos continuam recusados;
+  - os grupos e o estado vão por valor ao worker.
+- **Ordem:** passos 5 a 8 como em S15.44, cada um em commit próprio, com o `msvc-check` da entrega **e o
+  `--all-lines` nos arquivos que usam um tipo mudado** (o que derrubou o build em `88a65d5`).
+- **Windows (uma rodada só, pela decisão do usuário em `handoff-planner.md` 1):** Ocarina na porta e na cabana, com
+  captura contra a referência: a porta, o jarro, as folhagens e o gorro aparecem; zero recusa do estágio 3; linha
+  `[Mesh]`; FPS contra `180606`.

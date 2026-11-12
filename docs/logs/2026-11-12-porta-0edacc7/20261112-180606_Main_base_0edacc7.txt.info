@@ -1,0 +1,40 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    0edacc7058f9ddf68b2f6fae7c1c4be3bf105165
+# Branch:    dev
+# Subject:   shader_recompiler: handle the Task and Mesh stages in the six exhaustive stage switches
+# Built:     2026-11-12 18:00:33
+# Deployed:  2026-11-12 18:00:39 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [   7.364633] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process)
+# [   7.364654] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   7.364663] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-12-18-06_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261112-180606_Main_base_0edacc7.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-180606_Main_base_0edacc7.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 53 native draws that failed, 77 native shaders rejected, 1 userspace panics, 230 unmapped device reads
+#    FPS by window (4 s; time in the log): 18s:48 22s:52 26s:56 30s:60 34s:60 39s:20 43s:12 47s:22 51s:24 55s:27 59s:28 63s:28 67s:27 71s:28 75s:28 79s:28
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-180606_Main_base_0edacc7.txt
+#    window 51..71 s of the log, 5 reports
+#    CSV t=0 (first present) at 14.148 s of the log; 15 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 555: 27.75 FPS, mean 36.0 ms, median 35.4 ms, p95 43.1 ms
+#    draws per frame 1724 (compare runs only when this matches)
+#    back thread: busy 79.5%, 47838 draws/s, 16.62 us per draw (per report: 16.99 16.69 16.56 16.54 16.32; sd 1.5%)
+#    back thread per frame: busy 28.7 ms, not busy 7.4 ms
+#    other busy (methods outside draws, not attributed): 27.4%
+#    front waiting on the back (split drains): 63.3% of a second, 22.8 ms per frame
+#    front waiting for guest submissions: 0.0% of a second, 0.0 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 10.0% of a second, 3.6 ms per frame
+#    other threads in Wait(tick): 18.8% of a second, 6.8 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.4%
+#    lock wait span: 0.4%
+#    Vulkan worker busy: 19.8%
+#

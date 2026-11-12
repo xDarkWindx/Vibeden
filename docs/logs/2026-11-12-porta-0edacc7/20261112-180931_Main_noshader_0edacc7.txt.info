@@ -1,0 +1,41 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=noshader
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    0edacc7058f9ddf68b2f6fae7c1c4be3bf105165
+# Branch:    dev
+# Subject:   shader_recompiler: handle the Task and Mesh stages in the six exhaustive stage switches
+# Built:     2026-11-12 18:00:33
+# Deployed:  2026-11-12 18:00:39 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# EDEN_POLICY=barrier_noop_fallback=off,texture_handle_float_arm=refuse
+# [   5.669574] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=off (origin: EDEN_POLICY; compat; boundary: process), texture_handle_float_arm=refuse (origin: EDEN_POLICY; compat; boundary: process)
+# [   5.669591] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [   5.669599] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-12-18-09_The Legend of Zelda Ocarina of Time_0400486024DEC000_s1.csv -> 20261112-180931_Main_noshader_0edacc7.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-180931_Main_noshader_0edacc7.txt
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    signs: 81 native draws that failed, 78 native shaders rejected, 1 userspace panics, 243 unmapped device reads
+#    FPS by window (4 s; time in the log): 16s:47 20s:52 25s:58 29s:60 33s:46 38s:7 42s:26 46s:22 50s:28 54s:31 58s:31 62s:31 66s:31 70s:30 71s:30
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-180931_Main_noshader_0edacc7.txt
+#    window 50..70 s of the log, 5 reports
+#    CSV t=0 (first present) at 12.470 s of the log; 14 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Aggressive*, astc_recompression=Bc3*, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, System.fast_gpu_time=Normal (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate
+#    frames 617: 30.85 FPS, mean 32.4 ms, median 32.2 ms, p95 35.7 ms
+#    draws per frame 1747 (compare runs only when this matches)
+#    back thread: busy 77.2%, 53892 draws/s, 14.33 us per draw (per report: 14.23 14.18 14.45 14.42 14.39; sd 0.8%)
+#    back thread per frame: busy 25.0 ms, not busy 7.4 ms
+#    other busy (methods outside draws, not attributed): 29.6%
+#    front waiting on the back (split drains): 59.7% of a second, 19.3 ms per frame
+#    front waiting for guest submissions: 0.0% of a second, 0.0 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 8.8% of a second, 2.9 ms per frame
+#    other threads in Wait(tick): 20.4% of a second, 6.6 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.4%
+#    lock wait span: 0.5%
+#    Vulkan worker busy: 21.0%
+#
