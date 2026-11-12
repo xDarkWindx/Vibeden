@@ -63,6 +63,9 @@
         # The decoder's image release completes at once after the end of a video (video-plan.md 3 and 4): the "with"
         # arm of the end-of-stream comparison, and of an A/B if it becomes the default.
         eosnow   = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
+        # A colour view bound as it is under a depth-compare descriptor of a buffer-backed texture table, as the
+        # reference fork does (native-shader-gaps.md S13.47): the arm that shows whether the Ocarina shadows appear.
+        bind     = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'buffer_table_depth_on_color=bind' }
 
         # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
         # commented once its run is done, so the everyday list stays short.
