@@ -1426,7 +1426,9 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
                                              key.unique_hash);
 
 } catch (const Shader::Exception& exception) {
-    LOG_ERROR(Render_Vulkan, "{}", exception.what());
+    // Name the program: without the key a failed compute pipeline cannot be found in a shader dump.
+    LOG_ERROR(Render_Vulkan, "Compute pipeline {:016x} (key hash {:016x}) failed: {}", key.unique_hash, key.Hash(),
+              exception.what());
     return nullptr;
 }
 
