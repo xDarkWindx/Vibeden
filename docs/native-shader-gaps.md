@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; diff em S13.45; falta Windows (sombras, limites reais e custo); deixas D5 a D7 no parecer | S13.45, S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b `aberto` e fora da fila por ora (S15.11: 9 formas, 6 pedem mudar o modelo de reconvergência; os forks recusam os mesmos 9 programas); B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.7, S15.8, S15.11, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3489,3 +3489,74 @@ Substitui S15.4 como o que o codador lê (S15.4 e S15.2 ficam como registro da s
      mesmo resultado antes e depois, e a contagem por motivo do `drv.cpp` igual fora dos 4 programas.
 - **Pare se:** os 4 programas da forma 2 não passarem só com o laço (pediria mexer na pré-varredura: volta ao
   planejador); algum programa hoje aceito mudar de saída.
+
+### S15.11 B2b, forma 1 do `BREAK` (9 programas): levantamento das variantes e decisão de ordem (planejador, 2026-11-12; pré-desenho; sobre `ad22221`)
+
+Levantamento por subagente (cópias instrumentadas fora do repositório, `drv.cpp` sobre o dump; nada commitado). Grau:
+**relato de execução do subagente**; o planejador conferiu por leitura a regra dos forks (Eglantine `origin/nx2`
+`6be10b5c1`, `lower_to_maxwell.h`, `case 0x945: case 0x941: case 0x942`), o laço de cancelamento e o `case 0xb82`
+nossos; não repetiu as execuções. Linhas de `lower_to_maxwell.h` em `c392820`.
+
+**1. Forks.** Nenhum fork aceita os 9 programas; todos aceitam os 4 da forma 2.
+
+| Fork e ponta | Forma 2 (4) | Forma 1 (9) |
+| --- | --- | --- |
+| Eglantine `origin/nx2` `6be10b5c1` (o clone do Djihads80 é igual) | aceita | recusa no fim do programa: "native program has no unconditional EXIT" |
+| Fritchii tag `fritchii-v5.8.4` `4f5c53149` e `origin/nx2` `f66ea633d` | aceita | mesma recusa |
+| zortos293/lichii `origin/nx2` `2eb5f081c` | aceita | mesma recusa |
+
+- **A regra deles para a barreira:** `BSSY`, `BSYNC` e `BREAK` são **no-ops**, sem prova ("Eden runs threads
+  independently, so all three are no-ops"). Por isso passam de todos os `BREAK`. O nosso lowering emite tokens de
+  verdade (SSY/PBK/SYNC/BRK) e prova a saída; a regra deles não encaixa sem trocar esse modelo, e já foi recusada como
+  forma local na revisão do S10 (seção "Critério 2 e o que ficou de fora").
+- **Onde eles param:** os programas têm `BRX` (`0x949`), que os forks não fecham (*relato; o `drv.cpp` roda sem o mapa
+  de endereços capturado, então não se sabe se em jogo o fork os aceitaria*). O nosso lowering trata o `BRX` à parte.
+- **Consequência para a ordem (hipótese forte, não medida em jogo):** o Fritchii mostra o Ocarina com sombras e
+  materiais (capturas de 2026-11-11) **recusando estes mesmos 9 programas**. Eles não são o que falta para a nossa
+  imagem chegar à dele.
+
+**2. As variantes.** Cada um dos 9 programas tem 26 `BREAK`: 11 passam hoje, 15 são recusados, com as mesmas formas
+nos 9 (135 registros, 9 formas). `g` é o guard do `BREAK`; "escopos" é `barrier_tokens.size()`.
+
+| Forma | Escopos | Depois do `BREAK` | Por programa | Onde cai hoje |
+| --- | --- | --- | --- | --- |
+| A | 2 | `@!g BRA` para o join interno; comparação; adiante um `@P EXIT` condicional | 1 | `prove_linear_exit`: guard do `BRA`; `prove_exit_path`: qualquer `EXIT` devolve falso |
+| B | 2 | `@g BRA` para um trecho reto, antes do join externo, em que outros desvios também entram | 1 | `exclusive_cleanup`; `prove_exit_path`: `EXIT` |
+| C | 2 | `@g FMUL` imediato (`0x820`); `@g BRA` para o join externo | 1 | as duas provas querem o `BRA` logo depois (ou um move) |
+| D | 3 | `BREAK` do escopo mais interno; `@!g BRA` para o `BSYNC` desse escopo; `BRA` | 6 | laço de cancelamento ("native barrier cancellation mode"): exige um `BREAK` consecutivo por escopo interno; **as provas nem são alcançadas** |
+| E | 3 | `@g BRA` para dentro do corpo do escopo do meio | 2 | idem |
+| F | 3 | `@g BRA` para dentro do corpo do escopo mais interno | 1 | idem |
+| G | 4 | `@!g BRA` para dentro do corpo do escopo mais interno | 1 | idem |
+| H | 4 | `@g BRA` para dentro do corpo do escopo 2 | 1 | idem |
+| I | 4 | `@g 0x81c` (**escreve predicado**); `@g BRA` para o `BSYNC` do escopo 3 | 1 | idem |
+
+- **A, B e C (3 por programa, 27):** dois alargamentos das provas as aceitam no protótipo: (1) `EXIT` condicional
+  simples na busca de `prove_exit_path` como "o ramo tomado termina, o não tomado segue"; (2) sequência de instruções
+  de dados com o guard do `BREAK` que não escrevem predicado (não só os moves de S15.5).
+- **D a I (12 por programa, 108):** um `BREAK` só, do escopo mais interno, com outro escopo interno ainda aberto entre
+  ele e o SSY externo. Pedem **cancelamento por escopo** (cancelar só o do topo e provar que a saída termina no join
+  do pai) e mexer também na **pré-varredura** que decide quais escopos pais viram escopos de sync
+  (`cancellation_parent_scopes`, começo do arquivo; aplicada no `case 0x945`). Forçar a aceitação no `case 0x942` não
+  dá uma pilha certa no Maxwell para estas formas (*inferido da leitura, não executado*). A forma I ainda traz uma
+  escrita de predicado entre o `BREAK` e o `BRA`, que as provas de hoje tratam como proibida.
+
+**3. Depois dos `BREAK`.** Com todos forçados, os 9 param em **mais um** obstáculo, um por programa: `LDC` indexado
+(`0xb82`) com o campo de largura (bits 73 a 75) igual a 2; o `case 0xb82` só aceita 0, 4 e 5 ("native indexed constant
+load mode"). Com esse também contornado, os 9 passam do lowering. Os forks passam dele (chegam ao fim do programa).
+
+**4. Decisão (planejador): o B2b fica `aberto`, atrás de B3 e de P-2, e não se desenha agora.**
+- *Motivo:* A a C sozinhas não fazem nenhum programa traduzir; o que falta (D a I) é mudança de contrato do modelo de
+  reconvergência, com pré-varredura, mais o `LDC` de largura 2; e a referência que mostra a imagem certa recusa os
+  mesmos programas (item 1). Custo alto, ganho de imagem não demonstrado.
+- *O que o traria de volta:* a rodada do S13d (ou a seguinte) mostrar, com as sombras ligadas, defeito de imagem ou
+  recusa por segundo que caia nestes 9 programas (as chaves aparecem no log de recusas); ou um fork passar a
+  aceitá-los. A hipótese de S15 item 3 (computes que preenchem as listas de luz) **continua sem confirmação**: a
+  contagem de recusas por chave na próxima rodada do Ocarina decide.
+- *Se voltar, a ordem de trabalho:* (i) decidir entre manter o modelo de tokens com cancelamento por escopo ou
+  adotar a regra dos forks (no-op) para programas com `BREAK` aninhado: é mudança de padrão de um caminho que outros
+  jogos usam, com desenho e A/B de imagem no Bananza, que tem `BREAK` aceito hoje; (ii) `LDC` de largura 2 como porte
+  (os forks o aceitam); (iii) só então A a C.
+- **B2a não muda:** os 4 programas da forma 2 não têm outro obstáculo (passam inteiros no protótipo e nos forks).
+
+**Não verificado:** tradução em IR ou SPIR-V de qualquer um dos 13; correção da aceitação forçada; se os forks
+aceitariam os 9 em jogo; a classificação dos destinos dos desvios (conferida à mão pelo subagente em 2 dos 9).
