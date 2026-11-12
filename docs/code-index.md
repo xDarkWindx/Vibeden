@@ -127,7 +127,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/mesh_stats.cpp` | B4 step 8 (docs/native-shader-gaps.md S15.44): video_core/mesh_stats.h, the [Mesh] line. tools/mesh-state-harness |
 | `src/tests/video_core/native_hmma.cpp` | testes do HMMA compacto executando o SPIR-V emitido (`[native-hmma]`, `native-hmma-harness`) |
 | `src/tests/video_core/native_mesh.cpp` | B4 step 5 (docs/native-shader-gaps.md S15.44, closed in S15.48): SPIR-V emission of task and mesh programs, read |
-| `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`, fase pelo endereço gravado), separado de `native_shader.cpp` (Smell-D12) |
+| `src/tests/video_core/native_shader_captured.cpp` | o caso oculto dos dumps (`[.native-shader-captured]`, fase pelo endereço gravado, `.env` de S15-D33 quando existe) e o formato `[shader-dump-env]`; separado de `native_shader.cpp` (Smell-D12) |
 | `src/tests/video_core/native_shader_environment.h` | `EmptyEnvironment`, o ambiente comum dos casos do tradutor nativo (`native_shader.cpp` e `native_shader_captured.cpp`) |
 | `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
 | `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
@@ -162,6 +162,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/mesh_state.h` | The state a Switch 2 task or mesh program is translated with (B4, docs/native-shader-gaps.md S15.37 S15-B4, S15-D16 |
 | `src/video_core/mesh_stats.h` | The [Mesh] line (B4 step 8, docs/native-shader-gaps.md S15.44 and S15.48): task and mesh pipelines and draws per |
 | `src/video_core/register_write_stats.h` | D3 (docs/ocarina-walk-design.md 9.3), statistics only: the 3D engine's register writes that repeat |
+| `src/video_core/shader_dump_env.h` | S15-D33: o ambiente de um programa dumpado (`<id>_<hash>_<estágio>.env`: endereço inicial, deslocamento, memórias, workgroup, leituras de cbuf), escrito pelo `DumpImpl` e lido pelo caso `[.native-shader-captured]`; puro |
 | `src/video_core/staging_invalidate.h` | Immutable CPU-visibility descriptor of a download staging allocation (inventory 7.7.4/7.7.5). |
 | `src/video_core/work_outcomes.h` | These are observations of existing exits, not instructions to execute or retry work. |
 

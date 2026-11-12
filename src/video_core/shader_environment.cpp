@@ -38,6 +38,7 @@
 #include "core/policy_registry.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/memory_manager.h"
+#include "video_core/shader_dump_env.h"
 #include "video_core/shader_environment.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/textures/texture.h"
@@ -109,7 +110,7 @@ static std::string_view StageToPrefix(Shader::Stage stage) {
 
 static void DumpImpl(u64 /*pipeline_hash*/, u64 shader_hash, std::span<const u64> code,
                      [[maybe_unused]] u32 read_highest, [[maybe_unused]] u32 read_lowest,
-                     u32 initial_offset, Shader::Stage stage) {
+                     u32 initial_offset, Shader::Stage stage, const VideoCommon::ShaderDumpEnv::Env& env) {
     const auto dump_dir{Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir)};
     if (!Common::FS::CreateDir(dump_dir)) {
         LOG_ERROR(Common_Filesystem, "Failed to create dump directory");
@@ -131,6 +132,34 @@ static void DumpImpl(u64 /*pipeline_hash*/, u64 shader_hash, std::span<const u64
     for (size_t i = 0; i < INST_SIZE + padding_needed; i++) {
         shader_file.put(0);
     }
+    // S15-D33: the environment beside the code, so that the cloud translates the program as the emulator did.
+    const auto env_name{dump_dir / fmt::format("{:016x}_{:016x}_{}.env", Settings::GetCurrentProgramID(),
+                                               shader_hash, prefix)};
+    std::ofstream env_file(env_name, std::ios::out | std::ios::binary | std::ios::trunc);
+    env_file << VideoCommon::ShaderDumpEnv::Format(env);
+    if (!shader_file || !env_file) {
+        LOG_ERROR(Common_Filesystem, "Failed to write the dump of shader {:016x}", shader_hash);
+    }
+}
+
+template <typename Values>
+static VideoCommon::ShaderDumpEnv::Env MakeDumpEnv(u32 start_address, u32 initial_offset, u32 local_memory_size,
+                                                   u32 shared_memory_size, const std::array<u32, 3>& workgroup_size,
+                                                   u32 texture_bound, const Values& cbuf_values) {
+    VideoCommon::ShaderDumpEnv::Env env{
+        .start_address = start_address,
+        .initial_offset = initial_offset,
+        .local_memory_size = local_memory_size,
+        .shared_memory_size = shared_memory_size,
+        .workgroup_size = workgroup_size,
+        .texture_bound = texture_bound,
+        .cbuf_reads = {},
+    };
+    env.cbuf_reads.reserve(cbuf_values.size());
+    for (const auto& [key, value] : cbuf_values) {
+        env.cbuf_reads.push_back(VideoCommon::ShaderDumpEnv::FromKey(key, value));
+    }
+    return env;
 }
 
 GenericEnvironment::GenericEnvironment(Tegra::MemoryManager& gpu_memory_, GPUVAddr program_base_,
@@ -254,7 +283,9 @@ u64 GenericEnvironment::CalculateHash() const {
 }
 
 void GenericEnvironment::Dump(u64 pipeline_hash, u64 shader_hash) {
-    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage);
+    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage,
+             MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
+                         texture_bound, cbuf_values));
 }
 
 void GenericEnvironment::Serialize(std::ofstream& file) const {
@@ -1133,7 +1164,9 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
 }
 
 void FileEnvironment::Dump(u64 pipeline_hash, u64 shader_hash) {
-    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage);
+    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage,
+             MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
+                         texture_bound, cbuf_values));
 }
 
 bool FileEnvironment::HasNativeRegisterCopies() const {

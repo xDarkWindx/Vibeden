@@ -49,6 +49,7 @@ Nomes (verificado em `src/video_core/shader_environment.cpp`, `DumpImpl` e o blo
 | Arquivo | O que é |
 | --- | --- |
 | `<id do jogo>_<hash do shader>_{vs,fs,cs,...}.ash` | código do programa como o jogo o entregou, por estágio; o hash é o `unique_hash` das linhas de log |
+| `<id do jogo>_<hash do shader>_{vs,fs,cs,...}.env` | desde 2026-11-12 (S15-D33): o ambiente com que o emulador traduziu o programa (endereço inicial, deslocamento do `.ash`, memória local e compartilhada, workgroup, banco de texturas e cada palavra de cbuf lida), em texto; formato em `src/video_core/shader_dump_env.h`. O caso `[.native-shader-captured]` o usa quando está ao lado do `.ash` |
 | `<id>_native_<endereço>_brx_stage<N>.bin` e `.txt` | programa nativo com desvio indireto: as instruções e, no `.txt`, as tabelas de desvio lidas do cbuf (os **alvos** do `.txt` saem deslocados de `cabeçalho / 16`: `native-shader-gaps.md` S15.23; correção pedida) |
 | `<id>_native_<endereço>_rejected_at_<offset>.bin` | programa nativo que o tradutor recusou, com o offset da instrução recusada no nome |
 
