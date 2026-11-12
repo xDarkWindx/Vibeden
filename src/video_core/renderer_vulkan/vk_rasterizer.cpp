@@ -638,6 +638,18 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     BackStats::Mark(BackStats::Queries);
     if (mesh) {
         scheduler.Record([mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(mesh_groups, 1, 1); });
+        // S15-D26: the approximations of a mesh draw leave a line the first time, statistics on or off.
+        static std::atomic<bool> warned_first{};
+        static std::atomic<bool> warned_instanced{};
+        if (mesh_first_nonzero && !warned_first.exchange(true)) {
+            LOG_WARNING(Render_Vulkan, "Mesh draw with a first vertex not zero: ignored, as the reference does "
+                                       "(not demonstrated; counted in [Mesh] with the statistics on)");
+        }
+        if (drawing_instances > 1 && !warned_instanced.exchange(true)) {
+            LOG_WARNING(Render_Vulkan, "Mesh draw with {} instances: launched once, as the reference does "
+                                       "(counted in [Mesh] with the statistics on)",
+                        drawing_instances);
+        }
         if (BackStats::Enabled()) {
             VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_groups, mesh_first_nonzero,
                                              drawing_instances > 1);
@@ -1733,6 +1745,17 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
 void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     auto& regs = maxwell3d->regs;
     auto& flags = maxwell3d->dirty.flags;
+    // S15-D28 (docs/native-shader-gaps.md S15.52): a mesh pipeline has no topology, primitive restart nor vertex input
+    // state, dynamic or not, and by the specification what was set before is undefined after binding it. The first
+    // ordinary pipeline after one sets them again. (Patch control points are not a dynamic state here.)
+    if (pipeline->IsMeshPipeline()) {
+        last_draw_was_mesh = true;
+    } else if (last_draw_was_mesh) {
+        last_draw_was_mesh = false;
+        state_tracker.InvalidatePrimitiveTopology();
+        flags[Dirty::PrimitiveRestartEnable] = true;
+        flags[Dirty::VertexInput] = true;
+    }
     const auto topology = maxwell3d->draw_manager.draw_state.topology;
     const bool topology_changed = state_tracker.ChangePrimitiveTopology(topology);
     if (topology_changed) {

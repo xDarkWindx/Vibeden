@@ -280,6 +280,11 @@ public:
         return Exchange(Dirty::LineRasterizationMode, false);
     }
 
+    /// The next ChangePrimitiveTopology reports a change (S15-D28: after a mesh pipeline, which has none).
+    void InvalidatePrimitiveTopology() {
+        current_topology = INVALID_TOPOLOGY;
+    }
+
     bool ChangePrimitiveTopology(Maxwell::PrimitiveTopology new_topology) {
         const bool has_changed = current_topology != new_topology;
         current_topology = new_topology;

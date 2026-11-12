@@ -143,6 +143,8 @@ public:
     bool drawing_indirect{};
     /// Instances of the draw being prepared (Draw): a mesh draw launches its groups once (counted in [Mesh]).
     u32 drawing_instances{1};
+    /// The last pipeline drawn with was a mesh pipeline (S15-D28).
+    bool last_draw_was_mesh{};
 
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;

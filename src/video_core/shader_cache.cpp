@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -80,7 +81,12 @@ bool ShaderCache::ReadMeshState(MeshState& state) const {
     const auto& geometry{regs.pipelines[static_cast<size_t>(Regs::ShaderType::Geometry)]};
     const GPUVAddr address{(static_cast<u64>(geometry.reserved[0] & 0xff) << 32) | geometry.reserved[1]};
     if (!gpu_memory->IsFullyMappedRange(address, sizeof(state.header))) {
-        LOG_ERROR(HW_GPU, "Unmapped mesh primitive header at {:#x}", address);
+        // S15-D27: read twice per draw while it lasts; the first 8 and then every power of two, with the count.
+        static std::atomic<u64> unmapped{};
+        const u64 count{++unmapped};
+        if (count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(HW_GPU, "Unmapped mesh primitive header at {:#x} (reads so far: {})", address, count);
+        }
         return false;
     }
     gpu_memory->ReadBlockUnsafe(address, state.header.data(), sizeof(state.header));
