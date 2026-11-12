@@ -316,10 +316,15 @@ quadro sem andar: é o primeiro ponto pesado **reproduzível** do Ocarina, e ser
 os envios e as imagens reenviadas caem a zero e o FPS sobe de 16 a 27. **De 79,4 a 87,4 s, patamar: 28,3 FPS**, mediana
 35,2 ms, p95 38,8, p99 41,6, `1% low` 22,6 (2 quadros), 52 quadros por minuto acima de 40 ms e nenhum acima de 50. De
 ~88 a 100 s, 22,7 FPS com o mesmo trabalho por quadro (1.945 draws; o tempo da trás por draw sobe 34% sem nenhum contador
-mudar); depois, 26,2 FPS até o fim. ~~É a captura do perfil.~~ **Retirado:** o usuário gravou o perfil nos ~10 s finais
-(103 a 114 s do log), a 26,2 FPS; a queda de 88 a 100 s fica **sem explicação** (tudo mais lento por unidade, como CPU
-mais lenta: frequência, temperatura ou outro programa; hipótese) e o nível não voltou aos 28,3. O custo de gravar o
-perfil não está demonstrado (26,2 contra 26,2 antes da captura). O quadro é lento por inteiro e
+mudar); depois, 26,2 FPS até o fim. **Quando foi a captura (revisto duas vezes):** o usuário
+gravou ~10 s de perfil e não tem certeza de quando. Pelo CSV em meios segundos, a queda tem bordas nítidas: de 27 a 28
+FPS para 22 a 23 **aos 86,5 s** e de volta **aos 101,2 s** do log (14,7 s), com o mesmo trabalho por quadro e tudo mais
+lento por unidade. Bordas assim pedem um evento que liga e desliga, não temperatura nem cena: **a captura (10,5 s
+gravados, mais o início e o fim do coletor) é a explicação mais provável (hipótese)**. Se for, gravar o perfil custa
+~20% do FPS e os tempos absolutos do perfil são de uma CPU mais lenta; os percentuais valem. Depois da queda o nível
+fica em 26,2, não volta aos 28,3 (sem explicação). Roteiro, pelo usuário e pelos contadores: carga até ~53 s; andando
+até a saída, com envios de imagem até ~75 s; parado daí em diante. **O patamar parado sem captura é de 75 a 86,5 s, ~28
+FPS**; o "~23" que o usuário viu na tela bate com o trecho da queda. O quadro é lento por inteiro e
 sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no p99.
 
 **Orçamento do patamar, por quadro de 35,4 ms (relatórios de 79,7 e 83,8 s; medido, uma partida):**
