@@ -27,7 +27,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13 | handle de textura de tabela em buffer escolhido por `SelectU32`, `Phi` ou `CompositeExtractU32x2` (`texture_pass.cpp`, `MakeInst`: "Unresolved buffer-backed texture expression") | `aprovado`: S13-B1 fechado e S13-D1 atendida em S13.14; delta `3e6c734`, relato S13.12; as três formas do `Tracker` (relato S13.3); nenhum handle da amostra fica sem resolver, mas 129 de 152 programas passam a parar na operação (S13b); 137 pipelines do Ocarina na entrada da cena 3D (`90c3bae`); dump no repositório | S13, S13.1, S13.2, S13.3, S13.8, S13.12; `ocarina-plan.md` O0.20; `docs/dumps/README.md`; `tools/native-texture-handle-probe` |
 | S13b | amostragem com profundidade e `ColorArray2D` no caminho de textura em buffer | `aprovado` (parecer S13.18, sem [B]; S13b-D4 fechada em S13.19); falta a rodada do Windows (`handoff-planner.md` 3) e a medida do custo | S13.11, S13.15, S13.16, S13.18, S13.19; S13.21 (exame de rotina: S13b-D5, custo por draw e memória da tabela no Ocarina, e S13b-D6) |
 | S13c | o bind da tabela de texturas em buffer: no Ocarina a "tabela" tem 180 mil registros e era ligada inteira a cada draw | `aprovado`; S13c-B5 fechado em S13.38 pela evidência de S13.36; B1 a B4 atendidos em S13.37; pendências de validação em `handoff-planner.md` 3 | S13.28, S13.29, S13.30, S13.31, S13.32, S13.33, S13.34, S13.35, S13.36, S13.37, S13.38 |
-| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `bloqueado`; S13d-B1 em S13.40: a tabela atual lança para handle inválido, não produz view nula; delta em S13.41 (elemento nulo por função pura), com o revisor | S13.39, S13.40, S13.41; S13.27, S13.29 |
+| S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `aprovado`; S13d-B1 fechado em S13.42; falta fechamento do planejador e implementação/validação | S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -2828,3 +2828,32 @@ não ser handle.
 **5. "Pare se", no lugar da condição 1 de S13.39:** o ramo de tabela em buffer ter outro ponto, além de `read_handle`
 e do laço de exclusões, que lance por dado do registro; ou `CompactTextureTable::Build` olhar o par de elemento
 excluído de um jeito que a normalização para `(0, 0)` mude o resultado dos outros elementos.
+
+### S13.42 Parecer do delta de S13d-B1 sobre `9bbe7220` (revisor, 2026-11-12)
+
+**Veredito: aprovado. S13d-B1 fechado; [B] abertos: nenhum.** Alcance: S13.41 e o que altera em S13.39.
+
+A resolução por elemento agora tem saída definida: fora do buffer, excluído ou handle além de TIC/TSC produz nulo;
+exclusão precede validação do handle, e campo de exclusão malformado continua erro de tradução. O caso de índice 0
+não escapa pela antiga leitura que lança. Normalizar nulos para `(0,0)` com `excluded=1` cabe na estrutura atual:
+`CompactTextureTable::Build` inclui a exclusão na chave do par, conservando a distinção de um par válido `(0,0)`;
+o payload já usa a marca de exclusão para a view nula. Isso atende ao bloqueante sem mudar a estrutura compacta.
+As recusas exigidas por S13b sem nullDescriptor não são afrouxadas.
+
+Os casos e mutações cobrados discriminam motivo, ordem de exclusão, par normalizado e limite inclusivo. A resolução
+de nulos vem antes da contagem que passa a percorrer mais registros, em commit próprio. S13d-D1 a D3 foram decididas
+sem infidelidade: clamp fora do domínio é escolha definida do host, sem promessa de equivalência ao console;
+contagem larga com exclusões antes dela, sem valor fixo de 1.024. A prova de exatidão continua restrita a índice e
+handle válidos, sem alterar comandos. O aumento de escopo do binding é o necessário a B1, visto neste delta.
+
+- **[D] S13d-D4 — preservar a preparação da tabela ao retirar `read_handle(0)`.** Hoje essa chamada também valida
+  raiz/tamanho/mapeamento, baixa dados coerentes e inicializa `buffer_texture_bytes`/base. O novo binding deve
+  preservar essa preparação, separando-a da classificação do handle. “Fora do buffer” deve ser decidido **antes**
+  de ler as palavras correspondentes, não depois de uma leitura insegura para alimentar a função pura. Essa fiação
+  é ponto explícito para a revisão do diff; o teste puro não prova que o binding a usa. Acrescentar um caso de
+  limite TIC/TSC exatamente igual ao permitido para discriminar a mutação `>` → `>=` já pedida.
+
+**Rodou:** só leitura de S13.41 contra a lambda de binding atual, o registro único, `CompactTextureTable::Build`
+e a marca de exclusão; conferência das decisões e ordem dos commits; `git diff --check`. **Não rodou:** build,
+harness, mutações, dump ou jogo: desenho sem implementação; nenhuma execução antiga repetida. A validação de imagem,
+limites e custo de S13.39 continua devida. **Fora do delta:** nada.

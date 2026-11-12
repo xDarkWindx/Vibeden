@@ -6,10 +6,11 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
-| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `entregue` (`356f8d6`, relato 13.1); espera a revisão do diff e a rodada de 9.1 | revisor | 9.1, 13 |
-| D1, D3 | diagnósticos que decidem P-2 e P-4 | `entregue` (`503ce37`, `efd0c3a`, relatos 13.2 e 13.3); espera a revisão do diff e a rodada de 9.1 | revisor | 9.2, 9.3, 13 |
+| P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; diff em 15, falta rodada Windows de 9.1 | usuário | 9.1, 13, 15 |
+| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15 | codador/planejador | 9.2, 13.2, 15 |
+| D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
 | D2 | diagnóstico que decide P-3 | `entregue` (`4900a70`, relato 14); espera a revisão do diff e a rodada de 9.1 | revisor | 12, 14 |
-| P-3 | as sombras e as travadas: S13d (a forma A) | `bloqueado`; S13d-B1, delta em `native-shader-gaps.md` S13.41 com o revisor | revisor | `native-shader-gaps.md` S13.39 a S13.41 |
+| P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; desenho S13d-B1 fechado em S13.42; falta fechamento e implementação | planejador | `native-shader-gaps.md` S13.39 a S13.42 |
 | P-3a | lembrar a recusa de tradução por programa | `aberto`; pré-desenho; perde peso se o S13d tirar 40 das 51 recusas; decidir com D2 | planejador | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; pré-desenho; espera os números de D1 | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; pré-desenho; espera os números de D3 | planejador | 5 |
@@ -766,3 +767,59 @@ dentro de uma região crítica do hub (verificado por leitura).
   lock do hub e dois carimbos por pipeline novo e por envio de imagem, e uma busca linear numa lista pequena por recusa.
 - **Como usar (regra de P-3a):** `60 × ms_recusados / s_observados` com os totais das linhas `trabalho D2` cujas janelas
   estão inteiras no trecho jogado.
+
+## 15. Parecer do diff de P-1, D1 e D3 sobre `9bbe7220` (revisor, 2026-11-12)
+
+**Veredito: P-1 e D3 aprovados; D1 bloqueado por Walk-B3.** Peças: `356f8d6`, `503ce37`, `efd0c3a`, contra
+9.1 a 9.3 e relato 13. Não é revisão do código de D2 nem dos pré-desenhos.
+
+**P-1, fiel por leitura:** fórmula e divisores mantêm o porte e o legado. `GpuTimestampSession` encapsula os
+atômicos e a política imutável sem mudar dono/lifetime: é membro da GPU da partida; a marca nunca desliga e
+`GetTicks` não muda o instante de publicação. A projeção da quarta entrada L4 e o modo legado estão presentes;
+classe experimental, documentação e descrição da opção atualizadas. `InitChannel` anota após inicializar o canal,
+antes de comandos do guest; `RendererFrameEndNotify` grava o present. Walk-D1/D2 incorporadas, inclusive os casos
+puros de truncamento e sessão mista. A seleção por canal foi descartada explicitamente no fechamento, não reaberta.
+
+**D1, fiação e lacunas:** contar depois de `AddImageAlias` é necessário para observar as regiões existentes e
+continua sob o mesmo lock. O predicado não altera o envio. `Sparse` e a exigência de ambos serem 2D restringem o
+conjunto observado, como declarado; isso não prova ausência de oportunidade nos casos excluídos. Conferidos
+`alias_copy`/`writes_whole_image` de Eglantine `7795aac2a`: o mecanismo segue a cobertura por nível/camada; não se
+portou a decisão de pular envio. `AddImageAlias` produz extensões de formatos comprimidos em blocos, compatíveis
+com a conversão feita para `LevelBlocks`. A limitação que impede usar o relatório como pedido está abaixo.
+
+- **[B] Walk-B3 — o limite de 64 tamanhos perde informação sem avisar no relatório.**
+  `RecreatedSizes::Note` deixa de guardar qualquer tamanho novo ao atingir `MaxSizesPerAddress`, e `Summarize`
+  calcula mínimo, máximo e não quadrados só sobre o vetor retido (`alias_cover.h`). `Report` imprime “distinct sizes,
+  sides ...” sem saturação ou indicação de amostra. Sonda nova da classe real extraída sem alterar o corpo:
+  64 tamanhos de lados 100..163, depois 1000x2000, no mesmo endereço/intervalo: 65 criações, **64 distintos e
+  máximo 163**, embora o máximo observado seja 2000. Isso pode esconder a varredura que D1 deve medir para P-1.
+  O teste existente confere o teto de armazenamento, mas não uma dimensão extrema depois dele.
+  **Fecha quando:** manter o armazenamento limitado e tornar a saturação explícita no dado e no log; mínimo/máximo
+  devem incluir todas as criações, ou ser rotulados inequivocamente como parciais. Contagem de distintos/não quadrados
+  deve ser exata ou declarada como limite inferior/indisponível depois da saturação, sem aparentar estabilização em
+  64. Caso com extremo após o limite, reset de intervalo e mudança do endereço mais recriado; mutação que retire o
+  aviso/volte a publicar o intervalo parcial como completo deve falhar por asserção. Não se exige mapa ilimitado.
+
+**D3, fiel por leitura:** observação em `ProcessDirtyRegisters`, depois da sombra e antes da escrita; o draw
+adiado que precede a escrita não a conta duas vezes. O scope TLS distingue as macros locais e entradas `Direct`;
+`ConsumeSinkTimed` vem antes desse scope no split, preservando a origem direta do sink. A tabela é lida/zerada no
+relatório da thread de draw; a aplicação na frente em `Front` ocorre depois de `Drain` e antes da próxima publicação,
+ordenando o acesso. Nenhuma escrita é descartada. O log diz que repetição não prova ausência de efeito; para P-4,
+o denominador é o aplicado na trás, não a quantidade originalmente enviada pelo jogo.
+
+**Deixas (não bloqueiam essas peças).**
+- **[D] Walk-D6:** o aviso de ABIs mistas em `GPU::Impl::InitChannel` diz que todos seguem o relógio nativo mesmo
+  com política `legacy-ticks`; `Nanoseconds()` corretamente permanece falso. Ajustar o texto pelo modo efetivo para
+  não contradizer a linha de política num caso misto. A seleção do relógio não está errada por isso.
+- **[D] Walk-D7:** o relato chama de “equivalente” a mutação `method >= Methods` → `>` porque o acesso fora do
+  `std::array` cai em `outside`. Coincidência por UB não é equivalência (AGENTS 5.2). Corrigir a classificação para
+  não comprovada pelo teste atual; o índice de produção está abaixo de Methods, portanto não se deduz falha no jogo
+  desta limitação. Os oito mutantes aceitos continuam provas apenas das condições que efetivamente derrubaram.
+
+**Validação conferida, sem repetir:** relato 13 e registro: timestamp 6 casos/240.037 asserções, 7 mutações;
+política 44/370 e 44 mutações; clear-cover 62 casos, 28 mutações D1 (mais 43+61 das áreas antigas); D3 3/32 e
+8 mutações. Controles e limites dos harnesses declarados; os casos puros não provam a fiação. `msvc-check` e objetos
+conferidos no relato, Qt não compilado. **Rodou:** leitura de diffs, consumidores, testes/runner e registros;
+sonda nova de saturação com a classe real isolada, `g++ -O2`, um cenário/3 asserções; `git diff --check`.
+**Não rodou:** execuções já relatadas, MSVC, link, jogo ou A/B. A rodada de 9.1 continua devida, incluindo custo dos
+diagnósticos no FE e rollback da política. **Fora do diff:** nada além das dependências lidas acima.
