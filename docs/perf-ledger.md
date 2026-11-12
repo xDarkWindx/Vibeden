@@ -19,7 +19,7 @@ Lugar único do **saldo de desempenho** por jogo de referência e do que se sabe
 | P6 | perfil de CPU e uso da GPU, uma captura por jogo (usuário) | `aberto`; sem código; GPU em ~70% segundo o usuário | seção 4; Ocarina: `181030` (andando) e `084755` (parado na saída da cabana, seção 2) |
 | P7 | carga e engasgo de shader: pipelines criados, tempo de cada etapa, reaproveitamento do cache em disco | `aberto`; **primeiro item da rodada** (usuário, 2026-11-10) | seção 5 |
 | R1 | **rodada de otimização** (P1 a P6 e o que eles apontarem; não confundir com CQ1 a CQ5 da seção 9) | `parado`; decisão do usuário de 2026-11-10: primeiro o Ocarina rodar razoavelmente | seção 5 |
-| Lev-9 | código desde 10/11 e caminho quente: CQ1 a CQ5 | levantado; CQ1 e CQ2 em desenho (no revisor); ordem no mapa (B1 a B5) | seções 9 e 9.1 |
+| Lev-9 | código desde 10/11 e caminho quente: CQ1 a CQ5 | `aberto`; CQ1 e CQ2 em desenho (no revisor); ordem no mapa (B1 a B5) | seções 9 e 9.1 |
 | Lev-8 | API Vulkan (1.1/1.2 contra 1.3), estruturas de dados e número de chamadas no caminho quente | `encerrado`; nada a ganhar na API; candidatos E1 a E7 em P-5, escritas de macro em bloco em P-4, a opção B no Ocarina em `future-optimizations-plan.md` 10.8; corrige a leitura do laço do anel (8.3) | seção 8 |
 
 ## Mapa de desempenho: o lugar único da ordem (planejador, 2026-11-12; pedido do usuário)
@@ -60,37 +60,37 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | # | Item | Ganho esperado | Classe | Estado (no doc do item) | Depende de | Onde |
 | --- | --- | --- | --- | --- | --- | --- |
 | **A. Medidas que decidem (sem código, na rodada do usuário)** | | | | | | |
-| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | pedida | — | `ocarina-walk-design.md` 30 |
-| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | o usuário vai fazer | — | seção 9.1; `handoff-planner.md` 3, item (8) |
-| A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | pedida | — | seção 2, "Parado na saída da cabana" |
-| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | `aprovado`, falta Windows | — | `ocarina-walk-design.md` 30 a 36 |
+| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | `aberto` (pedida ao usuário) | — | `ocarina-walk-design.md` 30 |
+| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | `aberto` (o usuário vai fazer) | — | seção 9.1; `handoff-planner.md` 3, item (8) |
+| A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | `aberto` (pedida ao usuário) | — | seção 2, "Parado na saída da cabana" |
+| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | `aprovado` (falta Windows) | — | `ocarina-walk-design.md` 30 a 36 |
 | **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
-| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | levantado; desenho depois do parecer de CQ1/CQ2 | — | seção 9.1 |
+| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `aberto` (desenho depois do parecer de CQ1/CQ2) | — | seção 9.1 |
 | B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | localizada | CQ2 `em desenho` (no revisor); **falta conferir o item 11 do Fritchii (`19c35831`, o mesmo memo) e partir dele** | — | `gpu-contract-inventory.md` 7.9.35; seção 6, item 11 |
 | B3 | **CQ1**: alarme de faixa descartada sem trava e sem conferir duas vezes | ~0,2 ms na frente e ~0,2 ms numa thread do jogo | contrato (threads) | `em desenho` (no revisor) | mesma estrutura de CQ4 | `gpu-contract-inventory.md` 7.10.34 |
-| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | levantado | — | seção 9.1 |
-| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | levantado | — | seção 9.1 |
+| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `aberto` | — | seção 9.1 |
+| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | `aberto` | — | seção 9.1 |
 | **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
-| C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | sem desenho | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
-| C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | sem desenho; junto com C-1 | A1 | idem |
-| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | sem desenho | A4 (D4) | `ocarina-walk-design.md` 5 e 30; fork: itens 9 e 16 da seção 6 |
-| C4 | **C-4 / P-5**: custo por draw (11,2 ms) | o que B1 a B4 não levarem; candidatos E1 a E7 | localizada a contrato | aberto | B1 a B4 medidos | `ocarina-walk-design.md` 6; seção 8.4; fork: item 10 |
+| C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | `aberto` | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
+| C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | `aberto` (junto com C-1) | A1 | idem |
+| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | `aberto` | A4 (D4) | `ocarina-walk-design.md` 5 e 30; fork: itens 9 e 16 da seção 6 |
+| C4 | **C-4 / P-5**: custo por draw (11,2 ms) | o que B1 a B4 não levarem; candidatos E1 a E7 | localizada a contrato | `aberto` | B1 a B4 medidos | `ocarina-walk-design.md` 6; seção 8.4; fork: item 10 |
 | **D. Ocarina andando (as quedas)** | | | | | | |
-| D1 | **P-2**: envio pulado da imagem nova que uma cópia escreve inteira; alvo substituído | 57% a 78% dos bytes enviados têm cópia que os cobre (medido, D1) | contrato | `aberto`, destravado; falta o desenho | — | `ocarina-walk-design.md` 4; fork: itens 14, 15, 18 e as linhas 7.10 da seção 6 |
-| D2 | **P-3**: travadas por pipeline recusado ou novo | o que sobrar depois do shader (S13d feito; B2b a B5) | — | depende do shader | rodada da noite | `ocarina-walk-design.md` 3; `native-shader-gaps.md` S15; fork: itens 19 a 21 |
+| D1 | **P-2**: envio pulado da imagem nova que uma cópia escreve inteira; alvo substituído | 57% a 78% dos bytes enviados têm cópia que os cobre (medido, D1) | contrato | `aberto` (destravado; falta o desenho) | — | `ocarina-walk-design.md` 4; fork: itens 14, 15, 18 e as linhas 7.10 da seção 6 |
+| D2 | **P-3**: travadas por pipeline recusado ou novo | o que sobrar depois do shader (S13d feito; B2b a B5) | — | `aberto` (depende do shader) | rodada da noite | `ocarina-walk-design.md` 3; `native-shader-gaps.md` S15; fork: itens 19 a 21 |
 | **E. FE** | | | | | | |
-| E1 | **Saldo contra a âncora** antes do `main` (uma partida de cada braço no mesmo dia) | é obrigação, não ganho | medida | pedida | — | seção 2; `handoff-planner.md` 3 |
-| E2 | **Locks dos caches nas threads do jogo** (`OnCPUWrite`, ~44 ms por quadro somados) | não medido no quadro; hipótese de parte do tempo "do jogo" | contrato | sem desenho | P2 (seção 4) | seção 3; fork: itens 8 e 1 da seção 6 |
+| E1 | **Saldo contra a âncora** antes do `main` (uma partida de cada braço no mesmo dia) | é obrigação, não ganho | medida | `aberto` (pedida ao usuário) | — | seção 2; `handoff-planner.md` 3 |
+| E2 | **Locks dos caches nas threads do jogo** (`OnCPUWrite`, ~44 ms por quadro somados) | não medido no quadro; hipótese de parte do tempo "do jogo" | contrato | `aberto` | P2 (seção 4) | seção 3; fork: itens 8 e 1 da seção 6 |
 | **F. Custo de desenhar mais (entra com a imagem)** | | | | | | |
 | F1 | **B4 mesh**: P1 a P6 de desempenho no desenho | o que o mesh custar vai ao saldo do Ocarina; P1 (poda das saídas) é o maior | contrato | `em desenho` (no revisor) | — | `native-shader-gaps.md` S15.44 |
 | **G. Ferramentas de medida** | | | | | | |
-| G1 | P7: carga e engasgo de shader (pipelines, etapas, cache em disco) | ferramenta | localizada | aberto | — | seção 5 |
-| G2 | P1 (relatório por quadro), P2 (espera por thread), P4 (só quadros), P5 (contador que dá a volta) | ferramenta | localizada | aberto | — | seção 4 |
+| G1 | P7: carga e engasgo de shader (pipelines, etapas, cache em disco) | ferramenta | localizada | `aberto` | — | seção 5 |
+| G2 | P1 (relatório por quadro), P2 (espera por thread), P4 (só quadros), P5 (contador que dá a volta) | ferramenta | localizada | `aberto` | — | seção 4 |
 | **H. Estacionado (com o motivo)** | | | | | | |
 | H1 | Opção B (engine e rasterizador separados) | — | estrutural | `parado`: a cadeia já é quase serial; espera C-1 e C-3 | C1, C2 | `future-optimizations-plan.md` 2 e 10.8 |
 | H2 | Opções C0 e C (descriptor sets persistentes; heap bindless) | — | estrutural | `parado`: medir o custo por draw depois de B1 a B4 | C4 | `future-optimizations-plan.md` 3, 4, 10 |
-| H3 | Decodificação AV1 nas congeladas da abertura | — | — | segue no vídeo | — | `video-plan.md` (O1g, V-h) |
-| H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | os citados acima entram com o item; o resto espera triagem na rodada de otimização | — | seção 6 |
+| H3 | Decodificação AV1 nas congeladas da abertura | — | — | `aberto` (segue em `video-plan.md`) | — | `video-plan.md` (O1g, V-h) |
+| H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | `parado` (os citados acima entram com o item; o resto espera triagem na rodada de otimização) | — | seção 6 |
 | H5 | Trocar chamadas do Vulkan 1.1/1.2 por 1.3; assembly e constante mágica | nada a ganhar | — | `encerrado` | — | seção 8 |
 
 ### M.3 Onde mora cada assunto de desempenho
