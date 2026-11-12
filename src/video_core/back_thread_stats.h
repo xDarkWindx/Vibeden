@@ -417,6 +417,10 @@ struct Shared {
     /// past the table, excluded by its tag, a handle past the TIC or TSC table. Counted when a table is decoded, not when a
     /// decoded table is reused.
     std::atomic<u64> table_element_outside{}, table_element_excluded{}, table_element_handle_limits{};
+    /// S13.47: records of buffer-backed tables bound as a null view, by why (SelectBufferTextureView), counted each time a
+    /// sampled image is made for one (per distinct pair of a compact table, per element otherwise).
+    std::atomic<u64> buffer_view_null_integer{}, buffer_view_null_no_handle{}, buffer_view_null_not_depth{};
+    std::atomic<u64> buffer_view_null_no_depth_compare{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies

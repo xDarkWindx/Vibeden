@@ -9195,6 +9195,33 @@ TEST_CASE("The view of a buffer-backed record follows the descriptor's depth and
     REQUIRE(cases == 160);
 }
 
+// S13.47: one warning per distinct combination of (choice, format, descriptor type, depth), up to 32, then one line for
+// the limit and silence; a combination said once is not said again.
+TEST_CASE("The null views of buffer-backed records warn once per combination, up to a limit", "[native-shader][buffer-texture-view]") {
+    using VideoCommon::BufferTextureView;
+    using Warnings = VideoCommon::BufferTextureViewWarnings;
+    using Action = Warnings::Action;
+    Warnings warnings;
+    REQUIRE(Warnings::LIMIT == 32);
+    // The fields each make a combination of their own.
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 40, 1, true}) == Action::Log);
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 40, 1, true}) == Action::Repeat);
+    CHECK(warnings.Take({BufferTextureView::NullInteger, 40, 1, true}) == Action::Log);
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 41, 1, true}) == Action::Log);
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 40, 2, true}) == Action::Log);
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 40, 1, false}) == Action::Log);
+    // 33 combinations: 32 said, the 33rd says the limit, the next new one is silent, the old ones still repeat.
+    // A fixed count (not "until the list is full"), so a rule that stops telling combinations apart fails, not loops.
+    for (u32 format = 100; format < 100 + Warnings::LIMIT - 5; ++format) {
+        CHECK(warnings.Take({BufferTextureView::NullNoHandle, format, 0, false}) == Action::Log);
+    }
+    REQUIRE(warnings.seen.size() == Warnings::LIMIT);
+    CHECK(warnings.Take({BufferTextureView::NullNoDepthCompare, 7, 0, true}) == Action::LogLimit);
+    CHECK(warnings.Take({BufferTextureView::NullNoDepthCompare, 8, 0, true}) == Action::Silent);
+    CHECK(warnings.Take({BufferTextureView::NullNotDepth, 40, 1, true}) == Action::Repeat);
+    CHECK(warnings.seen.size() == Warnings::LIMIT);
+}
+
 // ---- S13c (docs/native-shader-gaps.md S13.28): the program of a record index, in three ways.
 
 namespace {

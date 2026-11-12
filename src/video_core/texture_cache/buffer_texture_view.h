@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
+#include <vector>
+
 #include "common/common_types.h"
 
 namespace VideoCommon {
@@ -63,5 +66,43 @@ constexpr const char* BufferTextureViewName(BufferTextureView view) {
     }
     return "unknown";
 }
+
+/// The warnings of buffer-backed records that bind a null view (docs/native-shader-gaps.md S13.47): one line per distinct
+/// combination of (choice, format, descriptor type, depth), up to LIMIT combinations, then one line saying the limit was
+/// reached and nothing more. A combination already said is not said again. The caller owns one per thread that binds.
+struct BufferTextureViewWarnings {
+    static constexpr size_t LIMIT = 32;
+    struct Combination {
+        BufferTextureView choice{};
+        u32 format{};
+        u32 type{};
+        bool depth{};
+        bool operator==(const Combination&) const = default;
+    };
+    enum class Action : u8 {
+        Log,      ///< A new combination: say it
+        Repeat,   ///< Said before
+        LogLimit, ///< The first new combination past the limit: say that the limit was reached
+        Silent,   ///< Past the limit, already said
+    };
+
+    [[nodiscard]] Action Take(const Combination& combination) {
+        if (std::find(seen.begin(), seen.end(), combination) != seen.end()) {
+            return Action::Repeat;
+        }
+        if (seen.size() < LIMIT) {
+            seen.push_back(combination);
+            return Action::Log;
+        }
+        if (!limit_said) {
+            limit_said = true;
+            return Action::LogLimit;
+        }
+        return Action::Silent;
+    }
+
+    std::vector<Combination> seen;
+    bool limit_said{};
+};
 
 } // namespace VideoCommon

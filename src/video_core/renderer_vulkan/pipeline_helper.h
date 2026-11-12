@@ -419,11 +419,24 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                 });
                 if (choice != VideoCommon::BufferTextureView::Use &&
                     choice != VideoCommon::BufferTextureView::NullEmpty) {
-                    static u32 warnings{};
-                    if (warnings < 16) {
-                        ++warnings;
+                    namespace BackStats = VideoCommon::BackStats;
+                    if (BackStats::Enabled()) {
+                        auto& shared = BackStats::shared;
+                        BackStats::Add(choice == VideoCommon::BufferTextureView::NullInteger ? shared.buffer_view_null_integer
+                                       : choice == VideoCommon::BufferTextureView::NullNoHandle ? shared.buffer_view_null_no_handle
+                                       : choice == VideoCommon::BufferTextureView::NullNotDepth ? shared.buffer_view_null_not_depth
+                                                                                                  : shared.buffer_view_null_no_depth_compare,
+                                       1);
+                    }
+                    // One line per distinct (choice, format, type, depth), up to 32, then one line for the limit
+                    // (S13.47): the round says whether the case is one or several. The draw thread is the only one here.
+                    static VideoCommon::BufferTextureViewWarnings warnings;
+                    using Action = VideoCommon::BufferTextureViewWarnings::Action;
+                    const Action action = warnings.Take({choice, static_cast<u32>(image_view.format),
+                                                         static_cast<u32>(desc.type), desc.is_depth});
+                    if (action == Action::Log) {
                         LOG_WARNING(Render_Vulkan,
-                            "Buffer-backed texture entry {} (CB{}+{:#x}, field {:#x}) has format {}, expected type {}{}, view available {}, aspect {:#x}, texture index {}, guest type {}, {}x{} layers {}; sampling a null view ({})",
+                            "Buffer-backed texture entry {} (CB{}+{:#x}, field {:#x}) has format {}, expected type {}{}, view available {}, aspect {:#x}, texture index {}, guest type {}, {}x{} layers {}; sampling a null view ({}); said once for this combination",
                             index, desc.cbuf_index, desc.cbuf_offset, desc.buffer_source.offset,
                             static_cast<u32>(image_view.format), static_cast<u32>(desc.type),
                             desc.is_depth ? " with depth" : "", vk_image_view != VK_NULL_HANDLE,
@@ -431,6 +444,11 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                             static_cast<u32>(image_view.type), image_view.size.width,
                             image_view.size.height, image_view.range.extent.layers,
                             VideoCommon::BufferTextureViewName(choice));
+                    } else if (action == Action::LogLimit) {
+                        LOG_WARNING(Render_Vulkan,
+                            "Buffer-backed texture entries: {} distinct null-view combinations said; further ones are only "
+                            "counted (Back thread tables and ranges)",
+                            VideoCommon::BufferTextureViewWarnings::LIMIT);
                     }
                 }
                 if (choice != VideoCommon::BufferTextureView::Use) vk_image_view = VK_NULL_HANDLE;
