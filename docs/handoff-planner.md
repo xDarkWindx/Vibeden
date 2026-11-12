@@ -14,9 +14,9 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      **B2b** (computes da barreira; rascunho com protótipo pedido ao codador, S15.15 → quando vier S15.16, conferir e
      mandar ao revisor), **B3** (15 pipelines por `Phi`: são os programas que amostram a sombra; desenho curto em S15.17, com o revisor → fechar e pedir ao codador, **à frente do B2b**) e
      **B4** (`ISBERD` de geometria, 2 chaves). A política `buffer_table_depth_on_color` não resolve (S13.49).
-  1b. **Parecer de S13.47 e dos deltas de Walk-B5/B6** (revisor; `docs/inbox/reviewer.md`) → decidir as deixas.
-     O `SELF-CHECK` do `perf_report` falha em partida com transição (relato 27 de `ocarina-walk-design.md`): decidir
-     entre as duas correções que o codador propôs; é mecânica, do planejador.
+  1b. **`SELF-CHECK` do `perf_report`** falha em partida com transição (relato 27 de `ocarina-walk-design.md`; o
+     revisor confirmou que é fora do delta): decidir entre as duas correções que o codador propôs; mecânica, do
+     planejador. S13.47 e os deltas de Walk-B5/B6 estão aprovados (pareceres de 2026-11-12, `6c9e06c`).
   3. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
