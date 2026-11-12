@@ -9,6 +9,8 @@
 #include <ctime>
 #include <filesystem>
 
+#include <fmt/format.h>
+
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -92,6 +94,55 @@ std::string LocalDate() {
     return "data-desconhecida";
 }
 
+double Ms(u64 us) {
+    return static_cast<double>(us) / 1000.0;
+}
+
+std::string FormatTally(const WorkTally& t) {
+    const auto at = [](WorkKind kind) { return static_cast<int>(kind); };
+    return fmt::format("pipelines construidos {} ({:.1f} ms), recusados {} ({:.1f} ms), enfileirados {} ({:.1f} ms); "
+                       "envios de imagem {} ({:.1f} ms)",
+                       t.count[at(WorkKind::PipelineBuilt)], Ms(t.us[at(WorkKind::PipelineBuilt)]),
+                       t.count[at(WorkKind::PipelineRefused)], Ms(t.us[at(WorkKind::PipelineRefused)]),
+                       t.count[at(WorkKind::PipelineQueued)], Ms(t.us[at(WorkKind::PipelineQueued)]),
+                       t.count[at(WorkKind::ImageUpload)], Ms(t.us[at(WorkKind::ImageUpload)]));
+}
+
+/// D2 (docs/ocarina-walk-design.md 12): one report period. The period is the FrameStats window
+/// `window` (0: the session ended before any window line).
+std::string FormatWorkLine(const WorkPeriod& p, u32 window) {
+    std::string text = fmt::format(
+        "[FrameStats] trabalho D2, janela #{}{}: periodo de {:.3f} s com {} intervalos fechados ({} acima de 40 ms, "
+        "{} acima de 50, {} acima de 100); totais: {}",
+        window, p.partial ? " parcial" : "", static_cast<double>(p.end_us - p.start_us) / 1e6, p.intervals,
+        p.over[0], p.over[1], p.over[2], FormatTally(p.totals));
+    if (p.worst) {
+        text += fmt::format("; pior intervalo {:.1f} ms, so dele: {}", Ms(p.worst->duration_us),
+                            FormatTally(p.worst->work));
+    } else {
+        text += "; nenhum intervalo fechado";
+    }
+    if (p.open_partial) {
+        text += fmt::format("; intervalo aberto no fim (nao e quadro): {}", FormatTally(*p.open_partial));
+    }
+    text += ". Um evento conta no intervalo em que termina; o periodo vai de um present a outro, e o pior so olha "
+            "intervalos fechados";
+    return text;
+}
+
+/// D2: the refused pipeline builds of the session, by class of message.
+std::string FormatRefusalLine(const RefusalSummary& refusals) {
+    if (refusals.entries.empty()) {
+        return "[FrameStats] recusas de pipeline grafico na sessao: nenhuma";
+    }
+    std::string text = "[FrameStats] recusas de pipeline grafico na sessao, por classe de mensagem (recusas / "
+                       "combinacoes distintas de programas):";
+    for (const auto& entry : refusals.entries) {
+        text += fmt::format(" [{}] {} / {};", entry.message_class, entry.count, entry.combinations.size());
+    }
+    return text;
+}
+
 } // namespace
 
 u64 SteadyClock::operator()() const {
@@ -147,7 +198,11 @@ void Recorder::End(u64 title_id, const std::string& title, bool title_known) {
     if (end.partial) {
         LOG_INFO(Render_Vulkan, "{}", FormatWindowLine(*end.partial));
     }
+    if (end.work) {
+        LOG_INFO(Render_Vulkan, "{}", FormatWorkLine(*end.work, end.partial ? end.partial->index : 0));
+    }
     const Session& session = *end.session;
+    LOG_INFO(Render_Vulkan, "{}", FormatRefusalLine(session.Refusals()));
 
     const std::filesystem::path dir = Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir);
     std::error_code ec;
@@ -185,6 +240,17 @@ void Recorder::OnPresent() {
     if (result.window) {
         LOG_INFO(Render_Vulkan, "{}", FormatWindowLine(*result.window));
     }
+    if (result.work && result.window) {
+        LOG_INFO(Render_Vulkan, "{}", FormatWorkLine(*result.work, result.window->index));
+    }
+}
+
+void Recorder::NoteWork(WorkKind kind, u64 duration_us) {
+    hub_.NoteWork(kind, duration_us);
+}
+
+void Recorder::NoteRefusal(const std::string& message, u64 combination) {
+    hub_.NoteRefusal(RefusalClass(message), combination);
 }
 
 void Recorder::OnSkipped(SkipReason reason) {

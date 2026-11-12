@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for D2 (docs/ocarina-walk-design.md 12): the work between presents in the Hub.
+
+Mutates a COPY of src/video_core/frame_stats.h, builds src/tests/video_core/frame_stats.cpp against it and runs every
+[frame_stats_work] case alone through the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE
+failure kills a mutant; anything else is exit 2."""
+import os
+from pathlib import Path
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+import header_mutants  # noqa: E402
+
+OUT = Path(os.environ.get("WORK_MUTANTS_OUT", Path(os.environ.get("TMPDIR", "/tmp")) / "frame-stats-work-mutants"))
+REL = "video_core/frame_stats.h"
+CLOSE = "        if (!worst_ || interval_us > worst_->duration_us) {\n            worst_ = WorstInterval{interval_us, open_work_};\n        }\n        open_work_ = {};\n"
+# Each pattern must occur exactly once in the header.
+MUTATIONS = {
+    # The four the design names.
+    "open-not-zeroed-at-close": (CLOSE, "        if (!worst_ || interval_us > worst_->duration_us) {\n            worst_ = WorstInterval{interval_us, open_work_};\n        }\n"),
+    "sum-into-worst-not-open": ("        open_work_.Add(kind, duration_us);\n        period_totals_.Add(kind, duration_us);",
+                                "        if (worst_) {\n            worst_->work.Add(kind, duration_us);\n        }\n        period_totals_.Add(kind, duration_us);"),
+    "totals-zeroed-at-close-not-read": (CLOSE, CLOSE + "        period_totals_ = {};\n"),
+    "end-without-totals": ("        WorkPeriod p = ReadWork(end_abs);\n        p.partial = true;",
+                           "        WorkPeriod p;\n        (void)ReadWork(end_abs);\n        p.partial = true;"),
+    # The rest of the protocol.
+    "totals-skip-open-work": ("        period_totals_.Add(kind, duration_us);", "        (void)0;"),
+    "read-keeps-totals": ("        period_totals_ = {};\n        worst_.reset();", "        worst_.reset();"),
+    "read-keeps-worst": ("        period_totals_ = {};\n        worst_.reset();", "        period_totals_ = {};"),
+    "read-keeps-interval-count": ("        period_intervals_ = 0;\n", ""),
+    "period-start-not-moved": ("        period_start_ = now_abs;\n        return p;", "        return p;"),
+    "worst-takes-shorter": ("interval_us > worst_->duration_us", "interval_us < worst_->duration_us"),
+    "worst-tie-takes-last": ("interval_us > worst_->duration_us", "interval_us >= worst_->duration_us"),
+    "drop-limit-inclusive": ("if (interval_us > kDropLimitsUs[i]) {", "if (interval_us >= kDropLimitsUs[i]) {"),
+    "drops-not-counted": ("                ++period_over_[i];\n", ""),
+    "end-open-not-apart": ("        p.open_partial = open_work_;\n", ""),
+    "end-closes-open-as-interval": ("        WorkPeriod p = ReadWork(end_abs);\n        p.partial = true;",
+                                    "        CloseWorkInterval(0);\n        WorkPeriod p = ReadWork(end_abs);\n        p.partial = true;"),
+    "first-present-keeps-earlier-work": ("            open_work_ = {};\n            period_start_ = abs;\n", "            period_start_ = abs;\n"),
+    "push-does-not-read": ("            r.work = session_->ReadWork(now);\n", ""),
+    "late-work-accepted": ("        if (state_ != HubState::Active) {\n            ++(state_ == HubState::Idle ? counters_.work_before_start : counters_.work_late);\n            return;\n        }\n        session_->NoteWork(kind, duration_us);",
+                           "        if (state_ == HubState::Idle) {\n            ++counters_.work_before_start;\n            return;\n        }\n        if (session_) {\n            session_->NoteWork(kind, duration_us);\n        }"),
+    "refusal-combination-duplicated": ("        if (std::find(it->combinations.begin(), it->combinations.end(), combination) == it->combinations.end()) {\n            it->combinations.push_back(combination);\n        }",
+                                       "        it->combinations.push_back(combination);"),
+    "refusal-class-keeps-digits": ("        if (hex_prefix || (c >= '0' && c <= '9')) {", "        if (hex_prefix) {"),
+    "refusal-class-keeps-hex-letters": ("(hex_prefix && ((message[i] >= 'a' && message[i] <= 'f') || (message[i] >= 'A' && message[i] <= 'F')))",
+                                        "(hex_prefix && message[i] >= 'a' && message[i] <= 'f')"),
+}
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    unknown = set(argv) - set(MUTATIONS)
+    if unknown:
+        print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(header_mutants.main(ROOT, ROOT / "src" / REL, REL, ROOT / "src/tests/video_core/frame_stats.cpp",
+                                 "[frame_stats_work]", MUTATIONS, OUT, "frame stats work mutants", argv,
+                                 warnings=["-Wall", "-Wextra"]))

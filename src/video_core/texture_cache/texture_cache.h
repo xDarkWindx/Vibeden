@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <bit>
+#include <chrono>
 #include "common/container/unordered_map.h"
 #include <boost/container/small_vector.hpp>
 
@@ -32,6 +33,7 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/texture_cache/upload_staging.h"
+#include "video_core/frame_stats_session.h"
 #include "video_core/textures/decoders.h"
 
 namespace VideoCommon {
@@ -1322,6 +1324,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
             accelerated = false;
         }
     }
+    // D2 (docs/ocarina-walk-design.md 12): the upload's CPU time on this thread, noted when it ends.
+    const bool timed = frame_stats_recorder != nullptr && BackStats::Enabled();
+    const auto upload_start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto upload = [&](auto& staging) {
         UploadImageContents(image, staging, accelerated);
         if constexpr (requires { runtime.CheckAstcTranscodeConsumed(); }) {
@@ -1337,6 +1342,12 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     } else {
         auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image, accelerated));
         upload(staging);
+    }
+    if (timed) {
+        frame_stats_recorder->NoteWork(FrameStats::WorkKind::ImageUpload,
+                                       static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                            std::chrono::steady_clock::now() - upload_start)
+                                                            .count()));
     }
 }
 

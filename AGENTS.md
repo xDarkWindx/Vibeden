@@ -325,7 +325,7 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 | --- | --- | --- |
 | Diagnóstico e gerenciador | `sh tools/list-diag-harness/run.sh` (precisa de `catch2`, `libboost-dev`, `libfmt-dev`) | `-O2`, TSan e ASan+UBSan, cada um sem a variável (grão padrão, 4 B) e com `EDEN_DIRTY_GRAIN=64`, mais o `-O2` em ordem aleatória; saída 0 |
 | Mutantes do diagnóstico | `LIST_DIAG_FORCE_MUTANT=coverage` e `=open` no binário `-O2` (`$LIST_DIAG_OUT/ldh`) | os dois derrubam casos |
-| FrameStats | `sh tools/frame-stats-harness/run.sh` | três builds passam |
+| FrameStats | `sh tools/frame-stats-harness/run.sh`; `sh tools/frame-stats-harness/work-mutants.sh` (D2 de `ocarina-walk-design.md` 12) | três builds passam; cada mutação de `work-mutants` derruba casos por asserção |
 | Contratos | `sh tools/gpu-contract-harness/run.sh` | modelo; vários minutos |
 | Rastreador de uso | `sh tools/usage-tracker-bench/run.sh` | microbenchmark |
 | Políticas (L4) | `sh tools/policy-harness/run.sh`; `sh tools/policy-harness/mutants.sh` (precisa de `catch2`, Python 3) | `-O2` e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os processos isolados de `scenarios.py`; mutações: cada uma derruba casos por **falha de asserção**, controle sem mutação 0; saída 0 |

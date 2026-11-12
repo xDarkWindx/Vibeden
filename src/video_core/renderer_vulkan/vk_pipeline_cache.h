@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
@@ -43,6 +44,10 @@ class System;
 
 namespace Shader::IR {
 struct Program;
+}
+
+namespace VideoCommon::FrameStats {
+class Recorder;
 }
 
 namespace VideoCore {
@@ -141,6 +146,12 @@ public:
         return std::exchange(draw_deferred, false);
     }
 
+    /// D2 (docs/ocarina-walk-design.md 12): where pipeline builds and refusals are noted, with the
+    /// statistics on. Set once by the rasterizer, before any draw; it outlives this cache.
+    void SetFrameStats(VideoCommon::FrameStats::Recorder* recorder) noexcept {
+        frame_stats = recorder;
+    }
+
 private:
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
@@ -153,6 +164,9 @@ private:
     /// was left translating on a worker thread (the draw is skipped), true when graphics_cache
     /// now holds it (null if the build failed).
     bool BuildNewGraphicsPipeline();
+
+    /// D2: notes a refused build of `key` (statistics on, from any thread that builds).
+    void NoteRefusal(const GraphicsPipelineCacheKey& key, const std::string& message) const;
 
     std::unique_ptr<GraphicsPipeline> CreateGraphicsPipeline();
 
@@ -259,6 +273,7 @@ private:
     /// Declared last so it is destroyed first: its threads finish the translation they are
     /// running (and drop the queued ones) while everything they use is still alive.
     Common::ThreadWorker translation_workers;
+    VideoCommon::FrameStats::Recorder* frame_stats{};
 };
 
 } // namespace Vulkan

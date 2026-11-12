@@ -217,6 +217,96 @@ private:
 // One session: built by Begin (never zeroed by hand), moved out by End.
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// D2 (docs/ocarina-walk-design.md 12): CPU work of the thread that builds pipelines and uploads
+// images, between two consecutive presents. An event counts whole in the interval in which it ends;
+// on a tie with the present, the order on the Hub's mutex decides. Kept per session in the Hub.
+// ---------------------------------------------------------------------------------------------
+
+enum class WorkKind : u8 {
+    PipelineBuilt = 0,   ///< A new graphics pipeline built in the call
+    PipelineRefused = 1, ///< The build ended without a pipeline
+    PipelineQueued = 2,  ///< Left to a translation worker (not ready in the call)
+    ImageUpload = 3,     ///< An image upload from guest memory
+};
+inline constexpr int kWorkKinds = 4;
+
+/// Count and microseconds per kind of work.
+struct WorkTally {
+    u64 count[kWorkKinds]{};
+    u64 us[kWorkKinds]{};
+    void Add(WorkKind kind, u64 duration_us) {
+        ++count[static_cast<int>(kind)];
+        us[static_cast<int>(kind)] += duration_us;
+    }
+    void AddAll(const WorkTally& other) {
+        for (int i = 0; i < kWorkKinds; ++i) {
+            count[i] += other.count[i];
+            us[i] += other.us[i];
+        }
+    }
+    bool operator==(const WorkTally&) const = default;
+};
+
+/// The worst closed interval of a period and the work that ended in it.
+struct WorstInterval {
+    u64 duration_us{};
+    WorkTally work{};
+    bool operator==(const WorstInterval&) const = default;
+};
+
+/// Interval lengths the period counts the drops above (strictly greater: 40, 50 and 100 ms).
+inline constexpr u64 kDropLimitsUs[3] = {40'000, 50'000, 100'000};
+
+/// One read of the work: the totals of the period, its worst closed interval, the drops.
+struct WorkPeriod {
+    WorkTally totals{};
+    std::optional<WorstInterval> worst;  ///< Only closed intervals
+    u64 start_us{};                      ///< The clock (absolute us) where the period began
+    u64 end_us{};                        ///< ... and where it was read
+    u64 intervals{};                     ///< Intervals closed in the period
+    u64 over[3]{};                       ///< Of those, above each kDropLimitsUs
+    bool partial{};                      ///< Read by the end of the session
+    /// End only: the work of the interval still open, which no present closed.
+    std::optional<WorkTally> open_partial;
+    bool operator==(const WorkPeriod&) const = default;
+};
+
+/// Refused pipeline builds by class of message, with the distinct program combinations behind each.
+struct RefusalSummary {
+    struct Entry {
+        std::string message_class;
+        u64 count{};
+        std::vector<u64> combinations;  ///< Distinct, in the order first seen
+        bool operator==(const Entry&) const = default;
+    };
+    std::vector<Entry> entries;  ///< In the order the classes were first seen
+    bool operator==(const RefusalSummary&) const = default;
+};
+
+/// The class of a refusal message: every run of digits (and a 0x prefix with its hex digits) becomes
+/// one '#', so the same failure on different programs or addresses falls into one class.
+[[nodiscard]] inline std::string RefusalClass(const std::string& message) {
+    std::string out;
+    for (std::size_t i = 0; i < message.size();) {
+        const char c = message[i];
+        const bool hex_prefix = c == '0' && i + 1 < message.size() && (message[i + 1] == 'x' || message[i + 1] == 'X');
+        if (hex_prefix || (c >= '0' && c <= '9')) {
+            i += hex_prefix ? 2 : 0;
+            while (i < message.size() &&
+                   ((message[i] >= '0' && message[i] <= '9') ||
+                    (hex_prefix && ((message[i] >= 'a' && message[i] <= 'f') || (message[i] >= 'A' && message[i] <= 'F'))))) {
+                ++i;
+            }
+            out.push_back('#');
+            continue;
+        }
+        out.push_back(c);
+        ++i;
+    }
+    return out;
+}
+
 enum class SkipReason : u8 { NoSwapchainFormat = 0, WindowHidden = 1 };
 inline constexpr int kSkipReasons = 2;
 
@@ -255,6 +345,10 @@ public:
             last_abs_ = abs;
             windows_.Open(0);
             log_.Append(0);
+            // D2: work before the first present ended in no interval; it stays in the totals only. The
+            // first period starts here (Begin reads no clock).
+            open_work_ = {};
+            period_start_ = abs;
             return true;
         }
         if (abs < last_abs_) {
@@ -265,11 +359,62 @@ public:
         const u64 interval = abs - last_abs_;
         last_abs_ = abs;
         log_.Append(t);
+        CloseWorkInterval(interval);
         closed = windows_.Add(interval, t);
         if (closed) {
             history_.push_back(*closed);
         }
         return true;
+    }
+
+    /// D2: work that ended now, in the open interval and in the period's totals.
+    void NoteWork(WorkKind kind, u64 duration_us) {
+        open_work_.Add(kind, duration_us);
+        period_totals_.Add(kind, duration_us);
+    }
+
+    /// D2: a refused pipeline build.
+    void NoteRefusal(const std::string& message_class, u64 combination) {
+        auto it = std::find_if(refusals_.entries.begin(), refusals_.entries.end(),
+                               [&](const RefusalSummary::Entry& e) { return e.message_class == message_class; });
+        if (it == refusals_.entries.end()) {
+            refusals_.entries.push_back({message_class, 0, {}});
+            it = refusals_.entries.end() - 1;
+        }
+        ++it->count;
+        if (std::find(it->combinations.begin(), it->combinations.end(), combination) == it->combinations.end()) {
+            it->combinations.push_back(combination);
+        }
+    }
+
+    /// D2: the period so far, at the clock `now_abs`; the totals, the worst and the drops start over.
+    [[nodiscard]] WorkPeriod ReadWork(u64 now_abs) {
+        WorkPeriod p;
+        p.totals = period_totals_;
+        p.worst = worst_;
+        p.start_us = period_start_;
+        p.end_us = now_abs;
+        p.intervals = period_intervals_;
+        std::copy(std::begin(period_over_), std::end(period_over_), std::begin(p.over));
+        period_totals_ = {};
+        worst_.reset();
+        period_intervals_ = 0;
+        std::fill(std::begin(period_over_), std::end(period_over_), u64{0});
+        period_start_ = now_abs;
+        return p;
+    }
+
+    /// D2: the period left unread at the end, with the open interval apart (not a closed interval).
+    [[nodiscard]] WorkPeriod FlushWork(u64 end_abs) {
+        WorkPeriod p = ReadWork(end_abs);
+        p.partial = true;
+        p.open_partial = open_work_;
+        open_work_ = {};
+        return p;
+    }
+
+    [[nodiscard]] const RefusalSummary& Refusals() const {
+        return refusals_;
     }
 
     void Skip(SkipReason reason) {
@@ -332,6 +477,29 @@ public:
     }
 
 private:
+    /// D2: an interval of `interval_us` closed by a present: its work becomes a candidate for the
+    /// worst of the period, and the open accumulators start over.
+    void CloseWorkInterval(u64 interval_us) {
+        ++period_intervals_;
+        for (int i = 0; i < 3; ++i) {
+            if (interval_us > kDropLimitsUs[i]) {
+                ++period_over_[i];
+            }
+        }
+        if (!worst_ || interval_us > worst_->duration_us) {
+            worst_ = WorstInterval{interval_us, open_work_};
+        }
+        open_work_ = {};
+    }
+
+    WorkTally open_work_;
+    WorkTally period_totals_;
+    std::optional<WorstInterval> worst_;
+    u64 period_start_{};
+    u64 period_intervals_{};
+    u64 period_over_[3]{};
+    RefusalSummary refusals_;
+
     u32 number_;
     FrameLog log_;
     WindowAccumulator windows_;
@@ -362,15 +530,20 @@ struct HubCounters {
     u64 late_calls{};                       ///< Push after End
     u64 skipped_before_start[kSkipReasons]{};
     u64 skipped_late[kSkipReasons]{};
+    u64 work_before_start{};                ///< NoteWork or NoteRefusal before Begin (D2)
+    u64 work_late{};                        ///< ... after End
     [[nodiscard]] bool Any() const {
         return before_start != 0 || late_calls != 0 || skipped_before_start[0] != 0 ||
-               skipped_before_start[1] != 0 || skipped_late[0] != 0 || skipped_late[1] != 0;
+               skipped_before_start[1] != 0 || skipped_late[0] != 0 || skipped_late[1] != 0 ||
+               work_before_start != 0 || work_late != 0;
     }
 };
 
 struct PushResult {
     PushStatus status{};
     std::optional<WindowResult> window;
+    /// D2: read with the window this push closed (the report period is the window).
+    std::optional<WorkPeriod> work;
 };
 
 struct EndResult {
@@ -378,6 +551,8 @@ struct EndResult {
     std::unique_ptr<Session> session;
     std::optional<WindowResult> partial;
     u64 tail_us{};
+    /// D2: the period left unread, and the open interval apart.
+    std::optional<WorkPeriod> work;
 };
 
 template <class Clock, class Mutex = std::mutex>
@@ -413,7 +588,40 @@ public:
             return r;
         }
         r.status = session_->Add(now, r.window) ? PushStatus::Accepted : PushStatus::Regressed;
+        if (r.window) {
+            // The report period ends with the window: read under the same lock, logged outside it (C5).
+            r.work = session_->ReadWork(now);
+        }
         return r;
+    }
+
+    /// D2: work that ended now, from whichever thread did it. Only sums under the mutex.
+    void NoteWork(WorkKind kind, u64 duration_us) {
+        std::lock_guard lock{mutex_};
+        if (state_ != HubState::Active) {
+            ++(state_ == HubState::Idle ? counters_.work_before_start : counters_.work_late);
+            return;
+        }
+        session_->NoteWork(kind, duration_us);
+    }
+
+    /// D2: a refused pipeline build (class of message, program combination).
+    void NoteRefusal(const std::string& message_class, u64 combination) {
+        std::lock_guard lock{mutex_};
+        if (state_ != HubState::Active) {
+            ++(state_ == HubState::Idle ? counters_.work_before_start : counters_.work_late);
+            return;
+        }
+        session_->NoteRefusal(message_class, combination);
+    }
+
+    /// D2: reads the period so far (and starts a new one). Nothing for a session not active.
+    [[nodiscard]] std::optional<WorkPeriod> ReadWork() {
+        std::lock_guard lock{mutex_};
+        if (state_ != HubState::Active) {
+            return std::nullopt;
+        }
+        return session_->ReadWork(clock_());
     }
 
     void Skip(SkipReason reason) {
@@ -441,6 +649,7 @@ public:
         const u64 end_abs = clock_();
         r.partial = session_->FlushWindow();
         r.tail_us = session_->TailUs(end_abs);
+        r.work = session_->FlushWork(end_abs);
         r.session = std::move(session_);
         state_ = HubState::Closed;
         r.ok = true;

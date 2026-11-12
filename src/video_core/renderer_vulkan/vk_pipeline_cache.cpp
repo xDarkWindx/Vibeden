@@ -41,6 +41,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/frame_stats_session.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -844,7 +845,21 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath() {
             draw_deferred = true;
             return nullptr;
         }
-        if (!BuildNewGraphicsPipeline()) {
+        // D2: the build's CPU time on this thread, with its outcome as the cache holds it after.
+        const bool timed = frame_stats != nullptr && VideoCommon::BackStats::Enabled();
+        const auto build_start = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const bool built = BuildNewGraphicsPipeline();
+        if (timed) {
+            using VideoCommon::FrameStats::WorkKind;
+            const auto found = graphics_cache.find(graphics_key);
+            const WorkKind kind = found == graphics_cache.end() ? WorkKind::PipelineQueued
+                                  : found->second             ? WorkKind::PipelineBuilt
+                                                              : WorkKind::PipelineRefused;
+            frame_stats->NoteWork(kind, static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                             std::chrono::steady_clock::now() - build_start)
+                                                             .count()));
+        }
+        if (!built) {
             if (VideoCommon::BackStats::Enabled()) {
                 deferred_draw_reason = DeferredDrawReason::Translating;
             }
@@ -948,6 +963,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             if (!logged.exchange(true)) {
                 LOG_WARNING(Render_Vulkan, "Skipping native geometry shader pipelines: the device has no geometry shaders");
             }
+            NoteRefusal(key, "native geometry program on a device without geometry shaders");
             return nullptr;
         }
         Shader::Environment& env{*envs[env_index]};
@@ -967,6 +983,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 
         if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY && Shader::Optimization::HasBrokenPattern(programs[index])) {
             LOG_WARNING(Render_Vulkan, "0x{:016x}: Skipping shader with known issues", key.unique_hashes[index]);
+            NoteRefusal(key, "shader with known issues");
             return nullptr;
         }
 
@@ -1052,7 +1069,20 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         }
     }
     LOG_ERROR(Render_Vulkan, "{}", exception.what());
+    NoteRefusal(key, exception.what());
     return nullptr;
+}
+
+void PipelineCache::NoteRefusal(const GraphicsPipelineCacheKey& key, const std::string& message) const {
+    if (frame_stats == nullptr || !VideoCommon::BackStats::Enabled()) {
+        return;
+    }
+    // The combination of programs (unique_hashes only, not the fixed state), folded FNV-1a style.
+    u64 combination = 0xcbf29ce484222325ULL;
+    for (const u64 hash : key.unique_hashes) {
+        combination = (combination ^ hash) * 0x100000001b3ULL;
+    }
+    frame_stats->NoteRefusal(message, combination);
 }
 
 namespace {
@@ -1247,6 +1277,7 @@ void PipelineCache::TranslateGraphicsPipeline(const GraphicsPipelineCacheKey& ke
     } catch (const std::exception& exception) {
         // Shader errors are handled inside; nothing else may end the worker thread.
         LOG_ERROR(Render_Vulkan, "Graphics pipeline translation failed: {}", exception.what());
+        NoteRefusal(key, std::string{"translation failed: "} + exception.what());
     }
     {
         std::scoped_lock lock{translated_mutex};

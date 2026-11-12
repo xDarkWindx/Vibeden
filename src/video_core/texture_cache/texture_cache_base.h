@@ -54,6 +54,10 @@ struct ChannelState;
 }
 } // namespace Tegra
 
+namespace VideoCommon::FrameStats {
+class Recorder;
+}
+
 namespace VideoCommon {
 
 using Tegra::Texture::TICEntry;
@@ -165,6 +169,12 @@ public:
 
     /// Notify the cache that a new frame has been queued
     void TickFrame();
+
+    /// D2 (docs/ocarina-walk-design.md 12): where image uploads are noted, with the statistics on.
+    /// Set once by the rasterizer before any draw; it outlives the cache. Never set on OpenGL.
+    void SetFrameStats(FrameStats::Recorder* recorder) noexcept {
+        frame_stats_recorder = recorder;
+    }
 
     /// Return a constant reference to the given image view id
     [[nodiscard]] const ImageView& GetImageView(ImageViewId id) const noexcept;
@@ -550,6 +560,7 @@ private:
     /// D1 (statistics only): why the last render target created in a clear was not covered, as the index of
     /// BackStats::shared.join_clear_uncovered's reason (ClearCover::Verdict, or Count when it receives contents).
     size_t join_clear_reason_stats{0};
+    FrameStats::Recorder* frame_stats_recorder{};
     AliasCover::RecreatedSizes recreated_sizes_stats;
     /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
     /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).

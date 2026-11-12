@@ -291,6 +291,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler),
       wfi_event(device.GetLogical().CreateEvent()) {
     scheduler.SetQueryCache(query_cache);
+    // D2 (docs/ocarina-walk-design.md 12): the GPU's frame statistics, declared before the renderer in GPU::Impl,
+    // outlive both caches.
+    pipeline_cache.SetFrameStats(&gpu.FrameStats());
+    texture_cache.SetFrameStats(&gpu.FrameStats());
 }
 
 void RasterizerVulkan::CollectCommandCapture() {

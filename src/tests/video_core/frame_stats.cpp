@@ -787,3 +787,295 @@ TEST_CASE("T27 early-exit counters are separate, and per Hub", "[frame_stats]") 
     CHECK(c.skipped_late[0] == 2);
     CHECK(c.skipped_late[1] == 2);
 }
+
+// ---------------------------------------------------------------------------------------------
+// D2 (docs/ocarina-walk-design.md 12): the work between presents.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+WorkTally Tally(std::initializer_list<std::pair<WorkKind, u64>> events) {
+    WorkTally t;
+    for (const auto& [kind, us] : events) {
+        t.Add(kind, us);
+    }
+    return t;
+}
+
+WorkTally SumPeriods(const std::vector<WorkPeriod>& periods) {
+    WorkTally sum;
+    for (const WorkPeriod& p : periods) {
+        sum.AddAll(p.totals);
+    }
+    return sum;
+}
+} // namespace
+
+TEST_CASE("W1 conservation: the periods and the end add up to what came in", "[frame_stats][frame_stats_work]") {
+    // Presents 16.6 ms apart for 12 s: two windows close on the way, End reads the rest.
+    std::vector<u64> script;
+    for (u64 t = 0; t <= 12'000'000; t += 16'600) {
+        script.push_back(1'000'000 + t);
+    }
+    const u64 presents = script.size();
+    script.push_back(1'000'000 + 12'010'000); // End
+    TestHub hub{ScriptClock(script)};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    std::mt19937 rng(11);
+    WorkTally entered;
+    std::vector<WorkPeriod> periods;
+    hub.NoteWork(WorkKind::PipelineBuilt, 7); // before the first present: totals only
+    entered.Add(WorkKind::PipelineBuilt, 7);
+    for (u64 i = 0; i < presents; ++i) {
+        PushResult r = hub.Push();
+        REQUIRE(r.status == PushStatus::Accepted);
+        if (r.work) {
+            CHECK(r.window.has_value());
+            periods.push_back(*r.work);
+        }
+        for (u32 n = rng() % 4; n > 0; --n) {
+            const auto kind = static_cast<WorkKind>(rng() % kWorkKinds);
+            const u64 us = rng() % 5000;
+            hub.NoteWork(kind, us);
+            entered.Add(kind, us);
+        }
+    }
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    CHECK(end.work->partial);
+    periods.push_back(*end.work);
+    CHECK(periods.size() == 3);
+    CHECK(SumPeriods(periods) == entered);
+    // The periods follow one another without a gap.
+    for (std::size_t i = 1; i < periods.size(); ++i) {
+        CHECK(periods[i].start_us == periods[i - 1].end_us);
+    }
+    // Every closed interval is in exactly one period; the open one is not an interval.
+    u64 intervals = 0;
+    for (const WorkPeriod& p : periods) {
+        intervals += p.intervals;
+    }
+    CHECK(intervals == presents - 1);
+}
+
+TEST_CASE("W2 a refused build outside the worst interval is in the totals", "[frame_stats][frame_stats_work]") {
+    // Intervals of 10, 80 and 10 ms; the refusal ends in the last one, the worst is the 80 ms one.
+    TestHub hub{ScriptClock({0, 10'000, 90'000, 100'000, 100'500})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineBuilt, 30'000);
+    (void)hub.Push(); // closes the 80 ms interval with the build in it
+    hub.NoteWork(WorkKind::PipelineRefused, 4'000);
+    (void)hub.Push();
+    const std::optional<WorkPeriod> p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    REQUIRE(p->worst.has_value());
+    CHECK(p->worst->duration_us == 80'000);
+    CHECK(p->worst->work == Tally({{WorkKind::PipelineBuilt, 30'000}}));
+    CHECK(p->totals == Tally({{WorkKind::PipelineBuilt, 30'000}, {WorkKind::PipelineRefused, 4'000}}));
+    CHECK(p->intervals == 3);
+    CHECK(p->over[0] == 1); // > 40 ms
+    CHECK(p->over[1] == 1); // > 50 ms
+    CHECK(p->over[2] == 0); // > 100 ms
+}
+
+TEST_CASE("W3 an event that crosses a present counts in the interval it ends in", "[frame_stats][frame_stats_work]") {
+    // The upload began before the present at 20 ms and ends after it: it is noted after the Push.
+    TestHub hub{ScriptClock({0, 20'000, 70'000, 71'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    (void)hub.Push();                         // closes 0..20 ms with nothing in it
+    hub.NoteWork(WorkKind::ImageUpload, 25'000);
+    (void)hub.Push();                         // closes 20..70 ms with the upload
+    const auto p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    REQUIRE(p->worst.has_value());
+    CHECK(p->worst->duration_us == 50'000);
+    CHECK(p->worst->work == Tally({{WorkKind::ImageUpload, 25'000}}));
+}
+
+TEST_CASE("W4 exactly 40, 50 and 100 ms are not drops; one microsecond more is", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 40'000, 80'001, 130'001, 180'002, 280'002, 380'003, 400'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    for (int i = 0; i < 7; ++i) {
+        (void)hub.Push();
+    }
+    const auto p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    CHECK(p->intervals == 6);
+    // Intervals: 40'000, 40'001, 50'000, 50'001, 100'000, 100'001.
+    CHECK(p->over[0] == 5); // above 40: all but the first
+    CHECK(p->over[1] == 3); // above 50: 50'001, 100'000, 100'001
+    CHECK(p->over[2] == 1); // above 100: 100'001
+}
+
+TEST_CASE("W5 reading twice does not count twice", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 16'000, 17'000, 18'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineQueued, 300);
+    (void)hub.Push();
+    const auto first = hub.ReadWork();
+    const auto second = hub.ReadWork();
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(first->totals == Tally({{WorkKind::PipelineQueued, 300}}));
+    CHECK(first->worst.has_value());
+    CHECK(second->totals == WorkTally{});
+    CHECK_FALSE(second->worst.has_value());
+    CHECK(second->intervals == 0);
+    CHECK(second->start_us == first->end_us);
+}
+
+TEST_CASE("W6 the end without a next present: the open interval apart, not an interval", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 16'000, 30'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineBuilt, 100);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineRefused, 200); // no present after it
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    CHECK(end.work->partial);
+    CHECK(end.work->intervals == 1);
+    REQUIRE(end.work->open_partial.has_value());
+    CHECK(*end.work->open_partial == Tally({{WorkKind::PipelineRefused, 200}}));
+    CHECK(end.work->totals == Tally({{WorkKind::PipelineBuilt, 100}, {WorkKind::PipelineRefused, 200}}));
+    REQUIRE(end.work->worst.has_value());
+    CHECK(end.work->worst->work == Tally({{WorkKind::PipelineBuilt, 100}}));
+    CHECK(end.work->end_us == 30'000);
+}
+
+TEST_CASE("W7 work before Begin and after End is rejected and counted", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 10'000})};
+    hub.NoteWork(WorkKind::ImageUpload, 5);
+    hub.NoteRefusal("x", 1);
+    CHECK_FALSE(hub.ReadWork().has_value());
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    CHECK(end.work->totals == WorkTally{}); // the early calls did not leak in
+    CHECK(end.session->Refusals().entries.empty());
+    hub.NoteWork(WorkKind::ImageUpload, 5);
+    CHECK_FALSE(hub.ReadWork().has_value());
+    const HubCounters c = hub.Counters();
+    CHECK(c.work_before_start == 2);
+    CHECK(c.work_late == 1);
+    CHECK(c.Any());
+}
+
+TEST_CASE("W8 a new session starts with nothing", "[frame_stats][frame_stats_work]") {
+    // A closed Hub is terminal; the next game's GPU has its own.
+    TestHub first{ScriptClock({0, 16'000, 17'000})};
+    REQUIRE(first.Begin({}) == BeginStatus::Ok);
+    (void)first.Push();
+    first.NoteWork(WorkKind::PipelineBuilt, 900);
+    first.NoteRefusal("a", 1);
+    (void)first.Push();
+    (void)first.End();
+    CHECK(first.Begin({}) == BeginStatus::Closed);
+    TestHub second{ScriptClock({100, 200})};
+    REQUIRE(second.Begin({}) == BeginStatus::Ok);
+    (void)second.Push();
+    EndResult end = second.End();
+    REQUIRE(end.work.has_value());
+    CHECK(end.work->totals == WorkTally{});
+    CHECK_FALSE(end.work->worst.has_value());
+    CHECK(end.session->Refusals().entries.empty());
+}
+
+TEST_CASE("W9 the worst interval is the longest closed one, with its own work", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 30'000, 60'000, 90'000, 91'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::ImageUpload, 1);
+    (void)hub.Push(); // 30 ms, first
+    hub.NoteWork(WorkKind::ImageUpload, 2);
+    (void)hub.Push(); // 30 ms again: a tie keeps the first
+    hub.NoteWork(WorkKind::ImageUpload, 3);
+    (void)hub.Push(); // 30 ms
+    const auto p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    REQUIRE(p->worst.has_value());
+    CHECK(p->worst->work == Tally({{WorkKind::ImageUpload, 1}}));
+}
+
+TEST_CASE("W10 refusals by class of message, with the distinct program combinations", "[frame_stats][frame_stats_work]") {
+    CHECK(RefusalClass("Invalid opcode 0x1f2e at 1234") == "Invalid opcode # at #");
+    CHECK(RefusalClass("NotImplemented: ATTR 0xABCdef9 in stage 4") == "NotImplemented: ATTR # in stage #");
+    CHECK(RefusalClass("x0 y12z") == "x# y#z");
+    CHECK(RefusalClass("") == "");
+    TestHub hub{ScriptClock({0, 1'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    hub.NoteRefusal("a #", 10);
+    hub.NoteRefusal("b", 20);
+    hub.NoteRefusal("a #", 11);
+    hub.NoteRefusal("a #", 10);
+    EndResult end = hub.End();
+    const auto& entries = end.session->Refusals().entries;
+    REQUIRE(entries.size() == 2);
+    CHECK(entries[0].message_class == "a #");
+    CHECK(entries[0].count == 3);
+    CHECK(entries[0].combinations == std::vector<u64>{10, 11});
+    CHECK(entries[1].message_class == "b");
+    CHECK(entries[1].count == 1);
+}
+
+TEST_CASE("W11 NoteWork from other threads against presents and reads (real mutex)", "[frame_stats][frame_stats_work]") {
+    std::atomic<u64> now{0};
+    Hub<std::function<u64()>, std::mutex> hub{[&now] { return now.fetch_add(1'000) + 1'000; }};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    constexpr int kThreads = 3;
+    constexpr int kEach = 4000;
+    std::atomic<bool> go{false};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < kThreads; ++t) {
+        workers.emplace_back([&hub, &go, t] {
+            while (!go.load()) {
+            }
+            for (int i = 0; i < kEach; ++i) {
+                hub.NoteWork(static_cast<WorkKind>((i + t) % kWorkKinds), 1);
+            }
+        });
+    }
+    std::vector<WorkPeriod> periods;
+    go.store(true);
+    for (int i = 0; i < 3000; ++i) {
+        PushResult r = hub.Push();
+        if (r.work) {
+            periods.push_back(*r.work);
+        }
+        if (i % 97 == 0) {
+            if (auto p = hub.ReadWork()) {
+                periods.push_back(*p);
+            }
+        }
+    }
+    for (auto& w : workers) {
+        w.join();
+    }
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    periods.push_back(*end.work);
+    const WorkTally sum = SumPeriods(periods);
+    u64 total = 0;
+    for (int k = 0; k < kWorkKinds; ++k) {
+        CHECK(sum.count[k] == sum.us[k]);
+        total += sum.count[k];
+    }
+    CHECK(total == u64{kThreads} * kEach);
+}
+
+TEST_CASE("W12 work before the first present is in no interval, only in the totals", "[frame_stats][frame_stats_work]") {
+    TestHub hub{ScriptClock({0, 16'000, 17'000})};
+    REQUIRE(hub.Begin({}) == BeginStatus::Ok);
+    hub.NoteWork(WorkKind::PipelineBuilt, 500); // the loading screen, before any present
+    (void)hub.Push();
+    (void)hub.Push();                           // the first interval: nothing ended in it
+    const auto p = hub.ReadWork();
+    REQUIRE(p.has_value());
+    REQUIRE(p->worst.has_value());
+    CHECK(p->worst->work == WorkTally{});
+    CHECK(p->totals == Tally({{WorkKind::PipelineBuilt, 500}}));
+}

@@ -41,6 +41,15 @@ public:
     /// An early exit of Composite (no frame completed).
     void OnSkipped(SkipReason reason);
 
+    /// D2 (docs/ocarina-walk-design.md 12): work that ended now, from the thread that did it. The
+    /// callers guard it with BackStats::Enabled(). The Hub's mutex is a leaf: callers may hold
+    /// their own locks (the texture cache's) but never one the Hub takes.
+    void NoteWork(WorkKind kind, u64 duration_us);
+
+    /// D2: a refused pipeline build: its message (classed here, outside the mutex) and the
+    /// combination of programs behind it.
+    void NoteRefusal(const std::string& message, u64 combination);
+
 private:
     Hub<SteadyClock, std::mutex> hub_;
     u32 number_{};
