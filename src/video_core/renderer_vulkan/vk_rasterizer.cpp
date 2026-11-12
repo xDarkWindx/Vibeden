@@ -503,7 +503,7 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
 }
 
 template <typename Func>
-void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
+void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func) {
     namespace BackStats = VideoCommon::BackStats;
     BackStats::MaybeReport();
     const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
@@ -588,7 +588,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
                              draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip,
         });
         const VideoCommon::MeshDraw::Draw mesh_draw{
-            .indirect = drawing_indirect,
+            .indirect = indirect,
             .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
             .has_task = pipeline->HasTaskProgram(),
             .groups = mesh_launch.groups,
@@ -655,10 +655,10 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
             LOG_WARNING(Render_Vulkan, "Mesh draw with a first vertex not zero: ignored, as the reference does "
                                        "(not demonstrated; counted in [Mesh] with the statistics on)");
         }
-        if (drawing_instances > 1 && !warned_instanced.exchange(true)) {
+        if (instances > 1 && !warned_instanced.exchange(true)) {
             LOG_WARNING(Render_Vulkan, "Mesh draw with {} instances: launched once, as the reference does "
                                        "(counted in [Mesh] with the statistics on)",
-                        drawing_instances);
+                        instances);
         }
         if (mesh_launch.quad_topology && !warned_quads.exchange(true)) {
             LOG_WARNING(Render_Vulkan, "Mesh draw with quads in the topology register: {} groups launched as counted, "
@@ -667,7 +667,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
                         mesh_launch.groups);
         }
         if (BackStats::Enabled()) {
-            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, drawing_instances > 1);
+            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, instances > 1);
         }
     } else {
         draw_func();
@@ -680,8 +680,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
-    drawing_instances = instance_count;
-    PrepareDraw(is_indexed, [this, is_indexed, instance_count] {
+    PrepareDraw(is_indexed, false, instance_count, [this, is_indexed, instance_count] {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         const u32 num_instances{instance_count};
         const DrawParams draw_params{MakeDrawParams(draw_state, num_instances, is_indexed)};
@@ -716,12 +715,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 void RasterizerVulkan::DrawIndirect() {
     const auto& params = maxwell3d->draw_manager.indirect_state;
     buffer_cache.SetDrawIndirect(&params);
-    drawing_indirect = true;
-    drawing_instances = 1;
-    SCOPE_EXIT {
-        drawing_indirect = false;
-    };
-    PrepareDraw(params.is_indexed, [this, &params] {
+    PrepareDraw(params.is_indexed, true, 1, [this, &params] {
         const auto indirect_buffer = buffer_cache.GetDrawIndirectBuffer();
         const auto& buffer = indirect_buffer.first;
         const auto& offset = indirect_buffer.second;

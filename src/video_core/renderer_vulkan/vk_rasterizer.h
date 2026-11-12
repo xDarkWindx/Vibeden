@@ -139,10 +139,6 @@ public:
     Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() override;
     /// Donkey Kong Bananza's indirect record reset, done on the CPU in place of its draw.
     bool TryNx2IndirectReset();
-    /// The draw being prepared is indirect (DrawIndirect): a mesh pipeline refuses it (B4, S15.37 contract 3).
-    bool drawing_indirect{};
-    /// Instances of the draw being prepared (Draw): a mesh draw launches its groups once (counted in [Mesh]).
-    u32 drawing_instances{1};
     /// The last pipeline drawn with was a mesh pipeline (S15-D28).
     bool last_draw_was_mesh{};
 
@@ -177,7 +173,9 @@ private:
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
     template <typename Func>
-    void PrepareDraw(bool is_indexed, Func&&);
+    /// `indirect`: a mesh pipeline refuses the draw (B4, S15.37 contract 3); `instances`: a mesh draw launches its
+    /// groups once (counted in [Mesh]). Arguments, not members, so no caller inherits the previous draw's (Smell-D6).
+    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&);
 
     void FlushWork();
 
