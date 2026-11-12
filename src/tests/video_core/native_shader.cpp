@@ -69,6 +69,24 @@ std::pair<bool,bool> HalfPredicateOracle(bool low, bool high, bool accumulator, 
 }
 
 
+// S15.22: a program the reconvergence-token mode refuses. Without the fallback it stays refused; with it, the two barrier
+// refusals open the no-op mode (accepted or not, with the token refusal kept) and every other refusal stays as it was.
+void RequireTokenRefusal(std::span<const Shader::Ampere::Instruction> program) {
+    const auto tokens = Shader::Ampere::LowerToMaxwell(program);
+    INFO("token refusal at " << tokens.error_offset << ": " << tokens.error);
+    REQUIRE_FALSE(tokens);
+    const auto fallback = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
+    if (tokens.error == "native barrier cancellation exit path" || tokens.error == "native barrier cancellation mode") {
+        REQUIRE(fallback.barrier_mode == Shader::Ampere::BarrierMode::NoOp);
+        REQUIRE(fallback.token_refusal == tokens.error);
+        REQUIRE(fallback.token_refusal_offset == tokens.error_offset);
+    } else {
+        REQUIRE(fallback.barrier_mode == Shader::Ampere::BarrierMode::Tokens);
+        REQUIRE(fallback.error == tokens.error);
+    }
+}
+
+
 class EmptyEnvironment : public Shader::Environment {
 public:
     bool HasNativeRegisterCopies() const override { return true; }
@@ -1883,13 +1901,13 @@ TEST_CASE("Native barrier cancellation exits the inner scope without revisiting 
     REQUIRE(lowered);
     auto broken = input;
     broken[3].words[0] ^= 0x8000;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[4].words[1] = 32;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[2].words[0] = 0x8942;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -1949,10 +1967,10 @@ TEST_CASE("Native cancellation of two nested barriers preserves the outer join",
     REQUIRE(lowered);
     auto invalid = input;
     invalid[4].words[0] ^= 0x8000;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     invalid = input;
     invalid[5].words[1] = 16;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -2012,16 +2030,16 @@ TEST_CASE("Native conditional cancellation leaves the inner scope through exclus
     REQUIRE(lowered);
     auto invalid = input;
     invalid[3].words[2] = 0x03800000; // the branch drops the second condition
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     invalid = input;
     invalid[3].words[2] = 0x01000000; // the branch tests another predicate
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     invalid = input;
     invalid[8] = {{0x7947, 0, 0x03800000, 0}}; // control flow inside the cleanup
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     invalid = input;
     invalid[7].words[0] = 0x8947; // the normal path can fall into the cleanup
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -2084,10 +2102,10 @@ TEST_CASE("Native inner cancellation reaches the parent join through exclusive c
     REQUIRE(lowered);
     auto invalid = input;
     invalid[9] = {{0x7947, 0xffffffc0U, 0x0383ffff, 0}}; // the cleanup branches back into B2
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     invalid = input;
     invalid[7].words[0] = 0x7918; // the normal path falls into the cleanup (NOP)
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    RequireTokenRefusal(invalid);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -5394,10 +5412,10 @@ TEST_CASE("Native cancellation retains its enclosing scopes at a parent join", "
     REQUIRE(lowered);
     auto broken = input;
     broken[5].words[1] = 48;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[4].words[0] = 0x18942;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -6118,10 +6136,10 @@ TEST_CASE("Native split cancellation visits only its selected cleanup path", "[n
     REQUIRE(lowered);
     auto broken = input;
     broken[3].words[0] ^= 0x8000;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[10].words[1] = static_cast<u32>(-32);
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -6180,10 +6198,10 @@ TEST_CASE("Native split cancellation proves a forward cleanup after intervening 
     REQUIRE(lowered);
     auto broken = input;
     broken[3].words[0] ^= 0x8000;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[10].words[1] = static_cast<u32>(-32);
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);
@@ -6296,6 +6314,143 @@ TEST_CASE("Native cancellation accepts a run of guarded moves before the exit br
     }
 }
 
+namespace {
+// S15.22, form D of S15.11: a BREAK of the innermost of three scopes with the middle one still open, which the token mode
+// refuses ("native barrier cancellation mode"). BSSY B0, B1, B2; @P0 BREAK B2; @P0 BRA to BSYNC B0; BSYNC B2; BSYNC B1;
+// MOV R8 = 9 (the normal path's work); BSYNC B0; EXIT. The lanes of P0 skip the work, the others do it.
+std::vector<Native> FormDProgram() {
+    return {{{0x00007945, 9 * 16 - 16, 0x03800000, 0}},  // 0 BSSY B0, join 9
+            {{0x00017945, 7 * 16 - 32, 0x03800000, 0}},  // 1 BSSY B1, join 7
+            {{0x00027945, 6 * 16 - 48, 0x03800000, 0}},  // 2 BSSY B2, join 6
+            {{0x00020942, 0, 0x03800000, 0}},            // 3 @P0 BREAK B2
+            {{0x00000947, 3 * 16, 0x03800000, 0}},       // 4 @P0 BRA to 8
+            {{0x00027941, 0, 0x03800000, 0}},            // 5 BSYNC B2
+            {{0x00017941, 0, 0x03800000, 0}},            // 6 BSYNC B1
+            {{0x00087802, 9, 0xf00, 0}},                 // 7 MOV R8 = 9
+            {{0x00007941, 0, 0x03800000, 0}},            // 8 BSYNC B0
+            VertexTransform.back()};                     // 9 EXIT
+}
+bool HasFlowToken(const Shader::Ampere::LoweredProgram& lowered) {
+    return std::ranges::any_of(lowered.instructions, [](u64 word) {
+        const u64 top = word >> 52; // SSY, PBK, SYNC, BRK
+        return top == 0xe29 || top == 0xe2a || top == 0xf0f || top == 0xe34;
+    });
+}
+} // namespace
+
+TEST_CASE("Native barrier no-op mode never takes a program the token mode accepts", "[native-shader]") {
+    // T1 (S15.16, S15.22): with the fallback on, an accepted program keeps the token mode and its words.
+    for (const u32 guard : {0U, 7U}) {
+        const auto input = BreakRunProgram(FourMoves(guard), guard);
+        const auto tokens = Shader::Ampere::LowerToMaxwell(input);
+        const auto fallback = Shader::Ampere::LowerToMaxwell(input, {}, false, false, 0, true);
+        INFO("guard=" << guard);
+        REQUIRE(tokens);
+        REQUIRE(fallback);
+        REQUIRE(fallback.barrier_mode == Shader::Ampere::BarrierMode::Tokens);
+        REQUIRE(fallback.barrier_noops == 0);
+        REQUIRE(fallback.token_refusal.empty());
+        REQUIRE(fallback.instructions == tokens.instructions);
+        REQUIRE(fallback.source_instruction_offsets == tokens.source_instruction_offsets);
+        REQUIRE(HasFlowToken(fallback));
+    }
+}
+
+TEST_CASE("Native barrier no-op mode lowers a break with another inner scope open", "[native-shader]") {
+    // T2 (S15.22): the token mode refuses form D; without the fallback it stays refused; with it, the no-op mode lowers
+    // the program with no Maxwell flow token, keeps the token refusal, and the lanes of P0 still skip the work.
+    const auto input = FormDProgram();
+    const auto pass = Shader::Ampere::LowerToMaxwellPass(input, {}, false, false, 0, 216);
+    REQUIRE_FALSE(pass);
+    REQUIRE(pass.error == "native barrier cancellation mode");
+    REQUIRE(pass.error_offset == 3 * 16);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, false, false, 0, true);
+    INFO("offset=" << lowered.error_offset << " error=" << lowered.error);
+    REQUIRE(lowered);
+    REQUIRE(lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp);
+    REQUIRE(lowered.barrier_noops == 7); // three BSSY, three BSYNC, one BREAK
+    REQUIRE(lowered.token_refusal == "native barrier cancellation mode");
+    REQUIRE(lowered.token_refusal_offset == 3 * 16);
+    REQUIRE_FALSE(HasFlowToken(lowered));
+    std::vector<u64> code(0x50 / 8);
+    for (const auto word : lowered.instructions) {
+        if ((code.size() * 8) % 32 == 0) code.push_back(0);
+        code.push_back(word);
+    }
+    class RunEnvironment final : public EmptyEnvironment {
+    public:
+        explicit RunEnvironment(const std::vector<u64>& code_) : code{code_} { stage = Shader::Stage::VertexB; }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        const std::vector<u64>& code;
+    } env{code};
+    Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+    Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0x50};
+    INFO(cfg.Dot());
+    const u32 offset = lowered.source_instruction_offsets[7];
+    const Shader::Maxwell::Location normal_work{0x50 + offset * 8 + ((offset + 1) / 3) * 8};
+    for (const bool p0 : {false, true}) {
+        const auto* block = &*cfg.Functions().front().blocks.begin();
+        bool worked{}, exited{};
+        for (u32 step = 0; step < 64 && block; ++step) {
+            worked |= !block->begin.IsVirtual() && block->Contains(normal_work);
+            if (block->end_class == Shader::Maxwell::Flow::EndClass::Exit) { exited = true; break; }
+            const auto [pred, inverted] = block->cond.GetPred();
+            REQUIRE(block->cond.GetFlowTest() == IR::FlowTest::T);
+            REQUIRE((pred == IR::Pred::P0 || pred == IR::Pred::PT));
+            const bool value = pred == IR::Pred::PT || p0;
+            block = value != inverted ? block->branch_true : block->branch_false;
+        }
+        INFO("P0=" << p0);
+        REQUIRE(exited);
+        REQUIRE(worked == !p0);
+    }
+}
+
+TEST_CASE("Native barrier no-op mode is not opened by other refusals and still refuses a malformed program", "[native-shader]") {
+    // T3 (S15.22): refusals other than the two barrier ones keep the token mode and its message.
+    const auto keeps_tokens = [](const char* what, const std::vector<Native>& program, std::string_view error) {
+        const auto lowered = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
+        INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.error == error);
+        REQUIRE(lowered.barrier_mode == Shader::Ampere::BarrierMode::Tokens);
+        REQUIRE(lowered.token_refusal.empty());
+    };
+    keeps_tokens("exit inside a scope",
+                 {{{0x00007945, 3 * 16 - 16, 0x03800000, 0}}, VertexTransform.back(), {{0x00007941, 0, 0x03800000, 0}},
+                  VertexTransform.back()},
+                 "native unclosed reconvergence scope");
+    keeps_tokens("sync of another token",
+                 {{{0x00007945, 3 * 16 - 16, 0x03800000, 0}}, {{0x00017941, 0, 0x03800000, 0}},
+                  {{0x00007941, 0, 0x03800000, 0}}, VertexTransform.back()},
+                 "native reconvergence token");
+    keeps_tokens("unsupported opcode", {{{0x00007fff, 0, 0, 0}}, VertexTransform.back()}, "unsupported native opcode");
+    // T4 (S15.22): form D with a defect after the BREAK: the token mode refuses at the BREAK, the no-op mode at the defect.
+    const auto refuses_noop = [](const char* what, const std::vector<Native>& program, std::string_view error, u32 at) {
+        const auto lowered = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
+        INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
+        REQUIRE_FALSE(lowered);
+        REQUIRE(lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp);
+        REQUIRE(lowered.error == error);
+        REQUIRE(lowered.error_offset == at * 16);
+        REQUIRE(lowered.token_refusal == "native barrier cancellation mode");
+    };
+    auto order = FormDProgram();
+    std::swap(order[5], order[6]); // BSYNC B1 before BSYNC B2
+    refuses_noop("syncs out of order", order, "native reconvergence token", 5);
+    auto closed = FormDProgram();
+    closed[3].words[0] = 0x00030942; // BREAK B3, never opened
+    refuses_noop("break of a closed token", closed, "native barrier cancellation scope", 3);
+    auto twice = FormDProgram();
+    twice[2].words[0] = 0x00017945; // BSSY B1 inside B1
+    // The token mode refuses the nested token first, so the no-op mode is not opened.
+    keeps_tokens("token opened twice", twice, "native nested reconvergence token");
+    auto bmov = FormDProgram();
+    bmov[7] = Native{{0x00087355, 0, 0x00000000, 0}}; // BMOV reads a barrier register: no lowering
+    refuses_noop("barrier register read", bmov, "unsupported native opcode", 7);
+}
+
 TEST_CASE("Native cancellation refuses a run with another guard, another instruction or too many moves", "[native-shader]") {
     // T2 (S15.5, S15.8): each a change of the accepted program; all refused by the name of today.
     const auto refused = [](const char* what, const std::vector<Native>& program) {
@@ -6303,6 +6458,7 @@ TEST_CASE("Native cancellation refuses a run with another guard, another instruc
         INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
         REQUIRE_FALSE(lowered);
         REQUIRE(lowered.error == "native barrier cancellation exit path");
+        RequireTokenRefusal(program);
     };
     REQUIRE(Shader::Ampere::LowerToMaxwell(BreakRunProgram(FourMoves())));
     const auto with = [](u32 at, Native instruction) {
@@ -12883,13 +13039,13 @@ TEST_CASE("Native split cancellation discards only the inner frame at a parent j
     REQUIRE(lowered);
     auto broken = input;
     broken[4].words[0] ^= 0x8000;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[4].words[1] = 48; // The complementary path must reach the inner sync.
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     broken = input;
     broken[5].words[1] = 128; // The canceled path cannot bypass its parent join.
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(broken));
+    RequireTokenRefusal(broken);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
         if ((code.size() * 8) % 32 == 0) code.push_back(0);

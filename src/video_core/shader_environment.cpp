@@ -35,6 +35,7 @@
 #include "shader_recompiler/frontend/ampere/program_override.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
+#include "core/policy_registry.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/memory_manager.h"
 #include "video_core/shader_environment.h"
@@ -595,8 +596,18 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
     }
     // Geometry programs accept their own instructions (OUT, LEPC, the exit stub, ISBERD).
     const bool geometry = stage == Shader::Stage::Geometry;
+    // Policy barrier_noop_fallback (native-shader-gaps.md S15.22): a program the reconvergence-token model refuses at a
+    // barrier is lowered again with BSSY/BSYNC/BREAK as no-ops, a declared mitigation.
     auto lowered = Shader::Ampere::LowerToMaxwell(native, verified_traps, true, geometry,
-                                                  program_base + native_header_size);
+                                                  program_base + native_header_size,
+                                                  Core::Policy::Session().barrier_noop_fallback);
+    // The refusal of the token mode that opened the NoOp mode, said with the result of the NoOp mode either way.
+    const std::string barrier_noop_note =
+        lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp
+            ? fmt::format(" (barrier no-op mode, policy barrier_noop_fallback=on; the token model refused instruction "
+                          "{:#x}: {})",
+                          lowered.token_refusal_offset, lowered.token_refusal)
+            : std::string{};
     if (!lowered) {
         // A rejected program never reaches the Maxwell dump, so keep its native code: the
         // rejected instruction alone rarely shows which pattern the lowering needs to accept.
@@ -621,12 +632,19 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
         }
         if (lowered.error_offset / sizeof(Instruction) < native.size()) {
             const auto& words = native[lowered.error_offset / sizeof(Instruction)].words;
-            throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {} [{:08x} {:08x} {:08x} {:08x}]",
+            throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {} [{:08x} {:08x} {:08x} {:08x}]{}",
                                        program_base, lowered.error_offset, lowered.error,
-                                       words[0], words[1], words[2], words[3]);
+                                       words[0], words[1], words[2], words[3], barrier_noop_note);
         }
-        throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {}",
-                                   program_base, lowered.error_offset, lowered.error);
+        throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {}{}",
+                                   program_base, lowered.error_offset, lowered.error, barrier_noop_note);
+    }
+    // S15.22 (a declared mitigation): one line per program lowered in the barrier no-op mode.
+    if (lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp) {
+        LOG_INFO(Shader,
+                 "ampere frontend: key={:016x} lowered in the barrier no-op mode: {} barrier instructions dropped or made "
+                 "memory barriers{}; lane reconvergence there is not proven",
+                 native_program_key, lowered.barrier_noops, barrier_noop_note);
     }
     // S15.7 (a declared mitigation): the FSWZADD 0xeb forms are lowered as a negated table entry.
     if (lowered.relaxed_swizzled_moves > 0) {

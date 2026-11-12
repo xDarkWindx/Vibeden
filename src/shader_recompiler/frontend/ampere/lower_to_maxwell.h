@@ -19,6 +19,12 @@
 
 namespace Shader::Ampere {
 
+/// How BSSY, BSYNC and BREAK are lowered (native-shader-gaps.md S15.16 and S15.22). Tokens: as Maxwell SSY/PBK/SYNC/BRK,
+/// with the proofs that keep the Maxwell flow stack consistent. NoOp: as nothing, the native pairing still checked; only
+/// for a program the token mode refused at a barrier, under the policy barrier_noop_fallback (a declared mitigation:
+/// the lanes' reconvergence there is not proven).
+enum class BarrierMode : u8 { Tokens, NoOp };
+
 struct LoweredProgram {
     std::vector<u64> instructions;
     std::vector<u32> source_instruction_offsets;
@@ -31,6 +37,12 @@ struct LoweredProgram {
     std::string_view error;
     /// FSWZADD 0xeb forms lowered as a negated table entry (native-shader-gaps.md S15.7, a declared mitigation).
     u32 relaxed_swizzled_moves{};
+    /// The mode the result comes from; with NoOp, the BSSY/BSYNC/BREAK dropped and full-mask WARPSYNC lowered as a
+    /// memory barrier (barrier_noops), and the token mode's refusal that opened it.
+    BarrierMode barrier_mode = BarrierMode::Tokens;
+    u32 barrier_noops{};
+    std::string_view token_refusal;
+    u32 token_refusal_offset{};
 
     explicit operator bool() const { return error.empty(); }
 };
@@ -43,8 +55,10 @@ struct LoweredProgram {
 // uniform_floor: the lowest register of the extended uniform bank the reserve must cover (216: none known).
 inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std::span<const u32> verified_traps,
                                          bool allow_register_spills, bool geometry, u64 native_code_address,
-                                         u32 uniform_floor) {
+                                         u32 uniform_floor, BarrierMode barrier_mode = BarrierMode::Tokens) {
     LoweredProgram result;
+    result.barrier_mode = barrier_mode;
+    const bool barrier_noop = barrier_mode == BarrierMode::NoOp;
     struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_target = ~0U; };
     std::vector<Relocation> relocations;
     std::vector<u32> barrier_tokens;
@@ -52,9 +66,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     std::vector<u32> cancellation_parent_scopes;
     std::vector<s64> barrier_targets;
     std::vector<u32> validated_barrier_cancellations;
+    std::vector<u32> noop_scopes; // NoOp mode: the native BSSY tokens open, for the pairing checks
     s64 last_outer_sync_target = -1;
     u32 last_outer_sync_token = ~0U;
-    const bool has_barrier_break = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    const bool has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         return instruction.Bits(0, 12) == 0x942;
     });
     const bool has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
@@ -3874,6 +3889,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x948: { // Full-mask warp sync at an existing outer reconvergence point.
             const bool full_mask_sync = insn.words[0] == 0x7948 && insn.words[1] == 0xffffffff &&
                 insn.words[2] == 0x03800000;
+            // NoOp mode: without tokens there is no outer join to check against. A full-mask WARPSYNC gets the memory
+            // barrier the token mode emits at an outer join: memory ordering only, not a wait for the lanes (S15-D9).
+            if (barrier_noop && full_mask_sync) {
+                ++result.barrier_noops;
+                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+                break;
+            }
             if (!full_mask_sync || index == 0 ||
                 code[index - 1].words[0] != ((last_outer_sync_token << 16) | 0x7941) || !barrier_tokens.empty() ||
                 last_outer_sync_target != s64{index} * 16) {
@@ -3912,6 +3934,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             break;
         }
         case 0x942: { // Cancel every inner scope before an exit that reaches the outer sync.
+            if (barrier_noop) {
+                // NoOp mode: nothing to emit; the scope it leaves must be open, else the program is malformed.
+                if (std::ranges::find(noop_scopes, insn.Bits(16, 4)) == noop_scopes.end())
+                    return fail(index, "native barrier cancellation scope");
+                ++result.barrier_noops;
+                break;
+            }
             if (std::ranges::find(validated_barrier_cancellations, index) != validated_barrier_cancellations.end()) break;
             if (barrier_tokens.size() < 2) return fail(index, "native barrier cancellation mode");
             if (!barrier_sync_scopes.back() && barrier_sync_scopes[barrier_sync_scopes.size() - 2] &&
@@ -4134,6 +4163,23 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             break;
         }
         case 0x947: case 0x945: case 0x941: { // BRA / BSSY B0 / BSYNC B0
+            if (barrier_noop && opcode != 0x947) {
+                // NoOp mode: no Maxwell token, but the native pairing is checked with the token mode's messages: it is
+                // a check of the decoding, not of the Maxwell flow stack. A branch to one of these lands on the next
+                // emitted instruction (source_instruction_offsets).
+                const u32 token = insn.Bits(16, 4);
+                if (opcode == 0x945) {
+                    if (noop_scopes.size() >= 16U || std::ranges::find(noop_scopes, token) != noop_scopes.end() ||
+                        insn.Bits(12, 4) != 7) return fail(index, "native nested reconvergence token");
+                    noop_scopes.push_back(token);
+                } else {
+                    if (noop_scopes.empty() || noop_scopes.back() != token || insn.Bits(12, 4) != 7)
+                        return fail(index, "native reconvergence token");
+                    noop_scopes.pop_back();
+                }
+                ++result.barrier_noops;
+                break;
+            }
             if (opcode == 0x947 && (insn.words[2] & ~0x3ffffU) == 0x0b800000U) {
                 // BRA.DIV Ur: the warp-uniformity shortcut around a library shuffle (VOTEU, BRA.DIV, inline
                 // SHFL or call). Lanes are emulated together, so the shortcut is always taken; the
@@ -4244,17 +4290,31 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     return fail(static_cast<u32>(code.size()), main_exited ? "native program lacks captured library return" : "native program has no unconditional EXIT");
 }
 
+/// `barrier_noop_fallback` (policy barrier_noop_fallback; off unless the caller passes it): a program the token mode
+/// refuses at a barrier with one of the two refusals below is lowered again in the NoOp mode, whose result (accepted or
+/// not) is returned with the token mode's refusal kept. A program the token mode accepts never reaches the NoOp mode.
 inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
                                      std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
-                                     bool geometry = false, u64 native_code_address = 0) {
-    // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
-    u32 floor = 216;
-    for (;;) {
-        LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
-                                                   native_code_address, floor);
-        if (result.uniform_floor_needed >= floor) return result;
-        floor = result.uniform_floor_needed;
-    }
+                                     bool geometry = false, u64 native_code_address = 0,
+                                     bool barrier_noop_fallback = false) {
+    const auto lower = [&](BarrierMode mode) {
+        // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
+        u32 floor = 216;
+        for (;;) {
+            LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
+                                                       native_code_address, floor, mode);
+            if (result.uniform_floor_needed >= floor) return result;
+            floor = result.uniform_floor_needed;
+        }
+    };
+    LoweredProgram result = lower(BarrierMode::Tokens);
+    if (!barrier_noop_fallback || result ||
+        (result.error != "native barrier cancellation exit path" && result.error != "native barrier cancellation mode"))
+        return result;
+    LoweredProgram noop = lower(BarrierMode::NoOp);
+    noop.token_refusal = result.error;
+    noop.token_refusal_offset = result.error_offset;
+    return noop;
 }
 
 } // namespace Shader::Ampere
