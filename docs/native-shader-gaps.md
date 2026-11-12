@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41, faltam passos 4 a 8 e Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.41, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `entregue` (S15.43); passos 5 a 8 com desenho de execução no revisor (S15.44); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows | S15.33 a S15.44, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -5467,3 +5467,138 @@ e `emit_spirv_special.cpp` do Fritchii `4f5c531` que tratam task e mesh (executi
 por primitiva, `SetMeshOutputsEXT`, o `PatchMeshInstructions` que troca o `OpReturn` da task por
 `OpEmitMeshTasksEXT`), com SPIR-V 1.4 ou mais para esses módulos. Também o harness de emissão com o Sirit
 (S15-D14), no molde de `tools/native-hmma-harness`, com o oráculo de S15-D17 sobre o módulo serializado.
+
+### S15.44 B4, passos 5 a 8: desenho de execução, com o desempenho como critério (planejador, 2026-11-12; rascunho para revisão; sobre `e6fedb7`)
+
+Detalha S15.37 (aprovado em S15.40, com S15.42) para o codador. **Base:** Fritchii `fritchii-v5.8.4` (`4f5c531`), só o
+caminho nativo com `VK_EXT_mesh_shader`. **Pedido do usuário (2026-11-12):** portar pensando em desempenho, melhorando o
+código deles onde ele gasta à toa e adaptando ao nosso. Cada melhoria abaixo (P1 a P6) diz o que a referência faz, o que
+muda aqui, por quê, e a medida que mostra o efeito. Grau: leitura do código da referência nesta sessão; nada do Fritchii
+foi executado.
+
+#### Passo 5: tradução e emissão SPIR-V
+
+**5a. `MeshInfo` e o programa** (`shader_info.h`, `translate_program.cpp`; referência: `translate_program.cpp` 418-450 e
+496-510). `MeshInfo { payload_words, max_vertices, max_primitives, topology, vertex_lines, primitive_lines }`, preenchido
+a partir de `SET_MESH_SHADER_A` (topologia 3:0, vértices 12:4, primitivas 22:13), de `SET_MESH_SHADER_B` (threads do mesh
+25:20) e de `SET_MESH_INIT_SHADER` (threads da task 5:0, linhas 20:12 e 30:22). Também entram as linhas de atributo do SPH
+(vértice) e do cabeçalho de primitiva. Essas leituras saem do `MeshState` do ambiente (S15.37), nunca do 3D. Topologia
+diferente de 0, 1 e 4 recusa com a mensagem e o valor. O tamanho do workgroup vem das threads. A base dos storage buffers
+NVN é `0x110` para task (posição do vértice) e `0x310` para mesh (posição da tesselação). `info.is_task`/`is_mesh`.
+
+**5b. Contexto de emissão** (`spirv_emit_context.cpp`). Execution model `TaskEXT`/`MeshEXT`, capability `MeshShadingEXT`,
+extensão `SPV_EXT_mesh_shader`, **módulo em SPIR-V 1.4 ou mais** nesses dois estágios (alvo de Vulkan 1.3, fim de
+S15.37). Os outros estágios mantêm a versão de hoje. Execution modes: `LocalSize`, `OutputVertices`,
+`OutputPrimitivesEXT`, `OutputPoints`/`OutputLinesEXT`/`OutputTrianglesEXT`. Payload da task em `TaskPayloadWorkgroupEXT`.
+Regiões do mesh (atributos e mapa) em memória de grupo. Saídas por vértice em arrays de `max_vertices` e por primitiva em
+arrays de `max_primitives` com `PerPrimitiveEXT`, mais o builtin de índices da topologia.
+
+**5c. Fragmento depois de um mesh.** `RuntimeInfo` ganha a máscara das entradas genéricas escritas por primitiva (como
+`per_primitive_generics` da referência). O fragmento as declara com `PerPrimitiveEXT` e, só nesse caso, com a capability e
+a extensão. Fragmento depois de vértice ou geometria não muda (teste de módulo igual).
+
+**5d. Emissão** (`emit_spirv_mesh.cpp`, que existe desde o passo 3). `EmitIsbeRead`, `EmitIsbeWrite*`, prólogo (zera a
+contagem de primitivas) e os epílogos de S15.37, no único `Return` do passo 4. **`OpSetMeshOutputsEXT` e
+`OpEmitMeshTasksEXT`:** o codador confere se o nosso Sirit já os tem. Se tiver, emite direto. Se não tiver, porta o
+`PatchMeshInstructions` da referência (marcadores `OpStore` trocados no binário) com o teste de S15-D17 sobre o módulo
+serializado.
+
+**O que a referência faz e muda aqui (desempenho):**
+
+- **P1. Saídas podadas pelo fragmento (maior ganho esperado).** A referência declara e copia no epílogo **todas** as
+  linhas que o SPH e o cabeçalho de primitiva nomeiam (`CopyLines`, um load de memória de grupo e um store de saída por
+  linha, por vértice até `max_vertices` e por primitiva até a contagem). Aqui o `MakeRuntimeInfo` do mesh recebe as
+  entradas genéricas que o fragmento do mesmo pipeline lê. Isso já é possível: `vk_pipeline_cache.cpp` traduz todos os
+  estágios antes de emitir qualquer um (o laço de `TranslateProgram` vem antes do de `EmitSPIRV`, conferido nesta
+  sessão). Só se declaram e copiam: as genéricas que o fragmento lê, a posição, e os builtins que o rasterizador consome
+  quando o programa os escreve (camada, viewport, distâncias de clip, tamanho de ponto em pontos). Uma linha escrita e não
+  lida deixa de custar load, store e banda de saída. **Medida:** linhas declaradas contra linhas que o programa escreve,
+  por pipeline de mesh, na linha `[Mesh]`; tempo de quadro no Ocarina.
+- **P2. Endereço constante sem conta em execução.** A referência faz `OpUMin` (clamp) e shift em todo acesso ao buffer de
+  estágio, mesmo com endereço imediato (`Ra = RZ`, a forma de quase todas as palavras do zip). Aqui as funções recebem o
+  `IR::Value` do endereço. **Imediato dentro da região:** índice constante, sem `OpUMin` nem shift. **Imediato fora da
+  região:** recusa na tradução, com a mensagem (a referência prende em silêncio no último word). **Endereço dinâmico:**
+  mantém o clamp, porque acesso fora de memória de grupo é indefinido. É um relaxamento de dado lido pelo shader, declarado
+  aqui, e sem contador possível em execução.
+- **P3. Leitura do mesh com endereço constante.** A referência carrega a palavra do payload e faz `OpSelect` com o índice do
+  workgroup em toda leitura. Aqui, com endereço imediato 0 o resultado é o índice do workgroup, sem load. Com imediato
+  diferente de 0, é o load direto, sem select.
+- **P4. Mapa de primitivas.** A referência guarda o mapa (bytes de índices) com uma palavra de 32 bits por byte: escrita
+  sem corrida sem precisar de atômico, ao custo de 4 vezes a memória de grupo do mapa. **Fica como está nesta entrega**,
+  porque a forma de 8 bits pede `workgroupMemoryExplicitLayout8BitAccess` e outro layout. A linha `[Mesh]` diz os bytes de
+  memória de grupo por programa de mesh, contra `maxMeshSharedMemorySize`. Se passar de metade do limite, a forma de 8 bits
+  entra como item, com a medida.
+- **P5. Sem a emulação nem o "draw base".** Não se portam o caminho por compute (`mesh_as_compute`, arenas, busca do
+  grupo) nem a push constant de primeiro grupo da referência (`EDEN_NX2_MESH_FIRST`, opt-in e desligada por padrão lá). No
+  caminho padrão deles o primeiro vértice do draw é ignorado, e aqui também, **com contador**: draws de mesh com
+  `first != 0` na linha `[Mesh]`. Suposição da referência, declarada. Se o contador não der zero no Ocarina, a push
+  constant entra como item.
+- **P6. Nada de custo fora dos estágios novos.** Os ramos de task/mesh no contexto e na emissão ficam atrás de
+  `stage == Task/Mesh`. O módulo de todo outro estágio é byte a byte igual ao de antes (teste: hash do SPIR-V de um
+  vértice, de uma geometria e de um fragmento sem mesh, iguais antes e depois).
+
+**Testes do passo 5:** harness de emissão com o Sirit (S15-D14, molde de `tools/native-hmma-harness`), com um programa de
+task e um de mesh do zip, já baixados e traduzidos. Oráculos: (a) S15-D17 sobre o módulo serializado (mesh: barreira,
+`OpSetMeshOutputsEXT`, saídas, `OpReturn`; task: barreira e `OpEmitMeshTasksEXT` como terminador); (b) `spirv-val` com
+`--target-env vulkan1.3`, quando houver; (c) P1: com um fragmento que lê só a genérica 0, o mesh declara a posição e a
+genérica 0 e nenhuma outra; (d) P2: um acesso com endereço imediato não gera `OpUMin`, um dinâmico gera, um imediato fora
+da região recusa; (e) P3: a leitura do endereço 0 não carrega o payload; (f) P6, acima. Mutações: tirar a poda; manter o
+`OpUMin` no imediato; trocar o terminador da task por `OpReturn`; tirar o `PerPrimitiveEXT` do fragmento.
+
+#### Passo 6: estado de mesh
+
+Como S15.37 e S15-D16 (S15.42): `video_core/mesh_state.h`, a cópia em `RefreshStages` a partir da amostra lida pelo
+rasterizador, o hash só em task e mesh, o transporte por valor no ambiente e no cache em disco (versão nova), e o harness
+`tools/mesh-state-harness`. **Desempenho:** um teste de bit por draw (`MeshControl`) em todo draw; os 80 bytes e a
+comparação só em draw de mesh; `RefreshStages` só quando algo mudou, como hoje. O teste de bit fica antes de qualquer
+outra conta do mesh, para que o FE, o Bananza e o Pokopia paguem só ele.
+
+#### Passo 7: pipeline e draw
+
+- **Dispositivo:** `VK_EXT_mesh_shader` ligado quando presente, com `taskShader` e `meshShader` e mais nada da extensão
+  (`multiviewMeshShader` e `primitiveFragmentShadingRateMeshShader` ficam desligados, porque não são usados). Ponteiro de
+  `vkCmdDrawMeshTasksEXT`. Limites de S15-D15 lidos uma vez, na criação do dispositivo.
+- **Pipeline:** é de mesh quando um dos programas é task ou mesh. Sem estado de entrada de vértices, de montagem nem de
+  tesselação. Estágios task (se houver), mesh e fragmento. `IsMeshPipeline()` é um `bool` guardado na criação. A chave não
+  ganha campo: os hashes dos programas já carregam o estado de mesh (S15.37). Limites (S15-D15) conferidos na criação:
+  acima deles, o pipeline é recusado com motivo e contador.
+- **Draw** (contrato 4 com a resposta (c), S15.37): no começo do draw, `pipeline->IsMeshPipeline()`. Sendo de mesh, o
+  draw passa por alvos, `Configure`, estados dinâmicos, binding de recursos (uniform, storage, texturas), render
+  condicional e queries; **não** liga buffers de vértice nem de índice (nem os sincroniza). Isso faz o draw de mesh mais
+  barato que um draw comum na thread de trás. Grupos = `MakeDrawParams(..., is_indexed).num_vertices`. Recusas com motivo e
+  contador: sem a extensão, driver AMD, indireto, transform feedback ligado, grupos acima do limite (sem truncar).
+- **Assíncrono:** o pipeline de mesh segue o caminho de compilação assíncrona dos outros. Enquanto não fica pronto, o
+  draw é pulado como os outros, e conta no mesmo contador de hoje.
+
+**Testes do passo 7:** o que não compila na nuvem (`vk_*`) passa pelo `msvc-check` e pela rodada. O que for lógica pura
+(classificar o pipeline, as recusas do draw por motivo, a conta de grupos contra o limite) vai para um cabeçalho puro com
+teste, no molde de `clear_cover.h`.
+
+#### Passo 8: linha `[Mesh]`
+
+Por relatório, atrás de `BackStats::Enabled()`: pipelines de mesh criados (com task e sem), recusados por motivo; draws de
+mesh por segundo e grupos por segundo; draws recusados por motivo; draws com `first != 0` (P5); releituras do cabeçalho
+que mudaram algo (S15-D16); por pipeline novo, uma linha com linhas escritas contra declaradas (P1) e bytes de memória de
+grupo (P4). Com as estatísticas desligadas, custo zero além do teste de bit do passo 6.
+
+#### Medidas no Windows (depois dos passos 5 a 8)
+
+Ocarina cabana e campo, `base`, cache fora do lugar: recusas de `ISBERD` em zero, linha `[Mesh]` com pipelines e draws,
+imagem contra a captura do Fritchii e contra M0. **Desempenho:** tempo de quadro e trás por draw contra a partida anterior.
+Desenhar mais custa: o custo vai para o saldo do Ocarina, com P1 e P4 lidos na linha `[Mesh]`. Se possível, o Fritchii na
+mesma vista (C-R), porque com P1 a P3 o nosso epílogo deve custar no máximo o deles. FE, Bananza e Pokopia: `[Mesh]` com
+zero pipelines e quadro sem mudança além do ruído (só o teste de bit).
+
+#### O que não entra e por quê
+
+A emulação por compute (placa sem a extensão: recusa com motivo); o caminho de driver AMD (recusa com motivo; relato de
+travamento na referência); o draw indireto de mesh (a referência também recusa); a push constant de primeiro grupo (P5);
+GLSL e GLASM (recusam na entrada, passo 2). **Aproveitar a obra (`AGENTS.md` 4):** o levantamento de `perf-ledger.md` 8
+(API do Vulkan, outra sessão) não tem item nesta área; P1 a P6 são as otimizações desta obra.
+
+#### Perguntas para a revisão
+
+(a) P1: a lista de builtins que a poda sempre mantém está completa para o rasterizador (camada, viewport, clip, tamanho de
+ponto, posição)? (b) P2: recusar o imediato fora da região, em vez de prender como a referência, pode recusar programa que
+roda no console? A alternativa seria prender com contador na tradução. (c) Passo 7: algum passo do draw comum que o mesh
+precise e que esteja fora da lista?

@@ -13,3 +13,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 2. **Diff de rotina do B4 (planejador, 2026-11-12):** `7713e3e` (S15-D18: o helper `RequireTokenRefusal` de
    `native_shader.cpp` também tinha as duas mensagens fixas, não só o comentário) e `10f0c48` (B4 passo 4, convergência
    das saídas). Relatos em `native-shader-gaps.md` S15.42 e S15.43.
+
+3. **B4, desenho de execução dos passos 5 a 8 (planejador, 2026-11-12):** `native-shader-gaps.md` S15.44. Detalha S15.37 para o
+   codador e traz seis mudanças de desempenho em relação à referência (P1 a P6), cada uma com a medida que mostra o
+   efeito. Perguntas no fim da seção. Este é o que destrava o codador; os itens 1 e 2 não têm pressa.

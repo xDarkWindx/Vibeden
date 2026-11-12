@@ -19,8 +19,8 @@ Atualizado: 2026-11-12 (levantamento de API, estruturas e chamadas em `perf-ledg
      **B5** (`e629322`) aprovado como extensão da mitigação (S15.39); entra na rodada (Bananza). **B4** (task/mesh):
      delta do desenho aprovado (S15.40, S15-B3 e S15-B4 fechados); passos 1 a 3 e as formas de shift aprovados como etapa
      parcial (S15.41; `0f89289..853810b`; 66 de 66 programas do zip baixam); D16 a D18 decididas (S15.42); passo 4 feito
-     (`10f0c48`, S15.43, diff de rotina na caixa do revisor); **próximo: passo 5**, emissão SPIR-V e harness com o Sirit
-     (fim de S15.43); depois 6 (estado de mesh), 7 (pipeline e draw), 8 (`[Mesh]`). Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
+     (`10f0c48`, S15.43, diff de rotina na caixa do revisor); passos 5 a 8 com desenho de execução (S15.44, foco em
+     desempenho, pedido do usuário) no revisor; aprovado, prompt ao codador (o usuário leva), pela ordem de S15.44. Pedido do usuário (2026-11-12): adiantar desenho e implementação de todo shader que falta.
   2. **Rodada do build com P-1 analisada** (`gpu-contract-inventory.md` 7.10.33). O padrão da política foi decidido pelo usuário (`nanoseconds`, seção 5); o Ocarina com
      `legacy-ticks` neste build deixa de ser necessário para decidir e fica como medida de saldo antes do `main`.
      Falta do usuário: a imagem do FE com o padrão novo (o jogo desenha menos). Do planejador, agora destravados pelos números: completar o desenho de **P-2**
