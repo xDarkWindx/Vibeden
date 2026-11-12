@@ -13,8 +13,13 @@ Pareceres de `8e5cd7c7` e decisões em `native-shader-gaps.md` S15.52 (planejado
    `Limits`/`CheckPipeline`, com caso no limite e um acima e mutação; S15-D23 (linha mantida sem saída, aviso e contador),
    D26 (aviso na primeira ocorrência de cada aproximação), D27 (log do cabeçalho não mapeado limitado), D28 (sujar os
    quatro estados ao sair de mesh), D29 (`OpUMin` da contagem da task com `maxMeshWorkGroupCount`), D30 (no relato).
+   **Aproveitando a obra (maus cheiros, `history/code-smells-2026-11-12.md` 6):** Smell-D6 (`drawing_indirect` e
+   `drawing_instances` por argumento) e Smell-D7 (grupos de mesh sem a conversão de quads de `MakeDrawParams`, ou o
+   relato diz por que ela é certa). No item 1, o caso dos dumps vai para arquivo próprio (Smell-D12).
 4. **Depois, se der: S15-D33**, metadados do dump ao lado do `.ash` (endereço inicial, deslocamento, workgroup, memória
    compartilhada, `cbuf_values`), lidos pelo caso.
+5. **Lote localizado de falha silenciosa e log sem limite** (depois dos anteriores; `history/code-smells-2026-11-12.md`
+   6): Smell-D2, Smell-D3 (só o log), Smell-D4 com Smell-D19, Smell-D20 com Smell-D21, Smell-D8. Um commit por cheiro.
 
 **Seu handoff passa do teto (revisão de rotina, Rot-D4: 132 linhas, teto 40, `handoff-template.md` 1.8):** no fim da
 próxima entrega, deixe-o com só o estado atual e ponteiros; o resto vai para `history/` sem mudar texto.

@@ -108,3 +108,36 @@ próximo item já for mexer na área (`AGENTS.md` 4, "aproveitar a obra").
   as duas instruções de mesh acrescentadas ao Sirit.
 - **Ordem sugerida:** a estrutura de rascunho do `ConfigureImpl` e as linhas do `Report` (baratas e sem risco); os
   passos 1 e 2 do lowering antes da próxima família do S15; o arquivo de teste quando o codador for acrescentar casos.
+
+## 6. Decisões do planejador (2026-11-12)
+
+Ordem pela regra de `AGENTS.md` 1: falha silenciosa e defeito possível no caminho dos jogos de referência primeiro;
+estrutura quando a próxima obra já passar pela área ("aproveitar a obra", `AGENTS.md` 4).
+
+- **Entram na obra que já está aberta (pedidos do codador, `inbox/coder.md`):**
+  - **Smell-D6 e Smell-D7, no delta do B4** (o codador já mexe em `vk_rasterizer.cpp`): `drawing_indirect` e
+    `drawing_instances` passam por argumento; e o draw de mesh tira os grupos da contagem crua do registrador, sem a
+    conversão de quads de `MakeDrawParams`, ou o relato diz por que a conversão é certa (hipótese de defeito: com a
+    topologia do registrador em `Quads`, o número de grupos sairia multiplicado por 1,5).
+  - **Smell-D1, já coberto** por S15-B7 e S15-D33 (`native-shader-gaps.md` S15.52).
+  - **Smell-D12, a parte do caso dos dumps:** junto do conserto de fase (S15-B7), o caso `[.native-shader-captured]`
+    vai para arquivo próprio, com o carregador que confere a fase. O resto do arquivo de teste fica para quando o
+    codador acrescentar casos na área.
+- **Lote localizado novo, depois dos pedidos atuais do codador (falha silenciosa ou log sem limite):**
+  - **Smell-D2:** binding de storage nativo que vira `NULL_BINDING` ganha contador por motivo (não mapeado, trecho zero,
+    faixa zero) na linha `Native storage bindings` e aviso limitado;
+  - **Smell-D3, a parte do log:** `Graphics descriptor binding failed` limitado e contado, como o aviso vizinho; trocar a
+    exceção por código de retorno fica com Smell-D10;
+  - **Smell-D4 e Smell-D19:** limitadores de log, avisos `static` e a janela do relatório recomeçam a cada sessão (a
+    segunda partida no mesmo processo é a mesma medida que a primeira; `AGENTS.md` 7 conta com isso);
+  - **Smell-D20 e Smell-D21:** os tetos da descoberta de exclusões contam quando agem; `EvaluateIndexProgram` sai
+    antes de ler o cbuf quando o operando falhou;
+  - **Smell-D8:** `gpu_split.cpp` chama `TuringMacroJitEnabled` em vez de interpretar `EDEN_MME_JIT` de novo.
+- **Estrutura, na ordem que a seção 5 sugere, só quando a área for tocada:** Smell-D10 (as 12 `static thread_local` numa
+  estrutura do rasterizador e os fatos do pipeline no construtor) entra também como candidato de desempenho
+  (`perf-ledger.md` M.2, CQ6), porque roda por draw; Smell-D11 a cada linha nova do relatório; Smell-D9 passos 1 e 2
+  antes da próxima família do S15; Smell-D13 e Smell-D14 no backlog.
+- **Backlog, fora do caminho dos jogos de referência hoje (`docs/backlog.md`):** Smell-D15 e Smell-D16 (contêiner NUP com
+  entrada maliciosa: o arquivo vem do próprio usuário; risco dito), Smell-D17 e Smell-D18 (vídeo: pacote H.264 recusado
+  que trava a fila; três threads por quadro), e os itens do subagente da seção 4, que ainda precisam ser conferidos
+  (grau: relato).

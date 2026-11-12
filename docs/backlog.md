@@ -47,3 +47,13 @@ Rot-D4), sem mudar o texto. A ordem do trabalho de desempenho não mora aqui: es
 | Mecânicas baixas: comentários do código que citam seções movidas para `history/` (S1, S1.3, S4, S7.1); `tools/qmd-harness` sem `run.sh` nem README; G4 `[udp-local]`; `svc_generator.py` fora de sincronia; renome (instalação nova e portátil) | baixa | `AGENTS.md` 6 e 10; `test-suite-health.md` T1.7; `ocarina-plan.md` O1.2 |
 | Observações e itens de baixa prioridade sem pedido: S2 (`INC`/`DEC` de `RED`/`ATOM`, pedido pronto); medida integral do SPIR-V de `c2f00` e `dda00`; rota NI do puller (não implementar pelo rascunho); Kirby `Pin count imbalance`; Pokopia com carga de ~66 s e Bananza com travadas em `High` | baixa | `native-shader-gaps.md` S2.2, S11.1; `gpu-produced-data-plan.md` 13.14; `game-notes.md` G2.1; `history/planner-2026-11.md` 4.1 |
 
+## Da olhada de maus cheiros de 2026-11-12 (`history/code-smells-2026-11-12.md`, decisões na seção 6)
+
+| Item | Prioridade | Fonte |
+| --- | --- | --- |
+| Smell-D13: configuração por `getenv` solto fora da L4 (14 chaves `EDEN_*` em `video_core` e `shader_recompiler`) | baixa: estrutura; um ajudante único de leitura de chave quando a próxima chave for tocada | seção 2 |
+| Smell-D14: os marcadores do patch de mesh no binário; acrescentar `OpSetMeshOutputsEXT` e `OpEmitMeshTasksEXT` ao Sirit | baixa: funciona; risco para passe futuro sobre o módulo | seção 2 |
+| Smell-D15 e Smell-D16: contêiner NUP aceita árvore com vários pais (expansão exponencial) e tamanho descomprimido sem teto | baixa: o arquivo vem do usuário; risco de travar ou esgotar memória com arquivo ruim | seção 4 |
+| Smell-D17: pacote H.264 recusado fica na fila e pode parar o stream | média quando um jogo de referência usar H.264 | seção 4; `video-plan.md` |
+| Smell-D18: três threads criadas e encerradas por quadro de vídeo na conversão RGBA | baixa: custo não medido; entra com a medida do vídeo | seção 4 |
+| Itens do subagente da seção 4 (buffers fixos de texto de diagnóstico, `list_diag/protocol.h`, áudio sem o mutex, NV12 ímpar, `policy_registry.h` por posição e outros) | conferir antes de virar item (grau: relato) | seção 4 |
