@@ -1,2 +1,0 @@
-base 0x0 extended false header 0x0
-branch 561 words 0x2320 0x2340 0x2360 targets 562 564 566
