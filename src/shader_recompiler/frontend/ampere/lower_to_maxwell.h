@@ -3129,14 +3129,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x306: { // I2F.F32 from the low 8/16/32 bits of a register, sign at bit 74 [merge-i2f306]
             // Source size (bits 84-85), signedness (74) and rounding (78-79) use the same value
             // order as the Maxwell I2F fields; only the F32 destination (75-76 == 2) is accepted.
-            // Bits 60-61 select the source byte or half-word (Maxwell I2F bits 41-42).
+            // Bits 60-61 select the source byte, or for 16 bits the half (0 or 1); Maxwell's I2F field (41-42) is a byte
+            // index for both, so the high half is its byte 2 (as Eglantine origin/nx2 6be10b5c1 does; Maxwell's I2F throws
+            // on a 16-bit selector of 1, native-shader-gaps.md S15.16 and S15.22).
             const u32 size = insn.Bits(84, 2), selector = insn.Bits(60, 2);
             if ((insn.words[2] & ~0x0030c400U) != 0x1000 || (insn.words[1] & ~0x300000ffU) ||
                 size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0))
                 return fail(index, "native byte-to-float conversion mode");
             emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{size} << 10) |
                  (u64{insn.Bits(74, 1)} << 13) | (u64{insn.Bits(78, 2)} << 39) |
-                 (u64{selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
+                 (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
             break;
         }
         case 0x245: case 0xa45: case 0xc45: { // I2FP.F32.U32

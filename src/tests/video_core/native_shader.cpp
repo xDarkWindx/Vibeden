@@ -537,6 +537,7 @@ struct ScalarNativeMachine {
                 break;
             }
             case IR::Opcode::ConvertF32U32: result = std::bit_cast<u32>(static_cast<float>(static_cast<u32>(arg(0)))); break;
+            case IR::Opcode::ConvertF32S32: result = std::bit_cast<u32>(static_cast<float>(static_cast<s32>(static_cast<u32>(arg(0))))); break;
             case IR::Opcode::ConvertU32F32: result = static_cast<u32>(std::bit_cast<float>(static_cast<u32>(arg(0)))); break;
             case IR::Opcode::FPTrunc32: result = std::bit_cast<u32>(std::trunc(std::bit_cast<float>(static_cast<u32>(arg(0))))); break;
             case IR::Opcode::FPTanh: result = std::bit_cast<u32>(std::tanh(std::bit_cast<float>(static_cast<u32>(arg(0))))); break;
@@ -5691,6 +5692,30 @@ TEST_CASE("Native byte float conversions select all four bytes", "[native-shader
         machine.Execute(block);
         REQUIRE(machine.regs[59] == std::bit_cast<u32>(static_cast<float>((0xff807f00U >> (byte * 8)) & 255U)));
         REQUIRE(machine.regs[33] == 0xff807f00);
+    }
+}
+
+
+TEST_CASE("Native half float conversions select both halves, signed and unsigned", "[native-shader]") {
+    // I2F.F32.{U,S}16 (bits 84-85 = 1) with the half in bits 60-61: the Ocarina's barrier computes read the high half
+    // (S15.22). Each half has its sign bit set, so the wrong half or the wrong signedness gives another value.
+    constexpr u32 source = 0x8001f00e;
+    for (u32 half = 0; half < 2; ++half) {
+        for (const bool is_signed : {false, true}) {
+            const std::array<Native, 2> input{{{{0x003b7306, 33U | (half << 28), 0x00101000U | (is_signed ? 0x400U : 0U), 0}},
+                                               VertexTransform.back()}};
+            Shader::ObjectPool<IR::Inst> pool;
+            IR::Block block{pool};
+            TranslateScalarNative(input, block);
+            ScalarNativeMachine machine;
+            machine.regs[33] = source;
+            machine.Execute(block);
+            const u32 bits = (source >> (half * 16)) & 0xffff;
+            const float expected = is_signed ? static_cast<float>(static_cast<s16>(bits)) : static_cast<float>(bits);
+            INFO("half=" << half << " signed=" << is_signed);
+            REQUIRE(machine.regs[59] == std::bit_cast<u32>(expected));
+            REQUIRE(machine.regs[33] == source);
+        }
     }
 }
 
