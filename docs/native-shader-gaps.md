@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `entregue`; relato S13.44 (limite do índice, elemento nulo na tabela, contagem pelos registros que cabem; 1.025 elementos no Ocarina) | S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em desenho` (semântica resolvida pelo NAK; rascunho em S15.4, com o revisor); B2a `em desenho` (rascunho em S15.5, com o revisor); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `bloqueado` por S15-B1 (oráculo de T1, parecer S15.6); B2a `aprovado` no desenho (S15.6), falta fechamento; B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3308,3 +3308,60 @@ dados que não seja move (o `0x820` da forma 1), o `EXIT` condicional e o resto 
 **Classe:** localizada (uma prova do lowering fica mais larga, numa lista fechada). **O que derrubaria:** um dos opcodes
 da tabela escrever predicado ou desviar em alguma forma que as máscaras acima deixem passar (o revisor confere contra
 `ampere_isa_table.h`).
+
+### S15.6 Parecer dos desenhos B1 e B2a sobre `a4020c6` (revisor, 2026-11-12)
+
+**Veredito: B1 bloqueado por S15-B1; B2a aprovado.** Alcance: S15.4 e S15.5. Nenhum diff de implementação
+é aprovado aqui; S13d e Walk-B4/B5 continuam fora deste pedido.
+
+**B1, semântica e mecanismo (verificado por leitura).** Conferidos os quatro arquivos do NAK em
+`chaotic-cx/mesa-mirror`, SHA `79f24495b6723d299c9c3dc0713c8a243d304b3b` (ponta consultada nesta revisão):
+`sm70_encode.rs`, `OpFSwzAdd`, põe os pares em `(3-i)*2`; `sm50.rs` mantém os códigos e põe em `28+i*2`.
+`from_nir.rs`, ddx com `srcs=[vizinho,x]`, confirma SubLeft = a-b e SubRight = b-a; `ir.rs` chama o código 3
+`mov2`. A leitura é compatível com a segunda fonte declarada, sem atribuir ao nome `mov2` uma prova de hardware
+sobre NaNs/sinal. O SHA acima torna a consulta reproduzível, suprindo a referência móvel de S15.4.
+
+Na tabela real de `spirv_emit_context.cpp`, `0xd7` escolhe `[3,1,1,3]`, logo a negação dá `[b,b-a,b-a,b]`
+para valores finitos comuns. O backend extrai a lane dos bits baixos, como assumido; `0xeb` é palíndromo em pares.
+Predicar ambas as instruções e negar só o destino conserva o alias destino/fonte. Os folds atuais não casam `0xd7`.
+Com a e b não degenerados, T1 distingue as três alterações pedidas nos resultados esperados; o impedimento está no
+executor que esse teste usa, não na escolha dos valores ou do byte.
+
+- **[B] S15-B1 — o oráculo atual não executa o código 3 como o backend.** Em `native_shader.cpp`,
+  `ExecuteNativeWarp`, caso `IR::Opcode::FSwizzleAdd` (linhas 394–400 nesta ponta), `ma=0` **e `mb=0`** para o
+  código 3. Em `spirv_emit_context.cpp`, `fswzadd_lut_b[3]` é **-1**; `EmitFSwizzleAdd` multiplica e soma esses
+  valores. Assim, nas lanes 0/3 de `0xd7`, o T1 desenhado calcula zero e a negação continua zero, em vez de b
+  para b finito não nulo. Os testes antigos só usavam códigos 1/2 e não detectavam essa divergência.
+  **Fecha quando:** incluir no desenho a correção do executor para reproduzir a tabela real, inclusive código 3,
+  com caso independente da tradução nativa que discrimine `-b` de zero e mutação que restaure `mb=0` derrubada
+  por asserção. T1 deve então passar com o mecanismo correto e falhar nas três alterações pedidas. Não ajustar
+  o esperado de T1 ao executor errado. A correção do oráculo entra no alcance da implementação e de sua revisão.
+
+- **[D] S15-D1 — os limites numéricos precisam acompanhar a alegação de exatidão.** A negação de a-b pode
+  mudar zero com sinal quando a=b; nas lanes de move, b=+0 também pode virar -0 mesmo com a diferente de b,
+  porque se calcula `-(0*a + (-b))`. Com a infinito/NaN, essas lanes podem produzir NaN em vez de b. Portanto,
+  “exato em duas operações” só vale no domínio restrito declarado, não em todos os floats. No fechamento,
+  declarar o caminho como mitigação para esses casos, com o rastro de AGENTS 4.1 e o destino já proposto;
+  incluir casos de borda que documentem as diferenças. Não há prova nos 27 programas de que a seja sempre finito.
+  A operação por lane continua a alternativa se essa limitação aparecer no jogo; não se pede criá-la nesta rodada.
+
+**B2a (verificado por leitura):** nas formas exatas da lista, `0x202`/`0x802` são moves sem saída de predicado;
+`0x224`/`0x424` com os campos fixos indicados entram nos ramos de produto zero, sem carry nem escrita de
+predicado. Conferidos `ampere_isa_table.h` e os cases reais do lowering; não se inferiu isso só pelo nome MOV.
+A sequência pode mudar registradores de dados, mas não o guard nem a segunda condição do BREAK/BRA. Os moves
+continuam emitidos normalmente; a validação só autoriza cancelar o token. Trocar o salto único pelo laço conserva
+as condições posteriores sobre destino, join, cleanup e split. O limite 64 é conservador e a recusa de 65 tem teste.
+
+- **[D] S15-D2 — bounds e pré-varredura continuam pontos da revisão do diff.** Testar o índice contra `code.size()`
+  antes de cada leitura do novo laço, inclusive sequência terminando no fim do programa. Fora de
+  `prove_linear_exit`, a pré-varredura que preenche `cancellation_parent_scopes` e o atalho inicial de `case 0x942`
+  ainda chamam `branches_to/branches_through_exclusive_path_to` logo após o BREAK; eles não passam a reconhecer
+  automaticamente a sequência. Não achei ali uma pressuposição que autorize uma tradução errada pela extensão:
+  são caminhos conservadores separados, e a prova geral permanece necessária. Preservá-los e conferir a emissão
+  dos programas já aceitos; o dump deve demonstrar os quatro casos novos, sem alargar B2b.
+
+**Rodou:** só leitura dos desenhos, consumidores, cases, tabelas, folds e executor; consulta direta ao NAK no SHA
+acima; conferência analítica dos pares e das três alterações de T1; `git diff --check` dos documentos.
+**Não rodou:** build, harness, IR, mutações, dump ou jogo: desenhos sem implementação deste lote. Nenhuma execução
+relatada foi repetida. **Fora do desenho:** divergência preexistente do executor, exposta pelo T1 novo (S15-B1);
+a tabela Maxwell deduzida em S15.4 não é corrigida nem reaberta neste parecer.

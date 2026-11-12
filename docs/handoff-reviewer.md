@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 · `dev` no commit dos pareceres caminhada 18/19, sobre `7472dae` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit do parecer S15.6, sobre `a4020c6` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: Walk-B4/B5, diagnóstico D2 · com codador/planejador · volta: contadores no aviso e limites do período, só o que a correção tocar.
-- Próximo passo: corrigir Walk-B4/B5 · quem: codador/planejador · pronto quando: saída e casos atendam ao parecer 18, conservando totais; Walk-D8 é decisão do planejador.
-- Depois, em ordem: entrega do S13d (`native-shader-gaps.md` S13.43); validações conforme `handoff-planner.md` 3.
-- Bloqueio: Walk-B4/B5; Walk-B3 fechado em 19; S13d-B1, Walk-B1/B2 e 7.11-B1/B2/B3/B4 fechados.
+- Em curso: S15-B1, desenho FSWZADD · com planejador · volta: incluir correção do oráculo T1 e o que o delta tocar.
+- Próximo passo: fechar S15-B1 · quem: planejador · pronto quando: executor reproduza a tabela e o desenho cobre a mutação mb=0; S15-D1/D2 são decisões do fechamento.
+- Depois, em ordem: diff S13d e delta Walk-B4/B5 quando pedidos na caixa; B2a aprovado para fechamento; validações em `handoff-planner.md` 3.
+- Bloqueio: S15-B1 e Walk-B4/B5; Walk-B3 fechado em 19; S13d-B1, Walk-B1/B2 e 7.11-B1/B2/B3/B4 fechados.
 ## 2. Leia antes de agir
 - `ocarina-walk-design.md` 18/19: D2 bloqueado, delta D1 aprovado; próximos ids Walk-B6/D9.
-- `native-shader-gaps.md` S13.43/42: desenho fechado e delta aprovado; próximos ids S13d-B2/D5. 7.11 aprovado em 7.11.17; próximos ids 7.11-B5/D8.
+- `native-shader-gaps.md` S15.6: B1 bloqueado, B2a aprovado; próximos ids S15-B2/D3. S13d: próximos ids B2/D5; 7.11: B5/D8.
 - `perf-ledger.md` 0 e 2: conferir custo/ganho e saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: alcance escrito aprovado, B5 fechado, B6 preexistente; próximos ids 7.9-B7/D18.
 - `gpu-contract-inventory.md` 7.5.50/49/47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para codador/planejador: Walk-B4/B5 · `4900a70`, caminhada 18 · espera: delta D2; Walk-D8 decidida no fechamento.
+- Para planejador: S15-B1 e fechamento B2a · `a4020c6`, S15.6 · espera: delta do oráculo e decisão D1/D2; Walk-B4/B5 aguardam delta (caminhada 18/20).
 - Para planejador/usuário: P-1/D1/D3 aprovados · caminhada 15/19 · espera: validações de `handoff-planner.md` 3; Walk-D6/D7 incorporadas em 17/19.
 - Para planejador/usuário: 7.11 (`58d4021`, 7.11.17), passo 3 de 7.5-D2 (`814d815`, 7.5.50) e S13c (`bb16eaa`, S13.38) aprovados · espera: validações de `handoff-planner.md` 3; D6 preservada/D7 adiada em 7.11.15 e D22/D23 em 7.5.50.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044`, 7.9.33 · espera: ordenação por AGENTS 1.
