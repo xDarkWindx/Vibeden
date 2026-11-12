@@ -62,8 +62,42 @@ void ShaderCache::SyncGuestHost() {
 ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_)
     : device_memory{device_memory_} {}
 
+bool ShaderCache::ReadMeshState(MeshState& state) const {
+    using Regs = Tegra::Engines::Maxwell3D::Regs;
+    const auto& regs{maxwell3d->regs};
+    state = {};
+    state.control = regs.reg_array[Regs::MeshControl];
+    state.shader_a = regs.reg_array[Regs::MeshShaderA];
+    state.shader_b = regs.reg_array[Regs::MeshShaderB];
+    state.init = regs.reg_array[Regs::MeshInitShader];
+    if (!regs.IsShaderConfigEnabled(Regs::ShaderType::Geometry)) {
+        return true;
+    }
+    // The geometry slot holds the address of a header without code (Frizti/Fritchii fritchii-v5.8.4 4f5c531,
+    // MeshStateHash; an assumption of the reference): the per-primitive output map of the mesh program.
+    const auto& geometry{regs.pipelines[static_cast<size_t>(Regs::ShaderType::Geometry)]};
+    const GPUVAddr address{(static_cast<u64>(geometry.reserved[0] & 0xff) << 32) | geometry.reserved[1]};
+    if (!gpu_memory->IsFullyMappedRange(address, sizeof(state.header))) {
+        LOG_ERROR(HW_GPU, "Unmapped mesh primitive header at {:#x}", address);
+        return false;
+    }
+    gpu_memory->ReadBlockUnsafe(address, state.header.data(), sizeof(state.header));
+    state.has_header = true;
+    return true;
+}
+
 bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     auto& dirty{maxwell3d->dirty.flags};
+    // S15-D16: the CPU can rewrite the primitive header without a register write. The bit test comes first, so a draw
+    // without the mesh bit pays only it.
+    if (maxwell3d->regs.IsMeshEnabled() && maxwell3d->GetNativeMacroEngine().native_turing &&
+        !dirty[VideoCommon::Dirty::Shaders]) {
+        MeshState now;
+        if (!ReadMeshState(now) || NeedsRefresh(mesh_state, now.has_header, now.header)) {
+            dirty[VideoCommon::Dirty::Shaders] = true;
+            ++mesh_header_refreshes;
+        }
+    }
     if (!dirty[VideoCommon::Dirty::Shaders]) {
         return last_shaders_valid;
     }
@@ -71,6 +105,14 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
 
     const GPUVAddr base_addr{maxwell3d->regs.program_region.Address()};
     const bool native = maxwell3d->GetNativeMacroEngine().native_turing;
+    using ShaderType = Tegra::Engines::Maxwell3D::Regs::ShaderType;
+    const bool mesh{native && maxwell3d->regs.IsMeshEnabled()};
+    mesh_state = {};
+    if (mesh && !ReadMeshState(mesh_state)) {
+        mesh_state = {};
+        last_shaders_valid = false;
+        return false;
+    }
     for (size_t index = 0; index < Tegra::Engines::Maxwell3D::Regs::MaxShaderProgram; ++index) {
         if (!maxwell3d->regs.IsShaderConfigEnabled(index)) {
             unique_hashes[index] = 0;
@@ -80,6 +122,11 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         const auto program{static_cast<Tegra::Engines::Maxwell3D::Regs::ShaderType>(index)};
         if (program == Tegra::Engines::Maxwell3D::Regs::ShaderType::Pixel &&
             !maxwell3d->regs.rasterize_enable) {
+            unique_hashes[index] = 0;
+            continue;
+        }
+        if (mesh && program == ShaderType::Geometry) {
+            // A header without code (ReadMeshState): the mesh program's environment reads its output map.
             unique_hashes[index] = 0;
             continue;
         }
@@ -99,7 +146,8 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             }
             const u32 start_address{native ? 0 : shader_config.offset};
             try {
-                GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, native ? shader_addr : base_addr, start_address};
+                GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, native ? shader_addr : base_addr,
+                                        start_address, {}, mesh_state};
                 shader_info = MakeShaderInfo(env, *cpu_shader_addr);
             } catch (const Shader::Exception& error) {
                 if (native) {
@@ -110,6 +158,13 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         }
         shader_infos[index] = shader_info;
         unique_hashes[index] = shader_info->unique_hash;
+        if (mesh && (program == ShaderType::VertexB || program == ShaderType::Tessellation)) {
+            // S15.37 contract 1: only these change identity; the same code is a task program with the
+            // tessellation slot on and a mesh program without it.
+            const bool task{program == ShaderType::VertexB &&
+                            maxwell3d->regs.IsShaderConfigEnabled(ShaderType::Tessellation)};
+            unique_hashes[index] = mesh_state.ProgramHash(shader_info->unique_hash, task);
+        }
     }
     last_shaders_valid = true;
     return true;
@@ -173,7 +228,7 @@ void ShaderCache::GetGraphicsEnvironments(GraphicsEnvironments& result,
             ? (static_cast<u64>(config.reserved[0] & 0xff) << 32) | config.reserved[1]
             : base_addr;
         env = GraphicsEnvironment{*maxwell3d, *gpu_memory, program, address, start_address,
-                                 shader_infos[index]->lowered_native};
+                                 shader_infos[index]->lowered_native, mesh_state};
         env.SetCachedSize(shader_infos[index]->size_bytes);
         result.env_ptrs[env_index++] = &env;
     }

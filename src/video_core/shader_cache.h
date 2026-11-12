@@ -21,6 +21,7 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/mesh_state.h"
 #include "video_core/shader_environment.h"
 
 namespace Tegra {
@@ -106,10 +107,19 @@ protected:
 
     std::array<const ShaderInfo*, NUM_PROGRAMS> shader_infos{};
     bool last_shaders_valid = false;
+    /// B4 (docs/native-shader-gaps.md S15.37 S15-B4): the mesh state the current task and mesh programs were refreshed
+    /// with, the one copy the environments take. Off (control 0) while the mesh bit is off or the program is not native.
+    MeshState mesh_state{};
+    /// Mesh draws whose primitive header changed in memory since the last refresh (S15-D16), for the [Mesh] line.
+    u64 mesh_header_refreshes{};
 
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 
 private:
+    /// @brief The mesh registers and, with the geometry slot on, its primitive header (S15.37)
+    /// @return False when the header address is not mapped
+    bool ReadMeshState(MeshState& state) const;
+
     /// @brief Tries to obtain a cached shader starting in a given address
     /// @note Doesn't check for ranges, the given address has to be the start of the shader
     /// @param addr Start address of the shader, this doesn't cache for region

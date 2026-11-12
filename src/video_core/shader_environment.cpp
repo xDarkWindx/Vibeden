@@ -311,6 +311,11 @@ void GenericEnvironment::Serialize(std::ofstream& file) const {
             file.write(reinterpret_cast<const char*>(&gp_passthrough_mask),
                        sizeof(gp_passthrough_mask));
         }
+        if (stage == Shader::Stage::Task || stage == Shader::Stage::Mesh) {
+            // B4 (S15.37 contract 2): the mesh state the program was translated with.
+            file.write(reinterpret_cast<const char*>(&mesh_registers), sizeof(mesh_registers))
+                .write(reinterpret_cast<const char*>(&mesh_primitive_header), sizeof(mesh_primitive_header));
+        }
     }
     // Native block: salt of the translator that accepted the program, the program, and the BRX tables.
     const u64 native_count{static_cast<u64>(ampere_program.size())};
@@ -683,19 +688,40 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
                                          Tegra::MemoryManager& gpu_memory_,
                                          Maxwell::ShaderType program, GPUVAddr program_base_,
                                          u32 start_address_,
-                                         std::shared_ptr<const LoweredNativeCode> lowered_native_)
+                                         std::shared_ptr<const LoweredNativeCode> lowered_native_,
+                                         const MeshState& mesh_state)
     : GenericEnvironment{gpu_memory_, program_base_, start_address_}, maxwell3d{&maxwell3d_} {
     gpu_memory->ReadBlock(program_base + start_address, &sph, sizeof(sph));
     initial_offset = sizeof(sph);
     texture_bound = maxwell3d->regs.bindless_texture_const_buffer_slot;
+    // B4 (docs/native-shader-gaps.md S15.37): with the mesh bit on, the vertex slot holds the task program when the
+    // tessellation slot is on (its mesh program), else the mesh program. The mesh state is the copy RefreshStages took.
+    std::optional<Shader::Stage> mesh_stage;
+    if (maxwell3d->GetNativeMacroEngine().native_turing && mesh_state.Enabled()) {
+        if (program == Maxwell::ShaderType::VertexB) {
+            mesh_stage = maxwell3d->regs.IsShaderConfigEnabled(Maxwell::ShaderType::Tessellation)
+                             ? Shader::Stage::Task
+                             : Shader::Stage::Mesh;
+        } else if (program == Maxwell::ShaderType::Tessellation) {
+            mesh_stage = Shader::Stage::Mesh;
+        }
+    }
+    if (mesh_stage) {
+        mesh_registers = {mesh_state.shader_a, mesh_state.shader_b, mesh_state.init};
+        if (mesh_state.has_header) {
+            static_assert(sizeof(mesh_primitive_header) == sizeof(mesh_state.header));
+            std::memcpy(&mesh_primitive_header, mesh_state.header.data(), sizeof(mesh_primitive_header));
+        }
+    }
     if (maxwell3d->GetNativeMacroEngine().native_turing) {
         // Geometry programs too (Donkey Kong Bananza's destructible terrain is drawn through one),
         // from Eglantine.
-        if (program != Maxwell::ShaderType::VertexB && program != Maxwell::ShaderType::Pixel &&
+        if (!mesh_stage && program != Maxwell::ShaderType::VertexB && program != Maxwell::ShaderType::Pixel &&
             program != Maxwell::ShaderType::Geometry) {
             throw Shader::RuntimeError("Unsupported native graphics shader stage {}", static_cast<u32>(program));
         }
-        stage = program == Maxwell::ShaderType::VertexB ? Shader::Stage::VertexB
+        stage = mesh_stage                                 ? *mesh_stage
+              : program == Maxwell::ShaderType::VertexB  ? Shader::Stage::VertexB
               : program == Maxwell::ShaderType::Geometry ? Shader::Stage::Geometry
                                                          : Shader::Stage::Fragment;
         // The capture reads constant-buffer tables through ReadCbufValue, which indexes the stage's buffers.
@@ -744,6 +770,9 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
     default:
         ASSERT_MSG(false, "Invalid program={}", program);
         break;
+    }
+    if (mesh_stage) {
+        stage = *mesh_stage; // the switch above names the slot's ordinary stage
     }
     const u64 local_size{sph.LocalMemorySize()};
     ASSERT(local_size <= (std::numeric_limits<u32>::max)());
@@ -1055,6 +1084,10 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
         initial_offset = sizeof(sph);
         if (stage == Shader::Stage::Geometry) {
             file.read(reinterpret_cast<char*>(&gp_passthrough_mask), sizeof(gp_passthrough_mask));
+        }
+        if (stage == Shader::Stage::Task || stage == Shader::Stage::Mesh) {
+            file.read(reinterpret_cast<char*>(&mesh_registers), sizeof(mesh_registers))
+                .read(reinterpret_cast<char*>(&mesh_primitive_header), sizeof(mesh_primitive_header));
         }
     }
     u64 native_count{};

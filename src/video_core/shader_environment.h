@@ -24,6 +24,7 @@
 #include "shader_recompiler/frontend/ampere/trap_guards.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/mesh_state.h"
 
 namespace Tegra {
 class Memorymanager;
@@ -193,7 +194,8 @@ public:
                                  Tegra::MemoryManager& gpu_memory_,
                                  Tegra::Engines::Maxwell3D::Regs::ShaderType program,
                                  GPUVAddr program_base_, u32 start_address_,
-                                 std::shared_ptr<const LoweredNativeCode> lowered_native_ = {});
+                                 std::shared_ptr<const LoweredNativeCode> lowered_native_ = {},
+                                 const MeshState& mesh_state = {});
 
     ~GraphicsEnvironment() override = default;
 
