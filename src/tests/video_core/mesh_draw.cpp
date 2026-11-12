@@ -118,3 +118,21 @@ TEST_CASE("Mesh draws are refused by reason, never truncated", "[mesh-state][mes
     REQUIRE(CheckDraw(limits, {.groups = 2001}) == DrawRefusal::TooManyGroups);
     REQUIRE(CheckDraw(limits, {.groups = 0}) == DrawRefusal::None);
 }
+
+TEST_CASE("A mesh draw launches the raw count of the registers, whatever the topology", "[mesh-state][mesh-draw]") {
+    // Smell-D7: the quad conversion of vertex draws (6 per 4, first vertex folded into an index buffer) is not applied.
+    constexpr DrawRegisters vertices{.vertex_count = 40, .vertex_first = 3, .index_count = 9, .index_first = 0};
+    REQUIRE(LaunchOf(vertices).groups == 40);
+    REQUIRE(LaunchOf(vertices).first_nonzero);
+    REQUIRE_FALSE(LaunchOf(vertices).quad_topology);
+    DrawRegisters quads{vertices};
+    quads.quad_topology = true;
+    REQUIRE(LaunchOf(quads).groups == 40);
+    REQUIRE(LaunchOf(quads).first_nonzero);
+    REQUIRE(LaunchOf(quads).quad_topology);
+    constexpr DrawRegisters indexed{.indexed = true, .vertex_count = 40, .vertex_first = 3, .index_count = 9,
+                                    .index_first = 0, .quad_topology = true};
+    REQUIRE(LaunchOf(indexed).groups == 9);
+    REQUIRE_FALSE(LaunchOf(indexed).first_nonzero);
+    REQUIRE(LaunchOf(indexed).quad_topology);
+}

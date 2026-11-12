@@ -574,24 +574,31 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     // B4 (docs/native-shader-gaps.md S15.48): a mesh pipeline draws task or mesh workgroups, as many as the draw's
     // vertex (or index) count, as the reference reads them. Refused draws are never drawn as vertices nor truncated.
     const bool mesh{pipeline->IsMeshPipeline()};
-    u32 mesh_groups{};
-    bool mesh_first_nonzero{};
+    VideoCommon::MeshDraw::Launch mesh_launch{};
     if (mesh) {
-        const DrawParams mesh_params{MakeDrawParams(maxwell3d->draw_manager.draw_state, 1, is_indexed)};
-        mesh_groups = mesh_params.num_vertices;
-        mesh_first_nonzero = (is_indexed ? mesh_params.first_index : mesh_params.base_vertex) != 0;
+        // Smell-D7: the registers, not MakeDrawParams (its quad conversion and index rewrite are for vertices).
+        const auto& draw_state{maxwell3d->draw_manager.draw_state};
+        mesh_launch = VideoCommon::MeshDraw::LaunchOf({
+            .indexed = is_indexed,
+            .vertex_count = draw_state.vertex_buffer.count,
+            .vertex_first = draw_state.vertex_buffer.first,
+            .index_count = draw_state.index_buffer.count,
+            .index_first = draw_state.index_buffer.first,
+            .quad_topology = draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
+                             draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip,
+        });
         const VideoCommon::MeshDraw::Draw mesh_draw{
             .indirect = drawing_indirect,
             .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
             .has_task = pipeline->HasTaskProgram(),
-            .groups = mesh_groups,
+            .groups = mesh_launch.groups,
         };
         const auto refusal{VideoCommon::MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)};
         if (refusal != VideoCommon::MeshDraw::DrawRefusal::None) {
             static std::atomic<u32> logged{};
             if (logged++ < 8) {
                 LOG_WARNING(Render_Vulkan, "Mesh draw refused: {} ({} groups)", VideoCommon::MeshDraw::Name(refusal),
-                            mesh_groups);
+                            mesh_launch.groups);
             }
             if (BackStats::Enabled()) {
                 VideoCommon::MeshStats::NoteDrawRefusal(VideoCommon::MeshStats::Get(), refusal);
@@ -637,11 +644,14 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
     if (mesh) {
-        scheduler.Record([mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(mesh_groups, 1, 1); });
+        scheduler.Record([groups = mesh_launch.groups](vk::CommandBuffer cmdbuf) {
+            cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
+        });
         // S15-D26: the approximations of a mesh draw leave a line the first time, statistics on or off.
         static std::atomic<bool> warned_first{};
         static std::atomic<bool> warned_instanced{};
-        if (mesh_first_nonzero && !warned_first.exchange(true)) {
+        static std::atomic<bool> warned_quads{};
+        if (mesh_launch.first_nonzero && !warned_first.exchange(true)) {
             LOG_WARNING(Render_Vulkan, "Mesh draw with a first vertex not zero: ignored, as the reference does "
                                        "(not demonstrated; counted in [Mesh] with the statistics on)");
         }
@@ -650,9 +660,14 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
                                        "(counted in [Mesh] with the statistics on)",
                         drawing_instances);
         }
+        if (mesh_launch.quad_topology && !warned_quads.exchange(true)) {
+            LOG_WARNING(Render_Vulkan, "Mesh draw with quads in the topology register: {} groups launched as counted, "
+                                       "without the quad conversion of vertex draws (counted in [Mesh] with the "
+                                       "statistics on)",
+                        mesh_launch.groups);
+        }
         if (BackStats::Enabled()) {
-            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_groups, mesh_first_nonzero,
-                                             drawing_instances > 1);
+            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, drawing_instances > 1);
         }
     } else {
         draw_func();

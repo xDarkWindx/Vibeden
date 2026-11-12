@@ -28,6 +28,7 @@ struct Counters {
     std::atomic<std::uint64_t> groups{};
     std::atomic<std::uint64_t> draws_first_nonzero{}; ///< P5/S15-D21: the first vertex is ignored, not demonstrated
     std::atomic<std::uint64_t> draws_instanced{};     ///< more than one instance: drawn once, as the reference
+    std::atomic<std::uint64_t> draws_quad_topology{}; ///< Smell-D7: quads in the topology register, groups unchanged
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(MeshDraw::DrawRefusal::Count)> draw_refusals{};
     std::atomic<std::uint64_t> header_refreshes{}; ///< S15-D16: the primitive header changed in memory
 };
@@ -53,14 +54,17 @@ inline void NotePipeline(Counters& counters, bool task, MeshDraw::PipelineRefusa
 }
 
 /// A mesh draw that was recorded.
-inline void NoteDraw(Counters& counters, std::uint32_t groups, bool first_nonzero, bool instanced) {
+inline void NoteDraw(Counters& counters, const MeshDraw::Launch& launch, bool instanced) {
     Add(counters.draws);
-    Add(counters.groups, groups);
-    if (first_nonzero) {
+    Add(counters.groups, launch.groups);
+    if (launch.first_nonzero) {
         Add(counters.draws_first_nonzero);
     }
     if (instanced) {
         Add(counters.draws_instanced);
+    }
+    if (launch.quad_topology) {
+        Add(counters.draws_quad_topology);
     }
 }
 
@@ -94,6 +98,7 @@ inline void NoteDrawRefusal(Counters& counters, MeshDraw::DrawRefusal refusal) {
     out << "; draws " << rate(take(counters.draws)) << "/s, groups " << rate(take(counters.groups)) << "/s";
     out << ", first vertex not zero (ignored, not demonstrated) " << take(counters.draws_first_nonzero);
     out << ", instanced (drawn once) " << take(counters.draws_instanced);
+    out << ", quad topology (groups as counted) " << take(counters.draws_quad_topology);
     out << ", refused";
     any = false;
     for (std::size_t index = 1; index < counters.draw_refusals.size(); ++index) {

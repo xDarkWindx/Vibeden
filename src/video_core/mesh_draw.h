@@ -171,6 +171,34 @@ enum class DrawRefusal : std::uint8_t {
     return PipelineRefusal::None;
 }
 
+/// The registers of a direct draw that a mesh draw reads (Smell-D7, docs/history/code-smells-2026-11-12.md 6).
+struct DrawRegisters {
+    bool indexed{};
+    std::uint32_t vertex_count{};
+    std::uint32_t vertex_first{};
+    std::uint32_t index_count{};
+    std::uint32_t index_first{};
+    bool quad_topology{}; ///< Quads or QuadStrip in the topology register
+};
+
+/// What a mesh draw launches: the draw's raw vertex (or index) count as groups, as the reference reads them, and the
+/// two approximations it carries.
+struct Launch {
+    std::uint32_t groups{};
+    bool first_nonzero{}; ///< the first vertex (or index) is ignored (S15-D21, not demonstrated)
+    bool quad_topology{}; ///< the topology register held quads; counted, the groups do not change
+};
+
+/// Smell-D7: the vertex draw path turns a quad count into triangle vertices (6 per 4) and drops the first vertex into
+/// an index buffer; neither applies to workgroups, so a mesh draw reads the registers, not the vertex draw parameters.
+[[nodiscard]] constexpr Launch LaunchOf(const DrawRegisters& regs) {
+    return {
+        .groups = regs.indexed ? regs.index_count : regs.vertex_count,
+        .first_nonzero = (regs.indexed ? regs.index_first : regs.vertex_first) != 0,
+        .quad_topology = regs.quad_topology,
+    };
+}
+
 /// One draw of a mesh pipeline. The groups are the draw's vertex (or index) count, as the reference reads them.
 struct Draw {
     bool indirect{};
