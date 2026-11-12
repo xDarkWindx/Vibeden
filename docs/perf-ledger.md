@@ -316,8 +316,10 @@ quadro sem andar: é o primeiro ponto pesado **reproduzível** do Ocarina, e ser
 os envios e as imagens reenviadas caem a zero e o FPS sobe de 16 a 27. **De 79,4 a 87,4 s, patamar: 28,3 FPS**, mediana
 35,2 ms, p95 38,8, p99 41,6, `1% low` 22,6 (2 quadros), 52 quadros por minuto acima de 40 ms e nenhum acima de 50. De
 ~88 a 100 s, 22,7 FPS com o mesmo trabalho por quadro (1.945 draws; o tempo da trás por draw sobe 34% sem nenhum contador
-mudar): **é a captura do perfil** (hipótese: a duração bate com os 10,5 s). Depois dela, 26,2 FPS. Consequência: gravar o
-perfil custa ~20% do FPS; os percentuais dele valem, os tempos absolutos saem do patamar. O quadro é lento por inteiro e
+mudar); depois, 26,2 FPS até o fim. ~~É a captura do perfil.~~ **Retirado:** o usuário gravou o perfil nos ~10 s finais
+(103 a 114 s do log), a 26,2 FPS; a queda de 88 a 100 s fica **sem explicação** (tudo mais lento por unidade, como CPU
+mais lenta: frequência, temperatura ou outro programa; hipótese) e o nível não voltou aos 28,3. O custo de gravar o
+perfil não está demonstrado (26,2 contra 26,2 antes da captura). O quadro é lento por inteiro e
 sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no p99.
 
 **Orçamento do patamar, por quadro de 35,4 ms (relatórios de 79,7 e 83,8 s; medido, uma partida):**
@@ -405,6 +407,7 @@ sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no
 
 | # | O quê | Tamanho possível | Classe e próximo passo |
 | --- | --- | --- | --- |
+| C-R | sem código: a referência na mesma vista com `EDEN_NX2_GPU_PROFILE=1` (terceira leitura) | decide se a meta de 2× é custo ou trabalho | rodada do usuário, uma partida; vem antes de tudo |
 | C-00 | sem código: a mesma vista com o perfil `play` (sem `EDEN_BACK_THREAD_STATS`), alternando com `base` (segunda leitura, R1) | diz o FPS real da vista e o custo do diagnóstico | rodada do usuário, duas partidas por braço; vem antes de tudo |
 | C-0 | sem código: a mesma vista com `Force maximum clocks` desligado, alternando com ligado | desconhecido; mede o item 8 e o tempo por espera de fence (0,80 ms) | rodada do usuário, duas partidas por braço |
 | C-1 | não bloquear a frente em `ReleaseFences(true)` quando a espera não pode mudar a resposta | até 5,6 ms por quadro (35,4 → ~29,8 ms, ~33,5 FPS; **teto, hipótese**) | contrato (semântica do acquire e ordem dos fences); antes do desenho, um contador: bytes de download que cada espera forçada entrega e se alguém os lê antes do próximo fence natural; ler o EXP3 e o EXP12 da referência (`engines/puller.cpp`, `fence_manager.h`) |
@@ -463,9 +466,9 @@ medidas, à procura do que a primeira leitura deixou passar. Duas correções (R
   passagem.
 - **R7. "Trabalho próprio da frente, 8,8 ms" é teto.** É o tempo que a frente não passa em dreno nem em espera de
   fence; inclui esperas de lock. O log tem 74 a 77 ms/s de espera em locks "other" (2,6 a 2,7 ms por quadro) sem
-  atribuição por thread; se forem da frente, o trabalho dela é ~6 ms. No perfil a frente aparece só 58% em CPU contra
+  atribuição por thread; se forem da frente, o trabalho dela é ~6 ms. No perfil (103 a 114 s, ~26 FPS) a frente aparece só 58% em CPU contra
   ~84% esperados pelo log (100% menos a espera de fence, que dorme): ~26% do tempo dela fora de CPU sem explicação
-  (sono em dreno longo durante a captura, ou espera de lock). Não muda a conta do quadro, que se fecha pela ociosidade
+  (sono em dreno longo ou espera de lock). Não muda a conta do quadro, que se fecha pela ociosidade
   da trás.
 - **R8. O retrato vale para as outras partidas recentes, andando também (medido).** Nos relatórios acima de 30 mil
   draws/s de `200155` (`e96dfaa`), `220051` (`2258780`), `063707` (`d89f3c5`) e `083604` (`23e3908`): trás ocupada 54%
@@ -481,6 +484,31 @@ medidas, à procura do que a primeira leitura deixou passar. Duas correções (R
   (`FrontRunMacro`, "indirect draw arguments a culling dispatch wrote"); o dreno garante que a trás gravou o dispatch,
   não que a GPU o executou. Com 12 µs por dreno não há espera de GPU nessas leituras. Se a macro lê argumentos que a
   GPU escreve, ou ela lê dado velho ou o caminho de `ReadBlock` resolve a coerência de outra forma; não conferido.
+
+**Terceira leitura: a meta é o dobro, e o dobro não cabe neste trabalho por quadro (planejador, 2026-11-12; usuário:
+"mesmo com estatísticas o fps é pra tar o dobro"; grau de cada passo indicado).**
+- **A conta (medido aqui):** ~56 FPS são 17,7 ms por quadro. Sem nenhuma espera (C-1 e C-3 perfeitos) o quadro vira o
+  trabalho da trás, 27,3 ms: **36,6 FPS de teto** com este trabalho. Para o dobro, a trás precisa fazer ~10 ms a menos
+  por quadro (−35%), com a frente abaixo disso. As esperas e o diagnóstico (R1, ~3 ms estimados) não chegam lá sozinhos.
+- **Custo por item, contra a referência (lido nas notas dela, `NX2_NOTES.md` linhas 135, 141, 145, e
+  `NX2_GPU_THREAD_SPLIT.md`, tag `fritchii-v5.8.4`; números de 2026-10-29/30 no Mario Kart World, antes das otimizações
+  posteriores):** preparo de draw de 5,8 a 6,4 µs; com o split, 59 a 63 mil draws por segundo com a trás 92% ocupada.
+  Aqui: 5,65 µs e 56 mil por segundo com a trás 78% ocupada. **Por draw, os dois são do mesmo tamanho.**
+- **Dedução (hipótese, só aritmética):** 1.980 draws por quadro a 56 FPS pedem ~111 mil draws por segundo, quase o
+  dobro do maior número que as notas da referência mostram. Se ela roda esta vista a ~2× na mesma máquina, o mais
+  provável é que **o jogo mande menos trabalho por quadro lá**: menos draws, menos pares de instância ou menos
+  dispatches. O jogo decide quanto desenhar pelo que lê da emulação, e já há casos medidos aqui: o relógio de GPU muda
+  a resolução dinâmica do Ocarina e tirou 30% dos draws do FE (`gpu-contract-inventory.md` 7.10.33). Candidatos nesta
+  vista: o resultado das queries de oclusão (46 mil reports por segundo, um por draw; se respondermos "visível" onde a
+  referência responde zero, o jogo desenha tudo), o tempo de GPU que o jogo lê (LOD, distância de desenho) e o
+  resultado do culling por compute. A conclusão "a oclusão perde força" (seção 2, referência externa de 2026-11-11)
+  vinha de comparar o crescimento ao andar, não o trabalho absoluto: **volta a ser candidata**.
+- **O que decide (pedido ao usuário):** a referência na mesma vista, com o perfil dela ligado (`EDEN_NX2_GPU_PROFILE=1`
+  na cópia do usuário de `nx2_switches.txt`, `%APPDATA%\fritchii\`; lido no código: a cada 10 s ela loga a parcela
+  de cada zona da thread, os métodos por segundo com quantos repetem o valor, e os dispatches). `draw.end` (`0x585`)
+  por segundo dividido pelo FPS dá os pares por quadro; as zonas dão os draws. Mesmo trabalho por quadro: a diferença é
+  custo e as linhas C-1 a C-4 continuam. Trabalho menor: o próximo passo é achar qual resposta da emulação muda o que o
+  jogo desenha, antes de qualquer otimização.
 
 **O que derrubaria estas leituras:** C-00 mostrando a vista sem as estatísticas muito acima de 28 FPS (muda as
 contas absolutas, não a ordem); D4 contando os pares; uma segunda partida na mesma vista com outro patamar ou outra repartição (é uma

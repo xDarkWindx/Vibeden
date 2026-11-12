@@ -24,7 +24,8 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
      `0x586` e `0x35e`), seguindo a seção 0 daquele doc. P-2 antes de P-4.
   4. **Desempenho do Ocarina, vista parada na saída da cabana** (`perf-ledger.md` 2, "Parado na saída da cabana";
      partida `084755`): o quadro de 35,4 ms está fechado por thread e o limite é a cadeia de comandos, não o jogo.
-     Segunda leitura feita (R1 a R9 lá): o FPS absoluto inclui o custo das estatísticas e os pares de draw podem ser
+     Terceira leitura: com este trabalho por quadro o teto é ~37 FPS; o dobro pede saber se a referência desenha
+     menos nesta vista (C-R). Segunda leitura feita (R1 a R9 lá): o FPS absoluto inclui o custo das estatísticas e os pares de draw podem ser
      instâncias. Decidir a ordem proposta (C-00 a C-4): a espera de fence antes de suspender o canal (5,6 ms por quadro) vem
      antes do P-4, cuja premissa caiu (`ocarina-walk-design.md` 5, nota de 2026-11-12). Nada disso tem desenho.
 - Depois, em ordem: o `Phi` não recuperado e as recusas de ISBERD (S13.39, item 11), pelo que faltar na imagem depois do
@@ -83,7 +84,8 @@ item sai daqui no mesmo commit.
 
 - Para o usuário: partidas de comparação (FE num lugar tranquilo e Pokopia, perfil `base`, com o uso da GPU anotado;
   `perf-ledger.md` 2) · espera: zip de `logs -Pack`. Ocarina parado na frente da saída da cabana, ~30 s depois do
-  aquecimento, sem gravar perfil, duas partidas por braço, alternando: **C-00** perfil `play` contra `base` (o custo das
+  aquecimento, sem gravar perfil, duas partidas por braço, alternando: **C-R** o Fritchii na mesma vista com `EDEN_NX2_GPU_PROFILE=1` (o que decide a meta de 2×:
+  mesmo trabalho por quadro ou menos); **C-00** perfil `play` contra `base` (o custo das
   estatísticas, R1) e **C-0** `Force maximum clocks` desligado contra ligado (`perf-ledger.md` 2, "Parado na saída da
   cabana"). O perfil de CPU (P6) fica para a rodada de otimização.
 - Para o codador: `docs/inbox/coder.md` (S13d, `native-shader-gaps.md` S13.43; depois o delta de Walk-B4 e Walk-B5, `ocarina-walk-design.md` 20) · espera: entregas no modelo 4.2.
