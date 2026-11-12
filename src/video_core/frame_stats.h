@@ -282,8 +282,11 @@ struct WorkPeriod {
     u64 intervals{};                     ///< Intervals closed in the period
     u64 over[3]{};                       ///< Of those, above each kDropLimitsUs
     bool partial{};                      ///< Read by the end of the session
-    /// End only: the work of the interval still open, which no present closed.
+    /// End only: the work of the interval still open, which no present closed (the tail, from the last present).
     std::optional<WorkTally> open_partial;
+    /// End only, when timed: the session's last present, us since the first one. The final period (unread since the last
+    /// window, closed intervals included) starts at start_t_us; the tail starts here (Walk-B5, 26).
+    u64 last_present_t_us{};
     bool operator==(const WorkPeriod&) const = default;
 };
 
@@ -448,6 +451,9 @@ public:
     [[nodiscard]] WorkPeriod FlushWork(u64 end_abs) {
         WorkPeriod p = ReadWork(end_abs);
         p.partial = true;
+        if (has_first_) {
+            p.last_present_t_us = last_abs_ - origin_;
+        }
         p.open_partial = open_work_;
         open_work_ = {};
         return p;
@@ -804,7 +810,8 @@ inline std::string Format(const char* fmt, ...) {
         text += "nenhum present na sessao: inicio, fim e duracao do periodo indisponiveis";
     } else {
         const double seconds = static_cast<double>(p.end_t_us - p.start_t_us) / 1e6;
-        text += p.partial ? Format("de t=%s ms (o ultimo present) ao fim da sessao em t=%s ms, %.3f s",
+        text += p.partial ? Format("periodo final nao lido de t=%s ms (o fim da ultima janela) ao fim da sessao em t=%s ms, "
+                                   "%.3f s",
                                    MsText(p.start_t_us).c_str(), MsText(p.end_t_us).c_str(), seconds)
                           : Format("periodo de t=%s ms a t=%s ms, %.3f s", MsText(p.start_t_us).c_str(),
                                    MsText(p.end_t_us).c_str(), seconds);
@@ -825,11 +832,17 @@ inline std::string Format(const char* fmt, ...) {
         text += "; nenhum intervalo fechado";
     }
     if (p.open_partial) {
-        text += "; intervalo aberto no fim (nao e quadro): ";
+        // The tail is the interval after the last present, which no present closes: not the final period.
+        text += p.timed ? Format("; cauda sem present que a feche, de t=%s ms (o ultimo present) a t=%s ms (%s ms), nao e "
+                                 "quadro: ",
+                                 MsText(p.last_present_t_us).c_str(), MsText(p.end_t_us).c_str(),
+                                 MsText(p.end_t_us - std::min(p.last_present_t_us, p.end_t_us)).c_str())
+                        : std::string{"; cauda sem present que a feche, nao e quadro: "};
         text += FormatTally(*p.open_partial);
     }
-    text += p.partial ? ". Cauda da sessao: do ultimo present ao fim, sem present que a feche; um evento conta no intervalo "
-                        "em que termina, e o pior so olha intervalos fechados"
+    text += p.partial ? ". Periodo final: o que nenhuma janela leu, com os intervalos fechados nele; a cauda e o intervalo "
+                        "depois do ultimo present; um evento conta no intervalo em que termina, e o pior so olha intervalos "
+                        "fechados"
                       : ". Um evento conta no intervalo em que termina; o periodo vai de um present a outro, e o pior so "
                         "olha intervalos fechados";
     text += ". Tempos: decorridos na thread de tras, em BuildNewGraphicsPipeline (preparo e espera incluidos) e no envio "

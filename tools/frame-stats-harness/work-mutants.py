@@ -51,7 +51,15 @@ MUTATIONS = {
     "line-omits-end": ('Format("periodo de t=%s ms a t=%s ms, %.3f s", MsText(p.start_t_us).c_str(),\n                                   MsText(p.end_t_us).c_str(), seconds)',
                        'Format("periodo de t=%s ms, %.3f s", MsText(p.start_t_us).c_str(), seconds)'),
     "line-omits-before-first": ("    if (p.before_first_present) {\n        text += \"; antes do primeiro present", "    if (false) {\n        text += \"; antes do primeiro present"),
-    "tail-says-present-to-present": ('    text += p.partial ? ". Cauda da sessao', '    text += false ? ". Cauda da sessao'),
+    "tail-says-present-to-present": ('    text += p.partial ? ". Periodo final:', '    text += false ? ". Periodo final:'),
+    # Walk-B5 (24, 26): the final period is not the tail, and its start is not the last present.
+    "final-period-called-last-present": ('"periodo final nao lido de t=%s ms (o fim da ultima janela) ao fim da sessao em t=%s ms, "',
+                                         '"de t=%s ms (o ultimo present) ao fim da sessao em t=%s ms, "'),
+    "tail-from-period-start": ("                                 MsText(p.last_present_t_us).c_str(), MsText(p.end_t_us).c_str(),",
+                               "                                 MsText(p.start_t_us).c_str(), MsText(p.end_t_us).c_str(),"),
+    "last-present-not-set": ("            p.last_present_t_us = last_abs_ - origin_;\n", ""),
+    "tail-length-is-period": ("MsText(p.end_t_us - std::min(p.last_present_t_us, p.end_t_us)).c_str()",
+                              "MsText(p.end_t_us - p.start_t_us).c_str()"),
     "untimed-line-prints-duration": ("    if (!p.timed) {\n        text += \"nenhum present", "    if (false) {\n        text += \"nenhum present"),
     # docs/ocarina-walk-design.md 21: the window is the session's, from the option.
     "window-fixed": ("        if (t - open_t_ < window_us_) {", "        if (t - open_t_ < 5'000'000) {"),

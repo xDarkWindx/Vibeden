@@ -1170,19 +1170,54 @@ TEST_CASE("W13 the report line publishes the period's limits on the CSV's time b
                     "recusados 1 (5.0 ms)") != std::string::npos);
     CHECK(line.find("de um present a outro") != std::string::npos);
     CHECK(line.find("BuildNewGraphicsPipeline") != std::string::npos); // what the times cover (Walk-D8)
-    // The tail: its own text, its own limits, no "from a present to another".
+    // The final period: from the end of the last window to the end of the session, with its closed intervals; the tail
+    // apart, from the last present (t = 5120 ms) to the end (Walk-B5, 26): the start of the period is not called the last
+    // present.
     CHECK(end.work->partial);
     CHECK(end.work->start_t_us == 313 * 16'000);
     CHECK(end.work->end_t_us == 320 * 16'000 + 7'000);
+    CHECK(end.work->last_present_t_us == 320 * 16'000);
+    CHECK(end.work->intervals == 7);
     const std::string tail = FormatWorkLine(*end.work, 2);
     INFO(tail);
-    CHECK(tail.find("janela #2 parcial: de t=5008.000 ms (o ultimo present) ao fim da sessao em t=5127.000 ms, 0.119 s") !=
-          std::string::npos);
-    CHECK(tail.find("Cauda da sessao") != std::string::npos);
+    CHECK(tail.find("janela #2 parcial: periodo final nao lido de t=5008.000 ms (o fim da ultima janela) ao fim da sessao em "
+                    "t=5127.000 ms, 0.119 s") != std::string::npos);
+    CHECK(tail.find("cauda sem present que a feche, de t=5120.000 ms (o ultimo present) a t=5127.000 ms (7.000 ms), nao e "
+                    "quadro: pipelines construidos 0 (0.0 ms), recusados 0 (0.0 ms), enfileirados 0 (0.0 ms); envios de "
+                    "imagem 1 (2.0 ms)") != std::string::npos);
+    CHECK(tail.find("5008.000 ms (o ultimo present)") == std::string::npos);
     CHECK(tail.find("de um present a outro") == std::string::npos);
     CHECK(tail.find("antes do primeiro present") == std::string::npos);
-    CHECK(tail.find("intervalo aberto no fim (nao e quadro): pipelines construidos 0 (0.0 ms), recusados 0 (0.0 ms), "
-                    "enfileirados 0 (0.0 ms); envios de imagem 1 (2.0 ms)") != std::string::npos);
+}
+
+TEST_CASE("W16 the final period with presents after the last window is not the tail", "[frame_stats][frame_stats_work]") {
+    // Walk-B5 (24, 26), the reviewer's probe: presents at t = 0 and 1000 ms, the end at 1007 ms, no window closed. The
+    // final period runs from 0 to 1007 ms with one closed interval; the tail is the 7 ms after the last present.
+    TestHub hub{ScriptClock({0, 1'000'000, 1'007'000})};
+    REQUIRE(hub.Begin(FiveSecondWindows()) == BeginStatus::Ok);
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineBuilt, 400);  // ends in the closed interval 0..1000 ms
+    (void)hub.Push();
+    hub.NoteWork(WorkKind::PipelineRefused, 300); // ends in the tail
+    EndResult end = hub.End();
+    REQUIRE(end.work.has_value());
+    const WorkPeriod& p = *end.work;
+    CHECK(p.start_t_us == 0);
+    CHECK(p.end_t_us == 1'007'000);
+    CHECK(p.last_present_t_us == 1'000'000);
+    CHECK(p.intervals == 1);
+    CHECK(p.totals == Tally({{WorkKind::PipelineBuilt, 400}, {WorkKind::PipelineRefused, 300}}));
+    REQUIRE(p.open_partial.has_value());
+    CHECK(*p.open_partial == Tally({{WorkKind::PipelineRefused, 300}}));
+    const std::string line = FormatWorkLine(p, 0);
+    INFO(line);
+    CHECK(line.find("periodo final nao lido de t=0.000 ms (o fim da ultima janela) ao fim da sessao em t=1007.000 ms, "
+                    "1.007 s") != std::string::npos);
+    CHECK(line.find("1 intervalos fechados") != std::string::npos);
+    CHECK(line.find("cauda sem present que a feche, de t=1000.000 ms (o ultimo present) a t=1007.000 ms (7.000 ms)") !=
+          std::string::npos);
+    CHECK(line.find("t=0.000 ms (o ultimo present)") == std::string::npos);
+    CHECK(line.find("Cauda da sessao: do ultimo present ao fim") == std::string::npos);
 }
 
 TEST_CASE("W14 a session with no present has no period limits, and its work is all before the first present", "[frame_stats][frame_stats_work]") {
