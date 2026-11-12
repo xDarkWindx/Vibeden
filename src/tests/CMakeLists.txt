@@ -40,6 +40,7 @@ add_executable(tests
     video_core/native_semaphore.cpp
     video_core/command_list_diag.cpp
     video_core/native_hmma.cpp
+    video_core/native_mesh.cpp
     video_core/hmma_spirv_interpreter.h
     video_core/native_interpolation.cpp
     video_core/fence_shutdown.cpp

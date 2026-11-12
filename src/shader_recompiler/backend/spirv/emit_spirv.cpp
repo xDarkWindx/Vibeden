@@ -249,6 +249,19 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
     case Stage::VertexB:
         execution_model = spv::ExecutionModel::Vertex;
         break;
+    case Stage::Task:
+        execution_model = spv::ExecutionModel::TaskEXT;
+        ctx.AddExecutionMode(main, spv::ExecutionMode::LocalSize, program.workgroup_size[0], 1U, 1U);
+        break;
+    case Stage::Mesh:
+        execution_model = spv::ExecutionModel::MeshEXT;
+        ctx.AddExecutionMode(main, spv::ExecutionMode::LocalSize, program.workgroup_size[0], 1U, 1U);
+        ctx.AddExecutionMode(main, spv::ExecutionMode::OutputVertices, program.mesh.max_vertices);
+        ctx.AddExecutionMode(main, spv::ExecutionMode::OutputPrimitivesEXT, program.mesh.max_primitives);
+        ctx.AddExecutionMode(main, program.mesh.topology == 0   ? spv::ExecutionMode::OutputPoints
+                                   : program.mesh.topology == 1 ? spv::ExecutionMode::OutputLinesEXT
+                                                                : spv::ExecutionMode::OutputTrianglesEXT);
+        break;
     case Stage::TessellationControl:
         execution_model = spv::ExecutionModel::TessellationControl;
         ctx.AddCapability(spv::Capability::Tessellation);
@@ -560,6 +573,70 @@ void RewriteOpcodes(std::vector<u32>& code, std::span<const std::pair<u32, spv::
 /// EmitGetAttribute). That is a declared approximation, so it is counted and logged: the first 32
 /// modules that have one and then one in 1024, with the running totals. The log lives here and not in
 /// the emitter because the interpolation harness links the emitter without the logger.
+// Replaces the OpStore markers of the mesh instructions Sirit cannot emit (B4; Frizti/Fritchii fritchii-v5.8.4
+// 4f5c531): OpStore(vertices, primitives) becomes OpSetMeshOutputsEXT, and OpStore(x, y), OpStore(z, payload),
+// OpReturn becomes the OpEmitMeshTasksEXT terminator. A marker that is not found is an error, never a module without it.
+void PatchMeshInstructions(std::vector<u32>& code, const EmitContext& ctx) {
+    const bool set_outputs{Sirit::ValidId(ctx.mesh_outputs_marker[0])};
+    const bool emit_tasks{Sirit::ValidId(ctx.mesh_tasks_marker[0])};
+    if (!set_outputs && !emit_tasks) {
+        if (ctx.stage == Stage::Task || ctx.stage == Stage::Mesh) {
+            throw LogicError("Task or mesh program without its epilogue");
+        }
+        return;
+    }
+    const auto store_at = [&](size_t offset, Id pointer, Id object) {
+        return offset + 2 < code.size() && code[offset] == ((3U << 16) | static_cast<u32>(spv::Op::OpStore)) &&
+               code[offset + 1] == pointer.value && code[offset + 2] == object.value;
+    };
+    const auto& tasks{ctx.mesh_tasks_marker};
+    size_t offset{5}; // past the module header
+    u32 patched{};
+    while (offset < code.size()) {
+        const u32 word_count{code[offset] >> 16};
+        if (word_count == 0) {
+            break;
+        }
+        if (set_outputs && store_at(offset, ctx.mesh_outputs_marker[0], ctx.mesh_outputs_marker[1])) {
+            code[offset] = (3U << 16) | static_cast<u32>(spv::Op::OpSetMeshOutputsEXT);
+            ++patched;
+        } else if (emit_tasks && store_at(offset, tasks[0], tasks[1]) && store_at(offset + 3, tasks[2], tasks[3]) &&
+                   offset + 6 < code.size() &&
+                   code[offset + 6] == ((1U << 16) | static_cast<u32>(spv::Op::OpReturn))) {
+            const std::array<u32, 5> emit{(5U << 16) | static_cast<u32>(spv::Op::OpEmitMeshTasksEXT), tasks[0].value,
+                                          tasks[1].value, tasks[2].value, tasks[3].value};
+            code.erase(code.begin() + offset, code.begin() + offset + 7);
+            code.insert(code.begin() + offset, emit.begin(), emit.end());
+            ++patched;
+            offset += emit.size();
+            continue;
+        }
+        offset += word_count;
+    }
+    if (patched != 1) {
+        throw LogicError("Mesh instruction markers found {} times, expected once", patched);
+    }
+}
+
+// The [Mesh] line's numbers of one task or mesh module (S15.44 P1, P2 and P4).
+void RecordMeshStats(const EmitContext& ctx, IR::Program& program) {
+    if (ctx.stage != Stage::Task && ctx.stage != Stage::Mesh) {
+        return;
+    }
+    auto& stats{program.mesh.emit_stats};
+    stats = {};
+    stats.written_lines = static_cast<u32>(ctx.mesh_vertex_targets.size() + ctx.mesh_primitive_targets.size());
+    for (const auto* targets : {&ctx.mesh_vertex_targets, &ctx.mesh_primitive_targets}) {
+        for (const auto& target : *targets) {
+            stats.declared_lines += Sirit::ValidId(target.variable) ? 1 : 0;
+        }
+    }
+    stats.constant_clamps = ctx.mesh_constant_clamps;
+    stats.payload_bytes = ctx.mesh_info.payload_words * 4;
+    const u32 regions{ctx.stage == Stage::Mesh ? ctx.mesh_attribute_words + ctx.mesh_map_bytes + 1 : 0};
+    stats.workgroup_bytes = regions * 4 + program.shared_memory_size;
+}
+
 void NoteCentroidBuiltinLoads(const EmitContext& ctx) {
     if (ctx.centroid_position_w_loads == 0 && ctx.centroid_builtin_loads == 0) {
         return;
@@ -593,6 +670,8 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     PatchPhiNodes(program, ctx);
     std::vector<u32> code{ctx.Assemble()};
     RewriteOpcodes(code, ctx.opcode_rewrites);
+    PatchMeshInstructions(code, ctx);
+    RecordMeshStats(ctx, program);
     NoteCentroidBuiltinLoads(ctx);
     return code;
 }

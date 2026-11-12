@@ -16148,6 +16148,107 @@ TEST_CASE("Native unsigned 64-bit funnel right shift keeps the low word", "[nati
     }
 }
 
+namespace {
+// B4 step 5 (S15.44 5a, S15-B5 in S15.48): an environment with the mesh state a mesh or task program is built with.
+class MeshEnvironment final : public EmptyEnvironment {
+public:
+    explicit MeshEnvironment(Shader::Stage stage_) { stage = stage_; }
+    u8* Header() { return reinterpret_cast<u8*>(&sph); }
+    u8* PrimitiveHeader() { return reinterpret_cast<u8*>(&mesh_primitive_header); }
+    std::array<u32, 3>& Registers() { return mesh_registers; }
+};
+
+// Byte offsets in the SPH of the output maps (common header 0x14 bytes, then the input maps).
+constexpr size_t OmapSystemA = 0x32, OmapSystemB = 0x35, OmapGeneric = 0x36, OmapColor = 0x46, OmapSystemC = 0x48,
+                 OmapFixed = 0x4a, OmapReserved = 0x4f;
+
+void SetOutputGeneric(u8* header, u32 generic, u32 components) {
+    header[OmapGeneric + generic / 2] |= static_cast<u8>(components << ((generic % 2) * 4));
+}
+
+// SET_MESH_SHADER_A topology 4, 64 vertices, 126 primitives; SET_MESH_SHADER_B 32 mesh threads;
+// SET_MESH_INIT_SHADER 8 task threads, 2 local lines, 1 line to the mesh stage.
+constexpr std::array<u32, 3> MeshRegisters{4U | (64U << 4) | (126U << 13), 32U << 20, 8U | (2U << 12) | (1U << 22)};
+
+IR::Program MeshProgram(MeshEnvironment& env) {
+    IR::Program program;
+    program.stage = env.ShaderStage();
+    Shader::Maxwell::SetMeshInfo(program, env);
+    return program;
+}
+
+MeshEnvironment ValidMeshEnvironment() {
+    MeshEnvironment env{Shader::Stage::Mesh};
+    env.Registers() = MeshRegisters;
+    env.Header()[OmapSystemB] = 0xf0; // position x, y, z, w
+    SetOutputGeneric(env.Header(), 0, 0xf);
+    SetOutputGeneric(env.Header(), 2, 0x1);
+    env.PrimitiveHeader()[OmapSystemB] = 0x03; // PrimitiveId, layer
+    SetOutputGeneric(env.PrimitiveHeader(), 5, 0x1);
+    return env;
+}
+} // Anonymous namespace
+
+TEST_CASE("Mesh info comes from the mesh registers and the lines from the two headers", "[native-shader][native-mesh]") {
+    MeshEnvironment mesh_env{ValidMeshEnvironment()};
+    const IR::Program mesh{MeshProgram(mesh_env)};
+    REQUIRE(mesh.mesh.payload_words == 64);
+    REQUIRE(mesh.mesh.topology == 4);
+    REQUIRE(mesh.mesh.max_vertices == 64);
+    REQUIRE(mesh.mesh.max_primitives == 126);
+    REQUIRE(mesh.workgroup_size == std::array<u32, 3>{32, 1, 1});
+    const auto generic = [](u32 index, u32 element) { return static_cast<u32>(IR::Attribute::Generic0X) + index * 4 + element; };
+    const std::vector<u32> vertex_lines(mesh.mesh.vertex_lines.begin(), mesh.mesh.vertex_lines.end());
+    REQUIRE(vertex_lines == std::vector<u32>{28, 29, 30, 31, generic(0, 0), generic(0, 1), generic(0, 2), generic(0, 3),
+                                             generic(2, 0)});
+    const std::vector<u32> primitive_lines(mesh.mesh.primitive_lines.begin(), mesh.mesh.primitive_lines.end());
+    REQUIRE(primitive_lines == std::vector<u32>{static_cast<u32>(IR::Attribute::PrimitiveId),
+                                                static_cast<u32>(IR::Attribute::Layer), generic(5, 0)});
+    // A task program takes its threads from SET_MESH_INIT_SHADER and has no lines.
+    MeshEnvironment task_env{Shader::Stage::Task};
+    task_env.Registers() = MeshRegisters;
+    const IR::Program task{MeshProgram(task_env)};
+    REQUIRE(task.workgroup_size == std::array<u32, 3>{8, 1, 1});
+    REQUIRE(task.mesh.payload_words == 64);
+    REQUIRE(task.mesh.vertex_lines.empty());
+}
+
+TEST_CASE("Mesh outputs without an emission target are refused, never dropped", "[native-shader][native-mesh]") {
+    // S15-B5: each case below sets one thing on a valid environment, and only that thing refuses.
+    const auto refuses = [](const std::function<void(MeshEnvironment&)>& change) {
+        MeshEnvironment env{ValidMeshEnvironment()};
+        change(env);
+        try {
+            (void)MeshProgram(env);
+        } catch (const Shader::NotImplementedException&) {
+            return true;
+        }
+        return false;
+    };
+    REQUIRE_FALSE(refuses([](MeshEnvironment&) {}));
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemC] = 0x01; }));          // clip distance 0
+    REQUIRE(refuses([](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemC] = 0x80; })); // clip distance 7
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemC + 1] = 0x01; }));      // point sprite S
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemA] = 0x01; }));          // system values A
+    REQUIRE(refuses([](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemA + 2] = 0x80; }));
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapColor] = 0x01; }));
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapFixed] = 0x01; }));
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Header()[OmapReserved] = 0x01; }));
+    for (u8 bit = 0; bit < 3; ++bit) { // PrimitiveId, layer and viewport exist only per primitive
+        REQUIRE(refuses([=](MeshEnvironment& env) { env.Header()[OmapSystemB] |= static_cast<u8>(1U << bit); }));
+    }
+    for (u8 bit = 3; bit < 8; ++bit) { // point size and position exist only per vertex
+        REQUIRE(refuses([=](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemB] |= static_cast<u8>(1U << bit); }));
+    }
+    REQUIRE(refuses([](MeshEnvironment& env) { SetOutputGeneric(env.PrimitiveHeader(), 0, 0x2); })); // generic 0 twice
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Registers()[0] = (env.Registers()[0] & ~0xfU) | 2U; })); // topology
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Registers()[0] &= ~(0x1ffU << 4); }));   // no vertices
+    REQUIRE(refuses([](MeshEnvironment& env) { env.Registers()[0] &= ~(0x3ffU << 13); }));  // no primitives
+    // Viewport per primitive and point size per vertex are carried.
+    REQUIRE_FALSE(refuses([](MeshEnvironment& env) { env.PrimitiveHeader()[OmapSystemB] |= 0x04; }));
+    REQUIRE_FALSE(refuses([](MeshEnvironment& env) { env.Header()[OmapSystemB] |= 0x08; }));
+}
+
 TEST_CASE("Task and mesh programs converge every exit on one return", "[native-shader]") {
     // B4 (S15.37, S15-B3; ASL oracle of S15-D17): @P0 EXIT, then EXIT. Task and mesh programs get one Return that both
     // exits reach (their epilogue lives there); every other stage keeps one Return per exit.

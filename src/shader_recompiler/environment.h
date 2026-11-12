@@ -144,6 +144,17 @@ public:
         return gp_passthrough_mask;
     }
 
+    /// Task and mesh programs (B4, docs/native-shader-gaps.md S15.37): SET_MESH_SHADER_A, SET_MESH_SHADER_B and
+    /// SET_MESH_INIT_SHADER, from the mesh state copied when the environment was built.
+    [[nodiscard]] const std::array<u32, 3>& MeshRegisters() const noexcept {
+        return mesh_registers;
+    }
+
+    /// Mesh programs: the primitive header bound with them (all zero without one: no per-primitive lines).
+    [[nodiscard]] const ProgramHeader& MeshPrimitiveHeader() const noexcept {
+        return mesh_primitive_header;
+    }
+
     [[nodiscard]] Stage ShaderStage() const noexcept {
         return stage;
     }
@@ -159,6 +170,8 @@ public:
 protected:
     ProgramHeader sph{};
     std::array<u32, 8> gp_passthrough_mask{};
+    std::array<u32, 3> mesh_registers{};
+    ProgramHeader mesh_primitive_header{};
     Stage stage{};
     u32 start_address{};
     bool is_proprietary_driver{};

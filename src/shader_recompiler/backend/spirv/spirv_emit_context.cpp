@@ -480,6 +480,7 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineCommonTypes(program.info);
     DefineCommonConstants();
     DefineInterfaces(program);
+    DefineMesh(program);
     DefineLocalMemory(program);
     DefineSharedMemory(program);
     DefineSharedMemoryFunctions(program);
@@ -589,6 +590,137 @@ void EmitContext::DefineCommonConstants() {
 void EmitContext::DefineInterfaces(const IR::Program& program) {
     DefineInputs(program);
     DefineOutputs(program);
+}
+
+void EmitContext::DefineMesh(const IR::Program& program) {
+    if (stage != Stage::Task && stage != Stage::Mesh) {
+        return;
+    }
+    // Workgroup and task payload variables must be in the entry point interface, which SPIR-V allows from 1.4
+    // (S15.37, "Alvo de Vulkan": VK_EXT_mesh_shader on Vulkan 1.3).
+    if (profile.supported_spirv < 0x00010400) {
+        throw NotImplementedException("Task and mesh modules need SPIR-V 1.4, the device offers {:#x}",
+                                      profile.supported_spirv);
+    }
+    AddExtension("SPV_EXT_mesh_shader");
+    AddCapability(spv::Capability::MeshShadingEXT);
+    mesh_info = program.mesh;
+    mesh_threads = program.workgroup_size[0];
+    // The task's output region, which its mesh workgroups read as their input region.
+    mesh_payload = DefineVariable(*this, TypeArray(U32[1], Const(mesh_info.payload_words)), std::nullopt,
+                                  spv::StorageClass::TaskPayloadWorkgroupEXT);
+    Name(mesh_payload, "task_payload");
+    mesh_payload_u32 = TypePointer(spv::StorageClass::TaskPayloadWorkgroupEXT, U32[1]);
+    if (stage == Stage::Task) {
+        return;
+    }
+    // Output attribute region: groups of 32 vertices, then groups of 32 primitives, one 32-word line per attribute,
+    // with every line the headers name (the canonical layout; P1 prunes outputs and copies, never lines). The map
+    // region keeps one map byte per word (P4: the 8-bit form waits for a measure).
+    const u32 vertex_lines{static_cast<u32>(mesh_info.vertex_lines.size())};
+    const u32 primitive_lines{static_cast<u32>(mesh_info.primitive_lines.size())};
+    mesh_primitive_base = Common::DivCeil(mesh_info.max_vertices, 32U) * vertex_lines * 32;
+    mesh_attribute_words = (std::max)(
+        mesh_primitive_base + Common::DivCeil(mesh_info.max_primitives, 32U) * primitive_lines * 32, 1U);
+    mesh_map_bytes = 4 + mesh_info.PrimitiveVertices() * mesh_info.max_primitives;
+    mesh_shared_u32 = TypePointer(spv::StorageClass::Workgroup, U32[1]);
+    mesh_attributes = DefineVariable(*this, TypeArray(U32[1], Const(mesh_attribute_words)), std::nullopt,
+                                     spv::StorageClass::Workgroup);
+    Name(mesh_attributes, "isbe_attributes");
+    mesh_map = DefineVariable(*this, TypeArray(U32[1], Const(mesh_map_bytes)), std::nullopt,
+                              spv::StorageClass::Workgroup);
+    Name(mesh_map, "isbe_map");
+    mesh_primitive_count = DefineVariable(*this, U32[1], std::nullopt, spv::StorageClass::Workgroup);
+    Name(mesh_primitive_count, "isbe_primitive_count");
+
+    const Id vertex_count{Const(mesh_info.max_vertices)};
+    const Id primitive_count{Const(mesh_info.max_primitives)};
+    const u32 primitive_vertices{mesh_info.PrimitiveVertices()};
+    mesh_primitive_indices = DefineVariable(*this, TypeArray(U32[primitive_vertices], primitive_count),
+                                            primitive_vertices == 1   ? spv::BuiltIn::PrimitivePointIndicesEXT
+                                            : primitive_vertices == 2 ? spv::BuiltIn::PrimitiveLineIndicesEXT
+                                                                      : spv::BuiltIn::PrimitiveTriangleIndicesEXT,
+                                            spv::StorageClass::Output);
+    if (primitive_vertices == 1) {
+        mesh_point_size = DefineVariable(*this, TypeArray(F32[1], vertex_count), spv::BuiltIn::PointSize,
+                                         spv::StorageClass::Output);
+    }
+    // P1 (S15.44, with S15-B5 and S15-D19 in S15.48): what the consumer cannot see is neither declared nor copied.
+    // Kept: the generics the fragment reads, the builtins the rasterizer consumes (position, point size, layer,
+    // viewport) and the builtins the fragment reads (PrimitiveId, per primitive).
+    const VaryingState& consumer{runtime_info.mesh_consumer_loads};
+    std::array<Id, IR::NUM_GENERICS> generics[2]{};
+    Id primitive_layer{}, primitive_viewport{}, primitive_id_output{};
+    const auto per_primitive_builtin = [&](Id& variable, spv::BuiltIn builtin) {
+        if (!Sirit::ValidId(variable)) {
+            variable = DefineVariable(*this, TypeArray(U32[1], primitive_count), builtin, spv::StorageClass::Output);
+            Decorate(variable, spv::Decoration::PerPrimitiveEXT);
+        }
+        return MeshLineTarget{variable, ~0U, false};
+    };
+    const auto target = [&](u32 line, bool per_primitive) -> MeshLineTarget {
+        const IR::Attribute attribute{line};
+        if (IR::IsGeneric(attribute)) {
+            if (!consumer[attribute]) {
+                return {};
+            }
+            const u32 index{IR::GenericAttributeIndex(attribute)};
+            Id& variable{generics[per_primitive][index]};
+            if (!Sirit::ValidId(variable)) {
+                variable = DefineVariable(*this, TypeArray(F32[4], per_primitive ? primitive_count : vertex_count),
+                                          std::nullopt, spv::StorageClass::Output);
+                Decorate(variable, spv::Decoration::Location, index);
+                if (per_primitive) {
+                    Decorate(variable, spv::Decoration::PerPrimitiveEXT);
+                }
+            }
+            return {variable, IR::GenericAttributeElement(attribute), true};
+        }
+        // The translation refused every other system value (AddMeshLines), so each one here has a target.
+        if (per_primitive) {
+            switch (attribute) {
+            case IR::Attribute::PrimitiveId:
+                if (!consumer[attribute]) {
+                    return {};
+                }
+                return per_primitive_builtin(primitive_id_output, spv::BuiltIn::PrimitiveId);
+            case IR::Attribute::Layer:
+                return per_primitive_builtin(primitive_layer, spv::BuiltIn::Layer);
+            case IR::Attribute::ViewportIndex:
+                return per_primitive_builtin(primitive_viewport, spv::BuiltIn::ViewportIndex);
+            default:
+                break;
+            }
+        } else {
+            switch (attribute) {
+            case IR::Attribute::PositionX:
+            case IR::Attribute::PositionY:
+            case IR::Attribute::PositionZ:
+            case IR::Attribute::PositionW:
+                if (!Sirit::ValidId(output_position)) {
+                    output_position = DefineVariable(*this, TypeArray(F32[4], vertex_count), spv::BuiltIn::Position,
+                                                     spv::StorageClass::Output);
+                }
+                return {output_position,
+                        static_cast<u32>(attribute) - static_cast<u32>(IR::Attribute::PositionX), true};
+            case IR::Attribute::PointSize:
+                if (!Sirit::ValidId(mesh_point_size)) {
+                    mesh_point_size = DefineVariable(*this, TypeArray(F32[1], vertex_count), spv::BuiltIn::PointSize,
+                                                     spv::StorageClass::Output);
+                }
+                return {mesh_point_size, ~0U, true};
+            default:
+                break;
+            }
+        }
+        throw LogicError("Mesh {} line {} has no output", per_primitive ? "primitive" : "vertex", attribute);
+    };
+    for (const u32 line : mesh_info.vertex_lines) {
+        mesh_vertex_targets.push_back(target(line, false));
+    }
+    for (const u32 line : mesh_info.primitive_lines) {
+        mesh_primitive_targets.push_back(target(line, true));
+    }
 }
 
 void EmitContext::DefineLocalMemory(const IR::Program& program) {
@@ -1693,6 +1825,17 @@ void EmitContext::DefineInputs(const IR::Program& program) {
         const bool is_integer = input_type == AttributeType::SignedInt ||
                                 input_type == AttributeType::UnsignedInt;
         input_generics[index].flat = is_integer || info.interpolation[index] == Interpolation::Flat;
+        if (runtime_info.per_primitive_generics.test(index)) {
+            // Written per primitive by a mesh program (B4, S15.44 5c): constant over the primitive, no interpolation.
+            // Only this case adds the capability, so a fragment after a vertex or geometry program is unchanged.
+            AddExtension("SPV_EXT_mesh_shader");
+            AddCapability(spv::Capability::MeshShadingEXT);
+            Decorate(id, spv::Decoration::PerPrimitiveEXT);
+            if (is_integer) {
+                Decorate(id, spv::Decoration::Flat);
+            }
+            continue;
+        }
         if (is_integer) {
             Decorate(id, spv::Decoration::Flat);
         } else {
@@ -1723,6 +1866,9 @@ void EmitContext::DefineInputs(const IR::Program& program) {
 
 void EmitContext::DefineOutputs(const IR::Program& program) {
     const Info& info{program.info};
+    if (stage == Stage::Task || stage == Stage::Mesh) {
+        return; // DefineMesh
+    }
     const std::optional<u32> invocations{program.invocations};
     if (runtime_info.convert_depth_mode || info.stores.AnyComponent(IR::Attribute::PositionX) ||
         stage == Stage::VertexB) {

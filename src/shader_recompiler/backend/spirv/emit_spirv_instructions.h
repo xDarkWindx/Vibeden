@@ -58,10 +58,12 @@ Id EmitGetCbufU32x2(EmitContext& ctx, const IR::Value& binding, const IR::Value&
 Id EmitGetAttribute(EmitContext& ctx, IR::Inst* inst, IR::Attribute attr, Id vertex);
 Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, Id vertex);
 void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, Id vertex);
-Id EmitIsbeRead(EmitContext& ctx, Id address);
-void EmitIsbeWriteAttribute(EmitContext& ctx, Id address, Id value);
-void EmitIsbeWriteMapU8(EmitContext& ctx, Id address, Id value);
-void EmitIsbeWriteMapU32(EmitContext& ctx, Id address, Id value);
+Id EmitIsbeRead(EmitContext& ctx, const IR::Value& address);
+void EmitIsbeWriteAttribute(EmitContext& ctx, const IR::Value& address, Id value);
+void EmitIsbeWriteMapU8(EmitContext& ctx, const IR::Value& address, Id value);
+void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value);
+void EmitMeshPrologue(EmitContext& ctx);
+void EmitMeshEpilogue(EmitContext& ctx);
 Id EmitGetAttributeIndexed(EmitContext& ctx, Id offset, Id vertex);
 void EmitSetAttributeIndexed(EmitContext& ctx, Id offset, Id value, Id vertex);
 Id EmitGetPatch(EmitContext& ctx, IR::Patch patch);

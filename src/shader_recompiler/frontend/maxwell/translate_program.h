@@ -25,6 +25,11 @@ namespace Shader::Maxwell {
 
 void ConvertLegacyToGeneric(IR::Program& program, const RuntimeInfo& runtime_info);
 
+/// Task and mesh programs (B4, docs/native-shader-gaps.md S15.44 5a): the mesh info and workgroup size from the mesh
+/// registers of the environment and, for a mesh program, the stage buffer lines of its header and of the primitive
+/// header. Throws NotImplementedException for what the emission cannot carry (S15-B5). Called by TranslateProgram.
+void SetMeshInfo(IR::Program& program, Environment& env);
+
 // Maxwell v1 and older Nvidia cards don't support setting gl_Layer from non-geometry stages.
 // This creates a workaround by setting the layer as a generic output and creating a
 // passthrough geometry shader that reads the generic and sets the layer.

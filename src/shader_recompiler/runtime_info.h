@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <map>
 #include <optional>
 #include <vector>
@@ -114,6 +115,13 @@ struct RuntimeInfo {
 
     /// Dual source blending
     bool dual_source_blend{};
+
+    /// Mesh program (B4, docs/native-shader-gaps.md S15.44 P1 and S15.48): the attributes the fragment program of the
+    /// same pipeline reads (empty without one). Only the generics and the fragment-read builtins it names, plus what
+    /// the rasterizer consumes, are declared and copied; the stage buffer layout does not change.
+    VaryingState mesh_consumer_loads;
+    /// Fragment program after a mesh program: the generic inputs the mesh writes per primitive (PerPrimitiveEXT).
+    std::bitset<32> per_primitive_generics{};
 };
 
 } // namespace Shader

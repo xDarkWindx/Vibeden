@@ -392,6 +392,35 @@ public:
     std::vector<Id> interfaces;
     std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
 
+    // Task and mesh programs (B4, docs/native-shader-gaps.md S15.44 and S15.48; port of Frizti/Fritchii
+    // fritchii-v5.8.4 4f5c531). The stage buffer: the task's output region is the task payload (the mesh stage's
+    // input region); the mesh output regions live in workgroup memory until the epilogue copies them to the outputs.
+    // The two mesh instructions Sirit lacks are emitted as OpStore markers with these operands and replaced after
+    // assembly (PatchMeshInstructions in emit_spirv.cpp).
+    struct MeshLineTarget {
+        Id variable{};      ///< arrayed output; invalid for a line no consumer reads (P1: no copy)
+        u32 element{~0U};   ///< vector element, or ~0 for a scalar output
+        bool is_float{};    ///< bitcast the stage buffer word to F32
+    };
+    Id mesh_payload{};
+    Id mesh_payload_u32{}; ///< pointer type to one payload word
+    Id mesh_attributes{};
+    Id mesh_map{};
+    Id mesh_primitive_count{};
+    Id mesh_shared_u32{}; ///< pointer type to one workgroup word
+    Id mesh_primitive_indices{};
+    Id mesh_point_size{};
+    MeshInfo mesh_info{};
+    u32 mesh_threads{};
+    u32 mesh_attribute_words{};
+    u32 mesh_map_bytes{};
+    u32 mesh_primitive_base{}; ///< first word of the per-primitive groups
+    u32 mesh_constant_clamps{}; ///< constant stage buffer addresses past their region (S15-D20)
+    std::vector<MeshLineTarget> mesh_vertex_targets;
+    std::vector<MeshLineTarget> mesh_primitive_targets;
+    std::array<Id, 2> mesh_outputs_marker{};
+    std::array<Id, 4> mesh_tasks_marker{};
+
     Id software_matrix_function{}; ///< Shared software HMMA loop (S11), both K=8 and K=16.
 
     Id load_const_func_u8{};
@@ -413,6 +442,7 @@ private:
     void DefineCommonTypes(const Info& info);
     void DefineCommonConstants();
     void DefineInterfaces(const IR::Program& program);
+    void DefineMesh(const IR::Program& program);
     void DefineLocalMemory(const IR::Program& program);
     void DefineSharedMemory(const IR::Program& program);
     void DefineSharedMemoryFunctions(const IR::Program& program);

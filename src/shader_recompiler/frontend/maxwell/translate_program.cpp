@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -102,10 +103,12 @@ void AddNVNStorageBuffers(IR::Program& program) {
         switch (program.stage) {
         case Stage::VertexA:
         case Stage::VertexB:
+        case Stage::Task: // bound in the vertex slot (B4, docs/native-shader-gaps.md S15.44 5a)
             return 0x110u;
         case Stage::TessellationControl:
             return 0x210u;
         case Stage::TessellationEval:
+        case Stage::Mesh: // bound in the tessellation slot
             return 0x310u;
         case Stage::Geometry:
             return 0x410u;
@@ -113,10 +116,6 @@ void AddNVNStorageBuffers(IR::Program& program) {
             return 0x510u;
         case Stage::Compute:
             return 0x310u;
-        case Stage::Task:
-        case Stage::Mesh:
-            // No mapping yet (B4, docs/native-shader-gaps.md S15.44): falls to the invalid-stage path below.
-            break;
         }
         throw InvalidArgument("Invalid stage {}", program.stage);
     }()};
@@ -344,8 +343,117 @@ void TightenOutputVertices(IR::Program& program) {
         program.output_vertices = (std::min)(program.output_vertices, num_emits);
     }
 }
+// The lines of a 32-element group in a mesh program's stage buffer: one per attribute an output map enables, in
+// attribute order (system values B, then generics), as Frizti/Fritchii fritchii-v5.8.4 (4f5c531) AddMeshLines.
+// S15-B5 (docs/native-shader-gaps.md S15.48): an output the emission has no target for is refused with its own reason,
+// never dropped as a dead generic. Per vertex: position and point size (PrimitiveId, layer and viewport are per
+// primitive in VK_EXT_mesh_shader). Per primitive: PrimitiveId, layer and viewport.
+void AddMeshLines(const ProgramHeader& sph, bool per_primitive, boost::container::static_vector<u32, 136>& lines) {
+    const char* const kind{per_primitive ? "primitive header" : "mesh program header"};
+    const auto* const bytes{reinterpret_cast<const u8*>(&sph)};
+    const size_t systemb{offsetof(ProgramHeader, vtg.omap_systemb)};
+    const size_t systemc{offsetof(ProgramHeader, vtg.omap_systemc)};
+    // OmapSystemValuesA (3 bytes before B: tessellation factors, VprsTableIndex and the like), OmapColor (2 bytes
+    // before C), OmapFixedFncTexture (5 bytes after C) and OmapReserved (the last byte) have no mesh output here.
+    const auto refuse_bytes = [&](size_t offset, size_t count, const char* what) {
+        for (size_t index = 0; index < count; ++index) {
+            if (bytes[offset + index] != 0) {
+                throw NotImplementedException("Mesh output in {} of the {} (byte {:#x} is {:#04x})", what, kind,
+                                              offset + index, bytes[offset + index]);
+            }
+        }
+    };
+    refuse_bytes(systemb - 3, 3, "system values A");
+    refuse_bytes(systemc - 2, 2, "colors");
+    refuse_bytes(systemc + 2, 6, "fixed function textures or the reserved byte");
+    const auto& c{sph.vtg.omap_systemc};
+    if (c.clip_distances != 0) {
+        throw NotImplementedException("Mesh clip distance outputs in the {} (mask {:#x})", kind,
+                                      c.clip_distances.Value());
+    }
+    if (c.point_sprite_s != 0 || c.point_sprite_t != 0 || c.fog_coordinate != 0 || c.tessellation_eval_point_u != 0 ||
+        c.tessellation_eval_point_v != 0 || c.instance_id != 0 || c.vertex_id != 0) {
+        throw NotImplementedException("Mesh system value C outputs in the {} ({:#06x})", kind,
+                                      static_cast<u32>(bytes[systemc]) | (static_cast<u32>(bytes[systemc + 1]) << 8));
+    }
+    const u32 systemb_bits{sph.vtg.omap_systemb.raw};
+    // Bits 0..2: PrimitiveId, Layer, ViewportIndex; 3: PointSize; 4..7: position.
+    const u32 unsupported{per_primitive ? (systemb_bits & 0xf8u) : (systemb_bits & 0x07u)};
+    if (unsupported != 0) {
+        const char* const what{per_primitive ? "per-primitive point size or position"
+                                             : "per-vertex PrimitiveId, layer or viewport"};
+        throw NotImplementedException("Mesh {} system value outputs {:#04x} in the {}", what, unsupported, kind);
+    }
+    for (u32 bit = 0; bit < 8; ++bit) {
+        if (((systemb_bits >> bit) & 1) != 0) {
+            lines.push_back(static_cast<u32>(IR::Attribute::PrimitiveId) + bit);
+        }
+    }
+    for (u32 generic = 0; generic < 32; ++generic) {
+        const std::array<bool, 4> mask{sph.vtg.OutputGeneric(generic)};
+        for (u32 element = 0; element < 4; ++element) {
+            if (mask[element]) {
+                lines.push_back(static_cast<u32>(IR::Attribute::Generic0X) + generic * 4 + element);
+            }
+        }
+    }
+}
+
 } // Anonymous namespace
 
+// Task and mesh programs (B4, docs/native-shader-gaps.md S15.44 5a), from the mesh registers of the environment:
+// SET_MESH_SHADER_A: topology 3:0, max vertex 12:4, max primitive 22:13; SET_MESH_SHADER_B: mesh threads 25:20;
+// SET_MESH_INIT_SHADER: task threads 5:0, local buffer lines 20:12, lines passed to the mesh stage 30:22 (lines are
+// 128 bytes). As Frizti/Fritchii fritchii-v5.8.4 (4f5c531) TranslateProgram.
+void SetMeshInfo(IR::Program& program, Environment& env) {
+    const auto& registers{env.MeshRegisters()};
+    const u32 shader_a{registers[0]};
+    const u32 shader_b{registers[1]};
+    const u32 init{registers[2]};
+    const u32 lines{(std::max)((init >> 12) & 0x1ff, (init >> 22) & 0x1ff)};
+    program.mesh.payload_words = (std::max)(lines, 1U) * 32;
+    program.mesh.topology = shader_a & 0xf;
+    program.mesh.max_vertices = (shader_a >> 4) & 0x1ff;
+    program.mesh.max_primitives = (shader_a >> 13) & 0x3ff;
+    const u32 threads{program.stage == Stage::Task ? init & 0x3f : (shader_b >> 20) & 0x3f};
+    program.workgroup_size = {(std::max)(threads, 1U), 1, 1};
+    // The program's own shared memory has no known size here (no QMD), so a shared access would have no variable.
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (IR::NameOf(inst.GetOpcode()).find("Shared") != std::string_view::npos) {
+                throw NotImplementedException("Shared memory access {} in a {} program", inst.GetOpcode(),
+                                              program.stage == Stage::Task ? "task" : "mesh");
+            }
+        }
+    }
+    if (program.stage != Stage::Mesh) {
+        return;
+    }
+    if (program.mesh.topology != 0 && program.mesh.topology != 1 && program.mesh.topology != 4) {
+        throw NotImplementedException("Mesh output topology {} (SET_MESH_SHADER_A {:#010x})", program.mesh.topology,
+                                      shader_a);
+    }
+    if (program.mesh.max_vertices == 0 || program.mesh.max_primitives == 0) {
+        throw NotImplementedException("Mesh output limits of {} vertices and {} primitives (SET_MESH_SHADER_A "
+                                      "{:#010x})",
+                                      program.mesh.max_vertices, program.mesh.max_primitives, shader_a);
+    }
+    AddMeshLines(env.SPH(), false, program.mesh.vertex_lines);
+    AddMeshLines(env.MeshPrimitiveHeader(), true, program.mesh.primitive_lines);
+    // A generic location is either per vertex or per primitive: two outputs at one location are invalid SPIR-V.
+    const auto generic_of = [](u32 line) -> std::optional<u32> {
+        const auto attribute{static_cast<IR::Attribute>(line)};
+        return IR::IsGeneric(attribute) ? std::optional<u32>{IR::GenericAttributeIndex(attribute)} : std::nullopt;
+    };
+    for (const u32 primitive_line : program.mesh.primitive_lines) {
+        const std::optional<u32> generic{generic_of(primitive_line)};
+        for (const u32 vertex_line : program.mesh.vertex_lines) {
+            if (generic && generic == generic_of(vertex_line)) {
+                throw NotImplementedException("Mesh generic {} written both per vertex and per primitive", *generic);
+            }
+        }
+    }
+}
 IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
                              Environment& env, Flow::CFG& cfg, const HostTranslateInfo& host_info) {
     HostTranslateInfo normalized_host_info{host_info};
@@ -386,6 +494,10 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
         program.workgroup_size = env.WorkgroupSize();
         program.shared_memory_size = env.SharedMemorySize();
         break;
+    case Stage::Task:
+    case Stage::Mesh:
+        SetMeshInfo(program, env);
+        break;
     default:
         break;
     }
@@ -424,6 +536,15 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
         Optimization::VerificationPass(program);
     }
     Optimization::CollectShaderInfoPass(env, program);
+    if (program.stage == Stage::Mesh) {
+        // Its outputs come from the stage buffer lines, not attribute stores; the next stage reads what they name.
+        for (const u32 line : program.mesh.vertex_lines) {
+            program.info.stores.Set(static_cast<IR::Attribute>(line), true);
+        }
+        for (const u32 line : program.mesh.primitive_lines) {
+            program.info.stores.Set(static_cast<IR::Attribute>(line), true);
+        }
+    }
     Optimization::LayerPass(program, normalized_host_info);
     Optimization::VendorWorkaroundPass(program);
 

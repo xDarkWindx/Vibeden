@@ -272,6 +272,35 @@ struct ImageDescriptor {
 };
 using ImageDescriptors = boost::container::small_vector<ImageDescriptor, 4>;
 
+/// Switch 2 task and mesh programs (B4, docs/native-shader-gaps.md S15.44 and S15.48), as Frizti/Fritchii
+/// fritchii-v5.8.4 (4f5c531) reads them: the sizes the mesh registers set and, for a mesh program, the attribute
+/// (IR::Attribute index) held by each 128-byte line of a 32-element group of the stage buffer: the per-vertex lines
+/// from the program's output map, the per-primitive lines from the primitive header bound with it, in attribute order.
+/// The line layout is canonical: pruning outputs (P1) never changes it.
+struct MeshInfo {
+    u32 payload_words{}; ///< Task output region / mesh input region, in 32-bit words
+    u32 max_vertices{};
+    u32 max_primitives{};
+    u32 topology{}; ///< SET_MESH_SHADER_A output topology (0 = points, 1 = lines, 4 = triangles)
+    boost::container::static_vector<u32, 136> vertex_lines;
+    boost::container::static_vector<u32, 136> primitive_lines;
+
+    /// Vertex indices per primitive, which is also its byte count in the map region.
+    [[nodiscard]] u32 PrimitiveVertices() const noexcept {
+        return topology == 0 ? 1 : topology == 1 ? 2 : 3;
+    }
+
+    /// What the SPIR-V emission did with the program, for the [Mesh] line (S15.44 P1, P2 and P4). Written by
+    /// EmitSPIRV; zero before it.
+    struct EmitStats {
+        u32 written_lines{};    ///< vertex and primitive lines the headers name
+        u32 declared_lines{};   ///< of them, the lines the module declares and copies (P1)
+        u32 constant_clamps{};  ///< stage buffer accesses with a constant address past their region, clamped (S15-D20)
+        u32 workgroup_bytes{};  ///< workgroup memory of the stage buffer regions and the program (P4)
+        u32 payload_bytes{};    ///< task payload (task output, mesh input)
+    } emit_stats;
+};
+
 struct Info {
     static constexpr size_t MAX_INDIRECT_CBUFS{14};
     static constexpr size_t MAX_CBUFS{32};
