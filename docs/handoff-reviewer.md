@@ -1,21 +1,21 @@
 # Handoff: revisor
-Atualizado: 2026-11-12 · `dev` no commit do parecer B2b, sobre `5d77834` · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-12 · `dev` no commit dos pareceres B3/D5/BRX e dumps, sobre `8580e7` · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
-- Em curso: D5, Walk-B7/B8 · com codador · volta: delta da contagem de lotes concluídos e dos bytes de textura.
-- Próximo passo: corrigir Walk-B7/B8 · quem: codador · pronto quando: os critérios e testes de `ocarina-walk-design.md` 33 estiverem atendidos.
-- Depois, em ordem: B3 em implementação (S15.21/25), conferir extensão da lista no diff; B2b aprovado em S15.28; D4 aprovado em caminhada 32; Windows em `handoff-planner.md` 3.
-- Bloqueio: Walk-B7/B8 em D5; Walk-B5/B6 fechados em 28/29. Fechamento S15.21/25 será conferido no diff do B3; S15.22 conferido em S15.28.
+- Em curso: Dump-B1, importação com colisão dentro de um zip/pasta · com planejador · volta: correção/testes do delta.
+- Próximo passo: encaminhar Dump-B1 · quem: planejador · pronto quando: o codador tiver pedido pelos critérios de `dumps/README.md` Dump.1.
+- Depois, em ordem: B3 aprovado em S15.30; D5 aprovado em caminhada 36; BRX aprovado em S15.31; B2b aprovado em S15.28; Windows em `handoff-planner.md` 3.
+- Bloqueio: Dump-B1 só na ferramenta de importação; não bloqueia B3/D5/BRX. Walk-B7/B8 fechados; S15-B2 atendido no diff do B3.
 ## 2. Leia antes de agir
-- `ocarina-walk-design.md` 32/33: D4 aprovado, D5 bloqueado; próximos ids Walk-B9/D11; pedido/relato em 30/31.
-- `native-shader-gaps.md` S15.28: B2b aprovado, D8/D9/D10; S15.21/25: fechamento B3; próximos ids S15-B3/D11; S13.50 aprovado; 7.11-B5/D8.
+- `ocarina-walk-design.md` 36: delta D5 aprovado; próximos ids Walk-B9/D12; Walk-D9/D10 mantidos.
+- `native-shader-gaps.md` S15.30/31: B3/BRX aprovados, S15-D11/D12; próximos ids S15-B3/D13; B2b em S15.28; S13.50 aprovado.
 - `perf-ledger.md` 0 e 2: conferir custo/ganho e saldo contra a âncora; custo acima do orçamento é [B] (`AGENTS.md` 2).
 - `gpu-contract-inventory.md` 7.9.33: alcance escrito aprovado, B5 fechado, B6 preexistente; próximos ids 7.9-B7/D18.
-- `gpu-contract-inventory.md` 7.5.50/49/47: diff aprovado, relato e fechamento; próximos ids 7.5-B13/D24.
+- `dumps/README.md` Dump.1: Dump-B1 e Dump-D1; próximos ids Dump-B2/D2; arquivo real não alterado pela sonda.
 ## 3. Aguardando validação
 nenhum (lote Windows em `handoff-planner.md` 3).
 ## 4. Passagens em aberto
-- Para codador: D5 Walk-B7/B8, caminhada 33 · espera: delta; para planejador: Walk-D9/D10 em 32/33 e S15-D9/D10 em S15.28; B3 volta no diff.
+- Para planejador: Dump-B1/D1 (Dump.1), S15-D11/D12 (S15.31), Walk-D11 (caminhada 36); aguarda encaminhamento. S15-D9/D10 e Walk-D9/D10 continuam vigentes.
 - Para planejador/usuário: P-1/D1/D3 aprovados · caminhada 15/19 · espera: validações de `handoff-planner.md` 3; Walk-D6/D7 incorporadas em 17/19.
 - Para planejador/usuário: 7.11 (`58d4021`, 7.11.17), passo 3 de 7.5-D2 (`814d815`, 7.5.50) e S13c (`bb16eaa`, S13.38) aprovados · espera: validações de `handoff-planner.md` 3; D6 preservada/D7 adiada em 7.11.15 e D22/D23 em 7.5.50.
 - Para planejador: 7.9-B6, crítico preexistente independente · `8dc7044`, 7.9.33 · espera: ordenação por AGENTS 1.

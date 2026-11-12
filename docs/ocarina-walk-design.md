@@ -16,7 +16,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6); falta o diagnóstico D4 e o desenho | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
-| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `bloqueado`; Walk-B7/B8: delta entregue (`ddd714c..4a18c53`, relato 35), espera o parecer do delta | revisor | 30, 31, 33, 34, 35 |
+| D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `aprovado`; Walk-B7/B8 fechados no delta; faltam linha e medida no Windows | usuário | 30, 31, 33 a 36 |
 | P-5 | custo por draw e esperas das threads do jogo | `aberto`; só ponteiros; espera perfil novo | planejador | 6 |
 
 ## 0. Como usar este doc
@@ -1622,3 +1622,32 @@ Custo esperado: nenhum caminho por draw tocado; com as estatísticas ligadas, um
 Lacunas locais decididas: RunQueryBatch como função pura (o QueryCacheBase real não compila em nenhum harness); downloads de buffer do texture_cache contados como buffer.
 Parei por: fim da entrega.
 ```
+
+
+## 36. Parecer do delta de Walk-B7 e Walk-B8 sobre `8580e7` (revisor, 2026-11-12)
+
+**Veredito: aprovado. Walk-B7/B8 fechados; [B] abertos no delta: nenhum.** Peças `74c25a1`, `4a18c53`, contra
+pedido 34 e relato 35. Só os bloqueantes e o que o delta toca; D4 e o resto do D5 não foram reabertos.
+
+**Walk-B7 (verificado por leitura):** `QueryCacheBase::PopAsyncFlushes` conserva a retirada da máscara, retorno de
+máscara zero e o laço de dependências/PopUnsyncedQueries, agora na lambda de `RunQueryBatch`. O incremento vem depois
+de a lambda retornar. Desligado, o ponteiro nulo só retira a contagem. O teste retém a thread já dentro do lote antes
+do baseline, libera e exige delta 1 após join, cobrindo a janela do parecer; inclui ponteiro nulo. O log declara a
+fronteira “completed on the host”, sem alegar escrita na memória do jogo, como o pedido 34 permitiu.
+
+**Walk-B8 (verificado por leitura):** buffer_cache e os downloads de buffer do texture_cache somam bytes exatos em
+`delivered_buffer_bytes_total`; imagens somam guest_size_bytes em total próprio. Puller lê/subtrai os três totais e
+NoteAcquireFenceWait/Report mantêm a separação de buffer, imagens e lotes, nos ramos quiet/pending. O relatório diz
+tamanho no jogo e teto incluindo padding linear; essa é a segunda saída autorizada em 33/34, sem alterar a conta
+nem o swizzle. A soma de imagem não é mais apresentada como bytes exatos escritos. A espera e a ordem funcional
+permanecem as anteriores.
+
+- **[D] Walk-D11 — comentário antigo de Totals:** quiet_batches ainda diz “published”; a fronteira agora é lote
+  concluído no host. Alternativa: alinhar esse comentário ao RunQueryBatch e ao texto do relatório. O log já é correto.
+- **Fora do delta:** nada. Walk-D9/D10 continuam devidos como antes (custo e limites da amostra quiet/pending).
+
+**Rodou:** leitura completa do delta, teste e fiação; diff check com cr-at-eol, limpo, formato CRLF preservado.
+**Não rodou:** sem repetir FrameStats 75 casos / 5.380 asserções em três builds, mutações B7 2/2 e B8 2/2 por
+asserção com controle 0/1 em cada, msvc-check 8/8 sem achados (35/validation-log). Sem build dos templates/cache,
+back_thread_stats.cpp, MSVC, GPU, jogo ou A/B; os arquivos citados só passaram pelo msvc-check relatado. O harness de
+fences não foi repetido pelo codador nem por mim: fence_manager.h não mudou. A linha nova ainda pede Windows.

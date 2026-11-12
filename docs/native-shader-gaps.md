@@ -31,7 +31,8 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `entregue` (`88ccf5f`, `b9867e4`; relato S13.48), diff com o revisor; Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `entregue`; `185ba38` e `5d77834..11b961f`, relato S15.26; espera a revisão do diff (inclui a lista estendida de S15.25); B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aberto` | S15, S15.1, S15.7 a S15.25, S15.28, S14, S15.26 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aberto` | S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26 |
+| S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4918,3 +4919,75 @@ Parei por: fim da entrega.
   esse frontend tira o cache do lugar. O que derrubaria: o frontend direto virar padrão sem essa limpeza.
 - **Rodada:** uma só para B2b, B3, D4 e D5, roteiro em `handoff-planner.md` 3; perfis `nobarrier`, `nophi` e
   `noshader` no arquivo de exemplo, para o A/B de imagem.
+
+
+### S15.30 Parecer do diff do B3 sobre `8580e7` (revisor, 2026-11-12)
+
+**Veredito: aprovado como mitigação declarada. S15-B2 atendido no diff; [B] abertos nesta peça: nenhum.**
+Peça: `185ba38`, `c0ddffb`, `11b961f`; pedido S15.21/S15.25, relatos S15.23/S15.26. Inclui a extensão da lista a
+`BindlessImageSampleDrefImplicitLod`, que S15.19 não havia revisado. Não aprova imagem nem promoção ao main.
+
+**Verificado por leitura:** `buffer_texture.h`, `FindForUse` tenta Find/prova antes da heurística, guarda o braço
+correspondente a cada aresta inválida depois de remover casts, e só aceita uma aresta não excluída com a opção do
+host e um dos quatro produtores da lista. Origens incompatíveis, donos diferentes, ciclos, limites de coleta e
+produtores restantes continuam recusando pelos caminhos anteriores. `Find`/`FindRaw` não ganham a heurística.
+A contagem sobe uma vez por uso resolvido, só depois de Materialize ter sucesso; não mede número de arestas nem uso
+em execução do shader. A substituição continua resolvendo para a origem H, inclusive se o braço seria handle válido.
+
+A amostra Dref adicional não ganha uma justificativa por tipo: é a mesma aproximação declarada de S15.25, sustentada
+pelo relato do corpus (8 dos 11 programas), selecionável e contada. T1c fixa a escolha para FPAdd(1,0), bits
+0x3f800000, numa aresta que o teste deixa alcançável; T1d cobre a amostra Dref, e T2 mantém recusada a amostra de cor
+por seu componente extraído. O teste confere recusa sem política antes de exigir resolução com ela.
+`TexturePass` monta toda a lista antes de trocar os opcodes das amostras, portanto o produtor Dref ainda tem o nome
+que o predicado reconhece quando FindForUse o consulta. O teste de fiação chega ao TexturePass real.
+
+**Política/cache (verificado):** sétima entrada L4, accept experimental por padrão, refuse compat, sem alias;
+Vulkan passa a escolha por `HostTranslateInfo`, cujo padrão falso mantém ferramentas/testes/OpenGL na recusa.
+O sal nativo sobe de 6 para 7; a troca accept/refuse ainda pede retirar o cache, explicitado no doc da chave.
+A política atua na tradução comum, sem nome/ID de jogo. O risco residual de amostrar H se o outro braço executar
+está declarado; a evidência de S15.23/26 não prova exclusão nem correção visual. Não achei obrigação de 4.1 ausente.
+A sonda nova baixa os BRX, instala as palavras nos endereços que o rastreador Maxwell encontra e usa o mapa de
+endereços do lowering; não usa os alvos antigos do txt como destinos de execução. Não tratei o corpus como teste GPU.
+
+- **[D] S15-D10 também se aplica ao B3:** aceitar shaders antes recusados acrescenta trabalho executado;
+  “só tradução” não limita custo no jogo. Usar o A/B accept/refuse já previsto, com cache retirado e janela comparável,
+  para imagem e custo. Não é [B] sem medida acima do orçamento ou evidência de resultado incorreto.
+- **Fora do diff:** nenhum defeito crítico novo. A ferramenta de arquivo do corpus tem parecer separado
+  `dumps/README.md` Dump.1; o achado não demonstra alteração do corpus usado no relato do B3 e não bloqueia esta peça.
+
+**Rodou:** só leitura e diff check com CRLF permitido, limpo. **Não rodou:** sem repetir as execuções conferíveis de
+S15.23/26 e validation-log: 413 casos da base com o mesmo status + 3 novos (49 asserções), formas 36 casos / 51.013
+asserções; heurística 7/7 mutações, controle 0/4; política 48 casos / 468 asserções, 59/59 mutações, base 0/50;
+sonda 1.104 → 1.115 aceitos, 7 recusas de lowering iguais, msvc-check 8/8 sem achados. Sem link SPIR-V, build MSVC,
+GPU, jogo ou A/B; vk_pipeline_cache.cpp só no msvc-check relatado. Windows: sombras/recusas/contador do Ocarina e
+contador zero no FE/Bananza; no Bananza comparar com o piso preto já conhecido, sem declarar que foi consertado.
+
+### S15.31 Parecer do diff dos alvos de BRX sobre `8580e7` (revisor, 2026-11-12)
+
+**Veredito: aprovado. [B] abertos: nenhum.** Peça `5be8dd5`, pedido S15.25, relato S15.27, decisão S15.29.
+
+**Verificado por leitura:** `ResolveCaptureIndirectBranches` retira apenas a escolha da base por header; o índice
+válido passa a ser valor/16, mantendo alinhamento, limite, extensão, rollback e deduplicação anteriores. Isso bate
+com `NativeProgramAddress`, que indexa o mapa por address/16, e com o BRX de base relativa zero aceito pelo lowering.
+O teste novo usa header 0x80 e zero com alvos depois do primeiro EXIT e exige extensão/índices corretos; a regra antiga
+falha nesse caso conforme a mutação relatada. Os consumidores e o efeito na extensão estão listados em S15.27.
+A decisão de não subir sal é S15.29; é aceitável no caminho padrão com a evidência limitada aos programas medidos,
+não uma afirmação de que nenhuma captura futura muda. O código que decide a extensão agora pode alcançar cauda antes
+omitida, que é o efeito pretendido e protegido pelo caso novo.
+
+- **[D] S15-D11 — aritmética do relato não fecha (verificado).** S15.27 diz 413 casos, depois 412 passam + 5 quebram,
+  e “4 novos”. Contagem estática das declarações com tag native-shader: `5d77834` tem 413, `11b961f` tem 416,
+  `5be8dd5` tem 417. O diff de BRX adiciona um caso; os outros três são do B3. Isso é compatível com 412 verdes + 5
+  falhas conhecidas no total final, mas não comprova esses status. Alternativa: corrigir o relato/registro pelos logs
+  originais, separando 413 + 3 + 1 e preservando as cinco falhas conhecidas. Não repeti a suíte por erro de soma.
+- **[D] S15-D12 — protocolo de cache do frontend direto falta no doc da chave (verificado).** S15.29 manda retirar
+  cache antigo ao usar EDEN_NATIVE_FRONTEND; a linha em env-switches.md só enumera os modos. FileEnvironment restaura
+  native_indirect_tables antigas sem mudança de sal neste commit. Alternativa: pôr o aviso na linha da chave antes
+  de diagnosticar o frontend direto; o padrão lower não usa esses destinos e esta limitação não bloqueia a correção.
+- **Fora do diff:** nenhum crítico novo. A correção não modifica a regra preexistente que descarta entradas zero.
+
+**Rodou:** leitura, contagem estática por tag nos três commits e diff check, limpo. **Não rodou:** sem repetir driver
+(728 arquivos/474 programas, código capturado inalterado; 551 de 560 tabelas mudam), mutação da regra antiga nem
+msvc-check 2/2 já relatados. A soma defeituosa não foi tratada como execução independente de 417 casos.
+Sem GPU, jogo ou execução do frontend direto. A/B de jogo não necessário só para essa fórmula; não há validação nova
+na nuvem de uma sessão com cache antigo.
