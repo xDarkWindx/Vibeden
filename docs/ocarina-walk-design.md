@@ -7,9 +7,9 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Item | O quê | Estado | Quem age | Seção |
 | --- | --- | --- | --- | --- |
 | P-1 | relógio de GPU em nanossegundos para canal nativo, como política L4 | `aprovado`; diff em 15, falta rodada Windows de 9.1 | usuário | 9.1, 13, 15 |
-| D1 | diagnóstico de imagens novas e tamanhos recriados | `bloqueado`; Walk-B3 (saturação sem aviso), parecer 15; delta entregue (`bf880af`, relato 17), espera o parecer do delta | revisor | 9.2, 13.2, 15, 16, 17 |
+| D1 | diagnóstico de imagens novas e tamanhos recriados | `aprovado`; Walk-B3 fechado em 19; falta a linha nova e o custo no Windows | usuário | 9.2, 13.2, 17, 19 |
 | D3 | diagnóstico de escritas repetidas aplicadas | `aprovado`; diff em 15, custo ligado devido no Windows | usuário | 9.3, 13.3, 15 |
-| D2 | diagnóstico que decide P-3 | `entregue` (`4900a70`, relato 14); espera a revisão do diff e a rodada de 9.1 | revisor | 12, 14 |
+| D2 | diagnóstico que decide P-3 | `bloqueado`; Walk-B4 (contadores omitidos no aviso) e Walk-B5 (limites do período), parecer 18 | codador/planejador | 12, 14, 18 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `em implementação`; desenho fechado em `native-shader-gaps.md` S13.43 | codador | `native-shader-gaps.md` S13.43 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
 | P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
@@ -876,3 +876,95 @@ Pedido: seção 16. Três commits, um efeito cada.
 - **Não rodou:** link, MSVC e jogo. A linha `New images from a join` com a saturação aparece na próxima rodada com
   estatísticas. O texto do D6 só aparece numa sessão com as duas ABIs, que nenhum jogo de referência tem.
 
+
+## 18. Parecer do diff de D2 sobre `7472dae` (revisor, 2026-11-12)
+
+**Veredito: bloqueado. [B] abertos: Walk-B4 e Walk-B5.** Peça: `4900a70`, contra o fechamento 12 e o relato 14.
+
+**Fidelidade e resposta à lacuna (verificado por leitura):** usar a janela do FrameStats como período é compatível
+com Walk-D4. `Hub::Push` fecha o intervalo e lê o pacote na mesma exclusão; na fiação atual não há `ReadWork` no meio
+entre presents. Assim, os períodos completos não incluem trabalho do intervalo aberto. A cauda de `End` é parcial,
+com o aberto à parte, sem inventar um present. Não se exige voltar à leitura assíncrona do relatório. As ressalvas
+sobre o primeiro período, a sessão sem present e a saída dos carimbos estão em B5.
+
+O mutex do hub é folha no sentido pedido: os caches chamam o recorder, mas o hub não chama caches, scheduler,
+tradução, E/S ou logger. `RefusalClass` roda antes dele; o snapshot sai por valor, a formatação e o log depois dele.
+`NoteRefusal` busca e amplia vetores sob o mutex, além das somas/cópias: há alocações e custo linear, sem lock de
+outro subsistema. Não há motivo medido para pedir fila nova; a interferência continua devida com o diagnóstico ligado.
+O recorder da GPU precede o renderer na declaração e vive mais que os caches e seus workers. As chamadas depois de
+`End` alcançam o mesmo hub fechado; o problema de visibilidade dessas chamadas está em B4.
+
+Os acumuladores aberto/total/pior são separados; o fechamento zera só o aberto, a leitura zera total/pior/contagens,
+e `End` move a sessão sob o mutex. As quatro saídas de recusa instrumentadas e a classificação por programas estão
+presentes. A contagem por classe no fim não é a mesma coisa que o tempo da tentativa na thread de trás (D8).
+
+- **[B] Walk-B4 — chamadas D2 fora da sessão são contadas, mas os números somem do aviso.**
+  Evidência: `Hub::NoteWork/NoteRefusal` incrementam `work_before_start`/`work_late`, e `HubCounters::Any` os considera;
+  `Recorder::~Recorder` (`frame_stats_session.cpp:156–170`) imprime somente os campos antigos. Com apenas chamadas
+  D2 rejeitadas, há aviso com **todos os contadores impressos em zero**, contrariando o relato 14 e Walk-D5/C3.
+  Sonda nova: header real e corpos do destrutor, relógio e métodos de trabalho extraídos sem alteração; a macro de
+  log foi substituída só para capturar formato/argumentos. Um `NoteWork` e um `NoteRefusal` antes de `Begin` acionam o
+  aviso, mas os sete argumentos são zero (número da sessão e seis contadores). Um cenário / 9 asserções, `g++ -O2`.
+  **Fecha quando:** aviso expõe os dois contadores D2 com seus valores reais. Cobrir só trabalho antes de `Begin` e
+  só trabalho depois de `End`, inclusive recusa, na saída efetiva; mutação que omita/zere esses campos deve falhar.
+  O W7 atual prova a contagem no hub, não a fiação da saída.
+
+- **[B] Walk-B5 — o período publicado não delimita corretamente tudo o que soma.**
+  Evidência: `Session::Add/ReadWork/FlushWork` (`frame_stats.h:341–413`) e `FormatWorkLine`
+  (`frame_stats_session.cpp:113–130`). O trabalho anterior ao primeiro present fica no total da primeira janela, mas
+  `start_us` passa a ser o primeiro present, sem marca no pacote/log de que esse total contém trabalho anterior ao
+  início. Se a sessão termina **sem present**, o início permanece zero: subtrair do relógio absoluto imprime o tempo
+  desde a época de `steady_clock`, não a duração observada da sessão. Além disso, a linha imprime só a diferença
+  entre os carimbos, omitindo início/fim pedidos no item 4 de 12; a frase “de um present a outro” também sai na cauda
+  parcial. A linha antiga da janela não publica os carimbos e não corrige essas duas exceções.
+  Sonda nova do hub real com relógio falso: sem present, `start=0`, `end=9e12` dá **9 milhões de segundos**; com um
+  evento de 5 ms antes do primeiro present, a primeira janela completa de 5 s incorpora esses 5 ms anteriores ao
+  início que publica. Dois cenários / 10 asserções, `g++ -O2`. O W12 já reconhece esse trabalho no total, mas não
+  verifica a coerência do recorte anunciado ao consumidor.
+  **Fecha quando:** dados e texto distinguem o trabalho anterior ao primeiro present, períodos completos e cauda
+  parcial; sem present, a duração sai válida ou explicitamente indisponível, nunca como uptime. Publicar início/fim
+  numa base temporal declarada e utilizável com as janelas/CSV, mantendo a conservação sem esconder trabalho.
+  Testar essas bordas e a saída do relatório; mutação que restaure a faixa enganosa ou omita os limites deve falhar.
+  Isso não exige mudar o ponto de fechamento nem ratear trabalho.
+
+- **[D] Walk-D8 — declarar o alcance dos tempos com tradução assíncrona.** `CurrentGraphicsPipelineSlowPath` mede
+  tempo decorrido de `BuildNewGraphicsPipeline`, incluindo preparo/espera nessa thread. Uma tradução que fica no
+  worker conta como enfileirada; a recusa no worker entra no resumo por classe, mas a duração completa dela não
+  entra nos milissegundos de `PipelineRefused`. Uploads de `QueueAsyncDecode/QueueAsyncUnswizzle` também saem antes
+  do cronômetro D2. Não interpretar a soma como tempo de CPU de todas as threads ou de todos os envios. Alternativa:
+  explicitar esses limites no texto do diagnóstico e na regra de uso; se P-3 precisar do tempo dos workers, abrir
+  esse alcance em desenho próprio. Medir custo dos locks/carimbos/buscas no FE/Ocarina continua devido.
+
+**Validação conferida, sem repetir:** relato 14 e `validation-log.md`: 63 casos / 5.245 asserções, `-O2`, TSan e
+ASan+UBSan; 21 de 21 mutações, incluindo as quatro do desenho. Lista de 21 no runner e casos W1–W12 conferidos;
+`msvc-check` 9/9, 0 achados finais e objetos pelo relato. O registro da rodada `2258780` confirma build MSVC e linhas
+D2, não resolve B4/B5. **Rodou:** leitura de diff, fiação, consumidores e testes; as duas sondas acima (3 cenários /
+19 asserções); leitura dirigida das linhas D2 já guardadas em `2026-11-11-p1-clock-2258780`; `git diff --check` dos
+novos documentos. **Não rodou:** harnesses, mutações e sanitizers já relatados; sem novo build do emulador, MSVC,
+link, jogo ou A/B. **Fora do diff:** nada.
+
+## 19. Parecer do delta de Walk-B3 sobre `7472dae` (revisor, 2026-11-12)
+
+**Veredito: aprovado. Walk-B3 fechado; [B] abertos no delta: nenhum.** Peças: `bf880af`, `2531bc7`, `a7fb228`,
+contra o pedido 16 e o relato 17. P-1/D3 não são reabertos; D2 tem parecer separado em 18.
+
+**Verificado por leitura:** `RecreatedSizes::Note` mantém mínimo/máximo antes do filtro e do limite da lista, sobre
+cada criação. Novo tamanho com a lista cheia liga `saturated`; repetido já guardado não liga. `Top` copia o sinalizador
+e os extremos; o intervalo novo limpa o mapa/topo e a troca do endereço mais recriado usa o estado do endereço novo.
+`DescribeSizes` diz “at least” para distintos e não quadrados após saturar, conserva extremos globais e explica o teto.
+A cadeia `NoteJoinForStats` → `shared.join_top_saturated` → `Report` → `DescribeSizes` está ligada. A função de texto
+no header é decisão local compatível: permite conferir a apresentação sem copiar a fórmula no teste. Mantém-se a
+publicação estatística campo a campo já declarada; este delta não promete snapshot transacional.
+
+Casos do extremo depois do limite (máximo 2000), duplicata na lista cheia, reset, troca do topo e texto nos dois
+estados estão presentes. As seis mutações novas discriminam a perda do aviso, do sinalizador e dos extremos após o
+limite, incluindo o reinício. Walk-D6 incorporada: texto segue `PolicyNanoseconds`, sem alterar seleção do relógio.
+Walk-D7 incorporada: relato/comentário já não chamam UB de equivalente; `_GLIBCXX_ASSERTIONS` foi acrescentado ao
+build com sanitizers. O aborto manual relatado é falha do harness, **não** mais uma mutação derrubada por asserção.
+
+**[D] novos:** nenhum. **Fora do delta:** nada.
+**Rodou:** só leitura do delta, fiação, casos, runners, relato 17 e registro; lista de 34 mutações D1 conferida;
+`git diff --check` dos novos documentos. **Conferido sem repetir:** clear-cover 65 casos (12 D1), `-O2`/ASan+UBSan e
+sementes 11/12; 34/34 mutações D1; D3 3 casos / 32 asserções e a sonda manual de bounds; `msvc-check` 6/6, 0 achados.
+**Não rodou:** testes/mutações já relatados, novo build, link, MSVC, jogo ou A/B. Falta a linha nova de saturação e o
+custo com estatísticas no Windows, na rodada já prevista em `handoff-planner.md` 3.
