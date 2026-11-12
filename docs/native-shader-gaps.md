@@ -4270,3 +4270,30 @@ conferiu. Sem isso o T3 não existe.
 **Classe:** contrato (muda o que o rastreador de handles aceita, num caminho que o FE usa). **Pare se:** o caso mínimo
 de T1 não conseguir reproduzir a falha da prova sem `BRX`; a conferência do layout das tabelas mostrar que os 11 não
 são recusados com as tabelas certas.
+
+### S15.18 B2b: conferência do rascunho S15.16 e posição do planejador nas perguntas em aberto (planejador, 2026-11-12; sobre `1c1183b`)
+
+O rascunho é do codador (S15.16, com protótipo em `tempo-s15b2b` `e135888`). O planejador leu o rascunho e conferiu por
+leitura `control_flow.cpp` (`CFG::AnalyzeInst`: `SSY`/`PBK` empilham, `SYNC`/`BRK` desviam pelo topo da pilha do bloco);
+**não rodou** o protótipo nem os comparadores. Vai ao revisor como está, com estas posições; o fechamento sai depois do
+parecer.
+
+- **Pergunta 1, política ou padrão:** política L4 `barrier_noop_fallback=on|off`, **padrão `on`**. É mitigação
+  declarada (4.1): o segundo modo depende de o SPIR-V reconvergir as lanes no merge estruturado em formas que o primeiro
+  modo não provou (pergunta 3 do rascunho: 3 agregações de atômico por warp que atravessam um escopo). `off` é o
+  comportamento de hoje (recusa) e fica selecionável para o A/B de imagem. O padrão é o que roda (4.1, "na dúvida, o
+  rápido"); a rodada do Ocarina decide se fica. O doc da chave diz que o cache de shaders em disco tem de sair do lugar
+  ao trocar o modo (pipeline aceito num modo fica no cache).
+- **Pergunta 2, quais recusas abrem o segundo modo:** as duas de S15.15. **"native unclosed reconvergence scope" fica
+  de fora por ora, mas tem amostra:** o Bananza teve 22 dessas recusas na partida de `d89f3c5` (S13.46). Não há dump
+  do Bananza no repositório; entra quando houver (pedido ao usuário), com os programas dele no comparador, porque o
+  Bananza é o jogo que mais usa o primeiro modo.
+- **Pergunta 3, `WARPSYNC` solto:** `MEMBAR` sempre, como no protótipo (ordem de memória a mais é o lado seguro).
+- **Pergunta 4, `I2F.U16` da metade alta e `LDC` de largura 2:** vão juntos, **cada um em commit próprio antes do
+  segundo modo**, com teste de valor; sem eles os 9 computes não passam. São correções exatas, fora da política.
+- **`cfg_cmp` e `hash.cpp`:** entram em `tools/native-lowering-diff/` como ferramentas de investigação (linha em
+  `tools/README.md` e em `AGENTS.md` 6), porque são o que sustenta "programa aceito não muda".
+- **Achado fora do escopo (alvos de `BRX` da captura em gráficos com cabeçalho, `program_capture.h`):** aberto em
+  `handoff-planner.md` 6, prioridade baixa (o caminho padrão não usa esses alvos para traduzir); **afeta os `.txt` do
+  dump**, que a sonda do B3 passa a ler (S15.17): o codador confere isso junto da ferramenta do B3.
+- **Ordem:** B3 (S15.17) continua à frente; o B2b fecha e vai ao codador logo depois.
