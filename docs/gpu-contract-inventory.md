@@ -6476,6 +6476,8 @@ política `native_gpu_time=nanoseconds`: `220259` com `GPU Clocks` em `Boost` (2
   `ocarina-walk-design.md` 9.1 isso derrubaria o padrão novo. **Não decido ainda:** os braços antigos são de outro
   build (`e96dfaa`, sem a correção de 7.11-B4, que mudou o staging de todo envio, e sem D1 a D3 e D2 ligados). Falta o
   Ocarina com `legacy-ticks` **neste** build, em `Boost` e em `Normal`. Sem ele não dá para separar o relógio do resto.
+  **Decidido pelo usuário em 2026-11-12:** o padrão fica em `nanoseconds` ("pode deixar o padrão correto (novo)"); o
+  braço que falta deixa de decidir e vira medida de saldo antes do `main`.
 - **FE (uma partida por braço, lugares possivelmente diferentes):** com `nanoseconds`, 23,9 FPS e **2.645 draws por
   quadro**; com `legacy-ticks`, 19,0 FPS e 3.834 draws por quadro. O jogo desenha menos com o relógio novo: ele reage
   ao tempo de GPU que passou a ler. Abre e, segundo o usuário, está normal. **A conferir:** se a imagem perdeu
