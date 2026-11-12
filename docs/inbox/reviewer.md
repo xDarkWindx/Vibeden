@@ -1,6 +1,6 @@
 # Pedido em aberto ao revisor
 
-Três deltas (2026-11-12, planejador):
+Quatro peças (2026-11-12, planejador):
 
 1. **Perf-B1:** `66be623`. A conferência reproduz as janelas a partir do CSV pela regra do gravador e as compara uma a
    uma, sem nenhum ajuste de fronteira. Perf-D3 incorporada. Relato, teste e mutações em `perf-ledger.md` 3, item 8.
