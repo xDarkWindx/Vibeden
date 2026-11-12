@@ -255,7 +255,27 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
         }
         info.convert_depth_mode = gl_ndc;
         break;
+    case Shader::Stage::Mesh: {
+        // B4 (docs/native-shader-gaps.md S15.44 P1 and S15.48): what the fragment program of this pipeline reads
+        // decides which mesh outputs exist; without a fragment program, only what the rasterizer consumes.
+        constexpr size_t fragment_index{static_cast<size_t>(Maxwell::ShaderType::Pixel)};
+        if (key.unique_hashes[fragment_index] != 0) {
+            info.mesh_consumer_loads = programs[fragment_index].info.loads;
+        }
+        info.fixed_state_point_size = point_size;
+        info.convert_depth_mode = gl_ndc;
+        break;
+    }
     case Shader::Stage::Fragment: {
+        if (previous_program && previous_program->stage == Shader::Stage::Mesh) {
+            // S15.44 5c: the generics the mesh program writes per primitive (it declares only the ones read here).
+            for (const u32 line : previous_program->mesh.primitive_lines) {
+                const auto attribute{static_cast<Shader::IR::Attribute>(line)};
+                if (Shader::IR::IsGeneric(attribute)) {
+                    info.per_primitive_generics.set(Shader::IR::GenericAttributeIndex(attribute));
+                }
+            }
+        }
         info.alpha_test_func = MaxwellToCompareFunction(
             key.state.UnpackComparisonOp(key.state.alpha_test_func.Value()));
         info.alpha_test_reference = std::bit_cast<float>(key.state.alpha_test_ref);
@@ -1020,9 +1040,35 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         const size_t stage_index{index - 1};
         infos[stage_index] = &program.info;
 
+        if ((program.stage == Shader::Stage::Task || program.stage == Shader::Stage::Mesh) &&
+            !device.IsExtMeshShaderSupported()) {
+            // S15.37 contract 3: no task or mesh pipeline without the extension; its draws are skipped as draws
+            // without a pipeline, with this reason.
+            NoteRefusal(key, VideoCommon::MeshDraw::Name(device.MeshLimits().amd_driver
+                                                             ? VideoCommon::MeshDraw::PipelineRefusal::AmdDriver
+                                                             : VideoCommon::MeshDraw::PipelineRefusal::NoExtension));
+            return nullptr;
+        }
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
         ConvertLegacyToGeneric(program, runtime_info);
         const std::vector<u32> code{EmitSPIRV(profile, runtime_info, program, binding)};
+        if (program.stage == Shader::Stage::Task || program.stage == Shader::Stage::Mesh) {
+            // S15-D15: checked against the device once the emission knows the module's memory.
+            const auto& stats{program.mesh.emit_stats};
+            const std::array mesh_program{VideoCommon::MeshDraw::Program{
+                .task = program.stage == Shader::Stage::Task,
+                .workgroup_size = program.workgroup_size[0],
+                .payload_bytes = stats.payload_bytes,
+                .workgroup_bytes = stats.workgroup_bytes,
+                .max_vertices = program.mesh.max_vertices,
+                .max_primitives = program.mesh.max_primitives,
+            }};
+            const auto refusal{VideoCommon::MeshDraw::CheckPipeline(device.MeshLimits(), mesh_program)};
+            if (refusal != VideoCommon::MeshDraw::PipelineRefusal::None) {
+                NoteRefusal(key, VideoCommon::MeshDraw::Name(refusal));
+                return nullptr;
+            }
+        }
         device.SaveShader(code);
         modules[stage_index] = BuildShader(device, code);
 

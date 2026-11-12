@@ -139,6 +139,8 @@ public:
     Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() override;
     /// Donkey Kong Bananza's indirect record reset, done on the CPU in place of its draw.
     bool TryNx2IndirectReset();
+    /// The draw being prepared is indirect (DrawIndirect): a mesh pipeline refuses it (B4, S15.37 contract 3).
+    bool drawing_indirect{};
 
     void AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                   std::span<const u8> memory) override;

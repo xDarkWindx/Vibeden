@@ -536,6 +536,8 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
         Optimization::VerificationPass(program);
     }
     Optimization::CollectShaderInfoPass(env, program);
+    program.info.is_task = program.stage == Stage::Task;
+    program.info.is_mesh = program.stage == Stage::Mesh;
     if (program.stage == Stage::Mesh) {
         // Its outputs come from the stage buffer lines, not attribute stores; the next stage reads what they name.
         for (const u32 line : program.mesh.vertex_lines) {

@@ -393,10 +393,10 @@ void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
 }
 
 template <class P>
-void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed) {
+void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
     do {
         channel_state->has_deleted_buffers = false;
-        DoUpdateGraphicsBuffers(is_indexed);
+        DoUpdateGraphicsBuffers(is_indexed, geometry);
     } while (channel_state->has_deleted_buffers);
 }
 
@@ -1472,14 +1472,16 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
 }
 
 template <class P>
-void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
+void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
     graphics_segments.clear();
     BufferOperations([&]() {
         if (is_indexed) {
             UpdateIndexBuffer();
         }
-        UpdateVertexBuffers();
-        UpdateTransformFeedbackBuffers();
+        if (geometry) {
+            UpdateVertexBuffers();
+            UpdateTransformFeedbackBuffers();
+        }
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             UpdateUniformBuffers(stage);
             UpdateStorageBuffers(stage);

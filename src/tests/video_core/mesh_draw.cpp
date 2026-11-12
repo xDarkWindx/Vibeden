@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// B4 step 7 (docs/native-shader-gaps.md S15.44, S15-D15): video_core/mesh_draw.h, the pipeline and draw refusals of
+// task and mesh programs. tools/mesh-state-harness builds this file alone.
+
+#include <array>
+#include <functional>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "video_core/mesh_draw.h"
+
+namespace {
+using namespace VideoCommon::MeshDraw;
+
+constexpr Limits Device() {
+    Limits limits;
+    limits.supported = true;
+    limits.max_task_workgroup_size = 128;
+    limits.max_mesh_workgroup_size = 128;
+    limits.max_task_payload_size = 16384;
+    limits.max_task_shared_memory_size = 32768;
+    limits.max_mesh_shared_memory_size = 28672;
+    limits.max_mesh_output_vertices = 256;
+    limits.max_mesh_output_primitives = 256;
+    limits.max_task_workgroup_count = 4194304;
+    limits.max_mesh_workgroup_count = 4194304;
+    return limits;
+}
+
+constexpr Program Task() {
+    return {.task = true, .workgroup_size = 32, .payload_bytes = 4096, .workgroup_bytes = 0};
+}
+
+constexpr Program Mesh() {
+    return {.workgroup_size = 32, .workgroup_bytes = 16384, .max_vertices = 64, .max_primitives = 126};
+}
+
+PipelineRefusal Check(const std::function<void(Limits&, Program&, Program&)>& change) {
+    Limits limits{Device()};
+    std::array programs{Task(), Mesh()};
+    change(limits, programs[0], programs[1]);
+    return CheckPipeline(limits, programs);
+}
+} // Anonymous namespace
+
+TEST_CASE("Task and mesh pipelines past a device limit are refused by reason", "[mesh-state][mesh-draw]") {
+    REQUIRE(CheckPipeline(Device(), {}) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits&, Program&, Program&) {}) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.supported = false; }) == PipelineRefusal::NoExtension);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.amd_driver = true; }) == PipelineRefusal::AmdDriver);
+    // At the limit is accepted, one past it is refused, each by its own reason.
+    REQUIRE(Check([](Limits&, Program& t, Program&) { t.workgroup_size = 128; }) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits&, Program& t, Program&) { t.workgroup_size = 129; }) ==
+            PipelineRefusal::TaskWorkgroupSize);
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.workgroup_size = 129; }) ==
+            PipelineRefusal::MeshWorkgroupSize);
+    REQUIRE(Check([](Limits&, Program& t, Program&) { t.payload_bytes = 16384; }) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits&, Program& t, Program&) { t.payload_bytes = 16388; }) == PipelineRefusal::TaskPayload);
+    REQUIRE(Check([](Limits&, Program& t, Program&) { t.workgroup_bytes = 32772; }) == PipelineRefusal::SharedMemory);
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.workgroup_bytes = 28672; }) == PipelineRefusal::None);
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.workgroup_bytes = 28676; }) == PipelineRefusal::SharedMemory);
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.max_vertices = 257; }) == PipelineRefusal::OutputVertices);
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.max_primitives = 257; }) ==
+            PipelineRefusal::OutputPrimitives);
+    // A task program's payload is not a mesh limit: a mesh program with a large payload is fine.
+    REQUIRE(Check([](Limits&, Program&, Program& m) { m.payload_bytes = 65536; }) == PipelineRefusal::None);
+}
+
+TEST_CASE("Mesh draws are refused by reason, never truncated", "[mesh-state][mesh-draw]") {
+    Limits limits{Device()};
+    limits.max_task_workgroup_count = 1000;
+    limits.max_mesh_workgroup_count = 2000;
+    REQUIRE(CheckDraw(limits, {.groups = 5}) == DrawRefusal::None);
+    REQUIRE(CheckDraw(limits, {.indirect = true, .groups = 5}) == DrawRefusal::Indirect);
+    REQUIRE(CheckDraw(limits, {.transform_feedback = true, .groups = 5}) == DrawRefusal::TransformFeedback);
+    REQUIRE(CheckDraw(limits, {.has_task = true, .groups = 1000}) == DrawRefusal::None);
+    REQUIRE(CheckDraw(limits, {.has_task = true, .groups = 1001}) == DrawRefusal::TooManyGroups);
+    REQUIRE(CheckDraw(limits, {.groups = 1001}) == DrawRefusal::None); // without a task, the mesh limit
+    REQUIRE(CheckDraw(limits, {.groups = 2001}) == DrawRefusal::TooManyGroups);
+    REQUIRE(CheckDraw(limits, {.groups = 0}) == DrawRefusal::None);
+}

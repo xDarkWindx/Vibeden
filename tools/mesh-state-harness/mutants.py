@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Mutations of src/video_core/mesh_state.h (S15.37 S15-B4 tests): each one is compiled from a copy of the header with
+# Mutations of src/video_core/mesh_state.h and mesh_draw.h (S15.37 S15-B4, S15-D15): each one is compiled from a copy of the headers with
 # the real cases; it counts as killed only when a case fails by an assertion. The control must pass.
 import os
 import pathlib
@@ -12,22 +12,29 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[2]
-header = root / 'src/video_core/mesh_state.h'
-cases = root / 'src/tests/video_core/mesh_state.cpp'
+HEADERS = {'mesh_state.h': root / 'src/video_core/mesh_state.h', 'mesh_draw.h': root / 'src/video_core/mesh_draw.h'}
+CASES = [str(root / 'src/tests/video_core/mesh_state.cpp'), str(root / 'src/tests/video_core/mesh_draw.cpp')]
 MUTANTS = {
-    'header out of the hash': ('std::array<std::uint32_t, 5 + HeaderWords> words{', 'std::array<std::uint32_t, 5> words{'),
-    'has_header out of the hash': ('has_header ? 1U : 0U}', '0U}'),
-    'refresh compares only the presence': ('|| (has_header && last.header != header)', ''),
-    'stage out of the program hash': ('task ? 0x9e3779b97f4a7c15ULL', 'true ? 0x9e3779b97f4a7c15ULL'),
+    'header out of the hash': ('mesh_state.h', 'std::array<std::uint32_t, 5 + HeaderWords> words{', 'std::array<std::uint32_t, 5> words{'),
+    'has_header out of the hash': ('mesh_state.h', 'has_header ? 1U : 0U}', '0U}'),
+    'refresh compares only the presence': ('mesh_state.h', '|| (has_header && last.header != header)', ''),
+    'stage out of the program hash': ('mesh_state.h', 'task ? 0x9e3779b97f4a7c15ULL', 'true ? 0x9e3779b97f4a7c15ULL'),
+    'groups truncated instead of refused': ('mesh_draw.h', 'if (draw.groups > limit) {', 'if (false) {'),
+    'task count limit for every draw': ('mesh_draw.h', 'draw.has_task ? limits.max_task_workgroup_count',
+                                        'true ? limits.max_task_workgroup_count'),
+    'shared memory unchecked': ('mesh_draw.h', 'if (program.workgroup_bytes > limits.max_mesh_shared_memory_size) {',
+                                'if (false) {'),
+    'AMD driver accepted': ('mesh_draw.h', 'if (limits.amd_driver) {', 'if (false) {'),
 }
 
 
-def build_and_run(text, work):
+def build_and_run(texts, work):
     inc = work / 'src/video_core'
     inc.mkdir(parents=True, exist_ok=True)
-    (inc / 'mesh_state.h').write_text(text)
+    for name, text in texts.items():
+        (inc / name).write_text(text)
     binary = work / 'cases'
-    compile = subprocess.run(['g++', '-std=c++20', '-O1', '-I', str(work / 'src'), str(cases), '-lCatch2Main',
+    compile = subprocess.run(['g++', '-std=c++20', '-O1', '-I', str(work / 'src'), *CASES, '-lCatch2Main',
                               '-lCatch2', '-o', str(binary)], capture_output=True, text=True)
     if compile.returncode != 0:
         return None, compile.stderr
@@ -36,17 +43,18 @@ def build_and_run(text, work):
 
 
 def main():
-    text = header.read_text()
+    texts = {name: path.read_text() for name, path in HEADERS.items()}
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
-        code, output = build_and_run(text, work)
+        code, output = build_and_run(texts, work)
         if code != 0:
             print(output[-2000:])
             print('control: FAILED')
             return 1
         print('control: passes')
         survivors = 0
-        for name, (old, new) in MUTANTS.items():
+        for name, (file, old, new) in MUTANTS.items():
+            text = texts[file]
             if text.count(old) != 1:
                 print(f'{name}: pattern not found once')
                 return 1
@@ -55,7 +63,7 @@ def main():
             mutated = text.replace(old, new)
             if name == 'header out of the hash':
                 mutated = mutated.replace('std::memcpy(words.data() + 5, header.data(), sizeof(header));', '')
-            code, output = build_and_run(mutated, work)
+            code, output = build_and_run({**texts, file: mutated}, work)
             killed = code not in (None, 0) and 'with expansion' in output
             print(f'{name}: {"killed by assertion" if killed else "SURVIVED"}')
             survivors += 0 if killed else 1

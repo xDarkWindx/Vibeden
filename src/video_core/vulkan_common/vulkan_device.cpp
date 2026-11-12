@@ -1219,6 +1219,10 @@ bool Device::GetSuitability(bool requires_swapchain) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
         SetNext(next, properties.transform_feedback);
     }
+    if (extensions.mesh_shader) {
+        properties.mesh_shader.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
+        SetNext(next, properties.mesh_shader);
+    }
     if (extensions.maintenance5) {
         properties.maintenance5.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_PROPERTIES_KHR;
@@ -1466,6 +1470,45 @@ void Device::RemoveUnsuitableExtensions() {
         properties.transform_feedback.maxTransformFeedbackBuffers > 0;
     RemoveExtensionFeatureIfUnsuitable(extensions.transform_feedback, features.transform_feedback,
                                        VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
+
+    // VK_EXT_mesh_shader (B4, docs/native-shader-gaps.md S15.44 step 7): task and mesh shaders and nothing else of it.
+    // AMD drivers stay off: the reference (Frizti/Fritchii fritchii-v5.8.4) reports hangs with native mesh draws there,
+    // and their task/mesh pipelines are refused with that reason (S15-D15).
+    features.mesh_shader.multiviewMeshShader = VK_FALSE;
+    features.mesh_shader.primitiveFragmentShadingRateMeshShader = VK_FALSE;
+    features.mesh_shader.meshShaderQueries = VK_FALSE;
+    const VkDriverId mesh_driver{properties.driver.driverID};
+    const bool amd_mesh_driver{mesh_driver == VK_DRIVER_ID_MESA_RADV || mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
+                               mesh_driver == VK_DRIVER_ID_AMD_OPEN_SOURCE};
+    extensions.mesh_shader =
+        features.mesh_shader.taskShader && features.mesh_shader.meshShader && !amd_mesh_driver;
+    RemoveExtensionFeatureIfUnsuitable(extensions.mesh_shader, features.mesh_shader,
+                                       VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    {
+        const auto& mesh{properties.mesh_shader};
+        mesh_limits = {
+            .supported = extensions.mesh_shader,
+            .amd_driver = amd_mesh_driver,
+            .max_task_workgroup_size = mesh.maxTaskWorkGroupSize[0],
+            .max_mesh_workgroup_size = mesh.maxMeshWorkGroupSize[0],
+            .max_task_payload_size = mesh.maxTaskPayloadSize,
+            .max_task_shared_memory_size = mesh.maxTaskSharedMemorySize,
+            .max_mesh_shared_memory_size = mesh.maxMeshSharedMemorySize,
+            .max_mesh_output_vertices = mesh.maxMeshOutputVertices,
+            .max_mesh_output_primitives = mesh.maxMeshOutputPrimitives,
+            .max_task_workgroup_count = mesh.maxTaskWorkGroupCount[0],
+            .max_mesh_workgroup_count = mesh.maxMeshWorkGroupCount[0],
+        };
+        LOG_INFO(Render_Vulkan,
+                 "Task and mesh shaders: {}; workgroup task {} mesh {}, payload {}, shared task {} mesh {}, "
+                 "outputs {} vertices {} primitives, groups task {} mesh {}",
+                 extensions.mesh_shader ? "on" : (amd_mesh_driver ? "off (AMD driver)" : "off (not supported)"),
+                 mesh_limits.max_task_workgroup_size, mesh_limits.max_mesh_workgroup_size,
+                 mesh_limits.max_task_payload_size, mesh_limits.max_task_shared_memory_size,
+                 mesh_limits.max_mesh_shared_memory_size, mesh_limits.max_mesh_output_vertices,
+                 mesh_limits.max_mesh_output_primitives, mesh_limits.max_task_workgroup_count,
+                 mesh_limits.max_mesh_workgroup_count);
+    }
 
     // VK_EXT_vertex_input_dynamic_state
     extensions.vertex_input_dynamic_state =

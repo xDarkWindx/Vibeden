@@ -292,7 +292,8 @@ public:
 
     void DisableGraphicsUniformBuffer(size_t stage, u32 index);
 
-    void UpdateGraphicsBuffers(bool is_indexed);
+    /// geometry: false for a mesh draw (B4), which has no index, vertex or transform feedback buffers.
+    void UpdateGraphicsBuffers(bool is_indexed, bool geometry = true);
 
     void UpdateComputeBuffers();
 
@@ -451,7 +452,7 @@ private:
 
     void BindHostComputeTextureBuffers();
 
-    void DoUpdateGraphicsBuffers(bool is_indexed);
+    void DoUpdateGraphicsBuffers(bool is_indexed, bool geometry);
 
     void DoUpdateComputeBuffers();
 

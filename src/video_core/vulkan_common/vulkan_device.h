@@ -17,6 +17,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "video_core/mesh_draw.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 VK_DEFINE_HANDLE(VmaAllocator)
@@ -64,6 +65,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
     FEATURE(EXT, ExtendedDynamicState3, EXTENDED_DYNAMIC_STATE_3, extended_dynamic_state3)         \
     FEATURE(EXT, 4444Formats, 4444_FORMATS, format_a4b4g4r4)                                       \
     FEATURE(EXT, IndexTypeUint8, INDEX_TYPE_UINT8, index_type_uint8)                               \
+    FEATURE(EXT, MeshShader, MESH_SHADER, mesh_shader)                                             \
     FEATURE(EXT, LineRasterization, LINE_RASTERIZATION, line_rasterization)                        \
     FEATURE(EXT, PrimitiveTopologyListRestart, PRIMITIVE_TOPOLOGY_LIST_RESTART,                    \
             primitive_topology_list_restart)                                                       \
@@ -713,6 +715,16 @@ FN_MAX_LIMIT_LIST
         return extensions.transform_feedback;
     }
 
+    /// Returns true if task and mesh pipelines can be built (VK_EXT_mesh_shader with taskShader and meshShader).
+    bool IsExtMeshShaderSupported() const {
+        return extensions.mesh_shader;
+    }
+
+    /// The task and mesh limits (B4, S15-D15), read once when the device is created.
+    const VideoCommon::MeshDraw::Limits& MeshLimits() const {
+        return mesh_limits;
+    }
+
     /// Returns true if transform feedback draw commands are supported.
     bool IsTransformFeedbackDrawSupported() const {
         return extensions.transform_feedback && properties.transform_feedback.transformFeedbackDraw;
@@ -1209,6 +1221,7 @@ private:
         VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_buffer{};
         VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control{};
         VkPhysicalDeviceTransformFeedbackPropertiesEXT transform_feedback{};
+        VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};
         VkPhysicalDeviceMaintenance5PropertiesKHR maintenance5{};
         VkPhysicalDeviceDepthStencilResolveProperties depth_stencil_resolve{};
         VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color{};
@@ -1219,6 +1232,7 @@ private:
     Extensions extensions{};
     Features features{};
     Properties properties{};
+    VideoCommon::MeshDraw::Limits mesh_limits{};
 
     VkPhysicalDeviceFeatures2 features2{};
     VkPhysicalDeviceProperties2 properties2{};

@@ -306,6 +306,8 @@ struct Info {
     static constexpr size_t MAX_CBUFS{32};
     static constexpr size_t MAX_SSBOS{32};
 
+    bool is_task{}; ///< Switch 2 task program (Stage::Task, B4)
+    bool is_mesh{}; ///< Switch 2 mesh program (Stage::Mesh, B4)
     bool uses_workgroup_id{};
     bool uses_local_invocation_id{};
     bool uses_invocation_id{};

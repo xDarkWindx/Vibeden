@@ -98,6 +98,10 @@ public:
         const std::array<const Shader::Info*, NUM_STAGES>& infos);
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
+    /// A task/mesh pipeline (B4, docs/native-shader-gaps.md S15.44 step 7): no vertex input, no index buffer.
+    bool IsMeshPipeline() const noexcept { return is_mesh_pipeline; }
+    /// With a task program the draw launches task workgroups, else mesh workgroups.
+    bool HasTaskProgram() const noexcept { return has_task_program; }
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
@@ -222,6 +226,10 @@ private:
     size_t num_image_elements{};
     u32 num_textures{};
     bool fragment_has_color0_output{};
+    bool is_mesh_pipeline{};
+    bool has_task_program{};
+    /// Stages of the push constant range: every graphics stage, plus task and mesh in a mesh pipeline.
+    VkShaderStageFlags push_constant_stages{VK_SHADER_STAGE_ALL_GRAPHICS};
     u32 fragment_store_mask{0xff};
 
     vk::DescriptorSetLayout descriptor_set_layout;

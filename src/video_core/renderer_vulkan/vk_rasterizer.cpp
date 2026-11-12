@@ -570,7 +570,30 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         }
         return;
     }
-    if (!is_indexed && TryNx2IndirectReset()) {
+    // B4 (docs/native-shader-gaps.md S15.48): a mesh pipeline draws task or mesh workgroups, as many as the draw's
+    // vertex (or index) count, as the reference reads them. Refused draws are never drawn as vertices nor truncated.
+    const bool mesh{pipeline->IsMeshPipeline()};
+    u32 mesh_groups{};
+    if (mesh) {
+        mesh_groups = MakeDrawParams(maxwell3d->draw_manager.draw_state, 1, is_indexed).num_vertices;
+        const VideoCommon::MeshDraw::Draw mesh_draw{
+            .indirect = drawing_indirect,
+            .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
+            .has_task = pipeline->HasTaskProgram(),
+            .groups = mesh_groups,
+        };
+        const auto refusal{VideoCommon::MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)};
+        if (refusal != VideoCommon::MeshDraw::DrawRefusal::None) {
+            static std::atomic<u32> logged{};
+            if (logged++ < 8) {
+                LOG_WARNING(Render_Vulkan, "Mesh draw refused: {} ({} groups)", VideoCommon::MeshDraw::Name(refusal),
+                            mesh_groups);
+            }
+            note_outcome(WorkEvent::DrawConfigure);
+            return;
+        }
+    }
+    if (!mesh && !is_indexed && TryNx2IndirectReset()) {
         note_outcome(WorkEvent::DrawReplaced);
         submitted = true;
         return;
@@ -606,7 +629,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     HandleTransformFeedback();
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
     BackStats::Mark(BackStats::Queries);
-    draw_func();
+    if (mesh) {
+        scheduler.Record([mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(mesh_groups, 1, 1); });
+    } else {
+        draw_func();
+    }
     note_outcome(WorkEvent::DrawRecorded);
     BackStats::Mark(BackStats::DrawFunc);
     submitted = true;
@@ -650,6 +677,10 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
 void RasterizerVulkan::DrawIndirect() {
     const auto& params = maxwell3d->draw_manager.indirect_state;
     buffer_cache.SetDrawIndirect(&params);
+    drawing_indirect = true;
+    SCOPE_EXIT {
+        drawing_indirect = false;
+    };
     PrepareDraw(params.is_indexed, [this, &params] {
         const auto indirect_buffer = buffer_cache.GetDrawIndirectBuffer();
         const auto& buffer = indirect_buffer.first;
