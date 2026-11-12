@@ -32,6 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `em implementação`: commit 1 (sonda) entregue e parado (S15.23: em 8 dos 11 o braço é o resultado de uma amostra de profundidade); lista fechada estendida e codador liberado para os commits 2 e 3 (S15.25); B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aberto` | S15, S15.1, S15.7 a S15.25, S15.28, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `entregue`; `185ba38` e `5d77834..11b961f`, relato S15.26; espera a revisão do diff (inclui a lista estendida de S15.25); B2b `entregue`; `6f12e66..d8612a6`, relato S15.24, espera a revisão do diff (sem caso de S15-D9: executor de um bloco); B4 `aberto` | S15, S15.1, S15.7 a S15.25, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -4769,3 +4770,86 @@ msvc-check 5/5, zero achados. O mutante I2F de seletor cru cai por exceção do 
 Sem suspeita que justificasse repetir suítes; sem build/link SPIR-V, MSVC, GPU, jogo ou A/B novo.
 `shader_environment.cpp` só analisado pelo msvc-check do codador, sem compilação real na nuvem. O aprovado é o diff
 como mitigação no dev; imagem, custo e o protocolo de cache continuam devidos no Windows antes do main.
+### S15.26 Relato: B3, commits 2 e 3, política `texture_handle_float_arm` e a heurística com a lista estendida (codador, 2026-11-12; `5d77834..11b961f`)
+
+O commit 1 é `185ba38` (S15.23).
+
+**Commit 2, `c0ddffb`: política L4 `texture_handle_float_arm`.**
+- Modos `accept` (padrão, `experimental`, com a nota da mitigação) e `refuse` (`compat`, a recusa de antes). Sem apelido.
+- `env-switches.md` diz o efeito, o contador e que o cache de shaders em disco tem de sair do lugar ao trocar o modo.
+- Testes: caso `policy texture_handle_float_arm: …`; as cadeias das linhas efetivas passam a terminar na sétima política.
+
+**Commit 3, `11b961f`: a heurística.**
+- **Rastreador** (`buffer_texture.h`):
+  - `FindForUse` guarda, para cada aresta inválida, o valor do braço já sem os `BitCast` (`invalid_arms`).
+  - A prova roda primeiro, como antes. Uma aresta que ela não exclui só passa se o rastreador foi criado com
+    `accept_unproven_arms` **e** se `AcceptedUnprovenArm` reconhece o produtor.
+  - A lista fechada é `FPAdd32`, `FPMul32`, `FPFma32` e `BindlessImageSampleDrefImplicitLod`. O opcode é o que o
+    rastreador vê nesse ponto; o `TexturePass` só troca as amostras depois.
+  - O uso resolve para `H`, e `FormCounts::float_arms_accepted` conta uma vez por uso.
+- **Política:** chega por `HostTranslateInfo::accept_float_handle_arm`.
+  - Padrão falso: os testes, as ferramentas e o OpenGL continuam com a recusa.
+  - `vk_pipeline_cache.cpp` lê a L4 (`Core::Policy::Session().texture_handle_float_arm_accept`).
+  - `TexturePass` cria o rastreador com a política.
+- **Rastro:** `float arms accepted without an exclusion proof N (policy texture_handle_float_arm)` na linha
+  `[BufferTexture]` e no texto da recusa `Unresolved buffer-backed texture expression`.
+- `NATIVE_TRANSLATOR_SALT` sobe para `0x4f554e4345a00007`.
+- A sonda ganhou `FLOAT_ARM=accept`.
+
+**Testes** (`native_shader.cpp`). Um construtor, `UnprovenArmProgram`: o CFG do caso "Texture Phi specialization", com
+o segundo desvio dependendo de `R3`, de modo que a prova não exclui a aresta `clobber → merge`.
+- **T1, T1c e T1d** `Texture handle Phi with an unproven arithmetic or depth-sample arm resolves only under the policy`:
+  - braços `FPAdd`, `FPAdd(1.0, 0.0)` (bits `0x3f800000`, handle válido; o comentário diz que o console amostraria esse
+    handle), `FPMul`, `FPFma` e a amostra `Dref`;
+  - sem a política, todos recusados, com contador 0 (é o que mostra que a prova falha);
+  - com ela, todos resolvem para a tabela de `H` (`cb0+0x510`), com contador 1.
+- **T2** `… keeps refusing every other unproven arm under the policy`, todos recusados com a política:
+  - `LoadStorage32`, palavra de cbuf, constante, inteiro atrás de dois casts, `UndefU32`, a tabela `cb0+0x520`;
+  - a amostra **sem** comparação, pelo componente extraído: o produtor fica `CompositeExtractF32x4`;
+  - `FPNeg32` e `FPMax32`.
+- **Fiação:** `Texture pass takes the unproven-arm choice from the host` (`TexturePass` com
+  `accept_float_handle_arm` falso recusa; verdadeiro resolve).
+
+**T3 (medido, a sonda sobre o dump de 2026-11-10, com `CBUF_WORDS=0:1320=98368 DEVICE_LIMIT=1048576`):**
+- `refuse`: 1.104 aceitos e 11 recusados por `Phi`.
+- `accept`: 1.115 aceitos e nenhum `Phi`.
+- Os 7 recusados no lowering são iguais nos dois (a sonda baixa sem o segundo modo de B2b).
+- Sem a palavra de tamanho, os 11 passam a parar na contagem da tabela, como os outros 102.
+
+**Verificação:**
+- `[native-shader]` caso a caso, cada árvore com os próprios objetos do `ir_suite`, base `5d77834` contra `11b961f`:
+  os 413 casos da base dão o mesmo código de saída (408 passam; os 5 que quebram na base quebram igual); os 3 novos passam
+  (49 asserções). `[buffer-texture-forms]`: 36 casos / 51.013 asserções (base: 33 / 50.964).
+- Mutações do commit 3, 7 de 7 (controle 0 de 4):
+  - aceitar qualquer braço não excluído;
+  - aceitar qualquer produtor `F32`;
+  - decidir pelo tipo antes de tirar os casts (o braço guardado com os casts, aceito pelo tipo sob um cast);
+  - não contar;
+  - ignorar a política no `TexturePass`;
+  - tirar a amostra `Dref` da lista;
+  - aceitar qualquer amostra (a de cor, pelo componente).
+- `policy-harness`: `run.sh`, 48 casos / 468 asserções nos builds e os processos isolados; `mutants.sh`, 59 de 59 (5
+  novas), base 0 de 50.
+- `msvc-check` (base `5d77834`): 8 de 8 verificados, 0 achados.
+
+**Não rodou:** SPIR-V e jogo.
+
+**Windows:**
+- **Ocarina, cabana, cache de shaders fora do lugar:**
+  - **sombras**;
+  - nenhuma recusa da classe `Unresolved buffer-backed texture expression Phi`;
+  - o contador maior que zero na linha `[BufferTexture]`.
+- **Ocarina com `EDEN_POLICY=texture_handle_float_arm=refuse`** (cache fora do lugar), para o A/B de imagem.
+- **FE e Bananza abrindo,** com o contador em zero.
+
+```text
+Item: S15 B3. Commits: `5d77834..11b961f` (2 commits; o commit 1 é `185ba38`). Relato: `native-shader-gaps.md` S15.26.
+Harnesses: [native-shader] caso a caso 413 iguais à base + 3 novos; [buffer-texture-forms] 36 casos / 51.013 asserções; policy-harness 48 casos / 468 asserções; sonda T3 1.104 → 1.115.
+Mutações: heurística 7/7 (controle 0), política 5/5 novas (59/59).
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_pipeline_cache.cpp (no msvc-check).
+Só o Windows confirma: sombras do Ocarina com accept e refuse; contador em zero no FE e no Bananza.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (tradução; um vetor de braços por FindForUse que chega à prova).
+Lacunas locais decididas: política por HostTranslateInfo (falso por padrão fora do Vulkan); amostra sem comparação testada pelo componente extraído; contador uma vez por uso.
+Parei por: fim da entrega.
+```
