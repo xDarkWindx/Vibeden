@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "common/logging.h"
 #include "shader_recompiler/frontend/ampere/visitor.h"
 #include "shader_recompiler/frontend/ir/modifiers.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/half_floating_point_helper.h"
@@ -127,20 +128,29 @@ void Visitor::MUFU() {
     }
 }
 
-// FSWZADD: quad-lane swizzled add. Only the two sub-operations the captured shaders use are
-// accepted; the Maxwell swizzle byte is the complement of the sub-operation byte.
+// FSWZADD: quad-lane swizzled add. The native byte has the codes of the Maxwell one (0 add, 1 and 2 the
+// subtractions, 3 the move) with the lane order reversed, so for the two forms whose codes read the same either way
+// (0x5a, 0x66) the Maxwell byte is the complement of the native one. The backend's table has no +b, so 0xeb (lanes 0
+// and 3 b, lanes 1 and 2 b - a) is the negation of 0xd7 (-b, a - b, a - b, -b): a declared mitigation, exact for
+// finite operands up to the sign of zero (native-shader-gaps.md S15.4 item 3, S15.7). Other bytes stay refused.
 void Visitor::FSWZADD() {
     const u32 dest = Take(16, 8);
     const u32 source_a = Take(24, 8);
     const u32 subop = Take(32, 8);
     const u32 source_b = Take(64, 8);
     Require(Take(77, 4) == 0, "native swizzled add mode");
-    Require(subop == 0x5a || subop == 0x66, "native swizzled add operation");
+    Require(subop == 0x5a || subop == 0x66 || subop == 0xeb, "native swizzled add operation");
     const IR::FpControl control{
         .no_contraction = false,
         .rounding = IR::FpRounding::RN,
         .fmz_mode = IR::FmzMode::None,
     };
+    if (subop == 0xeb) {
+        LOG_INFO(Shader, "ampere frontend: lowers a swizzled add with move lanes (0xeb) as a negated table entry; signed "
+                         "zero and a non-finite first operand differ from hardware");
+        F(dest, ir.FPNeg(ir.FSwizzleAdd(F(source_a), F(source_b), ir.Imm32(0xd7U), control)));
+        return;
+    }
     F(dest, ir.FSwizzleAdd(F(source_a), F(source_b), ir.Imm32(~subop & 0xffU), control));
 }
 
