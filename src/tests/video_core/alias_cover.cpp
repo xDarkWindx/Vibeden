@@ -4,6 +4,7 @@
 // D1 (docs/ocarina-walk-design.md 9.2) against the real video_core/texture_cache/alias_cover.h.
 
 #include <array>
+#include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/texture_cache/alias_cover.h"
@@ -144,4 +145,68 @@ TEST_CASE("alias cover: the address recreated most and its distinct sizes", "[al
     }
     CHECK(top.distinct == RecreatedSizes::MaxSizesPerAddress);
     CHECK(top.created == RecreatedSizes::MaxSizesPerAddress + 12);
+    CHECK(top.saturated);
+    // The sides cover every creation, the ones past the list included.
+    CHECK(top.min_side == 32);
+    CHECK(top.max_side == 100 + RecreatedSizes::MaxSizesPerAddress + 9);
+}
+
+TEST_CASE("alias cover: an extreme size after the list is full still counts (Walk-B3)", "[alias-cover]") {
+    // The reviewer's probe: 64 sizes of sides 100 to 163, then 1000x2000 at the same address.
+    RecreatedSizes table;
+    RecreatedSizes::Top top;
+    for (u32 side = 100; side < 164; ++side) {
+        top = table.Note(7, 0xA000, side, side);
+    }
+    CHECK_FALSE(top.saturated); // 64 kept: full, not yet saturated
+    CHECK(top.distinct == 64);
+    top = table.Note(7, 0xA000, 1000, 2000);
+    CHECK(top.created == 65);
+    CHECK(top.saturated);
+    CHECK(top.distinct == 64);  // a lower bound now
+    CHECK(top.min_side == 100);
+    CHECK(top.max_side == 2000);
+    CHECK(top.non_square == 0); // a lower bound: the 1000x2000 was not kept
+    const std::string text = DescribeSizes(top);
+    CHECK(text.find("at least 64 distinct sizes") != std::string::npos);
+    CHECK(text.find("sides 100 to 2000") != std::string::npos);
+    CHECK(text.find("at least 0 not square") != std::string::npos);
+}
+
+TEST_CASE("alias cover: a full list does not saturate on a size it already has", "[alias-cover]") {
+    RecreatedSizes table;
+    RecreatedSizes::Top top;
+    for (u32 side = 1; side <= RecreatedSizes::MaxSizesPerAddress; ++side) {
+        top = table.Note(1, 0x10, side, side + 1);
+    }
+    top = table.Note(1, 0x10, 5, 6); // kept already
+    CHECK_FALSE(top.saturated);
+    CHECK(top.distinct == RecreatedSizes::MaxSizesPerAddress);
+    CHECK(top.non_square == RecreatedSizes::MaxSizesPerAddress);
+    const std::string text = DescribeSizes(top);
+    CHECK(text.find("at least") == std::string::npos);
+    CHECK(text.find("64 distinct sizes") != std::string::npos);
+}
+
+TEST_CASE("alias cover: a new interval and a new top address start without the saturation", "[alias-cover]") {
+    RecreatedSizes table;
+    RecreatedSizes::Top top;
+    for (u32 side = 1; side <= RecreatedSizes::MaxSizesPerAddress + 1; ++side) {
+        top = table.Note(3, 0x20, side, side);
+    }
+    REQUIRE(top.saturated);
+    // Another address overtakes it in the same interval: the top is that one, not saturated.
+    for (u32 i = 0; i < RecreatedSizes::MaxSizesPerAddress + 2; ++i) {
+        top = table.Note(3, 0x30, 8, 8);
+    }
+    CHECK(top.address == 0x30);
+    CHECK_FALSE(top.saturated);
+    CHECK(top.max_side == 8);
+    // The next interval: the saturated address starts over.
+    top = table.Note(4, 0x20, 2, 2);
+    CHECK(top.address == 0x20);
+    CHECK(top.created == 1);
+    CHECK_FALSE(top.saturated);
+    CHECK(top.min_side == 2);
+    CHECK(top.max_side == 2);
 }

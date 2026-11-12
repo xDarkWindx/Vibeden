@@ -340,7 +340,7 @@ struct Shared {
     /// The address with the most of those creations in the interval `join_top_interval`, and its distinct sizes.
     /// Written field by field under the texture cache lock, read by the report without it (statistics only).
     std::atomic<u64> join_top_interval{}, join_top_address{}, join_top_created{}, join_top_distinct{};
-    std::atomic<u64> join_top_min_side{}, join_top_max_side{}, join_top_non_square{};
+    std::atomic<u64> join_top_min_side{}, join_top_max_side{}, join_top_non_square{}, join_top_saturated{};
     /// D3 (docs/ocarina-walk-design.md 9.3), statistics only: register writes the 3D engine applied
     /// (Maxwell3D::ProcessDirtyRegisters), by origin ([0] direct from the command stream, [1] a macro), and those that
     /// repeat the value the register already held.

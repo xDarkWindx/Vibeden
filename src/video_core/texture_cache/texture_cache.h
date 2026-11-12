@@ -3487,6 +3487,7 @@ void TextureCache<P>::NoteJoinForStats(const Image& new_image, const RenderTarge
     shared.join_top_min_side.store(top.min_side, std::memory_order_relaxed);
     shared.join_top_max_side.store(top.max_side, std::memory_order_relaxed);
     shared.join_top_non_square.store(top.non_square, std::memory_order_relaxed);
+    shared.join_top_saturated.store(top.saturated ? 1 : 0, std::memory_order_relaxed);
 }
 
 template <class P>

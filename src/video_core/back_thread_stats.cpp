@@ -11,6 +11,7 @@
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/texture_cache/alias_cover.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
 #include "video_core/texture_cache/resolve_stats.h"
@@ -382,7 +383,7 @@ void Report() {
                  "depth-stencil: channel or aspect {:.0f}/{:.0f}/{:.0f}, layers or levels {:.0f}/{:.0f}/{:.0f}, area "
                  "{:.0f}/{:.0f}/{:.0f}, receives contents {:.0f}/{:.0f}/{:.0f}. Uploaded with a join copy {:.0f}/s "
                  "({:.0f} KiB/s), with an alias copy that writes the whole image {:.0f}/s ({:.0f} KiB/s). Address created "
-                 "most {:#x}: {} creations, {} distinct sizes, sides {} to {}, {} not square",
+                 "most {:#x}: {}",
                  per_s(Take(shared.join_uploaded_n[0])), kib_per_s(Take(shared.join_uploaded_bytes[0])),
                  per_s(Take(shared.join_skipped_n[0])), kib_per_s(Take(shared.join_skipped_bytes[0])),
                  per_s(Take(shared.join_uploaded_n[1])), kib_per_s(Take(shared.join_uploaded_bytes[1])),
@@ -394,9 +395,16 @@ void Report() {
                  per_s(uncovered[8]), per_s(uncovered[9]), per_s(uncovered[10]), per_s(uncovered[11]),
                  per_s(Take(shared.join_with_copy_n)), kib_per_s(Take(shared.join_with_copy_bytes)),
                  per_s(Take(shared.join_whole_copy_n)), kib_per_s(Take(shared.join_whole_copy_bytes)),
-                 join_top(shared.join_top_address), join_top(shared.join_top_created),
-                 join_top(shared.join_top_distinct), join_top(shared.join_top_min_side),
-                 join_top(shared.join_top_max_side), join_top(shared.join_top_non_square));
+                 join_top(shared.join_top_address),
+                 AliasCover::DescribeSizes(AliasCover::RecreatedSizes::Top{
+                     .address = join_top(shared.join_top_address),
+                     .created = join_top(shared.join_top_created),
+                     .distinct = join_top(shared.join_top_distinct),
+                     .min_side = static_cast<u32>(join_top(shared.join_top_min_side)),
+                     .max_side = static_cast<u32>(join_top(shared.join_top_max_side)),
+                     .non_square = join_top(shared.join_top_non_square),
+                     .saturated = join_top(shared.join_top_saturated) != 0,
+                 }));
 
         // D3 (docs/ocarina-walk-design.md 9.3): 3D register writes as applied, and those that repeat the value. The
         // table is the draw thread's, and this report runs on it. Interference: a compare and a counter per applied

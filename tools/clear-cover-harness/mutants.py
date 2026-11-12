@@ -188,11 +188,21 @@ ALIAS_MUTATIONS = {
     "sizes-interval-not-reset": ("            entries.clear();\n            top = {};\n", ""),
     "sizes-tie-takes-last": ("        if (entry.created > top.created) {", "        if (entry.created >= top.created) {"),
     "sizes-top-never-moves": ("        if (entry.created > top.created) {", "        if (top.created == 0) {"),
-    "sizes-duplicates-kept": (" && std::ranges::find(entry.sizes, size) == entry.sizes.end()", ""),
-    "sizes-unbounded": ("entry.sizes.size() < MaxSizesPerAddress && ", ""),
+    "sizes-duplicates-kept": ("        if (std::ranges::find(entry.sizes, size) == entry.sizes.end()) {", "        if (true) {"),
+    "sizes-unbounded": ("            if (entry.sizes.size() < MaxSizesPerAddress) {", "            if (true) {"),
     "sizes-square-counted": ("result.non_square += width != height ? 1 : 0;", "result.non_square += 1;"),
-    "sizes-min-ignores-height": ("result.min_side = (std::min)({result.min_side, width, height});", "result.min_side = (std::min)(result.min_side, width);"),
-    "sizes-max-ignores-width": ("result.max_side = (std::max)({result.max_side, width, height});", "result.max_side = (std::max)(result.max_side, height);"),
+    "sizes-min-ignores-height": ("entry.min_side = (std::min)({entry.min_side, width, height});", "entry.min_side = (std::min)(entry.min_side, width);"),
+    "sizes-max-ignores-width": ("entry.max_side = (std::max)({entry.max_side, width, height});", "entry.max_side = (std::max)(entry.max_side, height);"),
+    # Walk-B3 (docs/ocarina-walk-design.md 16).
+    "sizes-partial-published-as-complete": ("    const std::string bound = top.saturated ? \"at least \" : \"\";", "    const std::string bound = \"\";"),
+    "sizes-saturation-never-set": ("                entry.saturated = true;\n", ""),
+    "sizes-saturation-not-published": ("                   .saturated = entry.saturated};", "                   .saturated = false};"),
+    "sizes-sides-only-from-the-list": ("        entry.min_side = (std::min)({entry.min_side, width, height});\n        entry.max_side = (std::max)({entry.max_side, width, height});\n",
+                                       ""),
+    "sizes-sides-only-of-kept-sizes": ("        entry.min_side = (std::min)({entry.min_side, width, height});\n        entry.max_side = (std::max)({entry.max_side, width, height});\n        const std::pair<std::uint32_t, std::uint32_t> size{width, height};\n        if (std::ranges::find(entry.sizes, size) == entry.sizes.end()) {\n            if (entry.sizes.size() < MaxSizesPerAddress) {\n                entry.sizes.push_back(size);",
+                                       "        const std::pair<std::uint32_t, std::uint32_t> size{width, height};\n        if (std::ranges::find(entry.sizes, size) == entry.sizes.end()) {\n            if (entry.sizes.size() < MaxSizesPerAddress) {\n                entry.min_side = (std::min)({entry.min_side, width, height});\n                entry.max_side = (std::max)({entry.max_side, width, height});\n                entry.sizes.push_back(size);"),
+    "sizes-reset-keeps-saturation": ("            entries.clear();\n",
+                                     "            for (auto& [kept_address, kept] : entries) {\n                kept.created = 0;\n                kept.sizes.clear();\n                kept.min_side = UINT32_MAX;\n                kept.max_side = 0;\n            }\n"),
 }
 
 if __name__ == "__main__":

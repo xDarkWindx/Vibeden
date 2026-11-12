@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -84,10 +85,15 @@ public:
     struct Top {
         std::uint64_t address = 0;
         std::uint64_t created = 0;  ///< Images created at it in the interval
-        std::uint64_t distinct = 0; ///< Distinct width x height among them (at most MaxSizesPerAddress)
-        std::uint32_t min_side = 0; ///< Smallest side among the distinct sizes
-        std::uint32_t max_side = 0; ///< Largest side among them
-        std::uint64_t non_square = 0; ///< Distinct sizes whose width differs from the height
+        /// Distinct width x height among the sizes kept; with `saturated`, a lower bound.
+        std::uint64_t distinct = 0;
+        std::uint32_t min_side = 0; ///< Smallest side over every creation (kept or not)
+        std::uint32_t max_side = 0; ///< Largest side over every creation
+        /// Kept sizes whose width differs from the height; with `saturated`, a lower bound.
+        std::uint64_t non_square = 0;
+        /// A distinct size came after MaxSizesPerAddress were kept and was not stored (Walk-B3):
+        /// `distinct` and `non_square` are then only "at least".
+        bool saturated = false;
     };
 
     /// Notes a creation; a new interval starts over. Returns the top of the interval.
@@ -99,9 +105,16 @@ public:
         }
         Entry& entry = entries[address];
         ++entry.created;
+        // The sides are kept over every creation, outside the bounded list of sizes.
+        entry.min_side = (std::min)({entry.min_side, width, height});
+        entry.max_side = (std::max)({entry.max_side, width, height});
         const std::pair<std::uint32_t, std::uint32_t> size{width, height};
-        if (entry.sizes.size() < MaxSizesPerAddress && std::ranges::find(entry.sizes, size) == entry.sizes.end()) {
-            entry.sizes.push_back(size);
+        if (std::ranges::find(entry.sizes, size) == entry.sizes.end()) {
+            if (entry.sizes.size() < MaxSizesPerAddress) {
+                entry.sizes.push_back(size);
+            } else {
+                entry.saturated = true;
+            }
         }
         // The top address itself always passes: its count just grew past the top's.
         if (entry.created > top.created) {
@@ -114,18 +127,20 @@ private:
     struct Entry {
         std::uint64_t created = 0;
         std::vector<std::pair<std::uint32_t, std::uint32_t>> sizes;
+        std::uint32_t min_side = UINT32_MAX;
+        std::uint32_t max_side = 0;
+        bool saturated = false;
     };
 
     static Top Summarize(std::uint64_t address, const Entry& entry) {
-        Top result{.address = address, .created = entry.created, .distinct = entry.sizes.size()};
-        result.min_side = UINT32_MAX;
+        Top result{.address = address,
+                   .created = entry.created,
+                   .distinct = entry.sizes.size(),
+                   .min_side = entry.min_side,
+                   .max_side = entry.max_side,
+                   .saturated = entry.saturated};
         for (const auto& [width, height] : entry.sizes) {
-            result.min_side = (std::min)({result.min_side, width, height});
-            result.max_side = (std::max)({result.max_side, width, height});
             result.non_square += width != height ? 1 : 0;
-        }
-        if (entry.sizes.empty()) {
-            result.min_side = 0;
         }
         return result;
     }
@@ -134,5 +149,17 @@ private:
     std::unordered_map<std::uint64_t, Entry> entries;
     Top top{};
 };
+
+/// The sizes part of the report line for the top address. After a saturation the counts are said
+/// as lower bounds, never as totals (Walk-B3); the sides cover every creation either way.
+[[nodiscard]] inline std::string DescribeSizes(const RecreatedSizes::Top& top) {
+    const std::string bound = top.saturated ? "at least " : "";
+    return std::to_string(top.created) + " creations, " + bound + std::to_string(top.distinct) +
+           " distinct sizes, sides " + std::to_string(top.min_side) + " to " + std::to_string(top.max_side) + ", " +
+           bound + std::to_string(top.non_square) + " not square" +
+           (top.saturated ? " (more than " + std::to_string(RecreatedSizes::MaxSizesPerAddress) +
+                                " distinct sizes: the list stopped keeping them)"
+                          : std::string{});
+}
 
 } // namespace VideoCommon::AliasCover
