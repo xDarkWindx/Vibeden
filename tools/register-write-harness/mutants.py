@@ -22,8 +22,9 @@ MUTATIONS = {
     "ties-reordered": ("(slot - 1)->repeats < slot->repeats", "(slot - 1)->repeats <= slot->repeats"),
     "zero-counts-listed": ("if (count == 0 || count <= top.back().repeats) {", "if (count < top.back().repeats) {"),
     "outside-not-counted": ("            ++outside;\n", ""),
-    # Not here: "method > Methods" in NoteRepeat. Index Methods lands on the next member, `outside`, which then holds
-    # the same count: no assertion can tell it apart (undefined behaviour that happens to agree).
+    # Not here: "method > Methods" in NoteRepeat. Index Methods is out of the std::array (undefined behaviour); it
+    # happens to land on the next member, `outside`, so no assertion tells it apart. Not proven by an assertion: the
+    # ASan build of run.sh (with _GLIBCXX_ASSERTIONS) aborts on it, which fails the run (Walk-D7).
     "reset-keeps-repeats": ("        repeats.fill(0);\n", ""),
     "reset-keeps-outside": ("        outside = 0;\n    }", "    }"),
     "last-method-skipped": ("method < Methods; ++method", "method + 1 < Methods; ++method"),

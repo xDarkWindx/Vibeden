@@ -16,8 +16,10 @@ common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 rm -f -- "${out:?}/rwh" "${out:?}/rwh-asan"
 echo "== build: -O2"
 $CXX $common -O2 $src -lCatch2Main -lCatch2 -o "$out/rwh"
-echo "== build: -fsanitize=address,undefined"
-$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all $src -lCatch2Main -lCatch2 -o "$out/rwh-asan"
+echo "== build: -fsanitize=address,undefined, -D_GLIBCXX_ASSERTIONS"
+# _GLIBCXX_ASSERTIONS: an index past the table (method == Methods) lands inside the same object, where ASan does not
+# look; the bounds assertion of std::array aborts the run instead (Walk-D7, docs/ocarina-walk-design.md 16).
+$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS $src -lCatch2Main -lCatch2 -o "$out/rwh-asan"
 for bin in rwh rwh-asan; do
     echo "== run: $bin, declared order"
     "$out/$bin" '[register-writes]'
