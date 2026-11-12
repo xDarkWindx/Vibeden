@@ -10,15 +10,13 @@ Atualizado: 2026-11-12 (S13d com o codador; delta de D2 na fila dele; P-2 e P-4 
   do quadro andando do Ocarina"; os desenhos em `ocarina-walk-design.md` (quadro no topo) e em `native-shader-gaps.md`
   S13.39.
 - Próximo passo, **por quem chega primeiro** (uma coisa de cada vez; cada linha diz o que fazer quando voltar):
-  1. **Entrega do S13d** (codador; `docs/inbox/coder.md`, primeiro bloco; desenho fechado em `native-shader-gaps.md`
-     S13.43) → ler o relato (S13.44) e o diff, conferir contagens e mutações, pedir a revisão do diff e pôr a rodada na
-     seção 3 (roteiro em S13.43, "Medidas e validação"). **O S13d vem antes de P-2, P-4 e P-5.**
-  1b. **Entrega do lote A de S15** (codador, logo depois do S13d; `native-shader-gaps.md` S15 item 1) → conferir,
-     pedir a revisão do diff; refazer a tabela de S15 com o que o `drv.cpp` mostrar. **B1** (`FSWZADD` `0xeb`): desenho curto em S15.4, com
-     o revisor → quando o parecer voltar, fechar (modelo 4.5) e pôr o pedido na caixa do codador, atrás do lote A.
-     **B2a**: desenho curto em S15.5, também com o revisor, mesmo destino. Do planejador, em seguida: a lista das
-     variantes da forma 1 antes de desenhar **B2b** (S15.3).
-     Vêm **antes** de P-2 e P-4 por serem imagem.
+  1. **Parecer do diff do S13d** (revisor; `docs/inbox/reviewer.md`; relato em `native-shader-gaps.md` S13.44) →
+     decidir as deixas; se aprovado, o item vai a `aguardando Windows` (a rodada já está na seção 3 e pode ser feita
+     antes do parecer). **O S13d vem antes de P-2, P-4 e P-5.**
+  1b. **Entregas do codador, nesta ordem** (`docs/inbox/coder.md`): lote A de S15 (relato S15.1; refazer a tabela de
+     S15 com o `drv.cpp`), **B1** (`FSWZADD` `0xeb`, fechado em S15.7; relato S15.9) e **B2a** (fechado em S15.8;
+     relato S15.10) → conferir e pedir a revisão do diff de cada um. Do planejador, enquanto isso: a lista das
+     variantes da forma 1 antes de desenhar **B2b** (S15.3). Vêm **antes** de P-2 e P-4 por serem imagem.
   2. **Entrega do delta de Walk-B4 e Walk-B5 e da janela configurável (padrão 4 s)** (codador, depois do S13d; `ocarina-walk-design.md` 20
      e 21) → conferir e
      pedir a revisão do delta (só os bloqueantes).
@@ -50,6 +48,7 @@ item sai daqui no mesmo commit.
 | **P-1** (`356f8d6`; padrão `nanoseconds` confirmado pelo usuário) | build e linhas de log validados; Ocarina e FE rodaram (7.10.33); Bananza abre e está na velocidade do console (relato). **Falta:** a imagem do FE com o padrão novo (o jogo passa a desenhar menos: resolução, detalhe); Pokopia abrindo; antes do `main`, uma partida do Ocarina com `legacy-ticks` neste build para o saldo | `gpu-contract-inventory.md` 7.10.33 |
 | **7.11, passo 1** (`4b08e36..82db15b`; B4 em correção) | Ocarina `Bc3` feito (7.11.15: rota na GPU, zero CPU, memória abaixo do crítico, quadros sem regressão). Falta: imagem (alfa, vegetação, interface); FE com `Bc3` **de fato**, depois de tirar o `Uncompressed` da configuração por jogo do FE; uma partida com `Bc1` abrindo com imagem certa; depois da correção de B4, Ocarina `Bc3` e FE com a linha `Upload path` e a trás por draw contra `c572460` (custo do staging adiado) | `gpu-contract-inventory.md` 7.11.15 |
 | **PDB no deploy** (`041a316`) e `diagsession-json` | depois de um `deploy`, `vibeden.pdb` com a data do build ao lado do `vibeden.exe`; conversão de uma captura real com o `dbghelp.dll` **depois de `8c7ac8b`/`521e618`** (a leitura do Age do PDB é nova: a rodada anterior não a valida; nomes resolvidos, sem frame atribuído a módulo descarregado). Revisão aprovada (Tools.3) | `tools/diagsession-json/README.md`; `tools/windows/README.md`; `history/tools-review-2026-11-11.md` Tools.3 |
+| **S13d** (`acc2ff8`, `8574c45`, `018037b`; diff com o revisor) | build; Ocarina, cabana e campo, perfil `base`, andando ~30 s: **as sombras aparecem?** (captura da mesma cabana de 2026-11-11); no log: nenhuma recusa `limit 1024` nem "buffer texture table" nos 54 programas; linhas `Buffer-backed texture table … element N is …` e os três contadores `table_element_*`; quedas por minuto (os engasgos por pipeline recusado devem cair); FE abrindo com a imagem de sempre (a contagem nova não deve mudar tabela já aceita) | `native-shader-gaps.md` S13.43 ("Medidas e validação"), S13.44 |
 | **S13c** | build; Ocarina andando ~30 s, perfil `base`: FPS; trás por draw contra 26,6 µs (`8dc7044`) e 7.145 µs (`fe5aea3`); spans `handles`, `resolve`, `push images`; zero `Payload overflow`; linha `Single records (S13c)` com os casos de erro em zero ou quase; memória do processo; imagem igual à de `fe5aea3` menos as sombras; recusas por motivo. FE na praça contra a âncora | `native-shader-gaps.md` S13.29 |
 | **7.10, passos 1 e 2 no FE** | FE feito sem alarme (19,0 FPS em `041a316`, −2% contra a manhã, sem par no mesmo dia). Falta: par com a âncora `c95aa82` no mesmo dia, antes do `main` | `history/validation-log.md`, linha de `041a316` |
 | **7.10, passo 1** | Ocarina feito (7.10.15). Falta: FE na praça, `base`, contra os 19,45 de `d0ae8a1` (pode ir junto da rodada do passo 2) | `gpu-contract-inventory.md` 7.10.15 |
@@ -108,6 +107,7 @@ item sai daqui no mesmo commit.
 | --- | --- | --- |
 | 7.10, resolução dinâmica: porte próprio do envio pulado quando a cópia de um alias cobre a imagem nova (Eglantine `7795aac2a`) e o passo 3b (profundidade maior que a área); ~19% da trás do Ocarina andando é criar e reenviar imagem | **alta** (meta de jogabilidade: Ocarina a 22 FPS andando); contrato; é o passo **P-2** do plano, depois de P-1 e com os dados de D1 (7.10.31 corrigiu: o envio caro é o alvo `D32_FLOAT` criado num clear que não o cobre; falta saber o motivo e se há cópia que o cubra) | `perf-ledger.md` 2, "Plano do quadro andando"; `gpu-contract-inventory.md` 7.10.28, 7.10.31 |
 | Add-on "dynamic fps" do Ocarina (o Fritchii o traz ligado por padrão; acerta a velocidade do jogo com FPS variável): ver como é distribuído e se cabe aqui como dado por título | baixa, depois da imagem e do quadro | `ocarina-walk-design.md` 7 |
+| S13d, ponto 1 do relato: o par nulo `(0, 0)` de uma tabela em buffer faz o cache resolver o TIC 0 e o TSC 0 do jogo (pode criar uma imagem à toa); o registro único já evita isso (`BindNullRecord`) | baixa, salvo [B] do revisor no diff: sem efeito na imagem; custo só se a rodada mostrar criações a mais | `native-shader-gaps.md` S13.44 |
 | 7.11-D7: falta de memória ao criar as views do temporário do ASTC lança exceção em vez de cair na CPU | baixa: sem ocorrência; volta se aparecer numa placa de 8 GB | `gpu-contract-inventory.md` 7.11.14, 7.11.15 |
 | Tabela do `FSWZADD` do Maxwell (`spirv_emit_context.cpp`, `fswzadd_lut_*`): os códigos 0 e 3 dão `-a-b` e `-b`; o NAK (`sm50.rs`) diz `a+b` e `b` | baixa: só deduzido, nenhum programa visto usa esses códigos; volta se um jogo do Switch 1 os usar ou quando o `FSWZADD` nativo pedir outro byte | `native-shader-gaps.md` S15.4, item 5 |
 | 7.9-B6: uma escrita global que fica sem `Replace` pode cair, em execução, num descritor só lido, que não recebe marca de escrita (crítico, preexistente, independente do alcance provado) | média: crítico **só deduzido**, sem ocorrência em jogo; fica atrás do que impede jogo de rodar (`AGENTS.md` 1 e 2); contrato; sem desenho | `gpu-contract-inventory.md` 7.9.33 |

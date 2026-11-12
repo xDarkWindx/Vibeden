@@ -2,17 +2,10 @@
 
 Escrito pelo planejador em 2026-11-12. O delta de Walk-B3 foi entregue e está com o revisor.
 
-```text
-Papel: codador. Traga o commit do `dev` que traz este arquivo.
-Item: S13d, a forma A (sombras do Ocarina) na tabela de textura em buffer.
-Classe: contrato, porque muda o que o tradutor aceita e o código gerado de todo programa com tabela em buffer.
-Especificação: `docs/native-shader-gaps.md` S13.43. Três commits, na ordem dada.
-Não fazer: a reserva de S13.39 item 8; o `Phi` não recuperado e as recusas de ISBERD (S13.39 item 11); mexer no registro único do S13c ou em `compact_texture_table.h`; nada além de S13.43.
-Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S13.43 ou em lacuna de contrato (`AGENTS.md` 2).
-Resposta: modelo 4.2, como seção nova S13.44 em `docs/native-shader-gaps.md`.
-```
+O S13d foi entregue (S13.44) e está com o revisor. A ordem agora: lote A, B1, B2a, delta de Walk-B4/B5, janela.
+Todos: papel codador; traga o commit do `dev` que traz este arquivo.
 
-Acrescentado em 2026-11-12, para **logo depois do S13d** (imagem antes de diagnóstico):
+Primeiro (imagem antes de diagnóstico):
 
 ```text
 Item: S15 lote A: `ATOMS.POPC.INC` com offset (A1) e `AST` `0x322` na tabela de pressão (A2).
@@ -23,7 +16,27 @@ Pare: no fim da entrega; ou antes, se o offset do `ATOMS` ou a fonte do `AST` pe
 Resposta: modelo 4.2, como seção nova S15.1 em `docs/native-shader-gaps.md`, com a tabela de S15 refeita pelo `drv.cpp` sobre o zip.
 ```
 
-Acrescentado em 2026-11-12, para **depois** do S13d (não interromper o S13d por ele):
+Depois do lote A:
+
+```text
+Item: S15 B1, `FSWZADD` `0xeb` (27 programas).
+Classe: localizada, com mitigação declarada (4.1): uma família recusada passa a traduzir pela tabela existente.
+Especificação: `docs/native-shader-gaps.md` S15.7 (desenho fechado). Quatro commits, na ordem dada; o primeiro é só o oráculo de teste.
+Não fazer: opcode novo; mexer na tabela `fswzadd_lut_*` ou em `EmitFSwizzleAdd`; aceitar outros bytes; subir o sal.
+Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.7.
+Resposta: modelo 4.2, como seção nova S15.9 em `docs/native-shader-gaps.md`.
+```
+
+```text
+Item: S15 B2a, `BREAK` `0x942` seguido de uma sequência de moves (4 programas).
+Classe: localizada: uma prova do lowering fica mais larga, numa lista fechada.
+Especificação: `docs/native-shader-gaps.md` S15.5, com os acréscimos de S15.8. Um commit.
+Não fazer: instruções fora da lista (o `0x820`), `EXIT` condicional e o resto de B2b; mexer em `prove_exit_path` ou na pré-varredura.
+Pare: no fim da entrega; ou antes, numa das condições de "Pare se" de S15.8.
+Resposta: modelo 4.2, como seção nova S15.10 em `docs/native-shader-gaps.md`.
+```
+
+Acrescentado em 2026-11-12, por último:
 
 ```text
 Item: delta de Walk-B4 e Walk-B5 (D2: aviso de chamadas fora da sessão; limites do período), com Walk-D8.

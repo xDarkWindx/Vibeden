@@ -30,7 +30,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13d | forma A do handle por pixel/iteração: sombras do Ocarina | `entregue`; relato S13.44 (limite do índice, elemento nulo na tabela, contagem pelos registros que cabem; 1.025 elementos no Ocarina) | S13.44, S13.43; S13.39 a S13.42; S13.27, S13.29 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `bloqueado` por S15-B1 (oráculo de T1, parecer S15.6); B2a `aprovado` no desenho (S15.6), falta fechamento; B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1 e A2 `em implementação` (pedido ao codador); B1 `em implementação` (desenho fechado S15.7, com S15-B1 incorporado; pedido ao codador); B2a `em implementação` (desenho fechado S15.8; pedido ao codador); B2b, B3 e B4 `aberto`, cada um com o primeiro passo dito | S15, S15.4, S15.5, S14 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
 
@@ -3365,3 +3365,76 @@ acima; conferência analítica dos pares e das três alterações de T1; `git di
 **Não rodou:** build, harness, IR, mutações, dump ou jogo: desenhos sem implementação deste lote. Nenhuma execução
 relatada foi repetida. **Fora do desenho:** divergência preexistente do executor, exposta pelo T1 novo (S15-B1);
 a tabela Maxwell deduzida em S15.4 não é corrigida nem reaberta neste parecer.
+
+### S15.7 B1, `FSWZADD` `0xeb`: desenho fechado (planejador, 2026-11-12; sobre `1896c89`)
+
+Substitui S15.4 como o que o codador lê (S15.4 e S15.2 ficam como registro da semântica e das fontes; NAK em
+`chaotic-cx/mesa-mirror`, SHA `79f24495b6723d299c9c3dc0713c8a243d304b3b`, do parecer S15.6).
+
+- **Problema (verificado):** `lower_to_maxwell.h`, `case 0x822`, e `ops_float.cpp`, `Visitor::FSWZADD`, só aceitam os
+  bytes `0x66` e `0x5a`; 27 programas do dump usam `0xeb`, que pelo NAK é: lanes 0 e 3 recebem `b`, lanes 1 e 2
+  recebem `b - a` (`a` = registrador dos bits 24 a 31, `b` = dos bits 64 a 71).
+- **Mecanismo, quatro commits nesta ordem:**
+  1. **Oráculo (S15-B1).** `native_shader.cpp`, `ExecuteNativeWarp`, caso `FSwizzleAdd`: os multiplicadores passam a
+     ser os da tabela real de `spirv_emit_context.cpp` (`fswzadd_lut_a = {-1, 1, -1, 0}`, `fswzadd_lut_b = {-1, -1, 1,
+     -1}`); hoje o código 3 usa `mb = 0`. Com um caso **independente da tradução nativa** (bloco de IR montado à mão
+     com `FSwizzleAdd` e byte imediato) que confere os quatro códigos em lanes diferentes, com `a` e `b` distintos e não
+     nulos, e discrimina `-b` de zero no código 3. Só teste; nenhum código de produção.
+  2. **Lowering.** `case 0x822`: `0xeb` aceito; emite o `0x50f8` com o byte `0xd7` e, em seguida, a negação do destino
+     sobre ele mesmo, as duas com o predicado da instrução original. A forma da negação é a que o arquivo já usa
+     (lacuna local, dita na entrega). `LoweredProgram` ganha `u32 relaxed_swizzled_moves{}`, que conta os `0xeb`
+     aceitos. Qualquer byte fora de `0x66`, `0x5a` e `0xeb` continua recusado com a mensagem de hoje.
+  3. **Frontend direto.** `Visitor::FSWZADD`: `0xeb` aceito; `F(dest, FPNeg(FSwizzleAdd(a, b, 0xd7)))`; uma linha
+     `LOG_INFO` por instrução aceita (é tempo de tradução, uma vez por programa), com o texto do item 4.
+  4. **Rastro (4.1).** `shader_environment.cpp`, depois do `LowerToMaxwell` bem-sucedido: se `relaxed_swizzled_moves`
+     for maior que zero, `LOG_INFO(Shader, "ampere frontend: key={:016x} lowers {} swizzled adds with move lanes (0xeb)
+     as a negated table entry; signed zero and a non-finite first operand differ from hardware")`.
+  Os comentários dos dois lugares passam a dizer a regra de S15.4 item 3 (códigos iguais, ordem das lanes invertida) e
+  a citar esta seção.
+- **Mitigação declarada (4.1; S15-D1).** *Evidência:* os 27 programas recusados do dump (S14) e a tabela herdada, que
+  não tem `+b`. *O que fica relaxado:* o valor do `0xeb` só é o do hardware para operandos finitos e a menos do sinal
+  do zero: com `a == b` nas lanes 1 e 2, ou `b == +0` nas lanes 0 e 3, sai `-0` onde o hardware dá `+0`; com `a`
+  infinito ou NaN nas lanes 0 e 3 sai NaN onde o hardware dá `b`. *Padrão e por quê:* esta forma, porque faz os
+  programas traduzirem sem opcode novo; o mecanismo exato (operação nativa própria com seleção por lane no backend,
+  S15.2 item 3) não existe e só entra na fila se o defeito aparecer em jogo. *Como voltar:* não há forma exata
+  selecionável hoje; recusar de novo é reverter o commit 2. *Log:* a linha do item 4 (e a do 3). *O que derrubaria:*
+  artefato de NaN ou de sinal num passe que use esses programas; `nvdisasm` ou hardware mostrando `-b` no código 3.
+- **Dono, thread e lifetime:** não muda (tradução; o campo novo é do resultado do lowering, lido por quem o chamou).
+- **Não muda:** `0x66` e `0x5a` (mesmas instruções, bit a bit); o `FSWZADD` do Maxwell, a tabela e `EmitFSwizzleAdd`;
+  os folds de `constant_propagation_pass.cpp`; `NATIVE_TRANSLATOR_SALT` (só programas recusados mudam).
+- **Testes:**
+  - o caso do commit 1; mutação: restaurar `mb = 0` no código 3 derruba por asserção.
+  - **T1, valor por lane** (irmão de "Native quad butterfly and swizzled add retain horizontal and vertical
+    differences"): `a` e `b` finitos, distintos entre si e por lane, não nulos, byte `0xeb`, 32 lanes: `id & 3` em
+    `{0, 3}` dá exatamente `b`; em `{1, 2}`, `b - a`. O esperado vem da semântica, **não se ajusta ao executor**.
+    Mutações que têm de derrubar: `0xd7` sem a negação; `0x14`; a negação com o byte errado (`0xeb` cru).
+  - **T1b, bordas documentadas** (S15-D1): `a == b` nas lanes 1 e 2 (`-0`), `b == +0` nas lanes 0 e 3 (`-0`), `a`
+    infinito nas lanes 0 e 3 (NaN), cada asserção com um comentário dizendo o valor do hardware e que a diferença é
+    a mitigação desta seção.
+  - **T2, lowering puro** (`[red-type]`): `0xeb` emite as duas instruções com o predicado nas duas (caso com guard) e
+    com destino igual à fonte `a`; `relaxed_swizzled_moves` conta; `0x66` e `0x5a` emitem o de hoje e contam zero;
+    `0x00` continua recusado com a mesma mensagem.
+  - **T3, dump:** `drv.cpp` sobre `dump_jogos_11-11.zip`: os 27 deixam de parar em "native swizzled add mode"; a
+    entrega diz em que cada um para depois, se parar (contagem por motivo).
+- **Medidas e validação:** `native-shader-harness` (`run.sh`, `mutants.sh`, `ir_suite.sh` nos casos da área) e
+  `msvc-check`. Windows: Ocarina, cena 3D: a linha do item 4 aparece, o grupo some das recusas, imagem comparada com a
+  de hoje. Sem A/B (uma multiplicação a mais em programas que hoje não rodam).
+- **Deixas do revisor:** S15-B1: aceito (verificado: `ExecuteNativeWarp` dá `mb = 0` no código 3; a tabela dá `-1`),
+  é o commit 1. S15-D1: incorporada (mitigação declarada, T1b, linha de log).
+- **Pare se:** a negação no lowering pedir registrador de rascunho; algum fold ou passe casar o `0xd7`; o caso do
+  commit 1 mostrar outra divergência entre o executor e a tabela além do código 3.
+
+### S15.8 B2a, `BREAK` seguido de moves: desenho fechado (planejador, 2026-11-12; sobre `1896c89`)
+
+- **O desenho é S15.5 como está** (aprovado em S15.6, sem bloqueante): problema, tabela das quatro formas, limite de 64,
+  o que não muda, T1 a T3 e mutações. O codador lê S15.5 e este acréscimo.
+- **Deixas do revisor:** S15-D2: incorporada (verificado na leitura de `prove_linear_exit`: o `if` de hoje lê
+  `code[branch_index]` antes de testar o tamanho). Acréscimos ao desenho:
+  1. o laço testa `branch_index < code.size()` **antes de cada leitura**; caso de teste com a sequência terminando no
+     fim do programa (recusa, sem leitura fora);
+  2. a pré-varredura que preenche `cancellation_parent_scopes` e o atalho do começo do `case 0x942`
+     (`branches_to`, `branches_through_exclusive_path_to`) **não mudam**: continuam conservadores;
+  3. a entrega mostra que os programas já aceitos emitem o mesmo: os casos `[native-shader]` de cancelamento com o
+     mesmo resultado antes e depois, e a contagem por motivo do `drv.cpp` igual fora dos 4 programas.
+- **Pare se:** os 4 programas da forma 2 não passarem só com o laço (pediria mexer na pré-varredura: volta ao
+  planejador); algum programa hoje aceito mudar de saída.

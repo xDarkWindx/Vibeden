@@ -1,14 +1,14 @@
 # Pedido em aberto ao revisor
 
-**Desenho curto do B1, `FSWZADD` `0xeb`** (2026-11-12): `docs/native-shader-gaps.md` S15.4 (contexto em S15.2). Uma
-rodada, [B] e [D]. O que mais interessa conferir: a leitura do NAK (ordem das lanes e códigos, itens 1 a 4); se o par
-`0xd7` + negação dá `b` e `b - a` nas lanes certas com a tabela de `spirv_emit_context.cpp`; os dois limites declarados
-(zero com sinal, `a` não finito); se T1 distingue as três mutações citadas.
+**Diff do S13d** (2026-11-12): `acc2ff8`, `8574c45`, `018037b` contra o desenho fechado `docs/native-shader-gaps.md`
+S13.43; relato em S13.44. Uma rodada, [B] e [D]. O planejador leu o relato e o `--stat`; não repetiu harness nem
+mutação. O que mais interessa:
+- fidelidade aos três commits de S13.43 (índice com `UMin`, classificação pura do elemento, contagem em 64 bits) e às
+  deixas descartadas lá;
+- o ponto 1 do relato: o par nulo `(0, 0)` entra em `unique_tics`/`unique_tscs` e faz o cache resolver o TIC 0 e o
+  TSC 0 do jogo (pode criar imagem). O planejador o trata como item aberto de prioridade baixa, salvo [B] seu;
+- o ponto 3: a tabela do Ocarina tem 1.025 elementos e a reserva do tradutor é 1.024 quando o dispositivo reporta 0;
+- a preparação separada de `read_handle` em `ConfigureImpl` (mesma ordem, mesmo download).
 
-**Desenho curto do B2a, `BREAK` `0x942` seguido de moves** (2026-11-12): `docs/native-shader-gaps.md` S15.5 (contexto em
-S15.3). Uma rodada, [B] e [D], pode ir no mesmo parecer do B1. O que mais interessa: se a lista fechada de quatro
-opcodes, nas formas exigidas, nunca escreve predicado nem desvia; se alguma parte do lowering fora de
-`prove_linear_exit` supõe "no máximo uma instrução" entre o `BREAK` e o `BRA`.
-
-Voltaram antes: diff de D2 bloqueado por Walk-B4 e Walk-B5 (`ocarina-walk-design.md` 18; delta pedido na seção 20) e
-Walk-B3 fechado (seção 19). Os próximos, quando o codador entregar, são o diff do S13d e o delta de Walk-B4 e Walk-B5.
+B1 e B2a: fechados em S15.7 e S15.8 com S15-B1 aceito e as duas deixas incorporadas; a conferência é na revisão do diff.
+Continua por vir: o delta de Walk-B4 e Walk-B5.
