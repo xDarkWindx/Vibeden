@@ -356,7 +356,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 | `upload-staging-harness` (`run.sh`, `mutants.py`) | 7.11-B4: a guarda `texture_cache/upload_staging.h` com a lógica real de reuso do `StagingBufferPool` do Vulkan (`Request`, `FreeDeferred`, `GetStagingBuffer`, `TryGetReservedBuffer`, `GetCache`, extraídos sem alteração) e relógio de ticks substituto; não cobre o `RefreshContents` real nem a GPU | `gpu-contract-inventory.md` 7.11 |
 
 - Ferramenta de análise de rodada, que não é harness: `tools/perf-report` (números de `docs/perf-ledger.md`; seção 7).
-- Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8), `native-s7-probe`
+- Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
+  `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22), `native-s7-probe`
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.
 - Dependências dos harnesses numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (o Catch2 do apt
