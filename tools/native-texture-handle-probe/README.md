@@ -30,3 +30,12 @@ word of the root `cb0+1312`: `CBUF_WORDS=0:1320=98368`), and `DEVICE_LIMIT=<n>` 
 a table with (unset: the translator's fallback policy, 1.024). The first line says which were set. The probe also prints the layout
 of each use that stays a table (root, handle field, stride and exclusion fields, the latter found with `CBUF_WORDS` as the reader),
 which is what the count of the table is made from. Refusal lines are cut at 200 characters (90 before).
+
+Since S15.21 (commit 1) it also reads the programs with indirect branches, `<key>_brx_stage<N>.bin` with their `.txt`: the native
+code is lowered with the real `LowerToMaxwell` and laid out as `shader_environment.cpp` does (zeroed header, address map after the
+code), and each table's words are answered at the constant buffer bank and offset the Maxwell tracker
+(`TrackIndirectBranchTable`) finds for that `BRX`, which is what the game's environment answers at run time (`brx_tables.h`).
+Stage: header 0 is compute, else the digit (4 fragment, 3 geometry, else vertex). A line says how many such programs there are,
+how many the lowering refuses, how many tables the tracker placed, and whether the `.txt` targets are `word / 16` (what the
+Maxwell CFG branches to) or `(word - base) / 16` (the capture's convention; on the 2026-11-10 dump all 294 tables are the latter,
+`docs/native-shader-gaps.md` S15.23).

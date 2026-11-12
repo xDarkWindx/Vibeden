@@ -16,6 +16,7 @@
 #include <vector>
 #include "common/settings.h"
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -25,16 +26,20 @@
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/ir_opt/buffer_texture.h"
 #include "shader_recompiler/object_pool.h"
+#include "brx_tables.h"
 using namespace Shader;
 IR::Program TranslateUpToTexture(ObjectPool<IR::Inst>&, ObjectPool<IR::Block>&, Environment&, Maxwell::Flow::CFG&, const HostTranslateInfo&);
 class Env final : public Environment {
 public:
-    Env(std::vector<u64> c, Stage s) : code(std::move(c)) { stage = s; start_address = 0; is_proprietary_driver = true; }
+    Env(std::vector<u64> c, Stage s, std::map<std::pair<u32, u32>, u32> brx_words = {})
+        : code(std::move(c)), brx(std::move(brx_words)) { stage = s; start_address = 0; is_proprietary_driver = true; }
     bool HasNativeRegisterCopies() const override { return Ampere::HasNativeAddressMap(code); }
     u64 ReadInstruction(u32 a) override { return code.at(a / 8); }
     u32 TranslateProgramAddress(u32 a) const override { if (!Ampere::HasNativeAddressMap(code)) return a; auto t = Ampere::NativeProgramAddress(code, a); if (!t) throw std::logic_error("bad target"); return *t; }
     u32 ReadCbufValue(u32 b, u32 o) override {
         reads.insert({b, o});
+        // The BRX tables first (S15.21): the words the program's indirect branches read at run time.
+        if (const auto table = brx.find({b, o}); table != brx.end()) return table->second;
         const auto it = Words().find({b, o});
         return it == Words().end() ? 0U : it->second;
     }
@@ -77,6 +82,7 @@ public:
     std::optional<ReplaceConstant> GetReplaceConstBuffer(u32, u32) override { return {}; }
     void Dump(u64, u64) override {}
     std::vector<u64> code;
+    std::map<std::pair<u32, u32>, u32> brx;
     std::set<std::pair<u32,u32>> reads;
 };
 static std::string Shape(IR::Value v, int depth, std::set<const IR::Inst*>& seen) {
@@ -134,7 +140,12 @@ int main(int argc, char** argv) {
         auto n = e.path().filename().string();
         if (std::getenv("FILTER") && n.find(std::getenv("FILTER")) == std::string::npos) continue;
         if (n.size() > 7 && (n.ends_with("_fs.ash") || n.ends_with("_vs.ash"))) files.push_back(e.path());
+        // S15.21: the programs with indirect branches, dumped as native code with their tables (shader_environment.cpp).
+        if (n.find("_brx_stage") != std::string::npos && n.ends_with(".bin")) files.push_back(e.path());
     }
+    int brx_programs = 0, brx_lowering_refused = 0;
+    BrxCheck brx_total{};
+    std::map<std::string, int> brx_errors;
     std::sort(files.begin(), files.end());
     for (auto& p : files) {
         auto n = p.filename().string();
@@ -142,11 +153,47 @@ int main(int argc, char** argv) {
         std::ifstream f(p, std::ios::binary);
         std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
         std::vector<u64> code(0x50 / 8);
-        size_t words = bytes.size() / 8;
-        size_t at = code.size();
-        code.resize(at + words);
-        std::memcpy(code.data() + at, bytes.data(), words * 8);
-        Env env{code, stage};
+        std::map<std::pair<u32, u32>, u32> brx_words;
+        if (n.find("_brx_stage") != std::string::npos) {
+            // Native code: lowered as the emulator does (shader_environment.cpp, LowerNativeCode), behind a zeroed header,
+            // with the address map after it; then the tables where the Maxwell tracker reads them.
+            ++brx_programs;
+            const BrxFile brx_file = ReadBrxFile(p);
+            const char digit = n[n.find("_brx_stage") + 10];
+            stage = brx_file.header == 0 ? Stage::Compute : digit == '4' ? Stage::Fragment
+                  : digit == '3' ? Stage::Geometry : Stage::VertexB;
+            std::vector<Ampere::Instruction> native(bytes.size() / sizeof(Ampere::Instruction));
+            std::memcpy(native.data(), bytes.data(), native.size() * sizeof(Ampere::Instruction));
+            const auto lowered = Ampere::LowerToMaxwell(native, {}, true, stage == Stage::Geometry, brx_file.header);
+            if (!lowered) {
+                ++brx_lowering_refused;
+                ++total;
+                outcomes["lowering: " + std::string(lowered.error)]++;
+                continue;
+            }
+            std::vector<u32> word_of_lowered;
+            for (const u64 instruction : lowered.instructions) {
+                if ((code.size() * sizeof(u64)) % 32 == 0) code.push_back(0);
+                word_of_lowered.push_back(static_cast<u32>(code.size()));
+                code.push_back(instruction);
+            }
+            code.push_back(0);
+            Ampere::AppendNativeAddressMap(code, lowered.source_instruction_offsets);
+            Env tracker_env{code, stage};
+            const BrxCheck check = PlaceBrxTables(tracker_env, brx_words, brx_file, lowered.instructions,
+                                                  lowered.source_instruction_offsets, word_of_lowered);
+            brx_total.tables += check.tables;
+            brx_total.tracked += check.tracked;
+            brx_total.targets_word += check.targets_word;
+            brx_total.targets_base += check.targets_base;
+            if (!check.error.empty()) ++brx_errors[check.error];
+        } else {
+            size_t words = bytes.size() / 8;
+            size_t at = code.size();
+            code.resize(at + words);
+            std::memcpy(code.data() + at, bytes.data(), words * 8);
+        }
+        Env env{code, stage, brx_words};
         ObjectPool<Maxwell::Flow::Block> flow_pool; ObjectPool<IR::Inst> inst_pool; ObjectPool<IR::Block> block_pool;
         HostTranslateInfo host;
         host.support_int64 = host.support_float64 = host.support_float16 = true;
@@ -174,7 +221,7 @@ int main(int argc, char** argv) {
             if (m.find("Unresolved buffer-backed") != std::string::npos || m.find("Buffer-backed texture") != std::string::npos) {
                 // second run, up to the texture pass, to get the shape
                 ObjectPool<Maxwell::Flow::Block> flow2; ObjectPool<IR::Inst> ip2; ObjectPool<IR::Block> bp2;
-                Env env2{code, stage};
+                Env env2{code, stage, brx_words};
                 try {
                     Maxwell::Flow::CFG cfg2{env2, flow2, 0x50};
                     // replicate TranslateProgram up to GlobalMemoryToStorageBufferPass
@@ -224,7 +271,7 @@ int main(int argc, char** argv) {
         // The decision of TexturePass for every use of a buffer-backed handle of the program, whatever the outcome above.
         try {
             ObjectPool<Maxwell::Flow::Block> flow3; ObjectPool<IR::Inst> ip3; ObjectPool<IR::Block> bp3;
-            Env env3{code, stage};
+            Env env3{code, stage, brx_words};
             Maxwell::Flow::CFG cfg3{env3, flow3, 0x50};
             auto program = TranslateUpToTexture(ip3, bp3, env3, cfg3, host);
             Optimization::BufferTexture::Tracker tracker{program};
@@ -280,7 +327,7 @@ int main(int argc, char** argv) {
             }
             if (uses) {
                 ++programs_with_uses; uses_total += uses; uses_single += singles;
-                if (stage != Stage::Fragment) { ++vertex_with_uses; if (singles) ++vertex_with_single; }
+                if (stage == Stage::VertexB) { ++vertex_with_uses; if (singles) ++vertex_with_single; }
                 (singles == uses ? programs_all_single : singles ? programs_some_single : programs_no_single)++;
                 max_descriptors = std::max<int>(max_descriptors, static_cast<int>(descriptors.size()));
                 ++descriptors_histogram[std::to_string(descriptors.size())];
@@ -290,6 +337,12 @@ int main(int argc, char** argv) {
     std::printf("programs: %d (CBUF_WORDS %s, DEVICE_LIMIT %s)\n", total, std::getenv("CBUF_WORDS") ? std::getenv("CBUF_WORDS") : "unset",
                 std::getenv("DEVICE_LIMIT") ? std::getenv("DEVICE_LIMIT") : "unset (fallback policy)");
     for (auto& [k, v] : outcomes) std::printf("%5d  %s\n", v, k.c_str());
+    // S15.21: the programs with indirect branches, and how their .txt targets relate to the words the CFG branches by.
+    std::printf("== programs with indirect branches (_brx_stage*.bin): %d, refused by the lowering %d; tables %u, found by the "
+                "Maxwell tracker %u; .txt targets equal to word/16 (what the Maxwell CFG resolves) in %u, to (word - base)/16 "
+                "in %u\n", brx_programs, brx_lowering_refused, brx_total.tables, brx_total.tracked, brx_total.targets_word,
+                brx_total.targets_base);
+    for (auto& [k, v] : brx_errors) std::printf("%5d  table not placed: %s\n", v, k.c_str());
     std::printf("== sampling pairs of the programs the buffer-backed path refused, by verdict of the table (uses, programs; null descriptor %s)\n", std::getenv("NULL_DESCRIPTOR") && std::atoi(std::getenv("NULL_DESCRIPTOR")) == 0 ? "off" : "on"); for (auto& [k, v] : unsup) std::printf("%5d %4zu  %s\n", v, unsup_prog[k].size(), k.c_str());
     std::printf("== forms that acted on the second look (uses, programs): next-record %d %d, uniform-wrapper %d %d, shift-product %d %d, address-select %d %d; wrappers refused without a proof %d %d\n",
                 form_uses[0], form_programs[0], form_uses[1], form_programs[1], form_uses[2], form_programs[2], form_uses[3], form_programs[3], form_uses[4], form_programs[4]);
