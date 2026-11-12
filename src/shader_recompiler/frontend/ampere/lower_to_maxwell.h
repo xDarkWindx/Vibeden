@@ -4291,7 +4291,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
 }
 
 /// `barrier_noop_fallback` (policy barrier_noop_fallback; off unless the caller passes it): a program the token mode
-/// refuses at a barrier with one of the two refusals below is lowered again in the NoOp mode, whose result (accepted or
+/// refuses with one of the three refusals below is lowered again in the NoOp mode, whose result (accepted or
 /// not) is returned with the token mode's refusal kept. A program the token mode accepts never reaches the NoOp mode.
 inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
                                      std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
@@ -4308,8 +4308,11 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
         }
     };
     LoweredProgram result = lower(BarrierMode::Tokens);
+    // An unconditional EXIT inside an open scope (S15.33, B5: the Bananza's 0x29173bc200) is a token-model refusal too;
+    // in the NoOp mode the exit is per thread and the scope's join needs no token.
     if (!barrier_noop_fallback || result ||
-        (result.error != "native barrier cancellation exit path" && result.error != "native barrier cancellation mode"))
+        (result.error != "native barrier cancellation exit path" && result.error != "native barrier cancellation mode" &&
+         result.error != "native unclosed reconvergence scope"))
         return result;
     LoweredProgram noop = lower(BarrierMode::NoOp);
     noop.token_refusal = result.error;

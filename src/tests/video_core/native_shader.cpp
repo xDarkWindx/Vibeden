@@ -6455,8 +6455,38 @@ TEST_CASE("Native barrier no-op mode lowers a break with another inner scope ope
     }
 }
 
+TEST_CASE("Native exit inside an open reconvergence scope is lowered in the barrier no-op mode", "[native-shader]") {
+    // S15.33 (B5): the Bananza's fragment program 0x29173bc200 from its BSSY to the instruction after the BSYNC (dump
+    // 2026-11-11-jogos, rejected_at_180): branches, a discard, then an unconditional EXIT before the BSYNC.
+    const std::vector<Native> program{
+        {{0x00007945, 0x00000090, 0x03800000, 0x000fe200}}, // BSSY B0, join after the BSYNC
+        {{0x00009947, 0x00000030, 0x03800000, 0x000fea00}},
+        {{0x0600780c, 0x00000003, 0x03f05070, 0x000fda00}},
+        {{0x00008947, 0x00000030, 0x03800000, 0x000fea00}},
+        {{0x00007947, 0x00000040, 0x03800000, 0x000fea00}},
+        {{0x0600780c, 0x00000001, 0x03f05070, 0x000fda00}},
+        {{0x00000947, 0x00000020, 0x03800000, 0x000fea00}},
+        {{0x0000795b, 0x00000000, 0x03800000, 0x000fea00}}, // discard
+        {{0x0000794d, 0x00000000, 0x03800000, 0x000fea00}}, // EXIT with B0 open
+        {{0x00007941, 0x00000000, 0x03800000, 0x000fea00}}, // BSYNC B0
+        VertexTransform.back(),
+    };
+    const auto tokens = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, false);
+    INFO("tokens: offset=" << tokens.error_offset << " error=" << tokens.error);
+    REQUIRE_FALSE(tokens);
+    REQUIRE(tokens.error == "native unclosed reconvergence scope");
+    REQUIRE(tokens.error_offset == 8 * 16);
+    const auto lowered = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
+    INFO("no-op: offset=" << lowered.error_offset << " error=" << lowered.error);
+    REQUIRE(lowered);
+    REQUIRE(lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp);
+    REQUIRE(lowered.token_refusal == "native unclosed reconvergence scope");
+    REQUIRE(lowered.token_refusal_offset == 8 * 16);
+}
+
 TEST_CASE("Native barrier no-op mode is not opened by other refusals and still refuses a malformed program", "[native-shader]") {
-    // T3 (S15.22): refusals other than the two barrier ones keep the token mode and its message.
+    // T3 (S15.22, S15.33): refusals other than the two barrier ones and the exit inside an open scope keep the token mode
+    // and its message.
     const auto keeps_tokens = [](const char* what, const std::vector<Native>& program, std::string_view error) {
         const auto lowered = Shader::Ampere::LowerToMaxwell(program, {}, false, false, 0, true);
         INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
@@ -6465,10 +6495,6 @@ TEST_CASE("Native barrier no-op mode is not opened by other refusals and still r
         REQUIRE(lowered.barrier_mode == Shader::Ampere::BarrierMode::Tokens);
         REQUIRE(lowered.token_refusal.empty());
     };
-    keeps_tokens("exit inside a scope",
-                 {{{0x00007945, 3 * 16 - 16, 0x03800000, 0}}, VertexTransform.back(), {{0x00007941, 0, 0x03800000, 0}},
-                  VertexTransform.back()},
-                 "native unclosed reconvergence scope");
     keeps_tokens("sync of another token",
                  {{{0x00007945, 3 * 16 - 16, 0x03800000, 0}}, {{0x00017941, 0, 0x03800000, 0}},
                   {{0x00007941, 0, 0x03800000, 0}}, VertexTransform.back()},
