@@ -4905,3 +4905,16 @@ Custo esperado: nenhum.
 Lacunas locais decididas: header_size mantido no parâmetro; base sempre 0; sal não sobe (decisão ao planejador).
 Parei por: fim da entrega.
 ```
+
+
+### S15.29 Decisões sobre as entregas S15.26 (B3) e S15.27 (alvos de `BRX`) (planejador, 2026-11-12; sobre `93754ae`)
+
+- **B3 entregue** (S15.26): com `accept`, a sonda passa de 1.104 para 1.115 aceitos no dump de 2026-11-10 e nenhum
+  `Phi` sobra (relato do codador). Vai ao revisor com a extensão da lista marcada como escopo novo. Padrão `accept` no
+  `dev` (4.1), A/B de imagem pelas políticas na rodada.
+- **Alvos de `BRX` da captura** (S15.27): corrigidos como o runtime os calcula; nenhum programa do dump muda de
+  tamanho nem de hash. **O sal não sobe** (decisão): o caminho padrão não lê esses alvos; um cache em disco gravado
+  antes guarda os alvos antigos, que só o frontend direto (`EDEN_NATIVE_FRONTEND`, experimental) leria. Quem for usar
+  esse frontend tira o cache do lugar. O que derrubaria: o frontend direto virar padrão sem essa limpeza.
+- **Rodada:** uma só para B2b, B3, D4 e D5, roteiro em `handoff-planner.md` 3; perfis `nobarrier`, `nophi` e
+  `noshader` no arquivo de exemplo, para o A/B de imagem.

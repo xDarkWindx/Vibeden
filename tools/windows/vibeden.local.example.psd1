@@ -69,6 +69,11 @@
         # The second lowering mode off (native-shader-gaps.md S15.22): programs the token model refuses stay refused.
         # The other arm of the image comparison; move the game's disk shader cache away when switching.
         nobarrier = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'barrier_noop_fallback=off' }
+        # The Phi handle heuristic off (native-shader-gaps.md S15.21): the shadow-sampling programs stay refused.
+        # Same rule about the disk shader cache.
+        nophi    = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'texture_handle_float_arm=refuse' }
+        # Both off: the image as it was before the two shader mitigations of 2026-11-12.
+        noshader = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'barrier_noop_fallback=off,texture_handle_float_arm=refuse' }
 
         # One-off validations, already done; uncomment one only to repeat it. A new validation profile goes here
         # commented once its run is done, so the everyday list stays short.

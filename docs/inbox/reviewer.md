@@ -1,14 +1,25 @@
 # Pedido em aberto ao revisor
 
-**Diff do B2b, segundo modo do lowering** (2026-11-12): `d852da7` (`LDC.U16`), `b3166a9` (seletor do `I2F`),
-`dcc1ef5` (política), `92dff5e` (o segundo modo), `d8612a6` (ferramentas); relato `docs/native-shader-gaps.md` S15.24;
-desenho fechado S15.22 (com S15.16, S15.18 e as deixas D6 a D9). Uma rodada, [B] e [D]. O que mais interessa:
-- o retry só nas duas recusas e a garantia de que programa aceito no primeiro modo não entra no segundo;
-- **S15-D9 ficou sem caso** (o executor de warp roda um bloco só); o planejador manteve `on` como padrão no `dev`,
-  com a lacuna dita (S15.25). Se isso for [B] para você, diga o que fecharia sem executor novo;
-- S15-D8: `on` → `off` com cache quente (o relato diz que o programa baixado em `on` continua valendo);
-- S15-D7: o `cfg_cmp` sem o `const_cast`, e as contagens refeitas.
+Três diffs entregues em 2026-11-12, numa rodada (um parecer por peça, [B] e [D]). O planejador leu os relatos; não
+repetiu harness, mutação nem sonda. **B3 primeiro** (é o que deve trazer as sombras do Ocarina).
 
-Voltaram: D4 aprovado; D5 bloqueado por Walk-B7 e Walk-B8 (aceitos; delta pedido ao codador, `ocarina-walk-design.md`
-34). Para a revisão do diff do B3, quando vier: a lista fechada foi estendida ao resultado da amostra de profundidade
-depois da parada do codador (S15.23, S15.25); é escopo que o parecer S15.19 não viu.
+1. **S15 B3, handle por `Phi`** (`185ba38` a sonda, `c0ddffb` a política, `11b961f` a heurística; relatos
+   `docs/native-shader-gaps.md` S15.23 e S15.26; desenho fechado S15.21 **com a decisão de S15.25**). Contrato, com
+   mitigação declarada. O que mais interessa:
+   - **escopo que o parecer S15.19 não viu:** a lista fechada ganhou `BindlessImageSampleDrefImplicitLod` depois da
+     parada do codador (em 8 dos 11 programas o braço não excluído é o resultado de uma amostra de profundidade). Se
+     isso for [B], diga o que fecharia;
+   - S15-B2: o texto não alega mais impossibilidade por tipo; o caso T1c (braço com bits de handle válido) fixa o
+     comportamento escolhido;
+   - o padrão por omissão de `HostTranslateInfo::accept_float_handle_arm` é falso (testes, ferramentas e OpenGL
+     continuam recusando; só o Vulkan lê a política);
+   - o sal subiu; troca de modo pede cache fora do lugar.
+2. **Delta de Walk-B7 e Walk-B8 do D5** (`74c25a1`, `4a18c53`; relato `docs/ocarina-walk-design.md` 35; pedido na
+   seção 34). Só os dois bloqueantes.
+3. **Alvos de `BRX` da captura** (`5be8dd5`; relato `native-shader-gaps.md` S15.27; pedido em S15.25). Localizada.
+   O relato diz que nenhum dos 474 programas distintos do dump muda de tamanho nem de hash do código capturado. O sal
+   **não** subiu: decisão do planejador mantida (o caminho padrão não lê esses alvos; só o frontend direto, que é
+   experimental e fora do padrão, leria alvos antigos de um cache gravado antes; fica dito em `env-switches.md`? Se
+   não estiver, é deixa sua).
+
+Voltou: diff do B2b aprovado como mitigação declarada (S15.28).
