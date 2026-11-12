@@ -808,6 +808,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
         }
         u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
         u32 TranslateProgramAddress(u32 address) const override {
+            if (dumped_compute) return address; // a dumped .ash has no native address map
             const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
             if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
             return *translated;
@@ -829,17 +830,23 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
                 REQUIRE(offset % 4 == 0);
                 return found->second.at(offset / 4);
             }
+            if (dumped_compute) return 0; // the dump has no constant buffers: zero, as in a fresh bank
             REQUIRE(bank == texture_bank);
             return 0; // Synthetic texture handle; only compilation is tested here.
         }
         Shader::TextureType ReadTextureType(u32) override { return Shader::TextureType::Color2D; }
+        u32 SharedMemorySize() const override { return dumped_compute ? 0xC000 : 0; }
+        std::array<u32, 3> WorkgroupSize() const override { return dumped_compute ? std::array<u32, 3>{32, 1, 1} : std::array<u32, 3>{}; }
+        bool dumped_compute{};
         const std::vector<u64>& code;
         std::unordered_map<u32, std::vector<u32>> extra_cbufs;
         u32 texture_bank{2};
         std::vector<u32> cbuf0;
         std::vector<u32> cbuf1;
     };
+    const bool has_pair = std::filesystem::exists(std::filesystem::path{directory} / "native-graphics-shader-1.bin");
     for (const int stage : {1, 5}) {
+        if (!has_pair) break; // a directory with only dumped compute programs (below)
         const auto path = std::filesystem::path{directory} / ("native-graphics-shader-" + std::to_string(stage) + ".bin");
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         REQUIRE(file.good());
@@ -934,6 +941,68 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             REQUIRE(binary[0] == 0x07230203);
         }
     }
+
+    // Dumped compute programs (S15.47 item 2): every <title>_<hash>_cs.ash in the directory (or the ones whose name
+    // contains EDEN_NATIVE_SHADER_CS), already lowered to Maxwell words, through the CFG, TranslateProgram and, with
+    // EDEN_NATIVE_SPIRV_CHECK and the backend linked (ir_suite.sh NATIVE_IR_BACKEND_OBJ), EmitSPIRV. The dump has no
+    // constant buffers, workgroup size, shared memory size, native address map nor BRX tables: banks read zero, the
+    // workgroup is 32x1x1 and shared memory 48 KiB, so a failure in the CFG of a program with indirect branches is the
+    // missing tables, not the translator. Every program is tried; the failures are listed together.
+    std::vector<std::string> failures;
+    size_t compute_programs{};
+    const char* only = std::getenv("EDEN_NATIVE_SHADER_CS");
+    std::vector<std::filesystem::path> dumped;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        const auto name = entry.path().filename().string();
+        if (name.ends_with("_cs.ash") && (!only || name.find(only) != std::string::npos)) dumped.push_back(entry.path());
+    }
+    std::ranges::sort(dumped);
+    for (const auto& path : dumped) {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        std::vector<u64> code(static_cast<size_t>(file.tellg()) / 8);
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(code.size() * 8));
+        const std::array<u8, 0x50> no_header{};
+        FixtureEnvironment env{code, no_header, Shader::Stage::Compute};
+        env.dumped_compute = true;
+        ++compute_programs;
+        const char* step = "cfg";
+        try {
+            Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+            Shader::ObjectPool<IR::Inst> inst_pool;
+            Shader::ObjectPool<IR::Block> block_pool;
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, 0};
+            step = "translate";
+            Shader::HostTranslateInfo host;
+            host.support_int64 = true;
+            host.support_float64 = true;
+            host.support_float16 = true;
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
+                step = "emit";
+                Shader::Profile profile;
+                profile.supported_spirv = 0x00010600;
+                profile.support_int64 = true;
+                // The user's NVIDIA card: 32-lane subgroups with vote and shuffles (what the HMMA paths ask for).
+                profile.max_subgroup_size = 32;
+                profile.support_vote = true;
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
+                if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
+                    std::filesystem::create_directories(out);
+                    std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
+                    module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
+                }
+            }
+        } catch (const std::exception& error) {
+            failures.push_back(path.filename().string() + " " + step + ": " + error.what());
+        }
+    }
+    std::string list;
+    for (const auto& failure : failures) list += failure + "\n";
+    INFO("dumped compute programs " << compute_programs << ", failed " << failures.size() << "\n" << list);
+    REQUIRE((has_pair || compute_programs != 0));
+    CHECK(failures.empty());
 }
 
 
