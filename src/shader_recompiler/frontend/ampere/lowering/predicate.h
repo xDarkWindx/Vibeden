@@ -68,7 +68,8 @@ inline Outcome LowerSetPredicate(Context& ctx) {
             return ctx.Fail("native extended integer comparison");
         const u32 low_comparison = ctx.insn.Bits(68, 4);
         if (comparison == 1 || comparison == 3 || comparison == 4 || comparison == 6) {
-            const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+            // Only the register form (checked just below) has Rb at 32.
+            const u32 a = ctx.Reg(24), b = ctx.opcode == 0x20c ? ctx.Reg(32) : 255U;
             if (ctx.opcode != 0x20c || ctx.insn.Bits(73, 1) || ctx.insn.Bits(64, 4) ||
                 ctx.insn.Bits(80, 1) || (ctx.insn.words[1] & ~0xffU) ||
                 (a >= 250 && a != 255) || (b >= 250 && b != 255))
@@ -252,7 +253,7 @@ inline Outcome LowerUniformPredicateAnd(Context& ctx) {
 inline Outcome LowerPredicatesToRegister(Context& ctx) {
     if (ctx.insn.words[1] > 0x7f || ctx.insn.words[2])
         return ctx.Fail("native predicate-to-register mode");
-    ctx.Emit(ctx.Base(MaxwellOp::P2RImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::P2RImmediate) | (u64{ctx.Reg(24)} << 8) |
          (u64{ctx.insn.words[1]} << 20));
     return Outcome::Lowered;
 }
@@ -261,7 +262,7 @@ inline Outcome LowerPredicatesToRegister(Context& ctx) {
 inline Outcome LowerRegisterToPredicates(Context& ctx) {
     if (ctx.insn.Bits(16, 8) || ctx.insn.words[1] > 0x7f || (ctx.insn.words[2] & ~0x3000U))
         return ctx.Fail("native register-to-predicate mode");
-    ctx.Emit(MaxwellOp::R2PImmediate | ctx.predicate | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(MaxwellOp::R2PImmediate | ctx.predicate | (u64{ctx.Reg(24)} << 8) |
          (u64{ctx.insn.words[1]} << 20) | (u64{ctx.insn.Bits(76, 2)} << 41));
     return Outcome::Lowered;
 }
@@ -305,22 +306,30 @@ inline constexpr std::array FloatSetPredicateUniformForms{
 // Rb; the outputs are predicates.
 inline constexpr RegisterOperand CompareRegisterRegisters[]{Src(24), Src(32)};
 
+// FSETP and ISETP read Ra at 24 and, in the register form, Rb at 32 (the outputs are predicates); P2R writes Rd and
+// reads its merge source Ra, R2P reads Ra. PLOP3, the uniform predicate AND and UP2UR name no vector register (PLOP3 and
+// the uniform AND require 16-23 to be 0, a form check).
+inline constexpr RegisterOperand SetPredicateRegisters[]{Src(24), Src(32)};
+inline constexpr RegisterOperand SetPredicateOneRegisters[]{Src(24)};
+inline constexpr RegisterOperand PredicatesToRegisterRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand RegisterToPredicatesRegisters[]{Src(24)};
+
 inline constexpr std::array PredicateHandlers{
-    HandlerEntry{0x20b, &LowerSetPredicate},
-    HandlerEntry{0x80b, &LowerSetPredicate},
-    HandlerEntry{0xa0b, &LowerSetPredicate},
-    HandlerEntry{.opcode = 0xc0b, .handler = &LowerSetPredicate, .forms = FloatSetPredicateUniformForms},
+    HandlerEntry{.opcode = 0x20b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateRegisters)},
+    HandlerEntry{.opcode = 0x80b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0xa0b, .handler = &LowerSetPredicate, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0xc0b, .handler = &LowerSetPredicate, .forms = FloatSetPredicateUniformForms, .registers = Declare(SetPredicateOneRegisters)},
     HandlerEntry{.opcode = 0x20c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateRegisterForms, .registers = Declare(CompareRegisterRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x80c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateImmediateForms},
-    HandlerEntry{.opcode = 0xa0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateConstantForms},
-    HandlerEntry{.opcode = 0xc0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateUniformForms},
-    HandlerEntry{0x81c, &LowerPredicateLogic},
-    HandlerEntry{0x89c, &LowerUniformPredicateAnd},
-    HandlerEntry{0x803, &LowerPredicatesToRegister},
-    HandlerEntry{0x804, &LowerRegisterToPredicates},
+    HandlerEntry{.opcode = 0x80c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateImmediateForms, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0xa0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateConstantForms, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0xc0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateUniformForms, .registers = Declare(SetPredicateOneRegisters)},
+    HandlerEntry{.opcode = 0x81c, .handler = &LowerPredicateLogic, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x89c, .handler = &LowerUniformPredicateAnd, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x803, .handler = &LowerPredicatesToRegister, .registers = Declare(PredicatesToRegisterRegisters)},
+    HandlerEntry{.opcode = 0x804, .handler = &LowerRegisterToPredicates, .registers = Declare(RegisterToPredicatesRegisters)},
     // No ISA row (S16.13): the fields LowerUniformPredicateToRegister compares (Rd, Ra = 63, 32-63 = 1, 64-95 = bit 91).
     HandlerEntry{.opcode = 0x883, .handler = &LowerUniformPredicateToRegister,
-                 .own = {{0xffffffffU, 0x00000001U, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}},
+                 .own = {{0xffffffffU, 0x00000001U, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering
