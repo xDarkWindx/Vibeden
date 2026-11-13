@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. | S15.39 a S15.67 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: causa achada e corrigida (`SHR` por 32 ou mais, S15.68, `f3023d0`), falta Windows. | S15.39 a S15.68 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6905,6 +6905,45 @@ cbuf, `brx_stage4` baixados antes de `1b8f10a`).
   cada uma; no log, `bound colour under depth compare` deve subir e `aspect is not depth` cair a zero. Se a sombra vier, o
   padrão da política volta à mesa (4.1: mitigação declarada, VUID 06479); se não vier, o próximo passo é captura do Nsight
   do passo de sombra.
+
+### S15.68 Relato: a causa das cunhas do mesh (codador, 2026-11-13; `f3023d0`, `6f846c6`)
+
+Pedido do usuário: achar o defeito de S15.64 e S15.67, que a outra sessão não tinha achado.
+
+**Causa (verificada no IR dos programas do dump e no código; a imagem só o Windows confirma):**
+- **Onde está:** os mesh `7acc35b0013df7e1` e `bcee6794ad3e574d` (chegada `2026-11-13-ocarina-2a4a2cf`) têm cada um 18
+  sequências do funil de 64 bits baixadas por `right_shift_u64_low` (`a95602c`). A primeira é a palavra `032b7219` do log de
+  `c5ab548`. Com essas sequências, os programas desempacotam os índices compactados dos triângulos de cada pedaço, com
+  largura de bits variável.
+- **O defeito:** o tradutor de `SHR` (`integer_shift_right.cpp`, herdado do yuzu) trata deslocamento de 32 ou mais como
+  `resultado < 0 ? −1 : 0`, mas esse `resultado` é um `OpShiftRightLogical` de 32 ou mais, que o SPIR-V não define. A GPU
+  NVIDIA usa `deslocamento & 31`. Assim, um deslocamento de `0xffffffe0` mantém o operando, e se ele é negativo sai −1.
+- **Onde o funil quebra:** em `s = 0`, o termo `high >> (s − 32)` dá −1 sempre que a palavra alta tem o bit de cima ligado.
+  O índice cujo campo começa numa fronteira de 32 bits sai `0xff` (a máscara) e aponta para um vértice que nenhuma lane
+  escreveu. O epílogo publica 64 vértices lidos da memória de workgroup, que o Vulkan não zera, e o vértice não escrito traz o
+  que o grupo anterior deixou. Isso explica a cunha até uma posição lixo, que muda a cada quadro, em todo objeto de mesh.
+- **Por que só a partir desta semana:** antes de `a95602c` esses programas eram recusados (`SHF.R.U64`), e antes de `030b118`
+  nenhum mesh desenhava. O helper do Fritchii pressupõe o `SHR` corrigido da referência, que nós não tínhamos.
+- **Retirado:** a hipótese de S15.64 sobre lanes que não escrevem os vértices. O fluxo do `7acc35b0` é linear até as escritas,
+  e cada lane escreve os vértices `min(N−1, lane)` e `min(N−1, lane+32)`, no mesmo layout que o epílogo lê. A emissão (epílogo,
+  acessos ao stage buffer) foi comparada com a do Fritchii `4f5c531` e equivale à nossa.
+
+**Correção (`f3023d0`; porte do Fritchii `4f5c531` `integer_shift_right.cpp`):** sem `.W`, deslocamento de 32 ou mais dá 0, ou
+`x >> 31` no `SHR.S32`. O valor não sai mais do deslocamento indefinido.
+- **Teste:** a máquina escalar de teste ganhou um modo que desloca como o hardware (`& 31`), e os casos do funil rodam nos dois
+  modos. Sem a correção, falham com `0xffffffff == 0`; com ela, passam.
+- **Suíte do tradutor inteira, caso a caso, com e sem a correção (450 casos):** só os dois casos do funil mudam, de falha para
+  sucesso. Os outros 448 dão o mesmo resultado, inclusive as três quebras antigas (dois `SIGSEGV`, um `abort`), iguais nos dois.
+- **O que muda nos outros jogos:** qualquer `SHR` sem `.W` com deslocamento de 32 ou mais, operando negativo e
+  `deslocamento & 31 == 0` dava −1 e agora dá 0. É a semântica do Maxwell e o que a referência faz. Se outro jogo dependia do −1,
+  era de comportamento indefinido.
+
+**Caso de dumps de task e mesh (`6f846c6`; S15-D24):** carrega `*_ms.ash`/`*_ts.ash` com o `.env` (estágio, cabeçalho, estado
+de mesh), traduz e emite. `EDEN_NATIVE_IR_DUMP` grava o IR, que foi o que levou à causa. Na chegada `2a4a2cf`, os 13 programas
+de task e mesh traduzem, emitem e passam no `spirv-val`.
+
+**Só o Windows confirma:** as cunhas sumirem; a porta, as heras, o cesto e o gorro aparecerem. A sombra é outro defeito (S15.67)
+e não muda com isto.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
