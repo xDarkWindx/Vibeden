@@ -645,7 +645,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (relu && native_predicate != 7) {
                 // Guard the whole expansion before its temporary P6 updates.
                 relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
-                emit(0xe24000000000000fULL | (u64{native_predicate ^ 8U} << 16));
+                emit(MaxwellOp::Bra | (u64{native_predicate ^ 8U} << 16));
                 predicate = u64{7} << 16;
             }
             auto a = half_source(0);
@@ -1710,11 +1710,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             } else {
                 result.required_texture_buffer = binding;
             }
-            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             emit(MaxwellOp::Sust | predicate | data | (u64{coordinate} << 8) |
                 (u64{store_mask} << 20) | (u64{dimension} << 33) |
                 (bindless ? (u64{250} << 39) : (u64{offset} << 36) | (u64{1} << 51)));
-            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             break;
         }
         case 0x213: case 0xa13: case 0xc13: { // IABS.S32 preserves the two's-complement minimum value.
@@ -1798,11 +1798,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.words[0] != 0x795c || insn.words[1] != 4 || insn.words[2] != 0x00300000 ||
                 std::find(verified_traps.begin(), verified_traps.end(), index * sizeof(Instruction)) == verified_traps.end())
                 return fail(index, "native trap requires a verified uniform guard");
-            emit(0x50b0000000000f00ULL | predicate);
+            emit(MaxwellOp::Nop | predicate);
             break;
         case 0x918:
             if (insn.words[1] || insn.words[2]) return fail(index, "native NOP mode");
-            emit(0x50b0000000000f00ULL | predicate);
+            emit(MaxwellOp::Nop | predicate);
             break;
         case 0x992: { // MEMBAR.SC: preserve workgroup/device visibility.
             const u32 scope = insn.Bits(76, 3);
@@ -1810,17 +1810,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (scope != 0 && scope != 2 && scope != 3 && scope != 5))
                 return fail(index, "native memory barrier scope");
             const u32 legacy_scope = scope == 0 ? 0 : scope == 2 ? 1 : scope == 3 ? 2 : 3;
-            emit(0xef98000000000000ULL | predicate | (u64{legacy_scope} << 8));
+            emit(MaxwellOp::Membar | predicate | (u64{legacy_scope} << 8));
             break;
         }
         case 0x9ab: // ERRBAR: wait for prior memory operations on the host backend.
             if (insn.words[1] || insn.words[2]) return fail(index, "native error barrier mode");
-            emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             break;
         case 0xb1d: // BAR.SYNC 0, full workgroup.
             if (insn.words[1] || (insn.words[2] & ~0x10000U) || native_predicate != 7)
                 return fail(index, "native workgroup barrier mode");
-            emit(0xf0a8000000000000ULL | predicate | (u64{1} << 43) |
+            emit(MaxwellOp::Bar | predicate | (u64{1} << 43) |
                 (u64{1} << 44) | (u64{1} << 39) | (u64{7} << 39));
             break;
         case 0x388: case 0x984: case 0x988: { // Shared memory load/store with scaled register offsets.
@@ -1979,10 +1979,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             const bool strong = insn.Bits(77, 4) == 5;
             // Conservatively order CTA-strong loads at device scope on every stage.
-            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             emit(base(MaxwellOp::Ldg) | (u64{address} << 8) |
                  (u64{insn.Bits(40, 24)} << 20) | (u64{1} << 45) | (u64{size} << 48));
-            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             break;
         }
         case 0x386: case 0x986: { // Global stores retain consecutive words and their 64-bit address.
@@ -2106,12 +2106,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 emit(MaxwellOp::PSetp | predicate | (u64{target} << 3) | 7 | (u64{7} << 12) |
                      (u64{1} << 15) | (u64{7} << 29) | (u64{7} << 39)); // PSETP: P(target) = false
             }
-            if (!live) emit(0x50b0000000000f00ULL | predicate); // NOP
+            if (!live) emit(MaxwellOp::Nop | predicate); // NOP
             break;
         }
         case 0x957: // Finish the geometry exit stub; the shader's own EXIT follows.
             if (!geometry) return fail(index, "unsupported native opcode");
-            emit(0x50b0000000000f00ULL | predicate); // NOP
+            emit(MaxwellOp::Nop | predicate); // NOP
             break;
         case 0x923: // ISBERD
         case 0x927: { // ISBEWR
@@ -2145,7 +2145,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x95b: // Fragment discard; execution predicate is preserved.
             if (insn.words[1] || insn.words[2] != 0x03800000)
                 return fail(index, "native fragment discard mode");
-            emit(0xe33000000000000fULL | predicate);
+            emit(MaxwellOp::Kil | predicate);
             break;
         case 0x311: { // F2I.FTZ.U64.TRUNC, scalar register input and paired output
             if (insn.words[2] != 0x0021d800 || (insn.words[1] & ~0xffU) ||
@@ -2473,13 +2473,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{static_cast<u32>(shared_offset + component * 4) & 0xffffffU} << 20) |
                      (u64{4} << 48));
             }
-            emit(0xef98000000000000ULL | predicate);
+            emit(MaxwellOp::Membar | predicate);
             break;
         }
         case 0x9af: // Commit an already completed global-to-shared copy group.
             if (insn.words[0] != 0x79af || insn.words[1] || insn.words[2])
                 return fail(index, "native copy-group commit mode");
-            emit(0xef98000000000000ULL | predicate);
+            emit(MaxwellOp::Membar | predicate);
             break;
         case 0x91a: { // Native scoreboard waits; synchronous copies have no outstanding groups.
             const u32 scoreboard = insn.words[1] & ~0xfc0U;
@@ -2487,7 +2487,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (scoreboard != 0xd000 && insn.words[1] != 0x800e && !(uses_async_copy && scoreboard == 0x8000)) || insn.words[2]) {
                 return fail(index, "native dependency barrier mode");
             }
-            if (scoreboard == 0x8000) emit(0xef98000000000000ULL | predicate);
+            if (scoreboard == 0x8000) emit(MaxwellOp::Membar | predicate);
             break;
         }
         case 0x361: { // Scalar bindless cube sample: XY, then Z and descriptor handle.
@@ -3787,7 +3787,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (offset < -0x800000) return fail(index, "native computed branch range");
             const u32 source = opcode == 0x958 ? uniform_register(insn.Bits(24, 8)) : insn.Bits(24, 8);
             if (source == ~0U) return fail(index, "native uniform computed branch source");
-            emit(0xe25000000000000fULL | predicate | (u64{source} << 8) |
+            emit(MaxwellOp::Brx | predicate | (u64{source} << 8) |
                  ((static_cast<u64>(offset) & 0xffffff) << 20));
             break;
         }
@@ -3801,7 +3801,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 if (back.words[0] == 0x7947 && (back.words[2] & ~0x3ffffU) == 0x03800000 &&
                     target >= 0 && target <= s64{index} * 16 && target % 16 == 0) {
                     relocations.push_back({static_cast<u32>(result.instructions.size()), index + 2});
-                    emit(0xe24000000000000fULL | predicate);
+                    emit(MaxwellOp::Bra | predicate);
                     break;
                 }
             }
@@ -3820,7 +3820,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 index + 2 < code.size() && code[index + 1].Bits(0, 12) == 0x947 &&
                 (code[index + 2].Bits(0, 12) == 0x941 || skips_loop_branch)) {
                 relocations.push_back({static_cast<u32>(result.instructions.size()), index + 2});
-                emit(0xe24000000000000fULL | predicate);
+                emit(MaxwellOp::Bra | predicate);
                 break;
             }
             if (!main_exited && native_predicate != 7 &&
@@ -3868,7 +3868,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 }
                 if (cleanup) {
                     relocations.push_back({static_cast<u32>(result.instructions.size()), index + 2});
-                    emit(0xe24000000000000fULL | predicate);
+                    emit(MaxwellOp::Bra | predicate);
                     break;
                 }
             }
@@ -3911,7 +3911,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             call_targets.push_back(static_cast<u32>(target / 16));
             call_links.push_back(link);
             relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16, true});
-            emit(0xe26000000007000fULL);
+            emit(MaxwellOp::Cal);
             break;
         }
         case 0x950: { // Verified RET.REL.NODEC epilogue restoring the call link
@@ -4000,7 +4000,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      relocation.output_index < result.source_instruction_offsets[active_entry])))
                     return fail(index, "native branch bypasses return linkage");
             }
-            emit(0xe32000000007000fULL);
+            emit(MaxwellOp::Ret);
             bool complete = true;
             for (u32 target : call_targets) complete &= target <= index;
             if (complete) return finish(index);
@@ -4009,7 +4009,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x348: // WARPSYNC with a register lane mask: lanes are emulated independently.
             if (insn.words[2] != 0x03800000 || insn.words[1] > 254)
                 return fail(index, "native warp sync mode");
-            emit(0x50b0000000000f00ULL | predicate);
+            emit(MaxwellOp::Nop | predicate);
             break;
         case 0x845: case 0x906: { // I2FP.F32 / I2F.F32 of a 32-bit immediate, folded to the exact float.
             const bool is_signed = insn.Bits(74, 1);
@@ -4028,7 +4028,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             // barrier the token mode emits at an outer join: memory ordering only, not a wait for the lanes (S15-D9).
             if (barrier_noop && full_mask_sync) {
                 ++result.barrier_noops;
-                emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+                emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
                 break;
             }
             if (!full_mask_sync || index == 0 ||
@@ -4048,7 +4048,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     if (s64{previous + 1} * 16 + relative == s64{index} * 16) reached = true;
                 }
                 if (reached) return fail(index, "native warp synchronization mode");
-                emit(0x50b0000000000f00ULL | predicate);
+                emit(MaxwellOp::Nop | predicate);
                 break;
             }
             for (u32 previous = 0; previous < code.size(); ++previous) {
@@ -4065,7 +4065,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     return fail(index, "native warp synchronization bypass");
             }
             // SSY/SYNC already joins the lanes; retain memory ordering as well.
-            emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
+            emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             break;
         }
         case 0x942: { // Cancel every inner scope before an exit that reaches the outer sync.
@@ -4330,7 +4330,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (opcode == 0x947 && insn.Bits(87, 4) != 7) {
                 if (insn.Bits(12, 4) != 7) {
                     relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
-                    emit(0xe24000000000000fULL | (u64{insn.Bits(12, 4) ^ 8U} << 16));
+                    emit(MaxwellOp::Bra | (u64{insn.Bits(12, 4) ^ 8U} << 16));
                 }
                 branch_predicate = u64{insn.Bits(87, 4)} << 16;
             } else if (insn.Bits(87, 4) != 7) {
@@ -4346,7 +4346,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 barrier_targets.pop_back();
                 barrier_tokens.pop_back();
                 barrier_sync_scopes.pop_back();
-                emit(inner ? 0xe34000000007000fULL : 0xf0f800000007000fULL);
+                emit(inner ? MaxwellOp::Brk : MaxwellOp::Sync);
                 break;
             }
             if (opcode == 0x945) {
@@ -4366,9 +4366,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const s64 target = s64{index} * 16 + 16 + relative;
             if (target < 0 || target % 16) return fail(index, "native branch destination alignment");
             relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});
-            emit(opcode == 0x947 ? 0xe24000000000000fULL | branch_predicate :
-                 !barrier_sync_scopes.back() ? 0xe2a000000007000fULL :
-                 0xe29000000007000fULL);
+            emit(opcode == 0x947 ? MaxwellOp::Bra | branch_predicate :
+                 !barrier_sync_scopes.back() ? MaxwellOp::Pbk :
+                 MaxwellOp::Ssy);
             break;
         }
         case 0x94d: { // EXIT
@@ -4376,9 +4376,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 exit_condition = insn.Bits(87, 4);
             if (exit_condition != 7 && native_predicate != 7) {
                 relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
-                emit(0xe24000000000000fULL | (u64{native_predicate ^ 8U} << 16));
+                emit(MaxwellOp::Bra | (u64{native_predicate ^ 8U} << 16));
             }
-            emit(0xe30000000000000fULL |
+            emit(MaxwellOp::Exit |
                  (exit_condition == 7 ? predicate : u64{exit_condition} << 16));
             if (native_predicate != 7 || exit_condition != 7) break;
             if (!barrier_tokens.empty()) return fail(index, "native unclosed reconvergence scope");
