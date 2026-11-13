@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: o tradutor da referência compilado na nuvem mostrou a diferença no task `81abcecd`, o `F2I` f32 → s32 com valor fora da faixa; porte `entregue` (S15.71), falta revisão e Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.71 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: o tradutor da referência compilado na nuvem mostrou a diferença no task `81abcecd`, o `F2I` f32 → s32 com valor fora da faixa; porte `entregue` (S15.71), falta revisão e Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. **Cunhas: sem elas em `2fd0127` (S15.73); causa em S15.74:** task e mesh fora dos estágios com subgrupo no perfil, a lane saía como 0 (`3782668`, já contido em `2fd0127`; `5428491` com teste e recusas, falta revisão e Windows). | S15.39 a S15.74 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -7230,6 +7230,80 @@ um commit de lowering dependia de o usuário lembrar de tirar o cache do lugar.
 
 **Aberto:** a porta estourada em branco (o draw existe; cor, luz ou textura erradas) e a sombra. As duas podem ser a mesma
 falta de luz e sombra: é o que a comparação de IR com a referência (em curso) procura.
+
+### S15.74 Relato: task e mesh sem subgrupo no perfil, a lane saía como a constante 0 (codador, 2026-11-13; `3782668` e `5428491`; classe localizada, porte do Fritchii)
+
+**Antes:** a correção do `F2I` de S15.71 (`73ec512`) não tirou as cunhas (rodada em `e05e3f1`, S15.72). Ela continua
+válida como correção de conversão indefinida; como causa das cunhas já está retirada lá.
+
+**Causa achada (verificado no código das duas árvores).**
+
+- `vk_pipeline_cache.cpp` monta `Profile::supported_subgroup_stages` a partir de
+  `VkPhysicalDeviceSubgroupProperties::supportedStages`. A nossa lista ia de vértice a compute; a do Fritchii `4f5c531`
+  inclui `VK_SHADER_STAGE_TASK_BIT_EXT` e `VK_SHADER_STAGE_MESH_BIT_EXT`.
+- Sem o bit do estágio, o backend trata o programa como de uma lane só (`emit_spirv_warp.cpp`, `GetThreadId` e os votos):
+  a lane sai como a **constante 0** nas 32 invocações, e as cédulas ficam de uma lane.
+- Os meshes `7acc35b0` e `bcee6794` leem a lane uma vez (`LaneId`) e escrevem os vértices `min(N−1, lane)` e
+  `min(N−1, lane+32)` (S15.68). Com a lane sempre 0, só os vértices 0 e 32 são escritos; os outros 62 saem da memória de
+  workgroup não inicializada. Isso dá o que se vê: cunhas que partem de um ponto certo e vão a posições que mudam a
+  cada quadro.
+- O task `81abcecd` lê a lane, uma cédula e uma máscara de lanes (`LaneId`, `SubgroupBallot`, `SubgroupLtMask`); os
+  meshes de cor (`648b62da` e outros) leem lane, cédulas, votos e shuffles. Todos estavam errados pelo mesmo motivo, o
+  que explica a porta e as heras nunca terem aparecido (hipótese até a rodada).
+- **Por que escapou:** o caso dos dumps e o `native-mesh-harness` emitiam com o perfil padrão (`0x7f`), sem os dois
+  estágios, e a emissão com lane 0 é SPIR-V válido. Nada recusava nem contava.
+- **Como foi achado:** depois de o IR dos três programas sair igual nos dois tradutores (S15.71), a comparação seguiu
+  para o que alimenta o backend, e o diff do `emit_spirv_warp.cpp` levou ao perfil.
+- **Retirado:** "a emissão equivale à da referência" (S15.68 e S15.71) valia para o arquivo do mesh e as definições das
+  variáveis; a escolha do caminho de subgrupo vem do perfil, que não tinha sido comparado.
+
+**Correção.**
+
+- **`3782668`:** os dois bits entram em `supported_subgroup_stages` quando o dispositivo os declara.
+- **`5428491`:**
+  - a conta dos dois bits passa para `video_core/mesh_draw.h` (`ProfileSubgroupStages`), pura, com `static_assert` em
+    `vk_pipeline_cache.cpp` contra os enumeradores do Vulkan e do `Shader::Stage`;
+  - **recusa de pipeline** `PipelineRefusal::NoSubgroups` em `CheckPipeline`: programa de task ou mesh em dispositivo sem
+    subgrupo no estágio dele é recusado, contado e dito na linha `[Mesh]`; `Limits::subgroup_stages` vem de
+    `vulkan_device.cpp`, e a linha "Task and mesh shaders" do log passa a dizer "subgroup operations in task … mesh …";
+  - **recusa no backend:** operação de lane em programa de task ou mesh sem subgrupo no estágio lança
+    `NotImplementedException`, no lugar de emitir uma lane só;
+  - o caso dos dumps emite com os dois bits no perfil.
+- **Suposição da referência, mantida:** as 32 invocações do workgroup são as 32 lanes de um subgrupo, na ordem de
+  `SubgroupLocalInvocationId`. O Vulkan não garante isso; vale nas placas onde a referência roda. Tamanho de subgrupo
+  diferente de 32 em task e mesh não é recusado aqui (fica para o planejador decidir).
+- **Efeito em outros jogos:** só programas de task e mesh mudam (P6 abaixo); hoje só o Ocarina os usa.
+
+**Verificação na nuvem.**
+
+- `mesh-state-harness`: 11 casos, 98 asserções, em `-O2` (ordem declarada e semente 11) e ASan+UBSan (semente 12); `mutants.py`: 21 de 21 derrubadas por asserção, 4 novas (os dois bits fora da máscara; o bit do mesh lido pelo do task; a recusa desligada; a recusa olhando só o estágio de task).
+- `native-mesh-harness`: 12 casos, 4.486 asserções; 15 módulos válidos no `spirv-val` (`vulkan1.3`); P6 idêntico a `3782668` (vértice 300 palavras, geometria 304, fragmento 256); `mutants.py`: as 11 derrubadas por asserção. A nova (a recusa do backend desligada) saiu como sobrevivente na rodada completa porque `REQUIRE_THROWS_AS` falha sem "with expansion", que o script exige; a checagem virou `REQUIRE(refused())` e a mutação foi rodada de novo sozinha, com o controle.
+- Caso dos dumps (`[.native-shader-captured]`, 13 programas task/mesh reais, com o backend): os 13 emitem e os 13 módulos passam no `spirv-val`; `7acc35b0`, `bcee6794` e `81abcecd` passam a ler o builtin `SubgroupLocalInvocationId`, e o task tem a cédula de subgrupo.
+- `msvc-check`: 7 arquivos conferidos, 0 achados (`5428491`).
+- **Não compilam na nuvem:** `vk_pipeline_cache.cpp` e `vulkan_device.cpp` (só a sintaxe pelo `msvc-check`); o build do
+  usuário é a primeira compilação.
+
+- **Não rodou:** a suíte `[native-shader]` inteira depois de `5428491` (ele não toca o lowering nem o tradutor);
+  `tests.exe`; jogo com `5428491`.
+
+**Windows.**
+
+- **Rodada sem cunhas (usuário, 2026-11-13, Ocarina na cabana; "funcionou, sem flash"; captura e descrição em
+  S15.73):** foi em `2fd0127`, com o cache de shaders apagado.
+- **Correção a S15.73:** `2fd0127` **não** é "o mesmo código de `e05e3f1`". O `3782668` desta entrega é ancestral dele
+  (`git merge-base --is-ancestor 3782668 2fd0127`), então a rodada sem cunhas já tinha os dois estágios no perfil.
+- **O que isola a causa, e o que não isola:**
+  - a rodada com cunhas mais próxima é a de `73ec512` (captura na conversa; estado do cache não registrado);
+  - entre ela e `2fd0127` a única mudança de código é `3782668`;
+  - o cache em disco guarda o programa depois do lowering, e o perfil e o backend entram na retradução de cada
+    programa carregado; o lowering desses três programas não muda desde o dump de `2a4a2cf` (S15.71);
+  - por isso a atribuição a `3782668` é a leitura mais direta (**hipótese forte**, não isolada: o cache foi apagado na
+    mesma rodada). A rodada que isola é `e05e3f1` com o cache apagado: com cunhas, a causa é `3782668`.
+- **`5428491`, falta:** compilar (primeira compilação dos dois arquivos do Vulkan) e conferir no log a linha "Task and
+  mesh shaders", que deve terminar em "subgroup operations in task yes mesh yes". Se sair "no", os pipelines de mesh
+  passam a ser recusados com o motivo novo.
+- Cache de shaders em disco fora do lugar nas duas (o `0d52200` de outra sessão troca a versão do cache).
+
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
