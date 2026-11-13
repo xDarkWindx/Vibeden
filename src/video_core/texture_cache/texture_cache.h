@@ -2058,37 +2058,11 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         DeleteImage(overlap_id);
     }
 
-    // TODO: Only upload what we need
-    const bool receives_contents = !join_copies_to_do.empty() || !join_left_aliased_ids.empty() ||
-                                   !join_right_aliased_ids.empty();
-    const bool created_by_covering_clear =
-        IsCreatedByCoveringClear(target, new_image, receives_contents);
-    if (created_by_covering_clear) {
-        // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
-        // from (docs/gpu-contract-inventory.md 7.10.11, step 1): the guest bytes would all be overwritten before
-        // anything reads the image, so they are not uploaded. The image leaves here as it does after an upload:
-        // not modified by the CPU, tracked, and initialized on the host (the call the MSAA branch of RefreshContents
-        // makes), so that the rescale that may come before the clear is recorded copies from a valid, if undefined,
-        // image. The decision is of this instant only; nothing is kept on the image.
-        new_image.flags &= ~ImageFlagBits::CpuModified;
-        TrackImage(new_image, new_image_id);
-        runtime.TransitionImageLayout(new_image);
-    } else {
-        RefreshContents(new_image, new_image_id);
-    }
-
-    if (can_rescale) {
-        ScaleUp(new_image);
-    } else {
-        ScaleDown(new_image);
-    }
-
-    std::ranges::sort(join_copies_to_do, [this](const JoinCopy& lhs, const JoinCopy& rhs) {
-        const ImageBase& lhs_image = slot_images[lhs.id];
-        const ImageBase& rhs_image = slot_images[rhs.id];
-        return lhs_image.modification_tick < rhs_image.modification_tick;
-    });
-
+    // The aliases and the bad overlaps are registered before the upload decision (P-2a, docs/ocarina-walk-design.md
+    // 41.2), so that it can read the copies AddImageAlias makes. Registration only touches metadata (aliased_images,
+    // overlapping_images, the Alias, BadOverlap and IsRescalable flags), and nothing from here to the copy loop reads
+    // them: not the covering-clear test, RefreshContents, TrackImage, TransitionImageLayout, ScaleUp or ScaleDown.
+    // can_rescale was computed above from the siblings. It stays after the ignored overlaps are deleted, as before.
     ImageBase& new_image_base = new_image;
     for (const ImageId aliased_id : join_right_aliased_ids) {
         ImageBase& aliased = slot_images[aliased_id];
@@ -2121,6 +2095,37 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             new_image.flags |= ImageFlagBits::BadOverlap;
         }
     }
+
+    // TODO: Only upload what we need
+    const bool receives_contents = !join_copies_to_do.empty() || !join_left_aliased_ids.empty() ||
+                                   !join_right_aliased_ids.empty();
+    const bool created_by_covering_clear =
+        IsCreatedByCoveringClear(target, new_image, receives_contents);
+    if (created_by_covering_clear) {
+        // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
+        // from (docs/gpu-contract-inventory.md 7.10.11, step 1): the guest bytes would all be overwritten before
+        // anything reads the image, so they are not uploaded. The image leaves here as it does after an upload:
+        // not modified by the CPU, tracked, and initialized on the host (the call the MSAA branch of RefreshContents
+        // makes), so that the rescale that may come before the clear is recorded copies from a valid, if undefined,
+        // image. The decision is of this instant only; nothing is kept on the image.
+        new_image.flags &= ~ImageFlagBits::CpuModified;
+        TrackImage(new_image, new_image_id);
+        runtime.TransitionImageLayout(new_image);
+    } else {
+        RefreshContents(new_image, new_image_id);
+    }
+
+    if (can_rescale) {
+        ScaleUp(new_image);
+    } else {
+        ScaleDown(new_image);
+    }
+
+    std::ranges::sort(join_copies_to_do, [this](const JoinCopy& lhs, const JoinCopy& rhs) {
+        const ImageBase& lhs_image = slot_images[lhs.id];
+        const ImageBase& rhs_image = slot_images[rhs.id];
+        return lhs_image.modification_tick < rhs_image.modification_tick;
+    });
 
     if (BackStats::Enabled() && new_image.guest_size_bytes >= (1ULL << 20)) {
         NoteJoinForStats(new_image, target, created_by_covering_clear);
