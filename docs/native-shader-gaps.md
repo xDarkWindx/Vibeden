@@ -33,6 +33,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: o tradutor da referência compilado na nuvem mostrou a diferença no task `81abcecd`, o `F2I` f32 → s32 com valor fora da faixa; porte `entregue` (S15.71), falta revisão e Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. **Cunhas: sem elas em `2fd0127` (S15.73); causa em S15.74:** task e mesh fora dos estágios com subgrupo no perfil, a lane saía como 0 (`3782668`, já contido em `2fd0127`; `5428491` com teste e recusas, falta revisão e Windows). | S15.39 a S15.74 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
+| S16.33 | host e perfil do caso oculto montados das máquinas reais do usuário (`EDEN_NATIVE_HOST_FACTS`); leitor do cache de pipelines (`tools/dumps/pipeline_cache.py`) | `entregue` | S16.33 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -9052,3 +9053,150 @@ existir). Para a sombra do sol, nenhuma mudança de código está justificada se
 `EDEN_TEXTURE_TABLE_STATS=1` separa o `condition false` avaliado na CPU do resolvido no host; no Fritchii,
 `EDEN_NX2_EXP21=0` diz se a regra da view nula é o que dá a imagem certa lá.
 
+
+### S16.33 Relato: host e perfil do caso oculto pelas máquinas reais, e o leitor do cache de pipelines (codador, 2026-11-13; `b0d607ab..01ac4f15` e o commit deste relato)
+
+```text
+Item: S16.33 (pedido do planejador: parte A, host e perfil das máquinas do usuário no caso oculto; parte B, leitor do cache de pipelines). Commits: `b0d607ab..01ac4f15` (3 commits) e o deste relato. Relato: `native-shader-gaps.md` S16.33.
+Harnesses: ir_suite (NATIVE_IR_TEST=native_shader_captured.cpp, backend ligado) '[shader-dump-env],[.host-facts]': 2 casos / 63 asserções; native-shader-harness run.sh: 4 casos / 104 asserções; native-mesh-harness run.sh (para os objetos do backend): 12 casos / 4.486 asserções, spirv-val 15 módulos válidos; caso oculto no zip inteiro em três braços (abaixo) mais o braço da base `b0d607ab`; spirv-val nos módulos de cada braço; testes Python: test_host_profile.py ok, test_pipeline_cache.py ok; host_profile.py check: 2 perfis, 0 problemas; code_index --check: 0 problemas.
+Mutações: host_profile 8 de 8 derrubadas por asserção; pipeline_cache 12 de 12 derrubadas (11 por asserção, 1 pela exceção da ferramenta, dita abaixo); réplica C++ pelo caso [.host-facts]: 11 de 11 derrubadas (uma primeira escolha de mutação sobreviveu e virou asserção nova, abaixo); controles sem mutação: verdes.
+msvc-check: 1 file(s): 1 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `b0d607ab`).
+Não compilou na nuvem: nenhum (só arquivo de teste e ferramentas; o caso entra no tests.exe, primeira compilação MSVC no build do usuário).
+Só o Windows confirma: nada desta entrega pede jogo (teste e ferramentas).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: abaixo, "Decisões locais".
+Parei por: fim da entrega.
+```
+
+**O que mudou (verificado no código).**
+- `a1cbe5fc`: `tools/host-profile/host_profile.py` (`facts`, `update`, `check`) e os dois `docs/reference/host-*/host-facts.txt`.
+  Um `chave valor` por linha, ordenado, com cabeçalho que diz a origem e o `sha256` do `.json.xz`; chaves no nome da
+  estrutura do Vulkan (`VkPhysicalDeviceVulkan12Properties.driverID`, `VkPhysicalDeviceProperties.limits.<…>`,
+  `extension.<nome>`); listas de flags viram máscara com os valores de `vulkan_core.h` (versão 345); fato que o perfil não
+  tem sai `missing`; extensão ausente sai `false` (é fato da lista de extensões). Flag desconhecida, tipo errado e arquivo
+  que não é perfil do `vulkaninfo` param a ferramenta (saída 2, nada escrito).
+- `d4cc1681`: `native_shader_captured.cpp`. Com `EDEN_NATIVE_HOST_FACTS=<arquivo>`, `UserHost`/`UserProfile` passam a
+  `HostFromFacts`/`ProfileFromFacts`, réplica do construtor do `PipelineCache` (`vk_pipeline_cache.cpp`) e do que ele lê de
+  `vulkan_device.h`/`.cpp` (substituições por driver do construtor do `Device`, `GetSuitability`,
+  `RemoveUnsuitableExtensions`); a emissão de compute usa `ComputeProfile` (o `compute_profile` de `CreateComputePipeline`);
+  o caso de task e mesh aplica as recusas de pipeline do dispositivo (`MeshLimitsFromFacts` com `MeshDraw::CheckPipeline`,
+  e a recusa sem a extensão antes da emissão, como `CreateGraphicsPipeline`). Cada campo diz o acessor que espelha; o topo
+  diz que é réplica e que quem mudar o construtor muda a réplica. Fato que falta ou `missing` derruba o caso com a chave
+  no texto. Sem a variável, o host e o perfil escritos à mão ficam como estavam (agora `HandWrittenHost`/`HandWrittenProfile`),
+  calculados uma vez por caso em vez de por programa (mesmo valor). Caso oculto novo `[.host-facts]` (38 asserções): a
+  réplica sobre os dois arquivos, contra o que o código dá para esses drivers, e as falhas por chave. `env-switches.md` e
+  `code-index.md` no mesmo commit.
+- `01ac4f15`: `tools/dumps/pipeline_cache.py` (`list`, `summary`, `extract`) e o teste com cache sintético.
+
+**Procurado e reaproveitado.** `code-index.md`, `tools/README.md`, `native-ir-diff`, `ir_suite.sh`: não havia leitor de
+perfil do Vulkan nem do `vulkan.bin`. Reaproveitados: `ir_suite.sh` e os objetos do backend do `native-mesh-harness`; o
+caso oculto e seus carregadores (`LoadDumpedCode`, `ReadDumpEnv`, `DumpedGraphicsEnvironment`) sem mudança; o
+`MeshDraw::CheckPipeline` real (`video_core/mesh_draw.h`, puro) em vez de uma cópia; o estilo e o padrão de teste de
+`shader_zip.py`; o formato `.env` de `ShaderDumpEnv::Format`, replicado em Python (sem C++ no leitor, como pedido).
+
+**Os três braços no zip inteiro (medido; extração nova, 6.629 arquivos; `EDEN_NATIVE_SPIRV_CHECK`, `EDEN_NATIVE_INFO_REPORT`
+e `EDEN_NATIVE_SPIRV_OUT`; um processo por braço).**
+
+| Braço | Compute: programas / falhas / emitidos | Task e mesh | Fragmento e vértice | Módulos emitidos | spirv-val |
+| --- | --- | --- | --- | --- | --- |
+| base `b0d607ab` | 203 / 14 / 189 | 24 emitidos | 789 fs, 684 vs emitidos | 1.686 | — |
+| sem a variável | 203 / 14 / 189 | 24 emitidos | 789 fs, 684 vs | 1.686 | 1 inválido |
+| fatos da RTX 5060 Ti | 203 / 14 / 189 | 24 emitidos | 789 fs, 684 vs | 1.686 | 1 inválido |
+| fatos da RX 9070 XT | 203 / 14 / 189 | **24 recusados** ("task/mesh program on an AMD driver") | 789 fs, 684 vs | 1.662 | 1 inválido |
+
+As 14 falhas de compute são as mesmas nos quatro braços, linha a linha (13 "constant read the emulator did not make", 1
+"Failed to track indirect branch"); o inválido é o mesmo `04007ef01f8ae000_2cc7874b7b861059_fs` (`PrimitiveId` sem
+`Geometry`). **Sem a variável = base, byte a byte:** os 1.686 módulos e as linhas do `EDEN_NATIVE_INFO_REPORT` iguais aos
+de `b0d607ab`; os totais batem com S16.30 (1.686 traduzidos e emitidos, as mesmas 14 falhas, o mesmo módulo inválido;
+por título e estágio, a tabela de lá). Com o binário final, os três braços foram rodados de novo e deram módulos idênticos
+aos da primeira rodada.
+
+**A.5: onde a RTX 5060 Ti real difere do host e do perfil escritos à mão (medido pelos campos; todos os outros campos de
+`Profile` e `HostTranslateInfo` são iguais, inclusive os limites de descritores).** A coluna "módulos" conta, sobre os
+1.686, os que mudam quando só esse campo volta ao valor escrito à mão (uma rodada por campo):
+
+| Campo | À mão | Real | Quem está certo | Módulos |
+| --- | --- | --- | --- | --- |
+| `profile.support_fp32_denorm_preserve`, `support_fp32_denorm_flush` | sim, sim | não, não | o real: `vk_pipeline_cache.cpp:484` e seguinte leem `shaderDenormPreserveFloat32`/`FlushToZeroFloat32`, falsos no driver 610.88 | 761 (quase toda a emissão: modos de execução) |
+| `host.support_float16` (tradução) | sim | não | o real: `vulkan_device.cpp:588`, o construtor desliga `shaderFloat16` na NVIDIA Ampere ou mais nova; a arquitetura vem de `primitiveFragmentShadingRateWithMultipleViewports` (verdadeiro) | 320 (269 fs e 37 cs do Ocarina, 11 cs e 1 fs do FE, 2 cs de `040077201be50000`); muda o IR: 22 linhas de contagem de instruções |
+| `compute_profile.prefer_subgroup_ballot_reduction` | não | sim | o real: `vk_pipeline_cache.cpp:1534`, programa com cópias nativas, NVIDIA e operações aritméticas de subgrupo; o caso usava o perfil do construtor para compute | 46 compute |
+| `profile.support_shader_quad_control` | não | sim | o real: `vk_pipeline_cache.cpp:498`, `IsKhrShaderQuadControlSupported` (extensão e recurso presentes) | 26 fs |
+| `profile.required_guest_warp_size_stages` | 0 | bit de compute | o real: `vk_pipeline_cache.cpp:551` (AMD.1, entrou depois do perfil escrito à mão) | 0 (na NVIDIA `GuaranteesGuestWarpSize` já vale pelo máximo de 32) |
+
+União: 1.074 dos 1.686 módulos mudam entre "sem a variável" e "fatos da RTX 5060 Ti"; nenhuma tradução passa a falhar ou
+deixa de falhar. **Não corrigi os valores escritos à mão** (fora do pedido); a lista é para o planejador decidir se o padrão
+do caso passa a ser o arquivo da RTX 5060 Ti.
+
+**O braço da AMD contra o da NVIDIA (medido).** Campos que diferem do escrito à mão, além dos da tabela: subgrupo máximo 64,
+`warp_size_potentially_larger_than_guest`, sem `has_broken_fp16_float_controls`, `need_gather_subpixel_offset`, controles de
+float só de 32 bits (`support_separate_*` falsos), denormal fp16 descartável, sem `VK_NV_viewport_array2` e sem passthrough
+de geometria, alinhamento de storage 4, limites de descritores 2^32−1 e 8 dinâmicos, `needs_demote_reorder`, sem a redução
+por cédula. Módulos que mudam da NVIDIA para a AMD: 1.318 dos 1.662 emitidos nos dois; 29 linhas de contagem de instruções.
+- **Task e mesh:** os 24 recusados antes da emissão, como o emulador recusa: `RemoveUnsuitableExtensions`
+  (`vulkan_device.cpp:1492`) desliga `VK_EXT_mesh_shader` em driver AMD, e `CreateGraphicsPipeline`
+  (`vk_pipeline_cache.cpp:1079`) recusa o pipeline com o motivo `AmdDriver`. A réplica reproduz as duas coisas
+  (`MeshLimitsFromFacts`, e o caso lança o `Name` da recusa no passo "pipeline"); na NVIDIA o `CheckPipeline` com os
+  números da emissão não recusa nenhum dos 24.
+- **HMMA do FE: diferente do esperado no pedido.** Com os fatos reais da RX 9070 XT, **nenhum** compute do FE é recusado: o
+  AMD.1 (`0a699153`, `hmma-design.md` "Pedido AMD.1") está nesta árvore, e o dispositivo aceita exigir 32 lanes em compute
+  (`requiredSubgroupSizeStages` 0xf0 inclui compute), então `GuaranteesGuestWarpSize(Compute)` vale. **A recusa do log do
+  usuário se reproduz** trocando só esse fato por 0xd0 (sem compute) numa cópia do arquivo: exatamente **10** computes do FE
+  caem em "Software HMMA requires a guaranteed 32-lane subgroup with shuffle support" (`emit_spirv_tensor.cpp:34`), o número
+  de pipelines recusados da nota de 2026-11-13 em `hmma-design.md`. O caso `[.host-facts]` guarda as duas leituras.
+
+**Parte B, o cache de pipelines (verificado e medido).** O leiaute da versão 39 é o de hoje: entre `8a93fa65` (o build do
+usuário, `CACHE_VERSION = 39`, de `0d52200a` a `03324236`) e a ponta, `shader_environment.cpp` só muda no lowering
+(`LowerNativeCode`), e `shader_environment.h`, `environment.h`, `stage.h`, `program_header.h`, `fixed_pipeline_state.h`,
+`vk_graphics_pipeline.h`, `vk_pipeline_cache.h`, `program_address_map.h` não mudam; as subidas 40 a 43
+(`03324236`, `3f6249e1`, `731dd1ec`, `ce0fdb49`) foram pela saída do lowering. Chave de compute: 24 bytes; gráfica: 1.056
+(`sizeof(FixedPipelineState)` = 1.008, compilado na nuvem). Os dois arquivos são lidos até o último byte, sem problema:
+
+| Cache | Pipelines | Programas distintos | No zip (mesmo título) | Fora do zip | Combinações |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina `0400486024dec000` | 1.312: 1.220 gráficos, 92 compute | 946: cs 92, fs 447, ms 21, ts 2, vs 384 | 946 | **0** | vs+fs 1.075, ts+ms+fs 145, cs 92 |
+| FE `04007ef01f8ae000` | 1.504: 1.454 gráficos, 50 compute | 662: cs 50, fs 326, vs 286 | 662 | **0** | vs+fs 1.454, cs 50 |
+
+Nenhum programa dos dois caches tem bloco nativo (contagem de instruções nativas zero em todos). Um programa entra uma vez
+por pipeline: 344 do Ocarina e 292 do FE estão em mais de um, e 183 e 174 deles leram palavras de constant buffer
+diferentes em pipelines diferentes (até 47 e 91 variantes do `.env`); o código é sempre o mesmo para o mesmo hash.
+
+**`extract` funciona e foi conferido contra o zip:** os 1.608 `.ash` extraídos são iguais byte a byte aos do zip (946 e
+662), e o `.env` de cada programa do zip é igual a uma das variantes do cache (no nome simples, a última variante do
+arquivo: 922 de 946 e 661 de 662; as outras 25 batem com outra variante). **O caso oculto sobre os programas extraídos**
+(sem a variável, nome simples): 1.608 traduzidos e emitidos, nenhuma recusa (cs 92+50, fs 447+326, ms 21, ts 2,
+vs 384+286), spirv-val com o mesmo único inválido do FE. Com todas as variantes do Ocarina (`--variants`, 1.424 arquivos):
+1.424 traduzidos e emitidos. Como os caches não trazem programa que o zip não tenha, o ganho deles é a **chave** (que
+programas andam juntos e o estado fixo) e as variantes do ambiente, não programas novos.
+
+**Decisões locais.**
+1. Ferramenta em `tools/host-profile/` com subcomandos `facts`, `update`, `check` (o pedido falava em `--check`).
+2. Chave dos fatos = nome da estrutura do perfil; a única troca de nome aceita é a de robustness2 (EXT → KHR, mesmo
+   leiaute), dita na ferramenta.
+3. A réplica cobre só dispositivos Vulkan 1.3 ou mais novos e, na NVIDIA, só o primeiro ramo de `GetNvidiaArchitecture`
+   (`VK_KHR_fragment_shading_rate`); Qualcomm recusa (o teste de versão do driver não está replicado). Cada caso recusa
+   em voz alta.
+4. `compute_profile` e as recusas de mesh entram na réplica (estão no caminho que o emulador percorre para esses
+   programas), só com a variável.
+5. O caso `[.host-facts]` é oculto: lê os arquivos de `docs/reference` por `__FILE__`.
+6. No cache, programa repetido com outras palavras de constant buffer é variante, não problema; `extract` escreve a última
+   do arquivo no nome simples (o `DumpImpl` sobrescreve o dump a cada pipeline montado) e `--variants` escreve as outras
+   como `<título>-cachev<versão>-v<n>_…`. O mesmo hash com outro código ou outro campo fixo é problema.
+7. Casamento com o manifesto do zip pelo título do nome do arquivo do cache, hash e estágio.
+
+**Mutações (temporárias, desfeitas).** host_profile (8): `missing` adivinhado como `false`; flag desconhecida pulada;
+sem o apelido de robustness2; sem ordenar; `check` cego a arquivo velho; booleano sem conferência de tipo; extensão
+ausente como `missing`; sem conferir o `$schema`: todas derrubadas por asserção. pipeline_cache (12): deslocamento de
+compute sempre 0x50; zero com base (`0x0`); cbuf sem ordenar; sem o preenchimento do `DumpImpl`; bytes sobrando
+ignorados; contagem de ambientes sem conferência; conflito de código ignorado; primeira variante no nome simples;
+manifesto sem título; versão sem conferência; hash pedido e ausente calado: derrubadas por asserção; estágio sem
+conferência: o teste cai pela exceção (`KeyError`) da própria ferramenta, não por asserção. Réplica (11, pelo caso
+`[.host-facts]`): sem o desligamento de fp16 da NVIDIA; sem o da AMD; `warp_size_potentially_larger_than_guest` falso;
+mesh ligado em driver AMD; `missing` aceito; independência de float sem conferir o valor; `needs_demote_reorder` falso;
+redução por cédula em qualquer fabricante; preservação de denormal fp32 sempre ligada; estágio exigível lido do bit de
+fragmento; só o controle de tamanho, sem o estágio. A primeira forma da penúltima (bit de fragmento) sobreviveu às
+asserções sobre os dois arquivos reais, que têm fragmento e compute: entrou a asserção sobre a cópia com 0xd0, que a derruba.
+
+**O que não rodou e por quê.** O `[.host-facts]` e o caso oculto não rodam no `tests.exe` por padrão (ocultos). Não rodei
+os braços com `EDEN_NATIVE_IR_DUMP` (a contagem de módulos e as linhas de informação bastaram para atribuir as mudanças).
+A réplica não foi comparada com um log do emulador na RX 9070 XT linha a linha (o log `daa290cd` é anterior ao AMD.1); a
+comparação possível foi a da recusa de HMMA acima. Nada do zip mudou (`shaders.zip` intocado).

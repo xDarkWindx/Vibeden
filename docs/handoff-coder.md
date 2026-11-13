@@ -1,10 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13 (S16.33 entregue na branch `refactor-lowering`) · `dev` no commit deste handoff (último código: `b7ef48d6`; última ferramenta: `047d9535`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
 - Em curso: nenhum. HMMA na AMD, etapa 1, entregue no branch `amd-hmma` (`hmma-design.md`, "Pedido AMD.1"), espera revisão, integração pelo planejador e a rodada do FE na RX 9070 XT. M17 fase 1 entregue (`gpu-contract-inventory.md` 7.9.43: `cf922880..047d9535`; 38 programas do Ocarina a zero acesso não rastreado), espera revisão do diff e a rodada do Ocarina fora da cabana com o A/B contra `native_table_pointers=off`. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
+- Em curso: nenhum. S16.33 entregue (branch `refactor-lowering`, `b0d607ab..01ac4f15` e o commit do relato): caso oculto com host e perfil das máquinas reais (`EDEN_NATIVE_HOST_FACTS`) e leitor do cache de pipelines; espera revisão do diff e a decisão do planejador sobre a tabela A.5 (o padrão do caso continua o escrito à mão).
 - Em curso: nenhum. Corrida G entregue (S16.28: `92423518..dc4b0b52` na branch `refactor-lowering`, rebaseada sobre o `dev` `395f6980` para avanço direto): operandos de registrador declarados, `Context::Reg` em todas as famílias, M18, verificador de vazamento; zero vazamento na ponta. M17 fase 1 entregue (`gpu-contract-inventory.md` 7.9.43: `cf922880..047d9535`; 38 programas do Ocarina a zero acesso não rastreado), espera revisão do diff e a rodada do Ocarina fora da cabana com o A/B contra `native_table_pointers=off`. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
@@ -30,6 +31,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 - Para o revisor e o planejador: `92423518..dc4b0b52` (corrida G; relato `native-shader-gaps.md` S16.28; três `[FIX]` só de recusa, sem `CACHE_VERSION`) · espera: revisão do diff, avanço do `dev` e a linha M18 de S16.9.
 - Para o revisor: `a31d5ec1`, `3f6249e1`, `b7ef48d6`, `047d9535` (M17 fase 1; relato `gpu-contract-inventory.md` 7.9.43; afastamentos de 7.9.42 ditos lá) · espera: revisão do diff.
 
+- Para o revisor e o planejador: `a1cbe5fc`, `d4cc1681`, `01ac4f15` (S16.33: fatos do host, réplica do construtor do `PipelineCache` no caso oculto, leitor do cache de pipelines; relato `native-shader-gaps.md` S16.33) · espera: revisão do diff e decisão sobre a tabela A.5.
 - Para o revisor e o planejador: `0a69915`, `2f6818d` no branch `amd-hmma` (HMMA por software onde o estágio exige 32 lanes; relato `hmma-design.md` "Pedido AMD.1", com três deixas) · espera: revisão do diff e integração ao `dev`.
 
 ## 5. Decisões vigentes
