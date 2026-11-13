@@ -74,6 +74,17 @@ FAMILIES = {
    'isetp-not-shadowed': ("    case 0x20c: operand(24); operand(32); break;\n", ""),
    'isetp-source-a-dropped': ("    case 0x20c: operand(24); operand(32); break;", "    case 0x20c: operand(32); break;"),
  }}),
+ # S16: USEL (0x887) and UISETP (0x88c) under a uniform guard, Fritchii 4f5c531.
+ 'uniform-guard': ('Native uniform select and uniform comparison take a uniform guard*', {L: {
+   'usel-guard-refused': ("            if (condition > 6 || target == ~0U || a == ~0U || b == ~0U || guard == 15 ||", "            if (condition > 6 || target == ~0U || a == ~0U || b == ~0U || guard != 7 ||"),
+   'usel-guard-dropped': ("            emit(0x5ca0000000000000ULL | (u64{guard == 7 ? 7U : (guard & 8) | guard_slot} << 16) | target |", "            emit(0x5ca0000000000000ULL | (u64{7} << 16) | target |"),
+   'usel-guard-not-loaded': ("            const u32 mask = (1U << temporary) | (guard != 7 ? 1U << guard_slot : 0U);", "            const u32 mask = 1U << temporary;"),
+   'usel-immediate-guest-guarded': ("            if (opcode == 0x887) emit(0x0100000000000000ULL | (u64{7} << 16) | 252 | (u64{15} << 12) | (u64{insn.words[1]} << 20));", "            if (opcode == 0x887) mov_imm(252, insn.words[1]);"),
+   'usel-never-guard-accepted': ("            if (condition > 6 || target == ~0U || a == ~0U || b == ~0U || guard == 15 ||", "            if (condition > 6 || target == ~0U || a == ~0U || b == ~0U ||"),
+   'uisetp-guard-refused': ("                native_predicate == 15 || a == ~0U || b == ~0U)\n                return fail(index, \"native uniform comparison mode\");", "                native_predicate != 7 || a == ~0U || b == ~0U)\n                return fail(index, \"native uniform comparison mode\");"),
+   'uisetp-guard-dropped': ("            emit(0x5b60000000000000ULL | (u64{guard} << 16) | 7 | (u64{temporary} << 3) |", "            emit(0x5b60000000000000ULL | (u64{7} << 16) | 7 | (u64{temporary} << 3) |"),
+   'uisetp-immediate-guest-guarded': ("            if (opcode == 0x88c) emit(0x0100000000000000ULL | (u64{7} << 16) | 252 | (u64{15} << 12) | (u64{insn.words[1]} << 20));", "            if (opcode == 0x88c) mov_imm(252, insn.words[1]);"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

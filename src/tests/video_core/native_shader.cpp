@@ -16320,6 +16320,77 @@ TEST_CASE("Native MOV I2FP and ISETP shadow registers above the reserve", "[nati
     }
 }
 
+namespace {
+/// URn as the lowering maps it: UR0..UR15 at R216.., UR16..UR62 just below (UR16..31 at R200..215).
+u32 MappedUniform(u32 ur) {
+    return ur < 16 ? 216 + ur : 216 - (ur / 16) * 16 + ur % 16;
+}
+} // namespace
+
+TEST_CASE("Native uniform select and uniform comparison take a uniform guard", "[native-shader][native-uniform-guard]") {
+    // S16 (Fritchii fritchii-v5.8.4 4f5c531, guard_slot): the USEL and UISETP words where the Ocarina programs of the zip
+    // stopped. The guard UPm (bits 12-15) is R239 bit 6-m; a false guard keeps the target, and the guest's P0..P6 never
+    // change, also when the guest's P(m) disagrees with UPm (the immediate must not hang on the guest predicate).
+    struct Select { Native word; u32 dest, a, condition, guard; };
+    const std::array selects{
+        Select{{{0x04040887, 0x00000020, 0x08800000, 0x000fe200}}, 4, 4, 1, 0},   // @UP0 UR4 = UP1 ? UR4 : 0x20
+        Select{{{0x10104887, 0x00000020, 0x08000000, 0x000fe200}}, 16, 16, 0, 4}, // @UP4 UR16 = UP0 ? UR16 : 0x20
+        Select{{{0x15154887, 0x00000020, 0x08000000, 0x000fc800}}, 21, 21, 0, 4},
+    };
+    for (const Select& form : selects) {
+        const std::array<Native, 2> input{{form.word, VertexTransform.back()}};
+        for (u32 bank = 0; bank < 128; ++bank) {
+            for (const u32 guest : {0U, 0x7fU}) {
+                ScalarNativeMachine machine;
+                for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (guest >> p) & 1;
+                machine.regs[239] = bank;
+                machine.regs[MappedUniform(form.a)] = 0x1234;
+                const auto before = machine.predicates;
+                ExecutePredicatedScalarNative(input, machine);
+                const bool run = (bank >> (6 - form.guard)) & 1;
+                const bool condition = (bank >> (6 - form.condition)) & 1;
+                INFO("word=" << std::hex << form.word.words[0] << " bank=" << bank << " guest=" << guest);
+                REQUIRE(machine.regs[MappedUniform(form.dest)] == (run && !condition ? 0x20U : 0x1234U));
+                REQUIRE(machine.regs[239] == bank);
+                REQUIRE(machine.predicates == before);
+            }
+        }
+    }
+    // UISETP.GT.U32.AND UPn, PT, URa, 0x1f, PT under a uniform guard UPm.
+    struct Compare { Native word; u32 a, output, guard; };
+    const std::array compares{
+        Compare{{{0x1000488c, 0x0000001f, 0x0bf44070, 0x000fe400}}, 16, 2, 4},
+        Compare{{{0x1500488c, 0x0000001f, 0x0bf04070, 0x000fe200}}, 21, 0, 4},
+        Compare{{{0x0d00188c, 0x0000001f, 0x0bf84070, 0x000fe400}}, 13, 4, 1},
+        Compare{{{0x1900488c, 0x0000001f, 0x0bf24070, 0x000fc400}}, 25, 1, 4},
+    };
+    for (const Compare& form : compares) {
+        const std::array<Native, 2> input{{form.word, VertexTransform.back()}};
+        for (u32 bank = 0; bank < 128; ++bank) {
+            for (const u32 guest : {0U, 0x7fU}) {
+                for (const u32 value : {0U, 0x1fU, 0x20U, 0xffffffffU}) {
+                    ScalarNativeMachine machine;
+                    for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (guest >> p) & 1;
+                    machine.regs[239] = bank;
+                    machine.regs[MappedUniform(form.a)] = value;
+                    const auto before = machine.predicates;
+                    ExecutePredicatedScalarNative(input, machine);
+                    const bool run = (bank >> (6 - form.guard)) & 1;
+                    const u32 mask = 1U << (6 - form.output);
+                    INFO("word=" << std::hex << form.word.words[0] << " bank=" << bank << " guest=" << guest << " value=" << value);
+                    REQUIRE(machine.regs[239] == (run ? (bank & ~mask) | (value > 0x1f ? mask : 0U) : bank));
+                    REQUIRE(machine.predicates == before);
+                }
+            }
+        }
+    }
+    // The guard !UPT never runs: refused, not lowered as an unguarded instruction.
+    for (Native never : {selects[0].word, compares[0].word}) {
+        never.words[0] |= 0xfU << 12;
+        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{never, VertexTransform.back()}}));
+    }
+}
+
 TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
           "[native-shader][native-jump-table]") {
     // S15.58 item 3 (S15.61): IMAD Rd, Ra, 2^k, RZ as SHL Rd, Ra, k (Frizti/Fritchii fritchii-v5.8.4 4f5c531). The
