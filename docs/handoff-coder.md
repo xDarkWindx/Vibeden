@@ -21,6 +21,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 - Para o revisor: `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, relato S15.65; e `f3023d0`, `6f846c6` `73ec512`, `3782668` e `5428491` (S15.71, S15.74) · espera: revisão do diff.
 - Para o revisor: `c0562ae`, `e9c69cb`, `8630bc2` (S16.16 H2a, H3, M-2; relato `native-shader-gaps.md` S16.17) · espera: revisão do diff.
+- Para o revisor e o planejador: `4ec72ae` (caso oculto cobre fragmento, vértice e geometria) e a medida da parte B (relato `native-shader-gaps.md` S16.19; o host dos laços de compute, task e mesh não é o da NVIDIA, decisão pedida lá) · espera: revisão do diff e decisão.
 - Para o planejador: os cinco programas que ainda param em `0x292`, `0x202` e `0x887` (S15.65) · espera: decisão.
 
 ## 5. Decisões vigentes

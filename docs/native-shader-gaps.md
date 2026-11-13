@@ -7714,7 +7714,7 @@ família migrada e em toda corrida de auditoria, procurar e listar aqui:
 Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na linha de estatísticas, ou item aberto com a
 razão de ficar.
 
-| M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B; **levantamento feito em 2026-11-13: S16.16** (3 de prioridade alta, 12 média; nada corrigido ainda) |
+| M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B; **levantamento feito em 2026-11-13: S16.16** (3 de prioridade alta, 12 média; nada corrigido ainda); caminhos de tradução e emissão medidos no zip: S16.19 |
 | M11 | **O zip não tem nenhum programa nativo do FE nem do Pokopia** (4.773 arquivos do Ocarina, 65 do Bananza, 18 do Kirby, 23 do Mario Tennis). Toda prova "idêntico no zip" e toda medida "nunca ligado no zip" valem só para esses jogos. Duas formas do trabalho do FE (`DEPBAR` com a lista de scoreboard, `HFMA2 .RELU` com a condição negada) usam bits que a linha do Mesa não tem, e só a suíte as pegou | `docs/dumps/shaders.zip` | contagem por título (planejador); achado F1 da corrida E | `aberto`, **bloqueia a integração das recusas novas em modo de recusa**: pedir ao usuário dumps do FE, do Pokopia e do Bananza com o build do `dev` (que já grava os nativos aceitos, `8e52e87b`), e refazer as medidas; até lá, a regra entra em modo de aviso (corrida F) |
 | M12 | a flag de fonte uniforme (bit 91) segue sem conferência em `FFMA` `c23`/`e23`, `IMNMX` `c17`, `I2FP` `c45` e `SEL` `c07` | `lowering/float.h`, `integer.h` | corrida E (F4) | **corrigido** na branch: `ddc61273` (`FFMA`, `I2FP`), `1c0ce822` (`IMNMX`, `SEL` `c07`) |
 | M13 | a lista de opcodes uniformes remapeados existe duas vezes (a cadeia `||` do motor e `RemappedOpcodes` em `dispatch.h`); divergência é pega com recusa ruidosa | `lower_to_maxwell.h`, `lowering/dispatch.h` | corrida E (F2) | **corrigido** na branch: `3cac4b91` |
@@ -8099,3 +8099,166 @@ repetem com a ferramenta commitada.
 **O que muda no que se espera do Windows:** as perguntas (1) e (2) da linha "Contadores da auditoria M3" de
 `windows-pending.md` estão respondidas pelo zip (não e sim, respectivamente). Fica só a (3): nenhum compute recusado.
 
+
+### S16.19 Relato: cobertura dos dumps de fragmento e vértice no caso oculto, e medida dos caminhos silenciosos no zip (codador; 2026-11-13; `4ec72ae` e o commit deste relato)
+
+```text
+Item: S16.18 R5 (ferramenta) e medida de S16.16 M-3, M-4, M-7 a M-10, M-12 e H1 no zip. Commits: `4ec72ae` (1 commit, só teste) e o deste relato. Relato: `native-shader-gaps.md` S16.19.
+Harnesses: caso oculto `[.native-shader-captured]` (ir_suite com o backend do native-mesh-harness, Sirit v1.0.5) sobre o zip extraído: 3 casos; compute 152 programas, as mesmas 14 falhas antes e depois; task e mesh 13, verde antes e depois; fragmento 454 de 455 com `.env` atual traduzem e emitem, vértice 392 de 392; 997 módulos válidos no spirv-val --target-env vulkan1.3; linhas de EDEN_NATIVE_INFO_REPORT de compute, task e mesh idênticas byte a byte às de `ef40b6a4`.
+Mutações: 1 de 1 derrubada (host sem handles de textura em buffer: 182 fragmentos falham com "Buffer-backed textures…"); controle: a falha única de antes.
+msvc-check: 1 file(s): 1 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `ef40b6a4`).
+Não compilou na nuvem: nenhum (só código de teste).
+Só o Windows confirma: nada desta entrega (ferramenta de nuvem); os caminhos medidos na parte B dizem o que vale pedir a uma partida.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (só teste).
+Lacunas locais decididas: caso novo em vez de alargar o de task e mesh; host e perfil da NVIDIA só no caso novo; tipo de textura Color2D; variável EDEN_NATIVE_SHADER_GFX.
+Parei por: fim da entrega.
+```
+
+**Parte A: o que mudou (`4ec72ae`, só teste, nenhum código do emulador).** `native_shader_captured.cpp` ganhou o caso "Dumped
+fragment, vertex and geometry programs translate and emit with their environment" (`[.native-shader-captured]`): todo
+`*_fs.ash`, `*_vs.ash` e `*_gs.ash` cujo `.env` traz estágio e cabeçalho (`f23deb3` em diante) é traduzido como o caso de task e
+mesh já fazia (o `.ash` a partir do deslocamento inicial, o CFG em início + `sizeof(ProgramHeader)` como `CreateGraphicsPipeline`,
+toda palavra de cbuf tirada do `.env`, e leitura que o emulador não fez derruba o programa) e, com `EDEN_NATIVE_SPIRV_CHECK`,
+emitido depois de `ConvertLegacyToGeneric`, como o cache de pipelines faz. Dump sem `.env`, ou com `.env` de antes dos campos de
+estágio e cabeçalho, é **contado como pulado** e dito num `WARN` (aparece mesmo com o caso verde) e no `INFO` da falha; não
+falha o caso. Para task e mesh continua falha, como antes. `EDEN_NATIVE_SHADER_GFX` filtra pelo nome; `EDEN_NATIVE_IR_DUMP`,
+`EDEN_NATIVE_INFO_REPORT` e `EDEN_NATIVE_SPIRV_OUT` valem como nos outros dois casos (`env-switches.md` e `code-index.md`
+atualizados).
+
+**Host e perfil (verificado no código; os limites do dispositivo são hipótese).** `UserHost` e `UserProfile` imitam a máquina do
+usuário: o que `vk_pipeline_cache.cpp` deriva do driver ou de política vem como ele faz para NVIDIA (`needs_demote_reorder` falso,
+`support_conditional_barrier` verdadeiro, `has_broken_fp16_float_controls` verdadeiro, `accept_float_handle_arm` verdadeiro pelo
+modo 0 da política, `support_buffer_texture_handles` pelo `shaderSampledImageArrayNonUniformIndexing`); os limites e recursos do
+dispositivo (1.048.576 imagens amostradas, recursos por estágio 2^32−1, alinhamento de SSBO 16, controles de float, workgroup
+explícito, 8 distâncias de recorte) são os que os drivers NVIDIA dessa geração relatam, **não lidos de um log do usuário**
+(hipótese). Sem os limites, `max_per_stage_*` zero faria todo array dinâmico de texturas ter um elemento e toda tabela de
+texturas em buffer ser recusada ("aggregate descriptor limits"). O `RuntimeInfo` é o padrão, com o fragmento vendo todo
+atributo escrito pelo estágio anterior (`previous_stage_stores.mask.set()`, como `MakeRuntimeInfo` sem programa anterior).
+O que o `.env` não traz e o caso fixa: tipo de textura de um handle (`Color2D` para todos; o ambiente de task e mesh fica com o
+valor de antes), classificação de ponteiro de storage (o padrão do `Environment`, "é ponteiro") e estado da transformação de
+viewport (`EmptyEnvironment`, ligado: o passe de posição não age).
+
+**Procure antes de construir: o que foi reaproveitado.** Não há carregador paralelo: o `MeshFixture` do caso de task e mesh virou
+`DumpedGraphicsEnvironment` (no namespace anônimo, com o campo `texture_type`), e a leitura do código com a conferência de fase
+(`LoadDumpedCode`), a leitura do `.env` (`ReadDumpEnv`) e a gravação do módulo (`KeepModule`) passaram a servir os três laços
+(compute, task e mesh, e o novo). `ReportInfo` (S16.18) e `EmptyEnvironment` (`native_shader_environment.h`) servem como estavam.
+O host dos laços de compute e de task e mesh **não mudou** (pedido do planejador; ver "Fora do escopo").
+
+**Contagens (medido; uma passada sobre `docs/dumps/shaders.zip` extraído, 4.879 arquivos).**
+
+| Estágio | Dumps | Sem `.env` | `.env` sem estágio ou cabeçalho | Com `.env` atual | Traduzidos | Emitidos | Falhas |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| fragmento | 527 | 64 | 8 | 455 | 454 | 454 | 1 |
+| vértice | 453 | 58 | 3 | 392 | 392 | 392 | 0 |
+| geometria | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| compute (antes = depois) | 152 | 34 | — | 118 com `.env` | 138 | 138 | 14 |
+| task e mesh (antes = depois) | 13 | 0 | 0 | 13 | 13 | 13 | 0 |
+
+Todos os 997 módulos emitidos passam no `spirv-val --target-env vulkan1.3 --scalar-block-layout` (medido). A sonda de S16.18
+traduzia 299 fragmentos e 366 vértices com outro ambiente (sem as leituras de cbuf do `.env` e sem os handles de textura em
+buffer); não decompus a diferença programa a programa.
+
+**Falhas, por motivo.**
+- **Fragmento, 1:** `0400486024dec000_30fc73a642a0053b_fs.ash translate: constant read the emulator did not make: bank 2
+  offset 32`. É o fragmento da tabela de 180.225 elementos, dumpado pelo build `34b0d3c` (chegada `2026-11-13-ocarina-34b0d3c`),
+  quando a tradução ainda recusava a tabela (S15.69); o `.env` tem só as seis leituras do banco 0 que aquele build fez. A
+  tradução de hoje (com `18e1f214`, S15.70) segue adiante e lê palavras que o dump não guardou. **Limitação do dump, não defeito
+  do tradutor** (hipótese apoiada no `.env` e em S15.70); um dump novo desse programa a fecha.
+- **Compute, 14 (o mesmo antes e depois; pergunta de S16.18):** os 14 têm `.env`, mas do formato de antes de `98438f9` (S15-D34):
+  sem estágio e **sem nenhuma leitura de cbuf** (verificado nos arquivos). 13 param em "constant read the emulator did not make"
+  (banco 0, deslocamentos 32 a 328) e 1 (`5161ff6650a3e7dd`) no CFG, "Failed to track indirect branch", porque o desvio indireto
+  depende de cbuf que o `.env` não tem. Há 22 `.env` de compute nesse formato antigo; os outros 8 traduzem porque não leem cbuf.
+  Não é falta de `.env` (os 34 sem `.env` traduzem todos, com bancos zerados). Nada corrigido.
+- Nenhuma falha de tradução ou emissão com cara de defeito do tradutor apareceu nos 846 programas novos.
+
+**Parte B: caminhos silenciosos de S16.16 tomados pelos programas do zip (medido por mim; uma passada por braço;
+instrumentação local, revertida antes dos commits).** Duas passadas: **(1)** o caso como está commitado; **(2)** o mesmo com
+`UserHost` e `UserProfile` também nos laços de compute e de task e mesh. A tabela é a (2), a da máquina do usuário; a (1) só
+difere em M-3, M-12 na emissão e no histograma (abaixo). Os 997 programas traduzidos chegaram todos à emissão nas duas passadas
+(cs 138, fs 454, vs 392, ms 11, ts 2), então um zero é zero nesses programas, não estágio que não emitiu.
+
+| Caminho | Programas que o tomam, por estágio | Ocorrências | Exemplos |
+| --- | --- | --- | --- |
+| M-7, deslocamento não constante descartado (amostra, dref, gradiente) | nenhum | 0 | — |
+| M-7, gather PTP com deslocamentos não imediatos ignorados | nenhum | 0 | — |
+| M-8, LOD implícito fora do fragmento (amostra e dref) | nenhum | 0 | — |
+| M-8, idem com bias descartado | nenhum | 0 | — |
+| M-9, função de leitura de atributo indexado definida | fs 1 | 1 | `1193289117fe6cd9_fs` |
+| M-9, função de escrita de atributo indexado definida | nenhum | 0 | — |
+| M-10, MOV com máscara diferente de 0xf e 0x1 pulado | nenhum | 0 | — |
+| M-10, `VOTE` em vértice, tesselação ou geometria sem efeito | nenhum | 0 | — |
+| M-4, array dinâmico de texturas clássico com teto e `UMin` | nenhum | 0 | — |
+| (vizinho de M-4) tabela de texturas em buffer com `UMin` no índice (S13.43 item 1: índice além da tabela lê o último elemento) | fs 76 | 1.464 usos; a tabela tem 1.025 elementos em todos | `0445080487a73b65_fs`, `0e38d190c9986efa_fs` |
+| M-12, fp32 flush e preserve no mesmo programa (nenhum modo declarado) | cs 75, fs 296, vs 147, ms 2 | 520 programas | `04e590f4ebe8b638_cs`, `0069ac014f4e5337_fs` |
+| M-12, fp16 flush e preserve no mesmo programa | nenhum | 0 | — |
+| M-3, programa que emite `OpControlBarrier` e escreve SSBO ou imagem | cs 31 (17 escrevem SSBO, 15 imagem; nenhum só por memória global de fallback) | 461 barreiras | `04e590f4ebe8b638_cs`, `0c1eeb602c3f8529_cs` |
+| H1, `Repeat` guardado pelo contador de segurança | cs 37, fs 268, ts 1 (306 programas com laço) | 421 laços | `04e590f4ebe8b638_cs`, `053b295ce06a6a64_cs` |
+| H1, laço dentro de outro laço | cs 11, fs 3, ts 1 (15 programas; profundidade máxima 2) | 18 laços internos | `053b295ce06a6a64_cs`, `2a26072fdf30aa2f_cs` |
+
+Distribuição de H1: 691 programas sem laço, 208 com um, 87 com dois, 6 com três, 4 com quatro, 1 com cinco; a contagem de nós
+`Repeat` no IR é igual à de guardas emitidas em todos os programas. Por jogo: Ocarina 987 programas (H1 303, M-3 25, M-12 516);
+Kirby 6 de compute (H1 3, M-3 3, M-12 2); Mario Tennis 4 de compute (M-3 3, M-12 2). O exemplo de M-9 também tem laço aninhado.
+
+**Item 9, histograma de tudo o que o recompilador registra na tradução e na emissão (passada 2; nível Trace fica fora, compilado
+fora do build):**
+
+| Nível, lugar, mensagem | Programas por estágio | Ocorrências |
+| --- | --- | --- |
+| Debug, `emit_spirv.cpp` `SetupDenormControl`: "Fp32 denorm flush and preserve on the same shader" (M-12) | cs 75, fs 296, vs 147, ms 2 | 520 |
+| Info, `texture_pass.cpp` (`[BufferTexture]`, resumo das resoluções de handle) | fs 156, vs 26 | 182 |
+| Warning, `emit_spirv.cpp` `NoteCentroidBuiltinLoads`: leituras centroide de builtins tomadas no centro do fragmento | fs 32 | 32 |
+
+Nada mais: nenhum `LOG_WARNING`/`LOG_ERROR`/`LOG_CRITICAL` nem `ASSERT` nos 997 programas além desses, nem nos 15 que falham
+(registros feitos antes da exceção também contam). **Passada 1 (host commitado do compute):** mais dois avisos, ambos artefatos
+do host do caso, não do jogo: "Barrier within conditional control flow" (`conditional_barrier_pass.cpp`, cs 16 programas, 358
+barreiras **removidas**, porque o host do compute tem `support_conditional_barrier` falso) e "Typeless image read not supported by
+host" (cs 11, 71; o perfil do compute não tem `support_typeless_image_loads`). Por isso, na passada 1, M-3 dá cs 22 e 103
+barreiras, e o probe de M-12 na emissão só dispara em fs e vs (o perfil do compute e do mesh não liga `support_float_controls`,
+e `SetupDenormControl` nem roda); a contagem de M-12 pela `Info` é a mesma (520) nas duas.
+
+**Método, para repetir.** Contadores locais, nunca commitados: uma função global `VibedenProbe(const char*)` definida num
+`log_stub.cpp` de gravação (local) que também grava cada `FmtLogMessageImpl` por nível, arquivo, linha e texto de formato; no
+teste, um objeto por programa zera o mapa antes do CFG e escreve uma linha (nome, até onde chegou, campos da `Info` e do IR,
+contadores) ao sair, inclusive em falha. Pontos de contagem:
+- M-7: `emit_spirv_image.cpp`, `ImageOperands::AddOffset`, ramo final quando `runtime_offset_allowed` é falso (o deslocamento
+  não é imediato nem `CompositeConstruct` de imediatos); e o ramo do `LOG_WARNING` do PTP no construtor de gather.
+- M-8: `EmitImageSampleImplicitLod` e `EmitImageSampleDrefImplicitLod`, ramo fora do fragmento; à parte, `has_bias` e
+  `has_lod_clamp`.
+- M-9: `spirv_emit_context.cpp`, `DefineAttributeMemAccess`, antes de `make_load` e de `make_store`; conferido com
+  `Info::loads_indexed_attributes`/`stores_indexed_attributes` (mesmos números).
+- M-10: `move_register.cpp`, ramo do "Masked Mov"; `vote.cpp`, `VOTE_vtg`.
+- M-4: `texture_pass.cpp`, `TexturePass`, no `if (count > 1)` que insere o `UMin`, com a chave dizendo se é tabela em buffer,
+  `cbuf.count`, `count` e `sampled_dynamic_cap`.
+- M-12: `Info::uses_fp32_denorms_flush`/`preserve` (e fp16) depois da tradução; e o ramo do `LOG_DEBUG` em `SetupDenormControl`.
+- M-3: `emit_spirv_barriers.cpp`, `EmitBarrier`; "escreve" é `is_written` em algum `storage_buffers_descriptors`,
+  `image_descriptors` ou `image_buffer_descriptors`, ou `Info::stores_global_memory`.
+- H1: `emit_spirv.cpp`, `Traverse`, nó `Repeat` com `disable_shader_loop_safety_checks` falso (o padrão do `settings.cpp` real);
+  aninhamento contado na `syntax_list` (`Loop` abre, `Repeat` fecha).
+
+**Limitações.** Corpus de um momento: 987 programas do Ocarina, 6 do Kirby e 4 do Mario Tennis, todos nativos do Switch 2;
+nenhum programa do Switch 1, nenhum de geometria ou tesselação; os 122 gráficos sem `.env` e os 11 de formato antigo não
+entram. Uma passada por braço (a tradução é determinística; nada a repetir). O host e o perfil são da NVIDIA por leitura do código
+e por relato público dos limites, não do log do usuário. Tipo de textura fixo (`Color2D`) e `RuntimeInfo` padrão: um caminho que
+dependa do formato de alvo, do tipo de atributo de vértice ou do estado de pipeline (teste de alfa, transform feedback, topologia)
+não foi exercitado como no jogo. M-9 mede só se a função existe: se o índice casa com um atributo declarado é questão de execução.
+M-7 e M-8 contam o que chega ao backend; um deslocamento que a tradução já tornou constante não conta (é o comportamento certo).
+
+**Decisões locais.** Caso novo em vez de alargar o de task e mesh (a semântica da falha difere: pular contra falhar); host e perfil
+da NVIDIA só no caso novo, para não mudar compute, task e mesh; `Color2D` como tipo de textura (o mesmo do ambiente de compute);
+`WARN` para os pulados, porque um caso verde não mostra o `INFO`; variável de filtro nova `EDEN_NATIVE_SHADER_GFX`, como as dos
+outros dois casos.
+
+**Fora do escopo, visto e não mexido.**
+- **O host do laço de compute (e do de task e mesh) não é o da máquina do usuário** (verificado, medido acima): sem
+  `support_conditional_barrier` o passe remove 358 barreiras de 16 programas de compute antes da emissão; com limites de
+  descritor zero, um array dinâmico de texturas teria teto 1 (nenhum programa do zip tem um, então nada mudou na medida); o
+  perfil de compute não declara leitura de imagem sem formato (71 leituras avisadas). Os números de S16.18 para compute (H2a e
+  H3) foram tirados com esse host; o passe de barreira troca `Barrier` por `Identity` e não cria `Undef`, então H3 não deve
+  mudar (hipótese, não medida). Trocar por `UserHost`/`UserProfile` é uma linha por laço, e muda o que o caso de compute traduz:
+  decisão do planejador.
+- **M-8 tem uma terceira perda, não listada em S16.16** (verificado por leitura de `EmitImageSampleImplicitLod`): fora do
+  fragmento, com `has_lod_clamp`, o `MinLod` recebe a mesma constante 0,0 do LOD (o construtor pega `lod` porque `has_bias` vai
+  falso), e `MinLod` com `Lod` explícito não é válido em SPIR-V. Zero ocorrências no zip (o contador de `has_lod_clamp` fora do
+  fragmento ficou em zero).
+- **M-12 é a regra, não a exceção, nos nativos:** 520 de 997 programas misturam fp32 com e sem flush, e ficam sem modo de
+  denormal declarado (o driver escolhe). Efeito visível: hipótese, sem ocorrência em jogo.
