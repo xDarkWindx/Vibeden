@@ -404,7 +404,8 @@ Harnesses de um item só (rode quando a entrega tocar o código coberto; contage
 - Índice e verificador dos logs guardados, que não é harness: `tools/logs-index` (gera `docs/logs/INDEX.md`; seção 2,
   "Histórico para voltar atrás").
 - Ferramentas de investigação, que não são harness e não contam como rodada: `native-lowering-diff` (S8; `modes.sh` com `hash.cpp` e
-  `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22), `native-s7-probe`
+  `cfg_cmp.cpp`, os dois modos de barreira do lowering, `docs/native-shader-gaps.md` S15.22; `shadow_parity.sh`, a
+  proteção de registradores do lowering contra a tabela de operandos da referência, S16.22), `native-s7-probe`
   (S7; não vale como evidência sem reparo, `handoff-reviewer.md` 5), `native-texture-handle-probe` (S13 e S15.17: forma do
   handle de textura em buffer nos programas do zip).
 - Harness novo entra numa das duas tabelas no commit que o cria, com uma linha em `tools/README.md`.

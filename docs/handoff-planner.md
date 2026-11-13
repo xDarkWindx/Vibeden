@@ -53,7 +53,8 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   de ponteiro carregado (`8262db06fc`). Fila depois de M15: porte de M16 com medida; classificação e desenho de M17.
 - **Suspeito da porta achado (M15, `native-shader-gaps.md` S16.20):** o dado do `ISBEWR` fora da proteção de
   registradores; a referência corrigiu em `b328477840` ("Ocarina door NaN"); 10 programas de mesh do zip caem nisso.
-  **Portado em `03324236` (S16.21), aguardando Windows** (`windows-pending.md`). Método que achou: `git log --grep` no histórico completo da
+  **Portado em `03324236` (S16.21), aguardando Windows** (`windows-pending.md`). Paridade de sombra contra a referência: zero vazamento na
+  ponta (S16.22, `tools/native-lowering-diff/shadow_parity.sh`, ~13 s; conferido pelo planejador com uma rodada). Método que achou: `git log --grep` no histórico completo da
   referência pelo sintoma, antes de qualquer hipótese própria.
 - **Porta da cabana (usuário, 2026-11-13): "brilhante parecendo lava"; é defeito do desenho da porta, não só de
   exposição.** Ela é objeto de mesh e só passou a ser desenhada depois de `3782668` (`native-shader-gaps.md` S15.73 e
