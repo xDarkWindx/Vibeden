@@ -85,6 +85,12 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/shader_recompiler/backend/stage_support.h` | B4 (docs/native-shader-gaps.md S15.37): the Switch 2 task and mesh stages have a SPIR-V backend only. A backend |
 
+### `src/shader_recompiler/frontend/ampere/lowering/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/shader_recompiler/frontend/ampere/lowering/encodings.h` | The Maxwell encodings the native lowering (`lower_to_maxwell.h`) writes, by maxwell.inc name (`MaxwellOp::IAddRegister`; `Pt`: guard PT), Smell-D9 step 1, S16.2 |
+
 ### `src/shader_recompiler/`
 
 | Arquivo | O que é |
