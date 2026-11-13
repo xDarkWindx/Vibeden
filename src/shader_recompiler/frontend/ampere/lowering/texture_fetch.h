@@ -1,0 +1,409 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The texture fetch, gather, query and surface family of the native lowering (native-shader-gaps.md S16.2, S16.10,
+// run C): TLD4 (0xb63, and 0xf63 with a uniform handle), TLD (0xb66, and 0xf66 with a uniform handle), TXQ (0x370,
+// 0xb6f), TMML (0xb69), SULD (0xb97) and SUST (0xb9b). One function per form of the switch of LowerToMaxwellPass, the
+// body moved as it was (case-local lambdas stay local); reached through lowering/dispatch.h. The samples are in
+// lowering/texture_sample.h.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+#include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
+
+namespace Shader::Ampere::Lowering {
+
+/// 0xb63: TLD4.SCR.2D, selected gathered values packed across two outputs.
+inline Outcome LowerTextureGather(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 second = ctx.insn.Bits(64, 8), mask = ctx.insn.Bits(72, 4);
+    const u32 count = static_cast<u32>(std::popcount(mask));
+    if (ctx.insn.Bits(61, 3) == 5 && !ctx.insn.Bits(59, 1) && ctx.insn.Bits(60, 1) && mask && !ctx.insn.Bits(76, 5) && // [merge-tld4-array]
+        ctx.insn.Bits(81, 3) == 7 && !ctx.insn.Bits(89, 1) && !ctx.insn.Bits(91, 1) &&
+        binding < 18 && offset <= 0x1fff &&
+        (second != 255 ? count >= 3 : count <= 2) && ctx.dest + 1 < ctx.program.reserved_register &&
+        (count == 1 || !(ctx.dest & 1)) &&
+        (second == 255 || ((count < 4 || !(second & 1)) && second + 1 < ctx.program.reserved_register)) &&
+        ctx.insn.Bits(24, 8) + 1 < ctx.program.reserved_register && ctx.insn.Bits(32, 8) < ctx.program.reserved_register) {
+        // Array gather: coordinates are packed from R250 as {array, x, y}; the components
+        // come back packed from R250 in mask order.
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = binding;
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(ScratchA, ctx.insn.Bits(24, 8));
+        copy(ScratchB, ctx.insn.Bits(24, 8) + 1);
+        copy(ScratchC, ctx.insn.Bits(32, 8));
+        ctx.Emit(MaxwellOp::Tld4 | (u64{ctx.insn.Bits(87, 2)} << 56) | ctx.predicate | ScratchA |
+             (u64{ScratchA} << 8) | (u64{3} << 28) | (u64{mask} << 31) | (u64{offset} << 36) |
+             (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    if (ctx.insn.Bits(76, 4) && !ctx.insn.Bits(80, 1)) {
+        // Gather with texel offsets (bits 76-77: 1 one packed offset word, 2 per-pixel offsets in two words),
+        // a depth reference (bit 78) or half results (bit 79), 2D or 2D array. Ra holds the coordinates
+        // (the array index first); with offsets or a reference Rb holds those after them, otherwise the
+        // coordinate list splits evenly across Ra and Rb. Maxwell TLD4 takes the same lists.
+        const bool array_gather = ctx.insn.Bits(61, 3) == 5;
+        const u32 offset_mode = ctx.insn.Bits(76, 2);
+        const bool depth = ctx.insn.Bits(78, 1) != 0, half_results = ctx.insn.Bits(79, 1) != 0;
+        const u32 coordinates = array_gather ? 3U : 2U;
+        const u32 meta = (offset_mode == 1 ? 1U : offset_mode == 2 ? 2U : 0U) + (depth ? 1U : 0U);
+        const u32 in_a = meta ? coordinates : (coordinates + 1) / 2;
+        const u32 in_b = meta ? meta : coordinates - in_a;
+        const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+        // R246..R253 are lowering scratch: every register this form names has to sit below them.
+        const u32 scratch = ExtendedScratch6;
+        if ((ctx.insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 || (half_results && array_gather) ||
+            ctx.insn.Bits(59, 1) || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(89, 1) ||
+            ctx.insn.Bits(91, 1) || !mask || binding >= 18 || offset > 0x1fff ||
+            (offset_mode && source_b == 255) ||
+            (source_a != 255 && source_a + in_a > std::min(scratch, ctx.program.reserved_register)) ||
+            (source_b != 255 && source_b + in_b > std::min(scratch, ctx.program.reserved_register)) ||
+            (ctx.dest != 255 && ctx.dest + count > scratch) || (second != 255 && second + (count > 2 ? count - 2 : 0) > scratch) ||
+            (half_results && (ctx.dest == 255 || (second == 255 && count > 2))))
+            return ctx.Fail("native texture gather mode");
+        if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+            return ctx.Fail("native texture descriptor buffer conflict");
+        ctx.program.result.required_texture_buffer = binding;
+        const auto element = [](u32 base, u32 delta) { return base == 255 ? 255U : base + delta; };
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        for (u32 i = 0; i < coordinates; ++i)
+            copy(ScratchA + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));
+        for (u32 i = 0; i < meta; ++i) copy(ExtendedScratch6 + i, element(source_b, i));
+        ctx.Emit(MaxwellOp::Tld4 | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{meta ? ExtendedScratch6 : 255U} << 20) | (u64{array_gather ? 3U : 2U} << 28) | (u64{mask} << 31) |
+             (u64{offset} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51) |
+             (u64{offset_mode} << 54) | (u64{ctx.insn.Bits(87, 2)} << 56));
+        if (half_results) {
+            // Pairs of components as halves, the second value in the high half (F2F twice, then ISCADD).
+            const auto pack = [&](u32 target, u32 low, u32 high) {
+                ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ExtendedScratch6 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
+                ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ExtendedScratch7 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
+                ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{ExtendedScratch7} << 8) | (u64{ExtendedScratch6} << 20) | (u64{16} << 39));
+            };
+            pack(static_cast<u32>(ctx.dest), ScratchA, count > 1 ? ScratchB : 255U);
+            if (count > 2) pack(second, ScratchC, count > 3 ? ScratchD : 255U);
+            return Outcome::Lowered;
+        }
+        for (u32 component = 0; component < count; ++component) {
+            const u32 target = (second == 255 || component < 2) ? element(static_cast<u32>(ctx.dest), component) : second + component - 2;
+            if (target != 255) copy(target, ScratchA + component);
+        }
+        return Outcome::Lowered;
+    }
+    if (ctx.insn.Bits(59, 1) || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(61, 3) != 1 ||
+        !mask || ctx.insn.Bits(76, 5) || ctx.insn.Bits(81, 3) != 7 ||
+        ctx.insn.Bits(89, 1) || ctx.insn.Bits(91, 1) || binding >= 18 || offset > 0x1fff ||
+        (ctx.insn.Bits(24, 8) >= ctx.program.reserved_register && ctx.insn.Bits(24, 8) != 255) ||
+        (ctx.insn.Bits(32, 8) >= ctx.program.reserved_register && ctx.insn.Bits(32, 8) != 255) ||
+        ctx.dest >= ctx.program.reserved_register || (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
+        (count > 2 && second >= ctx.program.reserved_register) ||
+        (count == 4 && ((second & 1) || second + 1 >= ctx.program.reserved_register)))
+        return ctx.Fail("native texture gather mode");
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native texture descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit(MaxwellOp::Tld4S | ctx.predicate | (mask == 15 ? ctx.dest : ScratchA) |
+         (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+         (u64{mask == 15 ? second : ScratchC} << 28) | (u64{offset} << 36) |
+         (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{ctx.insn.Bits(87, 2)} << 52));
+    if (mask != 15) {
+        u32 packed{};
+        for (u32 component = 0; component < 4; ++component) {
+            if (!(mask & (1U << component))) continue;
+            const u32 target = packed < 2 ? static_cast<u32>(ctx.dest) + packed : second + packed - 2;
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) |
+                 (u64{ScratchA + component} << 20));
+            ++packed;
+        }
+    }
+    return Outcome::Lowered;
+}
+
+/// 0xf63: [merge-uniform-tex] TLD4.SCR with a packed texture handle in a uniform register.
+inline Outcome LowerUniformHandleGather(Context& ctx) {
+    const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+    const u32 uniform_handle = ctx.insn.Bits(40, 6), second_dest = ctx.insn.Bits(64, 8);
+    const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask);
+    const bool split = second_dest != 255;
+    if (!ctx.insn.Bits(91, 1) || ctx.insn.Bits(46, 14) != 0 || !ctx.insn.Bits(60, 1) ||
+        ctx.insn.Bits(61, 3) != 1 || mask == 0 || ctx.insn.Bits(76, 5) != 0 || ctx.insn.Bits(81, 3) != 7 ||
+        ctx.insn.Bits(84, 3) != 1 || ctx.insn.Bits(89, 2) != 0 || ctx.insn.Bits(87, 2) > 3 ||
+        (split ? count < 3 : count > 2) || ctx.dest + 1 >= ctx.program.reserved_register ||
+        (count > 1 && (ctx.dest & 1)) ||
+        (split && ((count == 4 && (second_dest & 1)) || second_dest + 1 >= ctx.program.reserved_register)) ||
+        source_a >= ctx.program.reserved_register || source_b >= ctx.program.reserved_register ||
+        (uniform_handle & 1) || uniform_handle >= 15) {
+        return ctx.Fail("native uniform gather mode");
+    }
+    const u32 handle = ctx.UniformRegister(uniform_handle);
+    u32 coordinates = source_a;
+    if (source_b != source_a + 1) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchA | (u64{source_a} << 20) | (u64{15} << 39));
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchB | (u64{source_b} << 20) | (u64{15} << 39));
+        coordinates = ScratchA;
+    }
+    // TLD4 (b): handle in the meta register, component in bits 38-39.
+    ctx.Emit(MaxwellOp::Tld4Bindless | ctx.predicate | ScratchA | (u64{coordinates} << 8) |
+         (u64{handle} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+         (u64{ctx.insn.Bits(87, 2)} << 38) | (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
+    for (u32 component = 0; component < count; ++component)
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate |
+             (component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2) |
+             (u64{ScratchA + component} << 20) | (u64{15} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0xb66: TLD.SCR.LZ, direct texel fetch
+inline Outcome LowerTextureFetch(Context& ctx) {
+    const u32 mask = ctx.insn.Bits(72, 4);
+    const u32 dimension = ctx.insn.Bits(61, 3);
+    const bool array = dimension == 5;
+    const bool volume = dimension == 2;
+    u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const bool split = second_dest != 255;
+    constexpr std::array<u32, 8> rg_masks{1, 2, 4, 8, 3, 9, 10, 12};
+    constexpr std::array<u32, 5> rgba_masks{7, 11, 13, 14, 15};
+    u32 swizzle = ~0U;
+    // Bit 76: a texel offset in Rb after the (x, y) pair, 2D only; Maxwell TLDS 2D.LZ.AOFFI (encoding 4).
+    const bool offsets = ctx.insn.Bits(76, 1) != 0;
+    if (split) {
+        for (u32 i = 0; i < rgba_masks.size(); ++i) if (rgba_masks[i] == mask) swizzle = i;
+    } else {
+        for (u32 i = 0; i < rg_masks.size(); ++i) if (rg_masks[i] == mask) swizzle = i;
+    }
+    if (!ctx.insn.Bits(60, 1) || (dimension != 0 && dimension != 1 && !array && !volume) ||
+        swizzle == ~0U || ctx.insn.Bits(77, 2) || ctx.insn.Bits(80, 1) ||
+        (offsets && (dimension != 1 || (source_a & 1) || source_a >= 254 || source_b == 255)) ||
+        ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(87, 3) != 1 ||
+        ctx.insn.Bits(59, 1) ||
+        ctx.insn.Bits(40, 14) > 0x1fff || ctx.insn.Bits(54, 5) >= 18 ||
+        ctx.dest == 255 || (mask & (mask - 1) && ((ctx.dest & 1) || ctx.dest >= 254)) ||
+        (split && mask == 15 && ((second_dest & 1) || second_dest >= 254)) ||
+        (array && ((source_a & 1) || source_a >= 249)) ||
+        (volume && ((source_a & 1) || source_a >= 254))) {
+        return ctx.Fail("native texel fetch mode or descriptor binding");
+    }
+    const u32 binding = ctx.insn.Bits(54, 5);
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding) {
+        if (offsets) return ctx.Fail("native texture descriptor buffer conflict");
+        const auto copy = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        copy(ScratchA, source_a);
+        if (array || volume) copy(ScratchB, source_a + 1);
+        if (dimension != 0) copy(array || volume ? ScratchC : ScratchB, source_b);
+        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchD | (u64{15} << 39) |
+             (u64{ctx.insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
+        ctx.Emit(MaxwellOp::TldBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchD} << 20) | (u64{array ? 3U : volume ? 4U : dimension == 0 ? 0U : 2U} << 28) |
+             (u64{mask} << 31) | (u64{7} << 51) | (u64{ctx.insn.Bits(90, 1)} << 49));
+        const u32 count = std::popcount(mask);
+        for (u32 component = 0; component < count; ++component)
+            copy(component < 2 ? static_cast<u32>(ctx.dest) + component : second_dest + component - 2,
+                 ScratchA + component);
+        return Outcome::Lowered;
+    }
+    ctx.program.result.required_texture_buffer = binding;
+    if (array) {
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchA | (u64{15} << 39) | (u64{source_a + 1} << 20));
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchB | (u64{15} << 39) | (u64{source_b} << 20));
+        source_b = ScratchA;
+    }
+    // Native bit 79 (.F16) packs results as half2 pairs; TLDS encodes F32 as bit 59 = 1.
+    ctx.Emit((MaxwellOp::TldsF32 ^ (u64{ctx.insn.Bits(79, 1)} << 59)) | ctx.predicate | ctx.dest | (u64{source_a} << 8) |
+         (u64{source_b} << 20) | (u64{ctx.insn.Bits(64, 8)} << 28) |
+         (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
+         (u64{swizzle} << 50) | (u64{offsets ? 4U : array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53));
+    return Outcome::Lowered;
+}
+
+/// 0xf66: [merge-uniform-tex] TLD.SCR.LZ with a packed texture handle in a uniform-register pair.
+inline Outcome LowerUniformHandleFetch(Context& ctx) {
+    const u32 source_a = ctx.insn.Bits(24, 8);
+    const u32 source_b = ctx.insn.Bits(32, 8);
+    const u32 uniform_handle = ctx.insn.Bits(40, 6);
+    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const u32 fetch_mask = ctx.insn.Bits(72, 4);
+    const bool split_fetch = second_dest != 255;
+    const bool compact_fetch = !(fetch_mask == 7 && source_b == source_a + 1 && (ctx.dest & 1) == 0 &&
+                                 ctx.dest + 1 < ctx.program.reserved_register && second_dest < ctx.program.reserved_register &&
+                                 source_a + 1 < ctx.program.reserved_register);
+    if (!ctx.insn.Bits(91, 1) || ctx.insn.Bits(46, 14) != 0 ||
+        !ctx.insn.Bits(60, 1) || ctx.insn.Bits(61, 3) != 1 || ctx.insn.Bits(76, 5) != 0 ||
+        ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(84, 3) != 1 ||
+        ctx.insn.Bits(87, 3) != 1 || ctx.insn.Bits(90, 1) != 0 ||
+        (uniform_handle & 1) || uniform_handle >= 15) {
+        return ctx.Fail("native uniform texel fetch mode");
+    }
+    const u32 handle = ctx.UniformRegister(uniform_handle);
+    if (compact_fetch) {
+        // Scalar coordinates in independent registers, results packed from a scratch base.
+        if (!(split_fetch ? (fetch_mask == 7 || fetch_mask == 15) : (fetch_mask == 1 || fetch_mask == 3)) ||
+            ctx.dest == 255 || ctx.dest + 1 >= ctx.program.reserved_register || (split_fetch && second_dest + 1 >= ctx.program.reserved_register) ||
+            source_a >= ctx.program.reserved_register || source_b >= ctx.program.reserved_register)
+            return ctx.Fail("native uniform texel fetch mode");
+        const auto move = [&](u32 target, u32 source) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
+        };
+        move(ScratchA, source_a);
+        move(ScratchB, source_b);
+        ctx.Emit(MaxwellOp::TldBindless | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{handle} << 20) | (u64{2} << 28) | (u64{fetch_mask} << 31) | (u64{7} << 51));
+        move(static_cast<u32>(ctx.dest), ScratchA);
+        if (fetch_mask != 1) move(static_cast<u32>(ctx.dest) + 1, ScratchB);
+        if (split_fetch) {
+            move(second_dest, ScratchC);
+            if (fetch_mask == 15) move(second_dest + 1, ScratchD);
+        }
+        return Outcome::Lowered;
+    }
+    if ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register || second_dest >= ctx.program.reserved_register ||
+        source_a + 1 >= ctx.program.reserved_register)
+        return ctx.Fail("native uniform texel fetch mode");
+    ctx.Emit(MaxwellOp::TldBindless | ctx.predicate | ScratchA | (u64{source_a} << 8) |
+         (u64{handle} << 20) | (u64{2} << 28) | (u64{7} << 31) |
+         (u64{7} << 51));
+    ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | static_cast<u32>(ctx.dest) | (u64{ScratchA} << 20) |
+         (u64{15} << 39));
+    ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | (static_cast<u32>(ctx.dest) + 1) | (u64{ScratchB} << 20) |
+         (u64{15} << 39));
+    ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | second_dest | (u64{ScratchC} << 20) |
+         (u64{15} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x370: Bindless TXQ dimensions from a handle/mip register pair.
+inline Outcome LowerBindlessTextureQuery(Context& ctx) {
+    const u32 mask = ctx.insn.Bits(72, 4), source = ctx.insn.Bits(24, 8);
+    if (ctx.insn.words[1] != 0x08000000 || ctx.insn.Bits(64, 8) != 255 ||
+        (mask != 1 && mask != 3 && mask != 8) ||
+        (ctx.insn.words[2] & ~0xf00U) != 255 || source > 253 || ctx.dest >= 254)
+        return ctx.Fail("native bindless texture dimension query mode");
+    ctx.Emit(MaxwellOp::TxqBindless | ctx.predicate | ctx.dest | (u64{source} << 8) |
+         (u64{1} << 22) | (u64{mask} << 31) | (u64{ctx.insn.Bits(90, 1)} << 49));
+    return Outcome::Lowered;
+}
+
+/// 0xb6f: TXQ dimensions or mip count, any component mask (from Eglantine).
+inline Outcome LowerTextureQuery(Context& ctx) {
+    // Up to two results go to Rd, Rd+1 directly (Donkey Kong Bananza queries the width
+    // alone); more, with a second destination (bits 64-71) for the third and fourth, come
+    // out packed in scratch and are copied as for TEX.
+    const u32 mask = ctx.insn.Bits(72, 4), components = static_cast<u32>(std::popcount(mask));
+    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const bool direct = second_dest == 255;
+    if (ctx.insn.Bits(59, 5) || mask == 0 || (direct && components > 2) ||
+        ctx.insn.Bits(76, 14) || ctx.insn.Bits(91, 1) || ctx.insn.Bits(54, 5) >= 18 ||
+        ctx.insn.Bits(40, 14) > 0x1fff ||
+        (direct ? (components == 2 && (ctx.dest & 1)) || ctx.dest >= 254
+                : ctx.dest >= 248 || second_dest >= 248))
+        return ctx.Fail("native texture dimension query mode");
+    const u32 binding = ctx.insn.Bits(54, 5);
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native texture descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit(MaxwellOp::Txq | ctx.predicate | (direct ? ctx.dest : ScratchA) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+         (u64{1} << 22) | (u64{mask} << 31) | (u64{ctx.insn.Bits(40, 14)} << 36) |
+         (u64{ctx.insn.Bits(90, 1)} << 49));
+    for (u32 i = 0; !direct && i < components; ++i) {
+        const u32 target = i < 2 ? (ctx.dest == 255 ? 255U : static_cast<u32>(ctx.dest) + i) : second_dest + (i - 2);
+        if (target != 255)
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{ScratchA + i} << 20));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0xb69: TMML.LOD 2D, one selected fixed-point LOD result.
+inline Outcome LowerTextureLevelOfDetail(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 coordinates = ctx.insn.Bits(24, 8), mask = ctx.insn.Bits(72, 4);
+    if (ctx.insn.Bits(32, 8) != 255 || ctx.insn.Bits(59, 2) ||
+        ctx.insn.Bits(61, 3) != 1 || ctx.insn.Bits(64, 8) != 255 ||
+        (mask != 1 && mask != 2) || ctx.insn.Bits(76, 16) ||
+        binding >= 18 || offset > 0x1fff || ctx.dest >= ctx.program.reserved_register ||
+        coordinates + 1 >= ctx.program.reserved_register)
+        return ctx.Fail("native texture mipmap level query mode");
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native texture descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit(ctx.Base(MaxwellOp::Tmml) | (u64{coordinates} << 8) |
+         (u64{2} << 28) | (u64{mask} << 31) | (u64{offset} << 36));
+    return Outcome::Lowered;
+}
+
+/// 0xb97: SULD.P.2D.IGN, direct descriptor and R, RG, or RGBA channels.
+inline Outcome LowerSurfaceLoad(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 coordinate = ctx.insn.Bits(24, 8);
+    const u32 mask = ctx.insn.Bits(72, 4);
+    if ((ctx.insn.words[2] & ~0xf00U) != 0x001e0000 || (mask != 1 && mask != 3 && mask != 15) ||
+        ctx.insn.Bits(61, 3) != 3 || binding >= 18 || offset > 0x1fff ||
+        ctx.insn.Bits(59, 2) || ctx.dest == 255 || coordinate > 253 ||
+        (mask == 3 && ((ctx.dest & 1) || ctx.dest > 254)) ||
+        (mask == 15 && ((ctx.dest & 3) || ctx.dest > 252)))
+        return ctx.Fail("native formatted surface load mode");
+    if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
+        return ctx.Fail("native surface descriptor buffer conflict");
+    ctx.program.result.required_texture_buffer = binding;
+    ctx.Emit(ctx.Base(MaxwellOp::Suld) | (u64{coordinate} << 8) |
+        (u64{mask} << 20) | (u64{3} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+    return Outcome::Lowered;
+}
+
+/// 0xb9b: SUST.P.2D/array/3D.IGN, all four channels or R alone.
+inline Outcome LowerSurfaceStore(Context& ctx) {
+    const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
+    const u32 data = ctx.insn.Bits(32, 8), coordinate = ctx.insn.Bits(24, 8);
+    const u32 dimension = ctx.insn.Bits(61, 3);
+    const bool strong = (ctx.insn.words[2] & ~0xf00U) == 0x0010a000;
+    const u32 store_mask = (ctx.insn.words[2] >> 8) & 15;
+    if ((!strong && (ctx.insn.words[2] & ~0xf00U) != 0x00100000) || (store_mask != 15 && store_mask != 1) ||
+        (dimension != 3 && dimension != 4 && dimension != 5) ||
+        binding >= 18 || offset > 0x1fff || ctx.insn.Bits(59, 2) || data > 252 || coordinate > (dimension == 3 ? 253U : 252U))
+        return ctx.Fail("native formatted surface store mode");
+    const bool bindless = ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding;
+    if (bindless) {
+        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchA | (u64{15} << 39) |
+             (u64{offset} << 20) | (u64{binding} << 34));
+    } else {
+        ctx.program.result.required_texture_buffer = binding;
+    }
+    if (strong) ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+    ctx.Emit(MaxwellOp::Sust | ctx.predicate | data | (u64{coordinate} << 8) |
+        (u64{store_mask} << 20) | (u64{dimension} << 33) |
+        (bindless ? (u64{ScratchA} << 39) : (u64{offset} << 36) | (u64{1} << 51)));
+    if (strong) ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+    return Outcome::Lowered;
+}
+
+inline constexpr std::array TextureFetchHandlers{
+    HandlerEntry{0xb63, &LowerTextureGather},
+    HandlerEntry{0xf63, &LowerUniformHandleGather},
+    HandlerEntry{0xb66, &LowerTextureFetch},
+    HandlerEntry{0xf66, &LowerUniformHandleFetch},
+    HandlerEntry{0x370, &LowerBindlessTextureQuery},
+    HandlerEntry{0xb6f, &LowerTextureQuery},
+    HandlerEntry{0xb69, &LowerTextureLevelOfDetail},
+    HandlerEntry{0xb97, &LowerSurfaceLoad},
+    HandlerEntry{0xb9b, &LowerSurfaceStore},
+};
+
+} // namespace Shader::Ampere::Lowering
