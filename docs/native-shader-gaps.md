@@ -32,6 +32,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
 | S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`0510abb`, `14902c4`, relato S15.55). Computes: delta de S15-B7 `entregue` (`b6a8d57`) e S15-I3 corrigido (`770f6be`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53). Smell-D6/D7, D12, S15-D33 (com o dump do compute que falha no CFG) e o lote de falhas silenciosas `entregue` (`471d97c..2171939`, relato S15.56); Smell-D4 parado para o planejador.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
+| S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova (lowering por família, prova por saída idêntica no zip) | `aberto`; plano em S16.0 a S16.3; passo 0 e piloto no próximo lote do codador | S16 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6445,3 +6446,85 @@ Um commit por efeito; `msvc-check` da entrega; `code-index` em dia.
 
 **Para a próxima rodada (o usuário):** com os itens 1 e 2, a porta e as heras têm de aparecer (o mesh desenha) e os 80
 draws falhados somem; o item 3 decide a sombra. O roteiro está em `windows-pending.md`.
+
+## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
+
+**Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
+recusa, "usando boas práticas, evitando arquivos e estruturas gigantes". **Objetivo:** todo programa nativo que o
+Fritchii `fritchii-v5.8.4` (`4f5c531`, a ponta publicada mais nova; o build dos 60 FPS anunciado em 2026-11-12 ainda não
+saiu) traduz, nós traduzimos, com teste; e o tradutor sai desta obra **menor por arquivo**, não maior.
+
+### S16.0 Levantamento (verificado nesta sessão, por leitura e contagem; nada rodou)
+
+- **Lowering (`frontend/ampere/lower_to_maxwell.h`):** 229 opcodes aqui, 234 lá. **18 só lá:** `0x2bf` (`UPOPC`),
+  `0x367` (`TLD.B.LZ`), `0x36a`, `0xb69` e `0xf69` (`TMML`), `0x59f` (`SURED`), `0x593`, `0xb9d`, `0x998` e `0x99c`
+  (acessos de superfície e de memória), `0x499` (shift uniforme), `0x908`, `0xd06`, `0xc07`, `0x724`, `0x243`, `0x987`,
+  `0xc3e`, `0xf6c` (variantes uniformes, de constante e de tamanho de formas que temos). **13 só aqui**, das formas
+  uniformes que reescrevemos (S3, S5): diferença de organização, não lacuna. **Além disso**, opcodes comuns com formas a
+  mais lá (o `SHF` de S15.58 é um caso): só uma comparação instrução a instrução as acha todas (S16.1).
+- **Arquivos do tradutor só lá:** `frontend/ampere/geometry_exit.h` (estágio de geometria nativo com rotina de saída),
+  `byte_addressed_image.h`, `ir_opt/predicate_mask.h` (booleanos do jogo como 0, 1 e -1), `translate_profile.*`
+  (tempo por etapa da tradução, atrás de chave), `info_serialize.*` (o `Info` no cache em disco). **Fica fora:**
+  `ir_opt/oot_visual_workaround.h`, que o próprio comentário chama de contorno visual temporário do Ocarina, "not an
+  emulator fix" (`AGENTS.md` 4: nada por jogo).
+- **Licença e forma do porte:** os dois projetos são GPL-3.0; o porte é **próprio** (`AGENTS.md` 4): ler o código de lá e
+  escrever do nosso jeito, na estrutura de S16.2, citando repositório e SHA no commit e no arquivo.
+
+### S16.1 Passo 0: a lista exata, com contagem (ferramenta; localizada)
+
+Procure antes de construir: `tools/native-lowering-diff` já compara o nosso lowering com o de uma referência sobre os
+programas dumpados (hoje monta o do Eglantine). Ele ganha:
+- **a referência Fritchii** (adaptador da assinatura de `LowerToMaxwell` de lá; o checkout fica fora do repositório, como
+  hoje);
+- **o modo instrução por instrução:** cada palavra de instrução de todo programa nativo do zip (todas as chegadas, todos os
+  jogos) baixada sozinha nos dois lados, classificada (os dois aceitam, só aqui, só lá, nenhum) e agrupada por opcode e
+  pela máscara de bits que decide a forma, com a contagem por jogo. A forma que precisa de contexto (predicado uniforme,
+  escopo, endereço de chamada) e não fecha sozinha vai para uma lista à parte, com o programa inteiro;
+- **o modo programa inteiro** de hoje, sobre o zip inteiro.
+Saída: a tabela de trabalho em S16.4 (família, forma, contagem por jogo, onde está lá), e a mesma comparação, por
+arquivo, de `ir_opt` e do backend SPIR-V (o que cada diferença faz, em uma linha).
+
+### S16.2 Passo 1: a estrutura nova, provada por saída idêntica (localizada, com desenho curto do contexto)
+
+O `LowerToMaxwellPass` é uma função de 4.270 linhas com 154 `case`, 258 recusas e 120 codificações Maxwell escritas como
+número (`history/code-smells-2026-11-12.md`, Smell-D9). A paridade não entra nele.
+- **Diretório `frontend/ampere/lowering/`:** `context.h` (o que hoje são as lambdas do `LowerToMaxwellPass`: emitir,
+  recusar, predicado, operandos, `uniform_register`, `materialize`, os registradores de rascunho com nome e o verificador
+  de rascunho que colide com operando, só de teste); `encodings.h` (as codificações Maxwell com nome, `constexpr`); e
+  **um arquivo por família** (shift, uniforme, textura, superfície, atômico, conversão, memória, controle), com uma função
+  por opcode e um despacho por tabela.
+- **Migração por estrangulamento, nunca de uma vez:** o `switch` atual passa a despachar para a família quando ela existe.
+  Uma família sai do `switch` num **commit de movimento puro**, provado por **saída idêntica palavra a palavra em todo
+  programa do zip** (`tools/native-lowering-diff/hash.cpp`, que já existe) e pelos casos do `ir_suite` da área.
+  Movimento e mudança nunca no mesmo commit.
+- **Regra daqui em diante: nada novo entra no `switch` gigante.** Forma nova numa família que ainda está lá faz a família
+  sair primeiro.
+- **Tamanho:** arquivo até ~800 linhas e função até ~150; quem passar diz por quê na entrega. **Testes novos** em
+  `src/tests/video_core/native_lowering/<família>.cpp`, com um cabeçalho comum de ajudantes (fecha Smell-D12 aos poucos;
+  o `native_shader.cpp` de 16 mil linhas não cresce).
+- **Piloto:** a família de shift, a mesma de S15.59 item 2. Se o item 2 já tiver entrado no `switch`, ela é a primeira a
+  sair; se não, o item 2 já nasce na família. O desenho curto do `context.h` (o que ele expõe, o que fica privado) vai ao
+  revisor **junto com o diff do piloto** (`AGENTS.md` 2: código antes do desenho é revisado com ele).
+- **`code-index.md`** recebe cada arquivo novo no mesmo commit.
+
+### S16.3 Passo 2: o porte, família por família, na ordem da contagem
+
+Ordem pela tabela de S16.1: o que aparece nos programas do Ocarina primeiro, depois Bananza, Kirby e Mario Tennis; dentro
+do jogo, pela contagem. Cada família: porte próprio na família nova, **teste de valor** no executor escalar quando ele
+cobre a operação (e, quando não cobre, o que falta nele, dito), "programa aceito não muda" no zip, `msvc-check`.
+**Onde já sabemos que a referência erra, vale o nosso**, e o relato diz: a tabela do `FSWZADD` `0xeb` (S15.4, pelo NAK);
+o `BREAK` sem prova só pela política do B2b; os alvos do `BRX` como `valor/16` (S15.27).
+
+**Fora do lowering**, cada um com a medida que o justifica: `translate_profile` **cedo** (mede o tempo de tradução por
+etapa, o que decide as travadas de P-3; atrás de chave de diagnóstico, `AGENTS.md` 4); `geometry_exit` se S16.1 achar
+programa de geometria nativo recusado; `predicate_mask` e `byte_addressed_image` pela forma que destravarem;
+`info_serialize` só depois de comparar com o nosso cache em disco.
+
+**Desempenho, em cada família:** (a) a tradução roda na criação do pipeline, não por draw; o que pesa é o tempo de
+tradução (travadas), e o despacho por tabela não custa mais que o `switch`; (b) o código gerado: forma portada que vira
+sequência de várias instruções Maxwell diz quantas no relato, e a forma de uma instrução vem primeiro quando existir;
+(c) programa já aceito com saída idêntica (a prova do passo 1) é custo zero nos jogos que hoje rodam.
+
+### S16.4 Tabela de trabalho
+
+Preenchida pelo passo 0. Até lá, a lista de S16.0.

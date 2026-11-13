@@ -5,6 +5,12 @@ motiva está em S15.58. Os itens 1 e 2 trazem a porta (mesh) e os draws que falh
 investigação com rascunho, sem código de produção. O item 7 (CQ4, CQ3, CQ5; desenhos em `perf-ledger.md` 9.2) espera o
 parecer do revisor sobre esses desenhos. Em cada item, diga o custo e o encaixe na arquitetura, como o lote pede.
 
+**Lote seguinte, logo depois do S15.59: S16 (paridade de shaders com o Fritchii, `native-shader-gaps.md` S16).** Passo 0
+(a lista exata, pelo `native-lowering-diff` com a referência Fritchii e o modo instrução por instrução) e passo 1 (a
+estrutura `frontend/ampere/lowering/` com o piloto de shift, provado por saída idêntica no zip); depois o porte por
+família, na ordem da tabela. **Nada novo entra no `switch` gigante:** se o item 2 do S15.59 entrar nele, a família de
+shift sai primeiro no piloto.
+
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
 (`EDEN_NATIVE_SHADER_FIXTURES`), traduz e, com `EDEN_NATIVE_SPIRV_CHECK`, emite. Amplie-o para os `*_cs.ash` em vez de criar

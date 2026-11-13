@@ -46,3 +46,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 8. **Desenhos curtos de desempenho CQ3, CQ4 e CQ5** (`perf-ledger.md` 9.2; planejador, 2026-11-13). O codador os pega no
    item 7 do lote S15.59 depois do parecer. Olhar em especial: o CQ4 como classe com a interface do `RangeSet` (os onze
    pontos de `buffer_cache.h` não mudam) e o custo do `Subtract` por página.
+
+9. **Plano S16, paridade de shaders com o Fritchii em estrutura nova** (`native-shader-gaps.md` S16; planejador,
+   2026-11-13). Olhar: a regra de prova (movimento puro com saída idêntica no zip, nunca junto de mudança), os limites de
+   tamanho, o que fica fora (`oot_visual_workaround.h`) e a ordem pela contagem. O desenho curto do `context.h` vem com o
+   diff do piloto.
