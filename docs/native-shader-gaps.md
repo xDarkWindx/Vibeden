@@ -8387,3 +8387,86 @@ nativo do FE nem do Pokopia (M11): o verificador cobre as formas que existem nel
 **Ordem:** (2) logo depois do porte de M15, porque roda já e confere o porte; (3) junto; (1) na branch, como a próxima
 corrida da reestruturação.
 
+### S16.21 Relato: porte da proteção do registrador de dado do ISBEWR (M15) (codador; 2026-11-13; `0332423..4393817` e o commit deste relato)
+
+```text
+Item: M15 (S16.20), porte pelo caminho curto. Commits: `0332423` (lowering, teste, CACHE_VERSION) e `4393817` (só teste: host do caso oculto), mais o deste relato. Relato: `native-shader-gaps.md` S16.21.
+Harnesses: ir_suite, caso novo "Native store data registers above the reserve are shadowed": 1 caso / 70 asserções (7 formas); todos os 439 casos `[native-shader]` um a um contra `29cdf14` (438): 437 passam aqui e 436 lá, os mesmos 2 morrem nas duas árvores (SIGSEGV e SIGABRT, código não ligado), mesmas contagens de asserções caso a caso; native-shader-harness run.sh: 4 casos / 104 asserções; native-mesh-harness run.sh: 12 casos / 4486 asserções.
+Mutações: 3 de 3 derrubadas por asserção (sem `0x927` no laço: ISBEWR; sem `0xb6c`, `0x988`, `0x9a8` e `0x98e` no laço: TXD, STS, ATOMG, RED; sem os casos `0x923` e `0x927` na pressão: ISBERD, ISBEWR, ISBEWR address); controle sem mutação: 0 falhas.
+msvc-check: 6 file(s): 5 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s) (base `29cdf14`).
+Não compilou na nuvem: `vk_pipeline_cache.cpp` (só a sintaxe, pelo msvc-check); `gl_shader_cache.cpp` (msvc-check: not checked, falta glad).
+Só o Windows confirma: a porta da cabana do Ocarina sem o brilho de "lava"; o cache de shaders em disco é refeito pela versão nova (40 no Vulkan, 19 no OpenGL).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; o lowering acrescenta cópias de sombra (prefixo e sufixo) a 175 stores de 10 programas de mesh (medido no zip).
+Lacunas locais decididas: teste novo junto dos casos de sombra (depois do AST), tabela de formas com a palavra baixa como controle; `0x988` entra no caso `0x388`/`0x984` com o campo escolhido por "não é `0x984`".
+Parei por: fim da entrega.
+```
+
+**O que mudou (`0332423`).** `lower_to_maxwell.h`, `LowerToMaxwellPass`, o laço de `requires_shadow`: os bits 32 a 39 passam a
+ser olhados também em `0x927` (`ISBEWR`), `0xb6c` (TXD), `0x988` (STS por endereço uniforme), `0x9a8` (ATOMG) e `0x98e` (RED),
+além de `0xb60`, `0xb66` e `0x986`. `register_pressure.h`, `PrepareRegisterPressure`: casos novos `0x923` (Rd 16, Ra 24),
+`0x927` (Ra 24, dado 32), `0x9a8` (Rd 16, dado 32), `0x98e` (Ra 24, par pelo bit 72; dado 32, par nos tipos de 64 bits) e
+`0xb6c` (Rd 16 ×2, Ra 24 ×2 ou ×3 no ARRAY_2D, gradientes 32 ×4, segundo destino 64 ×2), todos como na `fritchii-v5.8.4`; o
+`0x988` entra no caso `0x388`/`0x984`, com o operando de dado em 32 (o campo agora se escolhe por "não é `0x984`", o que não
+muda `0x388` nem `0x984`). O lowering do `ISBEWR` e do `ISBERD` (`case 0x923`/`0x927`, pseudo-instrução `0xefc0`) lê `insn`
+depois da reescrita (o `dest` e os `insn.Bits(...)` são lidos da instrução reescrita), então o registrador emprestado é o que
+chega à pseudo-instrução, e o sufixo de `PrepareRegisterPressure` devolve o quarteto emprestado (verificado no código e no
+teste). `CACHE_VERSION` 39 → 40 (`vk_pipeline_cache.cpp`) e 18 → 19 (`gl_shader_cache.cpp`).
+
+**Item 2, a lista da referência, opcode por opcode (verificado no código do `dev`):**
+
+| Opcode | O nosso lowering aceita? | Lê registrador nos bits 32-39? | Decisão |
+| --- | --- | --- | --- |
+| `0xb6c` TXD | sim (`case 0xb6c`) | sim, gradientes Rb..Rb+3; a guarda própria só recusava a partir de R247, abaixo disso o alias era calado | entra, com o caso da referência (mesmo leiaute) |
+| `0xf6c` TXD | não (sem `case`) | — | fica de fora |
+| `0x987` | não (sem `case`) | — | fica de fora |
+| `0xf66` TLD uniforme | sim (`case 0xf66`) | sim (`source_b`), mas o caso já recusa em voz alta toda fonte na reserva (`source_b >= reserved_register` no caminho compacto; no outro, `source_b == source_a + 1 < reserved_register`) | fica de fora: entrar só trocaria o motivo da recusa (e a linha da prova), sem caso na pressão da referência |
+| `0x988` STS por endereço uniforme | sim (`case 0x388/0x984/0x988`) | sim, o dado; já recusava em voz alta ("native shared register vector overlaps uniform state") | entra, com o caso da referência (mesmo leiaute): passa de recusa a sombra |
+| `0x9a8` ATOMG | sim (`case 0x9a8`) | sim, o dado, passado direto (alias calado) | entra, com o caso da referência |
+| `0x98e` RED | sim (`case 0x98e`) | sim, o dado, passado direto (alias calado) | entra, com o caso da referência |
+| `0x59f` SURED | não (sem `case`) | — | fica de fora |
+
+**Item 1, `0x923` (ISBERD):** os bits 16 e 24 já eram olhados pelo laço, então um ISBERD com destino ou endereço na reserva era
+recusado em voz alta ("native register shadowing mode", porque a pressão não tinha o caso); com o caso, é sombreado. O caminho
+de geometria do ISBERD também lê o `insn` reescrito. Nenhum programa do zip muda por isso (prova abaixo).
+
+**Procurado e reaproveitado:** o mecanismo de sombra existente (`PrepareRegisterPressure`, `NativeRegisterCopy`), os casos e a
+lista da referência (`b328477840` e `fritchii-v5.8.4`, lidos no clone completo da sessão); as palavras de teste já usadas na
+suíte (ISBEWR e ISBERD do teste da pseudo-instrução, RED.F32 por ponteiro uniforme `ff00798e … 0c10e704`, STS uniforme `ff007988`, TXD de arranjo `04047b6c`) e o marcador UIMAD de UR16 que
+os casos de sombra do AST e do IADD3 usam; para a prova, o `hash.cpp` de `tools/native-lowering-diff` estendido numa cópia da
+sessão (não commitada) para os 8 modos; para o item 4, `UserHost`/`UserProfile` do caso de S16.19.
+
+**Prova no zip (medido, uma passada).** Os 1.420 programas nativos do zip extraído, baixados em 8 modos (spills, geometria, modo
+de barreira de reserva) com o `lower_to_maxwell.h` de `29cdf14` e o deste porte, hash das palavras, dos deslocamentos de origem,
+do tamanho e do buffer de textura: 11.360 linhas de cada lado, **20 diferem**, todas `OK` antes e depois: os 10 arquivos
+`0400486024dec000_native_115bceaf00_rejected_at_4e70`, `115bcf8100_…_4e70`, `115bd7da00_…_5680`, `115be92400_…_5680`,
+`115beeaf00_…_4e70`, `115bef8100_…_4e70`, `115bf7da00_…_5680`, `115c092400_…_5680`, `115c4f8100_…_2b0` e
+`115c692400_…_250`, nos dois modos com spills e sem geometria (`s1g0b0`, `s1g0b1`). **Todas as outras 11.340 linhas são
+idênticas**, recusas e motivos incluídos (10.938 aceitos dos dois lados). Os registradores de dado dos `ISBEWR` de
+`115bceaf00`, nativo → emitido, antes / depois: `@4f40` R229 → R229 / R193; `@4f50` R228 → R228 / R192; `@6170` R230 →
+R230 / R194; `@6220` R234 / R194; `@6250` R233 / R193; `@6270` R231 / R195; `@6290` R224 / R192; `@8380` R238 / R194;
+**`@83c0` R240 / R192** (o store que a mensagem da referência cita, `8159e91e0097876a` em `0x83c0`); `@8820` R244 / R196;
+`@8860` R245 / R197; `@88a0` R246 / R198; `@88e0` R247 / R199; `@8920` R248 / R196; `@8960` R241 / R197; `@89c0` R250 / R198;
+`@8b60` R252 / R196 (antes, em todos, o emitido era o próprio nativo). Nos 10 programas: 17, 17, 18, 18, 17, 17, 18, 18, 17 e
+18 stores assim (175); depois do porte, nenhum `ISBEWR` deles emite registrador de dado na reserva.
+
+**Item 4 (`4393817`, só teste).** Os laços de compute e de task e mesh do caso oculto passam a traduzir com `UserHost()` e emitir
+com `UserProfile()`, como o de fragmento e vértice. Medido sobre o zip, com o backend do `native-mesh-harness` (Sirit v1.0.5),
+antes e depois: compute 152 programas (118 com `.env`), **as mesmas 14 falhas** (leitura de cbuf que o emulador não fez),
+138 emitidos; task e mesh 13 programas, verdes, 13 emitidos (11 ms, 2 ts); fragmento 454 e vértice 392, iguais (o caso continua
+com a falha única de `30fc73a642a0053b_fs`). Linhas do `EDEN_NATIVE_INFO_REPORT`: **16 mudam, todas de compute e só no campo
+`instructions`** (+358 no total, as barreiras que o passe deixava de remover); os campos de H2 e H3 (`untracked_global`,
+`no_low_address`, `undefined_*`) ficam iguais em todas as 997 linhas, o que confirma a hipótese de S16.19 para H3.
+`OpControlBarrier` nos módulos de compute: 103 → 461. Os 997 módulos passam no `spirv-val --target-env vulkan1.3
+--scalar-block-layout`. Os módulos de compute, task e mesh mudam todos (perfil), os de fragmento e vértice ficam iguais byte a byte.
+
+**O que depende do Windows:** a porta da cabana do Ocarina (S16.20) deve aparecer sem o brilho branco ou "lava" e sem pixels NaN
+na entrada; o cache de shaders em disco é descartado e refeito na primeira partida (versões novas), o que custa a recompilação
+dos programas uma vez. Que esses 10 programas sejam os da porta continua hipótese (S16.20); se a porta não mudar, os stores
+deles agora leem o valor nativo de qualquer forma.
+
+**Fora do escopo, observado (verificado no código, não medido):** o laço de `requires_shadow` olha só o **primeiro** registrador
+de cada campo; um operando de vários registradores que começa abaixo da reserva e entra nela (gradientes do TXD em R198..R201,
+um STG ou AST de 4 componentes a partir de R198 com a reserva em R200) não dispara a sombra. Nas formas com contagem, a guarda
+própria de alguns casos pega isso (`data + count > reserved_register` no STS/LDS); em outras, não conferi. Cabe no verificador
+de vazamento de S16.20.2 (2). A linha M15 do quadro de S16.9 continua `aberto` (não é minha para mudar); o estado de entrega é
+este relato.
