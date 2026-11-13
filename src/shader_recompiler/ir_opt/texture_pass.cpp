@@ -863,9 +863,11 @@ void ReportBufferTextureForms(const BufferTexture::Tracker& tracker, u32 buffer_
              "[BufferTexture] {}: handle uses resolved through next-record {}, uniform-wrapper {}, shift-product {}, "
              "address-select {}; uniform wrappers refused for lack of a proof {}; float arms accepted without an exclusion "
              "proof {} (policy texture_handle_float_arm); {} of {} uses are one record read for each draw (S13c), the rest "
-             "tables",
+             "tables; tag exclusion searches stopped at a ceiling: candidates {}, full list {}, walk {}, evaluation {}",
              outcome, forms.next_record, forms.uniform_wrapper, forms.shift_product, forms.address_select,
-             forms.refused_non_uniform, forms.float_arms_accepted, single_records, buffer_references);
+             forms.refused_non_uniform, forms.float_arms_accepted, single_records, buffer_references,
+             forms.exclusion_candidates_capped, forms.exclusion_list_full, forms.exclusion_walk_capped,
+             forms.exclusion_evaluation_capped);
 }
 } // Anonymous namespace
 

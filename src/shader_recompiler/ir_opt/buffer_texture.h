@@ -276,9 +276,14 @@ struct FormCounts {
     /// S15.21/S15.25 (policy texture_handle_float_arm=accept, a declared mitigation): uses resolved although a Phi arm
     /// that is not a handle could not be proven unreachable, because that arm is one of the listed producers.
     u32 float_arms_accepted{};
+    /// Smell-D20: searches for tag exclusions that stopped at a ceiling, by ceiling (a handle with an exclusion the
+    /// search did not reach would sample a record it should have excluded): more than 32 candidate compares, the list
+    /// of four exclusions full, the walk past depth 32 or 256 instructions, an evaluation past depth 32 or its budget.
+    u32 exclusion_candidates_capped{}, exclusion_list_full{}, exclusion_walk_capped{}, exclusion_evaluation_capped{};
     [[nodiscard]] bool Any() const {
         return next_record || uniform_wrapper || shift_product || address_select || refused_non_uniform ||
-               float_arms_accepted;
+               float_arms_accepted || exclusion_candidates_capped || exclusion_list_full || exclusion_walk_capped ||
+               exclusion_evaluation_capped;
     }
 };
 
@@ -705,8 +710,30 @@ public:
     }
 
     using CbufReader = std::function<std::optional<u32>(u32, u32)>;
+    /// The tag exclusions proven for `source` at `use`; a ceiling that stopped the search is counted (Forms()).
     std::array<BufferTextureExclusion, 4> Exclusions(const BufferTextureAddress& source,
-                                                   const IR::Block* use, CbufReader read = {}) const {
+                                                   const IR::Block* use, CbufReader read = {}) {
+        ExclusionCeilings hit{};
+        const auto result = FindExclusions(source, use, std::move(read), hit);
+        counts.exclusion_candidates_capped += hit.candidates ? 1 : 0;
+        counts.exclusion_walk_capped += hit.walk ? 1 : 0;
+        counts.exclusion_evaluation_capped += hit.evaluation ? 1 : 0;
+        if (std::ranges::all_of(result, [](const BufferTextureExclusion& guard) { return guard.mask != 0; })) {
+            ++counts.exclusion_list_full;
+        }
+        return result;
+    }
+
+    size_t ResolvedCount() const {
+        return static_cast<size_t>(std::ranges::count_if(cache, [](const auto& entry) { return entry.second.has_value(); }));
+    }
+
+private:
+    struct ExclusionCeilings {
+        bool candidates{}, walk{}, evaluation{};
+    };
+    std::array<BufferTextureExclusion, 4> FindExclusions(const BufferTextureAddress& source, const IR::Block* use,
+                                                       CbufReader read, ExclusionCeilings& hit) const {
         std::array<BufferTextureExclusion, 4> result{};
         size_t count{}, candidates{};
         for (const auto* block : program.blocks) for (const auto& compare : block->Instructions()) {
@@ -729,7 +756,11 @@ public:
             const auto field = Track(loaded, program.info);
             if (!field || !SameRecord(*field, source) || (*constant & ~mask)) continue;
             const auto* owner = Owner(value.TryInstRecursive());
-            if (!owner || ++candidates > 32) return result;
+            if (!owner) return result;
+            if (++candidates > 32) {
+                hit.candidates = true;
+                return result;
+            }
             ControlFlowReachability paths{program, index, owner, use};
             for (bool not_equal : {false, true}) {
                 const BufferTextureExclusion exclusion{field->offset, mask, *constant, not_equal};
@@ -743,7 +774,12 @@ public:
         std::unordered_set<const IR::Inst*> visited;
         const auto discover = [&](auto&& self, IR::Value value, u32 depth) -> void {
             const auto* inst = value.TryInstRecursive();
-            if (!inst || depth > 32 || visited.size() >= 256 || !visited.insert(inst).second || count == result.size()) return;
+            if (!inst) return;
+            if (depth > 32 || visited.size() >= 256) {
+                hit.walk = true;
+                return;
+            }
+            if (!visited.insert(inst).second || count == result.size()) return;
             const auto field = Track(value, program.info);
             if (field && SameRecord(*field, source)) {
                 const auto* owner = Owner(inst);
@@ -755,7 +791,11 @@ public:
                         if (input == value.Resolve()) return tag;
                         if (const auto constant = Constant(input)) return constant;
                         const auto* operation = input.TryInstRecursive();
-                        if (!operation || level > 32 || !budget) return {};
+                        if (!operation) return {};
+                        if (level > 32 || !budget) {
+                            hit.evaluation = true;
+                            return {};
+                        }
                         --budget;
                         const auto op = operation->GetOpcode();
                         if (op != IR::Opcode::IAdd32 && op != IR::Opcode::ISub32 &&
@@ -802,11 +842,6 @@ public:
         return result;
     }
 
-    size_t ResolvedCount() const {
-        return static_cast<size_t>(std::ranges::count_if(cache, [](const auto& entry) { return entry.second.has_value(); }));
-    }
-
-private:
     IR::Block* Owner(const IR::Inst* inst) const {
         const auto& owners = index.Owners();
         const auto found = owners.find(inst);

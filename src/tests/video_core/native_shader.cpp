@@ -13661,7 +13661,8 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
 }
 
 TEST_CASE("Heterogeneous buffer texture records require a proven matching tag branch", "[native-shader][buffer-texture-forms]") {
-    const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U);
+    // Mode 10 (Smell-D20): mode 0 behind 40 other compares of the same tag, past the ceiling of 32 candidates.
+    const u32 mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U);
     // S13.2 form A: the handle and the tag sit one record past the stride; a tag one record apart is another record.
     const u32 records = GENERATE(0U, 1U);
     const bool tag_other_record = GENERATE(false, true);
@@ -13685,6 +13686,9 @@ TEST_CASE("Heterogeneous buffer texture records require a proven matching tag br
     const IR::U32 handle{ir.CompositeExtract(load_field(index, 152U + 160U * records, IR::Opcode::LoadStorage64), 0)};
     IR::U32 tag{load_field(mode == 3 ? ir.GetReg(IR::Reg::R2) : index, 144U + 160U * (tag_other_record ? 1U - records : records), IR::Opcode::LoadStorage32)};
     if (mode == 2) tag = ir.BitwiseAnd(tag, ir.Imm32(7U));
+    if (mode == 10) {
+        for (u32 other = 0; other < 40; ++other) static_cast<void>(ir.IEqual(tag, ir.Imm32(100U + other)));
+    }
     auto condition = mode == 1 ? ir.INotEqual(tag, ir.Imm32(1U)) : ir.IEqual(tag, ir.Imm32(1U));
     if (mode == 7) condition = ir.GetPred(IR::Pred::P0);
     if (mode >= 8) {
@@ -13709,8 +13713,20 @@ TEST_CASE("Heterogeneous buffer texture records require a proven matching tag br
             return offset == 0xf0 ? 0x100U : offset == 0xf4 ? 0x200U : 0x300U;
         });
     const auto count = std::ranges::count_if(exclusions, [](const auto& guard) { return guard.mask != 0; });
+    // Smell-D20: a search stopped at a ceiling is counted, never silent; one that ended on its own is not.
+    const auto& forms = tracker.Forms();
+    REQUIRE(forms.exclusion_list_full == (count == 4 ? 1U : 0U));
+    // Compares of another record's tag are not candidates, so they never reach the ceiling.
+    REQUIRE(forms.exclusion_candidates_capped == (mode == 10 && !tag_other_record ? 1U : 0U));
+    REQUIRE(forms.exclusion_walk_capped == 0);
+    REQUIRE(forms.exclusion_evaluation_capped == 0);
+    if (count == 4 || (mode == 10 && !tag_other_record)) REQUIRE(forms.Any()); // so the [BufferTexture] line is written
     if (tag_other_record) {
         REQUIRE(count == 0); // the tag of another record says nothing about this one
+        return;
+    }
+    if (mode == 10) {
+        REQUIRE(count == 0); // the real compare came after the ceiling: the exclusion is lost, and counted above
         return;
     }
     if (mode <= 2) {
@@ -13723,7 +13739,7 @@ TEST_CASE("Heterogeneous buffer texture records require a proven matching tag br
         REQUIRE(guard.Matches(1U) == (mode == 1));
         if (mode == 2) REQUIRE_FALSE(guard.Matches(0x80000001U));
     } else if (mode == 8) {
-        REQUIRE(count > 0);
+        REQUIRE(count == 4); // tags 0, 2, 3 and 4 fill the list; 5 to 7 are left out (counted as a full list)
         const auto excluded = [&](u32 tag_value) {
             return std::ranges::any_of(exclusions, [&](const auto& guard) { return guard.Matches(tag_value); });
         };

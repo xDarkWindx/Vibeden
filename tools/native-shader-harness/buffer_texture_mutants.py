@@ -98,6 +98,9 @@ MUTATIONS = {
     'count-uniform-wrapper-dropped': ('            counts.uniform_wrapper += (address->forms & FormUniformWrapper) != 0;', '            (void)0;'),
     'count-shift-product-dropped': ('            counts.shift_product += (address->forms & FormShiftProduct) != 0;', '            (void)0;'),
     'count-address-select-dropped': ('            counts.address_select += (address->forms & FormAddressSelect) != 0;', '            (void)0;'),
+    # Smell-D20: a search stopped at a ceiling is counted.
+    'exclusion-candidate-ceiling-silent': ('        counts.exclusion_candidates_capped += hit.candidates ? 1 : 0;', ''),
+    'exclusion-full-list-silent': ('            ++counts.exclusion_list_full;', ''),
 }
 
 if __name__ == '__main__':
