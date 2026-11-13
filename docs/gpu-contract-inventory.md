@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): desenho `aprovado` em 7.9.38; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.38; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): desenho `aprovado` em 7.9.38 e mantido na segunda leitura (7.9.39, com 7.9-D24/D25); 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5299,6 +5299,44 @@ necessários: `FindBuffer` realmente sincroniza escritas nesse modo. D20 foi inc
 **Rodou:** só leitura do delta e dos consumidores acima. A descrição da referência coincide com a conferência
 registrada em 7.9.36; não foi reexecutado nem relido o fork nesta rodada. **Não rodou:** harness, TSan, mutações,
 MSVC ou jogo: desenho sem código; os testes/medidas pedidos serão conferidos na entrega. Próximos ids: 7.9-B9/D24.
+
+#### 7.9.39 Segunda leitura do delta CQ2 (re-revisão de 7.9.38, a pedido do usuário) sobre `661c7db` (revisor, 2026-11-13)
+
+**Veredito:** aprovado, mantido. [B] abertos: nenhum. Leitura independente de 7.9.37 e do parecer 7.9.38 (`d6fa290`),
+contra o código e contra o Fritchii `4f5c531` (o mesmo clone de 7.9.36). Não achei nada que 7.9.38 devesse ter
+bloqueado.
+
+- **P1 confere em todos os entrelaçamentos (verificado por raciocínio sobre o protocolo).** O contador só sobe. Um
+  leitor que lê a geração enquanto qualquer escritor está dentro do escopo guarda um valor que a subida de saída desse
+  escritor ultrapassa; um que lê antes de o escritor entrar é ultrapassado pela subida de entrada. Vale também sem o
+  `command_map_mutex` e com dois escritores ao mesmo tempo. A tabela só muda por `PageTableOp` e `BigPageTableOp`, e só
+  `Map`, `MapSparse` e `Unmap` as chamam (verificado em `memory_manager.cpp`).
+- **A descrição da referência em 7.9.37 confere** com o que li em 7.9.36: `map_serial` no fim das duas funções de
+  tabela, os dois memos e a ordem de leitura do serial e da época, o cache de `MaxContinuousRange` de 1.024 entradas e
+  o de tradução de 2.048 (`CacheSize`, verificado agora).
+- **P3 e P4 conferem com o nosso código.** `FindBuffer` no acerto só faz a espera do modo de fence exata, que o desenho
+  desliga; fora isso é leitura da tabela de páginas do cache. `ResolveMultiRangeStorage` depende de `virtual_ranges`
+  (mapeamento, coberto pela geração) e de `is_written` (na chave). `DeleteBuffer` já zera o `buffer_id` nas posições do
+  canal atual e o único `slot_buffers.erase` está nele (verificado), então a época cobre o resto.
+- **A "mudança de resultado" de P4 não deve aparecer em jogo (verificado no caminho, hipótese no efeito).** Hoje o
+  `optional` vazio é desreferenciado; `FindBuffer` devolve `NULL_BUFFER_ID` para endereço de dispositivo zero, que é o
+  que o binding nulo de P4 dá. O ganho é sair do comportamento indefinido e ter contador.
+- **[D] 7.9-D24: nenhuma forma de conferir os memos em jogo.** O desenho tira a chave de experimento da referência
+  (os memos são exatos, logo não são escolha de comportamento), e a prova de igualdade fica só no harness, com o falso.
+  Se um memo acertar errado num jogo, o sintoma é imagem errada sem pista. Alternativa: um modo de conferência atrás de
+  uma chave de diagnóstico que já existe (por exemplo uma parte do `EDEN_LIST_DIAG`, ou as estatísticas): no acerto,
+  recalcula e compara, conta as diferenças na linha `Native storage bindings` e escreve a primeira. Custa o cálculo
+  antigo, só com o modo ligado, e serve na primeira rodada do Windows. É o "verificador por amostragem" que
+  `AGENTS.md` 8 lista como ainda inexistente, no menor tamanho possível.
+- **[D] 7.9-D25: a premissa de P4 merece uma linha no relato.** No yuzu o binding de uniform é feito na escrita do
+  registrador e o `buffer_id` já persiste entre draws (`UpdateUniformBuffers` pula o que está resolvido). O memo só
+  rende quando o jogo religa o mesmo endereço a cada draw, que é o que o perfil mediu no Ocarina (27% das traduções).
+  Alternativa: o contador de acertos de P4 separado do de P2 e P3, e o FE como controle (se ele não religa, o acerto
+  dele fica perto de zero e o custo é a comparação da chave).
+
+**Rodou:** só leitura (`buffer_cache.h`: `BindGraphicsUniformBuffer`, `UpdateUniformBuffers`, `UpdateStorageBuffers`,
+`FindBuffer`, `ResolveMultiRangeStorage`, `DeleteBuffer`; `memory_manager.cpp`; `memory_manager.cpp` do Fritchii).
+**Não rodou:** nada; é desenho sem código. Próximos ids: 7.9-B9 e 7.9-D26.
 
 ### Pendências de localização
 

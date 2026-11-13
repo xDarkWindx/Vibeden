@@ -9,7 +9,7 @@ Atualizado: 2026-11-13 · `dev` no commit do parecer S15.62, sobre `f4829d3` · 
 
 ## 2. Leia antes de agir
 - `native-shader-gaps.md` S15.62: S15.61 aprovado, S15-B8 fechado, item 3 forma A, D36 a D40; próximos S15-B9/D41. S16.5: plano aprovado, D1 a D3; próximos S16-B1/D4.
-- `gpu-contract-inventory.md` 7.10.36: CQ1 aprovado no delta; próximos 7.10-B10/D12. 7.9.38: CQ2 aprovado no delta, B7/B8 fechados, D21 a D23; próximos 7.9-B9/D24.
+- `gpu-contract-inventory.md` 7.10.36: CQ1 aprovado no delta; próximos 7.10-B10/D12. 7.9.38/7.9.39: CQ2 aprovado no delta e mantido na segunda leitura, B7/B8 fechados, D21 a D25; próximos 7.9-B9/D26.
 - `perf-ledger.md` 9.3: CQ4/CQ5 aprovados; CQ3 bloqueado por Perf-B2; D4 a D6; próximos Perf-B3/D7. Método/saldo: 0 e 2.
 - `logs/README.md` Logs.1: Logs-B1/B2 sem correção, próximos Logs-B3/D2. `history/review-week-2026-11-12.md` e `history/code-smells-2026-11-12.md`: decisões com o planejador.
 - `ocarina-walk-design.md` 36: D5 aprovado, próximos Walk-B9/D12; deixas e pendências nas fontes.
