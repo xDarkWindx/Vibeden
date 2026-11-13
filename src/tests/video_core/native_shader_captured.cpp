@@ -187,6 +187,8 @@ Shader::HostTranslateInfo UserHost() {
         .support_buffer_texture_handles = true, // shaderSampledImageArrayNonUniformIndexing
         .support_null_descriptor = true,
         .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
+        // Inventory 7.9.42: storage buffers behind a pointer table, as the Vulkan cache sets it.
+        .native_table_pointers = true,
     };
     host.ApplyDescriptorLimitPolicy();
     return host;

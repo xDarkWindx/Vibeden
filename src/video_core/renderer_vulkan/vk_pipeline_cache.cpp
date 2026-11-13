@@ -79,7 +79,9 @@ using VideoCommon::GraphicsEnvironment;
 // the lowering of 2026-11-13 (native-shader-gaps.md S15.73) drops the caches written before it. Bump this with every
 // change of the lowering's output.
 // 40: the ISBEWR data register and the other store data operands are shadowed (native-shader-gaps.md S16.21).
-constexpr u32 CACHE_VERSION = 40;
+// 41: storage buffers behind a pointer table (gpu-contract-inventory.md 7.9.42): more descriptors in the programs that
+// read one, so the pipelines of the caches written before it go.
+constexpr u32 CACHE_VERSION = 41;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
@@ -568,6 +570,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
         .support_null_descriptor = device.HasNullDescriptor(),
         .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
+        // Inventory 7.9.42: storage buffers behind a pointer table (the SPIR-V backend reads the entry).
+        .native_table_pointers = true,
     };
     host_info.ApplyDescriptorLimitPolicy();
     // Which buffer-backed texture forms the translator accepts depends on these two (native-shader-gaps.md S13.11).

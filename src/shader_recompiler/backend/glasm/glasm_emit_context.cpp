@@ -45,6 +45,11 @@ EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile
         if (desc.count != 1) {
             throw NotImplementedException("Storage buffer descriptor array");
         }
+        if (desc.indirect_offset != ~0U) {
+            // Inventory 7.9.42: the entry is read through its holder's buffer only by the SPIR-V backend; refused here,
+            // not bound to the holder's pointer (the OpenGL cache asks for the form only with SPIR-V).
+            throw NotImplementedException("Storage buffer behind a pointer table in GLASM");
+        }
         if (runtime_info.glasm_use_storage_buffers) {
             Add("STORAGE ssbo{}[]={{program.storage[{}]}};", ssbo_index, bindings.storage_buffer);
             ++bindings.storage_buffer;

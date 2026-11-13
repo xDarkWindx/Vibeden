@@ -1118,8 +1118,39 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                                                          Const(byte_offset / 16)))};
             return OpCompositeExtract(U32[1], vector, (byte_offset % 16) / 4);
         }};
+        // Inventory 7.9.42 (ported from zortos293/lichii 87d84d5, DefineGlobalMemoryFunctions): the base of a table
+        // entry is the pointer the entry holds, read through the buffer bound for its holder (the descriptor of the same
+        // constant buffer word without an indirect offset): two words at (holder & (alignment - 1)) + indirect offset,
+        // the holder's offset inside its aligned binding. Without that descriptor the base is ~0, never chosen.
+        const auto table_entry_address{[&](const StorageBufferDescriptor& ssbo) {
+            const auto holder{std::ranges::find_if(info.storage_buffers_descriptors, [&ssbo](const auto& desc) {
+                return desc.cbuf_index == ssbo.cbuf_index && desc.cbuf_offset == ssbo.cbuf_offset &&
+                       desc.indirect_offset == ~0U;
+            })};
+            if (holder == info.storage_buffers_descriptors.end()) {
+                return Constant(U64, ~u64{0});
+            }
+            const size_t holder_index{
+                static_cast<size_t>(std::distance(info.storage_buffers_descriptors.begin(), holder))};
+            const Id holder_low{cbuf_word(ssbo.cbuf_index, ssbo.cbuf_offset)};
+            const Id byte{OpIAdd(U32[1],
+                                 OpBitwiseAnd(U32[1], holder_low,
+                                              Const(static_cast<u32>(profile.min_ssbo_alignment - 1))),
+                                 Const(ssbo.indirect_offset))};
+            const Id word_index{OpShiftRightLogical(U32[1], byte, Const(2U))};
+            const Id storage{ssbos[holder_index].U32};
+            const auto load_word{[&](Id word) {
+                return OpLoad(U32[1], OpAccessChain(storage_types.U32.element, storage, zero, word));
+            }};
+            const Id pointer_words{OpCompositeConstruct(
+                U32[2], load_word(word_index), load_word(OpIAdd(U32[1], word_index, Const(1U))))};
+            return OpBitwiseAnd(U64, OpBitcast(U64, pointer_words), Constant(U64, ssbo_align_mask));
+        }};
         const auto base_address{[&](size_t index) {
             const auto& ssbo{info.storage_buffers_descriptors[index]};
+            if (ssbo.indirect_offset != ~0U) {
+                return table_entry_address(ssbo);
+            }
             Id words{};
             if (Sirit::ValidId(cbufs[ssbo.cbuf_index].U32x2)) {
                 const Id ssbo_addr_pointer{OpAccessChain(uniform_types.U32x2, cbufs[ssbo.cbuf_index].U32x2,

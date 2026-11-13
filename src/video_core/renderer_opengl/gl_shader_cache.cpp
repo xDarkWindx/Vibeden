@@ -54,7 +54,7 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 19; // as the Vulkan cache's 40 (native-shader-gaps.md S15.73, S16.21)
+constexpr u32 CACHE_VERSION = 20; // as the Vulkan cache's 41 (native-shader-gaps.md S15.73, S16.21; inventory 7.9.42)
 
 template <typename Container>
 auto MakeSpan(Container& container) {
@@ -269,6 +269,10 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_viewport_index_layer = device.HasVertexViewportLayer(),
         .support_geometry_shader_passthrough = device.HasGeometryShaderPassthrough(),
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
+        // Inventory 7.9.42: only the SPIR-V backend reads a table entry through its holder's buffer; GLSL and GLASM
+        // refuse the form, so it is not asked of them (their programs keep the global path, as before).
+        .native_table_pointers =
+            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV,
       } {
     host_info.ApplyDescriptorLimitPolicy();
     if (use_asynchronous_shaders) {

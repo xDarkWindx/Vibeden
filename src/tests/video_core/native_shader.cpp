@@ -14233,6 +14233,259 @@ TEST_CASE("Global accesses with no tracked storage buffer are counted for the pr
     }
 }
 
+// Inventory 7.9.42 (M17 phase 1): a native program that loads a buffer pointer from a table a constant buffer pointer
+// points to, then accesses memory through it.
+namespace {
+constexpr u32 TABLE_HOLDER = 0x120;
+
+class TablePointerEnvironment final : public EmptyEnvironment {
+public:
+    bool HasNativeRegisterCopies() const override { return true; }
+    bool IsCbufStorageBufferPointer(u32 bank, u32 offset) override {
+        return holder_mapped || bank != 0 || offset != TABLE_HOLDER;
+    }
+    bool holder_mapped{true};
+};
+
+/// The address of a global access: low word + R1 (an index), high word as loaded.
+IR::U64 TableAccessAddress(IR::IREmitter& ir, const IR::Value& pointer) {
+    const IR::U32 low{ir.CompositeExtract(pointer, 0)};
+    const IR::U32 high{ir.CompositeExtract(pointer, 1)};
+    return IR::U64{ir.PackUint2x32(ir.CompositeConstruct(ir.IAdd(low, ir.GetReg(IR::Reg::R1)), high))};
+}
+
+/// The pointer at `entry` bytes past where the holder (cb0[TABLE_HOLDER], low word `holder_low`) points.
+IR::Value LoadTableEntry(IR::IREmitter& ir, const IR::U32& holder_low, u32 entry) {
+    const IR::U64 holder{ir.PackUint2x32(
+        ir.CompositeConstruct(holder_low, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER + 4))))};
+    return ir.LoadGlobal64(entry == 0 ? holder : IR::U64{ir.IAdd(holder, ir.Imm64(u64{entry}))});
+}
+
+size_t CountOpcode(const IR::Program& program, IR::Opcode opcode) {
+    size_t count{};
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            count += inst.GetOpcode() == opcode ? 1 : 0;
+        }
+    }
+    return count;
+}
+} // Anonymous namespace
+
+TEST_CASE("A pointer loaded from a constant buffer pointer's table binds the entry and its holder", "[native-shader][storage-table]") {
+    for (const bool write : {false, true}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const IR::Value entry{LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 8)};
+        const IR::U64 address{TableAccessAddress(ir, entry)};
+        if (write) {
+            ir.WriteGlobal32(address, ir.Imm32(5U));
+        } else {
+            (void)ir.LoadGlobal32(address);
+        }
+        IR::Program program;
+        program.stage = Shader::Stage::VertexB;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        INFO("write=" << write);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        REQUIRE(descriptors.size() == 2);
+        // The entry (indirect 8) sorts before its holder (~0U), both at the same constant buffer word.
+        REQUIRE(descriptors[0].cbuf_index == 0);
+        REQUIRE(descriptors[0].cbuf_offset == TABLE_HOLDER);
+        REQUIRE(descriptors[0].indirect_offset == 8);
+        REQUIRE(descriptors[0].is_written == write);
+        REQUIRE(descriptors[1].cbuf_offset == TABLE_HOLDER);
+        REQUIRE(descriptors[1].indirect_offset == ~0U);
+        REQUIRE_FALSE(descriptors[1].is_written);
+        if (write) {
+            REQUIRE(descriptors[0].write_proof == Shader::StorageWriteProof::NotNativeCompute);
+        }
+        REQUIRE(program.info.untracked_global_accesses == 0);
+        REQUIRE(program.info.native_global_bounds);
+        // The access stays global (the backend picks the buffer at run time); the table read goes to the holder.
+        REQUIRE(CountOpcode(program, write ? IR::Opcode::WriteGlobal32 : IR::Opcode::LoadGlobal32) == 1);
+        REQUIRE(CountOpcode(program, IR::Opcode::LoadGlobal64) == 0);
+        REQUIRE(CountOpcode(program, IR::Opcode::LoadStorage64) == 1);
+    }
+}
+
+TEST_CASE("Without the policy, a pointer behind a table stays untracked as before", "[native-shader][storage-table]") {
+    // Policy native_table_pointers=off: the program of the case above keeps one descriptor and one untracked access.
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::IREmitter ir{block};
+    (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 8)));
+    IR::Program program;
+    program.blocks = {&block};
+    program.post_order_blocks = {&block};
+    TablePointerEnvironment env;
+    Shader::HostTranslateInfo host;
+    Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+    REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
+    REQUIRE(program.info.storage_buffers_descriptors[0].indirect_offset == ~0U);
+    REQUIRE(program.info.untracked_global_accesses == 1);
+    REQUIRE_FALSE(program.info.native_global_bounds);
+}
+
+TEST_CASE("Entries of one table are separate descriptors, and a holder behind a phi stays untracked", "[native-shader][storage-table]") {
+    SECTION("five entries") {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        for (const u32 entry : {0U, 8U, 16U, 24U, 32U}) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), entry)));
+        }
+        IR::Program program;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        REQUIRE(descriptors.size() == 6);
+        for (u32 i = 0; i < 5; ++i) REQUIRE(descriptors[i].indirect_offset == i * 8);
+        REQUIRE(descriptors[5].indirect_offset == ~0U);
+        REQUIRE(program.info.untracked_global_accesses == 0);
+    }
+    SECTION("an address from either of two entries declares both") {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const IR::Value first{LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 8)};
+        const IR::Value second{LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 16)};
+        const IR::U32 low{ir.Select(ir.GetPred(IR::Pred::P0), IR::U32{ir.CompositeExtract(first, 0)},
+                                    IR::U32{ir.CompositeExtract(second, 0)})};
+        const IR::U32 high{ir.CompositeExtract(first, 1)};
+        (void)ir.LoadGlobal32(IR::U64{ir.PackUint2x32(ir.CompositeConstruct(low, high))});
+        IR::Program program;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        REQUIRE(descriptors.size() == 3);
+        REQUIRE(descriptors[0].indirect_offset == 8);
+        REQUIRE(descriptors[1].indirect_offset == 16);
+        REQUIRE(descriptors[2].indirect_offset == ~0U);
+        REQUIRE(program.info.untracked_global_accesses == 0);
+    }
+    SECTION("the holder is declared with its entry, without asking whether it is mapped") {
+        // Ours (7.9.42): the declaration is structural. The table read itself stays untracked when the environment says
+        // the holder is not a mapped pointer now, but the entry and its holder are bound; a null holder at a draw is a
+        // counted null binding.
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), 8)));
+        IR::Program program;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        env.holder_mapped = false;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        const auto& descriptors = program.info.storage_buffers_descriptors;
+        REQUIRE(descriptors.size() == 2);
+        REQUIRE(descriptors[0].indirect_offset == 8);
+        REQUIRE(descriptors[1].indirect_offset == ~0U);
+        REQUIRE(program.info.untracked_global_accesses == 1);
+    }
+    SECTION("an entry at a negative or unaligned offset is not one") {
+        for (const s64 entry : {-8, 4}) {
+            Shader::ObjectPool<IR::Inst> pool;
+            IR::Block block{pool};
+            IR::IREmitter ir{block};
+            const IR::U64 holder{ir.PackUint2x32(ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)),
+                                                                       ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER + 4))))};
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, ir.LoadGlobal64(IR::U64{ir.IAdd(holder, ir.Imm64(entry))})));
+            IR::Program program;
+            program.blocks = {&block};
+            program.post_order_blocks = {&block};
+            TablePointerEnvironment env;
+            Shader::HostTranslateInfo host;
+            host.native_table_pointers = true;
+            Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+            INFO("entry=" << entry);
+            REQUIRE(program.info.storage_buffers_descriptors.size() == 1);
+            REQUIRE(program.info.untracked_global_accesses == 1);
+        }
+    }
+    SECTION("holder behind a phi (phase 2)") {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block left{pool}, right{pool}, merge{pool};
+        IR::IREmitter left_ir{left}, right_ir{right}, ir{merge};
+        const IR::U32 first{left_ir.GetCbuf(left_ir.Imm32(0U), left_ir.Imm32(TABLE_HOLDER))};
+        const IR::U32 second{right_ir.GetCbuf(right_ir.Imm32(0U), right_ir.Imm32(TABLE_HOLDER + 0x10))};
+        const auto phi = merge.PrependNewInst(merge.begin(), IR::Opcode::Phi);
+        phi->SetFlags(IR::Type::U32);
+        phi->AddPhiOperand(&left, first);
+        phi->AddPhiOperand(&right, second);
+        (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, IR::U32{IR::Value{&*phi}}, 8)));
+        IR::Program program;
+        program.blocks = {&left, &right, &merge};
+        program.post_order_blocks = {&merge, &right, &left};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        // The table read itself has two candidate holders and binds both; the access through it is untracked.
+        for (const auto& desc : program.info.storage_buffers_descriptors) REQUIRE(desc.indirect_offset == ~0U);
+        REQUIRE(program.info.storage_buffers_descriptors.size() == 2);
+        REQUIRE(program.info.untracked_global_accesses == 1);
+    }
+}
+
+TEST_CASE("More storage buffers than a program can have is refused with its reason", "[native-shader][storage-table]") {
+    // Inventory 7.9.42: 32 descriptors fit (31 entries of one table and the holder), 33 are refused, not overflowed.
+    for (const u32 entries : {31U, 32U}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        for (u32 entry = 0; entry < entries; ++entry) {
+            (void)ir.LoadGlobal32(TableAccessAddress(ir, LoadTableEntry(ir, ir.GetCbuf(ir.Imm32(0U), ir.Imm32(TABLE_HOLDER)), entry * 8)));
+        }
+        IR::Program program;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        TablePointerEnvironment env;
+        Shader::HostTranslateInfo host;
+        host.native_table_pointers = true;
+        INFO("entries=" << entries);
+        if (entries + 1 <= Shader::Info::MAX_SSBOS) {
+            Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+            REQUIRE(program.info.storage_buffers_descriptors.size() == entries + 1);
+        } else {
+            try {
+                Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+                FAIL("not refused");
+            } catch (const Shader::RuntimeError& error) {
+                REQUIRE(std::string_view{error.what()}.starts_with("Storage buffer limit: 33 storage buffers, at most 32"));
+            }
+        }
+    }
+    SECTION("the joined vertex stages") {
+        Shader::Info base, source;
+        for (u32 i = 0; i < Shader::Info::MAX_SSBOS; ++i) {
+            base.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = i * 8, .count = 1, .is_written = false});
+        }
+        source.storage_buffers_descriptors.push_back(base.storage_buffers_descriptors[0]); // joined, not added
+        Shader::Optimization::JoinStorageInfo(base, source);
+        REQUIRE(base.storage_buffers_descriptors.size() == Shader::Info::MAX_SSBOS);
+        source.storage_buffers_descriptors[0].indirect_offset = 8; // another buffer at the same word
+        REQUIRE_THROWS_AS(Shader::Optimization::JoinStorageInfo(base, source), Shader::RuntimeError);
+    }
+}
+
 TEST_CASE("Values read before any write that reach the backend are counted for the program", "[native-shader][undefined-values]") {
     // S16.16 H3: a register or predicate read before any write becomes OpUndef in the SPIR-V backend. The count is of
     // what survives dead code elimination, split U32 (registers) and U1 (predicates and flags).

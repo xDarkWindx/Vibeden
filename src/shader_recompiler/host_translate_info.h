@@ -51,6 +51,11 @@ struct HostTranslateInfo {
     /// Policy texture_handle_float_arm=accept (native-shader-gaps.md S15.21, S15.25, a declared mitigation): a handle Phi
     /// whose one unproven arm is a listed arithmetic or depth-compare sample result resolves to the other arms' handle.
     bool accept_float_handle_arm{};
+    /// Policy native_table_pointers=bind (docs/gpu-contract-inventory.md 7.9.42, M17 phase 1): a native program's global
+    /// access through a pointer loaded from a table a constant buffer pointer points to binds the table entry as a
+    /// storage buffer (Shader::StorageBufferDescriptor::indirect_offset). Off unless the host says (the backend must
+    /// read the entry through the holder's buffer: SPIR-V only).
+    bool native_table_pointers{};
 
     void ApplyDescriptorLimitPolicy() noexcept {
         if (min_ssbo_alignment == 0) {

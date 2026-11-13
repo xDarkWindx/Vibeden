@@ -127,7 +127,8 @@ void AddNVNStorageBuffers(IR::Program& program) {
         }
         const u32 offset{base + index * descriptor_size};
         const auto it{std::ranges::find_if(descs, [=](const StorageBufferDescriptor& desc) {
-            return desc.cbuf_index == driver_cbuf && desc.cbuf_offset == offset;
+            // Inventory 7.9.42: a table entry at the same constant buffer word is another buffer.
+            return desc.cbuf_index == driver_cbuf && desc.cbuf_offset == offset && desc.indirect_offset == ~0U;
         })};
         // A descriptor written through here is written by a store that stayed global: no extent (inventory 7.9.26).
         const auto write_proof{program.info.stores_global_memory ? StorageWriteProof::GlobalWriteLeft

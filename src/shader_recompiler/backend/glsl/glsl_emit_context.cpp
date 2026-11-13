@@ -476,6 +476,10 @@ void EmitContext::DefineStorageBuffers(Bindings& bindings) {
     }
     u32 index{};
     for (const auto& desc : info.storage_buffers_descriptors) {
+        if (desc.indirect_offset != ~0U) {
+            // Inventory 7.9.42: as in GLASM, only the SPIR-V backend reads a table entry through its holder's buffer.
+            throw NotImplementedException("Storage buffer behind a pointer table in GLSL");
+        }
         header += fmt::format("layout(std430,binding={}) buffer {}_ssbo_{}{{uint {}_ssbo{}[];}};",
                               bindings.storage_buffer, stage_name, bindings.storage_buffer,
                               stage_name, index);

@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <optional>
@@ -30,6 +31,9 @@ struct StorageBufferAddr {
 
     u32 index;
     u32 offset;
+    /// Inventory 7.9.42 (ported from zortos293/lichii 87d84d5): ~0U for a pointer in the constant buffer; otherwise
+    /// the pointer is `indirect` bytes past where the constant buffer pointer at index:offset (the holder) points.
+    u32 indirect{~0U};
 };
 
 /// Block iterator to a global memory instruction and the storage buffer it uses
@@ -366,10 +370,48 @@ std::optional<LowAddrInfo> TrackLowAddress(IR::Inst* inst) {
     };
 }
 
+/// Inventory 7.9.42 (M17 phase 1): the table entry a LoadGlobal64 reads, when its address is a constant buffer pointer
+/// of immediate index and offset (the holder; 8-byte aligned) plus an immediate offset (>= 0, a multiple of 8). Ported
+/// from zortos293/lichii 87d84d5 (NativePointerCandidates, case LoadGlobal64), the immediate holder form only: a holder
+/// behind a phi, a select or a computed array offset is phase 2 and stays untracked. Ours: the entry is declared from
+/// the program alone; the reference asks the environment whether the holder is mapped at translation, and a holder or
+/// an entry that is null when a draw binds it is a counted null binding here (VideoCommon::ResolveTableEntry).
+std::optional<StorageBufferAddr> TableEntryCandidate(const IR::Inst& load) {
+    const std::optional<LowAddrInfo> holder_addr{TrackLowAddress(const_cast<IR::Inst*>(&load))};
+    if (!holder_addr || holder_addr->value.IsImmediate()) {
+        return std::nullopt;
+    }
+    if (holder_addr->imm_offset < 0 || !Common::IsAligned(holder_addr->imm_offset, 8)) {
+        return std::nullopt;
+    }
+    const IR::Inst* holder{holder_addr->value.InstRecursive()};
+    // The low word of a GetCbufU32x2 comes through its first component.
+    while (holder->GetOpcode() == IR::Opcode::CompositeExtractU32x2 && holder->Arg(1).IsImmediate() &&
+           holder->Arg(1).U32() == 0 && !holder->Arg(0).IsImmediate()) {
+        holder = holder->Arg(0).InstRecursive();
+    }
+    if (holder->GetOpcode() != IR::Opcode::GetCbufU32 && holder->GetOpcode() != IR::Opcode::GetCbufU32x2) {
+        return std::nullopt;
+    }
+    if (!holder->Arg(0).IsImmediate() || !holder->Arg(1).IsImmediate()) {
+        return std::nullopt;
+    }
+    const StorageBufferAddr entry{
+        .index = holder->Arg(0).U32(),
+        .offset = holder->Arg(1).U32(),
+        .indirect = static_cast<u32>(holder_addr->imm_offset),
+    };
+    if (!Common::IsAligned(entry.offset, 8)) {
+        return std::nullopt;
+    }
+    return entry;
+}
+
 /// Tries to track the storage buffer address used by a global memory instruction
 std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias, Environment* native_env = nullptr,
                                        small_vector<StorageBufferAddr, 4>* candidates = nullptr,
-                                       std::unordered_set<const IR::Inst*>* exhausted = nullptr) {
+                                       std::unordered_set<const IR::Inst*>* exhausted = nullptr,
+                                       bool table_pointers = false) {
     const auto pred{[bias, native_env](const IR::Inst* inst) -> std::optional<StorageBufferAddr> {
         if (inst->GetOpcode() != IR::Opcode::GetCbufU32 &&
             inst->GetOpcode() != IR::Opcode::GetCbufU32x2) {
@@ -434,16 +476,22 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
     // that held another buffer's address before) can reach several pointers.
     std::optional<StorageBufferAddr> first;
     small_vector<StorageBufferAddr, 4> others;
+    // Candidates are told apart by offset (as before 7.9.42: the index is not compared) and by the table entry, so the
+    // five entries of one table are five candidates.
+    const auto add_candidate = [&](const StorageBufferAddr& result) {
+        const auto same = [&](const StorageBufferAddr& o) {
+            return o.offset == result.offset && o.indirect == result.indirect;
+        };
+        if (!first) {
+            first = result;
+        } else if (!same(*first) && std::ranges::find_if(others, same) == others.end()) {
+            others.push_back(result);
+        }
+    };
     for (size_t next = 0; next < pending.size(); ++next) {
         const auto* inst = pending[next];
         if (const auto result = pred(inst)) {
-            if (!first) {
-                first = result;
-            } else if (result->offset != first->offset &&
-                       std::ranges::find_if(others, [&](const auto& o) { return o.offset == result->offset; }) ==
-                           others.end()) {
-                others.push_back(*result);
-            }
+            add_candidate(*result);
             continue;
         }
         switch (inst->GetOpcode()) {
@@ -460,6 +508,14 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
                 enqueue(inst->Arg(0));
             }
             break;
+        case IR::Opcode::LoadGlobal64:
+            // Inventory 7.9.42 (M17 phase 1): a pointer loaded from the memory a constant buffer pointer points to.
+            if (table_pointers) {
+                if (const auto entry = TableEntryCandidate(*inst)) {
+                    add_candidate(*entry);
+                }
+            }
+            break;
         default:
             break;
         }
@@ -472,7 +528,8 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
 }
 
 /// Collects the storage buffer used by a global memory instruction and the instruction itself
-void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env) {
+void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
+                           bool table_pointers) {
     // NVN puts storage buffers in a specific range, we have to bias towards these addresses to
     // avoid getting false positives
     static constexpr Bias nvn_bias{
@@ -510,12 +567,15 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
         TrackResult result;
         result.storage_buffer = Track(low_addr, native ? nullptr : &nvn_bias, native ? &env : nullptr,
                                       native ? &result.candidates : nullptr,
-                                      native ? nullptr : &info.first_exhausted);
+                                      native ? nullptr : &info.first_exhausted, native && table_pointers);
         return result;
     });
     const small_vector<StorageBufferAddr, 4>& candidates = first_track.candidates;
     std::optional<StorageBufferAddr> storage_buffer{first_track.storage_buffer};
-    if (native && candidates.size() > 1) {
+    // Inventory 7.9.42: an access through a table entry stays global even with that one candidate. The entry's pointer is
+    // read by the backend through the holder's buffer, so it cannot be a constant buffer word to rebase on.
+    const bool table_entry{std::ranges::any_of(candidates, [](const StorageBufferAddr& c) { return c.indirect != ~0U; })};
+    if (native && (candidates.size() > 1 || table_entry)) {
         // The address may come from any of several pointers, so a single storage buffer cannot be
         // chosen statically. Bind them all and keep the access global: the backend then picks the
         // buffer whose bound range contains the address at run time.
@@ -523,6 +583,10 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
             info.set.insert(candidate);
             if (IsGlobalMemoryWrite(inst)) {
                 info.writes.insert(candidate);
+            }
+            if (candidate.indirect != ~0U) {
+                // The holder goes with its entry: the backend reads the entry through the holder's buffer.
+                info.set.insert(StorageBufferAddr{.index = candidate.index, .offset = candidate.offset});
             }
         }
         info.native_runtime_bounds = true;
@@ -1051,13 +1115,18 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
             if (!IsGlobalMemory(inst)) {
                 continue;
             }
-            CollectStorageBuffers(*block, inst, info, env);
+            CollectStorageBuffers(*block, inst, info, env, host_info.native_table_pointers);
         }
     }
     // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).
     program.info.untracked_global_accesses = info.untracked_accesses;
     program.info.untracked_global_no_low_address = info.no_low_address_accesses;
     program.info.native_global_bounds |= info.native_runtime_bounds;
+    // Inventory 7.9.42: refused with its reason, not an overflow of the static_vector (and a backend never sees more
+    // descriptors than the host binds per stage).
+    if (info.set.size() > Info::MAX_SSBOS) {
+        throw RuntimeError("Storage buffer limit: {} storage buffers, at most {}", info.set.size(), Info::MAX_SSBOS);
+    }
     const auto write_proofs{ProveWriteExtents(info, env, program)};
     size_t proof_index{};
     for (const StorageBufferAddr& storage_buffer : info.set) {
@@ -1070,6 +1139,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
             .write_extent = proof.extent,
             .write_proof = proof.reason,
             .write_proof_detail = proof.detail,
+            .indirect_offset = storage_buffer.indirect,
         });
     }
     for (const StorageInst& storage_inst : info.to_replace) {
@@ -1090,7 +1160,8 @@ void JoinStorageInfo(Info& base, Info& source) {
     for (auto& desc : source.storage_buffers_descriptors) {
         auto it{std::ranges::find_if(descriptors, [&desc](const auto& existing) {
             return desc.cbuf_index == existing.cbuf_index &&
-                   desc.cbuf_offset == existing.cbuf_offset && desc.count == existing.count;
+                   desc.cbuf_offset == existing.cbuf_offset && desc.count == existing.count &&
+                   desc.indirect_offset == existing.indirect_offset;
         })};
         if (it != descriptors.end()) {
             // Inventory 7.9.26: two writers bound both (an unknown one makes it unknown); a reader changes nothing
@@ -1109,6 +1180,11 @@ void JoinStorageInfo(Info& base, Info& source) {
             }
             it->is_written |= desc.is_written;
             continue;
+        }
+        if (descriptors.size() == Info::MAX_SSBOS) {
+            // Inventory 7.9.42: the two vertex stages together, refused as one program would be.
+            throw RuntimeError("Storage buffer limit: more than {} storage buffers in the joined vertex stages",
+                               Info::MAX_SSBOS);
         }
         descriptors.push_back(desc);
     }

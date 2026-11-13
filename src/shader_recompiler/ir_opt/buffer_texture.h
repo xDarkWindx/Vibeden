@@ -203,7 +203,8 @@ inline std::optional<LoadShape> ParseLoad(IR::Value value, const Info& info) {
     const auto binding = Constant(load->Arg(0));
     if (!binding || *binding >= info.storage_buffers_descriptors.size()) return {};
     const auto& buffer = info.storage_buffers_descriptors[*binding];
-    if (buffer.count != 1 || buffer.is_written) return {};
+    // Inventory 7.9.42: a table entry's pointer is not the constant buffer word CbufLow compares with.
+    if (buffer.count != 1 || buffer.is_written || buffer.indirect_offset != ~0U) return {};
     const auto* subtract = load->Arg(1).TryInstRecursive();
     if (!subtract || subtract->GetOpcode() != IR::Opcode::ISub32) return {};
     const auto* align = subtract->Arg(1).TryInstRecursive();
