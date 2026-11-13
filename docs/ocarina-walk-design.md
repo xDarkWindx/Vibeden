@@ -15,7 +15,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Janela | janela do FrameStats como opção de Debug, padrão 4 s | `aprovado`; Walk-B6 fechado no parecer 29; UI/erro no arquivo a conferir no Windows | usuário | 26, 27, 29 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; Windows feito (S13.46): a forma A traduz, **a sombra não aparece**; os suspeitos são B2b, B3 e B4 (`native-shader-gaps.md` S15), na rodada da noite de 2026-11-12 | usuário | `native-shader-gaps.md` S13.43, S13.46, S13.49 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
-| P-2 | envio pulado da imagem nova; alvo substituído (memória) | `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
+| P-2 | envio pulado da imagem nova; alvo substituído (memória) | P-2a `em desenho` (seção 39, no revisor); P-2b `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6) e, desde 2026-11-12, as escritas de macro em bloco (`perf-ledger.md` 8.5); um desenho só para os dois, depois da rodada do D4 e de C-R | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
 | D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `aprovado`; Walk-B7/B8 fechados no delta; faltam linha e medida no Windows | usuário | 30, 31, 33 a 36 |
@@ -1773,3 +1773,49 @@ os mesmos draws por quadro (prova de que nada some); imagem igual.
 `DrawBatch` no anel). Só se a fase 1 deixar o par ainda caro.
 
 **Classe:** contrato (protocolo frente/trás do split), localizado num arquivo. Desenho passa pelo revisor antes do codador.
+
+## 39. P-2a: o envio da imagem nova que a cópia de um alias escreve inteira é pulado (planejador, 2026-11-13; rascunho para revisão; sobre `d46a0fbf`)
+
+**Problema (medido, `gpu-contract-inventory.md` 7.10.33, D1):** andando, 57% a 78% dos bytes enviados à imagem nova têm uma
+cópia de alias que escreve a imagem inteira; o caso maior é o alvo `D32_FLOAT` da sombra de resolução dinâmica, 6 a 14 MiB
+e 8 a 14 ms por envio. O envio sai e a cópia o sobrescreve antes de qualquer leitura.
+
+**Referências (lidas; nada rodou):**
+- Fritchii `fritchii-v5.8.4` (`4f5c531`), `texture_cache.h` `JoinImages`, `overwritten_by_copies` (bit 2 do `EDEN_NX2_EXP8`,
+  `7d75f913`): **prevê antes do envio**, refazendo a conta que o `AddImageAlias` fará (`FindSubresource` com
+  `RelaxedOptions::Size | Format`, extensão menor das duas na base achada), só para imagem 2D de um nível, uma camada, uma
+  amostra, sem esparsa, convertida nem decodificação assíncrona, e alias de mesmo tipo, bytes por bloco e `astc_opaque`.
+- O mesmo predicado tem um ramo para cópia que **não** é de alias (sobreposição escrita pela GPU, na base 0): ele devolve
+  "cobre" sem conferir o tamanho da sobreposição. **Não entra aqui** (suposição da referência: uma sobreposição menor que a
+  imagem nova deixaria lixo fora dela; D1 não mediu esse caso).
+- Eglantine `7795aac2a` (lido antes, D1 seção 2): mesma ideia.
+
+**O que temos:** `texture_cache/alias_cover.h` (`IsCopied`, `WritesWholeImage`), o predicado de D1, que olha as cópias
+**reais** que o `AddImageAlias` produziu. Em `JoinImages` ele roda depois dos aliases e antes das cópias; o envio
+(`RefreshContents`) roda antes dos aliases, seguido de `ScaleUp`/`ScaleDown`.
+
+**Mecanismo (porte próprio, exato):**
+1. **Previsão antes do envio**, como a referência, num cabeçalho puro (`alias_cover.h` ganha `PredictsWholeAliasCopy`, com
+   as condições acima, só o ramo de alias).
+2. Com previsão positiva, o envio é pulado como no caminho do clear que cobre (7.10.11): `CpuModified` limpo, `TrackImage`,
+   `TransitionImageLayout`.
+3. **Conferência depois dos aliases:** o `WritesWholeImage` de D1 roda sobre as cópias reais. Se a previsão disse "cobre" e
+   a conferência disse "não", o envio é feito ali, **antes** do laço de cópias (a ordem envio → cópias continua), e um
+   contador de "previsão errada" sobe com aviso limitado. O codador confere que `RefreshContents` vale depois de
+   `ScaleUp`/`ScaleDown` (a imagem pode estar reescalada); se não valer, para e reporta (o desenho passa a reordenar os
+   aliases antes do envio).
+4. Contadores na linha da resolução de views (P8): envios pulados por cópia e bytes, previsões erradas.
+
+**O que não muda:** o conteúdo da imagem depois das cópias; o caminho do clear (o clear tem prioridade, como na referência);
+imagens com mais de um nível, camada ou amostra; a política `contained_images`.
+
+**Classe:** contrato (cache de texturas, `JoinImages`). **Testes:** `clear-cover-harness` (já cobre `alias_cover.h`): a
+previsão contra o `WritesWholeImage` sobre cópias montadas como o `AddImageAlias` as monta, em casos de mesmo tamanho, alias
+maior, menor, com largura arredondada a 16, formato diferente e mais níveis; mutações: aceitar alias menor; ignorar bytes
+por bloco; tirar a conferência (o caso "previsão errada" passa a deixar a imagem sem conteúdo).
+
+**Medida no Windows:** Ocarina andando (o ponto do 7.10.33): envios por segundo e bytes, a cauda (quadros acima de 40 ms
+por minuto), FPS; previsões erradas em zero; imagem igual. FE na praça como controle.
+
+**Depois (P-2b, outro desenho):** alvo substituído por outro de forma diferente morre sem download (Fritchii `8921f9b`,
+`EXP58`), para a memória que cresce ao andar.
