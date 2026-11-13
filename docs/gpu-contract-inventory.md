@@ -5497,6 +5497,182 @@ para sempre aqui (`IsCbufStorageBufferPointer`; a referência reconstrói o pipe
 possível, não medida; (b) a referência marca como escrito só até o alcance e, antes de confiar na prova, compara o resto
 contra um instantâneo (`115e2dbbe1`): comparar com 7.9.26.
 
+#### 7.9.43 Relato: M17 fase 1 implementada (codador; 2026-11-13; `cf922880..047d9535` e o commit deste relato)
+
+```text
+Item: M17 fase 1. Commits: `cf922880..047d9535` (4 commits) e o deste relato. Relato: `gpu-contract-inventory.md` 7.9.43.
+Harnesses: storage-cache-harness: 23 casos (3 novos), opt e ASan+UBSan, estatísticas off/on/verify, sementes 1, 11, 12, todos verdes (510/517/464 asserções); ir_suite [storage-table],[storage-untracked]: 5 casos / 66 asserções; [native-shader],[native-gpu],[store-extent] caso a caso: 459 passam, as mesmas 3 falhas de `cf922880`; policy-harness: 49 casos / 502 asserções, scenarios.py verde; caso oculto [.native-shader-captured] sobre o zip: tabela abaixo.
+Mutações: storage-cache, rodada completa do mutants.py: 149 de 149 derrubadas por asserção (18 novas), controle 0; IR 9 de 9 derrubadas, desfeitas; policy 5 de 5 novas, 64 de 64 no total; controles 0.
+msvc-check: 24 file(s): 21 checked, 0 partial, 3 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: buffer_cache.h (templates), vk_compute_pipeline.cpp, vk_graphics_pipeline.cpp, vk_pipeline_cache.cpp, back_thread_stats.cpp (os quatro com sintaxe conferida pelo msvc-check); gl_compute_pipeline.cpp, gl_graphics_pipeline.cpp, gl_shader_cache.cpp (not checked: glad).
+Só o Windows confirma: folhagem e grama fora da cabana; as linhas abaixo; o custo contra o braço off.
+Custo esperado: por draw dos programas afetados, 2 Read<u64> e uma tradução de endereço por entrada (10 por draw nos de vértice e fragmento) e 5 ligações nativas a mais; com estatísticas, uma consulta a gpu_modified_ranges por entrada. Medida que falta: A/B no Ocarina andando.
+Lacunas locais decididas: lista em "Decisões locais".
+Parei por: fim da entrega.
+```
+
+**O que mudou, por commit.**
+- `a31d5ec1` (ligação): `shader_info.h` `StorageBufferDescriptor::indirect_offset` (`~0U`, último campo, nas comparações
+  padrão); `buffer_cache_base.h`/`buffer_cache.h` `BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`,
+  `ComputeStorageBufferBinding` e `StorageBufferBinding` recebem o deslocamento; em `StorageBufferBinding`, com
+  deslocamento, a palavra do cbuf é o holder, `VideoCommon::ResolveTableEntry` (cabeçalho puro novo
+  `buffer_cache/table_entry.h`) decide a entrada e o ponteiro, e o ponteiro segue por `NativeStorageBindingAt` (memo,
+  janelas, alcance escrito), como ponteiro nativo mesmo se o chamador diz que o programa não é nativo; os nulos passam por
+  `ApplyNativeStorageEffects` com os motivos novos de `NativeStorageNull` (`TableHolderNull`, `TableEntryUnmapped`,
+  `TableEntryNull`, em `storage_buffer_size.h`); `back_thread_stats.h`/`.cpp`: contadores `native_table_entry_bindings` e
+  `native_table_entry_gpu_written` e a linha; as quatro chamadas dos pipelines passam `desc.indirect_offset`.
+- `3f6249e1` (tradutor): `global_memory_to_storage_buffer_pass.cpp`: `StorageBufferAddr::indirect`,
+  `TableEntryCandidate` (forma de holder imediato), caso `LoadGlobal64` no `Track` nativo, candidatos distintos por
+  deslocamento e entrada, acesso com candidato de tabela fica global (`native_runtime_bounds`, `global_write_left` na
+  escrita) com o holder inserido, recusa acima de 32 (`RuntimeError` "Storage buffer limit: ..."), `JoinStorageInfo`
+  compara `indirect_offset` e recusa a soma acima de 32; `translate_program.cpp` (busca do buffer do driver NVN) e
+  `buffer_texture.h` (leitor de registro) não tomam uma entrada pela palavra do cbuf; `spirv_emit_context.cpp`
+  `DefineGlobalMemoryFunctions`: base de entrada lida pelo SSBO do holder; `glsl_emit_context.cpp` e
+  `glasm_emit_context.cpp` recusam o descritor; `host_translate_info.h` `native_table_pointers`; `CACHE_VERSION` 41
+  (Vulkan) e 20 (OpenGL); testes em `native_shader.cpp` e o host do caso oculto.
+- `b7ef48d6` (política): `policy_registry.h` entrada `native_table_pointers` (`bind` experimental padrão, `off` compat,
+  sem apelido), `Snapshot::native_table_pointers_bind`, lida em `vk_pipeline_cache.cpp` e, só com SPIR-V, em
+  `gl_shader_cache.cpp`; o caso oculto lê o mesmo snapshot; `env-switches.md`; testes e mutações da L4.
+- `047d9535` (diagnóstico): `tools/native-ir-diff/drv.cpp` imprime `indirect` nas linhas `ssbo` dos dois lados.
+
+**Reaproveitado.** O caminho nativo inteiro de 7.9 (`NativeStorageBindingAt`, `ComputeNativeStorageBinding`, os
+contadores e o log limitado de nulos de Smell-D2), o memo de CQ2 (a chave já é o ponteiro resolvido), o caminho de vários
+candidatos de `CollectStorageBuffers`, o `storage-cache-harness` (que já extrai o `StorageBufferBinding` real: os casos novos
+passam por ele), o caso `[storage-untracked]` como modelo, o caso oculto e o `native-ir-diff` como estavam.
+
+**Conferências que o prompt pediu (verificado).**
+- `MemoryManager::Read` num endereço não mapeado (`memory_manager.cpp`, `Read`): `ASSERT(false)` e devolve `{}` (0). O
+  `ASSERT` é o suave (`common/assert.h`: `LOG_CRITICAL` e `AssertFailSoftImpl`, que só para o processo com
+  `use_debug_asserts`). Não lança nem lê lixo, então não parei; mas o 0 seria contado como "entrada nula" e cada ligação
+  faria uma linha crítica, por isso a entrada só é lida depois de `GpuToCpuAddress` dizer que está mapeada. A leitura do
+  holder é a de hoje (endereço do cbuf).
+- `Shader::Info` não vai para o cache em disco: `SerializePipeline` (`shader_environment.cpp`) grava o número mágico, a
+  versão, os ambientes (`GenericEnvironment::Serialize`: código, tipos de textura, valores de cbuf, classificação de
+  ponteiros, tamanhos) e a chave; o programa é traduzido de novo na carga. O registro de ambiente não mudou.
+
+**Zip (caso oculto, `EDEN_NATIVE_INFO_REPORT`, `EDEN_NATIVE_SPIRV_CHECK`; uma execução de cada braço; medido).**
+
+| Estágio | Programas com acesso não rastreado: antes → depois | Acessos não rastreados: antes → depois |
+| --- | --- | --- |
+| vértice | 17 → 0 | 1.208 → 0 |
+| fragmento | 12 → 0 | 904 → 0 |
+| compute | 14 → 5 | 870 → 203 |
+| **total** | **43 → 5** | **2.982 → 203** |
+
+Os 5 que ficam: os 4 computes da fase 2 (`46ead977825609d9`, `81ae3d1dcfd15a60`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c`,
+8 → 64 na referência) e `a4a5ce9a34962bfd` (a referência não declara nenhum buffer nele; S16.23). Nenhum outro campo das
+997 linhas mudou; as mesmas falhas de tradução e emissão (14 computes, 1 fragmento) nos dois braços; os 997 módulos
+passam no `spirv-val --target-env vulkan1.3 --scalar-block-layout`; 38 módulos diferem de `cf922880`, exatamente os 38
+programas. Com `EDEN_POLICY=native_table_pointers=off`: o relatório e os 997 módulos iguais aos de `cf922880` byte a byte.
+
+Emissão (`02dbdd4796ce1704_vs`, um dos 17): a base da entrada é lida pelo SSBO do holder (`ssbo6`, o último descritor):
+
+```text
+%114 = OpAccessChain %_ptr_Uniform_u32 %c0 %u32_0 %u32_72      ; cb0 byte 288, a palavra baixa do holder
+%115 = OpLoad %u32 %114
+%117 = OpBitwiseAnd %u32 %115 %u32_15                          ; holder & (alinhamento - 1)
+%118 = OpIAdd %u32 %117 %u32_0                                 ; + indirect_offset (entrada 0)
+%120 = OpShiftRightLogical %u32 %118 %u32_2
+%123 = OpAccessChain %_ptr_StorageBuffer_u32 %ssbo6 %u32_0 %122 ; palavra + 1
+%125 = OpAccessChain %_ptr_StorageBuffer_u32 %ssbo6 %u32_0 %120
+%127 = OpCompositeConstruct %u32x2 %126 %124
+%129 = OpBitwiseAnd %u64 (OpBitcast %128) %u64_18446744073709551600
+```
+
+**Descritores contra a referência (`native-ir-diff` contra o Fritchii `fritchii-v5.8.4` `4f5c531`, com `indirect`
+impresso dos dois lados; uma execução de cada árvore; medido).**
+
+| | `cf922880` | `047d9535` |
+| --- | --- | --- |
+| programas com linhas `ssbo` diferentes | 53 | 16 |
+| programas em que a referência liga mais | 44 (17 vs 2→7, 11 fs 2→7, 1 fs 4→9, 7 cs 5→10, 2 cs 3→8, 1 cs 2→3, 1 cs 1→2, 4 cs 8→64) | 6 (4 cs 8→64, 1 cs 2→3, 1 cs 1→2) |
+
+Dos 38 programas que foram a zero, 37 têm os descritores da referência linha a linha, entradas e `indirect` inclusive. O
+38º, `2fc477c1ee510edb_cs`, difere só no `written` de `0:80` (nós escrito, ela não), igual em `cf922880`: anterior a esta
+entrega. A ferramenta responde "mapeado" para toda pergunta da referência, então nada foi podado por mapeamento nesta
+comparação; em jogo a referência pode ligar menos.
+
+**Decisões locais.**
+- Nome e lugar: `video_core/buffer_cache/table_entry.h` (`ResolveTableEntry`, `TableEntry`, `NO_TABLE_ENTRY`); motivos
+  novos no enum que já existia; `TableEntryCandidate` no passe.
+- A entrada liga como ponteiro nativo também quando o chamador passa `native_pointer = false` (no gráfico ele vem de
+  `native_turing`): a entrada não tem palavra de tamanho NVN.
+- O holder também é declarado sem perguntar ao ambiente se está mapeado (a referência pergunta com
+  `IsCbufStorageBufferPointer`). É o que torna contável o "holder nulo" do desenho; o `LoadGlobal64` da própria tabela
+  continua dependendo da pergunta de hoje (caso "the holder is declared with its entry, without asking whether it is
+  mapped").
+- O contador de entrada em memória escrita pela GPU usa `gpu_modified_ranges.Intersects` direto, não
+  `IsRegionGpuModified`: este não é `const` e soma os próprios contadores de consulta, que a medida mudaria.
+- Recusa como `Shader::RuntimeError` ("Storage buffer limit: N storage buffers, at most 32"), também na junção dos dois
+  estágios de vértice.
+- Candidatos distintos por deslocamento **e** entrada; o índice do cbuf continua fora da comparação, como antes.
+- O mutante existente `depth-on-color-bind-classified-compat` da L4 passou a casar só o seu `bind` (o novo modo também
+  começa com `{"bind", "experimental",`).
+
+**Onde me afastei de 7.9.42.**
+- **38 programas, não 40.** Dois dos 11 computes que o desenho contou (`5bb08b77bba6d1d1`, 2→3, e `b8f58972561fa477`,
+  1→2) não têm tabela: o buffer a mais da referência é direto (`indirect` ~0: `cb0+192` e `cb0+32`) e os dois não tinham
+  acesso não rastreado. Ficam fora da fase 1 (observação abaixo).
+- **OpenGL:** o desenho fala em GLASM recusar. Os dois backends de texto (GLSL e GLASM) recusam o descritor com
+  `NotImplementedException`, e o cache do OpenGL só pede a forma com o backend SPIR-V; com GLSL e GLASM os programas ficam
+  como hoje (acesso global sem buffer, que lê zero), sem linha própria. Se o planejador preferir a recusa visível também
+  nesses dois, basta tirar a condição do backend em `gl_shader_cache.cpp`.
+- **Contador de holder escrito pela GPU:** feito pela entrada (`holder + indirect`, 8 bytes) e não pela faixa inteira do
+  holder: é a palavra que a ligação e o shader leem.
+
+**Não feito.** Fase 2 (fora do pedido). Nada parado por lacuna de contrato.
+
+**Windows (o que a rodada precisa mostrar).**
+- Ocarina fora da cabana: folhas e grama onde hoje há só chão verde.
+- Linha `[Policy] effective: ...` terminando em `native_table_pointers=bind (origin: default; experimental: new default;
+  A/B against off owed before main; move the shader disk cache away when changing the mode; boundary: process)`.
+- Linha `Native storage bindings (7.9.2): ...; null so far: unmapped N, no contiguous run N, empty range N, table holder
+  null N, table entry unmapped N, table entry null N; table entries (7.9.42) X/s, of them in GPU-written memory Y/s; ...`
+  (com `EDEN_BACK_THREAD_STATS=1`). Nulos de tabela também como `native storage binding is null (table holder null, total
+  N): ...` (limitado).
+- Nenhum `Storage buffer limit` nem perda de dispositivo, nem erro de descritor nos draws desses programas.
+- A/B: o braço antigo é `EDEN_POLICY=native_table_pointers=off` no mesmo build, **com o cache de shaders tirado do lugar
+  entre os braços** (os dois usam `CACHE_VERSION` 41, que já descarta o cache antigo na primeira partida); Ocarina andando,
+  mesmo dia.
+
+**Observações fora do escopo.**
+- `5bb08b77bba6d1d1_cs` e `b8f58972561fa477_cs`: a referência liga um ponteiro direto (`cb0+192`, `cb0+32`) que nós não
+  ligamos, sem acesso não rastreado aqui; vale olhar para onde vão esses acessos.
+- `2fc477c1ee510edb_cs`: `0:80` escrito aqui e não lá (anterior).
+- A linha `[NativeStorage] no proven write extent` de `vk_pipeline_cache.cpp` imprime `(cbuf, offset)` sem o `indirect`:
+  uma entrada escrita aparece com o endereço do holder.
+- GLSL e GLASM nunca trataram `native_global_bounds` (anterior a esta entrega).
+
+**Adendo: a chegada de 2026-11-13 (`0059d95b`), pedido do planejador.** O caso oculto com `EDEN_NATIVE_INFO_REPORT` e
+`EDEN_NATIVE_SPIRV_CHECK` sobre a pasta extraída da chegada (Ocarina com os `.env` novos, 11 `_ms` novos; Fire Emblem com
+662 `.ash`), em `cf922880` e em `047d9535`, uma execução de cada (medido). A comparação com a referência acima continua no
+zip antigo; esta é separada. Os `_uk.ash` (estágio não resolvido) não entram em nenhum dos três casos.
+
+| Jogo, estágio | Traduzidos e emitidos (antes = depois) | Inválidos no `spirv-val` | Programas com acesso não rastreado: antes → depois | Acessos: antes → depois | Ganham descritor de tabela |
+| --- | --- | --- | --- | --- | --- |
+| FE, vs | 286 | 0 | 0 → 0 | 0 → 0 | 0 |
+| FE, fs | 326 | 1 (antes e depois) | 0 → 0 | 0 → 0 | 0 |
+| FE, cs | 50 | 0 | 0 → 0 | 0 → 0 | 0 |
+| Ocarina, vs | 398 | 0 | 17 → 0 | 1.208 → 0 | 17 |
+| Ocarina, fs | 463 | 0 | 12 → 0 | 904 → 0 | 12 |
+| Ocarina, cs | 96 | 0 | 13 → 4 | 830 → 163 | 9 |
+| Ocarina, ms | 22 | 0 | 4 → 0 | 556 → 0 | 4 (\*) |
+| Ocarina, ts | 2 | 0 | 0 → 0 | 0 → 0 | 0 |
+
+- Nenhuma falha de tradução nem de emissão nos três casos, antes e depois; um fragmento do Ocarina
+  (`d53dc997ea241699_fs`) fica fora por `.env` sem estágio (escrito antes de S15.60). Os 1.643 módulos de `cf922880` e
+  de `047d9535` diferem só nos 42 programas da tabela; nenhum outro campo das linhas do relatório mudou.
+- **Fire Emblem não ganha nenhum descritor de tabela** (confirmado: nenhuma linha `ssbo` com `indirect` diferente de
+  `~0U` nos 662, pelo `drv` do `native-ir-diff` desta árvore; nenhum módulo do FE mudou).
+- **Nota (não corrigido):** `04007ef01f8ae000_2cc7874b7b861059_fs` traduz e emite, mas o módulo é inválido nos dois
+  braços: `OpDecorate %gl_PrimitiveID BuiltIn PrimitiveId` num fragmento sem a capacidade `Geometry` (nem
+  `Tessellation`/`MeshShading*`), que o `spirv-val` exige. Anterior a esta entrega.
+- Os 4 computes que ficam são os mesmos de antes (`46ead977825609d9`, `c98a0371caf8c2c2`, `e28a0a96482ffe9c` da fase 2 e
+  `a4a5ce9a34962bfd`); `81ae3d1dcfd15a60` não está nesta chegada.
+- (\*) Mesh: o `drv` só lê vs, fs, gs e cs; os 4 `_ms` (`24f5348332181930`, `747433b8a99f771c`, `ed667121c65c5bcb`,
+  `f8ecdc33b9ad28c8`, 139 acessos cada) contam pela queda dos acessos não rastreados a zero e pelo módulo que mudou; os
+  descritores deles não foram impressos.
+
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 
 #### 7.10.1 Medida no Ocarina com os contadores do P8 (planejador, 2026-11-11; build `db36b27`; zip `vibeden-logs-20261111-060133`)
