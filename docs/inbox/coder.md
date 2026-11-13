@@ -1,8 +1,9 @@
 # Pedidos em aberto ao codador
 
-Tudo o que estava aqui foi entregue (S15.55, S15.56) e está com o revisor. **Nada novo até o parecer e a rodada do
-usuário** (`windows-pending.md`, "Rodada do B4"). Fica decidido para o próximo lote, depois deles: Smell-D4 pela sua
-proposta (`native-shader-gaps.md` S15.57).
+**Lote de 2026-11-13** (planejador): `native-shader-gaps.md` S15.59, itens 1 a 7, nesta ordem. A análise da rodada que o
+motiva está em S15.58. Os itens 1 e 2 trazem a porta (mesh) e os draws que falham; o 3 é o suspeito da sombra; o 4 é
+investigação com rascunho, sem código de produção. O item 7 (CQ4, CQ3, CQ5; desenhos em `perf-ledger.md` 9.2) espera o
+parecer do revisor sobre esses desenhos. Em cada item, diga o custo e o encaixe na arquitetura, como o lote pede.
 
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta

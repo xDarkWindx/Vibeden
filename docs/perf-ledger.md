@@ -1292,3 +1292,35 @@ isso importa.
 
 **Ordem sugerida, pelo ganho medido por esforço:** CQ4 (o mais claro: 30 mil consultas por quadro, quase todas negativas),
 CQ2 com CQ2b, CQ1 (que reaproveita a estrutura do CQ4), CQ3 para tabela de 1 elemento, CQ5. Todos localizados, menos o CQ1 (threads).
+
+### 9.2 Desenhos curtos de CQ3, CQ4 e CQ5 (planejador, 2026-11-13; para uma rodada de revisão antes do codador)
+
+**CQ4, `IsRegionGpuModified` com mapa de páginas (localizada; dono: o cache de buffers, na thread dele).** Medido em 9.1:
+~830 mil consultas/s, 98,6% negativas, todas numa página; 2,48% da thread de trás.
+- **Arquitetura:** uma classe pura, `PageFilteredRangeSet` (cabeçalho em `common/` ou `video_core/`), que embrulha o
+  `Common::RangeSet` com **a mesma interface** (`Add`, `Subtract`, `Clear`, `Intersects`) e mantém por dentro um bit por
+  página de 4 KiB "alguma faixa toca esta página". O membro `gpu_modified_ranges` muda de tipo e os onze pontos que o
+  alteram em `buffer_cache.h` ficam como estão. É a estrutura comum que CQ1 vai usar (7.10-D10): o mapa nasce aqui, e o
+  CQ1 acrescenta a leitura sem trava quando o delta dele for aprovado.
+- **Invariante:** bit ligado contém toda página tocada por alguma faixa. `Add` liga as páginas da faixa; `Subtract`
+  recalcula cada página da faixa removida pelo conjunto (fica ligada se outra faixa ainda a toca); `Clear` zera.
+  `Intersects` testa os bits das páginas da consulta e só vai à árvore se algum estiver ligado.
+- **Memória e tamanho:** o mapa cobre o espaço de endereços de dispositivo, alocado na primeira faixa; o codador diz o
+  tamanho na entrega, com teto de 1 MiB (acima, para e reporta).
+- **Custo:** `Intersects` negativo vira um teste de bit; `Subtract` paga uma consulta à árvore por página da faixa
+  removida (medir: as faixas removidas por download podem ser grandes). **Medida:** a linha que já conta as consultas
+  ganha "respondidas pelo mapa"; perfil sem estatísticas antes e depois.
+- **Testes:** resultado de `Intersects` igual ao do `RangeSet` puro numa sequência aleatória de `Add`/`Subtract`/`Clear`
+  (oráculo diferencial); duas faixas na mesma página, tira uma, a outra continua achada. Mutações: não recalcular no
+  `Subtract`; testar só a primeira página da consulta.
+
+**CQ3, tabela de texturas em buffer de 1 elemento decodificada direto (localizada).** Medido: o reaproveitamento por
+bytes nunca acerta na cabana (0%), e todas as reconstruções são de 1 elemento. Para tabela de 1 elemento, `buffer_handles`
+não copia para `buffer_texture_bytes`, não compara com a cópia guardada e não guarda; decodifica o único registro. O
+resto não muda. **Teste:** registro trocado entre dois draws dá o handle novo; mutação: guardar e comparar de novo.
+**Medida:** contadores `decoded`/`reused` existentes e o perfil.
+
+**CQ5, classe do método numa tabela (mecânica).** Uma tabela `constexpr` de um byte por método da frente (laço de
+instância, tratado fora do gerenciador de draws, executável), montada a partir dos dois `switch` de hoje, que passam a
+ser o oráculo do teste: para todo método, a tabela dá o mesmo que os `switch`. `FrontWrite` lê uma vez por escrita.
+**Custo:** menos duas chamadas por escrita de método (~127 mil por quadro na cabana).

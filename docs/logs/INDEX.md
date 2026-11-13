@@ -7,13 +7,14 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 6839 KiB em 13 pastas, 30 partidas.
+- Total guardado: 7959 KiB em 14 pastas, 33 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
 
 | Jogo | Pasta | Partida | Commit | Perfil e variáveis | Fora do padrão | Log (s) | Quadros | FPS mediano | >40 ms/min | `1% low` | Draws falhados | Recusas de shader | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Bananza | `2026-11-13-b4-c5ab548` | `212759` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 108 | 4359 | 60.0 | 45 | 5.1 (43) | 0 | 0 | `native-shader-gaps.md` S15.58 | `4e370f99` | 209 |
 | Bananza | `2026-11-12-s13d-shaders-d89f3c5` | `064330` | `d89f3c5` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 139 | 2924 | 60.0 | 289 | 5.0 (29) | 22 | 22 | `native-shader-gaps.md` S13.46 | `4be038e2` | 170 |
 | Bananza | `2026-11-12-noite-23e3908` | `172143` | `23e3908` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 91 | 2880 | 60.0 | 62 | 6.9 (28) | 0 | 0 | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `ab57e54e` | 142 |
 | FE | `2026-11-11-passo3-f2c2daf` | `053719` | `f2c2daf` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 143 | 2210 | 30.0 | 365 | 2.3 (22) | 0 | 0 | `gpu-contract-inventory.md` 7.5.52 | `257f88e5` | 92 |
@@ -24,6 +25,8 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091731` | `8dc7044` | `Main` `ext0`: `EDEN_BACK_THREAD_STATS=1; EDEN_NATIVE_SSBO_MARK_EXTENT=0` | — | 77 | 887 | 19.9 | 799 | 1.6 (8) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `91606ebf` | 43 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
+| Ocarina | `2026-11-13-b4-c5ab548` | `212449` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 328 | 5259 | 32.7 | 407 | 2.6 (52) | 80 | 89 | `native-shader-gaps.md` S15.58 | `1e31e9aa` | 399 |
+| Ocarina | `2026-11-13-b4-c5ab548` | `202015` | `8e5cd7c` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 140 | 3286 | 32.3 | 415 | 1.4 (32) | 61 | 79 | `native-shader-gaps.md` S15.58 | `3f581edf` | 280 |
 | Ocarina | `2026-11-12-saida-cabana-23e3908` | `084755` | `23e3908` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 115 | 3023 | 29.6 | 404 | 3.6 (30) | 122 | 87 | `perf-ledger.md` 2, "Parado na saída da cabana" | `813c66dd` | 204 |
 | Ocarina | `2026-11-12-s13d-shaders-d89f3c5` | `063707` | `d89f3c5` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 115 | 3405 | 41.5 | 227 | 2.8 (34) | 91 | 87 | `native-shader-gaps.md` S13.46 | `7cc69adc` | 224 |
 | Ocarina | `2026-11-12-porta-0edacc7` | `180931` | `0edacc7` | `Main` `noshader`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=barrier_noop_fallback=off,texture_handle_float_arm=refuse` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 73 | 2081 | 43.2 | 181 | 3.7 (20) | 81 | 78 | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `7b288862` | 152 |

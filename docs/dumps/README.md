@@ -31,6 +31,7 @@ citar trechos longos em docs e não levar para o `main` público, se um dia houv
 | `2026-11-10-ocarina-cena3d` | Ocarina, do boot até a cena 3D depois do save; arquivos de 2026-11-09 e 2026-11-10 (a pasta do usuário acumulou as partidas desses dois dias). Era `docs/dumps/2026-11-10-ocarina-cena3d/dump_ocarina.zip`. É o corpus das contagens da sonda de handles (S13, S15.17, S15.23) | `native-shader-gaps.md` S13, S15 B3 |
 | `2026-11-11-jogos` | o que o zip `dump_jogos_11-11.zip` trazia além do anterior: mais Ocarina, Bananza (65 arquivos), Kirby Air Riders (`040077201be50000`) e Mario Tennis Fever (`0400d4201c6ea000`, 23 `.ash`; `game-notes.md` G1). Era `tools/native-lowering-diff/corpus/dump_jogos_11-11.zip`; junto com a chegada anterior, é o corpus de S14, S15 e dos comparadores do B2b ("o zip") | `native-shader-gaps.md` S14, S15 |
 | `2026-11-12-ocarina-d89f3c5` | Ocarina, build `d89f3c5`, só `.bin` e `.txt` (recusados e `brx`), da partida com dump de `vibeden-logs-20261112-064032` | `native-shader-gaps.md` S13.46; B3, B2b e B4 |
+| `2026-11-13-ocarina-c5ab548` | Ocarina, build `c5ab548`, partida `212449`: `.ash` com `.env` (S15-D33) de gráficos e compute, `brx` com os alvos depois de `5be8dd5` (dez antigos saíram), e o compute `5161ff6650a3e7dd` dumpado depois da falha | `native-shader-gaps.md` S15.58, S15.59 |
 
 **Os dois caminhos antigos não existem mais.** Onde um doc datado cita `dump_ocarina.zip` ou `dump_jogos_11-11.zip`,
 leia a chegada correspondente desta tabela; para reproduzir uma contagem feita sobre "o zip de S14", extraia as duas

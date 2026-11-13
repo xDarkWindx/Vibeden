@@ -6371,3 +6371,77 @@ failure`), o que deixa a nuvem reproduzir o "Failed to track indirect branch"; a
   o mesh desenha parte dos programas. A porta e as heras são do mesh (M0) e podiam estar na recusa que S15-D23 tirou
   (`0510abb`, depois de `8e5cd7c`); a sombra não depende do mesh (M0) e segue com os dois computes recusados. Hipóteses
   até o log.
+
+### S15.58 Rodada do usuário em `c5ab548` e `8e5cd7c`: por que a porta e a sombra não vieram (planejador, 2026-11-13; zip `vibeden-logs-20261112-212933` e o dump da partida `212449`)
+
+Partidas guardadas em `docs/logs/2026-11-13-b4-c5ab548/`; dump na chegada `2026-11-13-ocarina-c5ab548` de
+`docs/dumps/shaders.zip` (dez `brx_stage4.txt` antigos, de antes de `5be8dd5`, saíram: os alvos novos têm o
+deslocamento certo). Usuário: em `8e5cd7c` as plantas da cabana aparecem; em `c5ab548`, ainda sem porta nem sombra.
+
+1. **Nenhum pipeline de mesh existe (verificado no log e no código).** A linha `[Mesh]` diz `pipelines: task 0, mesh 0`
+   a partida toda, e há três `CreateGraphicsPipeline: Invalid stage 8` (8 é `Stage::Mesh`). A causa é `StageName`, em
+   `backend/spirv/spirv_emit_context.cpp`: o esboço do passo 2 ("No mapping yet") lança para `Task` e `Mesh`. Todo
+   programa real usa cbuf, e o nome da variável passa por `StageName`. O `native-mesh-harness` não pegou porque os
+   programas dele são montados no IR, sem cbuf (o ponto cego de S15-D24). **A porta e as heras são do mesh (M0): não
+   podiam aparecer.** Em 192,15 s o jogo para a execução ("Userspace PANIC", `svc_exception.cpp`) 70 ms depois das três
+   falhas (192,08 s); a ligação é hipótese.
+2. **Sete programas gráficos recusados por duas formas de `SHF` (verificado nas palavras):** 28 recusas de
+   `SHF.R.U64` com o shift num registrador (`0x219`, `words[2] & ~0xff == 0x1200`, palavra baixa do funnel) e 26 de
+   `USHF.R.U64` com imediato (`0x899`, `words[2] == 0x08001200 | alta`). São as duas formas do Fritchii `4f5c531` que
+   S15.38 deixou de fora por falta do helper `right_shift_u64_low`. Daí vêm os 80 "Native graphics draw failed".
+3. **Um compute falha em todo dispatch: `5161ff6650a3e7dd`, "Failed to track indirect branch"** (35 linhas, mais de mil
+   dispatches pulados). Foi dumpado depois da falha (`e3743fb`), com `.env` (início `0x50`, workgroup 96, sem leituras de
+   cbuf antes da falha). O de "SPIR-V Instruction is not implemented" não apareceu nesta partida. Pelo M0, a sombra não
+   depende do mesh: este compute é o suspeito principal dela (hipótese).
+4. **Um pipeline gráfico recusado pela tabela em buffer de 180.225 elementos com índice que varia dentro do draw**
+   ("the record index is not the same for the whole draw is not implemented"; teto de 16.384 elementos). O S13c só
+   resolve índice uniforme no draw.
+5. **Menores:** 4 `assert texture format=0` em `format_lookup_table.cpp` (descritor de formato 0 amostrado); 3.661
+   avisos "Storage buffer failed to track, using global memory fallbacks" numa partida, sem limite (custo de log na
+   tradução).
+6. **Velocidade (medido, uma partida por braço, cena não comparável à âncora):** cabana a ~26 FPS em `212930`; Bananza
+   a 32 FPS na caverna em `212759`, sem recusa de shader.
+
+
+### S15.59 Lote do codador de 2026-11-13: imagem primeiro, com desempenho e arquitetura em cada item (planejador; pedido do usuário)
+
+Ordem do `AGENTS.md` 1: o que traz a imagem antes; depois o desempenho. **Em cada item:** o que muda, como encaixa na
+arquitetura (contrato responsável, estrutura existente), o custo esperado e a medida, e o teste que falha sem a mudança.
+Um commit por efeito; `msvc-check` da entrega; `code-index` em dia.
+
+1. **Mesh: `StageName` para `Task` e `Mesh` (localizada; S15.58 item 1).** Os nomes que a referência usa (`ts`, `ms`). Varra
+   o backend SPIR-V atrás de outros esboços do passo 2 que lancem para os dois estágios. **Teste:** o `native-mesh-harness`
+   ganha um programa de mesh e um de task com leitura de cbuf e de storage buffer, e falha sem a correção. **Fecha
+   S15-D24 em parte:** passe os programas de mesh reais do zip (chegada `2026-11-13-ocarina-c5ab548`, se o dump de gráfico
+   os trouxer com `.env`) pela tradução e pela emissão no caso de dumps, com `spirv-val`; diga quantos e o que falha.
+   **Custo:** nenhum fora do mesh (P6 de S15.44 continua: módulo de outro estágio igual palavra a palavra).
+2. **`SHF.R.U64` da palavra baixa do funnel, nas formas `0x219` e `0x899` (porte da referência, caminho curto;
+   S15.58 item 2).** O helper `right_shift_u64_low` e os dois ramos, como no Fritchii `4f5c531`. **Arquitetura,
+   aproveitando a obra (Smell-D9 passos 1 e 2):** na família de shift, as codificações Maxwell que o helper e os ramos
+   usam ganham nome (`constexpr`), e os registradores de rascunho (`250` a `252`) ganham nome e um verificador, só de
+   teste, que acusa rascunho usado como operando da própria instrução. **Testes de valor** com as quatro palavras reais do
+   log, shifts de 0 a 63, e os dois rascunhos coincidindo com um operando. **Custo:** 7 instruções Maxwell por `SHF` dessa
+   forma, só nos programas que a usam.
+3. **O compute `5161ff6650a3e7dd`, "Failed to track indirect branch" (investigação, depois porte; S15.58 item 3).**
+   Reproduza na nuvem pelo caso de dumps (`.ash` e `.env` da chegada nova) e diga a forma do `BRX` que o rastreador do CFG
+   não segue. Procure nos forks (ponta mais nova). **Arquitetura:** o rastreador de desvio indireto do CFG é caminho comum
+   de todos os jogos; se o porte mudar a regra do rastreador (e não só acrescentar uma forma), pare e escreva um desenho
+   curto. A rede é a de sempre: `native-lowering-diff`/`cfg_cmp` sobre o zip, "programa aceito não muda". **Custo:**
+   nenhum por draw (é tradução).
+4. **Tabela em buffer de 180.225 elementos com índice variável no draw (investigação e rascunho de desenho, classe
+   contrato; S15.58 item 4).** Diga qual programa, que expressão é o índice, e o que a referência faz (Fritchii,
+   `perf-ledger.md` 6 item 6, e o caminho de tabela grande dela). **Desempenho manda aqui:** o S13c mostrou que ligar
+   a tabela inteira por draw custa milissegundos por draw (`native-shader-gaps.md` S13.23). O rascunho compara pelo menos
+   duas formas pelo custo por draw e pela memória (por exemplo, a tabela ligada uma vez, com geração de escrita, contra
+   a decodificação por draw), encaixa no contrato do S13c (cache das tabelas decodificadas) e diz a medida que decide.
+   Sem código de produção antes do parecer.
+5. **O `assert texture format=0` (investigação curta):** quem amostra o descritor de formato 0 (registro nulo de tabela
+   em buffer, TIC fora de uso, outra coisa) e se a imagem perde algo; contador por origem em vez de só o assert.
+6. **Smell-D4 pela sua proposta (S15.57), e o primeiro uso dele:** o aviso "Storage buffer failed to track" passa a ter
+   orçamento por sessão e contador por programa. **Custo:** uma leitura atômica, só quando o aviso acontece.
+7. **Desempenho, depois do parecer dos desenhos curtos de `perf-ledger.md` 9.2:** CQ4 (mapa de páginas na frente de
+   `gpu_modified_ranges`), CQ3 (tabela de 1 elemento sem copiar nem comparar) e CQ5 (classe do método numa tabela). Os
+   três são localizados; o revisor vê os desenhos enquanto os itens 1 a 6 andam.
+
+**Para a próxima rodada (o usuário):** com os itens 1 e 2, a porta e as heras têm de aparecer (o mesh desenha) e os 80
+draws falhados somem; o item 3 decide a sombra. O roteiro está em `windows-pending.md`.

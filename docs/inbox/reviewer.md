@@ -42,3 +42,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 7. **Deltas do codador (2026-11-12 e 13):** S15.55 (`b6a8d57..14902c4`: S15-B7 na fase certa, S15-I3, S15-B6 e as deixas do
    B4) e S15.56 (`471d97c..2171939`: Smell-D6, D7 e D12, S15-D33, o lote de falhas silenciosas). Decisões do planejador em
    S15.57. Volta só o que S15-B6 e S15-B7 pediam, mais o diff novo.
+
+8. **Desenhos curtos de desempenho CQ3, CQ4 e CQ5** (`perf-ledger.md` 9.2; planejador, 2026-11-13). O codador os pega no
+   item 7 do lote S15.59 depois do parecer. Olhar em especial: o CQ4 como classe com a interface do `RangeSet` (os onze
+   pontos de `buffer_cache.h` não mudam) e o custo do `Subtract` por página.
