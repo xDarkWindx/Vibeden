@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <limits>
 #include <stdexcept>
@@ -220,6 +221,44 @@ inline std::atomic<u64> native_storage_range_clipped{};
 /// The first 16 clips and then one in 4096 are logged (with the running total).
 inline bool ShouldLogNativeStorageClip(u64 total) {
     return total <= 16 || total % 4096 == 0;
+}
+
+/// Smell-D2 (docs/history/code-smells-2026-11-12.md 6): why a native storage binding became the null binding. The
+/// shader then reads zeros and its writes go nowhere, so each one is counted and logged with a limit.
+enum class NativeStorageNull : u8 {
+    Unmapped,        ///< the (aligned) pointer has no device address
+    NoContiguousRun, ///< nothing device-contiguous from the pointer (or nothing mapped there)
+    EmptyRange,      ///< the range left after the host limit and the alignment is empty
+    Count,
+};
+
+[[nodiscard]] constexpr std::string_view Name(NativeStorageNull reason) {
+    switch (reason) {
+    case NativeStorageNull::Unmapped:
+        return "unmapped";
+    case NativeStorageNull::NoContiguousRun:
+        return "no contiguous run";
+    case NativeStorageNull::EmptyRange:
+        return "empty range";
+    case NativeStorageNull::Count:
+        break;
+    }
+    return "unknown";
+}
+
+/// Process totals of null native bindings, by reason (shown with the clips in the "Native storage bindings" line).
+inline std::array<std::atomic<u64>, static_cast<size_t>(NativeStorageNull::Count)> native_storage_null{};
+
+/// Counts one null native binding in `totals` and returns the running total for its reason and whether to log it: the
+/// first 16 of each reason, then every power of two (the line carries the total).
+struct NullNote {
+    u64 total;
+    bool log;
+};
+[[nodiscard]] inline NullNote NoteNativeStorageNull(
+    std::array<std::atomic<u64>, static_cast<size_t>(NativeStorageNull::Count)>& totals, NativeStorageNull reason) {
+    const u64 total = ++totals[static_cast<size_t>(reason)];
+    return {total, total <= 16 || (total & (total - 1)) == 0};
 }
 
 /// Inventory 7.9.26: written storage descriptors of native programs translated in this process, with and without a

@@ -2555,9 +2555,23 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
     const u32 alignment = runtime.GetStorageBufferAlignment();
     const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
     const std::optional<DAddr> aligned_device_addr = gpu_memory->GpuToCpuAddress(aligned_gpu_addr);
-    if (!aligned_device_addr || contiguous == 0) {
-        LOG_DEBUG(HW_GPU, "Failed to find storage buffer for cbuf index {}", cbuf_index);
+    // Smell-D2: a null native binding makes the shader read zeros; counted by reason and logged with a limit.
+    const auto null_binding = [&](VideoCommon::NativeStorageNull reason) {
+        const auto note = VideoCommon::NoteNativeStorageNull(VideoCommon::native_storage_null, reason);
+        if (note.log) {
+            LOG_WARNING(HW_GPU,
+                        "native storage binding is null ({}, total {}): cbuf index {} gpu_addr={:#x} mapped={:#x} "
+                        "contiguous={:#x} {}",
+                        VideoCommon::Name(reason), note.total, cbuf_index, gpu_addr, mapped_size, contiguous,
+                        is_written ? "written" : "read");
+        }
         return NULL_BINDING;
+    };
+    if (!aligned_device_addr) {
+        return null_binding(VideoCommon::NativeStorageNull::Unmapped);
+    }
+    if (contiguous == 0) {
+        return null_binding(VideoCommon::NativeStorageNull::NoContiguousRun);
     }
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     ASSERT_MSG(device_addr, "Unaligned storage buffer address not found for cbuf index {}", cbuf_index);
@@ -2578,7 +2592,7 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
         }
     }
     if (range.size == 0) {
-        return NULL_BINDING;
+        return null_binding(VideoCommon::NativeStorageNull::EmptyRange);
     }
     if (VideoCommon::BackStats::Enabled()) {
         namespace BackStats = VideoCommon::BackStats;

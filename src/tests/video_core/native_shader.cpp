@@ -14012,6 +14012,24 @@ TEST_CASE("Native storage ranges fit the host limit with prefix and page roundin
     REQUIRE(VideoCommon::ShouldLogNativeStorageClip(4096));
     REQUIRE_FALSE(VideoCommon::ShouldLogNativeStorageClip(4097));
     REQUIRE(VideoCommon::ShouldLogNativeStorageClip(8192));
+    // Smell-D2: null native bindings are counted by reason, and logged the first 16 times, then at powers of two.
+    using VideoCommon::NativeStorageNull;
+    std::array<std::atomic<u64>, static_cast<size_t>(NativeStorageNull::Count)> nulls{};
+    for (u64 total = 1; total <= 16; ++total) {
+        const auto note = VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::EmptyRange);
+        REQUIRE(note.total == total);
+        REQUIRE(note.log);
+    }
+    REQUIRE_FALSE(VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::EmptyRange).log); // 17
+    for (u64 total = 18; total < 32; ++total) {
+        REQUIRE_FALSE(VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::EmptyRange).log);
+    }
+    REQUIRE(VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::EmptyRange).log); // 32
+    // Each reason has its own total and its own first 16.
+    REQUIRE(VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::Unmapped).total == 1);
+    REQUIRE(VideoCommon::NoteNativeStorageNull(nulls, NativeStorageNull::Unmapped).log);
+    REQUIRE(nulls[static_cast<size_t>(NativeStorageNull::NoContiguousRun)] == 0);
+    REQUIRE(VideoCommon::Name(NativeStorageNull::NoContiguousRun) == "no contiguous run");
 }
 
 
