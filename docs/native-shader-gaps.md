@@ -7186,6 +7186,32 @@ o IR dos dois foi comparado sem os números de valor (medido):
   disco tem de sair do lugar, porque o código gerado mudou. Bananza e FE: abrir e olhar a imagem numa rodada que já for
   acontecer.
 
+### S15.72 Rodada em `e05e3f1`: recusas zeradas, mais objetos e ~3 FPS a mais; cunhas, porta e sombra iguais (planejador, 2026-11-13; partida `073647`, `docs/logs/2026-11-13-noite-e05e3f1`)
+
+**Partida:** Ocarina na cabana, `base`, o `dev` com tudo da madrugada e o `F2I` de `73ec512`. Captura `anexo-cabana-e05e3f1.jpg`.
+
+**Imagem (usuário e captura):** aparecem lâmpadas e objetos que não apareciam; **as cunhas brancas continuam, a porta não
+aparece e não há sombra.** Retirados como causa das cunhas: o `SHR` de `f3023d0` e o `F2I` de `73ec512` (uma rodada cada).
+Retirada como causa da sombra: a conversão X8_D24 de `bb3a0d2` (S15.69); o log não tem nenhuma linha `No texture
+conversion`, ou seja, nenhum par sem conversor foi pedido.
+
+**Log (verificado):**
+- **Zero** `Native graphics shader rejected`, **zero** draw sem pipeline (eram 63/s em `34b0d3c` e 140/s em `fc713ed`), zero
+  recusa da tabela de 180.225 elementos: S16.6 e S15.70 valem no jogo. Os objetos a mais vêm daí (hipótese: são os draws que
+  falhavam).
+- **CQ4:** `IsRegionGpuModified` 840 mil/s, 98,5% respondidas pelo mapa de páginas.
+- **CQ2, por draw:** storage nativo 1,55 chamadas, 1,22 acertos (79%), 0,04 percurso de `DeviceContiguousSize`; uniform 0,78
+  acerto contra 4,26 faltas (15%: o jogo religa endereços diferentes); resolução de storage 0 e 0 (o caminho agrupado não
+  passa por ela). Zero uniform não mapeado.
+- **Velocidade (uma partida, triagem):** 27,6 FPS na janela de 75 a 95 s (1.587 draws por quadro; trás 28,3 ms ocupada por
+  quadro, 17,9 µs por draw) e 28 a 30 FPS nas janelas seguintes; `fc713ed` deu 24,7 FPS com 1.652 draws por quadro, 31,5 ms
+  e 19,1 µs. Cenas próximas, não idênticas: o saldo pede as duas no mesmo dia.
+- O "Userspace PANIC" continua.
+
+**Decisão:** a sombra passa a ser investigada pelo método que achou diferença concreta nas cunhas (S15.71, teste 2): os
+programas que leem o mapa de sombra pelo tradutor da referência e pelo nosso, IR contra IR. P5 do CQ2 não entra (0,04
+percurso por draw). O memo de uniform rende pouco aqui; fica, e o FE decide (7.9-D25).
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
