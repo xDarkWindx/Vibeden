@@ -49,10 +49,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     std::vector<u32>& noop_scopes = program.noop_scopes;
     s64& last_outer_sync_target = program.last_outer_sync_target;
     u32& last_outer_sync_token = program.last_outer_sync_token;
-    const bool has_barrier_break = program.has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    program.has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         return instruction.Bits(0, 12) == 0x942;
     });
-    const bool has_indirect_branch = program.has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    program.has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         const u32 op = instruction.Bits(0, 12);
         return op == 0x949 || op == 0x958;
     });
@@ -61,7 +61,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     bool& main_exited = program.main_exited;
     Lowering::ScanRegisterReserve(program);
     const u32 reserved_register = program.reserved_register;
-    const auto address_of = [](u32 index) { return Lowering::Program::AddressOf(index); };
     const auto fail = [&](u32 index, std::string_view reason) { return program.Fail(index, reason); };
     const auto finish = [&](u32 index) { return program.Finish(index); };
     if (code.empty() || code.size() > 65536) return fail(0, "invalid native program size");
@@ -189,42 +188,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
             if (outcome == Lowering::Outcome::Finished) return finish(index);
         } else switch (opcode) {
-        case 0x95c:
-            if (insn.words[0] != 0x795c || insn.words[1] != 4 || insn.words[2] != 0x00300000 ||
-                std::find(verified_traps.begin(), verified_traps.end(), index * sizeof(Instruction)) == verified_traps.end())
-                return fail(index, "native trap requires a verified uniform guard");
-            emit(MaxwellOp::Nop | predicate);
-            break;
-        case 0x918:
-            if (insn.words[1] || insn.words[2]) return fail(index, "native NOP mode");
-            emit(MaxwellOp::Nop | predicate);
-            break;
-        case 0xb1d: // BAR.SYNC 0, full workgroup.
-            if (insn.words[1] || (insn.words[2] & ~0x10000U) || native_predicate != 7)
-                return fail(index, "native workgroup barrier mode");
-            emit(MaxwellOp::Bar | predicate | (u64{1} << 43) |
-                (u64{1} << 44) | (u64{1} << 39) | (u64{7} << 39));
-            break;
-        case 0x95b: // Fragment discard; execution predicate is preserved.
-            if (insn.words[1] || insn.words[2] != 0x03800000)
-                return fail(index, "native fragment discard mode");
-            emit(MaxwellOp::Kil | predicate);
-            break;
-        case 0x949: case 0x958: { // Captured BRX / BRXU with absolute native-PC table values
-            if (insn.Bits(12, 4) != 7 || (insn.words[2] & ~0x3ffffU) != (opcode == 0x958 ? 0x0b800000U : 0x03800000U))
-                return fail(index, "native computed branch mode");
-            const u64 raw = insn.words[1] | (u64{insn.words[2] & 0x3ffff} << 32);
-            const s64 relative = static_cast<s64>(raw << 14) >> 14;
-            if (s64{index} * 16 + 16 + relative != 0)
-                return fail(index, "native computed branch relative base");
-            const s64 offset = -s64{address_of(static_cast<u32>(result.instructions.size()))} - 8;
-            if (offset < -0x800000) return fail(index, "native computed branch range");
-            const u32 source = opcode == 0x958 ? uniform_register(insn.Bits(24, 8)) : insn.Bits(24, 8);
-            if (source == ~0U) return fail(index, "native uniform computed branch source");
-            emit(MaxwellOp::Brx | predicate | (u64{source} << 8) |
-                 ((static_cast<u64>(offset) & 0xffffff) << 20));
-            break;
-        }
         case 0x944: { // Verified CALL.REL.NOINC with R55 holding the return PC
             if (!main_exited && call_targets.empty() && barrier_tokens.empty() && native_predicate != 7 &&
                 insn.words[0] == ((native_predicate << 12) | 0x944U) && insn.words[1] == 16 &&
@@ -440,11 +403,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (complete) return finish(index);
             break;
         }
-        case 0x348: // WARPSYNC with a register lane mask: lanes are emulated independently.
-            if (insn.words[2] != 0x03800000 || insn.words[1] > 254)
-                return fail(index, "native warp sync mode");
-            emit(MaxwellOp::Nop | predicate);
-            break;
         case 0x948: { // Full-mask warp sync at an existing outer reconvergence point.
             const bool full_mask_sync = insn.words[0] == 0x7948 && insn.words[1] == 0xffffffff &&
                 insn.words[2] == 0x03800000;
@@ -719,112 +677,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native barrier cancellation exit path");
             for (u32 i = 0; i < count; ++i) validated_barrier_cancellations.push_back(index + i);
             // The outer SSY pop discards the canceled inner PBK tokens on this path.
-            break;
-        }
-        case 0x947: case 0x945: case 0x941: { // BRA / BSSY B0 / BSYNC B0
-            if (barrier_noop && opcode != 0x947) {
-                // NoOp mode: no Maxwell token, but the native pairing is checked with the token mode's messages: it is
-                // a check of the decoding, not of the Maxwell flow stack. A branch to one of these lands on the next
-                // emitted instruction (source_instruction_offsets).
-                const u32 token = insn.Bits(16, 4);
-                if (opcode == 0x945) {
-                    if (noop_scopes.size() >= 16U || std::ranges::find(noop_scopes, token) != noop_scopes.end() ||
-                        insn.Bits(12, 4) != 7) return fail(index, "native nested reconvergence token");
-                    noop_scopes.push_back(token);
-                } else {
-                    if (noop_scopes.empty() || noop_scopes.back() != token || insn.Bits(12, 4) != 7)
-                        return fail(index, "native reconvergence token");
-                    noop_scopes.pop_back();
-                }
-                ++result.barrier_noops;
-                break;
-            }
-            if (opcode == 0x947 && (insn.words[2] & ~0x3ffffU) == 0x0b800000U) {
-                // BRA.DIV Ur: the warp-uniformity shortcut around a library shuffle (VOTEU, BRA.DIV, inline
-                // SHFL or call). Lanes are emulated together, so the shortcut is always taken; the
-                // fall-through call computes the same value.
-                if (insn.words[0] != ((insn.Bits(24, 8) << 24) | 0x7947U) || insn.Bits(24, 8) >= 63 ||
-                    (insn.words[1] & 3) != 3)
-                    return fail(index, "native divergence branch mode");
-                insn.words[0] = 0x7947;
-                insn.words[1] &= ~3U;
-                insn.words[2] = 0x03800000 | (insn.words[2] & 0x3ffffU);
-            }
-            u64 branch_predicate = predicate;
-            if (opcode == 0x947 && insn.Bits(87, 4) != 7) {
-                if (insn.Bits(12, 4) != 7) {
-                    relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
-                    emit(MaxwellOp::Bra | (u64{insn.Bits(12, 4) ^ 8U} << 16));
-                }
-                branch_predicate = u64{insn.Bits(87, 4)} << 16;
-            } else if (insn.Bits(87, 4) != 7) {
-                return fail(index, "native extra branch condition");
-            }
-            if (opcode == 0x941) {
-                if (barrier_tokens.empty() || barrier_tokens.back() != insn.Bits(16, 4) || insn.Bits(12, 4) != 7) return fail(index, "native reconvergence token");
-                const bool inner = !barrier_sync_scopes.back();
-                if (barrier_tokens.size() == 1) {
-                    last_outer_sync_target = barrier_targets.back();
-                    last_outer_sync_token = barrier_tokens.back();
-                }
-                barrier_targets.pop_back();
-                barrier_tokens.pop_back();
-                barrier_sync_scopes.pop_back();
-                emit(inner ? MaxwellOp::Brk : MaxwellOp::Sync);
-                break;
-            }
-            if (opcode == 0x945) {
-                if (barrier_tokens.size() >= 16U ||
-                    std::find(barrier_tokens.begin(), barrier_tokens.end(), insn.Bits(16, 4)) != barrier_tokens.end() ||
-                    insn.Bits(12, 4) != 7) return fail(index, "native nested reconvergence token");
-                barrier_sync_scopes.push_back(!has_barrier_break || barrier_tokens.empty() ||
-                    std::ranges::find(cancellation_parent_scopes, index) != cancellation_parent_scopes.end());
-                barrier_tokens.push_back(insn.Bits(16, 4));
-                barrier_targets.push_back(s64{index + 1} * 16 + static_cast<s32>(insn.words[1]));
-            }
-            s64 relative = static_cast<s32>(insn.words[1]);
-            if (opcode == 0x947) {
-                const u64 raw = insn.words[1] | (u64{insn.words[2] & 0x3ffff} << 32);
-                relative = static_cast<s64>(raw << 14) >> 14;
-            }
-            const s64 target = s64{index} * 16 + 16 + relative;
-            if (target < 0 || target % 16) return fail(index, "native branch destination alignment");
-            relocations.push_back({static_cast<u32>(result.instructions.size()), target / 16});
-            emit(opcode == 0x947 ? MaxwellOp::Bra | branch_predicate :
-                 !barrier_sync_scopes.back() ? MaxwellOp::Pbk :
-                 MaxwellOp::Ssy);
-            break;
-        }
-        case 0x94d: { // EXIT
-            if (insn.Bits(84, 2)) return fail(index, "native special EXIT mode");
-            const u32 exit_condition = insn.Bits(87, 4);
-            if (exit_condition != 7 && native_predicate != 7) {
-                relocations.push_back({static_cast<u32>(result.instructions.size()), index + 1});
-                emit(MaxwellOp::Bra | (u64{native_predicate ^ 8U} << 16));
-            }
-            emit(MaxwellOp::Exit |
-                 (exit_condition == 7 ? predicate : u64{exit_condition} << 16));
-            if (native_predicate != 7 || exit_condition != 7) break;
-            if (!barrier_tokens.empty()) return fail(index, "native unclosed reconvergence scope");
-            if (call_targets.empty()) {
-                const bool pending_branch = std::any_of(relocations.begin(), relocations.end(),
-                    [&](const Relocation& relocation) { return relocation.target > index; });
-                if (!pending_branch) {
-                    // A captured BRX table can target blocks after this EXIT; the capture only extends past the
-                    // first EXIT for such programs, so lower the rest instead of finishing here.
-                    if (index + 1 < code.size() && has_indirect_branch) break;
-                    return finish(index);
-                }
-                break;
-            }
-            const bool pending_main_branch = std::any_of(relocations.begin(), relocations.end(),
-                [&](const Relocation& relocation) { return !relocation.call && relocation.target > index; });
-            if (pending_main_branch) break;
-            if (main_exited) return fail(index, "native library exits without returning");
-            for (u32 target : call_targets) {
-                if (target <= index) return fail(index, "native call target overlaps main program");
-            }
-            main_exited = true;
             break;
         }
         default:
