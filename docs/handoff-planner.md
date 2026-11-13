@@ -4,18 +4,22 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
 
 ## 1. Agora
 
-- **Imagem do Ocarina (estado em `native-shader-gaps.md` S15.72 a S15.77):** cunhas resolvidas (`3782668`, subgrupo em task e
-  mesh); porta aparece branca e estourada; sem sombra; luz estourada e névoa branca fora da cabana. O tradutor foi comparado
-  com o do Fritchii nos programas de sombra, névoa e exposição: sem diferença de valor (S15.75, S15.76).
-- **Próximo teste do usuário, sem recompilar (`windows-pending.md`, "Luz estourada"):** precisão da GPU em `High` (ou
-  `EDEN_GPU_HIGH_PARTS=2`) fora da cabana. Hipótese: a CPU lê a exposição de uma textura que a GPU escreveu, e no `Low` ela
-  não é descarregada (S15.76).
-- **No revisor:** C-2 (`ocarina-walk-design.md` 38) e os commits sem revisão de 13/11 (`docs/inbox/reviewer.md` 12 e 13).
-- **Código do emulador desde o último build do usuário (`8a93fa6`):** `cc3ef430` (aviso de índice de view/sampler além do
-  pool) e `8e52e87b` (dump do nativo dos aceitos, só com `dump_guest_shaders`).
-- Depois, em ordem: o dado do teste acima decide a luz; a captura do Nsight de S15.75 decide a sombra; C-2 ao codador depois
-  do parecer; O1i (`ocarina-plan.md`, PANIC do `prepo:u` 10500) com prioridade baixa.
-- Bloqueio: nenhum.
+- **Reestruturação do tradutor de shaders nativos, na branch `refactor-lowering`** (coordenação e regras em
+  `native-shader-gaps.md` S16.7; corridas A a F em S16.8 a S16.15; achados em S16.9). O `switch` acabou
+  (`lower_to_maxwell.h` de 4.442 para ~230 linhas, 17 famílias em `frontend/ampere/lowering/`), com despacho por tabela, a
+  conferência de forma (`Lowering::FormCheck`) e a política `native_form_bits` (padrão `warn`, S16.15.1). Prova:
+  `tools/native-lowering-diff/proof.sh`, igual à base nos dois modos. **Nada disso está no `dev`.**
+- **Integração no `dev`:** `git rebase dev` na branch, prova refeita no topo, `--ff-only`. Espera o usuário poder compilar
+  (a branch só passou pelo `msvc-check`); os SHAs citados nos relatos mudam com o rebase e ganham linha nova no
+  `validation-log.md`.
+- **No `dev`, código do emulador desde o último build do usuário (`8a93fa6`), sem revisão:** `cc3ef430`, `8e52e87b`,
+  `84c9e69c` (C-2), `0cd4d43c` e `a7d8fd81` (P-2a). Roteiros em `windows-pending.md`.
+- **Parado, esperando o usuário:** luz estourada (teste da precisão da GPU em `High`, S15.76); sombra (captura do Nsight,
+  S15.75); porta estourada. Dumps do FE, do Pokopia e do Bananza para o zip (S16.9 M11).
+- Próximo passo, sem depender do usuário: declarar as famílias que faltam (S16.15); a auditoria M3 das degradações
+  silenciosas do backend SPIR-V e do perfil; partir o `native_shader.cpp` (Smell-D12); depois `ConfigureImpl` (Smell-D10).
+- No revisor: `docs/inbox/reviewer.md` 12 a 15, mais a branch inteira quando for integrada.
+- Bloqueio: nenhum para o trabalho na nuvem.
 
 ## 2. Leia antes de agir
 
@@ -46,6 +50,7 @@ das pendências de Windows, está em `docs/windows-pending.md`. Quem cita "`hand
 
 | Decisão | O que a derrubaria | Fonte |
 | --- | --- | --- |
+| **Mitigação (4.1), só na branch `refactor-lowering`:** `native_form_bits=warn` como padrão (instrução nativa com bit ou campo que a forma não modela é baixada como antes, com aviso) | os quatro jogos de referência sem nenhum aviso, com FE, Pokopia e Bananza no zip: o padrão vira `refuse` | `native-shader-gaps.md` S16.15.1 |
 | **Relógio de GPU em nanossegundos para canal nativo é o padrão (`native_gpu_time=nanoseconds`), confirmado pelo usuário em 2026-11-12** ("pode deixar o padrão correto (novo)"). É a unidade que o título nativo espera (referência: zortos `2940d9fab`, `01ee235c1`); o legado continua selecionável. No Ocarina o ganho não foi demonstrado (7.10.33); o FE desenha menos e roda mais rápido com ele | um jogo de referência quebrar ou perder imagem com o padrão e não com `legacy-ticks`; pedido do usuário | `ocarina-walk-design.md` 9.1; `gpu-contract-inventory.md` 7.10.33 |
 | Grão segurado de 4 B como padrão (`EDEN_DIRTY_GRAIN=64` volta ao legado); é mitigação, não coerência exata | perda acima de 5% num jogo; perda de bytes a 4 B | `t4-coherence-fix-plan.md`, resumo e 4.1; `history/planner-2026-11.md` 4.1 |
 | **Mitigação (4.1), no código desde `3230139` (política `contained_images`, padrão `discard`), aprovada no diff (7.10.27) e sem alarme no Ocarina e no FE:** imagem com a faixa inteira dentro de um alvo criado por clear que o cobre é apagada sem download; alarme (`LOG_ERROR` e contador) se uma leitura pela GPU tocar bytes não cobertos; exato selecionável (`contained_images=keep`). Decisão do usuário em 2026-11-11 sobre 7.10-B3 | um alarme num jogo de referência; imagem errada com `discard` e certa com `keep`; poucos bytes alcançados na medida do passo 1 | `gpu-contract-inventory.md` 7.10.10, 7.10.11 |
