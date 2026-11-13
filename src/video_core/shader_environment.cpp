@@ -707,6 +707,29 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
         throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {}{}",
                                    program_base, lowered.error_offset, lowered.error, barrier_noop_note);
     }
+    // With dump_guest_shaders, an accepted program keeps its native code too (once per program address). The .ash the
+    // pipeline cache dumps is the code after the lowering, so without this a lowering defect in an accepted program
+    // cannot be checked against its native instructions (native-shader-gaps.md S15.76: the fog and exposure programs).
+    // Programs with indirect branches are already dumped above as brx_stage, and rejected ones as rejected_at.
+    if (Settings::values.dump_guest_shaders && native_indirect_tables.empty()) {
+        static std::mutex accepted_mutex;
+        static std::set<GPUVAddr> accepted_dumped;
+        const bool first_accept = [&] {
+            std::scoped_lock lock{accepted_mutex};
+            return accepted_dumped.insert(program_base).second;
+        }();
+        const auto dump_dir{Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir)};
+        if (first_accept && Common::FS::CreateDir(dump_dir)) {
+            const auto name{dump_dir / fmt::format("{:016x}_native_{:x}_accepted_stage{}.bin",
+                                                    Settings::GetCurrentProgramID(), program_base, stage_index)};
+            std::ofstream file(name, std::ios::binary | std::ios::trunc);
+            file.write(reinterpret_cast<const char*>(native.data()),
+                       static_cast<std::streamsize>(native.size() * sizeof(Instruction)));
+            if (!file) {
+                LOG_WARNING(Shader, "Could not dump accepted native shader to {}", name.string());
+            }
+        }
+    }
     // S15.22 (a declared mitigation): one line per program lowered in the barrier no-op mode.
     if (lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp) {
         LOG_INFO(Shader,

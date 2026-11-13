@@ -103,6 +103,8 @@ def kind(name):
         return 'recusado'
     if '_brx_stage' in name:
         return 'brx ' + name.rsplit('.', 1)[-1]
+    if '_accepted_stage' in name:
+        return 'aceito'
     if name.endswith('.ash'):
         return 'ash'
     return 'outro'
@@ -129,7 +131,7 @@ def write_all(files, entries):
         origins[entry['origin']] += 1
     with open(ARCHIVE, 'rb') as file:
         archive_sha = digest(file.read())
-    kinds = ['ash', 'brx bin', 'brx txt', 'recusado', 'outro']
+    kinds = ['ash', 'brx bin', 'brx txt', 'recusado', 'aceito', 'outro']
     out = [
         '# Conteúdo de `docs/dumps/shaders.zip`',
         '',
@@ -138,8 +140,8 @@ def write_all(files, entries):
         '',
         f'- Arquivo: {os.path.getsize(ARCHIVE) // 1024} KiB, `sha256` `{archive_sha[:12]}`, {len(entries)} programas e tabelas.',
         '',
-        '| Jogo | `.ash` (programa por estágio) | `brx` `.bin` | `brx` `.txt` | recusados (`rejected_at`) | outros | Total |',
-        '| --- | --- | --- | --- | --- | --- | --- |',
+        '| Jogo | `.ash` (programa por estágio) | `brx` `.bin` | `brx` `.txt` | recusados (`rejected_at`) | aceitos (`accepted_stage`) | outros | Total |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ]
     for game in sorted(table):
         row = table[game]

@@ -7387,6 +7387,19 @@ dois emuladores. A névoa pode ser pré-exposta pelo mesmo valor (hipótese).
 **Pendência de ferramenta:** o dump de nativos só guarda recusados e `BRX`; para conferir o lowering de um programa aceito
 falta dumpar o nativo também no sucesso (item para o codador, pequeno).
 
+### S15.77 Dump do nativo dos programas aceitos (planejador, 2026-11-13; mecânica, diagnóstico; sem revisão)
+
+**Por quê:** S15.76 não conseguiu conferir o lowering da névoa, da exposição e do `ad38` porque o dump só guardava o nativo
+de programas recusados (`rejected_at`) e com desvio indireto (`brx_stage`); o `.ash` já vem baixado.
+
+**Mudança de código do emulador (`shader_environment.cpp`, `LowerNativeCode`):** com `dump_guest_shaders` ligado, um
+programa aceito sem desvio indireto grava também `<id>_native_<endereço>_accepted_stage<N>.bin`, uma vez por endereço. Sem
+o dump ligado, nada muda. `tools/dumps/shader_zip.py` conta o tipo novo (`aceito`); `docs/dumps/README.md` diz o nome.
+
+**Rodou:** `msvc-check` 0 achados em `shader_environment.cpp`; `shader_zip.py check`. **Não rodou:** o arquivo não compila
+na nuvem; nenhum teste (é escrita de arquivo de diagnóstico). **Só o Windows confirma:** com o dump ligado e o cache fora do
+lugar, aparecem arquivos `accepted_stage` ao lado dos `.ash`.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
