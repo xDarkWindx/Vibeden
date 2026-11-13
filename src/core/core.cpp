@@ -63,6 +63,7 @@
 #include "core/tools/renderdoc.h"
 #include "hid_core/hid_core.h"
 #include "network/network.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/held_write_merge.h"
 #include "video_core/list_diag.h"
@@ -310,6 +311,8 @@ struct System::Impl {
             VideoCommon::ListDiag::BeginStatus::AlreadyActive) {
             LOG_ERROR(Core, "[ListDiag] a diagnostic session is already open (Load without ShutdownMainProcess): it is left as it is");
         }
+        // The back thread statistics open their first window with this game, not at the previous one (Smell-D19).
+        VideoCommon::BackStats::BeginSession();
         host1x_core.emplace(system);
         VideoCore::CreateGPU(gpu_core, emu_window, system);
         if (!gpu_core)

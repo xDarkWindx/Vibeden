@@ -57,6 +57,14 @@ DrawThread draw_thread;
 std::array<ReleaseNote, 1024> release_notes{};
 Shared shared;
 
+void BeginSession() {
+    // Smell-D19: the next report opens a new window instead of dividing by the time since the previous game. Called by
+    // System before any producer of the game exists (core.cpp, with the ListDiag session), so nothing reads these now.
+    window_time = {};
+    window_stamp = 0;
+    draw_thread = DrawThread{};
+}
+
 void Report() {
     const auto now_time = std::chrono::steady_clock::now();
     const u64 now_stamp = Stamp();

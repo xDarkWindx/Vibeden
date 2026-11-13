@@ -758,6 +758,8 @@ private:
 
 /// Logs and resets the counters every 4 s (draw thread only).
 void Report();
+/// A new game in the same process starts a new report window (Smell-D19). Only while no producer runs.
+void BeginSession();
 
 /// Calls Report every so many draws (draw thread only).
 inline void MaybeReport() {
