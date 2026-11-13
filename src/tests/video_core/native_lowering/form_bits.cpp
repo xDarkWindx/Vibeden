@@ -469,3 +469,34 @@ TEST_CASE("Native lowering refuses FFMA and I2FP bits their declared forms do no
     REQUIRE(SameExceptReport(warned, LowerOne(fma_uniform)));
     REQUIRE(warned.form_bit_anomalies == 1);
 }
+
+TEST_CASE("Native lowering refuses IMNMX and uniform SEL bits their declared forms do not model", "[native-lowering]") {
+    // lowering/integer.h (S16.9 M12). Real words: IMNMX uniform 114be37000 stage4 @2b50, IMNMX constant 114cca7a00
+    // stage4 @4500; SEL uniform, the Ocarina word of native_shader.cpp "Native SEL with a uniform second source"
+    // (it needs UR4 in the reserve, so a native write to R220 comes first).
+    const Instruction minmax_uniform{{0x1d1d7c17, 0x00000004, 0x0b800200, 0}};
+    const Instruction minmax_constant{{0x1f1f7a17, 0x0181c400, 0x03800200, 0}};
+    REQUIRE(LowerOne(minmax_uniform));
+    REQUIRE(LowerOne(minmax_constant));
+    REQUIRE(LowerOne(Flip(minmax_uniform, 91)).error == CanonicalReason(91, "IMNMX (uniform)"));
+    for (const u32 bit : {32U, 37U}) REQUIRE(LowerOne(Flip(minmax_constant, bit)).error == ModelReason(bit, "IMNMX"));
+    const Instruction write_r220{{0x01dc7810, 0x00000020, 0x07ffe0ff, 0x000fe200}};
+    const Instruction select_uniform{{0x04177c07, 0x00000004, 0x08000000, 0x000fe400}};
+    const auto lower_select = [&](const Instruction& select) {
+        const std::array code{write_r220, select, Exit};
+        return Shader::Ampere::LowerToMaxwell(code, {}, true, false);
+    };
+    const auto selected = lower_select(select_uniform);
+    INFO("SEL error: " << selected.error);
+    REQUIRE(selected);
+    REQUIRE(lower_select(Flip(select_uniform, 91)).error == CanonicalReason(91, "SEL (uniform)"));
+    for (const u32 bit : {62U, 63U, 72U, 73U})
+        REQUIRE(lower_select(Flip(select_uniform, bit)).error == ModelReason(bit, "SEL (uniform)"));
+    // The form does not read them: in the Warn mode each lowers to the real word's result.
+    for (const u32 bit : {62U, 72U, 91U}) {
+        const std::array code{write_r220, Flip(select_uniform, bit), Exit};
+        const auto warned = Shader::Ampere::LowerToMaxwell(code, {}, true, false, 0, false, FormBitsMode::Warn);
+        REQUIRE(SameExceptReport(warned, selected));
+        REQUIRE(warned.form_bit_anomalies == 1);
+    }
+}

@@ -387,6 +387,17 @@ inline constexpr std::array SelectImmediateForms{FormBits{"SEL", {}, {}, RowBits
 inline constexpr std::array SelectConstantForms{
     FormBits{"SEL", {}, {}, RowBitsWithout(0xa07, {{32, 6}, {62, 2}, {72, 2}})}};
 inline constexpr std::array FloatSelectConstantForms{FormBits{"FSEL", {}, {}, RowBitsWithout(0xa08, {{32, 6}})}};
+// SEL with a uniform B (0xc07, S16.9 M12): like the other SEL forms it reads no abs/neg (62-63, 72-73), refused; the
+// uniform-source flag (91) is set in the two Ocarina words of the zip that use it (Fritchii fritchii-v5.8.4 4f5c531)
+// and LowerSelect let either value through: canonical (1).
+inline constexpr std::array SelectUniformForms{
+    FormBits{"SEL (uniform)", {}, {}, RowBitsWithout(0xc07, {{62, 2}, {72, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
+// IMNMX (S16.9 M12): the uniform form 0xc17 carries the uniform-source flag (91) set in all 4602 of the zip and
+// LowerIntegerMinMax let either value through: canonical (1). The constant form 0xa17 does not read 32-37 (below the
+// bank offset; ignored by the probe, never set in the zip): refused. 0x217 and 0x817 read every bit their rows name.
+inline constexpr std::array IntegerMinMaxConstantForms{FormBits{"IMNMX", {}, {}, RowBitsWithout(0xa17, {{32, 6}})}};
+inline constexpr std::array IntegerMinMaxUniformForms{
+    FormBits{"IMNMX (uniform)", {}, {}, RowBitsWithout(0xc17, {{91, 1}}), {}, {{{91, 1, 1}}}}};
 // LEA (register 0x211, immediate 0x811), by its two mode bits as LowerLea reads them. With .X (74) the .HI.X paths read
 // everything the row names (or refuse). .HI (80) without .X reads the shift, the sign (73) and Rc, which it requires
 // as RZ, but not the carry-in predicate (87-90): the zip carries !PT there (all four bits set in every LEA it has, as
@@ -426,15 +437,15 @@ inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms},
     HandlerEntry{0x217, &LowerIntegerMinMax},
     HandlerEntry{0x817, &LowerIntegerMinMax},
-    HandlerEntry{0xa17, &LowerIntegerMinMax},
-    HandlerEntry{0xc17, &LowerIntegerMinMax},
+    HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms},
+    HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms},
     HandlerEntry{0x213, &LowerIntegerAbsolute},
     HandlerEntry{0xa13, &LowerIntegerAbsolute},
     HandlerEntry{0xc13, &LowerIntegerAbsolute},
     HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms},
     HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms},
     HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms},
-    HandlerEntry{0xc07, &LowerSelect},
+    HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms},
     HandlerEntry{0x208, &LowerSelect},
     HandlerEntry{0x808, &LowerSelect},
     HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms},
