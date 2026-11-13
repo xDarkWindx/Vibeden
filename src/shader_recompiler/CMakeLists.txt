@@ -73,6 +73,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/lowering/dispatch.h
     frontend/ampere/lowering/encodings.h
     frontend/ampere/lowering/registers.h
+    frontend/ampere/lowering/scan.h
     frontend/ampere/lowering/shift.h
     frontend/ampere/native.h
     frontend/ampere/ops_alu.cpp
