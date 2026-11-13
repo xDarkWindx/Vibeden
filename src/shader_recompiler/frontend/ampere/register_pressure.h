@@ -25,7 +25,11 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
     const u32 opcode = input.Bits(0, 12);
     switch (opcode) {
     case 0x802: case 0xb08: case 0xd08: operand(16); break;
-    case 0x308: operand(16); operand(32); break;
+    // S16 (Fritchii fritchii-v5.8.4 4f5c531 lists these with 0x308): MOV with a register source (00c97202 000000c0:
+    // R201 = R192) and I2FP.F32.U32 with a register source (00e07245 000000c3: R224 = float(R195)), Rd and Rb.
+    case 0x308: case 0x202: case 0x245: operand(16); operand(32); break;
+    // ISETP with a register second source (e600720c 000000ff: R230 against RZ): Ra and Rb; the outputs are predicates.
+    case 0x20c: operand(24); operand(32); break;
     case 0x433: case 0x633: operand(16); operand(24); break;
     case 0x233: operand(16); operand(24); operand(32); break;
     case 0x812: case 0x824: case 0x831: case 0x424: case 0x624:

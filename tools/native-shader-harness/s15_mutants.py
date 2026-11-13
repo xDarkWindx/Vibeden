@@ -67,6 +67,13 @@ FAMILIES = {
    'upopc-invert-dropped': ("            emit(0x5c08000000000000ULL | predicate | target | (u64{source} << 20) | (u64{insn.Bits(63, 1)} << 40));\n            break;\n        }\n        case 0x309:", "            emit(0x5c08000000000000ULL | predicate | target | (u64{source} << 20));\n            break;\n        }\n        case 0x309:"),
    'upopc-refused': ("        case 0x2bf: { // UPOPC", "        case 0x2bf: { return fail(index, \"x\"); // UPOPC"),
  }}),
+ # S16: MOV (0x202), I2FP (0x245) and ISETP (0x20c) in the register pressure table, Fritchii 4f5c531.
+ 'shadow-mov-i2fp-isetp': ('Native MOV I2FP and ISETP shadow*', {'register_pressure.h': {
+   'mov-not-shadowed': ("    case 0x308: case 0x202: case 0x245: operand(16); operand(32); break;", "    case 0x308: case 0x245: operand(16); operand(32); break;"),
+   'i2fp-not-shadowed': ("    case 0x308: case 0x202: case 0x245: operand(16); operand(32); break;", "    case 0x308: case 0x202: operand(16); operand(32); break;"),
+   'isetp-not-shadowed': ("    case 0x20c: operand(24); operand(32); break;\n", ""),
+   'isetp-source-a-dropped': ("    case 0x20c: operand(24); operand(32); break;", "    case 0x20c: operand(32); break;"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

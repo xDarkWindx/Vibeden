@@ -16261,6 +16261,65 @@ TEST_CASE("Native uniform shift of an immediate high word and uniform population
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{low, VertexTransform.back()}}));
 }
 
+// S16 (Fritchii fritchii-v5.8.4 4f5c531, register_pressure.h): MOV, I2FP.F32.S32 and ISETP naming registers above the
+// reserve, the words where the Ocarina programs of the zip stopped with "native register shadowing mode". A UIMAD naming
+// UR16 drops the reserve to R200, so R201, R224, R229 and R230 live in the shadow bank (regs[256 + n]); the registers
+// below the reserve come back unchanged.
+TEST_CASE("Native MOV I2FP and ISETP shadow registers above the reserve", "[native-shader][native-shadow-mov-i2fp-isetp]") {
+    const Native uimad{{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}}; // UR16 = UR4 * 5
+    const auto run = [&](Native word, ScalarNativeMachine& machine) {
+        const std::array<Native, 3> input{{uimad, word, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = 0x1000U * (reg + 1) + 0x111;
+        for (u32 reg = 200; reg < 255; ++reg) machine.regs[256 + reg] = 0x01000000U * (reg % 7 + 1) + reg * 0x10001U;
+        machine.regs[216 + 4] = 1; // UR4
+        const auto before = machine.regs;
+        machine.Execute(block);
+        return before;
+    };
+    const auto unchanged_below = [](const auto& machine, const auto& before, u32 except) {
+        for (u32 reg = 0; reg < 200; ++reg)
+            if (reg != except) REQUIRE(machine.regs[reg] == before[reg]);
+    };
+    { // MOV R201, R192
+        ScalarNativeMachine machine;
+        const auto before = run({{0x00c97202, 0x000000c0, 0x00000f00, 0x000fe200}}, machine);
+        REQUIRE(machine.regs[256 + 201] == before[192]);
+        unchanged_below(machine, before, 255);
+    }
+    { // MOV R125, R229
+        ScalarNativeMachine machine;
+        const auto before = run({{0x007d7202, 0x000000e5, 0x00000f00, 0x000fc400}}, machine);
+        REQUIRE(machine.regs[125] == before[256 + 229]);
+        unchanged_below(machine, before, 125);
+    }
+    { // I2FP.F32.S32 R224, R195
+        ScalarNativeMachine machine;
+        const auto before = run({{0x00e07245, 0x000000c3, 0x00201400, 0x000fe200}}, machine);
+        REQUIRE(machine.regs[256 + 224] == std::bit_cast<u32>(static_cast<float>(static_cast<s32>(before[195]))));
+        unchanged_below(machine, before, 255);
+    }
+    // ISETP.NE.U32.AND P2, PT, R230, RZ, PT: P2 = (R230 != 0); a zero in R230's shadow gives false.
+    for (const u32 value : {0U, 1U, 0x80000000U}) {
+        const std::array<Native, 3> input{{uimad, {{0xe600720c, 0x000000ff, 0x03f45070, 0x000fe400}}, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block, true);
+        ScalarNativeMachine machine;
+        for (u32 reg = 0; reg < 200; ++reg) machine.regs[reg] = 0x1000U * (reg + 1);
+        machine.regs[256 + 230] = value;
+        machine.regs[216 + 4] = 1;
+        machine.predicates.fill(value == 0);
+        const auto before = machine.regs;
+        machine.Execute(block);
+        INFO("value=" << value);
+        REQUIRE(machine.predicates[2] == (value != 0));
+        unchanged_below(machine, before, 255);
+    }
+}
+
 TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
           "[native-shader][native-jump-table]") {
     // S15.58 item 3 (S15.61): IMAD Rd, Ra, 2^k, RZ as SHL Rd, Ra, k (Frizti/Fritchii fritchii-v5.8.4 4f5c531). The
