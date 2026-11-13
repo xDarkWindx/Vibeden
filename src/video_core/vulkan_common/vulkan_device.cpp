@@ -1463,6 +1463,17 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.subgroup_size_control,
                                        features.subgroup_size_control,
                                        VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+    // Says whether a 32-lane subgroup can be required per stage (software HMMA and warp operations depend on it);
+    // the properties stay zero when the extension struct was not queried.
+    LOG_INFO(Render_Vulkan,
+             "Subgroup size: default {}, size control {} (min {} max {}, required-size stages {:#x}), "
+             "subgroup stages {:#x}",
+             properties.subgroup_properties.subgroupSize,
+             extensions.subgroup_size_control ? "on" : "off",
+             properties.subgroup_size_control.minSubgroupSize,
+             properties.subgroup_size_control.maxSubgroupSize,
+             properties.subgroup_size_control.requiredSubgroupSizeStages,
+             properties.subgroup_properties.supportedStages);
 
     // VK_EXT_transform_feedback
     extensions.transform_feedback =
