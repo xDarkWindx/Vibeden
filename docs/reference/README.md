@@ -63,3 +63,15 @@ de 4 bancos (1.024 slots) sem reset nem report deixa de **zerar** a contagem e p
 slots): interessa a `gpu-contract-inventory.md` 7.5. Em `spirv_emit_context.cpp`, as funções de memória global passam a
 `DontInline` por padrão em compute (`EDEN_NX2_COMPUTE_NOINLINE`). Em `vk_pipeline_cache.cpp`, `SetGuessMissing` nos
 ambientes lidos do cache em disco.
+
+**Máquina do usuário (`host-rtx5060ti-610.88/`).** `vulkaninfo-profile.json.xz`: o perfil que o `vulkaninfo` gera para a RTX
+5060 Ti com o driver 610.88 (formato de perfil do Vulkan: `capabilities.device.properties`, `features`, `extensions`),
+mandado pelo usuário em 2026-11-13. Não é código de outro projeto; fica aqui porque é material de consulta e não sai com
+nenhum item. **Para quê:** o perfil e o host dos testes da nuvem (`UserProfile()` e `UserHost()` do caso oculto dos dumps)
+deixam de ser suposição. O que já se lê dele (conferido no arquivo): subgrupo de 32 lanes (mínimo e máximo), com task e
+mesh entre os estágios de subgrupo; `maxStorageBufferRange` 4 GiB − 1; 1.048.576 buffers de storage por estágio e por
+conjunto; alinhamento mínimo de storage 16; `maxComputeSharedMemorySize` 49.152; `VK_EXT_mesh_shader` e
+`VK_EXT_descriptor_buffer` presentes; controles de float independentes, preservação de zero com sinal, Inf e NaN em fp16 e
+fp32, **sem** preservação nem descarte de denormal em fp32 (o que tira o M-12 de `native-shader-gaps.md` S16.16 desta
+máquina). Tem identificadores do dispositivo: uso interno, como o resto da pasta.
+

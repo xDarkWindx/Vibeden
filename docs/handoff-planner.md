@@ -44,6 +44,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **Também chegaram em 2026-11-13:** o `vulkan.bin` antigo do Ocarina (versão 39, `docs/dumps/pipeline-cache/`) e o
+  perfil do `vulkaninfo` da máquina do usuário (`docs/reference/host-rtx5060ti-610.88/`). A fazer: o leitor do cache de
+  pipelines e trocar os valores supostos de `UserProfile()`/`UserHost()` do caso oculto pelos do perfil.
 - **Chegada de 2026-11-13 (`native-shader-gaps.md` S16.24):** o FE entrou no zip (662 `.ash`, 112 `brx`) e veio o
   cache de pipelines dele (`docs/dumps/pipeline-cache/`; **falta escrever o leitor**). Quatro programas de mesh do dump
   mostram o defeito de M15 vivo na sessão do usuário. Zip extraído desta chegada na sessão:

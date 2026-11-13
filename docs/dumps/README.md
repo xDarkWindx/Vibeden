@@ -49,6 +49,7 @@ ambiente de cada programa. Mesmas regras de uso interno do zip. O `vulkan_pipeli
 
 | Arquivo | O que é | Estado |
 | --- | --- | --- |
+| `0400486024dec000-vulkan-cache-v39.bin.xz` | Ocarina, `vulkan.bin` de 43,5 MB (versão 39, o cache **antigo**, acumulado até o build `8a93fa6`), mandado pelo usuário em 2026-11-13 sem nome de pasta; identificado pelo conteúdo: 946 dos 985 hashes de programa do Ocarina que o zip conhece estão nele, e 2 dos 662 do FE | guardado; falta o leitor. **É o que tem mais pipelines:** um build com outra versão de cache recomeça o arquivo do zero |
 | `04007ef01f8ae000-vulkan-cache-v39.bin.xz` | Fire Emblem, `vulkan.bin` de 31,8 MB (magia `yuzucach`, versão 39: build `8a93fa6`, anterior ao porte de M15), mandado pelo usuário em 2026-11-13 | guardado; **falta o leitor** (ferramenta a escrever: lista as chaves e extrai os programas com o ambiente) |
 
 ## Como ler
