@@ -78,10 +78,10 @@ inline Outcome LowerUniformSelect(Context& ctx) {
 }
 
 inline constexpr std::array UniformHandlers{
-    HandlerEntry{0x28c, &LowerUniformCompare},
-    HandlerEntry{0x88c, &LowerUniformCompare},
-    HandlerEntry{0x287, &LowerUniformSelect},
-    HandlerEntry{0x887, &LowerUniformSelect},
+    HandlerEntry{.opcode = 0x28c, .handler = &LowerUniformCompare, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x88c, .handler = &LowerUniformCompare, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x287, .handler = &LowerUniformSelect, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x887, .handler = &LowerUniformSelect, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering

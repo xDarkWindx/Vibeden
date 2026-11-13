@@ -24,7 +24,7 @@ namespace Shader::Ampere::Lowering {
 /// 0x301: BREV register.
 inline Outcome LowerBitReverse(Context& ctx) {
     if (ctx.insn.words[2] || ctx.insn.words[1] > 255) return ctx.Fail("native bit reverse mode");
-    ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ctx.insn.words[1]} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ctx.Reg(32)} << 8) |
         (u64{1} << 39) | (u64{1} << 40));
     return Outcome::Lowered;
 }
@@ -83,7 +83,7 @@ inline Outcome LowerUniformPopulationCount(Context& ctx) {
 inline Outcome LowerSignExtend(Context& ctx) {
     if ((ctx.insn.words[2] & ~0x200U) || ctx.insn.words[1] > 32 || ctx.dest >= 255)
         return ctx.Fail("native sign extend mode");
-    ctx.Emit(ctx.Base(MaxwellOp::BfeImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::BfeImmediate) | (u64{ctx.Reg(24)} << 8) |
          (u64{ctx.insn.words[1] << 8} << 20) | (u64{ctx.insn.Bits(73, 1)} << 48));
     return Outcome::Lowered;
 }
@@ -91,9 +91,9 @@ inline Outcome LowerSignExtend(Context& ctx) {
 /// 0x816: Captured PRMT half-word concatenation
 inline Outcome LowerPermute(Context& ctx) {
     if (ctx.insn.words[1] == 0x7054 && !(ctx.insn.words[2] & ~0xffU)) {
-        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
              (u64{0xff} << 20));
-        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchB | (u64{ctx.insn.Bits(64, 8)} << 8) |
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchB | (u64{ctx.Reg(64)} << 8) |
              (u64{0xff00ffff} << 20));
         ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
         ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (u64{ScratchB} << 8) | (u64{ScratchA} << 20) |
@@ -101,7 +101,7 @@ inline Outcome LowerPermute(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.insn.words[1] == 0x9910 && !(ctx.insn.words[2] & ~0xffU)) {
-        ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
              (u64{16} << 20));
         ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ScratchA} << 8) | (u64{16} << 20) | (u64{1} << 48));
         return Outcome::Lowered;
@@ -110,7 +110,7 @@ inline Outcome LowerPermute(Context& ctx) {
         ctx.insn.words[1] != 0x7610 && ctx.insn.words[1] != 0x7632) {
         if ((ctx.insn.words[1] & ~0x7777U) || (ctx.insn.words[2] & ~0xffU))
             return ctx.Fail("native byte permutation mode");
-        const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(64, 8);
+        const u32 a = ctx.Reg(24), b = ctx.Reg(64);
         for (u32 byte = 0; byte < 4; ++byte) {
             const u32 selector = (ctx.insn.words[1] >> (byte * 4)) & 7;
             ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA |
@@ -126,7 +126,7 @@ inline Outcome LowerPermute(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.insn.words[2] & ~0xffU) return ctx.Fail("native permutation mode");
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(64, 8);
+    const u32 a = ctx.Reg(24), b = ctx.Reg(64);
     if (ctx.insn.words[1] != 0x5432 && ctx.insn.words[1] != 0x7632) {
         ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{a} << 8) | (u64{0xffff} << 20));
     } else {
@@ -166,7 +166,7 @@ inline Outcome LowerMove(Context& ctx) {
     } else if (ctx.opcode == 0x202) {
         if (ctx.insn.Bits(40, 24)) return ctx.Fail("native MOV register modifiers");
         ctx.program.result.instructions.push_back(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) |
-            (u64{ctx.insn.Bits(32, 8)} << 20));
+            (u64{ctx.Reg(32)} << 20));
     } else {
         if (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2)) return ctx.Fail("native MOV constant buffer");
         ctx.program.result.instructions.push_back(ctx.Base(MaxwellOp::MovCbuf) | (u64{15} << 39) | ctx.Cbuf());
@@ -210,24 +210,31 @@ inline constexpr RegisterOperand MoveRegisterRegisters[]{Dst(16), Src(32)};
 // SGXT has one scalar source, no third register.
 inline constexpr RegisterOperand SignExtendRegisters[]{Dst(16), Src(24)};
 
+// BREV, FLO and POPC write Rd and read their source at 32 in the register form (the uniform 0xd00 and 0xd09 read a
+// uniform register there); PRMT reads Ra at 24 and Rc at 64; MOV with a uniform or constant source writes Rd only. The
+// uniform UBREV, UFLO, UPOPC, UPRMT and UMOV name only uniform registers, which they map themselves.
+inline constexpr RegisterOperand BitReverseRegisters[]{Dst(16), Src(32)};
+inline constexpr RegisterOperand DestinationRegisters[]{Dst(16)};
+inline constexpr RegisterOperand PermuteRegisters[]{Dst(16), Src(24), Src(64)};
+
 inline constexpr std::array BitHandlers{
-    HandlerEntry{0x301, &LowerBitReverse},
-    HandlerEntry{0x2be, &LowerUniformBitReverse},
-    HandlerEntry{.opcode = 0x300, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneForms},
-    HandlerEntry{.opcode = 0xd00, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneUniformForms},
-    HandlerEntry{0x2bd, &LowerUniformFindLeadingOne},
-    HandlerEntry{.opcode = 0x309, .handler = &LowerPopulationCount, .forms = PopulationCountForms},
-    HandlerEntry{.opcode = 0xd09, .handler = &LowerPopulationCount, .forms = PopulationCountUniformForms},
-    HandlerEntry{0x2bf, &LowerUniformPopulationCount},
+    HandlerEntry{.opcode = 0x301, .handler = &LowerBitReverse, .registers = Declare(BitReverseRegisters)},
+    HandlerEntry{.opcode = 0x2be, .handler = &LowerUniformBitReverse, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x300, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneForms, .registers = Declare(BitReverseRegisters)},
+    HandlerEntry{.opcode = 0xd00, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneUniformForms, .registers = Declare(DestinationRegisters)},
+    HandlerEntry{.opcode = 0x2bd, .handler = &LowerUniformFindLeadingOne, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x309, .handler = &LowerPopulationCount, .forms = PopulationCountForms, .registers = Declare(BitReverseRegisters)},
+    HandlerEntry{.opcode = 0xd09, .handler = &LowerPopulationCount, .forms = PopulationCountUniformForms, .registers = Declare(DestinationRegisters)},
+    HandlerEntry{.opcode = 0x2bf, .handler = &LowerUniformPopulationCount, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x81a, .handler = &LowerSignExtend, .registers = Declare(SignExtendRegisters, Shadow::Borrow)},
-    HandlerEntry{0x816, &LowerPermute},
-    HandlerEntry{0x896, &LowerUniformPermute},
-    HandlerEntry{0xc02, &LowerMove},
+    HandlerEntry{.opcode = 0x816, .handler = &LowerPermute, .registers = Declare(PermuteRegisters)},
+    HandlerEntry{.opcode = 0x896, .handler = &LowerUniformPermute, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0xc02, .handler = &LowerMove, .registers = Declare(DestinationRegisters)},
     HandlerEntry{.opcode = 0x202, .handler = &LowerMove, .registers = Declare(MoveRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x802, .handler = &LowerMove, .registers = Declare(MoveImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms},
-    HandlerEntry{0x882, &LowerUniformMoveImmediate},
-    HandlerEntry{0xc82, &LowerUniformMove},
+    HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms, .registers = Declare(DestinationRegisters)},
+    HandlerEntry{.opcode = 0x882, .handler = &LowerUniformMoveImmediate, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0xc82, .handler = &LowerUniformMove, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering
