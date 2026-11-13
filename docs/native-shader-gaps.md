@@ -7555,3 +7555,37 @@ aprovação é do plano: o contrato concreto do contexto e o diff do piloto aind
   os arquivos que só existem lá).
 - **Só o Windows confirma:** as linhas de recusa `0x292`/`0x887`/`0x202` sumirem e os draws sem pipeline caírem; a imagem
   desses draws.
+
+### S16.7 Coordenação da reestruturação na branch `refactor-lowering` (planejador, 2026-11-13; pedido do usuário)
+
+**Pedido do usuário (2026-11-13):** coordenar numa branch separada a reestruturação dos arquivos grandes do plano, "de
+maneira que facilite a alteração sem efeitos colaterais e a localização e edição de pontos específicos do código pelos
+agentes". Não há outra sessão mexendo no código (usuário): só os subagentes desta, um por vez.
+
+**Branch:** `refactor-lowering`, criada do `dev` em `23d0131d`; o trabalho roda numa segunda árvore
+(`git worktree`), para o `dev` continuar livre para docs. **Nada dela entra no build do usuário** até ser integrada; a
+integração é `--ff-only` depois de trazer o `dev` para ela, com a prova refeita no topo.
+
+**Regras de cada commit da branch:**
+- **movimento puro:** move ou dá nome, sem mudar comportamento; correção ou forma nova nunca no mesmo commit;
+- **prova:** resultado **completo** do lowering idêntico em todo programa nativo do zip, nos modos que os consumidores usam
+  (S16-D1 aceita: o `hash.cpp` ganha a comparação de todos os campos de `LoweredProgram`, com e sem geometria, com e sem o
+  modo sem barreira, antes do primeiro movimento), mais os casos de lowering do `native_shader.cpp`;
+- **mensagem:** o que saiu de onde para onde, e a linha da prova (quantos programas, quais modos);
+- o `CACHE_VERSION` não sobe (a saída não muda); `code-index.md` no mesmo commit de cada arquivo novo.
+
+**Ordem (S16.2.1, P1a), em corridas curtas de subagente:**
+1. **A:** a ferramenta de prova (S16-D1); `lowering/encodings.h` com todas as codificações Maxwell com nome; os
+   registradores de rascunho com nome no arquivo inteiro; e, sem código, a nota de desenho do `context.h` (o que as lambdas
+   do `LowerToMaxwellPass` capturam e o que cada família precisa).
+2. **B:** `lowering/context.h` extraído; o piloto (família de shift) num arquivo próprio com despacho por tabela; o
+   verificador de colisão de rascunho, só de teste.
+3. **C em diante:** as outras famílias, uma por corrida, na ordem em que os agentes mais as tocaram (uniformes, textura,
+   controle, memória, conversão, atômicos); e o cabeçalho comum dos testes com o `native_shader.cpp` partido por tag
+   (Smell-D12).
+4. **Depois do lowering, em branches próprias, cada uma com a sua prova:** `GraphicsPipeline::ConfigureImpl` (Smell-D10,
+   junto com CQ6) e os gabaritos `texture_cache.h` e `buffer_cache.h` (sem prova de saída idêntica na nuvem: só harnesses
+   e o build do usuário, então em passos menores).
+
+**Tamanhos-alvo (S16.2):** arquivo até ~800 linhas, função até ~150.
+
