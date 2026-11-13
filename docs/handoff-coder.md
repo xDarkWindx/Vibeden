@@ -1,10 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `746db98`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `6f846c6`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: as cunhas brancas do mesh (S15.64), com outra sessão do codador. Entregue o lote curto do S15.63: relato S15.65.
+- Em curso: nenhum. Cunhas do mesh: causa achada e corrigida (`SHR` por 32 ou mais, `f3023d0`, relato S15.68), falta Windows; lote curto do S15.63 em S15.65.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.
