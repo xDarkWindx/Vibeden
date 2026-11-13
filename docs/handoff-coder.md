@@ -4,7 +4,7 @@ Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `6f846
 
 ## 1. Agora
 
-- Em curso: cunhas do mesh. `SHR` corrigido (`f3023d0`, S15.68), cunhas continuam; bissecção em S15.71 (`a95602c` destrava os meshes `bcee6794` e `7acc35b0`, código igual ao da referência); janela de storage retirada como causa (chaves em `0`, cunhas continuam); próximo: Nsight do draw ou SPIR-V no lavapipe.
+- Em curso: cunhas do mesh. `SHR` corrigido (`f3023d0`, S15.68), cunhas continuam; bissecção em S15.71 (`a95602c` destrava os meshes `bcee6794` e `7acc35b0`, código igual ao da referência); janela de storage retirada como causa (chaves em `0`, cunhas continuam); revisão em S15.71 (diferença de `OpUndef` contra zero no task); próximo: Fritchii com `EDEN_NX2_UNDEF_ZERO=0`.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.

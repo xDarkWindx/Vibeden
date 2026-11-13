@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.71 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; com a janela de storage em `0` as cunhas continuam (janela retirada como causa). Revisão em S15.71: a comparação com a referência cobria só parte do tradutor; diferença achada no valor indefinido (`OpUndef` contra zero), a testar. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.71 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -7101,6 +7101,45 @@ Os próximos passos, por custo:
   saída;
 - **(b)** rodar os módulos SPIR-V emitidos na nuvem num Vulkan por software (lavapipe, se ele tiver `VK_EXT_mesh_shader`),
   com payload e dado sintéticos, para ver quais vértices referenciados ficam sem escrita.
+
+**Revisão das conclusões acima (codador, 2026-11-13; pedida pelo usuário; sobre `bef178e`).** O que muda:
+
+- **Estreitado: "o código bate com a referência".** Vale só para o que foi comparado:
+  - o lowering dos três programas, agora com as 34 linhas de `0x812` e as 27 de `0x947` do task lidas (só forma e
+    alvos de desvio);
+  - as opções do lowering da referência (`tensor`, endereço do código; conferidas no `shader_environment.cpp` dela);
+  - a emissão nativa do mesh e as definições das variáveis do mesh, relidas inteiras com a formatação normalizada (a
+    diferença grande do arquivo é a emulação em compute da referência);
+  - o ambiente e a contagem de grupos do draw.
+- **Não comparado:** os passes (`ir_opt`: storage, SSA, propagação de constantes) e o resto do backend. A árvore
+  `shader_recompiler` difere da referência em mais de 60 arquivos, e a cópia usada antes só tinha `frontend`.
+- **Corrigido:** o task `81abcecd` também só passou a rodar em `a95602c`, porque o pipeline precisa dos dois programas.
+  Ele é tão suspeito quanto os dois meshes. Não há evidência de que algum pipeline de mesh nosso desenhe certo: os vasos
+  e as plantas podem não ser mesh.
+- **Diferenças de comportamento achadas (verificado no código das duas árvores):**
+  - **Valor indefinido.** A referência emite zero para registrador ou predicado lido antes de escrito
+    (`emit_spirv_undefined.cpp`, `EDEN_NX2_UNDEF_ZERO`, ligado por padrão); nós emitimos `OpUndef`.
+    - O task tem 7 `UndefU32` e 7 `UndefU1` no começo; os dois meshes não têm nenhum.
+    - Uma análise de fluxo por bit sobre o IR não decide: os caminhos que chegam a condições e ao endereço da escrita
+      do payload passam por instruções predicadas pelo mesmo predicado, que a análise não correlaciona (hipótese).
+    - O comentário da referência diz que os drivers da NVIDIA dão zero para `OpUndef`; não conferido.
+  - **`ConditionalPhi::Fold`** (só nosso, depois do SSA): nos 13 programas muda só o task, onde troca por `false` 8
+    Phis de valor `false` na entrada e eles mesmos na volta do laço. Válido (medido: IR com e sem o passe).
+  - **Leitura coerente:** a referência decora o storage como `Coherent` quando há `LDG` com cache `CG`; nós não. Não
+    avaliado para estes programas.
+  - **Base do draw:** a da referência é opt-in (`EDEN_NX2_MESH_FIRST`); por padrão ela ignora o `first`, como nós.
+- **Os commits da noite** (`c430a4d` a `da4fcc3`) não mudam as palavras do lowering destes três programas (medido: as
+  palavras do lowering de `bef178e` estão todas nos `.ash` do dump de `2a4a2cf`).
+- **Para o planejador:** a referência tem um contorno opt-in por título para o Ocarina (`oot_visual_workaround.h`: escala
+  a névoa e a exposição por hash de shader). Não é portável aqui (regra do ID do jogo), mas indica onde a luz estourada
+  dela nasce.
+
+**Próximos testes, por custo:**
+
+- **(1)** o Fritchii com `EDEN_NX2_UNDEF_ZERO=0` e o cache de shaders dele fora do lugar: se as cunhas aparecerem nele, a
+  causa é o `OpUndef` e o porte é de duas linhas;
+- **(2)** compilar o tradutor da referência na nuvem e comparar o IR e o SPIR-V dos três programas com os nossos;
+- **(3)** a captura do Nsight.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
