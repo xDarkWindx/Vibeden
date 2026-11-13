@@ -103,6 +103,10 @@ static std::string_view StageToPrefix(Shader::Stage stage) {
         return "cs";
     case Shader::Stage::VertexA:
         return "va";
+    case Shader::Stage::Task:
+        return "ts";
+    case Shader::Stage::Mesh:
+        return "ms";
     default:
         return "uk";
     }
@@ -145,6 +149,26 @@ static void DumpImpl(u64 /*pipeline_hash*/, u64 shader_hash, std::span<const u64
     env_file << VideoCommon::ShaderDumpEnv::Format(env);
     if (!shader_file || !env_file) {
         LOG_ERROR(Common_Filesystem, "Failed to write the dump of shader {:016x}", shader_hash);
+    }
+}
+
+/// The graphics part of a dump's environment (S15.60, the mesh part of S15-D24): the stage, the program header the
+/// .ash leaves out, and for task and mesh programs the state their translation reads.
+static void AddGraphicsDumpState(VideoCommon::ShaderDumpEnv::Env& env, Shader::Stage stage,
+                                 const Shader::ProgramHeader& header, const std::array<u32, 3>& mesh_registers,
+                                 const Shader::ProgramHeader& mesh_primitive_header) {
+    static_assert(sizeof(Shader::ProgramHeader) == 20 * sizeof(u32));
+    env.stage = static_cast<u32>(stage);
+    if (stage == Shader::Stage::Compute) {
+        return;
+    }
+    std::array<u32, 20> words{};
+    std::memcpy(words.data(), &header, sizeof(header));
+    env.header = words;
+    if (stage == Shader::Stage::Task || stage == Shader::Stage::Mesh) {
+        env.mesh_registers = mesh_registers;
+        std::memcpy(words.data(), &mesh_primitive_header, sizeof(mesh_primitive_header));
+        env.mesh_primitive_header = words;
     }
 }
 
@@ -289,9 +313,10 @@ u64 GenericEnvironment::CalculateHash() const {
 }
 
 void GenericEnvironment::Dump(u64 pipeline_hash, u64 shader_hash) {
-    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage,
-             MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
-                         texture_bound, cbuf_values));
+    auto env{MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
+                         texture_bound, cbuf_values)};
+    AddGraphicsDumpState(env, stage, sph, mesh_registers, mesh_primitive_header);
+    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage, env);
 }
 
 void GenericEnvironment::Serialize(std::ofstream& file) const {
@@ -1170,9 +1195,10 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
 }
 
 void FileEnvironment::Dump(u64 pipeline_hash, u64 shader_hash) {
-    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage,
-             MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
-                         texture_bound, cbuf_values));
+    auto env{MakeDumpEnv(start_address, initial_offset, local_memory_size, shared_memory_size, workgroup_size,
+                         texture_bound, cbuf_values)};
+    AddGraphicsDumpState(env, stage, sph, mesh_registers, mesh_primitive_header);
+    DumpImpl(pipeline_hash, shader_hash, code, read_highest, read_lowest, initial_offset, stage, env);
 }
 
 bool FileEnvironment::HasNativeRegisterCopies() const {

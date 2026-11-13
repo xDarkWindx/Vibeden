@@ -12,6 +12,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 // S15-D33 (docs/native-shader-gaps.md S15.52): the environment of a dumped shader program, written by DumpImpl beside
@@ -36,6 +37,14 @@ struct Env {
     std::array<std::uint32_t, 3> workgroup_size{};
     std::uint32_t texture_bound{};
     std::vector<CbufRead> cbuf_reads;   ///< every constant buffer word the emulator read, sorted by bank and offset
+    // Optional (S15.60, the mesh part of S15-D24; files written before have none): what a graphics program needs
+    // besides its code. The .ash starts past the program header, so its header is here; a task or mesh program also
+    // needs the three mesh registers and the primitive header its translation reads (Environment::MeshRegisters and
+    // MeshPrimitiveHeader).
+    std::optional<std::uint32_t> stage;                     ///< Shader::Stage as a number
+    std::optional<std::array<std::uint32_t, 20>> header;    ///< the program header (SPH), 0x50 bytes
+    std::optional<std::array<std::uint32_t, 3>> mesh_registers;
+    std::optional<std::array<std::uint32_t, 20>> mesh_primitive_header;
     friend bool operator==(const Env&, const Env&) = default;
 };
 
@@ -61,6 +70,25 @@ inline constexpr std::string_view Magic{"vibeden-shader-env 1"};
     out << "workgroup_size " << env.workgroup_size[0] << ' ' << env.workgroup_size[1] << ' ' << env.workgroup_size[2]
         << '\n';
     out << "texture_bound " << env.texture_bound << '\n';
+    const auto words = [&](std::string_view key, const auto& values) {
+        out << key << std::hex << std::showbase;
+        for (const std::uint32_t value : values) {
+            out << ' ' << value;
+        }
+        out << std::dec << std::noshowbase << '\n';
+    };
+    if (env.stage) {
+        out << "stage " << *env.stage << '\n';
+    }
+    if (env.header) {
+        words("header", *env.header);
+    }
+    if (env.mesh_registers) {
+        words("mesh_registers", *env.mesh_registers);
+    }
+    if (env.mesh_primitive_header) {
+        words("mesh_primitive_header", *env.mesh_primitive_header);
+    }
     for (const CbufRead& read : env.cbuf_reads) {
         out << "cbuf " << read.bank << std::hex << std::showbase << ' ' << read.offset << ' ' << read.value
             << std::dec << std::noshowbase << '\n';
@@ -141,6 +169,36 @@ struct Parsed {
             case 3: env.shared_memory_size = values[0]; break;
             case 4: env.workgroup_size = values; break;
             default: env.texture_bound = values[0]; break;
+            }
+            continue;
+        }
+        // The optional fields: each at most once, with exactly its number of words.
+        const auto optional_words = [&](auto& field, std::size_t count) -> bool {
+            if (field || words.size() != count + 1) {
+                return false;
+            }
+            typename std::remove_reference_t<decltype(field)>::value_type values{};
+            for (std::size_t word = 0; word < count; ++word) {
+                std::uint32_t value{};
+                if (!number(words[word + 1], value)) {
+                    return false;
+                }
+                if constexpr (std::is_integral_v<decltype(values)>) {
+                    values = value;
+                } else {
+                    values[word] = value;
+                }
+            }
+            field = values;
+            return true;
+        };
+        if (key == "stage" || key == "header" || key == "mesh_registers" || key == "mesh_primitive_header") {
+            const bool read = key == "stage"            ? optional_words(env.stage, 1)
+                              : key == "header"         ? optional_words(env.header, 20)
+                              : key == "mesh_registers" ? optional_words(env.mesh_registers, 3)
+                                                        : optional_words(env.mesh_primitive_header, 20);
+            if (!read) {
+                return bad();
             }
             continue;
         }

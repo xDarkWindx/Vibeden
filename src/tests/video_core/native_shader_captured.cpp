@@ -355,4 +355,33 @@ TEST_CASE("The environment of a dumped shader is read back as written, and a dam
     REQUIRE_FALSE(Parse(std::string{text}.insert(text.find("end"), "unknown 1\n")).env);
     REQUIRE_FALSE(Parse("vibeden-shader-env 2\nend\n").env);
     REQUIRE_FALSE(Parse("").env);
+
+    // S15.60: the optional graphics fields round-trip; a file without them (as the dumps of c5ab548) still reads.
+    REQUIRE_FALSE(parsed.env->stage.has_value());
+    Env mesh{env};
+    mesh.stage = 8;
+    mesh.header = std::array<std::uint32_t, 20>{};
+    (*mesh.header)[0] = 0x00064861;
+    (*mesh.header)[19] = 0xffffffff;
+    mesh.mesh_registers = std::array<std::uint32_t, 3>{0x20, 0x40, 0x3};
+    mesh.mesh_primitive_header = std::array<std::uint32_t, 20>{};
+    (*mesh.mesh_primitive_header)[7] = 0x1234;
+    const std::string mesh_text{Format(mesh)};
+    INFO(mesh_text);
+    const auto mesh_parsed = Parse(mesh_text);
+    REQUIRE(mesh_parsed.error.empty());
+    REQUIRE(mesh_parsed.env.has_value());
+    REQUIRE(*mesh_parsed.env == mesh);
+    // Each at most once, with exactly its number of words.
+    const auto insert = [&](std::string_view line) {
+        return Parse(std::string{mesh_text}.insert(mesh_text.find("end"), std::string{line} + "\n")).env.has_value();
+    };
+    REQUIRE_FALSE(insert("stage 8"));
+    REQUIRE_FALSE(insert("mesh_registers 1 2 3"));
+    std::string short_registers{text};
+    short_registers.insert(short_registers.find("end"), "mesh_registers 1 2\n");
+    REQUIRE_FALSE(Parse(short_registers).env);
+    std::string long_stage{text};
+    long_stage.insert(long_stage.find("end"), "stage 8 9\n");
+    REQUIRE_FALSE(Parse(long_stage).env);
 }
