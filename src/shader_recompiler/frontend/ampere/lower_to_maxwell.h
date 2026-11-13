@@ -185,6 +185,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         if (const int bit = Lowering::FirstUnexplainedBit(code[index]); bit >= 0)
             return fail(index, Lowering::InternRefusal("native bit " + std::to_string(bit) + " not known for " +
                                                        known_bits.name));
+        if (const std::string_view refusal = Lowering::CheckDeclaredForm(code[index]); !refusal.empty())
+            return fail(index, refusal);
         const Lowering::Outcome outcome = handler(ctx);
         if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
         if (outcome == Lowering::Outcome::Finished) return finish(index);

@@ -12,6 +12,8 @@
 #include <array>
 #include <bit>
 #include <span>
+#include <string>
+#include <string_view>
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/isa.h"
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
@@ -54,6 +56,7 @@ struct KnownBits {
 struct HandlerTable {
     std::array<Handler, OpcodeCount> handlers{};
     std::array<KnownBits, OpcodeCount> known{};
+    std::array<std::span<const FormBits>, OpcodeCount> forms{};
     bool valid = true;
 };
 
@@ -86,6 +89,53 @@ constexpr bool AddKnownBits(std::array<KnownBits, OpcodeCount>& known, std::span
             bits.name = entry.own.name;
         }
         if (!Covers(bits.mask, BaseBits)) return false;
+    }
+    return true;
+}
+
+constexpr bool Within(const std::array<u32, 4>& bits, const std::array<u32, 4>& mask) {
+    for (size_t word = 0; word < 4; ++word)
+        if (bits[word] & ~mask[word]) return false;
+    return true;
+}
+
+constexpr bool Disjoint(const std::array<u32, 4>& a, const std::array<u32, 4>& b) {
+    for (size_t word = 0; word < 4; ++word)
+        if (a[word] & b[word]) return false;
+    return true;
+}
+
+/// A form's declared bits stay inside what the opcode explains, the match bits are decoded ones, and decoded,
+/// don't-care and canonical bits do not overlap (a bit has one role).
+constexpr bool ValidForm(const FormBits& form, const std::array<u32, 4>& known) {
+    std::array<u32, 4> canonical{};
+    for (const CanonicalField& field : form.canonical) {
+        if (field.count == 0) continue;
+        if (field.count > 32 || field.offset + field.count > 128 ||
+            (field.count < 32 && (field.value >> field.count) != 0))
+            return false;
+        const std::array<u32, 4> mask = BitMask({{field.offset, field.count}});
+        if (!Disjoint(mask, canonical)) return false;
+        for (size_t word = 0; word < 4; ++word) canonical[word] |= mask[word];
+    }
+    bool any_decoded = false;
+    for (size_t word = 0; word < 4; ++word) {
+        any_decoded = any_decoded || form.decoded[word] != 0;
+        if ((form.match_value[word] & ~form.match_mask[word]) != 0) return false;
+    }
+    return form.name && any_decoded && Within(form.decoded, known) && Within(form.dont_care, known) &&
+           Within(canonical, known) && Within(form.match_mask, form.decoded) &&
+           Disjoint(form.decoded, form.dont_care) && Disjoint(form.decoded, canonical) &&
+           Disjoint(form.dont_care, canonical);
+}
+
+constexpr bool AddForms(HandlerTable& table, std::span<const HandlerEntry> entries) {
+    for (const HandlerEntry& entry : entries) {
+        if (entry.forms.empty()) continue;
+        if (!table.forms[entry.opcode].empty()) return false;
+        for (const FormBits& form : entry.forms)
+            if (!ValidForm(form, table.known[entry.opcode].mask)) return false;
+        table.forms[entry.opcode] = entry.forms;
     }
     return true;
 }
@@ -131,13 +181,14 @@ constexpr HandlerTable MakeHandlerTable() {
                                std::span<const HandlerEntry>{TextureFetchHandlers},
                                std::span<const HandlerEntry>{ControlBranchHandlers},
                                std::span<const HandlerEntry>{ControlScopeHandlers}})
-        table.valid = table.valid && AddKnownBits(table.known, entries);
+        table.valid = table.valid && AddKnownBits(table.known, entries) && AddForms(table, entries);
     table.valid = table.valid && AddRemappedKnownBits(table.known);
     return table;
 }
 
 inline constexpr HandlerTable Table = MakeHandlerTable();
-static_assert(Table.valid, "an opcode is listed twice, out of range or without a function");
+static_assert(Table.valid, "an opcode is listed twice, out of range or without a function, or its known bits or "
+                            "declared forms are inconsistent");
 } // namespace Detail
 
 /// The family function for `opcode` (remapped, below 0x1000), or null when no family lowers it.
@@ -159,6 +210,34 @@ inline int FirstUnexplainedBit(const Instruction& raw) {
         if (stray) return static_cast<int>(word * 32 + std::countr_zero(stray));
     }
     return -1;
+}
+
+/// The declared-form check of raw instruction `raw` (native-shader-gaps.md S16.12): empty when its opcode declares no
+/// forms or its matching form models every set bit and holds every canonical field, else the refusal.
+inline std::string_view CheckDeclaredForm(const Instruction& raw) {
+    const std::span<const FormBits> forms = Detail::Table.forms[raw.Bits(0, 12)];
+    if (forms.empty()) return {};
+    for (const FormBits& form : forms) {
+        bool matches = true;
+        for (size_t word = 0; word < 4; ++word)
+            matches = matches && (raw.words[word] & form.match_mask[word]) == form.match_value[word];
+        if (!matches) continue;
+        for (size_t word = 0; word < 4; ++word) {
+            u32 allowed = form.decoded[word] | form.dont_care[word] | Detail::BaseBits[word];
+            for (const CanonicalField& field : form.canonical)
+                if (field.count) allowed |= BitMask({{field.offset, field.count}})[word];
+            if (const u32 stray = raw.words[word] & ~allowed)
+                return InternRefusal("native bit " + std::to_string(word * 32 + std::countr_zero(stray)) +
+                                     " not modelled by " + form.name);
+        }
+        for (const CanonicalField& field : form.canonical)
+            if (field.count && raw.Bits(field.offset, field.count) != field.value)
+                return InternRefusal("native field at " + std::to_string(field.offset) + " not canonical for " +
+                                     form.name);
+        return {};
+    }
+    return InternRefusal(std::string("native instruction matches no declared form of ") +
+                         Detail::Table.known[raw.Bits(0, 12)].name);
 }
 
 } // namespace Shader::Ampere::Lowering

@@ -276,15 +276,40 @@ inline Outcome LowerUniformPredicateToRegister(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13): what LowerSetPredicate reads of an ISETP, per operand form.
+// The bit probe of run D found these ISETP bits named by the row and never read: 62-63 (the second source's abs/neg in
+// the register and constant forms, which an integer compare has not; never set in the zip, so refused), 32-37 of the
+// constant form (below the bank offset; never set) and, outside .EX (bit 72 clear), 68-71: the low-part predicate of
+// .EX, which every plain ISETP of the zip carries as PT (68-70 set, 71 clear) and the direct frontend requires as PT,
+// so it is a canonical field there. The uniform form carries the uniform-source flag (91) set, canonical too.
+constexpr std::array<FormBits, 2> IntegerSetPredicateForms(std::array<u32, 4> decoded, bool uniform) {
+    const CanonicalField uniform_source = uniform ? CanonicalField{91, 1, 1} : CanonicalField{};
+    return {{
+        {"ISETP", BitMask({{72, 1}}), {}, Without(decoded, {{68, 4}}), {}, {{{68, 4, 7}, uniform_source}}},
+        {"ISETP.EX", BitMask({{72, 1}}), BitMask({{72, 1}}), decoded, {}, {{uniform_source, {}}}},
+    }};
+}
+inline constexpr auto IntegerSetPredicateRegisterForms = IntegerSetPredicateForms(RowBitsWithout(0x20c, {{62, 2}}), false);
+inline constexpr auto IntegerSetPredicateImmediateForms = IntegerSetPredicateForms(RowBitsWithout(0x80c, {}), false);
+inline constexpr auto IntegerSetPredicateConstantForms =
+    IntegerSetPredicateForms(RowBitsWithout(0xa0c, {{32, 6}, {62, 2}}), false);
+inline constexpr auto IntegerSetPredicateUniformForms =
+    IntegerSetPredicateForms(RowBitsWithout(0xc0c, {{62, 2}, {91, 1}}), true);
+// FSETP with a uniform second source: everything its row names is read, but for the uniform-source flag (91), set in
+// every one of the zip and required by the direct frontend.
+inline constexpr std::array FloatSetPredicateUniformForms{
+    FormBits{"FSETP (uniform)", {}, {}, RowBitsWithout(0xc0b, {{91, 1}}), {}, {{{91, 1, 1}}}},
+};
+
 inline constexpr std::array PredicateHandlers{
     HandlerEntry{0x20b, &LowerSetPredicate},
     HandlerEntry{0x80b, &LowerSetPredicate},
     HandlerEntry{0xa0b, &LowerSetPredicate},
-    HandlerEntry{0xc0b, &LowerSetPredicate},
-    HandlerEntry{0x20c, &LowerSetPredicate},
-    HandlerEntry{0x80c, &LowerSetPredicate},
-    HandlerEntry{0xa0c, &LowerSetPredicate},
-    HandlerEntry{0xc0c, &LowerSetPredicate},
+    HandlerEntry{.opcode = 0xc0b, .handler = &LowerSetPredicate, .forms = FloatSetPredicateUniformForms},
+    HandlerEntry{.opcode = 0x20c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateRegisterForms},
+    HandlerEntry{.opcode = 0x80c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateImmediateForms},
+    HandlerEntry{.opcode = 0xa0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateConstantForms},
+    HandlerEntry{.opcode = 0xc0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateUniformForms},
     HandlerEntry{0x81c, &LowerPredicateLogic},
     HandlerEntry{0x89c, &LowerUniformPredicateAnd},
     HandlerEntry{0x803, &LowerPredicatesToRegister},

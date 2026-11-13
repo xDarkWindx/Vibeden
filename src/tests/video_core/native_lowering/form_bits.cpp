@@ -169,3 +169,42 @@ TEST_CASE("Native lowering checks the opcodes without an ISA row against their o
         REQUIRE(refused.error == BitReason(bit, "geometry exit finish (no ISA row)"));
     }
 }
+
+namespace {
+std::string ModelReason(u32 bit, const char* form) {
+    return "native bit " + std::to_string(bit) + " not modelled by " + form;
+}
+std::string CanonicalReason(u32 offset, const char* form) {
+    return "native field at " + std::to_string(offset) + " not canonical for " + form;
+}
+Instruction WithField(Instruction word, u32 offset, u32 count, u32 value) {
+    for (u32 bit = 0; bit < count; ++bit) {
+        const u32 at = offset + bit;
+        word.words[at / 32] = (word.words[at / 32] & ~(1U << (at % 32))) | (((value >> bit) & 1U) << (at % 32));
+    }
+    return word;
+}
+} // namespace
+
+TEST_CASE("Native lowering refuses ISETP and FSETP bits their declared forms do not model", "[native-lowering]") {
+    // lowering/predicate.h: 62-63 and the constant form's 32-37 are not read; 68-71 is PT outside .EX; 91 is set in
+    // the uniform forms. Real words: ISETP 114d8dd400 stage4 @3550, ISETP constant 114997d000 stage0 @170,
+    // ISETP.EX uniform 114cd99500 stage4 @7f0 (low predicate P1), FSETP uniform 117632f000 stage4 @1a50.
+    const Instruction isetp{{0x3200720c, 0x000000ff, 0x03f05070, 0x000fe200}};
+    const Instruction isetp_constant{{0x0a007a0c, 0x00c1b000, 0x03f06070, 0x000fda00}};
+    const Instruction isetp_ex_uniform{{0xff007c0c, 0x00000007, 0x0bf25110, 0x000fc800}};
+    const Instruction fsetp_uniform{{0x38007c0b, 0x00000009, 0x0bf3e000, 0x000fe200}};
+    for (const Instruction& word : {isetp, isetp_constant, isetp_ex_uniform, fsetp_uniform}) REQUIRE(LowerOne(word));
+
+    REQUIRE(LowerOne(Flip(isetp, 62)).error == ModelReason(62, "ISETP"));
+    REQUIRE(LowerOne(Flip(isetp, 63)).error == ModelReason(63, "ISETP"));
+    REQUIRE(LowerOne(WithField(isetp, 68, 4, 0)).error == CanonicalReason(68, "ISETP"));  // P0 outside .EX
+    REQUIRE(LowerOne(WithField(isetp, 68, 4, 15)).error == CanonicalReason(68, "ISETP")); // !PT outside .EX
+    REQUIRE(LowerOne(Flip(isetp_constant, 32)).error == ModelReason(32, "ISETP"));
+    REQUIRE(LowerOne(Flip(isetp_constant, 62)).error == ModelReason(62, "ISETP"));
+    // .EX reads its low predicate, any value; the uniform-source flag stays canonical.
+    REQUIRE(LowerOne(WithField(isetp_ex_uniform, 68, 4, 2)));
+    REQUIRE(LowerOne(Flip(isetp_ex_uniform, 62)).error == ModelReason(62, "ISETP.EX"));
+    REQUIRE(LowerOne(Flip(isetp_ex_uniform, 91)).error == CanonicalReason(91, "ISETP.EX"));
+    REQUIRE(LowerOne(Flip(fsetp_uniform, 91)).error == CanonicalReason(91, "FSETP (uniform)"));
+}

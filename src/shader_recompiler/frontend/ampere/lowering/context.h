@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -21,6 +22,7 @@
 #include <vector>
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
+#include "shader_recompiler/frontend/ampere/isa.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
 #include "shader_recompiler/frontend/ampere/lowering/registers.h"
 #include "shader_recompiler/frontend/ampere/register_pressure.h"
@@ -349,15 +351,68 @@ struct OwnKnownBits {
     const char* name = nullptr;
 };
 
+/// Bits [offset, offset + count) of a native instruction, for the form declarations below.
+struct BitRange {
+    u32 offset;
+    u32 count;
+};
+
+/// The four instruction words with `ranges` set.
+constexpr std::array<u32, 4> BitMask(std::initializer_list<BitRange> ranges) {
+    std::array<u32, 4> mask{};
+    for (const BitRange& range : ranges)
+        for (u32 bit = range.offset; bit < range.offset + range.count; ++bit) mask[bit / 32] |= 1U << (bit % 32);
+    return mask;
+}
+
+/// `bits` with `ranges` cleared.
+constexpr std::array<u32, 4> Without(std::array<u32, 4> bits, std::initializer_list<BitRange> ranges) {
+    const std::array<u32, 4> cleared = BitMask(ranges);
+    for (size_t word = 0; word < 4; ++word) bits[word] &= ~cleared[word];
+    return bits;
+}
+
+/// The bits of `opcode`'s ISA row (ampere_isa_table.h) outside `ranges`: a form's decoded bits written as what the row
+/// names minus what the form does not read (no bits for an opcode without a row).
+constexpr std::array<u32, 4> RowBitsWithout(u32 opcode, std::initializer_list<BitRange> ranges) {
+    const IsaRow* row = ISA_TABLE.rows[opcode & 0xfff];
+    return row ? Without(row->known, ranges) : std::array<u32, 4>{};
+}
+
+/// A field a form requires to hold one value (count 0: unused).
+struct CanonicalField {
+    u32 offset = 0;
+    u32 count = 0;
+    u32 value = 0;
+};
+
+/// A declared form (native-shader-gaps.md S16.12, S16.13): the instructions of one opcode with
+/// (word & match_mask) == match_value, the bits the form function reads (`decoded`), the bits set in real programs
+/// whose value cannot change the result (`dont_care`, the reason at the declaration) and the fields that must hold
+/// one value (`canonical`, the value the direct frontend requires too). Every other set bit is refused by
+/// LowerToMaxwellPass ("not modelled"), as is a canonical field with another value; the opcode, guard and scheduling
+/// bits are always allowed. The first matching form of an entry applies; an instruction that matches none is refused.
+struct FormBits {
+    const char* name;
+    std::array<u32, 4> match_mask{};
+    std::array<u32, 4> match_value{};
+    std::array<u32, 4> decoded{};
+    std::array<u32, 4> dont_care{};
+    std::array<CanonicalField, 2> canonical{};
+};
+
 /// A family lists its forms as {opcode after the uniform remapping, function}; lowering/dispatch.h joins the lists.
 /// LowerToMaxwellPass refuses a native instruction with a bit set outside what its raw opcode explains: the ISA row of
 /// the opcode plus `extra_known` (bits a form decodes that the row does not know, each with its evidence at the
-/// entry), or `own` for an opcode without a row (never left empty: the table refuses to build).
+/// entry), or `own` for an opcode without a row (never left empty: the table refuses to build); then, when the entry
+/// declares `forms`, a bit or field its matching form does not model.
 struct HandlerEntry {
     u32 opcode;
     Handler handler;
     std::array<u32, 4> extra_known{};
     OwnKnownBits own{};
+    /// The declared forms of the raw opcode (empty: only the known-bit check applies).
+    std::span<const FormBits> forms{};
 };
 
 /// A refusal text built at run time (it names a bit), kept for the life of the process so the string_view of
