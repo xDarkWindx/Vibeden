@@ -7589,3 +7589,94 @@ integração é `--ff-only` depois de trazer o `dev` para ela, com a prova refei
 
 **Tamanhos-alvo (S16.2):** arquivo até ~800 linhas, função até ~150.
 
+### S16.8 Corrida A da reestruturação: ferramenta de prova, codificações e registradores com nome (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `a3fb8a73..46198314`)
+
+**Só na branch `refactor-lowering`; nada disto está no `dev`.** Sete commits, todos de movimento puro ou nome
+(`[EMULATOR CODE][PURE MOVE]` nos que tocam `src/`).
+
+- **Ferramenta de prova (`a3fb8a73`, S16-D1):** `tools/native-lowering-diff/proof.sh <dump> <saída> [<base>]` resume os 12
+  membros de `LoweredProgram` de cada programa nativo do zip em 12 modos (spills × geometria × modo de barreira: fallback
+  desligado, ligado e NoOp forçado). Um membro novo na struct quebra o build da ferramenta até entrar no resumo.
+  **Base em `23d0131d`:** 1.420 programas × 12 modos = 17.040 linhas, sha256 `2a95ec49…ec2c07`. Sensibilidade (relato): um
+  bit de um imediato muda 15.740 linhas.
+- **`lowering/encodings.h` (`25eaee2b` a `5e1a6d53`):** as 120 codificações Maxwell que eram literais de 64 bits viraram
+  nomes (`MaxwellOp::…`, pelos nomes do `maxwell.inc`); 474 usos trocados, nenhum literal sobra.
+- **`lowering/registers.h` (`46198314`):** `ScratchA`..`E` (R250 a R254), `ExtendedScratch0`..`9` (R240 a R249),
+  `UniformBankBase` (R216), `SavedVectorPredicates` (R238), `UniformPredicates` (R239), `SavedGuardPredicate` (R253);
+  718 usos trocados. Ficaram como número, de propósito: `RZ` (255) e ~100 comparações de limite de operando.
+- **Rodou (subagente):** a prova depois de cada commit (igual à base); `native-shader-harness/run.sh`; a suíte
+  `native_shader.cpp` caso a caso, 456 casos, base contra o topo: resultados idênticos (452 passam; os mesmos 4 de sempre
+  falham nos dois); `msvc-check` 0 achados.
+- **Conferência do planejador (sonda, 8 s cada):** rodei o `proof.sh` da branch duas vezes, uma sobre o `src` da branch e
+  outra sobre o `src` do `dev` (o lowering sem as mudanças): as duas dão o mesmo sha256 da base. **Verificado: a saída
+  não mudou.**
+
+**Dois possíveis defeitos vistos na leitura (preexistentes, deduzidos, não testados, não tocados):**
+1. formas de textura escrevem em `ExtendedScratch6`..`9` (R246 a R249) conferindo só os próprios operandos; num programa
+   sem banco uniforme, cópia assíncrona, matriz nem multiplicação larga, a reserva começa em R250 (ou R248 com spills), e um
+   R246/R247 nativo vivo através da instrução seria sobrescrito sem cópia de sombra;
+2. `SavedGuardPredicate` é o mesmo registrador que `ScratchD`; nenhuma forma com guarda uniforme escreve R253 hoje, mas nada
+   impede.
+Os dois vão para o verificador de colisão da corrida B: se ele acusar no zip, viram item com ocorrência; se não, ficam como
+deduzidos (`AGENTS.md` 1, ordem 4).
+
+#### S16.8.1 Nota de desenho do `lowering/context.h` (do relato da corrida A; entrada da corrida B)
+
+**Estado por programa** (um por chamada de `LowerToMaxwellPass`; cada passada e cada nova tentativa de piso uniforme
+constrói um novo): as entradas (`code`, `verified_traps`, `allow_register_spills`, `geometry`, `native_code_address`,
+`barrier_mode`, `barrier_noop`); o que a pré-varredura calcula (`uses_uniform_bank`, `uses_extended_uniform_bank`,
+`lowest_extended_register`, `used_low_uniform`, `uses_async_copy`, `uses_matrix`, `uses_signed_wide`, `register_limit`,
+`reserved_register`, `has_barrier_break`, `has_indirect_branch`, `cancellation_parent_scopes`); e o que os casos escrevem
+(`result`, `relocations`, o estado de barreiras e escopos, `call_targets`, `call_links`, `main_exited`).
+
+**Estado por instrução:** `insn` (cópia mutável, reescrita pelo mapeamento uniforme, pelo sombreamento de registrador e
+dentro de casos), `opcode` (remapeado para as formas uniformes) e `original_opcode`, `active_link`, `active_entry`,
+`pressure`, `uniform_outside_reserve`, `uniform_predicate_bank`, `uniform_predication`, `native_predicate`,
+`guarded_uniform`, `dest`, `predicate` (**mutável dentro de casos; os ajudantes leem o valor corrente**) e `operand_error`.
+
+**Proposta:**
+```cpp
+namespace Shader::Ampere::Lowering {
+struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_target = ~0U; };
+struct HalfSource { u32 reg, swizzle; bool absolute, negate; };
+struct Program {   // entradas, pré-varredura, result, relocations, FlowState (barreiras, escopos, chamadas, main_exited)
+};
+enum class Outcome : u8 { Lowered, Refused, Finished };  // o `break`, o `return fail(...)` e o `return finish(index)` de hoje
+class Context {    // um por instrução
+public:
+    Program& program; const u32 index; Instruction insn; u32 opcode; const u32 original_opcode;
+    u64 predicate; const u64 dest; const u32 native_predicate; const bool guarded_uniform, uniform_predicate_bank;
+    std::optional<u32> active_link; u32 active_entry; RegisterPressure pressure;
+    std::string_view operand_error; bool uniform_outside_reserve = false; std::string_view refusal;
+    Outcome Fail(std::string_view reason);
+    void Emit(u64); u64 Base(u64) const; u64 Cbuf() const; bool ValidCbuf() const;
+    u32 UniformRegister(u32); void MovImm(u32, u32); void SavePredicate(); void RestorePredicate();
+    u32 Materialize(...); u32 Operand(u32 which, bool floating = true);
+    HalfSource HalfSourceOf(u32); void ExtractHalf(HalfSource, u32 lane, u32 target);
+    void Xmad(...); void MultiplyLow(...); void MultiplyHigh(...); void RightShiftU64Low(...); void TransposeMatrix(...);
+};
+}
+```
+**Família piloto, `lowering/shift.h`** (só cabeçalho: `hash.cpp`, `drv.cpp`, `cfg_cmp.cpp`, o `native-shader-harness` e o
+`msvc-check` compilam o lowering como uma unidade de cabeçalhos): uma função por caso (`0x219/0xa19/0xc19`, `0x419`,
+`0x819`, `0x299`, `0x899`, `0x499`), corpo movido como está (`insn` → `ctx.insn`, `emit(` → `ctx.Emit(`,
+`return fail(index, X)` → `return ctx.Fail(X)`, `break` → `return Outcome::Lowered`). **Despacho:** tabela `constexpr` de
+4.096 ponteiros montada das listas `{opcode, função}` de cada família; antes do `switch`,
+`if (fn = handlers[opcode]) outcome = fn(ctx); else switch…`, sobre o `opcode` já remapeado.
+
+**Riscos da extração (a corrida B confere cada um):**
+1. os casos saem da passada por três caminhos (`fail`, ~258 pontos; `finish`, no EXIT e no RET; e as recusas adiadas
+   `operand_error` e `uniform_outside_reserve`, conferidas no epílogo **depois** do sufixo de pressão: a ordem do epílogo
+   tem de ficar igual);
+2. as relocações são remendadas em `finish` depois do laço e empurradas também por casos que não são de fluxo: ficam no
+   `Program`;
+3. os dois modos de barreira e as novas tentativas de piso uniforme rodam a passada até ~49 vezes: `Program` e `Context`
+   novos a cada passada, tabela sem estado;
+4. `predicate` e `insn` mudam dentro de casos e os ajudantes leem o valor corrente: uma família que copie um deles para um
+   local antes de chamar um ajudante muda a saída, e o resumo só pega isso nas formas que o zip tem;
+5. 24 pontos leem `code[index ± k]`: o `Context` expõe `program.code`;
+6. o `opcode` é remapeado antes do `switch` e os corpos testam os dois;
+7. os opcodes de uma família também aparecem nas listas da pré-varredura e no mapeamento uniforme: mover a família não move
+   essas listas (passo 5 do Smell-D9, uma coluna de tabela);
+8. as formas que o zip não tem (S16-D2) só são protegidas pelos casos do `native_shader.cpp`: a comparação caso a caso da
+   suíte continua obrigatória.
