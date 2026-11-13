@@ -1169,7 +1169,14 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         } catch (const Shader::Exception&) {
         }
     }
-    LOG_ERROR(Render_Vulkan, "{}", exception.what());
+    // Name the programs (S15.60): without them a refused pipeline cannot be found in a shader dump.
+    std::string programs;
+    for (const u64 unique_hash : key.unique_hashes) {
+        if (unique_hash != 0) {
+            programs += fmt::format("{}{:016x}", programs.empty() ? "" : " ", unique_hash);
+        }
+    }
+    LOG_ERROR(Render_Vulkan, "{} (graphics pipeline {:016x}, programs {})", exception.what(), key.Hash(), programs);
     NoteRefusal(key, exception.what());
     return nullptr;
 }
