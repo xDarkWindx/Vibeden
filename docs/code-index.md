@@ -11,7 +11,7 @@ descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice e
 
 | Precisa de | Já existe | Onde |
 | --- | --- | --- |
-| Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão; `EDEN_NATIVE_DESCRIPTOR_REPORT` escreve os descritores; na nuvem, `NATIVE_IR_TEST=native_shader_captured.cpp ir_suite.sh` compila só ele | `src/tests/video_core/native_shader_captured.cpp` |
+| Carregar um programa de shader dumpado, com SPH e cbufs, traduzir e emitir | caso oculto `[.native-shader-captured]`, pasta em `EDEN_NATIVE_SHADER_FIXTURES`; `EDEN_NATIVE_SPIRV_CHECK` liga a emissão; `EDEN_NATIVE_DESCRIPTOR_REPORT` escreve os descritores; `EDEN_NATIVE_INFO_REPORT` escreve por programa as contagens de `Shader::Info` (acessos globais não rastreados, valores indefinidos); na nuvem, `NATIVE_IR_TEST=native_shader_captured.cpp ir_suite.sh` compila só ele | `src/tests/video_core/native_shader_captured.cpp` |
 | Traduzir os mesmos programas dumpados pelo nosso tradutor e pelo de um fork e comparar o IR (valor contra forma) e os descritores | `run.sh <dump> <src do fork>`, `compare.py` | `tools/native-ir-diff/` |
 | Baixar (lowering) um programa nativo e ver se aceita, para o zip inteiro | `drv.cpp` (aceita ou recusa por arquivo), `hash.cpp`, `cfg_cmp.cpp`, `modes.sh` | `tools/native-lowering-diff/` |
 | Ler e mexer no zip de dumps | `shader_zip.py` (`extract`, `add`, `drop`, `check`) | `tools/dumps/` |

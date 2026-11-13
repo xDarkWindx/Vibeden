@@ -7954,6 +7954,10 @@ preenchido pelo cache; vale o padrão 16.384, e acima disso o programa é recusa
 `lower_int64_to_int32`; `geometry_compaction_pass`; os backends GLSL e GLASM; os fallbacks de execução de
 `vk_texture_cache` e `vk_buffer_cache`; as conversões de `maxwell_to_vk`.
 
+**Estado depois da revisão de S16.18:** H2(a) medido em zero nos 816 programas do zip (hipótese retirada para eles); H3
+medido em 413 de 816, com duas fontes estruturais, e a linha de log corrigida (`d28a1cfe`); a política `undef=zero` e a
+escrita inicial de `UniformPredicates` ficam abertas, sem ocorrência em jogo.
+
 **Estado em 2026-11-13, depois de S16.17:** os contadores de H2(a) e H3 e a recusa de M-2 para compute estão no `dev`
 (`c0562ae0..8630bc2d`), `implementado, aguardando Windows`; H1, H2(b), a política de H3, M-1 e M-3 a M-12 seguem abertos.
 Achado novo do codador, fora do escopo e não corrigido: a junção VertexA+B (`MergeDualVertexPrograms`) não soma os acessos
@@ -8026,3 +8030,70 @@ subgrupo), que afirmava a forma de uma lane; agora afirma a recusa e a mensagem.
 **Fora do escopo, visto e não mexido.** `MergeDualVertexPrograms` copia a info do VertexA e junta a do VertexB por
 `JoinStorageInfo`, que não soma `untracked_global_accesses` (nem o campo novo de H2a): os acessos não rastreados do VertexB
 somem do aviso no programa fundido (preexistente; só programas do Switch 1 com VertexA, hipótese de efeito pequeno).
+
+### S16.18 Parecer e medida: revisão funda da entrega S16.17 (planejador, a pedido do usuário; 2026-11-13; sobre `c0562ae0..8630bc2d`)
+
+**O que foi feito além da leitura do diff de 2026-11-13.** Conferido no código: a ordem dos passes (a contagem de H3 roda
+em `CollectShaderInfoPass`, depois do último `DeadCodeEliminationPass` de `TranslateProgram`, e nenhum passe posterior cria
+`Undef`); a reposição dos dois contadores antes de contar (a junção VertexA+B parte de uma cópia já contada); os quatro
+pontos de chamada; e, para a recusa de M-2, que o bit de compute do perfil vem direto do dispositivo no Vulkan e que o
+perfil padrão (`0x7F`) o inclui (`Stage::Compute` é o bit 5). **Medido, que é o que a entrega não tinha:** os contadores
+de H2(a) e H3 são propriedades da tradução, então foram medidos nos programas do zip (`docs/dumps/shaders.zip`), sem
+esperar o Windows. Nada do que o codador rodou foi repetido.
+
+**Método.** O caso oculto `[.native-shader-captured]` (`native_shader_captured.cpp`), que já traduzia os dumps de compute,
+task e mesh, com uma linha de relatório por programa. Ficou como ferramenta: `EDEN_NATIVE_INFO_REPORT=<arquivo>`
+(`0f684e59`). Para os estágios de fragmento e de vértice usei uma sonda só da sessão (o mesmo laço de task/mesh aceitando
+`_fs`/`_vs`, com um ambiente **sem as leituras de cbuf** do `.env`): 299 de 527 fragmentos e 366 de 453 vértices
+traduziram; 182 pararam em "Buffer-backed textures…" e 133 têm `.env` do formato antigo. De compute, 138 de 152 traduzem
+(13 param em "constant read…", 1 no CFG; não conferi se é falta de `.env`, hipótese). Total medido: **816 programas**
+(806 do Ocarina, 6 do Kirby, 4 do Mario Tennis). Grau: medido por mim, uma passada; os números de compute, task e mesh
+repetem com a ferramenta commitada.
+
+| Jogo, estágio | Programas | Com valor indefinido (H3) | …usado direto por instrução que não é phi | Sem endereço baixo (H2a) | Com acesso global não rastreado (S15-D40): programas / acessos |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina, compute | 128 | 86 | 67 | 0 | 14 / 870 |
+| Ocarina, fragmento (sonda) | 299 | 196 | 125 | 0 | 12 / 904 |
+| Ocarina, vértice (sonda) | 366 | 117 | 0 | 0 | 17 / 1.208 |
+| Ocarina, mesh e task | 13 | 10 | 7 | 0 | 0 |
+| Kirby e Mario Tennis, compute | 10 | 4 | 1 | 0 | 0 |
+| **Total** | **816** | **413** | **200** | **0** | 43 / 2.982 |
+
+**Achados.**
+
+- **R1 [B] (tardio; a falha é do pedido do planejador, não do codador): o aviso de H3 dispararia em metade dos programas
+  do jogo, com uma frase que não é verdade.** A linha dizia `reads values never written`, em nível Warning. Um `Undef` que
+  sobra é "sem escrita em algum caminho", não "lido": 213 dos 413 programas só o têm como operando de phi. Os 200 com uso
+  direto vêm de duas fontes estruturais, lidas no IR de dois programas:
+  1. **a troca de bancos de predicado do nosso lowering** (`lower_to_maxwell.h`, entrada e saída de região uniforme;
+     `lowering/uniform.h`): `P2R` dos predicados vetoriais para `SavedVectorPredicates` e `R2P` de `UniformPredicates`
+     (R239), que na primeira entrada **nenhuma instrução escreveu**. Sai como `SelectU32(indefinido, 1<<n, 0)` e
+     `BitFieldUExtract(indefinido, n, 1)` (programa `b4e26f9e94205c55_cs`); está em ~65 programas de compute, ~65 de
+     fragmento e 6 de mesh, e em nenhum de vértice;
+  2. **saída de fragmento sem escrita de cor:** um caminho que termina sem escrever R0 a R3 e o epílogo copia esses
+     registradores para a cor (`b7bd625f79e3ced1_fs`, um teste de alfa: o ramo que não descarta escreve a cor de
+     registradores nunca escritos). É o caso que o comentário do Fritchii descreve (`emit_spirv_undefined.cpp` da
+     `fritchii-v5.8.4`: manchas verdes na AMD; lá diz que hardware e driver da NVIDIA dão zero).
+  **Corrigido em `d28a1cfe`:** a linha passa a Info e diz `has values with no write on some path`. Os contadores ficam.
+- **R2 [D]: H2(a) não ocorre nos programas nativos do zip** (0 em 816). A hipótese da auditoria ("comum em base +
+  índice·passo") fica **retirada** para esses jogos; o contador continua, porque é barato e os jogos do Switch 1 não foram
+  medidos. O que existe e já era avisado são os acessos não rastreados de S15-D40: 43 programas, 2.982 acessos, que em
+  execução dependem do caminho de H2(b) (zero se o endereço não cai em nenhum SSBO candidato).
+- **R3 [D], método:** contador de propriedade da tradução mede-se primeiro no zip. Entra no pedido dos próximos (M-4,
+  M-7 a M-10 de S16.16 são desse tipo; M-5, M-6 e M-11 são de execução e só o jogo responde).
+- **R4 [D]: o que H3 deixa de fato em aberto.** Com `OpUndef`, os predicados uniformes iniciais e a cor de um caminho que
+  não a escreve ficam à escolha do driver. Na placa do usuário o efeito esperado é nenhum (zero, segundo o comentário do
+  fork; hipótese, não medido aqui). Duas correções possíveis, nenhuma feita: (i) no backend, política `undef=zero`, porte
+  do fork (muda a saída de metade dos programas: A/B e `CACHE_VERSION`); (ii) no lowering, escrever zero em
+  `UniformPredicates` na entrada do programa que usa predicado uniforme (na branch `refactor-lowering`; cobre só a fonte
+  1). Fila: defeito deduzido, sem ocorrência em jogo (`AGENTS.md` 1, ordem 4); vale junto do primeiro teste em AMD ou se
+  uma captura mostrar cor indefinida.
+- **R5 [D], lacuna de ferramenta:** o caso oculto não traduz os dumps de fragmento, vértice e geometria (~980 arquivos do
+  zip). A sonda mostrou que basta aceitar esses nomes e dar ao ambiente as leituras de cbuf do `.env` e o suporte a handle
+  de textura em buffer. Fica como pedido de ferramenta, não feito.
+- **M-2 e H2(a), código:** sem achado. A mudança de asserções do caso de compute (828 → 680) é a forma de uma lane que
+  deixou de existir para compute.
+
+**O que muda no que se espera do Windows:** as perguntas (1) e (2) da linha "Contadores da auditoria M3" de
+`windows-pending.md` estão respondidas pelo zip (não e sim, respectivamente). Fica só a (3): nenhum compute recusado.
+

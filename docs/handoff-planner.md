@@ -17,7 +17,8 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
 - **Parado, esperando o usuário:** luz estourada (teste da precisão da GPU em `High`, S15.76); sombra (captura do Nsight,
   S15.75); porta estourada. Dumps do FE, do Pokopia e do Bananza para o zip (S16.9 M11).
 - Auditoria M3 (`native-shader-gaps.md` S16.16): contadores de H2(a) e H3 e recusa de compute sem subgrupos entregues
-  (S16.17, aguardando Windows). M-1 espera A/B (muda a saída de todo programa com fp16 na NVIDIA). Próximo passo, sem
+  (S16.17) e revistos a fundo (S16.18: os dois contadores medidos no zip pelo caso oculto com `EDEN_NATIVE_INFO_REPORT`;
+  contador de propriedade da tradução mede-se no zip antes de pedir partida). M-1 espera A/B (muda a saída de todo programa com fp16 na NVIDIA). Próximo passo, sem
   depender do usuário: contadores de M-5 e M-6; declarar as famílias que faltam (S16.15); partir o
   `native_shader.cpp` (Smell-D12); depois `ConfigureImpl` (Smell-D10).
 - **Fritchii fora do ar desde 2026-11-13** (o `Frizti/Lichii` também): a referência é lida de

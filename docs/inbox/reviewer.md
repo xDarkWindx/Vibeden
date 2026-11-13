@@ -73,3 +73,4 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     (relato), `c0562ae0..8630bc2d`: contadores de H2(a) e H3 e recusa de compute sem subgrupos. Sem revisão do papel
     revisor; o planejador leu o diff e conferiu que o bit de compute do perfil vem direto do dispositivo. Os commits levam a
     linha de atribuição que a sessão do subagente indicou, diferente da dos outros commits do dia.
+    Revisão funda do planejador em S16.18 (`d28a1cfe`, `0f684e59`): olhar a medida no zip e a troca de nível da linha de H3.
