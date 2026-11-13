@@ -22,7 +22,7 @@ namespace Shader::Ampere::Lowering {
 
 /// 0x23a: MOVM.16.MT88: transpose an 8x8 b16 register matrix across the warp.
 inline Outcome LowerMatrixTranspose(Context& ctx) {
-    const u32 source = ctx.insn.Bits(24, 8);
+    const u32 source = ctx.Reg(24);
     if (ctx.native_predicate != 7 || ctx.insn.words[1] || ctx.insn.words[2] ||
         ctx.dest >= ctx.program.reserved_register || source >= ctx.program.reserved_register)
         return ctx.Fail("native register matrix transpose mode");
@@ -32,7 +32,7 @@ inline Outcome LowerMatrixTranspose(Context& ctx) {
 
 /// 0x83b: LDSM.16.M88.2/.4: distribute 8x8 matrices across the warp.
 inline Outcome LowerMatrixLoadShared(Context& ctx) {
-    u32 address = ctx.insn.Bits(24, 8);
+    u32 address = ctx.Reg(24);
     const bool transpose = ctx.insn.Bits(78, 1);
     const u32 mode = ctx.insn.words[2] & ~0x08004000U;
     const u32 matrices = mode == 0x100 ? 2U : 4U;
@@ -71,7 +71,7 @@ inline Outcome LowerMatrixLoadShared(Context& ctx) {
 
 /// 0x23c: HMMA.1688/.16816.F16, rounding after each eight-product step.
 inline Outcome LowerHalfMatrixMultiplyAdd(Context& ctx) {
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8), c = ctx.insn.Bits(64, 8);
+    const u32 a = ctx.Reg(24), b = ctx.Reg(32), c = ctx.Reg(64);
     const u32 mode = ctx.insn.words[2] & ~0xffU;
     const u32 depth = mode == 0 ? 8U : 16U;
     const u32 a_count = depth / 4, b_count = depth / 8;
@@ -159,8 +159,11 @@ inline u32 MatrixBCount(const Instruction& insn) {
 inline constexpr RegisterOperand MatrixLoadRegisters[]{Dst(16, &MatrixLoadCount), Src(24)};
 inline constexpr RegisterOperand MatrixMultiplyRegisters[]{Dst(16, 2), Src(24, &MatrixACount), Src(32, &MatrixBCount), Src(64, 2)};
 
+// MOVM writes Rd and reads Ra.
+inline constexpr RegisterOperand MatrixTransposeRegisters[]{Dst(16), Src(24)};
+
 inline constexpr std::array MatrixHandlers{
-    HandlerEntry{0x23a, &LowerMatrixTranspose},
+    HandlerEntry{.opcode = 0x23a, .handler = &LowerMatrixTranspose, .registers = Declare(MatrixTransposeRegisters)},
     HandlerEntry{.opcode = 0x83b, .handler = &LowerMatrixLoadShared, .registers = Declare(MatrixLoadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x23c, .handler = &LowerHalfMatrixMultiplyAdd, .registers = Declare(MatrixMultiplyRegisters, Shadow::Borrow)},
 };
