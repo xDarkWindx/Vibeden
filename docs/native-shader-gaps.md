@@ -6525,6 +6525,24 @@ tradução (travadas), e o despacho por tabela não custa mais que o `switch`; (
 sequência de várias instruções Maxwell diz quantas no relato, e a forma de uma instrução vem primeiro quando existir;
 (c) programa já aceito com saída idêntica (a prova do passo 1) é custo zero nos jogos que hoje rodam.
 
+### S16.2.1 Ordem revista: a reestruturação transversal antes de qualquer forma nova (usuário, 2026-11-13)
+
+Pergunta do usuário: "não é melhor reestruturar antes, como propôs o revisor?" Sim, na parte transversal. O revisor
+(`history/code-smells-2026-11-12.md` 5) propôs os passos 1 e 2 do Smell-D9 **para o arquivo inteiro antes da próxima
+família** e o movimento das famílias **quando cada uma for tocada**. S16.2 fazia os passos 1 e 2 só no piloto. Fica assim:
+1. **Em paralelo, sem esperar:** S15.59 itens 1, 3, 4, 5 e 6 (fora do lowering) e S16.1 (ferramenta, em `tools/`).
+2. **S16 P1a, transversal, antes de qualquer forma nova no lowering:** `context.h` extraído com tudo o que as lambdas do
+   `LowerToMaxwellPass` fazem; `encodings.h` com todas as codificações Maxwell com nome; os rascunhos com nome e o
+   verificador de colisão valendo no arquivo inteiro; o cabeçalho comum dos testes de lowering. Commits de movimento puro,
+   cada um provado por saída idêntica palavra a palavra em todo o zip e pelos casos do `ir_suite` da área.
+   **Por que antes:** o código da referência usa os rascunhos pela convenção dela, e portar dezenas de formas sem o
+   verificador no arquivo inteiro é o erro que só aparece como imagem errada (o `0x4a4` de S5); e todo movimento de família
+   depende do contexto extraído uma vez.
+3. **S15.59 item 2 (o `SHF`) como piloto** da família de shift, já na estrutura nova.
+4. **S16.3, o porte por família**, cada uma saindo do `switch` quando o porte chegar nela (movimento puro primeiro, depois
+   as formas). **Não** se movem as 154 famílias de uma vez: o diff ficaria grande demais para revisar e não adianta a
+   paridade.
+
 ### S16.4 Tabela de trabalho
 
 Preenchida pelo passo 0. Até lá, a lista de S16.0.

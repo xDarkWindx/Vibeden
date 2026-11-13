@@ -51,3 +51,4 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    2026-11-13). Olhar: a regra de prova (movimento puro com saída idêntica no zip, nunca junto de mudança), os limites de
    tamanho, o que fica fora (`oot_visual_workaround.h`) e a ordem pela contagem. O desenho curto do `context.h` vem com o
    diff do piloto.
+   Ordem revista em S16.2.1 (a reestruturação transversal antes de qualquer forma nova, como a sua seção 5 propôs).

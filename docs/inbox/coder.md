@@ -5,11 +5,11 @@ motiva está em S15.58. Os itens 1 e 2 trazem a porta (mesh) e os draws que falh
 investigação com rascunho, sem código de produção. O item 7 (CQ4, CQ3, CQ5; desenhos em `perf-ledger.md` 9.2) espera o
 parecer do revisor sobre esses desenhos. Em cada item, diga o custo e o encaixe na arquitetura, como o lote pede.
 
-**Lote seguinte, logo depois do S15.59: S16 (paridade de shaders com o Fritchii, `native-shader-gaps.md` S16).** Passo 0
-(a lista exata, pelo `native-lowering-diff` com a referência Fritchii e o modo instrução por instrução) e passo 1 (a
-estrutura `frontend/ampere/lowering/` com o piloto de shift, provado por saída idêntica no zip); depois o porte por
-família, na ordem da tabela. **Nada novo entra no `switch` gigante:** se o item 2 do S15.59 entrar nele, a família de
-shift sai primeiro no piloto.
+**Ordem revista (usuário, 2026-11-13; `native-shader-gaps.md` S16.2.1):** (1) S15.59 itens 1, 3, 4, 5 e 6, e a
+ferramenta S16.1, em paralelo; (2) **S16 P1a**, a reestruturação transversal do lowering (contexto, codificações e
+rascunhos com nome, verificador de colisão no arquivo inteiro, cabeçalho comum dos testes), em commits de movimento puro
+provados por saída idêntica no zip; (3) S15.59 item 2 (o `SHF`) como piloto da família de shift, já na estrutura nova;
+(4) S16.3, o porte por família. Nada novo entra no `switch` gigante.
 
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
