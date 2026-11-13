@@ -19,7 +19,9 @@
 //   refused     either substituted program is refused (the lowering saw the value; nothing to compare);
 //   shadowed    the instruction's output starts with the register shadowing prefix (a bank-2 copy) in both;
 //   moved       the substitution moved the program's reserve (a uniform field of the opcode): not compared;
-//   unaligned   the two outputs differ in length: not compared (counted);
+//   unaligned   the two outputs differ in length: not compared word by word (counted); a leak still when a register
+//               A + k is named only by the A output and B + k only by the B output (neither by the other nor by the
+//               unsubstituted output), reported as "unaligned:<word>";
 //   leak        a register a decoded output word reads or writes is A + k in one and B + k in the other at the same
 //               word and operand position (0 <= k < 4): the native register reached the output as it was;
 //   clean       otherwise.
@@ -135,9 +137,33 @@ std::optional<Pair> Values(u32 reserve, u32 native) {
     return Pair{free[0], free.size() > 2 ? free[2] : free[1]};
 }
 
-Finding Compare(std::span<const u64> wa, std::span<const u64> wb, Pair values, std::set<std::string>& unknown) {
+/// Every register the decoded words read or write, with the Maxwell name of the first word that names it.
+std::map<u32, std::string> NamedRegisters(std::span<const u64> words) {
+    std::map<u32, std::string> named;
+    for (const u64 word : words) {
+        const Check::Effect effect = Check::EffectOf(word);
+        for (const auto* list : {&effect.reads, &effect.writes})
+            for (const u32 reg : *list) named.emplace(reg, Check::NameOf(Check::DecodeMaxwell(word)));
+    }
+    return named;
+}
+
+Finding Compare(std::span<const u64> wa, std::span<const u64> wb, std::span<const u64> base, Pair values,
+                std::set<std::string>& unknown) {
     if (Shadowed(wa) && Shadowed(wb)) return {Verdict::Shadowed, {}};
-    if (wa.size() != wb.size()) return {Verdict::Unaligned, std::to_string(wa.size()) + "/" + std::to_string(wb.size())};
+    if (wa.size() != wb.size()) {
+        // Outputs of different lengths cannot be compared word by word. A register A + k that only the A output names
+        // (not the B output, not the unsubstituted one) while B + k is named only by the B output followed the
+        // substitution somewhere in the sequence: a leak all the same.
+        const auto na = NamedRegisters(wa), nb = NamedRegisters(wb), n0 = NamedRegisters(base);
+        for (u32 k = 0; k < 4; ++k) {
+            const auto a = na.find(values.a + k), b = nb.find(values.b + k);
+            if (a != na.end() && b != nb.end() && !nb.contains(values.a + k) && !n0.contains(values.a + k) &&
+                !na.contains(values.b + k) && !n0.contains(values.b + k))
+                return {Verdict::Leak, "unaligned:" + a->second + "+" + std::to_string(k)};
+        }
+        return {Verdict::Unaligned, std::to_string(wa.size()) + "/" + std::to_string(wb.size())};
+    }
     for (size_t k = 0; k < wa.size(); ++k) {
         const Check::Effect ea = Check::EffectOf(wa[k]), eb = Check::EffectOf(wb[k]);
         if (!ea.known || !eb.known) {
@@ -217,8 +243,8 @@ void Run(const std::vector<Probe::Program>& programs, const Probe::Mode& mode, c
                          lb.result.source_instruction_offsets.size() <= sample.index)
                     finding = {Verdict::Unaligned, "extent"};
                 else
-                    finding = Compare(Extent(la.result, sample.index), Extent(lb.result, sample.index), *values,
-                                      sample.unknown_words);
+                    finding = Compare(Extent(la.result, sample.index), Extent(lb.result, sample.index),
+                                      Extent(base[sample.program].result, sample.index), *values, sample.unknown_words);
                 sample.fields.emplace_back(bit, std::move(finding));
             }
         }
