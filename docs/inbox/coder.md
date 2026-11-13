@@ -11,6 +11,10 @@ rascunhos com nome, verificador de colisão no arquivo inteiro, cabeçalho comum
 provados por saída idêntica no zip; (3) S15.59 item 2 (o `SHF`) como piloto da família de shift, já na estrutura nova;
 (4) S16.3, o porte por família. Nada novo entra no `switch` gigante.
 
+**Desempenho não passa à frente de shader (usuário, 2026-11-13).** O CQ2 (`gpu-contract-inventory.md` 7.9.37, aprovado em
+7.9.38) e o item 7 do S15.59 (CQ3 a CQ5) só entram quando a ordem acima não tiver item de shader pronto para pegar
+(esperando parecer ou rodada). O planejador ainda fecha 7.9-D21 a D23 antes do CQ2.
+
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
 (`EDEN_NATIVE_SHADER_FIXTURES`), traduz e, com `EDEN_NATIVE_SPIRV_CHECK`, emite. Amplie-o para os `*_cs.ash` em vez de criar
