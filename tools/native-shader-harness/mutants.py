@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check for docs/history/native-shader-gaps-record.md S1 (RED type) on the shared executor
-(tools/common/header_mutants.py): only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2."""
+(tools/common/header_mutants.py): only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2.
+The RED form lives in lowering/memory.h since the restructure (4dca86f8, docs/native-shader-gaps.md S16.10); the
+patterns follow it there (S16.27, S16.28)."""
 import os
 from pathlib import Path
 import sys
@@ -16,7 +18,7 @@ import header_mutants  # noqa: E402
 TMP = Path(os.environ.get("TMPDIR", "/tmp"))
 OUT = Path(os.environ.get("NATIVE_MUTANTS_OUT", TMP / "native-shader-mutants"))
 GEN = Path(os.environ.get("NATIVE_MUTANTS_GEN", TMP / "native-shader-mutants-gen"))
-HEADER_REL = "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+HEADER_REL = "shader_recompiler/frontend/ampere/lowering/memory.h"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
@@ -29,9 +31,11 @@ MUTATIONS = {
     # S32 INC/DEC accepted again (the S1.3 blocker).
     "s32-inc-dec-accepted": ("(red_type == 1 && red_operation != 3 && red_operation != 4)", "red_type == 1"),
     # The uniform-pointer path looks at the unmasked word, so the logged F32 instruction is rejected.
-    "uniform-path-unmasked": ("if ((red_flags & ~0xffU) == 0x0c10e100 && address == 255", "if ((insn.words[2] & ~0xffU) == 0x0c10e100 && address == 255"),
+    "uniform-path-unmasked": ("if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255",
+                              "if ((ctx.insn.words[2] & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255"),
     # The register-pointer path looks at the unmasked word, so S32/F32 are rejected there.
-    "register-path-unmasked": ("} else if ((red_flags & ~0x03800000U) != 0x0010e100 ||", "} else if ((insn.words[2] & ~0x03800000U) != 0x0010e100 ||"),
+    "register-path-unmasked": ("} else if ((red_flags & ~0x03800000U) != 0x0010e100 ||",
+                               "} else if ((ctx.insn.words[2] & ~0x03800000U) != 0x0010e100 ||"),
 }
 
 if __name__ == "__main__":
