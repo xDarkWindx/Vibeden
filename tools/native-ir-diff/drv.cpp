@@ -125,6 +125,7 @@ Shader::HostTranslateInfo DesktopHost() {
     host.support_buffer_texture_handles = true;
     host.support_null_descriptor = true;
     host.accept_float_handle_arm = true; // policy texture_handle_float_arm, default accept (core/policy_registry.h)
+    host.native_table_pointers = true; // policy native_table_pointers, default bind (inventory 7.9.42)
 #endif
     return host;
 }
@@ -169,7 +170,9 @@ void WriteInfo(const IR::Program& program, const FixtureEnv& env, std::ofstream&
     const auto& info = program.info;
     for (const auto& c : info.constant_buffer_descriptors) out << "cbuf " << c.index << " count " << c.count << '\n';
     for (const auto& s : info.storage_buffers_descriptors) {
-        out << "ssbo " << s.cbuf_index << ':' << s.cbuf_offset << " count " << s.count << " written " << s.is_written << '\n';
+        // Inventory 7.9.42: the entry of a pointer table, on both sides (~0U, printed 4294967295, is a direct pointer).
+        out << "ssbo " << s.cbuf_index << ':' << s.cbuf_offset << " count " << s.count << " written " << s.is_written
+            << " indirect " << s.indirect_offset << '\n';
     }
     for (const auto& t : info.texture_buffer_descriptors) {
         out << "texbuf " << t.cbuf_index << ':' << t.cbuf_offset << " secondary " << t.has_secondary << " count " << t.count << '\n';
