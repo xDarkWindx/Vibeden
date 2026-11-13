@@ -7698,7 +7698,7 @@ public:
 
 | # | Achado | Onde | Evidência | Estado |
 | --- | --- | --- | --- | --- |
-| M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A); **o verificador da corrida B não achou nenhuma ocorrência em 5.570 lowerings do zip** (com spills, quase todo programa usa o banco uniforme e a reserva começa em R220 ou abaixo) | `aberto`, só deduzido: sem programa que o exerça, não se corrige às cegas; o verificador fica no teste e acusa se um programa novo cair nisso |
+| M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A); **o verificador da corrida B não achou nenhuma ocorrência em 5.570 lowerings do zip** (com spills, quase todo programa usa o banco uniforme e a reserva começa em R220 ou abaixo) | `aberto`, só deduzido: sem programa que o exerça, não se corrige às cegas; o verificador fica no teste e acusa se um programa novo cair nisso; **2026-11-13 (S16.26): com os nativos do FE no zip o verificador acha 770 ocorrências em 12 programas do FE, todas no `TEX` escrevendo R248 e R249, só com spills desligados (o modo dos testes, não o do emulador) e sem leitura posterior do registrador nativo: ocorrência no zip, sem efeito demonstrado** |
 | M2 | `SavedGuardPredicate` e `ScratchD` são o mesmo registrador (R253) | `lowering/registers.h` | deduzido; nenhuma forma com guarda escreve R253 hoje; **zero ocorrência no zip** (verificador da corrida B, que cobre escrita entre o salvar e o restaurar do predicado) | `aberto`, só deduzido; coberto pelo verificador |
 
 **Critério de busca dos achados (usuário, 2026-11-13): "evitar problemas silenciosos e difíceis de identificar, como os
@@ -8804,3 +8804,33 @@ contra o antigo continua devido antes do `main`, S16.25).
   que ele herda a lista);
 - as 770 colisões do FE no modo sem spills (acima);
 - o `mutants.sh` do native-shader-harness parado no `dev` e na branch (acima).
+
+### S16.27 Integração: a branch `refactor-lowering` entrou no `dev`; o que ficou aberto dela (planejador, 2026-11-13)
+
+**Feito.** O `dev` avançou por `--ff-only` de `ea4fd6d4` até `49390092`: os 51 commits da reestruturação do lowering
+(`a062f145..034049ba`, S16.7 a S16.15) mais o relato do rebase (S16.26). A partir daqui há uma linha só; a branch
+`refactor-lowering` passa a ser o branch de trabalho do codador, criado do `dev` a cada entrega.
+
+**O que o planejador conferiu antes de avançar:** que o `dev` era ancestral da ponta; `git range-diff` da branch antiga
+contra a nova: 46 commits idênticos e 5 diferentes, que são os quatro com conflito do relato mais `e5a3d4d3`, onde a
+única diferença é a linha do laço de `requires_shadow` já com a lista de M15 (contexto do `dev`); que a ponta tem a lista e
+o comentário de M15 nesse laço e que `register_pressure.h` é o do `dev`. A prova (saída idêntica à do `dev` nos 1.600
+nativos do zip, 12 modos, nos dois modos de `native_form_bits`, com o controle contra `23d0131d` diferindo nas 30 linhas
+de M15) e os harnesses são relato de S16.26, não repetidos.
+
+**Estado:** a reestruturação compilou e rodou sozinha (`1c0ce82`, S16.25); M15 e M17 fase 1 compilaram e rodaram sem ela
+(`daa290cd`). **Os dois juntos nunca compilaram no MSVC**: é o que o próximo build do usuário faz pela primeira vez
+(`msvc-check` sobre os 30 arquivos: 0 achados). A versão do cache de shaders não muda (41).
+
+**Aberto, do relato do rebase:**
+- `tools/native-shader-harness/mutants.sh` **não roda** como está, já antes do rebase: os padrões apontam para
+  `lower_to_maxwell.h` e o código foi para `lowering/memory.h`; um dos padrões já não existia nem no `dev` antigo. Um
+  harness de mutação que para é rede furada (`AGENTS.md` 5.3): conserto pedido junto da próxima corrida;
+- o `NativeOperands` do verificador de colisão continua com a lista de operandos de antes de M15 (a saída no zip não
+  muda, mas ele deixou de espelhar o laço); some com os registradores declarados (S16.20.2, guarda 1);
+- M1 ganhou ocorrência no zip com o FE (linha M1 de S16.9).
+
+**Respondido por S16.26:** M11 para o FE nos nativos que existem: nenhum dos 112 `brx` do FE é recusado com
+`native_form_bits=refuse` nem gera aviso em `warn`. Junto com o log do Ocarina sem aviso (S16.25), o que falta para o
+padrão passar a `refuse` (S16.15.1) são os nativos aceitos do FE e uma partida dele.
+
