@@ -29,6 +29,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Suspeito da porta achado (M15, `native-shader-gaps.md` S16.20):** o dado do `ISBEWR` fora da proteção de
+  registradores; a referência corrigiu em `b328477840` ("Ocarina door NaN"); 10 programas de mesh do zip caem nisso.
+  Porte a pedir ao codador assim que o da S16.19 entregar. Método que achou: `git log --grep` no histórico completo da
+  referência pelo sintoma, antes de qualquer hipótese própria.
 - **Porta da cabana (usuário, 2026-11-13): "brilhante parecendo lava"; é defeito do desenho da porta, não só de
   exposição.** Ela é objeto de mesh e só passou a ser desenhada depois de `3782668` (`native-shader-gaps.md` S15.73 e
   S15.74): a silhueta sai certa, a cor sai estourada. Onde procurar, na nuvem: os programas de fragmento que sombreiam os

@@ -7719,6 +7719,7 @@ razão de ficar.
 | M12 | a flag de fonte uniforme (bit 91) segue sem conferência em `FFMA` `c23`/`e23`, `IMNMX` `c17`, `I2FP` `c45` e `SEL` `c07` | `lowering/float.h`, `integer.h` | corrida E (F4) | **corrigido** na branch: `ddc61273` (`FFMA`, `I2FP`), `1c0ce822` (`IMNMX`, `SEL` `c07`) |
 | M13 | a lista de opcodes uniformes remapeados existe duas vezes (a cadeia `||` do motor e `RemappedOpcodes` em `dispatch.h`); divergência é pega com recusa ruidosa | `lower_to_maxwell.h`, `lowering/dispatch.h` | corrida E (F2) | **corrigido** na branch: `3cac4b91` |
 | M14 | 24 casos de recusa da suíte agora param na regra de bit desconhecido antes da conferência própria da forma, que deixa de ser exercitada por eles | `src/tests/video_core/native_shader.cpp` | corrida E (instrumentação temporária do motor) | **corrigido** na branch: `3cad611c` (cada caso afirma o motivo; cinco não têm bit conhecido que alcance a conferência própria e afirmam o motivo do bit desconhecido) |
+| M15 | **O registrador de dado do `ISBEWR` (`0x927`) não é conferido contra a reserva do lowering**: o programa é aceito e o store lê um registrador do próprio lowering (rascunho, predicados salvos, banco uniforme) no lugar do valor nativo. A referência corrigiu isso em `b328477840` ("Ocarina door NaN": a porta da casa do Link virava um brilho branco pelo bloom) | `lower_to_maxwell.h`, o laço de `requires_shadow`; `register_pressure.h` não tem o caso `0x927` | **verificado no código e medido no zip (S16.20):** 10 programas nativos de mesh do Ocarina, aceitos no modo do emulador, com 17 ou 18 stores assim cada | `aberto`: porte pedido ao codador (S16.20); é o suspeito da porta "lava" (usuário, 2026-11-13) |
 | M4 | **Verificação de forma frouxa, com risco semântico** (bits da instrução nativa que o caso ignora sem exigir zero; uma instrução diferente seria baixada calada como esta) | `lowering/attribute.h` ALD `0x321`/AST `0x322` (bits 50-63, 72-73, 78, 80-90; se o 78 for `.O`, uma leitura de saída vira leitura de entrada), IPA `0x326` (24-31, 40-63, 72-75, 80, 84-90; se o 80 for `.SAT`, o clamp se perde), `0x957` (nenhum bit conferido); `memory.h` LDC `0xb82`; `warp.h` VOTEU `0x886` (o VOTE `0x806` confere tudo); `control_branch.h` EXIT `0x94d` (só 84-85 e 87-90); `texture_sample.h` TEX `0xb60` (80, 84-86, 91); `float.h` FADD (bit 76, que FMUL e FFMA recusam); `integer.h` SEL/FSEL `0x207`/`0x208` (nenhuma conferência), LEA `0x211`, LOP3 `0xc12`; `multiply.h` IMAD `0x624`, primeiro caminho (abs/neg do operando de cbuf); `bits.h` FLO/POPC; `predicate.h` ISETP (64-71 fora do `.EX`) | medido por sonda de bits da corrida C (troca cada bit de 12 a 104 em até 30 instâncias aceitas por opcode e acusa o que não muda a saída); a consequência de cada bit é deduzida | `aberto`, **sem erro vivo (medido na corrida D, S16.13):** nenhuma instância do zip tem bit ignorado ligado nas formas de risco (ALD, AST, IPA, LDC, VOTEU, EXIT, FADD, SEL/FSEL); as suspeitas caíram (o `.O` do ALD é o bit 79, que já é recusado; o bit 80 do IPA não é `.SAT`). Fecha com a regra de bit desconhecido da corrida E |
 | M5 | campos sem uso ignorados em quase toda forma (bits 92 e 96-104; 32-37 e 59-61 das formas de cbuf; Ra/Rc/destino sem uso em MOV, CS2R, S2R, BREV) | todas as famílias | medido pela mesma sonda; baixo risco | `aberto`: os bits 96 a 104 nunca vêm ligados no zip; fecha com a regra de bit desconhecido e as formas declaradas (corrida E) |
 | M6 | no modo sem barreira (mitigação S15.22), BSSY, BSYNC e BREAK só conferem o token: bits 20-90 ignorados, e no BREAK também a guarda e a condição | `lowering/control_branch.h`, `control_scope.h` | medido pela sonda | `aberto`: medido, os bits só são ignorados sob o modo sem barreira; a máscara de forma passa a ser a mesma nos dois modos (corrida E) |
@@ -8262,3 +8263,55 @@ outros dois casos.
   fragmento ficou em zero).
 - **M-12 é a regra, não a exceção, nos nativos:** 520 de 997 programas misturam fp32 com e sem flush, e ficam sem modo de
   denormal declarado (o driver escolhe). Efeito visível: hipótese, sem ocorrência em jogo.
+
+### S16.20 Achado M15: a porta "lava" e o dado do `ISBEWR` fora da proteção de registradores (planejador, 2026-11-13; verificado no código, medido no zip; nada corrigido)
+
+**De onde veio.** O usuário corrigiu a leitura do planejador: a porta da cabana "brilha como lava" e nem existia commits
+atrás; no Fritchii está certa. O histórico da referência (clone completo do fork `FermataRest/Fritchii`, `git log --grep`)
+tem o commit `b328477840` (2026-11-05, `shader: shadow ISBEWR data registers (Ocarina door NaN) (#100)`), cuja mensagem
+descreve o sintoma: o mesh da porta da casa do Link guardava um atributo a partir de um registrador no banco reservado, o
+store lia o espelho do lowering em vez do valor nativo, "uma máscara de bits que lê como NaN; o bloom transformou a porta
+num brilho branco".
+
+**A diferença (verificado nas duas árvores).** No laço que decide `requires_shadow`, os bits 32 a 39 só são olhados em
+formas de registrador e numa lista de exceções. A nossa lista tem `0xb60`, `0xb66` e `0x986`; a da `fritchii-v5.8.4` tem
+também `0xb6c`, `0xf6c`, `0x987`, `0xf66`, `0x988`, **`0x927`**, `0x9a8`, `0x98e` e `0x59f` (o comentário de lá: "TEX/TLD,
+os gradientes do TXD e o operando de dado dos stores, ISBEWR, o atômico global, RED e SURED"). E o nosso
+`PrepareRegisterPressure` (`register_pressure.h`) não tem o caso `0x927` (lá: `operand(24); operand(32);`) nem o `0x923`.
+O nosso lowering do `ISBEWR` passa `insn.Bits(32, 8)` direto para a pseudo-instrução.
+
+**Medida no zip (sonda da sessão na branch `refactor-lowering`, revertida; `tools/native-lowering-diff/proof.sh` com um
+contador no laço; 1.420 programas nativos, 12 modos).** No modo do emulador (`s1g0b1`: spills ligados, não geometria):
+**10 programas nativos do Ocarina são aceitos com 17 ou 18 `ISBEWR` cada cujo registrador de dado está dentro da reserva**
+(reserva em R200; dados em R233, R234, R235, R241, R244, R245, R246, R248, R250, R252, entre outros). São os arquivos
+`0400486024dec000_native_115b….bin`/`115c….bin` que entraram no zip como recusados (`rejected_at_4e70`, `_5680`, `_2b0`,
+`_250`) e hoje baixam. R250 a R254 são os rascunhos do lowering, R240 a R249 os rascunhos estendidos, R238 e R239 os
+predicados salvos: o atributo recebe o que estiver lá. Os outros opcodes da lista que ocorrem no zip (`0x98e` 1.536 vezes,
+`0xb6c` 648, `0x9a8` 256) não nomeiam registrador reservado em nenhum programa. Os 11 `_ms.ash` do zip não têm store de
+registrador alto: são outros programas. Grau: medido por mim, uma passada; a prova continuou igual à base
+(`2a95ec49…`), isto é, a sonda não mudou a saída.
+
+**O que é hipótese:** que esses 10 programas sejam os da porta e que isso explique o brilho. A favor: é o mesmo sintoma,
+no mesmo objeto, descrito pela referência; a porta só passou a ser desenhada depois de `3782668`.
+
+**Pedido (porte, caminho curto de `AGENTS.md` 2; classe localizada; no `dev`):**
+1. `0x927` na lista do laço e o caso em `PrepareRegisterPressure` (`operand(24); operand(32);`), mais o `0x923`
+   (`operand(16); operand(24);`), citando `Frizti/Fritchii` `b328477840` e a `fritchii-v5.8.4`;
+2. os outros opcodes da lista da referência que o nosso lowering aceita e que leem registrador nos bits 32 a 39: entram na
+   lista só os que têm caso em `PrepareRegisterPressure` (ou ganham o caso da referência); o que ficar de fora é dito;
+3. teste que falha sem a correção (um programa com `ISBEWR` de registrador reservado: o store sai de registrador baixo, com
+   o prefixo de cópia); a prova do zip: só as linhas desses 10 programas mudam;
+4. `CACHE_VERSION` novo no Vulkan e no OpenGL (`AGENTS.md` 11).
+**Só o Windows confirma** a porta. Na branch `refactor-lowering` a mesma linha existe em `lower_to_maxwell.h`: entra no
+rebase.
+
+**Outras pistas do mesmo histórico, conferidas e descartadas ou por conferir:** `35bb53daf1` (névoa branca sólida pela
+emulação de varying `noperspective` do Lichii #820): **não se aplica**, a nossa árvore não tem essa forma (as duas decoram
+`NoPerspective`); `2e3044eff3` (geometria brilhante pelo Lichii #700, invalidação de upload em blocos de 32 bytes): a
+referência voltou a aplicar o #700, não conferido aqui; `691c3a066f` (dobra de multiplicação por 0 e 1 para o ambiente do
+céu ligar o buffer) e `8262db06fc` (storage atrás de ponteiro dinâmico e carregado): **por conferir**, são os candidatos
+para a claridade de fora, junto dos 43 programas com acesso global não rastreado de S16.18. **Retirado de S15.76:** "o
+Fritchii tem o mesmo defeito e o esconde": o contorno `oot_visual_workaround.h` só liga com
+`EDEN_NX2_OOT_VISUAL_WORKAROUND=1`, e o usuário diz que lá a imagem está certa (as capturas arquivadas da referência
+mostram o exterior com exposição normal).
+
