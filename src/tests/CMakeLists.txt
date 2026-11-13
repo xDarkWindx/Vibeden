@@ -51,6 +51,7 @@ add_executable(tests
     video_core/fence_shutdown.cpp
     video_core/query_segments.cpp
     video_core/native_shader.cpp
+    video_core/native_lowering/form_bits.cpp
     video_core/native_lowering/scratch_collision.cpp
     video_core/native_lowering/scratch_collision.h
     video_core/native_shader_captured.cpp

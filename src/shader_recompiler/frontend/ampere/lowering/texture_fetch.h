@@ -395,7 +395,9 @@ inline Outcome LowerSurfaceStore(Context& ctx) {
 }
 
 inline constexpr std::array TextureFetchHandlers{
-    HandlerEntry{0xb63, &LowerTextureGather},
+    // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the
+    // cross-check of S16.13 (bitprobe, decoded-ISA-unknown) found it, never set in the zip.
+    HandlerEntry{.opcode = 0xb63, .handler = &LowerTextureGather, .extra_known = {0, 0, 0x00008000U, 0}},
     HandlerEntry{0xf63, &LowerUniformHandleGather},
     HandlerEntry{0xb66, &LowerTextureFetch},
     HandlerEntry{0xf66, &LowerUniformHandleFetch},

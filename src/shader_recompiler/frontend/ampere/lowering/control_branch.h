@@ -199,7 +199,9 @@ inline constexpr std::array ControlBranchHandlers{
     HandlerEntry{0x958, &LowerIndirectBranch},
     HandlerEntry{0x94d, &LowerExit},
     HandlerEntry{0x95b, &LowerDiscard},
-    HandlerEntry{0x95c, &LowerVerifiedTrap},
+    // No ISA row (S16.13): the one trap word LowerVerifiedTrap accepts (0x795c, 4, 0x00300000).
+    HandlerEntry{.opcode = 0x95c, .handler = &LowerVerifiedTrap,
+                 .own = {{0x0000ffffU, 0x00000004U, 0x00300000U, 0xfffffe00U}, "BPT.TRAP (no ISA row)"}},
     HandlerEntry{0x918, &LowerNop},
     HandlerEntry{0xb1d, &LowerBarrierSync},
     HandlerEntry{0x348, &LowerWarpSyncRegister},

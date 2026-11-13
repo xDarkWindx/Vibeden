@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The unknown-bit check of the native lowering (lowering/dispatch.h FirstUnexplainedBit, called by LowerToMaxwellPass;
+// native-shader-gaps.md S16.9 M4 to M6, S16.12, S16.13): a native instruction with a bit its opcode does not explain is
+// refused, with a reason that names the bit and the form, in both barrier modes; the forms whose ISA row misses a bit
+// they decode, and the opcodes without a row, explain exactly their own bits. Real words from the dump of
+// native-lowering-diff (program and offset beside each). Builds with g++ -I src ... -lCatch2Main -lCatch2.
+#include <array>
+#include <string>
+#include <tuple>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+
+namespace {
+using Shader::Ampere::BarrierMode;
+using Shader::Ampere::Instruction;
+using Shader::Ampere::LoweredProgram;
+
+constexpr Instruction Exit{{0x0000794d, 0x00000000, 0x03800000, 0x000fea00}};
+
+struct Form {
+    const char* name;
+    Instruction word;
+    u32 bit;          // a bit the form used to ignore and its row does not know
+    const char* row;  // the name the refusal uses
+};
+
+// One real word per form of S16.9 M4, and the bit that form ignored (the bit probe of run C, S16.13).
+const std::array<Form, 16> Forms{{
+    {"ALD", {{0xff047321, 0x000100ff, 0x00000000, 0x000fe800}}, 78, "ALd"},    // 114ecc5b00 rejected_at_3400 @cd0
+    {"AST", {{0xff007322, 0x0000b00c, 0x000008ff, 0x000fe800}}, 78, "ASt"},    // 1158e6c800 rejected_at_43a0 @4390
+    {"IPA", {{0x000c7326, 0x000000ff, 0x000e0034, 0x000ea200}}, 80, "Ipa"},    // 114c105300 stage4 @450
+    {"LDC", {{0x361c7b82, 0x00c00000, 0x00000a00, 0x000f3000}}, 59, "Ldc"},    // 114d369d00 stage4 @3420
+    {"VOTEU", {{0x003f7886, 0x00000000, 0x00800100, 0x000fe200}}, 24, "Vote"}, // 114be7a600 stage4 @12b0
+    {"EXIT", {{0x0000394d, 0x00000000, 0x03800000, 0x000fea00}}, 40, "Exit"},  // 114992d600 stage0 @6c20
+    {"TEX", {{0x522c7b60, 0x30801051, 0x001e0f06, 0x100f4200}}, 80, "Tex"},    // 114d14e800 stage4 @230
+    {"FADD", {{0x19187221, 0x00000018, 0x00010100, 0x000fe200}}, 76, "FAdd"},  // 114be7a600 stage4 @3d40
+    {"SEL", {{0x02027207, 0x000000ff, 0x06000000, 0x000fe400}}, 64, "Sel"},    // 114cd99500 stage4 @80
+    {"FSEL", {{0x10107208, 0x00000017, 0x00000000, 0x000fe400}}, 64, "FSEL"},  // 1151502400 stage4 @8cd0
+    {"LEA", {{0x20227211, 0x00000021, 0x078e20ff, 0x000fe200}}, 84, "Lea/LeaX"}, // Bananza 291e6b0b00 stage4 @2190
+    {"LOP3", {{0x17177c12, 0x00000006, 0x0f8ec0ff, 0x001fcc00}}, 84, "Lop3"},  // 114993c300 stage0 @2740
+    {"IMAD", {{0x40407624, 0x00c25200, 0x078e0227, 0x000fca00}}, 59, "IMad"},  // 1150ee8400 stage4 @1ef0
+    {"FLO", {{0x00077300, 0x00000007, 0x000e0400, 0x002e2400}}, 24, "Flo"},    // 114996d600 stage0 @6b30
+    {"POPC", {{0x00127309, 0x00000011, 0x00000000, 0x000e6200}}, 24, "PopC"},  // 114993c300 stage0 @4470
+    {"ISETP", {{0x3200720c, 0x000000ff, 0x03f05070, 0x000fe200}}, 80, "ISetP"}, // 114d8dd400 stage4 @3550
+}};
+
+Instruction Flip(Instruction word, u32 bit) {
+    word.words[bit / 32] ^= 1U << (bit % 32);
+    return word;
+}
+
+LoweredProgram LowerOne(const Instruction& word, bool geometry = false) {
+    const std::array code{word, Exit};
+    return Shader::Ampere::LowerToMaxwell(code, {}, true, geometry);
+}
+
+std::string BitReason(u32 bit, const char* row) {
+    return "native bit " + std::to_string(bit) + " not known for " + row;
+}
+
+// S15.22 form D (native_shader.cpp FormDProgram): refused by the token mode at the BREAK, lowered by the NoOp mode.
+std::vector<Instruction> FormDProgram() {
+    return {{{0x00007945, 9 * 16 - 16, 0x03800000, 0}},  // 0 BSSY B0, join 9
+            {{0x00017945, 7 * 16 - 32, 0x03800000, 0}},  // 1 BSSY B1, join 7
+            {{0x00027945, 6 * 16 - 48, 0x03800000, 0}},  // 2 BSSY B2, join 6
+            {{0x00020942, 0, 0x03800000, 0}},            // 3 @P0 BREAK B2
+            {{0x00000947, 3 * 16, 0x03800000, 0}},       // 4 @P0 BRA to 8
+            {{0x00027941, 0, 0x03800000, 0}},            // 5 BSYNC B2
+            {{0x00017941, 0, 0x03800000, 0}},            // 6 BSYNC B1
+            {{0x00087802, 9, 0xf00, 0}},                 // 7 MOV R8 = 9
+            {{0x00007941, 0, 0x03800000, 0}},            // 8 BSYNC B0
+            Exit};                                       // 9 EXIT
+}
+} // namespace
+
+TEST_CASE("Native lowering refuses a bit the form's ISA row does not know, naming it", "[native-lowering]") {
+    const Form& form = Forms[GENERATE(Catch::Generators::range(size_t{0}, Forms.size()))];
+    INFO(form.name);
+    const auto control = LowerOne(form.word);
+    INFO("control error: " << control.error);
+    REQUIRE(control);
+    const auto flipped = LowerOne(Flip(form.word, form.bit));
+    REQUIRE_FALSE(flipped);
+    REQUIRE(flipped.error == BitReason(form.bit, form.row));
+    REQUIRE(flipped.error_offset == 0);
+}
+
+TEST_CASE("Native lowering refuses the never-set bits 96 to 104 of every form", "[native-lowering]") {
+    // S16.9 M5: no form decodes the bits between the operands and the scheduling word.
+    const Form& form = Forms[GENERATE(Catch::Generators::range(size_t{0}, Forms.size()))];
+    const u32 bit = GENERATE(96U, 100U, 104U);
+    INFO(form.name << " bit " << bit);
+    const auto flipped = LowerOne(Flip(form.word, bit));
+    REQUIRE_FALSE(flipped);
+    REQUIRE(flipped.error == BitReason(bit, form.row));
+}
+
+TEST_CASE("Native lowering applies the form check in the barrier NoOp mode too", "[native-lowering]") {
+    // S16.9 M6: the NoOp mode used to read only the token of BSSY, BSYNC and BREAK.
+    const auto input = FormDProgram();
+    const auto noop = Shader::Ampere::LowerToMaxwellPass(input, {}, false, false, 0, 216, BarrierMode::NoOp);
+    INFO("control error: " << noop.error);
+    REQUIRE(noop);
+    // index, bit: BSSY 64 (word 2 outside the second condition), BREAK 40, BSYNC 20 (beside the token).
+    const auto [index, bit, row] = GENERATE(std::tuple{size_t{1}, 64U, "BSSy"}, std::tuple{size_t{3}, 40U, "Break"},
+                                            std::tuple{size_t{5}, 20U, "BSync"});
+    auto changed = input;
+    changed[index] = Flip(changed[index], bit);
+    const auto refused = Shader::Ampere::LowerToMaxwellPass(changed, {}, false, false, 0, 216, BarrierMode::NoOp);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == BitReason(bit, row));
+    REQUIRE(refused.error_offset == index * sizeof(Instruction));
+    // Through the fallback: the token mode refuses the bit first, which is not one of the refusals that open NoOp.
+    const auto fallback = Shader::Ampere::LowerToMaxwell(changed, {}, false, false, 0, true);
+    REQUIRE_FALSE(fallback);
+    REQUIRE(fallback.error == BitReason(bit, row));
+}
+
+TEST_CASE("Native lowering takes the TLD4 half-result bit its ISA row does not know", "[native-lowering]") {
+    // 0xb63 bit 79 (Maxwell TLD4 .F16) is decoded by LowerTextureGather; dispatch.h declares it beside the entry.
+    // 114fdb8700 stage4 @4b0, with bit 79 set: the bit probe found the form lowers it as a half-result gather.
+    const Instruction gather{{0x06067b63, 0x30801c07, 0x001e0d0b, 0x000f4200}};
+    REQUIRE(LowerOne(gather));
+    const auto half = LowerOne(Flip(gather, 79));
+    INFO("error: " << half.error);
+    REQUIRE(half);
+    REQUIRE(half.instructions != LowerOne(gather).instructions);
+}
+
+TEST_CASE("Native lowering takes the DEPBAR and HFMA2 bits their ISA rows do not know", "[native-lowering]") {
+    // Forms of the Fire Emblem work (0b1ba0db) that no program of the zip has, declared beside their entries:
+    // DEPBAR.LE SB0, 0x0, {1,2,3} (the scoreboard list, 32-37) and HFMA2.RELU under !P0 (the predicate's negation, 90).
+    REQUIRE(LowerOne(Instruction{{0x0000791a, 0x800e, 0, 0}}));
+    const Instruction relu{{0x08047831, 0x3c003c00, 0x0400800b, 0}}; // R4 = max(R8 * 1.0 + 1.0, 0) unless P0
+    const auto lowered = LowerOne(relu);
+    INFO("error: " << lowered.error);
+    REQUIRE(lowered);
+}
+
+TEST_CASE("Native lowering refuses the IADD3 constant-buffer bits 92 to 95 its row does not know", "[native-lowering]") {
+    // 0xa10: bits 92-95 only chose the general path, which ignored them (S16.13, never set in the zip).
+    const Instruction add{{0x64207a10, 0x00c25400, 0x07ffe066, 0x010fc800}}; // 114faffe00 stage4 @39f0
+    REQUIRE(LowerOne(add));
+    const u32 bit = GENERATE(92U, 93U, 94U, 95U);
+    const auto refused = LowerOne(Flip(add, bit));
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == BitReason(bit, "IAdd3/IAdd3X"));
+}
+
+TEST_CASE("Native lowering checks the opcodes without an ISA row against their own masks", "[native-lowering]") {
+    // CSMTEST (Kirby Air Riders 11cc243400@100): bits 91-95 and 96-104 were never read by the form.
+    const Instruction csm_test{{0x0000780d, 0x80000000, 0x03f06000, 0}};
+    REQUIRE(LowerOne(csm_test));
+    for (const u32 bit : {91U, 95U, 97U}) {
+        const auto refused = LowerOne(Flip(csm_test, bit));
+        REQUIRE_FALSE(refused);
+        REQUIRE(refused.error == BitReason(bit, "CSMTEST (no ISA row)"));
+    }
+    // The geometry exit pair (Eglantine words): 0x957 now refuses what 0x357 always did.
+    const Instruction exit_finish{{0x03007957, 0, 0, 0}};
+    REQUIRE(LowerOne(exit_finish, true));
+    for (const u32 bit : {16U, 40U, 64U}) {
+        const auto refused = LowerOne(Flip(exit_finish, bit), true);
+        REQUIRE_FALSE(refused);
+        REQUIRE(refused.error == BitReason(bit, "geometry exit finish (no ISA row)"));
+    }
+}

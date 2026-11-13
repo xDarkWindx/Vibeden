@@ -228,11 +228,13 @@ inline constexpr std::array HalfHandlers{
     HandlerEntry{0x232, &LowerHalfMultiply},
     HandlerEntry{0x832, &LowerHalfMultiply},
     HandlerEntry{0xa32, &LowerHalfMultiply},
-    HandlerEntry{0x231, &LowerHalfFusedMultiplyAdd},
-    HandlerEntry{0x431, &LowerHalfFusedMultiplyAdd},
-    HandlerEntry{0x631, &LowerHalfFusedMultiplyAdd},
-    HandlerEntry{0x831, &LowerHalfFusedMultiplyAdd},
-    HandlerEntry{0xa31, &LowerHalfFusedMultiplyAdd},
+    // Bit 90 (the negation of the .RELU condition predicate, 87-90) is unknown to every HFma2 row; the form decodes the
+    // four bits as one predicate (since 0b1ba0db, the Fire Emblem work; the suite's conditional half ReLU case).
+    HandlerEntry{.opcode = 0x231, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0x431, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0x631, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0x831, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0xa31, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
     HandlerEntry{0x234, &LowerHalfSetPredicateRegister},
     HandlerEntry{0x434, &LowerHalfSetPredicateImmediate},
     HandlerEntry{0x233, &LowerHalfSet},

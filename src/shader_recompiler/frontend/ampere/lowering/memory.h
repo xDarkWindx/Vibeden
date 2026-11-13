@@ -399,7 +399,9 @@ inline constexpr std::array MemoryHandlers{
     HandlerEntry{0x983, &LowerLocalMemory},
     HandlerEntry{0xfae, &LowerGlobalToSharedCopy},
     HandlerEntry{0x9af, &LowerCopyCommit},
-    HandlerEntry{0x91a, &LowerScoreboardWait},
+    // Bits 32-37 (the list of further scoreboards, DEPBAR.LE SB0, 0x0, {1,2,3}) are unknown to the DEPBAR row; the
+    // form accepts the one word 0x800e there (since 0b1ba0db, the Fire Emblem work; the suite's multi-scoreboard case).
+    HandlerEntry{.opcode = 0x91a, .handler = &LowerScoreboardWait, .extra_known = {0, 0x0000003fU, 0, 0}},
     HandlerEntry{0x98e, &LowerGlobalReduction},
     HandlerEntry{0xf8c, &LowerSharedAtomicIncrement},
     HandlerEntry{0x38c, &LowerSharedAtomic},

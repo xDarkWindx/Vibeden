@@ -223,15 +223,28 @@ inline constexpr std::array AttributeHandlers{
     HandlerEntry{0x321, &LowerAttributeLoadStore},
     HandlerEntry{0x322, &LowerAttributeLoadStore},
     HandlerEntry{0x326, &LowerInterpolate},
-    HandlerEntry{0x526, &LowerInterpolateUniformOffset},
+    // No ISA row (S16.13). Rd and the uniform index (0-31), the base register field (32-39, which the form requires to be
+    // RZ) and the attribute, bit 78 and mode that LowerInterpolateUniformOffset copies or compares (64-71, 78, 81-83, 91).
+    HandlerEntry{.opcode = 0x526, .handler = &LowerInterpolateUniformOffset,
+                 .own = {{0xffffffffU, 0x000000ffU, 0x080e40ffU, 0xfffffe00U}, "IPA.UR (no ISA row)"}},
     HandlerEntry{0x324, &LowerGeometryOutput},
     HandlerEntry{0x924, &LowerGeometryOutput},
-    HandlerEntry{0x34e, &LowerLoadProgramCounter},
-    HandlerEntry{0x357, &LowerGeometryExitStubSet},
-    HandlerEntry{0x957, &LowerGeometryExitStubFinish},
+    // No ISA row (S16.13): LEPC writes Rd (16-23) and nothing else may be set, as LowerLoadProgramCounter requires.
+    HandlerEntry{.opcode = 0x34e, .handler = &LowerLoadProgramCounter,
+                 .own = {{0x00ffffffU, 0, 0, 0xfffffe00U}, "LEPC (no ISA row)"}},
+    // No ISA row (S16.13): the geometry exit stub pair. 0x357 names a register in 24-31 (the Eglantine words carry R3)
+    // and requires 16-23 and 32-95 clear; 0x957, which its form never checked (S16.9 M4), takes the same mask.
+    HandlerEntry{.opcode = 0x357, .handler = &LowerGeometryExitStubSet,
+                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit setup (no ISA row)"}},
+    HandlerEntry{.opcode = 0x957, .handler = &LowerGeometryExitStubFinish,
+                 .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit finish (no ISA row)"}},
     HandlerEntry{0x923, &LowerInternalStageBuffer},
     HandlerEntry{0x927, &LowerInternalStageBuffer},
-    HandlerEntry{0x80d, &LowerShadingModeTest},
+    // No ISA row (S16.13; the only one the zip holds, 4 instances in Kirby Air Riders): the operand word (32-63), which
+    // LowerShadingModeTest says does not matter, the two selector bits it accepts (77-78), the outputs (81-86) and the
+    // input predicate (87-90). Rd/Ra (16-31) and every other selector bit stay refused, by the form or by this mask.
+    HandlerEntry{.opcode = 0x80d, .handler = &LowerShadingModeTest,
+                 .own = {{0x0000ffffU, 0xffffffffU, 0x07fe6000U, 0xfffffe00U}, "CSMTEST (no ISA row)"}},
     HandlerEntry{0x919, &LowerSpecialRegister},
     HandlerEntry{0x9c3, &LowerSpecialRegister},
     HandlerEntry{0x805, &LowerSpecialRegisterPair},

@@ -12,8 +12,11 @@
 
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
@@ -339,11 +342,32 @@ struct Context {
 
 /// A form of the lowering: one function per form, in lowering/<family>.h, found through lowering/dispatch.h.
 using Handler = Outcome (*)(Context&);
+/// The bits of a native instruction an opcode without a row in ampere_isa_table.h explains, and the name its unknown-bit
+/// refusal uses (native-shader-gaps.md S16.12). The opcode, guard and scheduling bits (0-15, 105-127) must be in it.
+struct OwnKnownBits {
+    std::array<u32, 4> mask{};
+    const char* name = nullptr;
+};
+
 /// A family lists its forms as {opcode after the uniform remapping, function}; lowering/dispatch.h joins the lists.
+/// LowerToMaxwellPass refuses a native instruction with a bit set outside what its raw opcode explains: the ISA row of
+/// the opcode plus `extra_known` (bits a form decodes that the row does not know, each with its evidence at the
+/// entry), or `own` for an opcode without a row (never left empty: the table refuses to build).
 struct HandlerEntry {
     u32 opcode;
     Handler handler;
+    std::array<u32, 4> extra_known{};
+    OwnKnownBits own{};
 };
+
+/// A refusal text built at run time (it names a bit), kept for the life of the process so the string_view of
+/// LoweredProgram::error stays valid. Bounded: one text per distinct reason (bit and form).
+inline std::string_view InternRefusal(std::string text) {
+    static std::mutex mutex;
+    static std::set<std::string, std::less<>> texts;
+    std::scoped_lock lock{mutex};
+    return *texts.insert(std::move(text)).first;
+}
 
 } // namespace Lowering
 } // namespace Shader::Ampere

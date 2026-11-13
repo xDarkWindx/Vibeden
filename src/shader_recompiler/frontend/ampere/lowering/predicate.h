@@ -289,7 +289,9 @@ inline constexpr std::array PredicateHandlers{
     HandlerEntry{0x89c, &LowerUniformPredicateAnd},
     HandlerEntry{0x803, &LowerPredicatesToRegister},
     HandlerEntry{0x804, &LowerRegisterToPredicates},
-    HandlerEntry{0x883, &LowerUniformPredicateToRegister},
+    // No ISA row (S16.13): the fields LowerUniformPredicateToRegister compares (Rd, Ra = 63, 32-63 = 1, 64-95 = bit 91).
+    HandlerEntry{.opcode = 0x883, .handler = &LowerUniformPredicateToRegister,
+                 .own = {{0xffffffffU, 0x00000001U, 0x08000000U, 0xfffffe00U}, "UP2UR (no ISA row)"}},
 };
 
 } // namespace Shader::Ampere::Lowering

@@ -177,6 +177,14 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // Outcome is what the switch's break, return fail and return finish were. An opcode without one is refused.
         const Lowering::Handler handler = Lowering::Handlers[opcode];
         if (!handler) return fail(index, "unsupported native opcode");
+        // The form check (native-shader-gaps.md S16.12, S16.13): a bit of the native instruction as captured that its
+        // opcode does not explain is refused with its position, in both barrier modes, before the form reads anything.
+        // A form would otherwise lower an instruction it does not model as the one it does, without saying so.
+        const Lowering::Detail::KnownBits& known_bits = Lowering::KnownBitsOf(original_opcode);
+        if (!known_bits.name) return fail(index, "native opcode without known bits");
+        if (const int bit = Lowering::FirstUnexplainedBit(code[index]); bit >= 0)
+            return fail(index, Lowering::InternRefusal("native bit " + std::to_string(bit) + " not known for " +
+                                                       known_bits.name));
         const Lowering::Outcome outcome = handler(ctx);
         if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
         if (outcome == Lowering::Outcome::Finished) return finish(index);
