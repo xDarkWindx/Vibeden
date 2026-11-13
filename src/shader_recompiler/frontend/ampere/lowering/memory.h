@@ -384,6 +384,15 @@ inline Outcome LowerErrorBarrier(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13). DEPBAR's count (38-43, "wait until at most N are pending"):
+// LowerScoreboardWait drops the wait, or makes it a full MEMBAR for the async-copy scoreboard, whatever the count, so
+// the count cannot change the result; set in every DEPBAR of the zip, a don't-care field. LDL's 84-86, the cache
+// eviction priority, is a hint (the zip sets 84 and 85); the form still accepts only its two exact word-2 values.
+inline constexpr std::array ScoreboardWaitForms{
+    FormBits{"DEPBAR", {}, {}, With(RowBitsWithout(0x91a, {{38, 6}}), BitMask({{32, 6}})), BitMask({{38, 6}})}};
+inline constexpr std::array LocalLoadForms{
+    FormBits{"LDL", {}, {}, RowBitsWithout(0x983, {{84, 3}}), BitMask({{84, 3}})}};
+
 inline constexpr std::array MemoryHandlers{
     HandlerEntry{0xb82, &LowerLoadConstantIndexed},
     HandlerEntry{0xab9, &LowerUniformLoadConstant},
@@ -396,12 +405,13 @@ inline constexpr std::array MemoryHandlers{
     HandlerEntry{0x386, &LowerGlobalStore},
     HandlerEntry{0x986, &LowerGlobalStore},
     HandlerEntry{0x387, &LowerLocalMemory},
-    HandlerEntry{0x983, &LowerLocalMemory},
+    HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms},
     HandlerEntry{0xfae, &LowerGlobalToSharedCopy},
     HandlerEntry{0x9af, &LowerCopyCommit},
     // Bits 32-37 (the list of further scoreboards, DEPBAR.LE SB0, 0x0, {1,2,3}) are unknown to the DEPBAR row; the
     // form accepts the one word 0x800e there (since 0b1ba0db, the Fire Emblem work; the suite's multi-scoreboard case).
-    HandlerEntry{.opcode = 0x91a, .handler = &LowerScoreboardWait, .extra_known = {0, 0x0000003fU, 0, 0}},
+    HandlerEntry{.opcode = 0x91a, .handler = &LowerScoreboardWait, .extra_known = {0, 0x0000003fU, 0, 0},
+                 .forms = ScoreboardWaitForms},
     HandlerEntry{0x98e, &LowerGlobalReduction},
     HandlerEntry{0xf8c, &LowerSharedAtomicIncrement},
     HandlerEntry{0x38c, &LowerSharedAtomic},

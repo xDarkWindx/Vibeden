@@ -289,3 +289,19 @@ TEST_CASE("Native lowering ignores the texture cache eviction priority by declar
         }
     }
 }
+
+TEST_CASE("Native lowering ignores the DEPBAR count and the LDL eviction priority by declaration", "[native-lowering]") {
+    // lowering/memory.h. Real words: DEPBAR 1154c9a000 stage4 @c50 (count 18), LDL 115ac49100 stage4 @4840 (84, 85 set).
+    const Instruction wait{{0x0000791a, 0x0000d480, 0x00000000, 0x000fc800}};
+    const Instruction local_load{{0xff007983, 0x00000400, 0x00300800, 0x000f2200}};
+    const auto waited = LowerOne(wait);
+    REQUIRE(waited);
+    for (const u32 bit : {38U, 40U, 43U}) REQUIRE(LowerOne(Flip(wait, bit)).instructions == waited.instructions);
+    const auto loaded = LowerOne(local_load);
+    REQUIRE(loaded);
+    const auto other_priority = LowerOne(Flip(local_load, 85));
+    REQUIRE(other_priority);
+    REQUIRE(other_priority.instructions == loaded.instructions);
+    // The form still accepts only its two word-2 values: the don't-care field does not widen it.
+    REQUIRE(LowerOne(Flip(local_load, 86)).error == "native local scalar spill mode");
+}
