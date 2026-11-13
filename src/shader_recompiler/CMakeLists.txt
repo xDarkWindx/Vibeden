@@ -78,6 +78,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/lowering/flow.h
     frontend/ampere/lowering/half.h
     frontend/ampere/lowering/integer.h
+    frontend/ampere/lowering/matrix.h
     frontend/ampere/lowering/memory.h
     frontend/ampere/lowering/multiply.h
     frontend/ampere/lowering/predicate.h

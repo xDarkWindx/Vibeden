@@ -36,7 +36,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                                          u32 uniform_floor, BarrierMode barrier_mode = BarrierMode::Tokens) {
     // The pass state lives in Lowering::Program (lowering/context.h); the names below refer to its members.
     using Lowering::Relocation;
-    using Lowering::HalfSource;
     Lowering::Program program{code, verified_traps, allow_register_spills, geometry, native_code_address, uniform_floor,
                               barrier_mode};
     LoweredProgram& result = program.result;
@@ -184,9 +183,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::ShlImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{6} << 20));
             emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{0x40} << 20));
         }
-        const auto mov_imm = [&](u32 reg, u32 value) { ctx.MovImm(reg, value); };
-        const auto transpose_matrix = [&](u32 target, u32 source) { ctx.TransposeMatrix(target, source); };
-        const auto extract_half = [&](HalfSource source, u32 lane, u32 target) { ctx.ExtractHalf(source, lane, target); };
         // The families moved out of the switch (lowering/dispatch.h) come first; their Outcome is the switch's break,
         // return fail or return finish.
         if (const Lowering::Handler handler = Lowering::Handlers[opcode]) {
@@ -194,124 +190,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
             if (outcome == Lowering::Outcome::Finished) return finish(index);
         } else switch (opcode) {
-        case 0x23a: { // MOVM.16.MT88: transpose an 8x8 b16 register matrix across the warp.
-            const u32 source = insn.Bits(24, 8);
-            if (native_predicate != 7 || insn.words[1] || insn.words[2] ||
-                dest >= reserved_register || source >= reserved_register)
-                return fail(index, "native register matrix transpose mode");
-            transpose_matrix(static_cast<u32>(dest), source);
-            break;
-        }
-        case 0x83b: { // LDSM.16.M88.2/.4: distribute 8x8 matrices across the warp.
-            u32 address = insn.Bits(24, 8);
-            const bool transpose = insn.Bits(78, 1);
-            const u32 mode = insn.words[2] & ~0x08004000U;
-            const u32 matrices = mode == 0x100 ? 2U : 4U;
-            const bool uniform_offset = insn.Bits(91, 1);
-            if (native_predicate != 7 || (mode != 0x100 && mode != 0x200) ||
-                (!uniform_offset && insn.Bits(32, 8)) ||
-                (dest & (matrices - 1)) || dest + matrices > reserved_register)
-                return fail(index, "native shared matrix load mode");
-            if (uniform_offset) {
-                const u32 offset = uniform_register(insn.Bits(32, 8));
-                if (offset == ~0U) return fail(index, "native shared matrix uniform offset");
-                emit(MaxwellOp::IAddRegister | predicate | ScratchD | (u64{address} << 8) | (u64{offset} << 20));
-                address = ScratchD;
-            }
-            emit(MaxwellOp::S2R | predicate | ExtendedScratch4);
-            emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch4} << 8) | (u64{2} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch6} << 8) | (u64{2} << 20));
-            for (u32 matrix = 0; matrix < matrices; ++matrix) {
-                mov_imm(ScratchE, matrix * 8);
-                emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch7 | (u64{ExtendedScratch5} << 8) | (u64{ScratchE} << 20));
-                emit(MaxwellOp::Shfl | predicate | ExtendedScratch8 | (u64{address} << 8) |
-                     (u64{ExtendedScratch7} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
-                emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch8 | (u64{ExtendedScratch8} << 8) | (u64{ExtendedScratch6} << 20));
-                emit(MaxwellOp::Lds | predicate | (ExtendedScratch0 + matrix) | (u64{ExtendedScratch8} << 8) |
-                     (u64{insn.Bits(40, 24)} << 20) | (u64{4} << 48));
-            }
-            if (transpose)
-                for (u32 matrix = 0; matrix < matrices; ++matrix)
-                    transpose_matrix(ExtendedScratch0 + matrix, ExtendedScratch0 + matrix);
-            for (u32 matrix = 0; matrix < matrices; ++matrix)
-                emit(MaxwellOp::MovRegister | predicate | (dest + matrix) |
-                     (u64{ExtendedScratch0 + matrix} << 20) | (u64{15} << 39));
-            break;
-        }
-        case 0x23c: { // HMMA.1688/.16816.F16, rounding after each eight-product step.
-            const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8), c = insn.Bits(64, 8);
-            const u32 mode = insn.words[2] & ~0xffU;
-            const u32 depth = mode == 0 ? 8U : 16U;
-            const u32 a_count = depth / 4, b_count = depth / 8;
-            if ((mode != 0 && mode != 0x800) || (insn.words[1] & ~0xffU) ||
-                (dest & 1) || dest + 2 > reserved_register || (a & (a_count - 1)) || a + a_count > reserved_register ||
-                (b & (b_count - 1)) || b + b_count > reserved_register || (c != 255 && ((c & 1) || c + 2 > reserved_register)))
-                return fail(index, "native half matrix multiply mode");
-            if (native_predicate == 7) {
-                // Adapted from Eglantine 78743f3: internal pseudo-op, not a Maxwell ISA instruction. One shared
-                // software loop per program avoids expanding every HMMA into hundreds of instructions. A guarded
-                // HMMA retains the inline path: the shared shuffle function requires converged participating lanes.
-                emit(MaxwellOp::TensorMulAdd | predicate | dest | (u64{a} << 8) | (u64{b} << 20) |
-                     (u64{c} << 39) | (u64{1} << 48) | (u64{depth == 8} << 49));
-                break;
-            }
-            const auto add = [&](u32 target, u32 lhs, u32 rhs) {
-                emit(MaxwellOp::IAddRegister | predicate | target | (u64{lhs} << 8) | (u64{rhs} << 20));
-            };
-            const auto shuffle = [&](u32 target, u32 source, u32 lane) {
-                emit(MaxwellOp::Shfl | predicate | target | (u64{source} << 8) |
-                     (u64{lane} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
-            };
-            const auto round_half = [&](u32 reg) {
-                emit(MaxwellOp::F2FRegister | predicate | reg | (u64{1} << 8) |
-                     (u64{2} << 10) | (u64{reg} << 20));
-            };
-            const auto fma = [&](u32 target, u32 lhs, u32 rhs) {
-                emit(MaxwellOp::FFmaRegister | predicate | target | (u64{lhs} << 8) |
-                     (u64{rhs} << 20) | (u64{target} << 39));
-            };
-            for (u32 row = 0; row < 2; ++row) {
-                for (u32 col = 0; col < 2; ++col) {
-                    extract_half({c == 255 ? 255 : c + row, 0, false, false}, col, ExtendedScratch0 + row * 2 + col);
-                }
-            }
-            emit(MaxwellOp::S2R | predicate | ScratchA);
-            emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{ScratchA} << 8) | (u64{0x1c} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | ScratchC | (u64{ScratchA} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{3} << 20));
-            for (u32 pair = 0; pair < depth / 2; ++pair) {
-                mov_imm(ScratchD, pair & 3);
-                add(ScratchE, ScratchC, ScratchD);
-                add(ScratchD, ScratchB, ScratchD);
-                shuffle(ExtendedScratch4, a + (pair >= 4 ? 2 : 0), ScratchD);
-                shuffle(ExtendedScratch5, a + (pair >= 4 ? 3 : 1), ScratchD);
-                shuffle(ExtendedScratch6, b + pair / 4, ScratchE);
-                mov_imm(ScratchD, 4);
-                add(ScratchE, ScratchE, ScratchD);
-                shuffle(ExtendedScratch7, b + pair / 4, ScratchE);
-                for (u32 half = 0; half < 2; ++half) {
-                    extract_half({ExtendedScratch6, 0, false, false}, half, ScratchD);
-                    extract_half({ExtendedScratch7, 0, false, false}, half, ScratchE);
-                    for (u32 row = 0; row < 2; ++row) {
-                        extract_half({ExtendedScratch4 + row, 0, false, false}, half, ScratchA);
-                        fma(ExtendedScratch0 + row * 2, ScratchA, ScratchD);
-                        fma(ExtendedScratch1 + row * 2, ScratchA, ScratchE);
-                    }
-                }
-                if ((pair & 3) == 3) {
-                    for (u32 reg = ExtendedScratch0; reg < ExtendedScratch4; ++reg) {
-                        round_half(reg);
-                        if (pair + 1 < depth / 2) extract_half({reg, 2, false, false}, 0, reg);
-                    }
-                }
-            }
-            for (u32 row = 0; row < 2; ++row) {
-                emit(MaxwellOp::IScaddRegister | predicate | (dest + row) |
-                     (u64{ExtendedScratch1 + row * 2} << 8) | (u64{ExtendedScratch0 + row * 2} << 20) | (u64{16} << 39));
-            }
-            break;
-        }
         case 0xb6c: { // TXD, 2D and array-2D explicit gradients.
             const u32 binding = insn.Bits(54, 5), offset = insn.Bits(40, 14);
             const u32 coordinates = insn.Bits(24, 8), derivatives = insn.Bits(32, 8);
