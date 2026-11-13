@@ -4,6 +4,12 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). Mudou de `handoff-plan
 de rotina, Rot-D4), sem mudar o texto. A linha do `history/validation-log.md` de cada rodada diz o que ela validou, e o
 item sai daqui no mesmo commit. O roteiro da próxima rodada é a primeira linha da tabela que diz "a próxima".
 
+**"Cache de shaders fora do lugar", na prática:** antes da partida, renomeie (não apague) a pasta do jogo em
+`E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID do jogo em minúsculas>\`; o Ocarina é `0400486024dec000`
+(`vk_pipeline_cache.cpp`, `vulkan.bin` dentro dela). Com a pasta no lugar, o emulador carrega os pipelines prontos e não
+traduz de novo: código novo de tradução não age nesses programas e o dump não sai. A primeira partida sem ela compila
+tudo e fica mais lenta; para voltar, desfaça o nome.
+
 Um build do `dev`. Lugar único das pendências de Windows; a linha do `validation-log.md` de cada rodada diz o que ela validou e o
 item sai daqui no mesmo commit.
 
