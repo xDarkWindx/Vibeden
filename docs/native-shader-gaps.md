@@ -8471,3 +8471,112 @@ um STG ou AST de 4 componentes a partir de R198 com a reserva em R200) não disp
 própria de alguns casos pega isso (`data + count > reserved_register` no STS/LDS); em outras, não conferi. Cabe no verificador
 de vazamento de S16.20.2 (2). A linha M15 do quadro de S16.9 continua `aberto` (não é minha para mudar); o estado de entrega é
 este relato.
+
+### S16.22 Relato: passada de paridade de sombra contra a referência (M15, M18) (codador; 2026-11-13; `8a335a5d` e o commit deste relato)
+
+```text
+Item: S16.20.2, guarda 3 (passada de paridade de sombra), sobre M15 e M18. Commits: `8a335a5d` (ferramenta) e o deste relato. Relato: `native-shader-gaps.md` S16.22.
+Harnesses: nenhum (ferramenta de investigação, não harness). Passada sobre os 1.420 nativos do zip extraído, nos dois modos de barreira, na ponta (`a073016b`, lowering igual ao de `0332423`) e em `29cdf14f`; controle negativo em `29cdf14f`: 175 instruções `ISBEWR` em 10 programas no balde (a); na ponta, 0. `drv.cpp` e `hash.cpp` passam a ler pelo `corpus.h`: saída idêntica byte a byte antes e depois (drv nas duas árvores, com e sem `LOWERING_DIFF_ALL`; hash com `-DBARRIER_NOOP_FALLBACK`).
+Mutações: nenhuma (sem teste novo ou mudado); a sensibilidade da ferramenta é o controle em `29cdf14f` e 10 programas sintéticos (abaixo).
+msvc-check: não rodou: nada sob `src/` mudou.
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: nada (ferramenta).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (nenhum código do emulador).
+Lacunas locais decididas: leitor comum `corpus.h`; fronteira da reserva por sonda com o `LowerToMaxwellPass` real; tabela da referência lida chamando o `PrepareRegisterPressure` dela; regra de campos do laço da referência extraída do fonte (detalhes abaixo).
+Parei por: fim da entrega.
+```
+
+**O que a ferramenta faz.** `tools/native-lowering-diff/shadow_parity.sh <dump> <src da referência> [<árvore>]` compila duas unidades e
+roda o binário sobre a pasta extraída, com `barrier_noop_fallback` ligado (o modo do emulador, `s1g0b1`) e desligado (`s1g0b0`); spills
+ligados, sem geometria, sem armadilhas verificadas, endereço de código 0 (os três como o `drv.cpp`). Para cada programa e cada
+instrução nativa:
+- **o nosso comportamento, observado no resultado real** (`shadow_parity.cpp`): aceito ou recusado (deslocamento e motivo); **sombreado**
+  quando a faixa de saída da instrução (`source_instruction_offsets`) começa com a palavra de prefixo do `PrepareRegisterPressure`
+  (`NativeRegisterCopy` para o banco 2; nenhum outro produtor; conferido: 0 palavras dessas fora do início de uma faixa); **a fronteira
+  da reserva**, que o resultado não expõe: o programa é baixado de novo pelo `LowerToMaxwellPass` real, com o piso uniforme final e o
+  modo de barreira da primeira passada (o mesmo laço de `LowerToMaxwell`; conferido: a última passada sai igual ao resultado em todos os
+  programas), atrás de uma instrução de sonda (opcode `0xfff`, sem caso em lista nenhuma) cujos bits 16-23 nomeiam Rk; o passe a recusa
+  em 0 com "native register shadowing mode" se Rk está na reserva e com "unsupported native opcode" se não; busca binária em k. Sonda
+  que responde outra coisa é contada (0 nas duas árvores). Nada do código do emulador mudou para isso;
+- **o oráculo**, a tabela da referência (`fritchii-v5.8.4`, `4f5c531`): `pressure_probe.h` lê qualquer `PrepareRegisterPressure`
+  chamando-o (campo 16, 24, 32 ou 64 com R200 e os outros em RZ: declarado se for reescrito; extensão = o menor c com o campo em R200-c
+  ainda aceito, porque as duas implementações recusam o operando que começa abaixo da fronteira e entra nela); a regra de campos do laço
+  `requires_shadow` dela (bits 16, 24 e 64 sempre; 32 nas formas de registrador e na lista dela; nada no `0x81c`) é extraída do fonte
+  por `shadow_parity.py extract`, que falha se não achar o laço ou a lista. Lista lida: `0xb60 0xb66 0xb6c 0xf6c 0x986 0x987 0xf66 0x988
+  0x927 0x9a8 0x98e 0x59f`. Operando do oráculo = declarado na tabela dela e olhado pelo laço dela, com **a nossa** fronteira;
+- **baldes:** (a) aceito, sem sombra, operando do oráculo começando na reserva; (a2) sombreado, mas um operando do oráculo na reserva
+  falta na **nossa** tabela (deduzido da nossa tabela, não observado); (b-ref) e (b-ours) aceito, sem sombra, operando que começa abaixo
+  da fronteira e entra nela, pelas extensões da referência e, separadamente, pelas nossas onde a nossa tabela tem o opcode; (c) recusado
+  aqui com operandos na reserva que a tabela da referência sombrearia (todos declarados, nenhum cruzando); (d) aceito, nenhuma das duas
+  tabelas tem caso, e um campo candidato tem valor na reserva; (e) sombreado aqui e não lá (`e-none`: nenhum campo que o laço dela olha
+  está na reserva; `e-refuse`: a tabela dela recusaria); mais `shadowed`, a lista do que sombreamos, como contexto.
+
+**Procurado e reaproveitado:** `drv.cpp` (o mesmo `LowerToMaxwell` com os mesmos argumentos), `hash.cpp`, `run.sh` e `modes.sh` da mesma
+pasta (o build `-DEGLANTINE` com o `src` da referência no caminho de inclusão, aqui numa unidade separada) e o laço de piso uniforme de
+`LowerToMaxwell`. O leitor da pasta, que `drv.cpp` e `hash.cpp` repetiam, virou `corpus.h` (`ForEachNativeProgram`) e é usado pelos três;
+nenhum leitor paralelo.
+
+**Resultado na ponta (medido, uma passada por modo; 1.420 programas, todos aceitos com o fallback ligado, 1.368 sem ele; as 52 recusas
+sem o fallback são as do modelo de tokens, os mesmos 52 que vão ao modo NoOp; fronteiras observadas: R220 em 1.351 programas, R200 em 38,
+R184 em 16, R248 em 15; 6.952 instruções sombreadas em 18 programas nos dois modos):**
+
+| Balde | `s1g0b1` (emulador) | `s1g0b0` | Em `29cdf14f` (`s1g0b1` e `s1g0b0`) |
+| --- | --- | --- | --- |
+| (a) vazamento | **0** | **0** | **`0x927` (ISBEWR): 175 instruções, 10 programas**, campo 32 (ex.: `0400486024dec000_native_115bceaf00_rejected_at_4e70.bin` @`4f40` R229, `…115bcf8100_rejected_at_4e70.bin` @`4f40` R229) |
+| (a2) sombreado sem o operando na nossa tabela | 0 | 0 | 0 |
+| (b-ref) cruzamento, extensões da referência | 0 | 0 | 0 |
+| (b-ours) cruzamento, nossas extensões | 0 | 0 | 0 |
+| (c) recusado aqui, sombreado lá | 0 | 0 | 0 |
+| (d) desconhecido às duas tabelas, valor na reserva | 7.772 instruções em 1.377 programas, só no campo 32 (tabela abaixo) | 6.784 em 1.326 | iguais à ponta |
+| (e) sombreado aqui, não lá | 0 | 0 | 0 |
+| `shadowed` (contexto) | 6.952 em 18 programas | 6.952 em 18 | 6.777 em 18 (os 175 `ISBEWR` a menos) |
+
+Os 10 programas do controle são exatamente os de S16.20 e S16.21 (`115bceaf00_…_4e70`, `115bcf8100_…_4e70`, `115bd7da00_…_5680`,
+`115be92400_…_5680`, `115beeaf00_…_4e70`, `115bef8100_…_4e70`, `115bf7da00_…_5680`, `115c092400_…_5680`, `115c4f8100_…_2b0`,
+`115c692400_…_250`), e os 175 são os stores que o porte passou a sombrear (na ponta, `0x927` aparece em `shadowed` com 175 instruções
+nesses 10 programas). Para TXD, ATOMG, RED e STS a expectativa de zero se confirma na ponta; em `29cdf14f` eles também não vazam no zip
+(S16.20 já dizia que os registradores desses opcodes no zip não caem na reserva).
+
+**Balde (d) na ponta, `s1g0b1`, por opcode** (instruções / programas; dois exemplos): `0x947` 5.039 / 1.311 (`…1147ada600_rejected_at_420.bin`
+@`940` valor 240; `…11482d9200_rejected_at_3c0.bin` @`b90` 224); `0x945` 1.937 / 1.018 (`…114992d600_brx_stage0.bin` @`1660` 240;
+`…114992d600_rejected_at_ab0.bin` @`1660` 240); `0x949` 259 / 231 (`…114997d000_brx_stage0.bin` @`2310` 224); `0x811` 229 / 37
+(`…114992d600_brx_stage0.bin` @`6520` 224); `0x890` 148 / 34 (`…11482d9200_rejected_at_3c0.bin` @`470` 253; `…115ba4c600_rejected_at_410.bin`
+@`14f0` 192); `0x822` 118 / 59 (`…1151502400_brx_stage4.bin` @`1af0` 235); `0x88c` 21 / 19 (`…115ba4c600_rejected_at_410.bin` @`8a0` 240;
+`…115ba71200_rejected_at_410.bin` @`820` 240); `0x892` 21 / 19 (`…115ba4c600_rejected_at_410.bin` @`6b0` 240). Soma: 7.772. Os outros
+opcodes de forma imediata (`0x820`, `0x823`, `0x423`, `0x80b`, `0x80c`, `0x809`) não entram porque a tabela da referência tem caso para
+eles (sem o campo 32). Todos os nomes de arquivo
+começam com `0400486024dec000_native_`. **Este balde não distingue registrador de imediato.** Como o nosso laço olha os bits 16, 24 e 64
+de toda instrução e recusaria sem caso na pressão, uma instrução aceita só cai aqui pelo campo 32, e todos os opcodes acima têm forma não
+registrador nos bits 9-11: `0x8xx` (forma com imediato de 32 bits nos bits 32-63) e `0x94x` (desvios, deslocamento nos bits 32-63).
+Leitura (hipótese, não conferida opcode por opcode no decodificador): são imediatos e deslocamentos, não registradores.
+
+**Sensibilidade dos baldes (b), sintética (sessão, não commitada).** Dez programas de fronteira R220 copiados com um operando de vários
+registradores movido para R219: o TXD (`0xb6c`, gradientes R219..R222, `…115d026000_brx_stage4.bin` @`1320`) é **aceito sem sombra nem
+recusa** e cai em (b-ref) e (b-ours), o que confirma M18 para o TXD como mecanismo (o zip não tem a forma); `0x381`, `0x825` (campos 16 e
+64), `0x981`, `0x984`, `0x98e` (campo 24), `0x321` e o AST (`0x322`, num teste anterior) são **recusados** pelas guardas próprias de cada
+caso; `0x986` e `0x388` foram aceitos sem evento porque a instrução escolhida tinha um componente só (nenhum cruzamento). Não há programa
+do zip em que (b) ocorra.
+
+**Limites (ditos também no cabeçalho da ferramenta):** o oráculo é a tabela escrita à mão da referência, que pode estar errada ou
+incompleta também; as fronteiras de reserva dos dois lowerings diferem (a da referência é 246 ou a base do banco uniforme alto, e a
+pressão dela recusa fronteira acima de 246), por isso a nossa é usada dos dois lados e a tabela dela é lida com uma fronteira de sonda
+(R200), independente do valor; o zip não tem programa nativo do Fire Emblem nem do Pokopia (M11): 1.385 do Ocarina, 33 do Bananza e 2 de
+`040077201be50000`; das instruções de um programa recusado só a recusada é observável (o resultado é limpo); as armadilhas verificadas e o
+endereço de código do emulador não entram (como no `drv.cpp`); a extensão lida pela sonda supõe que a contagem de cada caso dependa só dos
+bits que não são campo de registrador (vale para as duas tabelas lidas: bits 61, 72-75 e 90).
+
+**Decisões locais.** (1) A unidade da referência é compilada com `-DAmpere=AmpereRef`: os dois `register_pressure.h` definem o mesmo
+`Shader::Ampere::PrepareRegisterPressure` inline e o ligador manteve um só para os dois chamadores na primeira passada (a primeira saída
+leu a nossa tabela dos dois lados, e o controle em `29cdf14f` deu zero; foi assim que o defeito apareceu). (2) A sonda da fronteira usa o
+`LowerToMaxwellPass` público em vez de reproduzir o cálculo de `register_limit`. (3) A regra de campos do laço da referência é extraída do
+fonte, não copiada: muda junto se a referência mudar, e a extração falha alto se o texto mudar de forma.
+
+**Como rodar:** `python3 -I tools/dumps/shader_zip.py extract <pasta>` e depois
+`sh tools/native-lowering-diff/shadow_parity.sh <pasta> <checkout da fritchii-v5.8.4>/src` (13 s aqui); para o controle,
+`git worktree add <wt> 29cdf14f` e o mesmo comando com `<wt>` no terceiro argumento. Listas por instrução em
+`$SHADOW_PARITY_OUT/events_b1.txt` e `events_b0.txt` (padrão `/tmp/native-shadow-parity`).
+
+**Fora do escopo, observado:** nada novo além do que a tabela traz. O balde (d) é grande e quase todo de imediatos; se o planejador quiser
+transformá-lo em lista útil, o próximo passo é a guarda 2 de S16.20.2 (o verificador que troca o campo e decodifica a saída), que separa
+registrador de imediato sem depender de tabela. A linha M18 de S16.9 não foi mexida (não é minha); a medida pedida lá é esta: zero
+ocorrências no zip, mecanismo confirmado por um caso sintético de TXD.

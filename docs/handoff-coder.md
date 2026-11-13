@@ -1,10 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `0332423`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `0332423`; última ferramenta: `8a335a5d`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: nenhum. M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
+- Em curso: nenhum. Passada de paridade de sombra entregue (S16.22: `8a335a5d`; zero vazamentos na ponta, controle em `29cdf14f` acusa os 175 `ISBEWR`). M15 entregue (S16.21: `0332423`, `4393817`), espera revisão e a porta no Windows. Cunhas do mesh resolvidas (S15.74: task e mesh sem subgrupo no perfil, lane 0; `3782668`; sem cunhas em `2fd0127`, S15.73); `5428491` (teste e recusas) espera revisão e Windows. Porta, heras e sombra: sem notícia depois da correção.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.
@@ -23,6 +23,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 - Para o revisor: `c0562ae`, `e9c69cb`, `8630bc2` (S16.16 H2a, H3, M-2; relato `native-shader-gaps.md` S16.17) · espera: revisão do diff.
 - Para o revisor e o planejador: `4ec72ae` (caso oculto cobre fragmento, vértice e geometria) e a medida da parte B (relato `native-shader-gaps.md` S16.19; o host dos laços de compute, task e mesh não é o da NVIDIA, decisão pedida lá) · espera: revisão do diff e decisão.
 - Para o planejador: os cinco programas que ainda param em `0x292`, `0x202` e `0x887` (S15.65) · espera: decisão.
+- Para o revisor e o planejador: `8a335a5d` (ferramenta `shadow_parity.sh`, guarda 3 de S16.20.2; relato `native-shader-gaps.md` S16.22) · espera: revisão do diff e decisão sobre o balde (d) e a guarda 2.
 - Para o revisor e o planejador: `0332423` e `4393817` (M15, sombra do dado do `ISBEWR` e dos outros operandos de dado; host da NVIDIA no caso oculto; relato `native-shader-gaps.md` S16.21) · espera: revisão do diff, linha M15 de S16.9 e partida do Ocarina na porta da cabana.
 
 ## 5. Decisões vigentes
