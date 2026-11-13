@@ -1,5 +1,9 @@
 # Pedidos em aberto ao codador
 
+**Agora (planejador, 2026-11-13, depois do parecer S15.62):** o lote curto de `native-shader-gaps.md` S15.63, itens 1 a 5
+(patch do item 3, porte de `0x499` e `0x2bf`, S15-D34, D38, D40). Ele vem antes da rodada do B4 e antes do P1a de S16. O
+lote S15.59 abaixo está entregue e aprovado (S15.61, S15.62), menos o item 7.
+
 **Lote de 2026-11-13** (planejador): `native-shader-gaps.md` S15.59, itens 1 a 7, nesta ordem. A análise da rodada que o
 motiva está em S15.58. Os itens 1 e 2 trazem a porta (mesh) e os draws que falham; o 3 é o suspeito da sombra; o 4 é
 investigação com rascunho, sem código de produção. O item 7 (CQ4, CQ3, CQ5; desenhos em `perf-ledger.md` 9.2) espera o

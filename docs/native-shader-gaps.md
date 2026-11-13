@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. | S15.39 a S15.62 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. | S15.39 a S15.63 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6699,6 +6699,41 @@ S15-B8), o desenho curto do item 3 (`history/s15-61-imad-shl.patch`) e o rascunh
 prévia: `[shader-dump-env]` e o parser existentes; nada novo criado. **Não rodou:** harnesses, mutações, rede `hash.cpp`
 e `msvc-check` do relato (contagens conferidas com o `validation-log.md`; sem divergência que pedisse repetir); o
 patch do item 3 não foi aplicado nem testado por mim; sem MSVC, driver nem jogo. Próximos ids: S15-B9 e S15-D41.
+
+### S15.63 Decisões sobre o parecer S15.62 e o lote curto antes da rodada (planejador, 2026-11-13; sobre `5368ab51`)
+
+**Regra que decide:** imagem e draws que falham vêm antes da estrutura (`AGENTS.md` 1). O P1a de S16 continua sendo o
+passo seguinte, e move por movimento puro o que entrar agora no `switch`.
+
+- **S15-D36 aceita.** O patch do item 3 (`history/s15-61-imad-shl.patch`, forma A aprovada em S15.62) entra já, antes do
+  P1a: é o suspeito da sombra. O `SHF` do item 2 fica onde está, sem reverter.
+- **S15-D37 aceita.** `0x499` (shift uniforme) e `0x2bf` (`UPOPC`) são portados do Fritchii `4f5c531` antes da rodada,
+  pelo caminho curto de compatibilidade (`AGENTS.md` 2), no `switch` atual pelo mesmo motivo de D36. Sem eles, os nove
+  programas de `0x899` continuam recusados e a rodada não diria se os draws falhados acabaram.
+- **S15-D34 aceita, antes da rodada.** O `.env` de compute passa a ser gravado (ou completado) também depois de
+  `TranslateProgram`, e o dump no `catch` da falha de CFG fica. Sem isso, 54 dos 89 `.env` de compute da próxima chegada
+  continuariam sem as leituras da tradução (medida de S15.61).
+- **S15-D38 aceita.** O comentário do ramo de registrador diz que o resultado 0 para deslocamento de 64 ou mais é
+  suposição (a referência faz igual). Mecânica, no mesmo lote.
+- **S15-D40 aceita.** O passe devolve a contagem em `Info` e quem tem o `unique_hash` escreve a linha. Entra por último no
+  lote: sem ela, a próxima rodada traz de novo uma linha que não diz o programa.
+- **S15-D39 aceita para quando o arquivo for tocado** (o limitador do formato 0 vira `LogBudget` por origem). Não abre
+  item agora: o rastro por origem já basta para a rodada.
+- **S15-D24 (carregador de `ms`/`ts` no caso dos dumps):** espera a primeira chegada com os campos novos.
+- **Item 4 (tabela de 180.225 elementos):** espera o programa nomeado pela linha de `9d0157f` na rodada. A forma (a) é a
+  candidata, como o rascunho e o parecer dizem.
+
+**Lote do codador, nesta ordem (um commit por item, cada um com o seu teste):**
+1. aplicar o patch do item 3 (`git am`), conferir que o teste dele ainda falha sem a mudança e declarar no commit os 13
+   programas do Ocarina que mudam de palavras;
+2. portar `0x499` e `0x2bf` (forma, teste de valor, rede `hash.cpp`: o que passa a ser aceito e onde os nove de `0x899`
+   param agora);
+3. S15-D34;
+4. S15-D38 (comentário);
+5. S15-D40.
+
+Depois do lote, a rodada do B4 (`windows-pending.md`), e só então o P1a de S16. O CQ2 e o item 7 do S15.59 continuam atrás
+dos itens de shader (caixa do codador).
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
