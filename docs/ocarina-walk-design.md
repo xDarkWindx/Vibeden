@@ -1900,3 +1900,32 @@ que sair deles entra no `dev` marcado assim.
 
 **Desenho fechado de P-2a:** seção 39 com 41.2 no lugar dos passos 1 e 3.
 
+## 42. Relato: C-2 implementado (subagente codador, conferido pelo planejador; 2026-11-13; `76302258`, `84c9e69c`)
+
+**Sem revisão do revisor: pendente antes do `main`.** Desenho: 38 com 41.1.
+
+- **`76302258`:** `engines/front_instance_loop.h` (`FrontInstanceLoop::Tracker`, puro), o teste e o `cq-harness`. Sem
+  efeito no emulador.
+- **`84c9e69c` (código do emulador):** `FrontWrite` deixa de mandar `draw.end` dentro do laço e `vertex_buffer.first/count`
+  repetidos; contador `draw_end_not_sent` na linha D4 ("on the back … not sent by the front …").
+- **Desvio do desenho, aceito (achado do subagente, verificado por ele em `gpu_split.cpp` `Execute`):** toda escrita
+  executável que a trás roda consome antes o *sink* de métodos do motor, e isso pode emitir um draw diferido. Pular um
+  `draw.end` com uma escrita não executável esperando no sink mudaria o momento desse draw. Entra uma segunda guarda,
+  `sink_pending`: nada é pulado enquanto ela está ligada. **Consequência para o ganho:** se o jogo intercala escritas de
+  estado dentro do laço, o `draw.end` seguinte é mandado; o contador novo diz quanto sobra.
+- **Pontos que zeram o estado da frente:** entrada multi-método a partir de `NUM_REGS`; todo bind do motor
+  (`SetNativeTuringMacroMode`); recriação do estado da frente. Troca de canal não precisa (cada canal tem o seu `Maxwell3D`).
+- **Conferido para o requisito 4 de 41.1 (relato):** os três registradores não estão em nenhuma tabela de flags sujas;
+  `is_last_call` só é lido para `inline_data`; CmdDiag e list diag não dependem deles; D3 conta menos repetições (só
+  estatística); as flags de falha nativa mudam só no caso da flag posta pela frente para semáforo não suportado (limpa um
+  método depois).
+- **Rodou (subagente):** `cq-harness`, caso `[front-instance-loop]`: 6 casos dirigidos e 400 sementes de 300 passos contra
+  uma réplica da trás (1.684.059 asserções, `-O2` e ASan+UBSan); 8 mutações de C-2 derrubadas; `frame-stats-harness` 75
+  casos (linha D4); `msvc-check` 0 achados. **Conferência do planejador:** leitura do cabeçalho inteiro e da fiação em
+  `FrontWrite` (o pulo vem antes de qualquer mudança do estado da frente).
+- **Não compila na nuvem:** `maxwell_3d.cpp`, `back_thread_stats.cpp`.
+- **Fora do escopo, deduzido (não visto em jogo):** se um canal nativo religar o motor 3D como `MAXWELL_B` com o split
+  ligado, os métodos passam sem a frente ver e a cópia de registradores da frente (`fs.regs`) fica velha; isso já afeta o
+  descarte de mesmo valor que existia. Item para o revisor olhar (crítico só se ocorrer).
+- **Rodada:** `windows-pending.md`, linha "C-2".
+
