@@ -20,8 +20,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   (`native-shader-gaps.md` S16.16, levantamento feito); declarar as famílias que faltam (S16.15); partir o
   `native_shader.cpp` (Smell-D12); depois `ConfigureImpl` (Smell-D10).
 - **Fritchii fora do ar desde 2026-11-13** (o `Frizti/Lichii` também): a referência é lida de
-  `docs/reference/fritchii-v5.8.4-4f5c531/` (`docs/reference/README.md`). O usuário disse que pode clonar um fork para
-  estudo; o que confere com o original é o `FermataRest/Fritchii`.
+  `docs/reference/fritchii-v5.8.4-4f5c531/` e das cópias do usuário, `xDarkWindx/xFritchx` e `xDarkWindx/xLichx`
+  (`docs/reference/README.md`). Pista a ler, não portada: a query de samples que carrega a contagem em vez de zerar
+  (diferença do `xFritchx` contra a tag; interessa a 7.5).
 - No revisor: `docs/inbox/reviewer.md` 12 a 15, mais a branch inteira quando for integrada.
 - Bloqueio: nenhum para o trabalho na nuvem.
 

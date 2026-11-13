@@ -1,0 +1,183 @@
+# xDarkWindx/xFritchx main 85c513f2e609a7a4c7faff9ee93732cf9ee4b659 (giangero1, 2026-11-12 17:06:03 +0200): docs: add Gofile alternative mirror download link for pre-warmed shader pack
+# git diff 4f5c53149b7e17d1c24445f68d79a83a3b2a17f9 85c513f2e609a7a4c7faff9ee93732cf9ee4b659 -- src  (README.md left out)
+diff --git a/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+index 7e017593aa..5733e98ecd 100644
+--- a/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
++++ b/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -981,11 +981,19 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
+     // DontInline only with EDEN_NX2_SPIRV_INLINE_GLOBALS=0: it builds those shaders faster, but
+     // cost ~2.6 fps walking through Hyrule Field on an RTX 4080 (fresh launches, 55.2/55.3 vs
+     // 57.9/57.8 inlined), and a shader is built once before the driver's cache has it.
+-    static const spv::FunctionControlMask function_control = [] {
+-        const char* value = std::getenv("EDEN_NX2_SPIRV_INLINE_GLOBALS");
+-        return value != nullptr && value[0] == '0' ? spv::FunctionControlMask::DontInline
+-                                                   : spv::FunctionControlMask::MaskNone;
++    static const bool compute_noinline = [] {
++        if (const char* value = std::getenv("EDEN_NX2_COMPUTE_NOINLINE")) {
++            return value[0] != '0';
++        }
++        if (const char* value = std::getenv("EDEN_NX2_SPIRV_INLINE_GLOBALS")) {
++            return value[0] == '0';
++        }
++        return true;
+     }();
++    const spv::FunctionControlMask function_control =
++        (stage == Stage::Compute && compute_noinline)
++            ? spv::FunctionControlMask::DontInline
++            : spv::FunctionControlMask::MaskNone;
+     const Id zero{u32_zero_value};
+     const auto define_body{[&](DefPtr ssbo_member, Id addr, Id element_pointer, u32 shift,
+                                auto&& callback) {
+diff --git a/src/tests/video_core/pipeline_cache_files.cpp b/src/tests/video_core/pipeline_cache_files.cpp
+index ae997ded83..5a424aafd9 100644
+--- a/src/tests/video_core/pipeline_cache_files.cpp
++++ b/src/tests/video_core/pipeline_cache_files.cpp
+@@ -52,11 +52,6 @@ std::string Header(u32 version) {
+            std::string(reinterpret_cast<const char*>(&version), sizeof(version));
+ }
+ 
+-std::string Header(u32 version) {
+-    return std::string(Magic.data(), Magic.size()) +
+-           std::string(reinterpret_cast<const char*>(&version), sizeof(version));
+-}
+-
+ // Merge tests use records of a key, a size and that many bytes.
+ std::string Record(u32 key, std::string_view body) {
+     std::string record(reinterpret_cast<const char*>(&key), sizeof(key));
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 1bb0d45e48..079608ed04 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -6199,11 +6199,13 @@ std::string PipelineShaders(const GraphicsPipelineCacheKey& key) {
+ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateCachedGraphicsPipeline(
+     const GraphicsPipelineCacheKey& key, std::vector<std::vector<FileEnvironment>>& records,
+     PipelineStatistics* statistics) {
++    static const GuessMissing guess{};
+     ShaderPools pools;
+     for (auto& envs : records) {
+         pools.ReleaseContents();
+         boost::container::static_vector<Shader::Environment*, 5> env_ptrs;
+         for (auto& env : envs) {
++            env.SetGuessMissing(&guess);
+             env_ptrs.push_back(&env);
+         }
+         if (auto pipeline{CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs), statistics, false)}) {
+diff --git a/src/video_core/renderer_vulkan/vk_query_cache.cpp b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+index 6e05ff8fa2..2d451704d8 100644
+--- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+@@ -221,28 +221,50 @@ public:
+     void CloseCounter() override {
+         PauseCounter();
+         // A title that counts without resetting or reporting grows the query by a slot at every
+-        // submission and render pass, and the query keeps every bank it touches alive. Ocarina of
+-        // Time's title screen and file select reached 16,384 slots over 64 banks (its gameplay
+-        // windows span at most 36 slots). Past a bank, drop the count as a reset would.
+-        // EDEN_NX2_EXP16=<slots> raises the limit (zortos293/Lichii#558/#570 for Ocarina's
+-        // flickering water and windows; 16,384 hung AMD with the split GPU thread). Resets are
+-        // logged every 5 s while they happen.
+-        const int limit_setting = VideoCore::Nx2Debug::Experiment(16);
+-        const size_t limit =
+-            limit_setting > 0 ? static_cast<size_t>(limit_setting) : SamplesQueryBank::BANK_SIZE;
+-        if (current_query && current_query->size_slots > limit) {
+-            static u64 resets{};
+-            static auto since = std::chrono::steady_clock::now();
+-            ++resets;
+-            if (const auto now = std::chrono::steady_clock::now();
+-                now - since >= std::chrono::seconds{5}) {
+-                LOG_INFO(Render_Vulkan, "Occlusion counter resets past {} slots: {} in {:.1f} s", limit,
+-                         resets, std::chrono::duration<double>(now - since).count());
+-                resets = 0;
+-                since = now;
+-            }
+-            ResetCounter();
++        // submission and render pass, and the query keeps every bank it touches alive (Ocarina of
++        // Time's title screen and file select reached 16,384 slots over 64 banks). Past 4 banks
++        // (1,024 slots) the query is synced as a report would sync it, and its count carries into
++        // the next query. Dropping the count instead made a report in that window read too low,
++        // and Ocarina's gameplay windows pass 1,024 slots.
++        static constexpr size_t MaxRunningQuerySlots = 4 * SamplesQueryBank::BANK_SIZE;
++        // With a report pending, its sync carries the query; its guest writes aren't made here,
++        // in the middle of a submission.
++        if (!current_query || current_query->size_slots <= MaxRunningQuerySlots ||
++            !pending_sync.empty()) {
++            return;
+         }
++        // Logged on the 1st, 2nd, 4th, 8th... carry, so a title screen doesn't flood the log.
++        ++carried_queries;
++        if ((carried_queries & (carried_queries - 1)) == 0) {
++            LOG_INFO(Render_Vulkan,
++                     "Samples query ran {} slots with no reset or report, carried its count into "
++                     "a new query (carry {})",
++                     current_query->size_slots, carried_queries);
++        }
++        const size_t carry = BuildQuery();
++        auto* query = GetQuery(carry);
++        query->guest_address = 0;
++        query->value = 0;
++        query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
++        query->start_bank_id = current_query->start_bank_id;
++        query->size_banks = current_query->size_banks;
++        query->start_slot = current_query->start_slot;
++        query->size_slots = current_query->size_slots;
++        ApplyBankOp(query, [](SamplesQueryBank* bank, size_t start, size_t amount) {
++            bank->AddReference(amount);
++        });
++        pending_sync.push_back(carry);
++        if (SkipsHostSync()) {
++            ReplicateCurrentQueryIfNeeded();
++            rasterizer->SyncOperation([this] { amend_value = accumulation_value; });
++            AbandonCurrentQuery();
++            pending_sync.clear();
++        } else {
++            // Resolves the count into the accumulation buffer and amend value; with no report
++            // pending, nothing is written to guest memory.
++            PresyncWrites();
++        }
++        Free(carry);
+     }
+ 
+     bool HasPendingSync() const override {
+@@ -268,8 +290,7 @@ public:
+         }
+         PauseCounter();
+         const auto driver_id = device.GetDriverID();
+-        if (driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
+-            driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP) {
++        if (SkipsHostSync()) {
+             pending_sync.clear();
+             sync_values_stash.clear();
+             return;
+@@ -366,6 +387,10 @@ public:
+                 sync_value_slot = 1;
+             }
+             query->flags |= VideoCommon::QueryFlagBits::IsHostSynced;
++            if (query->guest_address == 0) {
++                // A carry (CloseCounter) syncs only the accumulated count.
++                continue;
++            }
+             auto loc_data = offsets[query->start_bank_id];
+             sync_values_stash[sync_value_slot].emplace_back(HostSyncValues{
+                 .address = query->guest_address,
+@@ -478,6 +503,13 @@ public:
+     }
+ 
+ private:
++    // These drivers don't sync reports on the GPU.
++    bool SkipsHostSync() const {
++        const auto driver_id = device.GetDriverID();
++        return driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
++               driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP;
++    }
++
+     template <typename Func>
+     void ApplyBankOp(VideoCommon::HostQueryBase* query, Func&& func) {
+         size_t size_slots = query->size_slots;
+@@ -679,6 +711,7 @@ private:
+     bool accumulation_since_last_sync{};
+     VideoCommon::HostQueryBase* current_query;
+     bool has_started{};
++    u64 carried_queries{}; ///< Queries CloseCounter carried once they outgrew the bank bound.
+     std::mutex flush_guard;
+     std::optional<QueriesPrefixScanPass> queries_prefix_scan_pass;
+ };

@@ -46,3 +46,20 @@ autor publicou depois de 2026-11-12. Cópias de fora, enquanto existirem: os for
 o histórico completo, 31.055 commits) e o Software Heritage (origem `https://github.com/Frizti/Fritchii`, visita completa
 de 2026-11-12). Um fork com o nome Fritchii não é automaticamente igual ao original: confira pelo SHA
 (`git ls-remote <fork> | grep 4f5c5314`); o `ZuanCrisp/Fritchii`, por exemplo, tem as tags em outros SHAs.
+
+**Cópias do usuário (2026-11-13), que passam a ser a fonte viva dos dois forks:**
+
+| Repositório | O que é | Conferência (2026-11-13, por SHA e por diff) |
+| --- | --- | --- |
+| `xDarkWindx/xFritchx`, branch `main`, `85c513f2` (autor `giangero1`, 2026-11-12) | Fritchii **um passo depois** da `fritchii-v5.8.4`; sem tags, e o histórico não foi conferido (só a ponta foi lida) | contra `4f5c5314`: 5 arquivos diferentes (`README.md`, três de código, um teste). A diferença de `src/` está em `fritchii-v5.8.4-4f5c531/delta-v5.8.4-to-xfritchx-85c513f2.patch`. O commit `85c513f2` não está no histórico do fork `FermataRest/Fritchii` até a tag, então não dá para dizer por SHA que é do autor original; o conteúdo é o da tag mais essa diferença |
+| `xDarkWindx/xLichx`, branch `nx2`, `87d84d51` (Zortos, 2026-11-13, `#1589`) | cópia do `zortos293/lichii` | o commit `87d84d51` é o segundo do `nx2` do `zortos293/lichii` na leitura de 2026-11-13 (a ponta de lá era `f1cd98c1`): mesmo SHA, mesmo conteúdo e histórico |
+
+Os dois precisam estar anexados à sessão para serem lidos (`add_repo`, acesso de leitura). O `Frizti/Fritchii` e o
+`Frizti/Lichii` não respondem desta rede desde 2026-11-13 (o usuário confirma o `Frizti/Lichii` como desativado pelo dono).
+
+O que a diferença do `xFritchx` traz, para quem for ler (nada portado): em `vk_query_cache.cpp`, a query de samples que passa
+de 4 bancos (1.024 slots) sem reset nem report deixa de **zerar** a contagem e passa a **carregá-la** para uma query nova
+(o comentário de lá diz que zerar fazia um report ler baixo demais e que as janelas de jogo do Ocarina passam de 1.024
+slots): interessa a `gpu-contract-inventory.md` 7.5. Em `spirv_emit_context.cpp`, as funções de memória global passam a
+`DontInline` por padrão em compute (`EDEN_NX2_COMPUTE_NOINLINE`). Em `vk_pipeline_cache.cpp`, `SetGuessMissing` nos
+ambientes lidos do cache em disco.
