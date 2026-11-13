@@ -125,8 +125,7 @@ inline Outcome LowerPermute(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{ScratchB} << 20) | (u64{15} << 39));
         return Outcome::Lowered;
     }
-    if ((ctx.insn.words[1] != 0x5410 && ctx.insn.words[1] != 0x5432 && ctx.insn.words[1] != 0x7610 && ctx.insn.words[1] != 0x7632) ||
-        (ctx.insn.words[2] & ~0xffU)) return ctx.Fail("native permutation mode");
+    if (ctx.insn.words[2] & ~0xffU) return ctx.Fail("native permutation mode");
     const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(64, 8);
     if (ctx.insn.words[1] != 0x5432 && ctx.insn.words[1] != 0x7632) {
         ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchA | (u64{a} << 8) | (u64{0xffff} << 20));
