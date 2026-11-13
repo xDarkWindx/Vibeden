@@ -12,6 +12,7 @@
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/texture_cache/alias_cover.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -461,12 +462,25 @@ void Report() {
         const u64 native_dispatches = Take(shared.native_dispatches);
         const u64 written_bindings = Take(shared.native_ssbo_written_bindings);
         const u64 read_bindings = Take(shared.native_ssbo_read_bindings);
+        // Inventory 7.9.37 (7.9-D23): per draw, so that rounds compare within the same scene.
+        const auto per_draw = [&d](u64 value) {
+            return d.draws != 0 ? static_cast<double>(value) / static_cast<double>(d.draws) : 0.0;
+        };
+        const u64 memo_calls = Take(shared.native_storage_memo_calls);
+        const u64 memo_hits = Take(shared.native_storage_memo_hits);
+        const u64 memo_misses = Take(shared.native_storage_memo_misses);
+        const u64 contiguous_walks = Take(shared.device_contiguous_walks);
+        const auto mismatches = [](BindingMemoKind kind) {
+            return binding_memo_mismatches[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
+        };
         LOG_INFO(Render_Vulkan,
                  "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
                  "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}; "
                  "native dispatches recorded {:.0f}/s; "
                  "buffer downloads queued (post CPU-read filter, before coalescing) {:.2f} MiB/s, "
-                 "copied to guest (PopAsyncBuffers) {:.2f} MiB/s",
+                 "copied to guest (PopAsyncBuffers) {:.2f} MiB/s; "
+                 "binding memos (7.9.37) per draw: native storage calls {:.2f}, hits {:.2f}, misses {:.2f}, "
+                 "DeviceContiguousSize walks {:.2f}; memo mismatches so far ({}): native storage {}",
                  per_s(native_bindings), per_s(written_bindings), per_s(read_bindings),
                  per_s(native_written) / (1024.0 * 1024.0),
                  avg(native_written + native_read, native_bindings) / 1024.0, per_s(native_read) / (1024.0 * 1024.0),
@@ -475,7 +489,10 @@ void Report() {
                  native_storage_null[static_cast<size_t>(NativeStorageNull::NoContiguousRun)].load(std::memory_order_relaxed),
                  native_storage_null[static_cast<size_t>(NativeStorageNull::EmptyRange)].load(std::memory_order_relaxed),
                  per_s(native_dispatches),
-                 per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0));
+                 per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0),
+                 per_draw(memo_calls), per_draw(memo_hits), per_draw(memo_misses), per_draw(contiguous_walks),
+                 VerifyBindingMemos() ? "every hit checked" : "hits not checked, EDEN_BACK_THREAD_STATS=2 checks them",
+                 mismatches(BindingMemoKind::NativeStorage));
     }
 
     LOG_INFO(Render_Vulkan,

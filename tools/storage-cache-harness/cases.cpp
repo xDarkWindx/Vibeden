@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,6 +20,7 @@
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/buffer_base.h"
@@ -26,7 +28,8 @@
 #include "video_core/map_generation.h"
 
 namespace VideoCommon::BackStats {
-extern const int mode = std::getenv("EDEN_BACK_THREAD_STATS") ? 1 : 0;
+// As back_thread_stats.cpp: "2" also checks every hit of the binding memos (7.9-D24).
+extern const int mode = std::getenv("EDEN_BACK_THREAD_STATS") ? (std::getenv("EDEN_BACK_THREAD_STATS")[0] == '2' ? 2 : 1) : 0;
 Shared shared;
 DrawThread draw_thread;
 }
@@ -584,4 +587,233 @@ TEST_CASE("Map, MapSparse and Unmap change the page table inside one change scop
         REQUIRE(mm.ops.empty());
         REQUIRE(mm.mapping_generation.Read()==before);
     }
+}
+
+namespace {
+// Inventory 7.9.37 (P2): every counter the native storage binding moves, the process totals as differences.
+struct StorageCounters {
+    std::array<u64,10> stats{};
+    u64 clipped{};
+    std::array<u64,3> nulls{};
+    bool operator==(const StorageCounters&) const = default;
+};
+StorageCounters ReadStorageCounters() {
+    namespace BS=VideoCommon::BackStats;
+    StorageCounters c;
+    c.stats={BS::shared.native_ssbo_bindings.load(),BS::shared.native_ssbo_written_bindings.load(),
+             BS::shared.native_ssbo_read_bindings.load(),BS::shared.native_ssbo_written_bytes.load(),
+             BS::shared.native_ssbo_read_bytes.load(),BS::shared.native_ssbo_marked_bytes.load(),
+             BS::shared.native_ssbo_extent_marks.load(),BS::shared.native_ssbo_extent_marked_bytes.load(),
+             BS::shared.native_ssbo_extent_unproven.load(),BS::shared.native_ssbo_extent_unresolved.load()};
+    c.clipped=VideoCommon::native_storage_range_clipped.load();
+    for (size_t i=0;i<3;++i) c.nulls[i]=VideoCommon::native_storage_null[i].load();
+    return c;
+}
+StorageCounters Difference(const StorageCounters& after,const StorageCounters& before) {
+    StorageCounters c;
+    for (size_t i=0;i<c.stats.size();++i) c.stats[i]=after.stats[i]-before.stats[i];
+    c.clipped=after.clipped-before.clipped;
+    for (size_t i=0;i<3;++i) c.nulls[i]=after.nulls[i]-before.nulls[i];
+    return c;
+}
+VideoCommon::NativeWriteReach Reach(VideoCommon::NativeWriteReach::State state,u64 bytes=0) {
+    VideoCommon::NativeWriteReach reach; reach.state=state; reach.bytes=bytes; return reach;
+}
+// A change of the mapping that follows the writer protocol.
+template<class F> void Remap(BufferCache<int>& cache,F&& change) {
+    const auto scope=cache.gpu.generation.Change();
+    change();
+}
+}
+
+TEST_CASE("The native storage memo gives the same bindings and the same counters as the computation", "[storage-cache]") {
+    // Inventory 7.9.37 (P2, 7.9-D19): the same sequence through the real wiring, memo on and memo off (the test-only
+    // switch). Bindings and every counter the binding moves must be equal; with the memo, fewer walks.
+    using State=VideoCommon::NativeWriteReach::State;
+    constexpr u64 MiB=u64{1}<<20;
+    const GPUVAddr A=0x100000000ULL, B=0x200000000ULL+48;
+    struct Run { std::vector<Binding> bindings; StorageCounters counters; u64 walks; };
+    const auto run=[&](bool memo) {
+        BufferCache<int> cache;
+        cache.binding_memos_enabled=memo;
+        cache.gpu.words[0x7000]=A;
+        cache.gpu.words[0x7008]=B;
+        cache.gpu.words[0x7010]=A+48;
+        Run r;
+        const StorageCounters before=ReadStorageCounters();
+        const auto bind=[&](GPUVAddr desc,bool written,VideoCommon::NativeWriteReach reach,size_t stage,size_t index) {
+            r.bindings.push_back(cache.StorageBufferBinding(desc,0,written,true,reach,stage,index));
+        };
+        for (int i=0;i<3;++i) bind(0x7000,false,{},0,0);
+        for (int i=0;i<2;++i) bind(0x7010,true,Reach(State::Resolved,MiB),0,1);
+        bind(0x7010,true,Reach(State::Unproven),0,1);
+        bind(0x7010,true,Reach(State::Unproven),0,1);
+        bind(0x7010,true,Reach(State::Unresolved),0,1);
+        for (int i=0;i<2;++i) bind(0x7008,true,Reach(State::Resolved,64*MiB),NUM_STAGES,4);
+        Remap(cache,[&] { cache.gpu.mapped_size=u64{6}<<30; }); // past the host limit: clipped
+        for (int i=0;i<2;++i) bind(0x7000,true,{},0,0);
+        Remap(cache,[&] { cache.gpu.unmapped=true; });
+        for (int i=0;i<2;++i) bind(0x7000,false,{},0,0);
+        Remap(cache,[&] { cache.gpu.unmapped=false; cache.gpu.device_offset=0x10000; cache.gpu.mapped_size=34*MiB; });
+        for (int i=0;i<2;++i) bind(0x7000,false,{},0,0);
+        for (GPUVAddr desc : {0x7000,0x7008,0x7000,0x7008}) bind(desc,false,{},2,7);
+        r.counters=Difference(ReadStorageCounters(),before);
+        r.walks=cache.gpu.contiguous_calls;
+        return r;
+    };
+    const Run off=run(false);
+    const Run on=run(true);
+    REQUIRE(on.bindings.size()==off.bindings.size());
+    for (size_t i=0;i<on.bindings.size();++i) {
+        INFO("binding " << i);
+        REQUIRE(on.bindings[i]==off.bindings[i]);
+    }
+    REQUIRE(on.counters==off.counters);
+    REQUIRE(off.bindings[3].mark_size==48+MiB); // the resolved reach reaches the mark through the memoized path
+    REQUIRE(off.bindings[5].mark_size==48+8*MiB); // unproven: the window
+    REQUIRE(on.counters.clipped==2);
+    REQUIRE(on.counters.nulls[static_cast<size_t>(VideoCommon::NativeStorageNull::Unmapped)]==2);
+    if (VideoCommon::BackStats::Enabled()) REQUIRE(on.counters.stats[0]==off.bindings.size()-2);
+    REQUIRE(off.walks==off.bindings.size());
+    REQUIRE(on.walks==off.walks-(VideoCommon::BackStats::VerifyBindingMemos()?0:7));
+}
+
+TEST_CASE("The native storage memo misses when any field of its key changes and never keeps a null binding", "[storage-cache]") {
+    // Inventory 7.9.37 (P2): channel, address space, generation, pointer, is_written, state and bytes of the reach.
+    namespace BS=VideoCommon::BackStats;
+    using State=VideoCommon::NativeWriteReach::State;
+    BufferCache<int> cache;
+    BS::shared.native_storage_memo_calls=0;
+    BS::shared.native_storage_memo_hits=0;
+    BS::shared.native_storage_memo_misses=0;
+    const GPUVAddr desc=0x7000;
+    cache.gpu.words[desc]=0x100000000ULL;
+    VideoCommon::NativeWriteReach reach=Reach(State::Resolved,4096);
+    bool written=true;
+    const auto bind=[&] { return cache.StorageBufferBinding(desc,0,written,true,reach,1,3); };
+    // The computations: the walks, or the misses when every hit is computed again (EDEN_BACK_THREAD_STATS=2).
+    const auto walks=[&] { return BS::VerifyBindingMemos() ? BS::shared.native_storage_memo_misses.load() : cache.gpu.contiguous_calls; };
+    const Binding first=bind();
+    REQUIRE(walks()==1);
+    REQUIRE(bind()==first);
+    REQUIRE(walks()==1);
+    const auto misses_once=[&](const char* field) {
+        INFO(field);
+        const u64 before=walks();
+        (void)bind();
+        REQUIRE(walks()==before+1);
+        (void)bind();
+        REQUIRE(walks()==before+1);
+    };
+    cache.channel_state=&cache.channel_b;
+    misses_once("channel");
+    cache.gpu.id=2;
+    misses_once("address space");
+    Remap(cache,[] {});
+    misses_once("generation");
+    cache.gpu.words[desc]=0x100000000ULL+256;
+    misses_once("pointer");
+    written=false;
+    misses_once("is_written");
+    written=true;
+    misses_once("is_written back");
+    reach=Reach(State::Unresolved,4096);
+    misses_once("reach state");
+    reach=Reach(State::Resolved,4096);
+    misses_once("reach state back");
+    reach=Reach(State::Resolved,8192);
+    misses_once("reach bytes");
+    if (BS::Enabled()) {
+        REQUIRE(BS::shared.native_storage_memo_calls==20);
+        REQUIRE(BS::shared.native_storage_memo_misses==10);
+        REQUIRE(BS::shared.native_storage_memo_hits==10);
+    }
+    // A null result is computed, counted and warned on every occurrence.
+    Remap(cache,[&] { cache.gpu.unmapped=true; });
+    const u64 nulls=VideoCommon::native_storage_null[static_cast<size_t>(VideoCommon::NativeStorageNull::Unmapped)].load();
+    const u64 before=walks();
+    REQUIRE(bind()==NULL_BINDING);
+    REQUIRE(bind()==NULL_BINDING);
+    REQUIRE(walks()==before+2);
+    REQUIRE(VideoCommon::native_storage_null[static_cast<size_t>(VideoCommon::NativeStorageNull::Unmapped)].load()==nulls+2);
+    // And the first binding after it is computed again.
+    Remap(cache,[&] { cache.gpu.unmapped=false; });
+    (void)bind();
+    REQUIRE(walks()==before+3);
+}
+
+TEST_CASE("The native storage memo follows the reader protocol of the map generation", "[storage-cache]") {
+    // Inventory 7.9.37 (P1/P2): the generation is read before the computation.
+    namespace BS=VideoCommon::BackStats;
+    BufferCache<int> cache;
+    BS::shared.native_storage_memo_misses=0;
+    const GPUVAddr desc=0x7000, pointer=0x100000000ULL;
+    cache.gpu.words[desc]=pointer;
+    const auto bind=[&] { return cache.StorageBufferBinding(desc,0,false,true,{},0,0); };
+    const auto walks=[&] { return BS::VerifyBindingMemos() ? BS::shared.native_storage_memo_misses.load() : cache.gpu.contiguous_calls; };
+    // A change made in the middle of the computation: the next lookup misses.
+    bool once=true;
+    cache.gpu.on_contiguous=[&] { if (once) { once=false; Remap(cache,[] {}); } };
+    (void)bind();
+    REQUIRE(walks()==1);
+    (void)bind();
+    REQUIRE(walks()==2);
+    (void)bind();
+    REQUIRE(walks()==2);
+    // A change in course when the computation starts and finished after it: the next lookup misses and sees the new
+    // mapping.
+    {
+        const auto scope=std::make_unique<VideoCommon::MapGeneration::ChangeScope>(cache.gpu.generation);
+        REQUIRE(bind().device_addr==pointer);
+        REQUIRE(walks()==3);
+        cache.gpu.device_offset=0x40000;
+    }
+    REQUIRE(bind().device_addr==pointer+0x40000);
+    REQUIRE(walks()==4);
+    // A change finished before the read: a miss with the new value, then a hit with it.
+    Remap(cache,[&] { cache.gpu.device_offset=0x80000; });
+    REQUIRE(bind().device_addr==pointer+0x80000);
+    REQUIRE(bind().device_addr==pointer+0x80000);
+    REQUIRE(walks()==5);
+}
+
+TEST_CASE("With EDEN_BACK_THREAD_STATS=2 a native storage memo hit is computed again and a difference is counted", "[storage-cache]") {
+    // Inventory 7.9.37 (7.9-D24). A mapping changed without the generation stands for a writer outside the protocol:
+    // only the verification sees it; otherwise the kept binding is what the memo gives.
+    namespace BS=VideoCommon::BackStats;
+    const auto kind=static_cast<size_t>(VideoCommon::BindingMemoKind::NativeStorage);
+    BufferCache<int> cache;
+    const GPUVAddr desc=0x7000, pointer=0x100000000ULL;
+    cache.gpu.words[desc]=pointer;
+    const auto bind=[&] { return cache.StorageBufferBinding(desc,0,false,true,{},0,0); };
+    REQUIRE(bind().device_addr==pointer);
+    const u64 mismatches=VideoCommon::binding_memo_mismatches[kind].load();
+    REQUIRE(bind().device_addr==pointer); // an equal hit is no mismatch
+    REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches);
+    cache.gpu.device_offset=0x40000; // outside the protocol
+    const Binding hit=bind();
+    if (BS::VerifyBindingMemos()) {
+        REQUIRE(hit.device_addr==pointer+0x40000);
+        REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches+1);
+        REQUIRE(cache.gpu.contiguous_calls==3);
+    } else {
+        REQUIRE(hit.device_addr==pointer);
+        REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches);
+        REQUIRE(cache.gpu.contiguous_calls==1);
+    }
+}
+
+TEST_CASE("Storage report carries the binding memo counters per draw", "[storage-cache]") {
+    namespace BS=VideoCommon::BackStats;
+    BS::shared.native_storage_memo_calls=800;
+    BS::shared.native_storage_memo_hits=600;
+    BS::shared.native_storage_memo_misses=200;
+    BS::shared.device_contiguous_walks=100;
+    ReportStorage(4,400);
+    REQUIRE(report.find("native storage calls 2.00, hits 1.50, misses 0.50, DeviceContiguousSize walks 0.25")!=std::string::npos);
+    REQUIRE(report.find("memo mismatches so far")!=std::string::npos);
+    ReportStorage(4,400);
+    REQUIRE(report.find("native storage calls 0.00, hits 0.00, misses 0.00, DeviceContiguousSize walks 0.00")!=std::string::npos);
+    ReportStorage(4,0); // no draws: no division
+    REQUIRE(report.find("native storage calls 0.00")!=std::string::npos);
 }

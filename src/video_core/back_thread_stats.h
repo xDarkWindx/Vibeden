@@ -44,6 +44,13 @@ extern const int mode;
     return mode != 0;
 }
 
+/// Inventory 7.9.37 (7.9-D24): with mode 2, every hit of a binding memo is computed again and compared; a difference is
+/// counted in the "Native storage bindings" line and the first of each memo is logged. Costs the computation the memo
+/// saves, so only for checking.
+[[nodiscard]] inline bool VerifyBindingMemos() {
+    return mode == 2;
+}
+
 /// A time stamp in ticks (the TSC on x86-64, steady_clock elsewhere); the report calibrates them.
 /// Unserialized rdtsc may move by tens of cycles: meaningful for buckets summed over thousands of
 /// draws, not for a single short span.
@@ -316,6 +323,10 @@ struct Shared {
     /// dispatch (indirect grid, zero dimension, overflow). The last two mark the window.
     std::atomic<u64> native_ssbo_extent_marks{}, native_ssbo_extent_marked_bytes{};
     std::atomic<u64> native_ssbo_extent_unproven{}, native_ssbo_extent_unresolved{};
+    /// Inventory 7.9.37 (P2): native storage bindings looked up in their position's memo, hits and misses; and the
+    /// DeviceContiguousSize calls that walked the page table (its only caller is the native storage binding).
+    std::atomic<u64> native_storage_memo_calls{}, native_storage_memo_hits{}, native_storage_memo_misses{};
+    std::atomic<u64> device_contiguous_walks{};
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

@@ -58,13 +58,13 @@ GROUPS=[
    'report-queued-omitted': ('const u64 queued = Take(shared.buffer_download_queued_bytes);', 'const u64 queued = 0;'),
    'report-copied-omitted': ('const u64 copied = Take(shared.buffer_download_copied_bytes);', 'const u64 copied = 0;'),
    'report-native-dispatches-omitted': ('const u64 native_dispatches = Take(shared.native_dispatches);', 'const u64 native_dispatches = 0;'),
-   'native-side-counter-dropped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', '(void)is_written;'),
-   'native-side-counter-swapped': ('BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', 'BackStats::Add(is_written ? BackStats::shared.native_ssbo_read_bindings : BackStats::shared.native_ssbo_written_bindings, 1);'),
+   'native-side-counter-dropped': ('BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', '(void)effects;'),
+   'native-side-counter-swapped': ('BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);', 'BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_read_bindings : BackStats::shared.native_ssbo_written_bindings, 1);'),
    # Inventory 7.9.19: the windows a native binding carries.
    'native-mark-window-is-the-reach': ('.mark_size = static_cast<u32>(mark_size),', '.mark_size = static_cast<u32>(range.binding_size),'),
    'native-sync-window-is-the-reach': ('.sync_size = static_cast<u32>(sync_size),', '.sync_size = static_cast<u32>(sync_size + (range.binding_size - sync_size)),'),
    'native-window-without-prefix': ('const u64 prefix = is_written ? gpu_prefix : device_prefix;', 'const u64 prefix = 0 * (gpu_prefix + device_prefix);'),
-   'native-marked-bytes-count-reads': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
+   'native-marked-bytes-count-reads': ('if (effects.is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
    # Inventory 7.9.26 (7.9-B5): the real adapter, from the QMD to the mark of the Binding.
    'reach-ignores-indirect': ('if (!kepler_compute->GetIndirectComputeAddress()) {', 'if (true) {'),
    'reach-indirect-grid-of-one': ('std::optional<std::array<u32, 3>> grid;', 'std::optional<std::array<u32, 3>> grid{std::array<u32, 3>{1, 1, 1}};'),
@@ -74,16 +74,18 @@ GROUPS=[
    'reach-grid-components-swapped': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = std::array<u32, 3>{launch_desc.grid_dim_y, launch_desc.grid_dim_x, launch_desc.grid_dim_z};'),
    'reach-grid-is-block': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = block;'),
    'reach-not-handed-on': ('return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach);', 'return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer);'),
-   'reach-dropped-before-native': ('return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size, write_reach);', 'return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size);'),
+   'reach-dropped-before-native': ('return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, write_reach);', 'return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, {});'),
+   'reach-dropped-without-a-position': ('gpu_memory->GetMemoryLayoutSize(gpu_addr),\n                                    write_reach);', 'gpu_memory->GetMemoryLayoutSize(gpu_addr),\n                                    {});'),
+   'reach-dropped-in-the-memoized-path': ('                                                        write_reach, effects);', '                                                        {}, effects);'),
    'reach-for-read-binding': ('if (native_pointer && is_written) {\n        write_reach.state = State::Unproven;', 'if (native_pointer) {\n        write_reach.state = State::Unproven;'),
    'reach-unresolved-as-resolved': ('write_reach.state = bytes ? State::Resolved : State::Unresolved;', 'write_reach.state = State::Resolved;'),
    'reach-unproven-as-unresolved': ('write_reach.state = State::Unproven;', 'write_reach.state = State::Unresolved;'),
    'extent-marks-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marks, 1);', '(void)0;'),
-   'extent-bytes-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);', '(void)0;'),
-   'extent-bytes-are-the-binding': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);', 'BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, range.binding_size);'),
+   'extent-bytes-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, effects.mark_size);', '(void)0;'),
+   'extent-bytes-are-the-binding': ('BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, effects.mark_size);', 'BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, effects.binding_size);'),
    'extent-unproven-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);', '(void)0;'),
    'extent-unresolved-counter-dropped': ('BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);', '(void)0;'),
-   'extent-off-gate-removed': ('if (is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (is_written) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
+   'extent-off-gate-removed': ('if (effects.is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (effects.is_written) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
    'report-extent-marks-omitted': ('per_s(Take(shared.native_ssbo_extent_marks))', '0.0'),
    'report-extent-bytes-omitted': ('per_s(Take(shared.native_ssbo_extent_marked_bytes)) / (1024.0 * 1024.0)', '0.0'),
    'report-extent-unproven-omitted': ('per_s(Take(shared.native_ssbo_extent_unproven))', '0.0'),
@@ -114,6 +116,26 @@ GROUPS=[
    'mark-without-is-written': ('    if (is_written) {\n        // A native binding marks', '    if (true) {\n        // A native binding marks'),
    'needs-sync-fixed': ('use.mark, needs_sync);', 'use.mark, false);'),
    'sync-returns-no-plan': ('    return use;\n}', '    return {};\n}'),
+   # Inventory 7.9.37 (P2): the native storage memo.
+   'memo-generation-ignored': ('.generation = gpu_memory->CommandMapGeneration(),', '.generation = 0,'),
+   'memo-generation-read-after-computing': ('memo.Store(key, NativeStorageMemoValue{binding, effects});', '{ auto late = key; late.generation = gpu_memory->CommandMapGeneration(); memo.Store(late, NativeStorageMemoValue{binding, effects}); }'),
+   'memo-channel-ignored': ('.channel = channel_state,\n        .address_space', '.channel = nullptr,\n        .address_space'),
+   'memo-address-space-ignored': ('.address_space = gpu_memory->GetID(),', '.address_space = 0,'),
+   'memo-pointer-ignored': ('.pointer = gpu_addr,', '.pointer = 0,'),
+   'memo-is-written-ignored': ('.pointer = gpu_addr,\n        .is_written = is_written,', '.pointer = gpu_addr,\n        .is_written = false,'),
+   'memo-reach-state-ignored': ('.reach_state = write_reach.state,\n        .reach_bytes', '.reach_state = {},\n        .reach_bytes'),
+   'memo-reach-bytes-ignored': ('.reach_bytes = write_reach.bytes,', '.reach_bytes = 0,'),
+   'memo-effects-not-reapplied': ('ApplyNativeStorageEffects(hit->effects, cbuf_index);\n        return hit->binding;', 'return hit->binding;'),
+   'memo-keeps-null': ('if (effects.is_null || !binding_memos_enabled) {', 'if (!binding_memos_enabled) {'),
+   'memo-clip-not-recorded': ('effects.clipped = range.clipped;', 'effects.clipped = false;'),
+   'memo-hit-counter-dropped': ('BackStats::Add(BackStats::shared.native_storage_memo_hits, 1);\n        }\n        ApplyNative', '(void)0;\n        }\n        ApplyNative'),
+   'memo-calls-counter-dropped': ('BackStats::Add(BackStats::shared.native_storage_memo_calls, 1);', '(void)0;'),
+   'memo-miss-counter-is-hit': ('BackStats::Add(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,', 'BackStats::Add(BackStats::shared.native_storage_memo_hits,'),
+   'report-memo-not-per-draw': ('return d.draws != 0 ? static_cast<double>(value) / static_cast<double>(d.draws) : 0.0;', 'return static_cast<double>(value) / 4.0;'),
+   'report-memo-hits-not-reset': ('const u64 memo_hits = Take(shared.native_storage_memo_hits);', 'const u64 memo_hits = shared.native_storage_memo_hits.load();'),
+   'memo-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {', 'if (hit) {'),
+   'memo-mismatch-not-counted': ('&&\n        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::NativeStorage)) {', '&&\n        false) {'),
+   'report-walks-omitted': ('const u64 contiguous_walks = Take(shared.device_contiguous_walks);', 'const u64 contiguous_walks = 0;'),
  }),
 ]
 if __name__=='__main__':
@@ -121,11 +143,15 @@ if __name__=='__main__':
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
     off_names={'queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed'}
-    for mode in ('off','on'):
+    # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with EDEN_BACK_THREAD_STATS=2.
+    verify_names={'memo-verify-skipped','memo-mismatch-not-counted','memo-verify-result-is-the-kept-one'}
+    def mode_of(name): return 'off' if name in off_names else 'verify' if name in verify_names else 'on'
+    for mode in ('off','on','verify'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'
+        elif mode=='verify': os.environ['EDEN_BACK_THREAD_STATS']='2'
         else: os.environ.pop('EDEN_BACK_THREAD_STATS',None)
         for index,(header,rel,group) in enumerate(GROUPS):
-            selected={name:mutation for name,mutation in group.items() if (name in off_names)==(mode=='off')}
+            selected={name:mutation for name,mutation in group.items() if mode_of(name)==mode}
             if sys.argv[1:]: selected={name:m for name,m in selected.items() if name in sys.argv[1:]}
             if not selected: continue
             code=header_mutants.main(ROOT,header,rel,ROOT/'tools/storage-cache-harness/cases.cpp','[storage-cache]',selected,

@@ -4,7 +4,10 @@
 struct BufferId {
     size_t index{};
     explicit operator bool() const { return index != 0; }
+    bool operator==(const BufferId&) const = default;
 };
+inline constexpr size_t NUM_STAGES = 5;
+inline constexpr size_t NUM_STORAGE_BUFFERS = 32;
 struct BufferCopy { size_t src_offset, dst_offset, size; };
 inline std::vector<char> call_order;   ///< S = SynchronizeBuffer, U = MarkUsage, M = MarkWrittenBuffer
 struct Buffer : VideoCommon::BufferBase {
@@ -59,11 +62,34 @@ inline int gl_calls=0;
 inline void glDispatchComputeIndirect(GLintptr) { ++gl_calls; }
 inline void glDispatchCompute(u32,u32,u32) { ++gl_calls; }
 
-struct Binding { DAddr device_addr{}; GPUVAddr gpu_addr{}; u32 size{}; BufferId buffer_id{}; u32 mark_size{}; u32 sync_size{}; };
+struct Binding {
+    DAddr device_addr{}; GPUVAddr gpu_addr{}; u32 size{}; BufferId buffer_id{};
+    u32 segment_first{}; u32 segment_count{}; u32 segment_offset{}; u32 segment_size{}; bool segment_written{};
+    u32 mark_size{}; u32 sync_size{};
+    bool operator==(const Binding&) const = default;
+};
 inline constexpr Binding NULL_BINDING{};
 struct FakeGpu {
-    u64 DeviceContiguousSize(GPUVAddr,u64 request) const { return (std::min)(u64{6}<<30,request); }
-    std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const { return addr; }
+    // Inventory 7.9.37: the address space, its map generation and a mapping the cases can change (with or without the
+    // generation, the latter standing for a writer outside the protocol). `on_contiguous` runs inside the computation.
+    size_t id=1;
+    VideoCommon::MapGeneration generation;
+    size_t GetID() const { return id; }
+    u64 CommandMapGeneration() const { return generation.Read(); }
+    u64 device_offset=0;
+    bool unmapped=false;
+    u64 contiguous_limit=u64{6}<<30;
+    mutable u64 contiguous_calls=0;
+    std::function<void()> on_contiguous;
+    u64 DeviceContiguousSize(GPUVAddr,u64 request) const {
+        ++contiguous_calls;
+        if (on_contiguous) on_contiguous();
+        return (std::min)(contiguous_limit,request);
+    }
+    std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
+        if (unmapped) return std::nullopt;
+        return addr+device_offset;
+    }
     // Inventory 7.9.26: guest words (the pointer a descriptor reads) and the mapped size, as stored by the case.
     std::map<GPUVAddr,u64> words;
     u64 mapped_size=u64{34}<<20;
@@ -87,9 +113,19 @@ public:
     // Inventory 7.9.26: the three are the real methods; the engine and the memory behind them only hold data.
     Engine engine;
     Engine* kepler_compute=&engine;
-    Binding ComputeStorageBufferBinding(GPUVAddr,u32,bool,const Shader::StorageWriteExtent&) const;
-    Binding StorageBufferBinding(GPUVAddr,u32,bool,bool,const VideoCommon::NativeWriteReach& ={}) const;
+    static constexpr size_t NO_STORAGE_MEMO = ~size_t{0};
+    Binding ComputeStorageBufferBinding(GPUVAddr,u32,bool,const Shader::StorageWriteExtent&,size_t =NO_STORAGE_MEMO) const;
+    Binding StorageBufferBinding(GPUVAddr,u32,bool,bool,const VideoCommon::NativeWriteReach& ={},size_t =NO_STORAGE_MEMO,size_t =0) const;
     Binding NativeStorageBinding(GPUVAddr,u32,bool,u64,const VideoCommon::NativeWriteReach& ={}) const;
+    Binding NativeStorageBindingAt(size_t,size_t,GPUVAddr,u32,bool,const VideoCommon::NativeWriteReach&) const;
+    Binding ComputeNativeStorageBinding(GPUVAddr,bool,u64,const VideoCommon::NativeWriteReach&,VideoCommon::NativeStorageEffects&) const;
+    void ApplyNativeStorageEffects(const VideoCommon::NativeStorageEffects&,u32) const;
+    // Inventory 7.9.37: the channel is only an identity in the keys here.
+    struct Channel {} channel_a, channel_b;
+    Channel* channel_state=&channel_a;
+    bool binding_memos_enabled=true;
+    struct NativeStorageMemoValue { Binding binding; VideoCommon::NativeStorageEffects effects; };
+    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey,NativeStorageMemoValue>,NUM_STORAGE_BUFFERS>,NUM_STAGES+1> native_storage_memo{};
     Slots slot_buffers;
     std::map<u64,BufferId> page_table;
     bool full_download=false;

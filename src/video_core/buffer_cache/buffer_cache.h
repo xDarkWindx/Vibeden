@@ -506,7 +506,7 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     const GPUVAddr ssbo_addr = cbufs.const_buffers[cbuf_index].address + cbuf_offset;
     channel_state->storage_buffers[stage][ssbo_index] =
         StorageBufferBinding(ssbo_addr, cbuf_index, is_written,
-                             maxwell3d->GetNativeMacroEngine().native_turing);
+                             maxwell3d->GetNativeMacroEngine().native_turing, {}, stage, ssbo_index);
     return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
 }
 
@@ -582,7 +582,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     const auto& cbufs = launch_desc.const_buffer_config;
     const GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
     channel_state->compute_storage_buffers[ssbo_index] =
-        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent);
+        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent, ssbo_index);
 }
 
 template <class P>
@@ -2475,7 +2475,8 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 // counts on the GPU: the cache does not know them, and an extent with a group stride is then unknown.
 template <class P>
 Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
-                                                    const Shader::StorageWriteExtent& write_extent) const {
+                                                    const Shader::StorageWriteExtent& write_extent,
+                                                    size_t memo_index) const {
     using State = VideoCommon::NativeWriteReach::State;
     const bool native_pointer = kepler_compute->IsNativeMode();
     VideoCommon::NativeWriteReach write_reach;
@@ -2493,22 +2494,27 @@ Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf
             write_reach.bytes = bytes.value_or(0);
         }
     }
-    return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach);
+    // Inventory 7.9.37 (P2): the compute row of the native storage memo is NUM_STAGES.
+    const size_t memo_stage = memo_index == NO_STORAGE_MEMO ? NO_STORAGE_MEMO : NUM_STAGES;
+    return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach, memo_stage,
+                                memo_index);
 }
 
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
-                                             const VideoCommon::NativeWriteReach& write_reach) const {
+                                             const VideoCommon::NativeWriteReach& write_reach, size_t memo_stage,
+                                             size_t memo_index) const {
+    // The pointer in the cbuf is read on every binding: it is the input that changes without notice.
     const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
 
     if (gpu_addr == 0) {
         return NULL_BINDING;
     }
 
-    const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
     if (native_pointer) {
-        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, mapped_size, write_reach);
+        return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, write_reach);
     }
+    const u64 mapped_size = gpu_memory->GetMemoryLayoutSize(gpu_addr);
     const u64 following_word = gpu_memory->Read<u64>(ssbo_addr + 8);
     u32 size = static_cast<u32>(StorageBufferSize(mapped_size, following_word, false));
     // Alignment only applies to the offset of the buffer
@@ -2546,25 +2552,101 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
 template <class P>
 Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
                                              const VideoCommon::NativeWriteReach& write_reach) const {
+    VideoCommon::NativeStorageEffects effects;
+    const Binding binding = ComputeNativeStorageBinding(gpu_addr, is_written, mapped_size, write_reach, effects);
+    ApplyNativeStorageEffects(effects, cbuf_index);
+    return binding;
+}
+
+// Inventory 7.9.37 (P2): the memo of a native storage binding position. The key holds every input of the computation
+// that is not fixed for the cache (binding_memo.h says what is left out and why); the generation is read before the
+// computation, so a mapping change during it makes the next lookup miss (video_core/map_generation.h). A hit applies
+// the recorded effects through the same function as the computation, so the statistics and the clip warning count the
+// same with and without the memo. A null result is never kept: it is counted and warned on each occurrence as before.
+template <class P>
+Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_index, GPUVAddr gpu_addr,
+                                               u32 cbuf_index, bool is_written,
+                                               const VideoCommon::NativeWriteReach& write_reach) const {
+    namespace BackStats = VideoCommon::BackStats;
+    if (memo_stage == NO_STORAGE_MEMO) {
+        return NativeStorageBinding(gpu_addr, cbuf_index, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
+                                    write_reach);
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.native_storage_memo_calls, 1);
+    }
+    auto& memo = native_storage_memo[memo_stage][memo_index];
+    const VideoCommon::NativeStorageMemoKey key{
+        .channel = channel_state,
+        .address_space = gpu_memory->GetID(),
+        .generation = gpu_memory->CommandMapGeneration(),
+        .pointer = gpu_addr,
+        .is_written = is_written,
+        .reach_state = write_reach.state,
+        .reach_bytes = write_reach.bytes,
+    };
+    const NativeStorageMemoValue* const hit = binding_memos_enabled ? memo.Find(key) : nullptr;
+    if (hit && !BackStats::VerifyBindingMemos()) {
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.native_storage_memo_hits, 1);
+        }
+        ApplyNativeStorageEffects(hit->effects, cbuf_index);
+        return hit->binding;
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,
+                       1);
+    }
+    VideoCommon::NativeStorageEffects effects;
+    const Binding binding = ComputeNativeStorageBinding(gpu_addr, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
+                                                        write_reach, effects);
+    // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): a hit is computed again and compared; the computation wins.
+    if (hit && (hit->binding != binding || hit->effects != effects) &&
+        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::NativeStorage)) {
+        LOG_ERROR(HW_GPU,
+                  "binding memo mismatch ({}), first one: position {}/{} gpu_addr={:#x} {}: kept device_addr={:#x} "
+                  "size={:#x} mark={:#x} sync={:#x} clipped={}, computed device_addr={:#x} size={:#x} mark={:#x} "
+                  "sync={:#x} clipped={} null={}",
+                  VideoCommon::Name(VideoCommon::BindingMemoKind::NativeStorage), memo_stage, memo_index, gpu_addr,
+                  is_written ? "written" : "read", hit->binding.device_addr, hit->binding.size,
+                  hit->binding.mark_size, hit->binding.sync_size, hit->effects.clipped, binding.device_addr,
+                  binding.size, binding.mark_size, binding.sync_size, effects.clipped, effects.is_null);
+    }
+    ApplyNativeStorageEffects(effects, cbuf_index);
+    if (effects.is_null || !binding_memos_enabled) {
+        memo.Clear();
+    } else {
+        memo.Store(key, NativeStorageMemoValue{binding, effects});
+    }
+    return binding;
+}
+
+template <class P>
+Binding BufferCache<P>::ComputeNativeStorageBinding(GPUVAddr gpu_addr, bool is_written, u64 mapped_size,
+                                                    const VideoCommon::NativeWriteReach& write_reach,
+                                                    VideoCommon::NativeStorageEffects& effects) const {
     const u64 limit = VideoCommon::EffectiveStorageRangeLimit(runtime.GetMaxStorageBufferRange(), CACHING_PAGESIZE);
     const u64 wanted = StorageBufferSize(mapped_size, 0, true);
     const u64 request = (std::min)(wanted, limit);
     const u64 contiguous = wanted ? gpu_memory->DeviceContiguousSize(gpu_addr, request) : 0;
+    effects = VideoCommon::NativeStorageEffects{
+        .gpu_addr = gpu_addr,
+        .mapped_size = mapped_size,
+        .contiguous = contiguous,
+        .limit = limit,
+        .is_written = is_written,
+        .reach_state = write_reach.state,
+    };
 
     // Alignment only applies to the offset of the buffer
     const u32 alignment = runtime.GetStorageBufferAlignment();
     const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
     const std::optional<DAddr> aligned_device_addr = gpu_memory->GpuToCpuAddress(aligned_gpu_addr);
-    // Smell-D2: a null native binding makes the shader read zeros; counted by reason and logged with a limit.
+    // Smell-D2: a null native binding makes the shader read zeros; counted by reason and logged with a limit (both in
+    // ApplyNativeStorageEffects).
     const auto null_binding = [&](VideoCommon::NativeStorageNull reason) {
-        const auto note = VideoCommon::NoteNativeStorageNull(VideoCommon::native_storage_null, reason);
-        if (note.log) {
-            LOG_WARNING(HW_GPU,
-                        "native storage binding is null ({}, total {}): cbuf index {} gpu_addr={:#x} mapped={:#x} "
-                        "contiguous={:#x} {}",
-                        VideoCommon::Name(reason), note.total, cbuf_index, gpu_addr, mapped_size, contiguous,
-                        is_written ? "written" : "read");
-        }
+        effects.is_null = true;
+        effects.null_reason = reason;
         return NULL_BINDING;
     };
     if (!aligned_device_addr) {
@@ -2574,32 +2656,17 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
         return null_binding(VideoCommon::NativeStorageNull::NoContiguousRun);
     }
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
-    ASSERT_MSG(device_addr, "Unaligned storage buffer address not found for cbuf index {}", cbuf_index);
+    ASSERT_MSG(device_addr, "Unaligned storage buffer address not found for gpu_addr {:#x}", gpu_addr);
 
     const u64 gpu_prefix = gpu_addr - aligned_gpu_addr;
     const u64 device_prefix = *device_addr >= *aligned_device_addr ? *device_addr - *aligned_device_addr : gpu_prefix;
     const auto range = VideoCommon::FitNativeStorageRange(contiguous, wanted > request && contiguous >= request,
                                                           gpu_prefix, device_prefix, *device_addr,
                                                           Core::DEVICE_PAGESIZE, is_written, limit);
-    if (range.clipped) {
-        const u64 total = ++VideoCommon::native_storage_range_clipped;
-        if (VideoCommon::ShouldLogNativeStorageClip(total)) {
-            LOG_WARNING(HW_GPU,
-                        "native storage range clipped (total {}): gpu_addr={:#x} mapped={:#x} contiguous={:#x} "
-                        "bound={:#x} limit={:#x} {}",
-                        total, gpu_addr, mapped_size, contiguous, range.binding_size, limit,
-                        is_written ? "written" : "read");
-        }
-    }
+    effects.clipped = range.clipped;
+    effects.binding_size = range.binding_size;
     if (range.size == 0) {
         return null_binding(VideoCommon::NativeStorageNull::EmptyRange);
-    }
-    if (VideoCommon::BackStats::Enabled()) {
-        namespace BackStats = VideoCommon::BackStats;
-        BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
-        BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
-        BackStats::Add(is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
-                       range.binding_size);
     }
     // Inventory 7.9.19: the binding keeps its reach; the mark and the per-use synchronization cover a window.
     // Inventory 7.9.26: with a resolved write reach the mark is that reach instead (the relaxation of the mark window
@@ -2609,19 +2676,8 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
         VideoCommon::PlanNativeStorageMark(range.binding_size, prefix, native_storage_caps, write_reach);
     const u64 mark_size = mark.size;
     const u64 sync_size = VideoCommon::NativeStorageWindow(range.binding_size, prefix, native_storage_caps.sync_window_bytes);
-    if (is_written && VideoCommon::BackStats::Enabled()) {
-        namespace BackStats = VideoCommon::BackStats;
-        using State = VideoCommon::NativeWriteReach::State;
-        BackStats::Add(BackStats::shared.native_ssbo_marked_bytes, mark_size);
-        if (mark.by_extent) {
-            BackStats::Add(BackStats::shared.native_ssbo_extent_marks, 1);
-            BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, mark_size);
-        } else if (write_reach.state == State::Unproven) {
-            BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);
-        } else if (write_reach.state == State::Unresolved) {
-            BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);
-        }
-    }
+    effects.mark_size = mark_size;
+    effects.by_extent = mark.by_extent;
     return Binding{
         .device_addr = *aligned_device_addr,
         .gpu_addr = aligned_gpu_addr,
@@ -2630,6 +2686,51 @@ Binding BufferCache<P>::NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, 
         .mark_size = static_cast<u32>(mark_size),
         .sync_size = static_cast<u32>(sync_size),
     };
+}
+
+template <class P>
+void BufferCache<P>::ApplyNativeStorageEffects(const VideoCommon::NativeStorageEffects& effects, u32 cbuf_index) const {
+    if (effects.clipped) {
+        const u64 total = ++VideoCommon::native_storage_range_clipped;
+        if (VideoCommon::ShouldLogNativeStorageClip(total)) {
+            LOG_WARNING(HW_GPU,
+                        "native storage range clipped (total {}): gpu_addr={:#x} mapped={:#x} contiguous={:#x} "
+                        "bound={:#x} limit={:#x} {}",
+                        total, effects.gpu_addr, effects.mapped_size, effects.contiguous, effects.binding_size,
+                        effects.limit, effects.is_written ? "written" : "read");
+        }
+    }
+    if (effects.is_null) {
+        const auto note = VideoCommon::NoteNativeStorageNull(VideoCommon::native_storage_null, effects.null_reason);
+        if (note.log) {
+            LOG_WARNING(HW_GPU,
+                        "native storage binding is null ({}, total {}): cbuf index {} gpu_addr={:#x} mapped={:#x} "
+                        "contiguous={:#x} {}",
+                        VideoCommon::Name(effects.null_reason), note.total, cbuf_index, effects.gpu_addr,
+                        effects.mapped_size, effects.contiguous, effects.is_written ? "written" : "read");
+        }
+        return;
+    }
+    if (VideoCommon::BackStats::Enabled()) {
+        namespace BackStats = VideoCommon::BackStats;
+        BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
+        BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
+        BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
+                       effects.binding_size);
+    }
+    if (effects.is_written && VideoCommon::BackStats::Enabled()) {
+        namespace BackStats = VideoCommon::BackStats;
+        using State = VideoCommon::NativeWriteReach::State;
+        BackStats::Add(BackStats::shared.native_ssbo_marked_bytes, effects.mark_size);
+        if (effects.by_extent) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_marks, 1);
+            BackStats::Add(BackStats::shared.native_ssbo_extent_marked_bytes, effects.mark_size);
+        } else if (effects.reach_state == State::Unproven) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_unproven, 1);
+        } else if (effects.reach_state == State::Unresolved) {
+            BackStats::Add(BackStats::shared.native_ssbo_extent_unresolved, 1);
+        }
+    }
 }
 
 template <class P>

@@ -13,6 +13,7 @@
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "memory_manager.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/invalidation_accumulator.h"
@@ -752,6 +753,10 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
         if (run.complete) {
             return remaining;
         }
+    }
+    // Inventory 7.9.37 (7.9-D23): how many calls still walk the table; decides P5 (per-thread caches).
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.device_contiguous_walks, 1);
     }
     // Walk past the request so bindings that slide forward through the same run hit the cache.
     ContiguousRun run = WalkContiguousRun(gpu_addr, max_size * 2);

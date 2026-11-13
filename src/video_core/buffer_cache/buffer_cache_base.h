@@ -32,6 +32,7 @@
 #include "shader_recompiler/storage_write_extent.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
@@ -102,6 +103,8 @@ struct Binding {
     /// Native storage bindings only (inventory 7.9.19), from the start of the binding; zero is the whole size.
     u32 mark_size{}; ///< What a written binding marks as written by the GPU
     u32 sync_size{}; ///< What is synchronized on every use; the rest once per frame
+
+    bool operator==(const Binding&) const = default;
 };
 
 struct MultiRangeSegment {
@@ -525,14 +528,36 @@ private:
 
     /// Inventory 7.9.26: the storage binding of a compute dispatch. Resolves the program's write extent with the
     /// block and the grid of the dispatch in course (the grid only when it is not indirect) and hands the result on.
+    /// Inventory 7.9.37 (P2): a binding position of the native storage memo, `memo_stage` NUM_STAGES being compute.
+    /// NO_STORAGE_MEMO computes without the memo (only the harness binds outside a position).
+    static constexpr size_t NO_STORAGE_MEMO = ~size_t{0};
+
+    /// Inventory 7.9.26: the storage binding of a compute dispatch. Resolves the program's write extent with the
+    /// block and the grid of the dispatch in course (the grid only when it is not indirect) and hands the result on.
     [[nodiscard]] Binding ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
-                                                      const Shader::StorageWriteExtent& write_extent) const;
+                                                      const Shader::StorageWriteExtent& write_extent,
+                                                      size_t memo_index = NO_STORAGE_MEMO) const;
 
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
-                                               const VideoCommon::NativeWriteReach& write_reach = {}) const;
+                                               const VideoCommon::NativeWriteReach& write_reach = {},
+                                               size_t memo_stage = NO_STORAGE_MEMO, size_t memo_index = 0) const;
 
+    /// The native storage binding, computed and with its effects applied (no memo).
     [[nodiscard]] Binding NativeStorageBinding(GPUVAddr gpu_addr, u32 cbuf_index, bool is_written, u64 mapped_size,
                                                const VideoCommon::NativeWriteReach& write_reach = {}) const;
+
+    /// Inventory 7.9.37 (P2): the native storage binding of a position, from its memo when the key is unchanged.
+    [[nodiscard]] Binding NativeStorageBindingAt(size_t memo_stage, size_t memo_index, GPUVAddr gpu_addr, u32 cbuf_index,
+                                                 bool is_written,
+                                                 const VideoCommon::NativeWriteReach& write_reach) const;
+
+    /// The computation of a native storage binding, without effects: they go to `effects` (7.9-D19).
+    [[nodiscard]] Binding ComputeNativeStorageBinding(GPUVAddr gpu_addr, bool is_written, u64 mapped_size,
+                                                      const VideoCommon::NativeWriteReach& write_reach,
+                                                      VideoCommon::NativeStorageEffects& effects) const;
+
+    /// The one place the effects of a native storage binding are applied, computed or from the memo (7.9-D19).
+    void ApplyNativeStorageEffects(const VideoCommon::NativeStorageEffects& effects, u32 cbuf_index) const;
 
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);
@@ -647,6 +672,20 @@ private:
     u64 total_used_memory = 0;
     /// Experiment ceilings of inventory 7.9.11 (E1-C); set in the constructor and only read afterwards.
     VideoCommon::NativeStorageCaps native_storage_caps;
+    /// Inventory 7.9.37 (CQ2): the binding memos are on. Only the storage-cache-harness clears it, to compare the same
+    /// sequence with and without them; production never changes it (the memos are exact, so they are no behaviour
+    /// choice and have no key).
+    bool binding_memos_enabled = true;
+    /// Inventory 7.9.37 (P2): the last native storage binding of each position (row NUM_STAGES: compute) and its
+    /// effects. Mutable because the binding methods are const; touched only by the thread that binds.
+    struct NativeStorageMemoValue {
+        Binding binding;
+        VideoCommon::NativeStorageEffects effects;
+    };
+    mutable std::array<std::array<VideoCommon::BindingMemo<VideoCommon::NativeStorageMemoKey, NativeStorageMemoValue>,
+                                  NUM_STORAGE_BUFFERS>,
+                       NUM_STAGES + 1>
+        native_storage_memo{};
     u64 minimum_memory = 0;
     u64 critical_memory = 0;
     BufferId inline_buffer_id;

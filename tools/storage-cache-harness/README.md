@@ -29,3 +29,12 @@ Inventory 7.9.37 (CQ2). P1: `video_core/map_generation.h` is compiled as is, and
 `MemoryManager::Map`, `MapSparse` and `Unmap` are extracted over `FakeMemoryManager` (fakes.h), whose table operations
 record the generation they see and whether the command map mutex is held. Not covered: that the exit bump happens
 before the mutex is released (the fake cannot observe the order of the two destructors), and the real page table.
+P2: the real `NativeStorageBindingAt` (the memo), `ComputeNativeStorageBinding` and `ApplyNativeStorageEffects`, reached
+through the real `StorageBufferBinding`; `FakeGpu` carries an address space id, a `MapGeneration`, a mapping the cases
+change with or without the generation (the latter stands for a writer outside the protocol) and a hook inside
+`DeviceContiguousSize`. The same sequence runs with the memo on and off (`binding_memos_enabled`, a test-only member)
+and must give equal bindings and equal counters. A third mode, `EDEN_BACK_THREAD_STATS=2`, runs every case with the
+verification of the memo hits (7.9-D24); `mutants.py` runs the verification mutants in that mode. Not covered: the
+walk counter inside `MemoryManager::DeviceContiguousSize` (memory_manager.cpp does not build here) and the callers'
+positions (`BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`). The mutant that drops the off switch from the lookup
+is equivalent (the store is also skipped when off) and is not in the list.

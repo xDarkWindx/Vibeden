@@ -34,7 +34,9 @@ def generate(root=ROOT):
     for anchor in ['typename BufferCache<P>::OverlapResult BufferCache<P>::ResolveOverlaps',
                    'void BufferCache<P>::JoinOverlap', 'BufferId BufferCache<P>::CreateBuffer',
                    'void BufferCache<P>::PopAsyncBuffers', 'Binding BufferCache<P>::ComputeStorageBufferBinding',
-                   'Binding BufferCache<P>::StorageBufferBinding', 'Binding BufferCache<P>::NativeStorageBinding',
+                   'Binding BufferCache<P>::StorageBufferBinding', 'Binding BufferCache<P>::NativeStorageBinding(',
+                   'Binding BufferCache<P>::NativeStorageBindingAt', 'Binding BufferCache<P>::ComputeNativeStorageBinding',
+                   'void BufferCache<P>::ApplyNativeStorageEffects',
                    'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding']:
         result.append('template<class P>\n' + block(cache, anchor))
     # Inventory 7.9.37 (P1): the three writers of the page table, over a fake page table that records what it sees.
@@ -43,7 +45,8 @@ def generate(root=ROOT):
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
     # The whole report block, including counter exchange and real format arguments.
     pos = stats.index('const u64 native_bindings = Take(')
-    result.append('inline void ReportStorage(double seconds) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
+    result.append('inline void ReportStorage(double seconds, u64 draws = 0) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
+                  'struct { u64 draws; } d{draws};\n'
                   'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
                   'const auto avg = [](u64 n, u64 d) { return d ? double(n)/d : 0.; };\n'
                   + block(stats[stats.rfind('{', 0, pos):], '{') + '\n}')
