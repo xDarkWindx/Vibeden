@@ -7352,6 +7352,41 @@ profundidade. **Captura que decide (Nsight, cabana):** no draw de luz de `5b1a1b
 `0878be0dcd8108d2`), a imagem ligada ao descritor do array 2D de profundidade: formato, camadas e conteúdo. Tudo 1,0 ou
 limpo: o passe que desenha o mapa é o problema; com profundidades dos objetos: é a ligação ou a comparação.
 
+### S15.76 Luz estourada e névoa branca: os dois programas batem com a referência; suspeito passa a ser a leitura de volta da exposição no nível `Low` (subagente codador e planejador, 2026-11-13; sem código)
+
+**Pista de partida:** o Fritchii `4f5c531` tem o mesmo defeito e o esconde com um contorno opt-in por título e por hash
+(`ir_opt/oot_visual_workaround.h`: ×0,25 numa soma do compute de névoa `780c0536b89fc89e`, ×0,65 na exposição `cb3[0x38]`
+do fragmento `bded5ce917183214`). Não é portável (`AGENTS.md` 4).
+
+**O que foi conferido (relato do subagente, por decodificação e IR; nada medido no jogo):**
+- o IR dos dois programas é **idêntico** ao da referência (`tools/native-ir-diff`), e a névoa é uma integração de froxels
+  coerente em si: entradas só do `cb3` (CPU) e de três texturas 3D que o compute `ad3861037edff0f5` produz (o mesmo que lê
+  a sombra do sol);
+- os suspeitos de lowering no caminho (escala do `FMUL`, `MUFU`, `FADD` com modificadores, `F2I`, `FFMA`, amostra 3D)
+  conferem campo a campo; a escala do `FMUL` é inferida pelo uso no zip (1/(4·NL·NV) em 429 programas), sem documento do ISA;
+- **limite:** os nativos da névoa, da exposição e do `ad38` não estão no zip (só entram recusados e `BRX`), então o lowering
+  deles foi conferido só no nível Maxwell;
+- o histograma de luminância (`61ce12bf26696683`, nativo no zip) baixa certo, inclusive a agregação por warp.
+
+**Caminho da exposição (verificado no IR):** o tonemap multiplica por `cb3[0x38]`, que a CPU do jogo escreve; a exposição
+adaptada vive na GPU numa textura 1×1. A CPU precisa ler de volta um dado escrito pela GPU.
+
+**Hipótese principal:** todas as partidas do Ocarina guardadas rodam com `gpu_accuracy=Low`, e a referência também usa
+`Low` por padrão. Nesse nível, textura escrita pela GPU não é descarregada para leitura da CPU (`video_core/accuracy_parts.h`,
+`TextureFlush`): a CPU calcularia a exposição com luminância velha ou zero e estouraria a imagem. Explica o sintoma nos
+dois emuladores. A névoa pode ser pré-exposta pelo mesmo valor (hipótese).
+
+**Experimentos sem recompilar, por custo:**
+1. `EDEN_GPU_HIGH_PARTS=2` (só o flush de texturas), depois `=6`; ou a opção de precisão da GPU em `High`. Mesmo ponto
+   fora da cabana e dentro. Se a luz e a névoa normalizarem: vira regra geral (leitura de volta exata para o que a CPU lê
+   da GPU), com o custo medido em A/B.
+2. `EDEN_NATIVE_FRONTEND=auto` com o cache de shaders fora do lugar: o frontend direto (independente dos dois lowerings).
+   Se mudar, o culpado é o lowering.
+3. A captura do Nsight de S15.75 (a sombra alimenta o `ad38`, que alimenta a névoa).
+
+**Pendência de ferramenta:** o dump de nativos só guarda recusados e `BRX`; para conferir o lowering de um programa aceito
+falta dumpar o nativo também no sucesso (item para o codador, pequeno).
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por
