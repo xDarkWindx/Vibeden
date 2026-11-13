@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 9225 KiB em 16 pastas, 36 partidas.
+- Total guardado: 9396 KiB em 16 pastas, 36 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -73,6 +73,7 @@ está na linha da pasta no `README.md`.
 | --- | --- | --- | --- | --- | --- |
 | `2026-11-13-feixes-fc713ed` | `anexo-feixes-2.jpg` | jpg | `native-shader-gaps.md` S15.64 | `9f9e0298` | 134 |
 | `2026-11-13-feixes-fc713ed` | `anexo-feixes-1.jpg` | jpg | `native-shader-gaps.md` S15.64 | `0dcea246` | 151 |
+| `2026-11-13-cunha-fora-2a4a2cf` | `anexo-cunha-varanda.jpg` | jpg | `native-shader-gaps.md` S15.67 | `6ffa802f` | 171 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-vibeden-0edacc7.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `1c826c3e` | 220 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `86739479` | 218 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4-no-mesh.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `2472b4af` | 194 |
