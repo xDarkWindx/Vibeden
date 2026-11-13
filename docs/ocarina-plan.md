@@ -23,6 +23,7 @@ com os mesmos rótulos, em `history/ocarina-plan-record.md`. Vídeo (O0.12, O1e,
 | O1f | Metade de cima do vídeo preta | — | `encerrado`; causa no binding de 8 MiB, conserto no 7.9 | "Vídeo: metade de cima preta", abaixo |
 | O1g | Vídeo AV1 pelo FFmpeg (dav1d ou hardware) | localizada | `aprovado`; falta o A/B | `video-plan.md` O1g |
 | O1h | Pular programas nativos por hash (diagnóstico) | localizada | `retirado`; código removido | registro, O1h |
+| O1i | **"Userspace PANIC" a cada partida: `prepo:u` comando 10500 sem implementação** | localizada (serviço) | `aberto` | O1i, abaixo |
 | O2 | K2: macros acima da instrução 0x1000 | contrato (MME) | `aberto`; esperava o O0 confirmar a dependência | `ocarina-lichii-adaptation-study.md` |
 | O3 | 7.5: contador de amostras atravessando submissões | contrato | `aprovado` | `gpu-contract-inventory.md` 7.5 |
 | O4 | Renderização: task/mesh (G1), warp 32 (G2), clears/queries/publicação (G3) | contrato | `aberto`; depois de a cena 3D abrir | `native-shader-gaps.md` S10 a S12 |
@@ -1167,3 +1168,20 @@ Os 20 foram então reexecutados. Casos exatos que derrubaram cada um, ajustes e 
 `history/coder-o1c-b2-mutants.md`. Harness final: ring **13/56 ×6** e lifecycle **2/106 ×6**, O2/ASan+UBSan,
 `detect_leaks=0`, saída 0. Sem mutante com sanitizer, vazamento, MSVC, jogo ou A/B: ferramenta/teste; gates do O1c.2
 mantidos. Os 20 kills antigos de O1c.1 não são usados como evidência de classificação; esta rodada os substitui.
+
+## Item O1i: o "Userspace PANIC" de toda partida (planejador, 2026-11-13; lido no log `075604`, `docs/logs/2026-11-13-noite-e05e3f1`)
+
+**O que o log mostra (verificado, em todas as partidas recentes do Ocarina, entre 46 s e 192 s):** o jogo chama o comando
+**10500** do serviço `prepo:u` (relatório de uso), que não existe aqui. O `use_auto_stub` responde sem o objeto que o jogo
+espera; a chamada seguinte usa um id de objeto lixo (`object_id 1229145683 is too big`, sessão inválida), o jogo grava
+`SetTerminateResult 2010-0212` e quebra a execução (`svc Break`, o "Userspace PANIC"). O emulador ignora a quebra e o jogo
+segue; o efeito visível é desconhecido (provavelmente só a thread do relatório morre).
+
+**Referência:** o `prepo.cpp` do Fritchii `4f5c531` é igual ao nosso (sem 10500): a referência tem o mesmo PANIC (hipótese:
+não conferido num log dela).
+
+**O que falta para o porte:** a assinatura do 10500 (comando novo de firmware do Switch 2; o buffer mostra PID e um handle
+copiado, e a resposta parece trazer uma interface). Procurar nos outros forks (`zortos293/lichii`, Eglantine) antes de
+desenhar. Prioridade baixa enquanto não houver efeito visível: entra quando a imagem estiver resolvida, ou antes se algo do
+jogo parar de funcionar depois de ~46 s.
+

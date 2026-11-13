@@ -60,3 +60,10 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 
 11. **Lote curto S15.63 (codador, 2026-11-13):** diff `fc713ed..746db98`, relato S15.65 (patch do item 3, `0x499`/`0x2bf`,
     S15-D34, D38, D40). O `fc713ed` e o `1b8f10a` já rodaram no Windows (S15.64, S15.66); o resto só na nuvem.
+
+12. **C-2 refeito (planejador, 2026-11-13):** `ocarina-walk-design.md` 38, rascunho de porte do Fritchii `bd27dc7` (a frente
+    não manda `draw.end` no laço de instância nem `vertex_buffer.first/count` repetidos). Olhar os riscos listados lá
+    (frente e trás discordarem sobre o laço) e o teste proposto.
+13. **Commits sem revisão da madrugada e da manhã de 2026-11-13:** `native-shader-gaps.md` S15.69, S15.70, S15.73 a S15.77,
+    S16.6; `gpu-contract-inventory.md` 7.9.41; `perf-ledger.md` 9.4. Os de código estão marcados no `validation-log.md`.
+

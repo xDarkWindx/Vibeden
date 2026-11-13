@@ -74,7 +74,7 @@ por último o que é contrato. **Ganho** é por quadro no ponto de medida da lin
 | **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
 | C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | `aberto` | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
 | C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | `aberto` (junto com C-1) | A1 | idem |
-| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | `aberto` | A4 (D4) | `ocarina-walk-design.md` 5 e 30; fork: itens 9 e 16 da seção 6 |
+| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | `em desenho` (rascunho em `ocarina-walk-design.md` 38, porte de Fritchii `bd27dc7`; no revisor) | A4 (D4) | `ocarina-walk-design.md` 5, 30 e 38; fork: itens 9 e 16 da seção 6 |
 | C4 | **C-4 / P-5**: custo por draw (11,2 ms) | o que B1 a B4 não levarem; candidatos E1 a E7 | localizada a contrato | `aberto` | B1 a B4 medidos | `ocarina-walk-design.md` 6; seção 8.4; fork: item 10 |
 | **D. Ocarina andando (as quedas)** | | | | | | |
 | D1 | **P-2**: envio pulado da imagem nova que uma cópia escreve inteira; alvo substituído | 57% a 78% dos bytes enviados têm cópia que os cobre (medido, D1) | contrato | `aberto` (destravado; falta o desenho) | — | `ocarina-walk-design.md` 4; fork: itens 14, 15, 18 e as linhas 7.10 da seção 6 |

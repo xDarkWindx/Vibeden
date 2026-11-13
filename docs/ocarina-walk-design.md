@@ -1726,3 +1726,50 @@ uma partida; as outras duas da rodada dão a mesma forma).
   cai para ~28% do que `perf-ledger.md` M.2.1 estimava (hipótese).
 - **O que derrubaria:** o par de instância sair barato no perfil (aí o `other busy` está em outro lugar); as esperas
   quietas não custarem o que o teto supõe.
+
+## 38. C-2 refeito pelo D4: a frente não manda à trás as escritas do laço de instância que ela ignora (planejador, 2026-11-13; rascunho para revisão; sobre `8e52e87b`)
+
+**Problema (medido em 37, D4):** parado na porta da cabana, ~11 mil pares `draw.begin`/`draw.end` por quadro só acumulam
+instância; a trás processa cada escrita do par para fechar ~3 draws instanciados. É o candidato ao `other busy` (26% da
+trás, ~7 ms por quadro em `8a93fa6`; a parte que o par leva é hipótese).
+
+**Referência (lida em Fritchii `fritchii-v5.8.4`, `4f5c531`, commit `bd27dc7`, porte do zortos293/Lichii#178; nada rodou):**
+a frente acompanha se a trás está num laço de instância (`draw.begin` com `instance_id` `Subsequent` entra; `First` e os
+`draw_inline_index`/`inline_index_*` saem) e **não manda** três escritas que a trás ignoraria:
+- `draw.end` dentro do laço, com o mesmo valor do registrador e a sombra mantida (no laço o `DrawEnd` não desenha; o draw sai
+  no `draw.begin First` seguinte ou na primeira escrita fora do laço);
+- `vertex_buffer.first` e `vertex_buffer.count` com o mesmo valor (o gerenciador de draws só os guarda).
+O `draw.begin` em várias palavras é seguido palavra a palavra (a trás roda cada uma). Medida deles: o Ocarina manda ~520 mil
+`draw.end` e ~390 mil `vertex_buffer.count` repetidos por segundo.
+
+**Aqui (lido em `maxwell_3d.cpp` `FrontWrite`/`FrontCallMultiMethod` e `draw_manager.cpp`):** o `FrontWrite` já descarta
+escrita **não executável** com o mesmo valor (`!execution_mask`), mas `draw.end` e `vertex_buffer.first/count` são
+executáveis e sempre vão ao anel. No `DrawEnd` da trás, modo `Instance` sem `force_draw`, só a estatística D4
+(`NoteAccumulated`) roda; `vertex_buffer.first/count` caem no `break` do `ProcessMethodCall`.
+
+**Mecanismo (porte próprio):** `FrontState` ganha `instance_loop`; `FrontTrackInstanceLoop` e `FrontSkipsLoopWrite` como na
+referência, chamados no `FrontWrite` antes do envio e no `FrontCallMultiMethod` (palavra a palavra para `draw.begin`), com
+`Replay` lendo a sombra. Sem a chave de experimento da referência: a regra é exata (a trás não faria nada com a escrita).
+
+**O que muda de propósito:** o contador D4 de instâncias acumuladas deixa de contar os `draw.end` não enviados. O relato diz,
+e a linha D4 passa a dizer "na trás" (ou a frente conta os pulados, se for barato).
+
+**O que não muda:** o draw instanciado (contagem e momento), os draws de fora do laço, o índice (`index_buffer.*` continua
+indo sempre, porque marca o índice sujo), a ordem do anel.
+
+**Riscos que o revisor deve olhar:** a frente e a trás discordarem sobre estar no laço (um caminho que muda o modo do
+gerenciador de draws e a frente não acompanha: macros que escrevem `draw.begin` na trás? o `DrawTexture`? o `Clear`?); a
+sombra em `Replay`; `draw.end` com valor diferente (vai sempre).
+
+**Testes:** a frente não compila na nuvem inteira; o desenho pede um cabeçalho puro com o rastreador de laço e a decisão de
+pular (entrada: método, valor, estado; saída: pula ou não), testado contra uma réplica do `DrawManager` da trás numa
+sequência aleatória de escritas (oráculo: mesmo draw, mesma contagem de instâncias, com e sem os pulos). Mutações: não sair do
+laço no `First`; pular `draw.end` fora do laço; pular com valor diferente.
+
+**Medida no Windows:** Ocarina parado na porta e andando: `other busy`, trás por draw e FPS contra a partida anterior; D4 com
+os mesmos draws por quadro (prova de que nada some); imagem igual.
+
+**Fase 2, depois da medida (não entra agora):** `c51c24f` bit 2 da referência (grupos idênticos de laço como uma entrada
+`DrawBatch` no anel). Só se a fase 1 deixar o par ainda caro.
+
+**Classe:** contrato (protocolo frente/trás do split), localizado num arquivo. Desenho passa pelo revisor antes do codador.
