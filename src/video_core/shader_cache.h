@@ -43,9 +43,9 @@ namespace VideoCommon {
 /// track (untracked_global_no_low_address, S16.16 H2a) are said in the same line, apart.
 void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash);
 
-/// S16.16 H3: a native program with values read before any write (Shader::Info::undefined_u1_values and
-/// undefined_u32_values, emitted as OpUndef) is said with its hash, under a log budget that starts again with each
-/// game. A Switch 1 program is not said (`native` false): it may have them routinely.
+/// S16.16 H3: a native program with values that have no write on some path (Shader::Info::undefined_u1_values and
+/// undefined_u32_values, emitted as OpUndef) is said with its hash at Info level, under a log budget that starts again
+/// with each game. It is a count, not a defect by itself (S16.18). A Switch 1 program is not said (`native` false).
 void NoteUndefinedValues(const Shader::Info& info, u64 unique_hash, bool native);
 
 class GenericEnvironment;

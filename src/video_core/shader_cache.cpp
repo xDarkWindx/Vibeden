@@ -59,11 +59,14 @@ void NoteUndefinedValues(const Shader::Info& info, u64 unique_hash, bool native)
     static std::atomic<u64> programs{};
     const u64 programs_so_far{++programs};
     if (const auto note = budget.Next(); note.log) {
-        LOG_WARNING(Shader,
-                    "Native program {:016x} reads values never written: {} undefined 32-bit values (registers) and {} "
-                    "undefined 1-bit values (predicates or flags), emitted as OpUndef (programs in this game: {}; in "
-                    "the process: {})",
-                    unique_hash, info.undefined_u32_values, info.undefined_u1_values, note.total, programs_so_far);
+        // S16.18: Info, not Warning, and no claim that the value is read. Over the dumped programs about half have
+        // such values, from two structural sources: the native lowering swapping the predicate banks (it loads the
+        // uniform predicates from a register no instruction wrote yet) and a fragment path that leaves a colour
+        // output unwritten.
+        LOG_INFO(Shader,
+                 "Native program {:016x} has values with no write on some path, emitted as OpUndef: {} of 32 bits "
+                 "(registers) and {} of 1 bit (predicates or flags) (programs in this game: {}; in the process: {})",
+                 unique_hash, info.undefined_u32_values, info.undefined_u1_values, note.total, programs_so_far);
     }
 }
 
