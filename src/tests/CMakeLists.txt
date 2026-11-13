@@ -6,6 +6,7 @@
 
 add_executable(tests
     common/bit_field.cpp
+    common/log_budget.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/fibers.cpp

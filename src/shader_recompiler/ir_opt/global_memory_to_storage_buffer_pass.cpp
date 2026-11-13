@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <atomic>
 #include <limits>
 #include <optional>
 #include <unordered_map>
@@ -14,6 +15,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
+#include "common/log_budget.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/breadth_first_search.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -70,6 +72,8 @@ struct StorageInfo {
     /// A store or an atomic stayed global (it is not in to_replace). At run time it may land in any descriptor, so
     /// no descriptor of the program can have a proven write extent (inventory 7.9.26).
     bool global_write_left{};
+    /// Global accesses no storage buffer was tracked for (they keep the global memory fallbacks); said once per program.
+    u32 untracked_accesses{};
     /// Track results by the instruction the search starts from, for the first attempt and the
     /// unbiased fallback: accesses through the same address share them, and a search can walk
     /// thousands of instructions (the IR does not change while storage buffers are collected).
@@ -531,8 +535,8 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
             return result;
         }).storage_buffer;
         if (!storage_buffer) {
-            // If that also fails, use NVN fallbacks
-            LOG_WARNING(Shader, "Storage buffer failed to track, using global memory fallbacks");
+            // If that also fails, use NVN fallbacks (said once per program, after the collection)
+            ++info.untracked_accesses;
             info.global_write_left |= IsGlobalMemoryWrite(inst); // no pointer
             return;
         }
@@ -1045,6 +1049,19 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
                 continue;
             }
             CollectStorageBuffers(*block, inst, info, env);
+        }
+    }
+    if (info.untracked_accesses != 0) {
+        // Smell-D4 (S15.60): it was one line per access, 3661 in one Ocarina game, with no limit. One line per program,
+        // with its count, under a budget that starts again with each game.
+        static Common::LogBudget budget;
+        static std::atomic<u64> programs{};
+        const u64 programs_so_far{++programs};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(Shader,
+                        "Storage buffer failed to track for {} global accesses of this program, using global memory "
+                        "fallbacks (programs in this game: {}; in the process: {})",
+                        info.untracked_accesses, note.total, programs_so_far);
         }
     }
     program.info.native_global_bounds |= info.native_runtime_bounds;

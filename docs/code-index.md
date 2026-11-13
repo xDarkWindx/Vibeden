@@ -38,6 +38,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/common/log_budget.h` | Smell-D4: limitador de log que recomeça a cada partida (geração de sessão subida em `BackStats::BeginSession`; primeiras N e potências de dois); puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
 
 ### `src/core/`
@@ -89,6 +90,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/tests/common/log_budget.cpp` | testes do `LogBudget` (`[log-budget]`; compila sozinho com Catch2) |
 | `src/tests/common/policy.cpp` | testes das políticas L4 (`policy-harness`) |
 | `src/tests/common/policy_legacy_l4.h` | Frozen oracle from e4b5fd4. Never used by production or updated with its parsers. |
 | `src/tests/common/policy_session_peer.cpp` | A second translation unit must observe the same object, not just equal defaults. |

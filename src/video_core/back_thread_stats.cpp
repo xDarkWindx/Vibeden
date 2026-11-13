@@ -8,6 +8,7 @@
 
 #include <fmt/format.h>
 
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_thread_stats.h"
@@ -63,6 +64,8 @@ void BeginSession() {
     window_time = {};
     window_stamp = 0;
     draw_thread = DrawThread{};
+    // Smell-D4: every LogBudget starts again with this game.
+    Common::BeginLogSession();
 }
 
 void Report() {
