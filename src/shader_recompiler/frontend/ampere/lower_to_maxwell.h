@@ -1750,6 +1750,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                                                 : insn.Bits(32, 8);
             const bool right = insn.Bits(76, 1) != 0, high_result = insn.Bits(80, 1) != 0;
             // SHF.R.U64 Rd, Ra, Rb, Rc: the low word of the funnel, shift in a register (S15.58 item 2; Fritchii 4f5c531).
+            // A shift of 64 or more gives 0 here. That is an assumption (S15-D38): the immediate form's note says the
+            // hardware clamps a U64 shift to 63, which would give high >> 31; the reference does the same as here.
             if (opcode == 0x219 && insn.words[1] <= 255 && (insn.words[2] & ~0xffU) == 0x00001200U) {
                 right_shift_u64_low(static_cast<u32>(dest), low, high, shift);
                 break;
