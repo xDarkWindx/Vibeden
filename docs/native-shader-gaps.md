@@ -7241,6 +7241,12 @@ entre os dois entrou `3782668` (task e mesh como estágios de subgrupo, S15.74),
 - **continua valendo:** o cache guarda o programa depois do lowering, e o `CACHE_VERSION` novo e a regra do `AGENTS.md` 11
   ficam; a evidência deles é S15.71 e a leitura do código, não esta rodada.
 
+**Partida com log no `dev` de `8a93fa6` (planejador, 2026-11-13; `075604`, mesma pasta; medido, uma partida):** zero recusa
+de shader e zero draw sem pipeline; draws de mesh a 803/s (eram ~350 a 430/s), 3.288 grupos/s, nenhum recusado. Na janela de
+61 a 81 s: 27,5 FPS (mediana 36,1 ms, p95 40,5 ms), **1.816 draws por quadro** (1.587 em `e05e3f1`: a cena desenha mais,
+pelos meshes), trás ocupada 28,2 ms por quadro e **15,5 µs por draw** (17,9 em `e05e3f1`, 19,1 em `fc713ed`). Ou seja: mais
+trabalho por quadro pelo mesmo tempo de quadro. A partida carregou 1.286 pipelines do cache novo (versão 39).
+
 ### S15.74 Relato: task e mesh sem subgrupo no perfil, a lane saía como a constante 0 (codador, 2026-11-13; `3782668` e `5428491`; classe localizada, porte do Fritchii)
 
 **Antes:** a correção do `F2I` de S15.71 (`73ec512`) não tirou as cunhas (rodada em `e05e3f1`, S15.72). Ela continua
