@@ -17,7 +17,8 @@ descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice e
 | Rodar casos do tradutor e do IR sem o emulador | `ir_suite.sh '<filtro>'` (stub de log; `TranslateProgram` não liga por `Settings::values`) | `tools/native-shader-harness/` |
 | Emitir SPIR-V com o backend real e validar | harnesses com o Sirit: `native-hmma-harness`, `native-mesh-harness`, `native-interpolation-harness` | `tools/` |
 | Conjunto de intervalos (inserir, apagar, intersectar) | `Common::RangeSet` (`boost::icl`; `Intersects` é `lower_bound`, sem filtro por página) | `src/common/range_sets.h`, `.inc` |
-| Faixas descartadas pelo cache de texturas e a cópia publicada para outras threads | `DiscardedRanges::Set`, `DiscardWatch::Publish`/`ObserveGpuRead` | `src/video_core/texture_cache/discarded_ranges.h`, `discard_watch.h` |
+| Faixas descartadas pelo cache de texturas e a cópia publicada para outras threads | `DiscardedRanges::Set`, `DiscardWatch::Publish`/`ObserveGpuRead` | `src/video_core/texture_cache/depth_color_conversion.h` | Which shader converter a copy between a depth and a colour image of the same bytes takes (CopyImage, ConvertImage); X8_D24 <-> A8B8G8R8 ported from Frizti/Fritchii 4f5c531. |
+| `src/video_core/texture_cache/discarded_ranges.h`, `discard_watch.h` |
 | Trecho contíguo GPU→dispositivo, com cache | `MemoryManager::DeviceContiguousSize` (32 entradas `contiguous_runs`) e `mapping_generation` (sobe em `Map`, `MapSparse`, `Unmap`) | `src/video_core/memory_manager.h`, `.cpp` |
 | Memória modificada pela GPU ou pela CPU, por página | `memory_tracker_base.h` e `word_manager.h`; `BufferCache::IsRegionGpuModified` (`gpu_modified_ranges`) | `src/video_core/buffer_cache/` |
 | Estatísticas da thread de trás e do quadro | `BackStats` (`Enabled()`, `Stamp()`, `Add`), FrameStats (`frame_stats.h`), D2 a D5 | `src/video_core/back_thread_stats.h`, `frame_stats.h`, `fence_wait_stats.h` |
@@ -114,6 +115,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/clear_cover.cpp` | "The clear covers the image" and "the range lies inside": the two pure decisions of |
 | `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
 | `src/tests/video_core/composite_owner.cpp` | Inventory 7.8 step 1: the production tracker (video_core/composite_owner.h) with real threads. |
+| `src/tests/video_core/depth_color_conversion.cpp` | The converter of every depth/colour view pair and the A8B8G8R8 views of a colour image aliased with X8_D24, against the real video_core/texture_cache/depth_color_conversion.h (`ir_suite.sh` with `NATIVE_IR_TEST`). |
 | `src/tests/video_core/discarded_ranges.cpp` | The record of the images discarded without a download and the question an alarm asks of it |
 | `src/tests/video_core/download_staging.cpp` | teste do staging de download: espera e invalida antes da leitura da CPU (`[download]`) |
 | `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
@@ -172,6 +174,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/video_core/host_shaders/convert_abgr8_to_x8d24.frag` | A8B8G8R8_UNORM -> X8_D24_UNORM (bytes 0 to 2 as the 24 depth bits), ported from Frizti/Fritchii 4f5c531 |
+| `src/video_core/host_shaders/convert_x8d24_to_abgr8.frag` | X8_D24_UNORM -> A8B8G8R8_UNORM, the inverse, ported from Frizti/Fritchii 4f5c531 |
 | `src/video_core/host_shaders/queries_segment_sum.comp` | version 450 |
 
 ### `src/video_core/list_diag/`

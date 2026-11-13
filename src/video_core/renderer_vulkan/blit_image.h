@@ -117,6 +117,12 @@ public:
 
     void ConvertS8D24ToABGR8(const Framebuffer* dst_framebuffer, ImageView& src_image_view);
 
+    /// X8_D24_UNORM <-> A8B8G8R8_UNORM (the 24 depth bits in bytes 0 to 2, low byte first), ported
+    /// from Frizti/Fritchii fritchii-v5.8.4 (4f5c531), blit_image.cpp.
+    void ConvertABGR8ToX8D24(const Framebuffer* dst_framebuffer, const ImageView& src_image_view);
+
+    void ConvertX8D24ToABGR8(const Framebuffer* dst_framebuffer, const ImageView& src_image_view);
+
     void ClearColor(const Framebuffer* dst_framebuffer, u8 color_mask,
                     const std::array<f32, 4>& clear_color, const Region2D& dst_region);
 
@@ -231,6 +237,8 @@ private:
     vk::ShaderModule convert_d32f_to_abgr8_frag;
     vk::ShaderModule convert_d24s8_to_abgr8_frag;
     vk::ShaderModule convert_s8d24_to_abgr8_frag;
+    vk::ShaderModule convert_abgr8_to_x8d24_frag;
+    vk::ShaderModule convert_x8d24_to_abgr8_frag;
     vk::ShaderModule convert_msaa_to_non_msaa_frag;
     vk::ShaderModule convert_msaa_to_non_msaa_sint_frag;
     vk::ShaderModule convert_msaa_to_non_msaa_uint_frag;
@@ -286,6 +294,8 @@ private:
     vk::Pipeline convert_d32f_to_abgr8_pipeline;
     vk::Pipeline convert_d24s8_to_abgr8_pipeline;
     vk::Pipeline convert_s8d24_to_abgr8_pipeline;
+    vk::Pipeline convert_abgr8_to_x8d24_pipeline;
+    vk::Pipeline convert_x8d24_to_abgr8_pipeline;
 };
 
 } // namespace Vulkan

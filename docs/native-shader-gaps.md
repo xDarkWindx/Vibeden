@@ -6945,6 +6945,36 @@ de task e mesh traduzem, emitem e passam no `spirv-val`.
 **Só o Windows confirma:** as cunhas sumirem; a porta, as heras, o cesto e o gorro aparecerem. A sombra é outro defeito (S15.67)
 e não muda com isto.
 
+### S15.69 Frente da sombra: conversão X8_D24 ↔ A8B8G8R8 portada; o que a investigação descartou (subagente codador, conferido só pelo planejador; 2026-11-13)
+
+**Autorização (usuário, 2026-11-13, madrugada):** o planejador abre subagentes codadores e revisa ele mesmo; outro revisor
+confere depois. **Este código não passou pelo revisor: é [pendente de revisão] antes do `main`.**
+
+**O que a investigação mostrou (relato do subagente, sobre o zip e uma sonda de tradução; conferido por amostra):**
+- A sombra do sol é lida por ~60 programas de fragmento e 4 computes com um `TEX.DC` ligado direto (array 2D), pelo caminho
+  normal de descritores, igual ao da referência. Não passa pela tabela em buffer.
+- Os `aspect is not depth` a 148/s são outras texturas da tabela de 1.025 elementos das luzes locais: ruído, não a sombra
+  (bate com o teste do `bind`, que não muda nada). **A pista de S15.67 fica retirada.**
+- A tabela de 180.225 elementos não está no caminho da sombra (`30fc73a642a0053b` não tem comparação de profundidade).
+
+**A diferença portada (Fritchii `4f5c531`):** a cópia entre uma imagem `X8_D24_UNORM` e uma de cor de 4 bytes que a apelida.
+Aqui ela caía num `LOG_DEBUG "Unimplemented texture conversion"` e **não copiava nada** (falha em silêncio, 5.1); um mapa de
+sombra que chega ao sampler por um apelido de cor ficaria com o conteúdo velho. Entram: `texture_cache/depth_color_conversion.h`
+(seletor puro dos pares e a regra do apelido), os dois shaders de conversão, as duas funções no `blit_image`, o despacho em
+`ConvertImage` e as views em `CopyImage`. O par sem conversor agora avisa uma vez por par, em `Warning`.
+
+**Hipótese até a rodada:** que o mapa de sombra (ou o apelido dele) seja `X8_D24` e que essa cópia aconteça na cabana. O log
+decide: qualquer linha `No texture conversion from … to …` nomeia o próximo par que falta.
+
+**Rodou (subagente):** `[depth-color-conversion]` 3 casos, 25.103 asserções; 5 mutações de 5 derrubadas; `glslangValidator`
+nos dois shaders; `msvc-check` 0 achados (`blit_image.cpp` não verificado por ele; sintaxe conferida à mão com cabeçalhos
+substitutos). **Conferência do planejador:** leitura do diff inteiro contra o `blit_image.cpp`, `conversion.h` e os shaders
+da referência; o seletor reproduz os pares antigos. **Não compila na nuvem:** `vk_texture_cache.cpp`, `blit_image.cpp`,
+`texture_cache.h`, a geração dos SPIR-V.
+
+**Se a sombra não vier:** captura do Nsight na porta da cabana, no draw de luz que amostra `TEX.DC` no array 2D (programa
+como `5b1a1b108f91fed5`): formato, tamanho e camadas da imagem ligada, e o último draw ou cópia que a escreveu no quadro.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por

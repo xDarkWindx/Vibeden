@@ -74,6 +74,7 @@ add_executable(tests
     video_core/discarded_ranges.cpp
     video_core/gpu_timestamp.cpp
     video_core/alias_cover.cpp
+    video_core/depth_color_conversion.cpp
     video_core/register_write_stats.cpp
     input_common/calibration_configuration_job.cpp
 )

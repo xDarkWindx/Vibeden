@@ -283,6 +283,7 @@ add_library(video_core STATIC
     texture_cache/lookup_memo.h
     texture_cache/render_targets.h
     texture_cache/alias_cover.h
+    texture_cache/depth_color_conversion.h
     texture_cache/bc_transcode.h
     texture_cache/clear_cover.h
     texture_cache/discard_watch.h

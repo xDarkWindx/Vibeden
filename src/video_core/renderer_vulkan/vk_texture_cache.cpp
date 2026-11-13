@@ -33,6 +33,7 @@
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/bc_transcode.h"
+#include "video_core/texture_cache/depth_color_conversion.h"
 #include "video_core/texture_cache/formatter.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/texture_cache/util.h"
@@ -1479,66 +1480,33 @@ void TextureCacheRuntime::ConvertImage(Framebuffer* dst, ImageView& dst_view, Im
         return;
     }
 
-    switch (dst_view.format) {
-    case PixelFormat::R16_UNORM:
-        if (src_view.format == PixelFormat::D16_UNORM) {
-            return blit_image_helper.ConvertD16ToR16(dst, src_view);
-        }
-        break;
-    case PixelFormat::A8B8G8R8_SRGB:
-    case PixelFormat::B8G8R8A8_SRGB:
-    case PixelFormat::B8G8R8A8_UNORM:
-        if (src_view.format == PixelFormat::D32_FLOAT) {
-            return blit_image_helper.ConvertD32FToABGR8(dst, src_view);
-        }
-        break;
-    case PixelFormat::A8B8G8R8_UNORM:
-        if (src_view.format == PixelFormat::S8_UINT_D24_UNORM) {
-            return blit_image_helper.ConvertD24S8ToABGR8(dst, src_view);
-        }
-        if (src_view.format == PixelFormat::D24_UNORM_S8_UINT) {
-            return blit_image_helper.ConvertS8D24ToABGR8(dst, src_view);
-        }
-        if (src_view.format == PixelFormat::D32_FLOAT) {
-            return blit_image_helper.ConvertD32FToABGR8(dst, src_view);
-        }
-        break;
-    case PixelFormat::R32_FLOAT:
-        if (src_view.format == PixelFormat::D32_FLOAT) {
-            return blit_image_helper.ConvertD32ToR32(dst, src_view);
-        }
-        break;
-    case PixelFormat::D16_UNORM:
-        if (src_view.format == PixelFormat::R16_UNORM) {
-            return blit_image_helper.ConvertR16ToD16(dst, src_view);
-        }
-        break;
-    case PixelFormat::S8_UINT_D24_UNORM:
-        if (src_view.format == PixelFormat::A8B8G8R8_UNORM ||
-            src_view.format == PixelFormat::B8G8R8A8_UNORM) {
-            return blit_image_helper.ConvertABGR8ToD24S8(dst, src_view);
-        }
-        break;
-    case PixelFormat::D32_FLOAT:
-        if (src_view.format == PixelFormat::A8B8G8R8_UNORM ||
-            src_view.format == PixelFormat::B8G8R8A8_UNORM ||
-            src_view.format == PixelFormat::A8B8G8R8_SRGB ||
-            src_view.format == PixelFormat::B8G8R8A8_SRGB) {
-            return blit_image_helper.ConvertABGR8ToD32F(dst, src_view);
-        }
-        if (src_view.format == PixelFormat::R32_FLOAT) {
-            return blit_image_helper.ConvertR32ToD32(dst, src_view);
-        }
-        break;
-    case PixelFormat::D24_UNORM_S8_UINT:
-        if (src_view.format == PixelFormat::A8B8G8R8_UNORM ||
-            src_view.format == PixelFormat::B8G8R8A8_UNORM ||
-            src_view.format == PixelFormat::A8B8G8R8_SRGB ||
-            src_view.format == PixelFormat::B8G8R8A8_SRGB) {
-            return blit_image_helper.ConvertABGR8ToD24S8(dst, src_view);
-        }
-        break;
-    default:
+    // The pair decides the converter (texture_cache/depth_color_conversion.h, with X8_D24 <-> A8B8G8R8
+    // ported from Frizti/Fritchii fritchii-v5.8.4 4f5c531, TextureCacheRuntime::ConvertImage).
+    using Conversion = VideoCommon::DepthColorConversion;
+    switch (VideoCommon::SelectDepthColorConversion(dst_view.format, src_view.format)) {
+    case Conversion::D16ToR16:
+        return blit_image_helper.ConvertD16ToR16(dst, src_view);
+    case Conversion::D32FToABGR8:
+        return blit_image_helper.ConvertD32FToABGR8(dst, src_view);
+    case Conversion::X8D24ToABGR8:
+        return blit_image_helper.ConvertX8D24ToABGR8(dst, src_view);
+    case Conversion::D24S8ToABGR8:
+        return blit_image_helper.ConvertD24S8ToABGR8(dst, src_view);
+    case Conversion::S8D24ToABGR8:
+        return blit_image_helper.ConvertS8D24ToABGR8(dst, src_view);
+    case Conversion::D32ToR32:
+        return blit_image_helper.ConvertD32ToR32(dst, src_view);
+    case Conversion::R16ToD16:
+        return blit_image_helper.ConvertR16ToD16(dst, src_view);
+    case Conversion::ABGR8ToX8D24:
+        return blit_image_helper.ConvertABGR8ToX8D24(dst, src_view);
+    case Conversion::ABGR8ToD24S8:
+        return blit_image_helper.ConvertABGR8ToD24S8(dst, src_view);
+    case Conversion::ABGR8ToD32F:
+        return blit_image_helper.ConvertABGR8ToD32F(dst, src_view);
+    case Conversion::R32ToD32:
+        return blit_image_helper.ConvertR32ToD32(dst, src_view);
+    case Conversion::None:
         break;
     }
 
@@ -1556,7 +1524,18 @@ void TextureCacheRuntime::ConvertImage(Framebuffer* dst, ImageView& dst_view, Im
                                         Tegra::Engines::Fermi2D::Operation::SrcCopy);
     }
 
-    LOG_DEBUG(Render_Vulkan, "Unimplemented texture conversion from {} to {} format type", src_view.format, dst_view.format);
+    // Nothing is copied: the destination keeps its old contents. Said once per pair at warning level
+    // (it was a debug line, which a normal log never shows). The texture cache's thread is the only caller.
+    static std::array<std::array<bool, VideoCore::Surface::MaxPixelFormat>, VideoCore::Surface::MaxPixelFormat> said{};
+    const auto src_index = static_cast<size_t>(src_view.format);
+    const auto dst_index = static_cast<size_t>(dst_view.format);
+    if (src_index < said.size() && dst_index < said.size() && !said[src_index][dst_index]) {
+        said[src_index][dst_index] = true;
+        LOG_WARNING(Render_Vulkan,
+                    "No texture conversion from {} to {}: the {}x{} destination keeps its old contents "
+                    "(said once for this pair)",
+                    src_view.format, dst_view.format, dst_view.size.width, dst_view.size.height);
+    }
 }
 
 VkFormat TextureCacheRuntime::GetSupportedFormat(VkFormat requested_format,

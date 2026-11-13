@@ -26,6 +26,8 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/block_linear_unswizzle_3d_bcn.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/convert_abgr8_to_d24s8.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/convert_abgr8_to_d32f.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/convert_abgr8_to_x8d24.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/convert_x8d24_to_abgr8.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/convert_d32f_to_abgr8.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/convert_d24s8_to_abgr8.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/convert_depth_to_float.frag
