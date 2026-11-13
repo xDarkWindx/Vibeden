@@ -1,36 +1,21 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-12, noite (rodada de `23e3908` analisada; decisão do usuário: nenhuma rodada até sombras e 40 FPS na cabana; o `dev` voltou a compilar em `0edacc7`) · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- **Decisão do usuário (2026-11-12, noite): nenhuma rodada nova até um build em que se esperem as sombras na cabana
-  e pelo menos 40 FPS parado nela** (a referência faz 42 a 45 ali, `perf-ledger.md` 2, "Noite de 2026-11-12"). Não
-  pedir partida, captura nem teste antes disso. Quando chegar a hora, o roteiro é curto: Ocarina na cabana, com captura;
-  o resto só se a análise precisar.
-- Em curso: **Ocarina sem sombra, sem objetos de mesh e a 27,75 FPS parado na porta da cabana** (`0edacc7`, partida
-  `180606`; a referência faz 45 ali). A rodada em `0edacc7` (`native-shader-gaps.md` S15.47) mostrou três coisas.
-  B2b e B3 agem, mas sem sombra e custando ~11%. Faltam os objetos de mesh: a porta, o jarro, as folhagens e o gorro.
-  E dois computes não viram pipeline em todo quadro. D4 e D5 vieram (`ocarina-walk-design.md` 37).
-- Próximo passo, em duas frentes, **sem rodada do usuário no meio**:
-  1. **Imagem.** Codador, pela ordem de `docs/inbox/coder.md`: primeiro os dois computes (achar no dump, portar), porque a
-     M0 mostrou que, sem mesh, a referência mantém a luz e a sombra (S15.47); depois o B4, passos 5 a 8, por S15.48
-     (a porta e as heras). Depois do B4: o `Phi` não recuperado (S13.39, item 11), se ainda faltar algo.
-  2. **40 FPS na porta: ~11 ms a menos por quadro** (`perf-ledger.md` 2, "Porta da cabana em `0edacc7`"). ~3,6 ms
-     são as mitigações de shader (decisão depois do B4, S15.47). O resto é o grupo C, redirecionado pelos dados:
-     - C-2 mira os ~11 mil pares por quadro que só acumulam instância;
-     - C-1 fica nas esperas quietas;
-     - C-3 decide as pendentes, que entregam dado.
-     Desenhar C-2 primeiro (o maior volume medido), começando pelas referências (`perf-ledger.md` 6, itens 9 e 16).
-     Em paralelo, CQ2 + CQ2b (refeito do memo do Fritchii, `gpu-contract-inventory.md` 7.9.37) e CQ4 no revisor, e o CQ3.
-  3. **Antes de chamar o usuário:** o build inteiro passa no `msvc-check`, e o roteiro manda conferir o commit no
-     título da janela antes da primeira partida.
-- Também em aberto: P-2 (Ocarina andando, `ocarina-walk-design.md` 4) e a imagem do FE com o P-1, sem rodada até a
-  decisão acima.
-- Depois, em ordem: o `Phi` não recuperado (S13.39, item 11), pelo que faltar na imagem depois de B2b, B3 e B4; P-5 com
-  perfil novo (E5 e E6 de `perf-ledger.md` 8.4 cabem num lote mecânico antes dele); desenho curto do `bench`; barreira `0x942`; 7.9-B6; M5.
-- Bloqueio: nenhum para o `dev`. O `main` pode receber o marco do 7.9 quando o usuário quiser (Bananza e Pokopia não
-  abriram neste build).
+- **Em curso: build do usuário sobre o `dev` de `def5624c`**, que junta tudo o que entrou na madrugada de 2026-11-13 sem
+  passar pelo revisor (autorização do usuário; subagentes codadores conferidos pelo planejador):
+  - mesh: `SHR` por 32 ou mais (`f3023d0`, `native-shader-gaps.md` S15.68), a causa das cunhas brancas;
+  - sombra, candidato: conversão X8_D24 ↔ A8B8G8R8 (`bb3a0d2`, S15.69); hipótese até a rodada;
+  - paridade de formas com o Fritchii no zip (`66e3bb3..da4fcc3`, S16.6) e a tabela de 180.225 elementos (`18e1f21`, S15.70);
+  - CQ2 (`bbf5e42..15edb3f`, `gpu-contract-inventory.md` 7.9.41), CQ4 e CQ5 (`21a2b44`, `33f190a`, `perf-ledger.md` 9.4).
+- **Ponto seguro se o build ou a imagem quebrarem pelos itens de desempenho:** `d66b4d8d` (todos os shaders, sem CQ2/CQ4/CQ5).
+- Próximo passo: analisar a rodada (`windows-pending.md`: "Rodada do B4", "CQ2", "CQ4 e CQ5") · quem: planejador ·
+  pronto quando: porta, heras, cesto, gorro e sombra conferidos contra a referência, e o saldo de FPS na porta.
+- Depois, em ordem: revisão do revisor sobre os commits acima (o usuário encaminha); se a sombra não vier, a captura do
+  Nsight descrita em S15.69; S16 P1a (reestruturação do lowering); CQ3 (Perf-B2) e CQ1; P5 do CQ2 pelos contadores.
+- Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
 
