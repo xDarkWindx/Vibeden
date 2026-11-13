@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: causa achada e corrigida (`SHR` por 32 ou mais, S15.68, `f3023d0`), falta Windows. | S15.39 a S15.68 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: causa achada e corrigida (`SHR` por 32 ou mais, S15.68, `f3023d0`), falta Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.70 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6974,6 +6974,45 @@ da referência; o seletor reproduz os pares antigos. **Não compila na nuvem:** 
 
 **Se a sombra não vier:** captura do Nsight na porta da cabana, no draw de luz que amostra `TEX.DC` no array 2D (programa
 como `5b1a1b108f91fed5`): formato, tamanho e camadas da imagem ligada, e o último draw ou cópia que a escreveu no quadro.
+
+
+### S15.70 Relato: item 4 de S15.59, a tabela de 180.225 elementos (codador, 2026-11-13; `18e1f214`; classe localizada)
+
+**A expressão do índice (verificado: `0d90143f34a9716e`/`30fc73a642a0053b` do zip, traduzidos na nuvem pelo caso de dumps
+de task e mesh com os arquivos renomeados e, só para a sonda, `support_buffer_texture_handles` ligado e o teto subido; nada
+disso commitado).** O vértice não tem tabela. O fragmento tem; o handle é `Select(VoteAny(true), a, b)`, `a` e `b` lidos da
+mesma tabela (passo 32, campo 16). A regra "seleção de dois handles do mesmo array" do `Tracker` (`FindRaw`) roda antes da
+regra do invólucro `VoteAny(true)` e faz o índice
+`Select(VoteAny(true), idx(c4[136]), idx(c4[132]))`, com `idx(w) = (w & 0xC0000000) != 0x80000000 ? 0 : (w & 0xFFFFF) + c5[748]`.
+Só palavras de cbuf; o único nó "por lane" é o `VoteAny(true)`, e o `UniformExpression` recusava operação de lane: virou
+tabela, acima do teto de 16.384, e o pipeline foi recusado. Não é registro escrito pela GPU, nem atributo, nem `IMNMX`.
+
+**Referência (`fritchii-v5.8.4`, `texture_pass.cpp`, `BuildHandleProgram`):** `VoteAny` e `VoteAll` são transparentes ("of a
+condition on per-draw words only"), então o programa de handle por draw sai e a busca antiga em cbuf de `MakeInst` (o "at
+least gives the shader a texture") não é o caminho deste programa (hipótese por leitura; o Fritchii não rodou aqui).
+
+**O que entrou (forma (c), exata; não é mitigação):** `VoteAny(c)` e `VoteAll(c)` de um `c` uniforme valem `c` em toda lane
+que as executa. `UniformExpression` aceita as duas sobre argumento uniforme; `BuildIndexProgram` as emite como o argumento
+(nenhuma operação nova no programa de índice). O uso vira descritor de um elemento resolvido por draw (S13c). Por draw: a
+avaliação do programa de índice, O(nós), como nos outros 170 programas de registro único; nada de tabela, nada de memória por
+pipeline. A forma (a) não é necessária para este programa e não foi feita.
+
+**Efeito no zip (847 programas de vértice e fragmento com `.env` de estágio):** só o `30fc73a6` muda. Os 243 descritores de
+tabela em buffer dos que traduzem são iguais antes e depois (todos de um elemento), e a lista de falhas muda só na linha dele:
+antes, a recusa do teto; depois, "constant read the emulator did not make: bank 2 offset 32", porque o `.env` só tem as
+leituras que o emulador fez antes de recusar. Com as leituras ausentes valendo zero (sonda), ele traduz com três descritores
+de um elemento (campos 16, 24 e 16).
+
+**Testes:** "A select of two handles under a vote of a uniform condition has a uniform record index" (o formato do
+`30fc73a6` pelo `Tracker`: `VoteAny(true)`, `VoteAll` de condição uniforme, e `VoteAny` de predicado por lane, que continua
+tabela; o programa de índice dá o primeiro índice) e a expressão "votes of uniform conditions pick a word" na lista do caso
+de três vias. Mutações: tirar os votos do `UniformExpression` derruba os dois casos (modos 0 e 1 e a expressão); tirar só
+do `BuildIndexProgram`, idem. `ir_suite.sh` com as tags `[buffer-texture-*]`: 57 casos, 59.843 asserções; `[native-shader]`
+inteiro: 434 casos passam, fora dois que alcançam código não ligado no harness (`GenericEnvironment` e a emissão SPIR-V:
+SIGSEGV e SPIR-V vazio). `msvc-check` sobre `b326ab7a`: 2 arquivos, 0 achados.
+
+**Só o Windows confirma:** a recusa do `f84026cd`/`d48695856` some do log; a textura desses draws é a certa (o índice
+avaliado com as palavras reais do draw cai dentro da tabela; se não cair, o caminho de registro único já conta e loga).
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
