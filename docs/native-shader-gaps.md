@@ -7698,8 +7698,8 @@ public:
 
 | # | Achado | Onde | Evidência | Estado |
 | --- | --- | --- | --- | --- |
-| M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A) | `aberto`: o verificador de colisão da corrida B diz se algum programa do zip cai nisso |
-| M2 | `SavedGuardPredicate` e `ScratchD` são o mesmo registrador (R253) | `lowering/registers.h` | deduzido; nenhuma forma com guarda escreve R253 hoje | `aberto`: idem |
+| M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A); **o verificador da corrida B não achou nenhuma ocorrência em 5.570 lowerings do zip** (com spills, quase todo programa usa o banco uniforme e a reserva começa em R220 ou abaixo) | `aberto`, só deduzido: sem programa que o exerça, não se corrige às cegas; o verificador fica no teste e acusa se um programa novo cair nisso |
+| M2 | `SavedGuardPredicate` e `ScratchD` são o mesmo registrador (R253) | `lowering/registers.h` | deduzido; nenhuma forma com guarda escreve R253 hoje; **zero ocorrência no zip** (verificador da corrida B, que cobre escrita entre o salvar e o restaurar do predicado) | `aberto`, só deduzido; coberto pelo verificador |
 
 **Critério de busca dos achados (usuário, 2026-11-13): "evitar problemas silenciosos e difíceis de identificar, como os
 flashes e a metade da tela preta".** Os dois casos têm a mesma forma: **um caminho de degradação que produz saída válida e
@@ -7715,4 +7715,33 @@ Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na
 razão de ficar.
 
 | M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
+
+### S16.10 Corrida B da reestruturação: contexto extraído, despacho por tabela, duas famílias fora do `switch`, verificador de colisão (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `31d1c78c..82b71782`)
+
+**Só na branch.** Seis commits; os que tocam o lowering são movimento puro.
+
+- **`lowering/context.h` (`31d1c78c`):** `Lowering::Program` (estado por passada, com `Fail`, `Finish`, `AddressOf`) e
+  `Lowering::Context` (estado por instrução; os 17 ajudantes compartilhados viraram métodos). No motor, os nomes antigos
+  são referências aos membros, e as lambdas antigas só encaminham.
+- **`lowering/dispatch.h` e `lowering/shift.h` (`a2e2ae26`):** tabela `constexpr` de 4.096 ponteiros, montada das listas
+  `{opcode, função}` de cada família; opcode listado duas vezes quebra o build. A família de shift (seis funções) saiu do
+  `switch`.
+- **`lowering/scan.h` (`7abe672f`):** a parte da pré-varredura que fixa a reserva de registradores.
+- **Verificador de colisão, só de teste (`72293ddb`, `82b71782`):** `src/tests/video_core/native_lowering/scratch_collision.h`
+  e `.cpp` (tag `[native-lowering]`) e a ferramenta `tools/native-lowering-diff/scratch_check.cpp`. O `ClobbersOperand` do
+  `native_shader.cpp` passou a usar o mesmo decodificador.
+- **`lowering/uniform.h` (`a124e5d8`):** `UISETP` (`0x28c`/`0x88c`) e `USEL` (`0x287`/`0x887`). **Fica para a família de
+  inteiros vetoriais:** `0x290`/`0x292`/`0x890`/`0x892`, que o motor remapeia para `IADD3`/`LOP3` e roda no banco de
+  predicados uniformes.
+- **Tamanho:** `lower_to_maxwell.h` 4.442 → 3.978 linhas; arquivos novos entre 48 e 349.
+- **Rodou (subagente):** a prova depois de cada commit; mutação de um bit em cada família muda o resumo (a tabela é mesmo
+  alcançada); `native-shader-harness/run.sh`; a suíte caso a caso, 456 casos idênticos base contra topo; `msvc-check` 0
+  achados em 9 arquivos; o verificador sobre 5.570 lowerings aceitos do zip: **0 colisões**, e três mutações que ele pega.
+- **Conferência do planejador (sonda):** `proof.sh` no topo da branch: sha256 igual à base; leitura de `dispatch.h` e de
+  parte de `shift.h`.
+- **Formas sem cobertura no zip (só os casos da suíte as protegem):** `0x299` e `0xa19`.
+- **Para as próximas famílias (relato):** as lambdas de fluxo do motor (`branches_to`, `writes_link`,
+  `entered_from_outside`) precisam virar métodos antes da família de controle; os corpos leem `reserved_register` e
+  `uses_async_copy` por `ctx.program`; **o script de mover reescreveu identificadores dentro de comentários**, corrigido à
+  mão: quem mover confere os comentários.
 
