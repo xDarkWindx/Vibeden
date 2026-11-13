@@ -59,6 +59,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   **Fim do marco:** um commit do `dev` para o usuário compilar, com a lista do que olhar em `windows-pending.md`. Depois
   dele: M17 fase 2, os contadores de ligação e o relatório de saúde (`architecture-plan.md` 12.5 D a F), a análise
   ampla de refatoração.
+- **Segunda placa do usuário: RX 9070 XT (AMD), log de 2026-11-13.** O FE não desenha nela: o HMMA por software
+  recusa subgrupo que não seja garantido em 32 lanes (`hmma-design.md`, nota de 2026-11-13). Usuário: "não é pra arrumar
+  agora, apenas considerar no desenho". Vale como requisito de desenho para tudo que conta lanes.
 - **Marco, item 1 feito (2026-11-13): a branch entrou no `dev` por `--ff-only` (`49390092`; `native-shader-gaps.md`
   S16.26 e S16.27).** Uma linha só. O worktree `/home/user/Vibeden-refactor` (branch `refactor-lowering`) é o do codador:
   antes de cada entrega, `git -C /home/user/Vibeden-refactor merge --ff-only dev`. Em curso: item 2 (registradores

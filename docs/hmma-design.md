@@ -60,3 +60,33 @@ auxiliar, recurso nativo do host quando provado equivalente, ou recusa explícit
   definida pela implementação e a exatidão do acumulador não é garantida pela especificação; só como política escolhida por capacidade, com
   prova de bits iguais na placa e A/B. A porta do item 2 permite acrescentá-la sem mexer no lowering.
 - **Custo em tempo de execução** da chamada contra a expansão: medir no Bananza, que já roda a rede.
+
+## Nota de 2026-11-13: a pré-condição de 32 lanes numa placa AMD (planejador; log do usuário; nada a corrigir agora)
+
+**O que aconteceu.** O usuário rodou o Fire Emblem no `dev` de `daa290cd` numa **RX 9070 XT** (driver AMD 2.0.416; o log
+está em `docs/logs/2026-11-13-fe-amd-daa290cd/`) e o jogo não desenha. No log (verificado): 10 pipelines de compute
+recusados com `Software HMMA requires a guaranteed 32-lane subgroup with shuffle support` e, em seguida, 73 dispatches
+pulados (`Native compute shader rejected: Native compute pipeline unavailable`). É a recusa do item 5 da seção 3 agindo
+como desenhada: ruidosa, com o motivo, em vez de rodar a conta com outra largura. Na RTX 5060 Ti o subgrupo é de 32
+exatos (mínimo e máximo, `docs/reference/host-rtx5060ti-610.88/`), por isso lá passa.
+
+**Onde está a condição** (`backend/spirv/emit_spirv_tensor.cpp`): recusa se `max_subgroup_size != 32`, se
+`warp_size_potentially_larger_than_guest` (`!subgroup_size_control || maxSubgroupSize > 32`, `vulkan_device.cpp`), se o
+estágio não tem subgrupo ou se o shuffle é dado como quebrado. Numa placa com subgrupo máximo de 64 as duas primeiras
+valem. **Possível folga, não conferida:** o pipeline de compute já pede `requiredSubgroupSize = 32`
+(`vk_compute_pipeline.cpp`, `VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT`); se o driver aceitar 32 como tamanho
+exigido em compute (`minSubgroupSize ≤ 32` e o estágio em `requiredSubgroupSizeStages`), o subgrupo **fica** garantido em 32
+mesmo com máximo 64, e a recusa estaria mais estreita que o necessário. Falta o `vulkaninfo` dessa placa para saber.
+
+**Para o desenho de quem mexer nisto (usuário: "não é pra arrumar agora, apenas considerar no desenho se for preciso"):**
+1. a largura do subgrupo é propriedade do host, não constante: todo caminho que conta lanes (HMMA por software, as
+   operações de warp, task e mesh) precisa dizer o que faz com 64, e a decisão "garantido em 32" deve olhar o tamanho
+   **exigível** no estágio, não só o máximo do dispositivo;
+2. a referência tem um segundo caminho de HMMA que não depende de subgrupo de 32 (`support_cooperative_hmma*` em
+   `profile.h` e `emit_spirv_tensor.cpp` da `fritchii-v5.8.4`; não lido a fundo) e desenha task e mesh por compute onde
+   não há `VK_EXT_mesh_shader` utilizável (`32f61894eb`); o mesmo log mostra `Task and mesh shaders: off (AMD driver)`,
+   então o Ocarina também perderia os draws de mesh nessa placa;
+3. o mesmo log do FE tem `image view index … is past the pool` (24) e `sampler index … is past the pool` (22), o aviso de
+   `native-shader-gaps.md` S15.75: no FE acontece, com a view e o sampler nulos ligados. Pista de imagem do FE, não medida
+   na NVIDIA.
+
