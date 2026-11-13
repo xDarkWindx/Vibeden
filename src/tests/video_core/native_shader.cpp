@@ -16391,6 +16391,30 @@ TEST_CASE("Native uniform select and uniform comparison take a uniform guard", "
     }
 }
 
+TEST_CASE("Native SEL with a uniform second source", "[native-shader][native-uniform-select-source]") {
+    // S16 (Fritchii fritchii-v5.8.4 4f5c531): 0xc07 is SEL Rd, Ra, URb, Pc, the word where two Ocarina programs of the zip
+    // stopped (R23 = P0 ? R4 : UR4). A native write to R220 before it shows that UR4 lives in the reserve (the uniform
+    // bank scan): without it the IADD3 would land on UR4's register.
+    const std::array<Native, 3> input{{
+        {{0x01dc7810, 0x00000020, 0x0fffe0ff, 0x000fe200}}, // IADD3 R220 = R1 + 0x20
+        {{0x04177c07, 0x00000004, 0x08000000, 0x000fe400}},
+        VertexTransform.back()}};
+    for (const bool p0 : {false, true}) {
+        for (const bool invert : {false, true}) {
+            auto program = input;
+            if (invert) program[1].words[2] |= 1U << 26; // !P0
+            ScalarNativeMachine machine;
+            machine.predicates[0] = p0;
+            machine.regs[1] = 5;
+            machine.regs[4] = 0x4444;
+            machine.regs[216 + 4] = 0x7777; // UR4
+            ExecutePredicatedScalarNative(program, machine, true);
+            INFO("p0=" << p0 << " invert=" << invert);
+            REQUIRE(machine.regs[23] == (p0 != invert ? 0x4444U : 0x7777U));
+        }
+    }
+}
+
 TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
           "[native-shader][native-jump-table]") {
     // S15.58 item 3 (S15.61): IMAD Rd, Ra, 2^k, RZ as SHL Rd, Ra, k (Frizti/Fritchii fritchii-v5.8.4 4f5c531). The

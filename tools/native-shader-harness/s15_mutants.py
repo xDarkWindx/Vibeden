@@ -85,6 +85,11 @@ FAMILIES = {
    'uisetp-guard-dropped': ("            emit(0x5b60000000000000ULL | (u64{guard} << 16) | 7 | (u64{temporary} << 3) |", "            emit(0x5b60000000000000ULL | (u64{7} << 16) | 7 | (u64{temporary} << 3) |"),
    'uisetp-immediate-guest-guarded': ("            if (opcode == 0x88c) emit(0x0100000000000000ULL | (u64{7} << 16) | 252 | (u64{15} << 12) | (u64{insn.words[1]} << 20));", "            if (opcode == 0x88c) mov_imm(252, insn.words[1]);"),
  }}),
+ # S16: SEL with a uniform second source (0xc07), Fritchii 4f5c531.
+ 'uniform-select-source': ('Native SEL with a uniform second source*', {L: {
+   'sel-uniform-refused': ("        case 0x207: case 0x807: case 0xa07: case 0xc07:", "        case 0x207: case 0x807: case 0xa07:"),
+   'sel-uniform-outside-bank': ("        uses_uniform_bank |= op == 0xc07; // S16", "        uses_uniform_bank |= false; // S16"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])
