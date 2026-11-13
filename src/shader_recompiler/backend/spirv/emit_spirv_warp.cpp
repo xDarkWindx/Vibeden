@@ -18,10 +18,14 @@ bool StageSupportsSubgroups(EmitContext& ctx) {
     const bool supported{ctx.profile.SupportsSubgroupStage(ctx.stage)};
     // S15.74: the single-lane forms below are for a stage that runs one lane (a vertex or a fragment). A task or mesh
     // program has 32 lanes that write by their number: without subgroups in its stage it cannot be emitted, and before
-    // this refusal it was, with every invocation as lane 0.
-    if (!supported && (ctx.stage == Stage::Task || ctx.stage == Stage::Mesh)) {
+    // this refusal it was, with every invocation as lane 0. A compute program is the same shape (S16.16 M-2): its
+    // invocations share a warp, and the single-lane forms would make every one lane 0 with its own vote. The
+    // fragment stage stays as it was (still open in S16.16).
+    if (!supported && (ctx.stage == Stage::Task || ctx.stage == Stage::Mesh || ctx.stage == Stage::Compute)) {
         throw NotImplementedException("Lane operation in a {} program without subgroup operations in that stage",
-                                      ctx.stage == Stage::Task ? "task" : "mesh");
+                                      ctx.stage == Stage::Task   ? "task"
+                                      : ctx.stage == Stage::Mesh ? "mesh"
+                                                                 : "compute");
     }
     return supported;
 }

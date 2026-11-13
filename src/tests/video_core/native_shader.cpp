@@ -14419,7 +14419,20 @@ TEST_CASE("Compute ballot reduction retains dynamic predicates and requires a 32
         profile.prefer_subgroup_ballot_reduction = mode != 1;
         profile.max_subgroup_size = mode == 2 ? 64 : 32;
         profile.warp_size_potentially_larger_than_guest = mode == 3;
-        if (mode == 4) profile.supported_subgroup_stages = 0;
+        if (mode == 4) {
+            // S16.16 M-2: a compute program without subgroups in its stage is refused, not emitted with one lane
+            // (before, every invocation was lane 0 and its ballot its own predicate).
+            profile.supported_subgroup_stages = 0;
+            std::string message;
+            try {
+                (void)Shader::Backend::SPIRV::EmitSPIRV(profile, program);
+            } catch (const Shader::NotImplementedException& exception) {
+                message = exception.what();
+            }
+            INFO("message=" << message);
+            REQUIRE(message.find("compute program without subgroup operations") != std::string::npos);
+            continue;
+        }
         const auto spirv = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
         std::unordered_map<u32, std::vector<u32>> definitions;
         std::unordered_map<u32, u32> constants;
@@ -14463,7 +14476,7 @@ TEST_CASE("Compute ballot reduction retains dynamic predicates and requires a 32
             offset += count;
         }
         REQUIRE(reductions == (mode == 0 ? 1u : 0u));
-        REQUIRE(ballots == (mode != 0 && mode != 4 ? 1u : 0u));
+        REQUIRE(ballots == (mode != 0 ? 1u : 0u));
         REQUIRE(arithmetic_capability == (mode == 0));
     }
 }
