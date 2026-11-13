@@ -1850,3 +1850,53 @@ trás).
 de QMD na fila; o caminho dos acquires suspensos (`suspended 192/s`); o teste puro da decisão "corrente" com mutações (reset
 na fila; escrita da GPU na página).
 
+## 41. Pré-revisão do planejador sobre 38 (C-2) e 39 (P-2a), e fechamento para o codador (2026-11-13; sobre `5f2da56a`)
+
+**O que é isto:** o usuário pediu que o planejador faça uma pré-revisão e avance sem esperar o revisor. Não substitui a
+revisão: os dois itens continuam **pendentes do revisor antes do `main`** (`docs/inbox/reviewer.md` 12 e 14), e o código
+que sair deles entra no `dev` marcado assim.
+
+### 41.1 C-2 (seção 38): conferido no código, um requisito a mais
+
+- **Verificado (`draw_manager.cpp`):** no modo `Instance`, um `draw.end` sem `force_draw` só roda a estatística D4;
+  `vertex_buffer.first/count` caem no `break`; o modo só sai de `Instance` em `DrawBegin` com `First` (vira `General`) e em
+  `SetInlineIndexBuffer` (vira `InlineIndex`). `DrawDeferred` zera a contagem e **não** muda o modo, então um `draw.end`
+  depois de um draw diferido continua sem efeito. `DrawArrayInstanced` também põe o modo em `Instance` sem a frente saber:
+  o erro é para o lado seguro (a frente manda um `draw.end` que a trás ignora).
+- **Verificado (`maxwell_3d.cpp`, `FrontRunMacro`):** as macros nativas rodam na frente e escrevem por `FrontWrite`; a
+  frente vê todo `draw.begin` delas.
+- **O lado perigoso é um só:** a frente achar que está no laço e a trás não. **Requisito novo (fecha o risco listado em 38):**
+  `instance_loop` só fica verdadeiro por um `draw.begin` `Subsequent` que a própria frente interpretou e mandou; **qualquer
+  entrada que a frente manda sem interpretar** (método a partir de `NUM_REGS` em `FrontCallMultiMethod`, macro executada na
+  trás se existir caminho, troca de canal ou de motor, reinício do estado da frente) põe `instance_loop` em falso. O codador
+  lista esses pontos na entrega; se achar um em que não dá para saber, para.
+- **`is_last_call`:** o descarte de mesmo valor que já existe para métodos não executáveis já deixa de mandar escritas com
+  `is_last_call`; o codador confirma que nenhum consumidor da trás depende dele para os três métodos.
+- **D4:** a frente conta os `draw.end` pulados num contador próprio (atrás de `BackStats::Enabled()`), e a linha D4 ganha
+  "not sent by the front"; a soma com "instances accumulated" continua comparável com as partidas antigas.
+- **Classe e teste:** como em 38. O oráculo do teste é uma réplica mínima da máquina de modos do `DrawManager` (começo,
+  fim, índice inline, draw diferido), não o arquivo real, que não compila na nuvem; a réplica cita as linhas que copia.
+
+**Desenho fechado de C-2:** seção 38 com os quatro pontos acima.
+
+### 41.2 P-2a (seção 39): mecanismo trocado por um mais simples e exato
+
+- **Achado da pré-revisão (verificado em `texture_cache.h` `JoinImages` e `image_base.cpp` `AddImageAlias`):** a referência
+  **prevê** a cópia porque lá o envio vem antes dos aliases. `AddImageAlias` só mexe em metadados (`aliased_images` das duas
+  imagens); entre o envio e o laço que registra os aliases, nada lê `aliased_images` da imagem nova (`RefreshContents`,
+  `ScaleUp`/`ScaleDown` e `InvalidateScale` não leem; `can_rescale` é calculado antes).
+- **Mecanismo novo, que substitui os passos 1 e 3 de 39:** os dois laços que registram os aliases (direita e esquerda) e o
+  de `join_bad_overlap_ids` sobem para **antes** da decisão de envio. A decisão usa o predicado de D1 sobre as cópias
+  **reais** (`AliasCover::WritesWholeImage`, com as condições do laço de cópias em `IsCopied`). Não há previsão nem envio
+  tardio. O passo 2 de 39 (como a imagem sai sem envio) e o 4 (contadores) ficam.
+- **O codador confirma antes de mover, e para se falhar:** nada entre a posição nova e a antiga lê `aliased_images`,
+  `overlapping_images` nem as flags `Alias`/`BadOverlap` da imagem nova ou dos aliases (inclusive dentro de `RefreshContents`,
+  `UploadImageContents`, `TrackImage`, `TransitionImageLayout` e do runtime do Vulkan).
+- **Ordem com o clear:** o clear que cobre (7.10.11) decide primeiro, como hoje; `receives_contents` não muda.
+- **Estatística D1 (`NoteJoinForStats`):** passa a separar "enviado" de "pulado por cópia que cobre".
+- **Teste:** o predicado já tem casos no `clear-cover-harness`; entram os da decisão nova (um alias copiado que cobre: pula;
+  alias com CPU modificado, sem cópia segura, com amostras diferentes, menor que a imagem, formato diferente, mais níveis:
+  envia) e a mutação "pular com qualquer alias".
+
+**Desenho fechado de P-2a:** seção 39 com 41.2 no lugar dos passos 1 e 3.
+
