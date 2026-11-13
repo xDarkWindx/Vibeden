@@ -79,3 +79,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     Os três commits subiram ao `origin/dev` junto de um push de documentos do planejador, **antes** de ele ler o diff; a
     leitura veio depois (casos de `PrepareRegisterPressure` conferidos um a um contra a `fritchii-v5.8.4`). Também sem
     revisão: `4ec72aea` (caso oculto para fragmento e vértice, S16.19) e `docs/architecture-plan.md` 12.5.
+18. **M17, fase 1: desenho de classe contrato sem revisão do papel revisor (planejador, 2026-11-13):**
+    `gpu-contract-inventory.md` 7.9.42 (storage atrás de tabela de ponteiros), com a medida em `native-shader-gaps.md`
+    S16.23. O usuário pediu pré-revisão do próprio planejador e avanço; o desenho foi ao codador assim. Olhar primeiro a
+    decisão que diverge da referência (declaração estrutural, sem a pergunta de mapeamento na tradução), as limitações
+    declaradas (entrada lida da memória do jogo na ligação e do buffer do holder no shader) e o custo por draw.

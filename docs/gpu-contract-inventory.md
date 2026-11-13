@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `entregue` (7.9.41; desenho fechado em 7.9.40), sem revisão do diff, falta Windows; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas **M17 (storage atrás de tabela de ponteiros): desenho da fase 1 em 7.9.42, `em implementação`.** | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.39; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5391,6 +5391,111 @@ O desenho é 7.9.37, aprovado em 7.9.38 e 7.9.39, com estas decisões sobre as d
 | Vsync (evento que o jogo espera) | `Conductor::ProcessVsync` e `VsyncThread` (`core/hle/service/vi/conductor.cpp:76,86`), `VsyncManager::SignalVsync` (`vi/vsync_manager.cpp:15`), `GetDisplayVsyncEvent` (`vi/application_display_service.h:64`) |
 | Ritmo e duração do frame na apresentação | `nvdisp_disp0::Composite` (`nvdrv/devices/nvdisp_disp0.cpp:101-105`): `ReportFrameInterval`, `SpeedLimiter::DoSpeedLimiting`, `PerfStats::EndSystemFrame`/`BeginSystemFrame`; `core/perf_stats.cpp:131-138` |
 | Fatias de tempo de GPU do applet | `IWindowController::SetAppletGpuTimeSlice` é um stub (`am/service/window_controller.cpp:79-82`); `SetGpuTimeSliceBoost` em `am/service/applet_common_functions.cpp:87` (corpo não aberto) |
+
+#### 7.9.42 M17, fase 1: storage atrás de tabela de ponteiros. Desenho (planejador, 2026-11-13; pré-revisão própria a pedido do usuário; sem revisão do papel revisor)
+
+**Problema verificado** (`native-shader-gaps.md` S16.23; levantamento de 2026-11-13, relato de subagente conferido pelo
+planejador nos pontos citados com arquivo). Em 40 programas nativos do Ocarina (17 vértices, 12 fragmentos, 11 computes) o
+endereço de 72 acessos globais por programa vem de um ponteiro **carregado da memória para onde um ponteiro de cbuf
+aponta** (uma tabela de cinco ponteiros, lidos em +0, +8, +16, +24 e +32 de `cb0[288]` nos vértices, `cb0[1312]` nos
+fragmentos, `cb0[256]` nos computes). O nosso rastreio (`ir_opt/global_memory_to_storage_buffer_pass.cpp`, `Track`) só
+aceita `GetCbufU32`/`GetCbufU32x2` de índice e deslocamento imediatos; atrás de um `LoadGlobal64` não acha nada e o acesso
+vai para `++info.untracked_accesses`. Em execução o caminho global (`spirv_emit_context.cpp`,
+`DefineGlobalMemoryFunctions`) só procura o endereço entre os buffers que o programa liga, e os da tabela não estão entre
+eles: **a leitura dá zero**. O Lichii e o Fritchii ligam esses buffers; o usuário vê, fora da cabana, "só um chão verde
+onde deveria ter folhagem". Que estes sejam os programas da folhagem é hipótese; o histórico da referência diz que os
+registros da grama ficam de 11,7 a 17,7 MiB além da base de uma dessas tabelas (`ec6f7f289c`) e as sondas de luz a ~130 MiB
+(`8193f926fa`, "a névoa branca").
+
+**O que a referência faz** (Lichii `87d84d5`, igual ao Fritchii neste trecho): o descritor de storage ganha
+`indirect_offset`; o passe declara, para cada ponteiro carregado, uma entrada `{cbuf, deslocamento, indirect}` mais o
+"holder" `{cbuf, deslocamento}`; o acesso **continua global** e o backend escolhe, em execução, a base ligada mais próxima
+abaixo do endereço, lendo o ponteiro da entrada **pelo buffer do holder**; o cache de buffers, na ligação, lê o holder e a
+entrada da memória do jogo e liga o buffer apontado. Ela pergunta ao ambiente, **na tradução**, se cada ponteiro está
+mapeado, guarda a resposta no cache em disco e reconstrói o pipeline quando um ponteiro que era nulo passa a existir. Em
+gráficos só liga a forma de holder com deslocamento imediato (as formas com phi ou array estouraram o payload de
+descritores e perderam o dispositivo, `749e026c14`). Para o tamanho precisou de três rodadas (8 MiB, 64 MiB, 1 GiB para
+tabela só de leitura).
+
+**Desenho.** Porte onde a solução dela é geral; nosso onde ela tem fragilidade conhecida.
+
+1. **Tradutor (verificável na nuvem).**
+   - *Porte:* `StorageBufferAddr::indirect` e `StorageBufferDescriptor::indirect_offset` (`~0U` = ponteiro direto), na
+     ordenação e nas comparações (`JoinStorageInfo` inclusive).
+   - *Porte, só a forma de holder imediato:* em modo nativo, um `LoadGlobal64` cujo endereço é um ponteiro de cbuf de
+     índice e deslocamento imediatos mais um deslocamento imediato (≥ 0, múltiplo de 8) é um candidato `{índice,
+     deslocamento, indirect}`; o holder entra no conjunto junto. Vale para vértice, fragmento e compute. Holder atrás de
+     phi, de select ou de array em deslocamento calculado **não entra nesta fase** (é a fase 2).
+   - O acesso com candidato de tabela fica global, com `native_runtime_bounds` e, se for escrita, `global_write_left`
+     (como já acontece com vários candidatos: as provas de alcance escrito do programa caem; 7.9.26).
+   - **Nosso: a declaração é estrutural, sem perguntar ao ambiente se a entrada está mapeada na tradução.** A resposta da
+     referência depende da memória do jogo no instante da tradução, vai para o cache em disco e exigiu um mecanismo de
+     reconstrução para o ponteiro que nasce nulo. Aqui a entrada declarada que não existir vira binding nulo na ligação,
+     contado por motivo. Custo: nesta fase, no máximo cinco descritores por tabela, mesmo que algum nunca seja usado.
+   - **Nosso: limite conferido.** Hoje `storage_buffers_descriptors` é um `static_vector` de 32 sem conferência; passar
+     de 32 vira recusa com motivo (`storage buffer limit`), não estouro.
+   - *Porte:* no backend, a base de um candidato com `indirect_offset` é o ponteiro lido pelo SSBO do holder
+     (`(holder & (alinhamento − 1)) + indirect_offset`, dois `u32`); holder ausente = base `~0` (nunca escolhida).
+   - `CACHE_VERSION` novo (a saída da tradução muda). O registro de ambiente do cache não muda: não há pergunta nova.
+2. **Ligação (`buffer_cache.h`; não compila na nuvem).**
+   - `BindGraphicsStorageBuffer` e `BindComputeStorageBuffer` recebem `indirect_offset`. Com ele: `holder =
+     Read<u64>(cbuf.address + cbuf_offset)`; `holder == 0` → `NULL_BINDING`, contado ("holder nulo"); senão o endereço
+     da entrada é `holder + indirect_offset` e segue o **mesmo** caminho de `StorageBufferBinding` com esse endereço,
+     como ponteiro nativo puro (sem palavra de tamanho). Ponteiro nulo ou não mapeado: os contadores que o caminho
+     nativo já tem (`ApplyNativeStorageEffects`).
+   - **Tamanho: nada novo.** O nosso caminho nativo já liga o alcance mapeado inteiro até o limite do dispositivo e
+     sincroniza 8 MiB a cada uso e o resto uma vez por quadro (`PlanNativeStorageUse`, `FarSyncRecord`; verificado em
+     `storage_buffer_size.h`). Uma leitura a 130 MiB da base cai no "resto": vê o dado de uma sincronização por quadro.
+     É a mitigação declarada de 7.9.22, que passa a valer também para estas entradas.
+   - O memo de CQ2 (`NativeStorageMemoKey::pointer` é o ponteiro já resolvido) acerta sem mudança. As duas leituras
+     (holder e entrada) não são memoizadas: são 10 `Read<u64>` por draw nos programas de vértice e fragmento afetados.
+   - As quatro chamadas dos pipelines (Vulkan e OpenGL, gráficos e compute) passam `desc.indirect_offset`.
+   - Máscaras e `NUM_STORAGE_BUFFERS` ficam em 32: estes programas vão de 2 para 7, de 5 para 10.
+3. **Política (L4):** `native_table_pointers` = `bind` (padrão) ou `off` (o comportamento de hoje, para bissecção e
+   A/B). Lida na tradução; como `native_form_bits`, o cache de shaders em disco não distingue os modos.
+4. **Diagnóstico:** a linha `Native storage bindings` ganha os motivos novos (holder nulo, entrada nula, entrada não
+   mapeada); o `.info` do `tools/native-ir-diff` imprime `indirect_offset` dos dois lados.
+
+**O que não muda:** programa sem `LoadGlobal64` de ponteiro de cbuf; o caminho NVN; as janelas e o memo de 7.9; o
+formato do registro de ambiente no cache em disco; OpenGL GLASM (sem suporte, como na referência: recusa, não silêncio).
+
+**Limitações declaradas (iguais às da referência, ditas):**
+- a ligação lê a entrada da **memória do jogo** e o shader a lê do **buffer do holder no host**; divergem se a tabela
+  for escrita pela GPU e ainda não descarregada, ou pela CPU e ainda não enviada. A referência convive com isso
+  (`82b68321a3` só rastreia). Contador sob `BackStats::Enabled()` quando a faixa do holder está marcada como escrita
+  pela GPU;
+- o resto além de 8 MiB sincroniza uma vez por quadro (7.9.22).
+
+**Riscos e como aparecem:** mais descritores por draw em gráficos (a referência perdeu o dispositivo com as formas que
+esta fase não inclui); custo por draw das leituras e das cinco ligações a mais (medir: A/B no Ocarina andando, mesmo
+dia, com `native_table_pointers=off` como braço antigo e o cache de shaders separado).
+
+**Testes e medidas de aceite.**
+- Caso de IR que falha sem a mudança: `LoadGlobal64` de `cb[x]+8` seguido de acesso pelo ponteiro carregado → dois
+  descritores (holder e entrada), acesso global, `native_global_bounds`; o mesmo com holder em phi → continua não
+  rastreado (fase 2), contado.
+- Emissão: módulo válido no `spirv-val`, com a leitura da base pelo holder.
+- Zip (caso oculto, `EDEN_NATIVE_INFO_REPORT`): os 40 programas passam a zero acesso não rastreado; os 4 computes da
+  fase 2 ficam como estão; 997 módulos válidos. `native-ir-diff` com `indirect_offset`: descritores iguais aos da
+  referência nesses 40, salvo as entradas que ela poda por "não mapeado" (dito).
+- Limite: caso que passa de 32 descritores → recusa com motivo.
+- Windows: Ocarina fora da cabana com folhas e grama; a linha `Native storage bindings`; FPS contra o braço `off`.
+
+**Pré-revisão do planejador (o que conferi e o que fica para o revisor do diff).**
+- [conferido] `Track` nativo e o caminho de vários candidatos (`CollectStorageBuffers`); `MAX_SSBOS` 32 sem conferência;
+  as janelas e a sincronização do resto por quadro; a assinatura de `BindGraphicsStorageBuffer`.
+- [não conferido, relato do levantamento] as linhas da referência; que `Shader::Info` não entra no cache em disco; o
+  comportamento de `Read<u64>` num holder não mapeado (o codador confere e, se puder lançar ou ler lixo, para e reporta).
+- [decisão que diverge da referência, para o revisor olhar] a declaração estrutural, sem a pergunta de mapeamento.
+
+**Fase 2 (não é este pedido):** array de ponteiros em deslocamento calculado e tabela atrás de slot dinâmico (os 4
+computes de culling, 8 → até 64 descritores), que pede 64 buffers por estágio (máscaras de 64 bits no cache, caminho
+quente) e uma decisão sobre podar por mapeamento. Desenho próprio depois da rodada da fase 1.
+
+**Achados laterais do levantamento, abertos:** (a) um ponteiro direto que é nulo **na tradução** deixa de ser candidato
+para sempre aqui (`IsCbufStorageBufferPointer`; a referência reconstrói o pipeline, `d1c00f1206`): falha silenciosa
+possível, não medida; (b) a referência marca como escrito só até o alcance e, antes de confiar na prova, compara o resto
+contra um instantâneo (`115e2dbbe1`): comparar com 7.9.26.
 
 ### 7.10 Imagem recriada a cada mudança de tamanho, com upload da memória do jogo
 
