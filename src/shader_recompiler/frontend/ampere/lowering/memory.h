@@ -393,30 +393,51 @@ inline constexpr std::array ScoreboardWaitForms{
 inline constexpr std::array LocalLoadForms{
     FormBits{"LDL", {}, {}, RowBitsWithout(0x983, {{84, 3}}), BitMask({{84, 3}})}};
 
+/// RED's data: a pair for the 64-bit types (bits 73-75 == 2 or 5).
+inline u32 ReductionDataCount(const Instruction& insn) {
+    return insn.Bits(73, 3) == 2 || insn.Bits(73, 3) == 5 ? 2 : 1;
+}
+// Register operands (lowering/operands.h), as the register shadowing had them. LDG with a register address pair (0x381,
+// 114ecc8400: R228 loaded through R228:R229); the data width follows bits 73-75.
+inline constexpr RegisterOperand GlobalLoadPairRegisters[]{Dst(16, &MemoryWidthCount), Src(24, 2)};
+// STS: data at 32 (0x988 through a uniform address: Ra is RZ there), LDS: Rd; the address in Ra.
+inline constexpr RegisterOperand SharedStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24)};
+inline constexpr RegisterOperand SharedLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24)};
+// STL and LDL: data at 32 or Rd, the address in Ra.
+inline constexpr RegisterOperand LocalStoreRegisters[]{Src(32), Src(24)};
+inline constexpr RegisterOperand LocalLoadRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand GlobalLoadRegisters[]{Dst(16, &MemoryWidthCount), Src(24, &AddressPairCount)};
+inline constexpr RegisterOperand GlobalStoreRegisters[]{Src(32, &MemoryWidthCount), Src(24, &AddressPairCount)};
+// ATOMG: result in Rd, data at 32; the address is a uniform pair.
+inline constexpr RegisterOperand GlobalAtomicRegisters[]{Dst(16), Src(32)};
+// RED: address pair in Ra (Ra is RZ with a uniform address), data at 32 (a pair for the 64-bit types, which the
+// lowering refuses).
+inline constexpr RegisterOperand ReductionRegisters[]{Src(24, &AddressPairCount), Src(32, &ReductionDataCount)};
+
 inline constexpr std::array MemoryHandlers{
     HandlerEntry{0xb82, &LowerLoadConstantIndexed},
     HandlerEntry{0xab9, &LowerUniformLoadConstant},
     HandlerEntry{0xabb, &LowerUniformLoadConstant},
-    HandlerEntry{0x388, &LowerSharedMemory},
-    HandlerEntry{0x984, &LowerSharedMemory},
-    HandlerEntry{0x988, &LowerSharedMemory},
-    HandlerEntry{0x381, &LowerGlobalLoad},
-    HandlerEntry{0x981, &LowerGlobalLoad},
+    HandlerEntry{.opcode = 0x388, .handler = &LowerSharedMemory, .registers = Declare(SharedStoreRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x984, .handler = &LowerSharedMemory, .registers = Declare(SharedLoadRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x988, .handler = &LowerSharedMemory, .registers = Declare(SharedStoreRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x381, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadPairRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x981, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadRegisters, Shadow::Borrow)},
     HandlerEntry{0x386, &LowerGlobalStore},
-    HandlerEntry{0x986, &LowerGlobalStore},
-    HandlerEntry{0x387, &LowerLocalMemory},
-    HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms},
+    HandlerEntry{.opcode = 0x986, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x387, .handler = &LowerLocalMemory, .registers = Declare(LocalStoreRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms, .registers = Declare(LocalLoadRegisters, Shadow::Borrow)},
     HandlerEntry{0xfae, &LowerGlobalToSharedCopy},
     HandlerEntry{0x9af, &LowerCopyCommit},
     // Bits 32-37 (the list of further scoreboards, DEPBAR.LE SB0, 0x0, {1,2,3}) are unknown to the DEPBAR row; the
     // form accepts the one word 0x800e there (since 0b1ba0db, the Fire Emblem work; the suite's multi-scoreboard case).
     HandlerEntry{.opcode = 0x91a, .handler = &LowerScoreboardWait, .extra_known = {0, 0x0000003fU, 0, 0},
                  .forms = ScoreboardWaitForms},
-    HandlerEntry{0x98e, &LowerGlobalReduction},
+    HandlerEntry{.opcode = 0x98e, .handler = &LowerGlobalReduction, .registers = Declare(ReductionRegisters, Shadow::Borrow)},
     HandlerEntry{0xf8c, &LowerSharedAtomicIncrement},
     HandlerEntry{0x38c, &LowerSharedAtomic},
     HandlerEntry{0x3a8, &LowerGlobalAtomicAddRegister},
-    HandlerEntry{0x9a8, &LowerGlobalAtomicAddUniform},
+    HandlerEntry{.opcode = 0x9a8, .handler = &LowerGlobalAtomicAddUniform, .registers = Declare(GlobalAtomicRegisters, Shadow::Borrow)},
     HandlerEntry{0x992, &LowerMemoryBarrier},
     HandlerEntry{0x9ab, &LowerErrorBarrier},
 };

@@ -334,22 +334,32 @@ inline constexpr std::array UnsignedToFloatConstantForms{
 inline constexpr std::array UnsignedToFloatUniformForms{
     FormBits{"I2FP (uniform)", {}, {}, RowBitsWithout(0xc45, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
 
+// Register operands (lowering/operands.h), as the register shadowing had them (S9 family 3, Fritchii c9ebb5c3 shape; S16, Fritchii
+// fritchii-v5.8.4 4f5c531): Rd, Ra at 24, Rb at 32 in the register form, Rc at 64. 0xb08 and 0xd08 name only Rd.
+inline constexpr RegisterOperand FloatDestinationRegisters[]{Dst(16)};
+// 0x308 and I2FP.F32.U32 with a register source (00e07245 000000c3: R224 = float(R195)): Rd and Rb.
+inline constexpr RegisterOperand FloatSourceBRegisters[]{Dst(16), Src(32)};
+inline constexpr RegisterOperand FloatRegisterRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand FloatImmediateRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand FloatFusedRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand FloatFusedImmediateRegisters[]{Dst(16), Src(24), Src(64)};
+
 inline constexpr std::array FloatHandlers{
-    HandlerEntry{.opcode = 0x221, .handler = &LowerFloatAdd, .forms = FloatAddRegisterForms},
-    HandlerEntry{.opcode = 0x421, .handler = &LowerFloatAdd, .forms = FloatAddImmediateCForms},
-    HandlerEntry{.opcode = 0x621, .handler = &LowerFloatAdd, .forms = FloatAddConstantCForms},
+    HandlerEntry{.opcode = 0x221, .handler = &LowerFloatAdd, .forms = FloatAddRegisterForms, .registers = Declare(FloatRegisterRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x421, .handler = &LowerFloatAdd, .forms = FloatAddImmediateCForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x621, .handler = &LowerFloatAdd, .forms = FloatAddConstantCForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x821, .handler = &LowerFloatAdd, .forms = FloatAddImmediateForms},
     HandlerEntry{.opcode = 0xa21, .handler = &LowerFloatAdd, .forms = FloatAddConstantForms},
     HandlerEntry{.opcode = 0xe21, .handler = &LowerFloatAdd, .forms = FloatAddUniformForms},
-    HandlerEntry{.opcode = 0x220, .handler = &LowerFloatMultiply, .forms = FloatMultiplyRegisterForms},
+    HandlerEntry{.opcode = 0x220, .handler = &LowerFloatMultiply, .forms = FloatMultiplyRegisterForms, .registers = Declare(FloatRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x820, .handler = &LowerFloatMultiply, .forms = FloatMultiplyImmediateForms},
-    HandlerEntry{.opcode = 0xa20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyConstantForms},
+    HandlerEntry{.opcode = 0xa20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyConstantForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms},
-    HandlerEntry{0x223, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{.opcode = 0x223, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedRegisters, Shadow::Borrow)},
     HandlerEntry{0x423, &LowerFloatFusedMultiplyAdd},
     HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms},
     HandlerEntry{0x823, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms},
+    HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms, .registers = Declare(FloatFusedImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms},
     HandlerEntry{.opcode = 0xe23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformCForms},
     HandlerEntry{0x209, &LowerFloatMinMax},
@@ -360,9 +370,9 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{0x80a, &LowerFloatSet},
     HandlerEntry{0xa0a, &LowerFloatSet},
     HandlerEntry{0xc0a, &LowerFloatSet},
-    HandlerEntry{0x308, &LowerMultiFunction},
-    HandlerEntry{0xb08, &LowerMultiFunction},
-    HandlerEntry{0xd08, &LowerMultiFunction},
+    HandlerEntry{.opcode = 0x308, .handler = &LowerMultiFunction, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0xb08, .handler = &LowerMultiFunction, .registers = Declare(FloatDestinationRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0xd08, .handler = &LowerMultiFunction, .registers = Declare(FloatDestinationRegisters, Shadow::Borrow)},
     HandlerEntry{0x307, &LowerFloatRound},
     HandlerEntry{0xb07, &LowerFloatRound},
     HandlerEntry{0x822, &LowerSwizzledAdd},
@@ -373,7 +383,7 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{0x311, &LowerFloatToInteger64},
     HandlerEntry{0x306, &LowerIntegerToFloat},
     HandlerEntry{0x312, &LowerInteger64ToFloat},
-    HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms},
+    HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms},
     HandlerEntry{.opcode = 0xc45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatUniformForms},
     HandlerEntry{0x845, &LowerImmediateToFloat},

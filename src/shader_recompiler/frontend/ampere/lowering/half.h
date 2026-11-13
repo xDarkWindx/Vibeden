@@ -221,8 +221,15 @@ inline Outcome LowerPackHalf(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rb at 32 in the register
+// form, Rc at 64.
+inline constexpr RegisterOperand HalfImmediateRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand HalfRegisterRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand HalfFusedImmediateRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand HalfFusedRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+
 inline constexpr std::array HalfHandlers{
-    HandlerEntry{0x230, &LowerHalfAdd},
+    HandlerEntry{.opcode = 0x230, .handler = &LowerHalfAdd, .registers = Declare(HalfFusedRegisters, Shadow::Borrow)},
     HandlerEntry{0x430, &LowerHalfAdd},
     HandlerEntry{0x630, &LowerHalfAdd},
     HandlerEntry{0x232, &LowerHalfMultiply},
@@ -230,16 +237,16 @@ inline constexpr std::array HalfHandlers{
     HandlerEntry{0xa32, &LowerHalfMultiply},
     // Bit 90 (the negation of the .RELU condition predicate, 87-90) is unknown to every HFma2 row; the form decodes the
     // four bits as one predicate (since 0b1ba0db, the Fire Emblem work; the suite's conditional half ReLU case).
-    HandlerEntry{.opcode = 0x231, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0x231, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}, .registers = Declare(HalfFusedRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x431, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
     HandlerEntry{.opcode = 0x631, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
-    HandlerEntry{.opcode = 0x831, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
+    HandlerEntry{.opcode = 0x831, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}, .registers = Declare(HalfFusedImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa31, .handler = &LowerHalfFusedMultiplyAdd, .extra_known = {0, 0, 0x04000000U, 0}},
     HandlerEntry{0x234, &LowerHalfSetPredicateRegister},
     HandlerEntry{0x434, &LowerHalfSetPredicateImmediate},
-    HandlerEntry{0x233, &LowerHalfSet},
-    HandlerEntry{0x433, &LowerHalfSet},
-    HandlerEntry{0x633, &LowerHalfSet},
+    HandlerEntry{.opcode = 0x233, .handler = &LowerHalfSet, .registers = Declare(HalfRegisterRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x433, .handler = &LowerHalfSet, .registers = Declare(HalfImmediateRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x633, .handler = &LowerHalfSet, .registers = Declare(HalfImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{0x240, &LowerHalfMinMax},
     HandlerEntry{0x840, &LowerHalfMinMax},
     HandlerEntry{0x23e, &LowerPackHalf},

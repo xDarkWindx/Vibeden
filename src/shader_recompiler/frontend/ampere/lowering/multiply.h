@@ -334,20 +334,31 @@ inline constexpr auto IntegerMultiplyAddImmediateForms = IntegerMultiplyAddForms
 inline constexpr auto IntegerMultiplyAddConstantForms =
     IntegerMultiplyAddForms(RowBitsWithout(0xa24, {{32, 6}, {73, 1}}));
 
+// Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rb at 32 in the register
+// form, Rc at 64; the wide forms write a pair and read Rc as a pair where it is 64 bits.
+inline constexpr RegisterOperand MultiplyImmediateRegisters[]{Dst(16), Src(24), Src(64)};
+// IMAD, all-register form (d2ac7224: R172 = R210 * R172 + RZ).
+inline constexpr RegisterOperand MultiplyRegisterRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+// The high product with an immediate multiplier (296cac7500: R1 = hi(R208 * imm)).
+inline constexpr RegisterOperand MultiplyHighImmediateRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand WideMultiplyRegisters[]{Dst(16, 2), Src(24), Src(32), Src(64, 2)};
+inline constexpr RegisterOperand WideMultiplyConstantRegisters[]{Dst(16, 2), Src(24), Src(64)};
+inline constexpr RegisterOperand WideMultiplyImmediateRegisters[]{Dst(16, 2), Src(24), Src(64, 2)};
+
 inline constexpr std::array MultiplyHandlers{
-    HandlerEntry{.opcode = 0x224, .handler = &LowerIntegerMultiplyAdd, .forms = IntegerMultiplyAddRegisterForms},
-    HandlerEntry{.opcode = 0x424, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddImmediateAddendForms},
-    HandlerEntry{.opcode = 0x624, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddConstantAddendForms},
-    HandlerEntry{.opcode = 0x824, .handler = &LowerIntegerMultiplyAddImmediate, .forms = IntegerMultiplyAddImmediateForms},
+    HandlerEntry{.opcode = 0x224, .handler = &LowerIntegerMultiplyAdd, .forms = IntegerMultiplyAddRegisterForms, .registers = Declare(MultiplyRegisterRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x424, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddImmediateAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x624, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddConstantAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x824, .handler = &LowerIntegerMultiplyAddImmediate, .forms = IntegerMultiplyAddImmediateForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms},
     HandlerEntry{0xc24, &LowerIntegerMultiplyAddUniform},
     HandlerEntry{0xe24, &LowerIntegerMultiplyAddUniform},
-    HandlerEntry{0x225, &LowerWideMultiplyAdd},
+    HandlerEntry{.opcode = 0x225, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyRegisters, Shadow::Borrow)},
     HandlerEntry{0x227, &LowerWideMultiplyAdd},
-    HandlerEntry{0x625, &LowerWideMultiplyAdd},
-    HandlerEntry{0x825, &LowerWideMultiplyAdd},
+    HandlerEntry{.opcode = 0x625, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyConstantRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x825, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{0xa27, &LowerHighMultiplyConstant},
-    HandlerEntry{0x827, &LowerHighMultiplyImmediate},
+    HandlerEntry{.opcode = 0x827, .handler = &LowerHighMultiplyImmediate, .registers = Declare(MultiplyHighImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{0x2a5, &LowerUniformWideMultiplyAdd},
     HandlerEntry{0x226, &LowerDotProduct2},
 };

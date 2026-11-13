@@ -82,21 +82,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // Scratch values and emulated uniform state occupy reserved high GPRs.
         // Reject native accesses that could alias that state.
         RegisterPressure& pressure = ctx.pressure;
-        bool requires_shadow = false;
-        for (u32 bit : {16U, 24U, 32U, 64U}) {
-            // Bits 32-39 name a register in the register forms and in these: TEX (0xb60, 0xb66), TXD's gradients
-            // (0xb6c), and the data operand of the stores, STG (0x986), STS through a uniform address (0x988),
-            // ISBEWR (0x927), ATOMG (0x9a8) and RED (0x98e). Each has its operand 32 in PrepareRegisterPressure, so a
-            // reserved register there is shadowed. Without this, the ISBEWR of an Ocarina mesh program stored the
-            // lowering's own scratch, saved predicates or uniform mirror as an attribute (NaN at the cabin door).
-            // Origin: Frizti/Fritchii b328477840 ("shader: shadow ISBEWR data registers (Ocarina door NaN)"), list as
-            // in fritchii-v5.8.4 4f5c531 minus the opcodes this lowering does not accept (0xf6c, 0x987, 0x59f) and
-            // 0xf66, which refuses a reserved source itself (docs/native-shader-gaps.md S16.21).
-            if (bit == 32 && insn.Bits(9, 3) != 1 && opcode != 0xb60 && opcode != 0xb66 && opcode != 0xb6c &&
-                opcode != 0x986 && opcode != 0x988 && opcode != 0x927 && opcode != 0x9a8 && opcode != 0x98e) continue;
-            const u32 reg = insn.Bits(bit, 8);
-            if (reg >= reserved_register && reg < 255) requires_shadow = true;
-        }
+        // Which fields name a register comes from the form's declaration (lowering/operands.h, the HandlerEntry of
+        // its family): the presumed fields 16, 24, 64 and the register form's 32, and every declared vector operand,
+        // such as the data register of ISBEWR at 32 (M15: missing there, an Ocarina mesh program stored the lowering's
+        // own scratch as an attribute; Frizti/Fritchii b328477840, docs/native-shader-gaps.md S16.20, S16.28). A
+        // reserved register there is shadowed when the form declares Shadow::Borrow, or refused.
+        const bool requires_shadow = Lowering::RequiresShadow(insn, Lowering::RegistersOf(opcode), reserved_register);
         if (requires_shadow) {
             if (!allow_register_spills) return fail(index, "native program uses lowering scratch registers");
             pressure = PrepareRegisterPressure(insn, reserved_register);

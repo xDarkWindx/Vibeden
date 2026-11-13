@@ -24,6 +24,7 @@
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/isa.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/operands.h"
 #include "shader_recompiler/frontend/ampere/lowering/registers.h"
 #include "shader_recompiler/frontend/ampere/register_pressure.h"
 
@@ -446,6 +447,9 @@ struct HandlerEntry {
     OwnKnownBits own{};
     /// The declared forms of the raw opcode (empty: only the known-bit check applies).
     std::span<const FormBits> forms{};
+    /// The register operands of the raw opcode's forms (lowering/operands.h): what the shadow decision, the register
+    /// shadowing and Context::Reg read. Not declared: only the presumed fields of the shadow decision apply.
+    Registers registers{};
 };
 
 /// A refusal text built at run time (it names a bit), kept for the life of the process so the string_view of

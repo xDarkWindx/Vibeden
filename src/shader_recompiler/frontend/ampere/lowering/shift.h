@@ -164,12 +164,15 @@ inline Outcome LowerUniformShiftLeftImmediateWord(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rc at 64.
+inline constexpr RegisterOperand ShiftImmediateRegisters[]{Dst(16), Src(24), Src(64)};
+
 inline constexpr std::array ShiftHandlers{
     HandlerEntry{0x219, &LowerShiftRegister},
     HandlerEntry{0xa19, &LowerShiftRegister},
     HandlerEntry{0xc19, &LowerShiftRegister},
     HandlerEntry{0x419, &LowerShiftLeftImmediateWord},
-    HandlerEntry{0x819, &LowerShiftImmediate},
+    HandlerEntry{.opcode = 0x819, .handler = &LowerShiftImmediate, .registers = Declare(ShiftImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{0x299, &LowerUniformShiftRegister},
     HandlerEntry{0x899, &LowerUniformShift},
     HandlerEntry{0x499, &LowerUniformShiftLeftImmediateWord},

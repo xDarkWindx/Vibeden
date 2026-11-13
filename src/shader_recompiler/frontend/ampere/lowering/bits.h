@@ -203,6 +203,13 @@ inline constexpr std::array PopulationCountUniformForms{
     FormBits{"POPC (uniform)", {}, {}, RowBitsWithout(0xd09, {{62, 1}})}};
 inline constexpr std::array MoveConstantForms{FormBits{"MOV (constant)", {}, {}, RowBitsWithout(0xa02, {{32, 6}})}};
 
+// Register operands (lowering/operands.h). MOV with an immediate writes Rd; MOV with a register source (00c97202
+// 000000c0: R201 = R192) reads Rb at 32 (Fritchii fritchii-v5.8.4 4f5c531 lists both with 0x308).
+inline constexpr RegisterOperand MoveImmediateRegisters[]{Dst(16)};
+inline constexpr RegisterOperand MoveRegisterRegisters[]{Dst(16), Src(32)};
+// SGXT has one scalar source, no third register.
+inline constexpr RegisterOperand SignExtendRegisters[]{Dst(16), Src(24)};
+
 inline constexpr std::array BitHandlers{
     HandlerEntry{0x301, &LowerBitReverse},
     HandlerEntry{0x2be, &LowerUniformBitReverse},
@@ -212,12 +219,12 @@ inline constexpr std::array BitHandlers{
     HandlerEntry{.opcode = 0x309, .handler = &LowerPopulationCount, .forms = PopulationCountForms},
     HandlerEntry{.opcode = 0xd09, .handler = &LowerPopulationCount, .forms = PopulationCountUniformForms},
     HandlerEntry{0x2bf, &LowerUniformPopulationCount},
-    HandlerEntry{0x81a, &LowerSignExtend},
+    HandlerEntry{.opcode = 0x81a, .handler = &LowerSignExtend, .registers = Declare(SignExtendRegisters, Shadow::Borrow)},
     HandlerEntry{0x816, &LowerPermute},
     HandlerEntry{0x896, &LowerUniformPermute},
     HandlerEntry{0xc02, &LowerMove},
-    HandlerEntry{0x202, &LowerMove},
-    HandlerEntry{0x802, &LowerMove},
+    HandlerEntry{.opcode = 0x202, .handler = &LowerMove, .registers = Declare(MoveRegisterRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x802, .handler = &LowerMove, .registers = Declare(MoveImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms},
     HandlerEntry{0x882, &LowerUniformMoveImmediate},
     HandlerEntry{0xc82, &LowerUniformMove},

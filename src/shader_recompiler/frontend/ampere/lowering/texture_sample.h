@@ -447,11 +447,22 @@ inline Outcome LowerTextureGradientSample(Context& ctx) {
 inline constexpr std::array TextureSampleForms{
     FormBits{"TEX", {}, {}, RowBitsWithout(0xb60, {{84, 3}}), BitMask({{84, 3}})}};
 
+/// TXD's coordinates: 3 registers for ARRAY_2D (bits 61-63 == 5), else 2.
+inline u32 GradientCoordinateCount(const Instruction& insn) {
+    return insn.Bits(61, 3) == 5 ? 3 : 2;
+}
+// Register operands (lowering/operands.h). TXD: results in Rd/Rd+1 and the second pair at 64, coordinates in Ra (Ra+2
+// is the layer of ARRAY_2D), gradients in Rb..Rb+3 (as the register shadowing had them).
+inline constexpr RegisterOperand TextureGradientRegisters[]{Dst(16, 2), Src(24, &GradientCoordinateCount), Src(32, 4), Dst(64, 2)};
+// TEX reads a register at 32 as well as the presumed fields: a reserved one is refused (the form is not proven on
+// borrowed registers).
+inline constexpr RegisterOperand TextureSampleRegisters[]{Src(32)};
+
 inline constexpr std::array TextureSampleHandlers{
-    HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms},
+    HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms, .registers = Declare(TextureSampleRegisters)},
     HandlerEntry{0x361, &LowerBindlessCubeSample},
     HandlerEntry{0xf60, &LowerUniformHandleSample},
-    HandlerEntry{0xb6c, &LowerTextureGradientSample},
+    HandlerEntry{.opcode = 0xb6c, .handler = &LowerTextureGradientSample, .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering

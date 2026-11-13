@@ -422,32 +422,42 @@ inline constexpr std::array Logic3UniformForms{
     FormBits{"LOP3 (uniform)", {}, {}, RowBitsWithout(0xc12, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
 inline constexpr std::array Logic3ConstantForms{FormBits{"LOP3", {}, {}, RowBitsWithout(0xa12, {{32, 6}})}};
 
+// Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rb at 32 in the register
+// form, Rc at 64. S6: IADD3 with an immediate (Ocarina word 98ce7810: R206 = R152 + 0x20) and with a register.
+inline constexpr RegisterOperand IntegerImmediateRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand IntegerRegisterRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand LeaConstantBaseRegisters[]{Dst(16), Src(24), Src(64)};
+// SEL and FSEL with an immediate (ffd27807: R210; Ocarina 92eb7808: R235 = sel(R146, 1.0)).
+inline constexpr RegisterOperand SelectImmediateRegisters[]{Dst(16), Src(24)};
+// IABS with a register source (001a7213 000000ce: R26 = 
+inline constexpr RegisterOperand AbsoluteRegisterRegisters[]{Dst(16), Src(32)};
+
 inline constexpr std::array IntegerHandlers{
-    HandlerEntry{0x210, &LowerIntegerAdd3},
-    HandlerEntry{0x810, &LowerIntegerAdd3},
+    HandlerEntry{.opcode = 0x210, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x810, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{0xa10, &LowerIntegerAdd3},
     HandlerEntry{0xc10, &LowerIntegerAdd3},
-    HandlerEntry{0xa11, &LowerLeaConstantBase},
-    HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms},
+    HandlerEntry{.opcode = 0xa11, .handler = &LowerLeaConstantBase, .registers = Declare(LeaConstantBaseRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms},
     HandlerEntry{0xc11, &LowerLea},
     HandlerEntry{0x212, &LowerLogic3},
-    HandlerEntry{0x812, &LowerLogic3},
+    HandlerEntry{.opcode = 0x812, .handler = &LowerLogic3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms},
     HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms},
     HandlerEntry{0x217, &LowerIntegerMinMax},
     HandlerEntry{0x817, &LowerIntegerMinMax},
     HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms},
     HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms},
-    HandlerEntry{0x213, &LowerIntegerAbsolute},
+    HandlerEntry{.opcode = 0x213, .handler = &LowerIntegerAbsolute, .registers = Declare(AbsoluteRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{0xa13, &LowerIntegerAbsolute},
     HandlerEntry{0xc13, &LowerIntegerAbsolute},
     HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms},
-    HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms},
+    HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms},
     HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms},
     HandlerEntry{0x208, &LowerSelect},
-    HandlerEntry{0x808, &LowerSelect},
+    HandlerEntry{.opcode = 0x808, .handler = &LowerSelect, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms},
 };
 

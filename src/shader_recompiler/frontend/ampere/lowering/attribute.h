@@ -219,9 +219,26 @@ inline Outcome LowerSpecialRegisterPair(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// ALD and AST move 1 to 4 consecutive components (bits 74-75).
+inline u32 AttributeComponents(const Instruction& insn) {
+    return insn.Bits(74, 2) + 1;
+}
+// Register operands (lowering/operands.h), as the register shadowing had them. S2R (00c87919: R200 = SR 0): the destination
+// is its only register.
+inline constexpr RegisterOperand SpecialRegisterRegisters[]{Dst(16)};
+// ALD: Rd.. (1 to 4 components, bits 74-75), Ra (must stay RZ), Rb the vertex; AST (S15 A2): Rb data (1 to 4
+// components) at 32, Ra (RZ) at 24, the vertex at 64, as the lowering reads them.
+inline constexpr RegisterOperand AttributeLoadRegisters[]{Dst(16, &AttributeComponents), Src(24), Src(32)};
+inline constexpr RegisterOperand AttributeStoreRegisters[]{Src(32, &AttributeComponents), Src(24), Src(64)};
+// M15 (docs/native-shader-gaps.md S16.20; Frizti/Fritchii b328477840 and fritchii-v5.8.4 4f5c531): the stage buffer of
+// task and mesh programs. ISBERD reads into Rd from [Ra + offset]; ISBEWR stores its data register (32) to [Ra + offset].
+// The form passes these fields to the 0xefc0 pseudo instruction after the rewrite, so the borrowed registers are read.
+inline constexpr RegisterOperand StageBufferReadRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand StageBufferWriteRegisters[]{Src(24), Src(32)};
+
 inline constexpr std::array AttributeHandlers{
-    HandlerEntry{0x321, &LowerAttributeLoadStore},
-    HandlerEntry{0x322, &LowerAttributeLoadStore},
+    HandlerEntry{.opcode = 0x321, .handler = &LowerAttributeLoadStore, .registers = Declare(AttributeLoadRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x322, .handler = &LowerAttributeLoadStore, .registers = Declare(AttributeStoreRegisters, Shadow::Borrow)},
     HandlerEntry{0x326, &LowerInterpolate},
     // No ISA row (S16.13). Rd and the uniform index (0-31), the base register field (32-39, which the form requires to be
     // RZ) and the attribute, bit 78 and mode that LowerInterpolateUniformOffset copies or compares (64-71, 78, 81-83, 91).
@@ -238,14 +255,14 @@ inline constexpr std::array AttributeHandlers{
                  .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit setup (no ISA row)"}},
     HandlerEntry{.opcode = 0x957, .handler = &LowerGeometryExitStubFinish,
                  .own = {{0xff00ffffU, 0, 0, 0xfffffe00U}, "geometry exit finish (no ISA row)"}},
-    HandlerEntry{0x923, &LowerInternalStageBuffer},
-    HandlerEntry{0x927, &LowerInternalStageBuffer},
+    HandlerEntry{.opcode = 0x923, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferReadRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x927, .handler = &LowerInternalStageBuffer, .registers = Declare(StageBufferWriteRegisters, Shadow::Borrow)},
     // No ISA row (S16.13; the only one the zip holds, 4 instances in Kirby Air Riders): the operand word (32-63), which
     // LowerShadingModeTest says does not matter, the two selector bits it accepts (77-78), the outputs (81-86) and the
     // input predicate (87-90). Rd/Ra (16-31) and every other selector bit stay refused, by the form or by this mask.
     HandlerEntry{.opcode = 0x80d, .handler = &LowerShadingModeTest,
                  .own = {{0x0000ffffU, 0xffffffffU, 0x07fe6000U, 0xfffffe00U}, "CSMTEST (no ISA row)"}},
-    HandlerEntry{0x919, &LowerSpecialRegister},
+    HandlerEntry{.opcode = 0x919, .handler = &LowerSpecialRegister, .registers = Declare(SpecialRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{0x9c3, &LowerSpecialRegister},
     HandlerEntry{0x805, &LowerSpecialRegisterPair},
 };

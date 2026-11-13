@@ -57,6 +57,7 @@ struct HandlerTable {
     std::array<Handler, OpcodeCount> handlers{};
     std::array<KnownBits, OpcodeCount> known{};
     std::array<std::span<const FormBits>, OpcodeCount> forms{};
+    std::array<Registers, OpcodeCount> registers{};
     bool valid = true;
 };
 
@@ -140,6 +141,29 @@ constexpr bool AddForms(HandlerTable& table, std::span<const HandlerEntry> entri
     return true;
 }
 
+/// A declaration's operands are whole 8-bit fields above the guard, at most one per field, and only a declared form
+/// may borrow registers.
+constexpr bool ValidRegisters(const Registers& registers) {
+    if (!registers.declared) return registers.operands.empty() && registers.shadow == Shadow::Refuse;
+    for (size_t i = 0; i < registers.operands.size(); ++i) {
+        const RegisterOperand& operand = registers.operands[i];
+        if (operand.bit < 16 || operand.bit + 8 > 105 || (operand.count_of == nullptr && operand.count == 0) ||
+            operand.count > 4)
+            return false;
+        for (size_t j = 0; j < i; ++j)
+            if (registers.operands[j].bit == operand.bit) return false;
+    }
+    return true;
+}
+
+constexpr bool AddRegisters(HandlerTable& table, std::span<const HandlerEntry> entries) {
+    for (const HandlerEntry& entry : entries) {
+        if (!ValidRegisters(entry.registers)) return false;
+        table.registers[entry.opcode] = entry.registers;
+    }
+    return true;
+}
+
 /// The raw opcodes the uniform remapping of LowerToMaxwellPass turns into a family's opcode: they are checked against
 /// their own row (all have one; the table refuses to build otherwise).
 inline constexpr std::array<u32, 10> RemappedOpcodes{0x290, 0x291, 0x292, 0x2a4, 0x4a4, 0x8a4, 0x890, 0x891, 0x892, 0x8a5};
@@ -181,7 +205,8 @@ constexpr HandlerTable MakeHandlerTable() {
                                std::span<const HandlerEntry>{TextureFetchHandlers},
                                std::span<const HandlerEntry>{ControlBranchHandlers},
                                std::span<const HandlerEntry>{ControlScopeHandlers}})
-        table.valid = table.valid && AddKnownBits(table.known, entries) && AddForms(table, entries);
+        table.valid = table.valid && AddKnownBits(table.known, entries) && AddForms(table, entries) &&
+                      AddRegisters(table, entries);
     table.valid = table.valid && AddRemappedKnownBits(table.known);
     return table;
 }
@@ -200,6 +225,11 @@ constexpr bool IsRemappedOpcode(u32 opcode) {
     for (const u32 remapped : Detail::RemappedOpcodes)
         if (remapped == opcode) return true;
     return false;
+}
+
+/// The register operands of raw `opcode` (below 0x1000), as its form declares them (lowering/operands.h).
+inline constexpr const Registers& RegistersOf(u32 opcode) {
+    return Detail::Table.registers[opcode];
 }
 
 /// What raw `opcode` (below 0x1000) explains: its ISA row with the form's extra bits, or the form's own mask; name null
@@ -260,3 +290,17 @@ inline std::string_view FormCheck(const Instruction& raw, u32 original_opcode) {
 }
 
 } // namespace Shader::Ampere::Lowering
+
+namespace Shader::Ampere {
+/// The register shadowing of native instruction `input` with its form's declared operands: invalid (refused) when the
+/// form does not declare Shadow::Borrow (native-shader-gaps.md S16.20.2).
+inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 reserved) {
+    const Lowering::Registers& registers = Lowering::RegistersOf(input.Bits(0, 12));
+    if (registers.shadow != Lowering::Shadow::Borrow) {
+        RegisterPressure result{input};
+        result.valid = false;
+        return result;
+    }
+    return PrepareRegisterPressure(input, reserved, registers.operands);
+}
+} // namespace Shader::Ampere

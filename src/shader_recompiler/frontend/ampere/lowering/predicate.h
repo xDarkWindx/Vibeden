@@ -301,12 +301,16 @@ inline constexpr std::array FloatSetPredicateUniformForms{
     FormBits{"FSETP (uniform)", {}, {}, RowBitsWithout(0xc0b, {{91, 1}}), {}, {{{91, 1, 1}}}},
 };
 
+// Register operands (lowering/operands.h): ISETP with a register second source (e600720c 000000ff: R230 against RZ) reads Ra and
+// Rb; the outputs are predicates.
+inline constexpr RegisterOperand CompareRegisterRegisters[]{Src(24), Src(32)};
+
 inline constexpr std::array PredicateHandlers{
     HandlerEntry{0x20b, &LowerSetPredicate},
     HandlerEntry{0x80b, &LowerSetPredicate},
     HandlerEntry{0xa0b, &LowerSetPredicate},
     HandlerEntry{.opcode = 0xc0b, .handler = &LowerSetPredicate, .forms = FloatSetPredicateUniformForms},
-    HandlerEntry{.opcode = 0x20c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateRegisterForms},
+    HandlerEntry{.opcode = 0x20c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateRegisterForms, .registers = Declare(CompareRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x80c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateImmediateForms},
     HandlerEntry{.opcode = 0xa0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateConstantForms},
     HandlerEntry{.opcode = 0xc0c, .handler = &LowerSetPredicate, .forms = IntegerSetPredicateUniformForms},

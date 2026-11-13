@@ -144,10 +144,25 @@ inline Outcome LowerHalfMatrixMultiplyAdd(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// LDSM loads 2 registers with bits 72-73 == 1, else 4; HMMA reads A as 4 registers with bit 75, else 2, and B as 2
+/// with bit 75, else 1.
+inline u32 MatrixLoadCount(const Instruction& insn) {
+    return insn.Bits(72, 2) == 1 ? 2 : 4;
+}
+inline u32 MatrixACount(const Instruction& insn) {
+    return insn.Bits(75, 1) ? 4 : 2;
+}
+inline u32 MatrixBCount(const Instruction& insn) {
+    return insn.Bits(75, 1) ? 2 : 1;
+}
+// Register operands (lowering/operands.h), as the register shadowing had them.
+inline constexpr RegisterOperand MatrixLoadRegisters[]{Dst(16, &MatrixLoadCount), Src(24)};
+inline constexpr RegisterOperand MatrixMultiplyRegisters[]{Dst(16, 2), Src(24, &MatrixACount), Src(32, &MatrixBCount), Src(64, 2)};
+
 inline constexpr std::array MatrixHandlers{
     HandlerEntry{0x23a, &LowerMatrixTranspose},
-    HandlerEntry{0x83b, &LowerMatrixLoadShared},
-    HandlerEntry{0x23c, &LowerHalfMatrixMultiplyAdd},
+    HandlerEntry{.opcode = 0x83b, .handler = &LowerMatrixLoadShared, .registers = Declare(MatrixLoadRegisters, Shadow::Borrow)},
+    HandlerEntry{.opcode = 0x23c, .handler = &LowerHalfMatrixMultiplyAdd, .registers = Declare(MatrixMultiplyRegisters, Shadow::Borrow)},
 };
 
 } // namespace Shader::Ampere::Lowering

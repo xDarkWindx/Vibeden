@@ -402,13 +402,17 @@ inline constexpr std::array TextureGatherForms{
 inline constexpr std::array TextureFetchForms{
     FormBits{"TLD", {}, {}, RowBitsWithout(0xb66, {{84, 3}}), BitMask({{84, 3}})}};
 
+// Register operands (lowering/operands.h). TLD reads a register at 32 as well as the presumed fields: a reserved one is
+// refused (the form is not proven on borrowed registers).
+inline constexpr RegisterOperand TextureFetchRegisters[]{Src(32)};
+
 inline constexpr std::array TextureFetchHandlers{
     // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the
     // cross-check of S16.13 (bitprobe, decoded-ISA-unknown) found it, never set in the zip.
     HandlerEntry{.opcode = 0xb63, .handler = &LowerTextureGather, .extra_known = {0, 0, 0x00008000U, 0},
                  .forms = TextureGatherForms},
     HandlerEntry{0xf63, &LowerUniformHandleGather},
-    HandlerEntry{.opcode = 0xb66, .handler = &LowerTextureFetch, .forms = TextureFetchForms},
+    HandlerEntry{.opcode = 0xb66, .handler = &LowerTextureFetch, .forms = TextureFetchForms, .registers = Declare(TextureFetchRegisters)},
     HandlerEntry{0xf66, &LowerUniformHandleFetch},
     HandlerEntry{0x370, &LowerBindlessTextureQuery},
     HandlerEntry{0xb6f, &LowerTextureQuery},
