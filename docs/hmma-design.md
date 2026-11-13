@@ -90,3 +90,42 @@ mesmo com máximo 64, e a recusa estaria mais estreita que o necessário. Falta 
    `native-shader-gaps.md` S15.75: no FE acontece, com a view e o sampler nulos ligados. Pista de imagem do FE, não medida
    na NVIDIA.
 
+## Pedido: HMMA por software em placa com subgrupo máximo maior que 32 (planejador, 2026-11-13; usuário: "o emulador tem que rodar na segunda fabricante de GPU")
+
+**Classe: localizada**, se a etapa 1 bastar (uma condição do backend passa a olhar o tamanho de subgrupo exigível; nenhum
+contrato, dono ou thread muda). **Vira contrato e para** se for preciso o caminho da etapa 2.
+
+**Problema verificado:** a nota de 2026-11-13 acima (FE na RX 9070 XT: 10 pipelines de compute recusados, 73 dispatches
+pulados; log em `docs/logs/2026-11-13-fe-amd-daa290cd/`).
+
+**Etapa 1 (o pedido): a garantia de 32 lanes pelo tamanho exigido.**
+- O que decide: se, na placa, o pipeline consegue **exigir** subgrupo de 32 no estágio do programa
+  (`VK_EXT_subgroup_size_control`: `minSubgroupSize ≤ 32 ≤ maxSubgroupSize` e o estágio em `requiredSubgroupSizeStages`).
+  O `vk_compute_pipeline.cpp` já passa `requiredSubgroupSize = 32` quando há controle de tamanho; conferir a condição
+  exata e se ela cobre o caso.
+- Mudança: o perfil ganha a informação "32 lanes garantidas neste estágio" (derivada do dispositivo, por estágio), e
+  `emit_spirv_tensor.cpp` recusa só quando ela é falsa. `max_subgroup_size != 32` e
+  `warp_size_potentially_larger_than_guest` deixam de recusar sozinhos quando o tamanho exigido garante 32. O programa
+  emitido precisa pedir o que a garantia supõe (se depender de `VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS`,
+  conferir e dizer).
+- **Não muda:** nada na NVIDIA (o perfil já garante 32); a recusa continua, com a mesma mensagem, onde 32 não pode ser
+  exigido; nenhuma conta do HMMA; as operações de warp fora do HMMA (ficam para um item próprio, com o mesmo critério).
+- **Precisa do `vulkaninfo --json` da RX 9070 XT** (o usuário gera na máquina dela) para saber `minSubgroupSize`,
+  `maxSubgroupSize` e `requiredSubgroupSizeStages`. Sem ele, o codador implementa a condição geral e diz que não sabe se
+  a placa cai nela; não supõe valores.
+- Testes: os casos de HMMA que já existem (`tools/native-hmma-harness`, casos de `native_shader.cpp` com o perfil em
+  modos) ganham um perfil "máximo 64, 32 exigível" (aceita, mesma emissão do perfil de 32) e um "máximo 64, 32 não
+  exigível" (recusa); cada um falha sem a mudança. `CACHE_VERSION` não muda (nenhum programa aceito hoje muda de saída).
+- Windows: o FE na RX 9070 XT deixa de recusar os 10 pipelines; conferir a imagem. Na RTX 5060 Ti, nada muda.
+
+**Etapa 2 (não é este pedido; só se a etapa 1 não cobrir a placa):** o segundo caminho de HMMA da referência
+(`support_cooperative_hmma*`, `emit_spirv_tensor.cpp` da `fritchii-v5.8.4` e do Lichii) ou uma versão nossa que faça a
+conta por invocação sem depender da largura do subgrupo. Pede desenho.
+
+**Fronteira com o trabalho em curso (para não conflitar):** a outra frente está em `src/shader_recompiler/frontend/ampere/`
+(o lowering), `src/tests/video_core/native_lowering/`, `tools/native-lowering-diff/` e `tools/native-shader-harness/`.
+Este pedido fica em `src/shader_recompiler/backend/spirv/emit_spirv_tensor.cpp`, `src/shader_recompiler/profile.h`,
+`src/video_core/vulkan_common/vulkan_device.*`, `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp` e os pipelines, e
+nos testes de HMMA. Em `src/tests/video_core/native_shader.cpp` acrescentar casos **junto dos de HMMA**, sem reordenar o
+arquivo. Trabalhar num branch próprio (`amd-hmma`, criado do `dev`), não fazer push no `dev`: o planejador integra.
+
