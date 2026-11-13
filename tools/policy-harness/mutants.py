@@ -78,6 +78,12 @@ MUTATIONS = [
     ("table-pointers-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[7\]\.mode == 0;', 'resolution.selected[6].mode == 0;'),
     ("table-pointers-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"new default; A/B against off', '{"bind", "compat",\n     "new default; A/B against off'),
     ("table-pointers-note-missing", REGISTRY, r'"new default; A/B against off owed before main; move the shader disk cache away when changing the mode"', '""'),
+    # native_form_bits (docs/native-shader-gaps.md S16.14).
+    ("form-bits-default-refuse", REGISTRY, r'kNativeFormBitsModes, 0,', 'kNativeFormBitsModes, 1,'),
+    ("form-bits-projection-reversed", REGISTRY, r'resolution\.selected\[8\]\.mode == 0;', 'resolution.selected[8].mode != 0;'),
+    ("form-bits-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[8\]\.mode == 0;', 'resolution.selected[6].mode == 0;'),
+    ("form-bits-warn-classified-compat", REGISTRY, r'\{"warn", "experimental",', '{"warn", "compat",'),
+    ("form-bits-mitigation-note-missing", REGISTRY, r'"mitigation: a native instruction with a bit or field its form does not model is lowered as the form it "\s*"matches and a warning names it; move the shader disk cache away when changing the mode"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

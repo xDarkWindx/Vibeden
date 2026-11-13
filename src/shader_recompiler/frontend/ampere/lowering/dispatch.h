@@ -240,4 +240,15 @@ inline std::string_view CheckDeclaredForm(const Instruction& raw) {
                          Detail::Table.known[raw.Bits(0, 12)].name);
 }
 
+/// The form check of raw instruction `raw` whose captured opcode is `original_opcode` (native-shader-gaps.md S16.13,
+/// S16.14), in the order LowerToMaxwellPass applies it: an opcode without known bits, the first bit its opcode does
+/// not explain, then its declared form. Empty when it passes, else the reason (it names the bit or field and the form).
+inline std::string_view FormCheck(const Instruction& raw, u32 original_opcode) {
+    const Detail::KnownBits& known_bits = KnownBitsOf(original_opcode);
+    if (!known_bits.name) return "native opcode without known bits";
+    if (const int bit = FirstUnexplainedBit(raw); bit >= 0)
+        return InternRefusal("native bit " + std::to_string(bit) + " not known for " + known_bits.name);
+    return CheckDeclaredForm(raw);
+}
+
 } // namespace Shader::Ampere::Lowering

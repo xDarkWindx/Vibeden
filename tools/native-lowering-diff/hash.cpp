@@ -12,6 +12,12 @@
 // the emulator calls directly, it covers the NoOp lowering for programs the token mode accepts). The traps are the
 // ones the emulator lists (every 0x95c offset) and the code address the program base from the file name.
 //
+// Form-bits mode (native-shader-gaps.md S16.14, policy native_form_bits): the second argument, "refuse" (the default)
+// or "warn", is passed to every lowering. The line digests the members LoweredProgram had before the form-bits report
+// (the first 12), exactly as before, so a baseline taken before the report still proves "nothing else changed" in
+// both modes; with "report" as the third argument each line also carries the mode, form_bit_anomalies and a digest of
+// form_bit_notes (the report members, all zero when nothing is flagged).
+//
 // LEGACY_WORDS: the old output (lowered words, offsets, size and texture buffer, geometry off and on), which compiles
 // against any older tree; modes.sh uses it. BARRIER_NOOP_FALLBACK (legacy only): the tree has the policy argument.
 #include <cstdio>
@@ -41,11 +47,14 @@ struct Digest {
     }
 };
 
+Shader::Ampere::FormBitsMode form_bits = Shader::Ampere::FormBitsMode::Refuse;
+bool report = false;
+
 void Print(const std::string& name, const char* mode, const Shader::Ampere::LoweredProgram& r) {
     // Every member, in declaration order; the binding fails to compile if the struct gains or loses one.
     const auto& [instructions, source_instruction_offsets, source_size, required_texture_buffer, uniform_floor_needed,
                  error_offset, error, relaxed_swizzled_moves, barrier_mode, barrier_noops, token_refusal,
-                 token_refusal_offset] = r;
+                 token_refusal_offset, form_bit_anomalies, form_bit_notes] = r;
     Digest d;
     d.Mix(instructions.size());
     for (auto w : instructions) d.Mix(w);
@@ -61,8 +70,24 @@ void Print(const std::string& name, const char* mode, const Shader::Ampere::Lowe
     d.Mix(barrier_noops);
     d.Mix(token_refusal);
     d.Mix(token_refusal_offset);
-    std::printf("%s %s %016llx%016llx %s %x %.*s\n", name.c_str(), mode, d.a, d.b, r ? "OK" : "REJ", error_offset,
-                static_cast<int>(error.size()), error.data());
+    std::string extra;
+    if (report) {
+        Digest notes;
+        notes.Mix(form_bit_notes.size());
+        for (const auto& note : form_bit_notes) {
+            notes.Mix(note.offset);
+            notes.Mix(note.opcode);
+            for (const u32 word : note.words) notes.Mix(word);
+            notes.Mix(note.reason);
+        }
+        char text[96];
+        std::snprintf(text, sizeof(text), " %s %u %zu %016llx%016llx",
+                      form_bits == Shader::Ampere::FormBitsMode::Warn ? "warn" : "refuse", form_bit_anomalies,
+                      form_bit_notes.size(), notes.a, notes.b);
+        extra = text;
+    }
+    std::printf("%s %s %016llx%016llx %s %x %.*s%s\n", name.c_str(), mode, d.a, d.b, r ? "OK" : "REJ", error_offset,
+                static_cast<int>(error.size()), error.data(), extra.c_str());
 }
 
 // LowerToMaxwell's uniform-floor retry, in one barrier mode (for the forced NoOp mode).
@@ -71,7 +96,7 @@ Shader::Ampere::LoweredProgram ForcedMode(std::span<const Shader::Ampere::Instru
                                           Shader::Ampere::BarrierMode mode) {
     u32 floor = 216;
     for (;;) {
-        auto result = Shader::Ampere::LowerToMaxwellPass(code, traps, spills, geometry, address, floor, mode);
+        auto result = Shader::Ampere::LowerToMaxwellPass(code, traps, spills, geometry, address, floor, mode, form_bits);
         if (result.uniform_floor_needed >= floor) return result;
         floor = result.uniform_floor_needed;
     }
@@ -81,10 +106,27 @@ Shader::Ampere::LoweredProgram ForcedMode(std::span<const Shader::Ampere::Instru
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <dump dir>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <dump dir> [refuse|warn] [report]\n", argv[0]);
         return 2;
     }
-    // The programs as corpus.h reads them (every <title>_native_<base>_*.bin), the reader drv.cpp and shadow_parity.cpp share.
+#ifndef LEGACY_WORDS
+    if (argc >= 3) {
+        if (std::strcmp(argv[2], "warn") == 0) {
+            form_bits = Shader::Ampere::FormBitsMode::Warn;
+        } else if (std::strcmp(argv[2], "refuse") != 0) {
+            std::fprintf(stderr, "form-bits mode '%s' is neither refuse nor warn\n", argv[2]);
+            return 2;
+        }
+    }
+    if (argc >= 4) {
+        if (std::strcmp(argv[3], "report") != 0) {
+            std::fprintf(stderr, "third argument '%s' is not report\n", argv[3]);
+            return 2;
+        }
+        report = true;
+    }
+#endif
+    // The programs as corpus.h reads them (every <title>_native_<base>_*.bin), the reader the tools of this folder share.
     ForEachNativeProgram<Shader::Ampere::Instruction>(argv[1], false, [&](const std::string& name, const auto& code) {
 #ifdef LEGACY_WORDS
         for (bool geometry : {false, true}) {
@@ -112,7 +154,8 @@ int main(int argc, char** argv) {
                 char mode[16];
                 for (bool fallback : {false, true}) {
                     std::snprintf(mode, sizeof(mode), "s%dg%db%d", spills, geometry, fallback);
-                    Print(name, mode, Shader::Ampere::LowerToMaxwell(code, traps, spills, geometry, address, fallback));
+                    Print(name, mode,
+                          Shader::Ampere::LowerToMaxwell(code, traps, spills, geometry, address, fallback, form_bits));
                 }
                 std::snprintf(mode, sizeof(mode), "s%dg%dbN", spills, geometry);
                 Print(name, mode, ForcedMode(code, traps, spills, geometry, address, Shader::Ampere::BarrierMode::NoOp));

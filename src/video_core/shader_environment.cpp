@@ -25,6 +25,7 @@
 #include "common/div_ceil.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include <ranges>
@@ -665,10 +666,27 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
     const bool geometry = stage == Shader::Stage::Geometry;
     // Policy barrier_noop_fallback (native-shader-gaps.md S15.22, S15.33): a program the reconvergence-token model refuses
     // at a barrier, or at an EXIT inside an open scope, is lowered again with BSSY/BSYNC/BREAK as no-ops, a declared
-    // mitigation.
-    auto lowered = Shader::Ampere::LowerToMaxwell(native, verified_traps, true, geometry,
-                                                  program_base + native_header_size,
-                                                  Core::Policy::Session().barrier_noop_fallback);
+    // mitigation. Policy native_form_bits (S16.14): with "warn", the default and a declared mitigation, an instruction
+    // the form check flags is lowered as before the check existed and reported below; with "refuse" it is refused.
+    const bool form_bits_warn = Core::Policy::Session().native_form_bits_warn;
+    auto lowered = Shader::Ampere::LowerToMaxwell(
+        native, verified_traps, true, geometry, program_base + native_header_size,
+        Core::Policy::Session().barrier_noop_fallback,
+        form_bits_warn ? Shader::Ampere::FormBitsMode::Warn : Shader::Ampere::FormBitsMode::Refuse);
+    // S16.14 (a declared mitigation): the instructions the form check flagged and the Warn mode lowered anyway, one
+    // warning per program within the session budget (the first 8, then every power of two), with the session's count
+    // of such programs. Said for a refused program too: the refusal below may be elsewhere.
+    if (lowered.form_bit_anomalies > 0) {
+        static Common::LogBudget form_bits_budget;
+        if (const auto note = form_bits_budget.Next(); note.log) {
+            LOG_WARNING(Shader,
+                        "ampere frontend: key={:016x} at {:#x} stage {} lowers {} instructions the form check flags as "
+                        "their form (policy native_form_bits=warn; programs with such instructions in this game: "
+                        "{}): {}",
+                        native_program_key, program_base, static_cast<u32>(stage), lowered.form_bit_anomalies,
+                        note.total, Shader::Ampere::DescribeFormBitNotes(lowered));
+        }
+    }
     // The refusal of the token mode that opened the NoOp mode, said with the result of the NoOp mode either way.
     const std::string barrier_noop_note =
         lowered.barrier_mode == Shader::Ampere::BarrierMode::NoOp
@@ -699,10 +717,17 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(
             }
         }
         if (lowered.error_offset / sizeof(Instruction) < native.size()) {
-            const auto& words = native[lowered.error_offset / sizeof(Instruction)].words;
-            throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {} [{:08x} {:08x} {:08x} {:08x}]{}",
+            const Instruction& refused = native[lowered.error_offset / sizeof(Instruction)];
+            const auto& words = refused.words;
+            // S16.14: a refusal of the form check itself, under native_form_bits=refuse, says how to lower it instead.
+            const bool form_refusal =
+                !form_bits_warn && Shader::Ampere::Lowering::FormCheck(refused, refused.Bits(0, 12)) == lowered.error;
+            throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {} [{:08x} {:08x} {:08x} {:08x}]{}{}",
                                        program_base, lowered.error_offset, lowered.error,
-                                       words[0], words[1], words[2], words[3], barrier_noop_note);
+                                       words[0], words[1], words[2], words[3], barrier_noop_note,
+                                       form_refusal ? " (policy native_form_bits=refuse; with native_form_bits=warn "
+                                                      "it is lowered as its form, with a warning)"
+                                                    : "");
         }
         throw Shader::RuntimeError("Native shader at {:#x}, instruction {:#x}: {}{}",
                                    program_base, lowered.error_offset, lowered.error, barrier_noop_note);

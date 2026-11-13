@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <span>
@@ -33,11 +34,12 @@ namespace Shader::Ampere {
 // uniform_floor: the lowest register of the extended uniform bank the reserve must cover (216: none known).
 inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std::span<const u32> verified_traps,
                                          bool allow_register_spills, bool geometry, u64 native_code_address,
-                                         u32 uniform_floor, BarrierMode barrier_mode = BarrierMode::Tokens) {
+                                         u32 uniform_floor, BarrierMode barrier_mode = BarrierMode::Tokens,
+                                         FormBitsMode form_bits = FormBitsMode::Refuse) {
     // The pass state lives in Lowering::Program (lowering/context.h); the names below refer to its members.
     using Lowering::Relocation;
     Lowering::Program program{code, verified_traps, allow_register_spills, geometry, native_code_address, uniform_floor,
-                              barrier_mode};
+                              barrier_mode, form_bits};
     LoweredProgram& result = program.result;
     const bool barrier_noop = program.barrier_noop;
     std::vector<Relocation>& relocations = program.relocations;
@@ -180,13 +182,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // The form check (native-shader-gaps.md S16.12, S16.13): a bit of the native instruction as captured that its
         // opcode does not explain is refused with its position, in both barrier modes, before the form reads anything.
         // A form would otherwise lower an instruction it does not model as the one it does, without saying so.
-        const Lowering::Detail::KnownBits& known_bits = Lowering::KnownBitsOf(original_opcode);
-        if (!known_bits.name) return fail(index, "native opcode without known bits");
-        if (const int bit = Lowering::FirstUnexplainedBit(code[index]); bit >= 0)
-            return fail(index, Lowering::InternRefusal("native bit " + std::to_string(bit) + " not known for " +
-                                                       known_bits.name));
-        if (const std::string_view refusal = Lowering::CheckDeclaredForm(code[index]); !refusal.empty())
-            return fail(index, refusal);
+        // FormBitsMode::Warn (policy native_form_bits, a declared mitigation, S16.14): the instruction is lowered as if
+        // the check had passed, as before it existed, and the first reason is noted for the caller to log; nothing the
+        // check adds reaches the lowered words in that mode.
+        if (const std::string_view anomaly = Lowering::FormCheck(code[index], original_opcode); !anomaly.empty()) {
+            if (program.form_bits == FormBitsMode::Refuse) return fail(index, anomaly);
+            if (result.form_bit_notes.size() < MaxFormBitNotes)
+                result.form_bit_notes.push_back({index * static_cast<u32>(sizeof(Instruction)), original_opcode,
+                                                 code[index].words, anomaly});
+            ++result.form_bit_anomalies;
+        }
         const Lowering::Outcome outcome = handler(ctx);
         if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
         if (outcome == Lowering::Outcome::Finished) return finish(index);
@@ -212,16 +217,19 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
 /// `barrier_noop_fallback` (policy barrier_noop_fallback; off unless the caller passes it): a program the token mode
 /// refuses with one of the three refusals below is lowered again in the NoOp mode, whose result (accepted or
 /// not) is returned with the token mode's refusal kept. A program the token mode accepts never reaches the NoOp mode.
+/// `form_bits` (policy native_form_bits; Refuse unless the caller passes Warn): what every pass does with an instruction
+/// the form check flags (FormBitsMode). The result's form_bit_notes come from the pass that gave it.
 inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
                                      std::span<const u32> verified_traps = {}, bool allow_register_spills = false,
                                      bool geometry = false, u64 native_code_address = 0,
-                                     bool barrier_noop_fallback = false) {
+                                     bool barrier_noop_fallback = false,
+                                     FormBitsMode form_bits = FormBitsMode::Refuse) {
     const auto lower = [&](BarrierMode mode) {
         // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
         u32 floor = UniformBankBase;
         for (;;) {
             LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
-                                                       native_code_address, floor, mode);
+                                                       native_code_address, floor, mode, form_bits);
             if (result.uniform_floor_needed >= floor) return result;
             floor = result.uniform_floor_needed;
         }
@@ -237,6 +245,24 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
     noop.token_refusal = result.error;
     noop.token_refusal_offset = result.error_offset;
     return noop;
+}
+
+/// The form-bit notes of `program` as one text for the log (policy native_form_bits=warn): per note the instruction's
+/// byte offset, raw opcode and native words, and the reason the Refuse mode would give; then how many more flagged
+/// instructions the notes leave out. Empty when nothing was flagged.
+inline std::string DescribeFormBitNotes(const LoweredProgram& program) {
+    std::string text;
+    for (const FormBitNote& note : program.form_bit_notes) {
+        char head[96];
+        std::snprintf(head, sizeof(head), "%sinstruction %#x opcode %#05x [%08x %08x %08x %08x]: ",
+                      text.empty() ? "" : "; ", note.offset, note.opcode, note.words[0], note.words[1], note.words[2],
+                      note.words[3]);
+        text += head;
+        text += note.reason;
+    }
+    if (program.form_bit_anomalies > program.form_bit_notes.size())
+        text += "; and " + std::to_string(program.form_bit_anomalies - program.form_bit_notes.size()) + " more";
+    return text;
 }
 
 } // namespace Shader::Ampere

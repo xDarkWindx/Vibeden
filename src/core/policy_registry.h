@@ -98,7 +98,18 @@ inline constexpr std::array<Machine::Mode, 2> kNativeTablePointersModes{{
      "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"},
     {"off", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 8> kEntries{{
+// docs/native-shader-gaps.md S16.14 (run F): a native instruction the form check of the lowering flags (a bit its ISA row
+// does not explain, a bit or field outside its declared form). "warn" (the new default, a declared mitigation) lowers it
+// as before the check existed and logs a warning with the program, the instruction, the bit and the reason; "refuse"
+// refuses it (the exact behaviour). The proof corpus has no Fire Emblem nor Pokopia native program (S16.9 M11): the
+// default flips to "refuse" once the four reference games run without a warning. No alias.
+inline constexpr std::array<Machine::Mode, 2> kNativeFormBitsModes{{
+    {"warn", "experimental",
+     "mitigation: a native instruction with a bit or field its form does not model is lowered as the form it "
+     "matches and a warning names it; move the shader disk cache away when changing the mode"},
+    {"refuse", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 9> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -121,6 +132,7 @@ inline constexpr std::array<Machine::Entry, 8> kEntries{{
     {"barrier_noop_fallback", kBarrierNoopFallbackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"texture_handle_float_arm", kTextureHandleFloatArmModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_table_pointers", kNativeTablePointersModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_form_bits", kNativeFormBitsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -133,6 +145,7 @@ struct Snapshot {
     bool barrier_noop_fallback;
     bool texture_handle_float_arm_accept;
     bool native_table_pointers_bind;
+    bool native_form_bits_warn;
 };
 
 template <class Reader>
@@ -166,8 +179,9 @@ Snapshot Resolve(Reader&& reader) {
     const bool barrier_noop = resolution.selected[5].mode == 0;
     const bool float_arm_accept = resolution.selected[6].mode == 0;
     const bool table_pointers_bind = resolution.selected[7].mode == 0;
+    const bool form_bits_warn = resolution.selected[8].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept, table_pointers_bind};
+            barrier_noop, float_arm_accept, table_pointers_bind, form_bits_warn};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

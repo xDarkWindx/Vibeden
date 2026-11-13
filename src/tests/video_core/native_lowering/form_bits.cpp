@@ -305,3 +305,128 @@ TEST_CASE("Native lowering ignores the DEPBAR count and the LDL eviction priorit
     // The form still accepts only its two word-2 values: the don't-care field does not widen it.
     REQUIRE(LowerOne(Flip(local_load, 86)).error == "native local scalar spill mode");
 }
+
+// Policy native_form_bits (native-shader-gaps.md S16.14): FormBitsMode::Refuse is the behaviour above; FormBitsMode::Warn
+// lowers a flagged instruction as if the check had passed (as before it existed) and reports it. The flagged words below
+// differ from a real word of the zip only in a bit or field their form does not read (the bit probe of run C, S16.13),
+// so the words before the check are those of the real word: Warn must give exactly them, with one note.
+namespace {
+using Shader::Ampere::FormBitsMode;
+
+LoweredProgram LowerOneIn(const Instruction& word, FormBitsMode mode) {
+    const std::array code{word, Exit};
+    return Shader::Ampere::LowerToMaxwell(code, {}, true, false, 0, false, mode);
+}
+
+/// Every member but the form-bits report equal (the binding stops compiling when LoweredProgram changes shape).
+bool SameExceptReport(const LoweredProgram& x, const LoweredProgram& y) {
+    const auto& [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a_count, a_notes] = x;
+    const auto& [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b_count, b_notes] = y;
+    return a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7 && a8 == b8 &&
+           a9 == b9 && a10 == b10 && a11 == b11;
+}
+
+struct Flagged {
+    const char* what;
+    Instruction real;    // the real word of the zip, accepted in both modes
+    Instruction flagged; // the same word with a bit or field its form does not model
+    std::string reason;  // the refusal of the Refuse mode
+};
+
+std::vector<Flagged> FlaggedWords() {
+    const Instruction ald = Forms[0].word, fadd = Forms[7].word, exit = Forms[5].word;
+    const Instruction isetp{{0x3200720c, 0x000000ff, 0x03f05070, 0x000fe200}};
+    const Instruction flo{{0x00077300, 0x00000007, 0x000e0400, 0x002e2400}};
+    const Instruction move_constant{{0x003a0a02, 0x0140d200, 0x00000f00, 0x000fc600}};
+    const Instruction fsetp_uniform{{0x38007c0b, 0x00000009, 0x0bf3e000, 0x000fe200}};
+    return {
+        {"unknown bit, ALD", ald, Flip(ald, 78), BitReason(78, "ALd")},
+        {"unknown bit, FADD", fadd, Flip(fadd, 76), BitReason(76, "FAdd")},
+        {"unknown bit, EXIT", exit, Flip(exit, 40), BitReason(40, "Exit")},
+        {"unknown bit 100, FADD", fadd, Flip(fadd, 100), BitReason(100, "FAdd")},
+        {"not modelled, ISETP", isetp, Flip(isetp, 62), ModelReason(62, "ISETP")},
+        {"not modelled, FLO", flo, Flip(flo, 62), ModelReason(62, "FLO")},
+        {"not modelled, MOV constant", move_constant, Flip(move_constant, 32), ModelReason(32, "MOV (constant)")},
+        {"not canonical, ISETP P0", isetp, WithField(isetp, 68, 4, 0), CanonicalReason(68, "ISETP")},
+        {"not canonical, FSETP uniform", fsetp_uniform, Flip(fsetp_uniform, 91), CanonicalReason(91, "FSETP (uniform)")},
+    };
+}
+} // namespace
+
+TEST_CASE("Native lowering in the form-bits Warn mode lowers a flagged instruction as before the check and reports it",
+          "[native-lowering]") {
+    for (const Flagged& c : FlaggedWords()) {
+        INFO(c.what);
+        const auto real_refuse = LowerOneIn(c.real, FormBitsMode::Refuse);
+        const auto real_warn = LowerOneIn(c.real, FormBitsMode::Warn);
+        REQUIRE(real_refuse);
+        REQUIRE(SameExceptReport(real_warn, real_refuse));
+        REQUIRE(real_warn.form_bit_anomalies == 0);
+        REQUIRE(real_warn.form_bit_notes.empty());
+
+        const auto refused = LowerOneIn(c.flagged, FormBitsMode::Refuse);
+        REQUIRE_FALSE(refused);
+        REQUIRE(refused.error == c.reason);
+        REQUIRE(refused.error_offset == 0);
+        REQUIRE(refused.form_bit_anomalies == 0);
+        REQUIRE(refused.form_bit_notes.empty());
+
+        const auto warned = LowerOneIn(c.flagged, FormBitsMode::Warn);
+        INFO("warn error: " << warned.error);
+        REQUIRE(warned);
+        REQUIRE(SameExceptReport(warned, real_refuse));
+        REQUIRE(warned.form_bit_anomalies == 1);
+        REQUIRE(warned.form_bit_notes.size() == 1);
+        const auto& note = warned.form_bit_notes.front();
+        REQUIRE(note.offset == 0);
+        REQUIRE(note.opcode == c.flagged.Bits(0, 12));
+        REQUIRE(note.words == c.flagged.words);
+        REQUIRE(note.reason == c.reason);
+    }
+}
+
+TEST_CASE("Native lowering in the form-bits Warn mode counts every flagged instruction and keeps the first notes",
+          "[native-lowering]") {
+    // Six flagged FADDs (bit 76, unknown to the row) and one real one between them, then EXIT.
+    const Instruction fadd = Forms[7].word;
+    std::vector<Instruction> code(7, Flip(fadd, 76));
+    code[3] = fadd;
+    code.push_back(Exit);
+    std::vector<Instruction> real(7, fadd);
+    real.push_back(Exit);
+    const auto expected = Shader::Ampere::LowerToMaxwell(real, {}, true, false, 0, false, FormBitsMode::Refuse);
+    REQUIRE(expected);
+    const auto warned = Shader::Ampere::LowerToMaxwell(code, {}, true, false, 0, false, FormBitsMode::Warn);
+    REQUIRE(warned);
+    REQUIRE(SameExceptReport(warned, expected));
+    REQUIRE(warned.form_bit_anomalies == 6);
+    REQUIRE(warned.form_bit_notes.size() == Shader::Ampere::MaxFormBitNotes);
+    const std::array offsets{0U, 16U, 32U, 64U}; // instruction 3 is the real word
+    for (size_t i = 0; i < offsets.size(); ++i) REQUIRE(warned.form_bit_notes[i].offset == offsets[i]);
+    const std::string described = Shader::Ampere::DescribeFormBitNotes(warned);
+    INFO(described);
+    REQUIRE(described.starts_with("instruction 0 opcode 0x221 [19187221 00000018 00011100 000fe200]: " +
+                                  BitReason(76, "FAdd") + "; instruction 0x10 opcode 0x221 "));
+    REQUIRE(described.ends_with("; and 2 more"));
+    REQUIRE(Shader::Ampere::DescribeFormBitNotes(expected).empty());
+    // The Refuse mode stops at the first one.
+    const auto refused = Shader::Ampere::LowerToMaxwell(code, {}, true, false, 0, false, FormBitsMode::Refuse);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error_offset == 0);
+}
+
+TEST_CASE("Native lowering in the form-bits Warn mode reports through the barrier NoOp fallback", "[native-lowering]") {
+    // S15.22 form D, refused by the token mode at the BREAK, with its BSYNC B2 carrying bit 20 (unknown to the row).
+    auto input = FormDProgram();
+    const auto expected = Shader::Ampere::LowerToMaxwell(input, {}, false, false, 0, true, FormBitsMode::Refuse);
+    REQUIRE(expected);
+    REQUIRE(expected.barrier_mode == BarrierMode::NoOp);
+    input[5] = Flip(input[5], 20);
+    const auto warned = Shader::Ampere::LowerToMaxwell(input, {}, false, false, 0, true, FormBitsMode::Warn);
+    INFO("warn error: " << warned.error);
+    REQUIRE(warned);
+    REQUIRE(SameExceptReport(warned, expected));
+    REQUIRE(warned.form_bit_anomalies == 1);
+    REQUIRE(warned.form_bit_notes.front().offset == 5 * sizeof(Instruction));
+    REQUIRE(warned.form_bit_notes.front().reason == BitReason(20, "BSync"));
+}

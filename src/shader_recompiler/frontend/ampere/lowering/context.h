@@ -35,6 +35,27 @@ namespace Shader::Ampere {
 /// the lanes' reconvergence there is not proven).
 enum class BarrierMode : u8 { Tokens, NoOp };
 
+/// What LowerToMaxwellPass does with a native instruction its form check flags (native-shader-gaps.md S16.13, S16.14): a
+/// bit its opcode does not explain, a bit or field outside its declared form. Refuse: the instruction is refused with
+/// the reason (the exact behaviour). Warn (policy native_form_bits=warn, a declared mitigation): the form runs as if
+/// the check had passed, as before the check existed, and the anomaly is reported in LoweredProgram::form_bit_notes
+/// for the caller to log. The pure lowering never reads the policy: the caller passes the mode.
+enum class FormBitsMode : u8 { Refuse, Warn };
+
+/// One instruction the form check flagged in the Warn mode: its byte offset, raw opcode (bits 0-11), the native words
+/// as captured and the reason the Refuse mode would give (it names the bit or field and the form).
+struct FormBitNote {
+    u32 offset{};
+    u32 opcode{};
+    std::array<u32, 4> words{};
+    std::string_view reason;
+
+    bool operator==(const FormBitNote&) const = default;
+};
+
+/// How many flagged instructions LoweredProgram::form_bit_notes keeps (the count goes on).
+inline constexpr size_t MaxFormBitNotes = 4;
+
 struct LoweredProgram {
     std::vector<u64> instructions;
     std::vector<u32> source_instruction_offsets;
@@ -53,6 +74,10 @@ struct LoweredProgram {
     u32 barrier_noops{};
     std::string_view token_refusal;
     u32 token_refusal_offset{};
+    /// FormBitsMode::Warn: the instructions the form check flagged and lowered anyway (always 0 in the Refuse mode),
+    /// and the first MaxFormBitNotes of them.
+    u32 form_bit_anomalies{};
+    std::vector<FormBitNote> form_bit_notes;
 
     explicit operator bool() const { return error.empty(); }
 };
@@ -71,10 +96,11 @@ enum class Outcome : u8 { Lowered, Refused, Finished };
 /// One pass of LowerToMaxwellPass.
 struct Program {
     Program(std::span<const Instruction> code_, std::span<const u32> verified_traps_, bool allow_register_spills_,
-            bool geometry_, u64 native_code_address_, u32 uniform_floor_, BarrierMode barrier_mode_)
+            bool geometry_, u64 native_code_address_, u32 uniform_floor_, BarrierMode barrier_mode_,
+            FormBitsMode form_bits_ = FormBitsMode::Refuse)
         : code{code_}, verified_traps{verified_traps_}, allow_register_spills{allow_register_spills_},
           geometry{geometry_}, native_code_address{native_code_address_}, uniform_floor{uniform_floor_},
-          barrier_mode{barrier_mode_}, barrier_noop{barrier_mode_ == BarrierMode::NoOp} {
+          barrier_mode{barrier_mode_}, barrier_noop{barrier_mode_ == BarrierMode::NoOp}, form_bits{form_bits_} {
         result.barrier_mode = barrier_mode_;
     }
 
@@ -87,6 +113,7 @@ struct Program {
     u32 uniform_floor;
     BarrierMode barrier_mode;
     bool barrier_noop;
+    FormBitsMode form_bits;
 
     // What the scan before the loop finds; constant while the loop runs.
     bool has_barrier_break = false;
