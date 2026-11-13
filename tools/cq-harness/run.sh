@@ -7,9 +7,13 @@
 #  - src/tests/common/page_filtered_range_set.cpp against the REAL common/page_filtered_range_set.h and
 #    common/range_sets.inc (Boost.ICL): the page map against the plain range set;
 #  - src/tests/video_core/front_method_class.cpp against the REAL video_core/engines/front_method_class.h and
-#    maxwell_3d.h: the method class table against the frozen switches it replaced.
+#    maxwell_3d.h: the method class table against the frozen switches it replaced;
+#  - src/tests/video_core/front_instance_loop.cpp (C-2, docs/ocarina-walk-design.md 38 and 41.1) against the REAL
+#    video_core/engines/front_instance_loop.h: random method streams with and without the instance loop writes the
+#    front leaves out, on a replica of the back's draw mode state machine.
 # -O2 and ASan+UBSan, in the declared order and in random order with the seeds 11 and 12. It does NOT cover the wiring:
-# the buffer cache's calls (IsRegionGpuModified, the writers of gpu_modified_ranges) and Maxwell3D::FrontWrite.
+# the buffer cache's calls (IsRegionGpuModified, the writers of gpu_modified_ranges) and Maxwell3D::FrontWrite (the
+# C-2 test replicates the front's calls to the tracker; it does not run maxwell_3d.cpp).
 # Needs Catch2 3, libboost-dev, curl (fmt 12 headers, see fmt.sh) and Python 3 for mutants.py.
 #
 # Usage: sh tools/cq-harness/run.sh
@@ -25,18 +29,23 @@ libs="-lCatch2Main -lCatch2"
 # file builds with warnings on but not as errors.
 pfr="$root/src/tests/common/page_filtered_range_set.cpp"
 fmc="$root/src/tests/video_core/front_method_class.cpp"
-rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan
+fil="$root/src/tests/video_core/front_instance_loop.cpp"
+rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan
 echo "== build: -O2"
 $CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" -O2 "$pfr" $libs -o "$out/pfr"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
     "$fmc" $libs -o "$out/fmc"
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
+    "$fil" $libs -o "$out/fil"
 echo "== build: -fsanitize=address,undefined"
 san="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS"
 $CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" $san "$pfr" $libs -o "$out/pfr-asan"
 $CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
     "$fmc" $libs -o "$out/fmc-asan"
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
+    "$fil" $libs -o "$out/fil-asan"
 total=0
-for bin in pfr pfr-asan fmc fmc-asan; do
+for bin in pfr pfr-asan fmc fmc-asan fil fil-asan; do
     echo "== run: $bin, declared order"
     "$out/$bin"
     for seed in 11 12; do
@@ -44,7 +53,7 @@ for bin in pfr pfr-asan fmc fmc-asan; do
         "$out/$bin" --order rand --rng-seed "$seed"
     done
 done
-for bin in pfr fmc; do
+for bin in pfr fmc fil; do
     n=$("$out/$bin" --list-tests --verbosity quiet | grep -c . || true)
     echo "== cases in $bin: $n listed"
     [ "$n" -gt 0 ] || { echo "FAIL: no case listed in $bin" >&2; exit 1; }

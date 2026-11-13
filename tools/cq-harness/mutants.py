@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check of CQ4 (common/page_filtered_range_set.h) and CQ5 (video_core/engines/front_method_class.h),
-docs/perf-ledger.md 9.2, on the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure
+docs/perf-ledger.md 9.2, and of C-2 (video_core/engines/front_instance_loop.h, docs/ocarina-walk-design.md 38 and
+41.1), on the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure
 kills a mutant; anything else is exit 2.
 
 Usage: python3 -I tools/cq-harness/mutants.py [mutation-name...]"""
@@ -55,27 +56,65 @@ CQ5 = {
     "cq5-const-buffer-words-short": ("for (std::uint32_t i = 0; i < 16; ++i)", "for (std::uint32_t i = 0; i < 15; ++i)"),
 }
 
+C2_REL = "video_core/engines/front_instance_loop.h"
+C2 = {
+    # The four the closing (docs/ocarina-walk-design.md 38 and 41.1) names.
+    "c2-first-keeps-loop": ("""            if (draw.instance_id == Maxwell3D::Regs::Draw::InstanceId::First) {
+                instance_loop = false;
+            } else if""", """            if (draw.instance_id == Maxwell3D::Regs::Draw::InstanceId::First) {
+            } else if"""),
+    "c2-end-skipped-outside-loop": ("""            if (!instance_loop) {
+                return false; // Outside the loop DrawEnd draws
+            }
+""", ""),
+    "c2-skip-different-value": ("return shadow_kept && current == value && !sink_pending;",
+                                "return shadow_kept && !sink_pending;"),
+    "c2-reset-keeps-loop": ("""        instance_loop = false;
+        sink_pending = true;""", "        sink_pending = true;"),
+    # More of the invariant.
+    "c2-inline-keeps-loop": ("""            instance_loop = false;
+            break;
+        default:""", """            break;
+        default:"""),
+    "c2-skip-with-sink-pending": ("return shadow_kept && current == value && !sink_pending;",
+                                  "return shadow_kept && current == value;"),
+    "c2-skip-shadow-changed": ("return shadow_kept && current == value && !sink_pending;",
+                               "return current == value && !sink_pending;"),
+    "c2-direct-write-not-in-sink": ("sink_pending = !from_macro;", "sink_pending = false;"),
+}
+
 
 def run(argv):
-    known = set(CQ4) | set(CQ5)
+    known = set(CQ4) | set(CQ5) | set(C2)
     unknown = set(argv) - known
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         return 2
     picked4 = [a for a in argv if a in CQ4]
     picked5 = [a for a in argv if a in CQ5]
+    picked2 = [a for a in argv if a in C2]
     if not argv or picked4:
         code = header_mutants.main(ROOT, ROOT / "src" / CQ4_REL, CQ4_REL,
                                    ROOT / "src/tests/common/page_filtered_range_set.cpp", "[page-filtered-range-set]",
                                    CQ4, OUT / "cq4", "cq4 mutants", picked4)
         if code != 0:
             return code
-    if not argv or picked5:
+    fmt_inc = None
+    if not argv or picked5 or picked2:
         fmt_inc = subprocess.run(["sh", str(HERE / "fmt.sh")], check=True, capture_output=True,
                                  text=True).stdout.strip()
+    if not argv or picked5:
         code = header_mutants.main(ROOT, ROOT / "src" / CQ5_REL, CQ5_REL,
                                    ROOT / "src/tests/video_core/front_method_class.cpp", "[front-method-class]",
                                    CQ5, OUT / "cq5", "cq5 mutants", picked5,
+                                   warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
+                                   extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
+        if code != 0:
+            return code
+    if not argv or picked2:
+        code = header_mutants.main(ROOT, ROOT / "src" / C2_REL, C2_REL,
+                                   ROOT / "src/tests/video_core/front_instance_loop.cpp", "[front-instance-loop]",
+                                   C2, OUT / "c2", "c2 mutants", picked2,
                                    warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
                                    extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
         if code != 0:
