@@ -29,6 +29,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Claridade e cor lá fora, duas diferenças verificadas contra a referência (M16 e M17, `native-shader-gaps.md`
+  S16.20.1):** a dobra de `IMul32` por 0/1 (ambiente do céu zero na referência antes de `691c3a066f`) e o storage atrás
+  de ponteiro carregado (`8262db06fc`). Fila depois de M15: porte de M16 com medida; classificação e desenho de M17.
 - **Suspeito da porta achado (M15, `native-shader-gaps.md` S16.20):** o dado do `ISBEWR` fora da proteção de
   registradores; a referência corrigiu em `b328477840` ("Ocarina door NaN"); 10 programas de mesh do zip caem nisso.
   Porte a pedir ao codador assim que o da S16.19 entregar. Método que achou: `git log --grep` no histórico completo da
