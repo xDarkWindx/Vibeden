@@ -375,20 +375,88 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
     return {&buffer, buffer.Offset(device_addr)};
 }
 
+// Inventory 7.9.37 (P4 = CQ2b). Own port of Frizti/Fritchii fritchii-v5.8.4 (4f5c531, buffer_cache.h
+// BindGraphicsUniformBuffer and UniformBindMemo), with the map generation of P1 in place of map_serial and without the
+// experiment key (the memo is exact). The same GPU range bound again while the mapping (generation, read before the
+// translation) and the set of buffers (binding_epoch) are unchanged translates to the same device range, and the buffer
+// UpdateUniformBuffers resolved for it is still what FindBuffer gives: the binding keeps its buffer_id and is only
+// marked dirty, as UpdateUniformBuffers would. Off with accurate GPU fences (FindBuffer waits there). Declared change
+// of 7.9.37: an address that does not translate gives the null binding, counted and warned with a limit; before, the
+// empty optional was dereferenced (undefined behaviour). FindBuffer gives the null buffer for that binding as before.
 template <class P>
 void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr,
                                                u32 size) {
+    namespace BackStats = VideoCommon::BackStats;
+    auto& memo = uniform_bind_memo[stage][index];
+    Binding& current = channel_state->uniform_buffers[stage][index];
+    const bool use_memo = binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate();
+    const u64 generation = gpu_memory->CommandMapGeneration();
+    const VideoCommon::UniformBindMemoKey key{
+        .channel = channel_state,
+        .address_space = gpu_memory->GetID(),
+        .generation = generation,
+        .epoch = binding_epoch,
+        .gpu_addr = gpu_addr,
+        .size = size,
+    };
+    const DAddr* const found = use_memo ? memo.Find(key) : nullptr;
+    // The binding must still be the one the memo left.
+    const bool hit = found != nullptr && current.device_addr == *found && current.size == size;
+    if (use_memo && BackStats::Enabled()) {
+        BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
+    }
+    if (hit) {
+        bool keep = true;
+        // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): translate and resolve again and compare; the computation wins.
+        if (BackStats::VerifyBindingMemos()) {
+            const std::optional<DAddr> fresh = gpu_memory->GpuToCpuAddress(gpu_addr);
+            const bool same_buffer = !current.buffer_id || (fresh && FindBuffer(*fresh, size, false) == current.buffer_id);
+            keep = fresh && *fresh == current.device_addr && same_buffer;
+            if (!keep && VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::Uniform)) {
+                LOG_ERROR(HW_GPU,
+                          "binding memo mismatch ({}), first one: stage {} slot {} gpu_addr={:#x} size={:#x}: kept "
+                          "device_addr={:#x} buffer {}, translated {}",
+                          VideoCommon::Name(VideoCommon::BindingMemoKind::Uniform), stage, index, gpu_addr, size,
+                          current.device_addr, current.buffer_id.index,
+                          fresh ? fmt::format("{:#x}", *fresh) : std::string{"nothing"});
+            }
+        }
+        if (keep) {
+            if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+                channel_state->dirty_uniform_buffers[stage] |= 1U << index;
+            }
+            return;
+        }
+    }
     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
-    const Binding binding{
+    if (!device_addr) {
+        const u64 total = ++VideoCommon::uniform_binding_unmapped;
+        if (VideoCommon::ShouldLogUniformUnmapped(total)) {
+            LOG_WARNING(HW_GPU,
+                        "uniform buffer binding does not translate (total {}): stage {} slot {} gpu_addr={:#x} "
+                        "size={:#x}; bound as null",
+                        total, stage, index, gpu_addr, size);
+        }
+        current = NULL_BINDING;
+        memo.Clear();
+        return;
+    }
+    current = Binding{
         .device_addr = *device_addr,
         .size = size,
         .buffer_id = BufferId{},
     };
-    channel_state->uniform_buffers[stage][index] = binding;
+    if (use_memo) {
+        memo.Store(key, *device_addr);
+    } else {
+        memo.Clear();
+    }
 }
 
 template <class P>
 void BufferCache<P>::DisableGraphicsUniformBuffer(size_t stage, u32 index) {
+    // Inventory 7.9.37 (P4): the next bind of the slot translates again.
+    uniform_bind_memo[stage][index].Clear();
     channel_state->uniform_buffers[stage][index] = NULL_BINDING;
 }
 

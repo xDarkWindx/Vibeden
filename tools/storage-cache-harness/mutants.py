@@ -153,6 +153,18 @@ GROUPS=[
    'report-resolve-hits-omitted': ('const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);', 'const u64 resolve_hits = 0;'),
    'resolve-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {\n        // What ResolveMultiRangeStorage', 'if (hit) {\n        // What ResolveMultiRangeStorage'),
    'resolve-mismatch-not-counted': ('&&\n        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::StorageResolution)) {', '&&\n        false) {'),
+   # Inventory 7.9.37 (P4): the uniform memo.
+   'uniform-generation-ignored': ('.generation = generation,', '.generation = 0 * generation,'),
+   'uniform-epoch-ignored': ('.epoch = binding_epoch,\n        .gpu_addr = gpu_addr,', '.epoch = 0,\n        .gpu_addr = gpu_addr,'),
+   'uniform-address-space-ignored': ('.address_space = gpu_memory->GetID(),\n        .generation = generation,', '.address_space = 0,\n        .generation = generation,'),
+   'uniform-current-not-checked': ('const bool hit = found != nullptr && current.device_addr == *found && current.size == size;', 'const bool hit = found != nullptr;'),
+   'uniform-hit-not-dirty': ('channel_state->dirty_uniform_buffers[stage] |= 1U << index;\n            }\n            return;\n        }\n    }', '(void)0;\n            }\n            return;\n        }\n    }'),
+   'uniform-on-with-accurate-fences': ('Binding& current = channel_state->uniform_buffers[stage][index];\n    const bool use_memo = binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate();', 'Binding& current = channel_state->uniform_buffers[stage][index];\n    const bool use_memo = binding_memos_enabled;'),
+   'uniform-unmapped-not-counted': ('const u64 total = ++VideoCommon::uniform_binding_unmapped;', 'const u64 total = VideoCommon::uniform_binding_unmapped.load();'),
+   'uniform-hit-counter-dropped': ('BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);', 'BackStats::Add(BackStats::shared.uniform_memo_misses, 1);'),
+   'report-uniform-hits-omitted': ('const u64 uniform_hits = Take(shared.uniform_memo_hits);', 'const u64 uniform_hits = 0;'),
+   'uniform-verify-skipped': ('if (BackStats::VerifyBindingMemos()) {\n            const std::optional<DAddr> fresh', 'if (false) {\n            const std::optional<DAddr> fresh'),
+   'uniform-mismatch-not-counted': ('if (!keep && VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::Uniform)) {', 'if (!keep && false) {'),
    'report-walks-omitted': ('const u64 contiguous_walks = Take(shared.device_contiguous_walks);', 'const u64 contiguous_walks = 0;'),
  }),
 ]

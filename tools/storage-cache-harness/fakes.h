@@ -8,6 +8,9 @@ struct BufferId {
 };
 inline constexpr size_t NUM_STAGES = 5;
 inline constexpr size_t NUM_STORAGE_BUFFERS = 32;
+inline constexpr size_t NUM_GRAPHICS_UNIFORM_BUFFERS = 32;
+// Inventory 7.9.37 (P4): UpdateUniformBuffers skips the native root-table banks; none here.
+namespace Tegra::NativeRootTables { inline bool IsBank(u32) { return false; } }
 struct BufferCopy { size_t src_offset, dst_offset, size; };
 inline std::vector<char> call_order;   ///< S = SynchronizeBuffer, U = MarkUsage, M = MarkWrittenBuffer
 struct Buffer : VideoCommon::BufferBase {
@@ -136,7 +139,18 @@ public:
         std::array<u32,NUM_STAGES> enabled_storage_buffers{}, written_storage_buffers{};
         std::array<Binding,NUM_STORAGE_BUFFERS> compute_storage_buffers{};
         u32 enabled_compute_storage_buffers{}, written_compute_storage_buffers{};
+        std::array<std::array<Binding,NUM_GRAPHICS_UNIFORM_BUFFERS>,NUM_STAGES> uniform_buffers{};
+        std::array<u32,NUM_STAGES> enabled_uniform_buffer_masks{}, dirty_uniform_buffers{};
     } channel_a, channel_b;
+    // P4: the real bind, disable and update of graphics uniform buffers (OpenGL-like persistent bindings, so the dirty
+    // marks are visible).
+    static constexpr bool HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS = true;
+    struct Maxwell { struct { bool native_turing=false; } macro; const auto& GetNativeMacroEngine() const { return macro; } } maxwell;
+    Maxwell* maxwell3d=&maxwell;
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey,DAddr>,NUM_GRAPHICS_UNIFORM_BUFFERS>,NUM_STAGES> uniform_bind_memo{};
+    void BindGraphicsUniformBuffer(size_t,u32,GPUVAddr,u32);
+    void DisableGraphicsUniformBuffer(size_t,u32);
+    void UpdateUniformBuffers(size_t);
     template <typename Func>
     static void ForEachEnabledBit(u32 enabled_mask, Func&& func) {
         for (u32 index = 0; enabled_mask != 0; ++index, enabled_mask >>= 1) {

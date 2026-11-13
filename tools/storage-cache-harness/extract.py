@@ -42,7 +42,10 @@ def generate(root=ROOT):
                    'BufferId BufferCache<P>::FindBuffer',
                    'void BufferCache<P>::ResolveStorageBinding', 'void BufferCache<P>::UpdateStorageBuffers',
                    'void BufferCache<P>::UpdateComputeStorageBuffers', 'void BufferCache<P>::Register',
-                   'void BufferCache<P>::Unregister']:
+                   'void BufferCache<P>::Unregister',
+                   # Inventory 7.9.37 (P4): the uniform memo.
+                   'void BufferCache<P>::BindGraphicsUniformBuffer', 'void BufferCache<P>::DisableGraphicsUniformBuffer',
+                   'void BufferCache<P>::UpdateUniformBuffers']:
         result.append('template<class P>\n' + block(cache, anchor))
     # Inventory 7.9.37 (P1): the three writers of the page table, over a fake page table that records what it sees.
     for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(']:

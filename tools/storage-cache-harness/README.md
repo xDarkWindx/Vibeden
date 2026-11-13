@@ -44,3 +44,8 @@ runtime and the virtual range cache): it leaves what the real one leaves on a si
 is made visible with a decoy buffer written into the page table without the epoch: only a resolution that runs
 `FindBuffer` finds it. `Settings::IsGPUFenceBehaviorAccurate` and `UseGroupedStorage` are fake switches. Not covered:
 the channel field of the key (the fake channel only owns its bindings), and the real multi-range resolution.
+P4: the real `BindGraphicsUniformBuffer`, `DisableGraphicsUniformBuffer` and `UpdateUniformBuffers` over the real
+`FindBuffer`, with persistent uniform bindings (OpenGL-like) so the dirty marks are visible; the decoy shows hit and
+miss. Equivalent mutants left out: clearing the memo in `DisableGraphicsUniformBuffer` and on an unmapped address (the
+check that the binding is still the one the memo left, and the generation, already miss there), and reading the
+generation after the translation (the fake translation has no hook; the P2 case covers the protocol).

@@ -472,6 +472,8 @@ void Report() {
         const u64 contiguous_walks = Take(shared.device_contiguous_walks);
         const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);
         const u64 resolve_misses = Take(shared.storage_resolve_memo_misses);
+        const u64 uniform_hits = Take(shared.uniform_memo_hits);
+        const u64 uniform_misses = Take(shared.uniform_memo_misses);
         const auto mismatches = [](BindingMemoKind kind) {
             return binding_memo_mismatches[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
         };
@@ -482,8 +484,9 @@ void Report() {
                  "buffer downloads queued (post CPU-read filter, before coalescing) {:.2f} MiB/s, "
                  "copied to guest (PopAsyncBuffers) {:.2f} MiB/s; "
                  "binding memos (7.9.37) per draw: native storage calls {:.2f}, hits {:.2f}, misses {:.2f}, "
-                 "DeviceContiguousSize walks {:.2f}; storage resolution hits {:.2f}, misses {:.2f}; "
-                 "memo mismatches so far ({}): native storage {}, storage resolution {}",
+                 "DeviceContiguousSize walks {:.2f}; storage resolution hits {:.2f}, misses {:.2f}; uniform binds hits "
+                 "{:.2f}, misses {:.2f}; uniform bindings unmapped (bound as null) so far {}; "
+                 "memo mismatches so far ({}): native storage {}, storage resolution {}, uniform {}",
                  per_s(native_bindings), per_s(written_bindings), per_s(read_bindings),
                  per_s(native_written) / (1024.0 * 1024.0),
                  avg(native_written + native_read, native_bindings) / 1024.0, per_s(native_read) / (1024.0 * 1024.0),
@@ -494,9 +497,11 @@ void Report() {
                  per_s(native_dispatches),
                  per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0),
                  per_draw(memo_calls), per_draw(memo_hits), per_draw(memo_misses), per_draw(contiguous_walks),
-                 per_draw(resolve_hits), per_draw(resolve_misses),
+                 per_draw(resolve_hits), per_draw(resolve_misses), per_draw(uniform_hits), per_draw(uniform_misses),
+                 uniform_binding_unmapped.load(std::memory_order_relaxed),
                  VerifyBindingMemos() ? "every hit checked" : "hits not checked, EDEN_BACK_THREAD_STATS=2 checks them",
-                 mismatches(BindingMemoKind::NativeStorage), mismatches(BindingMemoKind::StorageResolution));
+                 mismatches(BindingMemoKind::NativeStorage), mismatches(BindingMemoKind::StorageResolution),
+                 mismatches(BindingMemoKind::Uniform));
     }
 
     LOG_INFO(Render_Vulkan,

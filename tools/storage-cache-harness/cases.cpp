@@ -813,13 +813,18 @@ TEST_CASE("Storage report carries the binding memo counters per draw", "[storage
     BS::shared.device_contiguous_walks=100;
     BS::shared.storage_resolve_memo_hits=1000;
     BS::shared.storage_resolve_memo_misses=40;
+    BS::shared.uniform_memo_hits=300;
+    BS::shared.uniform_memo_misses=100;
     ReportStorage(4,400);
     REQUIRE(report.find("native storage calls 2.00, hits 1.50, misses 0.50, DeviceContiguousSize walks 0.25")!=std::string::npos);
     REQUIRE(report.find("storage resolution hits 2.50, misses 0.10")!=std::string::npos);
+    REQUIRE(report.find("uniform binds hits 0.75, misses 0.25")!=std::string::npos);
+    REQUIRE(report.find("uniform bindings unmapped (bound as null) so far")!=std::string::npos);
     REQUIRE(report.find("memo mismatches so far")!=std::string::npos);
     ReportStorage(4,400);
     REQUIRE(report.find("native storage calls 0.00, hits 0.00, misses 0.00, DeviceContiguousSize walks 0.00")!=std::string::npos);
     REQUIRE(report.find("storage resolution hits 0.00, misses 0.00")!=std::string::npos);
+    REQUIRE(report.find("uniform binds hits 0.00, misses 0.00")!=std::string::npos);
     ReportStorage(4,0); // no draws: no division
     REQUIRE(report.find("native storage calls 0.00")!=std::string::npos);
 }
@@ -917,5 +922,110 @@ TEST_CASE("The storage resolution memo keeps the buffer of a single range while 
     if (BS::Enabled()) {
         REQUIRE(BS::shared.storage_resolve_memo_hits.load()>=9);
         REQUIRE(BS::shared.storage_resolve_memo_misses.load()>=10);
+    }
+}
+
+TEST_CASE("The uniform memo keeps the resolved buffer while the range, the mapping and the buffers are unchanged", "[storage-cache]") {
+    // Inventory 7.9.37 (P4, 7.9-D21, 7.9-D25): the real BindGraphicsUniformBuffer, DisableGraphicsUniformBuffer and
+    // UpdateUniformBuffers over the real FindBuffer. A decoy in the page table shows whether FindBuffer ran.
+    namespace BS=VideoCommon::BackStats;
+    const bool verify=BS::VerifyBindingMemos();
+    BufferCache<int> cache;
+    BS::shared.uniform_memo_hits=0;
+    BS::shared.uniform_memo_misses=0;
+    const GPUVAddr gpu=0x100000000ULL;
+    const DAddr base=gpu; // device_offset 0
+    auto& channel=cache.channel_a;
+    channel.enabled_uniform_buffer_masks[2]=1U<<5;
+    const Binding& binding=channel.uniform_buffers[2][5];
+    const auto bind=[&] { cache.BindGraphicsUniformBuffer(2,5,gpu+0x40,0x100); };
+    const auto update=[&] { channel.dirty_uniform_buffers[2]=0; cache.UpdateUniformBuffers(2); return binding.buffer_id; };
+    bind();
+    REQUIRE(binding.device_addr==base+0x40);
+    REQUIRE(binding.size==0x100);
+    const BufferId first=update();
+    REQUIRE(first);
+    REQUIRE(channel.dirty_uniform_buffers[2]==1U<<5);
+    // The update created the buffer (a new epoch): the next bind translates again once.
+    bind();
+    REQUIRE_FALSE(binding.buffer_id);
+    REQUIRE(update()==first);
+    if (!verify) { // with the verification every hit runs FindBuffer, which finds the decoy below
+    const BufferId fake=cache.slot_buffers.insert(cache.runtime,base,0x10000,false);
+    cache.page_table[base>>CACHING_PAGEBITS]=fake; // outside ChangeRegister: no epoch
+    // The same range again: a hit keeps the buffer and marks the slot dirty, as an update would.
+    channel.dirty_uniform_buffers[2]=0;
+    bind();
+    REQUIRE(binding.buffer_id==first);
+    REQUIRE(channel.dirty_uniform_buffers[2]==1U<<5);
+    REQUIRE(update()==first);
+    if (BS::Enabled()) {
+        REQUIRE(BS::shared.uniform_memo_hits==1);
+        REQUIRE(BS::shared.uniform_memo_misses==2);
+    }
+    // Each input makes the next bind translate again and drop the buffer, so that the update finds the decoy.
+    const auto misses_once=[&](const char* what,auto&& change) {
+        INFO(what);
+        cache.page_table[base>>CACHING_PAGEBITS]=first;
+        cache.uniform_bind_memo[2][5].Clear();
+        bind();
+        REQUIRE(update()==first);
+        cache.page_table[base>>CACHING_PAGEBITS]=fake;
+        bind();
+        REQUIRE(binding.buffer_id==first);
+        change();
+        bind();
+        REQUIRE(update()==fake);
+    };
+    misses_once("epoch",[&] { (void)cache.CreateBuffer(base+(u64{1}<<30),0x1000); });
+    misses_once("generation",[&] { Remap(cache,[] {}); });
+    misses_once("address space",[&] { cache.gpu.id=9; });
+    misses_once("disable",[&] { cache.DisableGraphicsUniformBuffer(2,5); });
+    misses_once("binding changed behind the memo",[&] { channel.uniform_buffers[2][5].device_addr+=0x10; });
+    // Another range or size in the slot translates again.
+    cache.page_table[base>>CACHING_PAGEBITS]=first;
+    cache.uniform_bind_memo[2][5].Clear();
+    bind();
+    (void)update();
+    cache.BindGraphicsUniformBuffer(2,5,gpu+0x80,0x100);
+    REQUIRE(binding.device_addr==base+0x80);
+    REQUIRE_FALSE(binding.buffer_id);
+    cache.BindGraphicsUniformBuffer(2,5,gpu+0x80,0x200);
+    REQUIRE(binding.size==0x200);
+    REQUIRE_FALSE(binding.buffer_id);
+    // Accurate GPU fences: no memo.
+    (void)update();
+    Settings::accurate_fences=true;
+    cache.BindGraphicsUniformBuffer(2,5,gpu+0x80,0x200);
+    Settings::accurate_fences=false;
+    REQUIRE_FALSE(binding.buffer_id);
+    }
+    // An address that does not translate: the null binding, counted every time, never kept; a later map recovers.
+    const u64 unmapped=VideoCommon::uniform_binding_unmapped.load();
+    Remap(cache,[&] { cache.gpu.unmapped=true; });
+    bind();
+    REQUIRE(binding==NULL_BINDING);
+    bind();
+    REQUIRE(binding==NULL_BINDING);
+    REQUIRE(VideoCommon::uniform_binding_unmapped.load()==unmapped+2);
+    Remap(cache,[&] { cache.gpu.unmapped=false; cache.gpu.device_offset=0x20000; });
+    bind();
+    REQUIRE(binding.device_addr==base+0x20000+0x40);
+    // D24: a mapping changed outside the protocol. Only the verification sees it. (The first update creates a buffer:
+    // one more bind and update to settle the epoch.)
+    (void)update();
+    bind();
+    (void)update();
+    const auto kind=static_cast<size_t>(VideoCommon::BindingMemoKind::Uniform);
+    const u64 mismatches=VideoCommon::binding_memo_mismatches[kind].load();
+    cache.gpu.device_offset=0x30000;
+    bind();
+    if (verify) {
+        REQUIRE(binding.device_addr==base+0x30000+0x40);
+        REQUIRE_FALSE(binding.buffer_id);
+        REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches+1);
+    } else {
+        REQUIRE(binding.device_addr==base+0x20000+0x40);
+        REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches);
     }
 }

@@ -70,6 +70,26 @@ struct StorageResolveMemoKey {
     bool operator==(const StorageResolveMemoKey&) const = default;
 };
 
+/// P4: the key of a uniform buffer binding (BufferCache::BindGraphicsUniformBuffer). The kept value is the device
+/// address; a hit also needs the binding to be still the one the memo left (checked by the caller).
+struct UniformBindMemoKey {
+    const void* channel{};
+    size_t address_space{};
+    u64 generation{}; ///< read before the translation
+    u64 epoch{};
+    GPUVAddr gpu_addr{};
+    u32 size{};
+
+    bool operator==(const UniformBindMemoKey&) const = default;
+};
+
+/// P4 (declared change of 7.9.37): uniform bindings whose GPU address does not translate, bound as null. Before CQ2 the
+/// empty optional was dereferenced. The first 16 and then one in 4096 are logged.
+inline std::atomic<u64> uniform_binding_unmapped{};
+[[nodiscard]] inline bool ShouldLogUniformUnmapped(u64 total) {
+    return total <= 16 || total % 4096 == 0;
+}
+
 /// P2 (7.9-D19): everything a native storage binding does besides its result, recorded by the computation and applied
 /// by one function (BufferCache::ApplyNativeStorageEffects) on the computation and on a memo hit alike: the statistics
 /// native_ssbo_*, the clip counter and its limited warning, and for a null result its counter and warning.

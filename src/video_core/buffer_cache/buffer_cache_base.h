@@ -694,6 +694,11 @@ private:
     /// Inventory 7.9.37 (P3): bumped whenever a buffer is registered or unregistered (ChangeRegister: creation, join,
     /// deletion); a buffer id kept by a memo is valid only for the epoch it was found in.
     u64 binding_epoch = 1;
+    /// Inventory 7.9.37 (P4): the last BindGraphicsUniformBuffer of each (stage, slot) and the device address it
+    /// translated to.
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, DAddr>, NUM_GRAPHICS_UNIFORM_BUFFERS>,
+               NUM_STAGES>
+        uniform_bind_memo{};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
     /// range (no segments). Row NUM_STAGES is compute.
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>, NUM_STORAGE_BUFFERS>,
