@@ -40,6 +40,43 @@ namespace {
 namespace IR = Shader::IR;
 using Native = Shader::Ampere::Instruction;
 using NativeShaderTests::EmptyEnvironment;
+
+// S16.18 (docs/native-shader-gaps.md): with EDEN_NATIVE_INFO_REPORT=<file>, one line per translated program with the
+// translation-time counts of the silent paths that Shader::Info carries, so that a question such as "is this path live
+// in the game?" is answered over the dump archive and not by waiting for a run. The undefined values are also counted
+// by their uses: an operand of a phi (no write on some path) or of any other instruction (no write on any path to it).
+void ReportInfo(const std::filesystem::path& path, IR::Program& program) {
+    const char* const report = std::getenv("EDEN_NATIVE_INFO_REPORT");
+    if (report == nullptr) {
+        return;
+    }
+    u32 instructions{};
+    u32 phi_uses{};
+    u32 direct_uses{};
+    for (IR::Block* const block : program.post_order_blocks) {
+        for (IR::Inst& inst : block->Instructions()) {
+            ++instructions;
+            const bool phi{inst.GetOpcode() == IR::Opcode::Phi};
+            for (size_t index = 0; index < inst.NumArgs(); ++index) {
+                const IR::Value arg{inst.Arg(index)};
+                if (arg.IsImmediate()) {
+                    continue;
+                }
+                const IR::Opcode opcode{arg.InstRecursive()->GetOpcode()};
+                if (opcode == IR::Opcode::UndefU1 || opcode == IR::Opcode::UndefU32) {
+                    ++(phi ? phi_uses : direct_uses);
+                }
+            }
+        }
+    }
+    std::ofstream output(report, std::ios::app);
+    output << path.filename().string() << " instructions=" << instructions
+           << " untracked_global=" << program.info.untracked_global_accesses
+           << " no_low_address=" << program.info.untracked_global_no_low_address
+           << " undefined_u32=" << program.info.undefined_u32_values
+           << " undefined_u1=" << program.info.undefined_u1_values << " undefined_phi_uses=" << phi_uses
+           << " undefined_direct_uses=" << direct_uses << '\n';
+}
 } // Anonymous namespace
 
 TEST_CASE("Captured native shader pair compiles through existing control flow and shader IR", "[.native-shader-captured]") {
@@ -293,6 +330,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             host.support_float64 = true;
             host.support_float16 = true;
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            ReportInfo(path, program);
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
                 Shader::Profile profile;
@@ -492,6 +530,7 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             host.support_float64 = true;
             host.support_float16 = true;
             auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            ReportInfo(path, program);
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
                 std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
