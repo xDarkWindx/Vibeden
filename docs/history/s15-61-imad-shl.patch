@@ -1,0 +1,115 @@
+From 866023a0d7d54deca49d85893c503fb723228d42 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 13 Nov 2026 01:06:43 +0000
+Subject: [PATCH] shader: lower IMAD by a power of two to one shift, the form
+ the jump table tracker reads (S15.58 item 3, for review)
+
+Compute 5161ff6650a3e7dd failed every dispatch with "Failed to track indirect
+branch": the CFG's table tracker expects IMNMX, SHL, LDC, BRX, and the
+native IMAD R19, R19, 4, RZ between the clamp and the table load lowered to
+three XMADs and an ISCADD. Frizti/Fritchii fritchii-v5.8.4 4f5c531 lowers
+IMAD by a power of two with a zero addend to one SHL ("also the form Eden's
+jump-table tracking expects"); same value for every operand.
+
+On the tempo branch, not dev: it changes the lowered words of 13 Ocarina
+programs in the dump zip (value-equivalent; acceptance unchanged), and
+S16.2.1 holds new forms in the lowering switch until the P1a restructure.
+Short design in native-shader-gaps.md S15.61.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011CXf4XKKU7JpMpE7J3yZ42
+---
+ .../frontend/ampere/lower_to_maxwell.h        |  7 +++
+ src/tests/video_core/native_shader.cpp        | 51 +++++++++++++++++++
+ 2 files changed, 58 insertions(+)
+
+diff --git a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h b/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
+index 94607b7..4c36ee1 100644
+--- a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
++++ b/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
+@@ -1143,6 +1143,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
+                      (u64{insn.Bits(64, 8)} << 20));
+                 break;
+             }
++            const u32 multiplier = insn.words[1];
++            if (insn.Bits(64, 8) == 255 && multiplier > 1 && std::has_single_bit(multiplier) &&
++                (insn.words[2] & ~0x2ffU) == 0x078e0000) {
++                emit(base(MaxwellShift::ShlImmediate) | (u64{insn.Bits(24, 8)} << 8) |
++                     (u64{static_cast<u32>(std::countr_zero(multiplier))} << 20));
++                break;
++            }
+             if (insn.words[1] != 48 || insn.words[2] != 0x078e02ff) {
+                 if ((insn.words[2] & ~0x2ffU) != 0x078e0000)
+                     return fail(index, "native integer multiply mode");
+diff --git a/src/tests/video_core/native_shader.cpp b/src/tests/video_core/native_shader.cpp
+index 7aa7c61..5deba26 100644
+--- a/src/tests/video_core/native_shader.cpp
++++ b/src/tests/video_core/native_shader.cpp
+@@ -43,6 +43,7 @@
+ #include "shader_recompiler/frontend/maxwell/decode.h"
+ #include "shader_recompiler/frontend/maxwell/instruction.h"
+ #include "shader_recompiler/frontend/maxwell/translate_program.h"
++#include "shader_recompiler/frontend/maxwell/indirect_branch_table_track.h"
+ #include "shader_recompiler/host_translate_info.h"
+ #include "shader_recompiler/ir_opt/passes.h"
+ #include "shader_recompiler/ir_opt/buffer_texture.h"
+@@ -16149,6 +16150,56 @@ TEST_CASE("Native uniform 64-bit funnel right shift by an immediate keeps the lo
+     }
+ }
+ 
++TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
++          "[native-shader][native-jump-table]") {
++    // S15.58 item 3 (S15.61): IMAD Rd, Ra, 2^k, RZ as SHL Rd, Ra, k (Frizti/Fritchii fritchii-v5.8.4 4f5c531). The
++    // value is the same for every multiplier; the other multipliers keep the XMAD sequence.
++    for (const u32 multiplier : {2U, 3U, 4U, 8U, 16U, 0x80000000U}) {
++        const std::array<Native, 2> input{{{{0x13137824, multiplier, 0x078e00ff, 0x000fe200}}, VertexTransform.back()}};
++        const auto lowered = Shader::Ampere::LowerToMaxwell(input);
++        REQUIRE(lowered);
++        const bool shift = std::has_single_bit(multiplier);
++        INFO("multiplier=" << multiplier);
++        REQUIRE((Shader::Maxwell::Decode(lowered.instructions.front()) == Shader::Maxwell::Opcode::SHL_imm) == shift);
++        Shader::ObjectPool<IR::Inst> pool;
++        IR::Block block{pool};
++        TranslateScalarNative(input, block);
++        for (const u32 value : {0U, 1U, 7U, 0x40000001U, 0xdeadbeefU}) {
++            ScalarNativeMachine machine;
++            machine.regs[19] = value;
++            machine.Execute(block);
++            REQUIRE(machine.regs[19] == value * multiplier);
++        }
++    }
++    // The words of compute 5161ff6650a3e7dd (c5ab548 round), around its BRX: the clamp, the table load and the branch
++    // the CFG tracks, with the scaling of the index between them lowered from IMAD R19, R19, 4, RZ. The XMAD sequence
++    // there made the CFG throw "Failed to track indirect branch" at every dispatch; the shift is tracked.
++    class Code final : public EmptyEnvironment {
++    public:
++        u64 ReadInstruction(u32 address) override { return words.at(address / 8); }
++        std::vector<u64> words;
++    };
++    const std::array<Native, 2> scale{{{{0x13137824, 4, 0x078e00ff, 0x000fe200}}, VertexTransform.back()}};
++    const auto lowered = Shader::Ampere::LowerToMaxwell(scale);
++    REQUIRE(lowered);
++    Code env;
++    env.words.resize(0x50 / 8);
++    const auto push = [&](u64 word) {
++        if ((env.words.size() * 8) % 32 == 0) env.words.push_back(0);
++        env.words.push_back(word);
++    };
++    push(0x3820038000472913ULL); // IMNMX R19, R41, 4 (the clamp: five entries)
++    for (size_t i = 0; i + 1 < lowered.instructions.size(); ++i) push(lowered.instructions[i]); // without the EXIT
++    push(0xef9400100007131aULL); // LDC R26, c[0x1][R19]
++    const u32 brx_offset = static_cast<u32>(env.words.size() * 8);
++    push(0xe2500ffe78871a0fULL); // BRX R26
++    const auto table = Shader::Maxwell::TrackIndirectBranchTable(env, Shader::Maxwell::Location{brx_offset},
++                                                                 Shader::Maxwell::Location{0x50});
++    REQUIRE(table.has_value());
++    REQUIRE(table->num_entries == 5);
++    REQUIRE(table->cbuf_index == 1);
++}
++
+ namespace {
+ // B4 step 5 (S15.44 5a, S15-B5 in S15.48): an environment with the mesh state a mesh or task program is built with.
+ class MeshEnvironment final : public EmptyEnvironment {
+-- 
+2.43.0
+

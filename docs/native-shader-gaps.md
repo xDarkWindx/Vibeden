@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `bloqueado` por S15-B8 (S15.60). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. | S15.39 a S15.60 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `bloqueado` por S15-B8 (S15.60). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `entregue`; item 3 com desenho curto e patch para revisão; item 4 com rascunho; S15-B8 corrigido. | S15.39 a S15.61 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6490,6 +6490,158 @@ continua suporte do emissor sem ocorrência demonstrada no jogo; S15-I1/I4 conti
 **Não rodou:** suítes, mutações, sanitizers e `msvc-check` já relatados com contagens em S15.55/S15.56 e no
 `validation-log.md`; não havia divergência que pedisse repetição. Sem build MSVC, driver nem jogo na nuvem; pendências
 Windows continuam em `windows-pending.md`. Nenhum código de produção alterado. Próximos ids: S15-B9/D36.
+
+### S15.61 Relato: lote S15.59, itens 1 a 6, e o delta de S15-B8 (codador, 2026-11-13; `030b118..1026d31`, e o patch do item 3)
+
+Pedido de `docs/inbox/coder.md` (S15.59). **Ordem:** comecei pela ordem de S15.59 (1, 2, 3...). A ordem revista de S16.2.1
+(o `SHF` só depois da reestruturação P1a; "nada novo entra no `switch` gigante") chegou ao `dev` enquanto eu trabalhava, e eu
+só a li depois de empurrar o item 2 (`b3a2244`, `a95602c`). O porte está no `switch`; o planejador decide se ele fica (o P1a o
+move junto com a família de shift, por movimento puro) ou se eu o reverto. O item 7 ficou de fora (desempenho espera shader,
+caixa de `1f1ecda`). A ferramenta S16.1 não foi começada. O S15-B8 do parecer S15.60 está corrigido (abaixo).
+
+**Procure antes de construir:** ampliei o caso `[native-spirv-emit]` (`native_mesh.cpp`), o `.env` de S15-D33, os casos de
+shift do S15.38, o executor `s15_mutants.py`, os `mutants.py` de `native-mesh`, a rede `native-lowering-diff` (`hash.cpp`) e o
+padrão de contagem de Smell-D2. O `LogBudget` é novo porque nenhum limitador existente sabe da sessão.
+
+**1. `StageName` para task e mesh (`030b118`; verificado).**
+- **A correção:** os nomes `ts` e `ms`, os da referência. Na varredura do backend, só `StageName` lançava; os outros `switch`
+  de estágio têm `default` que não lança.
+- **Teste:** um programa de task e um de mesh com leitura de cbuf e de storage buffer emitem e validam. Sem a correção, cai em
+  "Invalid stage 7", o mesmo defeito do log. Mutação no executor do harness; P6 idêntico a `7564ed3`.
+- **S15-D24, em parte (`f23deb3`):** a chegada `2026-11-13-ocarina-c5ab548` trouxe os três programas de mesh com o prefixo `uk`
+  (o `StageToPrefix` não conhecia task e mesh). O `.env` deles não tinha estágio, nem o cabeçalho do programa (o `.ash` começa
+  depois dele), nem os registradores e o cabeçalho de primitiva que a tradução de mesh lê. Resultado: **nenhum dos três** dá
+  para traduzir na nuvem.
+  - Agora os dumps usam `ts`/`ms`, e o `.env` ganha esses campos, opcionais (arquivos antigos continuam válidos); três mutações.
+  - O carregador de `ms`/`ts` no caso dos dumps fica para quando chegar um dump com esses campos: sem dado, não há como testá-lo.
+- **Custo:** nenhum fora do mesh.
+
+**2. `SHF.R.U64`, palavra baixa do funil (`b3a2244`, `a95602c`; porte do Fritchii `4f5c531`).**
+- **Smell-D9, passos 1 e 2, só na família de shift:** `MaxwellShift::*` com os nomes do `maxwell.inc`, e `ScratchA` a `ScratchC`
+  para os registradores 250 a 252. As palavras baixadas dos 1.078 programas do zip (com e sem geometria) ficaram idênticas.
+- **O porte:** `right_shift_u64_low`, sete instruções Maxwell que calculam `(low >> s) | (high << (32 - s)) | (high >> (s - 32))`
+  (SHR e SHL dão 0 com deslocamento de 32 ou mais), mais os ramos `0x219` (shift em registrador) e `0x899` (`USHF` com imediato).
+  - O helper escreve os rascunhos antes da última leitura dos operandos, e o destino por último.
+  - Operando nativo na faixa dos rascunhos é recusado, com e sem spills (verificado: "native program uses lowering scratch
+    registers" e "native register shadowing mode").
+- **Testes de valor:**
+  - as palavras do log (`032b7219…`, `09147219…`, `06087899…`, `0a137899…`), com shifts de 0 a 63 e o destino em cada operando;
+  - um verificador só de teste (`ClobbersOperand`), que acusa leitura de operando já sobrescrito;
+  - seis mutações (família `funnel-low-word` de `s15_mutants.py`), todas derrubadas por asserção.
+- **Rede:** nenhum programa aceito antes mudou de palavras, e o de `0x219` passou a ser aceito. Os nove de `0x899` passam do
+  shift e param em outro ponto: **`0x499` (oito) e `0x2bf` (um, `UPOPC`)**, os dois tratados no Fritchii `4f5c531`. Ou seja, o
+  item 2 sozinho provavelmente não tira os 80 draws falhados; falta portar esses dois (hipótese até a rodada; decisão do
+  planejador).
+- **Custo:** sete instruções por `SHF` dessa forma, só nos programas que a usam.
+
+**3. Compute `5161ff6650a3e7dd` (investigação; desenho curto; código só como patch).**
+- **Reproduzido na nuvem** com o `.ash` e o `.env` da chegada nova: "cfg: Failed to track indirect branch", sem nenhuma leitura
+  de cbuf antes. É forma, não dado.
+- **Causa (verificado nas palavras do `.ash` e em `indirect_branch_table_track.cpp`):** o rastreador do CFG do Maxwell aceita só
+  a sequência `IMNMX` → `SHL` → `LDC` → `BRX`. Nesse compute, antes do `BRX`, aparecem:
+  1. `IMNMX R19, R41, 4`;
+  2. **três `XMAD` e um `ISCADD`** (o `multiply_low` do nosso lowering para `IMAD R19, R19, 4, RZ`);
+  3. `LDC R26, c[0x1][R19]` e `BRX R26`.
+  O rastreador não reconhece a multiplicação e lança.
+- **Referência:** o rastreador do Fritchii é idêntico ao nosso; a diferença está no lowering. O Fritchii `4f5c531` baixa `IMAD`
+  por potência de dois, com somando zero, como **um `SHL`** ("also the form Eden's jump-table tracking expects").
+- **Por que não está no `dev`:**
+  - muda as palavras baixadas de **13 programas do Ocarina** no zip (nenhum de outro jogo; mesmo valor, aceitação igual), o que
+    conta como mudar a geração de código de vários programas (`AGENTS.md` 2);
+  - S16.2.1 segura forma nova no `switch` antes do P1a;
+  - o `tempo` remoto guarda um braço de A/B de outra sessão, que não sobrescrevi.
+  O commit pronto, com o teste, está em `docs/history/s15-61-imad-shl.patch` (aplicar com `git am`).
+- **Desenho curto, para revisão:**
+  - **(A, recomendada)** como a referência: no `case 0x824`, `IMAD Rd, Ra, 2^k, RZ` vira `SHL Rd, Ra, k`
+    (`MaxwellShift::ShlImmediate`). Valor igual para todo operando, e uma instrução no lugar de quatro.
+  - **(B)** o rastreador aceitar também `XMAD`×3 + `ISCADD` como multiplicação por constante. Não muda palavra de programa
+    nenhum, mas muda a regra do rastreador, caminho comum de todos os jogos, e deixa uma forma só nossa, sem referência.
+- **Teste do patch:**
+  - o valor de `IMAD` por 2, 3, 4, 8, 16 e 2^31 (o 3 continua em `XMAD`);
+  - as palavras reais do `5161ff…` em volta do `BRX`, com a multiplicação baixada pelo lowering novo, rastreadas pelo
+    `TrackIndirectBranchTable` real (cinco entradas, cbuf 1). Falha sem a mudança.
+- **O que a rodada confirma:** a linha do `5161ff…` some e, pelo M0, a sombra volta (hipótese).
+- **Custo:** nenhum por draw; menos instruções nos 13 programas.
+
+**4. Tabela em buffer de 180.225 elementos com índice variável (investigação; rascunho; sem código de produção).**
+- **O que se sabe (verificado no log `212449`, 298 s):** uma combinação de programas do Ocarina foi recusada três vezes por uma
+  tabela de 5.767.200 bytes (passo 32, campo 16, 180.225 elementos), acima do teto de 16.384, porque o índice do registro não é
+  o mesmo no draw inteiro. É o mesmo buffer de materiais de S13.23, agora lido com índice que varia dentro do draw.
+- **Qual programa e qual expressão de índice: não dá para dizer.** A linha de erro não nomeava os programas, e o tratador de falha
+  dumpa todos os estágios misturados aos outros dumps. `9d0157f` acrescenta à linha o hash da chave e o `unique_hash` de cada
+  programa; a próxima rodada com dump diz qual é.
+- **Referência (lido em `texture_pass.cpp` da tag `fritchii-v5.8.4`, `MakeInst`):** quando o handle não dá para calcular por draw,
+  o Fritchii **não** liga a tabela. Ele cai na busca antiga por um handle em cbuf ("at least gives the shader a texture"), uma
+  aproximação sem prova de que a textura é a certa.
+- **Formas, pelo custo:**
+  - **(a) Tabela ligada uma vez por geração de escrita:** decodificar os 180.225 registros só quando o rastreador de memória
+    disser que a faixa mudou (a ideia do CQ3, `perf-ledger.md` 9.2), e reaproveitar a faixa do descriptor buffer entre draws.
+    Por draw, só o deslocamento; por mudança, a decodificação que custava ~7 ms (S13.23). Memória: uma cópia por tabela, não por
+    pipeline (a de S13.23 chegou a 15 GB).
+  - **(b) A aproximação da referência,** declarada (`AGENTS.md` 4.1) e com contador: barata, mas a textura pode sair errada.
+  - **(c) Prova de faixa do índice** (um `IMNMX` ou outra expressão limitada) para ligar só `[min, max]`. Depende da expressão,
+    que ainda não se sabe.
+- **Encaixe:** (a) consome o cache de tabelas decodificadas do S13c (`CompactTextureTable`) com a chave de geração do CQ3, sem
+  estrutura paralela.
+- **Medida que decide:** com o programa nomeado, a expressão do índice decide se (c) cabe. Depois, no Ocarina: quantas vezes por
+  segundo a tabela muda (o S13.24 viu 100% de bytes iguais) e o tempo por draw com (a).
+- **Recomendação provisória:** (a), se a tabela quase não mudar; (b) como mitigação só se (a) passar do orçamento.
+
+**5. `assert texture format=0` (`d8fda7a`).**
+- **Quem lê o formato:** três chamadores leem o formato de um descritor: a imagem (`ImageInfo`), a vista (`PixelFormatFromTIC`) e
+  a tradução de shader (`ConvertTexturePixelFormat`). O log não diz qual deles foi; pelo contexto (logo depois de linhas
+  `[BufferTexture]`), parece ser a tradução (hipótese).
+- **A mudança:** a função passa a receber a origem, e formato 0 é contado por origem e avisado nas 8 primeiras vezes de cada uma,
+  depois em potências de dois, com o total. O formato lido continua `A8B8G8R8_UNORM`, e os outros formatos desconhecidos mantêm
+  o assert. Teste e duas mutações.
+- **Se a imagem perde algo, a rodada diz pela origem:** na tradução, muda só a suposição de formato do shader; numa imagem, os
+  dados seriam lidos num formato inventado.
+
+**6. Smell-D4 (`0e34cce`).**
+- **O mecanismo:** `common/log_budget.h` tem uma geração de sessão, que sobe em `BackStats::BeginSession` antes de existir
+  produtor, e o `LogBudget`, que guarda geração e contagem num atômico e loga as primeiras N ocorrências e depois as potências de
+  dois.
+- **Primeiro uso:** o "Storage buffer failed to track" passa de uma linha por acesso (3.661 numa partida) a uma por programa, com
+  a contagem, sob orçamento por partida.
+- **Teste:** três casos, em `-O2` e TSan, e três mutações. Os outros limitadores migram quando o código deles for tocado.
+- **Custo:** uma leitura atômica e um compare-exchange, só quando o aviso acontece.
+
+**Delta de S15-B8 (`1026d31`):** o parser do `.env` recusa a mesma palavra de cbuf dada duas vezes e qualquer conteúdo depois do
+`end` (linhas em branco são aceitas), com erro que nomeia a linha. São dois casos novos em `[shader-dump-env]` e uma mutação por
+guarda, as duas derrubadas.
+
+**Medido sobre S15-D34 (para a decisão do planejador):** o caso dos dumps sobre o zip inteiro, agora com os `.env` reais da
+chegada nova, dá **126 computes, 89 com `.env`, 55 falhas**:
+- **54** por "constant read the emulator did not make": a tradução lê cbuf que o `.env` não tem, porque o dump de compute
+  bem-sucedido vem antes de `TranslateProgram`;
+- **1**, o `5161ff…`.
+A leitura estrita acusa o furo em vez de inventar zero, como o parecer disse.
+
+**Harnesses (sobre `1026d31`; o `native-mesh` sobre `030b118`, porque os outros itens não tocam o backend):**
+- `native-mesh-harness`: 11 casos, 4.224 asserções, 13 módulos válidos, P6 idêntico a `7564ed3`; mutações 10 de 10.
+- `ir_suite`:
+  - `[native-funnel]`: 2 casos, 2.193 asserções;
+  - `[shader-dump-env]`: 1 caso, 25 asserções;
+  - `[texture-format-origin]`: 1 caso, 27 asserções;
+  - `[storage-ranges]` e `[storage-write-extent]`: 12 casos, 866 asserções;
+  - `[native-jump-table]` (só no patch): 1 caso, 52 asserções.
+- `native-shader-harness/run.sh`: 4 casos, 104 asserções.
+- `log_budget.cpp`: 3 casos, 26 asserções, em `-O2` e TSan.
+- **Mutações por asserção:** `funnel-low-word` 6 de 6, campos opcionais do `.env` 3 de 3, S15-B8 2 de 2, formato 0 2 de 2,
+  `LogBudget` 3 de 3.
+- **Rede `hash.cpp`** sobre os 1.078 programas nativos do zip: com os nomes, palavras idênticas; o porte só acrescenta aceitos;
+  o patch muda 13 programas.
+- `msvc-check`: 0 achados em cada commit.
+
+**Não compila na nuvem:** `shader_environment.cpp`, `vk_pipeline_cache.cpp`, `back_thread_stats.cpp`, `format_lookup_table.cpp`,
+`image_info.cpp` e `util.cpp` (todos verificados pelo `msvc-check`), e o `tests.exe` com os casos novos.
+
+**Só o Windows confirma:**
+- `[Mesh] pipelines` acima de zero, sem `Invalid stage 8`, e a porta e as heras aparecendo;
+- os draws falhados de `SHF` (devem sobrar os de `0x499`/`0x2bf`);
+- as linhas novas: os programas da recusa de tabela, formato 0 por origem, e "Storage buffer failed to track" por programa;
+- com o dump ligado, os `ms`/`ts` com o `.env` novo;
+- com o patch do item 3 aplicado, a linha do `5161ff…` sumindo.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
