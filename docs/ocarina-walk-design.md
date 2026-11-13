@@ -1819,3 +1819,34 @@ por minuto), FPS; previsões erradas em zero; imagem igual. FE na praça como co
 
 **Depois (P-2b, outro desenho):** alvo substituído por outro de forma diferente morre sem download (Fritchii `8921f9b`,
 `EXP58`), para a memória que cresce ao andar.
+
+## 40. C-3: acquire respondido sem drenar a trás (planejador, 2026-11-13; pré-desenho com as referências; sobre `9df04f80`)
+
+**Problema (medido, partida `075604`, `8a93fa6`, uma partida):** a frente drena a trás em todo acquire de semáforo: 2.973/s
+(338 ms/s de frente esperando) e 962/s nativos; mais 24.149/s de leitura de memória por macro (270 ms/s). Dos acquires
+nativos, **1.535/s já estavam satisfeitos antes do dreno**. A trás fica parada ~8 ms por quadro esperando a frente (`not busy`);
+quanto disso vem dos drenos é hipótese.
+
+**Referências (Fritchii `fritchii-v5.8.4`, `4f5c531`, lidas; nada rodou):**
+- `547ce11` (porte de zortos293/Lichii#231, `EDEN_NX2_SEM_FAST`): `SemaphoreReadableNow` responde o acquire pela palavra
+  quando ela está "corrente" (nenhuma escrita na fila da trás nem da GPU que a frente conheça pode mudá-la); as sondagens de
+  um acquire em espera também. Medida deles no Ocarina: drenos do acquire 4.165/s → ~50/s, frente esperando 618 → 434 ms/s,
+  50 → 53 a 55 FPS (i9-13900K, RTX 4090, movendo).
+- `abbe465` (zortos #179): acquire `SEM_EXECUTE` sem dreno; as releases anotam o valor na fila.
+- `f33124b` (`EXP34`, padrão 1): a resposta "satisfeito" não vale quando a frente sabe de uma escrita na fila para a palavra
+  (release da frente, `SEM_EXECUTE`, report 3D ou compute) — um reset na fila deixaria passar um canal antes do produtor, e a
+  nota liga isso à imagem lavada/estourada do Castle Town. Pontos cegos declarados lá: a release de conclusão de QMD sem a
+  previsão (`EXP13`) e a tabela de 64 releases na fila.
+- `2416f65`: experiências mais agressivas (aprender endereços) cortam 95% dos drenos **sem mudar o tempo de quadro quando a
+  trás é o limite** — o mesmo caso daqui.
+
+**Decisão de rumo:** portar `547ce11` com a guarda de `f33124b` (só a forma exata: escrita conhecida na fila → caminho
+drenado), sem as experiências de aprendizado. O ganho esperado é a sobreposição frente/trás, não trabalho da trás; com a
+trás no limite, pode render pouco (o `2416f65` diz isso; o `547ce11` mediu FPS). Por isso **C-2 vem antes** (trabalho da
+trás).
+
+**Falta para fechar o desenho (antes do revisor):** ler a nossa fila de releases da frente (o que o `NoteRelease`/
+`LastRelease` dos contadores D já sabem) contra a `queued_releases` da referência; dizer como a frente sabe de uma escrita
+de QMD na fila; o caminho dos acquires suspensos (`suspended 192/s`); o teste puro da decisão "corrente" com mutações (reset
+na fila; escrita da GPU na página).
+

@@ -7384,6 +7384,14 @@ dois emuladores. A névoa pode ser pré-exposta pelo mesmo valor (hipótese).
    Se mudar, o culpado é o lowering.
 3. A captura do Nsight de S15.75 (a sombra alimenta o `ad38`, que alimenta a névoa).
 
+**Achado depois, no Fritchii (lido em `4f5c531`; reforça a hipótese, não a prova):** o `buffer_cache.h` dele diz que o CPU do
+Ocarina lê ~170 páginas escritas pela GPU por segundo, e que com o pré-descarregamento (`EDEN_NX2_PREFLUSH=1`) **um terço das
+cargas do Castle Town saía estourado e tingido** ("dado de exposição velho ou errado"), porque a leitura via a memória antes
+de o download chegar; e o `f33124b` liga a mesma lavagem a um acquire liberado antes do produtor. Ou seja: a exposição
+estourada nasce de **dado escrito pela GPU que a CPU lê cedo demais**, e a suavização da exposição do jogo mantém o valor
+ruim. Aqui o caminho de buffers descarrega sob demanda em qualquer nível; o de texturas não, no `Low` — o teste de S15.76
+continua sendo o que decide.
+
 **Pendência de ferramenta:** o dump de nativos só guarda recusados e `BRX`; para conferir o lowering de um programa aceito
 falta dumpar o nativo também no sucesso (item para o codador, pequeno).
 
