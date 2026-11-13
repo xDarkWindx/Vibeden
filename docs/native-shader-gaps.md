@@ -7715,6 +7715,13 @@ Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na
 razão de ficar.
 
 | M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
+| M4 | **Verificação de forma frouxa, com risco semântico** (bits da instrução nativa que o caso ignora sem exigir zero; uma instrução diferente seria baixada calada como esta) | `lowering/attribute.h` ALD `0x321`/AST `0x322` (bits 50-63, 72-73, 78, 80-90; se o 78 for `.O`, uma leitura de saída vira leitura de entrada), IPA `0x326` (24-31, 40-63, 72-75, 80, 84-90; se o 80 for `.SAT`, o clamp se perde), `0x957` (nenhum bit conferido); `memory.h` LDC `0xb82`; `warp.h` VOTEU `0x886` (o VOTE `0x806` confere tudo); `control_branch.h` EXIT `0x94d` (só 84-85 e 87-90); `texture_sample.h` TEX `0xb60` (80, 84-86, 91); `float.h` FADD (bit 76, que FMUL e FFMA recusam); `integer.h` SEL/FSEL `0x207`/`0x208` (nenhuma conferência), LEA `0x211`, LOP3 `0xc12`; `multiply.h` IMAD `0x624`, primeiro caminho (abs/neg do operando de cbuf); `bits.h` FLO/POPC; `predicate.h` ISETP (64-71 fora do `.EX`) | medido por sonda de bits da corrida C (troca cada bit de 12 a 104 em até 30 instâncias aceitas por opcode e acusa o que não muda a saída); a consequência de cada bit é deduzida | `aberto`: a corrida D mede, no zip, quantas instruções aceitas têm bit ligado que a tabela ISA do Mesa (`ampere_isa_table.h`, `FirstUnknownBit`) não explica; a regra geral de recusa entra depois, como `[FIX]` |
+| M5 | campos sem uso ignorados em quase toda forma (bits 92 e 96-104; 32-37 e 59-61 das formas de cbuf; Ra/Rc/destino sem uso em MOV, CS2R, S2R, BREV) | todas as famílias | medido pela mesma sonda; baixo risco | `aberto`: regra comum no `context.h` ("campo sem uso é RZ ou zero"), junto com M4 |
+| M6 | no modo sem barreira (mitigação S15.22), BSSY, BSYNC e BREAK só conferem o token: bits 20-90 ignorados, e no BREAK também a guarda e a condição | `lowering/control_branch.h`, `control_scope.h` | medido pela sonda | `aberto`: é mitigação declarada, mas sem conferência de forma; entra com M4 |
+| M7 | **troca de caminho silenciosa:** no TEX com bias (`0xb60`) e no TLD (`0xb66`), um segundo binding de textura passa ao modo bindless (handle lido por cbuf) sem contador nem log; as outras formas recusam o mesmo caso com "descriptor buffer conflict" | `lowering/texture_sample.h`, `texture_fetch.h` | lido (corrida C) | `aberto`: contador ou recusa uniforme; decidir vendo quantos programas do zip passam por aí |
+| M8 | o `STG` de 64 e de 128 bits vira gravações de 32 bits, sem atomicidade e sem contador; o caminho uniforme do `RED` aceita qualquer operação embora o comentário diga só ADD; o `LDGSTS` confere o descritor e não o usa | `lowering/memory.h` | lido | `aberto`, deduzido |
+| M9 | caminhos que o zip não exercita e só a suíte protege: toda a família de matriz; quase toda a de meia precisão; o `BREAK` em modo token (todo `BREAK` do zip baixa no modo sem barreira); os ajudantes de fluxo `BranchesTo`, `BranchesThroughExclusivePathTo`, `EnteredFromOutside` e a varredura de cancelamento (forçados a uma constante, o resumo não muda) | `lowering/matrix.h`, `half.h`, `control_scope.h`, `flow.h` | medido por mutação (corrida C) | `aberto`: é o limite da prova; mudança nesses caminhos pede caso de teste novo antes |
+| M10 | código morto que saiu: casos `0x290`/`0x892` inalcançáveis (remapeados antes), ramos repetidos de LOP3 e IADD3, uma recusa inalcançável do `0x424`/`0x624`, restos `false ? … : …` no PLOP3 | `lower_to_maxwell.h` antigo | prova igual à base | **corrigido** na branch: `0cad4f56`, `53c6de58`, `7baa91a0`, `e78d4f0f`, `7ddef7bd` |
 
 ### S16.10 Corrida B da reestruturação: contexto extraído, despacho por tabela, duas famílias fora do `switch`, verificador de colisão (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `31d1c78c..82b71782`)
 
@@ -7744,4 +7751,41 @@ razão de ficar.
   `entered_from_outside`) precisam virar métodos antes da família de controle; os corpos leem `reserved_register` e
   `uses_async_copy` por `ctx.program`; **o script de mover reescreveu identificadores dentro de comentários**, corrigido à
   mão: quem mover confere os comentários.
+
+### S16.11 Corrida C da reestruturação: o `switch` acabou (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `918a6b20..4cf55322`)
+
+**Só na branch.** 22 commits: 15 de movimento puro e 7 de limpeza, todos com a prova igual à base (sha256 `2a95ec49…`).
+Nenhuma saída mudou; `CACHE_VERSION` intocado.
+
+- **`lower_to_maxwell.h`: 3.978 → 223 linhas** (era 4.442 antes da reestruturação). Ficam nele a pré-varredura, o
+  remapeamento uniforme, o sombreamento de registrador, a troca do banco de predicados e o epílogo.
+- **Famílias em `lowering/`, uma por arquivo, alcançadas pela tabela de `dispatch.h`:** `flow.h` (121 linhas), `integer.h`
+  (411), `multiply.h` (337), `bits.h` (213), `predicate.h` (295), `half.h` (247), `float.h` (342), `memory.h` (412),
+  `attribute.h` (240), `warp.h` (181), `matrix.h` (153), `texture_sample.h` (450), `texture_fetch.h` (409),
+  `control_branch.h` (208), `control_scope.h` (534), além de `shift.h` e `uniform.h` da corrida B. Opcode sem família é
+  recusado com "unsupported native opcode", como o `default` fazia.
+- **Acima do alvo de 150 linhas por função (movidas inteiras):** `LowerTextureSample` (301), `LowerBreak` (229).
+- **Rodou (subagente):** a prova e o `native-shader-harness` depois de cada commit; uma mutação de um bit por família
+  (cada uma muda o resumo ou derruba a suíte, salvo os caminhos fora do zip, listados em M9); a suíte caso a caso, 456
+  casos idênticos base contra topo; `msvc-check` 0 achados em 18 arquivos; verificador de colisão: 0 em 5.570 lowerings.
+- **Conferência do planejador (sonda):** `proof.sh` no topo: igual à base; contagem de linhas dos arquivos.
+- **Achados:** M4 a M10 em S16.9. A sonda de bits da corrida C está só no rascunho da sessão; vira ferramenta na corrida D.
+- **Falta:** partir as funções longas; a coluna de tabela das listas por opcode da pré-varredura e do remapeamento (Smell-D9,
+  passo 5); o caso especial do HFMA2 que ficou no motor.
+
+### S16.12 Padrão de projeto adotado: decodificador dirigido por tabela (planejador, 2026-11-13; pergunta do usuário)
+
+O `dispatch.h` é a primeira metade (opcode → função). A segunda é a forma declarada: cada linha diz **máscara e valor**
+dos bits que definem a forma, e o motor recusa qualquer bit ligado que a linha não explique, antes de chamar a função. É
+o que fecha por construção a classe M4/M5 (hoje cada caso decide sozinho o que conferir).
+- **Já existe e o lowering não usa:** `frontend/ampere/ampere_isa_table.h` (629 linhas geradas do mapa de campos do Mesa NAK
+  SM70: por opcode, a máscara dos bits conhecidos) e `isa.h` `FirstUnknownBit`. Só o frontend direto usa.
+- **Ressalva:** a tabela descreve a GPU de desktop da mesma geração; pode haver bit que o chip do console usa e ela não
+  conhece. Por isso a medida vem antes da regra.
+- **Corrida D (ferramenta e medida, sem mudar a saída):** a sonda de bits vira ferramenta em `tools/native-lowering-diff`;
+  nova medida sobre o zip: para cada instrução de programa aceito, o primeiro bit que a tabela ISA não explica, por opcode;
+  e, por forma de M4, quantas instâncias do zip têm algum dos bits ignorados ligado.
+- **Depois (corrida E, `[FIX]` com evidência):** a recusa de bit desconhecido no despacho, e as máscaras por forma nas
+  famílias, uma por commit; a prova tem de continuar igual (nenhum programa do zip pode mudar), e cada recusa nova tem caso
+  de teste.
 
