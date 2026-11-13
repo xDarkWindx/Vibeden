@@ -88,7 +88,17 @@ inline constexpr std::array<Machine::Mode, 2> kTextureHandleFloatArmModes{{
      "name; move the shader disk cache away when changing the mode"},
     {"refuse", "compat", ""},
 }};
-inline constexpr std::array<Machine::Entry, 7> kEntries{{
+// docs/gpu-contract-inventory.md 7.9.42 (M17 phase 1): a native program's global access through a pointer loaded from a
+// table that a constant buffer pointer points to. "bind" (the new default) binds the table entry as a storage buffer
+// (Shader::StorageBufferDescriptor::indirect_offset), as zortos293/lichii 87d84d5 does for the immediate holder form;
+// "off" leaves the access on the global path, which reads zero there, as before (bisection and the A/B arm). Read at
+// translation (HostTranslateInfo::native_table_pointers): the shader disk cache does not tell the modes apart. No alias.
+inline constexpr std::array<Machine::Mode, 2> kNativeTablePointersModes{{
+    {"bind", "experimental",
+     "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"},
+    {"off", "compat", ""},
+}};
+inline constexpr std::array<Machine::Entry, 8> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -110,6 +120,7 @@ inline constexpr std::array<Machine::Entry, 7> kEntries{{
     {"buffer_table_depth_on_color", kBufferTableDepthOnColorModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"barrier_noop_fallback", kBarrierNoopFallbackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"texture_handle_float_arm", kTextureHandleFloatArmModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_table_pointers", kNativeTablePointersModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 struct Snapshot {
@@ -121,6 +132,7 @@ struct Snapshot {
     bool buffer_table_depth_on_color_bind;
     bool barrier_noop_fallback;
     bool texture_handle_float_arm_accept;
+    bool native_table_pointers_bind;
 };
 
 template <class Reader>
@@ -153,8 +165,9 @@ Snapshot Resolve(Reader&& reader) {
     const bool depth_on_color_bind = resolution.selected[4].mode == 1;
     const bool barrier_noop = resolution.selected[5].mode == 0;
     const bool float_arm_accept = resolution.selected[6].mode == 0;
+    const bool table_pointers_bind = resolution.selected[7].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
-            barrier_noop, float_arm_accept};
+            barrier_noop, float_arm_accept, table_pointers_bind};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

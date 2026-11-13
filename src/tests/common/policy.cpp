@@ -43,7 +43,13 @@ const std::string barrier_noop_text =
 const std::string float_arm_text =
     "experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's "
     "bits would name; move the shader disk cache away when changing the mode; boundary: process)";
-const std::string float_arm_default = ", texture_handle_float_arm=accept (origin: default; " + float_arm_text;
+// The eighth (docs/gpu-contract-inventory.md 7.9.42) at its default ends every effective line.
+const std::string table_pointers_text =
+    "experimental: new default; A/B against off owed before main; move the shader disk cache away when changing the "
+    "mode; boundary: process)";
+const std::string table_pointers_default = ", native_table_pointers=bind (origin: default; " + table_pointers_text;
+const std::string float_arm_default =
+    ", texture_handle_float_arm=accept (origin: default; " + float_arm_text + table_pointers_default;
 const std::string barrier_noop_default = ", barrier_noop_fallback=on (origin: default; " + barrier_noop_text + float_arm_default;
 // The fifth (docs/native-shader-gaps.md S13.47) at its default ends every effective line after the fourth.
 const std::string depth_on_color_default =
@@ -615,14 +621,16 @@ TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable
         CHECK(s.barrier_noop_fallback);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=refuse (origin: EDEN_POLICY; compat; boundary: process)"));
+        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=refuse (origin: EDEN_POLICY; compat; boundary: process)" +
+                                      table_pointers_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=accept"}});
         CHECK(s.texture_handle_float_arm_accept);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=accept (origin: EDEN_POLICY; " + float_arm_text));
+        CHECK(lines[0].text.ends_with(", texture_handle_float_arm=accept (origin: EDEN_POLICY; " + float_arm_text +
+                                      table_pointers_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "barrier_noop_fallback=off,texture_handle_float_arm=refuse"}});
@@ -640,6 +648,50 @@ TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable
     CHECK(P::kEntries[6].name == "texture_handle_float_arm");
     CHECK(P::kEntries[6].alias.empty());
     CHECK(P::kEntries[6].parse_alias == nullptr);
+}
+
+TEST_CASE("policy native_table_pointers: bind by default, off selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().native_table_pointers_bind);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_table_pointers=off"}});
+        CHECK_FALSE(s.native_table_pointers_bind);
+        CHECK(s.resolution.problems.empty());
+        // The other seven keep their defaults.
+        CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
+        CHECK(s.held_write_merge);
+        CHECK(s.discard_contained_images);
+        CHECK(s.native_gpu_nanoseconds);
+        CHECK_FALSE(s.buffer_table_depth_on_color_bind);
+        CHECK(s.barrier_noop_fallback);
+        CHECK(s.texture_handle_float_arm_accept);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", native_table_pointers=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_table_pointers=bind"}});
+        CHECK(s.native_table_pointers_bind);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(", native_table_pointers=bind (origin: EDEN_POLICY; " + table_pointers_text));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "texture_handle_float_arm=refuse,native_table_pointers=off"}});
+        CHECK_FALSE(s.native_table_pointers_bind);
+        CHECK_FALSE(s.texture_handle_float_arm_accept);
+    }
+    for (const char* raw : {"native_table_pointers=on", "native_table_pointers=", "native_table_pointers=Off",
+                            "native_table_pointers=off,native_table_pointers=bind"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.native_table_pointers_bind);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[7].name == "native_table_pointers");
+    CHECK(P::kEntries[7].alias.empty());
+    CHECK(P::kEntries[7].parse_alias == nullptr);
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {

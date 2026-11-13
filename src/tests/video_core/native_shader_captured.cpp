@@ -25,6 +25,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/common_types.h"
+#include "core/policy_registry.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
@@ -187,8 +188,8 @@ Shader::HostTranslateInfo UserHost() {
         .support_buffer_texture_handles = true, // shaderSampledImageArrayNonUniformIndexing
         .support_null_descriptor = true,
         .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
-        // Inventory 7.9.42: storage buffers behind a pointer table, as the Vulkan cache sets it.
-        .native_table_pointers = true,
+        // Policy native_table_pointers (inventory 7.9.42), as the Vulkan cache reads it: EDEN_POLICY selects the mode.
+        .native_table_pointers = Core::Policy::Session().native_table_pointers_bind,
     };
     host.ApplyDescriptorLimitPolicy();
     return host;

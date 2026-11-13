@@ -58,7 +58,7 @@ MUTATIONS = [
     ("depth-on-color-default-bind", REGISTRY, r'kBufferTableDepthOnColorModes, 0,', 'kBufferTableDepthOnColorModes, 1,'),
     ("depth-on-color-projection-reversed", REGISTRY, r'resolution\.selected\[4\]\.mode == 1;', 'resolution.selected[4].mode != 1;'),
     ("depth-on-color-projection-reads-native", REGISTRY, r'resolution\.selected\[4\]\.mode == 1;', 'resolution.selected[3].mode == 1;'),
-    ("depth-on-color-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",', '{"bind", "compat",'),
+    ("depth-on-color-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"mitigation: a depth', '{"bind", "compat",\n     "mitigation: a depth'),
     ("depth-on-color-mitigation-note-missing", REGISTRY, r'"mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan \(VUID 06479\); the exact "\s*"comparison would be in the shader"', '""'),
     # barrier_noop_fallback (docs/native-shader-gaps.md S15.22).
     ("barrier-noop-default-off", REGISTRY, r'kBarrierNoopFallbackModes, 0,', 'kBarrierNoopFallbackModes, 1,'),
@@ -72,6 +72,12 @@ MUTATIONS = [
     ("float-arm-projection-reads-barrier", REGISTRY, r'resolution\.selected\[6\]\.mode == 0;', 'resolution.selected[5].mode == 0;'),
     ("float-arm-accept-classified-compat", REGISTRY, r'\{"accept", "experimental",', '{"accept", "compat",'),
     ("float-arm-mitigation-note-missing", REGISTRY, r'"mitigation: if the unproven arm runs, the use samples the other arms\' handle instead of what the arm\'s bits would "\s*"name; move the shader disk cache away when changing the mode"', '""'),
+    # native_table_pointers (docs/gpu-contract-inventory.md 7.9.42).
+    ("table-pointers-default-off", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 1,'),
+    ("table-pointers-projection-reversed", REGISTRY, r'resolution\.selected\[7\]\.mode == 0;', 'resolution.selected[7].mode != 0;'),
+    ("table-pointers-projection-reads-float-arm", REGISTRY, r'resolution\.selected\[7\]\.mode == 0;', 'resolution.selected[6].mode == 0;'),
+    ("table-pointers-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"new default; A/B against off', '{"bind", "compat",\n     "new default; A/B against off'),
+    ("table-pointers-note-missing", REGISTRY, r'"new default; A/B against off owed before main; move the shader disk cache away when changing the mode"', '""'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
     ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),

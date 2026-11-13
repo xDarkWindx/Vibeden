@@ -17,6 +17,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "core/policy_registry.h"
 #include "common/thread_worker.h"
 #include "shader_recompiler/backend/glasm/emit_glasm.h"
 #include "shader_recompiler/backend/glsl/emit_glsl.h"
@@ -269,9 +270,11 @@ ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_viewport_index_layer = device.HasVertexViewportLayer(),
         .support_geometry_shader_passthrough = device.HasGeometryShaderPassthrough(),
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
-        // Inventory 7.9.42: only the SPIR-V backend reads a table entry through its holder's buffer; GLSL and GLASM
-        // refuse the form, so it is not asked of them (their programs keep the global path, as before).
+        // Policy native_table_pointers (inventory 7.9.42): only the SPIR-V backend reads a table entry through its
+        // holder's buffer; GLSL and GLASM refuse the form, so it is not asked of them (their programs keep the global
+        // path, as before).
         .native_table_pointers =
+            Core::Policy::Session().native_table_pointers_bind &&
             Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV,
       } {
     host_info.ApplyDescriptorLimitPolicy();
