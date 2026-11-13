@@ -16494,7 +16494,7 @@ TEST_CASE("Native task and mesh stage buffer accesses lower to the pseudo instru
     // .O, a read with .O, a bit outside the known ones, a read into RZ.
     for (const Native refused : {Native{{0x02007927, 0x00001001, 0x00009800, 0}}, Native{{0xff017923, 0, 0x00000800, 0}},
                                  Native{{0x02007927, 0x00001001, 0x00003800, 0}},
-                                 Native{{0xff017923, 0, 0x0000f800, 0}}, Native{{0xff017923, 0, 0x00017800, 0}},
+                                 Native{{0xff017923, 0, 0x0000f800, 0}}, Native{{0xff017923, 0, 0x00007c00, 0}},
                                  Native{{0xffff7923, 0, 0x00007800, 0}}}) {
         const auto lowered = LowerStageBufferAccess(refused);
         INFO(std::hex << refused.words[0] << ' ' << refused.words[2]);
@@ -16865,7 +16865,7 @@ TEST_CASE("Native SEL with a uniform second source", "[native-shader][native-uni
     // stopped (R23 = P0 ? R4 : UR4). A native write to R220 before it shows that UR4 lives in the reserve (the uniform
     // bank scan): without it the IADD3 would land on UR4's register.
     const std::array<Native, 3> input{{
-        {{0x01dc7810, 0x00000020, 0x0fffe0ff, 0x000fe200}}, // IADD3 R220 = R1 + 0x20
+        {{0x01dc7810, 0x00000020, 0x07ffe0ff, 0x000fe200}}, // IADD3 R220 = R1 + 0x20
         {{0x04177c07, 0x00000004, 0x08000000, 0x000fe400}},
         VertexTransform.back()}};
     for (const bool p0 : {false, true}) {
