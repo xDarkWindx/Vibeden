@@ -44,6 +44,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **O `dev` em `daa290cd` compila no MSVC e a porta da cabana está certa (usuário, 2026-11-13, captura sem log;
+  `docs/logs/2026-11-13-dev-daa290cd`).** Primeira compilação real de C-2, P-2a, CQ2, CQ4/CQ5, dos contadores de M3, de
+  M15 e de M17 fase 1. O interior ficou escuro e contrastado como na referência; **não se sabe qual das duas correções
+  mudou a luz** (o braço `EDEN_POLICY=native_table_pointers=off`, sem recompilar, separa). Falta: partida com log dentro
+  e fora da cabana (folhas, névoa, contadores, custo). A linha desta rodada no `validation-log.md` e a seção de análise
+  entram no commit de integração da branch, para não conflitar com o rebase em curso.
 - **A branch `refactor-lowering` compila no MSVC e roda (usuário, 2026-11-13).** Captura do Ocarina na cabana com o
   título `1c0ce82281-HEAD | MSVC 19.51.36260.0`, 29 FPS na barra, imagem igual à do `dev` de antes das correções (a
   porta continua branca: a branch não tem M15 nem M17, que estão só no `dev`). É a primeira compilação real da

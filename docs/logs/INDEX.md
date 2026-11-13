@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 11844 KiB em 18 pastas, 39 partidas.
+- Total guardado: 12050 KiB em 18 pastas, 39 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -80,6 +80,7 @@ está na linha da pasta no `README.md`.
 | `2026-11-13-fritchii-undef-zero` | `anexo-cabana-fritchii-v5.8.4-undef-zero-0.jpg` | jpg | `native-shader-gaps.md` S15.71 | `31228070` | 211 |
 | `2026-11-13-feixes-fc713ed` | `anexo-feixes-2.jpg` | jpg | `native-shader-gaps.md` S15.64 | `9f9e0298` | 134 |
 | `2026-11-13-feixes-fc713ed` | `anexo-feixes-1.jpg` | jpg | `native-shader-gaps.md` S15.64 | `0dcea246` | 151 |
+| `2026-11-13-dev-daa290cd` | `anexo-cabana-daa290cd.webp` | webp | `windows-pending.md` (linha da porta); `handoff-planner.md` 1 | `687a9533` | 205 |
 | `2026-11-13-cunha-fora-2a4a2cf` | `anexo-cunha-varanda.jpg` | jpg | `native-shader-gaps.md` S15.67 | `6ffa802f` | 171 |
 | `2026-11-13-bisseccao-a95602c` | `anexo-cabana-b3a2244.jpg` | jpg | `native-shader-gaps.md` S15.71 | `8983dcc5` | 486 |
 | `2026-11-13-bisseccao-a95602c` | `anexo-cabana-a95602c.jpg` | jpg | `native-shader-gaps.md` S15.71 | `04e45dc2` | 448 |
