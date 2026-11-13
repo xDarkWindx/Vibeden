@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`0510abb`, `14902c4`, relato S15.55). Computes: delta de S15-B7 `entregue` (`b6a8d57`) e S15-I3 corrigido (`770f6be`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53).** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
+| S15 | plano de implementação das famílias que faltam no Ocarina (ordem: lote A `ATOMS.POPC` e `AST`; `FSWZADD` `0xeb`; `BREAK` `0x942`; handle por `Phi`; `ISBERD` de task/mesh) | A1/A2, B1 e B2a `aprovado` nos pareceres S15.12 a S15.14; falta imagem no Windows; S15-B1 fechado; no zip, 40 de 59 aceitos; B3 `aprovado` como mitigação declarada em S15.30 (lista estendida incluída); falta imagem/contadores e A/B no Windows; relato S15.26; B2b `aprovado` como mitigação declarada no parecer S15.28; falta Windows e medida (S15-D9/D10), cache retirado a cada troca; relato S15.24 e decisão S15.25; B4 `aprovado` no delta do desenho (S15.40, S15-B3/B4 fechados); passos 1 a 3 e shifts `aprovado` em S15.41; D16 a D18 decididas (S15.42); passo 4 `aprovado` em S15.46; desenho dos passos 5 a 8 `bloqueado` por S15-B5 (P1, S15.45); falta Windows; B5 `aprovado` no diff em S15.39, falta Windows **Rodada em `0edacc7` (S15.47):** B2b e B3 agem (recusas gráficas somem), sem sombra; faltam objetos (mesh) e dois computes por quadro; mitigações custam ~11%. M0: o mesh é a porta e as heras, não a sombra nem a luz; os computes vão antes. **B4 passos 5 a 8: delta de S15-B6 e deixas D23, D26 a D29 `entregue` (`0510abb`, `14902c4`, relato S15.55). Computes: delta de S15-B7 `entregue` (`b6a8d57`) e S15-I3 corrigido (`770f6be`), relato S15.55; os dois computes do jogo seguem sem nome. Lote mecânico `0edacc7`/`94b8728`: `aprovado` (S15.53). Smell-D6/D7, D12, S15-D33 (com o dump do compute que falha no CFG) e o lote de falhas silenciosas `entregue` (`471d97c..2171939`, relato S15.56); Smell-D4 parado para o planejador.** | S15.33 a S15.46, S15, S15.1, S15.7 a S15.25, S15.28 a S15.31, S14, S15.26, S15.47 a S15.55 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
 ## Famílias já tratadas (consolidado em 2026-11-09)
@@ -6280,3 +6280,81 @@ dispositivo com os quatro limites; as linhas `[Mesh] ... program` (incluindo "ke
 D29; a imagem da porta e das heras; e os dois computes do jogo, que só o log de uma partida em `94b8728` ou depois nomeia.
 
 **Item 4, S15-D33 (metadados do dump), não feito** nesta entrega.
+
+### S15.56 Relato: Smell-D6, D7 e D12, S15-D33 e o lote de falhas silenciosas (codador, 2026-11-13; `471d97c..2171939`)
+
+Pedido de `docs/inbox/coder.md` (S15.52 e `history/code-smells-2026-11-12.md` 6): os acréscimos do item 3 e os itens 4 e 5.
+Um commit por efeito. **Procure antes de construir:** ampliei o caso `[.native-shader-captured]`, o `FormCounts` do
+`buffer_texture.h`, os contadores de `storage_buffer_size.h` e os executores de mutação que já existiam
+(`mesh-state-harness/mutants.py`, `index_program_mutants.py`, `buffer_texture_mutants.py`); o limitador de log de cada ponto
+segue o vizinho (8 primeiras e potências de dois, como S15-D27); não existe limitador comum (há quatro funções parecidas,
+`DiscardWatch::ShouldLog`, `ShouldLogNativeStorageClip` e outras), e unificá-las é parte de Smell-D4.
+
+**Item 3, aproveitando a obra do B4.**
+- **Smell-D7 (`471d97c`), defeito confirmado na leitura (verificado, `vk_rasterizer.cpp`, `MakeDrawParams`):** com `Quads`
+  ou `QuadStrip` no registrador, o draw de mesh lançava 1,5 vez os grupos, e o primeiro vértice ia para um índice e deixava
+  de ser contado como ignorado. `MeshDraw::LaunchOf` (`mesh_draw.h`, puro) lê contagem e primeiro dos registradores;
+  topologia de quads num draw de mesh vira contador (`[Mesh] ... quad topology (groups as counted)`) e aviso na primeira
+  vez. Se o jogo deixa quads no registrador num draw de mesh é hipótese: o contador responde. Caso novo e três mutações.
+- **Smell-D6 (`d96119b`):** `PrepareDraw(is_indexed, indirect, instances, func)`; os membros saíram. Sem mudança de
+  comportamento.
+
+**Smell-D12 (`fff13a1`).** O caso dos dumps mudou, sem alterar texto, para `native_shader_captured.cpp`;
+`EmptyEnvironment` foi para `native_shader_environment.h`, usado pelos dois arquivos. `ir_suite.sh` compila o arquivo que
+`NATIVE_IR_TEST` nomeia (padrão: `native_shader.cpp`), ~12 s em vez de recompilar 16 mil linhas. Conferido: o texto movido
+é igual ao de `faa65fb`; o zip inteiro dá **118 de 118 até a emissão, 118 módulos válidos** no `spirv-val` (vulkan1.3,
+`--scalar-block-layout`; bate com 114 + os 4 de S15-I3); a mutação de fase (carregar em 0) derruba os 118.
+
+**Item 4, S15-D33 (`f72d80e`, `e3743fb`).**
+- `DumpImpl` grava `<id>_<hash>_<estágio>.env` ao lado do `.ash`: endereço inicial, deslocamento, memória local e
+  compartilhada, workgroup, banco de texturas e cada palavra de cbuf que o emulador leu. Formato em
+  `video_core/shader_dump_env.h` (puro, o mesmo para quem escreve e quem lê); arquivo cortado, campo faltando ou
+  repetido e linha desconhecida são recusados, nunca lidos pela metade. Uma falha ao gravar o dump passa a sair no log.
+- O caso usa o `.env` quando ele existe: carrega no deslocamento dele, começa o CFG no endereço inicial e **falha o
+  programa numa leitura de cbuf que o emulador não fez**. Demonstrado na pasta de rascunho: com um `.env` sem leituras em
+  todos os 118, 63 falham por "constant read the emulator did not make" (eles leem cbuf na tradução); `.env` cortado e
+  deslocamento errado são acusados. Caso `[shader-dump-env]` (ida e volta, recusas) e cinco mutações, todas por asserção.
+- **Achado (verificado, `vk_pipeline_cache.cpp`, `CreateComputePipeline`; `control_flow.cpp`):** o dump de compute vem
+  logo depois do CFG, e é o CFG que lança "Failed to track indirect branch": **o compute que falha assim nunca chegou ao
+  zip**, com ou sem metadados. `e3743fb` dumpa o programa no tratador da falha, com as leituras feitas até ela (o código já
+  está inteiro em cache desde a construção do ambiente) e uma linha `dumped after its failure`. Gráficos ficam como
+  estavam (o dump deles vem depois da tradução; uma falha antes não é dumpada). Sem teste na nuvem: `vk_pipeline_cache.cpp`
+  não compila aqui; o Windows confirma.
+
+**Item 5, lote de falhas silenciosas.**
+- **Smell-D8 (`28c328f`):** `TuringMacroJitEnabled` foi para `macro_turing.h` e o `gpu_split.cpp` a chama. Sem mudança.
+- **Smell-D21 (`7677af5`):** `EvaluateIndexProgram` não lê o cbuf quando falta operando (`Cbuf` e `CbufDynamic`). Caso
+  ampliado, duas mutações.
+- **Smell-D20 (`cc41157`):** os tetos da busca de exclusões contam quando agem, por teto (candidatos, lista cheia,
+  caminhada, avaliação), em `FormCounts`, e a linha `[BufferTexture]` mostra os quatro. Modo novo no caso
+  (40 comparações a mais: a exclusão real se perde e o teto é contado) e a lista cheia do modo 8. Duas mutações. Os tetos
+  de caminhada e avaliação não têm caso que os alcance (o caso exige zero neles).
+- **Smell-D3 (`f4484e2`):** `Graphics descriptor binding failed` sai nas 8 primeiras vezes e depois em potências de dois,
+  com o total. A exceção fica (Smell-D10).
+- **Smell-D2 (`dfaa437`):** binding nativo que termina nulo conta por motivo (sem endereço, sem trecho contíguo, faixa
+  vazia), num total do processo mostrado na linha `Native storage bindings` ao lado dos cortes, com aviso nas 16 primeiras
+  vezes por motivo e depois em potências de dois. Ponteiro zero continua sem contagem (é "sem buffer", não falha). Duas
+  mutações.
+- **Smell-D19 (`2171939`):** `BackStats::BeginSession` zera a janela do relatório; o `System` a chama junto da sessão do
+  ListDiag, antes de existir qualquer produtor do jogo (`core.cpp`, comentário antes de `BeginSessionFromEnvironment`),
+  então não há acesso concorrente. As contagens da última janela da partida anterior ainda caem na primeira janela da
+  nova (a regra de alinhamento já descarta esse relatório). Sem teste na nuvem (`back_thread_stats.cpp` e `core.cpp` não
+  ligam aqui).
+- **Smell-D4, parado para o planejador.** Os 28 limitadores `static` de função não têm dono comum: zerá-los por sessão
+  pede um tipo novo, usado por várias threads, em ~10 arquivos. Proposta, para decidir: um contador de geração de sessão
+  incrementado em `BackStats::BeginSession` (mesmo ponto, sem produtores) e um `LogBudget` que guarda geração e contagem
+  num atômico e recomeça quando a geração muda; os quatro limitadores parecidos viram esse um. Custo: uma leitura atômica
+  a mais, só quando o erro acontece.
+
+**Harnesses (sobre `2171939`):** `mesh-state-harness` 9 casos, 86 asserções (`-O2`, ASan+UBSan, sementes 11 e 12), 17 de 17
+mutações; `native-mesh-harness` 10 casos, 3.888 asserções, 11 módulos válidos, P6 idêntico a `faa65fb` (rodado antes do
+lote 5, que não toca o backend); `ir_suite`: casos padrão 14/752, `[buffer-texture-forms]`, `[buffer-texture-index]` e
+`[buffer-texture-record]` 54/51.444, `[storage-ranges]` 10/801, `[shader-dump-env]` 1/11, captura do zip 118/118;
+`storage-cache-harness` 11 casos, 237 asserções (`-O2` e ASan). Mutações por asserção: D21 2/2, D20 2/2, D2 2/2, D33 5/5,
+fase 1/1. `msvc-check faa65fb`: 23 arquivos, 21 verificados, 0 achados; `--all-lines` em `vk_rasterizer.cpp` (em `d96119b`), 0 achados.
+
+**Não compila na nuvem:** `vk_rasterizer.cpp`, `vk_pipeline_cache.cpp`, `shader_environment.cpp`, `back_thread_stats.cpp`,
+`core.cpp` (`not checked` no `msvc-check`), `macro_turing_jit.h` (`not checked`), os templates de `buffer_cache.h`, `tests.exe`
+com `native_shader_captured.cpp`. **Só o Windows confirma:** o build; com `dump_guest_shaders` ligado e o cache de shaders
+fora do lugar, os `.env` ao lado dos `.ash` e os dois computes recusados no jogo na pasta de dump (linha `dumped after its
+failure`), o que deixa a nuvem reproduzir o "Failed to track indirect branch"; a linha `[Mesh]` com `quad topology`.
