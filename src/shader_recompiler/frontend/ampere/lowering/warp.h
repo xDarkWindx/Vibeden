@@ -58,7 +58,7 @@ inline Outcome LowerRegisterToUniform(Context& ctx) {
     ctx.Emit(MaxwellOp::IAddRegisterPt | ScratchB | (u64{ScratchA} << 8) | (u64{255} << 20) | (u64{1} << 49));
     ctx.Emit(MaxwellOp::LopRegisterPt | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{7} << 48));
     ctx.Emit(MaxwellOp::FloRegisterPt | ScratchA | (u64{ScratchA} << 20));
-    ctx.Emit(MaxwellOp::ShflPt | ScratchB | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(MaxwellOp::ShflPt | ScratchB | (u64{ctx.Reg(24)} << 8) |
          (u64{ScratchA} << 20) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
     ctx.Emit(MaxwellOp::SelRegisterPt | (ctx.UniformRegister(static_cast<u32>(ctx.dest))) | (u64{ScratchB} << 8) |
          (u64{ctx.UniformRegister(static_cast<u32>(ctx.dest))} << 20) | (u64{6} << 39));
@@ -73,7 +73,7 @@ inline Outcome LowerShuffleImmediate(Context& ctx) {
     if ((ctx.insn.words[2] & ~0x000e0000U) || ctx.insn.Bits(32, 8) ||
         (mode != 0 && mode != 2 && mode != 3) || (mask & 0xe0))
         return ctx.Fail("native butterfly shuffle mode");
-    ctx.Emit(ctx.Base(MaxwellOp::Shfl) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::Shfl) | (u64{ctx.Reg(24)} << 8) |
          (u64{lane} << 20) | (u64{1} << 28) | (u64{1} << 29) |
          (u64{mode} << 30) | (u64{mask} << 34) | (u64{ctx.insn.Bits(81, 3)} << 48));
     return Outcome::Lowered;
@@ -84,9 +84,9 @@ inline Outcome LowerShuffleUp(Context& ctx) {
     if ((ctx.insn.words[2] & ~0x000e00ffU) || ctx.insn.Bits(32, 21) ||
         ctx.insn.Bits(58, 6) != 1)
         return ctx.Fail("native upward shuffle mode");
-    ctx.Emit(ctx.Base(MaxwellOp::Shfl) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::Shfl) | (u64{ctx.Reg(24)} << 8) |
          (u64{ctx.insn.Bits(53, 5)} << 20) | (u64{1} << 28) | (u64{1} << 30) |
-         (u64{ctx.insn.Bits(64, 8)} << 39) | (u64{ctx.insn.Bits(81, 3)} << 48));
+         (u64{ctx.Reg(64)} << 39) | (u64{ctx.insn.Bits(81, 3)} << 48));
     return Outcome::Lowered;
 }
 
@@ -98,14 +98,14 @@ inline Outcome LowerShuffleRegisterLane(Context& ctx) {
         (shuffle_mode != 0 && shuffle_mode != 2) || (ctx.insn.Bits(40, 13) & 0xe0))
         return ctx.Fail("native shuffle mode");
     ctx.Emit(MaxwellOp::Shfl | ctx.predicate | ctx.dest |
-        (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+        (u64{ctx.Reg(24)} << 8) | (u64{ctx.Reg(32)} << 20) |
         (u64{1} << 29) | (u64{shuffle_mode} << 30) | (u64{ctx.insn.Bits(40, 13)} << 34) | (u64{ctx.insn.Bits(81, 3)} << 48));
     return Outcome::Lowered;
 }
 
 /// 0x3a1: MATCH.ALL.U32/U64 with only the all-equal predicate retained.
 inline Outcome LowerMatchAll(Context& ctx) {
-    const u32 source = ctx.insn.Bits(24, 8), target = ctx.insn.Bits(81, 3);
+    const u32 source = ctx.Reg(24), target = ctx.insn.Bits(81, 3);
     const bool wide = ctx.insn.Bits(73, 1);
     if (ctx.dest != 255 || source >= 254 || (wide && (source & 1)) || target >= 6 ||
         ctx.native_predicate != 7 || ctx.insn.words[1] || (ctx.insn.words[2] & ~0xe0200U))
@@ -129,7 +129,7 @@ inline Outcome LowerMatchAll(Context& ctx) {
 
 /// 0x3c4: REDUX.SUM/OR/MIN/MAX over the actual active lanes; bit 73 orders MIN/MAX as signed.
 inline Outcome LowerWarpReduce(Context& ctx) {
-    const u32 source = ctx.insn.Bits(24, 8);
+    const u32 source = ctx.Reg(24);
     const u32 mode = ctx.insn.words[2] & ~0x200U;
     const bool minimum = mode == 0x10000, maximum = mode == 0x14000;
     const bool signed_order = ctx.insn.Bits(73, 1) != 0;
@@ -167,15 +167,31 @@ inline Outcome LowerWarpReduce(Context& ctx) {
     return Outcome::Lowered;
 }
 
+/// MATCH.ALL.U64 (bit 73) compares a register pair.
+inline u32 MatchSourceCount(const Instruction& insn) {
+    return insn.Bits(73, 1) ? 2 : 1;
+}
+
+// VOTE writes Rd (24-31 must be 0, a form check); R2UR and REDUX read Ra (their destination is uniform); the shuffles
+// write Rd and read Ra, SHFL.UP its segmentation mask Rc at 64, and SHFL.IDX/.DOWN (0x589) its lane Rb at 32: not a
+// register-form opcode, so that field is inspected by the shadow decision only through this declaration (a reserved lane
+// register is refused: the form is not proven on borrowed registers). MATCH reads Ra, a pair for .U64.
+inline constexpr RegisterOperand VoteRegisters[]{Dst(16)};
+inline constexpr RegisterOperand SourceARegisters[]{Src(24)};
+inline constexpr RegisterOperand ShuffleImmediateRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand ShuffleUpRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand ShuffleRegisterLaneRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand MatchRegisters[]{Src(24, &MatchSourceCount)};
+
 inline constexpr std::array WarpHandlers{
-    HandlerEntry{0x806, &LowerVote},
-    HandlerEntry{0x886, &LowerUniformVote},
-    HandlerEntry{0x3c2, &LowerRegisterToUniform},
-    HandlerEntry{0xf89, &LowerShuffleImmediate},
-    HandlerEntry{0x989, &LowerShuffleUp},
-    HandlerEntry{0x589, &LowerShuffleRegisterLane},
-    HandlerEntry{0x3a1, &LowerMatchAll},
-    HandlerEntry{0x3c4, &LowerWarpReduce},
+    HandlerEntry{.opcode = 0x806, .handler = &LowerVote, .registers = Declare(VoteRegisters)},
+    HandlerEntry{.opcode = 0x886, .handler = &LowerUniformVote, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x3c2, .handler = &LowerRegisterToUniform, .registers = Declare(SourceARegisters)},
+    HandlerEntry{.opcode = 0xf89, .handler = &LowerShuffleImmediate, .registers = Declare(ShuffleImmediateRegisters)},
+    HandlerEntry{.opcode = 0x989, .handler = &LowerShuffleUp, .registers = Declare(ShuffleUpRegisters)},
+    HandlerEntry{.opcode = 0x589, .handler = &LowerShuffleRegisterLane, .registers = Declare(ShuffleRegisterLaneRegisters)},
+    HandlerEntry{.opcode = 0x3a1, .handler = &LowerMatchAll, .registers = Declare(MatchRegisters)},
+    HandlerEntry{.opcode = 0x3c4, .handler = &LowerWarpReduce, .registers = Declare(SourceARegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering

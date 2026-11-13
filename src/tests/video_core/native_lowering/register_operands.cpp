@@ -70,3 +70,24 @@ TEST_CASE("Native register accessor reads the mapped uniform registers of a rema
     CHECK(fixture.context.Reg(32) == 219);
     CHECK(fixture.context.operand_error.empty());
 }
+
+TEST_CASE("Native shuffle lane register inside the reserve is refused, not read", "[native-register-operands]") {
+    // SHFL.IDX R30, R24, R27 (0x589, from the unit tests' programs; not a register-form opcode): the lane register at
+    // 32 used to reach the Maxwell SHFL as it was, the lowering's own scratch when it named R248 or above (the
+    // leak verifier of S16.28 found it by substitution). The reserve of this program is R248 with spills, R250
+    // without.
+    constexpr auto shuffle = [](u32 lane) {
+        return Instruction{{0x181e7589U, 0x00001e00U | lane, 0x00000000U, 0x000fe200U}};
+    };
+    const std::array low{shuffle(247), Exit};
+    const auto accepted = Shader::Ampere::LowerToMaxwell(low, {}, true);
+    REQUIRE(accepted);
+    CHECK(((accepted.instructions.front() >> 20) & 0xff) == 247);
+    const std::array reserved{shuffle(250), Exit};
+    const auto shadowed = Shader::Ampere::LowerToMaxwell(reserved, {}, true);
+    CHECK_FALSE(shadowed);
+    CHECK(shadowed.error == "native register shadowing mode");
+    const auto unspilled = Shader::Ampere::LowerToMaxwell(reserved, {}, false);
+    CHECK_FALSE(unspilled);
+    CHECK(unspilled.error == "native program uses lowering scratch registers");
+}
