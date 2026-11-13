@@ -16,17 +16,10 @@
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
 #include "shader_recompiler/frontend/ampere/register_pressure.h"
 
 namespace Shader::Ampere {
-
-/// Smell-D9 step 2 (docs/history/code-smells-2026-11-12.md 5), started with the shift family (S15.60): the lowering's
-/// scratch registers, by name. The Maxwell encodings it writes are named in lowering/encodings.h (MaxwellOp).
-/// The registers the lowering writes as scratch inside one instruction's sequence; a native operand there is shadowed or
-/// refused before lowering (the reserve, "Scratch values and emulated uniform state occupy reserved high GPRs").
-inline constexpr u32 ScratchA = 250;
-inline constexpr u32 ScratchB = 251;
-inline constexpr u32 ScratchC = 252;
 
 /// How BSSY, BSYNC and BREAK are lowered (native-shader-gaps.md S15.16 and S15.22). Tokens: as Maxwell SSY/PBK/SYNC/BRK,
 /// with the proofs that keep the Maxwell flow stack consistent. NoOp: as nothing, the native pairing still checked; only
@@ -95,7 +88,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     const auto extended_uniform = [&](u32 reg) {
         if (reg < used_low_uniform.size()) used_low_uniform[reg] = true;
         const bool extended = reg >= 16 && reg < 63;
-        if (extended) lowest_extended_register = std::min(lowest_extended_register, 216U - (reg / 16) * 16 + reg % 16);
+        if (extended) lowest_extended_register = std::min(lowest_extended_register, UniformBankBase - (reg / 16) * 16 + reg % 16);
         return extended;
     };
     for (const auto& instruction : code) {
@@ -191,8 +184,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     // UR16..UR62 sit just below UR0 (R216): UR16..31 in R200..215, UR32..47 in R184..199, UR48..62 in R168..183. A program
     // reserves down to the lowest register that one of its extended uniforms maps to (R168 only when it names UR48 or
     // above), not the whole R168..215 range as before (S5): a native register below that needs no shadow copy.
-    const u32 register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < 216 ? lowest_extended_register : std::min(238U, 216U + first_uniform)) :
-        uses_async_copy || uses_matrix || uses_signed_wide ? 240U : 250U;
+    const u32 register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < UniformBankBase ? lowest_extended_register : std::min(SavedVectorPredicates, UniformBankBase + first_uniform)) :
+        uses_async_copy || uses_matrix || uses_signed_wide ? ExtendedScratch0 : ScratchA;
     const u32 reserved_register = allow_register_spills ? register_limit & ~3U : register_limit;
     const auto address_of = [](u32 index) { return 0x50U + index * 8 + ((index + 1) / 3) * 8; };
     const auto fail = [&](u32 index, std::string_view reason) {
@@ -354,9 +347,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // right boundary instead of aliasing silently or being rejected.
         bool uniform_outside_reserve = false;
         const auto uniform_register = [&](u32 reg) -> u32 {
-            if (reg < 16) return 216 + reg;
+            if (reg < 16) return UniformBankBase + reg;
             if (reg < 63) {
-                const u32 mapped = 216 - (reg / 16) * 16 + reg % 16;
+                const u32 mapped = UniformBankBase - (reg / 16) * 16 + reg % 16;
                 if (mapped < register_limit) {
                     uniform_outside_reserve = true;
                     result.uniform_floor_needed = std::min(result.uniform_floor_needed, mapped);
@@ -426,21 +419,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         std::string_view operand_error;
         const auto emit = [&](u64 word) { result.instructions.push_back(word); };
         const auto save_predicate = [&] {
-            emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{0x40} << 20));
+            emit(MaxwellOp::P2RImmediatePt | SavedGuardPredicate | (u64{255} << 8) | (u64{0x40} << 20));
         };
         const auto restore_predicate = [&] {
-            emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{0x40} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{SavedGuardPredicate} << 8) | (u64{0x40} << 20));
         };
         if (uniform_predicate_bank) {
-            emit(MaxwellOp::P2RImmediatePt | 238 | (u64{255} << 8) | (u64{0x7f} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{239} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::P2RImmediatePt | SavedVectorPredicates | (u64{255} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
         }
         if (guarded_uniform) {
             save_predicate();
-            emit(MaxwellOp::ShrImmediatePt | 250 | (u64{239} << 8) |
+            emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{UniformPredicates} << 8) |
                  (u64{6 - (native_predicate & 7)} << 20));
-            emit(MaxwellOp::ShlImmediatePt | 250 | (u64{250} << 8) | (u64{6} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{250} << 8) | (u64{0x40} << 20));
+            emit(MaxwellOp::ShlImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{6} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{0x40} << 20));
         }
         const auto mov_imm = [&](u32 reg, u32 value) {
             emit(MaxwellOp::Mov32Immediate | predicate | reg | (u64{15} << 12) | (u64{value} << 20));
@@ -467,28 +460,28 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         };
         const auto transpose_matrix = [&](u32 target, u32 source) {
             // Each lane owns two adjacent b16 elements of an 8x8 row-major matrix.
-            emit(MaxwellOp::S2R | predicate | 244);
-            emit(MaxwellOp::Lop32Immediate | predicate | 245 | (u64{244} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | 245 | (u64{245} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShrImmediate | predicate | 246 | (u64{244} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::IAddRegister | predicate | 245 | (u64{245} << 8) | (u64{246} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | 246 | (u64{244} << 8) | (u64{4} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | 246 | (u64{246} << 8) | (u64{2} << 20));
+            emit(MaxwellOp::S2R | predicate | ExtendedScratch4);
+            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{ExtendedScratch6} << 20));
+            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{4} << 20));
+            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch6} << 8) | (u64{2} << 20));
             for (u32 half = 0; half < 2; ++half) {
-                emit(MaxwellOp::Shfl | predicate | (250 + half) | (u64{source} << 8) |
-                     (u64{245} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
-                emit(MaxwellOp::ShrRegister | predicate | (250 + half) |
-                     (u64{250 + half} << 8) | (u64{246} << 20));
-                emit(MaxwellOp::Lop32Immediate | predicate | (250 + half) |
-                     (u64{250 + half} << 8) | (u64{0xffff} << 20));
+                emit(MaxwellOp::Shfl | predicate | (ScratchA + half) | (u64{source} << 8) |
+                     (u64{ExtendedScratch5} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
+                emit(MaxwellOp::ShrRegister | predicate | (ScratchA + half) |
+                     (u64{ScratchA + half} << 8) | (u64{ExtendedScratch6} << 20));
+                emit(MaxwellOp::Lop32Immediate | predicate | (ScratchA + half) |
+                     (u64{ScratchA + half} << 8) | (u64{0xffff} << 20));
                 if (!half) {
-                    mov_imm(247, 4);
-                    emit(MaxwellOp::IAddRegister | predicate | 245 | (u64{245} << 8) | (u64{247} << 20));
+                    mov_imm(ExtendedScratch7, 4);
+                    emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{ExtendedScratch7} << 20));
                 }
             }
-            emit(MaxwellOp::ShlImmediate | predicate | 251 | (u64{251} << 8) | (u64{16} << 20));
-            emit(MaxwellOp::LopRegister | predicate | target | (u64{250} << 8) |
-                 (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
+            emit(MaxwellOp::ShlImmediate | predicate | ScratchB | (u64{ScratchB} << 8) | (u64{16} << 20));
+            emit(MaxwellOp::LopRegister | predicate | target | (u64{ScratchA} << 8) |
+                 (u64{ScratchB} << 20) | (u64{1} << 41) | (u64{7} << 48));
         };
         const auto materialize = [&](u32 kind, u32 reg, u32 scratch, bool absolute, bool negate) -> u32 {
             if (kind == 3) {
@@ -530,7 +523,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     abs = insn.Bits(upper ? 74 : 62, 1); neg = insn.Bits(upper ? 75 : 63, 1);
                 }
             }
-            return materialize(kind, reg, 250 + which, floating && abs, floating && neg);
+            return materialize(kind, reg, ScratchA + which, floating && abs, floating && neg);
         };
         struct HalfSource { u32 reg, swizzle; bool absolute, negate; };
         const auto half_source = [&](u32 which) -> HalfSource {
@@ -540,7 +533,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const bool wide = which == 1 ? (form == 4 || form == 5) : (form == 2 || form == 3);
             if (wide) {
                 const bool immediate = form == 2 || form == 4;
-                const u32 reg = materialize(immediate ? 1 : 2, 255, 250 + which, false, false);
+                const u32 reg = materialize(immediate ? 1 : 2, 255, ScratchA + which, false, false);
                 return {reg, immediate ? 0U : insn.Bits(60, 2),
                         !immediate && insn.Bits(62, 1), !immediate && insn.Bits(63, 1)};
             }
@@ -563,19 +556,19 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{mode} << 50) | (u64{a_high} << 53));
         };
         const auto multiply_low = [&](u32 a, u32 b, u32 c, bool immediate, u32 target = ~0U) {
-            xmad(250, a, b, c, false, false, 0, immediate);
-            xmad(251, a, b, 255, true, false, 0, immediate);
-            xmad(251, a, b, 251, false, true, 0, immediate);
-            emit(MaxwellOp::IScaddRegister | predicate | (target == ~0U ? dest : u64{target}) | (u64{251} << 8) |
-                 (u64{250} << 20) | (u64{16} << 39));
+            xmad(ScratchA, a, b, c, false, false, 0, immediate);
+            xmad(ScratchB, a, b, 255, true, false, 0, immediate);
+            xmad(ScratchB, a, b, ScratchB, false, true, 0, immediate);
+            emit(MaxwellOp::IScaddRegister | predicate | (target == ~0U ? dest : u64{target}) | (u64{ScratchB} << 8) |
+                 (u64{ScratchA} << 20) | (u64{16} << 39));
         };
         const auto multiply_high = [&](u32 a, u32 b, bool immediate, u32 target) {
-            xmad(250, a, b, 255, false, false, 0, immediate);
-            xmad(251, a, b, 250, true, false, 2, immediate);
-            xmad(250, a, b, 251, false, true, 1, immediate);
-            xmad(252, a, b, 251, true, true, 2, immediate);
-            emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{250} << 8) | (u64{16} << 20));
-            emit(MaxwellOp::IAddRegister | predicate | target | (u64{250} << 8) | (u64{252} << 20));
+            xmad(ScratchA, a, b, 255, false, false, 0, immediate);
+            xmad(ScratchB, a, b, ScratchA, true, false, 2, immediate);
+            xmad(ScratchA, a, b, ScratchB, false, true, 1, immediate);
+            xmad(ScratchC, a, b, ScratchB, true, true, 2, immediate);
+            emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
+            emit(MaxwellOp::IAddRegister | predicate | target | (u64{ScratchA} << 8) | (u64{ScratchC} << 20));
         };
         switch (opcode) {
         case 0x304: { // F2F.F16.F32, scalar round-to-nearest conversion.
@@ -598,14 +591,14 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 b = operand(1, false);
             // Canonical F2F writes the converted half in its low 16 bits.
             if (merge) {
-                emit(MaxwellOp::MovRegister | predicate | 250 | (u64{a} << 20) | (u64{15} << 39));
+                emit(MaxwellOp::MovRegister | predicate | ScratchA | (u64{a} << 20) | (u64{15} << 39));
             } else {
-                emit(MaxwellOp::F2FRegister | predicate | 250 | (u64{1} << 8) |
+                emit(MaxwellOp::F2FRegister | predicate | ScratchA | (u64{1} << 8) |
                      (u64{2} << 10) | (u64{a} << 20));
             }
-            emit(MaxwellOp::F2FRegister | predicate | 251 | (u64{1} << 8) |
+            emit(MaxwellOp::F2FRegister | predicate | ScratchB | (u64{1} << 8) |
                  (u64{2} << 10) | (u64{b} << 20));
-            emit(base(MaxwellOp::IScaddRegister) | (u64{250} << 8) | (u64{251} << 20) | (u64{16} << 39));
+            emit(base(MaxwellOp::IScaddRegister) | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{16} << 39));
             break;
         }
         case 0x232: case 0x832: case 0xa32: { // HMUL2
@@ -654,20 +647,20 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(86, 1)) { // H0_NH1: negate only the upper packed component.
                 if (b.swizzle != 0 || b.absolute || b.reg >= 250)
                     return fail(index, "native half mixed-sign source mode");
-                emit(MaxwellOp::Lop32Immediate | predicate | 251 | (u64{b.reg} << 8) |
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{b.reg} << 8) |
                      (u64{0x80000000} << 20) | (u64{2} << 53));
-                b.reg = 251;
+                b.reg = ScratchB;
             }
             if (b.absolute || c.absolute || (a.absolute && a.reg >= 248))
                 return fail(index, "native half fused multiply-add absolute source");
             if (a.absolute) {
-                emit(MaxwellOp::Lop32Immediate | predicate | 250 | (u64{a.reg} << 8) |
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{a.reg} << 8) |
                      (u64{a.swizzle == 1 ? 0x7fffffffU : 0x7fff7fffU} << 20));
-                a.reg = 250;
+                a.reg = ScratchA;
                 a.absolute = false;
             }
             const u32 precision = insn.Bits(76, 1) ? 2 : insn.Bits(80, 1);
-            emit(MaxwellOp::HFma2Register | predicate | (relu ? 254U : dest) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
+            emit(MaxwellOp::HFma2Register | predicate | (relu ? ScratchE : dest) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                  (u64{b.swizzle} << 28) | (u64{c.negate} << 30) | (u64{a.negate != b.negate} << 31) |
                  (u64{insn.Bits(77, 1)} << 32) | (u64{c.swizzle} << 35) |
                  (u64{precision} << 37) | (u64{c.reg} << 39) | (u64{a.swizzle} << 47));
@@ -676,29 +669,29 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 // and canonicalizing either sign of NaN without saturating to one.
                 save_predicate();
                 for (u32 lane = 0; lane < 2; ++lane) {
-                    emit(MaxwellOp::ShrImmediatePt | 251 | (u64{254} << 8) | (u64{lane * 16} << 20));
-                    emit(MaxwellOp::Lop32ImmediatePt | 251 | (u64{251} << 8) | (u64{0xffff} << 20));
-                    emit(MaxwellOp::Lop32ImmediatePt | 252 | (u64{251} << 8) | (u64{0x7fff} << 20));
-                    mov_imm(250, 0x7c00);
-                    emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{250} << 8) |
-                         (u64{252} << 20) | (u64{7} << 39) | (u64{1} << 49));
-                    emit(MaxwellOp::ShrImmediatePt | 252 | (u64{251} << 8) | (u64{15} << 20));
-                    mov_imm(250, 1);
-                    emit(MaxwellOp::IAddRegisterPt | 252 | (u64{252} << 8) | (u64{250} << 20) | (u64{1} << 48));
-                    emit(MaxwellOp::LopRegisterPt | 251 | (u64{251} << 8) | (u64{252} << 20) | (u64{7} << 48));
-                    mov_imm(250, 0x7fff);
-                    emit(MaxwellOp::SelRegisterPt | 251 | (u64{250} << 8) | (u64{251} << 20) | (u64{6} << 39));
+                    emit(MaxwellOp::ShrImmediatePt | ScratchB | (u64{ScratchE} << 8) | (u64{lane * 16} << 20));
+                    emit(MaxwellOp::Lop32ImmediatePt | ScratchB | (u64{ScratchB} << 8) | (u64{0xffff} << 20));
+                    emit(MaxwellOp::Lop32ImmediatePt | ScratchC | (u64{ScratchB} << 8) | (u64{0x7fff} << 20));
+                    mov_imm(ScratchA, 0x7c00);
+                    emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{ScratchA} << 8) |
+                         (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{1} << 49));
+                    emit(MaxwellOp::ShrImmediatePt | ScratchC | (u64{ScratchB} << 8) | (u64{15} << 20));
+                    mov_imm(ScratchA, 1);
+                    emit(MaxwellOp::IAddRegisterPt | ScratchC | (u64{ScratchC} << 8) | (u64{ScratchA} << 20) | (u64{1} << 48));
+                    emit(MaxwellOp::LopRegisterPt | ScratchB | (u64{ScratchB} << 8) | (u64{ScratchC} << 20) | (u64{7} << 48));
+                    mov_imm(ScratchA, 0x7fff);
+                    emit(MaxwellOp::SelRegisterPt | ScratchB | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{6} << 39));
                     if (lane == 0) {
-                        emit(base(MaxwellOp::MovRegister) | (u64{251} << 20) | (u64{15} << 39));
+                        emit(base(MaxwellOp::MovRegister) | (u64{ScratchB} << 20) | (u64{15} << 39));
                     } else {
-                        emit(MaxwellOp::ShlImmediatePt | 251 | (u64{251} << 8) | (u64{16} << 20));
-                        emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{251} << 20) |
+                        emit(MaxwellOp::ShlImmediatePt | ScratchB | (u64{ScratchB} << 8) | (u64{16} << 20));
+                        emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchB} << 20) |
                              (u64{1} << 41) | (u64{7} << 48));
                     }
                 }
                 restore_predicate();
                 if (insn.Bits(87, 4) != 7)
-                    emit(base(MaxwellOp::SelRegister) | (dest << 8) | (u64{254} << 20) |
+                    emit(base(MaxwellOp::SelRegister) | (dest << 8) | (u64{ScratchE} << 20) |
                          (u64{insn.Bits(87, 4)} << 39));
             }
             break;
@@ -753,21 +746,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (a.swizzle == 1 || b.swizzle == 1 || b.reg >= 250 && b.reg != 255)
                 return fail(index, "native half min/max source mode");
             for (u32 lane = 0; lane < 2; ++lane) {
-                extract_half(a, lane, 250);
+                extract_half(a, lane, ScratchA);
                 if (opcode == 0x840) {
                     const u32 half = (insn.words[1] >> (lane * 16)) & 0xffff;
-                    mov_imm(251, half);
-                    extract_half(HalfSource{251, 2, false, false}, 0, 251);
+                    mov_imm(ScratchB, half);
+                    extract_half(HalfSource{ScratchB, 2, false, false}, 0, ScratchB);
                 } else {
-                    extract_half(b, lane, 251);
+                    extract_half(b, lane, ScratchB);
                 }
-                const u32 target = lane == 0 ? 252 : 250;
-                emit(MaxwellOp::FMnmxRegister | predicate | target | (u64{250} << 8) | (u64{251} << 20) |
+                const u32 target = lane == 0 ? ScratchC : ScratchA;
+                emit(MaxwellOp::FMnmxRegister | predicate | target | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
                 emit(MaxwellOp::F2FRegister | predicate | target | (u64{1} << 8) |
                      (u64{2} << 10) | (u64{target} << 20));
             }
-            emit(base(MaxwellOp::IScaddRegister) | (u64{250} << 8) | (u64{252} << 20) | (u64{16} << 39));
+            emit(base(MaxwellOp::IScaddRegister) | (u64{ScratchA} << 8) | (u64{ScratchC} << 20) | (u64{16} << 39));
             break;
         }
         case 0xc24: case 0xe24: { // IMAD low word with a uniform multiplier or addend.
@@ -777,9 +770,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             u32 b = operand(1, false), c = operand(2, false);
             if (insn.Bits(63, 1)) {
                 const u32 source = opcode == 0xc24 ? b : c;
-                emit(MaxwellOp::IAddRegister | predicate | 252 | (u64{255} << 8) |
+                emit(MaxwellOp::IAddRegister | predicate | ScratchC | (u64{255} << 8) |
                      (u64{source} << 20) | (u64{1} << 48));
-                (opcode == 0xc24 ? b : c) = 252;
+                (opcode == 0xc24 ? b : c) = ScratchC;
             }
             multiply_low(a, b, c, false);
             break;
@@ -790,16 +783,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 addend = insn.Bits(64, 8);
                 if (addend >= 250 && addend != 255)
                     return fail(index, "native zero-product carry add source");
-                mov_imm(250, 1);
-                emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchA, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
                 u32 source = addend;
                 if (insn.Bits(75, 1)) {
-                    emit(MaxwellOp::LopRegister | predicate | 251 | (u64{255} << 8) |
+                    emit(MaxwellOp::LopRegister | predicate | ScratchB | (u64{255} << 8) |
                          (u64{addend} << 20) | (u64{1} << 40) | (u64{3} << 41) | (u64{7} << 48));
-                    source = 251;
+                    source = ScratchB;
                 }
-                emit(base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{250} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{ScratchA} << 20));
                 break;
             }
             if (insn.Bits(24, 8) == 255 && insn.words[1] == 255 && insn.Bits(75, 1) &&
@@ -817,10 +810,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (insn.words[2] & ~0x038004ffU) == 0x000e0000 && insn.Bits(64, 8) < 250) {
                 // IMAD.X RZ * RZ + c + carry: the high half of a 64-bit add with a zero addend.
                 const u32 carry_in = insn.Bits(87, 3);
-                mov_imm(250, 1);
-                emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchA, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
                      (u64{carry_in} << 39) | (u64{insn.Bits(90, 1)} << 42));
-                emit(base(MaxwellOp::IAddRegister) | (u64{insn.Bits(64, 8)} << 8) | (u64{250} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{insn.Bits(64, 8)} << 8) | (u64{ScratchA} << 20));
                 break;
             }
             if ((insn.words[2] & ~0x2ffU) != 0x078e0000 || (insn.words[1] & ~0xffU))
@@ -849,28 +842,28 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (uniform_offset) {
                 const u32 offset = uniform_register(insn.Bits(32, 8));
                 if (offset == ~0U) return fail(index, "native shared matrix uniform offset");
-                emit(MaxwellOp::IAddRegister | predicate | 253 | (u64{address} << 8) | (u64{offset} << 20));
-                address = 253;
+                emit(MaxwellOp::IAddRegister | predicate | ScratchD | (u64{address} << 8) | (u64{offset} << 20));
+                address = ScratchD;
             }
-            emit(MaxwellOp::S2R | predicate | 244);
-            emit(MaxwellOp::ShrImmediate | predicate | 245 | (u64{244} << 8) | (u64{2} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | 246 | (u64{244} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | 246 | (u64{246} << 8) | (u64{2} << 20));
+            emit(MaxwellOp::S2R | predicate | ExtendedScratch4);
+            emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch4} << 8) | (u64{2} << 20));
+            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch6} << 8) | (u64{2} << 20));
             for (u32 matrix = 0; matrix < matrices; ++matrix) {
-                mov_imm(254, matrix * 8);
-                emit(MaxwellOp::IAddRegister | predicate | 247 | (u64{245} << 8) | (u64{254} << 20));
-                emit(MaxwellOp::Shfl | predicate | 248 | (u64{address} << 8) |
-                     (u64{247} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
-                emit(MaxwellOp::IAddRegister | predicate | 248 | (u64{248} << 8) | (u64{246} << 20));
-                emit(MaxwellOp::Lds | predicate | (240 + matrix) | (u64{248} << 8) |
+                mov_imm(ScratchE, matrix * 8);
+                emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch7 | (u64{ExtendedScratch5} << 8) | (u64{ScratchE} << 20));
+                emit(MaxwellOp::Shfl | predicate | ExtendedScratch8 | (u64{address} << 8) |
+                     (u64{ExtendedScratch7} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
+                emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch8 | (u64{ExtendedScratch8} << 8) | (u64{ExtendedScratch6} << 20));
+                emit(MaxwellOp::Lds | predicate | (ExtendedScratch0 + matrix) | (u64{ExtendedScratch8} << 8) |
                      (u64{insn.Bits(40, 24)} << 20) | (u64{4} << 48));
             }
             if (transpose)
                 for (u32 matrix = 0; matrix < matrices; ++matrix)
-                    transpose_matrix(240 + matrix, 240 + matrix);
+                    transpose_matrix(ExtendedScratch0 + matrix, ExtendedScratch0 + matrix);
             for (u32 matrix = 0; matrix < matrices; ++matrix)
                 emit(MaxwellOp::MovRegister | predicate | (dest + matrix) |
-                     (u64{240 + matrix} << 20) | (u64{15} << 39));
+                     (u64{ExtendedScratch0 + matrix} << 20) | (u64{15} << 39));
             break;
         }
         case 0x23c: { // HMMA.1688/.16816.F16, rounding after each eight-product step.
@@ -907,34 +900,34 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             };
             for (u32 row = 0; row < 2; ++row) {
                 for (u32 col = 0; col < 2; ++col) {
-                    extract_half({c == 255 ? 255 : c + row, 0, false, false}, col, 240 + row * 2 + col);
+                    extract_half({c == 255 ? 255 : c + row, 0, false, false}, col, ExtendedScratch0 + row * 2 + col);
                 }
             }
-            emit(MaxwellOp::S2R | predicate | 250);
-            emit(MaxwellOp::Lop32Immediate | predicate | 251 | (u64{250} << 8) | (u64{0x1c} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | 252 | (u64{250} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | 252 | (u64{252} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::S2R | predicate | ScratchA);
+            emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{ScratchA} << 8) | (u64{0x1c} << 20));
+            emit(MaxwellOp::Lop32Immediate | predicate | ScratchC | (u64{ScratchA} << 8) | (u64{3} << 20));
+            emit(MaxwellOp::ShlImmediate | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{3} << 20));
             for (u32 pair = 0; pair < depth / 2; ++pair) {
-                mov_imm(253, pair & 3);
-                add(254, 252, 253);
-                add(253, 251, 253);
-                shuffle(244, a + (pair >= 4 ? 2 : 0), 253);
-                shuffle(245, a + (pair >= 4 ? 3 : 1), 253);
-                shuffle(246, b + pair / 4, 254);
-                mov_imm(253, 4);
-                add(254, 254, 253);
-                shuffle(247, b + pair / 4, 254);
+                mov_imm(ScratchD, pair & 3);
+                add(ScratchE, ScratchC, ScratchD);
+                add(ScratchD, ScratchB, ScratchD);
+                shuffle(ExtendedScratch4, a + (pair >= 4 ? 2 : 0), ScratchD);
+                shuffle(ExtendedScratch5, a + (pair >= 4 ? 3 : 1), ScratchD);
+                shuffle(ExtendedScratch6, b + pair / 4, ScratchE);
+                mov_imm(ScratchD, 4);
+                add(ScratchE, ScratchE, ScratchD);
+                shuffle(ExtendedScratch7, b + pair / 4, ScratchE);
                 for (u32 half = 0; half < 2; ++half) {
-                    extract_half({246, 0, false, false}, half, 253);
-                    extract_half({247, 0, false, false}, half, 254);
+                    extract_half({ExtendedScratch6, 0, false, false}, half, ScratchD);
+                    extract_half({ExtendedScratch7, 0, false, false}, half, ScratchE);
                     for (u32 row = 0; row < 2; ++row) {
-                        extract_half({244 + row, 0, false, false}, half, 250);
-                        fma(240 + row * 2, 250, 253);
-                        fma(241 + row * 2, 250, 254);
+                        extract_half({ExtendedScratch4 + row, 0, false, false}, half, ScratchA);
+                        fma(ExtendedScratch0 + row * 2, ScratchA, ScratchD);
+                        fma(ExtendedScratch1 + row * 2, ScratchA, ScratchE);
                     }
                 }
                 if ((pair & 3) == 3) {
-                    for (u32 reg = 240; reg < 244; ++reg) {
+                    for (u32 reg = ExtendedScratch0; reg < ExtendedScratch4; ++reg) {
                         round_half(reg);
                         if (pair + 1 < depth / 2) extract_half({reg, 2, false, false}, 0, reg);
                     }
@@ -942,7 +935,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             for (u32 row = 0; row < 2; ++row) {
                 emit(MaxwellOp::IScaddRegister | predicate | (dest + row) |
-                     (u64{241 + row * 2} << 8) | (u64{240 + row * 2} << 20) | (u64{16} << 39));
+                     (u64{ExtendedScratch1 + row * 2} << 8) | (u64{ExtendedScratch0 + row * 2} << 20) | (u64{16} << 39));
             }
             break;
         }
@@ -951,13 +944,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native packed dot-product mode");
             const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8), c = insn.Bits(64, 8);
             for (u32 component = 0; component < 2; ++component) {
-                emit(MaxwellOp::ShrImmediate | predicate | (250 + component) |
+                emit(MaxwellOp::ShrImmediate | predicate | (ScratchA + component) |
                      (u64{b} << 8) | (u64{component * 8} << 20));
-                emit(MaxwellOp::Lop32Immediate | predicate | (250 + component) |
-                     (u64{250 + component} << 8) | (u64{0xff} << 20));
+                emit(MaxwellOp::Lop32Immediate | predicate | (ScratchA + component) |
+                     (u64{ScratchA + component} << 8) | (u64{0xff} << 20));
             }
-            xmad(252, a, 250, c, false, false, 0, false);
-            xmad(static_cast<u32>(dest), a, 251, 252, true, false, 0, false);
+            xmad(ScratchC, a, ScratchA, c, false, false, 0, false);
+            xmad(static_cast<u32>(dest), a, ScratchB, ScratchC, true, false, 0, false);
             break;
         }
         case 0x2a5: { // UIMAD.WIDE.U32 UR(d):UR(d+1) = URa * URb + URc:UR(c+1) (from Eglantine)
@@ -970,20 +963,20 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 c_high == ~0U || d_low == ~0U || d_high == ~0U || d_low == 255)
                 return fail(index, "native uniform wide multiply mode");
             // High word in R253 (base-2^16 long multiplication, as IMAD.HI), low word in R250.
-            xmad(250, a, b, 255, false, false, 0, false);
-            xmad(251, a, b, 250, true, false, 2, false);
-            xmad(250, a, b, 251, false, true, 1, false);
-            xmad(252, a, b, 251, true, true, 2, false);
-            emit(MaxwellOp::ShrImmediatePt | 250 | (u64{250} << 8) | (u64{16} << 20));
-            emit(MaxwellOp::IAddRegisterPt | 253 | (u64{250} << 8) | (u64{252} << 20));
-            xmad(250, a, b, 255, false, false, 0, false);
-            xmad(251, a, b, 255, true, false, 0, false);
-            xmad(251, a, b, 251, false, true, 0, false);
-            emit(MaxwellOp::IScaddRegisterPt | 250 | (u64{251} << 8) | (u64{250} << 20) | (u64{16} << 39));
+            xmad(ScratchA, a, b, 255, false, false, 0, false);
+            xmad(ScratchB, a, b, ScratchA, true, false, 2, false);
+            xmad(ScratchA, a, b, ScratchB, false, true, 1, false);
+            xmad(ScratchC, a, b, ScratchB, true, true, 2, false);
+            emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
+            emit(MaxwellOp::IAddRegisterPt | ScratchD | (u64{ScratchA} << 8) | (u64{ScratchC} << 20));
+            xmad(ScratchA, a, b, 255, false, false, 0, false);
+            xmad(ScratchB, a, b, 255, true, false, 0, false);
+            xmad(ScratchB, a, b, ScratchB, false, true, 0, false);
+            emit(MaxwellOp::IScaddRegisterPt | ScratchA | (u64{ScratchB} << 8) | (u64{ScratchA} << 20) | (u64{16} << 39));
             // Add the 64-bit addend: low with carry out (CC), high with carry in (X).
-            emit(MaxwellOp::IAddRegisterPt | 250 | (u64{250} << 8) | (u64{c_low} << 20) | (u64{1} << 47));
-            emit(MaxwellOp::IAddRegisterPt | d_high | (u64{253} << 8) | (u64{c_high} << 20) | (u64{1} << 43));
-            emit(MaxwellOp::IAddRegisterPt | d_low | (u64{250} << 8) | (u64{255} << 20));
+            emit(MaxwellOp::IAddRegisterPt | ScratchA | (u64{ScratchA} << 8) | (u64{c_low} << 20) | (u64{1} << 47));
+            emit(MaxwellOp::IAddRegisterPt | d_high | (u64{ScratchD} << 8) | (u64{c_high} << 20) | (u64{1} << 43));
+            emit(MaxwellOp::IAddRegisterPt | d_low | (u64{ScratchA} << 8) | (u64{255} << 20));
             break;
         }
         case 0x225: case 0x227: case 0x625: case 0x825: { // Unsigned wide/high multiply-add with optional carry output.
@@ -1013,54 +1006,54 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{addend} << 20) | (u64{7} << 39) | (u64{1} << 49));
             };
             if (constant_addend) {
-                emit(MaxwellOp::MovCbuf | predicate | 253 | (u64{15} << 39) | cbuf());
-                emit(MaxwellOp::MovCbuf | predicate | 254 | (u64{15} << 39) | (cbuf() + (u64{1} << 20)));
+                emit(MaxwellOp::MovCbuf | predicate | ScratchD | (u64{15} << 39) | cbuf());
+                emit(MaxwellOp::MovCbuf | predicate | ScratchE | (u64{15} << 39) | (cbuf() + (u64{1} << 20)));
             } else {
-                move(253, c);
+                move(ScratchD, c);
                 // UR62 maps to R182 but UR63 maps to RZ, not R183. Map both halves
                 // from the original uniform pair instead of assuming vector consecutiveness.
                 const u32 c_high = c == 255 ? 255 : original_opcode == 0x8a5 ?
                     uniform_register(code[index].Bits(64, 8) + 1) : c + 1;
-                move(254, c_high);
+                move(ScratchE, c_high);
             }
-            multiply_high(a, b, immediate, 252);
-            const u32 signed_b = immediate ? 242U : b;
+            multiply_high(a, b, immediate, ScratchC);
+            const u32 signed_b = immediate ? ExtendedScratch2 : b;
             if (signed_product) {
                 if (immediate) mov_imm(signed_b, b);
-                emit(MaxwellOp::ShrImmediate | predicate | 240 | (u64{a} << 8) | (u64{31} << 20) | (u64{1} << 48));
-                emit(MaxwellOp::LopRegister | predicate | 240 | (u64{240} << 8) | (u64{signed_b} << 20) | (u64{7} << 48));
-                emit(MaxwellOp::ShrImmediate | predicate | 241 | (u64{signed_b} << 8) | (u64{31} << 20) | (u64{1} << 48));
-                emit(MaxwellOp::LopRegister | predicate | 241 | (u64{241} << 8) | (u64{a} << 20) | (u64{7} << 48));
-                add(240, 240, 241);
-                emit(MaxwellOp::IAddRegister | predicate | 252 | (u64{252} << 8) | (u64{240} << 20) | (u64{1} << 48));
+                emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch0 | (u64{a} << 8) | (u64{31} << 20) | (u64{1} << 48));
+                emit(MaxwellOp::LopRegister | predicate | ExtendedScratch0 | (u64{ExtendedScratch0} << 8) | (u64{signed_b} << 20) | (u64{7} << 48));
+                emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch1 | (u64{signed_b} << 8) | (u64{31} << 20) | (u64{1} << 48));
+                emit(MaxwellOp::LopRegister | predicate | ExtendedScratch1 | (u64{ExtendedScratch1} << 8) | (u64{a} << 20) | (u64{7} << 48));
+                add(ExtendedScratch0, ExtendedScratch0, ExtendedScratch1);
+                emit(MaxwellOp::IAddRegister | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{ExtendedScratch0} << 20) | (u64{1} << 48));
             }
-            const u32 target = dest == 255 ? 250U : static_cast<u32>(dest);
-            multiply_low(a, b, 255, immediate, 250);
-            const u32 low_target = wide ? target : 250;
+            const u32 target = dest == 255 ? ScratchA : static_cast<u32>(dest);
+            multiply_low(a, b, 255, immediate, ScratchA);
+            const u32 low_target = wide ? target : ScratchA;
             const u32 mapped_high = original_opcode == 0x8a5 ?
                 uniform_register(code[index].Bits(16, 8) + 1) : target + 1;
             // Compute a discarded UR63 result in scratch so carry output still sees the sum.
-            const u32 high_target = wide ? (mapped_high == 255 ? 240U : mapped_high) : target;
-            add(low_target, 250, 253);
-            carry_mask(251, low_target, 253);
-            emit(MaxwellOp::ShrImmediate | predicate | 251 | (u64{251} << 8) | (u64{31} << 20));
-            add(252, 252, 254);
-            if (carry_output != 7) carry_mask(254, 252, 254);
-            add(high_target, 252, 251);
+            const u32 high_target = wide ? (mapped_high == 255 ? ExtendedScratch0 : mapped_high) : target;
+            add(low_target, ScratchA, ScratchD);
+            carry_mask(ScratchB, low_target, ScratchD);
+            emit(MaxwellOp::ShrImmediate | predicate | ScratchB | (u64{ScratchB} << 8) | (u64{31} << 20));
+            add(ScratchC, ScratchC, ScratchE);
+            if (carry_output != 7) carry_mask(ScratchE, ScratchC, ScratchE);
+            add(high_target, ScratchC, ScratchB);
             if (carry_output != 7) {
-                carry_mask(253, high_target, 252);
-                emit(MaxwellOp::LopRegister | predicate | 254 | (u64{254} << 8) |
-                     (u64{253} << 20) | (u64{1} << 41) | (u64{7} << 48));
+                carry_mask(ScratchD, high_target, ScratchC);
+                emit(MaxwellOp::LopRegister | predicate | ScratchE | (u64{ScratchE} << 8) |
+                     (u64{ScratchD} << 20) | (u64{1} << 41) | (u64{7} << 48));
                 emit(MaxwellOp::ISetpRegister | predicate | 7 | (u64{carry_output} << 3) |
-                     (u64{254} << 8) | (u64{255} << 20) | (u64{7} << 39) | (u64{5} << 49));
+                     (u64{ScratchE} << 8) | (u64{255} << 20) | (u64{7} << 39) | (u64{5} << 49));
             }
             break;
         }
         case 0xa27: { // Unsigned high product with a constant-buffer multiplier.
             if (insn.words[2] != 0x078e00ff || !valid_cbuf() || insn.Bits(59, 5) || insn.Bits(54, 5) >= 18)
                 return fail(index, "native constant high multiply mode");
-            emit(MaxwellOp::MovCbuf | predicate | 253 | (u64{15} << 39) | cbuf());
-            multiply_high(insn.Bits(24, 8), 253, false, static_cast<u32>(dest));
+            emit(MaxwellOp::MovCbuf | predicate | ScratchD | (u64{15} << 39) | cbuf());
+            multiply_high(insn.Bits(24, 8), ScratchD, false, static_cast<u32>(dest));
             break;
         }
         case 0x827: { // High product with an immediate multiplier and zero addend.
@@ -1068,34 +1061,34 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 a = insn.Bits(24, 8), b = insn.words[1];
             const bool signed_product = insn.Bits(73, 1);
             if (signed_product) {
-                emit(MaxwellOp::ShrImmediate | predicate | 253 | (u64{a} << 8) |
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchD | (u64{a} << 8) |
                      (u64{31} << 20) | (u64{1} << 48));
-                mov_imm(254, b);
-                emit(MaxwellOp::LopRegister | predicate | 253 | (u64{253} << 8) |
-                     (u64{254} << 20) | (u64{7} << 48));
+                mov_imm(ScratchE, b);
+                emit(MaxwellOp::LopRegister | predicate | ScratchD | (u64{ScratchD} << 8) |
+                     (u64{ScratchE} << 20) | (u64{7} << 48));
                 if (b & 0x80000000U)
-                    emit(MaxwellOp::IAddRegister | predicate | 253 | (u64{253} << 8) | (u64{a} << 20));
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchD | (u64{ScratchD} << 8) | (u64{a} << 20));
             }
             multiply_high(a, b, true, static_cast<u32>(dest));
             if (signed_product)
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{253} << 20) | (u64{1} << 48));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchD} << 20) | (u64{1} << 48));
             break;
         }
         case 0xa24: { // IMAD, constant-buffer multiplier
             if ((insn.words[2] & ~0x2ffU) != 0x078e0000 || !valid_cbuf() || insn.Bits(62, 2))
                 return fail(index, "native integer constant-buffer multiply mode");
-            emit(MaxwellOp::MovCbuf | predicate | 252 | (u64{15} << 39) | cbuf());
-            multiply_low(insn.Bits(24, 8), 252, insn.Bits(64, 8), false);
+            emit(MaxwellOp::MovCbuf | predicate | ScratchC | (u64{15} << 39) | cbuf());
+            multiply_low(insn.Bits(24, 8), ScratchC, insn.Bits(64, 8), false);
             break;
         }
         case 0x424: case 0x624: { // IMAD.MOV.U32: zero product plus immediate/cbuf
             if (opcode == 0x624 && insn.Bits(24, 8) == 255 &&
                 (insn.words[2] & ~0x07800000U) == 0x000e06ffU) {
                 const u32 source = operand(2, false);
-                mov_imm(250, 1);
-                emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchA, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
                     (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
-                emit(base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{250} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{ScratchA} << 20));
                 break;
             }
             if (insn.Bits(24, 8) != 255 || insn.Bits(64, 8) != 255 || insn.words[2] != 0x078e00ff) {
@@ -1123,17 +1116,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 a = insn.Bits(24, 8), c = insn.Bits(64, 8);
                 if ((a >= 250 && a != 255) || (c >= 250 && c != 255) || dest >= 250)
                     return fail(index, "native unit-multiplier carry add mode");
-                mov_imm(250, 1);
-                emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchA, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
                 u32 addend = c;
                 if (insn.Bits(75, 1)) {
-                    emit(MaxwellOp::LopRegister | predicate | 251 | (u64{255} << 8) |
+                    emit(MaxwellOp::LopRegister | predicate | ScratchB | (u64{255} << 8) |
                          (u64{c} << 20) | (u64{1} << 40) | (u64{3} << 41) | (u64{7} << 48));
-                    addend = 251;
+                    addend = ScratchB;
                 }
                 emit(base(MaxwellOp::IAddRegister) | (u64{a} << 8) | (u64{addend} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{250} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchA} << 20));
                 break;
             }
             if (insn.words[1] == 1 && (insn.words[2] & 0xffffff00U) == 0x078e0a00) {
@@ -1160,8 +1153,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 break;
             }
             const u64 source = insn.Bits(24, 8);
-            emit(MaxwellOp::IScaddRegister | predicate | 250 | (source << 8) | (source << 20) | (u64{1} << 39));
-            emit(base(MaxwellOp::ShlImmediate) | (u64{250} << 8) | (u64{4} << 20));
+            emit(MaxwellOp::IScaddRegister | predicate | ScratchA | (source << 8) | (source << 20) | (u64{1} << 39));
+            emit(base(MaxwellOp::ShlImmediate) | (u64{ScratchA} << 8) | (u64{4} << 20));
             break;
         }
         case 0x806: { // VOTE ballot in an ordinary register and independent predicate result.
@@ -1179,12 +1172,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native uniform vote mode");
             const u32 temporary = output == 7 ? 7 : 6 - output;
             const u32 mask = 1U << temporary;
-            if (output != 7) emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{mask} << 20));
+            if (output != 7) emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
             emit(MaxwellOp::VotePt | uniform_register(target) |
                 (u64{insn.Bits(87, 4)} << 39) | (u64{temporary} << 45) | (u64{insn.Bits(72, 2)} << 48));
             if (output != 7) {
-                emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
             }
             break;
         }
@@ -1192,14 +1185,14 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (dest >= 63 || insn.words[1] || insn.words[2] != 0x000e0000)
                 return fail(index, "native register-to-uniform mode");
             save_predicate();
-            emit(MaxwellOp::VotePt | 250 | (u64{native_predicate} << 39) |
+            emit(MaxwellOp::VotePt | ScratchA | (u64{native_predicate} << 39) |
                  (u64{6} << 45) | (u64{1} << 48));
-            emit(MaxwellOp::IAddRegisterPt | 251 | (u64{250} << 8) | (u64{255} << 20) | (u64{1} << 49));
-            emit(MaxwellOp::LopRegisterPt | 250 | (u64{250} << 8) | (u64{251} << 20) | (u64{7} << 48));
-            emit(MaxwellOp::FloRegisterPt | 250 | (u64{250} << 20));
-            emit(MaxwellOp::ShflPt | 251 | (u64{insn.Bits(24, 8)} << 8) |
-                 (u64{250} << 20) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
-            emit(MaxwellOp::SelRegisterPt | (uniform_register(static_cast<u32>(dest))) | (u64{251} << 8) |
+            emit(MaxwellOp::IAddRegisterPt | ScratchB | (u64{ScratchA} << 8) | (u64{255} << 20) | (u64{1} << 49));
+            emit(MaxwellOp::LopRegisterPt | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{7} << 48));
+            emit(MaxwellOp::FloRegisterPt | ScratchA | (u64{ScratchA} << 20));
+            emit(MaxwellOp::ShflPt | ScratchB | (u64{insn.Bits(24, 8)} << 8) |
+                 (u64{ScratchA} << 20) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+            emit(MaxwellOp::SelRegisterPt | (uniform_register(static_cast<u32>(dest))) | (u64{ScratchB} << 8) |
                  (u64{uniform_register(static_cast<u32>(dest))} << 20) | (u64{6} << 39));
             restore_predicate();
             break;
@@ -1211,13 +1204,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 insn.Bits(16, 8) || insn.words[1] || (lut != 0x80 && lut != 0x40))
                 return fail(index, "native uniform predicate LUT mode");
             const auto mapped = [](u32 source) { return ((source & 7) == 7 ? 7 : 6 - (source & 7)) | (source & 8); };
-            emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{0x7f} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{239} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
             emit(MaxwellOp::PSetpPt | (u64{6 - target} << 3) | 7 |
                  (u64{mapped(insn.Bits(87, 4))} << 12) | (u64{mapped(insn.Bits(77, 4))} << 29) |
                  (u64{mapped(insn.Bits(68, 4)) ^ (lut == 0x40 ? 8U : 0U)} << 39));
-            emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{1} << (26 - target)));
-            emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{1} << (26 - target)));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{0x7f} << 20));
             break;
         }
         case 0x81c: { // Observed predicate LUT constants and UP0-to-predicate copy.
@@ -1244,10 +1237,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (lut == 0x80 || lut == 0x40) && native_predicate == 7 && target < 6 &&
                 insn.Bits(87, 3) != 6) {
                 save_predicate();
-                emit(MaxwellOp::ShrImmediatePt | 250 | (u64{239} << 8) |
+                emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{UniformPredicates} << 8) |
                      (u64{6 - insn.Bits(68, 4)} << 20));
-                emit(MaxwellOp::ShlImmediatePt | 250 | (u64{250} << 8) | (u64{6} << 20));
-                emit(MaxwellOp::R2PImmediatePt | (u64{250} << 8) | (u64{0x40} << 20));
+                emit(MaxwellOp::ShlImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{6} << 20));
+                emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{0x40} << 20));
                 emit(MaxwellOp::PSetpPt | (u64{target} << 3) | 7 |
                      (u64{insn.Bits(87, 4)} << 12) | (u64{7} << 29) |
                      (u64{lut == 0x40 ? 14U : 6U} << 39));
@@ -1319,25 +1312,25 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 dest_mask = 1U << dest_position;
                 // The PLOP3 destination is a live output; the UPLOP3 destination is only a staging slot.
                 const u32 save_mask = false ? (load_mask | dest_mask) : (load_mask & ~dest_mask);
-                if (save_mask) emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{save_mask} << 20));
-                if (load_mask) emit(MaxwellOp::R2PImmediatePt | (u64{239} << 8) | (u64{load_mask} << 20));
+                if (save_mask) emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{save_mask} << 20));
+                if (load_mask) emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{load_mask} << 20));
                 emit(MaxwellOp::PSetp | (false ? (u64{7} << 16) : predicate) |
                      (u64{dest_position} << 3) | 7 | (slot_bits[0] << 12) | (u64{chosen_ops % 3} << 24) |
                      (slot_bits[1] << 29) | (slot_bits[2] << 39) | (u64{chosen_ops / 3} << 45));
                 if (false)
-                    emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{dest_mask} << 20));
-                if (save_mask) emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{save_mask} << 20));
+                    emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{dest_mask} << 20));
+                if (save_mask) emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{save_mask} << 20));
                 break;
             }
             if (insn.Bits(67, 1) && insn.Bits(68, 4) < 7 && (lut == 0x80 || lut == 0x40)) {
-                emit(MaxwellOp::ShrImmediatePt | 250 | (u64{239} << 8) | (u64{6 - insn.Bits(68, 4)} << 20));
-                if (lut == 0x40) emit(MaxwellOp::LopImmediatePt | 250 | (u64{250} << 8) | (u64{1} << 20) |
+                emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{UniformPredicates} << 8) | (u64{6 - insn.Bits(68, 4)} << 20));
+                if (lut == 0x40) emit(MaxwellOp::LopImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{1} << 20) |
                      (u64{2} << 41) | (u64{7} << 48));
-                emit(MaxwellOp::ShlImmediatePt | 250 | (u64{250} << 8) | (u64{target} << 20));
+                emit(MaxwellOp::ShlImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{target} << 20));
             } else if (!insn.Bits(67, 1) && insn.Bits(68, 4) == 7 && (lut == 0x80 || lut == 8)) {
-                emit(MaxwellOp::Mov32ImmediatePtFullMask | 250 | ((lut == 0x80 ? u64{1} << target : 0ULL) << 20));
+                emit(MaxwellOp::Mov32ImmediatePtFullMask | ScratchA | ((lut == 0x80 ? u64{1} << target : 0ULL) << 20));
             } else return fail(index, "native predicate LUT truth table");
-            emit(MaxwellOp::R2PImmediatePt | (u64{250} << 8) | (u64{1} << (target + 20)));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{1} << (target + 20)));
             break;
         }
         case 0x299: { // USHF by a uniform register amount, one register shifted (SHL/SHR; bit 75 wraps a left shift).
@@ -1481,23 +1474,23 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const bool bindless = result.required_texture_buffer != ~0U && result.required_texture_buffer != binding;
             if (!bindless) result.required_texture_buffer = binding;
             if (bindless) {
-                emit(MaxwellOp::MovCbuf | predicate | 250 | (u64{15} << 39) |
+                emit(MaxwellOp::MovCbuf | predicate | ScratchA | (u64{15} << 39) |
                      (u64{offset} << 20) | (u64{binding} << 34));
                 for (u32 component = 0; component < (dimension == 5 ? 3U : 2U); ++component)
-                    emit(MaxwellOp::MovRegister | predicate | (251 + component) | (u64{15} << 39) |
+                    emit(MaxwellOp::MovRegister | predicate | (ScratchB + component) | (u64{15} << 39) |
                          (u64{coordinates + component} << 20));
             }
             const bool split_output = channels > 2 && second_dest != dest + 2;
-            const u32 output = split_output ? 250U : static_cast<u32>(dest);
+            const u32 output = split_output ? ScratchA : static_cast<u32>(dest);
             emit((bindless ? MaxwellOp::TxdBindless : MaxwellOp::Txd) | predicate | output |
-                 (u64{bindless ? 250U : coordinates} << 8) | (u64{derivatives} << 20) |
+                 (u64{bindless ? ScratchA : coordinates} << 8) | (u64{derivatives} << 20) |
                  (u64{dimension == 5 ? 3U : 2U} << 28) | (u64{mask} << 31) |
                  (bindless ? 0 : u64{offset} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{7} << 51));
             if (split_output) {
                 for (u32 component = 0; component < channels; ++component) {
                     const u32 target = component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2;
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) |
-                         (u64{250 + component} << 20));
+                         (u64{ScratchA + component} << 20));
                 }
             }
             break;
@@ -1547,9 +1540,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
                 const u32 uniform = uniform_register(insn.Bits(64, 8));
                 for (u32 word = 0; word < 2; ++word)
-                    emit(MaxwellOp::MovRegister | predicate | (250 + word) |
+                    emit(MaxwellOp::MovRegister | predicate | (ScratchA + word) |
                          (u64{uniform + word} << 20) | (u64{15} << 39));
-                address = 250;
+                address = ScratchA;
             } else if ((red_flags & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
                        (address & 1)) {
                 return fail(index, "native global reduction mode");
@@ -1571,17 +1564,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 native_predicate != 7 || insn.words[1] || (insn.words[2] & ~0xe0200U))
                 return fail(index, "native warp match mode");
             save_predicate();
-            emit(MaxwellOp::VotePt | 250 | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
-            emit(MaxwellOp::IAddRegisterPt | 251 | (u64{250} << 8) | (u64{255} << 20) | (u64{1} << 49));
-            emit(MaxwellOp::LopRegisterPt | 250 | (u64{250} << 8) | (u64{251} << 20) | (u64{7} << 48));
-            emit(MaxwellOp::FloRegisterPt | 250 | (u64{250} << 20));
+            emit(MaxwellOp::VotePt | ScratchA | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
+            emit(MaxwellOp::IAddRegisterPt | ScratchB | (u64{ScratchA} << 8) | (u64{255} << 20) | (u64{1} << 49));
+            emit(MaxwellOp::LopRegisterPt | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) | (u64{7} << 48));
+            emit(MaxwellOp::FloRegisterPt | ScratchA | (u64{ScratchA} << 20));
             for (u32 word = 0; word < (wide ? 2U : 1U); ++word)
-                emit(MaxwellOp::ShflPt | (251 + word) | (u64{source + word} << 8) |
-                    (u64{250} << 20) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
+                emit(MaxwellOp::ShflPt | (ScratchB + word) | (u64{source + word} << 8) |
+                    (u64{ScratchA} << 20) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
             emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{source} << 8) |
-                (u64{251} << 20) | (u64{7} << 39) | (u64{2} << 49));
+                (u64{ScratchB} << 20) | (u64{7} << 39) | (u64{2} << 49));
             if (wide) emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{6} << 3) | (u64{source + 1} << 8) |
-                (u64{252} << 20) | (u64{6} << 39) | (u64{2} << 49));
+                (u64{ScratchC} << 20) | (u64{6} << 39) | (u64{2} << 49));
             emit(MaxwellOp::VotePt | 255 | (u64{6} << 39) | (u64{target} << 45));
             restore_predicate();
             break;
@@ -1595,7 +1588,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (signed_order && !minimum && !maximum) || native_predicate != 7)
                 return fail(index, "native warp sum mode");
             const u32 target = uniform_register(static_cast<u32>(dest));
-            emit(MaxwellOp::VotePt | 250 | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
+            emit(MaxwellOp::VotePt | ScratchA | (u64{7} << 39) | (u64{7} << 45) | (u64{1} << 48));
             mov_imm(target, minimum ? 0xffffffffU : 0U);
             // A signed order is the unsigned one over values with the sign bit flipped: flip each lane's value on the way
             // in (so the inactive lanes' neutral element below stays 0 / ~0) and the result on the way out.
@@ -1603,22 +1596,22 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 emit(MaxwellOp::Lop32ImmediatePt | reg | (u64{reg} << 8) | (u64{0x80000000U} << 20) | (u64{2} << 53));
             };
             for (u32 lane = 0; lane < 32; ++lane) {
-                emit(MaxwellOp::ShflPt | 251 | (u64{source} << 8) | (u64{lane} << 20) |
+                emit(MaxwellOp::ShflPt | ScratchB | (u64{source} << 8) | (u64{lane} << 20) |
                     (u64{1} << 28) | (u64{1} << 29) | (u64{31} << 34) | (u64{7} << 48));
-                if (signed_order) flip(251);
-                emit(MaxwellOp::ShrImmediatePt | 252 | (u64{250} << 8) | (u64{lane} << 20));
-                emit(MaxwellOp::Lop32ImmediatePt | 252 | (u64{252} << 8) | (u64{1} << 20));
-                emit(MaxwellOp::IAddRegisterPt | 252 | (u64{255} << 8) | (u64{252} << 20) | (u64{1} << 48));
-                emit(MaxwellOp::LopRegisterPt | 251 | (u64{251} << 8) | (u64{252} << 20) |
+                if (signed_order) flip(ScratchB);
+                emit(MaxwellOp::ShrImmediatePt | ScratchC | (u64{ScratchA} << 8) | (u64{lane} << 20));
+                emit(MaxwellOp::Lop32ImmediatePt | ScratchC | (u64{ScratchC} << 8) | (u64{1} << 20));
+                emit(MaxwellOp::IAddRegisterPt | ScratchC | (u64{255} << 8) | (u64{ScratchC} << 20) | (u64{1} << 48));
+                emit(MaxwellOp::LopRegisterPt | ScratchB | (u64{ScratchB} << 8) | (u64{ScratchC} << 20) |
                      (minimum ? (u64{1} << 40) | (u64{1} << 41) : 0) | (u64{7} << 48));
                 if (mode == 0x4000) {
                     emit(MaxwellOp::LopRegisterPt | target | (u64{target} << 8) |
-                         (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
+                         (u64{ScratchB} << 20) | (u64{1} << 41) | (u64{7} << 48));
                 } else if (minimum || maximum) {
                     emit(MaxwellOp::IMnmxRegisterPt | target | (u64{target} << 8) |
-                         (u64{251} << 20) | (u64{7} << 39) | (u64{maximum} << 42));
+                         (u64{ScratchB} << 20) | (u64{7} << 39) | (u64{maximum} << 42));
                 } else {
-                    emit(MaxwellOp::IAddRegisterPt | target | (u64{target} << 8) | (u64{251} << 20));
+                    emit(MaxwellOp::IAddRegisterPt | target | (u64{target} << 8) | (u64{ScratchB} << 20));
                 }
             }
             if (signed_order) flip(target);
@@ -1635,12 +1628,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native shared increment mode");
             u32 address = insn.Bits(24, 8);
             if (stride && address != 255) {
-                emit(MaxwellOp::ShlImmediate | predicate | 251 | (u64{address} << 8) |
+                emit(MaxwellOp::ShlImmediate | predicate | ScratchB | (u64{address} << 8) |
                     (u64{stride + 1} << 20));
-                address = 251;
+                address = ScratchB;
             }
-            mov_imm(250, 1);
-            emit(MaxwellOp::Atoms | predicate | 255 | (u64{address} << 8) | (u64{250} << 20) |
+            mov_imm(ScratchA, 1);
+            emit(MaxwellOp::Atoms | predicate | 255 | (u64{address} << 8) | (u64{ScratchA} << 20) |
                 (u64{offset >> 2} << 30));
             break;
         }
@@ -1705,7 +1698,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native formatted surface store mode");
             const bool bindless = result.required_texture_buffer != ~0U && result.required_texture_buffer != binding;
             if (bindless) {
-                emit(MaxwellOp::MovCbuf | predicate | 250 | (u64{15} << 39) |
+                emit(MaxwellOp::MovCbuf | predicate | ScratchA | (u64{15} << 39) |
                      (u64{offset} << 20) | (u64{binding} << 34));
             } else {
                 result.required_texture_buffer = binding;
@@ -1713,7 +1706,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             emit(MaxwellOp::Sust | predicate | data | (u64{coordinate} << 8) |
                 (u64{store_mask} << 20) | (u64{dimension} << 33) |
-                (bindless ? (u64{250} << 39) : (u64{offset} << 36) | (u64{1} << 51)));
+                (bindless ? (u64{ScratchA} << 39) : (u64{offset} << 36) | (u64{1} << 51)));
             if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
             break;
         }
@@ -1834,19 +1827,19 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native shared memory addressing mode");
             u32 address = uniform_address ? uniform_register(uniform_source) : insn.Bits(24, 8);
             if (stride && address != 255) {
-                emit(MaxwellOp::ShlImmediate | predicate | 250 |
+                emit(MaxwellOp::ShlImmediate | predicate | ScratchA |
                     (u64{address} << 8) | (u64{stride + 1} << 20));
-                address = 250;
+                address = ScratchA;
             }
             u32 data = (opcode == 0x388 || opcode == 0x988) ? insn.Bits(32, 8) : static_cast<u32>(dest);
             const u32 count = width == 5 ? 2U : width == 6 ? 4U : 1U;
             if ((opcode == 0x388 || opcode == 0x988) && data == 255 && count > 1) {
-                if (address == 250) {
-                    emit(MaxwellOp::MovRegister | predicate | 254 | (u64{250} << 20) | (u64{15} << 39));
-                    address = 254;
+                if (address == ScratchA) {
+                    emit(MaxwellOp::MovRegister | predicate | ScratchE | (u64{ScratchA} << 20) | (u64{15} << 39));
+                    address = ScratchE;
                 }
-                for (u32 component = 0; component < count; ++component) mov_imm(250 + component, 0);
-                data = 250;
+                for (u32 component = 0; component < count; ++component) mov_imm(ScratchA + component, 0);
+                data = ScratchA;
             } else if ((data != 255 && data + count > reserved_register) || (data == 255 && count != 1)) {
                 return fail(index, "native shared register vector overlaps uniform state");
             }
@@ -1881,7 +1874,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x28c: case 0x88c: { // UISETP with independent uniform predicate accumulation.
             const u32 output = insn.Bits(81, 3), condition = insn.Bits(87, 3);
             const u32 combine = insn.Bits(74, 2);
-            const u32 a = uniform_register(insn.Bits(24, 8)), b = opcode == 0x88c ? 252U : uniform_register(insn.Bits(32, 8));
+            const u32 a = uniform_register(insn.Bits(24, 8)), b = opcode == 0x88c ? ScratchC : uniform_register(insn.Bits(32, 8));
             // A uniform guard UPn (bits 12-15) is P(6-n) of the bank loaded below; a false guard leaves UP(output) as
             // loaded, so the write-back keeps it (Fritchii fritchii-v5.8.4 4f5c531, guard_slot). !UPT is refused.
             if (output == 7 || insn.Bits(84, 3) != 7 || insn.Bits(72, 1) || combine > 2 ||
@@ -1890,21 +1883,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 temporary = 6 - output, mask = 1U << temporary;
             const u32 guard = native_predicate == 7 ? 7U : (native_predicate & 8) | (6 - (native_predicate & 7));
             // Unconditional: `predicate` would read the guest's P(n) for the uniform guard UPn.
-            if (opcode == 0x88c) emit(MaxwellOp::Mov32Immediate | (u64{7} << 16) | 252 | (u64{15} << 12) | (u64{insn.words[1]} << 20));
-            emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{0x7f} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{239} << 8) | (u64{0x7f} << 20));
+            if (opcode == 0x88c) emit(MaxwellOp::Mov32Immediate | (u64{7} << 16) | ScratchC | (u64{15} << 12) | (u64{insn.words[1]} << 20));
+            emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
             emit(MaxwellOp::ISetpRegister | (u64{guard} << 16) | 7 | (u64{temporary} << 3) |
                 (u64{a} << 8) | (u64{b} << 20) | (u64{condition == 7 ? 7 : 6 - condition} << 39) |
                 (u64{insn.Bits(90, 1)} << 42) | (u64{combine} << 45) |
                 (u64{insn.Bits(73, 1)} << 48) | (u64{insn.Bits(76, 3)} << 49));
-            emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{mask} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{0x7f} << 20));
             break;
         }
         case 0x287: case 0x887: { // USEL; preserve ordinary predicates.
             const u32 condition = insn.Bits(87, 3);
             const u32 target = uniform_register(static_cast<u32>(dest));
-            const u32 a = uniform_register(insn.Bits(24, 8)), b = opcode == 0x887 ? 252U : uniform_register(insn.Bits(32, 8));
+            const u32 a = uniform_register(insn.Bits(24, 8)), b = opcode == 0x887 ? ScratchC : uniform_register(insn.Bits(32, 8));
             // The guard of a uniform instruction is a uniform predicate UPn (bits 12-15), swapped in from R239 bit 6-n
             // as P(6-n) like the condition (Fritchii fritchii-v5.8.4 4f5c531, guard_slot); a false guard keeps the
             // target. !UPT would never run and is refused, as the other uniform guards are.
@@ -1924,14 +1917,14 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 break;
             }
             // Unconditional: `predicate` would read the guest's P(n) for the uniform guard UPn.
-            if (opcode == 0x887) emit(MaxwellOp::Mov32Immediate | (u64{7} << 16) | 252 | (u64{15} << 12) | (u64{insn.words[1]} << 20));
+            if (opcode == 0x887) emit(MaxwellOp::Mov32Immediate | (u64{7} << 16) | ScratchC | (u64{15} << 12) | (u64{insn.words[1]} << 20));
             const u32 temporary = 6 - condition, guard_slot = 6 - (guard & 7);
             const u32 mask = (1U << temporary) | (guard != 7 ? 1U << guard_slot : 0U);
-            emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{mask} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{239} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
             emit(MaxwellOp::SelRegister | (u64{guard == 7 ? 7U : (guard & 8) | guard_slot} << 16) | target |
                 (u64{a} << 8) | (u64{b} << 20) | (u64{temporary} << 39) | (u64{insn.Bits(90, 1)} << 42));
-            emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
             break;
         }
         case 0x381: case 0x981: { // LDG.E of 8 to 128 bits with scalar or uniform address words.
@@ -1964,11 +1957,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 else {
                     if (insn.Bits(90, 1) && ((address & 1) || address > 246))
                         return fail(index, "native global load register address pair");
-                    emit(MaxwellOp::IAddRegister | predicate | 250 | (u64{uniform_address} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{uniform_address} << 8) |
                          (u64{address} << 20) | (u64{1} << 47));
-                    emit(MaxwellOp::IAddRegister | predicate | 251 | (u64{uniform_address + 1} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchB | (u64{uniform_address + 1} << 8) |
                          (u64{insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
-                    address = 250;
+                    address = ScratchA;
                 }
             }
             if (load_predicate) {
@@ -2015,11 +2008,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 else {
                     if (insn.Bits(90, 1) && ((address & 1) || address >= 254))
                         return fail(index, "native global store register address pair");
-                    emit(MaxwellOp::IAddRegister | predicate | 250 | (u64{uniform_address} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{uniform_address} << 8) |
                         (u64{address} << 20) | (u64{1} << 47));
-                    emit(MaxwellOp::IAddRegister | predicate | 251 | (u64{uniform_address + 1} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchB | (u64{uniform_address + 1} << 8) |
                         (u64{insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
-                    address = 250;
+                    address = ScratchA;
                 }
             } else if (insn.words[2] != (0x0010a100U | (width << 9))) {
                 return fail(index, "native global store register addressing mode");
@@ -2178,31 +2171,31 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native float-to-integer conversion mode");
             }
             const bool is_signed = insn.Bits(72, 1);
-            u32 source = opcode == 0xb05 ? materialize(2, 0, 252, insn.Bits(62, 1) != 0, insn.Bits(63, 1) != 0) // [merge-audit-f2i]
+            u32 source = opcode == 0xb05 ? materialize(2, 0, ScratchC, insn.Bits(62, 1) != 0, insn.Bits(63, 1) != 0) // [merge-audit-f2i]
                        : opcode == 0xd05 ? uniform_register(insn.Bits(32, 8)) : insn.Bits(32, 8);
             if (half) {
-                extract_half({source, insn.Bits(60, 1) ? 3U : 2U, false, false}, 0, 252);
-                source = 252;
+                extract_half({source, insn.Bits(60, 1) ? 3U : 2U, false, false}, 0, ScratchC);
+                source = ScratchC;
             }
             // R252 rather than Eglantine's R249: programs here may use registers up to R249.
             // The unsigned path below reads it into R250 before reusing R252.
-            if (absolute || negate) source = materialize(0, source, 252, absolute, negate);
+            if (absolute || negate) source = materialize(0, source, ScratchC, absolute, negate);
             if (!is_signed) {
                 // Clear NaNs without consuming a guest predicate. Clamp the
                 // conversion below 2^32, retaining an overflow mask for saturation.
-                emit(MaxwellOp::FSetRegister | predicate | 250 | (u64{source} << 8) |
+                emit(MaxwellOp::FSetRegister | predicate | ScratchA | (u64{source} << 8) |
                      (u64{source} << 20) | (u64{7} << 39) | (u64{7} << 48));
-                emit(MaxwellOp::LopRegister | predicate | 250 | (u64{source} << 8) |
-                     (u64{250} << 20) | (u64{7} << 48));
+                emit(MaxwellOp::LopRegister | predicate | ScratchA | (u64{source} << 8) |
+                     (u64{ScratchA} << 20) | (u64{7} << 48));
                 if (!small && !short_trunc) {
-                mov_imm(252, 0x4f800000);
-                emit(MaxwellOp::FSetRegister | predicate | 251 | (u64{250} << 8) |
-                     (u64{252} << 20) | (u64{7} << 39) | (u64{6} << 48));
-                mov_imm(252, 0x4f7fffff);
-                emit(MaxwellOp::FMnmxRegister | predicate | 250 | (u64{250} << 8) |
-                     (u64{252} << 20) | (u64{7} << 39));
+                mov_imm(ScratchC, 0x4f800000);
+                emit(MaxwellOp::FSetRegister | predicate | ScratchB | (u64{ScratchA} << 8) |
+                     (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{6} << 48));
+                mov_imm(ScratchC, 0x4f7fffff);
+                emit(MaxwellOp::FMnmxRegister | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{ScratchC} << 20) | (u64{7} << 39));
                 }
-                source = 250;
+                source = ScratchA;
             }
             emit(base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
                  (u64{is_signed} << 12) | (u64{source} << 20) |
@@ -2214,7 +2207,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{1} << 13) | (dest << 20) | (u64{1} << 50));
             }
             if (!is_signed && !small && !short_trunc) {
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{251} << 20) |
+                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchB} << 20) |
                      (u64{1} << 41) | (u64{7} << 48));
             }
             break;
@@ -2246,13 +2239,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding)
                 return fail(index, "native texture descriptor buffer conflict");
             result.required_texture_buffer = binding;
-            emit(MaxwellOp::Txq | predicate | (direct ? dest : 250) | (u64{insn.Bits(24, 8)} << 8) |
+            emit(MaxwellOp::Txq | predicate | (direct ? dest : ScratchA) | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{1} << 22) | (u64{mask} << 31) | (u64{insn.Bits(40, 14)} << 36) |
                  (u64{insn.Bits(90, 1)} << 49));
             for (u32 i = 0; !direct && i < components; ++i) {
                 const u32 target = i < 2 ? (dest == 255 ? 255U : static_cast<u32>(dest) + i) : second_dest + (i - 2);
                 if (target != 255)
-                    emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{250 + i} << 20));
+                    emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{ScratchA + i} << 20));
             }
             break;
         }
@@ -2291,15 +2284,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                copy(250, insn.Bits(24, 8));
-                copy(251, insn.Bits(24, 8) + 1);
-                copy(252, insn.Bits(32, 8));
-                emit(MaxwellOp::Tld4 | (u64{insn.Bits(87, 2)} << 56) | predicate | 250 |
-                     (u64{250} << 8) | (u64{3} << 28) | (u64{mask} << 31) | (u64{offset} << 36) |
+                copy(ScratchA, insn.Bits(24, 8));
+                copy(ScratchB, insn.Bits(24, 8) + 1);
+                copy(ScratchC, insn.Bits(32, 8));
+                emit(MaxwellOp::Tld4 | (u64{insn.Bits(87, 2)} << 56) | predicate | ScratchA |
+                     (u64{ScratchA} << 8) | (u64{3} << 28) | (u64{mask} << 31) | (u64{offset} << 36) |
                      (u64{insn.Bits(90, 1)} << 49) | (u64{7} << 51));
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if (insn.Bits(76, 4) && !insn.Bits(80, 1)) {
@@ -2316,7 +2309,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 in_b = meta ? meta : coordinates - in_a;
                 const u32 source_a = insn.Bits(24, 8), source_b = insn.Bits(32, 8);
                 // R246..R253 are lowering scratch: every register this form names has to sit below them.
-                const u32 scratch = 246;
+                const u32 scratch = ExtendedScratch6;
                 if ((insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 || (half_results && array_gather) ||
                     insn.Bits(59, 1) || !insn.Bits(60, 1) || insn.Bits(81, 3) != 7 || insn.Bits(89, 1) ||
                     insn.Bits(91, 1) || !mask || binding >= 18 || offset > 0x1fff ||
@@ -2334,26 +2327,26 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
                 for (u32 i = 0; i < coordinates; ++i)
-                    copy(250 + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));
-                for (u32 i = 0; i < meta; ++i) copy(246 + i, element(source_b, i));
-                emit(MaxwellOp::Tld4 | predicate | 250 | (u64{250} << 8) |
-                     (u64{meta ? 246U : 255U} << 20) | (u64{array_gather ? 3U : 2U} << 28) | (u64{mask} << 31) |
+                    copy(ScratchA + i, i < in_a ? element(source_a, i) : element(source_b, i - in_a));
+                for (u32 i = 0; i < meta; ++i) copy(ExtendedScratch6 + i, element(source_b, i));
+                emit(MaxwellOp::Tld4 | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{meta ? ExtendedScratch6 : 255U} << 20) | (u64{array_gather ? 3U : 2U} << 28) | (u64{mask} << 31) |
                      (u64{offset} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{depth} << 50) | (u64{7} << 51) |
                      (u64{offset_mode} << 54) | (u64{insn.Bits(87, 2)} << 56));
                 if (half_results) {
                     // Pairs of components as halves, the second value in the high half (F2F twice, then ISCADD).
                     const auto pack = [&](u32 target, u32 low, u32 high) {
-                        emit(MaxwellOp::F2FRegister | predicate | 246 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
-                        emit(MaxwellOp::F2FRegister | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
-                        emit(MaxwellOp::IScaddRegister | predicate | target | (u64{247} << 8) | (u64{246} << 20) | (u64{16} << 39));
+                        emit(MaxwellOp::F2FRegister | predicate | ExtendedScratch6 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
+                        emit(MaxwellOp::F2FRegister | predicate | ExtendedScratch7 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
+                        emit(MaxwellOp::IScaddRegister | predicate | target | (u64{ExtendedScratch7} << 8) | (u64{ExtendedScratch6} << 20) | (u64{16} << 39));
                     };
-                    pack(static_cast<u32>(dest), 250, count > 1 ? 251U : 255U);
-                    if (count > 2) pack(second, 252, count > 3 ? 253U : 255U);
+                    pack(static_cast<u32>(dest), ScratchA, count > 1 ? ScratchB : 255U);
+                    if (count > 2) pack(second, ScratchC, count > 3 ? ScratchD : 255U);
                     break;
                 }
                 for (u32 component = 0; component < count; ++component) {
                     const u32 target = (second == 255 || component < 2) ? element(static_cast<u32>(dest), component) : second + component - 2;
-                    if (target != 255) copy(target, 250 + component);
+                    if (target != 255) copy(target, ScratchA + component);
                 }
                 break;
             }
@@ -2369,9 +2362,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding)
                 return fail(index, "native texture descriptor buffer conflict");
             result.required_texture_buffer = binding;
-            emit(MaxwellOp::Tld4S | predicate | (mask == 15 ? dest : 250) |
+            emit(MaxwellOp::Tld4S | predicate | (mask == 15 ? dest : ScratchA) |
                  (u64{insn.Bits(24, 8)} << 8) | (u64{insn.Bits(32, 8)} << 20) |
-                 (u64{mask == 15 ? second : 252} << 28) | (u64{offset} << 36) |
+                 (u64{mask == 15 ? second : ScratchC} << 28) | (u64{offset} << 36) |
                  (u64{insn.Bits(90, 1)} << 49) | (u64{insn.Bits(87, 2)} << 52));
             if (mask != 15) {
                 u32 packed{};
@@ -2379,7 +2372,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     if (!(mask & (1U << component))) continue;
                     const u32 target = packed < 2 ? static_cast<u32>(dest) + packed : second + packed - 2;
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) |
-                         (u64{250 + component} << 20));
+                         (u64{ScratchA + component} << 20));
                     ++packed;
                 }
             }
@@ -2421,25 +2414,25 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                copy(250, source_a);
-                if (array || volume) copy(251, source_a + 1);
-                if (dimension != 0) copy(array || volume ? 252 : 251, source_b);
-                emit(MaxwellOp::MovCbuf | predicate | 253 | (u64{15} << 39) |
+                copy(ScratchA, source_a);
+                if (array || volume) copy(ScratchB, source_a + 1);
+                if (dimension != 0) copy(array || volume ? ScratchC : ScratchB, source_b);
+                emit(MaxwellOp::MovCbuf | predicate | ScratchD | (u64{15} << 39) |
                      (u64{insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
-                emit(MaxwellOp::TldBindless | predicate | 250 | (u64{250} << 8) |
-                     (u64{253} << 20) | (u64{array ? 3U : volume ? 4U : dimension == 0 ? 0U : 2U} << 28) |
+                emit(MaxwellOp::TldBindless | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{ScratchD} << 20) | (u64{array ? 3U : volume ? 4U : dimension == 0 ? 0U : 2U} << 28) |
                      (u64{mask} << 31) | (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
                 const u32 count = std::popcount(mask);
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             result.required_texture_buffer = binding;
             if (array) {
-                emit(MaxwellOp::MovRegister | predicate | 250 | (u64{15} << 39) | (u64{source_a + 1} << 20));
-                emit(MaxwellOp::MovRegister | predicate | 251 | (u64{15} << 39) | (u64{source_b} << 20));
-                source_b = 250;
+                emit(MaxwellOp::MovRegister | predicate | ScratchA | (u64{15} << 39) | (u64{source_a + 1} << 20));
+                emit(MaxwellOp::MovRegister | predicate | ScratchB | (u64{15} << 39) | (u64{source_b} << 20));
+                source_b = ScratchA;
             }
             // Native bit 79 (.F16) packs results as half2 pairs; TLDS encodes F32 as bit 59 = 1.
             emit((MaxwellOp::TldsF32 ^ (u64{insn.Bits(79, 1)} << 59)) | predicate | dest | (u64{source_a} << 8) |
@@ -2459,16 +2452,16 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 global_immediate = insn.words[1] & 0xfff;
             const s32 global_offset = static_cast<s32>(global_immediate) - (global_immediate & 0x800 ? 0x1000 : 0);
             const s32 shared_offset = static_cast<s32>(static_cast<s16>(insn.words[1] >> 16)) * 16;
-            for (u32 component = 0; component < 4; ++component) mov_imm(240 + component, 0);
+            for (u32 component = 0; component < 4; ++component) mov_imm(ExtendedScratch0 + component, 0);
             // The uniform selector names the memory descriptor; the .64 register pair is the address.
             if (enable != 15) for (u32 component = 0; component < 4; ++component) {
-                emit(MaxwellOp::Ldg | (u64{enable} << 16) | (240 + component) |
+                emit(MaxwellOp::Ldg | (u64{enable} << 16) | (ExtendedScratch0 + component) |
                      (u64{global_address} << 8) |
                      (u64{static_cast<u32>(global_offset + component * 4) & 0xffffffU} << 20) |
                      (u64{1} << 45) | (u64{4} << 48));
             }
             for (u32 component = 0; component < 4; ++component) {
-                emit(MaxwellOp::Sts | predicate | (240 + component) |
+                emit(MaxwellOp::Sts | predicate | (ExtendedScratch0 + component) |
                      (u64{shared_address} << 8) |
                      (u64{static_cast<u32>(shared_offset + component * 4) & 0xffffffU} << 20) |
                      (u64{4} << 48));
@@ -2522,15 +2515,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const auto copy = [&](u32 target, u32 source) {
                 emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
             };
-            copy(252, a); copy(253, a + 1); copy(254, scalar ? b : a + 2);
-            copy(250, scalar ? b + 1 : b);
-            if (lod == 3) copy(251, b + 1);
-            emit(MaxwellOp::TexBindless | predicate | 250 | (u64{252} << 8) |
-                 (u64{250} << 20) | (u64{6} << 28) | (u64{mask} << 31) | (u64{lod} << 37) |
+            copy(ScratchC, a); copy(ScratchD, a + 1); copy(ScratchE, scalar ? b : a + 2);
+            copy(ScratchA, scalar ? b + 1 : b);
+            if (lod == 3) copy(ScratchB, b + 1);
+            emit(MaxwellOp::TexBindless | predicate | ScratchA | (u64{ScratchC} << 8) |
+                 (u64{ScratchA} << 20) | (u64{6} << 28) | (u64{mask} << 31) | (u64{lod} << 37) |
                  (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
             for (u32 component = 0; component < count; ++component)
                 copy(component < 2 ? static_cast<u32>(dest) + component : second + component - 2,
-                     250 + component);
+                     ScratchA + component);
             break;
         }
         case 0xf60: { // Scalar 2D, array-2D or cube sample with a uniform bindless descriptor handle.
@@ -2554,15 +2547,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const auto copy = [&](u32 target, u32 source) {
                 emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
             };
-            copy(250, a); copy(251, cube || array ? a + 1 : b);
-            if (cube || array) copy(252, b);
+            copy(ScratchA, a); copy(ScratchB, cube || array ? a + 1 : b);
+            if (cube || array) copy(ScratchC, b);
             const u32 texture_type = cube ? 6U : array ? 3U : 2U;
-            emit(MaxwellOp::TexBindless | predicate | 250 | (u64{250} << 8) |
+            emit(MaxwellOp::TexBindless | predicate | ScratchA | (u64{ScratchA} << 8) |
                  (u64{handle} << 20) | (u64{texture_type} << 28) | (u64{mask} << 31) | (u64{sample_lod} << 37) |
                  (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
             for (u32 component = 0; component < count; ++component)
                 copy(component < 2 ? static_cast<u32>(dest) + component : second + component - 2,
-                     250 + component);
+                     ScratchA + component);
             break;
         }
         case 0xf63: { // [merge-uniform-tex] TLD4.SCR with a packed texture handle in a uniform register.
@@ -2583,18 +2576,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 handle = uniform_register(uniform_handle);
             u32 coordinates = source_a;
             if (source_b != source_a + 1) {
-                emit(MaxwellOp::MovRegister | predicate | 250 | (u64{source_a} << 20) | (u64{15} << 39));
-                emit(MaxwellOp::MovRegister | predicate | 251 | (u64{source_b} << 20) | (u64{15} << 39));
-                coordinates = 250;
+                emit(MaxwellOp::MovRegister | predicate | ScratchA | (u64{source_a} << 20) | (u64{15} << 39));
+                emit(MaxwellOp::MovRegister | predicate | ScratchB | (u64{source_b} << 20) | (u64{15} << 39));
+                coordinates = ScratchA;
             }
             // TLD4 (b): handle in the meta register, component in bits 38-39.
-            emit(MaxwellOp::Tld4Bindless | predicate | 250 | (u64{coordinates} << 8) |
+            emit(MaxwellOp::Tld4Bindless | predicate | ScratchA | (u64{coordinates} << 8) |
                  (u64{handle} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
                  (u64{insn.Bits(87, 2)} << 38) | (u64{insn.Bits(90, 1)} << 49) | (u64{7} << 51));
             for (u32 component = 0; component < count; ++component)
                 emit(MaxwellOp::MovRegister | predicate |
                      (component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2) |
-                     (u64{250 + component} << 20) | (u64{15} << 39));
+                     (u64{ScratchA + component} << 20) | (u64{15} << 39));
             break;
         }
         case 0xf66: { // [merge-uniform-tex] TLD.SCR.LZ with a packed texture handle in a uniform-register pair.
@@ -2624,29 +2617,29 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto move = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                move(250, source_a);
-                move(251, source_b);
-                emit(MaxwellOp::TldBindless | predicate | 250 | (u64{250} << 8) |
+                move(ScratchA, source_a);
+                move(ScratchB, source_b);
+                emit(MaxwellOp::TldBindless | predicate | ScratchA | (u64{ScratchA} << 8) |
                      (u64{handle} << 20) | (u64{2} << 28) | (u64{fetch_mask} << 31) | (u64{7} << 51));
-                move(static_cast<u32>(dest), 250);
-                if (fetch_mask != 1) move(static_cast<u32>(dest) + 1, 251);
+                move(static_cast<u32>(dest), ScratchA);
+                if (fetch_mask != 1) move(static_cast<u32>(dest) + 1, ScratchB);
                 if (split_fetch) {
-                    move(second_dest, 252);
-                    if (fetch_mask == 15) move(second_dest + 1, 253);
+                    move(second_dest, ScratchC);
+                    if (fetch_mask == 15) move(second_dest + 1, ScratchD);
                 }
                 break;
             }
             if ((dest & 1) || dest + 1 >= reserved_register || second_dest >= reserved_register ||
                 source_a + 1 >= reserved_register)
                 return fail(index, "native uniform texel fetch mode");
-            emit(MaxwellOp::TldBindless | predicate | 250 | (u64{source_a} << 8) |
+            emit(MaxwellOp::TldBindless | predicate | ScratchA | (u64{source_a} << 8) |
                  (u64{handle} << 20) | (u64{2} << 28) | (u64{7} << 31) |
                  (u64{7} << 51));
-            emit(MaxwellOp::MovRegister | predicate | static_cast<u32>(dest) | (u64{250} << 20) |
+            emit(MaxwellOp::MovRegister | predicate | static_cast<u32>(dest) | (u64{ScratchA} << 20) |
                  (u64{15} << 39));
-            emit(MaxwellOp::MovRegister | predicate | (static_cast<u32>(dest) + 1) | (u64{251} << 20) |
+            emit(MaxwellOp::MovRegister | predicate | (static_cast<u32>(dest) + 1) | (u64{ScratchB} << 20) |
                  (u64{15} << 39));
-            emit(MaxwellOp::MovRegister | predicate | second_dest | (u64{252} << 20) |
+            emit(MaxwellOp::MovRegister | predicate | second_dest | (u64{ScratchC} << 20) |
                  (u64{15} << 39));
             break;
         }
@@ -2682,15 +2675,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 };
                 // Coordinates and metadata are vector pairs. Snapshot them
                 // before packing the selected result channels over any aliases.
-                copy(250, source_a); copy(251, source_a + 1);
-                copy(252, source_b); copy(253, source_b + 1);
-                emit(MaxwellOp::Tex | predicate | 250 | (u64{250} << 8) |
-                     (u64{252} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+                copy(ScratchA, source_a); copy(ScratchB, source_a + 1);
+                copy(ScratchC, source_b); copy(ScratchD, source_b + 1);
+                emit(MaxwellOp::Tex | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{ScratchC} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
                      (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                      (u64{7} << 51) | (u64{1} << 54) | (u64{3} << 55));
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if (dimension == 7 && !depth_compare &&
@@ -2711,17 +2704,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                copy(250, source_a);
-                copy(251, source_a + 1);
-                copy(252, scalar ? source_b : source_a + 2);
-                copy(253, scalar ? source_b + 1 : source_a + 3);
-                emit(MaxwellOp::Tex | predicate | 250 | (u64{250} << 8) |
+                copy(ScratchA, source_a);
+                copy(ScratchB, source_a + 1);
+                copy(ScratchC, scalar ? source_b : source_a + 2);
+                copy(ScratchD, scalar ? source_b + 1 : source_a + 3);
+                emit(MaxwellOp::Tex | predicate | ScratchA | (u64{ScratchA} << 8) |
                      (u64{scalar ? 255U : source_b} << 20) | (u64{7} << 28) | (u64{mask} << 31) |
                      (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                      (u64{7} << 51) | (u64{lod} << 55));
                 for (u32 component = 0; component < static_cast<u32>(std::popcount(mask)); ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if (dimension == 7 && depth_compare && lod == 0 && !split && mask == 1) {
@@ -2755,20 +2748,20 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
                 if (bindless) {
-                    emit(MaxwellOp::MovCbufPt | 248 | (u64{15} << 39) |
+                    emit(MaxwellOp::MovCbufPt | ExtendedScratch8 | (u64{15} << 39) |
                          (u64{insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
-                    if (lod == 2 || aoffi) copy(249, source_b);
+                    if (lod == 2 || aoffi) copy(ExtendedScratch9, source_b);
                 }
-                if (lod != 2 && !aoffi) { copy(250, source_a); copy(251, source_b); }
-                emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | predicate | 250 |
-                     (u64{lod == 2 || aoffi ? source_a : 250U} << 8) | (u64{bindless ? 248U : lod == 2 || aoffi ? source_b : 255U} << 20) |
+                if (lod != 2 && !aoffi) { copy(ScratchA, source_a); copy(ScratchB, source_b); }
+                emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | predicate | ScratchA |
+                     (u64{lod == 2 || aoffi ? source_a : ScratchA} << 8) | (u64{bindless ? ExtendedScratch8 : lod == 2 || aoffi ? source_b : 255U} << 20) |
                      (u64{2} << 28) | (u64{mask} << 31) | (u64{7} << 51) |
                      (u64{insn.Bits(90, 1)} << 49) | (u64{lod} << (bindless ? 37 : 55)) |
                      (u64{aoffi} << (bindless ? 36 : 54)) |
                      (bindless ? 0 : u64{insn.Bits(40, 14)} << 36));
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if (dimension == 5 && depth_compare && lod <= 1 && !split && mask == 1) {
@@ -2782,10 +2775,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             result.required_texture_buffer = binding;
                 for (u32 i = 0; i < 3; ++i) {
                     const u32 source = i < 2 ? source_a + i : source_b;
-                    emit(MaxwellOp::MovRegister | predicate | (250 + i) |
+                    emit(MaxwellOp::MovRegister | predicate | (ScratchA + i) |
                          (u64{15} << 39) | (u64{source} << 20));
                 }
-                emit(MaxwellOp::Tex | predicate | dest | (u64{250} << 8) |
+                emit(MaxwellOp::Tex | predicate | dest | (u64{ScratchA} << 8) |
                      (u64{source_b + 1} << 20) | (u64{3} << 28) | (u64{1} << 31) |
                      (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                      (u64{1} << 50) | (u64{7} << 51) | (u64{lod} << 55));
@@ -2811,17 +2804,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                          (u64{15} << 39) | (u64{source} << 20));
                 };
                 // Snapshot the sources first: the results may overwrite them (dest == source_b).
-                copy(250, source_a);
-                copy(251, source_a + 1);
-                copy(252, source_b);
-                copy(253, source_b + 1);
-                emit(MaxwellOp::Tex | predicate | 250 | (u64{250} << 8) |
-                     (u64{253} << 20) | (u64{3} << 28) | (u64{mask} << 31) |
+                copy(ScratchA, source_a);
+                copy(ScratchB, source_a + 1);
+                copy(ScratchC, source_b);
+                copy(ScratchD, source_b + 1);
+                emit(MaxwellOp::Tex | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{ScratchD} << 20) | (u64{3} << 28) | (u64{mask} << 31) |
                      (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                      (u64{7} << 51) | (u64{lod} << 55));
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if ((dimension == 3 && lod <= 3) || (dimension == 2 && lod <= 2)) {
@@ -2843,23 +2836,23 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                copy(bindless ? 252 : 250, source_a);
-                copy(bindless ? 253 : 251, source_a + 1);
-                copy(bindless ? 254 : 252, source_b);
+                copy(bindless ? ScratchC : ScratchA, source_a);
+                copy(bindless ? ScratchD : ScratchB, source_a + 1);
+                copy(bindless ? ScratchE : ScratchC, source_b);
                 if (bindless) {
                     // Scratch descriptors must not merge with an unrelated value on the
                     // skipped path; only the texture operation needs predication.
-                    emit(MaxwellOp::MovCbufPt | 250 | (u64{15} << 39) |
+                    emit(MaxwellOp::MovCbufPt | ScratchA | (u64{15} << 39) |
                          (u64{insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
-                    if (lod_register) copy(251, source_b + 1);
+                    if (lod_register) copy(ScratchB, source_b + 1);
                 }
-                emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | predicate | 250 | (u64{bindless ? 252U : 250U} << 8) |
-                     (u64{bindless ? 250U : lod_register ? source_b + 1 : 255U} << 20) | (u64{dimension == 3 ? 6U : 4U} << 28) | (u64{mask} << 31) |
+                emit((bindless ? MaxwellOp::TexBindless : MaxwellOp::Tex) | predicate | ScratchA | (u64{bindless ? ScratchC : ScratchA} << 8) |
+                     (u64{bindless ? ScratchA : lod_register ? source_b + 1 : 255U} << 20) | (u64{dimension == 3 ? 6U : 4U} << 28) | (u64{mask} << 31) |
                      (bindless ? 0 : u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                      (u64{7} << 51) | (u64{lod} << (bindless ? 37 : 55)));
                 for (u32 component = 0; component < components; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             if (split) {
@@ -2910,18 +2903,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                for (u32 i = 0; i < coordinates; ++i) copy(250 + i, value(i));
-                u32 meta = 246, next = coordinates;
+                for (u32 i = 0; i < coordinates; ++i) copy(ScratchA + i, value(i));
+                u32 meta = ExtendedScratch6, next = coordinates;
                 if (has_lod) copy(meta++, value(next++));
                 if (offsets) copy(meta++, value(next++));
                 if (depth_compare) copy(meta++, value(next++));
-                emit(MaxwellOp::Tex | predicate | 250 | (u64{250} << 8) |
-                     (u64{meta == 246 ? 255U : 246U} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
+                emit(MaxwellOp::Tex | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{meta == ExtendedScratch6 ? 255U : ExtendedScratch6} << 20) | (u64{maxwell_type[dimension]} << 28) | (u64{mask} << 31) |
                      (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) | (u64{depth_compare} << 50) |
                      (u64{7} << 51) | (u64{offsets} << 54) | (u64{lod} << 55));
                 for (u32 component = 0; component < components; ++component)
                     copy(!split || component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             const u32 binding = insn.Bits(54, 5);
@@ -2931,17 +2924,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const auto copy = [&](u32 target, u32 source) {
                     emit(MaxwellOp::MovRegister | predicate | target | (u64{15} << 39) | (u64{source} << 20));
                 };
-                copy(250, source_a);
-                copy(251, source_b);
-                emit(MaxwellOp::MovCbufPt | 253 | (u64{15} << 39) |
+                copy(ScratchA, source_a);
+                copy(ScratchB, source_b);
+                emit(MaxwellOp::MovCbufPt | ScratchD | (u64{15} << 39) |
                      (u64{insn.Bits(40, 14)} << 20) | (u64{binding} << 34));
-                emit(MaxwellOp::TexBindless | predicate | 250 | (u64{250} << 8) |
-                     (u64{253} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
+                emit(MaxwellOp::TexBindless | predicate | ScratchA | (u64{ScratchA} << 8) |
+                     (u64{ScratchD} << 20) | (u64{2} << 28) | (u64{mask} << 31) |
                      (u64{lod} << 37) | (u64{7} << 51) | (u64{insn.Bits(90, 1)} << 49));
                 const u32 count = std::popcount(mask);
                 for (u32 component = 0; component < count; ++component)
                     copy(component < 2 ? static_cast<u32>(dest) + component : second_dest + component - 2,
-                         250 + component);
+                         ScratchA + component);
                 break;
             }
             result.required_texture_buffer = binding;
@@ -2959,18 +2952,18 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 output = insn.Bits(81, 3), condition = insn.Bits(87, 4);
             if (output < 7 && (insn.words[2] & ~0x000e0000U) == 0x0ff1e03f) {
                 const u32 temporary = 6 - output, mask = 1U << temporary;
-                emit(MaxwellOp::IAddRegisterPt | 250 | (u64{a} << 8) | (u64{b} << 20));
-                emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{temporary} << 3) | (u64{250} << 8) |
+                emit(MaxwellOp::IAddRegisterPt | ScratchA | (u64{a} << 8) | (u64{b} << 20));
+                emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{temporary} << 3) | (u64{ScratchA} << 8) |
                      (u64{b} << 20) | (u64{7} << 39) | (u64{1} << 49));
-                emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::MovRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{250} << 20) | (u64{15} << 39));
+                emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::MovRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{ScratchA} << 20) | (u64{15} << 39));
             } else if (a == 255 && condition < 7 &&
                        insn.words[2] == (0x087fe43fU | (condition << 23))) {
-                emit(MaxwellOp::ShrImmediatePt | 250 | (u64{239} << 8) | (u64{6 - condition} << 20));
-                emit(MaxwellOp::Lop32ImmediatePt | 250 | (u64{250} << 8) | (u64{1} << 20));
-                emit(MaxwellOp::IAddRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{b} << 8) | (u64{250} << 20));
+                emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{UniformPredicates} << 8) | (u64{6 - condition} << 20));
+                emit(MaxwellOp::Lop32ImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{1} << 20));
+                emit(MaxwellOp::IAddRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{b} << 8) | (u64{ScratchA} << 20));
             } else return fail(index, "native uniform carry mode");
             break;
         }
@@ -2980,12 +2973,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (insn.words[2] & ~0x000e0000U) != 0x0f80c03f)
                 return fail(index, "native uniform LUT predicate mode");
             const u32 temporary = 6 - output, mask = 1U << temporary;
-            emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{mask} << 20));
-            mov_imm(252, insn.words[1]);
-            emit(MaxwellOp::LopRegisterPt | 255 | (u64{source} << 8) | (u64{252} << 20) |
+            emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
+            mov_imm(ScratchC, insn.words[1]);
+            emit(MaxwellOp::LopRegisterPt | 255 | (u64{source} << 8) | (u64{ScratchC} << 20) |
                  (u64{3} << 44) | (u64{temporary} << 48));
-            emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{mask} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
             break;
         }
         case 0x896: { // UPRMT sign extension of the low half-word.
@@ -2993,27 +2986,27 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (dest >= 63 || source == ~0U || native_predicate != 7 ||
                 insn.words[1] != 0x9910 || insn.words[2] != 0x0800003f)
                 return fail(index, "native uniform permutation mode");
-            emit(MaxwellOp::ShlImmediate | predicate | 250 | (u64{source} << 8) |
+            emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{source} << 8) |
                  (u64{16} << 20));
-            emit(MaxwellOp::ShrImmediate | predicate | uniform_register(static_cast<u32>(dest)) | (u64{250} << 8) |
+            emit(MaxwellOp::ShrImmediate | predicate | uniform_register(static_cast<u32>(dest)) | (u64{ScratchA} << 8) |
                  (u64{16} << 20) | (u64{1} << 48));
             break;
         }
         case 0x816: { // Captured PRMT half-word concatenation
             if (insn.words[1] == 0x7054 && !(insn.words[2] & ~0xffU)) {
-                emit(MaxwellOp::Lop32Immediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{0xff} << 20));
-                emit(MaxwellOp::Lop32Immediate | predicate | 251 | (u64{insn.Bits(64, 8)} << 8) |
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{insn.Bits(64, 8)} << 8) |
                      (u64{0xff00ffff} << 20));
-                emit(MaxwellOp::ShlImmediate | predicate | 250 | (u64{250} << 8) | (u64{16} << 20));
-                emit(base(MaxwellOp::LopRegister) | (u64{251} << 8) | (u64{250} << 20) |
+                emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
+                emit(base(MaxwellOp::LopRegister) | (u64{ScratchB} << 8) | (u64{ScratchA} << 20) |
                      (u64{1} << 41) | (u64{7} << 48));
                 break;
             }
             if (insn.words[1] == 0x9910 && !(insn.words[2] & ~0xffU)) {
-                emit(MaxwellOp::ShlImmediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{16} << 20));
-                emit(base(MaxwellOp::ShrImmediate) | (u64{250} << 8) | (u64{16} << 20) | (u64{1} << 48));
+                emit(base(MaxwellOp::ShrImmediate) | (u64{ScratchA} << 8) | (u64{16} << 20) | (u64{1} << 48));
                 break;
             }
             if (insn.words[1] != 0x5410 && insn.words[1] != 0x5432 &&
@@ -3023,31 +3016,31 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 a = insn.Bits(24, 8), b = insn.Bits(64, 8);
                 for (u32 byte = 0; byte < 4; ++byte) {
                     const u32 selector = (insn.words[1] >> (byte * 4)) & 7;
-                    emit(MaxwellOp::ShrImmediate | predicate | 250 |
+                    emit(MaxwellOp::ShrImmediate | predicate | ScratchA |
                          (u64{selector < 4 ? a : b} << 8) | (u64{(selector & 3) * 8} << 20));
-                    emit(MaxwellOp::Lop32Immediate | predicate | 250 | (u64{250} << 8) | (u64{0xff} << 20));
+                    emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0xff} << 20));
                     if (byte == 0)
-                        emit(MaxwellOp::MovRegister | predicate | 251 | (u64{250} << 20) | (u64{15} << 39));
+                        emit(MaxwellOp::MovRegister | predicate | ScratchB | (u64{ScratchA} << 20) | (u64{15} << 39));
                     else
-                        emit(MaxwellOp::IScaddRegister | predicate | 251 | (u64{250} << 8) |
-                             (u64{251} << 20) | (u64{byte * 8} << 39));
+                        emit(MaxwellOp::IScaddRegister | predicate | ScratchB | (u64{ScratchA} << 8) |
+                             (u64{ScratchB} << 20) | (u64{byte * 8} << 39));
                 }
-                emit(base(MaxwellOp::MovRegister) | (u64{251} << 20) | (u64{15} << 39));
+                emit(base(MaxwellOp::MovRegister) | (u64{ScratchB} << 20) | (u64{15} << 39));
                 break;
             }
             if ((insn.words[1] != 0x5410 && insn.words[1] != 0x5432 && insn.words[1] != 0x7610 && insn.words[1] != 0x7632) ||
                 (insn.words[2] & ~0xffU)) return fail(index, "native permutation mode");
             const u32 a = insn.Bits(24, 8), b = insn.Bits(64, 8);
             if (insn.words[1] != 0x5432 && insn.words[1] != 0x7632) {
-                emit(MaxwellOp::Lop32Immediate | predicate | 250 | (u64{a} << 8) | (u64{0xffff} << 20));
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{a} << 8) | (u64{0xffff} << 20));
             } else {
-                emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{a} << 8) | (u64{16} << 20));
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{a} << 8) | (u64{16} << 20));
             }
             if (insn.words[1] == 0x7610 || insn.words[1] == 0x7632) {
-                emit(MaxwellOp::Lop32Immediate | predicate | 251 | (u64{b} << 8) | (u64{0xffff0000} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{251} << 20));
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{b} << 8) | (u64{0xffff0000} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{ScratchB} << 20));
             } else {
-                emit(base(MaxwellOp::IScaddRegister) | (u64{b} << 8) | (u64{250} << 20) | (u64{16} << 39));
+                emit(base(MaxwellOp::IScaddRegister) | (u64{b} << 8) | (u64{ScratchA} << 20) | (u64{16} << 39));
             }
             break;
         }
@@ -3104,7 +3097,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (dest >= 63 || insn.Bits(24, 8) != 63 ||
                 native_predicate != 7 || insn.words[1] != 1 || insn.words[2] != 0x08000000)
                 return fail(index, "native uniform predicate-to-register mode");
-            emit(MaxwellOp::ShrImmediatePt | uniform_register(static_cast<u32>(dest)) | (u64{239} << 8) | (u64{6} << 20));
+            emit(MaxwellOp::ShrImmediatePt | uniform_register(static_cast<u32>(dest)) | (u64{UniformPredicates} << 8) | (u64{6} << 20));
             emit(MaxwellOp::Lop32ImmediatePt | uniform_register(static_cast<u32>(dest)) | (uniform_register(static_cast<u32>(dest)) << 8) | (u64{1} << 20));
             break;
         }
@@ -3175,17 +3168,17 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 a = operand(0), b = operand(1);
             const bool propagate_nan = insn.Bits(81, 1);
             if (propagate_nan)
-                emit(MaxwellOp::FSetRegister | predicate | 253 | (u64{a} << 8) |
+                emit(MaxwellOp::FSetRegister | predicate | ScratchD | (u64{a} << 8) |
                      (u64{b} << 20) | (u64{7} << 39) | (u64{7} << 48));
             emit(base(MaxwellOp::FMnmxRegister) | (u64{a} << 8) | (u64{b} << 20) |
                  (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |
                  (u64{insn.Bits(80, 1)} << 44));
             if (propagate_nan) {
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{253} << 20) | (u64{7} << 48));
-                emit(MaxwellOp::Lop32Immediate | predicate | 253 | (u64{253} << 8) |
+                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchD} << 20) | (u64{7} << 48));
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchD | (u64{ScratchD} << 8) |
                      (u64{0xffffffffU} << 20) | (u64{2} << 53));
-                emit(MaxwellOp::Lop32Immediate | predicate | 253 | (u64{253} << 8) | (u64{0x7fffffffU} << 20));
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{253} << 20) |
+                emit(MaxwellOp::Lop32Immediate | predicate | ScratchD | (u64{ScratchD} << 8) | (u64{0x7fffffffU} << 20));
+                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchD} << 20) |
                      (u64{1} << 41) | (u64{7} << 48));
             }
             break;
@@ -3197,19 +3190,19 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(73, 1)) {
                 if (opcode != 0x308 || insn.Bits(60, 2) > 1)
                     return fail(index, "native half special-function source");
-                emit(MaxwellOp::F2FRegister | predicate | 250 | (u64{2} << 8) | (u64{1} << 10) |
+                emit(MaxwellOp::F2FRegister | predicate | ScratchA | (u64{2} << 8) | (u64{1} << 10) |
                      (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(60, 1)} << 41) |
                      (u64{insn.Bits(63, 1)} << 45) | (u64{insn.Bits(62, 1)} << 49));
                 // MUFU.SIN/COS take turns on SM70+; Eden's Maxwell MUFU expects radians.
                 if (operation == 0 || operation == 1)
-                    emit(MaxwellOp::FMul32Immediate | predicate | 250 | (u64{250} << 8) | (u64{0x40c90fdbU} << 20));
-                emit(MaxwellOp::Mufu | predicate | 250 | (u64{250} << 8) | (u64{operation} << 20));
-                emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) | (u64{250} << 20));
+                    emit(MaxwellOp::FMul32Immediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0x40c90fdbU} << 20));
+                emit(MaxwellOp::Mufu | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{operation} << 20));
+                emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) | (u64{ScratchA} << 20));
             } else {
                 u32 src = operand(1);
                 if (operation == 0 || operation == 1) {
-                    emit(MaxwellOp::FMul32Immediate | predicate | 250 | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
-                    src = 250;
+                    emit(MaxwellOp::FMul32Immediate | predicate | ScratchA | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
+                    src = ScratchA;
                 }
                 emit(base(MaxwellOp::Mufu) | (u64{src} << 8) | (u64{operation} << 20));
             }
@@ -3220,9 +3213,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (index_reg == ~0U || insn.words[1] != 255 ||
                 (insn.words[2] & ~0x40ffU) != 0x080e0000)
                 return fail(index, "native uniform indexed interpolation mode");
-            mov_imm(252, insn.Bits(64, 8) * 4);
-            emit(MaxwellOp::IAddRegister | predicate | 250 | (u64{index_reg} << 8) | (u64{252} << 20));
-            emit(base(MaxwellOp::Ipa) | (u64{250} << 8) | (u64{255} << 20) |
+            mov_imm(ScratchC, insn.Bits(64, 8) * 4);
+            emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{index_reg} << 8) | (u64{ScratchC} << 20));
+            emit(base(MaxwellOp::Ipa) | (u64{ScratchA} << 8) | (u64{255} << 20) |
                  (u64{insn.Bits(64, 8)} << 30) | (u64{1} << 38) | (u64{insn.Bits(78, 1)} << 55));
             break;
         }
@@ -3324,7 +3317,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                        temporary == (accumulate & 7) || temporary == insn.Bits(12, 3))
                     ++temporary;
                 const u32 mask = 1U << temporary;
-                emit(MaxwellOp::P2RImmediatePt | 253 | (u64{255} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
                 const auto isetp = [&](u32 op, u32 input, u32 operation) {
                     return MaxwellOp::ISetpRegister | predicate | 7 | (u64{temporary} << 3) | (u64{a} << 8) |
                            (u64{b} << 20) | (u64{input & 7} << 39) | (u64{input >> 3} << 42) |
@@ -3342,7 +3335,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 emit(MaxwellOp::PSetp | predicate | destination_b | (u64{destination} << 3) |
                      (u64{temporary} << 12) | (u64{7} << 29) | (u64{accumulate & 7} << 39) |
                      (u64{accumulate >> 3} << 42) | (u64{combine} << 45));
-                emit(MaxwellOp::R2PImmediatePt | (u64{253} << 8) | (u64{mask} << 20));
+                emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
                 break;
             }
             if (!floating && insn.Bits(72, 1)) {
@@ -3360,20 +3353,20 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                         emit(MaxwellOp::ISetRegister | predicate | target | (u64{lhs} << 8) |
                              (u64{rhs} << 20) | (u64{7} << 39) | (u64{operation} << 49));
                     };
-                    if ((low_comparison & 7) == 7) mov_imm(252, (low_comparison & 8) ? 0U : ~0U);
+                    if ((low_comparison & 7) == 7) mov_imm(ScratchC, (low_comparison & 8) ? 0U : ~0U);
                     else {
-                        emit(MaxwellOp::P2RImmediate | predicate | 252 | (u64{255} << 8) |
+                        emit(MaxwellOp::P2RImmediate | predicate | ScratchC | (u64{255} << 8) |
                              (u64{1} << (20 + (low_comparison & 7))));
-                        set_mask(252, (low_comparison & 8) ? 2U : 5U, 252, 255);
+                        set_mask(ScratchC, (low_comparison & 8) ? 2U : 5U, ScratchC, 255);
                     }
-                    set_mask(250, comparison == 1 || comparison == 3 ? 1U : 4U, a, b);
-                    set_mask(251, 2, a, b);
-                    emit(MaxwellOp::LopRegister | predicate | 251 | (u64{251} << 8) |
-                         (u64{252} << 20) | (u64{7} << 48));
-                    emit(MaxwellOp::LopRegister | predicate | 250 | (u64{250} << 8) |
-                         (u64{251} << 20) | (u64{1} << 41) | (u64{7} << 48));
+                    set_mask(ScratchA, comparison == 1 || comparison == 3 ? 1U : 4U, a, b);
+                    set_mask(ScratchB, 2, a, b);
+                    emit(MaxwellOp::LopRegister | predicate | ScratchB | (u64{ScratchB} << 8) |
+                         (u64{ScratchC} << 20) | (u64{7} << 48));
+                    emit(MaxwellOp::LopRegister | predicate | ScratchA | (u64{ScratchA} << 8) |
+                         (u64{ScratchB} << 20) | (u64{1} << 41) | (u64{7} << 48));
                     emit(MaxwellOp::ISetpRegister | predicate | 7 | (u64{insn.Bits(81, 3)} << 3) |
-                         (u64{250} << 8) | (u64{255} << 20) | (u64{7} << 39) | (u64{5} << 49));
+                         (u64{ScratchA} << 8) | (u64{255} << 20) | (u64{7} << 39) | (u64{5} << 49));
                     break;
                 }
                 if (comparison != 2 && comparison != 5)
@@ -3403,13 +3396,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 u32 b = opcode == 0xc12 ? uniform_register(insn.Bits(32, 8)) : insn.Bits(32, 8);
                 if (b == ~0U) return fail(index, "native uniform logic source");
                 if (opcode == 0x812) {
-                    mov_imm(251, insn.words[1]);
-                    b = 251;
+                    mov_imm(ScratchB, insn.words[1]);
+                    b = ScratchB;
                 }
                 if (opcode == 0xa12) {
                     if (!valid_cbuf() || insn.Bits(62, 2))
                         return fail(index, "native constant logic operand");
-                    b = materialize(2, 0, 251, false, false);
+                    b = materialize(2, 0, ScratchB, false, false);
                 }
                 // Bits 81-83 name the predicate that receives (result != 0); PT (7) discards it.
                 const u32 pred_target = insn.Bits(81, 3);
@@ -3424,13 +3417,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             u32 b = opcode == 0xc12 ? uniform_register(insn.Bits(32, 8)) : insn.Bits(32, 8);
             if (b == ~0U) return fail(index, "native uniform logic source");
             if (opcode == 0x812) {
-                mov_imm(251, insn.words[1]);
-                b = 251;
+                mov_imm(ScratchB, insn.words[1]);
+                b = ScratchB;
             }
             if (opcode == 0xa12) {
                 if (!valid_cbuf() || insn.Bits(62, 2))
                     return fail(index, "native constant logic operand");
-                b = materialize(2, 0, 251, false, false);
+                b = materialize(2, 0, ScratchB, false, false);
             }
             const u32 a = insn.Bits(24, 8), c = insn.Bits(64, 8);
             const auto logical = [&](u32 target, u32 lhs, u32 rhs, u32 operation, u32 pred_target = 7) {
@@ -3442,43 +3435,43 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (lut == 0x3c) {
                 logical(static_cast<u32>(dest), a, b, 2, pred_target);
             } else if (lut == 4) {
-                logical(250, b, a, 0);
+                logical(ScratchA, b, a, 0);
                 result.instructions.back() |= u64{1} << 40;
-                logical(static_cast<u32>(dest), 250, c, 0, pred_target);
+                logical(static_cast<u32>(dest), ScratchA, c, 0, pred_target);
                 result.instructions.back() |= u64{1} << 40;
             } else if (lut == 0x30 || lut == 0x0c) {
                 logical(static_cast<u32>(dest), lut == 0x0c ? b : a,
                         lut == 0x0c ? a : b, 0, pred_target);
                 result.instructions.back() |= u64{1} << 40;
             } else if (lut == 0xe2) {
-                logical(250, a, b, 0);
-                logical(252, c, b, 0);
+                logical(ScratchA, a, b, 0);
+                logical(ScratchC, c, b, 0);
                 result.instructions.back() |= u64{1} << 40;
-                logical(static_cast<u32>(dest), 250, 252, 1, pred_target);
+                logical(static_cast<u32>(dest), ScratchA, ScratchC, 1, pred_target);
             } else if (lut == 0x30) {
                 logical(static_cast<u32>(dest), a, b, 0, pred_target);
                 result.instructions.back() |= u64{1} << 40;
             } else if (lut == 0xf4) {
-                logical(250, b, c, 0);
+                logical(ScratchA, b, c, 0);
                 result.instructions.back() |= u64{1} << 40;
-                logical(static_cast<u32>(dest), a, 250, 1, pred_target);
+                logical(static_cast<u32>(dest), a, ScratchA, 1, pred_target);
             } else if (lut == 0x3c) {
                 logical(static_cast<u32>(dest), a, b, 2, pred_target);
             } else if (lut == 0x78) {
-                logical(250, b, c, 0);
-                logical(static_cast<u32>(dest), a, 250, 2, pred_target);
+                logical(ScratchA, b, c, 0);
+                logical(static_cast<u32>(dest), a, ScratchA, 2, pred_target);
             } else if (lut == 0xc8) {
-                logical(250, a, c, 1);
-                logical(static_cast<u32>(dest), 250, b, 0, pred_target);
+                logical(ScratchA, a, c, 1);
+                logical(static_cast<u32>(dest), ScratchA, b, 0, pred_target);
             } else if (lut == 0xfe) {
-                logical(250, a, b, 1);
-                logical(static_cast<u32>(dest), 250, c, 1, pred_target);
+                logical(ScratchA, a, b, 1);
+                logical(static_cast<u32>(dest), ScratchA, c, 1, pred_target);
             } else if (lut == 0xf8) {
-                logical(250, b, c, false);
-                logical(static_cast<u32>(dest), a, 250, 1, pred_target);
+                logical(ScratchA, b, c, false);
+                logical(static_cast<u32>(dest), a, ScratchA, 1, pred_target);
             } else if (lut == 0x48) {
-                logical(250, a, c, 2);
-                logical(static_cast<u32>(dest), 250, b, 0, pred_target);
+                logical(ScratchA, a, c, 2);
+                logical(static_cast<u32>(dest), ScratchA, b, 0, pred_target);
             } else {
                 logical(static_cast<u32>(dest), a, b, lut == 0xfc ? 1U : 0U, pred_target);
             }
@@ -3492,7 +3485,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native constant min/max operand");
             u32 source = opcode == 0xa17 ? operand(1, false) : opcode == 0xc17 ? uniform_register(insn.words[1]) : insn.words[1];
             const bool small_immediate = opcode == 0x817 && insn.words[1] <= 0x7ffffU;
-            if (opcode == 0x817 && !small_immediate) { mov_imm(251, insn.words[1]); source = 251; }
+            if (opcode == 0x817 && !small_immediate) { mov_imm(ScratchB, insn.words[1]); source = ScratchB; }
             if (source == ~0U) return fail(index, "native uniform min/max operand");
             emit(base(small_immediate ? MaxwellOp::IMnmxImmediate : MaxwellOp::IMnmxRegister) |
                  (u64{insn.Bits(24, 8)} << 8) | (u64{source} << 20) |
@@ -3561,24 +3554,24 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0xa11: { // LEA with constant base and carry predicate.
             if ((insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !insn.Bits(62, 2)) {
                 const u32 base_high = operand(1, false);
-                emit(MaxwellOp::ShfLeftImmediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::ShfLeftImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{insn.Bits(64, 8)} << 39) | (u64{insn.Bits(75, 5)} << 20));
-                mov_imm(252, 1);
-                emit(MaxwellOp::SelRegister | predicate | 252 | (u64{252} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchC, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 4)} << 39));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{base_high} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{252} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{base_high} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchC} << 20));
                 break;
             }
             if ((insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff && !insn.Bits(62, 2)) {
                 const u32 source = insn.Bits(24, 8), base_high = operand(1, false);
-                emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{source} << 8) |
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{source} << 8) |
                      (u64{32 - insn.Bits(75, 5)} << 20) | (u64{1} << 48));
-                mov_imm(252, 1);
-                emit(MaxwellOp::SelRegister | predicate | 252 | (u64{252} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchC, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{base_high} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{252} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{base_high} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchC} << 20));
                 break;
             }
             if (insn.Bits(80, 1)) {
@@ -3586,9 +3579,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     insn.Bits(64, 8) != 255 || insn.Bits(62, 2))
                     return fail(index, "native constant high effective address mode");
                 const u32 b = operand(1, false);
-                emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{32 - insn.Bits(75, 5)} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{b} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{b} << 20));
                 break;
             }
             if (insn.Bits(72, 1) || insn.Bits(74, 1) || insn.Bits(80, 1) ||
@@ -3606,25 +3599,25 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native uniform effective address mode");
             if (opcode == 0x211 && !(insn.words[1] & ~0xffU) && (insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !insn.Bits(62, 2)) {
                 const u32 base_high = insn.Bits(32, 8);
-                emit(MaxwellOp::ShfLeftImmediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::ShfLeftImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                      (u64{insn.Bits(64, 8)} << 39) | (u64{insn.Bits(75, 5)} << 20));
-                mov_imm(252, 1);
-                emit(MaxwellOp::SelRegister | predicate | 252 | (u64{252} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchC, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 4)} << 39));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{base_high} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{252} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{base_high} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchC} << 20));
                 break;
             }
             if (opcode == 0x211 && (insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff &&
                 !(insn.words[1] & ~0xffU)) {
                 const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8);
-                emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{a} << 8) |
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{a} << 8) |
                      (u64{32 - insn.Bits(75, 5)} << 20) | (u64{1} << 48));
-                mov_imm(252, 1);
-                emit(MaxwellOp::SelRegister | predicate | 252 | (u64{252} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchC, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{b} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{252} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{b} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchC} << 20));
                 break;
             }
             if (insn.Bits(80, 1)) {
@@ -3632,26 +3625,26 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     insn.Bits(64, 8) != 255 || (opcode != 0x811 && insn.Bits(62, 2)))
                     return fail(index, "native high effective address mode");
                 const u32 b = opcode == 0xc11 || opcode == 0x811 ? operand(1, false) : insn.Bits(32, 8);
-                emit(MaxwellOp::ShrImmediate | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                     (u64{32 - insn.Bits(75, 5)} << 20) | (u64{insn.Bits(73, 1)} << 48));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) |
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) |
                     (u64{b} << 20));
                 break;
             }
             if (opcode == 0x211 && (insn.words[2] & ~0x000ef800U) == 0x078000ffU &&
                 !(insn.words[1] & ~0xffU) && insn.Bits(81, 3) != 7) {
-                emit(MaxwellOp::MovRegister | predicate | 252 | (u64{insn.Bits(32, 8)} << 20) | (u64{15} << 39));
-                const u32 target = dest == 255 ? 250U : static_cast<u32>(dest);
+                emit(MaxwellOp::MovRegister | predicate | ScratchC | (u64{insn.Bits(32, 8)} << 20) | (u64{15} << 39));
+                const u32 target = dest == 255 ? ScratchA : static_cast<u32>(dest);
                 emit(MaxwellOp::IScaddRegister | predicate | target | (u64{insn.Bits(24, 8)} << 8) |
-                     (u64{252} << 20) | (u64{insn.Bits(75, 5)} << 39));
+                     (u64{ScratchC} << 20) | (u64{insn.Bits(75, 5)} << 39));
                 emit(MaxwellOp::ISetpRegister | predicate | 7 | (u64{insn.Bits(81, 3)} << 3) |
-                     (u64{target} << 8) | (u64{252} << 20) | (u64{7} << 39) | (u64{1} << 49));
+                     (u64{target} << 8) | (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{1} << 49));
                 break;
             }
             if (insn.Bits(72, 1) || insn.Bits(74, 1) || insn.Bits(80, 1) || insn.Bits(81, 3) != 7 ||
                 (opcode == 0x211 && insn.Bits(62, 2))) return fail(index, "native LEA carry/high mode");
             u32 b = opcode == 0xc11 ? operand(1, false) : insn.Bits(32, 8);
-            if (opcode == 0x811) { mov_imm(251, insn.words[1]); b = 251; }
+            if (opcode == 0x811) { mov_imm(ScratchB, insn.words[1]); b = ScratchB; }
             emit(base(MaxwellOp::IScaddRegister) | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{b} << 20) | (u64{insn.Bits(75, 5)} << 39));
             break;
@@ -3669,21 +3662,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 const u32 b = operand(1, false);
                 if (opcode == 0x210 && b >= 250 && b != 255)
                     return fail(index, "native add carry reserved register");
-                emit(MaxwellOp::MovRegister | predicate | 252 | (u64{15} << 39) | (u64{b} << 20));
-                const u32 target = dest == 255 ? 250U : static_cast<u32>(dest);
-                emit(MaxwellOp::IAddRegister | predicate | target | (u64{a} << 8) | (u64{252} << 20));
+                emit(MaxwellOp::MovRegister | predicate | ScratchC | (u64{15} << 39) | (u64{b} << 20));
+                const u32 target = dest == 255 ? ScratchA : static_cast<u32>(dest);
+                emit(MaxwellOp::IAddRegister | predicate | target | (u64{a} << 8) | (u64{ScratchC} << 20));
                 emit(MaxwellOp::ISetpRegister | predicate | 7 | (u64{insn.Bits(81, 3)} << 3) |
-                     (u64{target} << 8) | (u64{252} << 20) | (u64{7} << 39) | (u64{1} << 49));
+                     (u64{target} << 8) | (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{1} << 49));
                 break;
             }
             if (opcode == 0xa10 && insn.Bits(74, 1) && !insn.Bits(62, 2) &&
                 (insn.words[2] & ~0x07800000U) == 0x007fe4ffU) {
                 const u32 b = operand(1, false);
-                mov_imm(250, 1);
-                emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) | (u64{255} << 20) |
+                mov_imm(ScratchA, 1);
+                emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
                     (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
                 emit(base(MaxwellOp::IAddRegister) | (u64{insn.Bits(24, 8)} << 8) | (u64{b} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{250} << 20));
+                emit(base(MaxwellOp::IAddRegister) | (dest << 8) | (u64{ScratchA} << 20));
                 break;
             }
             const bool extended_add = insn.Bits(74, 1);
@@ -3710,54 +3703,54 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                          (u64{target} << 20) | (u64{1} << 40) | (u64{3} << 41) | (u64{7} << 48));
                 };
                 const auto accumulate = [&](u32 source) {
-                    emit(MaxwellOp::IAddRegister | predicate | 253 | (u64{253} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchD | (u64{ScratchD} << 8) |
                          (u64{source} << 20) | (u64{1} << 47));
-                    emit(MaxwellOp::IAddRegister | predicate | 254 | (u64{254} << 8) |
+                    emit(MaxwellOp::IAddRegister | predicate | ScratchE | (u64{ScratchE} << 8) |
                          (u64{255} << 20) | (u64{1} << 43));
                 };
-                move(250, a);
+                move(ScratchA, a);
                 const u32 b = operand(1, false);
-                move(251, b);
-                move(252, c);
-                if (negate_a) invert(250);
-                if (negate_b) invert(251);
-                if (negate_c) invert(252);
-                emit(MaxwellOp::IAddRegister | predicate | 253 | (u64{250} << 8) |
-                     (u64{251} << 20) | (u64{1} << 47));
-                emit(MaxwellOp::IAddRegister | predicate | 254 | (u64{255} << 8) |
+                move(ScratchB, b);
+                move(ScratchC, c);
+                if (negate_a) invert(ScratchA);
+                if (negate_b) invert(ScratchB);
+                if (negate_c) invert(ScratchC);
+                emit(MaxwellOp::IAddRegister | predicate | ScratchD | (u64{ScratchA} << 8) |
+                     (u64{ScratchB} << 20) | (u64{1} << 47));
+                emit(MaxwellOp::IAddRegister | predicate | ScratchE | (u64{255} << 8) |
                      (u64{255} << 20) | (u64{1} << 43));
-                accumulate(252);
+                accumulate(ScratchC);
                 if (extended_add) {
                     for (u32 carry : {insn.Bits(87, 4), insn.Bits(77, 4)}) {
                         if (carry == 15) continue;
-                        mov_imm(250, 1);
+                        mov_imm(ScratchA, 1);
                         if (carry != 7)
-                            emit(MaxwellOp::SelRegister | predicate | 250 | (u64{250} << 8) |
+                            emit(MaxwellOp::SelRegister | predicate | ScratchA | (u64{ScratchA} << 8) |
                                  (u64{255} << 20) | (u64{carry & 7} << 39) | (u64{carry >> 3} << 42));
-                        accumulate(250);
+                        accumulate(ScratchA);
                     }
                 } else {
                     const u32 additions = static_cast<u32>(negate_a) + static_cast<u32>(negate_b) + static_cast<u32>(negate_c);
-                    if (additions) { mov_imm(250, additions); accumulate(250); }
+                    if (additions) { mov_imm(ScratchA, additions); accumulate(ScratchA); }
                 }
-                if (dest != 255) move(static_cast<u32>(dest), 253);
+                if (dest != 255) move(static_cast<u32>(dest), ScratchD);
                 std::array<u32, 2> outputs{0, 1};
                 if ((native_predicate & 7) != 7 && first_output == (native_predicate & 7))
                     std::swap(outputs[0], outputs[1]);
                 for (u32 output : outputs) {
                     const u32 target = insn.Bits(81 + output * 3, 3);
                     if (target == 7) continue;
-                    mov_imm(250, output + 1);
+                    mov_imm(ScratchA, output + 1);
                     emit(MaxwellOp::ISetpRegister | predicate | 7 | (u64{target} << 3) |
-                         (u64{254} << 8) | (u64{250} << 20) | (u64{7} << 39) | (u64{6} << 49));
+                         (u64{ScratchE} << 8) | (u64{ScratchA} << 20) | (u64{7} << 39) | (u64{6} << 49));
                 }
                 break;
             }
             if (insn.Bits(64, 8) != 255 && !(insn.Bits(73, 4) & ~4U) && insn.Bits(77, 7) == 0x7f && insn.Bits(84, 7) == 0x7f) {
                 const u32 b = operand(1, false);
-                emit(MaxwellOp::IAddRegister | predicate | 250 | (u64{insn.Bits(24, 8)} << 8) |
+                emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
                     (u64{b} << 20) | (u64{negate_b} << 48) | (u64{insn.Bits(72, 1)} << 49));
-                emit(base(MaxwellOp::IAddRegister) | (u64{250} << 8) | (u64{insn.Bits(64, 8)} << 20) |
+                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{insn.Bits(64, 8)} << 20) |
                      (u64{insn.Bits(75, 1)} << 48));
                 break;
             }
@@ -4418,8 +4411,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         if (uniform_outside_reserve) return fail(index, "native uniform bank register");
         if (guarded_uniform) restore_predicate();
         if (uniform_predicate_bank) {
-            emit(MaxwellOp::P2RImmediatePt | 239 | (u64{239} << 8) | (u64{0x7f} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{238} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
+            emit(MaxwellOp::R2PImmediatePt | (u64{SavedVectorPredicates} << 8) | (u64{0x7f} << 20));
         }
     }
     return fail(static_cast<u32>(code.size()), main_exited ? "native program lacks captured library return" : "native program has no unconditional EXIT");
@@ -4434,7 +4427,7 @@ inline LoweredProgram LowerToMaxwell(std::span<const Instruction> code,
                                      bool barrier_noop_fallback = false) {
     const auto lower = [&](BarrierMode mode) {
         // Each retry lowers the floor strictly (it stays above R168), so this ends after at most 48 passes.
-        u32 floor = 216;
+        u32 floor = UniformBankBase;
         for (;;) {
             LoweredProgram result = LowerToMaxwellPass(code, verified_traps, allow_register_spills, geometry,
                                                        native_code_address, floor, mode);
