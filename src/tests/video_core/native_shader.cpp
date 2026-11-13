@@ -3168,7 +3168,7 @@ TEST_CASE("Native extended equality comparisons retain the low-word predicate", 
     const bool equal = GENERATE(false, true);
     const u32 comparison = equal ? 2U : 5U;
     const std::array<Native, 3> input{{
-        {{0x0000720c, 2, 0x03f00000U | (comparison << 12), 0}},
+        {{0x0000720c, 2, 0x03f00070U | (comparison << 12), 0}},
         {{0x0100720c, 3, 0x03f00100U | (comparison << 12), 0}},
         VertexTransform.back(),
     }};
