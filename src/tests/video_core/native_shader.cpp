@@ -455,6 +455,9 @@ u16 EncodeTestHalf(double value) {
     return sign | static_cast<u16>(((exponent + 15) << 10) | (mantissa - 1024));
 }
 struct ScalarNativeMachine {
+    /// S15.68: a 32-bit shift by 32 or more is undefined in SPIR-V and the NVIDIA hardware takes the amount & 31; with
+    /// this set the machine does the same, so a translation that relies on such a shift shows what the GPU gives.
+    bool gpu_shift_mask{};
     std::array<u32, IR::NUM_REGS> regs{};
     std::array<bool, 7> predicates{};
     std::unordered_map<u64, u32> constants, global, shared, local;
@@ -580,9 +583,17 @@ struct ScalarNativeMachine {
             case IR::Opcode::ShiftLeftLogical64: result = arg(1) < 64 ? arg(0) << arg(1) : 0; break;
             case IR::Opcode::ShiftRightLogical64: result = arg(1) < 64 ? arg(0) >> arg(1) : 0; break;
             case IR::Opcode::INeg32: result = 0U - static_cast<u32>(arg(0)); break;
-            case IR::Opcode::ShiftLeftLogical32: result = arg(1) < 32 ? static_cast<u32>(arg(0) << arg(1)) : 0; break;
-            case IR::Opcode::ShiftRightArithmetic32: result = static_cast<u32>(static_cast<s32>(arg(0)) >> std::min<u64>(arg(1), 31)); break;
-            case IR::Opcode::ShiftRightLogical32: result = arg(1) < 32 ? static_cast<u32>(arg(0)) >> arg(1) : 0; break;
+            case IR::Opcode::ShiftLeftLogical32:
+                result = gpu_shift_mask ? static_cast<u32>(arg(0) << (arg(1) & 31))
+                                        : arg(1) < 32 ? static_cast<u32>(arg(0) << arg(1)) : 0;
+                break;
+            case IR::Opcode::ShiftRightArithmetic32:
+                result = static_cast<u32>(static_cast<s32>(arg(0)) >> (gpu_shift_mask ? arg(1) & 31 : std::min<u64>(arg(1), 31)));
+                break;
+            case IR::Opcode::ShiftRightLogical32:
+                result = gpu_shift_mask ? static_cast<u32>(arg(0)) >> (arg(1) & 31)
+                                        : arg(1) < 32 ? static_cast<u32>(arg(0)) >> arg(1) : 0;
+                break;
             case IR::Opcode::BitwiseAnd32: result = arg(0) & arg(1); break;
             case IR::Opcode::BitwiseOr32: result = arg(0) | arg(1); break;
             case IR::Opcode::BitwiseXor32: result = arg(0) ^ arg(1); break;
@@ -16138,15 +16149,18 @@ TEST_CASE("Native 64-bit funnel right shift by a register keeps the low word", "
         TranslateScalarNative(input, block);
         for (u32 shift = 0; shift < 64; ++shift) {
             for (const auto [low, high] : FunnelValues) {
+                for (const bool gpu : {false, true}) {
                 ScalarNativeMachine machine;
+                machine.gpu_shift_mask = gpu;
                 machine.regs[form.low] = low;
                 machine.regs[form.high] = high;
                 machine.regs[form.shift] = shift;
                 machine.Execute(block);
                 const u32 expected_low = form.low == form.shift ? shift : low;
                 const u32 expected_high = form.high == form.shift ? shift : high;
-                INFO("shift=" << shift << " low=" << low << " high=" << high);
+                INFO("shift=" << shift << " low=" << low << " high=" << high << " gpu shift masking=" << gpu);
                 REQUIRE(machine.regs[form.dest] == FunnelLow(expected_low, expected_high, shift));
+                }
             }
         }
     }
@@ -16185,12 +16199,15 @@ TEST_CASE("Native uniform 64-bit funnel right shift by an immediate keeps the lo
             IR::Block block{pool};
             TranslateScalarNative(input, block);
             for (const auto [low, high] : FunnelValues) {
-                ScalarNativeMachine machine;
-                machine.regs[form.low] = low;
-                machine.regs[form.high] = high;
-                machine.Execute(block);
-                INFO("low=" << low << " high=" << high);
-                REQUIRE(machine.regs[form.dest] == FunnelLow(low, high, shift));
+                for (const bool gpu : {false, true}) {
+                    ScalarNativeMachine machine;
+                    machine.gpu_shift_mask = gpu;
+                    machine.regs[form.low] = low;
+                    machine.regs[form.high] = high;
+                    machine.Execute(block);
+                    INFO("low=" << low << " high=" << high << " gpu shift masking=" << gpu);
+                    REQUIRE(machine.regs[form.dest] == FunnelLow(low, high, shift));
+                }
             }
         }
     }

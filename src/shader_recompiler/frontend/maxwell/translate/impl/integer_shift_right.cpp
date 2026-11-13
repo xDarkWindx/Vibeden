@@ -39,12 +39,18 @@ void SHR(TranslatorVisitor& v, u64 insn, const IR::U32& shift) {
     }
 
     if (shr.is_wrapped == 0) {
+        // A shift of 32 or more gives 0, or the sign for SHR.S32. The value must not come from `result`: a SPIR-V
+        // shift by the bit width or more is undefined (NVIDIA uses the amount & 31), so a logical shift by 32 kept the
+        // operand and its sign gave -1. The 64-bit funnel lowering (right_shift_u64_low) relies on the 0 (S15.68: the
+        // mesh index bytes of the Ocarina came out as 0xff at word boundaries). As Frizti/Fritchii fritchii-v5.8.4
+        // (4f5c531) integer_shift_right.cpp.
         const IR::U32 zero{v.ir.Imm32(0)};
         const IR::U32 safe_bits{v.ir.Imm32(32)};
 
-        const IR::U1 is_negative{v.ir.ILessThan(result, zero, true)};
         const IR::U1 is_safe{v.ir.ILessThan(shift, safe_bits, false)};
-        const IR::U32 clamped_value{v.ir.Select(is_negative, v.ir.Imm32(-1), zero)};
+        const IR::U32 clamped_value{shr.is_signed != 0
+                                        ? IR::U32{v.ir.ShiftRightArithmetic(base, v.ir.Imm32(31))}
+                                        : zero};
         result = IR::U32{v.ir.Select(is_safe, result, clamped_value)};
     }
     v.X(shr.dest_reg, result);
