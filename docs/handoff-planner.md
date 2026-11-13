@@ -29,6 +29,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Porta da cabana (usuário, 2026-11-13): "brilhante parecendo lava"; é defeito do desenho da porta, não só de
+  exposição.** Ela é objeto de mesh e só passou a ser desenhada depois de `3782668` (`native-shader-gaps.md` S15.73 e
+  S15.74): a silhueta sai certa, a cor sai estourada. Onde procurar, na nuvem: os programas de fragmento que sombreiam os
+  draws de mesh e a interface mesh → fragmento (atributos por vértice e por primitiva), contra o tradutor da referência
+  compilado na nuvem (S15.71, teste 2: o IR dos 13 programas de task e mesh bateu; o lado do fragmento nunca foi
+  comparado). Depende da cobertura de fragmento do caso oculto (S16.19, em curso).
 - **Fritchii fora do ar desde 2026-11-13** (o `Frizti/Lichii` também): a referência é lida de
   `docs/reference/fritchii-v5.8.4-4f5c531/` e das cópias do usuário, `xDarkWindx/xFritchx` e `xDarkWindx/xLichx`
   (`docs/reference/README.md`). Pista a ler, não portada: a query de samples que carrega a contagem em vez de zerar
