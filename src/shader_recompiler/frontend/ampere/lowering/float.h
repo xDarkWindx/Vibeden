@@ -103,7 +103,7 @@ inline Outcome LowerMultiFunction(Context& ctx) {
         if (ctx.opcode != 0x308 || ctx.insn.Bits(60, 2) > 1)
             return ctx.Fail("native half special-function source");
         ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ScratchA | (u64{2} << 8) | (u64{1} << 10) |
-             (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(60, 1)} << 41) |
+             (u64{ctx.Reg(32)} << 20) | (u64{ctx.insn.Bits(60, 1)} << 41) |
              (u64{ctx.insn.Bits(63, 1)} << 45) | (u64{ctx.insn.Bits(62, 1)} << 49));
         // MUFU.SIN/COS take turns on SM70+; Eden's Maxwell MUFU expects radians.
         if (operation == 0 || operation == 1)
@@ -127,7 +127,7 @@ inline Outcome LowerFloatRound(Context& ctx) {
         ctx.insn.Bits(86, 6)) return ctx.Fail("native floating round format");
     if (ctx.opcode == 0xb07 && !ctx.ValidCbuf()) return ctx.Fail("native constant buffer address");
     ctx.Emit(ctx.Base(ctx.opcode == 0xb07 ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
-         (ctx.opcode == 0xb07 ? ctx.Cbuf() : u64{ctx.insn.Bits(32, 8)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
+         (ctx.opcode == 0xb07 ? ctx.Cbuf() : u64{ctx.Reg(32)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
          (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(63, 1)} << 45) |
          (u64{ctx.insn.Bits(62, 1)} << 49));
     return Outcome::Lowered;
@@ -144,8 +144,8 @@ inline Outcome LowerSwizzledAdd(Context& ctx) {
         return ctx.Fail("native swizzled add mode");
     // Maxwell encodes operand signs rather than the native operation enum.
     const u32 maxwell = swizzle == 0x66 ? 0x99U : swizzle == 0x5a ? 0xa5U : 0xd7U;
-    ctx.Emit(ctx.Base(MaxwellOp::FSwzAdd) | (u64{ctx.insn.Bits(24, 8)} << 8) |
-         (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
+    ctx.Emit(ctx.Base(MaxwellOp::FSwzAdd) | (u64{ctx.Reg(24)} << 8) |
+         (u64{ctx.Reg(64)} << 20) | (u64{maxwell} << 28));
     if (swizzle == 0xeb) {
         // The destination's sign flipped in place (LOP32I.XOR 0x80000000), the negation this file already uses.
         ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ctx.dest | (u64{ctx.dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));
@@ -160,7 +160,7 @@ inline Outcome LowerFloatToHalf(Context& ctx) {
         (ctx.insn.words[1] & ~0xc00000ffU))
         return ctx.Fail("native scalar float conversion mode");
     ctx.Emit(ctx.Base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) |
-         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(62, 1)} << 49) |
+         (u64{ctx.Reg(32)} << 20) | (u64{ctx.insn.Bits(62, 1)} << 49) |
          (u64{ctx.insn.Bits(63, 1)} << 45));
     return Outcome::Lowered;
 }
@@ -190,7 +190,7 @@ inline Outcome LowerFloatToInteger(Context& ctx) {
     }
     const bool is_signed = ctx.insn.Bits(72, 1);
     u32 source = ctx.opcode == 0xb05 ? ctx.Materialize(2, 0, ScratchC, ctx.insn.Bits(62, 1) != 0, ctx.insn.Bits(63, 1) != 0) // [merge-audit-f2i]
-               : ctx.opcode == 0xd05 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.insn.Bits(32, 8);
+               : ctx.opcode == 0xd05 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.Reg(32);
     if (half) {
         ctx.ExtractHalf({source, ctx.insn.Bits(60, 1) ? 3U : 2U, false, false}, 0, ScratchC);
         source = ScratchC;
@@ -237,7 +237,7 @@ inline Outcome LowerFloatToInteger64(Context& ctx) {
         ctx.insn.Bits(24, 8) || (ctx.dest & 1) || ctx.dest >= 254)
         return ctx.Fail("native unsigned 64-bit float conversion mode");
     ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{3} << 8) | (u64{2} << 10) |
-         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{3} << 39) | (u64{1} << 44));
+         (u64{ctx.Reg(32)} << 20) | (u64{3} << 39) | (u64{1} << 44));
     return Outcome::Lowered;
 }
 
@@ -254,13 +254,13 @@ inline Outcome LowerIntegerToFloat(Context& ctx) {
         return ctx.Fail("native byte-to-float conversion mode");
     ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
          (u64{ctx.insn.Bits(74, 1)} << 13) | (u64{ctx.insn.Bits(78, 2)} << 39) |
-         (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{ctx.insn.Bits(32, 8)} << 20));
+         (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{ctx.Reg(32)} << 20));
     return Outcome::Lowered;
 }
 
 /// 0x312: I2F.F32.U64, paired register input, RN or RP.
 inline Outcome LowerInteger64ToFloat(Context& ctx) {
-    const u32 source = ctx.insn.Bits(32, 8);
+    const u32 source = ctx.Reg(32);
     if ((ctx.insn.words[2] != 0x00301000 && ctx.insn.words[2] != 0x00309000) ||
         (ctx.insn.words[1] & ~0xffU) || ctx.insn.Bits(24, 8) || source >= 254 || (source & 1))
         return ctx.Fail("native unsigned 64-bit integer-to-float mode");
@@ -344,50 +344,62 @@ inline constexpr RegisterOperand FloatImmediateRegisters[]{Dst(16), Src(24)};
 inline constexpr RegisterOperand FloatFusedRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
 inline constexpr RegisterOperand FloatFusedImmediateRegisters[]{Dst(16), Src(24), Src(64)};
 
+// FMNMX and FSET: Rd, Ra at 24 and Rb at 32 in the register form; FRND, F2F, F2I and I2F: Rd and the source at 32 (F2F
+// and the 64-bit conversions require 24-31 to be 0, a form check); the immediate, constant and uniform forms read Ra
+// and, for FFMA, Rc at 64. F2I.U64 writes a pair, I2F.U64 reads one. FSWZADD reads Ra and Rb at 64; the
+// immediate-to-float forms write Rd only.
+inline constexpr RegisterOperand FloatTwoRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand FloatConvertRegisters[]{Dst(16), Src(32)};
+inline constexpr RegisterOperand FloatOneRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand FloatFusedOtherRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand FloatDestinationOnlyRegisters[]{Dst(16)};
+inline constexpr RegisterOperand FloatToInteger64Registers[]{Dst(16, 2), Src(32)};
+inline constexpr RegisterOperand Integer64ToFloatRegisters[]{Dst(16), Src(32, 2)};
+
 inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0x221, .handler = &LowerFloatAdd, .forms = FloatAddRegisterForms, .registers = Declare(FloatRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x421, .handler = &LowerFloatAdd, .forms = FloatAddImmediateCForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x621, .handler = &LowerFloatAdd, .forms = FloatAddConstantCForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x821, .handler = &LowerFloatAdd, .forms = FloatAddImmediateForms},
-    HandlerEntry{.opcode = 0xa21, .handler = &LowerFloatAdd, .forms = FloatAddConstantForms},
-    HandlerEntry{.opcode = 0xe21, .handler = &LowerFloatAdd, .forms = FloatAddUniformForms},
+    HandlerEntry{.opcode = 0x821, .handler = &LowerFloatAdd, .forms = FloatAddImmediateForms, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xa21, .handler = &LowerFloatAdd, .forms = FloatAddConstantForms, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xe21, .handler = &LowerFloatAdd, .forms = FloatAddUniformForms, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0x220, .handler = &LowerFloatMultiply, .forms = FloatMultiplyRegisterForms, .registers = Declare(FloatRegisterRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x820, .handler = &LowerFloatMultiply, .forms = FloatMultiplyImmediateForms},
+    HandlerEntry{.opcode = 0x820, .handler = &LowerFloatMultiply, .forms = FloatMultiplyImmediateForms, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0xa20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyConstantForms, .registers = Declare(FloatImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms},
+    HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0x223, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedRegisters, Shadow::Borrow)},
-    HandlerEntry{0x423, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms},
-    HandlerEntry{0x823, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{.opcode = 0x423, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0x823, .handler = &LowerFloatFusedMultiplyAdd, .registers = Declare(FloatFusedOtherRegisters)},
     HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms, .registers = Declare(FloatFusedImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms},
-    HandlerEntry{.opcode = 0xe23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformCForms},
-    HandlerEntry{0x209, &LowerFloatMinMax},
-    HandlerEntry{0x809, &LowerFloatMinMax},
-    HandlerEntry{0xa09, &LowerFloatMinMax},
-    HandlerEntry{0xc09, &LowerFloatMinMax},
-    HandlerEntry{0x20a, &LowerFloatSet},
-    HandlerEntry{0x80a, &LowerFloatSet},
-    HandlerEntry{0xa0a, &LowerFloatSet},
-    HandlerEntry{0xc0a, &LowerFloatSet},
+    HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0xe23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformCForms, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0x209, .handler = &LowerFloatMinMax, .registers = Declare(FloatTwoRegisters)},
+    HandlerEntry{.opcode = 0x809, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xa09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xc09, .handler = &LowerFloatMinMax, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0x20a, .handler = &LowerFloatSet, .registers = Declare(FloatTwoRegisters)},
+    HandlerEntry{.opcode = 0x80a, .handler = &LowerFloatSet, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xa0a, .handler = &LowerFloatSet, .registers = Declare(FloatOneRegisters)},
+    HandlerEntry{.opcode = 0xc0a, .handler = &LowerFloatSet, .registers = Declare(FloatOneRegisters)},
     HandlerEntry{.opcode = 0x308, .handler = &LowerMultiFunction, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xb08, .handler = &LowerMultiFunction, .registers = Declare(FloatDestinationRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0xd08, .handler = &LowerMultiFunction, .registers = Declare(FloatDestinationRegisters, Shadow::Borrow)},
-    HandlerEntry{0x307, &LowerFloatRound},
-    HandlerEntry{0xb07, &LowerFloatRound},
-    HandlerEntry{0x822, &LowerSwizzledAdd},
-    HandlerEntry{0x304, &LowerFloatToHalf},
-    HandlerEntry{0x305, &LowerFloatToInteger},
-    HandlerEntry{0xb05, &LowerFloatToInteger},
-    HandlerEntry{0xd05, &LowerFloatToInteger},
-    HandlerEntry{0x311, &LowerFloatToInteger64},
-    HandlerEntry{0x306, &LowerIntegerToFloat},
-    HandlerEntry{0x312, &LowerInteger64ToFloat},
+    HandlerEntry{.opcode = 0x307, .handler = &LowerFloatRound, .registers = Declare(FloatConvertRegisters)},
+    HandlerEntry{.opcode = 0xb07, .handler = &LowerFloatRound, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0x822, .handler = &LowerSwizzledAdd, .registers = Declare(FloatFusedOtherRegisters)},
+    HandlerEntry{.opcode = 0x304, .handler = &LowerFloatToHalf, .registers = Declare(FloatConvertRegisters)},
+    HandlerEntry{.opcode = 0x305, .handler = &LowerFloatToInteger, .registers = Declare(FloatConvertRegisters)},
+    HandlerEntry{.opcode = 0xb05, .handler = &LowerFloatToInteger, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0xd05, .handler = &LowerFloatToInteger, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0x311, .handler = &LowerFloatToInteger64, .registers = Declare(FloatToInteger64Registers)},
+    HandlerEntry{.opcode = 0x306, .handler = &LowerIntegerToFloat, .registers = Declare(FloatConvertRegisters)},
+    HandlerEntry{.opcode = 0x312, .handler = &LowerInteger64ToFloat, .registers = Declare(Integer64ToFloatRegisters)},
     HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms, .registers = Declare(FloatSourceBRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms},
-    HandlerEntry{.opcode = 0xc45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatUniformForms},
-    HandlerEntry{0x845, &LowerImmediateToFloat},
-    HandlerEntry{0x906, &LowerImmediateToFloat},
+    HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0xc45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatUniformForms, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0x845, .handler = &LowerImmediateToFloat, .registers = Declare(FloatDestinationOnlyRegisters)},
+    HandlerEntry{.opcode = 0x906, .handler = &LowerImmediateToFloat, .registers = Declare(FloatDestinationOnlyRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
