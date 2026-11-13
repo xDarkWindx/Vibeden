@@ -383,6 +383,9 @@ struct Info {
     /// Global accesses no storage buffer was tracked for: they keep the global memory fallbacks. The pipeline caches
     /// say it with the program's hash (S15-D40).
     u32 untracked_global_accesses{};
+    /// Global accesses whose low address word could not be found, so no storage buffer was looked for: they keep the
+    /// global memory fallbacks too. Said in the same S15-D40 line, apart (docs/native-shader-gaps.md S16.16, H2a).
+    u32 untracked_global_no_low_address{};
     /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
     /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};

@@ -34,7 +34,8 @@
 namespace VideoCommon {
 
 void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
-    if (info.untracked_global_accesses == 0) {
+    // H2a (docs/native-shader-gaps.md S16.16): the accesses with no low address are counted too, and said apart.
+    if (info.untracked_global_accesses == 0 && info.untracked_global_no_low_address == 0) {
         return;
     }
     static Common::LogBudget budget;
@@ -42,9 +43,11 @@ void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
     const u64 programs_so_far{++programs};
     if (const auto note = budget.Next(); note.log) {
         LOG_WARNING(Shader,
-                    "Storage buffer failed to track for {} global accesses of program {:016x}, using global memory "
-                    "fallbacks (programs in this game: {}; in the process: {})",
-                    info.untracked_global_accesses, unique_hash, note.total, programs_so_far);
+                    "Storage buffer failed to track for {} global accesses of program {:016x}, and {} more had no "
+                    "low address to track, using global memory fallbacks (programs in this game: {}; in the "
+                    "process: {})",
+                    info.untracked_global_accesses, unique_hash, info.untracked_global_no_low_address, note.total,
+                    programs_so_far);
     }
 }
 

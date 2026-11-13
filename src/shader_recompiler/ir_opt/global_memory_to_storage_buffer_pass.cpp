@@ -72,6 +72,10 @@ struct StorageInfo {
     bool global_write_left{};
     /// Global accesses no storage buffer was tracked for (they keep the global memory fallbacks); said once per program.
     u32 untracked_accesses{};
+    /// Global accesses whose low address word could not be found (TrackLowAddress failed: an immediate address, or an
+    /// IAdd64 with an offset that is not immediate). They keep the global memory fallbacks too; counted apart from
+    /// untracked_accesses because the reason differs (docs/native-shader-gaps.md S16.16, H2a).
+    u32 no_low_address_accesses{};
     /// Track results by the instruction the search starts from, for the first attempt and the
     /// unbiased fallback: accesses through the same address share them, and a search can walk
     /// thousands of instructions (the IR does not change while storage buffers are collected).
@@ -480,7 +484,8 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     // Track the low address of the instruction
     const std::optional<LowAddrInfo> low_addr_info{TrackLowAddress(&inst)};
     if (!low_addr_info) {
-        // Failed to track the low address, use NVN fallbacks
+        // Failed to track the low address, use NVN fallbacks (counted for the program, S15-D40 and S16.16 H2a)
+        ++info.no_low_address_accesses;
         info.global_write_left |= IsGlobalMemoryWrite(inst); // no low address
         return;
     }
@@ -1051,6 +1056,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
     }
     // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).
     program.info.untracked_global_accesses = info.untracked_accesses;
+    program.info.untracked_global_no_low_address = info.no_low_address_accesses;
     program.info.native_global_bounds |= info.native_runtime_bounds;
     const auto write_proofs{ProveWriteExtents(info, env, program)};
     size_t proof_index{};

@@ -14207,14 +14207,29 @@ TEST_CASE("Global accesses with no tracked storage buffer are counted for the pr
             const auto untracked = ir.PackUint2x32(ir.CompositeConstruct(ir.GetReg(IR::Reg::R1), ir.GetReg(IR::Reg::R2)));
             (void)ir.LoadGlobal32(untracked);
         }
+        // S16.16 H2a: an access whose low address cannot be found (an IAdd64 with an offset that is not immediate, as
+        // base + index * stride) is counted too, apart from the others; the second one a write.
+        const u32 no_low_address{accesses == 3 ? 2U : accesses};
+        for (u32 access = 0; access < no_low_address; ++access) {
+            const auto base = ir.PackUint2x32(ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x170U)),
+                                                                    ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x174U))));
+            const auto offset = ir.PackUint2x32(ir.CompositeConstruct(ir.GetReg(IR::Reg::R3), ir.Imm32(0U)));
+            const IR::U64 address{ir.IAdd(IR::U64{base}, IR::U64{offset})};
+            if (access == 1) {
+                ir.WriteGlobal32(address, ir.Imm32(1U));
+            } else {
+                (void)ir.LoadGlobal32(address);
+            }
+        }
         IR::Program program;
         program.blocks = {&block};
         program.post_order_blocks = {&block};
         EmptyEnvironment env;
         Shader::HostTranslateInfo host;
         Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
-        INFO("accesses=" << accesses);
+        INFO("accesses=" << accesses << " no_low_address=" << no_low_address);
         REQUIRE(program.info.untracked_global_accesses == accesses);
+        REQUIRE(program.info.untracked_global_no_low_address == no_low_address);
     }
 }
 

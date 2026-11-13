@@ -39,7 +39,8 @@ struct ChannelState;
 namespace VideoCommon {
 
 /// S15-D40: a program with global accesses no storage buffer was tracked for (Shader::Info::untracked_global_accesses)
-/// is said with its hash, under a log budget that starts again with each game.
+/// is said with its hash, under a log budget that starts again with each game. The accesses with no low address to
+/// track (untracked_global_no_low_address, S16.16 H2a) are said in the same line, apart.
 void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash);
 
 class GenericEnvironment;
