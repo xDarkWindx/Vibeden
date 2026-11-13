@@ -58,11 +58,12 @@ constexpr Pattern MakePattern(const char* encode, MaxwellOpcode opcode, std::str
     }
     return {mask, value, opcode, name};
 }
-inline constexpr std::array Patterns{
+// The size is spelled out: deducing it from 281 initializers exceeds the compilers' fold expression limits.
+inline constexpr std::array<Pattern, static_cast<size_t>(MaxwellOpcode::Unknown)> Patterns{{
 #define INST(name, cute, encode) MakePattern(encode, MaxwellOpcode::name, #name),
 #include "shader_recompiler/frontend/maxwell/maxwell.inc"
 #undef INST
-};
+}};
 } // namespace Detail
 
 /// The Maxwell opcode of `word`: the first maxwell.inc pattern that matches, as Maxwell::Decode.
