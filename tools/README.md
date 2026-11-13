@@ -33,6 +33,9 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - `dumps/shader_zip.py`: the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop
   programs that are done with, extract all or one arrival, check against the manifest); its tests are
   `python3 -I tools/dumps/test_shader_zip.py`.
+- `host-profile/host_profile.py`: the raw device facts of a vulkaninfo profile as a flat `key value` file (`facts`), for the
+  hidden case of the dumps (`EDEN_NATIVE_HOST_FACTS`, docs/native-shader-gaps.md S16.33); `update` and `check` keep
+  `docs/reference/host-*/host-facts.txt` in step with their profiles; tests: `python3 -I tools/host-profile/test_host_profile.py`.
 - `code-index`: checks that `docs/code-index.md` lists every file of ours (SPDX "Vibeden contributors") in `src/` and
   `tools/` and nothing that is gone (`--check`); `--skeleton` prints the missing rows.
 - `logs-index`: generates `docs/logs/INDEX.md` (one row per kept run) and checks the rules of `docs/logs/README.md`

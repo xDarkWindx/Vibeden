@@ -92,6 +92,14 @@ da RTX 5060 Ti:
 | `maxComputeSharedMemorySize` | 49.152 | **32.768** |
 | denormal em fp32 (preservar, descartar) | não, não | sim, sim; independência só em 32 bits |
 
+**Arquivos de fatos (`host-*/host-facts.txt`, 2026-11-13, S16.33 de `native-shader-gaps.md`).** Ao lado de cada perfil, os
+fatos crus que o mapeamento do emulador consome (driver, versão da API, recursos, limites, subgrupo com os estágios em que
+se pode exigir o tamanho, extensões que o mapeamento testa), um `chave valor` por linha, com uma linha de cabeçalho que
+diz o arquivo de origem e o `sha256` dele. Gerados por `python3 -I tools/host-profile/host_profile.py update`; o
+`check` da mesma ferramenta falha quando um deles não bate com o perfil. Um fato que o perfil não tem sai como
+`missing`, nunca adivinhado. O caso oculto dos dumps lê um deles com `EDEN_NATIVE_HOST_FACTS=<arquivo>` e monta o host
+e o perfil como o construtor do `PipelineCache` (réplica, `native_shader_captured.cpp`).
+
 **O que isso responde para o pedido de `hmma-design.md`:** na RX 9070 XT o subgrupo pode ser exigido em 32 lanes em
 compute (mínimo 32, compute entre os estágios exigíveis, controle de tamanho presente). A etapa 1 do pedido cobre a placa.
 
