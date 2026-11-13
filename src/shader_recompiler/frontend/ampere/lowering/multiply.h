@@ -87,9 +87,6 @@ inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
         ctx.MultiplyLow(a, b, c, false);
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(24, 8) != 255 || ctx.insn.Bits(64, 8) != 255 ||
-        ctx.insn.words[2] != 0x078e00ff)
-        return ctx.Fail("native integer move mode");
     if (ctx.opcode == 0x624) {
         if (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2))
             return ctx.Fail("native integer move constant buffer");
