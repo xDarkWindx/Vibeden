@@ -395,3 +395,133 @@ TEST_CASE("The environment of a dumped shader is read back as written, and a dam
     long_stage.insert(long_stage.find("end"), "stage 8 9\n");
     REQUIRE_FALSE(Parse(long_stage).env);
 }
+
+TEST_CASE("Dumped task and mesh programs translate and emit with their environment", "[.native-shader-captured]") {
+    // S15-D24 (S15.66/S15.68): every <title>_<hash>_{ts,ms}.ash with a .env that carries the stage, the program header
+    // and the mesh state (f23deb3 and later). The .ash starts at the environment's initial offset, past the header, as
+    // DumpImpl writes it; the CFG starts at start address + sizeof(ProgramHeader), as CreateGraphicsPipeline does.
+    // EDEN_NATIVE_SHADER_MS filters by name; EDEN_NATIVE_IR_DUMP names a directory for <stem>.ir (IR::DumpProgram);
+    // EDEN_NATIVE_SPIRV_CHECK emits, and EDEN_NATIVE_SPIRV_OUT keeps the modules.
+    const char* directory = std::getenv("EDEN_NATIVE_SHADER_FIXTURES");
+    REQUIRE(directory != nullptr);
+    class MeshFixture final : public EmptyEnvironment {
+    public:
+        MeshFixture(const std::vector<u64>& code_, const VideoCommon::ShaderDumpEnv::Env& dump_)
+            : code{code_}, dump{dump_} {
+            stage = static_cast<Shader::Stage>(*dump.stage);
+            start_address = dump.start_address;
+            std::memcpy(&sph, dump.header->data(), sizeof(sph));
+            if (dump.mesh_registers) mesh_registers = *dump.mesh_registers;
+            if (dump.mesh_primitive_header) {
+                std::memcpy(&mesh_primitive_header, dump.mesh_primitive_header->data(), sizeof(mesh_primitive_header));
+            }
+            is_proprietary_driver = true;
+        }
+        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+        u32 TranslateProgramAddress(u32 address) const override {
+            const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
+            if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
+            return *translated;
+        }
+        u32 LocalMemorySize() const override { return dump.local_memory_size; }
+        u32 SharedMemorySize() const override { return dump.shared_memory_size; }
+        std::array<u32, 3> WorkgroupSize() const override { return dump.workgroup_size; }
+        u32 TextureBoundBuffer() const override { return dump.texture_bound; }
+        u32 ReadCbufValue(u32 bank, u32 offset) override {
+            const auto found = std::ranges::find_if(dump.cbuf_reads, [&](const auto& read) {
+                return read.bank == bank && read.offset == offset;
+            });
+            if (found == dump.cbuf_reads.end()) {
+                throw std::logic_error("constant read the emulator did not make: bank " + std::to_string(bank) +
+                                       " offset " + std::to_string(offset));
+            }
+            return found->value;
+        }
+        const std::vector<u64>& code;
+        const VideoCommon::ShaderDumpEnv::Env& dump;
+    };
+    const char* only = std::getenv("EDEN_NATIVE_SHADER_MS");
+    std::vector<std::filesystem::path> dumped;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        const auto name = entry.path().filename().string();
+        if ((name.ends_with("_ms.ash") || name.ends_with("_ts.ash")) && (!only || name.find(only) != std::string::npos)) {
+            dumped.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(dumped);
+    std::vector<std::string> failures;
+    size_t programs{};
+    for (const auto& path : dumped) {
+        const auto env_path = std::filesystem::path{path}.replace_extension(".env");
+        std::ifstream env_file(env_path, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>{env_file}, std::istreambuf_iterator<char>{}};
+        auto parsed = VideoCommon::ShaderDumpEnv::Parse(text);
+        if (!parsed.env || !parsed.env->stage || !parsed.env->header) {
+            failures.push_back(path.filename().string() + " env: " +
+                               (parsed.env ? std::string{"no stage or header (dumped before f23deb3)"} : parsed.error));
+            continue;
+        }
+        const auto& dump_env = *parsed.env;
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const u32 start = dump_env.initial_offset;
+        std::vector<u64> code(start / 8 + static_cast<size_t>(file.tellg()) / 8);
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(code.data() + start / 8), static_cast<std::streamsize>((code.size() - start / 8) * 8));
+        while (code.size() > start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) code.pop_back();
+        size_t program_end = code.size();
+        if (Shader::Ampere::HasNativeAddressMap(code)) program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
+        u32 misplaced{};
+        for (size_t index = start / 8; index < program_end; ++index) {
+            if ((index * 8) % 0x20 == 0 && code[index] != 0) ++misplaced;
+        }
+        if (misplaced != 0) {
+            failures.push_back(path.filename().string() + " phase: " + std::to_string(misplaced) + " nonzero scheduling words");
+            continue;
+        }
+        MeshFixture env{code, dump_env};
+        ++programs;
+        const char* step = "cfg";
+        try {
+            Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+            Shader::ObjectPool<IR::Inst> inst_pool;
+            Shader::ObjectPool<IR::Block> block_pool;
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
+            step = "translate";
+            Shader::HostTranslateInfo host;
+            host.support_int64 = true;
+            host.support_float64 = true;
+            host.support_float16 = true;
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
+                std::filesystem::create_directories(out);
+                std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
+                ir << IR::DumpProgram(program);
+            }
+            if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
+                step = "emit";
+                Shader::Profile profile;
+                profile.supported_spirv = 0x00010600;
+                profile.support_int64 = true;
+                profile.max_subgroup_size = 32;
+                profile.support_vote = true;
+                profile.support_descriptor_aliasing = true;
+                Shader::RuntimeInfo runtime;
+                Shader::Backend::Bindings bindings;
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
+                if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
+                    std::filesystem::create_directories(out);
+                    std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
+                    module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
+                }
+            }
+        } catch (const std::exception& error) {
+            failures.push_back(path.filename().string() + " " + step + ": " + error.what());
+        }
+    }
+    std::string list;
+    for (const auto& failure : failures) list += failure + "\n";
+    INFO("task and mesh programs " << programs << ", failed " << failures.size() << "\n" << list);
+    REQUIRE(programs != 0);
+    CHECK(failures.empty());
+}

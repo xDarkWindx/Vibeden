@@ -75,7 +75,7 @@ dos A/B em aberto estão em `tools/windows/vibeden.local.example.psd1`.
 `src/tests/video_core/native_shader.cpp` lê `EDEN_NATIVE_SHADER_FIXTURES` (pasta de fixtures; sem ela os casos que dependem de
 fixture não rodam) e `EDEN_NATIVE_ARITHMETIC_REPORT` (caminho de um relatório a gravar). O caso `[.native-shader-captured]` mora
 em `native_shader_captured.cpp` desde 2026-11-12 (Smell-D12) e lê a mesma `EDEN_NATIVE_SHADER_FIXTURES`,
-`EDEN_NATIVE_DESCRIPTOR_REPORT` e `EDEN_NATIVE_SPIRV_CHECK`; nele, `EDEN_NATIVE_SHADER_CS` filtra os `*_cs.ash` da pasta pelo nome (só os que contêm o texto) e `EDEN_NATIVE_SPIRV_OUT` grava ali cada módulo emitido como `<nome>.spv` (desde `7bf28ea`; só teste, nunca o emulador). Os harnesses usam nomes sem o prefixo `EDEN_` (`LIST_DIAG_FORCE_MUTANT`, `POLICY_EXPECT_*`,
+`EDEN_NATIVE_DESCRIPTOR_REPORT` e `EDEN_NATIVE_SPIRV_CHECK`; nele, `EDEN_NATIVE_SHADER_CS` filtra os `*_cs.ash` da pasta pelo nome (só os que contêm o texto) e `EDEN_NATIVE_SPIRV_OUT` grava ali cada módulo emitido como `<nome>.spv`; no caso dos dumps de task e mesh (S15-D24, desde 2026-11-13), `EDEN_NATIVE_SHADER_MS` filtra os `*_ms.ash`/`*_ts.ash` pelo nome e `EDEN_NATIVE_IR_DUMP` grava o IR traduzido de cada um como `<nome>.ir` numa pasta (desde `7bf28ea`; só teste, nunca o emulador). Os harnesses usam nomes sem o prefixo `EDEN_` (`LIST_DIAG_FORCE_MUTANT`, `POLICY_EXPECT_*`,
 `NATIVE_HMMA_SPIRV_OUT`, `NATIVE_IPA_SPIRV_OUT`), descritos no `run.sh` ou no README de cada um.
 
 ## L4, onda 1
