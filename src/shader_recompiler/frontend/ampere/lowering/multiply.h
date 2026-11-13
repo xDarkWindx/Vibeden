@@ -25,9 +25,9 @@ namespace Shader::Ampere::Lowering {
 
 /// 0x224: IMAD register / zero-product move
 inline Outcome LowerIntegerMultiplyAdd(Context& ctx) {
-    if (ctx.insn.Bits(24, 8) == 255 && ctx.insn.words[1] == 255 &&
+    if (ctx.Reg(24) == 255 && ctx.insn.words[1] == 255 &&
         (ctx.insn.words[2] & ~0x078008ffU) == 0x000e0600) {
-        const u32 addend = ctx.insn.Bits(64, 8);
+        const u32 addend = ctx.Reg(64);
         if (addend >= 250 && addend != 255)
             return ctx.Fail("native zero-product carry add source");
         ctx.MovImm(ScratchA, 1);
@@ -42,36 +42,36 @@ inline Outcome LowerIntegerMultiplyAdd(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{ScratchA} << 20));
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(24, 8) == 255 && ctx.insn.words[1] == 255 && ctx.insn.Bits(75, 1) &&
+    if (ctx.Reg(24) == 255 && ctx.insn.words[1] == 255 && ctx.insn.Bits(75, 1) &&
         (ctx.insn.words[2] & ~0xaffU) == 0x078e0000) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{255} << 8) |
-            (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{1} << 48));
+            (u64{ctx.Reg(64)} << 20) | (u64{1} << 48));
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(24, 8) == 255 && ctx.insn.words[1] == 255 &&
+    if (ctx.Reg(24) == 255 && ctx.insn.words[1] == 255 &&
         (ctx.insn.words[2] & ~0xffU) == 0x078e0000) {
-        ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{ctx.insn.Bits(64, 8)} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{ctx.Reg(64)} << 20));
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(24, 8) == 255 && ctx.insn.words[1] == 255 && ctx.insn.Bits(74, 1) &&
-        (ctx.insn.words[2] & ~0x038004ffU) == 0x000e0000 && ctx.insn.Bits(64, 8) < 250) {
+    if (ctx.Reg(24) == 255 && ctx.insn.words[1] == 255 && ctx.insn.Bits(74, 1) &&
+        (ctx.insn.words[2] & ~0x038004ffU) == 0x000e0000 && ctx.Reg(64) < 250) {
         // IMAD.X RZ * RZ + c + carry: the high half of a 64-bit add with a zero addend.
         const u32 carry_in = ctx.insn.Bits(87, 3);
         ctx.MovImm(ScratchA, 1);
         ctx.Emit(MaxwellOp::SelRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
              (u64{carry_in} << 39) | (u64{ctx.insn.Bits(90, 1)} << 42));
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(64, 8)} << 8) | (u64{ScratchA} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(64)} << 8) | (u64{ScratchA} << 20));
         return Outcome::Lowered;
     }
     if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000 || (ctx.insn.words[1] & ~0xffU))
         return ctx.Fail("native integer register multiply mode");
-    ctx.MultiplyLow(ctx.insn.Bits(24, 8), ctx.insn.Bits(32, 8), ctx.insn.Bits(64, 8), false);
+    ctx.MultiplyLow(ctx.Reg(24), ctx.Reg(32), ctx.Reg(64), false);
     return Outcome::Lowered;
 }
 
 /// 0x424, 0x624: IMAD.MOV.U32: zero product plus immediate/cbuf
 inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
-    if (ctx.opcode == 0x624 && ctx.insn.Bits(24, 8) == 255 &&
+    if (ctx.opcode == 0x624 && ctx.Reg(24) == 255 &&
         (ctx.insn.words[2] & ~0x07800000U) == 0x000e06ffU) {
         const u32 source = ctx.Operand(2, false);
         ctx.MovImm(ScratchA, 1);
@@ -80,7 +80,7 @@ inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{source} << 8) | (u64{ScratchA} << 20));
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(24, 8) != 255 || ctx.insn.Bits(64, 8) != 255 || ctx.insn.words[2] != 0x078e00ff) {
+    if (ctx.Reg(24) != 255 || ctx.Reg(64) != 255 || ctx.insn.words[2] != 0x078e00ff) {
         if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000 || (ctx.opcode == 0x624 && ctx.insn.Bits(62, 2)))
             return ctx.Fail("native multiply wide addend mode");
         const u32 a = ctx.Operand(0, false), b = ctx.Operand(1, false), c = ctx.Operand(2, false);
@@ -101,7 +101,7 @@ inline Outcome LowerIntegerMultiplyAddImmediateAddend(Context& ctx) {
 /// 0x824: Captured low-word IMAD forms
 inline Outcome LowerIntegerMultiplyAddImmediate(Context& ctx) {
     if (ctx.insn.words[1] == 1 && (ctx.insn.words[2] & ~0x078008ffU) == 0x000e0600) {
-        const u32 a = ctx.insn.Bits(24, 8), c = ctx.insn.Bits(64, 8);
+        const u32 a = ctx.Reg(24), c = ctx.Reg(64);
         if ((a >= 250 && a != 255) || (c >= 250 && c != 255) || ctx.dest >= 250)
             return ctx.Fail("native unit-multiplier carry add mode");
         ctx.MovImm(ScratchA, 1);
@@ -118,29 +118,29 @@ inline Outcome LowerIntegerMultiplyAddImmediate(Context& ctx) {
         return Outcome::Lowered;
     }
     if (ctx.insn.words[1] == 1 && (ctx.insn.words[2] & 0xffffff00U) == 0x078e0a00) {
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
-             (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{1} << 48));
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(24)} << 8) |
+             (u64{ctx.Reg(64)} << 20) | (u64{1} << 48));
         return Outcome::Lowered;
     }
     if (ctx.insn.words[1] == 1 && (ctx.insn.words[2] & 0xffffff00U) == 0x078e0200) {
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
-             (u64{ctx.insn.Bits(64, 8)} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(24)} << 8) |
+             (u64{ctx.Reg(64)} << 20));
         return Outcome::Lowered;
     }
     const u32 multiplier = ctx.insn.words[1];
-    if (ctx.insn.Bits(64, 8) == 255 && multiplier > 1 && std::has_single_bit(multiplier) &&
+    if (ctx.Reg(64) == 255 && multiplier > 1 && std::has_single_bit(multiplier) &&
         (ctx.insn.words[2] & ~0x2ffU) == 0x078e0000) {
-        ctx.Emit(ctx.Base(MaxwellOp::ShlImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(ctx.Base(MaxwellOp::ShlImmediate) | (u64{ctx.Reg(24)} << 8) |
              (u64{static_cast<u32>(std::countr_zero(multiplier))} << 20));
         return Outcome::Lowered;
     }
     if (ctx.insn.words[1] != 48 || ctx.insn.words[2] != 0x078e02ff) {
         if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000)
             return ctx.Fail("native integer multiply mode");
-        ctx.MultiplyLow(ctx.insn.Bits(24, 8), ctx.insn.words[1], ctx.insn.Bits(64, 8), true);
+        ctx.MultiplyLow(ctx.Reg(24), ctx.insn.words[1], ctx.Reg(64), true);
         return Outcome::Lowered;
     }
-    const u64 source = ctx.insn.Bits(24, 8);
+    const u64 source = ctx.Reg(24);
     ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | ScratchA | (source << 8) | (source << 20) | (u64{1} << 39));
     ctx.Emit(ctx.Base(MaxwellOp::ShlImmediate) | (u64{ScratchA} << 8) | (u64{4} << 20));
     return Outcome::Lowered;
@@ -151,7 +151,7 @@ inline Outcome LowerIntegerMultiplyAddConstant(Context& ctx) {
     if ((ctx.insn.words[2] & ~0x2ffU) != 0x078e0000 || !ctx.ValidCbuf() || ctx.insn.Bits(62, 2))
         return ctx.Fail("native integer constant-buffer multiply mode");
     ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchC | (u64{15} << 39) | ctx.Cbuf());
-    ctx.MultiplyLow(ctx.insn.Bits(24, 8), ScratchC, ctx.insn.Bits(64, 8), false);
+    ctx.MultiplyLow(ctx.Reg(24), ScratchC, ctx.Reg(64), false);
     return Outcome::Lowered;
 }
 
@@ -176,8 +176,8 @@ inline Outcome LowerWideMultiplyAdd(Context& ctx) {
     const bool immediate = ctx.opcode == 0x825;
     const bool constant_addend = ctx.opcode == 0x625;
     const bool wide = ctx.opcode != 0x227;
-    const u32 a = ctx.insn.Bits(24, 8), b = immediate ? ctx.insn.words[1] : ctx.insn.Bits(constant_addend ? 64 : 32, 8);
-    const u32 c = constant_addend ? 255U : ctx.insn.Bits(64, 8);
+    const u32 a = ctx.Reg(24), b = immediate ? ctx.insn.words[1] : ctx.Reg(constant_addend ? 64 : 32);
+    const u32 c = constant_addend ? 255U : ctx.Reg(64);
     const u32 carry_output = ctx.insn.Bits(81, 3);
     const bool signed_product = ctx.insn.Bits(73, 1);
     if ((signed_product && carry_output != 7) || (ctx.insn.words[2] & ~0x000e02ffU) != 0x07800000 || (!constant_addend && !immediate && (ctx.insn.words[1] & ~0xffU)) ||
@@ -248,14 +248,14 @@ inline Outcome LowerHighMultiplyConstant(Context& ctx) {
     if (ctx.insn.words[2] != 0x078e00ff || !ctx.ValidCbuf() || ctx.insn.Bits(59, 5) || ctx.insn.Bits(54, 5) >= 18)
         return ctx.Fail("native constant high multiply mode");
     ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | ScratchD | (u64{15} << 39) | ctx.Cbuf());
-    ctx.MultiplyHigh(ctx.insn.Bits(24, 8), ScratchD, false, static_cast<u32>(ctx.dest));
+    ctx.MultiplyHigh(ctx.Reg(24), ScratchD, false, static_cast<u32>(ctx.dest));
     return Outcome::Lowered;
 }
 
 /// 0x827: High product with an immediate multiplier and zero addend.
 inline Outcome LowerHighMultiplyImmediate(Context& ctx) {
     if ((ctx.insn.words[2] & ~0x200U) != 0x078e00ff) return ctx.Fail("native high multiply mode");
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.words[1];
+    const u32 a = ctx.Reg(24), b = ctx.insn.words[1];
     const bool signed_product = ctx.insn.Bits(73, 1);
     if (signed_product) {
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchD | (u64{a} << 8) |
@@ -304,7 +304,7 @@ inline Outcome LowerUniformWideMultiplyAdd(Context& ctx) {
 inline Outcome LowerDotProduct2(Context& ctx) {
     if ((ctx.insn.words[2] & ~0xffU) != 0x1000 || (ctx.insn.words[1] & ~0xffU))
         return ctx.Fail("native packed dot-product mode");
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8), c = ctx.insn.Bits(64, 8);
+    const u32 a = ctx.Reg(24), b = ctx.Reg(32), c = ctx.Reg(64);
     for (u32 component = 0; component < 2; ++component) {
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | (ScratchA + component) |
              (u64{b} << 8) | (u64{component * 8} << 20));
@@ -345,22 +345,29 @@ inline constexpr RegisterOperand WideMultiplyRegisters[]{Dst(16, 2), Src(24), Sr
 inline constexpr RegisterOperand WideMultiplyConstantRegisters[]{Dst(16, 2), Src(24), Src(64)};
 inline constexpr RegisterOperand WideMultiplyImmediateRegisters[]{Dst(16, 2), Src(24), Src(64, 2)};
 
+// IMAD with a constant or uniform operand, the high products with a constant or immediate multiplier, IDP: Rd, Ra at
+// 24, Rb at 32 in the register form, Rc at 64 where the form has an addend. The uniform UIMAD.WIDE names only uniform
+// registers, which it maps itself.
+inline constexpr RegisterOperand MultiplyConstantRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand MultiplyHighRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand MultiplyHighConstantRegisters[]{Dst(16), Src(24)};
+
 inline constexpr std::array MultiplyHandlers{
     HandlerEntry{.opcode = 0x224, .handler = &LowerIntegerMultiplyAdd, .forms = IntegerMultiplyAddRegisterForms, .registers = Declare(MultiplyRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x424, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddImmediateAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x624, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddConstantAddendForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x824, .handler = &LowerIntegerMultiplyAddImmediate, .forms = IntegerMultiplyAddImmediateForms, .registers = Declare(MultiplyImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms},
-    HandlerEntry{0xc24, &LowerIntegerMultiplyAddUniform},
-    HandlerEntry{0xe24, &LowerIntegerMultiplyAddUniform},
+    HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms, .registers = Declare(MultiplyConstantRegisters)},
+    HandlerEntry{.opcode = 0xc24, .handler = &LowerIntegerMultiplyAddUniform, .registers = Declare(MultiplyConstantRegisters)},
+    HandlerEntry{.opcode = 0xe24, .handler = &LowerIntegerMultiplyAddUniform, .registers = Declare(MultiplyConstantRegisters)},
     HandlerEntry{.opcode = 0x225, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyRegisters, Shadow::Borrow)},
-    HandlerEntry{0x227, &LowerWideMultiplyAdd},
+    HandlerEntry{.opcode = 0x227, .handler = &LowerWideMultiplyAdd, .registers = Declare(MultiplyHighRegisters)},
     HandlerEntry{.opcode = 0x625, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyConstantRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x825, .handler = &LowerWideMultiplyAdd, .registers = Declare(WideMultiplyImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{0xa27, &LowerHighMultiplyConstant},
+    HandlerEntry{.opcode = 0xa27, .handler = &LowerHighMultiplyConstant, .registers = Declare(MultiplyHighConstantRegisters)},
     HandlerEntry{.opcode = 0x827, .handler = &LowerHighMultiplyImmediate, .registers = Declare(MultiplyHighImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{0x2a5, &LowerUniformWideMultiplyAdd},
-    HandlerEntry{0x226, &LowerDotProduct2},
+    HandlerEntry{.opcode = 0x2a5, .handler = &LowerUniformWideMultiplyAdd, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x226, .handler = &LowerDotProduct2, .registers = Declare(MultiplyHighRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
