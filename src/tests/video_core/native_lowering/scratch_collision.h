@@ -9,14 +9,16 @@
 //   that lies below the program's reserve and is a register operand of the native instruction, and a later word of the
 //   same native instruction reads it: the instruction reads its own scratch instead of the native value;
 // - UnreservedScratchWritten: a lowered word wrote a register of the scratch set below the program's reserve that is
-//   not the native destination (dest .. dest + 3) and not restored by the register shadowing suffix: the native value
+//   not a declared native destination (lowering/operands.h) and not restored by the register shadowing suffix: the native value
 //   there is lost if the program reads it later (next_native_use says what the following native code does first);
 // - SavedPredicateOverwritten: between a P2R that saves predicates into a register and the R2P that restores them from
 //   it, a word writes that register (SavedGuardPredicate is ScratchD).
-// Limits (declared): the native operands are the fields the lowering's own shadow check reads (bits 24, 64, and 32 in
-// the register form), so a field that is not an operand of that opcode can be counted; the counts of multi-register
-// reads and writes of texture, surface and attribute words are approximations (up to 4); a word whose encoding the
-// table does not know is counted in unknown_words and checked for nothing. The native liveness of
+// Limits (declared): the native operands are the ones the lowering's forms declare (lowering/operands.h, read through
+// Lowering::RegistersOf: the read and the written vector operands with their spans), so a form that declares a field
+// wrongly misleads this checker as it would the lowering (the leak verifier, tools/native-lowering-diff/leak_check.cpp,
+// does not depend on the declaration); the counts of multi-register reads and writes of texture, surface and attribute
+// words are approximations (up to 4); a word whose encoding the table does not know is counted in unknown_words and
+// checked for nothing. The native liveness of
 // UnreservedScratchWritten is a straight scan of the following instructions (no branches), a hint, not a proof.
 #pragma once
 
@@ -154,8 +156,15 @@ inline Effect EffectOf(u64 word) {
         read(8); read(20); read(39); write(0); break;
     case OUT_reg:
         read(8); read(20); write(0); break;
-    case OUT_imm: case ISBE_nx2:
+    case OUT_imm:
         read(8); write(0); break;
+    case ISBE_nx2:
+        // The stage buffer pseudo instruction of task and mesh programs (lowering/attribute.h, 0xefc0): the address at
+        // 8; the register at 0 is the data a write (bit 48) stores, or the destination of a read.
+        read(8);
+        if ((word >> 48) & 1) read(0);
+        else write(0);
+        break;
     case SULD: case TEX: case TEX_b: case TLD4: case TLD4_b: case TXD: case TXD_b: case TLD: case TLD_b: case TXQ:
     case TXQ_b: case TMML: case TMML_b:
         read(8, 4); read(20, 4); write(0, 4); break;
@@ -220,23 +229,33 @@ constexpr bool IsScratch(u32 reg) {
     return reg >= SavedVectorPredicates && reg <= ScratchE;
 }
 
-/// The register operands of a native instruction, by the fields the lowering's shadow check reads.
-inline std::vector<u32> NativeOperands(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    std::vector<u32> operands;
-    for (u32 bit : {24U, 32U, 64U}) {
-        if (bit == 32 && insn.Bits(9, 3) != 1 && opcode != 0xb60 && opcode != 0xb66 && opcode != 0x986) continue;
-        const u32 reg = insn.Bits(bit, 8);
-        if (reg != 255) operands.push_back(reg);
+/// The registers a native instruction's form declares it reads (`write` false) or writes (`write` true): every register
+/// of each declared vector operand's span, RZ left out (lowering/operands.h; the remapped uniform mirrors are not native
+/// registers and are left out too).
+inline std::vector<u32> NativeRegisters(const Instruction& insn, bool write) {
+    std::vector<u32> registers;
+    for (const Lowering::RegisterOperand& operand : Lowering::RegistersOf(insn.Bits(0, 12)).operands) {
+        if (operand.bank != Lowering::RegisterBank::Vector ||
+            (operand.access == Lowering::RegisterAccess::Write) != write)
+            continue;
+        const u32 reg = insn.Bits(operand.bit, 8), count = operand.Count(insn);
+        for (u32 component = 0; component < count && reg + component < 255; ++component)
+            registers.push_back(reg + component);
     }
-    return operands;
+    return registers;
+}
+
+/// The register operands a native instruction reads.
+inline std::vector<u32> NativeOperands(const Instruction& insn) {
+    return NativeRegisters(insn, false);
 }
 
 inline NativeUse NextNativeUse(std::span<const Instruction> code, u32 after, u32 reg) {
     for (u32 at = after + 1; at < code.size(); ++at) {
         const auto operands = NativeOperands(code[at]);
         if (std::ranges::find(operands, reg) != operands.end()) return NativeUse::Read;
-        if (code[at].Bits(16, 8) == reg) return NativeUse::Written;
+        const auto written = NativeRegisters(code[at], true);
+        if (std::ranges::find(written, reg) != written.end()) return NativeUse::Written;
     }
     return NativeUse::None;
 }
@@ -253,8 +272,8 @@ inline CheckResult CheckLowered(std::span<const Instruction> code, const Lowered
         const Instruction& insn = code[index];
         const u32 native_opcode = insn.Bits(0, 12);
         const auto operands = NativeOperands(insn);
-        const u32 dest = insn.Bits(16, 8);
-        const auto is_dest = [&](u32 reg) { return dest != 255 && reg >= dest && reg < dest + 4; };
+        const auto dests = NativeRegisters(insn, true);
+        const auto is_dest = [&](u32 reg) { return std::ranges::find(dests, reg) != dests.end(); };
         // The shadowing suffix restores the borrowed low registers from bank 2 (NativeRegisterCopy(0, low, 2, low)).
         std::vector<u32> restored;
         for (size_t at = first; at < last; ++at) {

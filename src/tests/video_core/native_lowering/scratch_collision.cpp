@@ -81,3 +81,26 @@ TEST_CASE("Native lowering scratch checker finds nothing in forms with operands 
         }
     }
 }
+
+TEST_CASE("Native lowering scratch checker reads the stage buffer pseudo instruction and the declared operands",
+          "[native-shader][native-lowering]") {
+    // ISBEWR [R2 + 0x10], R1 (0x927, the word of native_shader.cpp's stage buffer case): its data register at 32 is a
+    // native operand by the form's declaration (M15: the old list of this checker, copied from the shadow check, had no
+    // 0x927); its address at 24 too; it writes no register.
+    const Instruction store{{0x02007927, 0x00001001, 0x0000b800, 0}};
+    const auto operands = Check::NativeOperands(store);
+    REQUIRE(std::ranges::find(operands, 1U) != operands.end());
+    REQUIRE(std::ranges::find(operands, 2U) != operands.end());
+    REQUIRE(Check::NativeRegisters(store, true).empty());
+    // The 0xefc0 pseudo instruction it lowers to: a write (bit 48) reads its data at 0 and its address at 8; a read
+    // writes its register at 0.
+    const u64 write = Op::IsbeNx2 | 1 | (u64{2} << 8) | (u64{0x10} << 20) | (u64{1} << 44) | (u64{1} << 45) |
+                      (u64{1} << 47) | (u64{1} << 48);
+    const auto stored = Check::EffectOf(write);
+    REQUIRE(stored.known);
+    REQUIRE(stored.writes.empty());
+    REQUIRE(stored.reads == std::vector<u32>{2, 1});
+    const auto loaded = Check::EffectOf(Op::IsbeNx2 | 5 | (u64{2} << 8) | (u64{1} << 45));
+    REQUIRE(loaded.reads == std::vector<u32>{2});
+    REQUIRE(loaded.writes == std::vector<u32>{5});
+}
