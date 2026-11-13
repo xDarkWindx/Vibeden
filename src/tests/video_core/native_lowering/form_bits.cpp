@@ -238,3 +238,21 @@ TEST_CASE("Native lowering ignores the IMAD sign by declaration and refuses the 
     REQUIRE(unsigned_product.instructions == lowered.instructions);
     for (const u32 bit : {62U, 63U, 32U}) REQUIRE(LowerOne(Flip(imad, bit)).error == ModelReason(bit, "IMAD"));
 }
+
+TEST_CASE("Native lowering refuses FADD and FMUL bits their declared forms do not model", "[native-lowering]") {
+    // lowering/float.h: neither reads the C register field (64-71) nor its abs/neg (74-75); the constant forms do not
+    // read 32-37. Real words: FADD 114be7a600 stage4 @3d40, FADD constant 114992d600 stage0 @48f0, FADD uniform
+    // 114ef75a00 stage4 @2660, FMUL 114993c300 stage0 @14b0.
+    const Form forms[] = {
+        {"FADD", {{0x19187221, 0x00000018, 0x00010100, 0x000fe200}}, 64, "FADD"},
+        {"FADD constant", {{0x0c057621, 0x80c14300, 0x00010000, 0x000fc600}}, 32, "FADD"},
+        {"FADD uniform", {{0x0d117e21, 0x80000008, 0x08010100, 0x000fe200}}, 74, "FADD"},
+        {"FMUL", {{0x18187220, 0x00000015, 0x00410000, 0x000fe200}}, 75, "FMUL"},
+    };
+    for (const Form& form : forms) {
+        INFO(form.name);
+        REQUIRE(LowerOne(form.word));
+        REQUIRE(LowerOne(Flip(form.word, form.bit)).error == ModelReason(form.bit, form.row));
+        REQUIRE(LowerOne(Flip(form.word, 71)).error == ModelReason(71, form.row));
+    }
+}

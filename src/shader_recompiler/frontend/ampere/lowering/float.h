@@ -293,17 +293,38 @@ inline Outcome LowerImmediateToFloat(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13). FADD and FMUL have two sources, the second in the B slot
+// (32-39 or the immediate, constant or uniform there) or, for the FADD forms 0x421/0x621, in the C slot read as an
+// immediate or constant: neither function reads the C register field (64-71) nor its abs/neg (74-75), which their rows
+// name. Never set in the zip (the probe found them ignored in every sample of 0x221, 0x421, 0x621, 0xe21, 0x220,
+// 0x820, 0xa20, 0xc20; 0x821 and 0xa21 read the same way and the zip has none), now refused. The constant forms do
+// not read 32-37 either (below the bank offset; never set). FADD's bit 76 was refused by the known-bit check already.
+constexpr std::array<FormBits, 1> FloatTwoSourceForms(const char* name, u32 opcode, bool constant) {
+    const auto decoded = RowBitsWithout(opcode, {{64, 8}, {74, 2}});
+    return {{{name, {}, {}, constant ? Without(decoded, {{32, 6}}) : decoded}}};
+}
+inline constexpr auto FloatAddRegisterForms = FloatTwoSourceForms("FADD", 0x221, false);
+inline constexpr auto FloatAddImmediateCForms = FloatTwoSourceForms("FADD", 0x421, false);
+inline constexpr auto FloatAddConstantCForms = FloatTwoSourceForms("FADD", 0x621, true);
+inline constexpr auto FloatAddImmediateForms = FloatTwoSourceForms("FADD", 0x821, false);
+inline constexpr auto FloatAddConstantForms = FloatTwoSourceForms("FADD", 0xa21, true);
+inline constexpr auto FloatAddUniformForms = FloatTwoSourceForms("FADD", 0xe21, false);
+inline constexpr auto FloatMultiplyRegisterForms = FloatTwoSourceForms("FMUL", 0x220, false);
+inline constexpr auto FloatMultiplyImmediateForms = FloatTwoSourceForms("FMUL", 0x820, false);
+inline constexpr auto FloatMultiplyConstantForms = FloatTwoSourceForms("FMUL", 0xa20, true);
+inline constexpr auto FloatMultiplyUniformForms = FloatTwoSourceForms("FMUL", 0xc20, false);
+
 inline constexpr std::array FloatHandlers{
-    HandlerEntry{0x221, &LowerFloatAdd},
-    HandlerEntry{0x421, &LowerFloatAdd},
-    HandlerEntry{0x621, &LowerFloatAdd},
-    HandlerEntry{0x821, &LowerFloatAdd},
-    HandlerEntry{0xa21, &LowerFloatAdd},
-    HandlerEntry{0xe21, &LowerFloatAdd},
-    HandlerEntry{0x220, &LowerFloatMultiply},
-    HandlerEntry{0x820, &LowerFloatMultiply},
-    HandlerEntry{0xa20, &LowerFloatMultiply},
-    HandlerEntry{0xc20, &LowerFloatMultiply},
+    HandlerEntry{.opcode = 0x221, .handler = &LowerFloatAdd, .forms = FloatAddRegisterForms},
+    HandlerEntry{.opcode = 0x421, .handler = &LowerFloatAdd, .forms = FloatAddImmediateCForms},
+    HandlerEntry{.opcode = 0x621, .handler = &LowerFloatAdd, .forms = FloatAddConstantCForms},
+    HandlerEntry{.opcode = 0x821, .handler = &LowerFloatAdd, .forms = FloatAddImmediateForms},
+    HandlerEntry{.opcode = 0xa21, .handler = &LowerFloatAdd, .forms = FloatAddConstantForms},
+    HandlerEntry{.opcode = 0xe21, .handler = &LowerFloatAdd, .forms = FloatAddUniformForms},
+    HandlerEntry{.opcode = 0x220, .handler = &LowerFloatMultiply, .forms = FloatMultiplyRegisterForms},
+    HandlerEntry{.opcode = 0x820, .handler = &LowerFloatMultiply, .forms = FloatMultiplyImmediateForms},
+    HandlerEntry{.opcode = 0xa20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyConstantForms},
+    HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms},
     HandlerEntry{0x223, &LowerFloatFusedMultiplyAdd},
     HandlerEntry{0x423, &LowerFloatFusedMultiplyAdd},
     HandlerEntry{0x623, &LowerFloatFusedMultiplyAdd},
