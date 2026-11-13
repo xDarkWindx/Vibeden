@@ -1,12 +1,12 @@
 # Handoff: codador
 
-Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `1026d31`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `746db98`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregue o lote S15.59, itens 1 a 6, e o delta de S15-B8: relato `native-shader-gaps.md` S15.61.
+- Em curso: as cunhas brancas do mesh (S15.64), com outra sessão do codador. Entregue o lote curto do S15.63: relato S15.65.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
-- Depois, em ordem: o que o planejador decidir sobre o `SHF` no `switch` (S15.61, "Ordem"), o patch do item 3 e os `0x499`/`0x2bf`; S16 P1a.
+- Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
@@ -15,12 +15,12 @@ Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `1026d
 
 ## 3. Aguardando validação
 
-nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows está no fim de S15.61).
+nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows está no fim de S15.65).
 
 ## 4. Passagens em aberto
 
-- Para o revisor: `030b118..1026d31`, relato S15.61 · espera: revisão do diff (ordem do `SHF`, `ClobbersOperand`, origem do formato 0, `LogBudget`) e do delta S15-B8.
-- Para o revisor e o planejador: desenho curto do item 3 (patch `history/s15-61-imad-shl.patch`) e S15-D34 medido (54 de 89 `.env` sem as leituras da tradução), S15.61 · espera: parecer e decisão.
+- Para o revisor: `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, relato S15.65 · espera: revisão do diff.
+- Para o planejador: os cinco programas que ainda param em `0x292`, `0x202` e `0x887` (S15.65) · espera: decisão.
 
 ## 5. Decisões vigentes
 

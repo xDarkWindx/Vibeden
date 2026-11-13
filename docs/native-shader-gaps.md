@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. | S15.39 a S15.64 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). | S15.39 a S15.65 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6778,6 +6778,62 @@ continuam recusados em `0x499`.
    programas `7acc35b0` e `bcee6794`, os mais usados. Se der, uma captura do Nsight no ponto das cunhas confirma qual draw as
    pinta (opcional).
 3. A rodada do B4 (`windows-pending.md`) continua depois do lote; o critério "porta, heras, gorro" passa a depender deste item.
+
+### S15.65 Relato: lote curto do S15.63 (codador, 2026-11-13; `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`)
+
+Pedido de S15.63, itens 1 a 5, nesta ordem, um commit cada. O espinho branco do mesh (S15.64) está com outra sessão; nada
+deste lote toca o mesh.
+
+**1. Patch do item 3 (`fc713ed`; forma A aprovada em S15.62).** Aplicado com `git am`. O teste do patch falha com o lowering
+anterior e passa com o novo. A rede `hash.cpp` sobre o zip inteiro dá os mesmos 13 programas do Ocarina com palavras novas,
+todos ainda aceitos e com o mesmo valor; nenhum programa de outro jogo muda. A lista está no commit. O usuário testou esse
+build (partida `223636`, S15.64). **Só o Windows confirma:** a linha do `5161ff…` sumir e a sombra voltar.
+
+**2. `0x499` e `0x2bf` (`1b8f10a`; porte do Fritchii `4f5c531`).**
+- **`0x499` (`USHF.L.U32.HI` com imediato na palavra alta):** o imediato deslocado para a esquerda por um registrador
+  uniforme, como o `0x419` que já existe, com o `.W` no bit 39.
+- **`0x2bf` (`UPOPC`):** `POPC` do registrador uniforme mapeado; o bit 63 inverte a entrada.
+- Os dois entram na varredura de uniformes: destino, operandos estendidos e `uses_uniform_bank`.
+- **Testes de valor** com as palavras em que os programas do zip paravam: deslocamentos de 0 a 69, com e sem `.W`; contagem
+  de bits, também invertida. O executor de teste ganhou `BitCount32`. Cinco mutações (família `uniform-shift-popc`), todas
+  derrubadas.
+- **Rede:** nada aceito antes muda. **Dos 9 registros que paravam em `0x499`/`0x2bf`, 4 agora são aceitos inteiros. Os outros
+  param em `0x292` (lógica uniforme, 2 programas), `0x202` (sombreamento de registrador, 2) e `0x887` (seleção uniforme, 1).**
+  O Fritchii ainda não foi conferido para essas três; o S16.1 faz essa conta.
+- **Custo:** uma ou duas instruções por forma, só nos programas que a usam.
+
+**3. S15-D34 (`98438f9`).** No Vulkan e no OpenGL, o compute é dumpado de novo depois de `TranslateProgram`, e o `.env` sai
+com as leituras de cbuf da tradução. O dump antes da tradução fica (preserva o programa se a tradução travar), e o do
+tratador de falha também. Sem teste na nuvem: `vk_pipeline_cache.cpp` e `gl_shader_cache.cpp` não compilam aqui (o
+`gl_shader_cache.cpp` sai `not checked` no `msvc-check` por causa do `glad`). **Só o Windows confirma:** com o dump da próxima
+chegada, o caso de dumps não pode mais dar "constant read the emulator did not make" em compute que traduziu.
+
+**4. S15-D38 (`e0e5184`).** Comentário no ramo de registrador: dar 0 para deslocamento de 64 ou mais é suposição. As palavras
+baixadas do zip ficaram idênticas.
+
+**5. S15-D40 (`746db98`).**
+- **A mudança:** o passe de storage conta os acessos globais sem buffer rastreado em `Shader::Info::untracked_global_accesses`
+  e não loga mais. Os caches de pipeline do Vulkan e do OpenGL, que têm o `unique_hash`, escrevem a linha por
+  `NoteUntrackedGlobalAccesses` (`shader_cache.cpp`), sob o `LogBudget` por partida.
+- **Teste:** 0, 1 e 3 acessos sem rastro ao lado de um rastreado; a mutação que tira a contagem derruba o caso.
+- **Custo:** nenhum fora da tradução.
+
+**Harnesses (sobre `746db98`):**
+- `ir_suite`:
+  - `[native-jump-table]`, `[native-funnel]` e `[native-uniform-shift-popc]`: 4 casos, 2.401 asserções;
+  - `[storage-untracked]`, `[storage-ranges]` e `[storage-write-extent]`: 13 casos, 869 asserções.
+- Mutações: `uniform-shift-popc` 5 de 5, contagem de D40 1 de 1.
+- Rede `hash.cpp`: acréscimos e os 13 programas do item 1 só; D38 com palavras idênticas.
+- `msvc-check`: 0 achados por commit. Não verificado: `gl_shader_cache.cpp` (falta o `glad`).
+
+**Não compila na nuvem:** `vk_pipeline_cache.cpp`, `gl_shader_cache.cpp`, `shader_cache.cpp` (este verificado pelo
+`msvc-check`).
+
+**Só o Windows confirma:**
+- os draws falhados de `SHF`/`0x499`/`0x2bf` descendo (sobram os dos 5 programas acima);
+- o `5161ff…` e a sombra;
+- a linha de storage com o programa;
+- os `.env` de compute completos.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
