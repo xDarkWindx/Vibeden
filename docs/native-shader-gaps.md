@@ -7589,6 +7589,19 @@ integração é `--ff-only` depois de trazer o `dev` para ela, com a prova refei
 
 **Tamanhos-alvo (S16.2):** arquivo até ~800 linhas, função até ~150.
 
+**Acréscimo (usuário, 2026-11-13): "ir migrando e procurando por problemas, fazendo melhorias de otimização e código limpo
+quando for necessário e ir documentando".** A branch passa a aceitar, além do movimento puro, **commits de melhoria**, sempre
+separados dos de movimento e com o rótulo no assunto:
+- `[EMULATOR CODE][PURE MOVE]`: como acima; prova = resumo idêntico à base.
+- `[EMULATOR CODE][CLEANUP]`: limpeza que não muda a saída (código morto, duplicação, nome); prova = resumo idêntico.
+- `[EMULATOR CODE][OPT]`: tradução mais barata com a mesma saída; prova = resumo idêntico, e a medida do ganho dita.
+- `[EMULATOR CODE][FIX]`: correção que **muda** a saída. Exige: o defeito descrito com a evidência (programa do zip ou
+  caso de teste); teste que falha sem a correção; a lista dos programas do zip cujo resumo muda e por quê; a nova base do
+  resumo dita no commit; `CACHE_VERSION` subindo (`AGENTS.md` 11). Um defeito só deduzido, sem programa que o exerça, vira
+  item documentado, não correção às cegas.
+Todo problema achado na leitura entra no relato da corrida e na lista **S16.9, achados da migração**, com o estado
+(corrigido em qual commit, ou aberto e por quê).
+
 ### S16.8 Corrida A da reestruturação: ferramenta de prova, codificações e registradores com nome (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `a3fb8a73..46198314`)
 
 **Só na branch `refactor-lowering`; nada disto está no `dev`.** Sete commits, todos de movimento puro ou nome
@@ -7680,3 +7693,11 @@ public:
    essas listas (passo 5 do Smell-D9, uma coluna de tabela);
 8. as formas que o zip não tem (S16-D2) só são protegidas pelos casos do `native_shader.cpp`: a comparação caso a caso da
    suíte continua obrigatória.
+
+### S16.9 Achados da migração (lista viva; planejador)
+
+| # | Achado | Onde | Evidência | Estado |
+| --- | --- | --- | --- | --- |
+| M1 | formas de textura escrevem `ExtendedScratch6`..`9` (R246 a R249) sem que o programa os reserve | `lower_to_maxwell.h`, formas de gather, meia precisão e amostra com bias | deduzido na leitura (corrida A) | `aberto`: o verificador de colisão da corrida B diz se algum programa do zip cai nisso |
+| M2 | `SavedGuardPredicate` e `ScratchD` são o mesmo registrador (R253) | `lowering/registers.h` | deduzido; nenhuma forma com guarda escreve R253 hoje | `aberto`: idem |
+
