@@ -44,6 +44,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **Chegada de 2026-11-13 (`native-shader-gaps.md` S16.24):** o FE entrou no zip (662 `.ash`, 112 `brx`) e veio o
+  cache de pipelines dele (`docs/dumps/pipeline-cache/`; **falta escrever o leitor**). Quatro programas de mesh do dump
+  mostram o defeito de M15 vivo na sessão do usuário. Zip extraído desta chegada na sessão:
+  `/tmp/claude-0/-home-user/0bdbe5e0-344c-54ad-8cfc-fd4e0fda732e/scratchpad/up-dump`.
 - **M17 medido (`native-shader-gaps.md` S16.23):** em 44 programas do Ocarina a referência liga mais buffers de storage
   que nós (tabela de ponteiros e array de ponteiros); 42 são os nossos programas com acesso não rastreado. Em curso: o
   desenho da fase 1 em `gpu-contract-inventory.md` 7.9.42 (tabela de ponteiros com holder imediato, 40 dos 44

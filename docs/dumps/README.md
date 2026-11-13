@@ -34,10 +34,22 @@ citar trechos longos em docs e não levar para o `main` público, se um dia houv
 | `2026-11-13-ocarina-c5ab548` | Ocarina, build `c5ab548`, partida `212449`: `.ash` com `.env` (S15-D33) de gráficos e compute, `brx` com os alvos depois de `5be8dd5` (dez antigos saíram), e o compute `5161ff6650a3e7dd` dumpado depois da falha | `native-shader-gaps.md` S15.58, S15.59 |
 | `2026-11-13-ocarina-34b0d3c` | Ocarina, build `34b0d3c`, partida `224839`, cache de shaders fora do lugar: os primeiros `ms`/`ts` com o estado de mesh (`f23deb3`), os programas da tabela de 180.225 elementos (`0d90143f34a9716e`, `30fc73a642a0053b`); 1.010 arquivos antigos dos mesmos programas saíram (`.env` sem estágio e cabeçalho, `brx_stage4` de antes de `f23deb3`) | `native-shader-gaps.md` S15.64, S15.66 |
 | `2026-11-13-ocarina-2a4a2cf` | Ocarina, build `2a4a2cf` (lote curto S15.65 inteiro), sem log: `.env` de compute com as leituras da tradução (`98438f9`), treze programas de task e mesh (um novo, `d8e1cf8a33a6afaf`); 174 arquivos antigos dos mesmos programas saíram (89 `.env` de compute, outras amostras de cbuf, `brx_stage4` de antes de `1b8f10a`) | `native-shader-gaps.md` S15.67 |
+| `2026-11-13-fe-ocarina-8a93fa6` | pasta de dump do usuário depois das partidas no build `8a93fa6` (o cache de pipelines que veio junto é da versão 39, anterior ao porte de M15). **Fire Emblem, pela primeira vez:** 662 `.ash` com `.env` (326 fragmentos, 286 vértices, 50 computes) e 112 nativos `brx`. **Ocarina:** 11 programas de mesh novos (22 ao todo), 13 `.ash` com sufixo `uk` (os mesmos hashes dos de mesh e task; o nome do estágio não foi resolvido nesse caminho de dump), 68 `brx` novos e mais 7 programas de gráficos e compute. 709 `.env` do Ocarina já guardados chegaram com outro conteúdo (os mesmos programas, valores de cbuf de outra partida): os antigos saíram (`drop`) e ficaram os desta chegada. 2.683 arquivos eram iguais aos guardados | `native-shader-gaps.md` S16.24 (M11, M15, M17) |
 
 **Os dois caminhos antigos não existem mais.** Onde um doc datado cita `dump_ocarina.zip` ou `dump_jogos_11-11.zip`,
 leia a chegada correspondente desta tabela; para reproduzir uma contagem feita sobre "o zip de S14", extraia as duas
 primeiras chegadas.
+
+## Caches de pipelines (`pipeline-cache/`)
+
+Além do zip de dumps, a pasta `pipeline-cache/` guarda o `vulkan.bin` que o emulador grava em
+`user\shader\<id do jogo>\`, comprimido com `xz` (um arquivo por jogo e versão do cache; não é um segundo zip de
+dumps). Ele tem o que o dump não tem: a chave de cada pipeline (quais estágios andam juntos e o estado fixo) e o
+ambiente de cada programa. Mesmas regras de uso interno do zip. O `vulkan_pipelines.bin` (cache do driver) não se guarda.
+
+| Arquivo | O que é | Estado |
+| --- | --- | --- |
+| `04007ef01f8ae000-vulkan-cache-v39.bin.xz` | Fire Emblem, `vulkan.bin` de 31,8 MB (magia `yuzucach`, versão 39: build `8a93fa6`, anterior ao porte de M15), mandado pelo usuário em 2026-11-13 | guardado; **falta o leitor** (ferramenta a escrever: lista as chaves e extrai os programas com o ambiente) |
 
 ## Como ler
 
