@@ -1602,8 +1602,12 @@ TEST_CASE("Native texture gathers preserve coordinates component and split resul
     REQUIRE(writes == std::vector<u32>{4, 5, 6, 7});
     REQUIRE(channels == std::vector<u32>{0, 1, 2, 3});
     auto invalid = input;
-    invalid[0].words[2] |= 1U << 16; // bit 80 stays unsupported (bit 76, a texel offset word, is a gather form since S10.2)
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // A dimension the gather does not take (bit 62 makes the 2D field 61-63 another one), refused by the form itself;
+    // bit 80, which this case set before, is now refused earlier as a bit the Tld4 row does not know (S16.9 M14).
+    invalid[0].words[1] |= 1U << 30;
+    const auto refused = Shader::Ampere::LowerToMaxwell(invalid);
+    REQUIRE_FALSE(refused);
+    REQUIRE(refused.error == "native texture gather mode");
 }
 
 
@@ -2037,7 +2041,7 @@ TEST_CASE("Native inner cancellation reaches the parent join through exclusive c
     invalid[9] = {{0x7947, 0xffffffc0U, 0x0383ffff, 0}}; // the cleanup branches back into B2
     RequireTokenRefusal(invalid);
     invalid = input;
-    invalid[7].words[0] = 0x7918; // the normal path falls into the cleanup (NOP)
+    invalid[7] = {{0x7918, 0, 0, 0}}; // the normal path falls into the cleanup (NOP; a whole NOP word, S16.9 M14)
     RequireTokenRefusal(invalid);
     std::vector<u64> code(0x50 / 8);
     for (const auto word : lowered.instructions) {
@@ -2618,8 +2622,10 @@ TEST_CASE("Native register-to-predicate writes only masked predicate bits", "[na
             REQUIRE(predicates[bit] == (bit < 3 ? bool(value & (1U << bit)) : bool(bit % 2 == 0)));
     }
     auto invalid = source;
-    invalid[0].words[2] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // A destination register (16-23), which the R2P row names and the form does not take; bit 64, set here before, is
+    // now refused earlier as a bit the row does not know (S16.9 M14).
+    invalid[0].words[0] |= 1U << 16;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native register-to-predicate mode");
 }
 
 
@@ -3355,11 +3361,14 @@ TEST_CASE("Native predicated loop exits retain cleanup and the active reconverge
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
     // Swapping the cleanup's MOV R5,R0 (0x202) for the immediate form (0x802) is a different, valid instruction: it
     // lowers to MOV32I R5 with the word-1 immediate, and the IR must write exactly that constant into R5. The
-    // arithmetic generation keeps modifier bits in word 2 that the immediate form rejects.
+    // arithmetic generation keeps word-2 bits that the immediate form rejects: the FMUL's own (80, 86) are now refused
+    // earlier as bits the Mov row does not know, so the case gives it a lane mask other than 0xf (72-75), which the row
+    // names and the form refuses (S16.9 M14).
     invalid = input;
     invalid[4].words[0] = 0x00057802;
     if (arithmetic) {
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+        invalid[4].words[2] = 0x00000700;
+        REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native MOV modifiers");
     } else {
         const auto immediate = Shader::Ampere::LowerToMaxwell(invalid);
         REQUIRE(immediate);
@@ -3911,10 +3920,12 @@ TEST_CASE("Native constant integer absolute values preserve signed boundaries", 
     for (const Native invalid : {
              Native{{0x00057a13, 0x00c00140, 0, 0}}, // Unaligned constant address.
              Native{{0x00057a13, 0x40c00100, 0, 0}}, // Unsupported source modifier.
-             Native{{0x01057a13, 0x00c00100, 0, 0}}, // Reserved source register.
-             Native{{0x00057a13, 0x00c00100, 1, 0}}}) {
+             // A reserved source register (24) and a word-2 bit (64), the two before, are now refused earlier as bits
+             // the IAbs row does not know (S16.9 M14); the negation and the uniform marker are row bits the form refuses.
+             Native{{0x00057a13, 0x80c00100, 0, 0}},           // Unsupported negation.
+             Native{{0x00057a13, 0x00c00100, 0x08000000, 0}}}) { // Uniform marker on the constant form.
         const std::array<Native, 2> rejected{{invalid, VertexTransform.back()}};
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(rejected));
+        REQUIRE(Shader::Ampere::LowerToMaxwell(rejected).error == "native integer absolute mode");
     }
 }
 
@@ -3940,9 +3951,11 @@ TEST_CASE("Native uniform integer absolute values preserve signed boundaries", "
     for (const Native invalid : {
              Native{{0x00057c13, 0x00000004, 0, 0}},          // Uniform form without its marker.
              Native{{0x00057c13, 0x40000004, 0x08000000, 0}}, // Unsupported source modifier.
-             Native{{0x01057c13, 0x00000004, 0x08000000, 0}}}) { // Reserved source register.
+             // A reserved source register (24), the case before, is now refused earlier as a bit the IAbs row does not
+             // know (S16.9 M14); the negation is a row bit the form refuses.
+             Native{{0x00057c13, 0x80000004, 0x08000000, 0}}}) { // Unsupported negation.
         const std::array<Native, 2> rejected{{invalid, VertexTransform.back()}};
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(rejected));
+        REQUIRE(Shader::Ampere::LowerToMaxwell(rejected).error == "native integer absolute mode");
     }
 }
 
@@ -5498,8 +5511,10 @@ TEST_CASE("Native float predicate comparisons retain uniform values and source m
             REQUIRE(machine.predicates == expected);
             if (source != 63) REQUIRE(machine.regs[ur(source)] == std::bit_cast<u32>(value));
         }
+        // UR64 does not exist. Its bit (38) is outside the FSetP row's 6-bit uniform register field, so the unknown-bit
+        // rule refuses it before the form's own range check, which no row bit can reach any more (S16.9 M14).
         input[0].words[1] = 64;
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+        REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native bit 38 not known for FSetP");
     }
 }
 
@@ -6465,6 +6480,9 @@ TEST_CASE("Native cancellation refuses a run with another guard, another instruc
         INFO(what << ": offset=" << lowered.error_offset << " error=" << lowered.error);
         REQUIRE_FALSE(lowered);
         REQUIRE(lowered.error == "native barrier cancellation exit path");
+        // Every word passes the form check, so the run itself is what is refused (S16.9 M14).
+        for (const Native& instruction : program)
+            REQUIRE(Shader::Ampere::Lowering::FormCheck(instruction, instruction.Bits(0, 12)).empty());
         RequireTokenRefusal(program);
     };
     REQUIRE(Shader::Ampere::LowerToMaxwell(BreakRunProgram(FourMoves())));
@@ -6477,9 +6495,9 @@ TEST_CASE("Native cancellation refuses a run with another guard, another instruc
     refused("P1", with(1, {{0x00031802, 0x1234, 0xf00, 0}}));  // P1
     refused("no guard", with(1, {{0x00037802, 0x1234, 0xf00, 0}}));  // no guard while the BREAK has one
     refused("0x820", with(2, {{0x021b0820, 0x3c88888a, 0x00410000, 0}})); // a 0x820 (FMUL with an immediate)
-    refused("comparison", with(2, {{0x0000020c, 0x00000005, 0x70000000, 0}})); // an integer comparison, which writes a predicate
+    refused("comparison", with(2, {{0x0000020c, 0x00000005, 0x00000070, 0}})); // an integer comparison, which writes a predicate
     refused("branch", with(2, {{0x00000947, 16, 0x03800000, 0}}));         // a branch inside the run
-    refused("other 0x202 form", with(0, {{0x00020202, 4, 0xf01, 0}}));               // a 0x202 of another form
+    refused("other 0x202 form", with(0, {{0x00020202, 4, 0x700, 0}}));               // a 0x202 of another form (lane mask 7)
     // 64 moves are accepted, 65 are not.
     std::vector<Native> moves(64, Native{{0x00020202, 4, 0xf00, 0}});
     REQUIRE(Shader::Ampere::LowerToMaxwell(BreakRunProgram(moves)));
@@ -6590,10 +6608,12 @@ TEST_CASE("Native indexed interpolation adds the uniform byte offset to the attr
         REQUIRE(found);
     }
     input[0].words[0] = (input[0].words[0] & 0x00ffffffU) | (64U << 24);
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native uniform indexed interpolation mode");
+    // A base register other than RZ (32-39), which the form requires; bit 76, set here before, is now refused earlier
+    // as a bit the opcode's own mask does not know (S16.9 M14).
     input[0].words[0] = 0x04307526;
-    input[0].words[2] |= 1U << 12;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    input[0].words[1] = 0xfe;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native uniform indexed interpolation mode");
 }
 
 
@@ -6643,8 +6663,14 @@ TEST_CASE("Native uniform bit reverse preserves every bit and permits source des
         ScalarNativeMachine zero;
         zero.Execute(zero_block);
         REQUIRE(zero.regs[ur(dest)] == 0);
+        // UR64 does not exist: its bit (38) is outside the BRev row's 6-bit uniform register field, so the unknown-bit
+        // rule refuses it before the form's own range check (S16.9 M14). Without the uniform marker (91), a row bit,
+        // the form refuses by itself.
         input[0].words[1] = 64;
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+        REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native bit 38 not known for BRev");
+        input[0].words[1] = 63;
+        input[0].words[2] = 0;
+        REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native uniform bit reverse mode");
     }
 }
 
@@ -6966,9 +6992,13 @@ TEST_CASE("Native 64-bit float conversion retains predicates and rejects other m
         if (invalid == 1) modified[0].words[2] ^= 1U << 16;
         if (invalid == 2) modified[0].words[0] ^= 1U << 16;
         if (invalid == 3) modified[0].words[0] = (254U << 16) | (predicate << 12) | 0x311U;
-        if (invalid == 4) modified[0].words[1] |= 1U << 8;
-        if (invalid == 5) modified[0].words[0] |= 1U << 24;
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(modified));
+        // The source's abs and negation (62, 63), row bits the form refuses; bits 40 and 24, set here before, are now
+        // refused earlier as bits the F2I row does not know (S16.9 M14).
+        if (invalid == 4) modified[0].words[1] |= 1U << 30;
+        if (invalid == 5) modified[0].words[1] |= 1U << 31;
+        const auto refused = Shader::Ampere::LowerToMaxwell(modified);
+        REQUIRE_FALSE(refused);
+        if (invalid != 3) REQUIRE(refused.error == "native unsigned 64-bit float conversion mode");
     }
 }
 
@@ -7673,10 +7703,12 @@ TEST_CASE("Native deferred-blocking barrier remains a full workgroup synchroniza
     REQUIRE(machine.workgroup_barriers == 1);
     auto invalid = input;
     invalid[0].words[1] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native workgroup barrier mode");
+    // A word-2 bit the Bar row names (74) and the form refuses; bit 64, set here before, is now refused earlier as a bit
+    // the row does not know (S16.9 M14).
     invalid = input;
-    invalid[0].words[2] |= 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    invalid[0].words[2] |= 1U << 10;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native workgroup barrier mode");
 }
 
 
@@ -8260,9 +8292,12 @@ TEST_CASE("Native geometry program counter loads the native instruction address"
     REQUIRE(((result.instructions[1] >> 20) & 0xffffffffULL) == 0);
     REQUIRE((result.instructions[2] & 0xff) == 21);
     REQUIRE(((result.instructions[2] >> 20) & 0xffffffffULL) == 0x13);
+    // LEPC has no ISA row: its own mask is exactly what the form takes, so a bit outside it is refused as unknown
+    // (S16.9 M14: no row bit is left for the form's own check).
     Native unsupported = lepc;
     unsupported.words[1] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array{unsupported, VertexTransform.back()}, {}, false, true));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(std::array{unsupported, VertexTransform.back()}, {}, false, true).error ==
+            "native bit 32 not known for LEPC (no ISA row)");
 }
 
 TEST_CASE("Native geometry stage map and exit setup are geometry only", "[native-shader]") {
@@ -8276,9 +8311,12 @@ TEST_CASE("Native geometry stage map and exit setup are geometry only", "[native
     REQUIRE(result.instructions.size() == 2);
     REQUIRE((result.instructions[0] & 0xff) == 18);
     REQUIRE(((result.instructions[0] >> 20) & 0xff) == 5);
+    // No ISA row: the opcode's own mask is exactly what the form takes, so a bit outside it is refused as unknown
+    // (S16.9 M14: no row bit is left for the form's own check).
     Native unsupported = exit_setup;
     unsupported.words[1] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array{unsupported, VertexTransform.back()}, {}, false, true));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(std::array{unsupported, VertexTransform.back()}, {}, false, true).error ==
+            "native bit 32 not known for geometry exit setup (no ISA row)");
 }
 
 TEST_CASE("Native geometry programs lower their output instructions", "[native-shader]") {
@@ -12071,8 +12109,10 @@ TEST_CASE("Native register-to-predicate writes only masked predicate bits (main 
             REQUIRE(predicates[bit] == (bit < 3 ? bool(value & (1U << bit)) : bool(bit % 2 == 0)));
     }
     auto invalid = source;
-    invalid[0].words[2] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // A destination register (16-23), which the R2P row names and the form does not take; bit 64, set here before, is
+    // now refused earlier as a bit the row does not know (S16.9 M14).
+    invalid[0].words[0] |= 1U << 16;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native register-to-predicate mode");
 }
 
 
@@ -13068,7 +13108,10 @@ TEST_CASE("Native global reduction still rejects types and combinations Maxwell 
         REQUIRE(rejected(kRegister, 0x0010e300U | (operation << 23)));
     }
     REQUIRE(rejected(kRegister, 0x0010e700U | (8U << 23))); // EXCH (bit 90 is part of the uniform-form flags)
-    REQUIRE(rejected(kRegister, 0x0010f700)); // bit 76 (next to the type) is not accepted
+    // Bit 80, which the Atom row names, is not accepted by the form; bit 76 (next to the type), which this case set
+    // before, is now refused earlier as a bit the row does not know (S16.9 M14).
+    const std::array<Native, 2> input{{Native{{kRegister, 3, 0x0011e100, 0}}, VertexTransform.back()}};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native global reduction mode");
 }
 // S15.7 T2: FSWZADD 0xeb is lowered as the 0x50f8 FSWZADD with the Maxwell byte 0xd7 and, on the same predicate, the
 // sign flip of the destination in place (LOP32I.XOR 0x80000000); it is counted as a declared mitigation. 0x66 and 0x5a emit
@@ -13355,9 +13398,13 @@ TEST_CASE("Native partial gathers respect the extended uniform shadow boundary",
         case 1: invalid[1].words[1] = (invalid[1].words[1] & ~0xffU) | 182U; break;
         case 2: invalid[1].words[0] = (invalid[1].words[0] & ~0x00ff0000U) | (182U << 16); break;
         case 3: invalid[1].words[2] = 0x001e07b6; break;
-        case 4: invalid[1].words[2] |= 0x10000; break; // Bit 80 remains unsupported (the depth form, bit 78, is lowered since S10.2).
+        // A dimension the gather does not take (bit 62 in the field 61-63); bit 80, set here before, is now refused
+        // earlier as a bit the Tld4 row does not know (S16.9 M14; the depth form, bit 78, is lowered since S10.2).
+        case 4: invalid[1].words[1] |= 1U << 30; break;
         }
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+        const auto refused = Shader::Ampere::LowerToMaxwell(invalid);
+        REQUIRE_FALSE(refused);
+        if (mode == 4) REQUIRE(refused.error == "native texture gather mode");
     }
 }
 
@@ -13386,8 +13433,10 @@ TEST_CASE("Native register matrix transpose preserves every b16 tag and source a
     }
     REQUIRE(predicates == original_predicates);
     auto invalid = input;
-    invalid[0].words[2] = 1;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    // A bit of word 2 the Movm row names (78) and the transpose form does not take; bit 64, set here before, is now
+    // refused earlier as a bit the row does not know (S16.9 M14).
+    invalid[0].words[2] = 1U << 14;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native register matrix transpose mode");
     invalid = input;
     invalid[0].words[0] &= ~0xf000U;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
@@ -13585,13 +13634,18 @@ TEST_CASE("Native 2D mipmap query preserves selected channel coordinates and des
 
 TEST_CASE("Native mipmap queries reject unsupported modes and descriptor bank conflicts", "[native-shader]") {
     const Native query{{0x04007b69, 0x208008ff, 0x000002ff, 0x100f4200}};
-    for (const auto [word, bit] : std::array<std::pair<u32,u32>, 7>{{{1,0}, {1,27}, {1,28}, {1,30}, {2,0}, {2,12}, {2,27}}}) {
+    // Bits the Tmml row names and the form refuses: 53, 58 and 77 and 90 stand for 59, 60, 76 and 91, which this case
+    // flipped before and which are now refused earlier as bits the row does not know (S16.9 M14).
+    for (const auto [word, bit] : std::array<std::pair<u32,u32>, 7>{{{1,0}, {1,21}, {1,26}, {1,30}, {2,0}, {2,13}, {2,26}}}) {
         auto bad = query; bad.words[word] ^= 1U << bit;
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array{bad, VertexTransform.back()}));
+        const auto refused = Shader::Ampere::LowerToMaxwell(std::array{bad, VertexTransform.back()});
+        REQUIRE_FALSE(refused);
+        if (word != 2 || bit != 0) REQUIRE(refused.error == "native texture mipmap level query mode");
     }
     for (u32 mask : {0U, 3U, 4U, 8U, 15U}) {
         auto bad = query; bad.words[2] = 255 | (mask << 8);
-        REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array{bad, VertexTransform.back()}));
+        REQUIRE(Shader::Ampere::LowerToMaxwell(std::array{bad, VertexTransform.back()}).error ==
+                "native texture mipmap level query mode");
     }
     auto different_bank = query; different_bank.words[1] ^= 1U << 22;
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array{query, different_bank, VertexTransform.back()}));
@@ -13793,10 +13847,11 @@ TEST_CASE("Native mip count queries preserve aliased input and scalar output", "
     REQUIRE(copied_value != nullptr);
     REQUIRE(copied_value->GetOpcode() == IR::Opcode::GetRegister);
     REQUIRE(copied_value->Arg(0).Reg() == IR::Reg::R250);    // the copy takes the scratch result unchanged
-    // Bits beyond the component mask stay rejected.
+    // A bit the Txq row names and the form does not take (62) stays rejected; bit 76, beyond the component mask, which
+    // this case set before, is now refused earlier as a bit the row does not know (S16.9 M14).
     auto invalid = source;
-    invalid[0].words[2] = 0x000008ff | (1U << 12);
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(invalid));
+    invalid[0].words[1] |= 1U << 30;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(invalid).error == "native texture dimension query mode");
 }
 
 TEST_CASE("Heterogeneous buffer texture records require a proven matching tag branch", "[native-shader][buffer-texture-forms]") {
@@ -15011,8 +15066,10 @@ TEST_CASE("Native float to integer conversion applies a negated source", "[nativ
         REQUIRE(machine.regs[19] == std::bit_cast<u32>(value));
     }
     auto unsupported = input;
-    unsupported[0].words[1] |= 0x20000000U; // a bit no form uses
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(unsupported));
+    // A bit the F2I row names and this form does not take (60); bit 61, which no form uses and which this case set
+    // before, is now refused earlier as a bit the row does not know (S16.9 M14).
+    unsupported[0].words[1] |= 0x10000000U;
+    REQUIRE(Shader::Ampere::LowerToMaxwell(unsupported).error == "native float-to-integer conversion mode");
 }
 
 
@@ -15394,13 +15451,16 @@ TEST_CASE("Native FRND through a constant buffer keeps its bank offset rounding 
 
 TEST_CASE("Native FRND through a constant buffer refuses an unaligned address and an unknown format", "[native-shader]") {
     const u32 bad = GENERATE(0U, 1U, 2U);
-    // 0: word offset not a multiple of 4; 1: not the F32 -> F32 format; 2: a reserved high bit (bit 86) set.
+    // 0: word offset not a multiple of 4; 1: not the F32 -> F32 format; 2: a high bit the FRnd row names and the form
+    // does not take (84). Bit 86, which case 2 set before, is now refused earlier as a bit the row does not know
+    // (S16.9 M14).
     const std::array<Native, 2> input{{
         {{0x00077b07, bad == 0 ? (0xc2U << 6) : (0xc0U << 6),
-          bad == 1 ? 0x00005000U : bad == 2 ? 0x00605000U : 0x00205000U, 0}},
+          bad == 1 ? 0x00005000U : bad == 2 ? 0x00305000U : 0x00205000U, 0}},
         VertexTransform.back(),
     }};
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error ==
+            (bad == 0 ? "native constant buffer address" : "native floating round format"));
 }
 
 
@@ -15871,15 +15931,17 @@ TEST_CASE("Native packed half predicates combine with an input predicate, a comb
 
 TEST_CASE("Native packed half predicates still refuse operand modifiers and reserved fields", "[native-shader]") {
     const u32 bad = GENERATE(0U, 1U, 2U, 3U, 4U);
-    // 0: bits 64-68 (a dead field); 1: A negate (72); 2: A abs (73); 3: a destination in the destination field; 4: FTZ (80).
+    // 0: bits 64-68 (a dead field); 1: A negate (72); 2: A abs (73); 3: an A swizzle the form does not take (74); 4: FTZ
+    // (80). Case 3 set a destination (16) before, which is now refused earlier as a bit the HSetP2 row does not know
+    // (S16.9 M14).
     std::array<Native, 2> input{{{{0x0f007434, 0x2e662e66, 0x00f44820, 0}}, VertexTransform.back()}};
     REQUIRE(Shader::Ampere::LowerToMaxwell(input));
     if (bad == 0) input[0].words[2] |= 1U;
     if (bad == 1) input[0].words[2] |= 1U << 8;
     if (bad == 2) input[0].words[2] |= 1U << 9;
-    if (bad == 3) input[0].words[0] |= 1U << 16;
+    if (bad == 3) input[0].words[2] |= 1U << 10;
     if (bad == 4) input[0].words[2] |= 1U << 16;
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error == "native packed half predicate mode");
 }
 
 
@@ -16408,10 +16470,14 @@ TEST_CASE("Native CSMTEST refuses selectors, operand fields and input predicates
     const u32 bad = GENERATE(0U, 1U, 2U);
     std::array<Native, 2> input{{{{0x0000780d, 0x80000000, 0x03f06000, 0}}, VertexTransform.back()}};
     REQUIRE(Shader::Ampere::LowerToMaxwell(input));
-    if (bad == 0) input[0].words[2] |= 0x1000;            // another test selector
+    // CSMTEST has no ISA row: its own mask holds the selector bits the form reads (77-78) and the input predicate, so
+    // another selector is a selector bit cleared (bit 76, set here before, is now refused earlier as unknown), and a
+    // destination register, outside the mask by design, is refused as an unknown bit (S16.9 M14).
+    if (bad == 0) input[0].words[2] &= ~(1U << 13);       // another test selector
     if (bad == 1) input[0].words[0] |= 1U << 16;          // a destination register field
     if (bad == 2) input[0].words[2] &= ~(1U << 23);       // a different input predicate
-    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(input));
+    REQUIRE(Shader::Ampere::LowerToMaxwell(input).error ==
+            (bad == 1 ? "native bit 16 not known for CSMTEST (no ISA row)" : "native CSM test mode"));
 }
 
 
