@@ -465,6 +465,7 @@ struct Shared {
     std::atomic<u64> gpu_modified_queries{};
     std::atomic<u64> gpu_modified_true{};
     std::atomic<u64> gpu_modified_one_page{}; ///< Queries within one 4 KiB page
+    std::atomic<u64> gpu_modified_by_map{};   ///< CQ4: queries the page map answered without the range tree
     std::atomic<u64> drain_ticks{};
     std::atomic<u64> space_ticks{};
 };

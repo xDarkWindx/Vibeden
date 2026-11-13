@@ -85,6 +85,7 @@ add_library(
     page_table.cpp
     page_table.h
     param_package.cpp
+    page_filtered_range_set.h
     param_package.h
     parent_of_member.h
     point.h

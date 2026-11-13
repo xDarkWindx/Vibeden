@@ -11,6 +11,7 @@ add_executable(tests
     common/container_hash.cpp
     common/fibers.cpp
     common/host_memory.cpp
+    common/page_filtered_range_set.cpp
     common/param_package.cpp
     common/policy.cpp
     common/policy_legacy_l4.h

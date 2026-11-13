@@ -16,11 +16,11 @@ descrição tirada do primeiro comentário do arquivo. Docs têm o seu índice e
 | Ler e mexer no zip de dumps | `shader_zip.py` (`extract`, `add`, `drop`, `check`) | `tools/dumps/` |
 | Rodar casos do tradutor e do IR sem o emulador | `ir_suite.sh '<filtro>'` (stub de log; `TranslateProgram` não liga por `Settings::values`) | `tools/native-shader-harness/` |
 | Emitir SPIR-V com o backend real e validar | harnesses com o Sirit: `native-hmma-harness`, `native-mesh-harness`, `native-interpolation-harness` | `tools/` |
-| Conjunto de intervalos (inserir, apagar, intersectar) | `Common::RangeSet` (`boost::icl`; `Intersects` é `lower_bound`, sem filtro por página) | `src/common/range_sets.h`, `.inc` |
+| Conjunto de intervalos (inserir, apagar, intersectar) | `Common::RangeSet` (`boost::icl`; `Intersects` é `lower_bound`, sem filtro por página); `Common::PageFilteredRangeSet` (CQ4: o mesmo conjunto com um bit por página na frente, exato por página; `Intersects` negativo sem a árvore) | `src/common/range_sets.h`, `.inc`; `src/common/page_filtered_range_set.h` |
 | Faixas descartadas pelo cache de texturas e a cópia publicada para outras threads | `DiscardedRanges::Set`, `DiscardWatch::Publish`/`ObserveGpuRead` | `src/video_core/texture_cache/depth_color_conversion.h` | Which shader converter a copy between a depth and a colour image of the same bytes takes (CopyImage, ConvertImage); X8_D24 <-> A8B8G8R8 ported from Frizti/Fritchii 4f5c531. |
 | `src/video_core/texture_cache/discarded_ranges.h`, `discard_watch.h` |
 | Trecho contíguo GPU→dispositivo, com cache | `MemoryManager::DeviceContiguousSize` (32 entradas `contiguous_runs`) e `mapping_generation` (`video_core/map_generation.h`: sobe na entrada e na saída de `Map`, `MapSparse`, `Unmap`; protocolo do leitor no cabeçalho) | `src/video_core/memory_manager.h`, `.cpp` |
-| Memória modificada pela GPU ou pela CPU, por página | `memory_tracker_base.h` e `word_manager.h`; `BufferCache::IsRegionGpuModified` (`gpu_modified_ranges`) | `src/video_core/buffer_cache/` |
+| Memória modificada pela GPU ou pela CPU, por página | `memory_tracker_base.h` e `word_manager.h`; `BufferCache::IsRegionGpuModified` (`gpu_modified_ranges`, um `PageFilteredRangeSet` desde o CQ4) | `src/video_core/buffer_cache/` |
 | Estatísticas da thread de trás e do quadro | `BackStats` (`Enabled()`, `Stamp()`, `Add`), FrameStats (`frame_stats.h`), D2 a D5 | `src/video_core/back_thread_stats.h`, `frame_stats.h`, `fence_wait_stats.h` |
 | Escolha de comportamento com valor padrão, log e A/B | políticas L4 (`EDEN_POLICY`) | `src/core/policy_registry.h`; `docs/l4-policy-design.md` |
 | Anel entre a frente e a trás da GPU | `GpuSplit` (`Reserve`, `Commit`, `Drain`, `WaitForBack`) | `src/video_core/gpu_split.h`, `.cpp` |
@@ -39,6 +39,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/common/page_filtered_range_set.h` | CQ4 (docs/perf-ledger.md 9.2): `Common::RangeSet` com um bit por página de 4 KiB na frente (bit ligado exatamente quando alguma faixa toca a página); `Intersects` negativo sem a árvore, `Subtract` sem consulta por página; puro |
 | `src/common/log_budget.h` | Smell-D4: limitador de log que recomeça a cada partida (geração de sessão subida em `BackStats::BeginSession`; primeiras N e potências de dois); puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |
 
@@ -91,6 +92,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/tests/common/page_filtered_range_set.cpp` | testes do `PageFilteredRangeSet` contra o `RangeSet` puro (`[page-filtered-range-set]`; `cq-harness`) |
 | `src/tests/common/log_budget.cpp` | testes do `LogBudget` (`[log-budget]`; compila sozinho com Catch2) |
 | `src/tests/common/policy.cpp` | testes das políticas L4 (`policy-harness`) |
 | `src/tests/common/policy_legacy_l4.h` | Frozen oracle from e4b5fd4. Never used by production or updated with its parsers. |
@@ -226,6 +228,7 @@ Uma linha por ferramenta; o que cada uma cobre e como rodar está no `README.md`
 | `diagsession-json` | converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis (`diagsession-json/README.md`); a diagnosis tool, not a harness. | `tools/diagsession-json/diagsession_json.py`, `tools/diagsession-json/test_diagsession_json.py` |
 | `code-index` | confere que este índice lista todo arquivo nosso de `src/` e `tools/` e nada que sumiu (`--check`); `--skeleton` dá as linhas que faltam | `tools/code-index/code_index.py` |
 | `bc-encoder-harness` | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia para a imagem BC nem scheduler de produção | `tools/bc-encoder-harness/gpu.cpp` |
+| `cq-harness` | itens do caminho quente de `docs/perf-ledger.md` 9.2: CQ4, `common/page_filtered_range_set.h` real contra o `RangeSet` puro (oráculo diferencial, mapa exato por página, consultas à árvore no `Subtract`); não cobre a fiação no cache de buffers | `tools/cq-harness/mutants.py`, `tools/cq-harness/run.sh` |
 | `clear-cover-harness` | cabeçalhos puros de 7.10: `texture_cache/clear_cover.h` (o clear cobre a imagem; faixa contida) e `texture_cache/discarded_ranges.h` (conjunto de intervalos dos descartes, função de cobertura, consulta da cópia publicada | `tools/clear-cover-harness/mutants.py`, `tools/clear-cover-harness/mutants.sh`, `tools/clear-cover-harness/run.sh` |
 | `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `tools/command-list-harness/fakes/common/settings.h`, `tools/command-list-harness/fakes/core/core.h`, `tools/command-list-harness/fakes/video_core/control/channel_state.h`, `tools/command-list-harness/fakes/video_core/engines/kepler_compute.h`, `tools/command-list-harness/fakes/video_core/engines/maxwell_3d.h`, `tools/command-list-harness/fakes/video_core/gpu.h`, `tools/command-list-harness/fakes/video_core/guest_memory.h`, `tools/command-list-harness/fakes/video_core/memory_manager.h`, `tools/command-list-harness/fakes/video_core/rasterizer_interface.h`, `tools/command-list-harness/integration.cpp`, `tools/command-list-harness/mutants.py`, `tools/command-list-harness/run.sh`, `tools/command-list-harness/extract.py` |
 | `common` | shared pieces of the harnesses (the mutation executor). | `tools/common/catch2_executor.py`, `tools/common/catch2_executor_controls.cpp`, `tools/common/header_mutants.py` |

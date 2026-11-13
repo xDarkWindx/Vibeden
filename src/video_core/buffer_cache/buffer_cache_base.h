@@ -25,6 +25,7 @@
 #include "common/div_ceil.h"
 #include "common/literals.h"
 #include "common/lru_cache.h"
+#include "common/page_filtered_range_set.h"
 #include "common/range_sets.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -616,7 +617,9 @@ private:
 
     MemoryTracker memory_tracker;
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
-    Common::RangeSet<DAddr> gpu_modified_ranges;
+    /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
+    /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.
+    Common::PageFilteredRangeSet<DAddr, Tegra::MaxwellDeviceMemoryManager::AS_BITS> gpu_modified_ranges;
 
     /// Whether every GPU-written range is copied back to guest memory at the next fence. Switch 2
     /// titles (native tiling) copy back only what their CPU reads (cpu_read_ranges): copying

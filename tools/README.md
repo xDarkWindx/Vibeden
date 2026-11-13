@@ -18,6 +18,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   `upload-staging-harness` (`run.sh` and `mutants.py`; the upload staging guard against the real Vulkan pool reuse logic),
   `gpu-timestamp-harness` (`run.sh` and `mutants.py`; the native GPU report timestamp of P-1),
   `register-write-harness` (`run.sh` and `mutants.py`; the repeated register write table of D3),
+  `cq-harness` (`run.sh` and `mutants.py`; the hot path items of `docs/perf-ledger.md` 9.2: CQ4's page map),
   `native-mesh-harness` (`run.sh` and `mutants.py`; task and mesh SPIR-V emission with the real backend and Sirit, B4
   step 5), `mesh-state-harness` (`run.sh` and `mutants.py`; `video_core/mesh_state.h`, `mesh_draw.h` and `mesh_stats.h`, B4 steps 6 to 8).
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).

@@ -196,7 +196,7 @@ void Report() {
              "handle past the TIC or TSC table {:.0f}/s; "
              "null views of buffer-backed records (S13.47): integer format {:.0f}/s, no view of the type {:.0f}/s, "
              "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s, bound colour under depth compare {:.0f}/s; "
-             "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%",
+             "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%, answered by the page map {:.1f}%",
              per_s(d.table_downloads), avg(d.table_download_ticks, d.table_downloads) / ticks_per_us,
              avg(d.table_draws_since_compute, d.table_downloads),
              d.table_same + d.table_changed != 0
@@ -217,6 +217,9 @@ void Report() {
                                    static_cast<double>(gm_queries)
                              : 0.0,
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_one_page)) * 100.0 /
+                                   static_cast<double>(gm_queries)
+                             : 0.0,
+             gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_by_map)) * 100.0 /
                                    static_cast<double>(gm_queries)
                              : 0.0);
 

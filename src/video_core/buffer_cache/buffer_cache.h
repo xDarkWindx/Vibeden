@@ -163,7 +163,7 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
     // EDEN_LIST_DIAG (parts pop, blk): observe this application BEFORE anything below subtracts from
     // gpu_modified_ranges or uploads (docs/list-diag-design.md, 4 and 5). Off: the flag, a branch.
     VideoCommon::ListDiag::NoteApplyHook(
-        device_addr, size, gpu_modified_ranges, cpu_read_ranges, !AsyncBufferDownloads(),
+        device_addr, size, gpu_modified_ranges.Exact(), cpu_read_ranges, !AsyncBufferDownloads(),
         [this](u64 address, u8* out, size_t length) { device_memory.ReadBlockUnsafe(address, out, length); });
     // EDEN_LIST_DIAG (part blkcmp): a drawn range that returns below before the upload is counted as "no upload".
     const VideoCommon::ListDiag::BlkcmpScope blkcmp_scope;
@@ -852,10 +852,15 @@ template <class P>
 bool BufferCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
     // One lookup instead of visiting every range inside (~4% of the GPU thread for title 1's
     // inline uploads once GPU-written ranges are no longer cleared by downloads).
-    const bool modified = gpu_modified_ranges.Intersects(addr, size);
+    // CQ4: the page map answers the negative queries; only a marked page goes to the tree.
+    bool by_map = false;
+    const bool modified = gpu_modified_ranges.Intersects(addr, size, by_map);
     if (VideoCommon::BackStats::Enabled()) {
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.gpu_modified_queries, 1);
+        if (by_map) {
+            BackStats::Add(BackStats::shared.gpu_modified_by_map, 1);
+        }
         if (modified) {
             BackStats::Add(BackStats::shared.gpu_modified_true, 1);
         }
