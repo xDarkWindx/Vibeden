@@ -117,7 +117,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         if (opcode == 0x292 && (insn.Bits(40, 24) || insn.Bits(80, 1) ||
                                 insn.Bits(87, 4) != 15 || !insn.Bits(91, 1)))
             return fail(index, "native uniform logic mode"); // [merge-ulop3]
-        if (opcode == 0x291 || opcode == 0x2a4 || opcode == 0x4a4 || opcode == 0x8a4 || opcode == 0x891 || opcode == 0x892 || opcode == 0x890 || opcode == 0x290 || opcode == 0x292 || opcode == 0x8a5) {
+        // The opcodes remapped here are lowering/dispatch.h's RemappedOpcodes, the one list (S16.9 M13).
+        if (Lowering::IsRemappedOpcode(opcode)) {
             const u32 dst = uniform_register(insn.Bits(16, 8));
             const u32 a = uniform_register(insn.Bits(24, 8));
             const u32 c = uniform_register(insn.Bits(64, 8));

@@ -194,6 +194,14 @@ static_assert(Table.valid, "an opcode is listed twice, out of range or without a
 /// The family function for `opcode` (remapped, below 0x1000), or null when no family lowers it.
 inline constexpr const std::array<Handler, OpcodeCount>& Handlers = Detail::Table.handlers;
 
+/// Whether raw `opcode` is one LowerToMaxwellPass remaps to a family's opcode (the uniform remapping); the same list
+/// gives those opcodes their known bits.
+constexpr bool IsRemappedOpcode(u32 opcode) {
+    for (const u32 remapped : Detail::RemappedOpcodes)
+        if (remapped == opcode) return true;
+    return false;
+}
+
 /// What raw `opcode` (below 0x1000) explains: its ISA row with the form's extra bits, or the form's own mask; name null
 /// for an opcode the lowering neither lowers nor remaps.
 inline constexpr const Detail::KnownBits& KnownBitsOf(u32 opcode) {
