@@ -394,12 +394,21 @@ inline Outcome LowerSurfaceStore(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13): TLD4 and TLD do not read 84-86, the cache eviction priority,
+// which cannot change a fetched value; the zip sets 84 in both, so the field is a don't-care one (run D's probe:
+// ignored in every sample). TLD4's decoded bits include its bit 79 (half results), declared beside the entry.
+inline constexpr std::array TextureGatherForms{
+    FormBits{"TLD4", {}, {}, With(RowBitsWithout(0xb63, {{84, 3}}), BitMask({{79, 1}})), BitMask({{84, 3}})}};
+inline constexpr std::array TextureFetchForms{
+    FormBits{"TLD", {}, {}, RowBitsWithout(0xb66, {{84, 3}}), BitMask({{84, 3}})}};
+
 inline constexpr std::array TextureFetchHandlers{
     // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the
     // cross-check of S16.13 (bitprobe, decoded-ISA-unknown) found it, never set in the zip.
-    HandlerEntry{.opcode = 0xb63, .handler = &LowerTextureGather, .extra_known = {0, 0, 0x00008000U, 0}},
+    HandlerEntry{.opcode = 0xb63, .handler = &LowerTextureGather, .extra_known = {0, 0, 0x00008000U, 0},
+                 .forms = TextureGatherForms},
     HandlerEntry{0xf63, &LowerUniformHandleGather},
-    HandlerEntry{0xb66, &LowerTextureFetch},
+    HandlerEntry{.opcode = 0xb66, .handler = &LowerTextureFetch, .forms = TextureFetchForms},
     HandlerEntry{0xf66, &LowerUniformHandleFetch},
     HandlerEntry{0x370, &LowerBindlessTextureQuery},
     HandlerEntry{0xb6f, &LowerTextureQuery},

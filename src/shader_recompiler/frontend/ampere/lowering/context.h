@@ -379,6 +379,12 @@ constexpr std::array<u32, 4> RowBitsWithout(u32 opcode, std::initializer_list<Bi
     return row ? Without(row->known, ranges) : std::array<u32, 4>{};
 }
 
+/// `a` with the bits of `b` added.
+constexpr std::array<u32, 4> With(std::array<u32, 4> a, const std::array<u32, 4>& b) {
+    for (size_t word = 0; word < 4; ++word) a[word] |= b[word];
+    return a;
+}
+
 /// A field a form requires to hold one value (count 0: unused).
 struct CanonicalField {
     u32 offset = 0;

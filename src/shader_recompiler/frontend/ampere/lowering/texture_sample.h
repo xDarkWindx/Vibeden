@@ -440,8 +440,15 @@ inline Outcome LowerTextureGradientSample(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared form (native-shader-gaps.md S16.12, S16.13): TEX does not read 84-86, the cache eviction priority, which
+// cannot change a sampled value; the zip sets 84 in TEX, so the field is a don't-care one (run D's probe: ignored in
+// every sample, as in TLD and TLD4). Everything else the row names is read (Rd2 in 64-71 too, ignored only where no
+// third component is written).
+inline constexpr std::array TextureSampleForms{
+    FormBits{"TEX", {}, {}, RowBitsWithout(0xb60, {{84, 3}}), BitMask({{84, 3}})}};
+
 inline constexpr std::array TextureSampleHandlers{
-    HandlerEntry{0xb60, &LowerTextureSample},
+    HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms},
     HandlerEntry{0x361, &LowerBindlessCubeSample},
     HandlerEntry{0xf60, &LowerUniformHandleSample},
     HandlerEntry{0xb6c, &LowerTextureGradientSample},

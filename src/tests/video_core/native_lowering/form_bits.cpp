@@ -272,3 +272,20 @@ TEST_CASE("Native lowering refuses SEL, LEA and LOP3 bits their declared forms d
     REQUIRE(LowerOne(Flip(logic_uniform, 62)).error == ModelReason(62, "LOP3 (uniform)"));
     REQUIRE(LowerOne(Flip(logic_uniform, 91)).error == CanonicalReason(91, "LOP3 (uniform)"));
 }
+
+TEST_CASE("Native lowering ignores the texture cache eviction priority by declaration", "[native-lowering]") {
+    // lowering/texture_sample.h and texture_fetch.h: 84-86 is a don't-care field of TEX, TLD4 and TLD (the zip sets
+    // 84). Real words: TEX 114d14e800 stage4 @230 (84 set), TLD4 114fdb8700 stage4 @4b0.
+    const Instruction tex{{0x522c7b60, 0x30801051, 0x001e0f06, 0x100f4200}};
+    const Instruction gather{{0x06067b63, 0x30801c07, 0x001e0d0b, 0x000f4200}};
+    for (const Instruction& word : {tex, gather}) {
+        const auto lowered = LowerOne(word);
+        REQUIRE(lowered);
+        for (const u32 bit : {84U, 85U, 86U}) {
+            const auto other = LowerOne(Flip(word, bit));
+            INFO("bit " << bit << ": " << other.error);
+            REQUIRE(other);
+            REQUIRE(other.instructions == lowered.instructions);
+        }
+    }
+}
