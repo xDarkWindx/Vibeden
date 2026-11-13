@@ -6753,7 +6753,8 @@ capturas da janela do jogo na pasta (`anexo-feixes-1.jpg`, `anexo-feixes-2.jpg`)
 
 **O que a imagem mostra (usuário e capturas):** a porta **não** aparece (o arco mostra o lado de fora; o usuário confirma que
 a porta é fechada e não abre por dentro). Aparecem cunhas brancas opacas, de borda dura, que convergem num ponto e vão até a
-borda da tela; numa das capturas o ponto é a cabeça do Link.
+borda da tela; numa das capturas o ponto é a cabeça do Link. **As cunhas piscam muito, quadro a quadro** (usuário,
+2026-11-13): reforça vértice lido de memória não escrita, que muda a cada quadro, mais do que um índice errado e estável.
 
 **Leitura (hipótese, a mais forte):** as cunhas são objetos de mesh desenhados com **parte dos vértices no lugar e parte
 jogada longe** (posição não escrita, lida de outro vértice, ou com `w` zero, o que projeta para o infinito). Isso explica as
