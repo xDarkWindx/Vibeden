@@ -14863,6 +14863,72 @@ TEST_CASE("Native attribute stores shadow source registers above the reserve", "
     REQUIRE(refused.error == "native register shadowing mode");
 }
 
+// M15 (docs/native-shader-gaps.md S16.20 and S16.21; Frizti/Fritchii b328477840): store data operands in bits 32-39 that
+// the register forms do not cover. The ISBEWR of the Ocarina mesh programs stored R233..R252, inside the reserve, and
+// the store read the lowering's own registers (scratch, saved predicates, uniform mirror) instead of the native value.
+// With a UIMAD naming UR16 the reserve starts at R200: each reserved register must reach the emitted instruction as a
+// borrowed low register, filled from the shadow bank (bank 1) before it, and the low-register form must stay exactly
+// as it was (no copy). ISBERD's destination, refused before, is shadowed the same way.
+TEST_CASE("Native store data registers above the reserve are shadowed", "[native-shader]") {
+    struct Form {
+        const char* name;
+        Native high, low;
+        u64 mask, match; // identifies the emitted instruction
+        u32 shift;       // where it carries the operand
+        u32 reg, low_reg;
+    };
+    const auto [name, high, low, mask, match, shift, reg, low_reg] = GENERATE(
+        // ISBEWR.32.ATTR.O [R2 + 0x10], R240 (the S15.37 word with the Ocarina's reserved data register).
+        Form{"ISBEWR", {{0x02007927, 0x000010f0, 0x0000b800, 0}}, {{0x02007927, 0x00001001, 0x0000b800, 0}},
+             0xfff0000000000000ULL, 0xefc0000000000000ULL, 0, 240, 1},
+        // The same store with its address in R244 too: Ra was refused before.
+        Form{"ISBEWR address", {{0xf4007927, 0x000010f0, 0x0000b800, 0}}, {{0x02007927, 0x00001001, 0x0000b800, 0}},
+             0xfff0000000000000ULL, 0xefc0000000000000ULL, 8, 244, 2},
+        // ISBERD.32.ATTR.SKEW R240, [RZ]: the destination was refused before.
+        Form{"ISBERD", {{0xfff07923, 0, 0x00007800, 0}}, {{0xff017923, 0, 0x00007800, 0}},
+             0xfff0000000000000ULL, 0xefc0000000000000ULL, 0, 240, 1},
+        // ATOMG.E.ADD [UR4], R240 into R1.
+        Form{"ATOMG", {{0xff0179a8, 0x000000f0, 0x081ee144, 0}}, {{0xff0179a8, 0x00000003, 0x081ee144, 0}},
+             0xfff0000000000000ULL, 0xed00000000000000ULL, 20, 240, 3},
+        // RED.E.ADD.F32 [UR4], R240.
+        Form{"RED", {{0xff00798e, 0x000000f0, 0x0c10e704, 0}}, {{0xff00798e, 0x00000001, 0x0c10e704, 0}},
+             0xfff8000000000000ULL, 0xebf8000000000000ULL, 0, 240, 1},
+        // STS [UR9 + 0x130], R240 (the store was refused before: "native shared register vector overlaps uniform state").
+        Form{"STS", {{0xff007988, 0x000130f0, 0x08000809, 0}}, {{0xff007988, 0x00013020, 0x08000809, 0}},
+             0xfff8000000000000ULL, 0xef58000000000000ULL, 0, 240, 32},
+        // TXD.ARRAY_2D R4.., R4.., gradients R232..R235.
+        Form{"TXD", {{0x04047b6c, 0xa08008e8, 0x001e0f06, 0}}, {{0x04047b6c, 0xa080080c, 0x001e0f06, 0}},
+             0xff00000000000000ULL, 0xde00000000000000ULL, 20, 232, 12});
+    INFO(name);
+    const Native marker{{(4U << 24) | (16U << 16) | 0x78a4U, 5, 0x0f8e023f, 0}};
+    const auto lower = [&](const Native& word) {
+        const std::array<Native, 3> input{{marker, word, VertexTransform.back()}};
+        auto lowered = Shader::Ampere::LowerToMaxwell(input, {}, true);
+        INFO(lowered.error);
+        REQUIRE(lowered);
+        return std::vector<u64>(lowered.instructions.begin() + lowered.source_instruction_offsets[1],
+                                lowered.instructions.begin() + lowered.source_instruction_offsets[2]);
+    };
+    const auto is_copy = [](u64 word) { return (word >> 44) == ((0x5c98000000000000ULL >> 44) | 10); };
+    const auto shadowed = lower(high);
+    const auto emitted = std::ranges::find_if(shadowed, [&](u64 word) { return (word & mask) == match; });
+    REQUIRE(emitted != shadowed.end());
+    const u32 borrowed = static_cast<u32>(*emitted >> shift) & 0xff;
+    INFO("borrowed R" << borrowed);
+    REQUIRE(borrowed < 200);
+    REQUIRE(borrowed % 4 == reg % 4);
+    // The native value is copied in before the instruction and the borrowed register is restored after it.
+    REQUIRE(std::find(shadowed.begin(), emitted, Shader::Ampere::NativeRegisterCopy(0, borrowed, 1, reg)) != emitted);
+    REQUIRE(std::find(emitted, shadowed.end(), Shader::Ampere::NativeRegisterCopy(0, borrowed, 2, borrowed)) !=
+            shadowed.end());
+    // The low-register form is not touched.
+    const auto plain = lower(low);
+    REQUIRE(std::ranges::none_of(plain, is_copy));
+    const auto plain_emitted = std::ranges::find_if(plain, [&](u64 word) { return (word & mask) == match; });
+    REQUIRE(plain_emitted != plain.end());
+    REQUIRE((static_cast<u32>(*plain_emitted >> shift) & 0xff) == low_reg);
+}
+
 // S6: IADD3 naming registers above the reserve. 0x810 is the Ocarina word 98ce7810 (R206 = R152 + 0x20) that was refused with
 // "register shadowing mode"; 0x210 is the register-source twin. A UIMAD naming UR16 drops the reserve to R200, so R206 and
 // R210..R213 live in the shadow bank; distinct sources tell Ra, Rb and Rc apart and the registers below the reserve must

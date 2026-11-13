@@ -54,7 +54,7 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 18; // as the Vulkan cache's 39 (native-shader-gaps.md S15.73)
+constexpr u32 CACHE_VERSION = 19; // as the Vulkan cache's 40 (native-shader-gaps.md S15.73, S16.21)
 
 template <typename Container>
 auto MakeSpan(Container& container) {

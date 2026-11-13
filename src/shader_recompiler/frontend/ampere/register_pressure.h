@@ -84,9 +84,10 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
     case 0x23c:
         operand(16, 2); operand(24, input.Bits(75, 1) ? 4 : 2);
         operand(32, input.Bits(75, 1) ? 2 : 1); operand(64, 2); break;
-    case 0x388: case 0x984: {
+    // 0x988: STS through a uniform address, data at 32 like 0x388 (Ra is RZ there; the address is a uniform register).
+    case 0x388: case 0x984: case 0x988: {
         const u32 width = input.Bits(73, 3), count = width == 6 ? 4 : width == 5 ? 2 : 1;
-        operand(opcode == 0x388 ? 32 : 16, count); operand(24); break;
+        operand(opcode == 0x984 ? 16 : 32, count); operand(24); break;
     }
     case 0x387: case 0x983:
         operand(opcode == 0x387 ? 32 : 16); operand(24); break;
@@ -95,6 +96,22 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(opcode == 0x981 ? 16 : 32, count);
         operand(24, input.Bits(72, 1) ? 2 : 1); break;
     }
+    // M15 (docs/native-shader-gaps.md S16.20; Frizti/Fritchii b328477840 and fritchii-v5.8.4 4f5c531): the stage buffer
+    // of task and mesh programs. ISBERD reads into Rd from [Ra + offset]; ISBEWR stores its data register (32) to
+    // [Ra + offset]. The lowering passes these fields to the 0xefc0 pseudo instruction, so the rewritten registers are
+    // the ones it reads.
+    case 0x923: operand(16); operand(24); break;
+    case 0x927: operand(24); operand(32); break;
+    case 0x9a8: operand(16); operand(32); break; // ATOMG: result in Rd, data at 32; the address is a uniform pair.
+    // RED: address pair in Ra (Ra is RZ with a uniform address), data at 32 (a pair for the 64-bit types, which the
+    // lowering refuses).
+    case 0x98e:
+        operand(24, input.Bits(72, 1) ? 2 : 1);
+        operand(32, input.Bits(73, 3) == 2 || input.Bits(73, 3) == 5 ? 2 : 1); break;
+    // TXD: results in Rd/Rd+1 and the second pair at 64, coordinates in Ra (Ra+2 is the layer of ARRAY_2D), gradients
+    // in Rb..Rb+3.
+    case 0xb6c:
+        operand(16, 2); operand(24, input.Bits(61, 3) == 5 ? 3 : 2); operand(32, 4); operand(64, 2); break;
     default:
         result.valid = false; return result;
     }

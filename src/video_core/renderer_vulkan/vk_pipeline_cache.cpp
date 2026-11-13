@@ -78,7 +78,8 @@ using VideoCommon::GraphicsEnvironment;
 // 39: the cached programs are the code after the native lowering, so a lowering fix does not reach a cached program:
 // the lowering of 2026-11-13 (native-shader-gaps.md S15.73) drops the caches written before it. Bump this with every
 // change of the lowering's output.
-constexpr u32 CACHE_VERSION = 39;
+// 40: the ISBEWR data register and the other store data operands are shadowed (native-shader-gaps.md S16.21).
+constexpr u32 CACHE_VERSION = 40;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
