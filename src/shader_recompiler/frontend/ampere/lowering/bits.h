@@ -190,14 +190,27 @@ inline Outcome LowerUniformMove(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13). FLO and POPC read their source (Operand) and its inversion
+// (63) but not bit 62, the abs of an ALU source, which an integer source has not: never set in the zip, refused. The
+// uniform FLO 0xd00 carries the uniform-source flag (91) set in every one of the zip and its form let either value
+// through: canonical (1), as POPC 0xd09 already required. MOV through a constant buffer does not read 32-37 (below
+// the bank offset; never set in the zip).
+inline constexpr std::array FindLeadingOneForms{FormBits{"FLO", {}, {}, RowBitsWithout(0x300, {{62, 1}})}};
+inline constexpr std::array FindLeadingOneUniformForms{
+    FormBits{"FLO (uniform)", {}, {}, RowBitsWithout(0xd00, {{62, 1}, {91, 1}}), {}, {{{91, 1, 1}}}}};
+inline constexpr std::array PopulationCountForms{FormBits{"POPC", {}, {}, RowBitsWithout(0x309, {{62, 1}})}};
+inline constexpr std::array PopulationCountUniformForms{
+    FormBits{"POPC (uniform)", {}, {}, RowBitsWithout(0xd09, {{62, 1}})}};
+inline constexpr std::array MoveConstantForms{FormBits{"MOV (constant)", {}, {}, RowBitsWithout(0xa02, {{32, 6}})}};
+
 inline constexpr std::array BitHandlers{
     HandlerEntry{0x301, &LowerBitReverse},
     HandlerEntry{0x2be, &LowerUniformBitReverse},
-    HandlerEntry{0x300, &LowerFindLeadingOne},
-    HandlerEntry{0xd00, &LowerFindLeadingOne},
+    HandlerEntry{.opcode = 0x300, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneForms},
+    HandlerEntry{.opcode = 0xd00, .handler = &LowerFindLeadingOne, .forms = FindLeadingOneUniformForms},
     HandlerEntry{0x2bd, &LowerUniformFindLeadingOne},
-    HandlerEntry{0x309, &LowerPopulationCount},
-    HandlerEntry{0xd09, &LowerPopulationCount},
+    HandlerEntry{.opcode = 0x309, .handler = &LowerPopulationCount, .forms = PopulationCountForms},
+    HandlerEntry{.opcode = 0xd09, .handler = &LowerPopulationCount, .forms = PopulationCountUniformForms},
     HandlerEntry{0x2bf, &LowerUniformPopulationCount},
     HandlerEntry{0x81a, &LowerSignExtend},
     HandlerEntry{0x816, &LowerPermute},
@@ -205,7 +218,7 @@ inline constexpr std::array BitHandlers{
     HandlerEntry{0xc02, &LowerMove},
     HandlerEntry{0x202, &LowerMove},
     HandlerEntry{0x802, &LowerMove},
-    HandlerEntry{0xa02, &LowerMove},
+    HandlerEntry{.opcode = 0xa02, .handler = &LowerMove, .forms = MoveConstantForms},
     HandlerEntry{0x882, &LowerUniformMoveImmediate},
     HandlerEntry{0xc82, &LowerUniformMove},
 };

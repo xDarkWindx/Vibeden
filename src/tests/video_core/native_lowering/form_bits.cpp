@@ -208,3 +208,21 @@ TEST_CASE("Native lowering refuses ISETP and FSETP bits their declared forms do 
     REQUIRE(LowerOne(Flip(isetp_ex_uniform, 91)).error == CanonicalReason(91, "ISETP.EX"));
     REQUIRE(LowerOne(Flip(fsetp_uniform, 91)).error == CanonicalReason(91, "FSETP (uniform)"));
 }
+
+TEST_CASE("Native lowering refuses FLO, POPC and constant MOV bits their declared forms do not model", "[native-lowering]") {
+    // lowering/bits.h: 62 (an ALU source's abs) is not read by FLO and POPC, 32-37 not by MOV through a constant
+    // buffer, and the uniform FLO's 91 is canonical. Real words: FLO 114996d600 stage0 @6b30, POPC 114993c300 stage0
+    // @4470, FLO uniform 114992d600 stage0 @1750, POPC uniform 114993c300 stage0 @4400, MOV 114c0da800 stage4 @1460.
+    const Instruction flo{{0x00077300, 0x00000007, 0x000e0400, 0x002e2400}};
+    const Instruction popc{{0x00127309, 0x00000011, 0x00000000, 0x000e6200}};
+    const Instruction flo_uniform{{0x00147d00, 0x00000006, 0x080e0000, 0x000e2200}};
+    const Instruction popc_uniform{{0x000d7d09, 0x00000006, 0x08000000, 0x000ee200}};
+    const Instruction move_constant{{0x003a0a02, 0x0140d200, 0x00000f00, 0x000fc600}};
+    for (const Instruction& word : {flo, popc, flo_uniform, popc_uniform, move_constant}) REQUIRE(LowerOne(word));
+    REQUIRE(LowerOne(Flip(flo, 62)).error == ModelReason(62, "FLO"));
+    REQUIRE(LowerOne(Flip(popc, 62)).error == ModelReason(62, "POPC"));
+    REQUIRE(LowerOne(Flip(flo_uniform, 62)).error == ModelReason(62, "FLO (uniform)"));
+    REQUIRE(LowerOne(Flip(flo_uniform, 91)).error == CanonicalReason(91, "FLO (uniform)"));
+    REQUIRE(LowerOne(Flip(popc_uniform, 62)).error == ModelReason(62, "POPC (uniform)"));
+    for (const u32 bit : {32U, 37U}) REQUIRE(LowerOne(Flip(move_constant, bit)).error == ModelReason(bit, "MOV (constant)"));
+}
