@@ -44,6 +44,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **A branch `refactor-lowering` compila no MSVC e roda (usuário, 2026-11-13).** Captura do Ocarina na cabana com o
+  título `1c0ce82281-HEAD | MSVC 19.51.36260.0`, 29 FPS na barra, imagem igual à do `dev` de antes das correções (a
+  porta continua branca: a branch não tem M15 nem M17, que estão só no `dev`). É a primeira compilação real da
+  reestruturação. **Em curso: rebase da branch sobre o `dev` (codador, no worktree `/home/user/Vibeden-refactor`), para
+  um build só ter tudo;** o `dev` avança até ela (`--ff-only`) depois da leitura do planejador. Enquanto isso, **nenhum
+  commit novo no `dev`**, para o avanço continuar direto.
 - **Também chegaram em 2026-11-13:** o `vulkan.bin` antigo do Ocarina (versão 39, `docs/dumps/pipeline-cache/`) e o
   perfil do `vulkaninfo` da máquina do usuário (`docs/reference/host-rtx5060ti-610.88/`). A fazer: o leitor do cache de
   pipelines e trocar os valores supostos de `UserProfile()`/`UserHost()` do caso oculto pelos do perfil.
