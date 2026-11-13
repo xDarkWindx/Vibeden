@@ -138,3 +138,28 @@ TEST_CASE("Every form of the native lowering declares its register operands", "[
     }
     CHECK(forms == 232);
 }
+
+TEST_CASE("Native multi-register operand that runs into the reserve is refused", "[native-register-operands]") {
+    // M18 (docs/native-shader-gaps.md S16.9, S16.22): TXD's gradients are four registers from Rb (the array TXD of
+    // native_shader.cpp). The shadow decision used to look at the first one only, so gradients that start just below
+    // the reserve were lowered as they were and read the first registers of the reserve. The form's own guard checks
+    // fixed numbers (R247 and up), which a program using the uniform bank (reserve lower, here by the ULDC of the gather
+    // case) never reaches. Now the whole span is inspected; the operand straddles a quartet into the reserve, which the
+    // shadowing cannot borrow, so it is refused.
+    constexpr Instruction uniform{{0x003e7ab9, 0, 0x800, 0}};
+    constexpr auto gradients = [](u32 rb) {
+        return Instruction{{0x04047b6cU, 0xa0800800U | rb, 0x001e0f06U, 0x000fe200U}};
+    };
+    std::array program{uniform, gradients(12), Exit};
+    Lowering::Program scan{program, {}, true, false, 0, Shader::Ampere::UniformBankBase, BarrierMode::Tokens};
+    Lowering::ScanRegisterReserve(scan);
+    const u32 reserve = scan.reserved_register;
+    REQUIRE(reserve < 240);
+    REQUIRE(reserve % 4 == 0);
+    program[1] = gradients(reserve - 4);
+    REQUIRE(Shader::Ampere::LowerToMaxwell(program, {}, true));
+    program[1] = gradients(reserve - 2);
+    const auto refused = Shader::Ampere::LowerToMaxwell(program, {}, true);
+    CHECK_FALSE(refused);
+    CHECK(refused.error == "native register shadowing mode");
+}

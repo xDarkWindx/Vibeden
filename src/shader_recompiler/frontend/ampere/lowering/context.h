@@ -219,8 +219,8 @@ struct Context {
 
     /// The native register named by the 8-bit field at `bit` of the instruction as the driver left it (shadowed or
     /// mapped), for a form to read or write: the one way a form reads a register field (native-shader-gaps.md S16.20.2
-    /// guard 1). A field its raw opcode does not declare, or a declared vector register still inside the reserve (its
-    /// first register, as the shadow decision inspects it), is a refusal with the reason (deferred like the other
+    /// guard 1). A field its raw opcode does not declare, or a declared vector operand still reaching into the reserve
+    /// (any register of its span, as the shadow decision inspects it), is a refusal with the reason (deferred like the other
     /// operand errors: the form runs on with RZ, and the epilogue refuses the instruction), never a register of the
     /// lowering's own state.
     u32 Reg(u32 bit) {
@@ -232,11 +232,16 @@ struct Context {
             return 255;
         }
         const u32 reg = insn.Bits(bit, 8);
-        // The first register of the field, as the shadow decision inspects it.
-        if (operand->bank == RegisterBank::Vector && InReserve(reg, program.reserved_register)) {
-            DeferRefusal(InternRefusal("native register field at " + std::to_string(bit) +
-                                       " inside the lowering's reserve for opcode " + HexOpcode(original_opcode)));
-            return 255;
+        // Every register of the operand's span, as the shadow decision inspects it (S16.9 M18).
+        if (operand->bank == RegisterBank::Vector && reg != 255) {
+            for (u32 component = 0; component < count; ++component) {
+                if (InReserve(reg + component, program.reserved_register)) {
+                    DeferRefusal(InternRefusal("native register field at " + std::to_string(bit) +
+                                               " inside the lowering's reserve for opcode " +
+                                               HexOpcode(original_opcode)));
+                    return 255;
+                }
+            }
         }
         return reg;
     }

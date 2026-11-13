@@ -110,14 +110,19 @@ constexpr bool InReserve(u32 reg, u32 reserved) {
 }
 
 /// Whether native instruction `insn` names a register of the reserve (at or above `reserved`, RZ excepted) in a
-/// presumed field or in a declared vector operand: the first register of each field.
+/// presumed field (its first register) or anywhere in the span of a declared vector operand: an operand of several
+/// registers that starts below the reserve and runs into it needs the shadow too (S16.9 M18; with the reserve on a
+/// quartet boundary, the shadowing then refuses it, as it refuses every operand that straddles a quartet).
 inline bool RequiresShadow(const Instruction& insn, const Registers& registers, u32 reserved) {
     for (const u32 bit : {16U, 24U, 32U, 64U})
         if (PresumedRegisterField(insn, bit) && InReserve(insn.Bits(bit, 8), reserved)) return true;
-    for (const RegisterOperand& operand : registers.operands)
-        if (operand.bank == RegisterBank::Vector && operand.Count(insn) > 0 &&
-            InReserve(insn.Bits(operand.bit, 8), reserved))
-            return true;
+    for (const RegisterOperand& operand : registers.operands) {
+        if (operand.bank != RegisterBank::Vector) continue;
+        const u32 reg = insn.Bits(operand.bit, 8), count = operand.Count(insn);
+        if (reg == 255) continue;
+        for (u32 component = 0; component < count; ++component)
+            if (InReserve(reg + component, reserved)) return true;
+    }
     return false;
 }
 
