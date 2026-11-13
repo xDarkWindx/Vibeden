@@ -6358,3 +6358,16 @@ fase 1/1. `msvc-check faa65fb`: 23 arquivos, 21 verificados, 0 achados; `--all-l
 com `native_shader_captured.cpp`. **Só o Windows confirma:** o build; com `dump_guest_shaders` ligado e o cache de shaders
 fora do lugar, os `.env` ao lado dos `.ash` e os dois computes recusados no jogo na pasta de dump (linha `dumped after its
 failure`), o que deixa a nuvem reproduzir o "Failed to track indirect branch"; a linha `[Mesh]` com `quad topology`.
+
+### S15.57 Decisões sobre S15.55 e S15.56 (planejador, 2026-11-13)
+
+- **Os dois relatos seguem para o revisor** (`inbox/reviewer.md`).
+- **Smell-D4, aprovada a proposta do codador (localizada, prioridade baixa: diagnóstico):** contador de geração de sessão
+  incrementado em `BackStats::BeginSession` e um `LogBudget` que guarda geração e contagem num atômico e recomeça quando a
+  geração muda; os limitadores parecidos viram esse um. Entra no próximo lote do codador, depois da rodada.
+- **O compute do "Failed to track indirect branch" nunca chegou ao zip** (o dump vinha depois do CFG); com `e3743fb` ele
+  é dumpado no tratador da falha. A rodada do B4 (`windows-pending.md`) pede o dump ligado e o zip da pasta `dump`.
+- **Teste do usuário em `8e5cd7c` (2026-11-13, sem log ainda):** plantas na cabana aparecem; porta e sombra não. Lido:
+  o mesh desenha parte dos programas. A porta e as heras são do mesh (M0) e podiam estar na recusa que S15-D23 tirou
+  (`0510abb`, depois de `8e5cd7c`); a sombra não depende do mesh (M0) e segue com os dois computes recusados. Hipóteses
+  até o log.

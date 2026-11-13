@@ -38,3 +38,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 6. **CQ1, delta (planejador, 2026-11-12):** `gpu-contract-inventory.md` 7.10.35 fecha 7.10-B8 e 7.10-B9 com as formas
    do parecer e decide 7.10-D7 a D11. O CQ2 voltou para o planejador (7.9.36). As decisões sobre os pareceres do B4 e dos
    computes estão em `native-shader-gaps.md` S15.52 (o delta do B4 volta como diff do codador).
+
+7. **Deltas do codador (2026-11-12 e 13):** S15.55 (`b6a8d57..14902c4`: S15-B7 na fase certa, S15-I3, S15-B6 e as deixas do
+   B4) e S15.56 (`471d97c..2171939`: Smell-D6, D7 e D12, S15-D33, o lote de falhas silenciosas). Decisões do planejador em
+   S15.57. Volta só o que S15-B6 e S15-B7 pediam, mais o diff novo.

@@ -1,28 +1,8 @@
 # Pedidos em aberto ao codador
 
-Pareceres de `8e5cd7c7` e decisões em `native-shader-gaps.md` S15.52 (planejador, 2026-11-12). **Nesta ordem:**
-
-1. **S15-B7, o caso de compute na fase certa (localizada).** O `[.native-shader-captured]` carrega cada `*_cs.ash` no
-   endereço em que foi gravado (`0x50` num título nativo: `ComputeEnvironment`, `DumpImpl`) e **falha se a fase estiver
-   errada** (por exemplo, exige zero em toda posição de escalonamento do arquivo lido). Refaça S15.50 sobre a rodada nova
-   e diga o porte `c9cc7f3` como emissor sem ocorrência demonstrada. Os pedidos S15-I1 e S15-I4 caíram (S15.52).
-2. **S15-I3 com a lista nova:** `2d26fefebaf3b6d2`, `2fc477c1ee510edb`, `b55180d4c7cee40a`, `bbb043c34e2d2e47` abortam
-   no Sirit (`OpAccessChain` com tipo de id 0 em `DefineGlobalMemoryFunctions`). Garanta o tipo sempre que a função for
-   emitida, com teste que aborta sem a correção.
-3. **B4, delta de S15-B6 e as deixas incorporadas (contrato; S15.52):** os quatro limites combinados e de saída em
-   `Limits`/`CheckPipeline`, com caso no limite e um acima e mutação; S15-D23 (linha mantida sem saída, aviso e contador),
-   D26 (aviso na primeira ocorrência de cada aproximação), D27 (log do cabeçalho não mapeado limitado), D28 (sujar os
-   quatro estados ao sair de mesh), D29 (`OpUMin` da contagem da task com `maxMeshWorkGroupCount`), D30 (no relato).
-   **Aproveitando a obra (maus cheiros, `history/code-smells-2026-11-12.md` 6):** Smell-D6 (`drawing_indirect` e
-   `drawing_instances` por argumento) e Smell-D7 (grupos de mesh sem a conversão de quads de `MakeDrawParams`, ou o
-   relato diz por que ela é certa). No item 1, o caso dos dumps vai para arquivo próprio (Smell-D12).
-4. **Depois, se der: S15-D33**, metadados do dump ao lado do `.ash` (endereço inicial, deslocamento, workgroup, memória
-   compartilhada, `cbuf_values`), lidos pelo caso.
-5. **Lote localizado de falha silenciosa e log sem limite** (depois dos anteriores; `history/code-smells-2026-11-12.md`
-   6): Smell-D2, Smell-D3 (só o log), Smell-D4 com Smell-D19, Smell-D20 com Smell-D21, Smell-D8. Um commit por cheiro.
-
-**Seu handoff passa do teto (revisão de rotina, Rot-D4: 132 linhas, teto 40, `handoff-template.md` 1.8):** no fim da
-próxima entrega, deixe-o com só o estado atual e ponteiros; o resto vai para `history/` sem mudar texto.
+Tudo o que estava aqui foi entregue (S15.55, S15.56) e está com o revisor. **Nada novo até o parecer e a rodada do
+usuário** (`windows-pending.md`, "Rodada do B4"). Fica decidido para o próximo lote, depois deles: Smell-D4 pela sua
+proposta (`native-shader-gaps.md` S15.57).
 
 **Procure antes de construir (`AGENTS.md` 6, regra nova de 2026-11-12).** Para o item 1: o caso
 `[.native-shader-captured]` de `native_shader.cpp` já carrega código, SPH e bancos de cbuf de uma pasta
