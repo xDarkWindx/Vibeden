@@ -30,7 +30,7 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         return ctx.Fail("native uniform add source mode");
     if ((ctx.insn.words[2] & ~(0x000e0000U | (ctx.opcode == 0xc10 ? 0x08000000U : 0U))) == 0x07f1e0ffU && ctx.insn.Bits(81, 3) != 7 &&
         (ctx.opcode == 0x810 || !ctx.insn.Bits(63, 1))) {
-        const u32 a = ctx.insn.Bits(24, 8);
+        const u32 a = ctx.Reg(24);
         if ((a >= 250 && a != 255) || (ctx.dest >= 250 && ctx.dest != 255) ||
             (ctx.opcode != 0x810 && ctx.insn.Bits(63, 1)) ||
             (ctx.opcode == 0x210 && (ctx.insn.words[1] & ~0xffU)))
@@ -51,7 +51,7 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         ctx.MovImm(ScratchA, 1);
         ctx.Emit(MaxwellOp::SelRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{255} << 20) |
             (u64{ctx.insn.Bits(87, 3)} << 39) | (u64{ctx.insn.Bits(90, 1)} << 42));
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{b} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(24)} << 8) | (u64{b} << 20));
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (ctx.dest << 8) | (u64{ScratchA} << 20));
         return Outcome::Lowered;
     }
@@ -60,15 +60,15 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
     const bool negate_c = ctx.insn.Bits(75, 1);
     const bool outputs_carry = ctx.insn.Bits(81, 3) != 7 || ctx.insn.Bits(84, 3) != 7;
     if (extended_add || negate_c || ctx.insn.Bits(84, 3) != 7 ||
-        (outputs_carry && (ctx.insn.Bits(64, 8) != 255 || negate_a || negate_b))) {
-        const u32 a = ctx.insn.Bits(24, 8), c = ctx.insn.Bits(64, 8);
+        (outputs_carry && (ctx.Reg(64) != 255 || negate_a || negate_b))) {
+        const u32 a = ctx.Reg(24), c = ctx.Reg(64);
         const u32 first_output = ctx.insn.Bits(81, 3), second_output = ctx.insn.Bits(84, 3);
         if (ctx.guarded_uniform || (first_output != 7 && first_output == second_output) ||
             (ctx.opcode == 0xa10 && (ctx.insn.Bits(62, 1) || ctx.insn.Bits(54, 5) >= 18)) || ctx.insn.Bits(73, 1) || ctx.insn.Bits(76, 1) ||
             (a >= 250 && a != 255) || (c >= 250 && c != 255) ||
             (ctx.dest >= 250 && ctx.dest != 255) ||
             (ctx.opcode == 0x210 && ((ctx.insn.words[1] & ~0x800000ffU) ||
-                (ctx.insn.Bits(32, 8) >= 250 && ctx.insn.Bits(32, 8) != 255))) ||
+                (ctx.Reg(32) >= 250 && ctx.Reg(32) != 255))) ||
             (!extended_add && (ctx.insn.Bits(77, 4) != 15 || ctx.insn.Bits(87, 4) != 15)))
             return ctx.Fail("native three-input carry mode");
         const auto move = [&](u32 target, u32 source) {
@@ -122,26 +122,26 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
         }
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(64, 8) != 255 && !(ctx.insn.Bits(73, 4) & ~4U) && ctx.insn.Bits(77, 7) == 0x7f && ctx.insn.Bits(84, 7) == 0x7f) {
+    if (ctx.Reg(64) != 255 && !(ctx.insn.Bits(73, 4) & ~4U) && ctx.insn.Bits(77, 7) == 0x7f && ctx.insn.Bits(84, 7) == 0x7f) {
         const u32 b = ctx.Operand(1, false);
-        ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
             (u64{b} << 20) | (u64{negate_b} << 48) | (u64{ctx.insn.Bits(72, 1)} << 49));
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{ctx.insn.Bits(64, 8)} << 20) |
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{ctx.Reg(64)} << 20) |
              (u64{ctx.insn.Bits(75, 1)} << 48));
         return Outcome::Lowered;
     }
-    if (ctx.insn.Bits(64, 8) != 255 || ctx.insn.Bits(73, 4) || ctx.insn.Bits(77, 7) != 0x7f || ctx.insn.Bits(84, 7) != 0x7f) return ctx.Fail("native integer carry/third source");
+    if (ctx.Reg(64) != 255 || ctx.insn.Bits(73, 4) || ctx.insn.Bits(77, 7) != 0x7f || ctx.insn.Bits(84, 7) != 0x7f) return ctx.Fail("native integer carry/third source");
     if (ctx.opcode == 0xa10 || ctx.opcode == 0xc10) {
         const u32 b = ctx.Operand(1, false);
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{b} << 20) |
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(24)} << 8) | (u64{b} << 20) |
             (u64{ctx.insn.Bits(63, 1)} << 48) | (u64{ctx.insn.Bits(72, 1)} << 49));
     } else if (ctx.opcode == 0x210) {
         if (ctx.insn.words[1] & ~0x800000ffU) return ctx.Fail("native integer add register modifiers");
-        const u32 b = ctx.insn.Bits(32, 8);
-        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        const u32 b = ctx.Reg(32);
+        ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ctx.Reg(24)} << 8) |
              (u64{b} << 20) | (u64{ctx.insn.Bits(63, 1)} << 48) | (u64{ctx.insn.Bits(72, 1)} << 49));
     } else {
-        ctx.Emit(ctx.Base(MaxwellOp::IAdd32Immediate) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.words[1]} << 20) | (u64{ctx.insn.Bits(72, 1)} << 56));
+        ctx.Emit(ctx.Base(MaxwellOp::IAdd32Immediate) | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.words[1]} << 20) | (u64{ctx.insn.Bits(72, 1)} << 56));
     }
     return Outcome::Lowered;
 }
@@ -150,8 +150,8 @@ inline Outcome LowerIntegerAdd3(Context& ctx) {
 inline Outcome LowerLeaConstantBase(Context& ctx) {
     if ((ctx.insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
         const u32 base_high = ctx.Operand(1, false);
-        ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
-             (u64{ctx.insn.Bits(64, 8)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
+        ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
+             (u64{ctx.Reg(64)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
         ctx.MovImm(ScratchC, 1);
         ctx.Emit(MaxwellOp::SelRegister | ctx.predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
              (u64{ctx.insn.Bits(87, 4)} << 39));
@@ -160,7 +160,7 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
         return Outcome::Lowered;
     }
     if ((ctx.insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff && !ctx.insn.Bits(62, 2)) {
-        const u32 source = ctx.insn.Bits(24, 8), base_high = ctx.Operand(1, false);
+        const u32 source = ctx.Reg(24), base_high = ctx.Operand(1, false);
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{source} << 8) |
              (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{1} << 48));
         ctx.MovImm(ScratchC, 1);
@@ -172,10 +172,10 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
     }
     if (ctx.insn.Bits(80, 1)) {
         if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(81, 3) != 7 ||
-            ctx.insn.Bits(64, 8) != 255 || ctx.insn.Bits(62, 2))
+            ctx.Reg(64) != 255 || ctx.insn.Bits(62, 2))
             return ctx.Fail("native constant high effective address mode");
         const u32 b = ctx.Operand(1, false);
-        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
              (u64{32 - ctx.insn.Bits(75, 5)} << 20));
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{b} << 20));
         return Outcome::Lowered;
@@ -184,7 +184,7 @@ inline Outcome LowerLeaConstantBase(Context& ctx) {
         ctx.insn.Bits(62, 2))
         return ctx.Fail("native constant LEA carry mode");
     const u32 b = ctx.Operand(1, false);
-    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.Reg(24)} << 8) |
         (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
     if (ctx.insn.Bits(81, 3) != 7) ctx.Emit(MaxwellOp::ISetpRegister | ctx.predicate | 7 | (u64{ctx.insn.Bits(81, 3)} << 3) |
         (ctx.dest << 8) | (u64{b} << 20) | (u64{7} << 39) | (u64{1} << 49));
@@ -196,9 +196,9 @@ inline Outcome LowerLea(Context& ctx) {
     if (ctx.opcode == 0xc11 && ((ctx.insn.words[1] & ~0xffU) || !ctx.insn.Bits(91, 1)))
         return ctx.Fail("native uniform effective address mode");
     if (ctx.opcode == 0x211 && !(ctx.insn.words[1] & ~0xffU) && (ctx.insn.words[2] & ~(0x0780f800U | 0xffU)) == 0x000f0400U && !ctx.insn.Bits(62, 2)) {
-        const u32 base_high = ctx.insn.Bits(32, 8);
-        ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
-             (u64{ctx.insn.Bits(64, 8)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
+        const u32 base_high = ctx.Reg(32);
+        ctx.Emit(MaxwellOp::ShfLeftImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
+             (u64{ctx.Reg(64)} << 39) | (u64{ctx.insn.Bits(75, 5)} << 20));
         ctx.MovImm(ScratchC, 1);
         ctx.Emit(MaxwellOp::SelRegister | ctx.predicate | ScratchC | (u64{ScratchC} << 8) | (u64{255} << 20) |
              (u64{ctx.insn.Bits(87, 4)} << 39));
@@ -208,7 +208,7 @@ inline Outcome LowerLea(Context& ctx) {
     }
     if (ctx.opcode == 0x211 && (ctx.insn.words[2] & ~(0x07800000U | 0x0000f800U)) == 0x000f06ff &&
         !(ctx.insn.words[1] & ~0xffU)) {
-        const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+        const u32 a = ctx.Reg(24), b = ctx.Reg(32);
         ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{a} << 8) |
              (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{1} << 48));
         ctx.MovImm(ScratchC, 1);
@@ -220,10 +220,10 @@ inline Outcome LowerLea(Context& ctx) {
     }
     if (ctx.insn.Bits(80, 1)) {
         if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(81, 3) != 7 ||
-            ctx.insn.Bits(64, 8) != 255 || (ctx.opcode != 0x811 && ctx.insn.Bits(62, 2)))
+            ctx.Reg(64) != 255 || (ctx.opcode != 0x811 && ctx.insn.Bits(62, 2)))
             return ctx.Fail("native high effective address mode");
-        const u32 b = ctx.opcode == 0xc11 || ctx.opcode == 0x811 ? ctx.Operand(1, false) : ctx.insn.Bits(32, 8);
-        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        const u32 b = ctx.opcode == 0xc11 || ctx.opcode == 0x811 ? ctx.Operand(1, false) : ctx.Reg(32);
+        ctx.Emit(MaxwellOp::ShrImmediate | ctx.predicate | ScratchA | (u64{ctx.Reg(24)} << 8) |
             (u64{32 - ctx.insn.Bits(75, 5)} << 20) | (u64{ctx.insn.Bits(73, 1)} << 48));
         ctx.Emit(ctx.Base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) |
             (u64{b} << 20));
@@ -231,9 +231,9 @@ inline Outcome LowerLea(Context& ctx) {
     }
     if (ctx.opcode == 0x211 && (ctx.insn.words[2] & ~0x000ef800U) == 0x078000ffU &&
         !(ctx.insn.words[1] & ~0xffU) && ctx.insn.Bits(81, 3) != 7) {
-        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchC | (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{15} << 39));
+        ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchC | (u64{ctx.Reg(32)} << 20) | (u64{15} << 39));
         const u32 target = ctx.dest == 255 ? ScratchA : static_cast<u32>(ctx.dest);
-        ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::IScaddRegister | ctx.predicate | target | (u64{ctx.Reg(24)} << 8) |
              (u64{ScratchC} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
         ctx.Emit(MaxwellOp::ISetpRegister | ctx.predicate | 7 | (u64{ctx.insn.Bits(81, 3)} << 3) |
              (u64{target} << 8) | (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{1} << 49));
@@ -241,9 +241,12 @@ inline Outcome LowerLea(Context& ctx) {
     }
     if (ctx.insn.Bits(72, 1) || ctx.insn.Bits(74, 1) || ctx.insn.Bits(80, 1) || ctx.insn.Bits(81, 3) != 7 ||
         (ctx.opcode == 0x211 && ctx.insn.Bits(62, 2))) return ctx.Fail("native LEA carry/high mode");
-    u32 b = ctx.opcode == 0xc11 ? ctx.Operand(1, false) : ctx.insn.Bits(32, 8);
-    if (ctx.opcode == 0x811) { ctx.MovImm(ScratchB, ctx.insn.words[1]); b = ScratchB; }
-    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    // Only the register form names a register at 32 (0x811 has its immediate there).
+    u32 b = ScratchB;
+    if (ctx.opcode == 0xc11) b = ctx.Operand(1, false);
+    else if (ctx.opcode == 0x811) ctx.MovImm(ScratchB, ctx.insn.words[1]);
+    else b = ctx.Reg(32);
+    ctx.Emit(ctx.Base(MaxwellOp::IScaddRegister) | (u64{ctx.Reg(24)} << 8) |
          (u64{b} << 20) | (u64{ctx.insn.Bits(75, 5)} << 39));
     return Outcome::Lowered;
 }
@@ -257,7 +260,8 @@ inline Outcome LowerLogic3(Context& ctx) {
         !(ctx.opcode == 0x212 && ctx.insn.Bits(40, 24))) {
         // [merge-lop3-generic] Any other truth table maps one-to-one onto the Maxwell three-input
         // LOP3.LUT, which uses the same operand-to-table-bit order (A=0xf0, B=0xcc, C=0xaa).
-        u32 b = ctx.opcode == 0xc12 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.insn.Bits(32, 8);
+        // Only the register form names a register at 32 (0x812 and 0xa12 replace B below).
+        u32 b = ctx.opcode == 0xc12 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.opcode == 0x212 ? ctx.Reg(32) : 255U;
         if (b == ~0U) return ctx.Fail("native uniform logic source");
         if (ctx.opcode == 0x812) {
             ctx.MovImm(ScratchB, ctx.insn.words[1]);
@@ -270,15 +274,16 @@ inline Outcome LowerLogic3(Context& ctx) {
         }
         // Bits 81-83 name the predicate that receives (result != 0); PT (7) discards it.
         const u32 pred_target = ctx.insn.Bits(81, 3);
-        ctx.Emit(MaxwellOp::Lop3Register | ctx.predicate | ctx.dest | (u64{ctx.insn.Bits(24, 8)} << 8) |
+        ctx.Emit(MaxwellOp::Lop3Register | ctx.predicate | ctx.dest | (u64{ctx.Reg(24)} << 8) |
              (u64{b} << 20) | (u64{lut} << 28) | (u64{pred_target == 7 ? 0U : 3U} << 36) |
-             (u64{ctx.insn.Bits(64, 8)} << 39) | (u64{pred_target} << 48));
+             (u64{ctx.Reg(64)} << 39) | (u64{pred_target} << 48));
         return Outcome::Lowered;
     }
     if (!bounded_lut || ctx.insn.Bits(80, 1) ||
         ctx.insn.Bits(87, 4) != 15 ||
         (ctx.opcode == 0x212 && ctx.insn.Bits(40, 24))) return ctx.Fail("native LUT/predicate mode");
-    u32 b = ctx.opcode == 0xc12 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.insn.Bits(32, 8);
+    // Only the register form names a register at 32 (0x812 and 0xa12 replace B below).
+    u32 b = ctx.opcode == 0xc12 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.opcode == 0x212 ? ctx.Reg(32) : 255U;
     if (b == ~0U) return ctx.Fail("native uniform logic source");
     if (ctx.opcode == 0x812) {
         ctx.MovImm(ScratchB, ctx.insn.words[1]);
@@ -289,7 +294,7 @@ inline Outcome LowerLogic3(Context& ctx) {
             return ctx.Fail("native constant logic operand");
         b = ctx.Materialize(2, 0, ScratchB, false, false);
     }
-    const u32 a = ctx.insn.Bits(24, 8), c = ctx.insn.Bits(64, 8);
+    const u32 a = ctx.Reg(24), c = ctx.Reg(64);
     const auto logical = [&](u32 target, u32 lhs, u32 rhs, u32 operation, u32 pred_target = 7) {
         ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | target | (u64{lhs} << 8) |
              (u64{rhs} << 20) | (u64{operation} << 41) |
@@ -344,12 +349,14 @@ inline Outcome LowerIntegerMinMax(Context& ctx) {
         return ctx.Fail("native integer min/max mode");
     if (ctx.opcode == 0xa17 && (!ctx.ValidCbuf() || ctx.insn.Bits(62, 2)))
         return ctx.Fail("native constant min/max operand");
-    u32 source = ctx.opcode == 0xa17 ? ctx.Operand(1, false) : ctx.opcode == 0xc17 ? ctx.UniformRegister(ctx.insn.words[1]) : ctx.insn.words[1];
+    // The register form reads Rb at 32; the immediate form's word is replaced below when it does not fit.
+    u32 source = ctx.opcode == 0xa17 ? ctx.Operand(1, false) : ctx.opcode == 0xc17 ? ctx.UniformRegister(ctx.insn.words[1]) :
+                 ctx.opcode == 0x217 ? ctx.Reg(32) : ctx.insn.words[1];
     const bool small_immediate = ctx.opcode == 0x817 && ctx.insn.words[1] <= 0x7ffffU;
     if (ctx.opcode == 0x817 && !small_immediate) { ctx.MovImm(ScratchB, ctx.insn.words[1]); source = ScratchB; }
     if (source == ~0U) return ctx.Fail("native uniform min/max operand");
     ctx.Emit(ctx.Base(small_immediate ? MaxwellOp::IMnmxImmediate : MaxwellOp::IMnmxRegister) |
-         (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{source} << 20) |
+         (u64{ctx.Reg(24)} << 8) | (u64{source} << 20) |
          (u64{ctx.insn.Bits(87, 4)} << 39) | (u64{ctx.insn.Bits(73, 1)} << 48));
     return Outcome::Lowered;
 }
@@ -432,33 +439,41 @@ inline constexpr RegisterOperand SelectImmediateRegisters[]{Dst(16), Src(24)};
 // IABS with a register source (001a7213 000000ce: R26 = 
 inline constexpr RegisterOperand AbsoluteRegisterRegisters[]{Dst(16), Src(32)};
 
+// IADD3, LEA and LOP3 with an immediate, constant or uniform B, and IMNMX, IABS and SEL: Rd, Ra at 24, Rb at 32 in the
+// register form, Rc at 64 where the form has a third source (IABS requires Ra = R0, a form check).
+inline constexpr RegisterOperand IntegerThreeRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand IntegerTwoAndThirdRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand IntegerTwoRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand IntegerOneRegisters[]{Dst(16), Src(24)};
+inline constexpr RegisterOperand IntegerDestinationRegisters[]{Dst(16)};
+
 inline constexpr std::array IntegerHandlers{
     HandlerEntry{.opcode = 0x210, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x810, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{0xa10, &LowerIntegerAdd3},
-    HandlerEntry{0xc10, &LowerIntegerAdd3},
+    HandlerEntry{.opcode = 0xa10, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0xc10, .handler = &LowerIntegerAdd3, .registers = Declare(IntegerTwoAndThirdRegisters)},
     HandlerEntry{.opcode = 0xa11, .handler = &LowerLeaConstantBase, .registers = Declare(LeaConstantBaseRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x211, .handler = &LowerLea, .forms = LeaRegisterForms, .registers = Declare(IntegerRegisterRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms},
-    HandlerEntry{0xc11, &LowerLea},
-    HandlerEntry{0x212, &LowerLogic3},
+    HandlerEntry{.opcode = 0x811, .handler = &LowerLea, .forms = LeaImmediateForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0xc11, .handler = &LowerLea, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0x212, .handler = &LowerLogic3, .registers = Declare(IntegerThreeRegisters)},
     HandlerEntry{.opcode = 0x812, .handler = &LowerLogic3, .registers = Declare(IntegerImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms},
-    HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms},
-    HandlerEntry{0x217, &LowerIntegerMinMax},
-    HandlerEntry{0x817, &LowerIntegerMinMax},
-    HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms},
-    HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms},
+    HandlerEntry{.opcode = 0xa12, .handler = &LowerLogic3, .forms = Logic3ConstantForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0xc12, .handler = &LowerLogic3, .forms = Logic3UniformForms, .registers = Declare(IntegerTwoAndThirdRegisters)},
+    HandlerEntry{.opcode = 0x217, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerTwoRegisters)},
+    HandlerEntry{.opcode = 0x817, .handler = &LowerIntegerMinMax, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0xa17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxConstantForms, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0xc17, .handler = &LowerIntegerMinMax, .forms = IntegerMinMaxUniformForms, .registers = Declare(IntegerOneRegisters)},
     HandlerEntry{.opcode = 0x213, .handler = &LowerIntegerAbsolute, .registers = Declare(AbsoluteRegisterRegisters, Shadow::Borrow)},
-    HandlerEntry{0xa13, &LowerIntegerAbsolute},
-    HandlerEntry{0xc13, &LowerIntegerAbsolute},
-    HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms},
+    HandlerEntry{.opcode = 0xa13, .handler = &LowerIntegerAbsolute, .registers = Declare(IntegerDestinationRegisters)},
+    HandlerEntry{.opcode = 0xc13, .handler = &LowerIntegerAbsolute, .registers = Declare(IntegerDestinationRegisters)},
+    HandlerEntry{.opcode = 0x207, .handler = &LowerSelect, .forms = SelectRegisterForms, .registers = Declare(IntegerTwoRegisters)},
     HandlerEntry{.opcode = 0x807, .handler = &LowerSelect, .forms = SelectImmediateForms, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms},
-    HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms},
-    HandlerEntry{0x208, &LowerSelect},
+    HandlerEntry{.opcode = 0xa07, .handler = &LowerSelect, .forms = SelectConstantForms, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0xc07, .handler = &LowerSelect, .forms = SelectUniformForms, .registers = Declare(IntegerOneRegisters)},
+    HandlerEntry{.opcode = 0x208, .handler = &LowerSelect, .registers = Declare(IntegerTwoRegisters)},
     HandlerEntry{.opcode = 0x808, .handler = &LowerSelect, .registers = Declare(SelectImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms},
+    HandlerEntry{.opcode = 0xa08, .handler = &LowerSelect, .forms = FloatSelectConstantForms, .registers = Declare(IntegerOneRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
