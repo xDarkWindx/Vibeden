@@ -7965,3 +7965,59 @@ preenchido pelo cache; vale o padrão 16.384, e acima disso o programa é recusa
    também pede `CACHE_VERSION` e A/B; M-2 fecha a forma que S15.74 deixou aberta.
 4. M-5 e M-6 (contadores no cache de buffers e de texturas) depois; M-3 pede porte próprio com desenho curto (muda a
    emissão de todo compute com barreira).
+
+### S16.17 Relato: contadores de H2(a) e H3 e recusa de compute sem subgrupos (codador; 2026-11-13; `60b372e..8630bc2`)
+
+```text
+Item: S16.16 H2(a), H3 e M-2. Commits: `60b372e..8630bc2` (3 commits de código) e o deste relato. Relato: `native-shader-gaps.md` S16.17.
+Harnesses: ir_suite: '[storage-untracked]' 1 caso / 6 asserções (3 na base); '[undefined-values]' 1 caso / 12 asserções (novo); 'Compute ballot reduction*' 1 caso / 680 asserções (828 na base: o modo 4 agora só afirma a recusa); suíte inteira com o backend, caso a caso contra `60b372e`: 457 casos (456 na base), 428 verdes (427 na base), os mesmos 29 não verdes nos dois braços; '[native-shader]' 363 casos, 1 falha igual à da base. native-mesh-harness (Sirit v1.0.5): 12 casos / 4.486 asserções; spirv-val vulkan1.3: 15 módulos válidos; P6 idêntico a `60b372e`.
+Mutações: 5 de 5 derrubadas por asserção (H2a: incremento tirado; H3: incremento tirado, zeragem tirada, U1 e U32 trocados; M-2: braço de compute da recusa tirado); controle: os três casos verdes sem mutação.
+msvc-check: 9 file(s): 8 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `shader_cache.cpp`, `vk_pipeline_cache.cpp` (só sintaxe pelo msvc-check), `gl_shader_cache.cpp` (msvc-check: not checked, falta glad).
+Só o Windows confirma: se H2(a) e H3 estão vivos no Ocarina (as linhas abaixo); que nenhum pipeline de compute passa a ser recusado.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (um incremento por instrução no passe de coleta e uma linha por programa traduzido).
+Lacunas locais decididas: nomes dos campos; o filtro "só nativo" do H3 fica no aviso (`NoteUndefinedValues`, parâmetro `native` de `HasNativeRegisterCopies`), a contagem vale para todo programa; teste do M-2 ampliado no caso existente de compute, não no `native-mesh-harness` (o `MeshProgram` é só task e mesh).
+Parei por: fim da entrega.
+```
+
+**O que mudou, por item.**
+- **H2(a)** (`c0562ae`, mecânica): `global_memory_to_storage_buffer_pass.cpp`, `CollectStorageBuffers`: o caminho em que
+  `TrackLowAddress` falha passa a contar (`StorageInfo::no_low_address_accesses`), e o passe grava a contagem no campo novo
+  `Shader::Info::untracked_global_no_low_address`. `shader_cache.cpp`, `NoteUntrackedGlobalAccesses` (o aviso S15-D40, mesmo
+  `LogBudget`): dispara também quando só a contagem nova é diferente de zero, e diz as duas separadas. Vale para todo programa
+  (Switch 1 e nativo), como o S15-D40. Saída do shader inalterada (verificado: P6 e suíte iguais à base).
+- **H3** (`e9c69cb`, mecânica): `collect_shader_info_pass.cpp`, `CollectShaderInfoPass`: conta os `UndefU1` e `UndefU32` que
+  sobram no programa (o passe roda depois da eliminação de código morto em `translate_program.cpp`; `LayerPass` e
+  `VendorWorkaroundPass`, que vêm depois, não criam `Undef`) nos campos novos `Shader::Info::undefined_u1_values` e
+  `undefined_u32_values`; zera os dois no começo, porque o programa VertexA+B fundido parte de uma cópia da info do VertexA
+  (sem isso contaria duas vezes). `shader_cache.cpp`, `NoteUndefinedValues` (novo, com `LogBudget`), chamado nos mesmos quatro
+  lugares do S15-D40 (`vk_pipeline_cache.cpp` e `gl_shader_cache.cpp`, gráfico e compute) com `env.HasNativeRegisterCopies()`:
+  só programa nativo é dito. Nada muda no que é emitido (sem troca por zero).
+- **M-2** (`8630bc2`, localizada): `emit_spirv_warp.cpp`, `StageSupportsSubgroups`: a recusa de S15.74 cobre também
+  `Stage::Compute`, com a mesma `NotImplementedException` e a mensagem com o nome do estágio. **O fragmento continua aberto**
+  (forma de uma lane, como antes), assim como vértice, tesselação e geometria. Efeito esperado na NVIDIA do usuário: nenhum
+  (hipótese: o Vulkan 1.1 exige o bit de compute nos estágios de subgrupo, e o cache tira o bit do dispositivo).
+
+**`Shader::Info` e o cache em disco** (verificado): a info não é serializada (o cache guarda os ambientes e, nos nativos, o
+código baixado) nem comparada (`operator==`, `sizeof`, hash: nenhum uso); os campos novos não pedem `CACHE_VERSION`.
+
+**Procure antes de construir.** H2(a): reaproveitados o contador e o aviso do S15-D40 (`NoteUntrackedGlobalAccesses`) e o caso
+`[storage-untracked]`, ampliado. H3: o mesmo modelo do S15-D40 (contagem na `Info`, aviso com `LogBudget` no cache de
+pipelines, onde há o hash); o critério "nativo" é o `HasNativeRegisterCopies` que a tradução já usa; caso novo
+`[undefined-values]` ao lado do `[storage-untracked]`. M-2: procurei o texto da exceção e `supported_subgroup_stages` nos
+testes: a recusa de task e mesh está em `native_mesh.cpp` (`MeshProgram`, só task e mesh); o caso "Compute ballot reduction
+retains dynamic predicates and requires a 32-lane subgroup" de `native_shader.cpp` já tinha o modo 4 (compute sem estágios de
+subgrupo), que afirmava a forma de uma lane; agora afirma a recusa e a mensagem. Nenhum harness novo.
+
+**O que a próxima partida do Ocarina deve mostrar** (classe `Shader`, nível `Warning`; só existe se o caso ocorrer):
+- H2(a), na linha que já existia: `Storage buffer failed to track for <n> global accesses of program <hash>, and <m> more had
+  no low address to track, using global memory fallbacks (programs in this game: <k>; in the process: <p>)`. `<m>` maior que
+  zero é H2(a) vivo.
+- H3: `Native program <hash> reads values never written: <a> undefined 32-bit values (registers) and <b> undefined 1-bit
+  values (predicates or flags), emitted as OpUndef (programs in this game: <k>; in the process: <p>)`.
+- M-2, se ocorresse (não se espera): `Compute pipeline <hash> (key hash <hash>) failed: Lane operation in a compute program
+  without subgroup operations in that stage`.
+
+**Fora do escopo, visto e não mexido.** `MergeDualVertexPrograms` copia a info do VertexA e junta a do VertexB por
+`JoinStorageInfo`, que não soma `untracked_global_accesses` (nem o campo novo de H2a): os acessos não rastreados do VertexB
+somem do aviso no programa fundido (preexistente; só programas do Switch 1 com VertexA, hipótese de efeito pequeno).
