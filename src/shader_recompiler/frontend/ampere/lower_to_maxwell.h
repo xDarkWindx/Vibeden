@@ -371,8 +371,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (reg == 63) return 255;
             return ~0U;
         };
-        if (opcode == 0x292 && (insn.Bits(12, 4) != 7 || insn.Bits(40, 24) || insn.Bits(80, 1) ||
-                                insn.Bits(81, 3) != 7 || insn.Bits(87, 4) != 15 || !insn.Bits(91, 1)))
+        // ULOP3 may write its (result != 0) to a uniform predicate UPn in bits 81-83 (Fritchii fritchii-v5.8.4 4f5c531,
+        // uniform_output): the op then runs in the uniform predicate bank below, where UPn is P(6-n). Bit 80 (the
+        // second, PAND-combined output) stays refused, as there. A uniform guard (bits 12-15) is swapped in as the
+        // other uniform guards are (uniform_predication), or mapped with the bank when there is an output.
+        if (opcode == 0x292 && (insn.Bits(40, 24) || insn.Bits(80, 1) ||
+                                insn.Bits(87, 4) != 15 || !insn.Bits(91, 1)))
             return fail(index, "native uniform logic mode"); // [merge-ulop3]
         if (opcode == 0x291 || opcode == 0x2a4 || opcode == 0x4a4 || opcode == 0x8a4 || opcode == 0x891 || opcode == 0x892 || opcode == 0x890 || opcode == 0x290 || opcode == 0x292 || opcode == 0x8a5) {
             const u32 dst = uniform_register(insn.Bits(16, 8));
@@ -390,14 +394,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             opcode = opcode == 0x291 ? 0x211 : opcode == 0x2a4 ? 0x224 : opcode == 0x4a4 ? 0x424 /* IMAD Rd = Ra * R@64 + imm: the 0x4 form puts the immediate in the addend, the 0x8 form in the multiplier */ : opcode == 0x8a4 ? 0x824 : opcode == 0x891 ? 0x811 : opcode == 0x892 ? 0x812 : opcode == 0x890 ? 0x810 : opcode == 0x292 ? 0x212 : opcode == 0x8a5 ? 0x825 : 0x210;
         }
-        const bool uniform_predicate_bank = original_opcode == 0x290 || original_opcode == 0x890 || original_opcode == 0x892;
+        const bool uniform_predicate_bank = original_opcode == 0x290 || original_opcode == 0x890 || original_opcode == 0x892 ||
+            (original_opcode == 0x292 && insn.Bits(81, 3) != 7);
         if (uniform_predicate_bank) {
             const auto map = [](u32 code) { return ((code & 7) == 7 ? 7U : 6U - (code & 7)) | (code & 8); };
             const u32 execution = map(insn.Bits(12, 4));
             insn.words[0] = (insn.words[0] & ~0xf000U) | (execution << 12);
             const u32 first = map(insn.Bits(81, 3));
             const u32 carry_a = map(insn.Bits(87, 4));
-            if (original_opcode == 0x892) {
+            if (original_opcode == 0x892 || original_opcode == 0x292) {
                 insn.words[2] = (insn.words[2] & ~((7U << 17) | (15U << 23))) |
                     (first << 17) | (carry_a << 23);
             } else {
@@ -407,7 +412,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
         }
         const bool uniform_predication = !uniform_predicate_bank && (opcode == 0x899 || opcode == 0xabb || opcode == 0xab9 || opcode == 0xc82 || opcode == 0x882 ||
-            original_opcode == 0x291 || original_opcode == 0x2a4 || original_opcode == 0x4a4 || original_opcode == 0x8a4 || original_opcode == 0x891 || original_opcode == 0x890 || original_opcode == 0x290);
+            original_opcode == 0x291 || original_opcode == 0x2a4 || original_opcode == 0x4a4 || original_opcode == 0x8a4 || original_opcode == 0x891 || original_opcode == 0x890 || original_opcode == 0x290 ||
+            original_opcode == 0x292);
         const u32 native_predicate = insn.Bits(12, 4);
         const bool guarded_uniform = uniform_predication && native_predicate != 7;
         if (guarded_uniform && (native_predicate & 7) == 7)

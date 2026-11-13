@@ -90,6 +90,13 @@ FAMILIES = {
    'sel-uniform-refused': ("        case 0x207: case 0x807: case 0xa07: case 0xc07:", "        case 0x207: case 0x807: case 0xa07:"),
    'sel-uniform-outside-bank': ("        uses_uniform_bank |= op == 0xc07; // S16", "        uses_uniform_bank |= false; // S16"),
  }}),
+ # S16: ULOP3 (0x292) with a uniform predicate output and a uniform guard, Fritchii 4f5c531.
+ 'uniform-logic': ('Native uniform logic writes a uniform predicate*', {L: {
+   'ulop3-output-refused': ("        if (opcode == 0x292 && (insn.Bits(40, 24) || insn.Bits(80, 1) ||", "        if (opcode == 0x292 && (insn.Bits(40, 24) || insn.Bits(80, 1) || insn.Bits(81, 3) != 7 ||"),
+   'ulop3-output-not-banked': ("            (original_opcode == 0x292 && insn.Bits(81, 3) != 7);", "            false;"),
+   'ulop3-guard-refused': ("        if (opcode == 0x292 && (insn.Bits(40, 24) || insn.Bits(80, 1) ||", "        if (opcode == 0x292 && (insn.Bits(12, 4) != 7 || insn.Bits(40, 24) || insn.Bits(80, 1) ||"),
+   'ulop3-guard-as-guest': ("original_opcode == 0x891 || original_opcode == 0x890 || original_opcode == 0x290 ||\n            original_opcode == 0x292);", "original_opcode == 0x891 || original_opcode == 0x890 || original_opcode == 0x290);"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

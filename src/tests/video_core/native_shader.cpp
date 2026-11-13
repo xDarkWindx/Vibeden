@@ -16415,6 +16415,63 @@ TEST_CASE("Native SEL with a uniform second source", "[native-shader][native-uni
     }
 }
 
+TEST_CASE("Native uniform logic writes a uniform predicate and takes a uniform guard", "[native-shader][native-uniform-logic]") {
+    // S16 (Fritchii fritchii-v5.8.4 4f5c531, uniform_output and uniform_guard): the ULOP3 words where the Ocarina programs
+    // of the zip stopped. ULOP3.LUT UPn, URd, URa, URb, URc, lut writes (result != 0) to UPn (bits 81-83), kept in R239
+    // bit 6-n; a uniform guard UPm (bits 12-15) is R239 bit 6-m. The guest's P0..P6 never change.
+    struct Form { Native word; u32 dest, a, b, c, lut, output, guard; };
+    const std::array forms{
+        Form{{{0x11147292, 0x0000003f, 0x0f80a005, 0x000fcc00}}, 20, 17, 63, 5, 0xa0, 0, 7}, // UP0, UR20 = UR17 & UR5
+        Form{{{0x10147292, 0x0000003f, 0x0f80a005, 0x000fcc00}}, 20, 16, 63, 5, 0xa0, 0, 7},
+        Form{{{0x14157292, 0x0000003f, 0x0f80a005, 0x000fcc00}}, 21, 20, 63, 5, 0xa0, 0, 7},
+        Form{{{0x3f114292, 0x00000011, 0x0f8e333f, 0x000fe200}}, 17, 63, 17, 63, 0x33, 7, 4}, // @UP4 UR17 = ~UR17
+        Form{{{0x3f131292, 0x00000013, 0x0f8e333f, 0x000fe400}}, 19, 63, 19, 63, 0x33, 7, 1}, // @UP1 UR19 = ~UR19
+    };
+    for (const Form& form : forms) {
+        const std::array<Native, 2> input{{form.word, VertexTransform.back()}};
+        for (u32 bank = 0; bank < 128; bank += 5) {
+            for (const u32 guest : {0U, 0x7fU, 0x2aU}) {
+                for (const auto& [x, y] : {std::pair{0U, 0U}, std::pair{0xf0f0f0f0U, 0x0ff00ff0U},
+                                           std::pair{0x0f0f0f0fU, 0xf0f0f0f0U}, std::pair{0xffffffffU, 1U}}) {
+                    ScalarNativeMachine machine;
+                    for (u32 p = 0; p < 7; ++p) machine.predicates[p] = (guest >> p) & 1;
+                    machine.regs[239] = bank;
+                    const auto value = [&](u32 ur) { return ur == 63 ? 0U : ur == form.c ? y : x; };
+                    for (const u32 ur : {form.a, form.b, form.c})
+                        if (ur != 63) machine.regs[MappedUniform(ur)] = value(ur);
+                    const auto before_regs = machine.regs;
+                    const auto before_predicates = machine.predicates;
+                    ExecutePredicatedScalarNative(input, machine);
+                    const u32 a = value(form.a), b = value(form.b), c = value(form.c);
+                    u32 lut_result{};
+                    for (u32 bit = 0; bit < 32; ++bit) {
+                        const u32 index = (((a >> bit) & 1) << 2) | (((b >> bit) & 1) << 1) | ((c >> bit) & 1);
+                        lut_result |= ((form.lut >> index) & 1) << bit;
+                    }
+                    const bool run = form.guard == 7 || ((bank >> (6 - form.guard)) & 1);
+                    u32 expected_bank = bank;
+                    if (run && form.output != 7) {
+                        const u32 mask = 1U << (6 - form.output);
+                        expected_bank = (bank & ~mask) | (lut_result != 0 ? mask : 0U);
+                    }
+                    INFO("word=" << std::hex << form.word.words[0] << " bank=" << bank << " guest=" << guest << " x=" << x);
+                    REQUIRE(machine.regs[MappedUniform(form.dest)] ==
+                            (run ? lut_result : before_regs[MappedUniform(form.dest)]));
+                    REQUIRE(machine.regs[239] == expected_bank);
+                    REQUIRE(machine.predicates == before_predicates);
+                }
+            }
+        }
+    }
+    // The second, combined output (bit 80) stays refused, and so does the guard !UPT.
+    Native combined = forms[0].word;
+    combined.words[2] |= 1U << 16;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{combined, VertexTransform.back()}}));
+    Native never = forms[3].word;
+    never.words[0] |= 0xfU << 12;
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{never, VertexTransform.back()}}));
+}
+
 TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
           "[native-shader][native-jump-table]") {
     // S15.58 item 3 (S15.61): IMAD Rd, Ra, 2^k, RZ as SHL Rd, Ra, k (Frizti/Fritchii fritchii-v5.8.4 4f5c531). The
