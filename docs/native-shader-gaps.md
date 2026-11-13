@@ -7715,9 +7715,9 @@ Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na
 razão de ficar.
 
 | M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
-| M4 | **Verificação de forma frouxa, com risco semântico** (bits da instrução nativa que o caso ignora sem exigir zero; uma instrução diferente seria baixada calada como esta) | `lowering/attribute.h` ALD `0x321`/AST `0x322` (bits 50-63, 72-73, 78, 80-90; se o 78 for `.O`, uma leitura de saída vira leitura de entrada), IPA `0x326` (24-31, 40-63, 72-75, 80, 84-90; se o 80 for `.SAT`, o clamp se perde), `0x957` (nenhum bit conferido); `memory.h` LDC `0xb82`; `warp.h` VOTEU `0x886` (o VOTE `0x806` confere tudo); `control_branch.h` EXIT `0x94d` (só 84-85 e 87-90); `texture_sample.h` TEX `0xb60` (80, 84-86, 91); `float.h` FADD (bit 76, que FMUL e FFMA recusam); `integer.h` SEL/FSEL `0x207`/`0x208` (nenhuma conferência), LEA `0x211`, LOP3 `0xc12`; `multiply.h` IMAD `0x624`, primeiro caminho (abs/neg do operando de cbuf); `bits.h` FLO/POPC; `predicate.h` ISETP (64-71 fora do `.EX`) | medido por sonda de bits da corrida C (troca cada bit de 12 a 104 em até 30 instâncias aceitas por opcode e acusa o que não muda a saída); a consequência de cada bit é deduzida | `aberto`: a corrida D mede, no zip, quantas instruções aceitas têm bit ligado que a tabela ISA do Mesa (`ampere_isa_table.h`, `FirstUnknownBit`) não explica; a regra geral de recusa entra depois, como `[FIX]` |
-| M5 | campos sem uso ignorados em quase toda forma (bits 92 e 96-104; 32-37 e 59-61 das formas de cbuf; Ra/Rc/destino sem uso em MOV, CS2R, S2R, BREV) | todas as famílias | medido pela mesma sonda; baixo risco | `aberto`: regra comum no `context.h` ("campo sem uso é RZ ou zero"), junto com M4 |
-| M6 | no modo sem barreira (mitigação S15.22), BSSY, BSYNC e BREAK só conferem o token: bits 20-90 ignorados, e no BREAK também a guarda e a condição | `lowering/control_branch.h`, `control_scope.h` | medido pela sonda | `aberto`: é mitigação declarada, mas sem conferência de forma; entra com M4 |
+| M4 | **Verificação de forma frouxa, com risco semântico** (bits da instrução nativa que o caso ignora sem exigir zero; uma instrução diferente seria baixada calada como esta) | `lowering/attribute.h` ALD `0x321`/AST `0x322` (bits 50-63, 72-73, 78, 80-90; se o 78 for `.O`, uma leitura de saída vira leitura de entrada), IPA `0x326` (24-31, 40-63, 72-75, 80, 84-90; se o 80 for `.SAT`, o clamp se perde), `0x957` (nenhum bit conferido); `memory.h` LDC `0xb82`; `warp.h` VOTEU `0x886` (o VOTE `0x806` confere tudo); `control_branch.h` EXIT `0x94d` (só 84-85 e 87-90); `texture_sample.h` TEX `0xb60` (80, 84-86, 91); `float.h` FADD (bit 76, que FMUL e FFMA recusam); `integer.h` SEL/FSEL `0x207`/`0x208` (nenhuma conferência), LEA `0x211`, LOP3 `0xc12`; `multiply.h` IMAD `0x624`, primeiro caminho (abs/neg do operando de cbuf); `bits.h` FLO/POPC; `predicate.h` ISETP (64-71 fora do `.EX`) | medido por sonda de bits da corrida C (troca cada bit de 12 a 104 em até 30 instâncias aceitas por opcode e acusa o que não muda a saída); a consequência de cada bit é deduzida | `aberto`, **sem erro vivo (medido na corrida D, S16.13):** nenhuma instância do zip tem bit ignorado ligado nas formas de risco (ALD, AST, IPA, LDC, VOTEU, EXIT, FADD, SEL/FSEL); as suspeitas caíram (o `.O` do ALD é o bit 79, que já é recusado; o bit 80 do IPA não é `.SAT`). Fecha com a regra de bit desconhecido da corrida E |
+| M5 | campos sem uso ignorados em quase toda forma (bits 92 e 96-104; 32-37 e 59-61 das formas de cbuf; Ra/Rc/destino sem uso em MOV, CS2R, S2R, BREV) | todas as famílias | medido pela mesma sonda; baixo risco | `aberto`: os bits 96 a 104 nunca vêm ligados no zip; fecha com a regra de bit desconhecido e as formas declaradas (corrida E) |
+| M6 | no modo sem barreira (mitigação S15.22), BSSY, BSYNC e BREAK só conferem o token: bits 20-90 ignorados, e no BREAK também a guarda e a condição | `lowering/control_branch.h`, `control_scope.h` | medido pela sonda | `aberto`: medido, os bits só são ignorados sob o modo sem barreira; a máscara de forma passa a ser a mesma nos dois modos (corrida E) |
 | M7 | **troca de caminho silenciosa:** no TEX com bias (`0xb60`) e no TLD (`0xb66`), um segundo binding de textura passa ao modo bindless (handle lido por cbuf) sem contador nem log; as outras formas recusam o mesmo caso com "descriptor buffer conflict" | `lowering/texture_sample.h`, `texture_fetch.h` | lido (corrida C) | `aberto`: contador ou recusa uniforme; decidir vendo quantos programas do zip passam por aí |
 | M8 | o `STG` de 64 e de 128 bits vira gravações de 32 bits, sem atomicidade e sem contador; o caminho uniforme do `RED` aceita qualquer operação embora o comentário diga só ADD; o `LDGSTS` confere o descritor e não o usa | `lowering/memory.h` | lido | `aberto`, deduzido |
 | M9 | caminhos que o zip não exercita e só a suíte protege: toda a família de matriz; quase toda a de meia precisão; o `BREAK` em modo token (todo `BREAK` do zip baixa no modo sem barreira); os ajudantes de fluxo `BranchesTo`, `BranchesThroughExclusivePathTo`, `EnteredFromOutside` e a varredura de cancelamento (forçados a uma constante, o resumo não muda) | `lowering/matrix.h`, `half.h`, `control_scope.h`, `flow.h` | medido por mutação (corrida C) | `aberto`: é o limite da prova; mudança nesses caminhos pede caso de teste novo antes |
@@ -7788,4 +7788,32 @@ o que fecha por construção a classe M4/M5 (hoje cada caso decide sozinho o que
 - **Depois (corrida E, `[FIX]` com evidência):** a recusa de bit desconhecido no despacho, e as máscaras por forma nas
   famílias, uma por commit; a prova tem de continuar igual (nenhum programa do zip pode mudar), e cada recusa nova tem caso
   de teste.
+
+### S16.13 Corrida D: medida dos bits no zip e a tabela ISA (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `821d261b`)
+
+**Só ferramenta e medida; nada em `src/` mudou.** Ferramentas em `tools/native-lowering-diff/`: `bitprobe.sh` (a sonda da
+corrida C: por opcode aceito, troca cada bit de 12 a 104 e classifica em ignorado, recusado ou decodificado) e `isa_bits.sh`
+(as medidas abaixo); `probe_corpus.h` carrega o zip sem repetição (1.420 arquivos = 1.394 programas = 334 conteúdos
+distintos).
+
+**Números (medido, uma execução; o zip tem Ocarina, Bananza e Kirby Air Riders):**
+- **Opcodes sem linha na tabela ISA do Mesa:** só `0x80d` (CSMTEST), 4 instâncias, todas do Kirby.
+- **Instruções com bit ligado que a linha ISA não explica: zero**, em 2.397.347 instruções de 160 opcodes (conferido pelo
+  subagente com um script independente). Ou seja, **a tabela do Mesa descreve tudo o que o console liga neste corpus**.
+- **Experimento (revertido):** a recusa por `FirstUnknownBit` no despacho, para todo opcode com linha, deixa a prova
+  **igual à base**.
+- **Bits ligados no zip que o lowering ignora:** 37 opcodes, e **nenhum é erro de tradução vivo**. São campos sem efeito no
+  valor (o sinal do `IMAD` de 32 bits, a prioridade de despejo do cache em `TEX`/`TLD`/`LDL`, a contagem do `DEPBAR`, o par
+  `.64` do `LDG` com `Ra = RZ`) ou campos de valor canônico que o frontend direto exige no mesmo valor (`PT` no `ISETP`
+  fora do `.EX`, `RZ` no `Rc` de `LEA` e `LOP3`, a flag de fonte uniforme no bit 91).
+- **Conferência cruzada:** dois bits que o lowering decodifica e a linha ISA não conhece: `0xa10` (IADD3 de cbuf), bits 92
+  a 95, que só escolhem um caminho geral que os ignora (latente, nunca ligado); e `0xb63` (TLD4), bit 79, meia precisão
+  (nunca ligado; a regra ISA não pode recusá-lo sem antes entrar como bit conhecido dessa forma).
+
+**Decisão (planejador):** a regra de bit desconhecido entra na corrida E, com recusa que nomeia o bit e o opcode. É mudança
+de comportamento só para programa **fora** do zip (a prova fica igual), e é ruidosa: um programa novo com um bit que não
+modelamos passa a ser recusado com motivo, em vez de traduzido calado como outra instrução. **Risco declarado:** um jogo
+fora do corpus (Pokopia, se for nativo) pode perder um draw que hoje "funciona" ignorando um bit; a linha de recusa diz
+qual, e reverter é um commit. Depois, as formas declaradas (máscara, valor, campos sem efeito e canônicos por subforma),
+família por família.
 
