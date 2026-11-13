@@ -20,8 +20,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 ## 4. Passagens em aberto
 
 - Para o revisor: `030b118..1026d31`, relato S15.61 · espera: revisão do diff (ordem do `SHF`, `ClobbersOperand`, origem do formato 0, `LogBudget`) e do delta S15-B8.
-- Para o revisor e o planejador: desenho curto do item 3 (S15.61; patch `history/s15-61-imad-shl.patch`) · espera: parecer e decisão.
-- Para o planejador: S15-D34 medido (54 de 89 `.env` sem as leituras da tradução, S15.61) · espera: decisão.
+- Para o revisor e o planejador: desenho curto do item 3 (patch `history/s15-61-imad-shl.patch`) e S15-D34 medido (54 de 89 `.env` sem as leituras da tradução), S15.61 · espera: parecer e decisão.
 
 ## 5. Decisões vigentes
 
