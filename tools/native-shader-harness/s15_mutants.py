@@ -59,6 +59,14 @@ FAMILIES = {
    'funnel-register-form-refused': ("            if (opcode == 0x219 && insn.words[1] <= 255 && (insn.words[2] & ~0xffU) == 0x00001200U) {", "            if (false) {"),
    'funnel-uniform-form-refused': ("            if (insn.words[2] == (0x08001200U | high) && dst != 63) {", "            if (false) {"),
  }}),
+ # S15.63 item 2: USHF.L.U32.HI with an immediate high word (0x499) and UPOPC (0x2bf), Fritchii 4f5c531.
+ 'uniform-shift-popc': ('Native uniform shift of an immediate high word*', {L: {
+   'ushf-wrap-dropped': ("                 (u64{insn.Bits(75, 1)} << 39));\n            break;\n        }\n        case 0x419:", "                 (u64{0} << 39));\n            break;\n        }\n        case 0x419:"),
+   'ushf-shift-as-value': ("            emit(MaxwellShift::ShlRegister | predicate | target | (u64{ScratchA} << 8) | (u64{shift} << 20) |", "            emit(MaxwellShift::ShlRegister | predicate | target | (u64{shift} << 8) | (u64{ScratchA} << 20) |"),
+   'ushf-urz-destination-accepted': ("                target == ~0U || target == 255 || shift == ~0U)\n                return fail(index, \"native uniform immediate high-word shift mode\");", "                target == ~0U || shift == ~0U)\n                return fail(index, \"native uniform immediate high-word shift mode\");"),
+   'upopc-invert-dropped': ("            emit(0x5c08000000000000ULL | predicate | target | (u64{source} << 20) | (u64{insn.Bits(63, 1)} << 40));\n            break;\n        }\n        case 0x309:", "            emit(0x5c08000000000000ULL | predicate | target | (u64{source} << 20));\n            break;\n        }\n        case 0x309:"),
+   'upopc-refused': ("        case 0x2bf: { // UPOPC", "        case 0x2bf: { return fail(index, \"x\"); // UPOPC"),
+ }}),
 }
 if __name__ == '__main__':
     names = set(sys.argv[1:])

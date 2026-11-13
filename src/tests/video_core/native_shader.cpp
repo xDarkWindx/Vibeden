@@ -658,6 +658,7 @@ struct ScalarNativeMachine {
             case IR::Opcode::SharedAtomicUMax32: result = shared.at(arg(0)); shared[arg(0)] = std::max(shared[arg(0)], static_cast<u32>(arg(1))); break;
             case IR::Opcode::SharedAtomicOr32: result = shared.at(arg(0)); shared[arg(0)] |= static_cast<u32>(arg(1)); break;
             case IR::Opcode::SharedAtomicIAdd32: result = shared.at(arg(0)); shared[arg(0)] += static_cast<u32>(arg(1)); break;
+            case IR::Opcode::BitCount32: result = std::popcount(static_cast<u32>(arg(0))); break;
             case IR::Opcode::Barrier: ++workgroup_barriers; break;
             case IR::Opcode::DeviceMemoryBarrier: ++device_barriers; break;
             case IR::Opcode::WorkgroupMemoryBarrier: ++shared_memory_barriers; break;
@@ -16168,6 +16169,54 @@ TEST_CASE("Native uniform 64-bit funnel right shift by an immediate keeps the lo
             }
         }
     }
+}
+
+TEST_CASE("Native uniform shift of an immediate high word and uniform population count", "[native-shader][native-uniform-shift-popc]") {
+    // S15.63 item 2 (Fritchii 4f5c531): the words where the nine USHF programs of the zip stopped after S15.61.
+    // USHF.L.U32.HI URd, URZ, URs, imm is imm << URs; without .W a shift of 32 or more gives 0, with .W it takes
+    // URs & 31. URn below 16 is R(216 + n), UR16 is R200.
+    struct Shift { Native word; u32 dest, shift, value; bool wrap; };
+    const std::array shifts{
+        Shift{{{0x3f107499, 0xffffffff, 0x0801060a, 0x000fe400}}, 200, 216 + 10, 0xffffffffU, false},
+        Shift{{{0x3f057499, 0x00000001, 0x08010e04, 0x000fe400}}, 216 + 5, 216 + 4, 1U, true},
+    };
+    for (const Shift& form : shifts) {
+        const std::array<Native, 2> input{{form.word, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (u32 amount = 0; amount < 70; ++amount) {
+            ScalarNativeMachine machine;
+            machine.regs[form.shift] = amount;
+            machine.Execute(block);
+            const u32 expected = form.wrap ? form.value << (amount & 31) : amount >= 32 ? 0U : form.value << amount;
+            INFO("wrap=" << form.wrap << " amount=" << amount);
+            REQUIRE(machine.regs[form.dest] == expected);
+        }
+    }
+    // UPOPC UR7, UR4 of the round, and the same with the source inverted (bit 63).
+    for (const bool invert : {false, true}) {
+        Native word{{0x000772bf, 0x00000004, 0x08000000, 0x000fc400}};
+        if (invert) word.words[1] |= 0x80000000U;
+        const std::array<Native, 2> input{{word, VertexTransform.back()}};
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        TranslateScalarNative(input, block);
+        for (const u32 value : {0U, 1U, 0xffffffffU, 0x80000001U, 0x0f0f00f0U}) {
+            ScalarNativeMachine machine;
+            machine.regs[216 + 4] = value;
+            machine.Execute(block);
+            INFO("invert=" << invert << " value=" << value);
+            REQUIRE(machine.regs[216 + 7] == static_cast<u32>(std::popcount(invert ? ~value : value)));
+        }
+    }
+    // A destination of URZ, or a low word other than URZ, is refused (not lowered as something else).
+    Native urz = shifts[0].word;
+    urz.words[0] = (urz.words[0] & ~0x00ff0000U) | (63U << 16);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{urz, VertexTransform.back()}}));
+    Native low = shifts[0].word;
+    low.words[0] = (low.words[0] & 0x00ffffffU) | (4U << 24);
+    REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(std::array<Native, 2>{{low, VertexTransform.back()}}));
 }
 
 TEST_CASE("Native IMAD by a power of two lowers to one shift, the form the jump table tracker reads",
