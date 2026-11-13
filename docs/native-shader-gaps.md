@@ -9012,3 +9012,43 @@ a medida fiel: fica como pedido de ferramenta.
 **Custo:** 507 programas mudam de código (menos instruções: os produtos por 0 e 1 somem). Não há medida de velocidade;
 não se espera custo (hipótese).
 
+### S16.32 Sombra e oclusão: o que o levantamento de 2026-11-13 derruba e o que sobra (planejador; relato de subagente de leitura, pontos-chave conferidos por citação de arquivo, nada implementado)
+
+**Retirado de S16.25 e de S15.75 (item 1 das "diferenças de valor"):**
+- "a referência cai numa textura só" nos 76 fragmentos da tabela de `CB0+0x520`. **Ela liga a view nula e o sampler nulo.**
+  O `shl 4, count 1` do descritor dela é um acidente do rastreio (a máscara de alinhamento da base do storage lida como
+  campo do handle), e uma regra ligada por padrão (`d603d98bb3`, 2026-11-08, `HandleIsStoragePointer` em
+  `video_core/shader_handle_program.h` do Fritchii e do Lichii) troca o handle por nulo quando a palavra do cbuf é um
+  ponteiro de storage do mesmo programa. O Lichii tem ainda uma forma de tabela de 64 elementos, que é a nossa de 1.025
+  em menor; se os 76 programas passam por ela lá não foi rodado.
+- "o índice lido da tabela pode estar apontando para a entrada errada". Os índices dos avisos (12726, 14416, 30737, 31149)
+  são ids válidos de alvos transitórios: o mesmo índice resolve para imagens diferentes ao longo da partida, e nenhuma
+  leitura pelas regras das referências (`TextureHeaderIndex`, outro corte de bits) dá índice pequeno. O "elemento 0" do
+  aviso é um zero literal do caminho de tabela compacta (`pipeline_helper.h`), não o elemento que o shader usa; e o
+  contador de ~3.400/s conta pares distintos por montagem do descritor, não os elementos indexados.
+- **Consequência:** a tabela de sombra das luzes locais **não explica** a diferença de sombra contra a referência (nos dois
+  lados a amostra recebe view nula, ou quase). A sombra do sol, que sai igual nos dois tradutores (S15.75), continua sem
+  causa achada: o que sobra é o conteúdo do mapa ou a imagem que chega ao descritor, isto é, a captura de quadro.
+
+**Oclusão e renderização condicional: sem lacuna achada.** As quatro correções da referência (`f26ad432ae`, `5b89a3daf4`,
+`5df8c96da7`, a diferença do `xFritchx`) têm equivalente aqui por mecanismo próprio: o contador é pausado e não zerado na
+submissão; não há limite por tamanho que descarte contagem (os pacotes de 256 passos carregam o valor); a leitura de
+memória de macro descarrega o cache de queries e espera as cercas pendentes. No log `165754`, os contadores de
+`Sample segments` não mostram perda (reinícios ≈ reports: é o próprio jogo zerando antes de cada query; drenagens por
+anel cheio em zero). O "37%" de S16.25 é `condition false` sobre os draws desenhados; sobre todos os fins de draw são 25 a
+30%. **Não há evidência de falso errado**, e também não há como ver as palavras que a macro leu (a referência tem um
+rastro para isso, nós não).
+- **Achado lateral, deduzido, herdado do yuzu:** no caminho de CPU do modo `Conditional` o teste é
+  `initial_sequence != 0 && initial_mode != 0` (`maxwell_3d.cpp`, `ProcessQueryCondition`); com contagem de 64 bits abaixo
+  de 2^32 a palavra alta é zero e o teste dá falso. Na NVIDIA com `VK_EXT_conditional_rendering` esse ramo não roda.
+  A referência tem as mesmas linhas. Sem ocorrência demonstrada.
+
+**O que isso muda na fila:** para o que falta da folhagem, o suspeito que fica é a **fase 2 de M17** (os computes de
+culling com array de ponteiros; o histórico da referência liga a folhagem a eles e a três correções vizinhas: 64 buffers
+por estágio, ponteiro carregado que compete com o par do cbuf, reconstrução do pipeline quando um ponteiro nulo passa a
+existir). Para a sombra do sol, nenhuma mudança de código está justificada sem a captura.
+
+**Experimentos baratos que o levantamento aponta, sem código novo (ficam em `windows-pending.md`, sem pressa):**
+`EDEN_TEXTURE_TABLE_STATS=1` separa o `condition false` avaliado na CPU do resolvido no host; no Fritchii,
+`EDEN_NX2_EXP21=0` diz se a regra da view nula é o que dá a imagem certa lá.
+

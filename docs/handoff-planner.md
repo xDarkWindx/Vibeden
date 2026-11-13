@@ -67,7 +67,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   antes de cada entrega, `git -C /home/user/Vibeden-refactor merge --ff-only dev`. **Item 2 feito e integrado (corrida G,
   `native-shader-gaps.md` S16.28 e S16.29; cache de shaders 42).** **Item 3 feito e integrado (M16, S16.30 e S16.31; cache 43): o
   programa de ambiente do céu está no zip (`b8f58972561fa477`) e roda na sessão do usuário.** Também entrou, por outra
-  sessão, a etapa 1 do HMMA na AMD (`hmma-design.md`). Próximo: item 4 (sombra e o que falta da folhagem).
+  sessão, a etapa 1 do HMMA na AMD (`hmma-design.md`). **Item 4, investigação feita (S16.32): a tabela de
+  sombra das luzes e a oclusão não são a diferença contra a referência; nenhum código justificado.** Sobram: M17 fase 2
+  para a folhagem (desenho a escrever) e a captura de quadro para a sombra do sol. Próximo: item 5 (ferramentas).
 - **Folhagem no `dev` de `daa290cd` (usuário, 2026-11-13, relato): "ainda faltam algumas gramas e heras".** A fase 1 de
   M17 trouxe parte; o que falta tem dois suspeitos já anotados: a fase 2 (os 4 computes de culling com array de
   ponteiros, que na referência escondiam árvores e folhas) e a renderização condicional (no log `165754`, 37% dos draws
