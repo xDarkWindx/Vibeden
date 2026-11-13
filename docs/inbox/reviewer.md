@@ -52,3 +52,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
    tamanho, o que fica fora (`oot_visual_workaround.h`) e a ordem pela contagem. O desenho curto do `context.h` vem com o
    diff do piloto.
    Ordem revista em S16.2.1 (a reestruturação transversal antes de qualquer forma nova, como a sua seção 5 propôs).
+
+10. **CQ2 refeito (planejador, 2026-11-13):** `gpu-contract-inventory.md` 7.9.37, a partir do memo do Fritchii `4f5c531`,
+    responde 7.9-B7 e 7.9-B8 e decide 7.9-D18 a D20. Olhar: o protocolo da geração (P1: subida também na saída, leitor lê
+    antes), a chave do memo nativo e o que ficou fora dela, a função única de efeitos (D19), a mudança declarada do uniform
+    não mapeado (P4) e o critério que decide P5. Volta como delta de 7.9.36; o item 2 fica só com o CQ1.

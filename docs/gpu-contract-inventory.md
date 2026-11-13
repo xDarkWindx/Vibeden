@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): desenho `bloqueado` por 7.9-B7 (a geração do mapeamento sobe antes da tabela mudar) e 7.9-B8 (partir do memo do Fritchii, lido no parecer), 7.9.36, com o planejador | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.36; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `em desenho`, refeito a partir do memo do Fritchii em 7.9.37 (geração publicada depois da tabela, memos de storage nativo, de resolução de storage e de uniform), no revisor; 7.9-B7/B8 aceitos em 7.9.36 | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.37; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `bloqueado` por 7.10-B8 (ordem copiar e conferir na submissão) e 7.10-B9 (tempo de vida do mapa de páginas), 7.10.35, com o planejador | 7.10.1 a 7.10.35 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5127,6 +5127,141 @@ desenho sem código. Próximos ids: 7.9-B9 e 7.9-D21.
 - **7.9-D18 a 7.9-D20:** decididas no desenho refeito.
 - **Estado:** `em desenho` de novo, autor o planejador, a partir da leitura do memo da referência. Não é caminho crítico
   (a imagem do Ocarina vem antes), e o ranking de M.2.1 continua valendo.
+
+#### 7.9.37 CQ2 refeito a partir do memo da referência: geração publicada depois da tabela, três memos e o que fica para a rodada (planejador, 2026-11-13; rascunho para revisão; sobre `e40bd75a`)
+
+Substitui o mecanismo de 7.9.35 (o problema e a medida de lá continuam valendo). Responde a 7.9-B7 e 7.9-B8 e decide
+7.9-D18 a 7.9-D20 (parecer em 7.9.36). Classe por peça abaixo; cada peça é um commit com o seu teste.
+
+**Referência lida (verificado por leitura de Fritchii `fritchii-v5.8.4`, `4f5c531`; nada do fork rodou).**
+1. `memory_manager.cpp`: `map_serial.fetch_add(1, release)` no **fim** de `PageTableOp` e de `BigPageTableOp`, depois de
+   `flush_modified()` e do `kind_map.Map`; `MapSerial()` lê com `acquire`. O `Unmap` passa pelas duas, então sobe também.
+2. `buffer_cache.h`, `BindGraphicsUniformBuffer` com `UniformBindMemo` (bit 1 do `EDEN_NX2_EXP18`): chave
+   `binding_epoch`, `map_serial`, id do espaço de endereços, canal, endereço e tamanho, mais a conferência de que o
+   binding atual é o que o memo deixou (endereço de dispositivo e tamanho). No acerto, mantém o binding com o
+   `buffer_id` e só marca o uniform como sujo. O serial é lido **antes** da tradução.
+3. `ResolveStorageBinding` com `StorageBindingMemo` (bit 2): guarda o `FindBuffer` e o `ResolveMultiRangeStorage` quando
+   deram um buffer só (sem segmentos); chave `binding_epoch` (lido **depois** da busca, porque um buffer criado por ela faz
+   parte do que o memo guarda), `map_serial` (lido antes), id do espaço, canal, endereços, tamanho e `is_written`.
+4. `binding_epoch` sobe em `ChangeRegister` (criação, união e remoção de buffer) e quando o buffer de índices inline é
+   trocado.
+5. Os dois memos desligam com `IsGPUFenceBehaviorAccurate()`: nesse modo o `FindBuffer` espera as escritas do buffer, e o
+   acerto pularia essa espera.
+6. Camada de memória: `GpuToCpuAddress` com cache de tradução por thread, 2.048 entradas, validado pelo serial
+   (Eglantine `b1e650849e`; trás de 13,64 para 13,25 ms por quadro, medida deles); `MaxContinuousRange` com cache por
+   thread de 1.024 entradas por hash do endereço, sem mutex.
+
+**O que se porta, o que muda e por quê (7.9-B8).** Porte próprio (toca contrato do `MemoryManager` e o caminho de
+binding de todos os jogos), com a origem citada no commit e no código.
+
+| Peça | Origem | Aqui | Por quê |
+| --- | --- | --- | --- |
+| P1 geração publicada depois da tabela | item 1 | a subida de antes **fica** e entra uma depois, num escopo único | 7.9-B7; os consumidores de hoje continuam vendo a mudança começar |
+| P2 memo do binding nativo de storage | sem par na referência (lá o equivalente é o item 6, por thread) | memo por posição, como 2 e 3 | é o passo nosso mais caro (4,28% da trás); o memo na posição pula tudo de uma vez, e a camada de memória só seria consultada na falta |
+| P3 memo da resolução de storage | item 3 | igual, com a nossa geração no lugar do serial | o mesmo passo existe aqui (`UpdateStorageBuffers`, `UpdateComputeStorageBuffers`) |
+| P4 memo de uniform (CQ2b) | item 2 | igual | idem; vértice e índice ficam de fora porque já pulam pelas flags sujas (`Dirty::VertexBuffers`, `Dirty::IndexBuffer`, lido em `buffer_cache.h`) |
+| P5 caches por thread da camada de memória | item 6 | **fica para depois da rodada** | ver "O que fica para depois" |
+
+Fica de fora da referência: o desligamento por chave de experimento (`EDEN_NX2_EXP18`). Os memos são exatos (não mudam
+resultado), então não são escolha de comportamento (`AGENTS.md` 4: sem chave nova); o A/B é contra a árvore pai. O
+desligamento com fence exata fica, porque ali o acerto mudaria o que roda.
+
+**P1 (contrato, 7.9-D20): a geração sobe também depois de a tabela mudar.**
+- Cabeçalho puro novo, `video_core/map_generation.h`: o contador atômico com `Read()` (`acquire`) e um escopo de mudança
+  (`[[nodiscard]]`) que sobe o contador ao entrar e de novo ao sair (`release`), inclusive em retorno antecipado ou
+  exceção. `Map`, `MapSparse` e `Unmap` abrem o escopo logo depois de tomar o `command_map_mutex` (quando ele existe), para
+  que a subida de saída aconteça antes de soltá-lo. `CommandMapGeneration()` e `DeviceContiguousSize` passam a ler por
+  `Read()`.
+- **Protocolo do leitor, escrito no cabeçalho:** ler a geração **antes** de ler qualquer entrada da tabela; guardar o
+  resultado com o valor lido; aceitar o guardado só se uma leitura nova der o mesmo valor. Uma mudança que começou antes ou
+  durante o cálculo termina com uma subida depois dele, e o guardado nunca mais bate. Uma que terminou antes da leitura
+  foi publicada pelo `release`/`acquire`.
+- Por que a subida de antes fica: os leitores de hoje (`CmdDiag`: `vk_rasterizer.cpp`, `Prepare` e `Validate`;
+  `nvhost_gpu.cpp`, `submitted_generations`; `dma_pusher.cpp`) leem sob o `command_map_mutex` compartilhado e não veem a
+  diferença; fora do lock, ela só antecipa a falta. Custa um atômico por `Map`, que é raro.
+- Fecha também a janela preexistente do `contiguous_runs` (Smell-D5), que já lê a geração antes de andar a tabela.
+- Fora do escopo, preexistente e dito (5.2): as entradas da tabela são escritas sem atômico pela thread de serviço
+  enquanto a trás pode lê-las. O protocolo garante que um resultado lido no meio de uma mudança não sobrevive a ela; a
+  leitura em si continua como herdada.
+
+**P2 (localizada): o binding nativo de storage guarda a chave e o resultado.**
+- `BindGraphicsStorageBuffer` e `BindComputeStorageBuffer` continuam lendo o ponteiro no cbuf a cada draw (é a entrada
+  que muda sem aviso). Antes de `GetMemoryLayoutSize`, `DeviceContiguousSize` e das traduções, `NativeStorageBinding`
+  consulta o memo da posição (gráfico: estágio e índice; compute: índice, na linha `NUM_STAGES`, como a referência). As
+  tabelas ficam no `BufferCache`, com o canal na chave, como na referência.
+- **Chave:** canal, id do espaço de endereços (7.9-D18), ponteiro, `is_written`, estado e bytes do alcance escrito
+  (`NativeWriteReach`) e a geração lida antes do cálculo (P1).
+- **Fora da chave, com o motivo (7.9-D18):** `native_storage_caps` é lido uma vez no construtor do `BufferCache`
+  (`buffer_cache.h`, construtor; chave inválida derruba o processo ali); `GetStorageBufferAlignment()` e
+  `GetMaxStorageBufferRange()` são limites do dispositivo; `cbuf_index` só aparece no log do binding nulo, e resultado
+  nulo não vai para o memo. Se a leitura do codador achar outra entrada do cálculo, ela entra na chave ou ele para.
+- **Efeitos (7.9-D19 aceita):** o cálculo passa a produzir, além do `Binding`, um registro dos seus efeitos (bytes
+  ligados, escrito ou lido, bytes marcados, marca pelo alcance, estado do alcance, corte e os dados do aviso de corte).
+  **Uma função só** aplica o registro (estatísticas `native_ssbo_*`, o contador `native_storage_range_clipped` e o aviso
+  limitado), chamada pelo cálculo e pelo acerto. A linha `Native storage bindings` conta o mesmo com e sem memo.
+- **Não vai para o memo:** resultado nulo (continua contado e avisado por ocorrência, como hoje).
+- **Contadores novos** na linha `Native storage bindings`: acertos e faltas do memo por segundo, e quantas
+  `DeviceContiguousSize` foram ao percurso da tabela (`WalkContiguousRun`) por segundo. O último decide P5.
+
+**P3 (localizada): a resolução de storage guarda o buffer achado (porte de 3).**
+- `binding_epoch` no `BufferCache`, sobe em `ChangeRegister`. Aqui isso já cobre o buffer de índices inline: a troca dele
+  passa por `DeleteBuffer`, que chama `Unregister` (lido em `UpdateIndexBuffer`; a referência precisou de uma subida
+  própria porque apagava o slot direto). O codador confere que todo `slot_buffers.erase` passa por `Unregister` antes e
+  para se achar um que não passe.
+- Chave e ordem de leitura como na referência, com a geração de P1. Só guarda quando não há segmentos. Desliga com fence
+  exata e com `UseGroupedStorage()` (que já zera o `buffer_id` antes). O acerto zera os campos de segmento, como
+  `ResolveMultiRangeStorage` faria.
+
+**P4 (localizada) = CQ2b: o binding de uniform guarda a tradução (porte de 2).**
+- Como a referência: no acerto, o binding fica com o `buffer_id` (o `UpdateUniformBuffers` então pula o `FindBuffer`) e o
+  uniform é marcado sujo quando `HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS`. Na falta, traduz como hoje e guarda.
+- **Tradução que falha:** hoje `BindGraphicsUniformBuffer` desreferencia o `optional` sem conferir (verificado; é
+  comportamento indefinido, 5.2). Entra o tratamento da referência: binding nulo, sem memo, e (aqui) um contador com aviso
+  limitado, para não falhar em silêncio (5.1). É a única mudança de resultado do CQ2, declarada aqui para não ser ajuste de
+  passagem.
+- Os bancos de root table nativos (`NativeRootTables::IsBank`) são pulados no `UpdateUniformBuffers` e não mudam.
+
+**O que fica para depois (aproveitar a obra, `AGENTS.md` 4), com a medida que decide:**
+- **P5, caches por thread da camada de memória** (item 6 da referência; E1 de `perf-ledger.md` 9): depois dos memos, o
+  caminho de binding só chega a `GpuToCpuAddress` e a `DeviceContiguousSize` na falta. Entra se, na rodada de P1 a P4, os
+  percursos de `DeviceContiguousSize` por segundo continuarem altos com o Ocarina andando, ou se um perfil sem
+  estatísticas ainda mostrar `GpuToCpuAddress` acima de ~1,5% de tempo próprio da trás. Custo que não se paga sem medida:
+  64 KiB por thread que traduz.
+- **E5** (`Settings::IsGPUFenceBehaviorAccurate()` lida a cada `FindBuffer`): não entra; o `FindBuffer` é chamado de muitos
+  caminhos fora da atualização por draw, e guardar a configuração pede um ponto de invalidação. Com P3 e P4, a maioria das
+  chamadas por draw some.
+
+**O que não muda.** O resultado de cada binding, byte a byte (exceto o uniform não mapeado de P4). As marcas e a
+sincronização das janelas
+(`SynchronizeAndMarkStorageBinding`, 7.9.22), que continuam por draw. O sentido dos contadores por draw.
+
+**Thread.** Os memos são lidos e escritos só na thread que faz o bind e a atualização (a trás, sob o mutex do cache de
+buffers, como hoje). A geração é escrita pelas threads de serviço e lida pela trás: é o contrato de P1.
+
+**Testes (no `storage-cache-harness`, que já extrai o `NativeStorageBinding` real; ampliar, não criar outro).**
+- P1: o escopo sobe ao entrar e ao sair, inclusive em retorno antecipado; protocolo: uma mudança feita no meio do cálculo
+  (gancho do falso) faz a consulta seguinte errar; uma feita antes da leitura dá acerto com o valor novo.
+- P2: a mesma sequência de bindings com o memo e com ele desligado por parâmetro de teste (não por variável de ambiente)
+  dá `Binding` iguais e contadores iguais (7.9-D19); falta a cada campo da chave que muda; resultado nulo nunca acerta.
+- P3 e P4: a decisão num cabeçalho puro com as chaves (`buffer_cache/binding_memo.h`, pequeno), com casos de acerto e de
+  falta por campo, pela geração e pela época.
+- Mutações (por asserção, pelo executor comum): ignorar a geração; ler a geração depois do cálculo; tirar a subida de
+  saída; ignorar `is_written`; ignorar os bytes do alcance; ignorar a época; não reaplicar os efeitos no acerto.
+- `msvc-check` com `--all-lines` sobre `buffer_cache.h` e `memory_manager.cpp` (não compilam na nuvem).
+
+**Medida no Windows.** Ocarina andando na saída da cabana (o ponto do perfil `084755`) e FE na praça; os dois com
+estatísticas. Prova de resultado igual: `Native storage bindings` com as mesmas contagens e bytes por segundo, por draw,
+da partida anterior. Ganho: tempo de quadro e trás por draw contra a âncora (`perf-ledger.md` 2); acertos perto de 100%
+parado. Estimativa (hipótese): até ~4% da trás pelo P2, mais parte de 1,4–1,6% (`FindBuffer` e `virtual_ranges`) por P3 e
+P4. Com a trás limitando o quadro na cabana (35,4 ms), isso seria da ordem de 1 ms por quadro.
+
+**Classe (7.9-D20 aceita):** P1 é contrato (ordem de publicação entre threads), com commit e teste próprios; P2 a P4 são
+localizadas. A peça inteira passa por esta rodada de revisão; só os [B] voltam.
+
+**O que derrubaria:** uma entrada do cálculo fora da chave (o teste de sequência igual com e sem memo pega a que o falso
+modela; a leitura do codador, as outras); uma escrita na tabela fora de `Map`, `MapSparse` e `Unmap` (hoje só eles chamam
+`PageTableOp` e `BigPageTableOp`, verificado em `memory_manager.cpp`); acertos baixos na rodada (o memo não pagaria a
+conferência).
 
 ### Pendências de localização
 

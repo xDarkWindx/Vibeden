@@ -22,7 +22,7 @@ Atualizado: 2026-11-12, noite (rodada de `23e3908` analisada; decisão do usuár
      - C-1 fica nas esperas quietas;
      - C-3 decide as pendentes, que entregam dado.
      Desenhar C-2 primeiro (o maior volume medido), começando pelas referências (`perf-ledger.md` 6, itens 9 e 16).
-     Em paralelo, os localizados CQ2 + CQ2b e CQ4 (no revisor) e o CQ3.
+     Em paralelo, CQ2 + CQ2b (refeito do memo do Fritchii, `gpu-contract-inventory.md` 7.9.37) e CQ4 no revisor, e o CQ3.
   3. **Antes de chamar o usuário:** o build inteiro passa no `msvc-check`, e o roteiro manda conferir o commit no
      título da janela antes da primeira partida.
 - Também em aberto: P-2 (Ocarina andando, `ocarina-walk-design.md` 4) e a imagem do FE com o P-1, sem rodada até a
