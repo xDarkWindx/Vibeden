@@ -284,6 +284,11 @@ padrão (4).
   Fritchii é derivado dele e focado no Ocarina. Mecanismo geral e qualquer jogo que não seja o Ocarina: compare primeiro
   com o Lichii. O Fritchii serve de referência de imagem do Ocarina; o que só existe nele é conferido antes de portar
   (condição por título ou por hash de shader, chave `EXP`): pode ser ajuste do jogo, que aqui não entra como código.
+  **Em conflito entre as duas, vale o Lichii. E referência não é teto (usuário, 2026-11-13: "a gente tem que ter
+  criatividade também e criar soluções, e não só copiar"):** o fork serve para achar onde está a diferença e como
+  oráculo de comparação; a solução é desenhada aqui quando a dele é remendo por título, não cabe na nossa arquitetura,
+  custa acima do orçamento ou simplesmente não existe. Portar continua sendo a primeira opção só quando a solução dele
+  é geral e boa; o que for criação nossa diz, no doc do item, o que a referência faz e por que não foi seguido.
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).
 - Na frente do split não se consultam caches nem o scheduler, nem depois de espera parcial. Exceção: depois de um
