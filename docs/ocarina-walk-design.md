@@ -15,7 +15,7 @@ Desenhos dos passos do plano de `perf-ledger.md` 2, "Plano do quadro andando do 
 | Janela | janela do FrameStats como opção de Debug, padrão 4 s | `aprovado`; Walk-B6 fechado no parecer 29; UI/erro no arquivo a conferir no Windows | usuário | 26, 27, 29 |
 | P-3 | as sombras e as travadas: S13d (a forma A) | `aprovado`; Windows feito (S13.46): a forma A traduz, **a sombra não aparece**; os suspeitos são B2b, B3 e B4 (`native-shader-gaps.md` S15), na rodada da noite de 2026-11-12 | usuário | `native-shader-gaps.md` S13.43, S13.46, S13.49 |
 | P-3a | lembrar a recusa de tradução por programa | `parado`; D2 mostrou 48 combinações distintas em 54 recusas: a lembrança na sessão não ajuda; retoma só se sobrar recusa repetida depois do S13d | ninguém | 3 |
-| P-2 | envio pulado da imagem nova; alvo substituído (memória) | P-2a `em desenho` (seção 39, no revisor); P-2b `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
+| P-2 | envio pulado da imagem nova; alvo substituído (memória) | P-2a `entregue` (seção 43; sem revisão do diff, falta Windows); P-2b `aberto`; **destravado**: D1 mediu 57% a 78% dos bytes enviados com cópia que escreve a imagem inteira (`gpu-contract-inventory.md` 7.10.33); falta completar o desenho | planejador | 4 |
 | P-4 | escritas de registrador repetidas no anel | `aberto`; **premissa revista em 2026-11-12**: a frente já descarta a repetição sem efeito e os métodos que repetem são gatilhos de draw; o que sobra é o par de draw vazio (nota no fim da seção 5; `perf-ledger.md` 2, "Parado na saída da cabana", itens 5 e 6) e, desde 2026-11-12, as escritas de macro em bloco (`perf-ledger.md` 8.5); um desenho só para os dois, depois da rodada do D4 e de C-R | planejador | 5 |
 | D4 | destino de cada `draw.end` (desenhou, retorno cedo por motivo, instância acumulada, diferidos) | `aprovado`; falta Windows e medida de custo (Walk-D9) | usuário | 30, 31, 32 |
 | D5 | o que a espera forçada de fence do acquire nativo entrega (quieta ou pendente, bytes e lotes de queries) | `aprovado`; Walk-B7/B8 fechados no delta; faltam linha e medida no Windows | usuário | 30, 31, 33 a 36 |
@@ -1928,4 +1928,27 @@ que sair deles entra no `dev` marcado assim.
   ligado, os métodos passam sem a frente ver e a cópia de registradores da frente (`fs.regs`) fica velha; isso já afeta o
   descarte de mesmo valor que existia. Item para o revisor olhar (crítico só se ocorrer).
 - **Rodada:** `windows-pending.md`, linha "C-2".
+
+## 43. Relato: P-2a implementado (subagente codador, conferido pelo planejador; 2026-11-13; `0cd4d43c`, `a7d8fd81`)
+
+**Sem revisão do revisor: pendente antes do `main`.** Desenho: 39 com 41.2.
+
+- **`0cd4d43c` (código do emulador, reordenação pura):** em `JoinImages`, os laços que registram os aliases e o de
+  `join_bad_overlap_ids` rodam antes da decisão de envio (continuam depois da deleção de `join_ignore_textures`).
+- **`a7d8fd81` (código do emulador, o pulo):** `AliasCover::DecideUpload` (`alias_cover.h`) decide entre enviar, pular pelo
+  clear que cobre (como antes, com prioridade) e pular porque uma cópia de alias escreve a imagem inteira;
+  `JoinHasWholeAliasCopy` monta as entradas do predicado de D1 sobre as cópias reais. Contadores novos na linha D1
+  ("Upload skipped, a whole alias copy covers it").
+- **Acréscimo do subagente, aceito:** não pula quando a imagem nova tem decodificação assíncrona (esse envio chega depois
+  das cópias e as sobrescreveria).
+- **Lido para provar a reordenação (relato):** `IsCreatedByCoveringClear`, `RefreshContents`, `UploadImageContents`, as filas
+  assíncronas, `TrackImage`, `ScaleUp`/`ScaleDown`/`InvalidateScale`, a ordenação das cópias, `Image::ScaleUp/Down` do
+  Vulkan; nenhum lê `aliased_images`, `overlapping_images`, `Alias`, `BadOverlap` nem `IsRescalable`. As condições de
+  `IsCopied` equivalem às do laço de cópias.
+- **Rodou (subagente):** `clear-cover-harness` 70 casos, 2.388 asserções (`-O2` e ASan+UBSan); 143 mutações derrubadas,
+  5 novas; `msvc-check` 0 achados; a instância do Vulkan (`vk_texture_cache_base.cpp`) passou num `clang -fsyntax-only`.
+  **Conferência do planejador:** leitura do diff de `JoinImages`, de `JoinHasWholeAliasCopy` e de `DecideUpload`; CRLF
+  preservado em `texture_cache.h`.
+- **Não compila na nuvem:** `back_thread_stats.cpp` (só sintaxe), a instância do OpenGL (falta `glad`).
+- **Rodada:** `windows-pending.md`, linha "P-2a".
 
