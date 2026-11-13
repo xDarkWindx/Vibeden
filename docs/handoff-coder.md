@@ -1,10 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `6f846c6`) · `main` em `8c35f3f` (marco do T1)
+Atualizado: 2026-11-13 · `dev` no commit deste handoff (último código: `73ec512`) · `main` em `8c35f3f` (marco do T1)
 
 ## 1. Agora
 
-- Em curso: cunhas do mesh. `SHR` corrigido (`f3023d0`, S15.68), cunhas continuam; bissecção em S15.71 (`a95602c` destrava os meshes `bcee6794` e `7acc35b0`, código igual ao da referência); janela de storage retirada como causa (chaves em `0`, cunhas continuam); revisão em S15.71 (diferença de `OpUndef` contra zero no task); próximo: Fritchii com `EDEN_NX2_UNDEF_ZERO=0`.
+- Em curso: nenhum. Cunhas do mesh: `F2I` f32 → s32 fora da faixa no task `81abcecd`, portado da referência (S15.71, "Correção"); falta revisão e Windows. Antes: `SHR` (`f3023d0`), janela de storage e `OpUndef` descartados.
 - Próximo passo: S16.1 (ferramenta `native-lowering-diff` com o Fritchii e o modo por instrução), fase 1 de S16.2.1 · quem: codador · pronto quando: a tabela de S16.4 sai do zip inteiro.
 - Depois, em ordem: `0x292`, `0x202` e `0x887`, se o planejador mandar (S15.65); S16 P1a.
 - Bloqueio: nenhum.
@@ -19,7 +19,7 @@ nenhum (lugar único: `windows-pending.md`; o que esta entrega pede ao Windows e
 
 ## 4. Passagens em aberto
 
-- Para o revisor: `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, relato S15.65 · espera: revisão do diff.
+- Para o revisor: `fc713ed`, `1b8f10a`, `98438f9`, `e0e5184`, `746db98`, relato S15.65; e `f3023d0`, `6f846c6` e o `F2I` de S15.71 · espera: revisão do diff.
 - Para o planejador: os cinco programas que ainda param em `0x292`, `0x202` e `0x887` (S15.65) · espera: decisão.
 
 ## 5. Decisões vigentes
