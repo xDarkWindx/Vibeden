@@ -74,3 +74,8 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     revisor; o planejador leu o diff e conferiu que o bit de compute do perfil vem direto do dispositivo. Os commits levam a
     linha de atribuição que a sessão do subagente indicou, diferente da dos outros commits do dia.
     Revisão funda do planejador em S16.18 (`d28a1cfe`, `0f684e59`): olhar a medida no zip e a troca de nível da linha de H3.
+17. **Porte de M15, a porta da cabana (planejador, 2026-11-13):** `native-shader-gaps.md` S16.20 (achado), S16.20.2 (causa
+    raiz) e S16.21 (relato), `03324236` (lowering e `CACHE_VERSION`) e `43938171` (caso oculto com o host do usuário).
+    Os três commits subiram ao `origin/dev` junto de um push de documentos do planejador, **antes** de ele ler o diff; a
+    leitura veio depois (casos de `PrepareRegisterPressure` conferidos um a um contra a `fritchii-v5.8.4`). Também sem
+    revisão: `4ec72aea` (caso oculto para fragmento e vértice, S16.19) e `docs/architecture-plan.md` 12.5.
