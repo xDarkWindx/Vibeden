@@ -29,6 +29,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Sem folhas nem grama (usuário, 2026-11-13: "só um chão verde onde deveria ter folhagem").** É o sintoma que a
+  referência descreve em `8262db06fc` (o culling na GPU sem o buffer das transformações esconde árvores, folhas, névoa e
+  luz do sol): **M17 sobe para logo depois do porte de M15**, à frente de M16. Causa raiz de M15 e as três guardas da
+  classe: `native-shader-gaps.md` S16.20.2.
 - **Claridade e cor lá fora, duas diferenças verificadas contra a referência (M16 e M17, `native-shader-gaps.md`
   S16.20.1):** a dobra de `IMul32` por 0/1 (ambiente do céu zero na referência antes de `691c3a066f`) e o storage atrás
   de ponteiro carregado (`8262db06fc`). Fila depois de M15: porte de M16 com medida; classificação e desenho de M17.
