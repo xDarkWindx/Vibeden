@@ -12,6 +12,7 @@
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
 #include "shader_recompiler/frontend/ampere/lowering/shift.h"
 #include "shader_recompiler/frontend/ampere/lowering/uniform.h"
+#include "shader_recompiler/frontend/ampere/lowering/memory.h"
 #include "shader_recompiler/frontend/ampere/lowering/float.h"
 #include "shader_recompiler/frontend/ampere/lowering/half.h"
 #include "shader_recompiler/frontend/ampere/lowering/predicate.h"
@@ -47,6 +48,7 @@ constexpr HandlerTable MakeHandlerTable() {
     table.valid = table.valid && AddHandlers(table.handlers, PredicateHandlers);
     table.valid = table.valid && AddHandlers(table.handlers, HalfHandlers);
     table.valid = table.valid && AddHandlers(table.handlers, FloatHandlers);
+    table.valid = table.valid && AddHandlers(table.handlers, MemoryHandlers);
     return table;
 }
 

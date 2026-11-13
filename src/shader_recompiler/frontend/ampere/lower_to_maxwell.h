@@ -61,7 +61,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     std::vector<u32>& call_links = program.call_links;
     bool& main_exited = program.main_exited;
     Lowering::ScanRegisterReserve(program);
-    const bool uses_async_copy = program.uses_async_copy;
     const u32 reserved_register = program.reserved_register;
     const auto address_of = [](u32 index) { return Lowering::Program::AddressOf(index); };
     const auto fail = [&](u32 index, std::string_view reason) { return program.Fail(index, reason); };
@@ -170,7 +169,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         const u64 dest = ctx.dest = insn.Bits(16, 8);
         // The shared helpers are Lowering::Context methods; these forward to them for the forms still in the switch.
         const auto base = [&](u64 opcode_bits) { return ctx.Base(opcode_bits); };
-        const auto cbuf = [&]() -> u64 { return ctx.Cbuf(); };
         std::string_view& operand_error = ctx.operand_error;
         const auto emit = [&](u64 word) { ctx.Emit(word); };
         const auto save_predicate = [&] { ctx.SavePredicate(); };
@@ -354,39 +352,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             restore_predicate();
             break;
         }
-        case 0xab9: case 0xabb: { // ULDC U32/U64, direct or indexed.
-            const u32 uniform_dest = insn.Bits(16, 8), index_reg = insn.Bits(24, 8);
-            const u32 width = insn.Bits(73, 3);
-            if (uniform_dest >= 63 || (width != 4 && width != 5) ||
-                (width == 5 && ((uniform_dest & 1) || uniform_dest >= 62)) ||
-                insn.Bits(38, 16) % 4 || insn.Bits(62, 2) ||
-                (insn.words[2] & ~0xe00U) != (opcode == 0xab9 ? 0U : 0x08000000U) ||
-                (opcode == 0xabb && index_reg >= 63))
-                return fail(index, "native uniform constant load mode");
-            if (opcode == 0xab9 && width == 4) {
-                emit(MaxwellOp::MovCbuf | predicate | (uniform_register(uniform_dest)) | (u64{15} << 39) | cbuf());
-            } else {
-                emit(MaxwellOp::Ldc | predicate | (uniform_register(uniform_dest)) |
-                     (u64{opcode == 0xab9 ? 255U : uniform_register(index_reg)} << 8) | (u64{insn.Bits(38, 16)} << 20) |
-                     (u64{insn.Bits(54, 5)} << 36) | (u64{width} << 48));
-            }
-            break;
-        }
-        case 0xb82: { // LDC indexed byte offset; bits 78-79 are the mode with Maxwell's numbering
-            // Mode 0 is plain; mode 2 (.IS) takes the buffer from the high half of Ra + offset (Kirby Air Riders' vertex
-            // shaders). The numbering is the SM70 encoding's (NAK sm70_encode.rs OpLdc: 78-79, 0 / .il 1 / .is 2 / .isl 3)
-            // and the Maxwell LDC field at bit 44; Eden's Maxwell LDC lowers only 0 and 2 (.IL/.ISL throw), so only those pass.
-            // The width (73-75) has the Maxwell LDC size numbering (U8, S8, U16, S16, B32, B64), as Eglantine origin/nx2
-            // 6be10b5c1 forwards it. U16 is the width the Ocarina's computes use (native-shader-gaps.md S15.22); the signed
-            // widths 1 and 3 stay refused until a program shows them.
-            const u32 width = insn.Bits(73, 3), mode = insn.Bits(78, 2);
-            if ((width != 0 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || insn.Bits(91, 1) ||
-                insn.Bits(54, 5) >= 18 ||
-                (width == 5 && ((dest & 1) || dest >= 254))) return fail(index, "native indexed constant load mode");
-            emit(base(MaxwellOp::Ldc) | (u64{insn.Bits(24, 8)} << 8) |
-                 (u64{insn.Bits(38, 16)} << 20) | (u64{insn.Bits(54, 5)} << 36) | (u64{mode} << 44) | (u64{width} << 48));
-            break;
-        }
         case 0xf89: { // SHFL.IDX/BFLY with immediate lane and segmentation mask.
             const u32 lane = insn.Bits(53, 5), mask = insn.Bits(40, 13);
             const u32 mode = insn.Bits(58, 6);
@@ -453,43 +418,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (u64{1} << 29) | (u64{shuffle_mode} << 30) | (u64{insn.Bits(40, 13)} << 34) | (u64{insn.Bits(81, 3)} << 48));
             break;
         }
-        case 0x98e: { // RED.E.<op>.<type>.STRONG.GPU; uniform pointers support ADD.
-            // Bits 73-75 are the atomic type, numbered like the Maxwell RED size field (bits 20-22): 0 U32,
-            // 1 S32, 2 U64, 3 F32.FTZ.RN, 4 F16x2, 5 S64, 6 F64 (Mesa NAK sm70_encode.rs set_atom_type, SM70-SM89
-            // path; kuterd nv_isa_solver SM89 RED "Modifier Group 1"). Only U32, S32 and F32 (ADD, the only
-            // operation Maxwell has for it) are translated; the rest keeps the explicit rejection.
-            const u32 red_type = insn.Bits(73, 3);
-            const u32 red_operation = insn.Bits(87, 3);
-            // S32 INC/DEC stay rejected: the Maxwell recompiler turns them into a plain load, without the atomic
-            // update (AtomOpNotApplicable; S1.3 in docs/history/native-shader-gaps-record.md, S2 in
-            // docs/native-shader-gaps.md). U32 INC/DEC predate this check.
-            const bool red_supported = red_type == 0 ||
-                                       (red_type == 1 && red_operation != 3 && red_operation != 4) ||
-                                       (red_type == 3 && red_operation == 0);
-            if (!red_supported)
-                return fail(index, "native global reduction mode");
-            const u32 red_flags = insn.words[2] & ~0x0e00U; // everything but the type
-            u32 address = insn.Bits(24, 8);
-            // Bits 40-63 are a signed byte offset added to the address; Maxwell RED keeps 20 signed bits of it.
-            const s32 red_offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
-            if (red_offset < -0x80000 || red_offset > 0x7ffff)
-                return fail(index, "native global reduction mode");
-            if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255 &&
-                insn.Bits(64, 8) < 63 - 1 && !(insn.Bits(64, 8) & 1)) {
-                const u32 uniform = uniform_register(insn.Bits(64, 8));
-                for (u32 word = 0; word < 2; ++word)
-                    emit(MaxwellOp::MovRegister | predicate | (ScratchA + word) |
-                         (u64{uniform + word} << 20) | (u64{15} << 39));
-                address = ScratchA;
-            } else if ((red_flags & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
-                       (address & 1)) {
-                return fail(index, "native global reduction mode");
-            }
-            emit(MaxwellOp::Red | predicate | insn.Bits(32, 8) |
-                (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) |
-                (u64{static_cast<u32>(red_offset) & 0xfffffU} << 28) | (u64{1} << 48));
-            break;
-        }
         case 0x3a1: { // MATCH.ALL.U32/U64 with only the all-equal predicate retained.
             const u32 source = insn.Bits(24, 8), target = insn.Bits(81, 3);
             const bool wide = insn.Bits(73, 1);
@@ -550,58 +478,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (signed_order) flip(target);
             break;
         }
-        case 0xf8c: { // ATOMS.POPC.INC.32 with no returned value: one increment per active lane.
-            // The immediate byte offset (40..63) goes to the Maxwell ATOMS offset as offset >> 2, as the 0x38c case
-            // does (native-shader-gaps.md S15 A1). Only with no address scaling, as there: an offset with a stride, or
-            // one that is not word aligned, stays refused.
-            const u32 stride = insn.Bits(78, 2);
-            const u32 offset = insn.Bits(40, 24);
-            if (dest != 255 || (insn.words[1] & 0xffU) || (insn.words[2] & ~0xc000U) != 0x0d00003f ||
-                (offset & 3) || (offset && stride))
-                return fail(index, "native shared increment mode");
-            u32 address = insn.Bits(24, 8);
-            if (stride && address != 255) {
-                emit(MaxwellOp::ShlImmediate | predicate | ScratchB | (u64{address} << 8) |
-                    (u64{stride + 1} << 20));
-                address = ScratchB;
-            }
-            mov_imm(ScratchA, 1);
-            emit(MaxwellOp::Atoms | predicate | 255 | (u64{address} << 8) | (u64{ScratchA} << 20) |
-                (u64{offset >> 2} << 30));
-            break;
-        }
-        case 0x38c: { // ATOMS.ADD/MIN/MAX/OR.U32, naturally aligned shared byte offset.
-            const u32 offset = insn.Bits(40, 24);
-            const u32 operation = insn.Bits(87, 4);
-            if ((operation != 0 && operation != 1 && operation != 2 && operation != 6) ||
-                insn.words[2] != (operation << 23) || (offset & 3))
-                return fail(index, "native shared atomic mode");
-            emit(MaxwellOp::Atoms | predicate | dest |
-                (u64{insn.Bits(24, 8)} << 8) | (u64{insn.Bits(32, 8)} << 20) |
-                (u64{offset >> 2} << 30) | (u64{operation} << 52));
-            break;
-        }
-        case 0x3a8: { // [merge-atomg-reg] ATOMG.E.ADD.STRONG.GPU U32 through a register address pair, returning the old value.
-            // SM70 encoding: address 24..31 with the .E bit at 72, data 32..39, immediate offset 40..63,
-            // type 73..75, ordering 76..79, no predicate output (81..83 = PT), operation 87..90 and no
-            // uniform-register addressing (bit 91). Only a zero offset and the captured ADD U32 form pass.
-            const u32 address = insn.Bits(24, 8), data = insn.Bits(32, 8);
-            if (address >= 254 || (address & 1) || data == 255 || insn.Bits(40, 24) ||
-                insn.words[2] != 0x001ee100)
-                return fail(index, "native global register atomic mode");
-            emit(MaxwellOp::Atom | predicate | dest | (u64{address} << 8) |
-                (u64{data} << 20) | (u64{1} << 48));
-            break;
-        }
-        case 0x9a8: { // ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer.
-            const u32 address = uniform_register(insn.Bits(64, 6));
-            if (insn.Bits(24, 8) != 255 || insn.Bits(40, 24) ||
-                (insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
-                return fail(index, "native global atomic mode");
-            emit(MaxwellOp::Atom | predicate | dest | (u64{address} << 8) |
-                (u64{insn.Bits(32, 8)} << 20) | (u64{1} << 48));
-            break;
-        }
         case 0xb97: { // SULD.P.2D.IGN, direct descriptor and R, RG, or RGBA channels.
             const u32 binding = insn.Bits(54, 5), offset = insn.Bits(40, 14);
             const u32 coordinate = insn.Bits(24, 8);
@@ -653,57 +529,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.words[1] || insn.words[2]) return fail(index, "native NOP mode");
             emit(MaxwellOp::Nop | predicate);
             break;
-        case 0x992: { // MEMBAR.SC: preserve workgroup/device visibility.
-            const u32 scope = insn.Bits(76, 3);
-            if (insn.words[1] || insn.words[2] != (scope << 12) ||
-                (scope != 0 && scope != 2 && scope != 3 && scope != 5))
-                return fail(index, "native memory barrier scope");
-            const u32 legacy_scope = scope == 0 ? 0 : scope == 2 ? 1 : scope == 3 ? 2 : 3;
-            emit(MaxwellOp::Membar | predicate | (u64{legacy_scope} << 8));
-            break;
-        }
-        case 0x9ab: // ERRBAR: wait for prior memory operations on the host backend.
-            if (insn.words[1] || insn.words[2]) return fail(index, "native error barrier mode");
-            emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
-            break;
         case 0xb1d: // BAR.SYNC 0, full workgroup.
             if (insn.words[1] || (insn.words[2] & ~0x10000U) || native_predicate != 7)
                 return fail(index, "native workgroup barrier mode");
             emit(MaxwellOp::Bar | predicate | (u64{1} << 43) |
                 (u64{1} << 44) | (u64{1} << 39) | (u64{7} << 39));
             break;
-        case 0x388: case 0x984: case 0x988: { // Shared memory load/store with scaled register offsets.
-            const u32 width = insn.Bits(73, 3), stride = insn.Bits(78, 2);
-            const u32 uniform_source = opcode == 0x988 ? insn.Bits(64, 8) : insn.Bits(32, 8);
-            const bool uniform_address = ((opcode == 0x984 && insn.words[2] == 0x08000800) ||
-                (opcode == 0x988 && (insn.words[2] & ~0xffU) == 0x08000800)) &&
-                insn.Bits(24, 8) == 255 && uniform_register(uniform_source) != ~0U;
-            if (!uniform_address && (opcode == 0x988 || width > 6 || insn.words[2] != ((width << 9) | (stride << 14)) ||
-                (opcode == 0x984 && insn.Bits(32, 8))))
-                return fail(index, "native shared memory addressing mode");
-            u32 address = uniform_address ? uniform_register(uniform_source) : insn.Bits(24, 8);
-            if (stride && address != 255) {
-                emit(MaxwellOp::ShlImmediate | predicate | ScratchA |
-                    (u64{address} << 8) | (u64{stride + 1} << 20));
-                address = ScratchA;
-            }
-            u32 data = (opcode == 0x388 || opcode == 0x988) ? insn.Bits(32, 8) : static_cast<u32>(dest);
-            const u32 count = width == 5 ? 2U : width == 6 ? 4U : 1U;
-            if ((opcode == 0x388 || opcode == 0x988) && data == 255 && count > 1) {
-                if (address == ScratchA) {
-                    emit(MaxwellOp::MovRegister | predicate | ScratchE | (u64{ScratchA} << 20) | (u64{15} << 39));
-                    address = ScratchE;
-                }
-                for (u32 component = 0; component < count; ++component) mov_imm(ScratchA + component, 0);
-                data = ScratchA;
-            } else if ((data != 255 && data + count > reserved_register) || (data == 255 && count != 1)) {
-                return fail(index, "native shared register vector overlaps uniform state");
-            }
-            emit(((opcode == 0x388 || opcode == 0x988) ? MaxwellOp::Sts : MaxwellOp::Lds) |
-                predicate | data | (u64{address} << 8) | (u64{insn.Bits(40, 24)} << 20) |
-                (u64{width} << 48));
-            break;
-        }
         case 0x919: case 0x9c3: { // S2R / S2UR: special registers the Maxwell S2R handles.
             // Same numbering as Maxwell (list from Eglantine): lane id (0), invocation id/info,
             // Y direction, thread kill (17-19, 29; Donkey Kong Bananza's geometry programs read
@@ -725,112 +556,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 target = opcode == 0x9c3 ? uniform_register(static_cast<u32>(dest)) : static_cast<u32>(dest);
             if (target == ~0U) return fail(index, "native uniform special destination");
             emit(MaxwellOp::S2R | predicate | target | (u64{special} << 20));
-            break;
-        }
-        case 0x381: case 0x981: { // LDG.E of 8 to 128 bits with scalar or uniform address words.
-            u32 address = insn.Bits(24, 8);
-            // Sizes as Maxwell's: U8, S8, U16, S16, 32, 64, 128.
-            const u32 size = insn.Bits(73, 3);
-            u32 load_predicate = 0;
-            if (size > 6 || dest > 247 ||
-                (size == 6 && ((dest & 3) || dest > 244)) ||
-                (size == 5 && ((dest & 1) || dest > 246)))
-                return fail(index, "native global vector load mode");
-            if (opcode == 0x381) {
-                if ((insn.words[2] & ~(0xe00U | 0x2000U)) != 0x001e8100 || insn.Bits(32, 8) ||
-                    (address & 1) || address > 246)
-                    return fail(index, "native global vector load mode");
-            } else {
-                const u32 uniform_address = uniform_register(insn.Bits(32, 6));
-                const bool descriptor_address = (insn.words[2] & ~0xe00U) == 0x0c1e1100;
-                // [merge-ldg-pred] Bits 64-67 are a reversed predicate operand (index 7 - bits 64-66,
-                // negate in bit 67): when it is false the load returns zero. The default (0) is PT.
-                load_predicate = descriptor_address ? 0U : insn.Bits(64, 4);
-                if ((!descriptor_address && (insn.words[2] & ~(0xe00U | 0x04000000U | 0x2000U | 0xfU)) != 0x081e8100) ||
-                    (load_predicate && (native_predicate != 7 || (load_predicate & 7) == 0)) ||
-                    insn.Bits(38, 2) || uniform_address == ~0U || (uniform_address & 1))
-                    return fail(index, "native global load uniform addressing mode");
-                if (descriptor_address) {
-                    if ((address & 1) || address + 2 > reserved_register)
-                        return fail(index, "native descriptor load address pair");
-                } else if (address == 255) address = uniform_address;
-                else {
-                    if (insn.Bits(90, 1) && ((address & 1) || address > 246))
-                        return fail(index, "native global load register address pair");
-                    emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{uniform_address} << 8) |
-                         (u64{address} << 20) | (u64{1} << 47));
-                    emit(MaxwellOp::IAddRegister | predicate | ScratchB | (u64{uniform_address + 1} << 8) |
-                         (u64{insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
-                    address = ScratchA;
-                }
-            }
-            if (load_predicate) {
-                // Zero the destination, then load under the load's own predicate.
-                for (u32 i = 0; i < (size == 6 ? 4U : size == 5 ? 2U : 1U); ++i)
-                    emit(MaxwellOp::MovRegister | predicate | (dest + i) | (u64{255} << 20) | (u64{15} << 39));
-                predicate = u64{(7 - (load_predicate & 7)) | ((load_predicate >> 3) << 3)} << 16;
-            }
-            const bool strong = insn.Bits(77, 4) == 5;
-            // Conservatively order CTA-strong loads at device scope on every stage.
-            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
-            emit(base(MaxwellOp::Ldg) | (u64{address} << 8) |
-                 (u64{insn.Bits(40, 24)} << 20) | (u64{1} << 45) | (u64{size} << 48));
-            if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
-            break;
-        }
-        case 0x386: case 0x986: { // Global stores retain consecutive words and their 64-bit address.
-            const u32 data = insn.Bits(32, 8);
-            u32 address = insn.Bits(24, 8);
-            bool extended = insn.Bits(72, 1) != 0;
-            const u32 width = insn.Bits(73, 3);
-            const bool sized_store = opcode == 0x986 &&
-                (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100 &&
-                (width == 0 || width == 2 || width == 4 || width == 5);
-            // U8, S8, U16 and S16 stores take one register and need no splitting.
-            const bool narrow = !sized_store && width < 4;
-            if (narrow && data != 255 && data >= reserved_register)
-                return fail(index, "native global store width/register range");
-            // RZ as data stores zeros of any width: each word reads RZ (the loop below), nothing to align or range-check.
-            if (!sized_store && !narrow && (width > 6 || (data != 255 &&
-                ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > reserved_register))))
-                return fail(index, "native global store width/register range");
-            if (sized_store && width == 5 && ((data & 1) || data + 2 > reserved_register))
-                return fail(index, "native global store data pair");
-            if (opcode == 0x986) {
-                const u32 uniform_address = uniform_register(insn.Bits(64, 6));
-                if ((!sized_store && (insn.words[2] & ~(0x04000000U | 0x3fU)) != (0x0810a100U | (width << 9))) ||
-                    uniform_address == ~0U || (uniform_address & 1) || !extended)
-                    return fail(index, "native global store uniform addressing mode");
-                if (sized_store) {
-                    if ((address & 1) || address + 2 > reserved_register)
-                        return fail(index, "native descriptor store address pair");
-                } else if (address == 255) address = uniform_address;
-                else {
-                    if (insn.Bits(90, 1) && ((address & 1) || address >= 254))
-                        return fail(index, "native global store register address pair");
-                    emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{uniform_address} << 8) |
-                        (u64{address} << 20) | (u64{1} << 47));
-                    emit(MaxwellOp::IAddRegister | predicate | ScratchB | (u64{uniform_address + 1} << 8) |
-                        (u64{insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
-                    address = ScratchA;
-                }
-            } else if (insn.words[2] != (0x0010a100U | (width << 9))) {
-                return fail(index, "native global store register addressing mode");
-            }
-            if (sized_store || narrow) {
-            emit(MaxwellOp::Stg | predicate | data |
-                (u64{address} << 8) | (u64{insn.Bits(40, 24)} << 20) |
-                (u64{extended} << 45) | (u64{width} << 48));
-            } else {
-            const s32 displacement = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
-            const u32 words = 1U << (width - 4);
-            if (displacement > 0x7fffff - static_cast<s32>((words - 1) * 4))
-                return fail(index, "native global store displacement range");
-            for (u32 word = 0; word < words; ++word)
-                emit(MaxwellOp::Stg | predicate | (data == 255 ? 255U : data + word) |
-                     (u64{address} << 8) | (u64{static_cast<u32>(displacement + word * 4) & 0xffffffU} << 20) |
-                     (u64{extended} << 45) | (u64{4} << 48));
-            }
             break;
         }
         // Geometry shader instructions, from Eglantine (c31a22ebe6, 45bd8157e4).
@@ -1167,48 +892,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{source_b} << 20) | (u64{insn.Bits(64, 8)} << 28) |
                  (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
                  (u64{swizzle} << 50) | (u64{offsets ? 4U : array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53));
-            break;
-        }
-        case 0xfae: { // LDGSTS.E.BYPASS.128, completed synchronously with zero fill.
-            const u32 global_address = insn.Bits(24, 8), shared_address = insn.Bits(16, 8);
-            const u32 descriptor = insn.Bits(64, 6);
-            if (native_predicate != 7 || (global_address & 1) || global_address + 2 > reserved_register ||
-                descriptor >= 63 || (descriptor & 1) || (insn.words[1] & 0xf000U) ||
-                (insn.words[2] & ~(0x03800000U | 0x7fU)) != 0x0c101c00)
-                return fail(index, "native global-to-shared copy mode");
-            const u32 enable = insn.Bits(87, 3) | (insn.Bits(70, 1) << 3);
-            const u32 global_immediate = insn.words[1] & 0xfff;
-            const s32 global_offset = static_cast<s32>(global_immediate) - (global_immediate & 0x800 ? 0x1000 : 0);
-            const s32 shared_offset = static_cast<s32>(static_cast<s16>(insn.words[1] >> 16)) * 16;
-            for (u32 component = 0; component < 4; ++component) mov_imm(ExtendedScratch0 + component, 0);
-            // The uniform selector names the memory descriptor; the .64 register pair is the address.
-            if (enable != 15) for (u32 component = 0; component < 4; ++component) {
-                emit(MaxwellOp::Ldg | (u64{enable} << 16) | (ExtendedScratch0 + component) |
-                     (u64{global_address} << 8) |
-                     (u64{static_cast<u32>(global_offset + component * 4) & 0xffffffU} << 20) |
-                     (u64{1} << 45) | (u64{4} << 48));
-            }
-            for (u32 component = 0; component < 4; ++component) {
-                emit(MaxwellOp::Sts | predicate | (ExtendedScratch0 + component) |
-                     (u64{shared_address} << 8) |
-                     (u64{static_cast<u32>(shared_offset + component * 4) & 0xffffffU} << 20) |
-                     (u64{4} << 48));
-            }
-            emit(MaxwellOp::Membar | predicate);
-            break;
-        }
-        case 0x9af: // Commit an already completed global-to-shared copy group.
-            if (insn.words[0] != 0x79af || insn.words[1] || insn.words[2])
-                return fail(index, "native copy-group commit mode");
-            emit(MaxwellOp::Membar | predicate);
-            break;
-        case 0x91a: { // Native scoreboard waits; synchronous copies have no outstanding groups.
-            const u32 scoreboard = insn.words[1] & ~0xfc0U;
-            if (insn.words[0] != 0x791a ||
-                (scoreboard != 0xd000 && insn.words[1] != 0x800e && !(uses_async_copy && scoreboard == 0x8000)) || insn.words[2]) {
-                return fail(index, "native dependency barrier mode");
-            }
-            if (scoreboard == 0x8000) emit(MaxwellOp::Membar | predicate);
             break;
         }
         case 0x361: { // Scalar bindless cube sample: XY, then Z and descriptor handle.
@@ -1697,18 +1380,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 predicate | value_reg | (u64{255} << 8) | (u64{address} << 20) |
                 (u64{vertex} << 39) | (u64{components - 1} << 47);
             result.instructions.push_back(translated);
-            break;
-        }
-        case 0x387: case 0x983: { // Scalar local spills with register-relative byte offsets.
-            const bool store = opcode == 0x387;
-            const u32 data = store ? insn.Bits(32, 8) : static_cast<u32>(dest);
-            if ((store && insn.Bits(16, 8)) || (!store && insn.Bits(32, 8)) ||
-                (data >= reserved_register && data != 255) ||
-                (insn.Bits(40, 24) & 3) ||
-                (insn.words[2] != 0x00100800U && (store || insn.words[2] != 0x00300800U)))
-                return fail(index, "native local scalar spill mode");
-            emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | predicate |
-                 data | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.Bits(40, 24)} << 20) | (u64{4} << 48));
             break;
         }
         case 0x526: { // IPA with a uniform byte offset into the attribute array.

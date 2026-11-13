@@ -1,0 +1,412 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The memory family of the native lowering (native-shader-gaps.md S16.2, S16.10, run C): constant loads LDC (0xb82)
+// and ULDC (0xab9, 0xabb); shared loads and stores (0x388, 0x984, 0x988); global loads LDG (0x381, 0x981) and stores
+// STG (0x386, 0x986); local spills (0x387, 0x983); the global-to-shared copy LDGSTS (0xfae) with its commit (0x9af) and
+// scoreboard wait (0x91a); the atomics and reductions RED (0x98e), ATOMS (0xf8c, 0x38c) and ATOMG (0x3a8, 0x9a8); and
+// the memory barriers MEMBAR (0x992) and ERRBAR (0x9ab). One function per form of the switch of LowerToMaxwellPass,
+// the body moved as it was; reached through lowering/dispatch.h. The uniform guard of ULDC (uniform_predication) is
+// applied by the driver; the async copy reserve (Program::uses_async_copy) is set by lowering/scan.h.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+#include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
+
+namespace Shader::Ampere::Lowering {
+
+/// 0xb82: LDC indexed byte offset; bits 78-79 are the mode with Maxwell's numbering
+inline Outcome LowerLoadConstantIndexed(Context& ctx) {
+    // Mode 0 is plain; mode 2 (.IS) takes the buffer from the high half of Ra + offset (Kirby Air Riders' vertex
+    // shaders). The numbering is the SM70 encoding's (NAK sm70_encode.rs OpLdc: 78-79, 0 / .il 1 / .is 2 / .isl 3)
+    // and the Maxwell LDC field at bit 44; Eden's Maxwell LDC lowers only 0 and 2 (.IL/.ISL throw), so only those pass.
+    // The width (73-75) has the Maxwell LDC size numbering (U8, S8, U16, S16, B32, B64), as Eglantine origin/nx2
+    // 6be10b5c1 forwards it. U16 is the width the Ocarina's computes use (native-shader-gaps.md S15.22); the signed
+    // widths 1 and 3 stay refused until a program shows them.
+    const u32 width = ctx.insn.Bits(73, 3), mode = ctx.insn.Bits(78, 2);
+    if ((width != 0 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || ctx.insn.Bits(91, 1) ||
+        ctx.insn.Bits(54, 5) >= 18 ||
+        (width == 5 && ((ctx.dest & 1) || ctx.dest >= 254))) return ctx.Fail("native indexed constant load mode");
+    ctx.Emit(ctx.Base(MaxwellOp::Ldc) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+         (u64{ctx.insn.Bits(38, 16)} << 20) | (u64{ctx.insn.Bits(54, 5)} << 36) | (u64{mode} << 44) | (u64{width} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0xab9, 0xabb: ULDC U32/U64, direct or indexed.
+inline Outcome LowerUniformLoadConstant(Context& ctx) {
+    const u32 uniform_dest = ctx.insn.Bits(16, 8), index_reg = ctx.insn.Bits(24, 8);
+    const u32 width = ctx.insn.Bits(73, 3);
+    if (uniform_dest >= 63 || (width != 4 && width != 5) ||
+        (width == 5 && ((uniform_dest & 1) || uniform_dest >= 62)) ||
+        ctx.insn.Bits(38, 16) % 4 || ctx.insn.Bits(62, 2) ||
+        (ctx.insn.words[2] & ~0xe00U) != (ctx.opcode == 0xab9 ? 0U : 0x08000000U) ||
+        (ctx.opcode == 0xabb && index_reg >= 63))
+        return ctx.Fail("native uniform constant load mode");
+    if (ctx.opcode == 0xab9 && width == 4) {
+        ctx.Emit(MaxwellOp::MovCbuf | ctx.predicate | (ctx.UniformRegister(uniform_dest)) | (u64{15} << 39) | ctx.Cbuf());
+    } else {
+        ctx.Emit(MaxwellOp::Ldc | ctx.predicate | (ctx.UniformRegister(uniform_dest)) |
+             (u64{ctx.opcode == 0xab9 ? 255U : ctx.UniformRegister(index_reg)} << 8) | (u64{ctx.insn.Bits(38, 16)} << 20) |
+             (u64{ctx.insn.Bits(54, 5)} << 36) | (u64{width} << 48));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x388, 0x984, 0x988: Shared memory load/store with scaled register offsets.
+inline Outcome LowerSharedMemory(Context& ctx) {
+    const u32 width = ctx.insn.Bits(73, 3), stride = ctx.insn.Bits(78, 2);
+    const u32 uniform_source = ctx.opcode == 0x988 ? ctx.insn.Bits(64, 8) : ctx.insn.Bits(32, 8);
+    const bool uniform_address = ((ctx.opcode == 0x984 && ctx.insn.words[2] == 0x08000800) ||
+        (ctx.opcode == 0x988 && (ctx.insn.words[2] & ~0xffU) == 0x08000800)) &&
+        ctx.insn.Bits(24, 8) == 255 && ctx.UniformRegister(uniform_source) != ~0U;
+    if (!uniform_address && (ctx.opcode == 0x988 || width > 6 || ctx.insn.words[2] != ((width << 9) | (stride << 14)) ||
+        (ctx.opcode == 0x984 && ctx.insn.Bits(32, 8))))
+        return ctx.Fail("native shared memory addressing mode");
+    u32 address = uniform_address ? ctx.UniformRegister(uniform_source) : ctx.insn.Bits(24, 8);
+    if (stride && address != 255) {
+        ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA |
+            (u64{address} << 8) | (u64{stride + 1} << 20));
+        address = ScratchA;
+    }
+    u32 data = (ctx.opcode == 0x388 || ctx.opcode == 0x988) ? ctx.insn.Bits(32, 8) : static_cast<u32>(ctx.dest);
+    const u32 count = width == 5 ? 2U : width == 6 ? 4U : 1U;
+    if ((ctx.opcode == 0x388 || ctx.opcode == 0x988) && data == 255 && count > 1) {
+        if (address == ScratchA) {
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | ScratchE | (u64{ScratchA} << 20) | (u64{15} << 39));
+            address = ScratchE;
+        }
+        for (u32 component = 0; component < count; ++component) ctx.MovImm(ScratchA + component, 0);
+        data = ScratchA;
+    } else if ((data != 255 && data + count > ctx.program.reserved_register) || (data == 255 && count != 1)) {
+        return ctx.Fail("native shared register vector overlaps uniform state");
+    }
+    ctx.Emit(((ctx.opcode == 0x388 || ctx.opcode == 0x988) ? MaxwellOp::Sts : MaxwellOp::Lds) |
+        ctx.predicate | data | (u64{address} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) |
+        (u64{width} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0x381, 0x981: LDG.E of 8 to 128 bits with scalar or uniform address words.
+inline Outcome LowerGlobalLoad(Context& ctx) {
+    u32 address = ctx.insn.Bits(24, 8);
+    // Sizes as Maxwell's: U8, S8, U16, S16, 32, 64, 128.
+    const u32 size = ctx.insn.Bits(73, 3);
+    u32 load_predicate = 0;
+    if (size > 6 || ctx.dest > 247 ||
+        (size == 6 && ((ctx.dest & 3) || ctx.dest > 244)) ||
+        (size == 5 && ((ctx.dest & 1) || ctx.dest > 246)))
+        return ctx.Fail("native global vector load mode");
+    if (ctx.opcode == 0x381) {
+        if ((ctx.insn.words[2] & ~(0xe00U | 0x2000U)) != 0x001e8100 || ctx.insn.Bits(32, 8) ||
+            (address & 1) || address > 246)
+            return ctx.Fail("native global vector load mode");
+    } else {
+        const u32 uniform_address = ctx.UniformRegister(ctx.insn.Bits(32, 6));
+        const bool descriptor_address = (ctx.insn.words[2] & ~0xe00U) == 0x0c1e1100;
+        // [merge-ldg-pred] Bits 64-67 are a reversed predicate operand (index 7 - bits 64-66,
+        // negate in bit 67): when it is false the load returns zero. The default (0) is PT.
+        load_predicate = descriptor_address ? 0U : ctx.insn.Bits(64, 4);
+        if ((!descriptor_address && (ctx.insn.words[2] & ~(0xe00U | 0x04000000U | 0x2000U | 0xfU)) != 0x081e8100) ||
+            (load_predicate && (ctx.native_predicate != 7 || (load_predicate & 7) == 0)) ||
+            ctx.insn.Bits(38, 2) || uniform_address == ~0U || (uniform_address & 1))
+            return ctx.Fail("native global load uniform addressing mode");
+        if (descriptor_address) {
+            if ((address & 1) || address + 2 > ctx.program.reserved_register)
+                return ctx.Fail("native descriptor load address pair");
+        } else if (address == 255) address = uniform_address;
+        else {
+            if (ctx.insn.Bits(90, 1) && ((address & 1) || address > 246))
+                return ctx.Fail("native global load register address pair");
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchA | (u64{uniform_address} << 8) |
+                 (u64{address} << 20) | (u64{1} << 47));
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchB | (u64{uniform_address + 1} << 8) |
+                 (u64{ctx.insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
+            address = ScratchA;
+        }
+    }
+    if (load_predicate) {
+        // Zero the destination, then load under the load's own predicate.
+        for (u32 i = 0; i < (size == 6 ? 4U : size == 5 ? 2U : 1U); ++i)
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | (ctx.dest + i) | (u64{255} << 20) | (u64{15} << 39));
+        ctx.predicate = u64{(7 - (load_predicate & 7)) | ((load_predicate >> 3) << 3)} << 16;
+    }
+    const bool strong = ctx.insn.Bits(77, 4) == 5;
+    // Conservatively order CTA-strong loads at device scope on every stage.
+    if (strong) ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+    ctx.Emit(ctx.Base(MaxwellOp::Ldg) | (u64{address} << 8) |
+         (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{1} << 45) | (u64{size} << 48));
+    if (strong) ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+    return Outcome::Lowered;
+}
+
+/// 0x386, 0x986: Global stores retain consecutive words and their 64-bit address.
+inline Outcome LowerGlobalStore(Context& ctx) {
+    const u32 data = ctx.insn.Bits(32, 8);
+    u32 address = ctx.insn.Bits(24, 8);
+    bool extended = ctx.insn.Bits(72, 1) != 0;
+    const u32 width = ctx.insn.Bits(73, 3);
+    const bool sized_store = ctx.opcode == 0x986 &&
+        (ctx.insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100 &&
+        (width == 0 || width == 2 || width == 4 || width == 5);
+    // U8, S8, U16 and S16 stores take one register and need no splitting.
+    const bool narrow = !sized_store && width < 4;
+    if (narrow && data != 255 && data >= ctx.program.reserved_register)
+        return ctx.Fail("native global store width/register range");
+    // RZ as data stores zeros of any width: each word reads RZ (the loop below), nothing to align or range-check.
+    if (!sized_store && !narrow && (width > 6 || (data != 255 &&
+        ((data & ((1U << (width - 4)) - 1)) || data + (1U << (width - 4)) > ctx.program.reserved_register))))
+        return ctx.Fail("native global store width/register range");
+    if (sized_store && width == 5 && ((data & 1) || data + 2 > ctx.program.reserved_register))
+        return ctx.Fail("native global store data pair");
+    if (ctx.opcode == 0x986) {
+        const u32 uniform_address = ctx.UniformRegister(ctx.insn.Bits(64, 6));
+        if ((!sized_store && (ctx.insn.words[2] & ~(0x04000000U | 0x3fU)) != (0x0810a100U | (width << 9))) ||
+            uniform_address == ~0U || (uniform_address & 1) || !extended)
+            return ctx.Fail("native global store uniform addressing mode");
+        if (sized_store) {
+            if ((address & 1) || address + 2 > ctx.program.reserved_register)
+                return ctx.Fail("native descriptor store address pair");
+        } else if (address == 255) address = uniform_address;
+        else {
+            if (ctx.insn.Bits(90, 1) && ((address & 1) || address >= 254))
+                return ctx.Fail("native global store register address pair");
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchA | (u64{uniform_address} << 8) |
+                (u64{address} << 20) | (u64{1} << 47));
+            ctx.Emit(MaxwellOp::IAddRegister | ctx.predicate | ScratchB | (u64{uniform_address + 1} << 8) |
+                (u64{ctx.insn.Bits(90, 1) ? address + 1 : 255} << 20) | (u64{1} << 43));
+            address = ScratchA;
+        }
+    } else if (ctx.insn.words[2] != (0x0010a100U | (width << 9))) {
+        return ctx.Fail("native global store register addressing mode");
+    }
+    if (sized_store || narrow) {
+    ctx.Emit(MaxwellOp::Stg | ctx.predicate | data |
+        (u64{address} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) |
+        (u64{extended} << 45) | (u64{width} << 48));
+    } else {
+    const s32 displacement = static_cast<s32>(ctx.insn.Bits(40, 24) << 8) >> 8;
+    const u32 words = 1U << (width - 4);
+    if (displacement > 0x7fffff - static_cast<s32>((words - 1) * 4))
+        return ctx.Fail("native global store displacement range");
+    for (u32 word = 0; word < words; ++word)
+        ctx.Emit(MaxwellOp::Stg | ctx.predicate | (data == 255 ? 255U : data + word) |
+             (u64{address} << 8) | (u64{static_cast<u32>(displacement + word * 4) & 0xffffffU} << 20) |
+             (u64{extended} << 45) | (u64{4} << 48));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x387, 0x983: Scalar local spills with register-relative byte offsets.
+inline Outcome LowerLocalMemory(Context& ctx) {
+    const bool store = ctx.opcode == 0x387;
+    const u32 data = store ? ctx.insn.Bits(32, 8) : static_cast<u32>(ctx.dest);
+    if ((store && ctx.insn.Bits(16, 8)) || (!store && ctx.insn.Bits(32, 8)) ||
+        (data >= ctx.program.reserved_register && data != 255) ||
+        (ctx.insn.Bits(40, 24) & 3) ||
+        (ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
+        return ctx.Fail("native local scalar spill mode");
+    ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate |
+         data | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0xfae: LDGSTS.E.BYPASS.128, completed synchronously with zero fill.
+inline Outcome LowerGlobalToSharedCopy(Context& ctx) {
+    const u32 global_address = ctx.insn.Bits(24, 8), shared_address = ctx.insn.Bits(16, 8);
+    const u32 descriptor = ctx.insn.Bits(64, 6);
+    if (ctx.native_predicate != 7 || (global_address & 1) || global_address + 2 > ctx.program.reserved_register ||
+        descriptor >= 63 || (descriptor & 1) || (ctx.insn.words[1] & 0xf000U) ||
+        (ctx.insn.words[2] & ~(0x03800000U | 0x7fU)) != 0x0c101c00)
+        return ctx.Fail("native global-to-shared copy mode");
+    const u32 enable = ctx.insn.Bits(87, 3) | (ctx.insn.Bits(70, 1) << 3);
+    const u32 global_immediate = ctx.insn.words[1] & 0xfff;
+    const s32 global_offset = static_cast<s32>(global_immediate) - (global_immediate & 0x800 ? 0x1000 : 0);
+    const s32 shared_offset = static_cast<s32>(static_cast<s16>(ctx.insn.words[1] >> 16)) * 16;
+    for (u32 component = 0; component < 4; ++component) ctx.MovImm(ExtendedScratch0 + component, 0);
+    // The uniform selector names the memory descriptor; the .64 register pair is the address.
+    if (enable != 15) for (u32 component = 0; component < 4; ++component) {
+        ctx.Emit(MaxwellOp::Ldg | (u64{enable} << 16) | (ExtendedScratch0 + component) |
+             (u64{global_address} << 8) |
+             (u64{static_cast<u32>(global_offset + component * 4) & 0xffffffU} << 20) |
+             (u64{1} << 45) | (u64{4} << 48));
+    }
+    for (u32 component = 0; component < 4; ++component) {
+        ctx.Emit(MaxwellOp::Sts | ctx.predicate | (ExtendedScratch0 + component) |
+             (u64{shared_address} << 8) |
+             (u64{static_cast<u32>(shared_offset + component * 4) & 0xffffffU} << 20) |
+             (u64{4} << 48));
+    }
+    ctx.Emit(MaxwellOp::Membar | ctx.predicate);
+    return Outcome::Lowered;
+}
+
+/// 0x9af: Commit an already completed global-to-shared copy group.
+inline Outcome LowerCopyCommit(Context& ctx) {
+    if (ctx.insn.words[0] != 0x79af || ctx.insn.words[1] || ctx.insn.words[2])
+        return ctx.Fail("native copy-group commit mode");
+    ctx.Emit(MaxwellOp::Membar | ctx.predicate);
+    return Outcome::Lowered;
+}
+
+/// 0x91a: Native scoreboard waits; synchronous copies have no outstanding groups.
+inline Outcome LowerScoreboardWait(Context& ctx) {
+    const u32 scoreboard = ctx.insn.words[1] & ~0xfc0U;
+    if (ctx.insn.words[0] != 0x791a ||
+        (scoreboard != 0xd000 && ctx.insn.words[1] != 0x800e && !(ctx.program.uses_async_copy && scoreboard == 0x8000)) || ctx.insn.words[2]) {
+        return ctx.Fail("native dependency barrier mode");
+    }
+    if (scoreboard == 0x8000) ctx.Emit(MaxwellOp::Membar | ctx.predicate);
+    return Outcome::Lowered;
+}
+
+/// 0x98e: RED.E.<op>.<type>.STRONG.GPU; uniform pointers support ADD.
+inline Outcome LowerGlobalReduction(Context& ctx) {
+    // Bits 73-75 are the atomic type, numbered like the Maxwell RED size field (bits 20-22): 0 U32,
+    // 1 S32, 2 U64, 3 F32.FTZ.RN, 4 F16x2, 5 S64, 6 F64 (Mesa NAK sm70_encode.rs set_atom_type, SM70-SM89
+    // path; kuterd nv_isa_solver SM89 RED "Modifier Group 1"). Only U32, S32 and F32 (ADD, the only
+    // operation Maxwell has for it) are translated; the rest keeps the explicit rejection.
+    const u32 red_type = ctx.insn.Bits(73, 3);
+    const u32 red_operation = ctx.insn.Bits(87, 3);
+    // S32 INC/DEC stay rejected: the Maxwell recompiler turns them into a plain load, without the atomic
+    // update (AtomOpNotApplicable; S1.3 in docs/history/native-shader-gaps-record.md, S2 in
+    // docs/native-shader-gaps.md). U32 INC/DEC predate this check.
+    const bool red_supported = red_type == 0 ||
+                               (red_type == 1 && red_operation != 3 && red_operation != 4) ||
+                               (red_type == 3 && red_operation == 0);
+    if (!red_supported)
+        return ctx.Fail("native global reduction mode");
+    const u32 red_flags = ctx.insn.words[2] & ~0x0e00U; // everything but the type
+    u32 address = ctx.insn.Bits(24, 8);
+    // Bits 40-63 are a signed byte offset added to the address; Maxwell RED keeps 20 signed bits of it.
+    const s32 red_offset = static_cast<s32>(ctx.insn.Bits(40, 24) << 8) >> 8;
+    if (red_offset < -0x80000 || red_offset > 0x7ffff)
+        return ctx.Fail("native global reduction mode");
+    if ((red_flags & ~(0xffU | 0x03800000U)) == 0x0c10e100 && address == 255 &&
+        ctx.insn.Bits(64, 8) < 63 - 1 && !(ctx.insn.Bits(64, 8) & 1)) {
+        const u32 uniform = ctx.UniformRegister(ctx.insn.Bits(64, 8));
+        for (u32 word = 0; word < 2; ++word)
+            ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | (ScratchA + word) |
+                 (u64{uniform + word} << 20) | (u64{15} << 39));
+        address = ScratchA;
+    } else if ((red_flags & ~0x03800000U) != 0x0010e100 || // [merge-red-ops] bits 87-89 pick ADD/MIN/MAX/INC/DEC/AND/OR/XOR
+               (address & 1)) {
+        return ctx.Fail("native global reduction mode");
+    }
+    ctx.Emit(MaxwellOp::Red | ctx.predicate | ctx.insn.Bits(32, 8) |
+        (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) |
+        (u64{static_cast<u32>(red_offset) & 0xfffffU} << 28) | (u64{1} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0xf8c: ATOMS.POPC.INC.32 with no returned value: one increment per active lane.
+inline Outcome LowerSharedAtomicIncrement(Context& ctx) {
+    // The immediate byte offset (40..63) goes to the Maxwell ATOMS offset as offset >> 2, as the 0x38c case
+    // does (native-shader-gaps.md S15 A1). Only with no address scaling, as there: an offset with a stride, or
+    // one that is not word aligned, stays refused.
+    const u32 stride = ctx.insn.Bits(78, 2);
+    const u32 offset = ctx.insn.Bits(40, 24);
+    if (ctx.dest != 255 || (ctx.insn.words[1] & 0xffU) || (ctx.insn.words[2] & ~0xc000U) != 0x0d00003f ||
+        (offset & 3) || (offset && stride))
+        return ctx.Fail("native shared increment mode");
+    u32 address = ctx.insn.Bits(24, 8);
+    if (stride && address != 255) {
+        ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchB | (u64{address} << 8) |
+            (u64{stride + 1} << 20));
+        address = ScratchB;
+    }
+    ctx.MovImm(ScratchA, 1);
+    ctx.Emit(MaxwellOp::Atoms | ctx.predicate | 255 | (u64{address} << 8) | (u64{ScratchA} << 20) |
+        (u64{offset >> 2} << 30));
+    return Outcome::Lowered;
+}
+
+/// 0x38c: ATOMS.ADD/MIN/MAX/OR.U32, naturally aligned shared byte offset.
+inline Outcome LowerSharedAtomic(Context& ctx) {
+    const u32 offset = ctx.insn.Bits(40, 24);
+    const u32 operation = ctx.insn.Bits(87, 4);
+    if ((operation != 0 && operation != 1 && operation != 2 && operation != 6) ||
+        ctx.insn.words[2] != (operation << 23) || (offset & 3))
+        return ctx.Fail("native shared atomic mode");
+    ctx.Emit(MaxwellOp::Atoms | ctx.predicate | ctx.dest |
+        (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+        (u64{offset >> 2} << 30) | (u64{operation} << 52));
+    return Outcome::Lowered;
+}
+
+/// 0x3a8: [merge-atomg-reg] ATOMG.E.ADD.STRONG.GPU U32 through a register address pair, returning the old value.
+inline Outcome LowerGlobalAtomicAddRegister(Context& ctx) {
+    // SM70 encoding: address 24..31 with the .E bit at 72, data 32..39, immediate offset 40..63,
+    // type 73..75, ordering 76..79, no predicate output (81..83 = PT), operation 87..90 and no
+    // uniform-register addressing (bit 91). Only a zero offset and the captured ADD U32 form pass.
+    const u32 address = ctx.insn.Bits(24, 8), data = ctx.insn.Bits(32, 8);
+    if (address >= 254 || (address & 1) || data == 255 || ctx.insn.Bits(40, 24) ||
+        ctx.insn.words[2] != 0x001ee100)
+        return ctx.Fail("native global register atomic mode");
+    ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
+        (u64{data} << 20) | (u64{1} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0x9a8: ATOMG.E.ADD.STRONG.GPU U32 through a uniform pointer.
+inline Outcome LowerGlobalAtomicAddUniform(Context& ctx) {
+    const u32 address = ctx.UniformRegister(ctx.insn.Bits(64, 6));
+    if (ctx.insn.Bits(24, 8) != 255 || ctx.insn.Bits(40, 24) ||
+        (ctx.insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
+        return ctx.Fail("native global atomic mode");
+    ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
+        (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{1} << 48));
+    return Outcome::Lowered;
+}
+
+/// 0x992: MEMBAR.SC: preserve workgroup/device visibility.
+inline Outcome LowerMemoryBarrier(Context& ctx) {
+    const u32 scope = ctx.insn.Bits(76, 3);
+    if (ctx.insn.words[1] || ctx.insn.words[2] != (scope << 12) ||
+        (scope != 0 && scope != 2 && scope != 3 && scope != 5))
+        return ctx.Fail("native memory barrier scope");
+    const u32 legacy_scope = scope == 0 ? 0 : scope == 2 ? 1 : scope == 3 ? 2 : 3;
+    ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{legacy_scope} << 8));
+    return Outcome::Lowered;
+}
+
+/// 0x9ab: ERRBAR: wait for prior memory operations on the host backend.
+inline Outcome LowerErrorBarrier(Context& ctx) {
+    if (ctx.insn.words[1] || ctx.insn.words[2]) return ctx.Fail("native error barrier mode");
+    ctx.Emit(MaxwellOp::Membar | ctx.predicate | (u64{1} << 8));
+    return Outcome::Lowered;
+}
+
+inline constexpr std::array MemoryHandlers{
+    HandlerEntry{0xb82, &LowerLoadConstantIndexed},
+    HandlerEntry{0xab9, &LowerUniformLoadConstant},
+    HandlerEntry{0xabb, &LowerUniformLoadConstant},
+    HandlerEntry{0x388, &LowerSharedMemory},
+    HandlerEntry{0x984, &LowerSharedMemory},
+    HandlerEntry{0x988, &LowerSharedMemory},
+    HandlerEntry{0x381, &LowerGlobalLoad},
+    HandlerEntry{0x981, &LowerGlobalLoad},
+    HandlerEntry{0x386, &LowerGlobalStore},
+    HandlerEntry{0x986, &LowerGlobalStore},
+    HandlerEntry{0x387, &LowerLocalMemory},
+    HandlerEntry{0x983, &LowerLocalMemory},
+    HandlerEntry{0xfae, &LowerGlobalToSharedCopy},
+    HandlerEntry{0x9af, &LowerCopyCommit},
+    HandlerEntry{0x91a, &LowerScoreboardWait},
+    HandlerEntry{0x98e, &LowerGlobalReduction},
+    HandlerEntry{0xf8c, &LowerSharedAtomicIncrement},
+    HandlerEntry{0x38c, &LowerSharedAtomic},
+    HandlerEntry{0x3a8, &LowerGlobalAtomicAddRegister},
+    HandlerEntry{0x9a8, &LowerGlobalAtomicAddUniform},
+    HandlerEntry{0x992, &LowerMemoryBarrier},
+    HandlerEntry{0x9ab, &LowerErrorBarrier},
+};
+
+} // namespace Shader::Ampere::Lowering
