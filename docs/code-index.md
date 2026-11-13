@@ -95,6 +95,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/shader_recompiler/frontend/ampere/lowering/registers.h` | The Maxwell registers the native lowering reserves, by name: `ScratchA`..`ScratchE` (R250-R254), `ExtendedScratch0`..`9` (R240-R249), `UniformBankBase` (R216, UR0), `SavedVectorPredicates` (R238), `UniformPredicates` (R239), `SavedGuardPredicate` (= `ScratchD`); Smell-D9 step 2, S16.2 |
 | `src/shader_recompiler/frontend/ampere/lowering/scan.h` | `Lowering::ScanRegisterReserve(Program&)`: the scan of the native lowering before its loop that sets the register reserve (uniform bank use and lowest mapped register, async copy, matrix, signed wide multiply; `register_limit`, `reserved_register`); also what the test-only scratch collision checker uses to know a program's reserve |
 | `src/shader_recompiler/frontend/ampere/lowering/shift.h` | The shift family of the native lowering (the pilot of S16.8.1): SHF 0x219/0xa19/0xc19, 0x419, 0x819 and the uniform USHF 0x299, 0x899, 0x499, one function per form (`Lowering::Outcome f(Context&)`), listed in `ShiftHandlers` |
+| `src/shader_recompiler/frontend/ampere/lowering/uniform.h` | The uniform compare and select family of the native lowering: UISETP 0x28c/0x88c and USEL 0x287/0x887, the forms that swap the uniform predicate bank themselves, listed in `UniformHandlers`; the remapped 0x290/0x292/0x890/0x892 stay with the vector IADD3/LOP3 forms |
 
 ### `src/shader_recompiler/`
 
