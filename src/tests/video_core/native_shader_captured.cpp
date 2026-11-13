@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "common/common_types.h"
 #include "core/policy_registry.h"
@@ -37,6 +38,7 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/program_header.h"
 #include "native_shader_environment.h"
+#include "video_core/mesh_draw.h"
 #include "video_core/shader_dump_env.h"
 
 namespace {
@@ -157,12 +159,12 @@ public:
     Shader::TextureType texture_type{}; ///< task and mesh: EmptyEnvironment's value, as before S16.19
 };
 
-// S16.19: the host of the user's machine (an NVIDIA card, Vulkan), for the dumps of every stage (compute, task and mesh
+// S16.19: without EDEN_NATIVE_HOST_FACTS, the host of the user's machine written by hand (an NVIDIA card, Vulkan), for the dumps of every stage (compute, task and mesh
 // since S16.21). The fields that vk_pipeline_cache.cpp derives from the driver id or a policy are set as it sets them
 // for NVIDIA; the device limits and features are the ones NVIDIA drivers of that generation report (not read from a log
 // of the user's machine). Without the descriptor limits, ApplyDescriptorLimitPolicy would not even raise them to 1024:
 // a zero limit caps a dynamic texture array at one element and refuses every buffer-backed texture table.
-Shader::HostTranslateInfo UserHost() {
+Shader::HostTranslateInfo HandWrittenHost() {
     Shader::HostTranslateInfo host{
         .min_ssbo_alignment = 16,
         .max_per_stage_descriptor_sampled_images = 1048576,
@@ -197,7 +199,7 @@ Shader::HostTranslateInfo UserHost() {
 
 // S16.19: the profile of the same machine for the emission of those dumps; the driver-derived fields as
 // vk_pipeline_cache.cpp sets them for NVIDIA (has_broken_fp16_float_controls among them), the rest as above.
-Shader::Profile UserProfile() {
+Shader::Profile HandWrittenProfile() {
     Shader::Profile profile;
     profile.supported_spirv = 0x00010600;
     profile.unified_descriptor_binding = true;
@@ -247,6 +249,411 @@ Shader::Profile UserProfile() {
     profile.min_ssbo_alignment = 16;
     profile.max_user_clip_distances = 8;
     return profile;
+}
+
+// S16.33: EDEN_NATIVE_HOST_FACTS=<file> takes the host and the profile from the raw device facts of a real machine
+// (docs/reference/host-*/host-facts.txt, written by tools/host-profile/host_profile.py from a vulkaninfo profile) instead
+// of the hand-written ones above.
+//
+// REPLICA: HostFromFacts, ProfileFromFacts, ComputeProfile and MeshLimitsFromFacts repeat the mapping of the
+// PipelineCache constructor (src/video_core/renderer_vulkan/vk_pipeline_cache.cpp), of CreateComputePipeline's
+// compute_profile, and of the Device code it reads (src/video_core/vulkan_common/vulkan_device.h accessors, and in
+// vulkan_device.cpp the constructor's driver overrides, GetSuitability and RemoveUnsuitableExtensions). Whoever changes
+// any of them changes this replica in the same commit. Only Vulkan 1.3 and later devices are replicated (the 1.2
+// extension-structure paths of GetSuitability are not). A fact the mapping needs and the file lacks, or has as
+// `missing`, fails the case naming the key; nothing falls back to a default.
+class HostFacts {
+public:
+    /// The facts file EDEN_NATIVE_HOST_FACTS names, read once; nullptr without the variable.
+    static const HostFacts* Selected() {
+        static const std::optional<HostFacts> facts = []() -> std::optional<HostFacts> {
+            const char* path = std::getenv("EDEN_NATIVE_HOST_FACTS");
+            if (path == nullptr) return std::nullopt;
+            return HostFacts{path};
+        }();
+        return facts ? &*facts : nullptr;
+    }
+    const std::string& Path() const { return path; }
+    const std::string& Header() const { return header; }
+    bool Bool(const std::string& key) const {
+        const std::string& value = Raw(key);
+        if (value != "true" && value != "false") Fail(key, "is not a boolean: " + value);
+        return value == "true";
+    }
+    u64 Uint(const std::string& key) const {
+        const std::string& value = Raw(key);
+        if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
+            Fail(key, "is not an unsigned integer: " + value);
+        }
+        return std::stoull(value);
+    }
+    u32 Mask(const std::string& key) const {
+        const std::string& value = Raw(key);
+        if (!value.starts_with("0x") || value.size() == 2 ||
+            value.find_first_not_of("0123456789abcdef", 2) != std::string::npos) {
+            Fail(key, "is not a hexadecimal mask: " + value);
+        }
+        return static_cast<u32>(std::stoull(value, nullptr, 16));
+    }
+    const std::string& Enum(const std::string& key) const {
+        const std::string& value = Raw(key);
+        if (!value.starts_with("VK_")) Fail(key, "is not an enumerant: " + value);
+        return value;
+    }
+    bool Extension(const std::string& name) const { return Bool("extension." + name); }
+
+    /// Reads a facts file; a missing file, a malformed line, a key twice or another format throw.
+    explicit HostFacts(std::string path_) : path{std::move(path_)} {
+        std::ifstream file(path);
+        if (!file) throw std::runtime_error("host facts " + path + ": cannot be read");
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.empty()) continue;
+            if (line.starts_with('#')) {
+                if (header.empty()) header = line;
+                continue;
+            }
+            const auto space = line.find(' ');
+            if (space == std::string::npos || space == 0 || space + 1 == line.size()) {
+                throw std::runtime_error("host facts " + path + ": malformed line '" + line + "'");
+            }
+            if (!values.emplace(line.substr(0, space), line.substr(space + 1)).second) {
+                throw std::runtime_error("host facts " + path + ": key twice: " + line.substr(0, space));
+            }
+        }
+        if (!header.starts_with("# vibeden-host-facts 1 ")) {
+            throw std::runtime_error("host facts " + path + ": not a vibeden-host-facts 1 file");
+        }
+    }
+
+private:
+    const std::string& Raw(const std::string& key) const {
+        const auto found = values.find(key);
+        if (found == values.end()) Fail(key, "is not in the file");
+        if (found->second == "missing") Fail(key, "is missing from the device profile");
+        return found->second;
+    }
+    [[noreturn]] void Fail(const std::string& key, const std::string& why) const {
+        throw std::runtime_error("host facts " + path + ": " + key + " " + why);
+    }
+    std::string path;
+    std::string header;
+    std::map<std::string, std::string> values;
+};
+
+// The device as vulkan_device.cpp leaves it for the accessors the pipeline cache calls, from the facts.
+struct ReplicaDevice {
+    explicit ReplicaDevice(const HostFacts& f) : facts{f} {
+        const std::string props{"VkPhysicalDeviceProperties."};
+        const std::string limits{props + "limits."};
+        const std::string v11p{"VkPhysicalDeviceVulkan11Properties."};
+        const std::string v12p{"VkPhysicalDeviceVulkan12Properties."};
+        const std::string v13p{"VkPhysicalDeviceVulkan13Properties."};
+        const std::string v12f{"VkPhysicalDeviceVulkan12Features."};
+        const std::string v13f{"VkPhysicalDeviceVulkan13Features."};
+        // GetSuitability: instance_version = properties.apiVersion; VK_API_VERSION_1_3 = 1 << 22 | 3 << 12.
+        api_version = f.Uint(props + "apiVersion");
+        if (api_version < ((1U << 22) | (3U << 12))) {
+            throw std::runtime_error("host facts " + f.Path() + ": the replica covers Vulkan 1.3 and later devices only");
+        }
+        driver = f.Enum(v12p + "driverID");
+        const bool is_amd_driver = driver == "VK_DRIVER_ID_AMD_PROPRIETARY" || driver == "VK_DRIVER_ID_AMD_OPEN_SOURCE";
+        const bool is_radv = driver == "VK_DRIVER_ID_MESA_RADV";
+        const bool is_intel_windows = driver == "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS";
+        const bool is_intel_anv = driver == "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA";
+        is_nvidia = driver == "VK_DRIVER_ID_NVIDIA_PROPRIETARY";
+        is_qualcomm = driver == "VK_DRIVER_ID_QUALCOMM_PROPRIETARY";
+        is_turnip = driver == "VK_DRIVER_ID_MESA_TURNIP";
+        if (is_nvidia) {
+            // GetNvidiaArchitecture: only its first branch (VK_KHR_fragment_shading_rate) is replicated.
+            if (!f.Extension("VK_KHR_fragment_shading_rate")) {
+                throw std::runtime_error("host facts " + f.Path() + ": NVIDIA architecture detection without "
+                                         "VK_KHR_fragment_shading_rate is not replicated");
+            }
+            nvidia_ampere_or_newer = f.Bool("VkPhysicalDeviceFragmentShadingRatePropertiesKHR."
+                                            "primitiveFragmentShadingRateWithMultipleViewports");
+            // Arch_Turing otherwise; has_broken_robust (<= Pascal) is therefore false on every replicated NVIDIA.
+        }
+        // Device constructor: float16 is turned off on NVIDIA Ampere and newer, on AMD drivers, on Intel Windows.
+        float16 = f.Bool(v12f + "shaderFloat16") && !(is_nvidia && nvidia_ampere_or_newer) && !is_amd_driver &&
+                  !is_intel_windows;
+        // Device constructor: Qualcomm loses shaderInt64, int64 atomics and the explicit workgroup layout.
+        int64 = !is_qualcomm && f.Bool("VkPhysicalDeviceFeatures.shaderInt64");
+        int16 = f.Bool("VkPhysicalDeviceFeatures.shaderInt16");
+        int8 = f.Bool(v12f + "shaderInt8");
+        // RemoveUnsuitableExtensions: VK_EXT_subgroup_size_control. With Vulkan 1.3 the feature is always queried and
+        // the properties are fetched only when it is set (GetSuitability), so they read zero otherwise.
+        const bool size_control_feature = f.Bool(v13f + "subgroupSizeControl");
+        const u32 min_size = size_control_feature ? static_cast<u32>(f.Uint(v13p + "minSubgroupSize")) : 0;
+        max_size_control = size_control_feature ? static_cast<u32>(f.Uint(v13p + "maxSubgroupSize")) : 0;
+        required_size_stages = size_control_feature ? f.Mask(v13p + "requiredSubgroupSizeStages") : 0;
+        subgroup_size_control = size_control_feature && min_size <= 32 && max_size_control >= 32;
+        // Device constructor: is_warp_potentially_bigger.
+        warp_potentially_bigger = !subgroup_size_control || max_size_control > 32;
+        subgroup_size = static_cast<u32>(f.Uint(v11p + "subgroupSize"));
+        subgroup_stages = f.Mask(v11p + "subgroupSupportedStages");
+        subgroup_operations = f.Mask(v11p + "subgroupSupportedOperations");
+        // RemoveUnsuitableExtensions: VK_KHR_shader_atomic_int64 (both atomics), removed on Qualcomm.
+        atomic_int64 = !is_qualcomm && f.Bool(v12f + "shaderBufferInt64Atomics") &&
+                       f.Bool(v12f + "shaderSharedInt64Atomics");
+        // RemoveUnsuitableExtensions: VK_KHR_workgroup_memory_explicit_layout (the feature structure is queried only
+        // with the extension), removed on Qualcomm.
+        const std::string wmel{"VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR."};
+        explicit_layout = !is_qualcomm && f.Extension("VK_KHR_workgroup_memory_explicit_layout") &&
+                          f.Bool(wmel + "workgroupMemoryExplicitLayout") &&
+                          f.Bool(wmel + "workgroupMemoryExplicitLayoutScalarBlockLayout");
+        explicit_layout_8bit = explicit_layout && f.Bool(wmel + "workgroupMemoryExplicitLayout8BitAccess") && int8;
+        explicit_layout_16bit = explicit_layout && f.Bool(wmel + "workgroupMemoryExplicitLayout16BitAccess") && int16;
+        quad_control = f.Extension("VK_KHR_shader_quad_control") &&
+                       f.Bool("VkPhysicalDeviceShaderQuadControlFeaturesKHR.shaderQuadControl");
+        depth_clip_control = f.Extension("VK_EXT_depth_clip_control") &&
+                             f.Bool("VkPhysicalDeviceDepthClipControlFeaturesEXT.depthClipControl");
+        // RemoveUnsuitableExtensions: VK_EXT_transform_feedback needs the feature and a buffer; geometryStreams is
+        // cleared with it.
+        transform_feedback = f.Extension("VK_EXT_transform_feedback") &&
+                             f.Bool("VkPhysicalDeviceTransformFeedbackFeaturesEXT.transformFeedback") &&
+                             f.Uint("VkPhysicalDeviceTransformFeedbackPropertiesEXT.maxTransformFeedbackBuffers") > 0;
+        geometry_streams = transform_feedback && f.Bool("VkPhysicalDeviceTransformFeedbackFeaturesEXT.geometryStreams");
+        // GetSuitability queries the robustness2 features only when VK_EXT_robustness2 is listed (EXT_FEATURE).
+        null_descriptor = f.Extension("VK_EXT_robustness2") &&
+                          f.Bool("VkPhysicalDeviceRobustness2FeaturesKHR.nullDescriptor");
+        // RemoveUnsuitableExtensions: VK_EXT_mesh_shader, off on AMD drivers (S15-D15).
+        amd_mesh_driver = is_radv || is_amd_driver;
+        mesh_shader = f.Extension("VK_EXT_mesh_shader") && f.Bool("VkPhysicalDeviceMeshShaderFeaturesEXT.taskShader") &&
+                      f.Bool("VkPhysicalDeviceMeshShaderFeaturesEXT.meshShader") && !amd_mesh_driver;
+        float_controls = f.Extension("VK_KHR_shader_float_controls");
+        conditional_barriers = !(is_intel_anv || is_intel_windows);
+        storage_alignment = f.Uint(limits + "minStorageBufferOffsetAlignment");
+    }
+    /// IsSubgroupFeatureSupported.
+    bool SubgroupOperation(u32 bit) const { return (subgroup_operations & bit) != 0; }
+    /// GetMaxSubgroupSize: the larger of the default size and the size control maximum.
+    u32 MaxSubgroupSize() const { return (std::max)(subgroup_size, max_size_control); }
+    /// FloatControlProperties(): the structure is fetched only with VK_KHR_shader_float_controls, zero otherwise.
+    bool FloatControl(const std::string& member) const {
+        return float_controls && facts.Bool("VkPhysicalDeviceVulkan12Properties." + member);
+    }
+    bool FloatIndependenceAll(const std::string& member) const {
+        return float_controls &&
+               facts.Enum("VkPhysicalDeviceVulkan12Properties." + member) == "VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL";
+    }
+    u32 Limit(const std::string& name) const {
+        return static_cast<u32>(facts.Uint("VkPhysicalDeviceProperties.limits." + name));
+    }
+
+    const HostFacts& facts;
+    u64 api_version{};
+    std::string driver;
+    bool is_nvidia{}, is_qualcomm{}, is_turnip{}, nvidia_ampere_or_newer{};
+    bool float16{}, int64{}, int16{}, int8{};
+    bool subgroup_size_control{}, warp_potentially_bigger{};
+    u32 max_size_control{}, required_size_stages{}, subgroup_size{}, subgroup_stages{}, subgroup_operations{};
+    bool atomic_int64{}, explicit_layout{}, explicit_layout_8bit{}, explicit_layout_16bit{}, quad_control{};
+    bool depth_clip_control{}, transform_feedback{}, geometry_streams{}, null_descriptor{};
+    bool amd_mesh_driver{}, mesh_shader{}, float_controls{}, conditional_barriers{};
+    u64 storage_alignment{};
+};
+
+// Vulkan bit values the mapping tests (vulkan_core.h): shader stages and subgroup operations.
+constexpr u32 VkVertex = 0x1, VkTessControl = 0x2, VkTessEval = 0x4, VkGeometry = 0x8, VkFragment = 0x10,
+              VkCompute = 0x20;
+constexpr u32 VkSubgroupVote = 0x2, VkSubgroupArithmetic = 0x4, VkSubgroupShuffleRelative = 0x20,
+              VkSubgroupQuad = 0x80;
+
+// The PipelineCache constructor's `profile`, field by field.
+Shader::Profile ProfileFromFacts(const HostFacts& facts) {
+    const ReplicaDevice device{facts};
+    const auto& f = facts;
+    const std::string v11f{"VkPhysicalDeviceVulkan11Features."};
+    const std::string v12f{"VkPhysicalDeviceVulkan12Features."};
+    // supported_subgroup_stages: subgroup_stage_bit per stage, MeshDraw::ProfileSubgroupStages, Turnip drops geometry.
+    const auto stage_bit = [&](u32 flag, Shader::Stage stage) {
+        return (device.subgroup_stages & flag) != 0 ? (1U << static_cast<u32>(stage)) : 0U;
+    };
+    u32 subgroup_stages = stage_bit(VkVertex, Shader::Stage::VertexA) | stage_bit(VkVertex, Shader::Stage::VertexB) |
+                          stage_bit(VkTessControl, Shader::Stage::TessellationControl) |
+                          stage_bit(VkTessEval, Shader::Stage::TessellationEval) |
+                          stage_bit(VkGeometry, Shader::Stage::Geometry) |
+                          stage_bit(VkFragment, Shader::Stage::Fragment) | stage_bit(VkCompute, Shader::Stage::Compute) |
+                          VideoCommon::MeshDraw::ProfileSubgroupStages(device.subgroup_stages);
+    if (device.is_turnip) subgroup_stages &= ~(1U << static_cast<u32>(Shader::Stage::Geometry));
+    const std::string& driver = device.driver;
+    Shader::Profile profile{};
+    profile.supported_spirv = 0x00010600;       // SupportedSpirvVersion: instance_version >= 1.3
+    profile.unified_descriptor_binding = true;
+    profile.support_descriptor_aliasing = !device.is_qualcomm; // IsDescriptorAliasingSupported
+    profile.support_int8 = device.int8;                         // IsInt8Supported
+    profile.support_uniform_and_storage_buffer_8bit = f.Bool(v12f + "uniformAndStorageBuffer8BitAccess");
+    profile.support_storage_buffer_8bit = f.Bool(v12f + "storageBuffer8BitAccess");
+    profile.support_int16 = device.int16; // IsShaderInt16Supported
+    profile.support_uniform_and_storage_buffer_16bit = f.Bool(v11f + "uniformAndStorageBuffer16BitAccess");
+    profile.support_storage_buffer_16bit = f.Bool(v11f + "storageBuffer16BitAccess");
+    profile.support_int64 = device.int64; // IsShaderInt64Supported
+    profile.support_vertex_instance_id = false;
+    profile.support_float_controls = device.float_controls; // IsKhrShaderFloatControlsSupported
+    profile.support_separate_denorm_behavior = device.FloatIndependenceAll("denormBehaviorIndependence");
+    profile.support_separate_rounding_mode = device.FloatIndependenceAll("roundingModeIndependence");
+    profile.support_fp16_denorm_preserve = device.FloatControl("shaderDenormPreserveFloat16");
+    profile.support_fp32_denorm_preserve = device.FloatControl("shaderDenormPreserveFloat32");
+    profile.support_fp16_denorm_flush = device.FloatControl("shaderDenormFlushToZeroFloat16");
+    profile.support_fp32_denorm_flush = device.FloatControl("shaderDenormFlushToZeroFloat32");
+    profile.support_fp16_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat16");
+    profile.support_fp32_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat32");
+    profile.support_fp64_signed_zero_nan_preserve = device.FloatControl("shaderSignedZeroInfNanPreserveFloat64");
+    profile.support_explicit_workgroup_layout = device.explicit_layout; // IsKhrWorkgroupMemoryExplicitLayoutSupported
+    profile.support_workgroup_layout_8bit_access = device.explicit_layout_8bit;
+    profile.support_workgroup_layout_16bit_access = device.explicit_layout_16bit;
+    profile.support_shader_quad_control = device.quad_control; // IsKhrShaderQuadControlSupported
+    profile.support_quad_shuffles = device.SubgroupOperation(VkSubgroupQuad);
+    profile.support_vote = device.SubgroupOperation(VkSubgroupVote);
+    profile.support_shuffle_relative = device.SubgroupOperation(VkSubgroupShuffleRelative);
+    profile.supported_subgroup_stages = subgroup_stages;
+    profile.support_viewport_index_layer_non_geometry = f.Extension("VK_EXT_shader_viewport_index_layer");
+    profile.support_viewport_mask = f.Extension("VK_NV_viewport_array2"); // IsNvViewportArray2Supported
+    profile.support_typeless_image_loads = f.Bool("VkPhysicalDeviceFeatures.shaderStorageImageReadWithoutFormat");
+    profile.support_demote_to_helper_invocation = f.Bool("VkPhysicalDeviceVulkan13Features.shaderDemoteToHelperInvocation");
+    profile.support_int64_atomics = device.atomic_int64; // IsExtShaderAtomicInt64Supported
+    profile.support_shared_int64_atomics = device.atomic_int64; // IsSharedInt64AtomicsSupported (both required above)
+    profile.support_derivative_control = true;
+    profile.support_geometry_shader_passthrough = f.Extension("VK_NV_geometry_shader_passthrough");
+    profile.support_native_ndc = device.depth_clip_control; // IsExtDepthClipControlSupported
+    profile.support_scaled_attributes = !device.is_qualcomm;  // !MustEmulateScaledFormats
+    profile.support_multi_viewport = f.Bool("VkPhysicalDeviceFeatures.multiViewport");
+    profile.support_geometry_streams = device.geometry_streams; // AreTransformFeedbackGeometryStreamsSupported
+    profile.support_sampled_image_array_nonuniform_indexing = f.Bool(v12f + "shaderSampledImageArrayNonUniformIndexing");
+    profile.support_storage_image_array_nonuniform_indexing = f.Bool(v12f + "shaderStorageImageArrayNonUniformIndexing");
+    profile.support_uniform_texel_buffer_array_nonuniform_indexing =
+        f.Bool(v12f + "shaderUniformTexelBufferArrayNonUniformIndexing");
+    profile.support_storage_texel_buffer_array_nonuniform_indexing =
+        f.Bool(v12f + "shaderStorageTexelBufferArrayNonUniformIndexing");
+    profile.warp_size_potentially_larger_than_guest = device.warp_potentially_bigger;
+    profile.lower_left_origin_mode = false;
+    profile.need_declared_frag_colors = false;
+    profile.need_gather_subpixel_offset =
+        driver == "VK_DRIVER_ID_AMD_PROPRIETARY" || driver == "VK_DRIVER_ID_AMD_OPEN_SOURCE" ||
+        driver == "VK_DRIVER_ID_MESA_RADV" || driver == "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS" ||
+        driver == "VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA" || driver == "VK_DRIVER_ID_QUALCOMM_PROPRIETARY" ||
+        driver == "VK_DRIVER_ID_MESA_TURNIP";
+    profile.has_broken_spirv_clamp = driver == "VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS";
+    profile.has_broken_spirv_position_input = device.is_qualcomm;
+    profile.has_broken_unsigned_image_offsets = false;
+    profile.has_broken_signed_operations = false;
+    profile.has_broken_fp16_float_controls = device.is_nvidia;
+    profile.has_broken_fp32_denorm_flush = device.is_qualcomm;
+    profile.ignore_nan_fp_comparisons = false;
+    if (device.is_qualcomm) {
+        // has_broken_spirv_subgroup_mask_vector_extract_dynamic compares the driver version: not replicated.
+        throw std::runtime_error("host facts " + f.Path() + ": the Qualcomm driver version test is not replicated");
+    }
+    profile.has_broken_spirv_subgroup_mask_vector_extract_dynamic = false;
+    profile.has_broken_spirv_subgroup_shuffle = false; // Qualcomm only
+    profile.max_subgroup_size = device.MaxSubgroupSize();
+    // required_guest_warp_size_stages: size control on and compute in requiredSubgroupSizeStages.
+    profile.required_guest_warp_size_stages =
+        device.subgroup_size_control && (device.required_size_stages & VkCompute) != 0
+            ? 1U << static_cast<u32>(Shader::Stage::Compute)
+            : 0U;
+    profile.has_broken_robust = false; // IsNvidia && arch <= Pascal: the replicated NVIDIA is Turing or newer
+    profile.min_ssbo_alignment = device.storage_alignment; // GetStorageBufferAlignment
+    profile.max_user_clip_distances = device.Limit("maxClipDistances");
+    return profile;
+}
+
+// The PipelineCache constructor's `host_info`, field by field, ApplyDescriptorLimitPolicy included.
+Shader::HostTranslateInfo HostFromFacts(const HostFacts& facts) {
+    const ReplicaDevice device{facts};
+    const Shader::Profile profile = ProfileFromFacts(facts);
+    const std::string& driver = device.driver;
+    Shader::HostTranslateInfo host{
+        .min_ssbo_alignment = device.storage_alignment,
+        .max_per_stage_descriptor_sampled_images = device.Limit("maxPerStageDescriptorSampledImages"),
+        .max_per_stage_resources = device.Limit("maxPerStageResources"),
+        .max_descriptor_set_samplers = device.Limit("maxDescriptorSetSamplers"),
+        .max_descriptor_set_uniform_buffers = device.Limit("maxDescriptorSetUniformBuffers"),
+        .max_descriptor_set_uniform_buffers_dynamic = device.Limit("maxDescriptorSetUniformBuffersDynamic"),
+        .max_descriptor_set_storage_buffers = device.Limit("maxDescriptorSetStorageBuffers"),
+        .max_descriptor_set_storage_buffers_dynamic = device.Limit("maxDescriptorSetStorageBuffersDynamic"),
+        .max_descriptor_set_sampled_images = device.Limit("maxDescriptorSetSampledImages"),
+        .max_descriptor_set_storage_images = device.Limit("maxDescriptorSetStorageImages"),
+        .max_descriptor_set_input_attachements = device.Limit("maxDescriptorSetInputAttachments"),
+        .support_float64 = facts.Bool("VkPhysicalDeviceFeatures.shaderFloat64"), // IsFloat64Supported
+        .support_float16 = device.float16,                                        // IsFloat16Supported
+        .support_int64 = device.int64,                                            // IsShaderInt64Supported
+        .needs_demote_reorder = driver == "VK_DRIVER_ID_AMD_PROPRIETARY" || driver == "VK_DRIVER_ID_AMD_OPEN_SOURCE" ||
+                                driver == "VK_DRIVER_ID_SAMSUNG_PROPRIETARY",
+        .support_snorm_render_buffer = true,
+        .support_viewport_index_layer = facts.Extension("VK_EXT_shader_viewport_index_layer"),
+        .support_viewport_mask = facts.Extension("VK_NV_viewport_array2"),
+        .support_geometry_shader_passthrough = facts.Extension("VK_NV_geometry_shader_passthrough"),
+        .support_conditional_barrier = device.conditional_barriers, // SupportsConditionalBarriers
+        .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
+        .support_buffer_texture_handles = profile.support_sampled_image_array_nonuniform_indexing,
+        .support_null_descriptor = device.null_descriptor, // HasNullDescriptor
+        .accept_float_handle_arm = Core::Policy::Session().texture_handle_float_arm_accept,
+        .native_table_pointers = Core::Policy::Session().native_table_pointers_bind,
+    };
+    host.ApplyDescriptorLimitPolicy();
+    return host;
+}
+
+// CreateComputePipeline's compute_profile: ballot reductions for programs with native register copies (every dumped
+// native program here) on NVIDIA with arithmetic subgroup operations.
+Shader::Profile ComputeProfile(const HostFacts& facts, Shader::Profile profile) {
+    const ReplicaDevice device{facts};
+    profile.prefer_subgroup_ballot_reduction = device.is_nvidia && device.SubgroupOperation(VkSubgroupArithmetic);
+    return profile;
+}
+
+// Device::MeshLimits (RemoveUnsuitableExtensions), for the refusals of task and mesh pipelines.
+VideoCommon::MeshDraw::Limits MeshLimitsFromFacts(const HostFacts& facts) {
+    const ReplicaDevice device{facts};
+    VideoCommon::MeshDraw::Limits limits{.supported = device.mesh_shader, .amd_driver = device.amd_mesh_driver};
+    limits.subgroup_stages = device.subgroup_stages;
+    if (!facts.Extension("VK_EXT_mesh_shader")) return limits; // properties not fetched: zero
+    const auto get = [&](const char* name) {
+        return static_cast<std::uint32_t>(facts.Uint(std::string{"VkPhysicalDeviceMeshShaderPropertiesEXT."} + name));
+    };
+    limits.max_task_workgroup_size = get("maxTaskWorkGroupSize[0]");
+    limits.max_mesh_workgroup_size = get("maxMeshWorkGroupSize[0]");
+    limits.max_task_payload_size = get("maxTaskPayloadSize");
+    limits.max_task_shared_memory_size = get("maxTaskSharedMemorySize");
+    limits.max_mesh_shared_memory_size = get("maxMeshSharedMemorySize");
+    limits.max_mesh_output_vertices = get("maxMeshOutputVertices");
+    limits.max_mesh_output_primitives = get("maxMeshOutputPrimitives");
+    limits.max_task_workgroup_count = get("maxTaskWorkGroupCount[0]");
+    limits.max_mesh_workgroup_count = get("maxMeshWorkGroupCount[0]");
+    limits.max_task_payload_and_shared_memory_size = get("maxTaskPayloadAndSharedMemorySize");
+    limits.max_mesh_payload_and_shared_memory_size = get("maxMeshPayloadAndSharedMemorySize");
+    limits.max_mesh_output_memory_size = get("maxMeshOutputMemorySize");
+    limits.max_mesh_payload_and_output_memory_size = get("maxMeshPayloadAndOutputMemorySize");
+    limits.mesh_output_per_vertex_granularity = get("meshOutputPerVertexGranularity");
+    limits.mesh_output_per_primitive_granularity = get("meshOutputPerPrimitiveGranularity");
+    return limits;
+}
+
+/// The host of the dumps: from the facts file when EDEN_NATIVE_HOST_FACTS names one, else the hand-written one.
+Shader::HostTranslateInfo UserHost() {
+    const HostFacts* facts = HostFacts::Selected();
+    return facts ? HostFromFacts(*facts) : HandWrittenHost();
+}
+
+/// The profile of the dumps, likewise.
+Shader::Profile UserProfile() {
+    const HostFacts* facts = HostFacts::Selected();
+    return facts ? ProfileFromFacts(*facts) : HandWrittenProfile();
+}
+
+/// The profile a compute dump is emitted with: compute_profile with facts, UserProfile without (as before S16.33).
+Shader::Profile UserComputeProfile() {
+    const HostFacts* facts = HostFacts::Selected();
+    return facts ? ComputeProfile(*facts, ProfileFromFacts(*facts)) : HandWrittenProfile();
+}
+
+/// Said once per case, so a run's output names the machine it was translated for.
+void SayHost() {
+    if (const HostFacts* facts = HostFacts::Selected()) {
+        WARN("host and profile from " << facts->Path() << " (" << facts->Header() << ")");
+    }
 }
 
 // The module of an emitted program, kept with EDEN_NATIVE_SPIRV_OUT=<directory> as <stem>.spv.
@@ -442,6 +849,12 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
     // so a result that depends on them (an indirect branch tracked through a constant buffer) is no evidence. Every
     // program is tried; the failures are listed together, and the count says how many had an environment.
     std::vector<std::string> failures;
+    // The host and profile of the user's machine, as the graphics case below (S16.21): with a default host,
+    // support_conditional_barrier is false and the barrier pass removed barriers the emulator keeps there. Built once:
+    // a facts file that lacks a fact fails the case here, naming it (S16.33).
+    SayHost();
+    const Shader::HostTranslateInfo host = UserHost();
+    const Shader::Profile compute_profile = UserComputeProfile();
     size_t compute_programs{};
     size_t with_env{};
     const char* only = std::getenv("EDEN_NATIVE_SHADER_CS");
@@ -490,13 +903,11 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             Shader::ObjectPool<IR::Block> block_pool;
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, cfg_start};
             step = "translate";
-            // The host and profile of the user's machine, as the graphics case below (S16.21): with a default host,
-            // support_conditional_barrier is false and the barrier pass removed barriers the emulator keeps there.
-            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
             ReportInfo(path, program);
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
-                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), program);
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(compute_profile, program);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
                 KeepModule(path, binary);
             }
@@ -604,6 +1015,16 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
         }
     }
     std::ranges::sort(dumped);
+    // The host and the profile of the user's machine, as the graphics case below (S16.21); UserProfile has the
+    // subgroups of both stages (S15.74) and descriptor aliasing that this case set by hand before. With a facts file
+    // (S16.33) the pipeline refusals of Device::MeshLimits apply as in CreateGraphicsPipeline: no task or mesh pipeline
+    // without the extension (AMD drivers included) and, after the emission, MeshDraw::CheckPipeline.
+    SayHost();
+    const Shader::HostTranslateInfo host = UserHost();
+    const Shader::Profile profile = UserProfile();
+    const HostFacts* const facts = HostFacts::Selected();
+    const std::optional<VideoCommon::MeshDraw::Limits> mesh_limits =
+        facts ? std::optional{MeshLimitsFromFacts(*facts)} : std::nullopt;
     std::vector<std::string> failures;
     size_t programs{};
     for (const auto& path : dumped) {
@@ -629,22 +1050,46 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             Shader::ObjectPool<IR::Block> block_pool;
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
             step = "translate";
-            // The host and profile of the user's machine, as the graphics case below (S16.21); UserProfile has the
-            // subgroups of both stages (S15.74) and descriptor aliasing that this case set by hand before.
-            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
             ReportInfo(path, program);
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
                 std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
                 ir << IR::DumpProgram(program);
             }
+            if (mesh_limits && !mesh_limits->supported) {
+                // CreateGraphicsPipeline (S15.37 contract 3): refused before the emission, the AMD driver named.
+                step = "pipeline";
+                throw std::logic_error(VideoCommon::MeshDraw::Name(
+                    mesh_limits->amd_driver ? VideoCommon::MeshDraw::PipelineRefusal::AmdDriver
+                                            : VideoCommon::MeshDraw::PipelineRefusal::NoExtension));
+            }
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
                 Shader::RuntimeInfo runtime;
                 Shader::Backend::Bindings bindings;
-                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), runtime, program, bindings);
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
                 KeepModule(path, binary);
+                if (mesh_limits) {
+                    // CreateGraphicsPipeline (S15-D15): the device limits against what the emission declared.
+                    step = "pipeline";
+                    const auto& stats = program.mesh.emit_stats;
+                    const std::array mesh_program{VideoCommon::MeshDraw::Program{
+                        .task = program.stage == Shader::Stage::Task,
+                        .workgroup_size = program.workgroup_size[0],
+                        .payload_bytes = stats.payload_bytes,
+                        .workgroup_bytes = stats.workgroup_bytes,
+                        .max_vertices = program.mesh.max_vertices,
+                        .max_primitives = program.mesh.max_primitives,
+                        .vertex_output_locations = stats.vertex_locations,
+                        .primitive_output_locations = stats.primitive_locations,
+                    }};
+                    const auto refusal = VideoCommon::MeshDraw::CheckPipeline(*mesh_limits, mesh_program);
+                    if (refusal != VideoCommon::MeshDraw::PipelineRefusal::None) {
+                        throw std::logic_error(VideoCommon::MeshDraw::Name(refusal));
+                    }
+                }
             }
         } catch (const std::exception& error) {
             failures.push_back(path.filename().string() + " " + step + ": " + error.what());
@@ -690,6 +1135,9 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
     };
     // By the stage in the file name: fs, gs, vs.
     std::map<std::string, Counts> counts;
+    SayHost();
+    const Shader::HostTranslateInfo host = UserHost();
+    const Shader::Profile profile = UserProfile();
     std::vector<std::string> failures;
     const bool emit = std::getenv("EDEN_NATIVE_SPIRV_CHECK") != nullptr;
     for (const auto& path : dumped) {
@@ -737,7 +1185,7 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool,
                                            dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
             step = "translate";
-            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
             ++count.translated;
             ReportInfo(path, program);
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
@@ -751,7 +1199,7 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
                 if (stage == Shader::Stage::Fragment) runtime.previous_stage_stores.mask.set();
                 Shader::Maxwell::ConvertLegacyToGeneric(program, runtime);
                 Shader::Backend::Bindings bindings;
-                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), runtime, program, bindings);
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
                 ++count.emitted;
                 KeepModule(path, binary);
@@ -779,4 +1227,91 @@ TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with
         return;
     }
     CHECK(failures.empty());
+}
+
+TEST_CASE("The host and profile of the user's two machines come from their facts files as the pipeline cache maps them",
+          "[.host-facts]") {
+    // S16.33: the replica (HostFromFacts, ProfileFromFacts, ComputeProfile, MeshLimitsFromFacts) over the committed
+    // facts files of docs/reference, against what vk_pipeline_cache.cpp and vulkan_device.cpp give for those drivers;
+    // each expectation names the code it follows. Hidden: it reads the repository's docs through __FILE__.
+    const auto reference = std::filesystem::path{__FILE__}.parent_path() / ".." / ".." / ".." / "docs" / "reference";
+    const HostFacts nvidia{(reference / "host-rtx5060ti-610.88" / "host-facts.txt").string()};
+    const HostFacts amd{(reference / "host-rx9070xt-2.0.416" / "host-facts.txt").string()};
+    const auto compute = Shader::Stage::Compute;
+    const u32 compute_bit = 1U << static_cast<u32>(compute);
+
+    const Shader::Profile nv = ProfileFromFacts(nvidia);
+    const Shader::HostTranslateInfo nv_host = HostFromFacts(nvidia);
+    // Device constructor: float16 off on NVIDIA Ampere and newer (primitiveFragmentShadingRateWithMultipleViewports).
+    CHECK_FALSE(nv_host.support_float16);
+    CHECK(nv_host.support_conditional_barrier);
+    CHECK(nv_host.support_null_descriptor);
+    CHECK(nv_host.max_descriptor_set_storage_buffers_dynamic == 16);
+    CHECK(nv.has_broken_fp16_float_controls);
+    CHECK(nv.support_separate_denorm_behavior);
+    CHECK_FALSE(nv.support_fp32_denorm_preserve); // shaderDenormPreserveFloat32 false on this driver
+    CHECK(nv.support_shader_quad_control);
+    CHECK(nv.max_subgroup_size == 32);
+    CHECK_FALSE(nv.warp_size_potentially_larger_than_guest);
+    CHECK(nv.required_guest_warp_size_stages == compute_bit);
+    CHECK(nv.GuaranteesGuestWarpSize(compute));
+    CHECK(nv.SupportsSubgroupStage(Shader::Stage::Mesh));
+    CHECK(ComputeProfile(nvidia, nv).prefer_subgroup_ballot_reduction);
+    const auto nv_mesh = MeshLimitsFromFacts(nvidia);
+    CHECK(nv_mesh.supported);
+    CHECK(nv_mesh.max_mesh_workgroup_size == 128);
+    CHECK(nv_mesh.mesh_output_per_vertex_granularity == 32);
+
+    const Shader::Profile rx = ProfileFromFacts(amd);
+    const Shader::HostTranslateInfo rx_host = HostFromFacts(amd);
+    CHECK_FALSE(rx_host.support_float16); // device constructor: AMD drivers
+    CHECK(rx_host.needs_demote_reorder);
+    CHECK(rx_host.min_ssbo_alignment == 4);
+    CHECK_FALSE(rx_host.support_viewport_mask);
+    CHECK_FALSE(rx.has_broken_fp16_float_controls);
+    CHECK(rx.need_gather_subpixel_offset);
+    CHECK_FALSE(rx.support_separate_denorm_behavior); // INDEPENDENCE_32_BIT_ONLY
+    CHECK(rx.max_subgroup_size == 64);
+    CHECK(rx.warp_size_potentially_larger_than_guest);
+    // AMD.1 (hmma-design.md): compute requires 32 lanes; no graphics stage is listed.
+    CHECK(rx.required_guest_warp_size_stages == compute_bit);
+    CHECK(rx.GuaranteesGuestWarpSize(compute));
+    CHECK_FALSE(rx.GuaranteesGuestWarpSize(Shader::Stage::Fragment));
+    CHECK_FALSE(ComputeProfile(amd, rx).prefer_subgroup_ballot_reduction);
+    const auto rx_mesh = MeshLimitsFromFacts(amd);
+    CHECK_FALSE(rx_mesh.supported); // RemoveUnsuitableExtensions: VK_EXT_mesh_shader off on AMD drivers
+    CHECK(rx_mesh.amd_driver);
+    const std::array task{VideoCommon::MeshDraw::Program{.task = true}};
+    CHECK(VideoCommon::MeshDraw::CheckPipeline(rx_mesh, task) == VideoCommon::MeshDraw::PipelineRefusal::AmdDriver);
+
+    // A fact the mapping needs and the file lacks, or has as missing, fails naming the key; nothing falls back.
+    const auto scratch = std::filesystem::temp_directory_path() / "vibeden-host-facts-test.txt";
+    const auto rewrite = [&](const std::string& key, const std::string& replacement,
+                             const char* machine = "host-rtx5060ti-610.88") {
+        std::ifstream in((reference / machine / "host-facts.txt").string());
+        std::ofstream out(scratch, std::ios::trunc);
+        std::string line;
+        while (std::getline(in, line)) {
+            out << (line.starts_with(key + ' ') ? replacement : line) << '\n';
+        }
+    };
+    const std::string fp16_key{"VkPhysicalDeviceVulkan12Features.shaderFloat16"};
+    rewrite(fp16_key, fp16_key + " missing");
+    CHECK_THROWS_WITH(HostFromFacts(HostFacts{scratch.string()}),
+                      Catch::Matchers::ContainsSubstring(fp16_key + " is missing from the device profile"));
+    rewrite(fp16_key, "");
+    CHECK_THROWS_WITH(HostFromFacts(HostFacts{scratch.string()}),
+                      Catch::Matchers::ContainsSubstring(fp16_key + " is not in the file"));
+    rewrite(fp16_key, fp16_key + " maybe");
+    CHECK_THROWS_WITH(HostFromFacts(HostFacts{scratch.string()}),
+                      Catch::Matchers::ContainsSubstring(fp16_key + " is not a boolean"));
+
+    // Without compute among the stages that can require a size (0xd0: fragment, task, mesh), the RX 9070 XT no longer
+    // guarantees 32 lanes in compute: the refusal of software HMMA the FE showed before AMD.1 (hmma-design.md).
+    const std::string required_key{"VkPhysicalDeviceVulkan13Properties.requiredSubgroupSizeStages"};
+    rewrite(required_key, required_key + " 0xd0", "host-rx9070xt-2.0.416");
+    const Shader::Profile rx_no_compute = ProfileFromFacts(HostFacts{scratch.string()});
+    CHECK(rx_no_compute.required_guest_warp_size_stages == 0);
+    CHECK_FALSE(rx_no_compute.GuaranteesGuestWarpSize(compute));
+    std::filesystem::remove(scratch);
 }
