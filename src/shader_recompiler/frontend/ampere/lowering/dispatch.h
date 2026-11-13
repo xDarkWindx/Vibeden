@@ -168,11 +168,21 @@ constexpr bool AddRegisters(HandlerTable& table, std::span<const HandlerEntry> e
 /// their own row (all have one; the table refuses to build otherwise).
 inline constexpr std::array<u32, 10> RemappedOpcodes{0x290, 0x291, 0x292, 0x2a4, 0x4a4, 0x8a4, 0x890, 0x891, 0x892, 0x8a5};
 
-constexpr bool AddRemappedKnownBits(std::array<KnownBits, OpcodeCount>& known) {
+/// Their register fields, as LowerToMaxwellPass remaps them before the family runs: URd at 16, URa at 24, URc at 64,
+/// and URb at 32 for ULEA, UIMAD, UIADD3 and ULOP3 with a register B (0x291, 0x2a4, 0x290, 0x292); each now names the
+/// reserved mirror of its uniform register.
+inline constexpr RegisterOperand RemappedThreeRegisters[]{MappedDst(16), MappedSrc(24), MappedSrc(64)};
+inline constexpr RegisterOperand RemappedFourRegisters[]{MappedDst(16), MappedSrc(24), MappedSrc(32), MappedSrc(64)};
+
+constexpr bool AddRemappedKnownBits(HandlerTable& table) {
     for (const u32 opcode : RemappedOpcodes) {
         const IsaRow* row = ISA_TABLE.rows[opcode];
-        if (!row || known[opcode].name || !Covers(row->known, BaseBits)) return false;
-        known[opcode] = KnownBits{row->known, row->name};
+        if (!row || table.known[opcode].name || !Covers(row->known, BaseBits) || table.registers[opcode].declared)
+            return false;
+        table.known[opcode] = KnownBits{row->known, row->name};
+        const bool four = opcode == 0x291 || opcode == 0x2a4 || opcode == 0x290 || opcode == 0x292;
+        table.registers[opcode] = Declare(four ? std::span<const RegisterOperand>{RemappedFourRegisters}
+                                               : std::span<const RegisterOperand>{RemappedThreeRegisters});
     }
     return true;
 }
@@ -207,7 +217,7 @@ constexpr HandlerTable MakeHandlerTable() {
                                std::span<const HandlerEntry>{ControlScopeHandlers}})
         table.valid = table.valid && AddKnownBits(table.known, entries) && AddForms(table, entries) &&
                       AddRegisters(table, entries);
-    table.valid = table.valid && AddRemappedKnownBits(table.known);
+    table.valid = table.valid && AddRemappedKnownBits(table);
     return table;
 }
 

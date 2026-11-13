@@ -63,6 +63,15 @@ inline u32 AddressPairCount(const Instruction& insn) {
     return insn.Bits(72, 1) ? 2 : 1;
 }
 
+/// A uniform register field the driver's uniform remapping has already mapped into the reserve (lowering/dispatch.h,
+/// RemappedOpcodes): read or written as the mirror register it now names.
+constexpr RegisterOperand MappedSrc(u32 bit) {
+    return {bit, RegisterAccess::Read, 1, nullptr, RegisterBank::MappedUniform};
+}
+constexpr RegisterOperand MappedDst(u32 bit) {
+    return {bit, RegisterAccess::Write, 1, nullptr, RegisterBank::MappedUniform};
+}
+
 /// What the register shadowing (PrepareRegisterPressure) may do with an instruction that names a register of the
 /// reserve in a declared or presumed field: Borrow runs it on aligned low quartets with the copies around it; Refuse
 /// refuses it ("native register shadowing mode"), for the forms not proven on borrowed registers.

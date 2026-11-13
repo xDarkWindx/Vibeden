@@ -87,7 +87,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // such as the data register of ISBEWR at 32 (M15: missing there, an Ocarina mesh program stored the lowering's
         // own scratch as an attribute; Frizti/Fritchii b328477840, docs/native-shader-gaps.md S16.20, S16.28). A
         // reserved register there is shadowed when the form declares Shadow::Borrow, or refused.
-        const bool requires_shadow = Lowering::RequiresShadow(insn, Lowering::RegistersOf(opcode), reserved_register);
+        ctx.registers = &Lowering::RegistersOf(opcode);
+        const bool requires_shadow = Lowering::RequiresShadow(insn, *ctx.registers, reserved_register);
         if (requires_shadow) {
             if (!allow_register_spills) return fail(index, "native program uses lowering scratch registers");
             pressure = PrepareRegisterPressure(insn, reserved_register);
@@ -186,7 +187,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         }
         const Lowering::Outcome outcome = handler(ctx);
         if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
-        if (outcome == Lowering::Outcome::Finished) return finish(index);
+        // A register the form read through Context::Reg and refused is deferred like the other operand errors; a form
+        // that finishes the pass checks it here, the others after the shadowing suffix below.
+        if (outcome == Lowering::Outcome::Finished) return operand_error.empty() ? finish(index) : fail(index, operand_error);
         if (!pressure.prefix.empty() && (original_opcode == 0x231 || original_opcode == 0x431 ||
             original_opcode == 0x631 || original_opcode == 0x831 || original_opcode == 0xa31)) {
             const u32 first = result.source_instruction_offsets[index] + static_cast<u32>(pressure.prefix.size());

@@ -94,6 +94,15 @@ struct HalfSource { u32 reg, swizzle; bool absolute, negate; };
 /// How a form ends: lowered (the next instruction follows), refused (Context::refusal) or the pass finished here.
 enum class Outcome : u8 { Lowered, Refused, Finished };
 
+/// A refusal text built at run time (it names a bit), kept for the life of the process so the string_view of
+/// LoweredProgram::error stays valid. Bounded: one text per distinct reason (bit and form).
+inline std::string_view InternRefusal(std::string text) {
+    static std::mutex mutex;
+    static std::set<std::string, std::less<>> texts;
+    std::scoped_lock lock{mutex};
+    return *texts.insert(std::move(text)).first;
+}
+
 /// One pass of LowerToMaxwellPass.
 struct Program {
     Program(std::span<const Instruction> code_, std::span<const u32> verified_traps_, bool allow_register_spills_,
@@ -200,12 +209,45 @@ struct Context {
     std::string_view operand_error;
     /// The reason of an Outcome::Refused.
     std::string_view refusal;
+    /// The register operands the instruction's raw opcode declares (lowering/operands.h), read by Reg.
+    const Registers* registers = nullptr;
 
     Outcome Fail(std::string_view reason) {
         refusal = reason;
         return Outcome::Refused;
     }
 
+    /// The native register named by the 8-bit field at `bit` of the instruction as the driver left it (shadowed or
+    /// mapped), for a form to read or write: the one way a form reads a register field (native-shader-gaps.md S16.20.2
+    /// guard 1). A field its raw opcode does not declare, or a declared vector register still inside the reserve (its
+    /// first register, as the shadow decision inspects it), is a refusal with the reason (deferred like the other
+    /// operand errors: the form runs on with RZ, and the epilogue refuses the instruction), never a register of the
+    /// lowering's own state.
+    u32 Reg(u32 bit) {
+        const RegisterOperand* operand = registers ? registers->Find(bit) : nullptr;
+        const u32 count = operand ? operand->Count(insn) : 0;
+        if (count == 0) {
+            DeferRefusal(InternRefusal("native register field at " + std::to_string(bit) + " not declared for opcode " +
+                                       HexOpcode(original_opcode)));
+            return 255;
+        }
+        const u32 reg = insn.Bits(bit, 8);
+        // The first register of the field, as the shadow decision inspects it.
+        if (operand->bank == RegisterBank::Vector && InReserve(reg, program.reserved_register)) {
+            DeferRefusal(InternRefusal("native register field at " + std::to_string(bit) +
+                                       " inside the lowering's reserve for opcode " + HexOpcode(original_opcode)));
+            return 255;
+        }
+        return reg;
+    }
+    /// The first deferred refusal wins.
+    void DeferRefusal(std::string_view reason) {
+        if (operand_error.empty()) operand_error = reason;
+    }
+    static std::string HexOpcode(u32 opcode) {
+        static constexpr char Digits[] = "0123456789abcdef";
+        return std::string{"0x"} + Digits[(opcode >> 8) & 15] + Digits[(opcode >> 4) & 15] + Digits[opcode & 15];
+    }
     u32 UniformRegister(u32 reg) {
         if (reg < 16) return UniformBankBase + reg;
         if (reg < 63) {
@@ -452,14 +494,6 @@ struct HandlerEntry {
     Registers registers{};
 };
 
-/// A refusal text built at run time (it names a bit), kept for the life of the process so the string_view of
-/// LoweredProgram::error stays valid. Bounded: one text per distinct reason (bit and form).
-inline std::string_view InternRefusal(std::string text) {
-    static std::mutex mutex;
-    static std::set<std::string, std::less<>> texts;
-    std::scoped_lock lock{mutex};
-    return *texts.insert(std::move(text)).first;
-}
 
 } // namespace Lowering
 } // namespace Shader::Ampere
