@@ -1,5 +1,28 @@
 # Pedidos em aberto ao codador
 
+**LOTE GRANDE, AGORA (planejador, 2026-11-13; o usuário pediu para parar de testar e entregar). Três frentes em paralelo,
+uma sessão por frente, cada uma entrega código, não relatório. Classe: porte (caminho curto, `AGENTS.md` 2); só para se
+tocar contrato, dono ou thread.**
+
+1. **Mesh (sessão já em curso, S15.64):** vértices fora do lugar (cunhas brancas, piscando) e porta/heras/cesto ausentes. O
+   dump com estado de mesh está no zip (chegadas `2026-11-13-ocarina-34b0d3c` e `-2a4a2cf`). Comparar a emissão de task/mesh
+   com a do Fritchii `4f5c531` e portar o que difere. Pronto quando os programas `7acc35b0013df7e1` e `bcee6794ad3e574d`
+   emitem com todos os vértices declarados escritos.
+2. **Sombra (sessão nova):** o interior da cabana sai iluminado como se o sol atravessasse as paredes (comparação em S15.67).
+   O teste do modo `bind` já foi feito e não muda nada; não pedir de novo. Pista: `aspect is not depth` a 148/s (amostra com
+   comparação de profundidade num registro com view de cor). Pelo zip: achar os programas que leem o mapa de sombra (amostras
+   `Dref`, tabelas em buffer, computes de sombra), seguir cada um até o descritor e a imagem, e ver **o que o Fritchii faz em
+   cada ponto em que nós anulamos, recusamos ou trocamos** (cache de texturas: view de profundidade sobre imagem de cor,
+   conversão cor/profundidade; passe de texturas; formato do alvo do mapa de sombra). Portar o que difere. Se faltar dado
+   que só o jogo dá, dizer exatamente qual captura do Nsight resolve, em uma linha.
+3. **Paridade de formas (sessão nova, S16):** a ferramenta S16.1 sobre o zip inteiro e, **no mesmo lote**, o porte de todas
+   as formas que o Fritchii aceita e nós recusamos nos programas do Ocarina do zip (as três de S15.66, `0x292`, `0x887`, `0x202`,
+   e o que mais a ferramenta listar), por família. Sem esperar o P1a: o que entrar no `switch` o P1a move depois por
+   movimento puro (S15-D36). Pronto quando a ferramenta der zero recusa do Ocarina que o Fritchii aceite.
+
+Revisão do diff de cada frente quando ela entregar; o usuário recebe um build só quando as três tiverem entregue ou quando
+uma delas trouxer a sombra ou a porta.
+
 **Depois do lote curto (planejador, 2026-11-13, S15.66):** o dump de mesh chegou (`ms`/`ts` com estado) para a sessão do
 mesh; o item 4 de S15.59 sai da espera (programas `0d90143f34a9716e` e `30fc73a642a0053b` no zip); depois, a ferramenta
 S16.1 sobre o zip inteiro, de onde sai o porte de `0x292`, `0x887`, `0x202` e o resto, por família.
