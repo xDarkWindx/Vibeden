@@ -468,3 +468,45 @@ TEST_CASE("Raw global accesses read their storage descriptor through the constan
         REQUIRE(Count(insts, spv::Op::OpFAdd) >= 1);
     }
 }
+
+TEST_CASE("Task and mesh programs that read a constant buffer and a storage buffer emit", "[native-spirv-emit]") {
+    // S15.58 item 1: every real task or mesh program reads a constant buffer, and naming its variables went through
+    // StageName, which threw for both stages ("Invalid stage 8" in the log): no mesh pipeline was ever built. The
+    // programs above are assembled without buffers, which is why they did not see it (the blind spot of S15-D24).
+    for (const Shader::Stage stage : {Shader::Stage::Task, Shader::Stage::Mesh}) {
+        INFO("stage=" << static_cast<u32>(stage));
+        MeshProgram program{stage};
+        auto& ir{program.ir};
+        const IR::U32 constant{ir.GetCbuf(ir.Imm32(0), ir.Imm32(0x10))};
+        const IR::U32 stored{IR::Value{&*program.block.PrependNewInst(program.block.end(), IR::Opcode::LoadStorage32,
+                                                                       {ir.Imm32(0), ir.Imm32(0x20)})}};
+        const IR::U32 sum{ir.IAdd(constant, stored)};
+        auto& info{program.program.info};
+        info.constant_buffer_mask = 1;
+        info.constant_buffer_used_sizes[0] = 0x100;
+        info.constant_buffer_descriptors.push_back({.index = 0, .count = 1});
+        info.used_constant_buffer_types = IR::Type::U32;
+        info.storage_buffers_descriptors.push_back({.cbuf_index = 0, .cbuf_offset = 0x40, .count = 1});
+        info.used_storage_buffer_types = IR::Type::U32;
+        std::vector<u32> code;
+        std::string error; // a message, so that a throw fails by assertion (the mutation runner counts only those)
+        try {
+            if (stage == Shader::Stage::Task) {
+                // The value reaches the payload, so neither read is dead.
+                ir.IsbeWriteAttribute(ir.Imm32(0), sum);
+                code = program.Emit();
+            } else {
+                program.program.mesh.vertex_lines.assign(std::begin(PositionLines), std::end(PositionLines));
+                ir.IsbeWriteAttribute(ir.Imm32(0), sum);
+                code = EmitMesh(program);
+            }
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+        REQUIRE(error == "");
+        Save(code, stage == Shader::Stage::Task ? "task_buffers" : "mesh_buffers");
+        const auto insts{Parse(code)};
+        REQUIRE(VariableOfClass(insts, spv::StorageClass::Uniform) != 0);
+        REQUIRE(VariableOfClass(insts, spv::StorageClass::StorageBuffer) != 0);
+    }
+}

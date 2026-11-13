@@ -259,9 +259,9 @@ std::string_view StageName(Stage stage) {
     case Stage::Compute:
         return "cs";
     case Stage::Task:
+        return "ts";
     case Stage::Mesh:
-        // No mapping yet (B4, docs/native-shader-gaps.md S15.44): falls to the invalid-stage path below.
-        break;
+        return "ms"; // the names of the reference (S15.58 item 1: the step 2 stub threw here for every real program)
     }
     throw InvalidArgument("Invalid stage {}", stage);
 }

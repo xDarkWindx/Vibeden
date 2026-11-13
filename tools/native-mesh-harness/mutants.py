@@ -39,6 +39,9 @@ MUTANTS = {
     'fragment without PerPrimitiveEXT': (spirv / 'spirv_emit_context.cpp',
                         '            Decorate(id, spv::Decoration::PerPrimitiveEXT);\n            if (is_integer) {',
                         '            if (is_integer) {'),
+    'task and mesh without a stage name (S15.58 item 1)': (spirv / 'spirv_emit_context.cpp',
+                        '        return "ms"; // the names of the reference',
+                        '        break; // the names of the reference'),
 }
 
 
