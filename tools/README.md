@@ -33,6 +33,10 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
 - `dumps/shader_zip.py`: the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop
   programs that are done with, extract all or one arrival, check against the manifest); its tests are
   `python3 -I tools/dumps/test_shader_zip.py`.
+- `dumps/pipeline_cache.py`: reader of the emulator's pipeline cache (`vulkan.bin`, versions 39 to 43): `list` the
+  programs of every pipeline with their environment and key, `summary` (totals, programs not in the zip, problems),
+  `extract` the programs as `.ash`/`.env` in the dump format, named `<title>-cachev<version>_...` (the code is the program
+  lowered by the build that wrote the cache); tests: `python3 -I tools/dumps/test_pipeline_cache.py`.
 - `host-profile/host_profile.py`: the raw device facts of a vulkaninfo profile as a flat `key value` file (`facts`), for the
   hidden case of the dumps (`EDEN_NATIVE_HOST_FACTS`, docs/native-shader-gaps.md S16.33); `update` and `check` keep
   `docs/reference/host-*/host-facts.txt` in step with their profiles; tests: `python3 -I tools/host-profile/test_host_profile.py`.

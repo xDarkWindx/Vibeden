@@ -49,8 +49,25 @@ ambiente de cada programa. Mesmas regras de uso interno do zip. O `vulkan_pipeli
 
 | Arquivo | O que é | Estado |
 | --- | --- | --- |
-| `0400486024dec000-vulkan-cache-v39.bin.xz` | Ocarina, `vulkan.bin` de 43,5 MB (versão 39, o cache **antigo**, acumulado até o build `8a93fa6`), mandado pelo usuário em 2026-11-13 sem nome de pasta; identificado pelo conteúdo: 946 dos 985 hashes de programa do Ocarina que o zip conhece estão nele, e 2 dos 662 do FE | guardado; falta o leitor. **É o que tem mais pipelines:** um build com outra versão de cache recomeça o arquivo do zero |
-| `04007ef01f8ae000-vulkan-cache-v39.bin.xz` | Fire Emblem, `vulkan.bin` de 31,8 MB (magia `yuzucach`, versão 39: build `8a93fa6`, anterior ao porte de M15), mandado pelo usuário em 2026-11-13 | guardado; **falta o leitor** (ferramenta a escrever: lista as chaves e extrai os programas com o ambiente) |
+| `0400486024dec000-vulkan-cache-v39.bin.xz` | Ocarina, `vulkan.bin` de 43,5 MB (versão 39, o cache **antigo**, acumulado até o build `8a93fa6`), mandado pelo usuário em 2026-11-13 sem nome de pasta; identificado pelo conteúdo | lido (S16.33): 1.312 pipelines (1.220 gráficos, 92 compute), 946 programas distintos, **todos já no zip** sob o título do Ocarina; nenhum programa com bloco nativo |
+| `04007ef01f8ae000-vulkan-cache-v39.bin.xz` | Fire Emblem, `vulkan.bin` de 31,8 MB (magia `yuzucach`, versão 39: build `8a93fa6`, anterior ao porte de M15), mandado pelo usuário em 2026-11-13 | lido (S16.33): 1.504 pipelines (1.454 gráficos, 50 compute), 662 programas distintos, **todos já no zip** |
+
+**Leitor: `tools/dumps/pipeline_cache.py`** (S16.33 de `native-shader-gaps.md`; formato e limites no cabeçalho do script).
+Aceita o `vulkan.bin` cru ou o `.xz` daqui; o leiaute é o mesmo das versões 39 a 43 (os arquivos que o definem não mudaram
+de `8a93fa6` até a ponta; a versão subiu pela saída do lowering) e outra versão é recusada.
+
+- `list <arquivo> [--tsv]`: uma linha por programa de cada pipeline (estágios, hash do programa, que é o mesmo que nomeia os
+  dumps, tamanho do código, endereço inicial, campos do ambiente, `sha256` da chave). O estado fixo da chave gráfica
+  (`FixedPipelineState`) sai só como tamanho e `sha256`, sem decodificar.
+- `summary <arquivo>`: totais, programas distintos por estágio, quantos estão no manifesto do zip sob o título do arquivo,
+  combinações de estágios e quantos programas leram outras palavras de constant buffer em outro pipeline (variantes do
+  `.env`). Entrada truncada, bytes sobrando, estágio desconhecido, contagem de ambientes que não bate com a chave ou o
+  mesmo hash com dois códigos viram linha `PROBLEM` e saída 1.
+- `extract <arquivo> <pasta> [--hash H ...] [--variants]`: cada programa como `.ash` e `.env` no formato do dump do emulador
+  (`FileEnvironment::Dump`), com nome `<título>-cachev<versão>_<hash>_<estágio>` para não se confundir com dump. **O código
+  de um cache é o programa depois do lowering do build que o gravou** (`AGENTS.md` 11): um cache da versão 39 é anterior a
+  M15. Conferido contra o zip: os 1.608 `.ash` dos dois caches são iguais byte a byte aos do zip, e o `.env` de cada um dos
+  programas do zip é igual a uma das variantes do cache. O caso oculto lê a pasta extraída como uma pasta de dumps.
 
 ## Como ler
 
