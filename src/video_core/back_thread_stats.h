@@ -268,6 +268,9 @@ struct Shared {
     std::atomic<u64> front_guest_wait{};   ///< The GPU thread (front) waiting for guest submissions
     std::atomic<u64> front_guest_waits{};
     std::atomic<u64> front_pending_sleep{}; ///< ... sleeping 1 ms with a native channel suspended
+    /// C-2 (docs/ocarina-walk-design.md 38): draw.end in an instance loop the front left out (Maxwell3D::FrontWrite);
+    /// each would have been an instance accumulated on the back (DrawEndOutcomes, the D4 line).
+    std::atomic<u64> draw_end_not_sent{};
     // Guest CPU writes to GPU-cached pages (core/memory.cpp HandleRasterizerWrite) and what the
     // buffer cache answered (BufferCache::OnCPUWrite).
     std::atomic<u64> cpu_write_unregistered{}; ///< No buffer there (the texture cache is told)

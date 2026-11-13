@@ -16,6 +16,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
@@ -55,6 +56,9 @@ struct Maxwell3D::FrontState {
     bool instance_pending{true};
     /// The running macro sent a write (the back clears the failure flags after the macro).
     bool macro_wrote{};
+    /// C-2: whether the back's draw manager is in an instance loop and its method sink is empty, to leave out
+    /// the instance loop writes the back would ignore (front_instance_loop.h). A new state starts with Reset's.
+    FrontInstanceLoop::Tracker loop;
 };
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
@@ -796,6 +800,14 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
     return *front;
 }
 
+void Maxwell3D::ResetFrontInstanceLoop() {
+    // A bind changes whether the front reads this engine's methods (FrontRunsMacros): while it does not, they reach
+    // the back without the front seeing them (C-2).
+    if (front) {
+        front->loop.Reset();
+    }
+}
+
 void Maxwell3D::LeaveFront() {
     if (!front) {
         return;
@@ -838,7 +850,19 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         if (!instance_loop) {
             fs.instance_pending = false; // ProcessDirtyRegisters issues the deferred draw
         }
+        fs.loop.NoteNonExecutableSent(from_macro);
     } else {
+        // C-2, own port of Frizti/Fritchii bd27dc7 (from zortos293/Lichii#178): draw.end inside an instance loop
+        // and vertex_buffer.first/count, with the value the register holds, change nothing on the back
+        // (front_instance_loop.h): they are not sent. Nothing else of the front's state changes either.
+        if (fs.loop.SkipExecutable(method, value, fs.regs[method], shadow_kept)) {
+            if (method == MAXWELL3D_REG_INDEX(draw.end) && VideoCommon::BackStats::Enabled()) [[unlikely]] {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.draw_end_not_sent, 1);
+            }
+            // The back would clear the failure flags after the macro as if it had written (FrontRunMacro).
+            fs.macro_wrote |= from_macro;
+            return;
+        }
         // Executable methods outside the instance loop issue a deferred draw on the back too
         // (ProcessDirtyRegisters); the loop's own methods may add instances to one.
         fs.instance_pending = instance_loop;
@@ -917,9 +941,11 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         return;
     }
     if (method >= Regs::NUM_REGS) [[unlikely]] {
+        fs.loop.Reset(); // Sent without being read word by word (C-2)
         split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
         return;
     }
+    fs.loop.NoteMultiSent();
     // CallMultiMethod issues a deferred draw first for methods outside the instance loop; the
     // loop's methods may add instances to one.
     fs.instance_pending = DrawManager::IsInstanceLoopMethod(method);
@@ -943,6 +969,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
                 fs.shadow[method] = last;
             }
             fs.regs[method] = last;
+            fs.loop.NoteDrawMode(method, last); // DrawMode::InlineIndex (ProcessInlineIndexMultiData)
         }
         fs.draw_pending = true;
     } else {
@@ -957,6 +984,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
                 value = fs.shadow[method];
             }
             fs.regs[method] = value;
+            fs.loop.NoteDrawMode(method, value); // The back runs draw.begin once per word
             if (!execution_mask[method]) {
                 continue;
             }
@@ -1044,6 +1072,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.draw_pending = false;
         fs.instance_pending = false;
         fs.macro_wrote = false;
+        fs.loop.NoteSinkConsumed();
         split.Defer([this, system_ptr = &system] {
             ConsumeSink(*system_ptr);
             GetNativeMacroEngine().native_execution_failed = true;
@@ -1054,6 +1083,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.draw_pending = false;
         fs.instance_pending = false; // FinishFrontMacro issues the deferred draw
         fs.macro_wrote = false;
+        fs.loop.NoteSinkConsumed();
         split.Defer([this, system_ptr = &system] {
             FinishFrontMacro(*system_ptr);
             VideoCommon::GpuSplit::ClearNativeFailures(this);

@@ -3167,6 +3167,7 @@ public:
     void SetNativeTuringMacroMode(bool enabled) {
         GetNativeMacroEngine().native_turing = enabled;
         upload_state.SetNativePartialTransfers(enabled);
+        ResetFrontInstanceLoop();
     }
     void SetNativeMacroContext(std::shared_ptr<NativeMacroContext> context) {
         native_macro_context = std::move(context);
@@ -3352,6 +3353,8 @@ private:
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
     /// The split stopped mid-session: macros run here again (on the single GPU thread).
     void LeaveFront();
+    /// C-2: the front no longer knows the back's draw mode (front_instance_loop.h, Tracker::Reset).
+    void ResetFrontInstanceLoop();
     /// What ProcessMacro and CallMacroMethod do after a macro, run on the back.
     void FinishFrontMacro(Core::System& system);
     std::unique_ptr<FrontState> front;

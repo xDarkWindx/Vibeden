@@ -61,7 +61,9 @@ inline void NoteDeferred(Counters& counters, std::uint32_t instances) {
     counters.deferred_instances += instances;
 }
 
-inline std::string Report(const Counters& counts, double seconds) {
+/// `not_sent_by_front`: draw.end the split's front left out inside an instance loop (C-2, docs/ocarina-walk-design.md
+/// 38); with the instances accumulated on the back, they add up to what the back alone counted before C-2.
+inline std::string Report(const Counters& counts, std::uint64_t not_sent_by_front, double seconds) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::fixed << std::setprecision(0);
@@ -71,7 +73,8 @@ inline std::string Report(const Counters& counts, double seconds) {
         << end(Outcome::ConditionFalse) << "/s, count zero " << end(Outcome::ZeroCount) << "/s, instance count zero "
         << end(Outcome::ZeroInstances) << "/s, execution failed " << end(Outcome::ExecutionFailed) << "/s, other "
         << end(Outcome::Other) << "/s), inline index among them " << rate(counts.inline_index)
-        << "/s; instances accumulated " << rate(counts.accumulated) << "/s; deferred draws "
+        << "/s; instances accumulated " << rate(counts.accumulated) << "/s on the back, not sent by the front "
+        << rate(not_sent_by_front) << "/s; deferred draws "
         << rate(counts.deferred) << "/s with " << rate(counts.deferred_instances) << " instances/s ("
         << std::setprecision(2)
         << (counts.deferred != 0 ? static_cast<double>(counts.deferred_instances) /

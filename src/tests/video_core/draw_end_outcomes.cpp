@@ -48,19 +48,20 @@ TEST_CASE("Draw end counters keep every outcome, inline index, accumulation and 
     CHECK(counts.deferred_instances == 8);
 }
 
-TEST_CASE("Draw end report gives rates and instances per deferred draw", "[draw-end-outcomes]") {
+TEST_CASE("Draw end report gives rates, the draw.end the front did not send and instances per deferred draw",
+          "[draw-end-outcomes]") {
     Counters counts{};
     for (std::size_t i = 0; i < counts.ends.size(); ++i) counts.ends[i] = (i + 1) * 4;
     counts.inline_index = 28;
     counts.accumulated = 32;
     counts.deferred = 8;
     counts.deferred_instances = 20;
-    CHECK(Report(counts, 4.0) ==
+    CHECK(Report(counts, 12, 4.0) ==
           "Draw ends (D4): drew 1/s, returned early (condition false 2/s, count zero 3/s, instance count zero 4/s, "
-          "execution failed 5/s, other 6/s), inline index among them 7/s; instances accumulated 8/s; deferred "
-          "draws 2/s with 5 instances/s (2.50 per draw)");
-    CHECK(Report(Counters{}, 4.0) ==
+          "execution failed 5/s, other 6/s), inline index among them 7/s; instances accumulated 8/s on the back, not "
+          "sent by the front 3/s; deferred draws 2/s with 5 instances/s (2.50 per draw)");
+    CHECK(Report(Counters{}, 0, 4.0) ==
           "Draw ends (D4): drew 0/s, returned early (condition false 0/s, count zero 0/s, instance count zero 0/s, "
-          "execution failed 0/s, other 0/s), inline index among them 0/s; instances accumulated 0/s; deferred "
-          "draws 0/s with 0 instances/s (0.00 per draw)");
+          "execution failed 0/s, other 0/s), inline index among them 0/s; instances accumulated 0/s on the back, not "
+          "sent by the front 0/s; deferred draws 0/s with 0 instances/s (0.00 per draw)");
 }
