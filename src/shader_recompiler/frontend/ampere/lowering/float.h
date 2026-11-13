@@ -313,6 +313,26 @@ inline constexpr auto FloatMultiplyRegisterForms = FloatTwoSourceForms("FMUL", 0
 inline constexpr auto FloatMultiplyImmediateForms = FloatTwoSourceForms("FMUL", 0x820, false);
 inline constexpr auto FloatMultiplyConstantForms = FloatTwoSourceForms("FMUL", 0xa20, true);
 inline constexpr auto FloatMultiplyUniformForms = FloatTwoSourceForms("FMUL", 0xc20, false);
+// FFMA (S16.9 M12): the uniform forms 0xc23 and 0xe23 carry the uniform-source flag (91) set in every one of the zip
+// (199 and 112 of them) and LowerFloatFusedMultiplyAdd let either value through: canonical (1). The constant forms
+// 0x623 and 0xa23 do not read 32-37 (below the bank offset; the probe found them ignored, never set in the zip):
+// refused. The other forms read every bit their rows name (the probe found none ignored).
+inline constexpr std::array FloatFmaConstantCForms{FormBits{"FFMA", {}, {}, RowBitsWithout(0x623, {{32, 6}})}};
+inline constexpr std::array FloatFmaConstantForms{FormBits{"FFMA", {}, {}, RowBitsWithout(0xa23, {{32, 6}})}};
+inline constexpr std::array FloatFmaUniformForms{
+    FormBits{"FFMA (uniform)", {}, {}, RowBitsWithout(0xc23, {{91, 1}}), {}, {{{91, 1, 1}}}}};
+inline constexpr std::array FloatFmaUniformCForms{
+    FormBits{"FFMA (uniform)", {}, {}, RowBitsWithout(0xe23, {{91, 1}}), {}, {{{91, 1, 1}}}}};
+// I2FP.F32.U32 (S16.9 M12): LowerUnsignedToFloat reads no abs/neg of its integer source (62-63, which the rows name;
+// ignored by the probe, never set in the zip): refused; the constant form 0xa45 does not read 32-37 either (refused);
+// the uniform form 0xc45 carries the uniform-source flag (91) set in all 10 of the zip and let either value through:
+// canonical (1).
+inline constexpr std::array UnsignedToFloatRegisterForms{
+    FormBits{"I2FP", {}, {}, RowBitsWithout(0x245, {{62, 2}})}};
+inline constexpr std::array UnsignedToFloatConstantForms{
+    FormBits{"I2FP", {}, {}, RowBitsWithout(0xa45, {{32, 6}, {62, 2}})}};
+inline constexpr std::array UnsignedToFloatUniformForms{
+    FormBits{"I2FP (uniform)", {}, {}, RowBitsWithout(0xc45, {{62, 2}, {91, 1}}), {}, {{{91, 1, 1}}}}};
 
 inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0x221, .handler = &LowerFloatAdd, .forms = FloatAddRegisterForms},
@@ -327,11 +347,11 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{.opcode = 0xc20, .handler = &LowerFloatMultiply, .forms = FloatMultiplyUniformForms},
     HandlerEntry{0x223, &LowerFloatFusedMultiplyAdd},
     HandlerEntry{0x423, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{0x623, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{.opcode = 0x623, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantCForms},
     HandlerEntry{0x823, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{0xa23, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{0xc23, &LowerFloatFusedMultiplyAdd},
-    HandlerEntry{0xe23, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{.opcode = 0xa23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaConstantForms},
+    HandlerEntry{.opcode = 0xc23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformForms},
+    HandlerEntry{.opcode = 0xe23, .handler = &LowerFloatFusedMultiplyAdd, .forms = FloatFmaUniformCForms},
     HandlerEntry{0x209, &LowerFloatMinMax},
     HandlerEntry{0x809, &LowerFloatMinMax},
     HandlerEntry{0xa09, &LowerFloatMinMax},
@@ -353,9 +373,9 @@ inline constexpr std::array FloatHandlers{
     HandlerEntry{0x311, &LowerFloatToInteger64},
     HandlerEntry{0x306, &LowerIntegerToFloat},
     HandlerEntry{0x312, &LowerInteger64ToFloat},
-    HandlerEntry{0x245, &LowerUnsignedToFloat},
-    HandlerEntry{0xa45, &LowerUnsignedToFloat},
-    HandlerEntry{0xc45, &LowerUnsignedToFloat},
+    HandlerEntry{.opcode = 0x245, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatRegisterForms},
+    HandlerEntry{.opcode = 0xa45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatConstantForms},
+    HandlerEntry{.opcode = 0xc45, .handler = &LowerUnsignedToFloat, .forms = UnsignedToFloatUniformForms},
     HandlerEntry{0x845, &LowerImmediateToFloat},
     HandlerEntry{0x906, &LowerImmediateToFloat},
 };

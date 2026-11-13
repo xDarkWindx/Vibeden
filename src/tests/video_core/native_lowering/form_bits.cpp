@@ -430,3 +430,42 @@ TEST_CASE("Native lowering in the form-bits Warn mode reports through the barrie
     REQUIRE(warned.form_bit_notes.front().offset == 5 * sizeof(Instruction));
     REQUIRE(warned.form_bit_notes.front().reason == BitReason(20, "BSync"));
 }
+
+TEST_CASE("Native lowering refuses FFMA and I2FP bits their declared forms do not model", "[native-lowering]") {
+    // lowering/float.h (S16.9 M12): the uniform FFMA and I2FP forms hold the uniform-source flag (91) canonical; the
+    // constant forms do not read 32-37 and I2FP no source abs/neg (62-63). Real words: FFMA uniform 11510d2700 stage4
+    // @7090, FFMA uniform C 117632f000 stage4 @2280, FFMA constant C 114be7a600 stage4 @6280, FFMA constant
+    // 114992d600 stage0 @1bf0, I2FP 114993c300 stage0 @680, I2FP constant 114c0aa000 stage4 @41c0, I2FP uniform
+    // 11482d9200 rejected_at_3c0 @ce0.
+    const Instruction fma_uniform{{0x00007c23, 0x0000000f, 0x08010001, 0}};
+    const Instruction fma_uniform_c{{0x250c7e23, 0x0000000a, 0x08010026, 0}};
+    const Instruction fma_constant_c{{0x0c057623, 0x01812d00, 0x00010000, 0}};
+    const Instruction fma_constant{{0x0a187a23, 0x00c02200, 0x00010115, 0}};
+    const Instruction to_float{{0x00197245, 0x00000018, 0x00201400, 0}};
+    const Instruction to_float_constant{{0x00167a45, 0x00c25000, 0x00201400, 0}};
+    const Instruction to_float_uniform{{0x00067c45, 0x00000004, 0x08201000, 0}};
+    for (const Instruction& word : {fma_uniform, fma_uniform_c, fma_constant_c, fma_constant, to_float, to_float_constant,
+                                    to_float_uniform}) {
+        const auto lowered = LowerOne(word);
+        INFO(std::hex << word.words[0] << ": " << lowered.error);
+        REQUIRE(lowered);
+    }
+    REQUIRE(LowerOne(Flip(fma_uniform, 91)).error == CanonicalReason(91, "FFMA (uniform)"));
+    REQUIRE(LowerOne(Flip(fma_uniform_c, 91)).error == CanonicalReason(91, "FFMA (uniform)"));
+    for (const u32 bit : {32U, 37U}) {
+        REQUIRE(LowerOne(Flip(fma_constant_c, bit)).error == ModelReason(bit, "FFMA"));
+        REQUIRE(LowerOne(Flip(fma_constant, bit)).error == ModelReason(bit, "FFMA"));
+        REQUIRE(LowerOne(Flip(to_float_constant, bit)).error == ModelReason(bit, "I2FP"));
+    }
+    for (const u32 bit : {62U, 63U}) {
+        REQUIRE(LowerOne(Flip(to_float, bit)).error == ModelReason(bit, "I2FP"));
+        REQUIRE(LowerOne(Flip(to_float_constant, bit)).error == ModelReason(bit, "I2FP"));
+        REQUIRE(LowerOne(Flip(to_float_uniform, bit)).error == ModelReason(bit, "I2FP (uniform)"));
+    }
+    REQUIRE(LowerOne(Flip(to_float_uniform, 91)).error == CanonicalReason(91, "I2FP (uniform)"));
+    // Warn (policy native_form_bits=warn): lowered as the real word, with one note.
+    const auto warned = LowerOneIn(Flip(fma_uniform, 91), FormBitsMode::Warn);
+    REQUIRE(warned);
+    REQUIRE(SameExceptReport(warned, LowerOne(fma_uniform)));
+    REQUIRE(warned.form_bit_anomalies == 1);
+}
