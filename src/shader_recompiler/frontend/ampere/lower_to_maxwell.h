@@ -2450,43 +2450,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{swizzle} << 50) | (u64{dimension == 5 ? (lod ? 8U : 7U) : depth_compare ? (lod ? 6U : 4U) : (lod == 3 ? 3U : lod ? 2U : 1U)} << 53));
             break;
         }
-        case 0x290: { // Captured uniform carry chain, with a zero third addend.
-            const u32 a = uniform_register(insn.Bits(24, 8));
-            const u32 b = uniform_register(insn.words[1]);
-            if (dest >= 63 || a == ~0U || b == ~0U || native_predicate != 7)
-                return fail(index, "native uniform carry registers");
-            const u32 output = insn.Bits(81, 3), condition = insn.Bits(87, 4);
-            if (output < 7 && (insn.words[2] & ~0x000e0000U) == 0x0ff1e03f) {
-                const u32 temporary = 6 - output, mask = 1U << temporary;
-                emit(MaxwellOp::IAddRegisterPt | ScratchA | (u64{a} << 8) | (u64{b} << 20));
-                emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::ISetpRegisterPt | 7 | (u64{temporary} << 3) | (u64{ScratchA} << 8) |
-                     (u64{b} << 20) | (u64{7} << 39) | (u64{1} << 49));
-                emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
-                emit(MaxwellOp::MovRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{ScratchA} << 20) | (u64{15} << 39));
-            } else if (a == 255 && condition < 7 &&
-                       insn.words[2] == (0x087fe43fU | (condition << 23))) {
-                emit(MaxwellOp::ShrImmediatePt | ScratchA | (u64{UniformPredicates} << 8) | (u64{6 - condition} << 20));
-                emit(MaxwellOp::Lop32ImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{1} << 20));
-                emit(MaxwellOp::IAddRegisterPt | uniform_register(static_cast<u32>(dest)) | (u64{b} << 8) | (u64{ScratchA} << 20));
-            } else return fail(index, "native uniform carry mode");
-            break;
-        }
-        case 0x892: { // Captured uniform bit test, with only its predicate retained.
-            const u32 output = insn.Bits(81, 3), source = uniform_register(insn.Bits(24, 8));
-            if (dest != 63 || output == 7 || source == ~0U || native_predicate != 7 ||
-                (insn.words[2] & ~0x000e0000U) != 0x0f80c03f)
-                return fail(index, "native uniform LUT predicate mode");
-            const u32 temporary = 6 - output, mask = 1U << temporary;
-            emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{mask} << 20));
-            mov_imm(ScratchC, insn.words[1]);
-            emit(MaxwellOp::LopRegisterPt | 255 | (u64{source} << 8) | (u64{ScratchC} << 20) |
-                 (u64{3} << 44) | (u64{temporary} << 48));
-            emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{mask} << 20));
-            emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{mask} << 20));
-            break;
-        }
         case 0x896: { // UPRMT sign extension of the low half-word.
             const u32 source = uniform_register(insn.Bits(24, 8));
             if (dest >= 63 || source == ~0U || native_predicate != 7 ||
