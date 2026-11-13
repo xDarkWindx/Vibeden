@@ -22,7 +22,7 @@ n="$out/nir"
 flags="-std=c++20 -O1 -g0 -w -DFMT_HEADER_ONLY -I $n/fmtinc -I $n/spvinc"
 g++ $flags -I "$root/src" -c "$here/cfg_cmp.cpp" -o "$out/cfg_cmp.o"
 g++ -o "$out/cfg_cmp" "$out/cfg_cmp.o" "$n"/obj/*.o -pthread -Wl,--unresolved-symbols=ignore-all 2>/dev/null
-hash_flags() { grep -q "barrier_noop_fallback" "$1/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h" && echo -DBARRIER_NOOP_FALLBACK || true; }
+hash_flags() { echo -DLEGACY_WORDS; grep -q "barrier_noop_fallback" "$1/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h" && echo -DBARRIER_NOOP_FALLBACK || true; }
 g++ -std=c++20 -O1 -w $(hash_flags "$root") -I "$root/src" "$here/hash.cpp" -o "$out/hash"
 "$out/hash" "$dump" | sort > "$out/hash.txt"
 if [ $# -ge 2 ]; then
