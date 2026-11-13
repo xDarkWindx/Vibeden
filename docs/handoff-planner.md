@@ -69,7 +69,23 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   programa de ambiente do céu está no zip (`b8f58972561fa477`) e roda na sessão do usuário.** Também entrou, por outra
   sessão, a etapa 1 do HMMA na AMD (`hmma-design.md`). **Item 4, investigação feita (S16.32): a tabela de
   sombra das luzes e a oclusão não são a diferença contra a referência; nenhum código justificado.** Sobram: M17 fase 2
-  para a folhagem (desenho a escrever) e a captura de quadro para a sombra do sol. Próximo: item 5 (ferramentas).
+  para a folhagem (desenho a escrever) e a captura de quadro para a sombra do sol. **Item 5 feito e integrado
+  (`native-shader-gaps.md` S16.33): `EDEN_NATIVE_HOST_FACTS` dá ao caso oculto o host e o perfil reais das duas placas
+  (`docs/reference/host-*/host-facts.txt`, `tools/host-profile`), e `tools/dumps/pipeline_cache.py` lê o `vulkan.bin`.**
+  **MARCO FECHADO NA NUVEM (2026-11-13): o `dev` está pronto para o build do usuário; o roteiro é a primeira linha de
+  `windows-pending.md`.** Nada depois de `daa290cd` foi compilado pelo MSVC.
+- **Decisão (planejador, 2026-11-13): rodada na nuvem sobre o zip que decide algo usa
+  `EDEN_NATIVE_HOST_FACTS=docs/reference/host-rtx5060ti-610.88/host-facts.txt`.** O host escrito à mão estava errado em
+  cinco campos (S16.33, tabela A.5); o que pesa: `support_float16` (a placa do usuário fica sem float16 pelo próprio
+  `vulkan_device.cpp`, e 320 programas traduzem diferente) e o perfil de compute (`prefer_subgroup_ballot_reduction`, 46
+  módulos). Os números de S16.21 a S16.31 foram tirados com o host à mão; com os fatos da RTX o zip dá os mesmos 1.686
+  emitidos, as mesmas 14 falhas e o mesmo módulo inválido, então nenhuma conclusão cai, mas contagens de instrução e
+  módulos não são comparáveis entre os dois hosts. O padrão sem a variável não mudou (deixa para o revisor: trocar o
+  padrão). Os caches de pipelines não trazem programa que o zip não tenha; trazem a chave e as variantes de ambiente
+  (183 programas do Ocarina e 174 do FE leem outras palavras de cbuf em outro pipeline).
+- **Em curso na nuvem enquanto a rodada não vem:** a medida do ponto 3 de `gpu-contract-inventory.md` 7.9.44 (rascunho
+  da fase 2 de M17), que decide entre declaração estrutural e poda por mapeamento. Depois dela: pedido de revisão do
+  desenho. **Código da fase 2 só depois da rodada da fase 1.**
 - **Folhagem no `dev` de `daa290cd` (usuário, 2026-11-13, relato): "ainda faltam algumas gramas e heras".** A fase 1 de
   M17 trouxe parte; o que falta tem dois suspeitos já anotados: a fase 2 (os 4 computes de culling com array de
   ponteiros, que na referência escondiam árvores e folhas) e a renderização condicional (no log `165754`, 37% dos draws

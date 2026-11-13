@@ -88,3 +88,15 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     backend depois de os commits já estarem no `origin/dev` (subiram com um push de documentos); `buffer_cache.h` e os
     pipelines não compilam na nuvem. Desvios do desenho declarados no relato: 38 programas e não 40; OpenGL com GLSL e
     GLASM fica como antes, sem linha própria; o holder também é declarado sem a pergunta de mapeamento.
+19. **Linha unificada do lowering, corrida G e M16 (planejador, 2026-11-13):** `native-shader-gaps.md` S16.26 e S16.27
+    (reestruturação integrada), S16.28 e S16.29 (operandos declarados, `Context::Reg`, verificador de vazamento, os
+    `[FIX]` de SHFL `0x589`, SUST `0xb9b` e M18), S16.30 e S16.31 (M16: `FoldIMul32`, `FoldHalvesRecombine`). Código de
+    emulador lido só pelo planejador; A/B devido antes do `main` (a reestruturação muda a tradução de todo nativo).
+20. **Ferramentas do marco (codador, 2026-11-13):** `native-shader-gaps.md` S16.33, diff `62e885bd..4d2b12c0`: a réplica
+    do mapeamento do `PipelineCache` no caso oculto (`EDEN_NATIVE_HOST_FACTS`), `tools/host-profile` e
+    `tools/dumps/pipeline_cache.py`. Sem código de emulador. Olhar: a fidelidade da réplica (só Vulkan 1.3, só o primeiro
+    ramo da arquitetura NVIDIA; o planejador conferiu por amostra `support_float16`, `compute_profile` e o desligamento
+    de mesh na AMD); [D] já aberto pelo planejador: trocar o padrão sem variável para os fatos da RTX.
+21. **M17, fase 2: rascunho de desenho de classe contrato (planejador, 2026-11-13):** `gpu-contract-inventory.md` 7.9.44.
+    Ainda falta a medida do ponto 3 (entra no mesmo rascunho antes do pedido valer). Olhar primeiro: 64 bindings só em
+    compute; declaração estrutural contra poda por mapeamento; o risco da palavra além do fim do array.
