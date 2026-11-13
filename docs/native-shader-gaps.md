@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `bloqueado` por S15-B8 (S15.60). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `entregue`; item 3 com desenho curto e patch para revisão; item 4 com rascunho; S15-B8 corrigido. | S15.39 a S15.61 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. | S15.39 a S15.62 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6642,6 +6642,63 @@ A leitura estrita acusa o furo em vez de inventar zero, como o parecer disse.
 - as linhas novas: os programas da recusa de tabela, formato 0 por origem, e "Storage buffer failed to track" por programa;
 - com o dump ligado, os `ms`/`ts` com o `.env` novo;
 - com o patch do item 3 aplicado, a linha do `5161ff…` sumindo.
+
+### S15.62 Parecer do diff S15.61, do delta de S15-B8 e do desenho curto do item 3 sobre `f4829d3` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Peças: `030b118..1026d31` (itens 1, 2, 5 e 6 de S15.59 e o delta de
+S15-B8), o desenho curto do item 3 (`history/s15-61-imad-shl.patch`) e o rascunho do item 4. S15-B8 fechado.
+
+- **Delta de S15-B8 (`1026d31`): fechado.** Sonda descartável sobre o `shader_dump_env.h` real, seis entradas: controle
+  aceito; a mesma palavra de cbuf duas vezes recusada com valor diferente e com valor igual ("constant buffer word read
+  twice", com a linha); conteúdo depois de `end` recusado; só linhas em branco depois de `end` aceito; `stage` duas
+  vezes recusado. Os campos opcionais novos (estágio, cabeçalho, estado de mesh) entram no máximo uma vez e com o
+  número exato de palavras (verificado por leitura e pela sonda).
+- **Item 1 (`030b118`, `f23deb3`):** `StageName` devolve `ts` e `ms`; `StageToPrefix` idem; `AddGraphicsDumpState` grava
+  estágio, cabeçalho e, em task e mesh, os três registradores e o cabeçalho de primitiva (verificado). O carregador de
+  `ms`/`ts` no caso dos dumps não existe ainda, como o relato diz: S15-D24 continua aberto nessa parte.
+- **Item 2 (`b3a2244`, `a95602c`):** conferi `right_shift_u64_low` instrução a instrução: `(low >> s) | (high << (32 -
+  s)) | (high >> (s - 32))`, com o zero do `SHR`/`SHL` do tradutor Maxwell para deslocamento de 32 ou mais (comparação
+  sem sinal, então o negativo também). Dá certo para `s` de 0 a 63, inclusive 0 e 32 (verificado por leitura; os casos
+  de valor são do codador). Os rascunhos A e B são escritos antes da última leitura de `low`, `high` e `shift`; a forma
+  uniforme passa o imediato em C. Os nomes das codificações não mudam palavra nenhuma (rede relatada, não repetida).
+- **Item 5 (`d8fda7a`):** o formato devolvido para o descritor de formato 0 é o mesmo de antes (o fim da função já
+  devolvia `A8B8G8R8_UNORM` depois do assert); muda só o rastro, por origem (verificado).
+- **Item 6 (`0e34cce`):** `LogBudget` guarda geração e contagem num atômico com compare-exchange; a geração sobe em
+  `BackStats::BeginSession`, que `core.cpp` chama sempre, com ou sem estatísticas (verificado).
+- **Item 3, desenho curto: forma A aprovada.** `IMAD Rd, Ra, 2^k, RZ` como `SHL Rd, Ra, k` dá o mesmo valor em 32 bits
+  para qualquer operando, é a forma da referência e não toca o rastreador de desvio indireto, que é caminho de todos os
+  jogos. A forma B deixaria no rastreador uma regra só nossa. O patch condiciona ao somando `RZ`, ao multiplicador
+  potência de dois maior que 1 e à mesma máscara do ramo de multiplicação que já existe (verificado no patch). Os 13
+  programas do Ocarina que mudam de palavras ficam declarados na entrega do commit.
+- **[D] S15-D36: o item 3 é imagem e passa à frente da regra "nada novo no `switch`" de S16.2.1.** São sete linhas num
+  `case` existente, e o item é o suspeito da sombra (`AGENTS.md` 1: imagem antes de estrutura). Alternativa: aplicar o
+  patch agora, e o P1a o move junto com a família, por movimento puro. O mesmo vale para o `SHF` do item 2, que já
+  entrou: reverter para reaplicar depois custa uma rodada e não muda o resultado.
+- **[D] S15-D37: o item 2 sozinho não tira os 80 draws falhados** (relato: os nove programas de `0x899` param depois em
+  `0x499` e `0x2bf`). Alternativa: portar os dois antes de pedir a rodada, ou a rodada sai sabendo que a contagem de
+  draws falhados não é critério dela.
+- **[D] S15-D38: deslocamento de 64 ou mais na forma de registrador dá 0.** O comentário do ramo de imediato diz que o
+  hardware prende o U64 em 63; com registrador, o nosso resultado seria 0 e o do console `high >> 31` (hipótese; a
+  referência faz igual). Alternativa: dizer no comentário que é suposição, e contar se um dia houver executor que veja.
+- **[D] S15-D39: o limitador do formato 0 nasceu no molde antigo.** `null_texture_formats` é global do processo com o
+  seu próprio "primeiros 8", um commit antes de o `LogBudget` existir; a segunda partida não ganha os avisos.
+  Alternativa: trocar pelo `LogBudget` (um por origem) quando o arquivo for tocado, mantendo o total por origem.
+- **[D] S15-D40: a linha "Storage buffer failed to track" não diz qual programa.** S15.59 pedia contador por programa;
+  a linha traz a contagem do programa, mas não o identifica (o passe não tem o hash). Alternativa: o chamador que tem
+  o `unique_hash` escreve a linha, ou o passe devolve a contagem em `Info` e o cache de pipelines a nomeia.
+- **S15-D34, com a medida do relato (54 de 89 `.env` de compute sem as leituras da tradução):** deixa de ser hipótese.
+  Enquanto o dump de compute bem-sucedido sair antes de `TranslateProgram`, mais da metade do corpus não reproduz na
+  nuvem. Recomendo ao planejador ordenar a correção antes do próximo dump pedido ao usuário.
+- **Rascunho do item 4 (tabela de 180.225 elementos com índice variável):** sem [B]; é rascunho sem a expressão do
+  índice. A forma (a) é a que encaixa no contrato do S13c e na chave de geração do CQ3. A forma (b), se entrar, é
+  mitigação de 4.1 e precisa das obrigações de lá (evidência, contador, como voltar). A medida "quantas vezes a tabela
+  muda por segundo" decide, como o rascunho diz.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff inteiro e do patch; a sonda do parser acima (C++20, cabeçalho real, descartável). Procura
+prévia: `[shader-dump-env]` e o parser existentes; nada novo criado. **Não rodou:** harnesses, mutações, rede `hash.cpp`
+e `msvc-check` do relato (contagens conferidas com o `validation-log.md`; sem divergência que pedisse repetir); o
+patch do item 3 não foi aplicado nem testado por mim; sem MSVC, driver nem jogo. Próximos ids: S15-B9 e S15-D41.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
