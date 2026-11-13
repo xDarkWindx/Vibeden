@@ -6887,8 +6887,24 @@ cbuf, `brx_stage4` baixados antes de `1b8f10a`).
 **Imagem (captura; hipótese até a comparação com a referência):**
 - **A cunha é a mesma, agora do lado de fora:** branca, opaca, partindo da cabeça do Link até a borda da tela. Reforça o gorro
   como um dos objetos de mesh com vértices fora do lugar (S15.64).
-- **Sombras parecem ter vindo:** manchas de luz e sombra das copas no chão da vila, e sombra dos postes no piso da varanda. Era
-  o efeito esperado do compute `5161ff6650a3e7dd` rodando (`fc713ed`). Falta o usuário confirmar contra a referência.
+- ~~Sombras parecem ter vindo~~ **(retirada no mesmo dia: o usuário confirma que não há sombra; as manchas da captura são
+  textura e luz, não a sombra que falta).**
+
+**Comparação na porta da cabana (usuário pediu; `anexo-porta-fritchii-v5.8.4.jpg` de `2026-11-12-porta-0edacc7` contra
+`anexo-feixes-2.jpg` de `fc713ed`):**
+- **Luz:** na referência o interior é escuro, iluminado só pelas lanternas e pela luz da porta; aqui ele sai claro e uniforme,
+  como se o sol entrasse pelas paredes. É a sombra que falta: a sombra do sol (as paredes da casa tapam o sol), não uma
+  sombra de objeto. Os dois computes que eram suspeitos rodam desde `fc713ed` e ela não veio: a causa é outra.
+- **Objetos:** faltam a porta de madeira, as heras do arco, o cesto e o pano enrolado à direita, e o gorro comprido do Link;
+  sobram as cunhas brancas, que partem da cabeça do Link.
+- **Pista nova (verificado no log `224839`):** a linha `Back thread tables and ranges` conta **`aspect is not depth` 148/s**:
+  amostras com comparação de profundidade (a forma de ler um mapa de sombra) caem num registro cuja view é de cor e, no
+  padrão `buffer_table_depth_on_color=null`, amostram a view nula, que responde "iluminado". Em S13.49 o modo `bind` não mudou
+  a imagem, mas os contadores estavam em zero naquela partida: o caminho não era exercido. Agora é. **Teste barato, sem
+  recompilar:** a mesma porta com `vibeden.ps1 run -Profile bind` (o perfil já existe no exemplo) contra `base`, captura de
+  cada uma; no log, `bound colour under depth compare` deve subir e `aspect is not depth` cair a zero. Se a sombra vier, o
+  padrão da política volta à mesa (4.1: mitigação declarada, VUID 06479); se não vier, o próximo passo é captura do Nsight
+  do passo de sombra.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
