@@ -7321,6 +7321,37 @@ válida como correção de conversão indefinida; como causa das cunhas já est�
 - Cache de shaders em disco fora do lugar nas duas (o `0d52200` de outra sessão troca a versão do cache).
 
 
+### S15.75 Sombra: os dois tradutores dão o mesmo para a amostra do sol; ferramenta `native-ir-diff`; índice de textura além do pool passa a avisar (subagente codador e planejador, 2026-11-13; sem revisão do revisor)
+
+**Método (S15.71, agora ferramenta: `tools/native-ir-diff`, `1b5a3125`):** os mesmos dumps pelo nosso tradutor e pelo do
+Fritchii `4f5c531`, IR e descritores comparados. **Cobertura (relato do subagente, uma execução):** 976 programas vs/fs/cs
+do Ocarina com `.env`; 964 traduzem aqui e 963 lá; 249 idênticos, 714 diferem, quase tudo em forma. Task e mesh ficaram de
+fora (outra sessão). Não comparado: 156 programas sem `.env`, o lowering (os `.ash` já vêm baixados) e o SPIR-V emitido.
+
+**Resultado para a sombra do sol:** a amostra (`TEX.DC` no array 2D de profundidade, `cb2+128`/`136`; `cb0+72` nos computes)
+sai **igual** nos dois tradutores, com os mesmos descritores; `emit_spirv_image.cpp` é idêntico byte a byte nas duas
+árvores. **Nada foi portado.** O tradutor fica descartado como causa da sombra, dentro do que foi comparado.
+
+**Diferenças de valor achadas, nenhuma portada (a referência é que foge do hardware):**
+1. a tabela de sombra das luzes locais (`cb0+0x520`, 76 fragmentos): nós amostramos a tabela por luz; a referência não
+   monta o programa de handle e cai numa textura só. O interior mais escuro da referência pode vir em parte disso, não de
+   sombra certa (hipótese);
+2. handles por draw em `cb0+0x1344`, `0x1312` e `0x288` (~90 programas): a referência liga da palavra do cbuf, nós calculamos;
+3. interpolação centroide: nós mantemos, a referência usa o padrão;
+4. global contra storage em ~9 computes e vértices, fora do conjunto da sombra.
+
+**Achado por leitura, fora do tradutor:** a referência lê um handle que guarda `índice × 32` (deslocamento do cabeçalho no
+pool) como índice no Switch 2 (`textures/texture.h`, `TextureHeaderIndex`). Aqui, índice além do pool ligava a view nula com
+uma linha de `Trace`: **falha em silêncio**. Mudança mecânica do planejador (este commit): `VisitImageView` e
+`GetSamplerId` avisam com `LogBudget`, e o aviso da view diz se o índice caberia como deslocamento. **Sem mudança de
+comportamento:** a próxima rodada diz se isso acontece no Ocarina; se acontecer e couber, o porte de `TextureHeaderIndex`
+entra com evidência (inclusive na captura do banco de views).
+
+**Hipótese que sobra para a sombra:** o conteúdo do mapa de sombra, ou qual imagem ou camada chega ao descritor de
+profundidade. **Captura que decide (Nsight, cabana):** no draw de luz de `5b1a1b108f91fed5` (ou no dispatch de
+`0878be0dcd8108d2`), a imagem ligada ao descritor do array 2D de profundidade: formato, camadas e conteúdo. Tudo 1,0 ou
+limpo: o passe que desenha o mapa é o problema; com profundidades dos objetos: é a ligação ou a comparação.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por

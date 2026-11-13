@@ -16,6 +16,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
+#include "common/log_budget.h"
 #include "common/settings.h"
 #include "core/policy_registry.h"
 #include "common/slot_vector.h"
@@ -384,7 +385,11 @@ template <class P>
 SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
     auto& table = compute ? channel_state->compute_sampler_table : channel_state->graphics_sampler_table;
     if (index > table.current_limit) {
-        LOG_TRACE(HW_GPU, "Invalid sampler index={}", index);
+        static Common::LogBudget budget; // was a trace line (native-shader-gaps.md S15.75)
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(HW_GPU, "sampler index {:#x} is past the pool (limit {:#x}, {}, total {}): the null sampler is bound",
+                        index, table.current_limit, compute ? "compute" : "graphics", note.total);
+        }
         return NULL_SAMPLER_ID;
     }
     auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
@@ -617,7 +622,18 @@ template <class P>
 ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
     auto& table = compute ? channel_state->compute_image_table : channel_state->graphics_image_table;
     if (index > table.current_limit) {
-        LOG_TRACE(HW_GPU, "Invalid image view index={}", index);
+        // Was a trace line: the shader then samples the null view and nothing said so (native-shader-gaps.md S15.75).
+        // The warning also says whether the index would be a header byte offset (index * 32) inside the pool, the
+        // form Frizti/Fritchii fritchii-v5.8.4 (4f5c531, textures/texture.h TextureHeaderIndex) reads on Switch 2.
+        static Common::LogBudget budget;
+        if (const auto note = budget.Next(); note.log) {
+            LOG_WARNING(HW_GPU,
+                        "image view index {:#x} is past the pool (limit {:#x}, {}, total {}): the null view is bound; "
+                        "as a header byte offset it would be index {:#x}, {} the pool; native tiling {}",
+                        index, table.current_limit, compute ? "compute" : "graphics", note.total, index / 32,
+                        index % 32 == 0 && index / 32 <= table.current_limit ? "inside" : "not inside",
+                        gpu_memory->UsesNativeTiling());
+        }
         return NULL_IMAGE_VIEW_ID;
     }
     auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
