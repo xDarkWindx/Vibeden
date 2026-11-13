@@ -50,8 +50,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   `/tmp/claude-0/-home-user/0bdbe5e0-344c-54ad-8cfc-fd4e0fda732e/scratchpad/up-dump`.
 - **M17 medido (`native-shader-gaps.md` S16.23):** em 44 programas do Ocarina a referência liga mais buffers de storage
   que nós (tabela de ponteiros e array de ponteiros); 42 são os nossos programas com acesso não rastreado. Em curso: o
-  desenho da fase 1 em `gpu-contract-inventory.md` 7.9.42 (tabela de ponteiros com holder imediato, 40 dos 44
-  programas), com o codador; fase 2 (array de ponteiros, 64 buffers por estágio) depois da rodada. `tools/native-ir-diff` já compara descritores: é o oráculo
+  fase 1 implementada (`gpu-contract-inventory.md` 7.9.42 e 7.9.43, `a31d5ec1..b7ef48d6`), aguardando Windows; fase 2
+  (array de ponteiros, 64 buffers por estágio) depois da rodada.
+- **Processo (2026-11-13): três vezes hoje um push de documentos do planejador levou ao `origin/dev` commits do codador
+  ainda não lidos**, porque os dois usam o mesmo branch local. A partir da próxima entrega: o codador trabalha num
+  worktree próprio em branch próprio (`git worktree add ../Vibeden-coder -b coder/<item> dev`), e o `dev` só avança
+  até lá (`--ff-only`) depois da leitura do planejador. `tools/native-ir-diff` já compara descritores: é o oráculo
   de `architecture-plan.md` 12.5 B, só falta imprimir o `indirect_offset` e rodar contra o Lichii.
 - **Sem folhas nem grama (usuário, 2026-11-13: "só um chão verde onde deveria ter folhagem").** É o sintoma que a
   referência descreve em `8262db06fc` (o culling na GPU sem o buffer das transformações esconde árvores, folhas, névoa e

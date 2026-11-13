@@ -84,3 +84,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     S16.23. O usuário pediu pré-revisão do próprio planejador e avanço; o desenho foi ao codador assim. Olhar primeiro a
     decisão que diverge da referência (declaração estrutural, sem a pergunta de mapeamento na tradução), as limitações
     declaradas (entrada lida da memória do jogo na ligação e do buffer do holder no shader) e o custo por draw.
+    Implementado em `a31d5ec1..b7ef48d6` (relato em 7.9.43). O planejador leu o diff do cache de buffers, do passe e do
+    backend depois de os commits já estarem no `origin/dev` (subiram com um push de documentos); `buffer_cache.h` e os
+    pipelines não compilam na nuvem. Desvios do desenho declarados no relato: 38 programas e não 40; OpenGL com GLSL e
+    GLASM fica como antes, sem linha própria; o holder também é declarado sem a pergunta de mapeamento.
