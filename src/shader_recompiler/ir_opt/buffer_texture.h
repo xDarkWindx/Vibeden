@@ -333,7 +333,10 @@ inline bool FirstActiveBroadcast(const IR::Inst& shuffle) {
 }
 
 /// True when the value is the same in every lane because it is built only from constants and constant buffer words
-/// (which are one per draw). A scan of the expression: no loads, registers, attributes, Phi or lane operations.
+/// (which are one per draw). A scan of the expression: no loads, registers, attributes, Phi or lane operations, except
+/// the vote of a condition that is itself uniform: VoteAny(c) and VoteAll(c) are c in every lane that runs them (each
+/// running lane holds c, so some and all of them do). The Ocarina's fragment program 30fc73a642a0053b selects its record
+/// index under VoteAny(true) (native-shader-gaps.md S15.70).
 inline bool UniformExpression(IR::Value value, u32& budget, u32 depth = 0) {
     value = value.Resolve();
     if (value.IsImmediate()) return true;
@@ -354,6 +357,7 @@ inline bool UniformExpression(IR::Value value, u32& budget, u32 depth = 0) {
     case IR::Opcode::UGreaterThanEqual: case IR::Opcode::SLessThan: case IR::Opcode::SLessThanEqual:
     case IR::Opcode::SGreaterThan: case IR::Opcode::SGreaterThanEqual:
     case IR::Opcode::LogicalAnd: case IR::Opcode::LogicalOr: case IR::Opcode::LogicalXor: case IR::Opcode::LogicalNot:
+    case IR::Opcode::VoteAny: case IR::Opcode::VoteAll:
         for (size_t i = 0; i < inst->NumArgs(); ++i)
             if (!UniformExpression(inst->Arg(i), budget, depth + 1)) return false;
         return true;
@@ -456,6 +460,9 @@ inline bool BuildIndexProgram(IR::Value value, std::vector<u32>& code, u32& node
     case IR::Opcode::LogicalOr: return binary(Op::LOr);
     case IR::Opcode::LogicalXor: return binary(Op::LXor);
     case IR::Opcode::LogicalNot: return unary(Op::LNot);
+    // The vote of a uniform condition is the condition (UniformExpression): no node of its own.
+    case IR::Opcode::VoteAny:
+    case IR::Opcode::VoteAll: return build(0);
     default:
         return false;
     }

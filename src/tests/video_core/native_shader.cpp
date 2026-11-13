@@ -9063,6 +9063,52 @@ TEST_CASE("A select of two handles keeps the forms of both sides and the bias of
     REQUIRE(chosen->Arg(2).Resolve() == second_index.Resolve());
 }
 
+TEST_CASE("A select of two handles under a vote of a uniform condition has a uniform record index",
+          "[native-shader][buffer-texture-forms][buffer-texture-index]") {
+    namespace BT = Shader::Optimization::BufferTexture;
+    // S15.70, the Ocarina's fragment program 30fc73a642a0053b: the handle is Select(VoteAny(true), a, b), a and b read from
+    // the same table with indices made of constant buffer words. The select of two handles of one array makes the record
+    // index Select(VoteAny(true), index_a, index_b), which is index_a in every running lane: one record per draw, not the
+    // 180,225-element table. 0: VoteAny(true). 1: VoteAll of a uniform condition. 2: VoteAny of a predicate (per lane):
+    // not uniform, the use stays a table.
+    const u32 mode = GENERATE(0U, 1U, 2U);
+    INFO("mode " << mode);
+    HandleBuilder h;
+    const IR::U32 first_index = h.UniformIndex();
+    const IR::U32 second_index = h.ir.IAdd(h.ir.BitwiseAnd(h.ir.GetCbuf(h.ir.Imm32(4U), h.ir.Imm32(132U)), h.ir.Imm32(0xfffffU)),
+                                           h.ir.GetCbuf(h.ir.Imm32(5U), h.ir.Imm32(748U)));
+    const auto handle_at = [&](IR::U32 index) {
+        return IR::U32{h.ir.CompositeExtract(h.Load(h.ir.IAdd(h.ir.ShiftLeftLogical(index, h.ir.Imm32(5U)), h.ir.Imm32(16U))), 0)};
+    };
+    const IR::U32 first = handle_at(first_index), second = handle_at(second_index);
+    const IR::U1 vote = mode == 0 ? h.ir.VoteAny(h.ir.Imm1(true))
+                      : mode == 1 ? h.ir.VoteAll(h.UniformCondition())
+                                  : h.ir.VoteAny(h.ir.GetPred(IR::Pred::P0));
+    const IR::U32 handle{h.ir.Select(vote, first, second)};
+    auto tracker = h.MakeTracker();
+    const auto source = tracker.Find(handle);
+    REQUIRE(source.has_value());
+    REQUIRE(source->stride == 32);
+    REQUIRE(source->offset == 16);
+    u32 budget = 4096;
+    const bool uniform = BT::UniformExpression(source->index, budget);
+    REQUIRE(uniform == (mode != 2));
+    if (!uniform) return;
+    std::vector<u32> code;
+    u32 nodes = 0;
+    REQUIRE(BT::BuildIndexProgram(source->index, code, nodes));
+    // Words of the draw: 136 holds a material in its low 20 bits under the tag 0x40000000 (the condition holds), 132
+    // another one, 748 the base. The program gives the first index for VoteAny(true) and for VoteAll of the true condition.
+    const auto words = [](u32 bank, u32 offset) -> u32 {
+        if (bank == 4 && offset == 136) return 0x40000000U | 0x123U;
+        if (bank == 4 && offset == 132) return 0x40000000U | 0x456U;
+        if (bank == 5 && offset == 748) return 1000U;
+        FAIL("unexpected constant buffer word " << bank << ":" << offset);
+        return 0;
+    };
+    REQUIRE(Shader::EvaluateIndexProgram(code, words) == std::optional<u32>{0x123U + 1000U});
+}
+
 TEST_CASE("A Phi of two handles keeps the forms of every input", "[native-shader][buffer-texture-forms]") {
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block root{pool}, left{pool}, right{pool}, merge{pool}, sample{pool}, exit{pool};
@@ -9634,6 +9680,11 @@ std::vector<IndexExpression> IndexExpressions() {
     list.push_back({"a word read at a computed offset", [](IR::IREmitter& ir, Leaf w) {
         return ir.GetCbuf(ir.Imm32(kIndexBank), ir.IAdd(ir.BitwiseAnd(w(0), ir.Imm32(8U)), ir.Imm32(kIndexBase)));
     }, [](const IndexWords& w) -> std::optional<u32> { return w[(w[0] & 8U) / 4U]; }, false});
+    // S15.70: the vote of a uniform condition is the condition (the Ocarina's 30fc73a6 selects its record under one).
+    list.push_back({"votes of uniform conditions pick a word", [](IR::IREmitter& ir, Leaf w) {
+        const IR::U32 inner{ir.Select(ir.VoteAll(ir.IEqual(w(0), w(2))), w(1), w(0))};
+        return IR::U32{ir.Select(ir.VoteAny(ir.ILessThan(w(0), w(1), false)), w(2), inner)};
+    }, [](const IndexWords& w) -> std::optional<u32> { return w[0] < w[1] ? w[2] : (w[0] == w[2] ? w[1] : w[0]); }, false});
     return list;
 }
 
