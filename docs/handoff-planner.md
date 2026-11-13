@@ -16,8 +16,12 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   `84c9e69c` (C-2), `0cd4d43c` e `a7d8fd81` (P-2a). Roteiros em `windows-pending.md`.
 - **Parado, esperando o usuário:** luz estourada (teste da precisão da GPU em `High`, S15.76); sombra (captura do Nsight,
   S15.75); porta estourada. Dumps do FE, do Pokopia e do Bananza para o zip (S16.9 M11).
-- Próximo passo, sem depender do usuário: declarar as famílias que faltam (S16.15); a auditoria M3 das degradações
-  silenciosas do backend SPIR-V e do perfil; partir o `native_shader.cpp` (Smell-D12); depois `ConfigureImpl` (Smell-D10).
+- Próximo passo, sem depender do usuário: os contadores de H2(a) e H3 e as correções M-1 e M-2 da auditoria M3
+  (`native-shader-gaps.md` S16.16, levantamento feito); declarar as famílias que faltam (S16.15); partir o
+  `native_shader.cpp` (Smell-D12); depois `ConfigureImpl` (Smell-D10).
+- **Fritchii fora do ar desde 2026-11-13** (o `Frizti/Lichii` também): a referência é lida de
+  `docs/reference/fritchii-v5.8.4-4f5c531/` (`docs/reference/README.md`). O usuário disse que pode clonar um fork para
+  estudo; o que confere com o original é o `FermataRest/Fritchii`.
 - No revisor: `docs/inbox/reviewer.md` 12 a 15, mais a branch inteira quando for integrada.
 - Bloqueio: nenhum para o trabalho na nuvem.
 

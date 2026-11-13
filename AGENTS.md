@@ -276,7 +276,9 @@ padrão (4).
   Nos dois casos o commit e o arquivo citam a origem (repositório e SHA), o relato diz o que ficou como suposição da
   referência, e a validação de sempre vale (testes do que for puro, Windows). Forks de referência, só leitura:
   `zortos293/lichii`, `Frizti/Lichii`, `Frizti/Fritchii`, `Djihads80/eglantine`, `Eglantine-Community/Eglantine`
-  (`docs/future-optimizations-plan.md` 9).
+  (`docs/future-optimizations-plan.md` 9). **O `Frizti/Fritchii` e o `Frizti/Lichii` saíram do ar em 2026-11-13:** a
+  ponta do Fritchii (`fritchii-v5.8.4`, `4f5c531`) está guardada em `docs/reference/fritchii-v5.8.4-4f5c531/` (árvore e
+  patches desde 2026-10-01; `docs/reference/README.md`), e é de lá que se lê.
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).
 - Na frente do split não se consultam caches nem o scheduler, nem depois de espera parcial. Exceção: depois de um

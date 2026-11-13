@@ -7714,7 +7714,7 @@ família migrada e em toda corrida de auditoria, procurar e listar aqui:
 Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na linha de estatísticas, ou item aberto com a
 razão de ficar.
 
-| M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
+| M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B; **levantamento feito em 2026-11-13: S16.16** (3 de prioridade alta, 12 média; nada corrigido ainda) |
 | M11 | **O zip não tem nenhum programa nativo do FE nem do Pokopia** (4.773 arquivos do Ocarina, 65 do Bananza, 18 do Kirby, 23 do Mario Tennis). Toda prova "idêntico no zip" e toda medida "nunca ligado no zip" valem só para esses jogos. Duas formas do trabalho do FE (`DEPBAR` com a lista de scoreboard, `HFMA2 .RELU` com a condição negada) usam bits que a linha do Mesa não tem, e só a suíte as pegou | `docs/dumps/shaders.zip` | contagem por título (planejador); achado F1 da corrida E | `aberto`, **bloqueia a integração das recusas novas em modo de recusa**: pedir ao usuário dumps do FE, do Pokopia e do Bananza com o build do `dev` (que já grava os nativos aceitos, `8e52e87b`), e refazer as medidas; até lá, a regra entra em modo de aviso (corrida F) |
 | M12 | a flag de fonte uniforme (bit 91) segue sem conferência em `FFMA` `c23`/`e23`, `IMNMX` `c17`, `I2FP` `c45` e `SEL` `c07` | `lowering/float.h`, `integer.h` | corrida E (F4) | **corrigido** na branch: `ddc61273` (`FFMA`, `I2FP`), `1c0ce822` (`IMNMX`, `SEL` `c07`) |
 | M13 | a lista de opcodes uniformes remapeados existe duas vezes (a cadeia `||` do motor e `RemappedOpcodes` em `dispatch.h`); divergência é pega com recusa ruidosa | `lower_to_maxwell.h`, `lowering/dispatch.h` | corrida E (F2) | **corrigido** na branch: `3cac4b91` |
@@ -7900,3 +7900,68 @@ e o próprio log das partidas passa a trazer a evidência que falta.
   Pokopia e do Bananza no zip e as medidas de S16.13 refeitas: o padrão passa a `refuse`. Um aviso num jogo de referência
   vira item (o bit é modificador real ou campo a declarar).
 
+### S16.16 Auditoria M3: degradações silenciosas fora do lowering (subagente de leitura, conferido em parte pelo planejador; 2026-11-13; sobre `fea47768`)
+
+**Grau.** Levantamento por **leitura**, nada compilado nem rodado. Conferidos pelo planejador no código, depois do relato:
+H1, H2(a), H3 e M-1 (marcados **[conferido]**). O resto é **relato do subagente**: o caminho de código foi lido por ele,
+não por mim. Em toda linha, o **efeito visível é hipótese** até um contador ou uma rodada mostrar ocorrência. A coluna
+"Fritchii" compara com a `fritchii-v5.8.4` (`docs/reference/fritchii-v5.8.4-4f5c531/`).
+
+**Alta (caminho que todo programa nativo de compute pode tomar, saída válida e errada, sem log):**
+
+| # | Onde | O que acontece | Hoje avisa? | Fritchii | Menor correção |
+| --- | --- | --- | --- | --- | --- |
+| H1 **[conferido]** | `backend/spirv/emit_spirv.cpp`, nó `Repeat` | contador de segurança de laço, **ligado por padrão** (`disable_shader_loop_safety_checks=false`): uma variável `Private` por laço, iniciada em `0x2000` e **nunca reposta** quando o laço é reentrado. Passadas ~8.192 voltas somadas em todas as entradas daquele laço numa invocação (laço interno somado sobre o externo), o laço sai | não, nem na tradução nem em execução | igual | **experimento sem recompilar:** uma partida com a opção ligada. Depois: política L4 (desligado, reposição por entrada, teto) e linha de tradução com o número de laços guardados por módulo |
+| H2 **[conferido em (a)]** | (a) `ir_opt/global_memory_to_storage_buffer_pass.cpp`, `CollectStorageBuffers`; (b) `spirv_emit_context.cpp`, `DefineGlobalMemoryFunctions` | (a) quando `TrackLowAddress` falha (endereço imediato, ou `IAdd64` com deslocamento não imediato, comum em base + índice·passo), o acesso fica global e **não entra em `untracked_accesses`** (só o segundo caminho de falha conta; é ele que alimenta o aviso S15-D40). (b) em execução, leitura global cujo endereço não cai em nenhum SSBO candidato devolve zero, e a escrita some | (a) não; (b) não tem como em execução | (a) mesma estrutura; o fork também segue ponteiro lido de tabela de ponteiros (`LoadGlobal64`), nós não | (a) mecânica: contar também esse caminho, com o motivo. (b) declarar; opcional, política de depuração que marca a falha num SSBO de diagnóstico |
+| H3 **[conferido]** | `backend/spirv/emit_spirv_undefined.cpp` (`EmitUndefU1`, `EmitUndefU32`); origem em `ssa_rewrite_pass.cpp` | registrador ou predicado lido antes de qualquer escrita vira `OpUndef`; `U1` indefinido como condição de desvio é comportamento indefinido em SPIR-V | não | **difere:** o fork emite zero por padrão (`EDEN_NX2_UNDEF_ZERO`; o comentário de lá diz que o hardware lê zero e cita manchas verdes na AMD) | contar por programa os `Undef*` que chegam ao backend e avisar com `LogBudget`; depois política L4 `undef=zero\|undef`, padrão decidido por A/B |
+
+**Média:**
+
+| # | Onde | O que acontece | Fritchii | Menor correção |
+| --- | --- | --- | --- | --- |
+| M-1 **[conferido]** | `emit_spirv.cpp`, `SetupSignedNanCapabilities` | com `has_broken_fp16_float_controls` (ligado para **NVIDIA** em `vk_pipeline_cache.cpp`, a placa do usuário) e programa que usa fp16, a função retorna cedo e deixa de declarar também o modo **fp32** `SignedZeroInfNanPreserve`. Vale para todo programa nativo com fp16 (HFMA2, HMMA) | igual | localizada: pular só o modo de 16 bits; A/B no Ocarina |
+| M-2 | `emit_spirv_warp.cpp`, `StageSupportsSubgroups` | a recusa de S15.74 cobre só task e mesh; compute ou fragmento sem o bit de subgrupos ainda recebe as formas de uma lane (lane 0, voto = o predicado). Improvável na NVIDIA (o Vulkan exige o bit de compute) | o fork não recusa nem em task/mesh | estender a recusa a compute; fragmento, recusar ou contar |
+| M-3 | `emit_spirv_barriers.cpp`, `EmitBarrier` | `BAR.SYNC` vira `OpControlBarrier` só com `WorkgroupMemory`; não há `Coherent` em lugar nenhum. Escrita em SSBO ou imagem entre invocações do workgroup pode não estar visível depois da barreira | **difere:** o fork soma `UniformMemory` e `ImageMemory` e decora `Coherent` quando o programa pede (`requires_coherent_global_memory`, `requires_coherent_image_memory`) | porte próprio das duas flags |
+| M-4 | `ir_opt/texture_pass.cpp` (teto de array dinâmico de texturas, `UMin` no índice) | array dinâmico dimensionado pelos limites do host (teto 1.024, dividido entre os arrays); índice além dele vai para o **último elemento** | igual | contador ou aviso na tradução quando o teto é menor que o alcance do programa |
+| M-5 | `buffer_cache/storage_buffer_size.h`; `buffer_cache.h`, `StorageBufferBinding` | binding de storage NVN (não nativo): sem palavra de tamanho válida, `min(mapeado, 8 MiB)`; endereço não mapeado ou tamanho 0 vira binding nulo com `LOG_DEBUG`. É a forma do O1f (metade da tela preta) no ramo NVN | não comparado | o mesmo contador e `LogBudget` do caminho nativo |
+| M-6 | `texture_cache.h`, `VisitImageView` e `CreateImageView` | entrada inválida (endereço 0, ≥ 2^40 ou não mapeado) ou `FindOrInsertImage` sem sucesso liga a vista nula sem log; só o "além do pool" avisa (S15.75) | não comparado | contador por motivo; aviso com orçamento só para endereço não nulo e não mapeado |
+| M-7 | `emit_spirv_image.cpp`, `ImageOperands::AddOffset`; forma PTP | deslocamento não constante em amostra, dref ou gradiente é **descartado**; PTP com deslocamento não imediato: aviso sem orçamento, deslocamentos ignorados. Todo tap lê o mesmo texel | igual | recusar, ou contar com orçamento |
+| M-8 | `emit_spirv_image.cpp`, `EmitImageSampleImplicitLod` | fora do fragmento, o LOD é forçado a 0 e **o bias é descartado** | igual | contar quando há bias fora do fragmento, ou recusar |
+| M-9 | `spirv_emit_context.cpp`, funções de atributo indexado | ALD/AST com índice que não casa com atributo declarado: leitura 0.0, escrita descartada | não comparado | recusar quando o conjunto é conhecido; senão contar |
+| M-10 | `frontend/maxwell/translate/impl/move_register.cpp`; `vote.cpp` | MOV com máscara diferente de 0xf e 0x1 é pulado (destino velho ou indefinido); `VOTE` em vértice, tesselação e geometria não faz nada. `LOG_WARNING` por tradução, sem contador | não comparado | recusar; falta conferir se o lowering emite outras máscaras |
+| M-11 | `buffer_cache.h`, `ObtainBuffer` (usado por `DispatchIndirect` e pelo caminho de DMA) | endereço de argumento indireto não mapeado recebe o buffer nulo: é caminho de **comando**, que `AGENTS.md` 4 quer exato | não comparado | recusar ou pular com contador |
+| M-12 | `emit_spirv.cpp`, `SetupDenormControl` | "flush e preserve no mesmo shader": nenhum modo declarado; preserve sem suporte: só `LOG_DEBUG` | igual | contador |
+
+**Baixa (improvável na NVIDIA do usuário, ou exótico), só a lista:** sem `int64` no host, leitura/escrita global dá zero ou
+some (aviso por instrução, sem orçamento); atômicos de 64 bits e `StorageAtomicU32x2` caem em código não atômico; leitura de
+imagem sem formato sem `shaderStorageImageReadWithoutFormat` dá zero; escrita de layer, viewport index e viewport mask
+descartada sem suporte (as duas primeiras sem log); decoração `NonUniform` omitida sem suporte; subgrupo do host menor que
+32 sem nenhuma flag (`warp_size_potentially_larger_than_guest` cobre só o maior); rebaixamentos fp16→fp32, fp64→fp32 e
+int64→int32 calados; barreira dentro de fluxo de controle removida na Intel; demote → `OpKill`; `FMin`/`FMax`/`FClamp` com
+NaN (o fork usa `NMin`/`NMax`); `clip_distance_written` é `static` num cabeçalho (uma cópia por unidade de tradução: a
+conferência do prólogo é morta e funciona por acaso, `AGENTS.md` 5.2); `color_output_types` só é preenchido no MoltenVK
+(alvo inteiro recebe saída declarada float); índice de BRX fora da tabela → `OpUnreachable`; memória de workgroup não
+inicializada (como as cunhas de S15.74 apareceram): uma política de diagnóstico que a zera tornaria a falha determinística.
+
+**Perfil (`Shader::Profile`, `HostTranslateInfo`, `RuntimeInfo`).** Todo campo que o construtor do Vulkan preenche tem o
+mesmo valor no fork. Só no fork: `max_compute_shared_memory_size`, `has_broken_spirv_fragment_shuffle` (AMD),
+`support_cooperative_hmma*`, `max_per_stage_descriptor_storage_buffers`, `support_byte_addressed_r16`. Só aqui:
+`support_buffer_texture_handles`, `support_null_descriptor`, `accept_float_handle_arm`, `max_buffer_texture_elements` (não
+preenchido pelo cache; vale o padrão 16.384, e acima disso o programa é recusado, com ruído).
+`support_viewport_index_layer_non_geometry` olha só a extensão EXT, não o recurso `shaderOutputLayer` do Vulkan 1.2.
+
+**Não coberto:** `emit_spirv_mesh.cpp` a fundo (os cortes já são contados, S15.44); o corpo de `lower_fp16_to_fp32` e
+`lower_int64_to_int32`; `geometry_compaction_pass`; os backends GLSL e GLASM; os fallbacks de execução de
+`vk_texture_cache` e `vk_buffer_cache`; as conversões de `maxwell_to_vk`.
+
+**Decisão do planejador (ordem; nada implementado ainda):**
+1. **H1 primeiro, porque o teste é de graça** e a falha é exatamente "válido e errado": entra na linha da luz estourada de
+   `windows-pending.md` como uma quarta partida, com a opção de depuração dos laços ligada. Não é a explicação da névoa
+   branca até a partida dizer (hipótese).
+2. **Contadores de H2(a) e H3** (mecânica: um incremento e uma linha com `LogBudget` em caminho de tradução, fora do
+   caminho quente): a próxima partida do Ocarina diz se algum dos dois está vivo. A política de H3 (`undef=zero`) é porte
+   com evidência do fork e muda saída de shader: entra com `CACHE_VERSION` novo e A/B.
+3. **M-1 e M-2** (localizadas, do tamanho de uma linha cada): M-1 muda a saída de todo programa com fp16 na NVIDIA, então
+   também pede `CACHE_VERSION` e A/B; M-2 fecha a forma que S15.74 deixou aberta.
+4. M-5 e M-6 (contadores no cache de buffers e de texturas) depois; M-3 pede porte próprio com desenho curto (muda a
+   emissão de todo compute com barreira).
