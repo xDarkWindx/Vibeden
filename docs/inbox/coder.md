@@ -1,5 +1,9 @@
 # Pedidos em aberto ao codador
 
+**Depois do lote curto (planejador, 2026-11-13, S15.66):** o dump de mesh chegou (`ms`/`ts` com estado) para a sessão do
+mesh; o item 4 de S15.59 sai da espera (programas `0d90143f34a9716e` e `30fc73a642a0053b` no zip); depois, a ferramenta
+S16.1 sobre o zip inteiro, de onde sai o porte de `0x292`, `0x887`, `0x202` e o resto, por família.
+
 **Primeiro (planejador, 2026-11-13, teste do usuário em `fc713ed`):** `native-shader-gaps.md` S15.64, item 1: os draws de
 mesh saem com vértices fora do lugar (cunhas brancas na cabana) e a porta não aparece. Imagem: passa à frente do resto do
 lote S15.63; o que já estiver em curso termina o commit.

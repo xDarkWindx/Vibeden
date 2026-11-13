@@ -1,0 +1,40 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=base
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    fc713ed37dd7c99d2fcb40a9be3c5aecb8373920
+# Branch:    dev
+# Subject:   shader: lower IMAD by a power of two to one shift, the form the jump table tracker reads (S15.58 item 3)
+# Built:     2026-11-12 22:32:55
+# Deployed:  2026-11-12 22:32:56 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# EDEN_BACK_THREAD_STATS=1
+# [  23.457186] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; compat; boundary: process), contained_images=discard (origin: default; experimental: mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of them through the GPU caches or as a command logs an error; boundary: process), native_gpu_time=nanoseconds (origin: default; experimental: new default; A/B against legacy-ticks owed before main; boundary: process), buffer_table_depth_on_color=null (origin: default; compat; boundary: process), barrier_noop_fallback=on (origin: default; experimental: mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane reconvergence there is not proven; move the shader disk cache away when changing the mode; boundary: process), texture_handle_float_arm=accept (origin: default; experimental: mitigation: if the unproven arm runs, the use samples the other arms' handle instead of what the arm's bits would name; move the shader disk cache away when changing the mode; boundary: process)
+# [  23.457205] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] settings at start: gpu_accuracy=Low, dma_accuracy=Default, disable_buffer_reorder=false, renderer_backend=Vulkan; the split and the accuracy level can change while the game runs
+# [  23.457214] Core <Info> video_core\gpu.cpp:74:AnnouncePolicy: [Policy] changing a policy needs a restart of the process (boundary: process)
+# frametimes CSV: frametimes_2026-11-12-22-42_semtitulo_04007EF01F8AE000_s1.csv -> 20261112-224210_Main_base_fc713ed.txt.frametimes1.csv
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-224210_Main_base_fc713ed.txt
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    signs: 227 unmapped device reads
+#    FPS by window (4 s; time in the log): 40s:1 44s:13 48s:30 52s:30 56s:24 60s:28 64s:25 68s:30 72s:30 76s:30 80s:26 84s:22 88s:30 92s:30 96s:19 100s:22 104s:24 108s:21 112s:20 116s:18 120s:17 124s:17 128s:18 132s:18 136s:20 140s:19 141s:20
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261112-224210_Main_base_fc713ed.txt
+#    window 99..119 s of the log, 5 reports
+#    CSV t=0 (first present) at 29.534 s of the log; 26 FrameStats windows match the CSV
+#    settings watched (* = not the default): vram_usage_mode=Conservative, astc_recompression=Uncompressed, accelerate_astc=Gpu, force_max_clock=true*, use_asynchronous_shaders=true*, gpu_accuracy=Low*, resolution_setup=Res1X, use_disk_shader_cache=true
+#    other settings not at their default: Renderer.anti_aliasing=Smaa, Renderer.async_presentation=true, Renderer.fsr_sharpening_slider=21 (per game), Renderer.max_anisotropy=X16 (per game), Core.memory_layout_mode=Memory_12Gb, Renderer.scaling_filter=ScaleForce, Debugging.use_auto_stub=true, Renderer.use_vsync=Immediate (per game)
+#    frames 412: 20.61 FPS, mean 48.5 ms, median 48.5 ms, p95 65.6 ms
+#    draws per frame 3426 (compare runs only when this matches)
+#    back thread: busy 82.6%, 70614 draws/s, 11.79 us per draw (per report: 9.62 11.62 12.34 12.75 12.64; sd 10.9%)
+#    back thread per frame: busy 40.1 ms, not busy 8.4 ms
+#    other busy (methods outside draws, not attributed): 15.9%
+#    front waiting on the back (split drains): 65.7% of a second, 31.9 ms per frame
+#    front waiting for guest submissions: 17.8% of a second, 8.6 ms per frame
+#    guest threads waiting for the cache locks (OnCPUWrite, all threads): 68.5% of a second, 33.3 ms per frame
+#    other threads in Wait(tick): 17.4% of a second, 8.5 ms per frame
+#    PrepareCounter (occlusion segments): 0.2% of a second, 0.1 ms per frame
+#    query prepare span: 0.3%
+#    lock wait span: 2.7%
+#    Vulkan worker busy: 18.5%
+#

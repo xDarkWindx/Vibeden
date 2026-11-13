@@ -57,3 +57,6 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
     responde 7.9-B7 e 7.9-B8 e decide 7.9-D18 a D20. Olhar: o protocolo da geração (P1: subida também na saída, leitor lê
     antes), a chave do memo nativo e o que ficou fora dela, a função única de efeitos (D19), a mudança declarada do uniform
     não mapeado (P4) e o critério que decide P5. Volta como delta de 7.9.36; o item 2 fica só com o CQ1.
+
+11. **Lote curto S15.63 (codador, 2026-11-13):** diff `fc713ed..746db98`, relato S15.65 (patch do item 3, `0x499`/`0x2bf`,
+    S15-D34, D38, D40). O `fc713ed` e o `1b8f10a` já rodaram no Windows (S15.64, S15.66); o resto só na nuvem.

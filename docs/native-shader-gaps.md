@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). | S15.39 a S15.65 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. | S15.39 a S15.66 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6834,6 +6834,45 @@ baixadas do zip ficaram idênticas.
 - o `5161ff…` e a sombra;
 - a linha de storage com o programa;
 - os `.env` de compute completos.
+
+### S15.66 Partida com dump em `34b0d3c` (mesh com estado, tabela grande com os programas nomeados) e o FE em `fc713ed` (planejador, 2026-11-13; zip `vibeden-logs-20261112-224904`; `docs/logs/2026-11-13-mesh-dump-34b0d3c`)
+
+**Partidas:** Ocarina `224839` em `34b0d3c` (o `dev` com o `0x499`/`0x2bf` de `1b8f10a`), `base`, cache de shaders fora do
+lugar (zero pipeline carregado do disco), `dump_guest_shaders` ligado; FE `224210` em `fc713ed`, com a configuração por jogo
+do FE (`Conservative`, `Uncompressed`), fora do perfil de medida. A `223636` do zip já está em S15.64.
+
+**O que o log do Ocarina mostra (verificado):**
+- Mesh: 340 a 370 draws de mesh por segundo, nenhum recusado. As cunhas continuam (usuário).
+- Compute `5161ff6650a3e7dd`: nenhuma falha; dispatches sem recusa.
+- **Recusas de forma que sobram, nos mesmos programas que paravam em `0x499`:** `0x292` (lógica uniforme, 21 linhas), `0x887`
+  (seleção uniforme, 13) e `0x202` (sombreamento de registrador, 2), como o relato S15.65 previu na rede. Draws sem pipeline:
+  63/s (eram 140/s em `fc713ed`).
+- **A tabela de 180.225 elementos agora tem nome** (linha de `9d0157f`): pipelines `f84026cdbcc9c5f2` e `d48695856db54b91`,
+  programas `0d90143f34a9716e` (vértice) e `30fc73a642a0053b` (fragmento), quatro recusas; e três "`[BufferTexture]` program
+  refused" no mesmo instante. Os dois programas estão no dump, com `.env`.
+- O "Userspace PANIC" segue em ~72 s.
+- Velocidade: não comparável (cache fora do lugar e dump ligado: 16,5 FPS na janela de 146 a 166 s, com tradução no meio).
+
+**FE `224210`:** abre e joga sem recusa nem falha de shader; 20,6 FPS na janela de 99 a 119 s, 3.426 draws por quadro, com a
+espera das threads do jogo pelos locks dos caches em 33 ms por quadro (o conhecido de `perf-ledger.md` 3). Não é medida: a
+configuração não é a do perfil.
+
+**Dump:** chegada `2026-11-13-ocarina-34b0d3c` em `docs/dumps/shaders.zip` (1.297 arquivos novos). Traz os primeiros `ms` e
+`ts` com o estado de mesh (dez programas de mesh, entre eles `7acc35b0013df7e1` e `bcee6794ad3e574d`, e as tasks
+`81abcecd05b16242` e `24842837ce3a1a57`). Saíram 1.010 arquivos dos mesmos programas em versões antigas: `.env` sem os campos
+de estágio e cabeçalho de `f23deb3` (outras amostras de cbuf) e `brx_stage4` baixados antes de `f23deb3` e das mudanças de
+`IMAD` e `SHF`.
+
+**Decisões:**
+1. **Mesh (S15.64, com a outra sessão do codador):** o dump que faltava chegou; a investigação segue com `7acc35b0` e
+   `bcee6794` traduzidos na nuvem.
+2. **Item 4 de S15.59 sai da espera:** com `0d90143f34a9716e` e `30fc73a642a0053b`, dizer a expressão do índice e escolher entre
+   as formas (a), (b) e (c) do rascunho de S15.61.
+3. **As três formas novas (`0x292`, `0x887`, `0x202`) não viram mais um porte avulso:** é o que S16 quer parar. O codador faz a
+   ferramenta S16.1 (a conta instrução a instrução contra o Fritchii sobre o zip inteiro, agora com esta chegada) e o porte sai
+   da lista dela, por família, depois do P1a. Se a lista mostrar que só essas três faltam para estes programas, o planejador
+   pode antecipá-las como em S15-D36.
+4. A rodada do B4 espera o mesh: sem a porta, ela não teria o que mostrar.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
