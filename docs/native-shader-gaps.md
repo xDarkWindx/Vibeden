@@ -7231,6 +7231,16 @@ um commit de lowering dependia de o usuário lembrar de tirar o cache do lugar.
 **Aberto:** a porta estourada em branco (o draw existe; cor, luz ou textura erradas) e a sombra. As duas podem ser a mesma
 falta de luz e sombra: é o que a comparação de IR com a referência (em curso) procura.
 
+**Correção de S15.73 (planejador, 2026-11-13, no mesmo dia; erro meu):** `2fd0127` **não** é o mesmo código de `e05e3f1`:
+entre os dois entrou `3782668` (task e mesh como estágios de subgrupo, S15.74), que é a causa achada das cunhas. Logo:
+- **retirado:** "o mesmo código com o cache apagado" como explicação do sumiço das cunhas, e a retirada das retiradas de
+  S15.72. Elas voltam a valer: `f3023d0`, `73ec512` e `bb3a0d2` rodaram em `e05e3f1` (os dois primeiros são do tradutor
+  Maxwell e o terceiro do cache de texturas, que não dependem do cache em disco) e não mudaram as cunhas nem a sombra;
+- **o que tirou as cunhas e trouxe parte da porta: `3782668`** (hipótese forte: uma rodada, com duas variáveis mudadas, o
+  commit e o cache apagado);
+- **continua valendo:** o cache guarda o programa depois do lowering, e o `CACHE_VERSION` novo e a regra do `AGENTS.md` 11
+  ficam; a evidência deles é S15.71 e a leitura do código, não esta rodada.
+
 ### S15.74 Relato: task e mesh sem subgrupo no perfil, a lane saía como a constante 0 (codador, 2026-11-13; `3782668` e `5428491`; classe localizada, porte do Fritchii)
 
 **Antes:** a correção do `F2I` de S15.71 (`73ec512`) não tirou as cunhas (rodada em `e05e3f1`, S15.72). Ela continua
