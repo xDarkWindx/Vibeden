@@ -44,6 +44,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **M17 medido (`native-shader-gaps.md` S16.23):** em 44 programas do Ocarina a referência liga mais buffers de storage
+  que nós (tabela de ponteiros e array de ponteiros); 42 são os nossos programas com acesso não rastreado. Em curso: o
+  levantamento do mecanismo para o desenho (classe contrato). `tools/native-ir-diff` já compara descritores: é o oráculo
+  de `architecture-plan.md` 12.5 B, só falta imprimir o `indirect_offset` e rodar contra o Lichii.
 - **Sem folhas nem grama (usuário, 2026-11-13: "só um chão verde onde deveria ter folhagem").** É o sintoma que a
   referência descreve em `8262db06fc` (o culling na GPU sem o buffer das transformações esconde árvores, folhas, névoa e
   luz do sol): **M17 sobe para logo depois do porte de M15**, à frente de M16. Causa raiz de M15 e as três guardas da
