@@ -73,6 +73,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/lowering/context.h
     frontend/ampere/lowering/dispatch.h
     frontend/ampere/lowering/encodings.h
+    frontend/ampere/lowering/float.h
     frontend/ampere/lowering/flow.h
     frontend/ampere/lowering/half.h
     frontend/ampere/lowering/integer.h

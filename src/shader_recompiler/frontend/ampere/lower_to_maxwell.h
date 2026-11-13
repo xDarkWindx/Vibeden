@@ -171,7 +171,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // The shared helpers are Lowering::Context methods; these forward to them for the forms still in the switch.
         const auto base = [&](u64 opcode_bits) { return ctx.Base(opcode_bits); };
         const auto cbuf = [&]() -> u64 { return ctx.Cbuf(); };
-        const auto valid_cbuf = [&] { return ctx.ValidCbuf(); };
         std::string_view& operand_error = ctx.operand_error;
         const auto emit = [&](u64 word) { ctx.Emit(word); };
         const auto save_predicate = [&] { ctx.SavePredicate(); };
@@ -189,10 +188,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         }
         const auto mov_imm = [&](u32 reg, u32 value) { ctx.MovImm(reg, value); };
         const auto transpose_matrix = [&](u32 target, u32 source) { ctx.TransposeMatrix(target, source); };
-        const auto materialize = [&](u32 kind, u32 reg, u32 scratch, bool absolute, bool negate) -> u32 {
-            return ctx.Materialize(kind, reg, scratch, absolute, negate);
-        };
-        const auto operand = [&](u32 which, bool floating = true) -> u32 { return ctx.Operand(which, floating); };
         const auto extract_half = [&](HalfSource source, u32 lane, u32 target) { ctx.ExtractHalf(source, lane, target); };
         // The families moved out of the switch (lowering/dispatch.h) come first; their Outcome is the switch's break,
         // return fail or return finish.
@@ -201,15 +196,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (outcome == Lowering::Outcome::Refused) return fail(index, ctx.refusal);
             if (outcome == Lowering::Outcome::Finished) return finish(index);
         } else switch (opcode) {
-        case 0x304: { // F2F.F16.F32, scalar round-to-nearest conversion.
-            if (insn.words[2] != 0x00200800 || insn.Bits(24, 8) ||
-                (insn.words[1] & ~0xc00000ffU))
-                return fail(index, "native scalar float conversion mode");
-            emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) |
-                 (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(62, 1)} << 49) |
-                 (u64{insn.Bits(63, 1)} << 45));
-            break;
-        }
         case 0x23a: { // MOVM.16.MT88: transpose an 8x8 b16 register matrix across the warp.
             const u32 source = insn.Bits(24, 8);
             if (native_predicate != 7 || insn.words[1] || insn.words[2] ||
@@ -410,25 +396,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(base(MaxwellOp::Shfl) | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{lane} << 20) | (u64{1} << 28) | (u64{1} << 29) |
                  (u64{mode} << 30) | (u64{mask} << 34) | (u64{insn.Bits(81, 3)} << 48));
-            break;
-        }
-        case 0x822: { // FSWZADD, bounded quad derivative sign patterns.
-            // The native byte has the codes of the Maxwell one (0 add, 1 and 2 the subtractions, 3 the move) with the
-            // lane order reversed, so 0x66 and 0x5a become 0x99 and 0xa5. The backend's table has no +b, so the 0xeb form
-            // (lanes 0 and 3 b, lanes 1 and 2 b - a) is lowered as the negation of 0xd7 (-b, a - b, a - b, -b): a declared
-            // mitigation, exact for finite operands up to the sign of zero (native-shader-gaps.md S15.4 item 3, S15.7).
-            const u32 swizzle = insn.words[1];
-            if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || insn.words[2] > 255)
-                return fail(index, "native swizzled add mode");
-            // Maxwell encodes operand signs rather than the native operation enum.
-            const u32 maxwell = swizzle == 0x66 ? 0x99U : swizzle == 0x5a ? 0xa5U : 0xd7U;
-            emit(base(MaxwellOp::FSwzAdd) | (u64{insn.Bits(24, 8)} << 8) |
-                 (u64{insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
-            if (swizzle == 0xeb) {
-                // The destination's sign flipped in place (LOP32I.XOR 0x80000000), the negation this file already uses.
-                emit(MaxwellOp::Lop32Immediate | predicate | dest | (u64{dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));
-                ++result.relaxed_swizzled_moves;
-            }
             break;
         }
         case 0xb6c: { // TXD, 2D and array-2D explicit gradients.
@@ -973,78 +940,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native fragment discard mode");
             emit(MaxwellOp::Kil | predicate);
             break;
-        case 0x311: { // F2I.FTZ.U64.TRUNC, scalar register input and paired output
-            if (insn.words[2] != 0x0021d800 || (insn.words[1] & ~0xffU) ||
-                insn.Bits(24, 8) || (dest & 1) || dest >= 254)
-                return fail(index, "native unsigned 64-bit float conversion mode");
-            emit(base(MaxwellOp::F2IRegister) | (u64{3} << 8) | (u64{2} << 10) |
-                 (u64{insn.Bits(32, 8)} << 20) | (u64{3} << 39) | (u64{1} << 44));
-            break;
-        }
-        case 0x305: case 0xb05: case 0xd05: { // F2I NTZ, register/constant-buffer/uniform source
-            // Bit 91 is part of the uniform-register form's encoding.
-            const u32 mode = insn.words[2] & ~(opcode == 0xd05 ? 0x08000000U : 0U);
-            // F16 source: bit 72 signs the result as in the other forms, bit 60 picks H0/H1.
-            const bool half = opcode == 0x305 && (mode & ~0x100U) == 0x0010f000;
-            const bool small = mode == 0x00212800;
-            const bool floor = (mode & ~0x10100U) == 0x00207000;
-            const bool nearest = (mode & ~0x10100U) == 0x00203000;
-            const bool round_up = (mode & ~0x10100U) == 0x0020b000;
-            // F2I.S8 (Donkey Kong Bananza) and F2I.U16/S16.TRUNC, from Eglantine.
-            const bool signed_byte = opcode == 0x305 && mode == 0x0021e100;
-            const bool short_trunc = opcode == 0x305 && (mode & ~0x100U) == 0x0021e800;
-            // Bit 62: |Rs| on the register form (F2I.FTZ.U16.NTZ R26, |R42|).
-            const bool absolute = opcode == 0x305 && !half && insn.Bits(62, 1);
-            // Bit 63: -Rs (S9 family 2, Fritchii c9ebb5c3 shape: Ocarina F2I.S32 R3 = -R19, word 00037305 80000013).
-            const bool negate = opcode == 0x305 && !half && insn.Bits(63, 1);
-            if ((!half && !small && !floor && !nearest && !round_up && !signed_byte && !short_trunc &&
-                 (mode & ~0x10100U) != 0x0020f000) ||
-                (opcode != 0xb05 && (insn.words[1] & (half ? 0xefffff00U : 0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))))) ||
-                (opcode == 0xd05 && uniform_register(insn.Bits(32, 8)) == ~0U)) {
-                return fail(index, "native float-to-integer conversion mode");
-            }
-            const bool is_signed = insn.Bits(72, 1);
-            u32 source = opcode == 0xb05 ? materialize(2, 0, ScratchC, insn.Bits(62, 1) != 0, insn.Bits(63, 1) != 0) // [merge-audit-f2i]
-                       : opcode == 0xd05 ? uniform_register(insn.Bits(32, 8)) : insn.Bits(32, 8);
-            if (half) {
-                extract_half({source, insn.Bits(60, 1) ? 3U : 2U, false, false}, 0, ScratchC);
-                source = ScratchC;
-            }
-            // R252 rather than Eglantine's R249: programs here may use registers up to R249.
-            // The unsigned path below reads it into R250 before reusing R252.
-            if (absolute || negate) source = materialize(0, source, ScratchC, absolute, negate);
-            if (!is_signed) {
-                // Clear NaNs without consuming a guest predicate. Clamp the
-                // conversion below 2^32, retaining an overflow mask for saturation.
-                emit(MaxwellOp::FSetRegister | predicate | ScratchA | (u64{source} << 8) |
-                     (u64{source} << 20) | (u64{7} << 39) | (u64{7} << 48));
-                emit(MaxwellOp::LopRegister | predicate | ScratchA | (u64{source} << 8) |
-                     (u64{ScratchA} << 20) | (u64{7} << 48));
-                if (!small && !short_trunc) {
-                mov_imm(ScratchC, 0x4f800000);
-                emit(MaxwellOp::FSetRegister | predicate | ScratchB | (u64{ScratchA} << 8) |
-                     (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{6} << 48));
-                mov_imm(ScratchC, 0x4f7fffff);
-                emit(MaxwellOp::FMnmxRegister | predicate | ScratchA | (u64{ScratchA} << 8) |
-                     (u64{ScratchC} << 20) | (u64{7} << 39));
-                }
-                source = ScratchA;
-            }
-            emit(base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
-                 (u64{is_signed} << 12) | (u64{source} << 20) |
-                 (u64{small || nearest ? 0U : floor ? 1U : round_up ? 2U : 3U} << 39) |
-                 (u64{insn.Bits(80, 1)} << 44));
-            if (signed_byte) {
-                // Convert to signed 16 bits, then saturate to the signed 8-bit range.
-                emit(base(MaxwellOp::I2IRegister) | (u64{1} << 10) | (u64{1} << 12) |
-                     (u64{1} << 13) | (dest << 20) | (u64{1} << 50));
-            }
-            if (!is_signed && !small && !short_trunc) {
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchB} << 20) |
-                     (u64{1} << 41) | (u64{7} << 48));
-            }
-            break;
-        }
         case 0x370: { // Bindless TXQ dimensions from a handle/mip register pair.
             const u32 mask = insn.Bits(72, 4), source = insn.Bits(24, 8);
             if (insn.words[1] != 0x08000000 || insn.Bits(64, 8) != 255 ||
@@ -1777,16 +1672,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{swizzle} << 50) | (u64{dimension == 5 ? (lod ? 8U : 7U) : depth_compare ? (lod ? 6U : 4U) : (lod == 3 ? 3U : lod ? 2U : 1U)} << 53));
             break;
         }
-        case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: constant buffer)
-            if (insn.Bits(75, 2) != 2 || insn.Bits(84, 2) != 2 || insn.Bits(81, 3) ||
-                insn.Bits(86, 6)) return fail(index, "native floating round format");
-            if (opcode == 0xb07 && !valid_cbuf()) return fail(index, "native constant buffer address");
-            emit(base(opcode == 0xb07 ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
-                 (opcode == 0xb07 ? cbuf() : u64{insn.Bits(32, 8)} << 20) | (u64{8 + insn.Bits(78, 2)} << 39) |
-                 (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(63, 1)} << 45) |
-                 (u64{insn.Bits(62, 1)} << 49));
-            break;
-        }
         case 0x321: // ALD
         case 0x322: { // AST
             if (insn.Bits(76, 2) || insn.Bits(79, 1)) return fail(index, "native indexed/patch attribute access");
@@ -1826,78 +1711,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  data | (u64{insn.Bits(24, 8)} << 8) | (u64{insn.Bits(40, 24)} << 20) | (u64{4} << 48));
             break;
         }
-        case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23: { // FFMA
-            if (insn.Bits(76, 1) || (insn.Bits(81, 11) & ~((opcode == 0xc23 || opcode == 0xe23) ? 0x400U : 0U))) return fail(index, "native FFMA denormal/source mode");
-            const u32 a = operand(0), b = operand(1), c = operand(2);
-            emit(base(MaxwellOp::FFmaRegister) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
-                (u64{insn.Bits(77, 1)} << 50) | (u64{insn.Bits(78, 2)} << 51) | (u64{insn.Bits(80, 1)} << 53));
-            break;
-        }
-        case 0x220: case 0x820: case 0xa20: case 0xc20: { // FMUL
-            const u32 scale = insn.Bits(84, 3);
-            if (insn.Bits(76, 1) || !scale || insn.Bits(81, 3) ||
-                insn.Bits(87, 4) || (insn.Bits(91, 1) != 0) != (opcode == 0xc20) ||
-                (scale != 4 && (!insn.Bits(80, 1) || insn.Bits(78, 2))))
-                return fail(index, "native FMUL scale/mode");
-            const u32 a = operand(0), b = operand(1);
-            emit(base(MaxwellOp::FMulRegister) | (u64{a} << 8) | (u64{b} << 20) |
-                (u64{insn.Bits(78, 2)} << 39) | (u64{scale < 4 ? 4U - scale : scale > 4 ? 11U - scale : 0U} << 41) | (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(77, 1)} << 50));
-            break;
-        }
-        case 0x221: case 0x421: case 0x621: case 0x821: case 0xa21: case 0xe21: { // FADD
-            if (insn.Bits(81, 10) || (insn.Bits(91, 1) != 0) != (opcode == 0xe21)) return fail(index, "native FADD mode");
-            const u32 a = operand(0), b = operand(insn.Bits(9, 3) == 2 || insn.Bits(9, 3) == 3 || insn.Bits(9, 3) == 7 ? 2 : 1);
-            emit(base(MaxwellOp::FAddRegister) | (u64{a} << 8) | (u64{b} << 20) |
-                (u64{insn.Bits(78, 2)} << 39) | (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(77, 1)} << 50));
-            break;
-        }
-        case 0x209: case 0x809: case 0xa09: case 0xc09: { // FMNMX, including a uniform source
-            // Bit 91 is part of the uniform-register form's encoding.
-            if (insn.Bits(74, 6) || insn.Bits(82, 5) || (opcode != 0xc09 && insn.Bits(91, 1)))
-                return fail(index, "native floating min/max mode");
-            const u32 a = operand(0), b = operand(1);
-            const bool propagate_nan = insn.Bits(81, 1);
-            if (propagate_nan)
-                emit(MaxwellOp::FSetRegister | predicate | ScratchD | (u64{a} << 8) |
-                     (u64{b} << 20) | (u64{7} << 39) | (u64{7} << 48));
-            emit(base(MaxwellOp::FMnmxRegister) | (u64{a} << 8) | (u64{b} << 20) |
-                 (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |
-                 (u64{insn.Bits(80, 1)} << 44));
-            if (propagate_nan) {
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchD} << 20) | (u64{7} << 48));
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchD | (u64{ScratchD} << 8) |
-                     (u64{0xffffffffU} << 20) | (u64{2} << 53));
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchD | (u64{ScratchD} << 8) | (u64{0x7fffffffU} << 20));
-                emit(base(MaxwellOp::LopRegister) | (dest << 8) | (u64{ScratchD} << 20) |
-                     (u64{1} << 41) | (u64{7} << 48));
-            }
-            break;
-        }
-        case 0x308: case 0xb08: case 0xd08: { // MUFU
-            const u32 operation = insn.Bits(74, 6);
-            if (operation > 9 || (operation == 9 && insn.Bits(73, 1)) || operation == 6 || operation == 7 || insn.Bits(80, 11) ||
-                (opcode == 0xd08 ? !insn.Bits(91, 1) || (insn.words[1] & ~0xc00000ffU) != 0 : insn.Bits(91, 1) != 0)) return fail(index, "native MUFU mode");
-            if (insn.Bits(73, 1)) {
-                if (opcode != 0x308 || insn.Bits(60, 2) > 1)
-                    return fail(index, "native half special-function source");
-                emit(MaxwellOp::F2FRegister | predicate | ScratchA | (u64{2} << 8) | (u64{1} << 10) |
-                     (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(60, 1)} << 41) |
-                     (u64{insn.Bits(63, 1)} << 45) | (u64{insn.Bits(62, 1)} << 49));
-                // MUFU.SIN/COS take turns on SM70+; Eden's Maxwell MUFU expects radians.
-                if (operation == 0 || operation == 1)
-                    emit(MaxwellOp::FMul32Immediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0x40c90fdbU} << 20));
-                emit(MaxwellOp::Mufu | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{operation} << 20));
-                emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) | (u64{ScratchA} << 20));
-            } else {
-                u32 src = operand(1);
-                if (operation == 0 || operation == 1) {
-                    emit(MaxwellOp::FMul32Immediate | predicate | ScratchA | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
-                    src = ScratchA;
-                }
-                emit(base(MaxwellOp::Mufu) | (u64{src} << 8) | (u64{operation} << 20));
-            }
-            break;
-        }
         case 0x526: { // IPA with a uniform byte offset into the attribute array.
             const u32 index_reg = uniform_register(insn.Bits(24, 8));
             if (index_reg == ~0U || insn.words[1] != 255 ||
@@ -1921,54 +1734,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(72, 8) != 255 || !insn.Bits(80, 1) || dest + 2 > reserved_register) return fail(index, "native special-register read");
             mov_imm(static_cast<u32>(dest), 0);
             mov_imm(static_cast<u32>(dest) + 1, 0);
-            break;
-        }
-        case 0x312: { // I2F.F32.U64, paired register input, RN or RP.
-            const u32 source = insn.Bits(32, 8);
-            if ((insn.words[2] != 0x00301000 && insn.words[2] != 0x00309000) ||
-                (insn.words[1] & ~0xffU) || insn.Bits(24, 8) || source >= 254 || (source & 1))
-                return fail(index, "native unsigned 64-bit integer-to-float mode");
-            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{3} << 10) |
-                 (u64{source} << 20) | (u64{insn.words[2] == 0x00309000 ? 2U : 0U} << 39));
-            break;
-        }
-        case 0x306: { // I2F.F32 from the low 8/16/32 bits of a register, sign at bit 74 [merge-i2f306]
-            // Source size (bits 84-85), signedness (74) and rounding (78-79) use the same value
-            // order as the Maxwell I2F fields; only the F32 destination (75-76 == 2) is accepted.
-            // Bits 60-61 select the source byte, or for 16 bits the half (0 or 1); Maxwell's I2F field (41-42) is a byte
-            // index for both, so the high half is its byte 2 (as Eglantine origin/nx2 6be10b5c1 does; Maxwell's I2F throws
-            // on a 16-bit selector of 1, native-shader-gaps.md S15.16 and S15.22).
-            const u32 size = insn.Bits(84, 2), selector = insn.Bits(60, 2);
-            if ((insn.words[2] & ~0x0030c400U) != 0x1000 || (insn.words[1] & ~0x300000ffU) ||
-                size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0))
-                return fail(index, "native byte-to-float conversion mode");
-            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
-                 (u64{insn.Bits(74, 1)} << 13) | (u64{insn.Bits(78, 2)} << 39) |
-                 (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
-            break;
-        }
-        case 0x245: case 0xa45: case 0xc45: { // I2FP.F32.U32
-            const u32 rounding = insn.Bits(78, 2);
-            if ((insn.words[2] & ~(0xc400U | (opcode == 0xc45 ? 0x08000000U : 0U))) != 0x00201000 ||
-                (rounding != 0 && (rounding != 3 || insn.Bits(74, 1))))
-                return fail(index, "native packed integer-to-float format");
-            const u32 src = operand(1, false);
-            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
-                 (u64{insn.Bits(74, 1)} << 13) | (u64{src} << 20) | (u64{rounding} << 39));
-            break;
-        }
-        case 0x20a: case 0x80a: case 0xa0a: case 0xc0a: { // FSET.BF combined with Pc (87-90) by 74-75
-            // The combining predicate and operation map onto Maxwell FSET's (39-42 and 45-46), as
-            // Eglantine does. This also covers the PT-OR form [merge-fset-or] once special-cased
-            // here (P1, OR), and the P0-AND form in Donkey Kong Bananza's graphics.
-            if (insn.Bits(64, 8) || insn.Bits(74, 2) == 3 || insn.Bits(81, 6) ||
-                insn.Bits(91, 1) != (opcode == 0xc0a ? 1U : 0U))
-                return fail(index, "native floating comparison output mode");
-            const u32 a = operand(0), b = operand(1);
-            emit(base(MaxwellOp::FSetRegister) | (u64{a} << 8) | (u64{b} << 20) |
-                 (u64{insn.Bits(87, 4)} << 39) | (u64{insn.Bits(74, 2)} << 45) |
-                 (u64{insn.Bits(76, 4)} << 48) | (u64{1} << 52) |
-                 (u64{insn.Bits(80, 1)} << 55));
             break;
         }
         case 0x949: case 0x958: { // Captured BRX / BRXU with absolute native-PC table values
@@ -2206,16 +1971,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native warp sync mode");
             emit(MaxwellOp::Nop | predicate);
             break;
-        case 0x845: case 0x906: { // I2FP.F32 / I2F.F32 of a 32-bit immediate, folded to the exact float.
-            const bool is_signed = insn.Bits(74, 1);
-            if ((insn.words[2] & ~(0xc000U | 0x400U)) != 0x00201000 || dest == 255)
-                return fail(index, "native integer immediate conversion mode");
-            const s64 value = is_signed ? s64{static_cast<s32>(insn.words[1])} : s64{insn.words[1]};
-            if (value > (1 << 24) || value < -(1 << 24))
-                return fail(index, "native integer immediate conversion range");
-            mov_imm(static_cast<u32>(dest), std::bit_cast<u32>(static_cast<float>(value)));
-            break;
-        }
         case 0x948: { // Full-mask warp sync at an existing outer reconvergence point.
             const bool full_mask_sync = insn.words[0] == 0x7948 && insn.words[1] == 0xffffffff &&
                 insn.words[2] == 0x03800000;

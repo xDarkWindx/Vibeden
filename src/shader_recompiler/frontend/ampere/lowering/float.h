@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The single-precision float and conversion family of the native lowering (native-shader-gaps.md S16.2, S16.10, run
+// C): FADD (0x221, 0x421, 0x621, 0x821, 0xa21, 0xe21), FMUL (0x220, 0x820, 0xa20, 0xc20), FFMA (0x223, 0x423, 0x623,
+// 0x823, 0xa23, 0xc23, 0xe23), FMNMX (0x209, 0x809, 0xa09, 0xc09), FSET (0x20a, 0x80a, 0xa0a, 0xc0a), MUFU (0x308,
+// 0xb08, 0xd08), FRND (0x307, 0xb07), FSWZADD (0x822), and the conversions F2F (0x304), F2I (0x305, 0xb05, 0xd05,
+// 0x311), I2F (0x306, 0x312, 0x906), I2FP (0x245, 0xa45, 0xc45, 0x845). One function per form of the switch of
+// LowerToMaxwellPass, the body moved as it was; reached through lowering/dispatch.h. FSETP shares its case with ISETP
+// (lowering/predicate.h) and FSEL with SEL (lowering/integer.h).
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+#include "common/common_types.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
+#include "shader_recompiler/frontend/ampere/lowering/encodings.h"
+#include "shader_recompiler/frontend/ampere/lowering/registers.h"
+
+namespace Shader::Ampere::Lowering {
+
+/// 0x221, 0x421, 0x621, 0x821, 0xa21, 0xe21: FADD
+inline Outcome LowerFloatAdd(Context& ctx) {
+    if (ctx.insn.Bits(81, 10) || (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xe21)) return ctx.Fail("native FADD mode");
+    const u32 a = ctx.Operand(0), b = ctx.Operand(ctx.insn.Bits(9, 3) == 2 || ctx.insn.Bits(9, 3) == 3 || ctx.insn.Bits(9, 3) == 7 ? 2 : 1);
+    ctx.Emit(ctx.Base(MaxwellOp::FAddRegister) | (u64{a} << 8) | (u64{b} << 20) |
+        (u64{ctx.insn.Bits(78, 2)} << 39) | (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(77, 1)} << 50));
+    return Outcome::Lowered;
+}
+
+/// 0x220, 0x820, 0xa20, 0xc20: FMUL
+inline Outcome LowerFloatMultiply(Context& ctx) {
+    const u32 scale = ctx.insn.Bits(84, 3);
+    if (ctx.insn.Bits(76, 1) || !scale || ctx.insn.Bits(81, 3) ||
+        ctx.insn.Bits(87, 4) || (ctx.insn.Bits(91, 1) != 0) != (ctx.opcode == 0xc20) ||
+        (scale != 4 && (!ctx.insn.Bits(80, 1) || ctx.insn.Bits(78, 2))))
+        return ctx.Fail("native FMUL scale/mode");
+    const u32 a = ctx.Operand(0), b = ctx.Operand(1);
+    ctx.Emit(ctx.Base(MaxwellOp::FMulRegister) | (u64{a} << 8) | (u64{b} << 20) |
+        (u64{ctx.insn.Bits(78, 2)} << 39) | (u64{scale < 4 ? 4U - scale : scale > 4 ? 11U - scale : 0U} << 41) | (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(77, 1)} << 50));
+    return Outcome::Lowered;
+}
+
+/// 0x223, 0x423, 0x623, 0x823, 0xa23, 0xc23, 0xe23: FFMA
+inline Outcome LowerFloatFusedMultiplyAdd(Context& ctx) {
+    if (ctx.insn.Bits(76, 1) || (ctx.insn.Bits(81, 11) & ~((ctx.opcode == 0xc23 || ctx.opcode == 0xe23) ? 0x400U : 0U))) return ctx.Fail("native FFMA denormal/source mode");
+    const u32 a = ctx.Operand(0), b = ctx.Operand(1), c = ctx.Operand(2);
+    ctx.Emit(ctx.Base(MaxwellOp::FFmaRegister) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
+        (u64{ctx.insn.Bits(77, 1)} << 50) | (u64{ctx.insn.Bits(78, 2)} << 51) | (u64{ctx.insn.Bits(80, 1)} << 53));
+    return Outcome::Lowered;
+}
+
+/// 0x209, 0x809, 0xa09, 0xc09: FMNMX, including a uniform source
+inline Outcome LowerFloatMinMax(Context& ctx) {
+    // Bit 91 is part of the uniform-register form's encoding.
+    if (ctx.insn.Bits(74, 6) || ctx.insn.Bits(82, 5) || (ctx.opcode != 0xc09 && ctx.insn.Bits(91, 1)))
+        return ctx.Fail("native floating min/max mode");
+    const u32 a = ctx.Operand(0), b = ctx.Operand(1);
+    const bool propagate_nan = ctx.insn.Bits(81, 1);
+    if (propagate_nan)
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchD | (u64{a} << 8) |
+             (u64{b} << 20) | (u64{7} << 39) | (u64{7} << 48));
+    ctx.Emit(ctx.Base(MaxwellOp::FMnmxRegister) | (u64{a} << 8) | (u64{b} << 20) |
+         (u64{ctx.insn.Bits(87, 3)} << 39) | (u64{ctx.insn.Bits(90, 1)} << 42) |
+         (u64{ctx.insn.Bits(80, 1)} << 44));
+    if (propagate_nan) {
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchD} << 20) | (u64{7} << 48));
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchD | (u64{ScratchD} << 8) |
+             (u64{0xffffffffU} << 20) | (u64{2} << 53));
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ScratchD | (u64{ScratchD} << 8) | (u64{0x7fffffffU} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchD} << 20) |
+             (u64{1} << 41) | (u64{7} << 48));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x20a, 0x80a, 0xa0a, 0xc0a: FSET.BF combined with Pc (87-90) by 74-75
+inline Outcome LowerFloatSet(Context& ctx) {
+    // The combining predicate and operation map onto Maxwell FSET's (39-42 and 45-46), as
+    // Eglantine does. This also covers the PT-OR form [merge-fset-or] once special-cased
+    // here (P1, OR), and the P0-AND form in Donkey Kong Bananza's graphics.
+    if (ctx.insn.Bits(64, 8) || ctx.insn.Bits(74, 2) == 3 || ctx.insn.Bits(81, 6) ||
+        ctx.insn.Bits(91, 1) != (ctx.opcode == 0xc0a ? 1U : 0U))
+        return ctx.Fail("native floating comparison output mode");
+    const u32 a = ctx.Operand(0), b = ctx.Operand(1);
+    ctx.Emit(ctx.Base(MaxwellOp::FSetRegister) | (u64{a} << 8) | (u64{b} << 20) |
+         (u64{ctx.insn.Bits(87, 4)} << 39) | (u64{ctx.insn.Bits(74, 2)} << 45) |
+         (u64{ctx.insn.Bits(76, 4)} << 48) | (u64{1} << 52) |
+         (u64{ctx.insn.Bits(80, 1)} << 55));
+    return Outcome::Lowered;
+}
+
+/// 0x308, 0xb08, 0xd08: MUFU
+inline Outcome LowerMultiFunction(Context& ctx) {
+    const u32 operation = ctx.insn.Bits(74, 6);
+    if (operation > 9 || (operation == 9 && ctx.insn.Bits(73, 1)) || operation == 6 || operation == 7 || ctx.insn.Bits(80, 11) ||
+        (ctx.opcode == 0xd08 ? !ctx.insn.Bits(91, 1) || (ctx.insn.words[1] & ~0xc00000ffU) != 0 : ctx.insn.Bits(91, 1) != 0)) return ctx.Fail("native MUFU mode");
+    if (ctx.insn.Bits(73, 1)) {
+        if (ctx.opcode != 0x308 || ctx.insn.Bits(60, 2) > 1)
+            return ctx.Fail("native half special-function source");
+        ctx.Emit(MaxwellOp::F2FRegister | ctx.predicate | ScratchA | (u64{2} << 8) | (u64{1} << 10) |
+             (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(60, 1)} << 41) |
+             (u64{ctx.insn.Bits(63, 1)} << 45) | (u64{ctx.insn.Bits(62, 1)} << 49));
+        // MUFU.SIN/COS take turns on SM70+; Eden's Maxwell MUFU expects radians.
+        if (operation == 0 || operation == 1)
+            ctx.Emit(MaxwellOp::FMul32Immediate | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0x40c90fdbU} << 20));
+        ctx.Emit(MaxwellOp::Mufu | ctx.predicate | ScratchA | (u64{ScratchA} << 8) | (u64{operation} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) | (u64{ScratchA} << 20));
+    } else {
+        u32 src = ctx.Operand(1);
+        if (operation == 0 || operation == 1) {
+            ctx.Emit(MaxwellOp::FMul32Immediate | ctx.predicate | ScratchA | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
+            src = ScratchA;
+        }
+        ctx.Emit(ctx.Base(MaxwellOp::Mufu) | (u64{src} << 8) | (u64{operation} << 20));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x307, 0xb07: FRND.F32, round to an integral floating-point value (0xb07: constant buffer)
+inline Outcome LowerFloatRound(Context& ctx) {
+    if (ctx.insn.Bits(75, 2) != 2 || ctx.insn.Bits(84, 2) != 2 || ctx.insn.Bits(81, 3) ||
+        ctx.insn.Bits(86, 6)) return ctx.Fail("native floating round format");
+    if (ctx.opcode == 0xb07 && !ctx.ValidCbuf()) return ctx.Fail("native constant buffer address");
+    ctx.Emit(ctx.Base(ctx.opcode == 0xb07 ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
+         (ctx.opcode == 0xb07 ? ctx.Cbuf() : u64{ctx.insn.Bits(32, 8)} << 20) | (u64{8 + ctx.insn.Bits(78, 2)} << 39) |
+         (u64{ctx.insn.Bits(80, 1)} << 44) | (u64{ctx.insn.Bits(63, 1)} << 45) |
+         (u64{ctx.insn.Bits(62, 1)} << 49));
+    return Outcome::Lowered;
+}
+
+/// 0x822: FSWZADD, bounded quad derivative sign patterns.
+inline Outcome LowerSwizzledAdd(Context& ctx) {
+    // The native byte has the codes of the Maxwell one (0 add, 1 and 2 the subtractions, 3 the move) with the
+    // lane order reversed, so 0x66 and 0x5a become 0x99 and 0xa5. The backend's table has no +b, so the 0xeb form
+    // (lanes 0 and 3 b, lanes 1 and 2 b - a) is lowered as the negation of 0xd7 (-b, a - b, a - b, -b): a declared
+    // mitigation, exact for finite operands up to the sign of zero (native-shader-gaps.md S15.4 item 3, S15.7).
+    const u32 swizzle = ctx.insn.words[1];
+    if ((swizzle != 0x66 && swizzle != 0x5a && swizzle != 0xeb) || ctx.insn.words[2] > 255)
+        return ctx.Fail("native swizzled add mode");
+    // Maxwell encodes operand signs rather than the native operation enum.
+    const u32 maxwell = swizzle == 0x66 ? 0x99U : swizzle == 0x5a ? 0xa5U : 0xd7U;
+    ctx.Emit(ctx.Base(MaxwellOp::FSwzAdd) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+         (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
+    if (swizzle == 0xeb) {
+        // The destination's sign flipped in place (LOP32I.XOR 0x80000000), the negation this file already uses.
+        ctx.Emit(MaxwellOp::Lop32Immediate | ctx.predicate | ctx.dest | (u64{ctx.dest} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));
+        ++ctx.program.result.relaxed_swizzled_moves;
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x304: F2F.F16.F32, scalar round-to-nearest conversion.
+inline Outcome LowerFloatToHalf(Context& ctx) {
+    if (ctx.insn.words[2] != 0x00200800 || ctx.insn.Bits(24, 8) ||
+        (ctx.insn.words[1] & ~0xc00000ffU))
+        return ctx.Fail("native scalar float conversion mode");
+    ctx.Emit(ctx.Base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) |
+         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(62, 1)} << 49) |
+         (u64{ctx.insn.Bits(63, 1)} << 45));
+    return Outcome::Lowered;
+}
+
+/// 0x305, 0xb05, 0xd05: F2I NTZ, register/constant-buffer/uniform source
+inline Outcome LowerFloatToInteger(Context& ctx) {
+    // Bit 91 is part of the uniform-register form's encoding.
+    const u32 mode = ctx.insn.words[2] & ~(ctx.opcode == 0xd05 ? 0x08000000U : 0U);
+    // F16 source: bit 72 signs the result as in the other forms, bit 60 picks H0/H1.
+    const bool half = ctx.opcode == 0x305 && (mode & ~0x100U) == 0x0010f000;
+    const bool small = mode == 0x00212800;
+    const bool floor = (mode & ~0x10100U) == 0x00207000;
+    const bool nearest = (mode & ~0x10100U) == 0x00203000;
+    const bool round_up = (mode & ~0x10100U) == 0x0020b000;
+    // F2I.S8 (Donkey Kong Bananza) and F2I.U16/S16.TRUNC, from Eglantine.
+    const bool signed_byte = ctx.opcode == 0x305 && mode == 0x0021e100;
+    const bool short_trunc = ctx.opcode == 0x305 && (mode & ~0x100U) == 0x0021e800;
+    // Bit 62: |Rs| on the register form (F2I.FTZ.U16.NTZ R26, |R42|).
+    const bool absolute = ctx.opcode == 0x305 && !half && ctx.insn.Bits(62, 1);
+    // Bit 63: -Rs (S9 family 2, Fritchii c9ebb5c3 shape: Ocarina F2I.S32 R3 = -R19, word 00037305 80000013).
+    const bool negate = ctx.opcode == 0x305 && !half && ctx.insn.Bits(63, 1);
+    if ((!half && !small && !floor && !nearest && !round_up && !signed_byte && !short_trunc &&
+         (mode & ~0x10100U) != 0x0020f000) ||
+        (ctx.opcode != 0xb05 && (ctx.insn.words[1] & (half ? 0xefffff00U : 0xffffff00U & ~((absolute ? 0x40000000U : 0U) | (negate ? 0x80000000U : 0U))))) ||
+        (ctx.opcode == 0xd05 && ctx.UniformRegister(ctx.insn.Bits(32, 8)) == ~0U)) {
+        return ctx.Fail("native float-to-integer conversion mode");
+    }
+    const bool is_signed = ctx.insn.Bits(72, 1);
+    u32 source = ctx.opcode == 0xb05 ? ctx.Materialize(2, 0, ScratchC, ctx.insn.Bits(62, 1) != 0, ctx.insn.Bits(63, 1) != 0) // [merge-audit-f2i]
+               : ctx.opcode == 0xd05 ? ctx.UniformRegister(ctx.insn.Bits(32, 8)) : ctx.insn.Bits(32, 8);
+    if (half) {
+        ctx.ExtractHalf({source, ctx.insn.Bits(60, 1) ? 3U : 2U, false, false}, 0, ScratchC);
+        source = ScratchC;
+    }
+    // R252 rather than Eglantine's R249: programs here may use registers up to R249.
+    // The unsigned path below reads it into R250 before reusing R252.
+    if (absolute || negate) source = ctx.Materialize(0, source, ScratchC, absolute, negate);
+    if (!is_signed) {
+        // Clear NaNs without consuming a guest predicate. Clamp the
+        // conversion below 2^32, retaining an overflow mask for saturation.
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchA | (u64{source} << 8) |
+             (u64{source} << 20) | (u64{7} << 39) | (u64{7} << 48));
+        ctx.Emit(MaxwellOp::LopRegister | ctx.predicate | ScratchA | (u64{source} << 8) |
+             (u64{ScratchA} << 20) | (u64{7} << 48));
+        if (!small && !short_trunc) {
+        ctx.MovImm(ScratchC, 0x4f800000);
+        ctx.Emit(MaxwellOp::FSetRegister | ctx.predicate | ScratchB | (u64{ScratchA} << 8) |
+             (u64{ScratchC} << 20) | (u64{7} << 39) | (u64{6} << 48));
+        ctx.MovImm(ScratchC, 0x4f7fffff);
+        ctx.Emit(MaxwellOp::FMnmxRegister | ctx.predicate | ScratchA | (u64{ScratchA} << 8) |
+             (u64{ScratchC} << 20) | (u64{7} << 39));
+        }
+        source = ScratchA;
+    }
+    ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
+         (u64{is_signed} << 12) | (u64{source} << 20) |
+         (u64{small || nearest ? 0U : floor ? 1U : round_up ? 2U : 3U} << 39) |
+         (u64{ctx.insn.Bits(80, 1)} << 44));
+    if (signed_byte) {
+        // Convert to signed 16 bits, then saturate to the signed 8-bit range.
+        ctx.Emit(ctx.Base(MaxwellOp::I2IRegister) | (u64{1} << 10) | (u64{1} << 12) |
+             (u64{1} << 13) | (ctx.dest << 20) | (u64{1} << 50));
+    }
+    if (!is_signed && !small && !short_trunc) {
+        ctx.Emit(ctx.Base(MaxwellOp::LopRegister) | (ctx.dest << 8) | (u64{ScratchB} << 20) |
+             (u64{1} << 41) | (u64{7} << 48));
+    }
+    return Outcome::Lowered;
+}
+
+/// 0x311: F2I.FTZ.U64.TRUNC, scalar register input and paired output
+inline Outcome LowerFloatToInteger64(Context& ctx) {
+    if (ctx.insn.words[2] != 0x0021d800 || (ctx.insn.words[1] & ~0xffU) ||
+        ctx.insn.Bits(24, 8) || (ctx.dest & 1) || ctx.dest >= 254)
+        return ctx.Fail("native unsigned 64-bit float conversion mode");
+    ctx.Emit(ctx.Base(MaxwellOp::F2IRegister) | (u64{3} << 8) | (u64{2} << 10) |
+         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{3} << 39) | (u64{1} << 44));
+    return Outcome::Lowered;
+}
+
+/// 0x306: I2F.F32 from the low 8/16/32 bits of a register, sign at bit 74 [merge-i2f306]
+inline Outcome LowerIntegerToFloat(Context& ctx) {
+    // Source size (bits 84-85), signedness (74) and rounding (78-79) use the same value
+    // order as the Maxwell I2F fields; only the F32 destination (75-76 == 2) is accepted.
+    // Bits 60-61 select the source byte, or for 16 bits the half (0 or 1); Maxwell's I2F field (41-42) is a byte
+    // index for both, so the high half is its byte 2 (as Eglantine origin/nx2 6be10b5c1 does; Maxwell's I2F throws
+    // on a 16-bit selector of 1, native-shader-gaps.md S15.16 and S15.22).
+    const u32 size = ctx.insn.Bits(84, 2), selector = ctx.insn.Bits(60, 2);
+    if ((ctx.insn.words[2] & ~0x0030c400U) != 0x1000 || (ctx.insn.words[1] & ~0x300000ffU) ||
+        size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0))
+        return ctx.Fail("native byte-to-float conversion mode");
+    ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
+         (u64{ctx.insn.Bits(74, 1)} << 13) | (u64{ctx.insn.Bits(78, 2)} << 39) |
+         (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{ctx.insn.Bits(32, 8)} << 20));
+    return Outcome::Lowered;
+}
+
+/// 0x312: I2F.F32.U64, paired register input, RN or RP.
+inline Outcome LowerInteger64ToFloat(Context& ctx) {
+    const u32 source = ctx.insn.Bits(32, 8);
+    if ((ctx.insn.words[2] != 0x00301000 && ctx.insn.words[2] != 0x00309000) ||
+        (ctx.insn.words[1] & ~0xffU) || ctx.insn.Bits(24, 8) || source >= 254 || (source & 1))
+        return ctx.Fail("native unsigned 64-bit integer-to-float mode");
+    ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{3} << 10) |
+         (u64{source} << 20) | (u64{ctx.insn.words[2] == 0x00309000 ? 2U : 0U} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x245, 0xa45, 0xc45: I2FP.F32.U32
+inline Outcome LowerUnsignedToFloat(Context& ctx) {
+    const u32 rounding = ctx.insn.Bits(78, 2);
+    if ((ctx.insn.words[2] & ~(0xc400U | (ctx.opcode == 0xc45 ? 0x08000000U : 0U))) != 0x00201000 ||
+        (rounding != 0 && (rounding != 3 || ctx.insn.Bits(74, 1))))
+        return ctx.Fail("native packed integer-to-float format");
+    const u32 src = ctx.Operand(1, false);
+    ctx.Emit(ctx.Base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
+         (u64{ctx.insn.Bits(74, 1)} << 13) | (u64{src} << 20) | (u64{rounding} << 39));
+    return Outcome::Lowered;
+}
+
+/// 0x845, 0x906: I2FP.F32 / I2F.F32 of a 32-bit immediate, folded to the exact float.
+inline Outcome LowerImmediateToFloat(Context& ctx) {
+    const bool is_signed = ctx.insn.Bits(74, 1);
+    if ((ctx.insn.words[2] & ~(0xc000U | 0x400U)) != 0x00201000 || ctx.dest == 255)
+        return ctx.Fail("native integer immediate conversion mode");
+    const s64 value = is_signed ? s64{static_cast<s32>(ctx.insn.words[1])} : s64{ctx.insn.words[1]};
+    if (value > (1 << 24) || value < -(1 << 24))
+        return ctx.Fail("native integer immediate conversion range");
+    ctx.MovImm(static_cast<u32>(ctx.dest), std::bit_cast<u32>(static_cast<float>(value)));
+    return Outcome::Lowered;
+}
+
+inline constexpr std::array FloatHandlers{
+    HandlerEntry{0x221, &LowerFloatAdd},
+    HandlerEntry{0x421, &LowerFloatAdd},
+    HandlerEntry{0x621, &LowerFloatAdd},
+    HandlerEntry{0x821, &LowerFloatAdd},
+    HandlerEntry{0xa21, &LowerFloatAdd},
+    HandlerEntry{0xe21, &LowerFloatAdd},
+    HandlerEntry{0x220, &LowerFloatMultiply},
+    HandlerEntry{0x820, &LowerFloatMultiply},
+    HandlerEntry{0xa20, &LowerFloatMultiply},
+    HandlerEntry{0xc20, &LowerFloatMultiply},
+    HandlerEntry{0x223, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0x423, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0x623, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0x823, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0xa23, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0xc23, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0xe23, &LowerFloatFusedMultiplyAdd},
+    HandlerEntry{0x209, &LowerFloatMinMax},
+    HandlerEntry{0x809, &LowerFloatMinMax},
+    HandlerEntry{0xa09, &LowerFloatMinMax},
+    HandlerEntry{0xc09, &LowerFloatMinMax},
+    HandlerEntry{0x20a, &LowerFloatSet},
+    HandlerEntry{0x80a, &LowerFloatSet},
+    HandlerEntry{0xa0a, &LowerFloatSet},
+    HandlerEntry{0xc0a, &LowerFloatSet},
+    HandlerEntry{0x308, &LowerMultiFunction},
+    HandlerEntry{0xb08, &LowerMultiFunction},
+    HandlerEntry{0xd08, &LowerMultiFunction},
+    HandlerEntry{0x307, &LowerFloatRound},
+    HandlerEntry{0xb07, &LowerFloatRound},
+    HandlerEntry{0x822, &LowerSwizzledAdd},
+    HandlerEntry{0x304, &LowerFloatToHalf},
+    HandlerEntry{0x305, &LowerFloatToInteger},
+    HandlerEntry{0xb05, &LowerFloatToInteger},
+    HandlerEntry{0xd05, &LowerFloatToInteger},
+    HandlerEntry{0x311, &LowerFloatToInteger64},
+    HandlerEntry{0x306, &LowerIntegerToFloat},
+    HandlerEntry{0x312, &LowerInteger64ToFloat},
+    HandlerEntry{0x245, &LowerUnsignedToFloat},
+    HandlerEntry{0xa45, &LowerUnsignedToFloat},
+    HandlerEntry{0xc45, &LowerUnsignedToFloat},
+    HandlerEntry{0x845, &LowerImmediateToFloat},
+    HandlerEntry{0x906, &LowerImmediateToFloat},
+};
+
+} // namespace Shader::Ampere::Lowering
