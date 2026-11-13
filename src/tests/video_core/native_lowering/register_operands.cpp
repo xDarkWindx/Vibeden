@@ -107,3 +107,21 @@ TEST_CASE("Native uniform-handle sample with Rb in the reserve is refused by the
     CHECK_FALSE(refused);
     CHECK(refused.error == "native register shadowing mode");
 }
+
+TEST_CASE("Native surface store data inside the reserve is refused, not stored", "[native-register-operands]") {
+    // SUST.P.2D with four channels (0xb9b, from the unit tests' programs): its data registers at 32 used to reach the
+    // Maxwell SUST as they were (the leak verifier of S16.28 found it by substitution; 0xb9b is not a register-form
+    // opcode, and no list named it). The reserve of this program is R248 with spills, R250 without.
+    constexpr auto store = [](u32 data) {
+        return Instruction{{0x00007b9bU, 0x60000a00U | data, 0x00100f00U, 0x000fe200U}};
+    };
+    const std::array low{store(4), Exit};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(low, {}, true));
+    const std::array reserved{store(250), Exit};
+    const auto shadowed = Shader::Ampere::LowerToMaxwell(reserved, {}, true);
+    CHECK_FALSE(shadowed);
+    CHECK(shadowed.error == "native register shadowing mode");
+    const auto unspilled = Shader::Ampere::LowerToMaxwell(reserved, {}, false);
+    CHECK_FALSE(unspilled);
+    CHECK(unspilled.error == "native program uses lowering scratch registers");
+}

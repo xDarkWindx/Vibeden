@@ -24,7 +24,7 @@ namespace Shader::Ampere::Lowering {
 /// 0xb63: TLD4.SCR.2D, selected gathered values packed across two outputs.
 inline Outcome LowerTextureGather(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
-    const u32 second = ctx.insn.Bits(64, 8), mask = ctx.insn.Bits(72, 4);
+    const u32 second = ctx.Reg(64), mask = ctx.insn.Bits(72, 4);
     const u32 count = static_cast<u32>(std::popcount(mask));
     if (ctx.insn.Bits(61, 3) == 5 && !ctx.insn.Bits(59, 1) && ctx.insn.Bits(60, 1) && mask && !ctx.insn.Bits(76, 5) && // [merge-tld4-array]
         ctx.insn.Bits(81, 3) == 7 && !ctx.insn.Bits(89, 1) && !ctx.insn.Bits(91, 1) &&
@@ -32,7 +32,7 @@ inline Outcome LowerTextureGather(Context& ctx) {
         (second != 255 ? count >= 3 : count <= 2) && ctx.dest + 1 < ctx.program.reserved_register &&
         (count == 1 || !(ctx.dest & 1)) &&
         (second == 255 || ((count < 4 || !(second & 1)) && second + 1 < ctx.program.reserved_register)) &&
-        ctx.insn.Bits(24, 8) + 1 < ctx.program.reserved_register && ctx.insn.Bits(32, 8) < ctx.program.reserved_register) {
+        ctx.Reg(24) + 1 < ctx.program.reserved_register && ctx.Reg(32) < ctx.program.reserved_register) {
         // Array gather: coordinates are packed from R250 as {array, x, y}; the components
         // come back packed from R250 in mask order.
         if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
@@ -41,9 +41,9 @@ inline Outcome LowerTextureGather(Context& ctx) {
         const auto copy = [&](u32 target, u32 source) {
             ctx.Emit(MaxwellOp::MovRegister | ctx.predicate | target | (u64{15} << 39) | (u64{source} << 20));
         };
-        copy(ScratchA, ctx.insn.Bits(24, 8));
-        copy(ScratchB, ctx.insn.Bits(24, 8) + 1);
-        copy(ScratchC, ctx.insn.Bits(32, 8));
+        copy(ScratchA, ctx.Reg(24));
+        copy(ScratchB, ctx.Reg(24) + 1);
+        copy(ScratchC, ctx.Reg(32));
         ctx.Emit(MaxwellOp::Tld4 | (u64{ctx.insn.Bits(87, 2)} << 56) | ctx.predicate | ScratchA |
              (u64{ScratchA} << 8) | (u64{3} << 28) | (u64{mask} << 31) | (u64{offset} << 36) |
              (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{7} << 51));
@@ -64,7 +64,7 @@ inline Outcome LowerTextureGather(Context& ctx) {
         const u32 meta = (offset_mode == 1 ? 1U : offset_mode == 2 ? 2U : 0U) + (depth ? 1U : 0U);
         const u32 in_a = meta ? coordinates : (coordinates + 1) / 2;
         const u32 in_b = meta ? meta : coordinates - in_a;
-        const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+        const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
         // R246..R253 are lowering scratch: every register this form names has to sit below them.
         const u32 scratch = ExtendedScratch6;
         if ((ctx.insn.Bits(61, 3) != 1 && !array_gather) || offset_mode == 3 || (half_results && array_gather) ||
@@ -110,8 +110,8 @@ inline Outcome LowerTextureGather(Context& ctx) {
     if (ctx.insn.Bits(59, 1) || !ctx.insn.Bits(60, 1) || ctx.insn.Bits(61, 3) != 1 ||
         !mask || ctx.insn.Bits(76, 5) || ctx.insn.Bits(81, 3) != 7 ||
         ctx.insn.Bits(89, 1) || ctx.insn.Bits(91, 1) || binding >= 18 || offset > 0x1fff ||
-        (ctx.insn.Bits(24, 8) >= ctx.program.reserved_register && ctx.insn.Bits(24, 8) != 255) ||
-        (ctx.insn.Bits(32, 8) >= ctx.program.reserved_register && ctx.insn.Bits(32, 8) != 255) ||
+        (ctx.Reg(24) >= ctx.program.reserved_register && ctx.Reg(24) != 255) ||
+        (ctx.Reg(32) >= ctx.program.reserved_register && ctx.Reg(32) != 255) ||
         ctx.dest >= ctx.program.reserved_register || (count > 1 && ((ctx.dest & 1) || ctx.dest + 1 >= ctx.program.reserved_register)) ||
         (count > 2 && second >= ctx.program.reserved_register) ||
         (count == 4 && ((second & 1) || second + 1 >= ctx.program.reserved_register)))
@@ -120,7 +120,7 @@ inline Outcome LowerTextureGather(Context& ctx) {
         return ctx.Fail("native texture descriptor buffer conflict");
     ctx.program.result.required_texture_buffer = binding;
     ctx.Emit(MaxwellOp::Tld4S | ctx.predicate | (mask == 15 ? ctx.dest : ScratchA) |
-         (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+         (u64{ctx.Reg(24)} << 8) | (u64{ctx.Reg(32)} << 20) |
          (u64{mask == 15 ? second : ScratchC} << 28) | (u64{offset} << 36) |
          (u64{ctx.insn.Bits(90, 1)} << 49) | (u64{ctx.insn.Bits(87, 2)} << 52));
     if (mask != 15) {
@@ -138,8 +138,8 @@ inline Outcome LowerTextureGather(Context& ctx) {
 
 /// 0xf63: [merge-uniform-tex] TLD4.SCR with a packed texture handle in a uniform register.
 inline Outcome LowerUniformHandleGather(Context& ctx) {
-    const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
-    const u32 uniform_handle = ctx.insn.Bits(40, 6), second_dest = ctx.insn.Bits(64, 8);
+    const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
+    const u32 uniform_handle = ctx.insn.Bits(40, 6), second_dest = ctx.Reg(64);
     const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask);
     const bool split = second_dest != 255;
     if (!ctx.insn.Bits(91, 1) || ctx.insn.Bits(46, 14) != 0 || !ctx.insn.Bits(60, 1) ||
@@ -176,8 +176,8 @@ inline Outcome LowerTextureFetch(Context& ctx) {
     const u32 dimension = ctx.insn.Bits(61, 3);
     const bool array = dimension == 5;
     const bool volume = dimension == 2;
-    u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
-    const u32 second_dest = ctx.insn.Bits(64, 8);
+    u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
+    const u32 second_dest = ctx.Reg(64);
     const bool split = second_dest != 255;
     constexpr std::array<u32, 8> rg_masks{1, 2, 4, 8, 3, 9, 10, 12};
     constexpr std::array<u32, 5> rgba_masks{7, 11, 13, 14, 15};
@@ -229,7 +229,7 @@ inline Outcome LowerTextureFetch(Context& ctx) {
     }
     // Native bit 79 (.F16) packs results as half2 pairs; TLDS encodes F32 as bit 59 = 1.
     ctx.Emit((MaxwellOp::TldsF32 ^ (u64{ctx.insn.Bits(79, 1)} << 59)) | ctx.predicate | ctx.dest | (u64{source_a} << 8) |
-         (u64{source_b} << 20) | (u64{ctx.insn.Bits(64, 8)} << 28) |
+         (u64{source_b} << 20) | (u64{ctx.Reg(64)} << 28) |
          (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
          (u64{swizzle} << 50) | (u64{offsets ? 4U : array ? 8U : volume ? 7U : dimension == 0 ? 0U : 2U} << 53));
     return Outcome::Lowered;
@@ -237,10 +237,10 @@ inline Outcome LowerTextureFetch(Context& ctx) {
 
 /// 0xf66: [merge-uniform-tex] TLD.SCR.LZ with a packed texture handle in a uniform-register pair.
 inline Outcome LowerUniformHandleFetch(Context& ctx) {
-    const u32 source_a = ctx.insn.Bits(24, 8);
-    const u32 source_b = ctx.insn.Bits(32, 8);
+    const u32 source_a = ctx.Reg(24);
+    const u32 source_b = ctx.Reg(32);
     const u32 uniform_handle = ctx.insn.Bits(40, 6);
-    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const u32 second_dest = ctx.Reg(64);
     const u32 fetch_mask = ctx.insn.Bits(72, 4);
     const bool split_fetch = second_dest != 255;
     const bool compact_fetch = !(fetch_mask == 7 && source_b == source_a + 1 && (ctx.dest & 1) == 0 &&
@@ -292,7 +292,7 @@ inline Outcome LowerUniformHandleFetch(Context& ctx) {
 
 /// 0x370: Bindless TXQ dimensions from a handle/mip register pair.
 inline Outcome LowerBindlessTextureQuery(Context& ctx) {
-    const u32 mask = ctx.insn.Bits(72, 4), source = ctx.insn.Bits(24, 8);
+    const u32 mask = ctx.insn.Bits(72, 4), source = ctx.Reg(24);
     if (ctx.insn.words[1] != 0x08000000 || ctx.insn.Bits(64, 8) != 255 ||
         (mask != 1 && mask != 3 && mask != 8) ||
         (ctx.insn.words[2] & ~0xf00U) != 255 || source > 253 || ctx.dest >= 254)
@@ -308,7 +308,7 @@ inline Outcome LowerTextureQuery(Context& ctx) {
     // alone); more, with a second destination (bits 64-71) for the third and fourth, come
     // out packed in scratch and are copied as for TEX.
     const u32 mask = ctx.insn.Bits(72, 4), components = static_cast<u32>(std::popcount(mask));
-    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const u32 second_dest = ctx.Reg(64);
     const bool direct = second_dest == 255;
     if (ctx.insn.Bits(59, 5) || mask == 0 || (direct && components > 2) ||
         ctx.insn.Bits(76, 14) || ctx.insn.Bits(91, 1) || ctx.insn.Bits(54, 5) >= 18 ||
@@ -320,7 +320,7 @@ inline Outcome LowerTextureQuery(Context& ctx) {
     if (ctx.program.result.required_texture_buffer != ~0U && ctx.program.result.required_texture_buffer != binding)
         return ctx.Fail("native texture descriptor buffer conflict");
     ctx.program.result.required_texture_buffer = binding;
-    ctx.Emit(MaxwellOp::Txq | ctx.predicate | (direct ? ctx.dest : ScratchA) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(MaxwellOp::Txq | ctx.predicate | (direct ? ctx.dest : ScratchA) | (u64{ctx.Reg(24)} << 8) |
          (u64{1} << 22) | (u64{mask} << 31) | (u64{ctx.insn.Bits(40, 14)} << 36) |
          (u64{ctx.insn.Bits(90, 1)} << 49));
     for (u32 i = 0; !direct && i < components; ++i) {
@@ -334,7 +334,7 @@ inline Outcome LowerTextureQuery(Context& ctx) {
 /// 0xb69: TMML.LOD 2D, one selected fixed-point LOD result.
 inline Outcome LowerTextureLevelOfDetail(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
-    const u32 coordinates = ctx.insn.Bits(24, 8), mask = ctx.insn.Bits(72, 4);
+    const u32 coordinates = ctx.Reg(24), mask = ctx.insn.Bits(72, 4);
     if (ctx.insn.Bits(32, 8) != 255 || ctx.insn.Bits(59, 2) ||
         ctx.insn.Bits(61, 3) != 1 || ctx.insn.Bits(64, 8) != 255 ||
         (mask != 1 && mask != 2) || ctx.insn.Bits(76, 16) ||
@@ -352,7 +352,7 @@ inline Outcome LowerTextureLevelOfDetail(Context& ctx) {
 /// 0xb97: SULD.P.2D.IGN, direct descriptor and R, RG, or RGBA channels.
 inline Outcome LowerSurfaceLoad(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
-    const u32 coordinate = ctx.insn.Bits(24, 8);
+    const u32 coordinate = ctx.Reg(24);
     const u32 mask = ctx.insn.Bits(72, 4);
     if ((ctx.insn.words[2] & ~0xf00U) != 0x001e0000 || (mask != 1 && mask != 3 && mask != 15) ||
         ctx.insn.Bits(61, 3) != 3 || binding >= 18 || offset > 0x1fff ||
@@ -371,7 +371,7 @@ inline Outcome LowerSurfaceLoad(Context& ctx) {
 /// 0xb9b: SUST.P.2D/array/3D.IGN, all four channels or R alone.
 inline Outcome LowerSurfaceStore(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
-    const u32 data = ctx.insn.Bits(32, 8), coordinate = ctx.insn.Bits(24, 8);
+    const u32 data = ctx.Reg(32), coordinate = ctx.Reg(24);
     const u32 dimension = ctx.insn.Bits(61, 3);
     const bool strong = (ctx.insn.words[2] & ~0xf00U) == 0x0010a000;
     const u32 store_mask = (ctx.insn.words[2] >> 8) & 15;
@@ -402,23 +402,43 @@ inline constexpr std::array TextureGatherForms{
 inline constexpr std::array TextureFetchForms{
     FormBits{"TLD", {}, {}, RowBitsWithout(0xb66, {{84, 3}}), BitMask({{84, 3}})}};
 
-// Register operands (lowering/operands.h). TLD reads a register at 32 as well as the presumed fields: a reserved one is
-// refused (the form is not proven on borrowed registers).
-inline constexpr RegisterOperand TextureFetchRegisters[]{Src(32)};
+/// SUST stores four registers with the RGBA mask (bits 72-75 == 15), else one; SULD loads one per channel of its mask
+/// (R, RG or RGBA); TXQ's bindless form writes one or two.
+inline u32 SurfaceStoreCount(const Instruction& insn) {
+    return insn.Bits(72, 4) == 15 ? 4 : 1;
+}
+inline u32 SurfaceLoadCount(const Instruction& insn) {
+    return insn.Bits(72, 4) == 15 ? 4 : insn.Bits(72, 4) == 3 ? 2 : 1;
+}
+// Register operands (lowering/operands.h). TLD4, TLD and their uniform-handle forms (0xb63, 0xb66, 0xf63, 0xf66): the
+// first results in Rd, the second pair at 64, the coordinates from Ra and Rb at 32 (one register each: the forms keep
+// their own range guards for the multi-register reads); the texture queries and TMML write Rd (TXQ its second pair at
+// 64) and read Ra (a handle and mip pair for the bindless TXQ, the coordinate pair for TMML, which requires 32 and 64 to
+// be RZ); SULD writes one register per channel and reads its coordinate; SUST reads its data at 32 (four registers or
+// one) and its coordinate. None of these opcodes is a register-form one: their 32 is inspected by the shadow decision
+// through this declaration, and a reserved register there is refused (the forms are not proven on borrowed registers).
+// Before, only TLD's 32 was (the old exception list); TLD4's and the uniform-handle forms' own guards refused it with
+// their own reasons, and SUST passed its data register through as it was (the leak verifier of S16.28 found it).
+inline constexpr RegisterOperand TextureFetchRegisters[]{Dst(16), Src(24), Src(32), Dst(64)};
+inline constexpr RegisterOperand BindlessTextureQueryRegisters[]{Dst(16, 2), Src(24, 2)};
+inline constexpr RegisterOperand TextureQueryRegisters[]{Dst(16), Src(24), Dst(64)};
+inline constexpr RegisterOperand TextureLevelOfDetailRegisters[]{Dst(16), Src(24, 2)};
+inline constexpr RegisterOperand SurfaceLoadRegisters[]{Dst(16, &SurfaceLoadCount), Src(24)};
+inline constexpr RegisterOperand SurfaceStoreRegisters[]{Src(32, &SurfaceStoreCount), Src(24)};
 
 inline constexpr std::array TextureFetchHandlers{
     // Bit 79 (half results, the Maxwell TLD4 .F16) is decoded by LowerTextureGather and unknown to the Tld4 row: the
     // cross-check of S16.13 (bitprobe, decoded-ISA-unknown) found it, never set in the zip.
     HandlerEntry{.opcode = 0xb63, .handler = &LowerTextureGather, .extra_known = {0, 0, 0x00008000U, 0},
-                 .forms = TextureGatherForms},
-    HandlerEntry{0xf63, &LowerUniformHandleGather},
+                 .forms = TextureGatherForms, .registers = Declare(TextureFetchRegisters)},
+    HandlerEntry{.opcode = 0xf63, .handler = &LowerUniformHandleGather, .registers = Declare(TextureFetchRegisters)},
     HandlerEntry{.opcode = 0xb66, .handler = &LowerTextureFetch, .forms = TextureFetchForms, .registers = Declare(TextureFetchRegisters)},
-    HandlerEntry{0xf66, &LowerUniformHandleFetch},
-    HandlerEntry{0x370, &LowerBindlessTextureQuery},
-    HandlerEntry{0xb6f, &LowerTextureQuery},
-    HandlerEntry{0xb69, &LowerTextureLevelOfDetail},
-    HandlerEntry{0xb97, &LowerSurfaceLoad},
-    HandlerEntry{0xb9b, &LowerSurfaceStore},
+    HandlerEntry{.opcode = 0xf66, .handler = &LowerUniformHandleFetch, .registers = Declare(TextureFetchRegisters)},
+    HandlerEntry{.opcode = 0x370, .handler = &LowerBindlessTextureQuery, .registers = Declare(BindlessTextureQueryRegisters)},
+    HandlerEntry{.opcode = 0xb6f, .handler = &LowerTextureQuery, .registers = Declare(TextureQueryRegisters)},
+    HandlerEntry{.opcode = 0xb69, .handler = &LowerTextureLevelOfDetail, .registers = Declare(TextureLevelOfDetailRegisters)},
+    HandlerEntry{.opcode = 0xb97, .handler = &LowerSurfaceLoad, .registers = Declare(SurfaceLoadRegisters)},
+    HandlerEntry{.opcode = 0xb9b, .handler = &LowerSurfaceStore, .registers = Declare(SurfaceStoreRegisters)},
 };
 
 } // namespace Shader::Ampere::Lowering
