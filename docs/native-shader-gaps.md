@@ -7101,3 +7101,24 @@ aprovação é do plano: o contrato concreto do contexto e o diff do piloto aind
 
 **Rodou:** só leitura do plano, `LoweredProgram`, ferramenta de comparação e estruturas existentes.
 **Não rodou:** corpus, harness, mutação, MSVC ou jogo: não há implementação nova nesta peça. Próximos ids: S16-B1/D4.
+
+### S16.5 Relato: paridade de formas no zip (subagente codador, conferido só pelo planejador; 2026-11-13; `66e3bb32..da4fcc39`)
+
+**Sem revisão do revisor (autorização do usuário, S15.69): pendente antes do `main`.** As formas entraram no `switch` atual
+(S15-D36); o P1a as move depois por movimento puro.
+
+- **Ferramenta S16.1 (`66e3bb32`):** `LOWERING_DIFF_ALL=1 sh tools/native-lowering-diff/run.sh <dir> <fritchii>/src` lê todo
+  programa nativo do dump e agrupa as recusas por opcode e motivo, dos dois lados.
+- **Portes do Fritchii `4f5c531`:** sombreamento de registrador para `MOV` `0x202`, `I2FP` `0x245` e `ISETP` `0x20c`
+  (`c430a4d8`); `USEL` `0x887`/`0x287` e `UISETP` `0x88c`/`0x28c` sob guarda uniforme (`1bc2cb47`, que também conserta o
+  imediato carregado sob o predicado errado); `SEL` com segunda fonte uniforme `0xc07` (`68d6dbbd`); `ULOP3` `0x292` com saída
+  de predicado uniforme e sob guarda (`da4fcc39`).
+- **Resultado no zip (relato):** 29 programas do Ocarina que o Fritchii aceita e nós recusávamos → 0. Os 1.420 programas
+  nativos do zip, de todos os jogos, baixam. Nenhum programa aceito antes mudou de palavras (rede `hash.cpp`).
+- **Rodou (subagente):** 4 casos novos com as palavras reais; a suíte `native_shader.cpp` caso a caso, 450 iguais ao binário
+  anterior; mutações 18 de 18; `msvc-check` 0 achados. **Conferência do planejador:** leitura do diff do lowering e comparação
+  do `0x887` com a referência (`guard_slot`, máscara e imediato incondicional iguais).
+- **Não portado:** o que o zip não exercita (outras linhas do `register_pressure.h` da referência, as formas de S16.0 só lidas,
+  os arquivos que só existem lá).
+- **Só o Windows confirma:** as linhas de recusa `0x292`/`0x887`/`0x202` sumirem e os draws sem pipeline caírem; a imagem
+  desses draws.
