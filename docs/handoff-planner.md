@@ -26,6 +26,9 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   referência, a achar por diferencial contra o código dela; a luz lá passa por um remendo por título
   (`oot_visual_workaround.h`), que aqui não pode ser portado como está (`AGENTS.md` 4). Regra de conduta: não pedir ao
   usuário confirmação do que a referência já responde, nem teste que ele já fez ou já disse que está em espera.
+  Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
+  `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
+  `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
 - **Fritchii fora do ar desde 2026-11-13** (o `Frizti/Lichii` também): a referência é lida de
   `docs/reference/fritchii-v5.8.4-4f5c531/` e das cópias do usuário, `xDarkWindx/xFritchx` e `xDarkWindx/xLichx`
   (`docs/reference/README.md`). Pista a ler, não portada: a query de samples que carrega a contagem em vez de zerar

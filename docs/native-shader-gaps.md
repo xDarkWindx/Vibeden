@@ -8082,8 +8082,10 @@ repetem com a ferramenta commitada.
 - **R3 [D], método:** contador de propriedade da tradução mede-se primeiro no zip. Entra no pedido dos próximos (M-4,
   M-7 a M-10 de S16.16 são desse tipo; M-5, M-6 e M-11 são de execução e só o jogo responde).
 - **R4 [D]: o que H3 deixa de fato em aberto.** Com `OpUndef`, os predicados uniformes iniciais e a cor de um caminho que
-  não a escreve ficam à escolha do driver. Na placa do usuário o efeito esperado é nenhum (zero, segundo o comentário do
-  fork; hipótese, não medido aqui). Duas correções possíveis, nenhuma feita: (i) no backend, política `undef=zero`, porte
+  não a escreve ficam à escolha do driver. Na placa do usuário o efeito esperado é nenhum, e há evidência arquivada que eu
+  não tinha consultado ao escrever isto: a captura `docs/logs/2026-11-13-fritchii-undef-zero/` mostra o Fritchii com
+  `EDEN_NX2_UNDEF_ZERO=0` (isto é, emitindo `OpUndef`) na cabana, com a imagem certa (S15.71). Vale para a referência na
+  NVIDIA do usuário; para o nosso tradutor continua dedução. Duas correções possíveis, nenhuma feita: (i) no backend, política `undef=zero`, porte
   do fork (muda a saída de metade dos programas: A/B e `CACHE_VERSION`); (ii) no lowering, escrever zero em
   `UniformPredicates` na entrada do programa que usa predicado uniforme (na branch `refactor-lowering`; cobre só a fonte
   1). Fila: defeito deduzido, sem ocorrência em jogo (`AGENTS.md` 1, ordem 4); vale junto do primeiro teste em AMD ou se
