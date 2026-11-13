@@ -4,17 +4,17 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
 
 ## 1. Agora
 
-- **Em curso: build do usuário sobre o `dev` de `def5624c`**, que junta tudo o que entrou na madrugada de 2026-11-13 sem
-  passar pelo revisor (autorização do usuário; subagentes codadores conferidos pelo planejador):
-  - mesh: `SHR` por 32 ou mais (`f3023d0`, `native-shader-gaps.md` S15.68), a causa das cunhas brancas;
-  - sombra, candidato: conversão X8_D24 ↔ A8B8G8R8 (`bb3a0d2`, S15.69); hipótese até a rodada;
-  - paridade de formas com o Fritchii no zip (`66e3bb3..da4fcc3`, S16.6) e a tabela de 180.225 elementos (`18e1f21`, S15.70);
-  - CQ2 (`bbf5e42..15edb3f`, `gpu-contract-inventory.md` 7.9.41), CQ4 e CQ5 (`21a2b44`, `33f190a`, `perf-ledger.md` 9.4).
-- **Ponto seguro se o build ou a imagem quebrarem pelos itens de desempenho:** `d66b4d8d` (todos os shaders, sem CQ2/CQ4/CQ5).
-- Próximo passo: analisar a rodada (`windows-pending.md`: "Rodada do B4", "CQ2", "CQ4 e CQ5") · quem: planejador ·
-  pronto quando: porta, heras, cesto, gorro e sombra conferidos contra a referência, e o saldo de FPS na porta.
-- Depois, em ordem: revisão do revisor sobre os commits acima (o usuário encaminha); se a sombra não vier, a captura do
-  Nsight descrita em S15.69; S16 P1a (reestruturação do lowering); CQ3 (Perf-B2) e CQ1; P5 do CQ2 pelos contadores.
+- **Imagem do Ocarina (estado em `native-shader-gaps.md` S15.72 a S15.77):** cunhas resolvidas (`3782668`, subgrupo em task e
+  mesh); porta aparece branca e estourada; sem sombra; luz estourada e névoa branca fora da cabana. O tradutor foi comparado
+  com o do Fritchii nos programas de sombra, névoa e exposição: sem diferença de valor (S15.75, S15.76).
+- **Próximo teste do usuário, sem recompilar (`windows-pending.md`, "Luz estourada"):** precisão da GPU em `High` (ou
+  `EDEN_GPU_HIGH_PARTS=2`) fora da cabana. Hipótese: a CPU lê a exposição de uma textura que a GPU escreveu, e no `Low` ela
+  não é descarregada (S15.76).
+- **No revisor:** C-2 (`ocarina-walk-design.md` 38) e os commits sem revisão de 13/11 (`docs/inbox/reviewer.md` 12 e 13).
+- **Código do emulador desde o último build do usuário (`8a93fa6`):** `cc3ef430` (aviso de índice de view/sampler além do
+  pool) e `8e52e87b` (dump do nativo dos aceitos, só com `dump_guest_shaders`).
+- Depois, em ordem: o dado do teste acima decide a luz; a captura do Nsight de S15.75 decide a sombra; C-2 ao codador depois
+  do parecer; O1i (`ocarina-plan.md`, PANIC do `prepo:u` 10500) com prioridade baixa.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
