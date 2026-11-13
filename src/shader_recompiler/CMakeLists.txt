@@ -69,6 +69,7 @@ add_library(shader_recompiler STATIC
     frontend/ampere/instruction.h
     frontend/ampere/isa.h
     frontend/ampere/lower_to_maxwell.h
+    frontend/ampere/lowering/context.h
     frontend/ampere/lowering/encodings.h
     frontend/ampere/lowering/registers.h
     frontend/ampere/native.h

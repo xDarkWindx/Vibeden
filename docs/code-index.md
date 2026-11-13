@@ -89,6 +89,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/shader_recompiler/frontend/ampere/lowering/context.h` | The state of the native lowering: `Lowering::Program` (one pass of `LowerToMaxwellPass`: inputs, the scan before the loop, `LoweredProgram` result, relocations, flow state; `Fail`, `Finish`) and `Lowering::Context` (one native instruction: `insn`, remapped `opcode`, `predicate`, deferred refusals) with the helpers the forms share (`Emit`, `Base`, `UniformRegister`, `Operand`, `Materialize`, `MovImm`, `RightShiftU64Low`, ...); also `LoweredProgram` and `BarrierMode`; S16.2, S16.8.1 |
 | `src/shader_recompiler/frontend/ampere/lowering/encodings.h` | The Maxwell encodings the native lowering (`lower_to_maxwell.h`) writes, by maxwell.inc name (`MaxwellOp::IAddRegister`; `Pt`: guard PT), Smell-D9 step 1, S16.2 |
 | `src/shader_recompiler/frontend/ampere/lowering/registers.h` | The Maxwell registers the native lowering reserves, by name: `ScratchA`..`ScratchE` (R250-R254), `ExtendedScratch0`..`9` (R240-R249), `UniformBankBase` (R216, UR0), `SavedVectorPredicates` (R238), `UniformPredicates` (R239), `SavedGuardPredicate` (= `ScratchD`); Smell-D9 step 2, S16.2 |
 

@@ -15,39 +15,12 @@
 #include <vector>
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
+#include "shader_recompiler/frontend/ampere/lowering/context.h"
 #include "shader_recompiler/frontend/ampere/lowering/encodings.h"
 #include "shader_recompiler/frontend/ampere/lowering/registers.h"
 #include "shader_recompiler/frontend/ampere/register_pressure.h"
 
 namespace Shader::Ampere {
-
-/// How BSSY, BSYNC and BREAK are lowered (native-shader-gaps.md S15.16 and S15.22). Tokens: as Maxwell SSY/PBK/SYNC/BRK,
-/// with the proofs that keep the Maxwell flow stack consistent. NoOp: as nothing, the native pairing still checked; only
-/// for a program the token mode refused at a barrier, under the policy barrier_noop_fallback (a declared mitigation:
-/// the lanes' reconvergence there is not proven).
-enum class BarrierMode : u8 { Tokens, NoOp };
-
-struct LoweredProgram {
-    std::vector<u64> instructions;
-    std::vector<u32> source_instruction_offsets;
-    u32 source_size{};
-    u32 required_texture_buffer = ~0U;
-    /// The lowest register of the extended uniform bank (UR16..UR62) that the lowering touched below its reserve, ~0 when
-    /// none. LowerToMaxwell retries with it as the reserve (S5); a result that still carries it was not retried.
-    u32 uniform_floor_needed = ~0U;
-    u32 error_offset{};
-    std::string_view error;
-    /// FSWZADD 0xeb forms lowered as a negated table entry (native-shader-gaps.md S15.7, a declared mitigation).
-    u32 relaxed_swizzled_moves{};
-    /// The mode the result comes from; with NoOp, the BSSY/BSYNC/BREAK dropped and full-mask WARPSYNC lowered as a
-    /// memory barrier (barrier_noops), and the token mode's refusal that opened it.
-    BarrierMode barrier_mode = BarrierMode::Tokens;
-    u32 barrier_noops{};
-    std::string_view token_refusal;
-    u32 token_refusal_offset{};
-
-    explicit operator bool() const { return error.empty(); }
-};
 
 // Lower only operations whose semantics are representable by the existing
 // Maxwell frontend. These are new instructions, not reinterpretations of the
@@ -58,33 +31,36 @@ struct LoweredProgram {
 inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std::span<const u32> verified_traps,
                                          bool allow_register_spills, bool geometry, u64 native_code_address,
                                          u32 uniform_floor, BarrierMode barrier_mode = BarrierMode::Tokens) {
-    LoweredProgram result;
-    result.barrier_mode = barrier_mode;
-    const bool barrier_noop = barrier_mode == BarrierMode::NoOp;
-    struct Relocation { u32 output_index; s64 target; bool call = false; u32 output_target = ~0U; };
-    std::vector<Relocation> relocations;
-    std::vector<u32> barrier_tokens;
-    std::vector<bool> barrier_sync_scopes;
-    std::vector<u32> cancellation_parent_scopes;
-    std::vector<s64> barrier_targets;
-    std::vector<u32> validated_barrier_cancellations;
-    std::vector<u32> noop_scopes; // NoOp mode: the native BSSY tokens open, for the pairing checks
-    s64 last_outer_sync_target = -1;
-    u32 last_outer_sync_token = ~0U;
-    const bool has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    // The pass state lives in Lowering::Program (lowering/context.h); the names below refer to its members.
+    using Lowering::Relocation;
+    using Lowering::HalfSource;
+    Lowering::Program program{code, verified_traps, allow_register_spills, geometry, native_code_address, uniform_floor,
+                              barrier_mode};
+    LoweredProgram& result = program.result;
+    const bool barrier_noop = program.barrier_noop;
+    std::vector<Relocation>& relocations = program.relocations;
+    std::vector<u32>& barrier_tokens = program.barrier_tokens;
+    std::vector<bool>& barrier_sync_scopes = program.barrier_sync_scopes;
+    std::vector<u32>& cancellation_parent_scopes = program.cancellation_parent_scopes;
+    std::vector<s64>& barrier_targets = program.barrier_targets;
+    std::vector<u32>& validated_barrier_cancellations = program.validated_barrier_cancellations;
+    std::vector<u32>& noop_scopes = program.noop_scopes;
+    s64& last_outer_sync_target = program.last_outer_sync_target;
+    u32& last_outer_sync_token = program.last_outer_sync_token;
+    const bool has_barrier_break = program.has_barrier_break = !barrier_noop && std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         return instruction.Bits(0, 12) == 0x942;
     });
-    const bool has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    const bool has_indirect_branch = program.has_indirect_branch = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         const u32 op = instruction.Bits(0, 12);
         return op == 0x949 || op == 0x958;
     });
-    std::vector<u32> call_targets;
-    std::vector<u32> call_links;
-    bool main_exited = false;
-    bool uses_uniform_bank = false;
-    bool uses_extended_uniform_bank = false;
-    u32 lowest_extended_register = uniform_floor; // lowest R that a named UR16..UR62 maps to (see uniform_register)
-    std::array<bool, 16> used_low_uniform{};
+    std::vector<u32>& call_targets = program.call_targets;
+    std::vector<u32>& call_links = program.call_links;
+    bool& main_exited = program.main_exited;
+    bool& uses_uniform_bank = program.uses_uniform_bank;
+    bool& uses_extended_uniform_bank = program.uses_extended_uniform_bank;
+    u32& lowest_extended_register = program.lowest_extended_register = uniform_floor; // lowest R that a named UR16..UR62 maps to (see uniform_register)
+    std::array<bool, 16>& used_low_uniform = program.used_low_uniform;
     const auto extended_uniform = [&](u32 reg) {
         if (reg < used_low_uniform.size()) used_low_uniform[reg] = true;
         const bool extended = reg >= 16 && reg < 63;
@@ -170,13 +146,13 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         uses_uniform_bank |= op == 0xf60 || op == 0xf63 || op == 0xf66 || op == 0xd08 || (op == 0x83b && instruction.Bits(91, 1)) || op == 0x2be || op == 0x526 || op == 0x988 || (op == 0x984 && instruction.Bits(91, 1)) || op == 0xc11 || op == 0x883 || (op == 0x98e && instruction.Bits(91, 1)) || op == 0x291 || op == 0x896 || op == 0x892 || op == 0x89c || op == 0x3c4 || op == 0x2bd || op == 0xc10 || op == 0xc0a || op == 0xc0b || op == 0xc0c || op == 0x986 || op == 0x981 || op == 0x9a8 || op == 0xc12 || op == 0xc13 || op == 0xc17 || op == 0xe24 || op == 0xc24 || op == 0xd00 || op == 0xd09 || op == 0x9c3 || op == 0xc45 || op == 0x2a4 || op == 0x4a4 || op == 0x8a4 || op == 0x891 || op == 0x890 || op == 0x290 || op == 0x28c || op == 0x88c || op == 0x287 || op == 0x887 || op == 0x958 || op == 0xab9 || op == 0xabb || op == 0x899 || op == 0xc20 || op == 0xe21 || op == 0xc23 || op == 0xe23 || op == 0xc02 || op == 0x292 || op == 0x299 ||
                              op == 0xc09 || op == 0xd05 || op == 0x2a5 || op == 0x8a5 || op == 0x886 || op == 0x3c2 || op == 0xc82 || op == 0x882 || (op == 0x81c && instruction.Bits(67, 1));
     }
-    const bool uses_async_copy = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    const bool uses_async_copy = program.uses_async_copy = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         return instruction.Bits(0, 12) == 0xfae;
     });
-    const bool uses_matrix = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    const bool uses_matrix = program.uses_matrix = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         return instruction.Bits(0, 12) == 0x83b || instruction.Bits(0, 12) == 0x23c || instruction.Bits(0, 12) == 0x23a;
     });
-    const bool uses_signed_wide = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
+    const bool uses_signed_wide = program.uses_signed_wide = std::any_of(code.begin(), code.end(), [](const auto& instruction) {
         const u32 op = instruction.Bits(0, 12);
         return (op == 0x225 || op == 0x227 || op == 0x625 || op == 0x825) && instruction.Bits(73, 1);
     });
@@ -184,29 +160,12 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
     // UR16..UR62 sit just below UR0 (R216): UR16..31 in R200..215, UR32..47 in R184..199, UR48..62 in R168..183. A program
     // reserves down to the lowest register that one of its extended uniforms maps to (R168 only when it names UR48 or
     // above), not the whole R168..215 range as before (S5): a native register below that needs no shadow copy.
-    const u32 register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < UniformBankBase ? lowest_extended_register : std::min(SavedVectorPredicates, UniformBankBase + first_uniform)) :
+    const u32 register_limit = program.register_limit = uses_uniform_bank ? (uses_extended_uniform_bank || lowest_extended_register < UniformBankBase ? lowest_extended_register : std::min(SavedVectorPredicates, UniformBankBase + first_uniform)) :
         uses_async_copy || uses_matrix || uses_signed_wide ? ExtendedScratch0 : ScratchA;
-    const u32 reserved_register = allow_register_spills ? register_limit & ~3U : register_limit;
-    const auto address_of = [](u32 index) { return 0x50U + index * 8 + ((index + 1) / 3) * 8; };
-    const auto fail = [&](u32 index, std::string_view reason) {
-        result.instructions.clear();
-        result.source_instruction_offsets.clear();
-        result.error_offset = index * sizeof(Instruction);
-        result.error = reason;
-        return result;
-    };
-    const auto finish = [&](u32 index) {
-        for (const auto& relocation : relocations) {
-            if (relocation.target > index) return fail(index, "native branch or call leaves captured program");
-            const u32 target = relocation.output_target != ~0U ? relocation.output_target :
-                result.source_instruction_offsets[static_cast<size_t>(relocation.target)];
-            const s64 relative = s64{address_of(target)} - address_of(relocation.output_index) - 8;
-            if (relative < -0x800000 || relative > 0x7fffff) return fail(index, "lowered branch distance");
-            result.instructions[relocation.output_index] |= (static_cast<u64>(relative) & 0xffffff) << 20;
-        }
-        result.source_size = (index + 1) * sizeof(Instruction);
-        return result;
-    };
+    const u32 reserved_register = program.reserved_register = allow_register_spills ? register_limit & ~3U : register_limit;
+    const auto address_of = [](u32 index) { return Lowering::Program::AddressOf(index); };
+    const auto fail = [&](u32 index, std::string_view reason) { return program.Fail(index, reason); };
+    const auto finish = [&](u32 index) { return program.Finish(index); };
     if (code.empty() || code.size() > 65536) return fail(0, "invalid native program size");
     const auto branches_to = [&](u32 at, u32 pred, s64 destination) {
         if (at >= code.size()) return false;
@@ -300,12 +259,15 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         return false;
     };
     for (u32 index = 0; index < code.size(); ++index) {
-        auto insn = code[index];
+        // The instruction's state lives in Lowering::Context (lowering/context.h), built anew for every instruction;
+        // the names below refer to its members, so the helpers read the values the forms leave there.
+        Lowering::Context ctx{program, index, code[index]};
+        Instruction& insn = ctx.insn;
         result.source_instruction_offsets.push_back(static_cast<u32>(result.instructions.size()));
-        u32 opcode = insn.Bits(0, 12);
-        const u32 original_opcode = opcode;
-        std::optional<u32> active_link;
-        u32 active_entry = 0;
+        u32& opcode = ctx.opcode;
+        const u32 original_opcode = ctx.original_opcode;
+        std::optional<u32>& active_link = ctx.active_link;
+        u32& active_entry = ctx.active_entry;
         if (main_exited) {
             for (size_t call = 0; call < call_targets.size(); ++call) {
                 if (call_targets[call] <= index && call_targets[call] >= active_entry) {
@@ -318,7 +280,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         }
         // Scratch values and emulated uniform state occupy reserved high GPRs.
         // Reject native accesses that could alias that state.
-        RegisterPressure pressure{insn};
+        RegisterPressure& pressure = ctx.pressure;
         bool requires_shadow = false;
         for (u32 bit : {16U, 24U, 32U, 64U}) {
             // Bits 32-39 name a register in the register forms and in these: TEX (0xb60, 0xb66), TXD's gradients
@@ -345,20 +307,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         // register. The pass notes it in result.uniform_floor_needed and refuses (uniform_outside_reserve); LowerToMaxwell
         // then runs again with that register inside the reserve, so a program the scan under-counted is lowered with the
         // right boundary instead of aliasing silently or being rejected.
-        bool uniform_outside_reserve = false;
-        const auto uniform_register = [&](u32 reg) -> u32 {
-            if (reg < 16) return UniformBankBase + reg;
-            if (reg < 63) {
-                const u32 mapped = UniformBankBase - (reg / 16) * 16 + reg % 16;
-                if (mapped < register_limit) {
-                    uniform_outside_reserve = true;
-                    result.uniform_floor_needed = std::min(result.uniform_floor_needed, mapped);
-                }
-                return mapped;
-            }
-            if (reg == 63) return 255;
-            return ~0U;
-        };
+        bool& uniform_outside_reserve = ctx.uniform_outside_reserve;
+        const auto uniform_register = [&](u32 reg) -> u32 { return ctx.UniformRegister(reg); };
         // ULOP3 may write its (result != 0) to a uniform predicate UPn in bits 81-83 (Fritchii fritchii-v5.8.4 4f5c531,
         // uniform_output): the op then runs in the uniform predicate bank below, where UPn is P(6-n). Bit 80 (the
         // second, PAND-combined output) stays refused, as there. A uniform guard (bits 12-15) is swapped in as the
@@ -382,7 +332,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             }
             opcode = opcode == 0x291 ? 0x211 : opcode == 0x2a4 ? 0x224 : opcode == 0x4a4 ? 0x424 /* IMAD Rd = Ra * R@64 + imm: the 0x4 form puts the immediate in the addend, the 0x8 form in the multiplier */ : opcode == 0x8a4 ? 0x824 : opcode == 0x891 ? 0x811 : opcode == 0x892 ? 0x812 : opcode == 0x890 ? 0x810 : opcode == 0x292 ? 0x212 : opcode == 0x8a5 ? 0x825 : 0x210;
         }
-        const bool uniform_predicate_bank = original_opcode == 0x290 || original_opcode == 0x890 || original_opcode == 0x892 ||
+        const bool uniform_predicate_bank = ctx.uniform_predicate_bank = original_opcode == 0x290 || original_opcode == 0x890 || original_opcode == 0x892 ||
             (original_opcode == 0x292 && insn.Bits(81, 3) != 7);
         if (uniform_predicate_bank) {
             const auto map = [](u32 code) { return ((code & 7) == 7 ? 7U : 6U - (code & 7)) | (code & 8); };
@@ -399,31 +349,23 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     (first << 17) | (second << 20) | (carry_a << 23) | (carry_b << 13);
             }
         }
-        const bool uniform_predication = !uniform_predicate_bank && (opcode == 0x899 || opcode == 0xabb || opcode == 0xab9 || opcode == 0xc82 || opcode == 0x882 ||
+        const bool uniform_predication = ctx.uniform_predication = !uniform_predicate_bank && (opcode == 0x899 || opcode == 0xabb || opcode == 0xab9 || opcode == 0xc82 || opcode == 0x882 ||
             original_opcode == 0x291 || original_opcode == 0x2a4 || original_opcode == 0x4a4 || original_opcode == 0x8a4 || original_opcode == 0x891 || original_opcode == 0x890 || original_opcode == 0x290 ||
             original_opcode == 0x292);
-        const u32 native_predicate = insn.Bits(12, 4);
-        const bool guarded_uniform = uniform_predication && native_predicate != 7;
+        const u32 native_predicate = ctx.native_predicate = insn.Bits(12, 4);
+        const bool guarded_uniform = ctx.guarded_uniform = uniform_predication && native_predicate != 7;
         if (guarded_uniform && (native_predicate & 7) == 7)
             return fail(index, "native inverted uniform true predicate");
-        u64 predicate = u64{guarded_uniform ? ((native_predicate & 8) | 6) : native_predicate} << 16;
-        const u64 dest = insn.Bits(16, 8);
-        const auto base = [&](u64 opcode_bits) { return opcode_bits | predicate | dest; };
-        const auto cbuf = [&]() -> u64 {
-            return (u64{insn.Bits(38, 16) / 4} << 20) | (u64{insn.Bits(54, 5)} << 34);
-        };
-        const auto valid_cbuf = [&] {
-            return !insn.Bits(91, 1) &&
-                   (insn.Bits(38, 16) % 4) == 0;
-        };
-        std::string_view operand_error;
-        const auto emit = [&](u64 word) { result.instructions.push_back(word); };
-        const auto save_predicate = [&] {
-            emit(MaxwellOp::P2RImmediatePt | SavedGuardPredicate | (u64{255} << 8) | (u64{0x40} << 20));
-        };
-        const auto restore_predicate = [&] {
-            emit(MaxwellOp::R2PImmediatePt | (u64{SavedGuardPredicate} << 8) | (u64{0x40} << 20));
-        };
+        u64& predicate = ctx.predicate = u64{guarded_uniform ? ((native_predicate & 8) | 6) : native_predicate} << 16;
+        const u64 dest = ctx.dest = insn.Bits(16, 8);
+        // The shared helpers are Lowering::Context methods; these forward to them for the forms still in the switch.
+        const auto base = [&](u64 opcode_bits) { return ctx.Base(opcode_bits); };
+        const auto cbuf = [&]() -> u64 { return ctx.Cbuf(); };
+        const auto valid_cbuf = [&] { return ctx.ValidCbuf(); };
+        std::string_view& operand_error = ctx.operand_error;
+        const auto emit = [&](u64 word) { ctx.Emit(word); };
+        const auto save_predicate = [&] { ctx.SavePredicate(); };
+        const auto restore_predicate = [&] { ctx.RestorePredicate(); };
         if (uniform_predicate_bank) {
             emit(MaxwellOp::P2RImmediatePt | SavedVectorPredicates | (u64{255} << 8) | (u64{0x7f} << 20));
             emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{0x7f} << 20));
@@ -435,140 +377,25 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::ShlImmediatePt | ScratchA | (u64{ScratchA} << 8) | (u64{6} << 20));
             emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{0x40} << 20));
         }
-        const auto mov_imm = [&](u32 reg, u32 value) {
-            emit(MaxwellOp::Mov32Immediate | predicate | reg | (u64{15} << 12) | (u64{value} << 20));
-        };
-        // SHF.R.U64 with the low word of the funnel as the result: (high:low) >> shift, for any shift amount, in seven
-        // Maxwell instructions: (low >> shift) | (high << (32 - shift)) | (high >> (shift - 32)), where a Maxwell SHR
-        // or SHL by 32 or more (unsigned, so a negative amount too) gives 0. Ported from Frizti/Fritchii
-        // fritchii-v5.8.4 4f5c531 (right_shift_u64_low; S15.58 item 2). It writes ScratchA and ScratchB before its
-        // last read of `low`, `high` and `shift`, so none of them may be a scratch register (the reserve keeps native
-        // operands out; the uniform form passes its immediate in ScratchC); `target` is written last and may be any.
+        const auto mov_imm = [&](u32 reg, u32 value) { ctx.MovImm(reg, value); };
         const auto right_shift_u64_low = [&](u32 target, u32 low, u32 high, u32 shift) {
-            mov_imm(ScratchA, 32);
-            emit(MaxwellOp::IAddRegister | predicate | ScratchB | (u64{ScratchA} << 8) | (u64{shift} << 20) |
-                 (u64{1} << 48)); // 32 - shift
-            emit(MaxwellOp::ShrRegister | predicate | ScratchA | (u64{low} << 8) | (u64{shift} << 20));
-            emit(MaxwellOp::ShlRegister | predicate | ScratchB | (u64{high} << 8) | (u64{ScratchB} << 20));
-            emit(MaxwellOp::LopRegister | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
-                 (u64{1} << 41) | (u64{7} << 48)); // OR
-            emit(MaxwellOp::IAdd32Immediate | predicate | ScratchB | (u64{shift} << 8) |
-                 (u64{0xffffffe0U} << 20)); // shift - 32
-            emit(MaxwellOp::ShrRegister | predicate | ScratchB | (u64{high} << 8) | (u64{ScratchB} << 20));
-            emit(MaxwellOp::LopRegister | predicate | target | (u64{ScratchA} << 8) | (u64{ScratchB} << 20) |
-                 (u64{1} << 41) | (u64{7} << 48)); // OR
+            ctx.RightShiftU64Low(target, low, high, shift);
         };
-        const auto transpose_matrix = [&](u32 target, u32 source) {
-            // Each lane owns two adjacent b16 elements of an 8x8 row-major matrix.
-            emit(MaxwellOp::S2R | predicate | ExtendedScratch4);
-            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::ShrImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{3} << 20));
-            emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{ExtendedScratch6} << 20));
-            emit(MaxwellOp::Lop32Immediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch4} << 8) | (u64{4} << 20));
-            emit(MaxwellOp::ShlImmediate | predicate | ExtendedScratch6 | (u64{ExtendedScratch6} << 8) | (u64{2} << 20));
-            for (u32 half = 0; half < 2; ++half) {
-                emit(MaxwellOp::Shfl | predicate | (ScratchA + half) | (u64{source} << 8) |
-                     (u64{ExtendedScratch5} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
-                emit(MaxwellOp::ShrRegister | predicate | (ScratchA + half) |
-                     (u64{ScratchA + half} << 8) | (u64{ExtendedScratch6} << 20));
-                emit(MaxwellOp::Lop32Immediate | predicate | (ScratchA + half) |
-                     (u64{ScratchA + half} << 8) | (u64{0xffff} << 20));
-                if (!half) {
-                    mov_imm(ExtendedScratch7, 4);
-                    emit(MaxwellOp::IAddRegister | predicate | ExtendedScratch5 | (u64{ExtendedScratch5} << 8) | (u64{ExtendedScratch7} << 20));
-                }
-            }
-            emit(MaxwellOp::ShlImmediate | predicate | ScratchB | (u64{ScratchB} << 8) | (u64{16} << 20));
-            emit(MaxwellOp::LopRegister | predicate | target | (u64{ScratchA} << 8) |
-                 (u64{ScratchB} << 20) | (u64{1} << 41) | (u64{7} << 48));
-        };
+        const auto transpose_matrix = [&](u32 target, u32 source) { ctx.TransposeMatrix(target, source); };
         const auto materialize = [&](u32 kind, u32 reg, u32 scratch, bool absolute, bool negate) -> u32 {
-            if (kind == 3) {
-                reg = uniform_register(reg);
-                if (reg == ~0U) { operand_error = "native uniform source register"; return 255; }
-            } else if (kind == 1) {
-                mov_imm(scratch, insn.words[1]);
-                reg = scratch;
-            } else if (kind == 2) {
-                if (!valid_cbuf()) { operand_error = "native constant buffer address"; return 255; }
-                emit(MaxwellOp::MovCbuf | predicate | scratch | (u64{15} << 39) | cbuf());
-                reg = scratch;
-            }
-            if (absolute || negate) {
-                if (reg != scratch) emit(MaxwellOp::MovRegister | predicate | scratch | (u64{reg} << 20) | (u64{15} << 39));
-                if (absolute) emit(MaxwellOp::Lop32Immediate | predicate | scratch | (u64{scratch} << 8) | (u64{0x7fffffff} << 20));
-                if (negate) emit(MaxwellOp::Lop32Immediate | predicate | scratch | (u64{scratch} << 8) | (u64{0x80000000} << 20) | (u64{2} << 53));
-                reg = scratch;
-            }
-            return reg;
+            return ctx.Materialize(kind, reg, scratch, absolute, negate);
         };
-        const auto operand = [&](u32 which, bool floating = true) -> u32 {
-            const u32 form = insn.Bits(9, 3);
-            u32 reg{}, kind{}, abs{}, neg{};
-            if (which == 0) {
-                reg = insn.Bits(24, 8); abs = insn.Bits(73, 1); neg = insn.Bits(72, 1);
-            } else {
-                if (form != 1 && form != 2 && form != 3 && form != 4 && form != 5 && form != 6 && form != 7) {
-                    operand_error = "native ALU source form"; return 255;
-                }
-                const bool wide = which == 1 ? (form == 4 || form == 5 || form == 6) : (form == 2 || form == 3 || form == 7);
-                if (wide) {
-                    kind = form == 6 || form == 7 ? 3 : (form == 4 || form == 2) ? 1 : 2;
-                    if (kind == 3) reg = insn.Bits(32, 8);
-                    if (kind == 2 || kind == 3) { abs = insn.Bits(62, 1); neg = insn.Bits(63, 1); }
-                } else {
-                    const bool upper = which == 1 ? (form == 2 || form == 3 || form == 7) : true;
-                    reg = insn.Bits(upper ? 64 : 32, 8);
-                    abs = insn.Bits(upper ? 74 : 62, 1); neg = insn.Bits(upper ? 75 : 63, 1);
-                }
-            }
-            return materialize(kind, reg, ScratchA + which, floating && abs, floating && neg);
-        };
-        struct HalfSource { u32 reg, swizzle; bool absolute, negate; };
-        const auto half_source = [&](u32 which) -> HalfSource {
-            if (which == 0) return {insn.Bits(24, 8), insn.Bits(74, 2),
-                                    insn.Bits(73, 1) != 0, insn.Bits(72, 1) != 0};
-            const u32 form = insn.Bits(9, 3);
-            const bool wide = which == 1 ? (form == 4 || form == 5) : (form == 2 || form == 3);
-            if (wide) {
-                const bool immediate = form == 2 || form == 4;
-                const u32 reg = materialize(immediate ? 1 : 2, 255, ScratchA + which, false, false);
-                return {reg, immediate ? 0U : insn.Bits(60, 2),
-                        !immediate && insn.Bits(62, 1), !immediate && insn.Bits(63, 1)};
-            }
-            const bool upper = which == 2 || form == 2 || form == 3;
-            return {insn.Bits(upper ? 64 : 32, 8), insn.Bits(upper ? 81 : 60, 2),
-                    insn.Bits(upper ? 83 : 62, 1) != 0, insn.Bits(upper ? 84 : 63, 1) != 0};
-        };
-        const auto extract_half = [&](HalfSource source, u32 lane, u32 target) {
-            const bool high = source.swizzle == 3 || (source.swizzle == 0 && lane == 1);
-            emit(MaxwellOp::F2FRegister | predicate | target | (u64{2} << 8) |
-                 (u64{source.swizzle == 1 ? 2U : 1U} << 10) | (u64{source.reg} << 20) |
-                 (u64{high} << 41) | (u64{source.negate} << 45) | (u64{source.absolute} << 49));
-        };
-        const auto xmad = [&](u32 target, u32 a, u32 b, u32 c, bool a_high,
-                              bool b_high, u32 mode, bool immediate) {
-            emit((immediate ? MaxwellOp::XmadImmediate : MaxwellOp::XmadRegister) |
-                 predicate | target | (u64{a} << 8) |
-                 (u64{immediate ? ((b >> (b_high ? 16 : 0)) & 0xffff) : b} << 20) |
-                 (u64{!immediate && b_high} << 35) | (u64{c} << 39) |
-                 (u64{mode} << 50) | (u64{a_high} << 53));
+        const auto operand = [&](u32 which, bool floating = true) -> u32 { return ctx.Operand(which, floating); };
+        const auto half_source = [&](u32 which) -> HalfSource { return ctx.HalfSourceOf(which); };
+        const auto extract_half = [&](HalfSource source, u32 lane, u32 target) { ctx.ExtractHalf(source, lane, target); };
+        const auto xmad = [&](u32 target, u32 a, u32 b, u32 c, bool a_high, bool b_high, u32 mode, bool immediate) {
+            ctx.Xmad(target, a, b, c, a_high, b_high, mode, immediate);
         };
         const auto multiply_low = [&](u32 a, u32 b, u32 c, bool immediate, u32 target = ~0U) {
-            xmad(ScratchA, a, b, c, false, false, 0, immediate);
-            xmad(ScratchB, a, b, 255, true, false, 0, immediate);
-            xmad(ScratchB, a, b, ScratchB, false, true, 0, immediate);
-            emit(MaxwellOp::IScaddRegister | predicate | (target == ~0U ? dest : u64{target}) | (u64{ScratchB} << 8) |
-                 (u64{ScratchA} << 20) | (u64{16} << 39));
+            ctx.MultiplyLow(a, b, c, immediate, target);
         };
         const auto multiply_high = [&](u32 a, u32 b, bool immediate, u32 target) {
-            xmad(ScratchA, a, b, 255, false, false, 0, immediate);
-            xmad(ScratchB, a, b, ScratchA, true, false, 2, immediate);
-            xmad(ScratchA, a, b, ScratchB, false, true, 1, immediate);
-            xmad(ScratchC, a, b, ScratchB, true, true, 2, immediate);
-            emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
-            emit(MaxwellOp::IAddRegister | predicate | target | (u64{ScratchA} << 8) | (u64{ScratchC} << 20));
+            ctx.MultiplyHigh(a, b, immediate, target);
         };
         switch (opcode) {
         case 0x304: { // F2F.F16.F32, scalar round-to-nearest conversion.
