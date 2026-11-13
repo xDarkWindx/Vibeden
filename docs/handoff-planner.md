@@ -29,6 +29,10 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   Antes de qualquer pergunta sobre o que a referência mostra, olhar os anexos de `docs/logs/` (tabela de anexos em
   `docs/logs/INDEX.md`): há capturas do Fritchii na cabana e na porta (`2026-11-12-porta-0edacc7/`,
   `2026-11-13-fritchii-undef-zero/`, `2026-11-11-710-keep-e96dfaa/`) ao lado das nossas.
+- **Referências (usuário, 2026-11-13):** Lichii é o generalista, Fritchii é focado no Ocarina (`AGENTS.md` 4). O oráculo
+  de descritores e a paridade por commit (`architecture-plan.md` 12.5 A e B) usam o Lichii como fonte principal; há um
+  clone raso do `xLichx` (`nx2`, `87d84d51`) em `/home/user/xlichx` nesta sessão (não registrado como raiz: as regras de
+  agente de lá não valem aqui). M15, M16 e M17 existem nos dois forks.
 - **Pedido do usuário (2026-11-13): aproveitar a branch alternativa e analisar o que mais refatorar "para uma
   arquitetura mais limpa e confiável", depois das etapas em curso** (porte de M15, verificador de vazamento, M17, a
   corrida de registradores declarados). Entrega: um levantamento que **estende** `docs/history/code-smells-2026-11-12.md`

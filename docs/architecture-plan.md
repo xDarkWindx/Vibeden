@@ -758,6 +758,13 @@ ligar. É o que distingue esta lista do verificador por amostragem de 12.2 (d), 
 | G | **Vigias sob demanda, portados da referência**, desligados por padrão: o dump de quadro (por dispatch e draw: o que estava ligado, o que foi descartado, leituras de volta), o vigia de flash (acha o quadro estourado curto demais para capturar à mão) e um vigia de NaN (qual programa escreveu NaN em qual saída) | porta (NaN), flashes, luz | zero desligado | não existe aqui; a referência tem os dois primeiros (`cafd28d7dc`, os commits "frame dump") |
 | H | **Rota fixa com imagem de referência.** Os mesmos 4 ou 5 pontos por jogo, capturados a cada build, ao lado das capturas da referência já arquivadas em `docs/logs/`. É para a imagem o que o CSV de quadros é para a velocidade | regressão de qualquer um | fora do jogo (zero) | capturas avulsas existem; a rota não |
 
+**Qual referência (usuário, 2026-11-13: "o Fritchii é focado no Ocarina; o Lichii é mais generalista").** A e B usam o
+**Lichii** (`xDarkWindx/xLichx`, `nx2`) como fonte principal: é o generalista, vale para todos os jogos e é de onde vêm
+quase todas as correções que o Fritchii carrega. O Fritchii entra como segunda fonte para o Ocarina. Uma diferença que
+só existe no Fritchii é lida antes de virar item: se depende de título, de hash de shader ou de chave `EXP`, é ajuste do
+jogo e não se porta como código (`AGENTS.md` 4). Conferido em 2026-11-13 no `xLichx` `87d84d51`: as três diferenças
+achadas hoje (M15, M16 e M17 de `native-shader-gaps.md` S16.20) existem também no Lichii, logo são mecanismo geral.
+
 **Ordem proposta:** A e B primeiro (só nuvem, acham o que já está errado hoje); C está em fila; D, E e F juntos, como um
 bloco de código do emulador com revisão e build do usuário; G quando o primeiro defeito novo pedir; H quando o usuário
 voltar a rodar.

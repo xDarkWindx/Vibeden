@@ -280,6 +280,10 @@ padrão (4).
   Leia das cópias do usuário, `xDarkWindx/xFritchx` (`main`) e `xDarkWindx/xLichx` (`nx2`), que precisam de `add_repo`
   na sessão; a `fritchii-v5.8.4` (`4f5c531`) também está guardada em `docs/reference/fritchii-v5.8.4-4f5c531/` (árvore e
   patches desde 2026-10-01). O que cada cópia é e como foi conferida: `docs/reference/README.md`.
+  **Qual referência para quê (usuário, 2026-11-13):** o Lichii é o generalista e a origem da maior parte das correções; o
+  Fritchii é derivado dele e focado no Ocarina. Mecanismo geral e qualquer jogo que não seja o Ocarina: compare primeiro
+  com o Lichii. O Fritchii serve de referência de imagem do Ocarina; o que só existe nele é conferido antes de portar
+  (condição por título ou por hash de shader, chave `EXP`): pode ser ajuste do jogo, que aqui não entra como código.
 - Gerenciador de memória suja: preservar **W1** (um escritor por gerenciador) e **P0** (um `Gather` por vez por
   gerenciador, aplicações na ordem das retiradas).
 - Na frente do split não se consultam caches nem o scheduler, nem depois de espera parcial. Exceção: depois de um
