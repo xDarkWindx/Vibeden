@@ -226,3 +226,15 @@ TEST_CASE("Native lowering refuses FLO, POPC and constant MOV bits their declare
     REQUIRE(LowerOne(Flip(popc_uniform, 62)).error == ModelReason(62, "POPC (uniform)"));
     for (const u32 bit : {32U, 37U}) REQUIRE(LowerOne(Flip(move_constant, bit)).error == ModelReason(bit, "MOV (constant)"));
 }
+
+TEST_CASE("Native lowering ignores the IMAD sign by declaration and refuses the constant bits it does not read", "[native-lowering]") {
+    // lowering/multiply.h: bit 73 (signed product) is a don't-care field of the 32-bit IMAD forms; 0x624 does not read
+    // 62-63 (abs/neg of the constant operand, S16.9 M4) nor 32-37. Real word: 1150ee8400 stage4 @1ef0 (73 set).
+    const Instruction imad{{0x40407624, 0x00c25200, 0x078e0227, 0x000fca00}};
+    const auto lowered = LowerOne(imad);
+    REQUIRE(lowered);
+    const auto unsigned_product = LowerOne(Flip(imad, 73));
+    REQUIRE(unsigned_product);
+    REQUIRE(unsigned_product.instructions == lowered.instructions);
+    for (const u32 bit : {62U, 63U, 32U}) REQUIRE(LowerOne(Flip(imad, bit)).error == ModelReason(bit, "IMAD"));
+}

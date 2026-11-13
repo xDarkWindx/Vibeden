@@ -316,12 +316,30 @@ inline Outcome LowerDotProduct2(Context& ctx) {
     return Outcome::Lowered;
 }
 
+// Declared forms (native-shader-gaps.md S16.12, S16.13). The 32-bit IMAD forms (register 0x224, immediate addend
+// 0x424, constant addend 0x624, immediate multiplier 0x824, constant multiplier 0xa24) do not read bit 73, the
+// signedness of the product: set in most IMADs of the zip (e.g. 1534 of 1584 0x624), it cannot change the low 32 bits
+// these forms write, so it is a don't-care field (the paths that compare word 2 exactly still refuse it themselves).
+// The constant forms do not read 32-37 (below the bank offset), and 0x624 does not read 62-63 (the abs/neg of the
+// constant operand, which its IMAD.MOV path ignored; S16.9 M4): never set in the zip, refused.
+constexpr std::array<FormBits, 1> IntegerMultiplyAddForms(std::array<u32, 4> decoded) {
+    return {{{"IMAD", {}, {}, decoded, BitMask({{73, 1}})}}};
+}
+inline constexpr auto IntegerMultiplyAddRegisterForms = IntegerMultiplyAddForms(RowBitsWithout(0x224, {{73, 1}}));
+inline constexpr auto IntegerMultiplyAddImmediateAddendForms =
+    IntegerMultiplyAddForms(RowBitsWithout(0x424, {{73, 1}}));
+inline constexpr auto IntegerMultiplyAddConstantAddendForms =
+    IntegerMultiplyAddForms(RowBitsWithout(0x624, {{32, 6}, {62, 2}, {73, 1}}));
+inline constexpr auto IntegerMultiplyAddImmediateForms = IntegerMultiplyAddForms(RowBitsWithout(0x824, {{73, 1}}));
+inline constexpr auto IntegerMultiplyAddConstantForms =
+    IntegerMultiplyAddForms(RowBitsWithout(0xa24, {{32, 6}, {73, 1}}));
+
 inline constexpr std::array MultiplyHandlers{
-    HandlerEntry{0x224, &LowerIntegerMultiplyAdd},
-    HandlerEntry{0x424, &LowerIntegerMultiplyAddImmediateAddend},
-    HandlerEntry{0x624, &LowerIntegerMultiplyAddImmediateAddend},
-    HandlerEntry{0x824, &LowerIntegerMultiplyAddImmediate},
-    HandlerEntry{0xa24, &LowerIntegerMultiplyAddConstant},
+    HandlerEntry{.opcode = 0x224, .handler = &LowerIntegerMultiplyAdd, .forms = IntegerMultiplyAddRegisterForms},
+    HandlerEntry{.opcode = 0x424, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddImmediateAddendForms},
+    HandlerEntry{.opcode = 0x624, .handler = &LowerIntegerMultiplyAddImmediateAddend, .forms = IntegerMultiplyAddConstantAddendForms},
+    HandlerEntry{.opcode = 0x824, .handler = &LowerIntegerMultiplyAddImmediate, .forms = IntegerMultiplyAddImmediateForms},
+    HandlerEntry{.opcode = 0xa24, .handler = &LowerIntegerMultiplyAddConstant, .forms = IntegerMultiplyAddConstantForms},
     HandlerEntry{0xc24, &LowerIntegerMultiplyAddUniform},
     HandlerEntry{0xe24, &LowerIntegerMultiplyAddUniform},
     HandlerEntry{0x225, &LowerWideMultiplyAdd},
