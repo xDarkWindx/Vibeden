@@ -2101,13 +2101,22 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
                                    !join_right_aliased_ids.empty();
     const bool created_by_covering_clear =
         IsCreatedByCoveringClear(target, new_image, receives_contents);
-    if (created_by_covering_clear) {
+    // P-2a (docs/ocarina-walk-design.md 39, 41.2): an alias copy that the copy loop below runs, with the copies
+    // AddImageAlias made above, writes every texel of the new image; the upload would be overwritten before anything
+    // reads it. The covering clear keeps priority. Not when the upload is deferred (an asynchronous decode lands after
+    // the copies and overwrites them).
+    const bool whole_alias_copy = JoinHasWholeAliasCopy(new_image);
+    const AliasCover::Upload upload =
+        AliasCover::DecideUpload(created_by_covering_clear, whole_alias_copy,
+                                 True(new_image.flags & ImageFlagBits::AsynchronousDecode));
+    if (upload != AliasCover::Upload::Guest) {
         // A render target created for a clear that writes every byte of it, with no overlap or alias to receive
-        // from (docs/gpu-contract-inventory.md 7.10.11, step 1): the guest bytes would all be overwritten before
-        // anything reads the image, so they are not uploaded. The image leaves here as it does after an upload:
-        // not modified by the CPU, tracked, and initialized on the host (the call the MSAA branch of RefreshContents
-        // makes), so that the rescale that may come before the clear is recorded copies from a valid, if undefined,
-        // image. The decision is of this instant only; nothing is kept on the image.
+        // from (docs/gpu-contract-inventory.md 7.10.11, step 1), or an image an alias copy writes whole (P-2a): the
+        // guest bytes would all be overwritten before anything reads the image, so they are not uploaded. The image
+        // leaves here as it does after an upload: not modified by the CPU, tracked, and initialized on the host (the
+        // call the MSAA branch of RefreshContents makes), so that the rescale that may come before the clear or the
+        // copy is recorded copies from a valid, if undefined, image. The decision is of this instant only; nothing is
+        // kept on the image.
         new_image.flags &= ~ImageFlagBits::CpuModified;
         TrackImage(new_image, new_image_id);
         runtime.TransitionImageLayout(new_image);
@@ -2128,7 +2137,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     });
 
     if (BackStats::Enabled() && new_image.guest_size_bytes >= (1ULL << 20)) {
-        NoteJoinForStats(new_image, target, created_by_covering_clear);
+        NoteJoinForStats(new_image, target, upload, whole_alias_copy);
     }
 
     for (const auto& copy_object : join_copies_to_do) {
@@ -3439,18 +3448,73 @@ ClearCover::Area TextureCache<P>::ClearCoverArea() const {
 }
 
 template <class P>
+bool TextureCache<P>::JoinHasWholeAliasCopy(const Image& new_image) const {
+    // P-2a: the inputs of AliasCover::WritesWholeImage for every alias copy in join_copies_to_do, with the same
+    // conditions the copy loop of JoinImages tests (IsSafeGpuCopy, the sample count, an entry in join_alias_indices;
+    // AliasCover::IsCopied). Reads only the join's own state; no guest memory.
+    if (std::ranges::none_of(join_copies_to_do, &JoinCopy::is_alias)) {
+        return false;
+    }
+    const ImageInfo& info = new_image.info;
+    const AliasCover::ImageFacts target_facts{
+        .type_2d = info.type == ImageType::e2D,
+        .format = static_cast<u32>(info.format),
+        .samples = info.num_samples,
+        .sparse = True(new_image.flags & ImageFlagBits::Sparse),
+    };
+    const u32 block_width = VideoCore::Surface::DefaultBlockWidth(info.format);
+    const u32 block_height = VideoCore::Surface::DefaultBlockHeight(info.format);
+    boost::container::small_vector<AliasCover::LevelBlocks, 16> levels;
+    for (s32 level = 0; level < info.resources.levels; ++level) {
+        const Extent3D size = MipSize(info.size, static_cast<u32>(level));
+        levels.push_back({Common::DivCeil(size.width, block_width), Common::DivCeil(size.height, block_height)});
+    }
+    boost::container::small_vector<AliasCover::AliasCopy, 8> aliases;
+    for (const JoinCopy& copy : join_copies_to_do) {
+        if (!copy.is_alias) {
+            continue;
+        }
+        const ImageBase& overlap = slot_images[copy.id];
+        const auto index = join_alias_indices.find(copy.id);
+        const bool has_copies = index != join_alias_indices.end();
+        aliases.push_back(AliasCover::AliasCopy{
+            .alias =
+                {
+                    .image = {.type_2d = overlap.info.type == ImageType::e2D,
+                              .format = static_cast<u32>(overlap.info.format),
+                              .samples = overlap.info.num_samples,
+                              .sparse = True(overlap.flags & ImageFlagBits::Sparse)},
+                    .gpu_modified = True(overlap.flags & ImageFlagBits::GpuModified),
+                    .cpu_modified = True(overlap.flags & ImageFlagBits::CpuModified),
+                    .safe_gpu_copy = overlap.IsSafeGpuCopy(),
+                    .has_copies = has_copies,
+                },
+            .copies = has_copies ? std::span<const ImageCopy>(new_image.aliased_images[index->second].copies)
+                                 : std::span<const ImageCopy>{},
+        });
+    }
+    return AliasCover::AnyWritesWholeImage(aliases, target_facts, levels, info.resources.layers);
+}
+
+template <class P>
 void TextureCache<P>::NoteJoinForStats(const Image& new_image, const RenderTargetRequest* target,
-                                       bool created_by_covering_clear) {
+                                       AliasCover::Upload upload, bool whole_alias_copy) {
     // D1 (docs/ocarina-walk-design.md 9.2), statistics only, under the cache lock JoinImages holds: why a new image of
-    // 1 MiB or more was uploaded from guest memory, and whether one alias copy would have written it whole. Called
-    // after the aliases have their copies and before the copy loop runs; it reads the copies JoinImages computed and
-    // no guest memory. Nothing here changes what is uploaded or copied.
+    // 1 MiB or more was uploaded from guest memory or not (the covering clear; P-2a, a whole alias copy), and whether
+    // one alias copy writes it whole. Called after the aliases have their copies and before the copy loop runs; it
+    // reads no guest memory. Nothing here changes what is uploaded or copied.
     auto& shared = BackStats::shared;
     const u64 bytes = new_image.guest_size_bytes;
     const size_t path = target ? (target->clear ? 0 : 2) : (create_path_stats == ResolveStats::CreatedSampled ? 1 : 2);
-    const bool uploaded = !created_by_covering_clear;
-    BackStats::Add(uploaded ? shared.join_uploaded_n[path] : shared.join_skipped_n[path], 1);
-    BackStats::Add(uploaded ? shared.join_uploaded_bytes[path] : shared.join_skipped_bytes[path], bytes);
+    const bool uploaded = upload == AliasCover::Upload::Guest;
+    // "Not uploaded" keeps its meaning (the covering clear); the alias-copy skips have their own counters.
+    if (upload == AliasCover::Upload::SkippedWholeAliasCopy) {
+        BackStats::Add(shared.join_alias_skipped_n[path], 1);
+        BackStats::Add(shared.join_alias_skipped_bytes[path], bytes);
+    } else {
+        BackStats::Add(uploaded ? shared.join_uploaded_n[path] : shared.join_skipped_n[path], 1);
+        BackStats::Add(uploaded ? shared.join_uploaded_bytes[path] : shared.join_skipped_bytes[path], bytes);
+    }
     if (target && target->clear && uploaded) {
         const auto type = VideoCore::Surface::GetFormatType(new_image.info.format);
         const size_t kind = type == VideoCore::Surface::SurfaceType::Depth ? 1
@@ -3467,43 +3531,8 @@ void TextureCache<P>::NoteJoinForStats(const Image& new_image, const RenderTarge
     if (uploaded && !join_copies_to_do.empty()) {
         BackStats::Add(shared.join_with_copy_n, 1);
         BackStats::Add(shared.join_with_copy_bytes, bytes);
-        const ImageInfo& info = new_image.info;
-        const AliasCover::ImageFacts target_facts{
-            .type_2d = info.type == ImageType::e2D,
-            .format = static_cast<u32>(info.format),
-            .samples = info.num_samples,
-            .sparse = True(new_image.flags & ImageFlagBits::Sparse),
-        };
-        const u32 block_width = VideoCore::Surface::DefaultBlockWidth(info.format);
-        const u32 block_height = VideoCore::Surface::DefaultBlockHeight(info.format);
-        boost::container::small_vector<AliasCover::LevelBlocks, 16> levels;
-        for (s32 level = 0; level < info.resources.levels; ++level) {
-            const Extent3D size = MipSize(info.size, static_cast<u32>(level));
-            levels.push_back({Common::DivCeil(size.width, block_width), Common::DivCeil(size.height, block_height)});
-        }
-        const bool whole = std::ranges::any_of(join_copies_to_do, [&](const JoinCopy& copy) {
-            if (!copy.is_alias) {
-                return false;
-            }
-            const ImageBase& overlap = slot_images[copy.id];
-            const auto index = join_alias_indices.find(copy.id);
-            const AliasCover::Alias alias{
-                .image = {.type_2d = overlap.info.type == ImageType::e2D,
-                          .format = static_cast<u32>(overlap.info.format),
-                          .samples = overlap.info.num_samples,
-                          .sparse = True(overlap.flags & ImageFlagBits::Sparse)},
-                .gpu_modified = True(overlap.flags & ImageFlagBits::GpuModified),
-                .cpu_modified = True(overlap.flags & ImageFlagBits::CpuModified),
-                .safe_gpu_copy = overlap.IsSafeGpuCopy(),
-                .has_copies = index != join_alias_indices.end(),
-            };
-            if (!alias.has_copies) {
-                return false;
-            }
-            const auto& copies = new_image.aliased_images[index->second].copies;
-            return AliasCover::WritesWholeImage(alias, target_facts, levels, info.resources.layers, copies);
-        });
-        if (whole) {
+        // Since P-2a an upload with a whole alias copy is only the deferred one (asynchronous decode).
+        if (whole_alias_copy) {
             BackStats::Add(shared.join_whole_copy_n, 1);
             BackStats::Add(shared.join_whole_copy_bytes, bytes);
         }

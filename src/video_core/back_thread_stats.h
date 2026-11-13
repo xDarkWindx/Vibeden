@@ -364,13 +364,17 @@ struct Shared {
     /// D1 (docs/ocarina-walk-design.md 9.2), statistics only: new images of 1 MiB or more of guest bytes made by a
     /// join, by the path that created them ([0] render target in a clear, [1] sampled texture, [2] other), uploaded
     /// from guest memory or not (count and guest bytes).
+    /// "Not uploaded" is the covering clear (gpu-contract-inventory.md 7.10.11); P-2a (ocarina-walk-design.md 39,
+    /// 41.2) counts apart the uploads skipped because an alias copy of the join writes the whole image.
     std::array<std::atomic<u64>, 3> join_uploaded_n{}, join_uploaded_bytes{}, join_skipped_n{}, join_skipped_bytes{};
+    std::array<std::atomic<u64>, 3> join_alias_skipped_n{}, join_alias_skipped_bytes{};
     /// Of those created in a clear and not covered by it: why (ClearCover verdict [0] channel or aspect, [1] layers or
     /// levels, [2] area, [3] the image receives contents) times the kind of format ([0] colour, [1] depth, [2] depth
     /// with stencil or stencil); index reason * 3 + kind.
     std::array<std::atomic<u64>, 12> join_clear_uncovered{};
     /// Of the uploaded ones: those with a join copy, and those with an alias copy that writes the whole image
-    /// (texture_cache/alias_cover.h), count and guest bytes.
+    /// (texture_cache/alias_cover.h), count and guest bytes. Since P-2a the second is only an upload that is deferred
+    /// (asynchronous decode), which the alias copy does not skip.
     std::atomic<u64> join_with_copy_n{}, join_with_copy_bytes{}, join_whole_copy_n{}, join_whole_copy_bytes{};
     /// The address with the most of those creations in the interval `join_top_interval`, and its distinct sizes.
     /// Written field by field under the texture cache lock, read by the report without it (statistics only).

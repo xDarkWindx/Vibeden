@@ -9,7 +9,8 @@
 # seeds 11 and 12 (docs/gpu-contract-inventory.md 7.10.8, D4; 7.10.11, step 1; 7.10.18, step 2). The headers are pure:
 # there is no stand-in. It does NOT cover the wiring in the texture cache, in the rasterizers and in the readers that
 # query the published ranges. Needs Catch2 3. Also alias_cover.cpp against alias_cover.h (D1 of
-# docs/ocarina-walk-design.md 9.2, statistics only), which does not cover the counting in JoinImages either.
+# docs/ocarina-walk-design.md 9.2) and its upload decision (P-2a, same doc, 39 and 41.2), which does not cover the
+# wiring in JoinImages (the inputs it builds, the skip itself) either.
 #
 # Usage: tools/clear-cover-harness/run.sh
 

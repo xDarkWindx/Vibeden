@@ -404,9 +404,16 @@ private:
     [[nodiscard]] bool IsCreatedByCoveringClear(const RenderTargetRequest* target,
                                                 const ImageBase& image, bool receives_contents);
 
-    /// D1 (docs/ocarina-walk-design.md 9.2), statistics only: why the new image of a join was uploaded and whether an
-    /// alias copy would write it whole. JoinImages calls it with the statistics on, for 1 MiB or more of guest bytes.
-    void NoteJoinForStats(const Image& new_image, const RenderTargetRequest* target, bool created_by_covering_clear);
+    /// P-2a (docs/ocarina-walk-design.md 39, 41.2): whether an alias copy the join's copy loop will run writes every
+    /// texel of the new image (AliasCover::WritesWholeImage on the copies AddImageAlias made). JoinImages calls it
+    /// after the aliases are registered and before the copies run.
+    [[nodiscard]] bool JoinHasWholeAliasCopy(const Image& new_image) const;
+
+    /// D1 (docs/ocarina-walk-design.md 9.2), statistics only: why the new image of a join was uploaded or not (P-2a:
+    /// the covering clear, or a whole alias copy) and whether an alias copy writes it whole. JoinImages calls it with
+    /// the statistics on, for 1 MiB or more of guest bytes.
+    void NoteJoinForStats(const Image& new_image, const RenderTargetRequest* target, AliasCover::Upload upload,
+                          bool whole_alias_copy);
 
     /// Deletes, without a download, the registered images whose guest range lies whole inside the render target
     /// JoinImages has just created by a clear that covers it, and records each range in `discarded_ranges`

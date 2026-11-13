@@ -114,7 +114,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/tests/video_core/alias_cover.cpp` | D1 (docs/ocarina-walk-design.md 9.2) against the real video_core/texture_cache/alias_cover.h. |
+| `src/tests/video_core/alias_cover.cpp` | D1 (docs/ocarina-walk-design.md 9.2) and the upload decision of P-2a (same doc, 39 and 41.2) against the real video_core/texture_cache/alias_cover.h. |
 | `src/tests/video_core/clear_cover.cpp` | "The clear covers the image" and "the range lies inside": the two pure decisions of |
 | `src/tests/video_core/command_list_diag.cpp` | testes do diagnóstico `EDEN_LIST_DIAG=cmd` (`[cmd-diag]`, `command-list-harness`) |
 | `src/tests/video_core/composite_owner.cpp` | Inventory 7.8 step 1: the production tracker (video_core/composite_owner.h) with real threads. |
@@ -217,7 +217,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
-| `src/video_core/texture_cache/alias_cover.h` | D1 (docs/ocarina-walk-design.md 9.2): statistics only. Whether one alias copy of a joined image |
+| `src/video_core/texture_cache/alias_cover.h` | D1 (docs/ocarina-walk-design.md 9.2): whether one alias copy of a joined image writes the whole new image; P-2a (same doc, 39 and 41.2) decides the join's upload with it (`DecideUpload`). |
 | `src/video_core/texture_cache/bc_transcode.h` | Pure layout of the GPU ASTC -> BC1/BC3 transcode (inventory 7.11.12, item 4): where each level's |
 | `src/video_core/texture_cache/buffer_texture_record.h` | What the draw does with the one record of a buffer-backed texture table that a one-element descriptor names |
 | `src/video_core/texture_cache/buffer_texture_view.h` | The aspect an image view was created with, as the backend reports it (Vulkan: ImageView::ViewAspectMask). |

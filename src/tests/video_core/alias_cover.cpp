@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// D1 (docs/ocarina-walk-design.md 9.2) against the real video_core/texture_cache/alias_cover.h.
+// D1 (docs/ocarina-walk-design.md 9.2) and the upload decision of P-2a (same doc, 39 and 41.2) against the real
+// video_core/texture_cache/alias_cover.h.
 
 #include <array>
+#include <span>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
@@ -113,6 +115,73 @@ TEST_CASE("alias cover: sparse images on either side do not cover", "[alias-cove
     ImageFacts sparse_target = Target;
     sparse_target.sparse = true;
     CHECK_FALSE(Covers(GoodAlias(), Covering, sparse_target));
+}
+
+namespace {
+// P-2a: the decision of JoinImages for a one-level, one-layer 64x32-block image.
+constexpr std::array<LevelBlocks, 1> OneLevel{{{64, 32}}};
+const std::vector<ImageCopy> OneLevelCovering{Whole(0, 1, 64, 32)};
+
+Upload Decide(const std::vector<AliasCopy>& aliases, std::span<const LevelBlocks> levels = OneLevel,
+              const ImageFacts& target = Target, bool covering_clear = false, bool deferred = false) {
+    return DecideUpload(covering_clear, AnyWritesWholeImage(aliases, target, levels, 1), deferred);
+}
+} // namespace
+
+TEST_CASE("alias cover: P-2a skips the upload when one copied alias covers the image", "[alias-cover]") {
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}) == Upload::SkippedWholeAliasCopy);
+    // One covering alias among others that do not is enough, in any order.
+    Alias cpu_modified = GoodAlias();
+    cpu_modified.cpu_modified = true;
+    const std::vector<ImageCopy> half{Whole(0, 1, 32, 32)};
+    CHECK(Decide({{cpu_modified, OneLevelCovering}, {GoodAlias(), half}, {GoodAlias(), OneLevelCovering}}) ==
+          Upload::SkippedWholeAliasCopy);
+    // No alias: the guest bytes are uploaded.
+    CHECK(Decide({}) == Upload::Guest);
+}
+
+TEST_CASE("alias cover: P-2a uploads when no copied alias covers the image", "[alias-cover]") {
+    Alias cpu_modified = GoodAlias();
+    cpu_modified.cpu_modified = true;
+    CHECK(Decide({{cpu_modified, OneLevelCovering}}) == Upload::Guest);
+    Alias unsafe = GoodAlias();
+    unsafe.safe_gpu_copy = false;
+    CHECK(Decide({{unsafe, OneLevelCovering}}) == Upload::Guest);
+    Alias not_gpu_modified = GoodAlias();
+    not_gpu_modified.gpu_modified = false;
+    CHECK(Decide({{not_gpu_modified, OneLevelCovering}}) == Upload::Guest);
+    Alias multisampled = GoodAlias();
+    multisampled.image.samples = 2;
+    CHECK(Decide({{multisampled, OneLevelCovering}}) == Upload::Guest);
+    // The alias was not added (no entry in join_alias_indices): the copy loop skips it.
+    Alias not_added = GoodAlias();
+    not_added.has_copies = false;
+    CHECK(Decide({{not_added, OneLevelCovering}}) == Upload::Guest);
+    // Smaller than the image.
+    const std::vector<ImageCopy> narrower{Whole(0, 1, 63, 32)};
+    const std::vector<ImageCopy> shorter{Whole(0, 1, 64, 31)};
+    CHECK(Decide({{GoodAlias(), narrower}}) == Upload::Guest);
+    CHECK(Decide({{GoodAlias(), shorter}}) == Upload::Guest);
+    Alias other_format = GoodAlias();
+    other_format.image.format = 9;
+    CHECK(Decide({{other_format, OneLevelCovering}}) == Upload::Guest);
+    // The image has more levels than the copies cover.
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}, Levels) == Upload::Guest);
+    Alias sparse = GoodAlias();
+    sparse.image.sparse = true;
+    CHECK(Decide({{sparse, OneLevelCovering}}) == Upload::Guest);
+    ImageFacts sparse_target = Target;
+    sparse_target.sparse = true;
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}, OneLevel, sparse_target) == Upload::Guest);
+}
+
+TEST_CASE("alias cover: P-2a keeps the covering clear first and the deferred upload", "[alias-cover]") {
+    CHECK(DecideUpload(true, false, false) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, true, false) == Upload::SkippedCoveringClear);
+    CHECK(DecideUpload(true, false, true) == Upload::SkippedCoveringClear);
+    // An asynchronous decode lands after the copies: the upload stays.
+    CHECK(Decide({{GoodAlias(), OneLevelCovering}}, OneLevel, Target, false, true) == Upload::Guest);
+    CHECK(DecideUpload(false, false, false) == Upload::Guest);
 }
 
 TEST_CASE("alias cover: the address recreated most and its distinct sizes", "[alias-cover]") {

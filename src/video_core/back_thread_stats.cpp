@@ -405,17 +405,23 @@ void Report() {
         LOG_INFO(Render_Vulkan,
                  "New images from a join, 1 MiB or more (D1): uploaded / not uploaded, per s and KiB/s, by path: render "
                  "target in a clear {:.0f} ({:.0f}) / {:.0f} ({:.0f}), sampled texture {:.0f} ({:.0f}) / {:.0f} ({:.0f}), "
-                 "other {:.0f} ({:.0f}) / {:.0f} ({:.0f}). Render targets in a clear not covered, per s, colour/depth/"
+                 "other {:.0f} ({:.0f}) / {:.0f} ({:.0f}). Upload skipped, a whole alias copy covers it (P-2a), per s "
+                 "(KiB/s): render target in a clear {:.0f} ({:.0f}), sampled texture {:.0f} ({:.0f}), other {:.0f} "
+                 "({:.0f}). Render targets in a clear not covered, per s, colour/depth/"
                  "depth-stencil: channel or aspect {:.0f}/{:.0f}/{:.0f}, layers or levels {:.0f}/{:.0f}/{:.0f}, area "
                  "{:.0f}/{:.0f}/{:.0f}, receives contents {:.0f}/{:.0f}/{:.0f}. Uploaded with a join copy {:.0f}/s "
-                 "({:.0f} KiB/s), with an alias copy that writes the whole image {:.0f}/s ({:.0f} KiB/s). Address created "
-                 "most {:#x}: {}",
+                 "({:.0f} KiB/s), with an alias copy that writes the whole image (deferred upload) {:.0f}/s "
+                 "({:.0f} KiB/s). "
+                 "Address created most {:#x}: {}",
                  per_s(Take(shared.join_uploaded_n[0])), kib_per_s(Take(shared.join_uploaded_bytes[0])),
                  per_s(Take(shared.join_skipped_n[0])), kib_per_s(Take(shared.join_skipped_bytes[0])),
                  per_s(Take(shared.join_uploaded_n[1])), kib_per_s(Take(shared.join_uploaded_bytes[1])),
                  per_s(Take(shared.join_skipped_n[1])), kib_per_s(Take(shared.join_skipped_bytes[1])),
                  per_s(Take(shared.join_uploaded_n[2])), kib_per_s(Take(shared.join_uploaded_bytes[2])),
                  per_s(Take(shared.join_skipped_n[2])), kib_per_s(Take(shared.join_skipped_bytes[2])),
+                 per_s(Take(shared.join_alias_skipped_n[0])), kib_per_s(Take(shared.join_alias_skipped_bytes[0])),
+                 per_s(Take(shared.join_alias_skipped_n[1])), kib_per_s(Take(shared.join_alias_skipped_bytes[1])),
+                 per_s(Take(shared.join_alias_skipped_n[2])), kib_per_s(Take(shared.join_alias_skipped_bytes[2])),
                  per_s(uncovered[0]), per_s(uncovered[1]), per_s(uncovered[2]), per_s(uncovered[3]),
                  per_s(uncovered[4]), per_s(uncovered[5]), per_s(uncovered[6]), per_s(uncovered[7]),
                  per_s(uncovered[8]), per_s(uncovered[9]), per_s(uncovered[10]), per_s(uncovered[11]),

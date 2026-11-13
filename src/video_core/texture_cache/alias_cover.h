@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// D1 (docs/ocarina-walk-design.md 9.2): statistics only. Whether one alias copy of a joined image
-// would write every texel of the new image, by the definition of Eglantine-Community/Eglantine
-// 7795aac2a (texture_cache.h, `alias_copy` and `writes_whole_image`), so that the next step (P-2)
-// can know how often the upload of a new image is overwritten whole. Nothing here decides an
-// upload. And the distinct sizes created at the address recreated most in a report interval.
+// D1 (docs/ocarina-walk-design.md 9.2): whether one alias copy of a joined image writes every
+// texel of the new image, by the definition of Eglantine-Community/Eglantine 7795aac2a
+// (texture_cache.h, `alias_copy` and `writes_whole_image`). P-2a (same doc, 39 as amended by 41.2)
+// decides the upload of the new image with it, on the copies AddImageAlias really made
+// (DecideUpload). And, statistics only, the distinct sizes created at the address recreated most in
+// a report interval.
 
 #pragma once
 
@@ -75,6 +76,41 @@ struct LevelBlocks {
         }
     }
     return true;
+}
+
+/// One alias copy of the join, as the copy loop will run it: the alias and the copies into the new
+/// image that AddImageAlias made (the new image's AliasedImage entry; empty when it has none).
+struct AliasCopy {
+    Alias alias;
+    std::span<const ImageCopy> copies;
+};
+
+/// P-2a: some alias copy the join runs writes every texel of the new image.
+[[nodiscard]] inline bool AnyWritesWholeImage(std::span<const AliasCopy> aliases, const ImageFacts& target,
+                                              std::span<const LevelBlocks> levels, std::int32_t layers) {
+    return std::ranges::any_of(aliases, [&](const AliasCopy& candidate) {
+        return WritesWholeImage(candidate.alias, target, levels, layers, candidate.copies);
+    });
+}
+
+/// How the new image of a join gets its first contents.
+enum class Upload {
+    Guest,                 ///< RefreshContents: the guest bytes are uploaded
+    SkippedCoveringClear,  ///< A clear that covers it comes next (gpu-contract-inventory.md 7.10.11)
+    SkippedWholeAliasCopy, ///< An alias copy of the join writes it whole before anything reads it (P-2a)
+};
+
+/// P-2a: the covering clear decides first, as before. Otherwise the upload is skipped when an alias
+/// copy writes the whole image, unless the upload is deferred: an asynchronous decode lands after the
+/// join's copies and overwrites them, so skipping it would change the contents.
+[[nodiscard]] constexpr Upload DecideUpload(bool covering_clear, bool whole_alias_copy, bool deferred_upload) {
+    if (covering_clear) {
+        return Upload::SkippedCoveringClear;
+    }
+    if (whole_alias_copy && !deferred_upload) {
+        return Upload::SkippedWholeAliasCopy;
+    }
+    return Upload::Guest;
 }
 
 /// The sizes created at each address in one report interval, and the address created most.
