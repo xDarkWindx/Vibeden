@@ -156,9 +156,11 @@ constexpr bool ValidRegisters(const Registers& registers) {
     return true;
 }
 
+/// Every form declares its registers (NoRegisters when it names none): a form that does not cannot build, so Context::Reg
+/// never meets an opcode without a declaration.
 constexpr bool AddRegisters(HandlerTable& table, std::span<const HandlerEntry> entries) {
     for (const HandlerEntry& entry : entries) {
-        if (!ValidRegisters(entry.registers)) return false;
+        if (!entry.registers.declared || !ValidRegisters(entry.registers)) return false;
         table.registers[entry.opcode] = entry.registers;
     }
     return true;
@@ -222,8 +224,8 @@ constexpr HandlerTable MakeHandlerTable() {
 }
 
 inline constexpr HandlerTable Table = MakeHandlerTable();
-static_assert(Table.valid, "an opcode is listed twice, out of range or without a function, or its known bits or "
-                            "declared forms are inconsistent");
+static_assert(Table.valid, "an opcode is listed twice, out of range or without a function, or its known bits, "
+                            "declared forms or register operands are missing or inconsistent");
 } // namespace Detail
 
 /// The family function for `opcode` (remapped, below 0x1000), or null when no family lowers it.

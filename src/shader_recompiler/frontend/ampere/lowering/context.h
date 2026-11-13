@@ -348,7 +348,7 @@ struct Context {
         const u32 form = insn.Bits(9, 3);
         u32 reg{}, kind{}, abs{}, neg{};
         if (which == 0) {
-            reg = insn.Bits(24, 8); abs = insn.Bits(73, 1); neg = insn.Bits(72, 1);
+            reg = Reg(24); abs = insn.Bits(73, 1); neg = insn.Bits(72, 1);
         } else {
             if (form != 1 && form != 2 && form != 3 && form != 4 && form != 5 && form != 6 && form != 7) {
                 operand_error = "native ALU source form"; return 255;
@@ -360,14 +360,14 @@ struct Context {
                 if (kind == 2 || kind == 3) { abs = insn.Bits(62, 1); neg = insn.Bits(63, 1); }
             } else {
                 const bool upper = which == 1 ? (form == 2 || form == 3 || form == 7) : true;
-                reg = insn.Bits(upper ? 64 : 32, 8);
+                reg = Reg(upper ? 64 : 32);
                 abs = insn.Bits(upper ? 74 : 62, 1); neg = insn.Bits(upper ? 75 : 63, 1);
             }
         }
         return Materialize(kind, reg, ScratchA + which, floating && abs, floating && neg);
     }
     HalfSource HalfSourceOf(u32 which) {
-        if (which == 0) return {insn.Bits(24, 8), insn.Bits(74, 2),
+        if (which == 0) return {Reg(24), insn.Bits(74, 2),
                                 insn.Bits(73, 1) != 0, insn.Bits(72, 1) != 0};
         const u32 form = insn.Bits(9, 3);
         const bool wide = which == 1 ? (form == 4 || form == 5) : (form == 2 || form == 3);
@@ -378,7 +378,7 @@ struct Context {
                     !immediate && insn.Bits(62, 1), !immediate && insn.Bits(63, 1)};
         }
         const bool upper = which == 2 || form == 2 || form == 3;
-        return {insn.Bits(upper ? 64 : 32, 8), insn.Bits(upper ? 81 : 60, 2),
+        return {Reg(upper ? 64 : 32), insn.Bits(upper ? 81 : 60, 2),
                 insn.Bits(upper ? 83 : 62, 1) != 0, insn.Bits(upper ? 84 : 63, 1) != 0};
     }
     void ExtractHalf(HalfSource source, u32 lane, u32 target) {

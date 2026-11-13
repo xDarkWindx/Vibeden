@@ -125,3 +125,16 @@ TEST_CASE("Native surface store data inside the reserve is refused, not stored",
     CHECK_FALSE(unspilled);
     CHECK(unspilled.error == "native program uses lowering scratch registers");
 }
+
+TEST_CASE("Every form of the native lowering declares its register operands", "[native-register-operands]") {
+    // lowering/dispatch.h refuses to build a table with an undeclared form; this states the same at run time, with the
+    // remapped uniform opcodes, whose declarations dispatch.h adds itself.
+    u32 forms{};
+    for (u32 opcode = 0; opcode < Lowering::OpcodeCount; ++opcode) {
+        if (!Lowering::Handlers[opcode] && !Lowering::IsRemappedOpcode(opcode)) continue;
+        ++forms;
+        INFO("opcode " << opcode);
+        CHECK(Lowering::RegistersOf(opcode).declared);
+    }
+    CHECK(forms == 232);
+}
