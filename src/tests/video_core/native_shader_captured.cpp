@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The hidden case of dumped native shaders (S15-B7, Smell-D12 in docs/history/code-smells-2026-11-12.md 6): a captured
-// graphics pair and the dumped compute programs of a fixture directory (EDEN_NATIVE_SHADER_FIXTURES), through the CFG,
-// TranslateProgram and, with EDEN_NATIVE_SPIRV_CHECK, EmitSPIRV. Moved out of native_shader.cpp so that
-// tools/native-shader-harness/ir_suite.sh builds it alone (NATIVE_IR_TEST=native_shader_captured.cpp).
+// graphics pair and the dumped compute, task, mesh, fragment, vertex and geometry programs of a fixture directory
+// (EDEN_NATIVE_SHADER_FIXTURES), through the CFG, TranslateProgram and, with EDEN_NATIVE_SPIRV_CHECK, EmitSPIRV. Moved
+// out of native_shader.cpp so that tools/native-shader-harness/ir_suite.sh builds it alone
+// (NATIVE_IR_TEST=native_shader_captured.cpp).
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -76,6 +78,181 @@ void ReportInfo(const std::filesystem::path& path, IR::Program& program) {
            << " undefined_u32=" << program.info.undefined_u32_values
            << " undefined_u1=" << program.info.undefined_u1_values << " undefined_phi_uses=" << phi_uses
            << " undefined_direct_uses=" << direct_uses << '\n';
+}
+
+// The code of a dumped program as DumpImpl wrote it: loaded from `start` (the environment's initial offset, or 0x50
+// for a compute dump without one), the zero words that pad the file dropped unless they belong to the native address
+// map that ends the program, and the count of nonzero words at scheduling positions (absolute addresses that are
+// multiples of 0x20, location.h): the lowering leaves those zero, so a nonzero one means the phase is wrong.
+struct DumpedCode {
+    std::vector<u64> code;
+    u32 misplaced{};
+};
+
+DumpedCode LoadDumpedCode(const std::filesystem::path& path, u32 start) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    DumpedCode dumped;
+    auto& code = dumped.code;
+    code.resize(start / 8 + static_cast<size_t>(file.tellg()) / 8);
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(code.data() + start / 8), static_cast<std::streamsize>((code.size() - start / 8) * 8));
+    while (code.size() > start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) code.pop_back();
+    size_t program_end = code.size();
+    if (Shader::Ampere::HasNativeAddressMap(code)) program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
+    for (size_t index = start / 8; index < program_end; ++index) {
+        if ((index * 8) % 0x20 == 0 && code[index] != 0) ++dumped.misplaced;
+    }
+    return dumped;
+}
+
+/// The environment file beside a dump (<stem>.env, S15-D33), parsed; a missing file reads as empty text and is refused.
+VideoCommon::ShaderDumpEnv::Parsed ReadDumpEnv(const std::filesystem::path& env_path) {
+    std::ifstream env_file(env_path, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>{env_file}, std::istreambuf_iterator<char>{}};
+    return VideoCommon::ShaderDumpEnv::Parse(text);
+}
+
+// A dumped graphics, task or mesh program with an environment of the current format (stage and program header,
+// f23deb3 and later): every value comes from the .env, and a constant buffer word the emulator did not read fails the
+// program (the cloud diverged from it). What the .env does not carry: the texture type of a handle (texture_type,
+// the same for every handle), the storage pointer classification (the Environment default, "is a pointer") and the
+// viewport transform state (EmptyEnvironment: enabled, so the position pass does nothing).
+class DumpedGraphicsEnvironment final : public EmptyEnvironment {
+public:
+    DumpedGraphicsEnvironment(const std::vector<u64>& code_, const VideoCommon::ShaderDumpEnv::Env& dump_)
+        : code{code_}, dump{dump_} {
+        stage = static_cast<Shader::Stage>(*dump.stage);
+        start_address = dump.start_address;
+        std::memcpy(&sph, dump.header->data(), sizeof(sph));
+        if (dump.mesh_registers) mesh_registers = *dump.mesh_registers;
+        if (dump.mesh_primitive_header) {
+            std::memcpy(&mesh_primitive_header, dump.mesh_primitive_header->data(), sizeof(mesh_primitive_header));
+        }
+        is_proprietary_driver = true;
+    }
+    u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
+    u32 TranslateProgramAddress(u32 address) const override {
+        const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
+        if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
+        return *translated;
+    }
+    u32 LocalMemorySize() const override { return dump.local_memory_size; }
+    u32 SharedMemorySize() const override { return dump.shared_memory_size; }
+    std::array<u32, 3> WorkgroupSize() const override { return dump.workgroup_size; }
+    u32 TextureBoundBuffer() const override { return dump.texture_bound; }
+    Shader::TextureType ReadTextureType(u32) override { return texture_type; }
+    u32 ReadCbufValue(u32 bank, u32 offset) override {
+        const auto found = std::ranges::find_if(dump.cbuf_reads, [&](const auto& read) {
+            return read.bank == bank && read.offset == offset;
+        });
+        if (found == dump.cbuf_reads.end()) {
+            throw std::logic_error("constant read the emulator did not make: bank " + std::to_string(bank) +
+                                   " offset " + std::to_string(offset));
+        }
+        return found->value;
+    }
+    const std::vector<u64>& code;
+    const VideoCommon::ShaderDumpEnv::Env& dump;
+    Shader::TextureType texture_type{}; ///< task and mesh: EmptyEnvironment's value, as before S16.19
+};
+
+// S16.19: the host of the user's machine (an NVIDIA card, Vulkan), for the fragment, vertex and geometry dumps. The
+// fields that vk_pipeline_cache.cpp derives from the driver id or a policy are set as it sets them for NVIDIA; the
+// device limits and features are the ones NVIDIA drivers of that generation report (not read from a log of the
+// user's machine). Without the descriptor limits, ApplyDescriptorLimitPolicy would not even raise them to 1024: a
+// zero limit caps a dynamic texture array at one element and refuses every buffer-backed texture table.
+Shader::HostTranslateInfo UserHost() {
+    Shader::HostTranslateInfo host{
+        .min_ssbo_alignment = 16,
+        .max_per_stage_descriptor_sampled_images = 1048576,
+        .max_per_stage_resources = 4294967295U,
+        .max_descriptor_set_samplers = 1048576,
+        .max_descriptor_set_uniform_buffers = 1048576,
+        .max_descriptor_set_uniform_buffers_dynamic = 15,
+        .max_descriptor_set_storage_buffers = 1048576,
+        .max_descriptor_set_storage_buffers_dynamic = 16,
+        .max_descriptor_set_sampled_images = 1048576,
+        .max_descriptor_set_storage_images = 1048576,
+        .max_descriptor_set_input_attachements = 1048576,
+        .support_float64 = true,
+        .support_float16 = true,
+        .support_int64 = true,
+        .needs_demote_reorder = false, // AMD and Samsung only
+        .support_snorm_render_buffer = true,
+        .support_viewport_index_layer = true,
+        .support_viewport_mask = true,
+        .support_geometry_shader_passthrough = true,
+        .support_conditional_barrier = true, // false only on Intel
+        .single_lane_geometry_subgroups = false,
+        .support_buffer_texture_handles = true, // shaderSampledImageArrayNonUniformIndexing
+        .support_null_descriptor = true,
+        .accept_float_handle_arm = true, // policy texture_handle_float_arm, mode 0 (accept) by default
+    };
+    host.ApplyDescriptorLimitPolicy();
+    return host;
+}
+
+// S16.19: the profile of the same machine for the emission of those dumps; the driver-derived fields as
+// vk_pipeline_cache.cpp sets them for NVIDIA (has_broken_fp16_float_controls among them), the rest as above.
+Shader::Profile UserProfile() {
+    Shader::Profile profile;
+    profile.supported_spirv = 0x00010600;
+    profile.unified_descriptor_binding = true;
+    profile.support_descriptor_aliasing = true;
+    profile.support_int8 = true;
+    profile.support_uniform_and_storage_buffer_8bit = true;
+    profile.support_storage_buffer_8bit = true;
+    profile.support_int16 = true;
+    profile.support_uniform_and_storage_buffer_16bit = true;
+    profile.support_storage_buffer_16bit = true;
+    profile.support_int64 = true;
+    profile.support_float_controls = true;
+    profile.support_separate_denorm_behavior = true;
+    profile.support_separate_rounding_mode = true;
+    profile.support_fp16_denorm_preserve = true;
+    profile.support_fp32_denorm_preserve = true;
+    profile.support_fp32_denorm_flush = true;
+    profile.support_fp16_signed_zero_nan_preserve = true;
+    profile.support_fp32_signed_zero_nan_preserve = true;
+    profile.support_fp64_signed_zero_nan_preserve = true;
+    profile.support_explicit_workgroup_layout = true;
+    profile.support_workgroup_layout_8bit_access = true;
+    profile.support_workgroup_layout_16bit_access = true;
+    profile.support_quad_shuffles = true;
+    profile.support_vote = true;
+    profile.support_shuffle_relative = true;
+    profile.supported_subgroup_stages |= (1U << static_cast<u32>(Shader::Stage::Task)) |
+                                         (1U << static_cast<u32>(Shader::Stage::Mesh));
+    profile.support_viewport_index_layer_non_geometry = true;
+    profile.support_viewport_mask = true;
+    profile.support_typeless_image_loads = true;
+    profile.support_demote_to_helper_invocation = true;
+    profile.support_int64_atomics = true;
+    profile.support_shared_int64_atomics = true;
+    profile.support_derivative_control = true;
+    profile.support_geometry_shader_passthrough = true;
+    profile.support_native_ndc = true;
+    profile.support_scaled_attributes = true;
+    profile.support_multi_viewport = true;
+    profile.support_geometry_streams = true;
+    profile.support_sampled_image_array_nonuniform_indexing = true;
+    profile.support_storage_image_array_nonuniform_indexing = true;
+    profile.support_uniform_texel_buffer_array_nonuniform_indexing = true;
+    profile.support_storage_texel_buffer_array_nonuniform_indexing = true;
+    profile.has_broken_fp16_float_controls = true; // driver_id == NVIDIA_PROPRIETARY
+    profile.max_subgroup_size = 32;
+    profile.min_ssbo_alignment = 16;
+    profile.max_user_clip_distances = 8;
+    return profile;
+}
+
+// The module of an emitted program, kept with EDEN_NATIVE_SPIRV_OUT=<directory> as <stem>.spv.
+void KeepModule(const std::filesystem::path& path, const std::vector<u32>& binary) {
+    if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
+        std::filesystem::create_directories(out);
+        std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
+        module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
+    }
 }
 } // Anonymous namespace
 
@@ -289,31 +466,16 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
         }
         const u32 dump_start = dump_env ? dump_env->initial_offset : 0x50;
         const u32 cfg_start = dump_env ? dump_env->start_address : dump_start;
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        std::vector<u64> code(dump_start / 8 + static_cast<size_t>(file.tellg()) / 8);
-        file.seekg(0);
-        file.read(reinterpret_cast<char*>(code.data() + dump_start / 8),
-                  static_cast<std::streamsize>((code.size() - dump_start / 8) * 8));
         // DumpImpl pads the file with zero words; a native program ends with its address map (entries, count, magic),
         // which the lowering appended after the code and which maps branch targets as in the emulator.
-        while (code.size() > dump_start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) {
-            code.pop_back();
-        }
-        size_t program_end = code.size();
-        if (Shader::Ampere::HasNativeAddressMap(code)) {
-            program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
-        }
-        u32 misplaced{};
-        for (size_t index = dump_start / 8; index < program_end; ++index) {
-            if ((index * 8) % 0x20 == 0 && code[index] != 0) ++misplaced;
-        }
-        if (misplaced != 0) {
-            failures.push_back(path.filename().string() + " phase: " + std::to_string(misplaced) +
+        const DumpedCode dumped_code = LoadDumpedCode(path, dump_start);
+        if (dumped_code.misplaced != 0) {
+            failures.push_back(path.filename().string() + " phase: " + std::to_string(dumped_code.misplaced) +
                                " nonzero words at scheduling positions");
             continue;
         }
         const std::array<u8, 0x50> no_header{};
-        FixtureEnvironment env{code, no_header, Shader::Stage::Compute};
+        FixtureEnvironment env{dumped_code.code, no_header, Shader::Stage::Compute};
         env.dumped_compute = true;
         env.dump_env = dump_env ? &*dump_env : nullptr;
         ++compute_programs;
@@ -341,11 +503,7 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
                 profile.support_vote = true;
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
-                if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
-                    std::filesystem::create_directories(out);
-                    std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
-                    module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
-                }
+                KeepModule(path, binary);
             }
         } catch (const std::exception& error) {
             failures.push_back(path.filename().string() + " " + step + ": " + error.what());
@@ -442,42 +600,6 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
     // EDEN_NATIVE_SPIRV_CHECK emits, and EDEN_NATIVE_SPIRV_OUT keeps the modules.
     const char* directory = std::getenv("EDEN_NATIVE_SHADER_FIXTURES");
     REQUIRE(directory != nullptr);
-    class MeshFixture final : public EmptyEnvironment {
-    public:
-        MeshFixture(const std::vector<u64>& code_, const VideoCommon::ShaderDumpEnv::Env& dump_)
-            : code{code_}, dump{dump_} {
-            stage = static_cast<Shader::Stage>(*dump.stage);
-            start_address = dump.start_address;
-            std::memcpy(&sph, dump.header->data(), sizeof(sph));
-            if (dump.mesh_registers) mesh_registers = *dump.mesh_registers;
-            if (dump.mesh_primitive_header) {
-                std::memcpy(&mesh_primitive_header, dump.mesh_primitive_header->data(), sizeof(mesh_primitive_header));
-            }
-            is_proprietary_driver = true;
-        }
-        u64 ReadInstruction(u32 address) override { return code.at(address / 8); }
-        u32 TranslateProgramAddress(u32 address) const override {
-            const auto translated = Shader::Ampere::NativeProgramAddress(code, address);
-            if (!translated) throw std::logic_error("invalid private native branch target " + std::to_string(address));
-            return *translated;
-        }
-        u32 LocalMemorySize() const override { return dump.local_memory_size; }
-        u32 SharedMemorySize() const override { return dump.shared_memory_size; }
-        std::array<u32, 3> WorkgroupSize() const override { return dump.workgroup_size; }
-        u32 TextureBoundBuffer() const override { return dump.texture_bound; }
-        u32 ReadCbufValue(u32 bank, u32 offset) override {
-            const auto found = std::ranges::find_if(dump.cbuf_reads, [&](const auto& read) {
-                return read.bank == bank && read.offset == offset;
-            });
-            if (found == dump.cbuf_reads.end()) {
-                throw std::logic_error("constant read the emulator did not make: bank " + std::to_string(bank) +
-                                       " offset " + std::to_string(offset));
-            }
-            return found->value;
-        }
-        const std::vector<u64>& code;
-        const VideoCommon::ShaderDumpEnv::Env& dump;
-    };
     const char* only = std::getenv("EDEN_NATIVE_SHADER_MS");
     std::vector<std::filesystem::path> dumped;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
@@ -490,33 +612,20 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
     std::vector<std::string> failures;
     size_t programs{};
     for (const auto& path : dumped) {
-        const auto env_path = std::filesystem::path{path}.replace_extension(".env");
-        std::ifstream env_file(env_path, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>{env_file}, std::istreambuf_iterator<char>{}};
-        auto parsed = VideoCommon::ShaderDumpEnv::Parse(text);
+        auto parsed = ReadDumpEnv(std::filesystem::path{path}.replace_extension(".env"));
         if (!parsed.env || !parsed.env->stage || !parsed.env->header) {
             failures.push_back(path.filename().string() + " env: " +
                                (parsed.env ? std::string{"no stage or header (dumped before f23deb3)"} : parsed.error));
             continue;
         }
         const auto& dump_env = *parsed.env;
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        const u32 start = dump_env.initial_offset;
-        std::vector<u64> code(start / 8 + static_cast<size_t>(file.tellg()) / 8);
-        file.seekg(0);
-        file.read(reinterpret_cast<char*>(code.data() + start / 8), static_cast<std::streamsize>((code.size() - start / 8) * 8));
-        while (code.size() > start / 8 && code.back() == 0 && !Shader::Ampere::HasNativeAddressMap(code)) code.pop_back();
-        size_t program_end = code.size();
-        if (Shader::Ampere::HasNativeAddressMap(code)) program_end = code.size() - static_cast<size_t>(code[code.size() - 2]) - 2;
-        u32 misplaced{};
-        for (size_t index = start / 8; index < program_end; ++index) {
-            if ((index * 8) % 0x20 == 0 && code[index] != 0) ++misplaced;
-        }
-        if (misplaced != 0) {
-            failures.push_back(path.filename().string() + " phase: " + std::to_string(misplaced) + " nonzero scheduling words");
+        const DumpedCode dumped_code = LoadDumpedCode(path, dump_env.initial_offset);
+        if (dumped_code.misplaced != 0) {
+            failures.push_back(path.filename().string() + " phase: " + std::to_string(dumped_code.misplaced) +
+                               " nonzero scheduling words");
             continue;
         }
-        MeshFixture env{code, dump_env};
+        DumpedGraphicsEnvironment env{dumped_code.code, dump_env};
         ++programs;
         const char* step = "cfg";
         try {
@@ -552,11 +661,7 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
                 Shader::Backend::Bindings bindings;
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
-                if (const char* out = std::getenv("EDEN_NATIVE_SPIRV_OUT")) {
-                    std::filesystem::create_directories(out);
-                    std::ofstream module(std::filesystem::path{out} / (path.stem().string() + ".spv"), std::ios::binary);
-                    module.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(binary.size() * 4));
-                }
+                KeepModule(path, binary);
             }
         } catch (const std::exception& error) {
             failures.push_back(path.filename().string() + " " + step + ": " + error.what());
@@ -566,5 +671,129 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
     for (const auto& failure : failures) list += failure + "\n";
     INFO("task and mesh programs " << programs << ", failed " << failures.size() << "\n" << list);
     REQUIRE(programs != 0);
+    CHECK(failures.empty());
+}
+
+TEST_CASE("Dumped fragment, vertex and geometry programs translate and emit with their environment",
+          "[.native-shader-captured]") {
+    // S16.19 (S16.18 R5): every <title>_<hash>_{fs,vs,gs}.ash whose .env carries the stage and the program header
+    // (f23deb3 and later) is translated as the task and mesh case above does (the .ash from the initial offset, the
+    // CFG from start address + sizeof(ProgramHeader), every constant buffer word from the .env), with the host and
+    // the profile of the user's machine (UserHost, UserProfile). A dump without a .env, or with one written before the
+    // stage and the header existed, cannot be translated faithfully: it is counted as skipped and said in the message,
+    // not failed (the dumps of those builds stay in the archive). EDEN_NATIVE_SHADER_GFX filters by name;
+    // EDEN_NATIVE_IR_DUMP, EDEN_NATIVE_INFO_REPORT, EDEN_NATIVE_SPIRV_CHECK and EDEN_NATIVE_SPIRV_OUT as above. The
+    // emission is of the program alone: a fragment program sees every attribute as written by the previous stage, as
+    // MakeRuntimeInfo does without one, and the rest of the pipeline state (vertex attribute types, alpha test,
+    // transform feedback, topology) is RuntimeInfo's default.
+    const char* directory = std::getenv("EDEN_NATIVE_SHADER_FIXTURES");
+    REQUIRE(directory != nullptr);
+    const char* only = std::getenv("EDEN_NATIVE_SHADER_GFX");
+    std::vector<std::filesystem::path> dumped;
+    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+        const auto name = entry.path().filename().string();
+        if ((name.ends_with("_fs.ash") || name.ends_with("_vs.ash") || name.ends_with("_gs.ash")) &&
+            (!only || name.find(only) != std::string::npos)) {
+            dumped.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(dumped);
+    struct Counts {
+        size_t dumped{};
+        size_t no_env{};
+        size_t old_env{};
+        size_t translated{};
+        size_t emitted{};
+    };
+    // By the stage in the file name: fs, gs, vs.
+    std::map<std::string, Counts> counts;
+    std::vector<std::string> failures;
+    const bool emit = std::getenv("EDEN_NATIVE_SPIRV_CHECK") != nullptr;
+    for (const auto& path : dumped) {
+        const auto name = path.filename().string();
+        const std::string suffix = name.substr(name.size() - 6, 2);
+        Counts& count = counts[suffix];
+        ++count.dumped;
+        const auto env_path = std::filesystem::path{path}.replace_extension(".env");
+        if (!std::filesystem::exists(env_path)) {
+            ++count.no_env;
+            continue;
+        }
+        auto parsed = ReadDumpEnv(env_path);
+        if (!parsed.env) {
+            failures.push_back(name + " env: " + parsed.error);
+            continue;
+        }
+        if (!parsed.env->stage || !parsed.env->header) {
+            ++count.old_env;
+            continue;
+        }
+        const auto& dump_env = *parsed.env;
+        const auto stage = static_cast<Shader::Stage>(*dump_env.stage);
+        const Shader::Stage named = suffix == "fs" ? Shader::Stage::Fragment
+                                  : suffix == "gs" ? Shader::Stage::Geometry
+                                                   : Shader::Stage::VertexB;
+        if (stage != named) {
+            failures.push_back(name + " env: stage " + std::to_string(*dump_env.stage) + " is not the file's");
+            continue;
+        }
+        const DumpedCode dumped_code = LoadDumpedCode(path, dump_env.initial_offset);
+        if (dumped_code.misplaced != 0) {
+            failures.push_back(name + " phase: " + std::to_string(dumped_code.misplaced) + " nonzero scheduling words");
+            continue;
+        }
+        DumpedGraphicsEnvironment env{dumped_code.code, dump_env};
+        // The .env has no texture types; a query or a sample of a bound handle sees a 2D color texture, the most
+        // common one (the compute fixture above does the same).
+        env.texture_type = Shader::TextureType::Color2D;
+        const char* step = "cfg";
+        try {
+            Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_pool;
+            Shader::ObjectPool<IR::Inst> inst_pool;
+            Shader::ObjectPool<IR::Block> block_pool;
+            Shader::Maxwell::Flow::CFG cfg{env, flow_pool,
+                                           dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
+            step = "translate";
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
+            ++count.translated;
+            ReportInfo(path, program);
+            if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
+                std::filesystem::create_directories(out);
+                std::ofstream ir(std::filesystem::path{out} / (path.stem().string() + ".ir"));
+                ir << IR::DumpProgram(program);
+            }
+            if (emit) {
+                step = "emit";
+                Shader::RuntimeInfo runtime;
+                if (stage == Shader::Stage::Fragment) runtime.previous_stage_stores.mask.set();
+                Shader::Maxwell::ConvertLegacyToGeneric(program, runtime);
+                Shader::Backend::Bindings bindings;
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), runtime, program, bindings);
+                if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
+                ++count.emitted;
+                KeepModule(path, binary);
+            }
+        } catch (const std::exception& error) {
+            failures.push_back(name + " " + step + ": " + error.what());
+        }
+    }
+    std::string summary;
+    for (const auto& [suffix, count] : counts) {
+        summary += suffix + ": dumped " + std::to_string(count.dumped) + ", skipped without .env " +
+                   std::to_string(count.no_env) + ", skipped with a .env without stage or header " +
+                   std::to_string(count.old_env) + ", translated " + std::to_string(count.translated) +
+                   (emit ? ", emitted " + std::to_string(count.emitted) : std::string{", not emitted"}) + "\n";
+    }
+    // A skip is said even when nothing fails (a passing case shows no INFO).
+    if (std::ranges::any_of(counts, [](const auto& entry) { return entry.second.no_env + entry.second.old_env != 0; })) {
+        WARN("skipped dumps of fragment, vertex and geometry programs\n" << summary);
+    }
+    std::string list;
+    for (const auto& failure : failures) list += failure + "\n";
+    INFO("fragment, vertex and geometry programs\n" << summary << "failed " << failures.size() << "\n" << list);
+    if (dumped.empty()) {
+        WARN("no fragment, vertex or geometry dump in " << directory);
+        return;
+    }
     CHECK(failures.empty());
 }
