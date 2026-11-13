@@ -550,7 +550,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         };
         const auto extract_half = [&](HalfSource source, u32 lane, u32 target) {
             const bool high = source.swizzle == 3 || (source.swizzle == 0 && lane == 1);
-            emit(0x5ca8000000000000ULL | predicate | target | (u64{2} << 8) |
+            emit(MaxwellOp::F2FRegister | predicate | target | (u64{2} << 8) |
                  (u64{source.swizzle == 1 ? 2U : 1U} << 10) | (u64{source.reg} << 20) |
                  (u64{high} << 41) | (u64{source.negate} << 45) | (u64{source.absolute} << 49));
         };
@@ -582,7 +582,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.words[2] != 0x00200800 || insn.Bits(24, 8) ||
                 (insn.words[1] & ~0xc00000ffU))
                 return fail(index, "native scalar float conversion mode");
-            emit(base(0x5ca8000000000000ULL) | (u64{1} << 8) | (u64{2} << 10) |
+            emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) |
                  (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(62, 1)} << 49) |
                  (u64{insn.Bits(63, 1)} << 45));
             break;
@@ -600,10 +600,10 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (merge) {
                 emit(MaxwellOp::MovRegister | predicate | 250 | (u64{a} << 20) | (u64{15} << 39));
             } else {
-                emit(0x5ca8000000000000ULL | predicate | 250 | (u64{1} << 8) |
+                emit(MaxwellOp::F2FRegister | predicate | 250 | (u64{1} << 8) |
                      (u64{2} << 10) | (u64{a} << 20));
             }
-            emit(0x5ca8000000000000ULL | predicate | 251 | (u64{1} << 8) |
+            emit(MaxwellOp::F2FRegister | predicate | 251 | (u64{1} << 8) |
                  (u64{2} << 10) | (u64{b} << 20));
             emit(base(MaxwellOp::IScaddRegister) | (u64{250} << 8) | (u64{251} << 20) | (u64{16} << 39));
             break;
@@ -613,7 +613,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native half multiply mode");
             const auto a = half_source(0), b = half_source(1);
             const u32 precision = insn.Bits(76, 1) ? 2 : insn.Bits(80, 1);
-            emit(base(0x5d08000000000000ULL) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
+            emit(base(MaxwellOp::HMul2Register) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                  (u64{b.swizzle} << 28) | (u64{b.absolute} << 30) | (u64{a.negate != b.negate} << 31) |
                  (u64{insn.Bits(77, 1)} << 32) | (u64{precision} << 39) |
                  (u64{a.absolute} << 44) | (u64{a.swizzle} << 47));
@@ -630,7 +630,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     return fail(index, "native float-output half add mode");
                 extract_half(b, 0, static_cast<u32>(dest));
             } else {
-                emit(base(0x5d10000000000000ULL) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
+                emit(base(MaxwellOp::HAdd2Register) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                      (u64{b.swizzle} << 28) | (u64{b.absolute} << 30) | (u64{b.negate} << 31) |
                      (u64{insn.Bits(77, 1)} << 32) | (u64{insn.Bits(80, 1)} << 39) |
                      (u64{a.negate} << 43) | (u64{a.absolute} << 44) | (u64{a.swizzle} << 47));
@@ -667,7 +667,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 a.absolute = false;
             }
             const u32 precision = insn.Bits(76, 1) ? 2 : insn.Bits(80, 1);
-            emit(0x5d00000000000000ULL | predicate | (relu ? 254U : dest) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
+            emit(MaxwellOp::HFma2Register | predicate | (relu ? 254U : dest) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                  (u64{b.swizzle} << 28) | (u64{c.negate} << 30) | (u64{a.negate != b.negate} << 31) |
                  (u64{insn.Bits(77, 1)} << 32) | (u64{c.swizzle} << 35) |
                  (u64{precision} << 37) | (u64{c.reg} << 39) | (u64{a.swizzle} << 47));
@@ -708,7 +708,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                       // compare 76-79, FTZ 80, P/Q 81-86, input predicate 87-90.
             if ((insn.words[1] & 0x0fffff00U) || insn.Bits(64, 5))
                 return fail(index, "native half comparison mode");
-            emit(0x5d20000000000000ULL | predicate | insn.Bits(84, 3) | (u64{insn.Bits(81, 3)} << 3) |
+            emit(MaxwellOp::HSetp2Register | predicate | insn.Bits(84, 3) | (u64{insn.Bits(81, 3)} << 3) |
                  (u64{insn.Bits(80, 1)} << 6) | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(60, 2)} << 28) |
                  (u64{insn.Bits(62, 1)} << 30) | (u64{insn.Bits(63, 1)} << 31) |
@@ -726,7 +726,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (insn.Bits(74, 2) != 0 && insn.Bits(74, 2) != 2))
                 return fail(index, "native packed half predicate mode");
             const auto a = half_source(0), b = half_source(2);
-            emit(0x5d20000000000000ULL | predicate | (u64{insn.Bits(81, 3)} << 3) |
+            emit(MaxwellOp::HSetp2Register | predicate | (u64{insn.Bits(81, 3)} << 3) |
                  insn.Bits(84, 3) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                  (u64{insn.Bits(76, 4)} << 35) | (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |
                  (u64{insn.Bits(69, 2)} << 45) | (u64{a.swizzle} << 47) | (u64{insn.Bits(71, 1)} << 49));
@@ -738,7 +738,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (opcode == 0x233 && (insn.words[1] & 0x0fffff00U)))
                 return fail(index, "native packed half comparison mode");
             const auto a = half_source(0), b = half_source(opcode == 0x233 ? 1 : 2);
-            emit(base(0x5d18000000000000ULL) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
+            emit(base(MaxwellOp::HSet2Register) | (u64{a.reg} << 8) | (u64{b.reg} << 20) |
                  (u64{b.swizzle} << 28) | (u64{b.absolute} << 30) | (u64{b.negate} << 31) |
                  (u64{insn.Bits(76, 4)} << 35) | (u64{insn.Bits(87, 4)} << 39) |
                  (u64{a.negate} << 43) | (u64{a.absolute} << 44) | (u64{combine} << 45) |
@@ -762,9 +762,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                     extract_half(b, lane, 251);
                 }
                 const u32 target = lane == 0 ? 252 : 250;
-                emit(0x5c60000000000000ULL | predicate | target | (u64{250} << 8) | (u64{251} << 20) |
+                emit(MaxwellOp::FMnmxRegister | predicate | target | (u64{250} << 8) | (u64{251} << 20) |
                      (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42));
-                emit(0x5ca8000000000000ULL | predicate | target | (u64{1} << 8) |
+                emit(MaxwellOp::F2FRegister | predicate | target | (u64{1} << 8) |
                      (u64{2} << 10) | (u64{target} << 20));
             }
             emit(base(MaxwellOp::IScaddRegister) | (u64{250} << 8) | (u64{252} << 20) | (u64{16} << 39));
@@ -886,7 +886,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 // Adapted from Eglantine 78743f3: internal pseudo-op, not a Maxwell ISA instruction. One shared
                 // software loop per program avoids expanding every HMMA into hundreds of instructions. A guarded
                 // HMMA retains the inline path: the shared shuffle function requires converged participating lanes.
-                emit(0x5d30000000000000ULL | predicate | dest | (u64{a} << 8) | (u64{b} << 20) |
+                emit(MaxwellOp::TensorMulAdd | predicate | dest | (u64{a} << 8) | (u64{b} << 20) |
                      (u64{c} << 39) | (u64{1} << 48) | (u64{depth == 8} << 49));
                 break;
             }
@@ -898,11 +898,11 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                      (u64{lane} << 20) | (u64{1} << 29) | (u64{0x1f} << 34) | (u64{7} << 48));
             };
             const auto round_half = [&](u32 reg) {
-                emit(0x5ca8000000000000ULL | predicate | reg | (u64{1} << 8) |
+                emit(MaxwellOp::F2FRegister | predicate | reg | (u64{1} << 8) |
                      (u64{2} << 10) | (u64{reg} << 20));
             };
             const auto fma = [&](u32 target, u32 lhs, u32 rhs) {
-                emit(0x5980000000000000ULL | predicate | target | (u64{lhs} << 8) |
+                emit(MaxwellOp::FFmaRegister | predicate | target | (u64{lhs} << 8) |
                      (u64{rhs} << 20) | (u64{target} << 39));
             };
             for (u32 row = 0; row < 2; ++row) {
@@ -1458,7 +1458,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native swizzled add mode");
             // Maxwell encodes operand signs rather than the native operation enum.
             const u32 maxwell = swizzle == 0x66 ? 0x99U : swizzle == 0x5a ? 0xa5U : 0xd7U;
-            emit(base(0x50f8000000000000ULL) | (u64{insn.Bits(24, 8)} << 8) |
+            emit(base(MaxwellOp::FSwzAdd) | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{insn.Bits(64, 8)} << 20) | (u64{maxwell} << 28));
             if (swizzle == 0xeb) {
                 // The destination's sign flipped in place (LOP32I.XOR 0x80000000), the negation this file already uses.
@@ -2151,7 +2151,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.words[2] != 0x0021d800 || (insn.words[1] & ~0xffU) ||
                 insn.Bits(24, 8) || (dest & 1) || dest >= 254)
                 return fail(index, "native unsigned 64-bit float conversion mode");
-            emit(base(0x5cb0000000000000ULL) | (u64{3} << 8) | (u64{2} << 10) |
+            emit(base(MaxwellOp::F2IRegister) | (u64{3} << 8) | (u64{2} << 10) |
                  (u64{insn.Bits(32, 8)} << 20) | (u64{3} << 39) | (u64{1} << 44));
             break;
         }
@@ -2190,21 +2190,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (!is_signed) {
                 // Clear NaNs without consuming a guest predicate. Clamp the
                 // conversion below 2^32, retaining an overflow mask for saturation.
-                emit(0x5800000000000000ULL | predicate | 250 | (u64{source} << 8) |
+                emit(MaxwellOp::FSetRegister | predicate | 250 | (u64{source} << 8) |
                      (u64{source} << 20) | (u64{7} << 39) | (u64{7} << 48));
                 emit(MaxwellOp::LopRegister | predicate | 250 | (u64{source} << 8) |
                      (u64{250} << 20) | (u64{7} << 48));
                 if (!small && !short_trunc) {
                 mov_imm(252, 0x4f800000);
-                emit(0x5800000000000000ULL | predicate | 251 | (u64{250} << 8) |
+                emit(MaxwellOp::FSetRegister | predicate | 251 | (u64{250} << 8) |
                      (u64{252} << 20) | (u64{7} << 39) | (u64{6} << 48));
                 mov_imm(252, 0x4f7fffff);
-                emit(0x5c60000000000000ULL | predicate | 250 | (u64{250} << 8) |
+                emit(MaxwellOp::FMnmxRegister | predicate | 250 | (u64{250} << 8) |
                      (u64{252} << 20) | (u64{7} << 39));
                 }
                 source = 250;
             }
-            emit(base(0x5cb0000000000000ULL) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
+            emit(base(MaxwellOp::F2IRegister) | (u64{small || signed_byte || short_trunc ? 1U : 2U} << 8) | (u64{2} << 10) |
                  (u64{is_signed} << 12) | (u64{source} << 20) |
                  (u64{small || nearest ? 0U : floor ? 1U : round_up ? 2U : 3U} << 39) |
                  (u64{insn.Bits(80, 1)} << 44));
@@ -2343,8 +2343,8 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 if (half_results) {
                     // Pairs of components as halves, the second value in the high half (F2F twice, then ISCADD).
                     const auto pack = [&](u32 target, u32 low, u32 high) {
-                        emit(0x5ca8000000000000ULL | predicate | 246 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
-                        emit(0x5ca8000000000000ULL | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
+                        emit(MaxwellOp::F2FRegister | predicate | 246 | (u64{1} << 8) | (u64{2} << 10) | (u64{low} << 20));
+                        emit(MaxwellOp::F2FRegister | predicate | 247 | (u64{1} << 8) | (u64{2} << 10) | (u64{high} << 20));
                         emit(MaxwellOp::IScaddRegister | predicate | target | (u64{247} << 8) | (u64{246} << 20) | (u64{16} << 39));
                     };
                     pack(static_cast<u32>(dest), 250, count > 1 ? 251U : 255U);
@@ -3055,7 +3055,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(75, 2) != 2 || insn.Bits(84, 2) != 2 || insn.Bits(81, 3) ||
                 insn.Bits(86, 6)) return fail(index, "native floating round format");
             if (opcode == 0xb07 && !valid_cbuf()) return fail(index, "native constant buffer address");
-            emit(base(opcode == 0xb07 ? 0x4ca8000000000000ULL : 0x5ca8000000000000ULL) | (u64{2} << 8) | (u64{2} << 10) |
+            emit(base(opcode == 0xb07 ? MaxwellOp::F2FCbuf : MaxwellOp::F2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
                  (opcode == 0xb07 ? cbuf() : u64{insn.Bits(32, 8)} << 20) | (u64{8 + insn.Bits(78, 2)} << 39) |
                  (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(63, 1)} << 45) |
                  (u64{insn.Bits(62, 1)} << 49));
@@ -3146,7 +3146,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23: { // FFMA
             if (insn.Bits(76, 1) || (insn.Bits(81, 11) & ~((opcode == 0xc23 || opcode == 0xe23) ? 0x400U : 0U))) return fail(index, "native FFMA denormal/source mode");
             const u32 a = operand(0), b = operand(1), c = operand(2);
-            emit(base(0x5980000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
+            emit(base(MaxwellOp::FFmaRegister) | (u64{a} << 8) | (u64{b} << 20) | (u64{c} << 39) |
                 (u64{insn.Bits(77, 1)} << 50) | (u64{insn.Bits(78, 2)} << 51) | (u64{insn.Bits(80, 1)} << 53));
             break;
         }
@@ -3157,14 +3157,14 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (scale != 4 && (!insn.Bits(80, 1) || insn.Bits(78, 2))))
                 return fail(index, "native FMUL scale/mode");
             const u32 a = operand(0), b = operand(1);
-            emit(base(0x5c68000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) |
+            emit(base(MaxwellOp::FMulRegister) | (u64{a} << 8) | (u64{b} << 20) |
                 (u64{insn.Bits(78, 2)} << 39) | (u64{scale < 4 ? 4U - scale : scale > 4 ? 11U - scale : 0U} << 41) | (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(77, 1)} << 50));
             break;
         }
         case 0x221: case 0x421: case 0x621: case 0x821: case 0xa21: case 0xe21: { // FADD
             if (insn.Bits(81, 10) || (insn.Bits(91, 1) != 0) != (opcode == 0xe21)) return fail(index, "native FADD mode");
             const u32 a = operand(0), b = operand(insn.Bits(9, 3) == 2 || insn.Bits(9, 3) == 3 || insn.Bits(9, 3) == 7 ? 2 : 1);
-            emit(base(0x5c58000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) |
+            emit(base(MaxwellOp::FAddRegister) | (u64{a} << 8) | (u64{b} << 20) |
                 (u64{insn.Bits(78, 2)} << 39) | (u64{insn.Bits(80, 1)} << 44) | (u64{insn.Bits(77, 1)} << 50));
             break;
         }
@@ -3175,9 +3175,9 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 a = operand(0), b = operand(1);
             const bool propagate_nan = insn.Bits(81, 1);
             if (propagate_nan)
-                emit(0x5800000000000000ULL | predicate | 253 | (u64{a} << 8) |
+                emit(MaxwellOp::FSetRegister | predicate | 253 | (u64{a} << 8) |
                      (u64{b} << 20) | (u64{7} << 39) | (u64{7} << 48));
-            emit(base(0x5c60000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) |
+            emit(base(MaxwellOp::FMnmxRegister) | (u64{a} << 8) | (u64{b} << 20) |
                  (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) |
                  (u64{insn.Bits(80, 1)} << 44));
             if (propagate_nan) {
@@ -3197,21 +3197,21 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if (insn.Bits(73, 1)) {
                 if (opcode != 0x308 || insn.Bits(60, 2) > 1)
                     return fail(index, "native half special-function source");
-                emit(0x5ca8000000000000ULL | predicate | 250 | (u64{2} << 8) | (u64{1} << 10) |
+                emit(MaxwellOp::F2FRegister | predicate | 250 | (u64{2} << 8) | (u64{1} << 10) |
                      (u64{insn.Bits(32, 8)} << 20) | (u64{insn.Bits(60, 1)} << 41) |
                      (u64{insn.Bits(63, 1)} << 45) | (u64{insn.Bits(62, 1)} << 49));
                 // MUFU.SIN/COS take turns on SM70+; Eden's Maxwell MUFU expects radians.
                 if (operation == 0 || operation == 1)
-                    emit(0x1e00000000000000ULL | predicate | 250 | (u64{250} << 8) | (u64{0x40c90fdbU} << 20));
-                emit(0x5080000000000000ULL | predicate | 250 | (u64{250} << 8) | (u64{operation} << 20));
-                emit(base(0x5ca8000000000000ULL) | (u64{1} << 8) | (u64{2} << 10) | (u64{250} << 20));
+                    emit(MaxwellOp::FMul32Immediate | predicate | 250 | (u64{250} << 8) | (u64{0x40c90fdbU} << 20));
+                emit(MaxwellOp::Mufu | predicate | 250 | (u64{250} << 8) | (u64{operation} << 20));
+                emit(base(MaxwellOp::F2FRegister) | (u64{1} << 8) | (u64{2} << 10) | (u64{250} << 20));
             } else {
                 u32 src = operand(1);
                 if (operation == 0 || operation == 1) {
-                    emit(0x1e00000000000000ULL | predicate | 250 | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
+                    emit(MaxwellOp::FMul32Immediate | predicate | 250 | (u64{src} << 8) | (u64{0x40c90fdbU} << 20));
                     src = 250;
                 }
-                emit(base(0x5080000000000000ULL) | (u64{src} << 8) | (u64{operation} << 20));
+                emit(base(MaxwellOp::Mufu) | (u64{src} << 8) | (u64{operation} << 20));
             }
             break;
         }
@@ -3252,7 +3252,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if ((insn.words[2] != 0x00301000 && insn.words[2] != 0x00309000) ||
                 (insn.words[1] & ~0xffU) || insn.Bits(24, 8) || source >= 254 || (source & 1))
                 return fail(index, "native unsigned 64-bit integer-to-float mode");
-            emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{3} << 10) |
+            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{3} << 10) |
                  (u64{source} << 20) | (u64{insn.words[2] == 0x00309000 ? 2U : 0U} << 39));
             break;
         }
@@ -3266,7 +3266,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             if ((insn.words[2] & ~0x0030c400U) != 0x1000 || (insn.words[1] & ~0x300000ffU) ||
                 size == 3 || (size == 1 && selector > 1) || (size == 2 && selector != 0))
                 return fail(index, "native byte-to-float conversion mode");
-            emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{size} << 10) |
+            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{size} << 10) |
                  (u64{insn.Bits(74, 1)} << 13) | (u64{insn.Bits(78, 2)} << 39) |
                  (u64{size == 1 ? selector * 2 : selector} << 41) | (u64{insn.Bits(32, 8)} << 20));
             break;
@@ -3277,7 +3277,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (rounding != 0 && (rounding != 3 || insn.Bits(74, 1))))
                 return fail(index, "native packed integer-to-float format");
             const u32 src = operand(1, false);
-            emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{2} << 10) |
+            emit(base(MaxwellOp::I2FRegister) | (u64{2} << 8) | (u64{2} << 10) |
                  (u64{insn.Bits(74, 1)} << 13) | (u64{src} << 20) | (u64{rounding} << 39));
             break;
         }
@@ -3299,7 +3299,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 insn.Bits(91, 1) != (opcode == 0xc0a ? 1U : 0U))
                 return fail(index, "native floating comparison output mode");
             const u32 a = operand(0), b = operand(1);
-            emit(base(0x5800000000000000ULL) | (u64{a} << 8) | (u64{b} << 20) |
+            emit(base(MaxwellOp::FSetRegister) | (u64{a} << 8) | (u64{b} << 20) |
                  (u64{insn.Bits(87, 4)} << 39) | (u64{insn.Bits(74, 2)} << 45) |
                  (u64{insn.Bits(76, 4)} << 48) | (u64{1} << 52) |
                  (u64{insn.Bits(80, 1)} << 55));
@@ -3384,7 +3384,7 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             const u32 a = operand(0, floating), b = operand(1, floating);
             const u32 combine = insn.Bits(74, 2);
             if (combine > 2) return fail(index, "native predicate combination");
-            u64 out = (floating ? 0x5bb0000000000000ULL : MaxwellOp::ISetpRegister) | predicate |
+            u64 out = (floating ? MaxwellOp::FSetpRegister : MaxwellOp::ISetpRegister) | predicate |
                 insn.Bits(84, 3) | (u64{insn.Bits(81, 3)} << 3) | (u64{a} << 8) | (u64{b} << 20) |
                 (u64{insn.Bits(87, 3)} << 39) | (u64{insn.Bits(90, 1)} << 42) | (u64{combine} << 45);
             if (floating) out |= (u64{insn.Bits(80, 1)} << 47) | (u64{insn.Bits(76, 4)} << 48);
