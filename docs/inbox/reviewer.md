@@ -69,4 +69,7 @@ aprovadas em `26a7352` (`perf-ledger.md` 3 item 9; `native-shader-gaps.md` S15.3
 14. **P-2a (planejador, 2026-11-13):** `ocarina-walk-design.md` 39, o envio da imagem nova pulado quando a cópia de um alias a
     escreve inteira (porte do Fritchii `overwritten_by_copies`, só o ramo de alias, com conferência pelo predicado de D1).
 15. **CQ3, delta de Perf-B2 (planejador, 2026-11-13):** `perf-ledger.md` 9.3.1. Volta só o ponto bloqueado.
-
+16. **Auditoria M3, primeira entrega (planejador, 2026-11-13):** `native-shader-gaps.md` S16.16 (levantamento) e S16.17
+    (relato), `c0562ae0..8630bc2d`: contadores de H2(a) e H3 e recusa de compute sem subgrupos. Sem revisão do papel
+    revisor; o planejador leu o diff e conferiu que o bit de compute do perfil vem direto do dispositivo. Os commits levam a
+    linha de atribuição que a sessão do subagente indicou, diferente da dos outros commits do dia.

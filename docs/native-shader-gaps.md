@@ -7954,7 +7954,12 @@ preenchido pelo cache; vale o padrão 16.384, e acima disso o programa é recusa
 `lower_int64_to_int32`; `geometry_compaction_pass`; os backends GLSL e GLASM; os fallbacks de execução de
 `vk_texture_cache` e `vk_buffer_cache`; as conversões de `maxwell_to_vk`.
 
-**Decisão do planejador (ordem; nada implementado ainda):**
+**Estado em 2026-11-13, depois de S16.17:** os contadores de H2(a) e H3 e a recusa de M-2 para compute estão no `dev`
+(`c0562ae0..8630bc2d`), `implementado, aguardando Windows`; H1, H2(b), a política de H3, M-1 e M-3 a M-12 seguem abertos.
+Achado novo do codador, fora do escopo e não corrigido: a junção VertexA+B (`MergeDualVertexPrograms`) não soma os acessos
+globais não rastreados do VertexB (só programas do Switch 1; hipótese de efeito pequeno).
+
+**Decisão do planejador (ordem; escrita antes de S16.17):**
 1. **H1 primeiro, porque o teste é de graça** e a falha é exatamente "válido e errado": entra na linha da luz estourada de
    `windows-pending.md` como uma quarta partida, com a opção de depuração dos laços ligada. Não é a explicação da névoa
    branca até a partida dizer (hipótese).
