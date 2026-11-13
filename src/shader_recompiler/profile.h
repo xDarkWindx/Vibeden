@@ -105,6 +105,11 @@ struct Profile {
     bool has_broken_spirv_subgroup_mask_vector_extract_dynamic{};
     bool has_broken_spirv_subgroup_shuffle{};
     u32 max_subgroup_size{};
+    /// Stages (bit per Shader::Stage) whose pipelines chain requiredSubgroupSize == 32 when the program uses warp
+    /// operations, on a device that accepts it for that stage (VK_EXT_subgroup_size_control enabled, which already
+    /// implies minSubgroupSize <= 32 <= maxSubgroupSize, and the stage in requiredSubgroupSizeStages). Today only the
+    /// compute pipeline chains the request (vk_compute_pipeline.cpp); graphics pipelines do not, so their bits stay 0.
+    u32 required_guest_warp_size_stages{};
     bool prefer_subgroup_ballot_reduction{};
 
     u32 gl_max_compute_smem_size{};
@@ -122,6 +127,19 @@ struct Profile {
 
     bool SupportsSubgroupStage(Stage stage) const {
         return (supported_subgroup_stages & (1u << static_cast<u32>(stage))) != 0;
+    }
+
+    /// True when a warp-using program of this stage runs with SubgroupSize == 32: either every subgroup of the device
+    /// is at most 32 wide with size control available (the NVIDIA case), or the pipeline of this stage requires 32
+    /// (a device whose maximum is 64, such as RDNA, in compute). Says nothing about every lane being active.
+    bool GuaranteesGuestWarpSize(Stage stage) const {
+        if (!SupportsSubgroupStage(stage)) {
+            return false;
+        }
+        if (max_subgroup_size == 32 && !warp_size_potentially_larger_than_guest) {
+            return true;
+        }
+        return (required_guest_warp_size_stages & (1u << static_cast<u32>(stage))) != 0;
     }
 };
 

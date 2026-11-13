@@ -26,9 +26,17 @@ MUTATIONS={
  'hmma-intermediate-rounding-dropped': ('const Id round_now = ctx.OpIEqual(ctx.U1, component, imm(3));','const Id round_now = ctx.OpIEqual(ctx.U1, pair, imm(7));'),
  'hmma-summation-order-reversed': ('for (u32 half = 0; half < 2; ++half)', 'for (s32 half = 1; half >= 0; --half)'),
  'hmma-row-lane-bit-dropped': ('const Id row_base = and_(lane, 28);','const Id row_base = and_(lane, 24);'),
- 'hmma-subgroup-refusal-dropped': ('''if (ctx.profile.supported_spirv < 0x00010300 || !ctx.profile.SupportsSubgroupStage(program.stage) ||
-            ctx.profile.has_broken_spirv_subgroup_shuffle || ctx.profile.max_subgroup_size != 32 ||
-            ctx.profile.warp_size_potentially_larger_than_guest)''','if (false)'),
+ 'hmma-subgroup-refusal-dropped': ('''if (ctx.profile.supported_spirv < 0x00010300 || !ctx.profile.GuaranteesGuestWarpSize(program.stage) ||
+            ctx.profile.has_broken_spirv_subgroup_shuffle)''','if (false)'),
+ # Profile::GuaranteesGuestWarpSize is an inline header function; these replace the call with mutated copies of its
+ # logic so only the tensor object is rebuilt. Dropping the stage's subgroup support is not listed: the emitter then
+ # reads an undefined lane id and aborts (SIGABRT), which the executor does not count as a kill.
+ 'hmma-required-size-ignored': ('!ctx.profile.GuaranteesGuestWarpSize(program.stage)',
+  '(!ctx.profile.SupportsSubgroupStage(program.stage) || ctx.profile.max_subgroup_size != 32 || ctx.profile.warp_size_potentially_larger_than_guest)'),
+ 'hmma-required-size-any-stage': ('!ctx.profile.GuaranteesGuestWarpSize(program.stage)',
+  '!(ctx.profile.SupportsSubgroupStage(program.stage) && ((ctx.profile.max_subgroup_size == 32 && !ctx.profile.warp_size_potentially_larger_than_guest) || ctx.profile.required_guest_warp_size_stages != 0))'),
+ 'hmma-exact-32-path-dropped': ('!ctx.profile.GuaranteesGuestWarpSize(program.stage)',
+  '!(ctx.profile.SupportsSubgroupStage(program.stage) && (ctx.profile.required_guest_warp_size_stages & (1u << static_cast<u32>(program.stage))) != 0)'),
 }
 if __name__=='__main__':
     if set(sys.argv[1:])-set(MUTATIONS): raise SystemExit('Unknown mutant')

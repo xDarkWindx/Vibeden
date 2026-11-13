@@ -16,8 +16,11 @@ This is software validation, not execution on a Vulkan driver/GPU. GLSL/GLASM ex
 
 `NATIVE_HMMA_SIRIT=/path/to/Sirit-v1.0.5 python3 tools/native-hmma-harness/mutants.py` mutates copies of the real
 emitter, compiling/linking them against the same tests, real context/Sirit and frontend objects. It checks swapped A/B
-fragments, omitted intermediate rounding, a wrong row-lane bit omitted subgroup refusal and reversed summation order. Profiles must guarantee exactly 32 lanes, with no larger-warp
-flag; 16/64 lanes and uncertain width are explicitly refused. Run after `run.sh`.
+fragments, omitted intermediate rounding, a wrong row-lane bit, omitted subgroup refusal and reversed summation order,
+plus the per-stage width test (required size ignored, required bit accepted for any stage, exact-32 path dropped).
+A profile must guarantee 32 lanes in the program's stage (`Profile::GuaranteesGuestWarpSize`): either exactly 32 with
+no larger-warp flag, or a wider device whose pipeline for that stage requires 32 (`required_guest_warp_size_stages`;
+today only compute). 16/64 lanes without that requirement and uncertain width are explicitly refused. Run after `run.sh`.
 `python3 tools/native-hmma-harness/lowering_mutants.py` checks disabled default and compact under a predicate guard.
 The common Catch2 executor calibrates ten controls; only normal assertions count as kills.
 

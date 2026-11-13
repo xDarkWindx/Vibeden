@@ -26,9 +26,11 @@ void DefineSoftwareMatrixFunctions(EmitContext& ctx, const IR::Program& program)
     {
         ctx.AddCapability(spv::Capability::GroupNonUniform);
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
-        if (ctx.profile.supported_spirv < 0x00010300 || !ctx.profile.SupportsSubgroupStage(program.stage) ||
-            ctx.profile.has_broken_spirv_subgroup_shuffle || ctx.profile.max_subgroup_size != 32 ||
-            ctx.profile.warp_size_potentially_larger_than_guest)
+        // The width test is per stage: a device whose maximum subgroup is 64 still runs this program with
+        // exactly 32 lanes when the stage's pipeline requires 32 (the program sets uses_subgroup_shuffles and
+        // uses_subgroup_invocation_id, which make the compute pipeline chain requiredSubgroupSize).
+        if (ctx.profile.supported_spirv < 0x00010300 || !ctx.profile.GuaranteesGuestWarpSize(program.stage) ||
+            ctx.profile.has_broken_spirv_subgroup_shuffle)
             throw NotImplementedException("Software HMMA requires a guaranteed 32-lane subgroup with shuffle support");
         const Id u32ty = ctx.U32[1], f32ty = ctx.F32[1];
         const auto imm = [&](u32 v) { return ctx.Const(v); };

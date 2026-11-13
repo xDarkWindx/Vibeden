@@ -3,6 +3,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
@@ -24,7 +27,9 @@ TEST_CASE("Compact HMMA executes the emitted SPIRV with CPU dense rounding bits 
         program.blocks={&block};program.info.uses_subgroup_invocation_id=true;program.info.uses_subgroup_shuffles=true;
         Shader::Backend::Bindings bindings;SPV::EmitContext ctx{profile,runtime,program,bindings};
         ctx.SetMemoryModel(spv::AddressingModel::Logical,spv::MemoryModel::GLSL450);
-        SPV::DefineSoftwareMatrixFunctions(ctx,program);
+        bool refused=false; // a refused exact-32 profile is an assertion failure, not an unexpected exception
+        try {SPV::DefineSoftwareMatrixFunctions(ctx,program);} catch(const Shader::NotImplementedException&) {refused=true;}
+        REQUIRE_FALSE(refused);
         const auto entry=ctx.OpFunction(ctx.void_id,spv::FunctionControlMask::MaskNone,ctx.TypeFunction(ctx.void_id));ctx.AddLabel();
         const auto za=ctx.ConstantComposite(ctx.U32[4],ctx.Const(0U),ctx.Const(0U),ctx.Const(0U),ctx.Const(0U));
         const auto z=ctx.ConstantComposite(ctx.U32[2],ctx.Const(0U),ctx.Const(0U));
@@ -100,4 +105,56 @@ TEST_CASE("Compact HMMA refuses subgroup profiles that cannot represent a guest 
         try {SPV::DefineSoftwareMatrixFunctions(ctx,p);} catch(const Shader::NotImplementedException&) {refused=true;}
         REQUIRE(refused);
     }
+}
+
+// A device whose maximum subgroup is 64 (RDNA) runs a compute program with exactly 32 lanes when the compute pipeline
+// requires 32 (VK_EXT_subgroup_size_control, compute in requiredSubgroupSizeStages). The guarantee is per stage: graphics
+// pipelines do not chain the request, so the same bit never admits another stage.
+TEST_CASE("Compact HMMA accepts a 64-lane device only where the stage can require 32 lanes", "[native-shader][native-hmma]") {
+    const u32 compute_bit=1u<<static_cast<u32>(Shader::Stage::Compute);
+    const auto emit=[](const Shader::Profile& profile,Shader::Stage stage)->std::optional<std::vector<u32>> {
+        Shader::ObjectPool<IR::Inst> pool;IR::Block block{pool};IR::IREmitter ir{block};
+        auto a=ir.CompositeConstruct(ir.Imm32(0),ir.Imm32(0),ir.Imm32(0),ir.Imm32(0));
+        auto b=ir.CompositeConstruct(ir.Imm32(0),ir.Imm32(0));
+        auto tensor=ir.TensorMulAdd(a,b,b,16);(void)ir.TensorMulAdd(a,b,b,8);
+        IR::Program p{};p.stage=stage;p.blocks={&block};p.workgroup_size={32,1,1};
+        p.info.uses_subgroup_invocation_id=true;p.info.uses_subgroup_shuffles=true;
+        Shader::RuntimeInfo runtime{};Shader::Backend::Bindings bindings;SPV::EmitContext ctx{profile,runtime,p,bindings};
+        ctx.SetMemoryModel(spv::AddressingModel::Logical,spv::MemoryModel::GLSL450);
+        try {SPV::DefineSoftwareMatrixFunctions(ctx,p);} catch(const Shader::NotImplementedException& e) {
+            REQUIRE(std::string{e.what()}.find("guaranteed 32-lane subgroup")!=std::string::npos);
+            return std::nullopt;
+        }
+        const auto entry=ctx.OpFunction(ctx.void_id,spv::FunctionControlMask::MaskNone,ctx.TypeFunction(ctx.void_id));ctx.AddLabel();
+        const auto za=ctx.ConstantComposite(ctx.U32[4],ctx.Const(0U),ctx.Const(0U),ctx.Const(0U),ctx.Const(0U));
+        const auto z=ctx.ConstantComposite(ctx.U32[2],ctx.Const(0U),ctx.Const(0U));
+        SPV::EmitTensorMulAdd(ctx,tensor.Inst(),za,z,z);
+        ctx.OpReturn();ctx.OpFunctionEnd();
+        ctx.AddCapability(spv::Capability::Shader);
+        ctx.AddEntryPoint(spv::ExecutionModel::GLCompute,entry,"main",ctx.interfaces);
+        ctx.AddExecutionMode(entry,spv::ExecutionMode::LocalSize,32,1,1);
+        return ctx.Assemble();
+    };
+    Shader::Profile exact{};exact.supported_spirv=0x10300;exact.max_subgroup_size=32;
+    // RDNA shape: maximum 64, size control on (so the device reports a potentially wider warp), compute can require 32.
+    Shader::Profile wide=exact;wide.max_subgroup_size=64;wide.warp_size_potentially_larger_than_guest=true;
+    wide.required_guest_warp_size_stages=compute_bit;
+    const auto reference=emit(exact,Shader::Stage::Compute);
+    REQUIRE(reference);
+    const auto accepted=emit(wide,Shader::Stage::Compute);
+    REQUIRE(accepted);
+    REQUIRE(*accepted==*reference); // same function as on a 32-lane device: the width changes nothing in the program
+    // Same device, compute cannot require 32: refused.
+    Shader::Profile not_requirable=wide;not_requirable.required_guest_warp_size_stages=0;
+    REQUIRE_FALSE(emit(not_requirable,Shader::Stage::Compute));
+    // Only the compute bit is set: a fragment program on that device is refused (no graphics pipeline requires 32).
+    REQUIRE_FALSE(emit(wide,Shader::Stage::Fragment));
+    // The required-size bit does not replace subgroup support in the stage.
+    Shader::Profile no_stage=wide;no_stage.supported_subgroup_stages=0;
+    REQUIRE_FALSE(emit(no_stage,Shader::Stage::Compute));
+    // Nor the other preconditions: broken shuffle and old SPIR-V still refuse.
+    Shader::Profile broken=wide;broken.has_broken_spirv_subgroup_shuffle=true;
+    REQUIRE_FALSE(emit(broken,Shader::Stage::Compute));
+    Shader::Profile old_spirv=wide;old_spirv.supported_spirv=0x10000;
+    REQUIRE_FALSE(emit(old_spirv,Shader::Stage::Compute));
 }

@@ -450,6 +450,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
     }
+    // Only ComputePipeline chains requiredSubgroupSize = 32 (for programs with warp operations, which every
+    // program that relies on this bit has); graphics pipelines leave it unchained, so no graphics stage is listed.
+    const u32 required_guest_warp_size_stages{
+        device.IsExtSubgroupSizeControlSupported() && device.IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT)
+            ? 1u << static_cast<u32>(Shader::Stage::Compute)
+            : 0u};
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
@@ -537,6 +543,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
         .max_subgroup_size = device.GetMaxSubgroupSize(),
+        .required_guest_warp_size_stages = required_guest_warp_size_stages,
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
         .min_ssbo_alignment = device.GetStorageBufferAlignment(),
