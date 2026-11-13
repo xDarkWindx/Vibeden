@@ -25,14 +25,14 @@ namespace Shader::Ampere::Lowering {
 inline Outcome LowerTextureSample(Context& ctx) {
     const bool half = ctx.insn.Bits(79, 1);
     const u32 mask = ctx.insn.Bits(72, 4);
-    const u32 second_dest = ctx.insn.Bits(64, 8);
+    const u32 second_dest = ctx.Reg(64);
     constexpr std::array<u32, 8> rg_masks{1, 2, 4, 8, 3, 9, 10, 12};
     constexpr std::array<u32, 5> rgba_masks{7, 11, 13, 14, 15};
     u32 swizzle = ~0U;
     const bool split = second_dest != 255;
     const bool depth_compare = ctx.insn.Bits(78, 1);
     const u32 dimension = ctx.insn.Bits(61, 3), lod = ctx.insn.Bits(87, 3);
-    const u32 source_a = ctx.insn.Bits(24, 8), source_b = ctx.insn.Bits(32, 8);
+    const u32 source_a = ctx.Reg(24), source_b = ctx.Reg(32);
     if (half && ((dimension != 1 && dimension != 5) || depth_compare || ctx.insn.Bits(76, 2)))
         return ctx.Fail("native half texture sample mode");
     if (dimension == 1 && lod == 3 && ctx.insn.Bits(76, 2) == 1) {
@@ -317,8 +317,8 @@ inline Outcome LowerTextureSample(Context& ctx) {
         return Outcome::Lowered;
     }
     ctx.program.result.required_texture_buffer = binding;
-    ctx.Emit((half ? MaxwellOp::TexsF16 : MaxwellOp::TexsF32) | ctx.predicate | ctx.dest | (u64{ctx.insn.Bits(24, 8)} << 8) |
-         (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{ctx.insn.Bits(64, 8)} << 28) |
+    ctx.Emit((half ? MaxwellOp::TexsF16 : MaxwellOp::TexsF32) | ctx.predicate | ctx.dest | (u64{ctx.Reg(24)} << 8) |
+         (u64{ctx.Reg(32)} << 20) | (u64{ctx.Reg(64)} << 28) |
          (u64{ctx.insn.Bits(40, 14)} << 36) | (u64{ctx.insn.Bits(90, 1)} << 49) |
          (u64{swizzle} << 50) | (u64{dimension == 5 ? (lod ? 8U : 7U) : depth_compare ? (lod ? 6U : 4U) : (lod == 3 ? 3U : lod ? 2U : 1U)} << 53));
     return Outcome::Lowered;
@@ -326,7 +326,7 @@ inline Outcome LowerTextureSample(Context& ctx) {
 
 /// 0x361: Scalar bindless cube sample: XY, then Z and descriptor handle.
 inline Outcome LowerBindlessCubeSample(Context& ctx) {
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+    const u32 a = ctx.Reg(24), b = ctx.Reg(32);
     if ((ctx.insn.words[1] & ~0xffU) == 0x38000000) {
         // Rb holds the descriptor handle, then the texel offset (bit 76) and then the depth reference (bit 78), the same
         // order as Maxwell's TEX.B meta registers (handle, LOD, offsets, reference) and as the source list Mesa NAK builds
@@ -342,7 +342,7 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
     }
     const bool scalar = ctx.insn.Bits(60, 1);
     const u32 mask = ctx.insn.Bits(72, 4), lod = ctx.insn.Bits(87, 3);
-    const u32 second = ctx.insn.Bits(64, 8), count = std::popcount(mask);
+    const u32 second = ctx.Reg(64), count = std::popcount(mask);
     const u32 limit = ctx.program.reserved_register;
     if ((ctx.insn.words[1] & ~0xffU) != (scalar ? 0x78000000U : 0x68000000U) ||
         (ctx.insn.words[2] & ~(0x07800fffU)) != 0x001e0000 ||
@@ -371,9 +371,9 @@ inline Outcome LowerBindlessCubeSample(Context& ctx) {
 
 /// 0xf60: Scalar 2D, array-2D or cube sample with a uniform bindless descriptor handle.
 inline Outcome LowerUniformHandleSample(Context& ctx) {
-    const u32 a = ctx.insn.Bits(24, 8), b = ctx.insn.Bits(32, 8);
+    const u32 a = ctx.Reg(24), b = ctx.Reg(32);
     const u32 handle = ctx.UniformRegister(ctx.insn.Bits(40, 6));
-    const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.insn.Bits(64, 8);
+    const u32 mask = ctx.insn.Bits(72, 4), count = std::popcount(mask), second = ctx.Reg(64);
     const u32 sample_lod = ctx.insn.Bits(87, 3);
     // Dimension 1 packs (x | y), 3 packs (x, y | z), 5 packs (layer, x | y); the Maxwell TEX.B texture
     // type for each is 2, 6 and 3. The operand pair is (Ra, Ra + 1) for the two wider forms.
@@ -406,9 +406,9 @@ inline Outcome LowerUniformHandleSample(Context& ctx) {
 /// 0xb6c: TXD, 2D and array-2D explicit gradients.
 inline Outcome LowerTextureGradientSample(Context& ctx) {
     const u32 binding = ctx.insn.Bits(54, 5), offset = ctx.insn.Bits(40, 14);
-    const u32 coordinates = ctx.insn.Bits(24, 8), derivatives = ctx.insn.Bits(32, 8);
+    const u32 coordinates = ctx.Reg(24), derivatives = ctx.Reg(32);
     const u32 dimension = ctx.insn.Bits(61, 3), mask = ctx.insn.Bits(72, 4);
-    const u32 channels = std::popcount(mask), second_dest = ctx.insn.Bits(64, 8);
+    const u32 channels = std::popcount(mask), second_dest = ctx.Reg(64);
     if ((ctx.insn.words[2] & ~(0xfffU | (1U << 26))) != 0x001e0000 || ctx.insn.Bits(59, 2) ||
         (dimension != 1 && dimension != 5) || binding >= 18 || offset > 0x1fff ||
         !mask || ctx.dest >= 248 || (channels > 1 && (ctx.dest & 1)) ||
@@ -454,14 +454,17 @@ inline u32 GradientCoordinateCount(const Instruction& insn) {
 // Register operands (lowering/operands.h). TXD: results in Rd/Rd+1 and the second pair at 64, coordinates in Ra (Ra+2
 // is the layer of ARRAY_2D), gradients in Rb..Rb+3 (as the register shadowing had them).
 inline constexpr RegisterOperand TextureGradientRegisters[]{Dst(16, 2), Src(24, &GradientCoordinateCount), Src(32, 4), Dst(64, 2)};
-// TEX reads a register at 32 as well as the presumed fields: a reserved one is refused (the form is not proven on
-// borrowed registers).
-inline constexpr RegisterOperand TextureSampleRegisters[]{Src(32)};
+// TEX (0xb60), the bindless cube TEX (0x361) and the uniform-handle TEX (0xf60): the first results in Rd, the second
+// pair at 64, the coordinates from Ra and Rb at 32 (counted as one register each: the forms keep their own range
+// guards for the multi-register reads, R244 to R249, docs/native-shader-gaps.md S16.9 M1); a reserved one is refused
+// (the forms are not proven on borrowed registers). 0xf60 is not a register-form opcode: its Rb at 32 is inspected by
+// the shadow decision through this declaration, where its own guard used to refuse it.
+inline constexpr RegisterOperand TextureSampleRegisters[]{Dst(16), Src(24), Src(32), Dst(64)};
 
 inline constexpr std::array TextureSampleHandlers{
     HandlerEntry{.opcode = 0xb60, .handler = &LowerTextureSample, .forms = TextureSampleForms, .registers = Declare(TextureSampleRegisters)},
-    HandlerEntry{0x361, &LowerBindlessCubeSample},
-    HandlerEntry{0xf60, &LowerUniformHandleSample},
+    HandlerEntry{.opcode = 0x361, .handler = &LowerBindlessCubeSample, .registers = Declare(TextureSampleRegisters)},
+    HandlerEntry{.opcode = 0xf60, .handler = &LowerUniformHandleSample, .registers = Declare(TextureSampleRegisters)},
     HandlerEntry{.opcode = 0xb6c, .handler = &LowerTextureGradientSample, .registers = Declare(TextureGradientRegisters, Shadow::Borrow)},
 };
 

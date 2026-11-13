@@ -91,3 +91,19 @@ TEST_CASE("Native shuffle lane register inside the reserve is refused, not read"
     CHECK_FALSE(unspilled);
     CHECK(unspilled.error == "native program uses lowering scratch registers");
 }
+
+TEST_CASE("Native uniform-handle sample with Rb in the reserve is refused by the shadow decision",
+          "[native-register-operands]") {
+    // TEX through a uniform handle (0xf60, the word of native_shader.cpp's uniform bank sample case): not a register-form
+    // opcode, so its Rb at 32 reaches the shadow decision through the declared operands; the form's own guard
+    // (b >= reserve) refused it before with its own reason, now the shadow decision does.
+    constexpr auto sample = [](u32 b) {
+        return Instruction{{0x1e097f60U, 0x30000400U | b, 0x081e01ffU, 0x000f4200U}};
+    };
+    const std::array low{sample(9), Exit};
+    REQUIRE(Shader::Ampere::LowerToMaxwell(low, {}, true));
+    const std::array reserved{sample(248), Exit};
+    const auto refused = Shader::Ampere::LowerToMaxwell(reserved, {}, true);
+    CHECK_FALSE(refused);
+    CHECK(refused.error == "native register shadowing mode");
+}
