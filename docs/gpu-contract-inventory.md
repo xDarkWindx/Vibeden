@@ -362,7 +362,7 @@ abertura de cada achado.
 | 7.6 | um escritor por gerenciador | `encerrado`; virou a regra **W1** (`AGENTS.md` 4) | 7.6 |
 | 7.7 | downloads lidos sem invalidar memória não coerente | `encerrado`; validado no Windows; o ramo não coerente nunca rodou em jogo | 7.7, 7.7.4, 7.7.11 |
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
-| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): `em desenho`, refeito a partir do memo do Fritchii em 7.9.37 (geração publicada depois da tabela, memos de storage nativo, de resolução de storage e de uniform), no revisor; 7.9-B7/B8 aceitos em 7.9.36 | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.37; 7.9.23 foi substituído por 7.9.26 |
+| 7.9 | binding de storage por ponteiro nativo até o limite do host | `aprovado`; delta de 7.9-B4 aprovado em 7.9.29, bloqueante fechado; M6 aprovado. Rodada das janelas feita (7.9.30): FE sem chave em 18,8–20,0 FPS, `win0` de volta a ~12, Ocarina na cena 3D nos dois braços; padrão de 8 MiB das duas janelas **confirmado pelo usuário em 2026-11-10** (7.9.22); A/B contra o pai feito (7.9.34). Exceção e deixas D8 a D13 em 7.9.22. Alcance escrito provado: `aprovado`, parecer 7.9.33 (relato 7.9.31, desenho 7.9.26); rodada feita em 7.9.34 (FE: −5,1% de tempo da trás por draw com a prova; `dev` a +2,8% do pai `c95aa82`, dentro do orçamento). **7.9-B6 aberto** (crítico, preexistente: escrita global pode cair num descritor só lido sem marca; 7.9.33), item prioritário sem desenho. **CQ2** (binding guarda a chave e o resultado, sem recalcular por draw): desenho `aprovado` em 7.9.38; 7.9-B7/B8 fechados no delta 7.9.37, com P1 contrato e P2 a P4 localizadas | 7.9, 7.9.2, 7.9.3, 7.9.6 a 7.9.22, 7.9.24 a 7.9.38; 7.9.23 foi substituído por 7.9.26 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
 | 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4 | 7.10.1 a 7.10.36 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
@@ -5262,6 +5262,43 @@ localizadas. A peça inteira passa por esta rodada de revisão; só os [B] volta
 modela; a leitura do codador, as outras); uma escrita na tabela fora de `Map`, `MapSparse` e `Unmap` (hoje só eles chamam
 `PageTableOp` e `BigPageTableOp`, verificado em `memory_manager.cpp`); acertos baixos na rodada (o memo não pagaria a
 conferência).
+
+#### 7.9.38 Parecer do delta CQ2 sobre `e0099dee` (revisor, 2026-11-13)
+
+**Veredito:** aprovado. 7.9-B7 e 7.9-B8 fechados no desenho; [B] abertos no delta: nenhum.
+Peça: 7.9.37, contra 7.9.36. A geração de P1 é contrato; os três memos de P2 a P4 têm dono na thread do cache.
+
+P1 conserva a subida de entrada e acrescenta a de saída por escopo, antes de soltar o lock; o leitor guarda a geração
+lida antes do cálculo. Isso impede que o resultado intermediário continue acertando depois de a alteração terminar,
+como pediu B7, incluindo o cache `contiguous_runs`. Não transforma a consulta em snapshot atômico da tabela.
+
+B8 agora tem resposta explícita: P3/P4 portam os memos da referência descritos no parecer anterior; P2 guarda nosso
+cálculo nativo mais caro, e P5 só entra conforme medida posterior. Conferidos aqui `NativeStorageBinding`,
+`BindGraphicsUniformBuffer`, `UpdateUniformBuffers`, `UpdateStorageBuffers`, `UpdateComputeStorageBuffers`,
+`ChangeRegister`, `FindBuffer` e `DeviceContiguousSize`. A chave de P2 cobre os argumentos variáveis do cálculo;
+as janelas/limites excluídos são fixados no cache/dispositivo. Resultado nulo não é guardado. O registro único de efeitos
+nos dois caminhos atende D19; epoch após resolução, segmentos vazios no acerto e desligamento com fence exata são
+necessários: `FindBuffer` realmente sincroniza escritas nesse modo. D20 foi incorporada com commit/teste próprios de P1.
+
+- **[D] 7.9-D21: o teste puro de chaves não cobre os novos efeitos de P3/P4.** Alternativa: ampliar a extração/adaptador
+  do `storage-cache-harness` também para os caminhos de uniform/resolução: uniform não mapeado vira nulo e conta, nunca
+  acerta; um mapeamento posterior recupera o binding; desabilitar/religar e mudança de epoch invalidam; fence exata não
+  pula a sincronização; acerto de storage limpa segmentos antigos. A mutação deve retirar o efeito na fiação real,
+  além de alterar a igualdade da chave. A exigência geral de teste que falha sem a correção continua valendo no diff.
+- **[D] 7.9-D22: o contador de geração não elimina a corrida preexistente da tabela.** P1 declara corretamente o limite:
+  escritores e leitores ainda acessam entradas não atômicas sem exclusão comum. Logo, a prova pura é de invalidação do
+  memo após publicação, não de ausência de data race nem de resultado coerente durante a mudança. Alternativa: manter
+  esse limite no relato e não chamar P1 de conserto da sincronização da tabela; eventual correção pertence à camada de
+  memória, sem multiplicar locks por consumidor. É preexistente e independente, não um bloqueio novo deste desenho.
+- **[D] 7.9-D23: P5 tem um gatilho ainda qualitativo.** "Percursos continuarem altos" não fixa o critério. Alternativa:
+  registrar chamadas e percursos por draw, acertos/faltas e percentual no perfil; decidir o investimento pelo custo que
+  restar. Contagens por segundo entre partidas com draws diferentes não provam equivalência de efeitos; a comparação
+  de P2 usa a sequência idêntica do harness, e a rodada normaliza por draw/cena.
+- **Fora do diff:** nenhum bloqueante novo; 7.9-B6 continua no backlog como crítico deduzido independente.
+
+**Rodou:** só leitura do delta e dos consumidores acima. A descrição da referência coincide com a conferência
+registrada em 7.9.36; não foi reexecutado nem relido o fork nesta rodada. **Não rodou:** harness, TSan, mutações,
+MSVC ou jogo: desenho sem código; os testes/medidas pedidos serão conferidos na entrega. Próximos ids: 7.9-B9/D24.
 
 ### Pendências de localização
 
