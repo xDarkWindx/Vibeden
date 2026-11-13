@@ -99,8 +99,10 @@ struct FakeGpu {
         if (on_contiguous) on_contiguous();
         return (std::min)(contiguous_limit,request);
     }
+    // Inventory 7.9.42: single addresses a case leaves unmapped (a table entry), besides the switch for everything.
+    std::set<GPUVAddr> unmapped_at;
     std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
-        if (unmapped) return std::nullopt;
+        if (unmapped || unmapped_at.contains(addr)) return std::nullopt;
         return addr+device_offset;
     }
     // Inventory 7.9.26: guest words (the pointer a descriptor reads) and the mapped size, as stored by the case.
@@ -127,8 +129,8 @@ public:
     Engine engine;
     Engine* kepler_compute=&engine;
     static constexpr size_t NO_STORAGE_MEMO = ~size_t{0};
-    Binding ComputeStorageBufferBinding(GPUVAddr,u32,bool,const Shader::StorageWriteExtent&,size_t =NO_STORAGE_MEMO) const;
-    Binding StorageBufferBinding(GPUVAddr,u32,bool,bool,const VideoCommon::NativeWriteReach& ={},size_t =NO_STORAGE_MEMO,size_t =0) const;
+    Binding ComputeStorageBufferBinding(GPUVAddr,u32,bool,const Shader::StorageWriteExtent&,size_t =NO_STORAGE_MEMO,u32 =VideoCommon::NO_TABLE_ENTRY) const;
+    Binding StorageBufferBinding(GPUVAddr,u32,bool,bool,const VideoCommon::NativeWriteReach& ={},size_t =NO_STORAGE_MEMO,size_t =0,u32 =VideoCommon::NO_TABLE_ENTRY) const;
     Binding NativeStorageBinding(GPUVAddr,u32,bool,u64,const VideoCommon::NativeWriteReach& ={}) const;
     Binding NativeStorageBindingAt(size_t,size_t,GPUVAddr,u32,bool,const VideoCommon::NativeWriteReach&) const;
     Binding ComputeNativeStorageBinding(GPUVAddr,bool,u64,const VideoCommon::NativeWriteReach&,VideoCommon::NativeStorageEffects&) const;

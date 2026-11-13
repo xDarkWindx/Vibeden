@@ -229,6 +229,10 @@ enum class NativeStorageNull : u8 {
     Unmapped,        ///< the (aligned) pointer has no device address
     NoContiguousRun, ///< nothing device-contiguous from the pointer (or nothing mapped there)
     EmptyRange,      ///< the range left after the host limit and the alignment is empty
+    // Inventory 7.9.42: a buffer pointer read from a table the constant buffer points to (table_entry.h).
+    TableHolderNull,    ///< the constant buffer word that points to the table is null
+    TableEntryUnmapped, ///< the table entry (holder + indirect offset) is not mapped
+    TableEntryNull,     ///< the table entry is a null pointer
     Count,
 };
 
@@ -240,6 +244,12 @@ enum class NativeStorageNull : u8 {
         return "no contiguous run";
     case NativeStorageNull::EmptyRange:
         return "empty range";
+    case NativeStorageNull::TableHolderNull:
+        return "table holder null";
+    case NativeStorageNull::TableEntryUnmapped:
+        return "table entry unmapped";
+    case NativeStorageNull::TableEntryNull:
+        return "table entry null";
     case NativeStorageNull::Count:
         break;
     }

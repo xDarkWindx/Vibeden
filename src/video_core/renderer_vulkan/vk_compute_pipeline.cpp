@@ -166,8 +166,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     for (const auto& desc : info.storage_buffers_descriptors) {
         ASSERT(desc.count == 1);
         // The proven write extent goes with the descriptor; the cache resolves it for this dispatch (inventory 7.9.26).
+        // Inventory 7.9.42: a buffer behind a pointer table carries the entry's offset in it.
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
-                                              desc.is_written, desc.write_extent);
+                                              desc.is_written, desc.write_extent, desc.indirect_offset);
         ++ssbo_index;
     }
 

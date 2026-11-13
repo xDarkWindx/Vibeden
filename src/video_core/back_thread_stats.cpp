@@ -479,6 +479,8 @@ void Report() {
         const u64 memo_hits = Take(shared.native_storage_memo_hits);
         const u64 memo_misses = Take(shared.native_storage_memo_misses);
         const u64 contiguous_walks = Take(shared.device_contiguous_walks);
+        const u64 table_entries = Take(shared.native_table_entry_bindings);
+        const u64 table_gpu_written = Take(shared.native_table_entry_gpu_written);
         const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);
         const u64 resolve_misses = Take(shared.storage_resolve_memo_misses);
         const u64 uniform_hits = Take(shared.uniform_memo_hits);
@@ -488,7 +490,9 @@ void Report() {
         };
         LOG_INFO(Render_Vulkan,
                  "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
-                 "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}; "
+                 "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
+                 "table holder null {}, table entry unmapped {}, table entry null {}; "
+                 "table entries (7.9.42) {:.0f}/s, of them in GPU-written memory {:.0f}/s; "
                  "native dispatches recorded {:.0f}/s; "
                  "buffer downloads queued (post CPU-read filter, before coalescing) {:.2f} MiB/s, "
                  "copied to guest (PopAsyncBuffers) {:.2f} MiB/s; "
@@ -503,6 +507,10 @@ void Report() {
                  native_storage_null[static_cast<size_t>(NativeStorageNull::Unmapped)].load(std::memory_order_relaxed),
                  native_storage_null[static_cast<size_t>(NativeStorageNull::NoContiguousRun)].load(std::memory_order_relaxed),
                  native_storage_null[static_cast<size_t>(NativeStorageNull::EmptyRange)].load(std::memory_order_relaxed),
+                 native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)].load(std::memory_order_relaxed),
+                 native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryUnmapped)].load(std::memory_order_relaxed),
+                 native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryNull)].load(std::memory_order_relaxed),
+                 per_s(table_entries), per_s(table_gpu_written),
                  per_s(native_dispatches),
                  per_s(queued) / (1024.0 * 1024.0), per_s(copied) / (1024.0 * 1024.0),
                  per_draw(memo_calls), per_draw(memo_hits), per_draw(memo_misses), per_draw(contiguous_walks),

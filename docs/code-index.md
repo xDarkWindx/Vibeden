@@ -154,6 +154,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/video_core/buffer_cache/binding_memo.h` | CQ2 (docs/gpu-contract-inventory.md 7.9.37): the memo of one binding position (key compared whole, value kept), the keys of the native storage, storage resolution and uniform memos, the effects record of a native storage binding and the mismatch totals of the verification (`EDEN_BACK_THREAD_STATS=2`) |
 | `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |
+| `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`: holder, entrada mapeada, ponteiro; cada nulo com o seu motivo de `NativeStorageNull`) e `NO_TABLE_ENTRY` |
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
 
 ### `src/video_core/`

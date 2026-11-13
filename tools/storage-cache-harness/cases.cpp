@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <shared_mutex>
 #include <stdexcept>
 #include <span>
@@ -25,6 +26,7 @@
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
+#include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/map_generation.h"
@@ -596,7 +598,7 @@ namespace {
 struct StorageCounters {
     std::array<u64,10> stats{};
     u64 clipped{};
-    std::array<u64,3> nulls{};
+    std::array<u64,static_cast<size_t>(VideoCommon::NativeStorageNull::Count)> nulls{};
     bool operator==(const StorageCounters&) const = default;
 };
 StorageCounters ReadStorageCounters() {
@@ -608,14 +610,14 @@ StorageCounters ReadStorageCounters() {
              BS::shared.native_ssbo_extent_marks.load(),BS::shared.native_ssbo_extent_marked_bytes.load(),
              BS::shared.native_ssbo_extent_unproven.load(),BS::shared.native_ssbo_extent_unresolved.load()};
     c.clipped=VideoCommon::native_storage_range_clipped.load();
-    for (size_t i=0;i<3;++i) c.nulls[i]=VideoCommon::native_storage_null[i].load();
+    for (size_t i=0;i<c.nulls.size();++i) c.nulls[i]=VideoCommon::native_storage_null[i].load();
     return c;
 }
 StorageCounters Difference(const StorageCounters& after,const StorageCounters& before) {
     StorageCounters c;
     for (size_t i=0;i<c.stats.size();++i) c.stats[i]=after.stats[i]-before.stats[i];
     c.clipped=after.clipped-before.clipped;
-    for (size_t i=0;i<3;++i) c.nulls[i]=after.nulls[i]-before.nulls[i];
+    for (size_t i=0;i<c.nulls.size();++i) c.nulls[i]=after.nulls[i]-before.nulls[i];
     return c;
 }
 VideoCommon::NativeWriteReach Reach(VideoCommon::NativeWriteReach::State state,u64 bytes=0) {
@@ -1028,4 +1030,125 @@ TEST_CASE("The uniform memo keeps the resolved buffer while the range, the mappi
         REQUIRE(binding.device_addr==base+0x20000+0x40);
         REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()==mismatches);
     }
+}
+
+TEST_CASE("A table entry resolves only through a nonzero holder and a mapped entry, each null with its reason", "[storage-cache]") {
+    // Inventory 7.9.42: the pure decision of VideoCommon::ResolveTableEntry.
+    using VideoCommon::NativeStorageNull;
+    std::map<GPUVAddr,u64> words{{0x1008,0x5000},{0x1010,0}};
+    std::set<GPUVAddr> unmapped{0x1018};
+    int reads=0;
+    const auto resolve=[&](u64 holder,u32 indirect) {
+        return VideoCommon::ResolveTableEntry(holder,indirect,
+            [&](GPUVAddr a) -> std::optional<DAddr> { if (unmapped.contains(a)) return std::nullopt; return a+0x100; },
+            [&](GPUVAddr a) { ++reads; const auto it=words.find(a); return it==words.end()?u64{0xdead}:it->second; });
+    };
+    const auto ok=resolve(0x1000,8);
+    REQUIRE_FALSE(ok.null_reason);
+    REQUIRE(ok.entry_addr==0x1008);
+    REQUIRE(ok.entry_device_addr==DAddr{0x1108});
+    REQUIRE(ok.pointer==0x5000);
+    REQUIRE(reads==1);
+    const auto holder=resolve(0,8);
+    REQUIRE(holder.null_reason==NativeStorageNull::TableHolderNull);
+    REQUIRE(holder.pointer==0);
+    const auto null_entry=resolve(0x1000,16);
+    REQUIRE(null_entry.null_reason==NativeStorageNull::TableEntryNull);
+    REQUIRE(reads==2);
+    // An entry that is not mapped is never read (a read there asserts and gives 0, a "null entry" by mistake).
+    const auto not_mapped=resolve(0x1000,24);
+    REQUIRE(not_mapped.null_reason==NativeStorageNull::TableEntryUnmapped);
+    REQUIRE_FALSE(not_mapped.entry_device_addr);
+    REQUIRE(reads==2);
+    // Past the end of the address space.
+    const auto wrapped=resolve(~u64{0}-3,8);
+    REQUIRE(wrapped.null_reason==NativeStorageNull::TableEntryUnmapped);
+    REQUIRE(reads==2);
+    REQUIRE(VideoCommon::Name(NativeStorageNull::TableHolderNull)=="table holder null");
+    REQUIRE(VideoCommon::Name(NativeStorageNull::TableEntryUnmapped)=="table entry unmapped");
+    REQUIRE(VideoCommon::Name(NativeStorageNull::TableEntryNull)=="table entry null");
+}
+
+TEST_CASE("A storage binding behind a pointer table binds the entry as a native pointer and counts its nulls", "[storage-cache]") {
+    // Inventory 7.9.42: the real StorageBufferBinding and ComputeStorageBufferBinding with an indirect offset. The entry
+    // binds exactly as the same pointer read straight from a constant buffer by a native program, also when the caller
+    // says the program is not native (an entry has no NVN size word), and through the memo of its position.
+    namespace BS=VideoCommon::BackStats;
+    using VideoCommon::NativeStorageNull;
+    const GPUVAddr slot=0x7000, direct=0x7100, holder=0x200000000ULL, pointer=0x100000000ULL;
+    BufferCache<int> cache;
+    cache.gpu.words[slot]=holder;
+    cache.gpu.words[holder+8]=pointer;
+    cache.gpu.words[holder+16]=0;
+    cache.gpu.words[holder+24]=pointer+0x40;
+    cache.gpu.words[direct]=pointer;
+    cache.gpu.words[direct+8]=pointer;
+    cache.gpu.words[direct+16]=pointer+0x40;
+    const Binding expected=cache.StorageBufferBinding(direct,0,false,true);
+    REQUIRE(expected!=NULL_BINDING);
+    const StorageCounters before=ReadStorageCounters();
+    const u64 entries=BS::shared.native_table_entry_bindings.load();
+    const u64 gpu_written=BS::shared.native_table_entry_gpu_written.load();
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,false,{},cache.NO_STORAGE_MEMO,0,8)==expected);
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==expected);
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==expected); // a memo hit
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,3,24)==cache.StorageBufferBinding(direct+16,0,false,true));
+    // Compute: the write reach of the dispatch goes with the entry.
+    REQUIRE(cache.ComputeStorageBufferBinding(slot,0,true,{},cache.NO_STORAGE_MEMO,8)==
+            cache.ComputeStorageBufferBinding(direct+8,0,true,{}));
+    // The write reach goes with the entry too (a resolved reach is the mark).
+    using State=VideoCommon::NativeWriteReach::State;
+    const Binding reached=cache.StorageBufferBinding(slot,0,true,true,Reach(State::Resolved,4096),cache.NO_STORAGE_MEMO,0,8);
+    REQUIRE(reached==cache.StorageBufferBinding(direct,0,true,true,Reach(State::Resolved,4096)));
+    REQUIRE(reached.mark_size==4096);
+    // Without an indirect offset the slot is the pointer, as before.
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true)!=expected);
+    StorageCounters counted=Difference(ReadStorageCounters(),before);
+    REQUIRE(counted.nulls==StorageCounters{}.nulls);
+    // The nulls, each counted by its reason.
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,16)==NULL_BINDING);
+    cache.gpu.unmapped_at.insert(holder+32);
+    REQUIRE(cache.StorageBufferBinding(slot,0,true,true,{},1,2,32)==NULL_BINDING);
+    cache.gpu.words[slot]=0;
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==NULL_BINDING);
+    REQUIRE(cache.ComputeStorageBufferBinding(slot,0,false,{},cache.NO_STORAGE_MEMO,8)==NULL_BINDING);
+    cache.gpu.words[slot]=holder;
+    Remap(cache,[&] { cache.gpu.unmapped_at.insert(pointer); });
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==NULL_BINDING); // the pointer itself: native reason
+    counted=Difference(ReadStorageCounters(),before);
+    REQUIRE(counted.nulls[static_cast<size_t>(NativeStorageNull::TableEntryNull)]==1);
+    REQUIRE(counted.nulls[static_cast<size_t>(NativeStorageNull::TableEntryUnmapped)]==1);
+    REQUIRE(counted.nulls[static_cast<size_t>(NativeStorageNull::TableHolderNull)]==2);
+    REQUIRE(counted.nulls[static_cast<size_t>(NativeStorageNull::Unmapped)]==1);
+    // An entry in a range the GPU wrote is counted apart (the declared limitation of 7.9.42), with the statistics on.
+    Remap(cache,[&] { cache.gpu.unmapped_at.clear(); });
+    cache.gpu_modified_ranges.Add(*cache.gpu.GpuToCpuAddress(holder+8),8);
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,2,8)==expected);
+    REQUIRE(cache.StorageBufferBinding(slot,0,false,true,{},1,3,24)!=NULL_BINDING);
+    if (BS::Enabled()) {
+        REQUIRE(BS::shared.native_table_entry_bindings.load()==entries+13);
+        REQUIRE(BS::shared.native_table_entry_gpu_written.load()==gpu_written+1);
+    } else {
+        REQUIRE(BS::shared.native_table_entry_bindings.load()==entries);
+        REQUIRE(BS::shared.native_table_entry_gpu_written.load()==gpu_written);
+    }
+}
+
+TEST_CASE("Storage report carries the table entry counters and their null reasons", "[storage-cache]") {
+    // Inventory 7.9.42: the "Native storage bindings" line, through the real report block.
+    namespace BS=VideoCommon::BackStats;
+    using VideoCommon::NativeStorageNull;
+    for (auto& total : VideoCommon::native_storage_null) total=0;
+    VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)]=3;
+    VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryUnmapped)]=5;
+    VideoCommon::native_storage_null[static_cast<size_t>(NativeStorageNull::TableEntryNull)]=7;
+    BS::shared.native_table_entry_bindings=40;
+    BS::shared.native_table_entry_gpu_written=8;
+    ReportStorage(4);
+    INFO(report);
+    REQUIRE(report.find("empty range 0, table holder null 3, table entry unmapped 5, table entry null 7;")!=std::string::npos);
+    REQUIRE(report.find("table entries (7.9.42) 10/s, of them in GPU-written memory 2/s;")!=std::string::npos);
+    ReportStorage(4);
+    REQUIRE(report.find("table entries (7.9.42) 0/s, of them in GPU-written memory 0/s;")!=std::string::npos);
+    for (auto& total : VideoCommon::native_storage_null) total=0;
 }

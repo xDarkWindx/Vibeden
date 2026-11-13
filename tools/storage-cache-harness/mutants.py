@@ -25,6 +25,15 @@ GROUPS=[
    'mark-extent-unresolved-taken': ('if (reach.state == NativeWriteReach::State::Resolved) {', 'if (reach.state >= NativeWriteReach::State::Unresolved) {'),
    'mark-extent-never': ('if (reach.state == NativeWriteReach::State::Resolved) {', 'if (false) {'),
  }),
+ # Inventory 7.9.42: the pure resolution of a table entry.
+ (ROOT/'src/video_core/buffer_cache/table_entry.h','video_core/buffer_cache/table_entry.h', {
+   'table-null-holder-resolved': ('if (holder == 0) {', 'if (false) {'),
+   'table-entry-read-unmapped': ('if (!entry.entry_device_addr) {\n        entry.null_reason = NativeStorageNull::TableEntryUnmapped;\n        return entry;\n    }', ''),
+   'table-entry-without-offset': ('entry.entry_addr = holder + indirect_offset;', 'entry.entry_addr = holder;'),
+   'table-wrap-not-checked': ('if (entry.entry_addr < holder) {', 'if (false) {'),
+   'table-null-entry-bound': ('if (entry.pointer == 0) {', 'if (false) {'),
+   'table-reasons-swapped': ('entry.null_reason = NativeStorageNull::TableEntryNull;', 'entry.null_reason = NativeStorageNull::TableEntryUnmapped;'),
+ }),
  (ROOT/'src/shader_recompiler/storage_write_extent.h','shader_recompiler/storage_write_extent.h', {
    'resolve-group-stride-without-grid': ('if (!grid || !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {', 'if (grid && !add_product(extent.group_stride[i], u64{(*grid)[i]} - 1)) {'),
  }),
@@ -166,13 +175,26 @@ GROUPS=[
    'uniform-verify-skipped': ('if (BackStats::VerifyBindingMemos()) {\n            const std::optional<DAddr> fresh', 'if (false) {\n            const std::optional<DAddr> fresh'),
    'uniform-mismatch-not-counted': ('if (!keep && VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::Uniform)) {', 'if (!keep && false) {'),
    'report-walks-omitted': ('const u64 contiguous_walks = Take(shared.device_contiguous_walks);', 'const u64 contiguous_walks = 0;'),
+   # Inventory 7.9.42: the binding of a table entry.
+   'table-offset-ignored': ('if (indirect_offset != VideoCommon::NO_TABLE_ENTRY) {', 'if (false) {'),
+   'table-compute-offset-dropped': ('memo_index, indirect_offset);\n}', 'memo_index);\n}'),
+   'table-entry-bound-through-the-slot': ('return NativeStorageBindingAt(memo_stage, memo_index, entry.pointer, cbuf_index, is_written, write_reach);', 'return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, write_reach);'),
+   'table-reach-dropped': ('return NativeStorageBindingAt(memo_stage, memo_index, entry.pointer, cbuf_index, is_written, write_reach);', 'return NativeStorageBindingAt(memo_stage, memo_index, entry.pointer, cbuf_index, is_written, {});'),
+   'table-null-not-counted': ('            ApplyNativeStorageEffects(effects, cbuf_index);\n            return NULL_BINDING;', '            (void)effects;\n            return NULL_BINDING;'),
+   'table-entries-not-counted': ('BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);', '(void)0;'),
+   'table-gpu-written-not-counted': ('BackStats::Add(BackStats::shared.native_table_entry_gpu_written, 1);', '(void)0;'),
+   'table-gpu-written-always': ('if (entry.entry_device_addr && gpu_modified_ranges.Intersects(*entry.entry_device_addr, sizeof(u64))) {', 'if (entry.entry_device_addr) {'),
+   'table-off-gate-removed': ('        if (VideoCommon::BackStats::Enabled()) {\n            namespace BackStats = VideoCommon::BackStats;\n            BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);', '        if (true) {\n            namespace BackStats = VideoCommon::BackStats;\n            BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);'),
+   'report-table-holder-null-omitted': ('native_storage_null[static_cast<size_t>(NativeStorageNull::TableHolderNull)].load(std::memory_order_relaxed),', 'u64{0},'),
+   'report-table-entries-not-reset': ('const u64 table_entries = Take(shared.native_table_entry_bindings);', 'const u64 table_entries = shared.native_table_entry_bindings.load();'),
+   'report-table-gpu-written-omitted': ('const u64 table_gpu_written = Take(shared.native_table_entry_gpu_written);', 'const u64 table_gpu_written = 0;'),
  }),
 ]
 if __name__=='__main__':
     names={name for _,_,group in GROUPS for name in group}
     if set(sys.argv[1:])-names: raise SystemExit('unknown mutant')
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
-    off_names={'queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed'}
+    off_names={'queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed','table-off-gate-removed'}
     # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with EDEN_BACK_THREAD_STATS=2.
     verify_names={'memo-verify-skipped','memo-mismatch-not-counted','resolve-verify-skipped','resolve-mismatch-not-counted','uniform-verify-skipped','uniform-mismatch-not-counted'}
     def mode_of(name): return 'off' if name in off_names else 'verify' if name in verify_names else 'on'

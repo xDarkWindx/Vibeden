@@ -49,3 +49,10 @@ P4: the real `BindGraphicsUniformBuffer`, `DisableGraphicsUniformBuffer` and `Up
 miss. Equivalent mutants left out: clearing the memo in `DisableGraphicsUniformBuffer` and on an unmapped address (the
 check that the binding is still the one the memo left, and the generation, already miss there), and reading the
 generation after the translation (the fake translation has no hook; the P2 case covers the protocol).
+Inventory 7.9.42 (M17 phase 1): `video_core/buffer_cache/table_entry.h` is compiled as is (`ResolveTableEntry`: null
+holder, entry past the end of the address space or not mapped, null entry, each with its reason, and the entry read only
+when mapped), and the table path of the real `StorageBufferBinding` and `ComputeStorageBufferBinding` is reached with
+an indirect offset: the entry binds as the same pointer read straight from a constant buffer by a native program, through
+the memo and with the write reach, and every null is counted by its reason; `FakeGpu::unmapped_at` leaves single
+addresses unmapped. The report case reads the new reasons and the table counters in the real line. Not covered: the
+callers' positions (`BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`) and the pipelines that pass the offset.

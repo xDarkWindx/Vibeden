@@ -548,7 +548,7 @@ void BufferCache<P>::UnbindGraphicsStorageBuffers(size_t stage) {
 
 template <class P>
 bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index,
-                                               u32 cbuf_offset, bool is_written) {
+                                               u32 cbuf_offset, bool is_written, u32 indirect_offset) {
     const bool already_enabled =
         ((channel_state->enabled_storage_buffers[stage] >> ssbo_index) & 1U) != 0;
     if constexpr (requires { runtime.ShouldLimitDynamicStorageBuffers(); }) {
@@ -574,7 +574,7 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     const GPUVAddr ssbo_addr = cbufs.const_buffers[cbuf_index].address + cbuf_offset;
     channel_state->storage_buffers[stage][ssbo_index] =
         StorageBufferBinding(ssbo_addr, cbuf_index, is_written,
-                             maxwell3d->GetNativeMacroEngine().native_turing, {}, stage, ssbo_index);
+                             maxwell3d->GetNativeMacroEngine().native_turing, {}, stage, ssbo_index, indirect_offset);
     return (channel_state->storage_buffers[stage][ssbo_index].buffer_id != NULL_BUFFER_ID);
 }
 
@@ -613,7 +613,7 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
 
 template <class P>
 void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset, bool is_written,
-                                              const Shader::StorageWriteExtent& write_extent) {
+                                              const Shader::StorageWriteExtent& write_extent, u32 indirect_offset) {
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
                   ssbo_index);
@@ -650,7 +650,7 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     const auto& cbufs = launch_desc.const_buffer_config;
     const GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
     channel_state->compute_storage_buffers[ssbo_index] =
-        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent, ssbo_index);
+        ComputeStorageBufferBinding(ssbo_addr, cbuf_index, is_written, write_extent, ssbo_index, indirect_offset);
 }
 
 template <class P>
@@ -2605,7 +2605,7 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 template <class P>
 Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                     const Shader::StorageWriteExtent& write_extent,
-                                                    size_t memo_index) const {
+                                                    size_t memo_index, u32 indirect_offset) const {
     using State = VideoCommon::NativeWriteReach::State;
     const bool native_pointer = kepler_compute->IsNativeMode();
     VideoCommon::NativeWriteReach write_reach;
@@ -2626,15 +2626,48 @@ Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf
     // Inventory 7.9.37 (P2): the compute row of the native storage memo is NUM_STAGES.
     const size_t memo_stage = memo_index == NO_STORAGE_MEMO ? NO_STORAGE_MEMO : NUM_STAGES;
     return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach, memo_stage,
-                                memo_index);
+                                memo_index, indirect_offset);
 }
 
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer,
                                              const VideoCommon::NativeWriteReach& write_reach, size_t memo_stage,
-                                             size_t memo_index) const {
+                                             size_t memo_index, u32 indirect_offset) const {
     // The pointer in the cbuf is read on every binding: it is the input that changes without notice.
     const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
+
+    if (indirect_offset != VideoCommon::NO_TABLE_ENTRY) {
+        // Inventory 7.9.42 (M17 phase 1; ported from zortos293/lichii 87d84d5, BindGraphicsStorageBuffer and
+        // BindComputeStorageBuffer): the cbuf word is the holder of a table of pointers; the entry is read from guest
+        // memory on every binding, like the holder, and bound as a native pointer (an entry has no NVN size word).
+        // Ours: a null holder, an entry that is not mapped and a null entry are counted by reason (the reference binds
+        // null silently), and the entry is read only when mapped (VideoCommon::ResolveTableEntry).
+        const VideoCommon::TableEntry entry = VideoCommon::ResolveTableEntry(
+            gpu_addr, indirect_offset, [this](GPUVAddr addr) { return gpu_memory->GpuToCpuAddress(addr); },
+            [this](GPUVAddr addr) { return gpu_memory->Read<u64>(addr); });
+        if (VideoCommon::BackStats::Enabled()) {
+            namespace BackStats = VideoCommon::BackStats;
+            BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);
+            // Declared limitation of 7.9.42: the shader reads the entry from the holder's buffer on the host, the
+            // binding from guest memory. They can differ while bytes the GPU wrote there are not downloaded yet.
+            if (entry.entry_device_addr && gpu_modified_ranges.Intersects(*entry.entry_device_addr, sizeof(u64))) {
+                BackStats::Add(BackStats::shared.native_table_entry_gpu_written, 1);
+            }
+        }
+        if (entry.null_reason) {
+            VideoCommon::NativeStorageEffects effects{
+                .gpu_addr = entry.null_reason == VideoCommon::NativeStorageNull::TableHolderNull ? ssbo_addr
+                                                                                                 : entry.entry_addr,
+                .is_written = is_written,
+                .reach_state = write_reach.state,
+                .is_null = true,
+                .null_reason = *entry.null_reason,
+            };
+            ApplyNativeStorageEffects(effects, cbuf_index);
+            return NULL_BINDING;
+        }
+        return NativeStorageBindingAt(memo_stage, memo_index, entry.pointer, cbuf_index, is_written, write_reach);
+    }
 
     if (gpu_addr == 0) {
         return NULL_BINDING;

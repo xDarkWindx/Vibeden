@@ -330,6 +330,9 @@ struct Shared {
     /// DeviceContiguousSize calls that walked the page table (its only caller is the native storage binding).
     std::atomic<u64> native_storage_memo_calls{}, native_storage_memo_hits{}, native_storage_memo_misses{};
     std::atomic<u64> device_contiguous_walks{};
+    /// Inventory 7.9.42: storage bindings whose pointer is a table entry, and those whose entry lies in a range the GPU
+    /// wrote (the shader reads that entry from the holder's buffer on the host, the binding from guest memory).
+    std::atomic<u64> native_table_entry_bindings{}, native_table_entry_gpu_written{};
     /// Inventory 7.9.37 (P3): storage resolutions (FindBuffer and ResolveMultiRangeStorage) given by the memo of their
     /// position, and those computed while the memo was in use.
     std::atomic<u64> storage_resolve_memo_hits{}, storage_resolve_memo_misses{};

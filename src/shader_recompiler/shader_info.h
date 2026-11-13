@@ -179,6 +179,11 @@ struct StorageBufferDescriptor {
     StorageWriteExtent write_extent{};
     StorageWriteProof write_proof{StorageWriteProof::NotWritten};
     u32 write_proof_detail{};
+    /// Inventory 7.9.42 (M17 phase 1; zortos293/lichii 87d84d5, the field of Frizti/Fritchii 8262db06fc): with a value
+    /// other than ~0U the buffer pointer is not the constant buffer word at cbuf_index:cbuf_offset (the "holder") but
+    /// the word `indirect_offset` bytes past where the holder points, a table of pointers. The binding reads both from
+    /// guest memory (VideoCommon::ResolveTableEntry); the SPIR-V backend reads the entry through the holder's buffer.
+    u32 indirect_offset{~0U};
 
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };

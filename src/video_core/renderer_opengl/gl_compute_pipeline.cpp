@@ -86,8 +86,9 @@ void ComputePipeline::Configure() {
     size_t ssbo_index{};
     for (const auto& desc : info.storage_buffers_descriptors) {
         ASSERT(desc.count == 1);
+        // No proven write extent here ({}); inventory 7.9.42: the offset of the entry behind a pointer table.
         buffer_cache.BindComputeStorageBuffer(ssbo_index, desc.cbuf_index, desc.cbuf_offset,
-                                              desc.is_written);
+                                              desc.is_written, {}, desc.indirect_offset);
         ++ssbo_index;
     }
     texture_cache.SynchronizeDescriptors(true);
