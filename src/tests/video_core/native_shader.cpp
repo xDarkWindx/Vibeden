@@ -561,7 +561,11 @@ struct ScalarNativeMachine {
             case IR::Opcode::FPClamp32: result = std::bit_cast<u32>(std::clamp(std::bit_cast<float>(static_cast<u32>(arg(0))), std::bit_cast<float>(static_cast<u32>(arg(1))), std::bit_cast<float>(static_cast<u32>(arg(2))))); break;
             case IR::Opcode::ConvertS32F32: {
                 const float value = std::bit_cast<float>(static_cast<u32>(arg(0)));
-                result = std::isnan(value) ? 0x87654321U : static_cast<u32>(static_cast<s32>(value));
+                // A value the signed 32-bit integer cannot hold has no defined conversion, in SPIR-V as in C++: the
+                // machine gives the marker 0x80000000 (what x86 gives), so a translation that converts one shows.
+                result = std::isnan(value)                           ? 0x87654321U
+                         : value >= 0x1p31f || value < -0x1p31f     ? 0x80000000U
+                                                                     : static_cast<u32>(static_cast<s32>(value));
                 break;
             }
             case IR::Opcode::GetRegister: result = inst.Arg(0).Reg() == IR::Reg::RZ ? 0 : regs[static_cast<u32>(inst.Arg(0).Reg())]; break;
@@ -853,6 +857,55 @@ TEST_CASE("Native scalar texture sampling preserves coordinates and split output
     REQUIRE_FALSE(Shader::Ampere::LowerToMaxwell(unsupported));
 }
 
+
+TEST_CASE("F2I to a signed 32-bit integer converts only in-range values and saturates", "[native-shader][native-f2i]") {
+    // S15.71: the Ocarina's task program 81abcecd05b16242 has eight of these. The clamp to INT32_MAX as a float is a
+    // clamp to 2^31, which the conversion cannot represent: its result is undefined in SPIR-V (Fritchii 4f5c531).
+    const std::array<Native, 2> input{{
+        {{0x00027305, 0x00000004, 0x0021f100, 0x001ff000}}, // F2I.TRUNC R2 = R4
+        VertexTransform.back(),
+    }};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(input);
+    REQUIRE(lowered);
+    REQUIRE(Shader::Maxwell::Decode(lowered.instructions[0]) == Shader::Maxwell::Opcode::F2I_reg);
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    EmptyEnvironment env;
+    Shader::Maxwell::TranslatorVisitor visitor{env, block};
+    visitor.F2I_reg(lowered.instructions[0]);
+    // No conversion of a value outside the integer's range: every ConvertS32F32 reads a clamp below 2^31.
+    u32 conversions{};
+    for (const auto& inst : block.Instructions()) {
+        if (inst.GetOpcode() != IR::Opcode::ConvertS32F32) continue;
+        ++conversions;
+        const auto* clamp = inst.Arg(0).InstRecursive();
+        REQUIRE(clamp->GetOpcode() == IR::Opcode::FPClamp32);
+        REQUIRE(clamp->Arg(1).F32() == -0x1p31f);
+        REQUIRE(clamp->Arg(2).F32() == 0x1.fffffep30f);
+        // Nor of a NaN: it is replaced before the clamp, not only selected away after the conversion.
+        const auto* not_nan = clamp->Arg(0).InstRecursive();
+        REQUIRE(not_nan->GetOpcode() == IR::Opcode::SelectF32);
+        REQUIRE(not_nan->Arg(0).InstRecursive()->GetOpcode() == IR::Opcode::FPIsNan32);
+    }
+    REQUIRE(conversions == 1);
+    const auto convert = [&](float value) {
+        ScalarNativeMachine machine;
+        machine.regs[4] = std::bit_cast<u32>(value);
+        machine.Execute(block);
+        return machine.regs[2];
+    };
+    const float infinity = std::numeric_limits<float>::infinity();
+    CHECK(convert(1.75f) == 1);
+    CHECK(convert(-1.75f) == 0xffffffffU);
+    CHECK(convert(0x1.fffffep30f) == 2147483520U);
+    CHECK(convert(0x1p31f) == 0x7fffffffU);
+    CHECK(convert(3.0e9f) == 0x7fffffffU);
+    CHECK(convert(infinity) == 0x7fffffffU);
+    CHECK(convert(-0x1p31f) == 0x80000000U);
+    CHECK(convert(-3.0e9f) == 0x80000000U);
+    CHECK(convert(-infinity) == 0x80000000U);
+    CHECK(convert(std::numeric_limits<float>::quiet_NaN()) == 0);
+}
 
 TEST_CASE("Native texel fetch keeps integer coordinates and RGB outputs", "[native-shader]") {
     std::array<Native, 3> input{{

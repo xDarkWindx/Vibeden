@@ -158,6 +158,11 @@ void TranslateF2I(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a) {
     const auto [max_bound, min_bound] = ClampBounds(f2i.dest_format, is_signed);
     const bool unsigned_f32_i64 = f2i.dest_format == DestFormat::I64 &&
                                   f2i.src_format == SrcFormat::F32 && !is_signed;
+    // S15.71 (Frizti/Fritchii fritchii-v5.8.4 4f5c531, TranslateF2I): INT32_MAX rounds up to 2^31 in f32, so a clamp to
+    // it left a value the signed 32-bit conversion cannot represent, and the result of that conversion is undefined
+    // in SPIR-V. Convert only an in-range value (a NaN goes to the minimum before the clamp) and give the saturated
+    // integer afterwards; selecting after an invalid conversion would be too late.
+    const bool signed_f32_i32 = f2i.dest_format == DestFormat::I32 && f2i.src_format == SrcFormat::F32 && is_signed;
 
     IR::F16F32F64 intermediate;
     switch (f2i.src_format) {
@@ -169,11 +174,15 @@ void TranslateF2I(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a) {
     }
     case SrcFormat::F32: {
         // The u64 maximum rounds to 2^64 in f32; keep the conversion in range.
-        const IR::F32 max_val{v.ir.Imm32(unsigned_f32_i64 ? 0x1.fffffep63f : static_cast<f32>(max_bound))};
+        const IR::F32 max_val{v.ir.Imm32(unsigned_f32_i64 ? 0x1.fffffep63f
+                                         : signed_f32_i32 ? 0x1.fffffep30f
+                                                          : static_cast<f32>(max_bound))};
         const IR::F32 min_val{v.ir.Imm32(static_cast<f32>(min_bound))};
         IR::F32 safe_value{rounded_value};
         if (unsigned_f32_i64)
             safe_value = IR::F32{v.ir.Select(v.ir.FPIsNan(op_a), v.ir.Imm32(0.0f), safe_value)};
+        if (signed_f32_i32)
+            safe_value = IR::F32{v.ir.Select(v.ir.FPIsNan(op_a), min_val, safe_value)};
         intermediate = v.ir.FPClamp(safe_value, min_val, max_val);
         break;
     }
@@ -192,6 +201,10 @@ void TranslateF2I(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a) {
     if (unsigned_f32_i64) {
         result = IR::U64{v.ir.Select(v.ir.FPGreaterThanEqual(op_a, v.ir.Imm32(0x1p64f)),
                                    v.ir.Imm64((std::numeric_limits<u64>::max)()), result)};
+    }
+    if (signed_f32_i32) {
+        result = IR::U32{v.ir.Select(v.ir.FPGreaterThanEqual(op_a, v.ir.Imm32(0x1p31f)),
+                                     v.ir.Imm32(static_cast<u32>((std::numeric_limits<s32>::max)())), result)};
     }
 
     bool handled_special_case = false;
