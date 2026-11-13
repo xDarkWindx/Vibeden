@@ -156,11 +156,11 @@ public:
     Shader::TextureType texture_type{}; ///< task and mesh: EmptyEnvironment's value, as before S16.19
 };
 
-// S16.19: the host of the user's machine (an NVIDIA card, Vulkan), for the fragment, vertex and geometry dumps. The
-// fields that vk_pipeline_cache.cpp derives from the driver id or a policy are set as it sets them for NVIDIA; the
-// device limits and features are the ones NVIDIA drivers of that generation report (not read from a log of the
-// user's machine). Without the descriptor limits, ApplyDescriptorLimitPolicy would not even raise them to 1024: a
-// zero limit caps a dynamic texture array at one element and refuses every buffer-backed texture table.
+// S16.19: the host of the user's machine (an NVIDIA card, Vulkan), for the dumps of every stage (compute, task and mesh
+// since S16.21). The fields that vk_pipeline_cache.cpp derives from the driver id or a policy are set as it sets them
+// for NVIDIA; the device limits and features are the ones NVIDIA drivers of that generation report (not read from a log
+// of the user's machine). Without the descriptor limits, ApplyDescriptorLimitPolicy would not even raise them to 1024:
+// a zero limit caps a dynamic texture array at one element and refuses every buffer-backed texture table.
 Shader::HostTranslateInfo UserHost() {
     Shader::HostTranslateInfo host{
         .min_ssbo_alignment = 16,
@@ -487,21 +487,13 @@ TEST_CASE("Captured native shader pair compiles through existing control flow an
             Shader::ObjectPool<IR::Block> block_pool;
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, cfg_start};
             step = "translate";
-            Shader::HostTranslateInfo host;
-            host.support_int64 = true;
-            host.support_float64 = true;
-            host.support_float16 = true;
-            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            // The host and profile of the user's machine, as the graphics case below (S16.21): with a default host,
+            // support_conditional_barrier is false and the barrier pass removed barriers the emulator keeps there.
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
             ReportInfo(path, program);
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
-                Shader::Profile profile;
-                profile.supported_spirv = 0x00010600;
-                profile.support_int64 = true;
-                // The user's NVIDIA card: 32-lane subgroups with vote and shuffles (what the HMMA paths ask for).
-                profile.max_subgroup_size = 32;
-                profile.support_vote = true;
-                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, program);
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), program);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
                 KeepModule(path, binary);
             }
@@ -634,11 +626,9 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             Shader::ObjectPool<IR::Block> block_pool;
             Shader::Maxwell::Flow::CFG cfg{env, flow_pool, dump_env.start_address + static_cast<u32>(sizeof(Shader::ProgramHeader))};
             step = "translate";
-            Shader::HostTranslateInfo host;
-            host.support_int64 = true;
-            host.support_float64 = true;
-            host.support_float16 = true;
-            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, host);
+            // The host and profile of the user's machine, as the graphics case below (S16.21); UserProfile has the
+            // subgroups of both stages (S15.74) and descriptor aliasing that this case set by hand before.
+            auto program = Shader::Maxwell::TranslateProgram(inst_pool, block_pool, env, cfg, UserHost());
             ReportInfo(path, program);
             if (const char* out = std::getenv("EDEN_NATIVE_IR_DUMP")) {
                 std::filesystem::create_directories(out);
@@ -647,19 +637,9 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
             }
             if (std::getenv("EDEN_NATIVE_SPIRV_CHECK")) {
                 step = "emit";
-                Shader::Profile profile;
-                profile.supported_spirv = 0x00010600;
-                profile.support_int64 = true;
-                profile.max_subgroup_size = 32;
-                profile.support_vote = true;
-                profile.support_descriptor_aliasing = true;
-                // S15.74: as the Vulkan profile on a device with subgroups in both stages; without them a lane
-                // operation of a task or mesh program is refused.
-                profile.supported_subgroup_stages |= (1U << static_cast<u32>(Shader::Stage::Task)) |
-                                                     (1U << static_cast<u32>(Shader::Stage::Mesh));
                 Shader::RuntimeInfo runtime;
                 Shader::Backend::Bindings bindings;
-                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
+                const auto binary = Shader::Backend::SPIRV::EmitSPIRV(UserProfile(), runtime, program, bindings);
                 if (binary.size() <= 5 || binary[0] != 0x07230203) throw std::logic_error("empty module");
                 KeepModule(path, binary);
             }
