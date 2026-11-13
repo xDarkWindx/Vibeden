@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: causa achada e corrigida (`SHR` por 32 ou mais, S15.68, `f3023d0`), falta Windows. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.70 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. Lote curto do S15.63 `entregue` (S15.65: patch do item 3, `0x499`/`0x2bf`, D34, D38, D40). Dump com mesh e a tabela grande nomeada em S15.66; próximo: mesh, item 4, S16.1. Dump de `2a4a2cf` e a cunha do lado de fora, com sombras aparentes, em S15.67. Cunhas do mesh: o `SHR` por 32 ou mais corrigido (S15.68, `f3023d0`), mas as cunhas continuam; bissecção em S15.71: o `a95602c` destrava os dois meshes principais, cujo código bate com a referência; falta o teste da janela de storage. Item 4 (tabela de 180.225, `30fc73a6`): índice uniforme sob `VoteAny(true)`, forma (c) `entregue` (S15.70, `18e1f214`), falta revisão e Windows. | S15.39 a S15.71 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6923,7 +6923,8 @@ Pedido do usuário: achar o defeito de S15.64 e S15.67, que a outra sessão não
   escreveu. O epílogo publica 64 vértices lidos da memória de workgroup, que o Vulkan não zera, e o vértice não escrito traz o
   que o grupo anterior deixou. Isso explica a cunha até uma posição lixo, que muda a cada quadro, em todo objeto de mesh.
 - **Por que só a partir desta semana:** antes de `a95602c` esses programas eram recusados (`SHF.R.U64`), e antes de `030b118`
-  nenhum mesh desenhava. O helper do Fritchii pressupõe o `SHR` corrigido da referência, que nós não tínhamos.
+  nenhum mesh desenhava. (Refinado em S15.71: o `a95602c` destrava exatamente esses dois meshes; outros meshes já desenhavam
+  sem cunhas desde `030b118`.) O helper do Fritchii pressupõe o `SHR` corrigido da referência, que nós não tínhamos.
 - **Retirado:** a hipótese de S15.64 sobre lanes que não escrevem os vértices. O fluxo do `7acc35b0` é linear até as escritas,
   e cada lane escreve os vértices `min(N−1, lane)` e `min(N−1, lane+32)`, no mesmo layout que o epílogo lê. A emissão (epílogo,
   acessos ao stage buffer) foi comparada com a do Fritchii `4f5c531` e equivale à nossa.
@@ -7013,6 +7014,72 @@ SIGSEGV e SPIR-V vazio). `msvc-check` sobre `b326ab7a`: 2 arquivos, 0 achados.
 
 **Só o Windows confirma:** a recusa do `f84026cd`/`d48695856` some do log; a textura desses draws é a certa (o índice
 avaliado com as palavras reais do draw cai dentro da tabela; se não cair, o caminho de registro único já conta e loga).
+
+### S15.71 Bissecção das cunhas: `a95602c` destrava os dois meshes principais (codador, 2026-11-13; teste do usuário em `b3a2244` e `a95602c`; `docs/logs/2026-11-13-bisseccao-a95602c`)
+
+**O que o usuário viu.** As duas capturas são da mesma cena da cabana, no mesmo ângulo:
+
+- **`b3a2244`** (`anexo-cabana-b3a2244.jpg`): sem cunhas. Aparecem os vasos, as plantas penduradas, o gorro e o resto.
+- **`a95602c`** (`anexo-cabana-a95602c.jpg`): duas cunhas brancas atravessam a tela à altura do Link; o resto é igual.
+- A porta de madeira não aparece em nenhum dos dois, como em nenhum commit até hoje.
+- O gorro não é mesh e sempre apareceu (usuário). Por isso S15.64 a S15.68 erram quando usam o gorro como objeto de
+  mesh. As cunhas partem perto do Link, mas o objeto delas não está identificado.
+
+**O que o `a95602c` muda (verificado).** O lowering do `b3a2244` e o do `a95602c` rodaram sobre os 1.420 nativos do
+Ocarina no zip (`docs/dumps/shaders.zip`). Só dois passam de recusado a traduzido, e são os dois meshes mais desenhados:
+
+- o nativo `115bebfd00`, antes recusado em `0x800` (`SHF.R.U64` em registrador), vira o mesh `bcee6794ad3e574d`;
+- o nativo `115c189200`, antes recusado em `0x8e0`, vira o mesh `7acc35b0013df7e1`.
+
+A correspondência foi feita pelas palavras: as 683 e as 706 palavras do lowering atual estão todas no `.ash` do mesh
+correspondente. As cunhas vêm desses dois programas.
+
+**O código deles bate com o Fritchii `4f5c531` (verificado por decodificação, instrução por instrução).**
+
+- **Os dois meshes:** as diferenças de lowering são todas de forma:
+  - `LOP` no lugar de `LOP3` (LUT `0xc0`, `0xe2`, `0x3c` e `0x30` conferidas contra a nossa sequência);
+  - a ordem das somas do `IADD`;
+  - `R251` no lugar de `R250` como temporário;
+  - os alvos de desvio, que mudam com o tamanho do código.
+  - Os dois baixam no modo de tokens, sem recorrer ao modo sem barreira.
+- **O task que os alimenta:** o nativo `115b4b3c00` vira o task `81abcecd05b16242`, com os mesmos registradores de mesh
+  (`0xfc404`).
+  - Ele só baixa no modo sem barreira: `barrier_noop_fallback`, 39 barreiras descartadas, recusa do modo de tokens
+    `native barrier cancellation mode` em `0x17d0`.
+  - O Fritchii também descarta essas barreiras: não há diferença nos `BSSY`/`BSYNC`.
+  - As outras diferenças são de forma:
+    - nós salvamos e restauramos o banco de predicados uniformes inteiro, onde a referência troca só o predicado usado;
+    - `SHF` com `RZ` no lugar de `SHR`; com o limite de 32 do `SHF` do tradutor, o valor é o mesmo;
+    - um `MEMBAR` a mais no `WARPSYNC`.
+- **O ambiente:** o estágio, o `stage_index` 2 do mesh no slot de tesselação e o endereço do cabeçalho de primitiva em
+  `pipelines[Geometry].reserved` são lidos como no Fritchii (`shader_environment.cpp` e `ShaderCache::ReadMeshState`,
+  contra o `shader_environment.cpp` da referência).
+- **Tradutor e emissão:** já tinham sido comparados em S15.68.
+- **O funil do `a95602c`, campo por campo contra o decodificador real** (`SHR`/`SHL` sem sinal e com a proteção para
+  32 ou mais, `IADD` com o segundo operando negado, `LOP` OR, `IADD32I`): está certo depois de `f3023d0`.
+
+**Descartado como origem:** o `fc713ed`. Ele troca o `IMAD` por potência de 2 sem soma por um `SHL`, que dá o mesmo
+valor em 32 bits, e as cunhas já existiam no `a95602c`.
+
+**Retirado:** a comparação de IR dos 13 programas com e sem `fc713ed`, `1b8f10a` e `a95602c`, feita nesta sessão antes
+da bissecção. Os `.ash` do dump já são código Maxwell depois do lowering, então reverter um commit de lowering não muda
+nada neles, e a igualdade não prova nada.
+
+**Hipótese que sobra:** o defeito está no que esses dois meshes leem em tempo de execução, não no código deles.
+
+- O primeiro suspeito é a janela de 8 MiB do binding de storage (`gpu-contract-inventory.md` 7.9.22), que só nós temos.
+- Os dois leem os vértices pelo ponteiro `c0[0x770]`.
+- No log `224839`, a linha `Native storage windows` mostra ~25 mil usos por segundo com a parte além da janela sem
+  sincronizar.
+
+**Teste pedido:** o build atual com `EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` e `EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB=0`, que é o
+binding exato de 7.9.2.
+
+- **As cunhas somem:** a causa é a janela. A correção é tirar a janela dos bindings lidos por task e mesh, por escolha
+  automática (`AGENTS.md` 4.1), com contador e caso no `storage-cache-harness`.
+- **As cunhas ficam:** sobram o binding e os buffers desse draw. O próximo passo é uma captura do Nsight do draw do
+  `7acc35b0`, olhando o buffer de `c0[0x770]` e o payload do task.
+- O CQ2 (7.9.41) mexeu nessa área depois de S15.68. O teste deve dizer o commit em que rodou.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
