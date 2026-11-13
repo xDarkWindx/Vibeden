@@ -688,18 +688,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::R2PImmediatePt | (u64{ScratchA} << 8) | (u64{1} << (target + 20)));
             break;
         }
-        case 0x882: { // UMOV immediate.
-            if (dest >= 63 || insn.words[2]) return fail(index, "native uniform immediate move mode");
-            mov_imm(uniform_register(static_cast<u32>(dest)), insn.words[1]);
-            break;
-        }
-        case 0xc82: { // UMOV UR, UR, including uniform execution predicates.
-            if (dest >= 63 || insn.words[1] >= 64 || insn.words[2] != 0x08000000)
-                return fail(index, "native uniform move mode");
-            emit(MaxwellOp::MovRegister | predicate | (uniform_register(static_cast<u32>(dest))) |
-                 (u64{uniform_register(insn.words[1])} << 20) | (u64{15} << 39));
-            break;
-        }
         case 0xab9: case 0xabb: { // ULDC U32/U64, direct or indexed.
             const u32 uniform_dest = insn.Bits(16, 8), index_reg = insn.Bits(24, 8);
             const u32 width = insn.Bits(73, 3);
@@ -855,11 +843,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (u64{static_cast<u32>(red_offset) & 0xfffffU} << 28) | (u64{1} << 48));
             break;
         }
-        case 0x2bd: // UFLO.U32, optionally returning the normalization shift.
-            if (dest >= 63 || insn.words[1] >= 64 || (insn.words[2] & ~0x400U) != 0x080e0000 || native_predicate != 7)
-                return fail(index, "native uniform leading bit mode");
-            emit(MaxwellOp::FloRegister | predicate | (uniform_register(static_cast<u32>(dest))) | (u64{uniform_register(insn.words[1])} << 20) | (u64{insn.Bits(74, 1)} << 41));
-            break;
         case 0x3a1: { // MATCH.ALL.U32/U64 with only the all-equal predicate retained.
             const u32 source = insn.Bits(24, 8), target = insn.Bits(81, 3);
             const bool wide = insn.Bits(73, 1);
@@ -1011,45 +994,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 (u64{store_mask} << 20) | (u64{dimension} << 33) |
                 (bindless ? (u64{ScratchA} << 39) : (u64{offset} << 36) | (u64{1} << 51)));
             if (strong) emit(MaxwellOp::Membar | predicate | (u64{1} << 8));
-            break;
-        }
-        case 0x2be: { // UBREV, full-width bit reversal in the uniform register bank.
-            const u32 source = uniform_register(insn.words[1]);
-            if (dest >= 63 || source == ~0U || native_predicate != 7 ||
-                insn.Bits(24, 8) || insn.words[2] != 0x08000000)
-                return fail(index, "native uniform bit reverse mode");
-            emit(MaxwellOp::ShrImmediatePt | uniform_register(static_cast<u32>(dest)) | (u64{source} << 8) |
-                 (u64{1} << 39) | (u64{1} << 40));
-            break;
-        }
-        case 0x301: // BREV register.
-            if (insn.words[2] || insn.words[1] > 255) return fail(index, "native bit reverse mode");
-            emit(base(MaxwellOp::ShrImmediate) | (u64{insn.words[1]} << 8) |
-                (u64{1} << 39) | (u64{1} << 40));
-            break;
-        case 0x300: case 0xd00: { // FLO, including a uniform source.
-            if ((insn.words[2] & ~(0x600U | (opcode == 0xd00 ? 0x08000000U : 0U))) != 0x000e0000U)
-                return fail(index, "native leading bit mode");
-            const u32 source = operand(1, false);
-            emit(base(MaxwellOp::FloRegister) | (u64{source} << 20) |
-                (u64{insn.Bits(63, 1)} << 40) | (u64{insn.Bits(74, 1)} << 41) |
-                (u64{insn.Bits(73, 1)} << 48));
-            break;
-        }
-        case 0x2bf: { // UPOPC URd, URb: POPC of the uniform's register (S15.63 item 2; Fritchii 4f5c531).
-            const u32 target = uniform_register(static_cast<u32>(dest));
-            const u32 source = uniform_register(insn.Bits(32, 8));
-            if (dest == 63 || target == ~0U || source == ~0U || (insn.words[1] & ~0x800000ffU) ||
-                insn.words[2] != 0x08000000 || native_predicate != 7)
-                return fail(index, "native uniform population count mode");
-            emit(MaxwellOp::PopcRegister | predicate | target | (u64{source} << 20) | (u64{insn.Bits(63, 1)} << 40));
-            break;
-        }
-        case 0x309: case 0xd09: { // POPC, including a uniform source.
-            if (insn.words[2] != (opcode == 0xd09 ? 0x08000000U : 0U))
-                return fail(index, "native population count mode");
-            const u32 source = operand(1, false);
-            emit(base(MaxwellOp::PopcRegister) | (u64{source} << 20) | (u64{insn.Bits(63, 1)} << 40));
             break;
         }
         case 0x95c:
@@ -2153,69 +2097,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                  (u64{swizzle} << 50) | (u64{dimension == 5 ? (lod ? 8U : 7U) : depth_compare ? (lod ? 6U : 4U) : (lod == 3 ? 3U : lod ? 2U : 1U)} << 53));
             break;
         }
-        case 0x896: { // UPRMT sign extension of the low half-word.
-            const u32 source = uniform_register(insn.Bits(24, 8));
-            if (dest >= 63 || source == ~0U || native_predicate != 7 ||
-                insn.words[1] != 0x9910 || insn.words[2] != 0x0800003f)
-                return fail(index, "native uniform permutation mode");
-            emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{source} << 8) |
-                 (u64{16} << 20));
-            emit(MaxwellOp::ShrImmediate | predicate | uniform_register(static_cast<u32>(dest)) | (u64{ScratchA} << 8) |
-                 (u64{16} << 20) | (u64{1} << 48));
-            break;
-        }
-        case 0x816: { // Captured PRMT half-word concatenation
-            if (insn.words[1] == 0x7054 && !(insn.words[2] & ~0xffU)) {
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
-                     (u64{0xff} << 20));
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{insn.Bits(64, 8)} << 8) |
-                     (u64{0xff00ffff} << 20));
-                emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{16} << 20));
-                emit(base(MaxwellOp::LopRegister) | (u64{ScratchB} << 8) | (u64{ScratchA} << 20) |
-                     (u64{1} << 41) | (u64{7} << 48));
-                break;
-            }
-            if (insn.words[1] == 0x9910 && !(insn.words[2] & ~0xffU)) {
-                emit(MaxwellOp::ShlImmediate | predicate | ScratchA | (u64{insn.Bits(24, 8)} << 8) |
-                     (u64{16} << 20));
-                emit(base(MaxwellOp::ShrImmediate) | (u64{ScratchA} << 8) | (u64{16} << 20) | (u64{1} << 48));
-                break;
-            }
-            if (insn.words[1] != 0x5410 && insn.words[1] != 0x5432 &&
-                insn.words[1] != 0x7610 && insn.words[1] != 0x7632) {
-                if ((insn.words[1] & ~0x7777U) || (insn.words[2] & ~0xffU))
-                    return fail(index, "native byte permutation mode");
-                const u32 a = insn.Bits(24, 8), b = insn.Bits(64, 8);
-                for (u32 byte = 0; byte < 4; ++byte) {
-                    const u32 selector = (insn.words[1] >> (byte * 4)) & 7;
-                    emit(MaxwellOp::ShrImmediate | predicate | ScratchA |
-                         (u64{selector < 4 ? a : b} << 8) | (u64{(selector & 3) * 8} << 20));
-                    emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{ScratchA} << 8) | (u64{0xff} << 20));
-                    if (byte == 0)
-                        emit(MaxwellOp::MovRegister | predicate | ScratchB | (u64{ScratchA} << 20) | (u64{15} << 39));
-                    else
-                        emit(MaxwellOp::IScaddRegister | predicate | ScratchB | (u64{ScratchA} << 8) |
-                             (u64{ScratchB} << 20) | (u64{byte * 8} << 39));
-                }
-                emit(base(MaxwellOp::MovRegister) | (u64{ScratchB} << 20) | (u64{15} << 39));
-                break;
-            }
-            if ((insn.words[1] != 0x5410 && insn.words[1] != 0x5432 && insn.words[1] != 0x7610 && insn.words[1] != 0x7632) ||
-                (insn.words[2] & ~0xffU)) return fail(index, "native permutation mode");
-            const u32 a = insn.Bits(24, 8), b = insn.Bits(64, 8);
-            if (insn.words[1] != 0x5432 && insn.words[1] != 0x7632) {
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchA | (u64{a} << 8) | (u64{0xffff} << 20));
-            } else {
-                emit(MaxwellOp::ShrImmediate | predicate | ScratchA | (u64{a} << 8) | (u64{16} << 20));
-            }
-            if (insn.words[1] == 0x7610 || insn.words[1] == 0x7632) {
-                emit(MaxwellOp::Lop32Immediate | predicate | ScratchB | (u64{b} << 8) | (u64{0xffff0000} << 20));
-                emit(base(MaxwellOp::IAddRegister) | (u64{ScratchA} << 8) | (u64{ScratchB} << 20));
-            } else {
-                emit(base(MaxwellOp::IScaddRegister) | (u64{b} << 8) | (u64{ScratchA} << 20) | (u64{16} << 39));
-            }
-            break;
-        }
         case 0x307: case 0xb07: { // FRND.F32, round to an integral floating-point value (0xb07: constant buffer)
             if (insn.Bits(75, 2) != 2 || insn.Bits(84, 2) != 2 || insn.Bits(81, 3) ||
                 insn.Bits(86, 6)) return fail(index, "native floating round format");
@@ -2285,27 +2166,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
                 return fail(index, "native register-to-predicate mode");
             emit(MaxwellOp::R2PImmediate | predicate | (u64{insn.Bits(24, 8)} << 8) |
                  (u64{insn.words[1]} << 20) | (u64{insn.Bits(76, 2)} << 41));
-            break;
-        }
-        case 0xc02: // MOV uniform register
-        case 0x202: // MOV register
-        case 0x802: // MOV immediate
-        case 0xa02: { // MOV constant buffer
-            if (insn.Bits(72, 4) != 15 || (insn.Bits(76, 16) & ~(opcode == 0xc02 ? 0x8000U : 0U))) return fail(index, "native MOV modifiers");
-            if (opcode == 0x802) {
-                result.instructions.push_back(base(MaxwellOp::Mov32Immediate) | (u64{15} << 12) |
-                    (u64{insn.words[1]} << 20));
-            } else if (opcode == 0xc02) {
-                if (insn.words[1] >= 64 || insn.words[2] != 0x08000f00) return fail(index, "native uniform move source");
-                emit(base(MaxwellOp::MovRegister) | (u64{15} << 39) | (u64{uniform_register(insn.words[1])} << 20));
-            } else if (opcode == 0x202) {
-                if (insn.Bits(40, 24)) return fail(index, "native MOV register modifiers");
-                result.instructions.push_back(base(MaxwellOp::MovRegister) | (u64{15} << 39) |
-                    (u64{insn.Bits(32, 8)} << 20));
-            } else {
-                if (!valid_cbuf() || insn.Bits(62, 2)) return fail(index, "native MOV constant buffer");
-                result.instructions.push_back(base(MaxwellOp::MovCbuf) | (u64{15} << 39) | cbuf());
-            }
             break;
         }
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23: { // FFMA
@@ -2389,13 +2249,6 @@ inline LoweredProgram LowerToMaxwellPass(std::span<const Instruction> code, std:
             emit(MaxwellOp::IAddRegister | predicate | ScratchA | (u64{index_reg} << 8) | (u64{ScratchC} << 20));
             emit(base(MaxwellOp::Ipa) | (u64{ScratchA} << 8) | (u64{255} << 20) |
                  (u64{insn.Bits(64, 8)} << 30) | (u64{1} << 38) | (u64{insn.Bits(78, 1)} << 55));
-            break;
-        }
-        case 0x81a: { // SGXT[.U32], Eglantine 78743f3: BFE at bit zero, n low bits.
-            if ((insn.words[2] & ~0x200U) || insn.words[1] > 32 || dest >= 255)
-                return fail(index, "native sign extend mode");
-            emit(base(MaxwellOp::BfeImmediate) | (u64{insn.Bits(24, 8)} << 8) |
-                 (u64{insn.words[1] << 8} << 20) | (u64{insn.Bits(73, 1)} << 48));
             break;
         }
         case 0x326: { // IPA.PASS / CONSTANT; Eglantine 78743f3 field layout, with centroid retained through IR.
