@@ -73,7 +73,7 @@ GROUPS=[
    'reach-block-components-swapped': ('const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};', 'const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_z, launch_desc.block_dim_y};'),
    'reach-grid-components-swapped': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = std::array<u32, 3>{launch_desc.grid_dim_y, launch_desc.grid_dim_x, launch_desc.grid_dim_z};'),
    'reach-grid-is-block': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = block;'),
-   'reach-not-handed-on': ('return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach);', 'return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer);'),
+   'reach-not-handed-on': ('return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, write_reach, memo_stage,', 'return StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer, {}, memo_stage,'),
    'reach-dropped-before-native': ('return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, write_reach);', 'return NativeStorageBindingAt(memo_stage, memo_index, gpu_addr, cbuf_index, is_written, {});'),
    'reach-dropped-without-a-position': ('gpu_memory->GetMemoryLayoutSize(gpu_addr),\n                                    write_reach);', 'gpu_memory->GetMemoryLayoutSize(gpu_addr),\n                                    {});'),
    'reach-dropped-in-the-memoized-path': ('                                                        write_reach, effects);', '                                                        {}, effects);'),
@@ -117,10 +117,10 @@ GROUPS=[
    'needs-sync-fixed': ('use.mark, needs_sync);', 'use.mark, false);'),
    'sync-returns-no-plan': ('    return use;\n}', '    return {};\n}'),
    # Inventory 7.9.37 (P2): the native storage memo.
-   'memo-generation-ignored': ('.generation = gpu_memory->CommandMapGeneration(),', '.generation = 0,'),
+   'memo-generation-ignored': ('.generation = gpu_memory->CommandMapGeneration(),\n        .pointer', '.generation = 0,\n        .pointer'),
    'memo-generation-read-after-computing': ('memo.Store(key, NativeStorageMemoValue{binding, effects});', '{ auto late = key; late.generation = gpu_memory->CommandMapGeneration(); memo.Store(late, NativeStorageMemoValue{binding, effects}); }'),
-   'memo-channel-ignored': ('.channel = channel_state,\n        .address_space', '.channel = nullptr,\n        .address_space'),
-   'memo-address-space-ignored': ('.address_space = gpu_memory->GetID(),', '.address_space = 0,'),
+   'memo-channel-ignored': ('NativeStorageMemoKey key{\n        .channel = channel_state,', 'NativeStorageMemoKey key{\n        .channel = nullptr,'),
+   'memo-address-space-ignored': ('.address_space = gpu_memory->GetID(),\n        .generation = gpu_memory->CommandMapGeneration(),\n        .pointer', '.address_space = 0,\n        .generation = gpu_memory->CommandMapGeneration(),\n        .pointer'),
    'memo-pointer-ignored': ('.pointer = gpu_addr,', '.pointer = 0,'),
    'memo-is-written-ignored': ('.pointer = gpu_addr,\n        .is_written = is_written,', '.pointer = gpu_addr,\n        .is_written = false,'),
    'memo-reach-state-ignored': ('.reach_state = write_reach.state,\n        .reach_bytes', '.reach_state = {},\n        .reach_bytes'),
@@ -133,8 +133,26 @@ GROUPS=[
    'memo-miss-counter-is-hit': ('BackStats::Add(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,', 'BackStats::Add(BackStats::shared.native_storage_memo_hits,'),
    'report-memo-not-per-draw': ('return d.draws != 0 ? static_cast<double>(value) / static_cast<double>(d.draws) : 0.0;', 'return static_cast<double>(value) / 4.0;'),
    'report-memo-hits-not-reset': ('const u64 memo_hits = Take(shared.native_storage_memo_hits);', 'const u64 memo_hits = shared.native_storage_memo_hits.load();'),
-   'memo-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {', 'if (hit) {'),
+   'memo-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {\n        if (BackStats::Enabled()) {', 'if (hit) {\n        if (BackStats::Enabled()) {'),
    'memo-mismatch-not-counted': ('&&\n        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::NativeStorage)) {', '&&\n        false) {'),
+   # Inventory 7.9.37 (P3): the storage resolution memo.
+   'epoch-not-bumped': ('    ++binding_epoch;\n', '    (void)0;\n'),
+   'resolve-epoch-before-the-lookup-stored': ('        key.epoch = binding_epoch;\n', '        (void)0;\n'),
+   'resolve-generation-ignored': ('.generation = gpu_memory->CommandMapGeneration(),\n        .epoch', '.generation = 0,\n        .epoch'),
+   'resolve-address-space-ignored': ('.address_space = gpu_memory->GetID(),\n        .generation = gpu_memory->CommandMapGeneration(),\n        .epoch', '.address_space = 0,\n        .generation = gpu_memory->CommandMapGeneration(),\n        .epoch'),
+   'resolve-is-written-ignored': ('.size = binding.size,\n        .is_written = is_written,', '.size = binding.size,\n        .is_written = false,'),
+   'resolve-size-ignored': ('.size = binding.size,\n        .is_written', '.size = 0,\n        .is_written'),
+   'resolve-device-addr-ignored': ('.device_addr = binding.device_addr,\n        .gpu_addr = binding.gpu_addr,', '.device_addr = 0,\n        .gpu_addr = binding.gpu_addr,'),
+   'resolve-gpu-addr-ignored': ('.gpu_addr = binding.gpu_addr,\n        .size = binding.size,', '.gpu_addr = 0,\n        .size = binding.size,'),
+   'resolve-keeps-segments': ('if (use_memo && binding.segment_count == 0) {', 'if (use_memo) {'),
+   'resolve-hit-keeps-segments': ('        binding.buffer_id = kept;\n        binding.segment_first = 0;\n        binding.segment_count = binding.segment_offset = binding.segment_size = 0;\n        binding.segment_written = false;\n', '        binding.buffer_id = kept;\n'),
+   'resolve-on-with-accurate-fences': ('auto& memo = storage_resolve_memo[memo_stage][index];\n    const bool use_memo = binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate();', 'auto& memo = storage_resolve_memo[memo_stage][index];\n    const bool use_memo = binding_memos_enabled;'),
+   'resolve-graphics-update-without-memo': ('ResolveStorageBinding(stage, index, binding, is_written, graphics_segments);', 'binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false); ResolveMultiRangeStorage(binding, is_written, graphics_segments);'),
+   'resolve-compute-update-without-memo': ('ResolveStorageBinding(NUM_STAGES, index, binding, is_written, compute_segments);', 'binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false); ResolveMultiRangeStorage(binding, is_written, compute_segments);'),
+   'resolve-hit-counter-dropped': ('BackStats::Add(hit ? BackStats::shared.storage_resolve_memo_hits : BackStats::shared.storage_resolve_memo_misses,', 'BackStats::Add(BackStats::shared.storage_resolve_memo_misses,'),
+   'report-resolve-hits-omitted': ('const u64 resolve_hits = Take(shared.storage_resolve_memo_hits);', 'const u64 resolve_hits = 0;'),
+   'resolve-verify-skipped': ('if (hit && !BackStats::VerifyBindingMemos()) {\n        // What ResolveMultiRangeStorage', 'if (hit) {\n        // What ResolveMultiRangeStorage'),
+   'resolve-mismatch-not-counted': ('&&\n        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::StorageResolution)) {', '&&\n        false) {'),
    'report-walks-omitted': ('const u64 contiguous_walks = Take(shared.device_contiguous_walks);', 'const u64 contiguous_walks = 0;'),
  }),
 ]
@@ -144,7 +162,7 @@ if __name__=='__main__':
     # Each group runs only the applicable mode: every counter mutation also has an off-gate mutant.
     off_names={'queue-off-gate-removed','copied-off-gate-removed','skipped-off-gate-removed','extent-off-gate-removed'}
     # Inventory 7.9.37 (7.9-D24): the verification of the memo hits acts only with EDEN_BACK_THREAD_STATS=2.
-    verify_names={'memo-verify-skipped','memo-mismatch-not-counted','memo-verify-result-is-the-kept-one'}
+    verify_names={'memo-verify-skipped','memo-mismatch-not-counted','resolve-verify-skipped','resolve-mismatch-not-counted','uniform-verify-skipped','uniform-mismatch-not-counted'}
     def mode_of(name): return 'off' if name in off_names else 'verify' if name in verify_names else 'on'
     for mode in ('off','on','verify'):
         if mode=='on': os.environ['EDEN_BACK_THREAD_STATS']='1'

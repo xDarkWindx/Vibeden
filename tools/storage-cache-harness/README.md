@@ -38,3 +38,9 @@ verification of the memo hits (7.9-D24); `mutants.py` runs the verification muta
 walk counter inside `MemoryManager::DeviceContiguousSize` (memory_manager.cpp does not build here) and the callers'
 positions (`BindGraphicsStorageBuffer`, `BindComputeStorageBuffer`). The mutant that drops the off switch from the lookup
 is equivalent (the store is also skipped when off) and is not in the list.
+P3: the real `UpdateStorageBuffers`, `UpdateComputeStorageBuffers`, `ResolveStorageBinding`, `FindBuffer`, `Register`,
+`Unregister` and `ChangeRegister` (the epoch). `ResolveMultiRangeStorage` is a fake (the real one needs the multi-range
+runtime and the virtual range cache): it leaves what the real one leaves on a single range, or forced segments. A miss
+is made visible with a decoy buffer written into the page table without the epoch: only a resolution that runs
+`FindBuffer` finds it. `Settings::IsGPUFenceBehaviorAccurate` and `UseGroupedStorage` are fake switches. Not covered:
+the channel field of the key (the fake channel only owns its bindings), and the real multi-range resolution.

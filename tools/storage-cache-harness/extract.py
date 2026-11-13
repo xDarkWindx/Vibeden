@@ -37,11 +37,17 @@ def generate(root=ROOT):
                    'Binding BufferCache<P>::StorageBufferBinding', 'Binding BufferCache<P>::NativeStorageBinding(',
                    'Binding BufferCache<P>::NativeStorageBindingAt', 'Binding BufferCache<P>::ComputeNativeStorageBinding',
                    'void BufferCache<P>::ApplyNativeStorageEffects',
-                   'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding']:
+                   'VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding',
+                   # Inventory 7.9.37 (P3): the resolution memo, its inputs and the epoch.
+                   'BufferId BufferCache<P>::FindBuffer',
+                   'void BufferCache<P>::ResolveStorageBinding', 'void BufferCache<P>::UpdateStorageBuffers',
+                   'void BufferCache<P>::UpdateComputeStorageBuffers', 'void BufferCache<P>::Register',
+                   'void BufferCache<P>::Unregister']:
         result.append('template<class P>\n' + block(cache, anchor))
     # Inventory 7.9.37 (P1): the three writers of the page table, over a fake page table that records what it sees.
     for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(']:
         result.append(block(mm, anchor).replace('MemoryManager::', 'FakeMemoryManager::', 1))
+    result.append('template<class P>\ntemplate <bool insert>\n' + block(cache, 'void BufferCache<P>::ChangeRegister'))
     result.append('template<class P>\n' + block(base, 'void QueueDownload').replace('void QueueDownload', 'void BufferCache<P>::QueueDownload',1))
     # The whole report block, including counter exchange and real format arguments.
     pos = stats.index('const u64 native_bindings = Take(')

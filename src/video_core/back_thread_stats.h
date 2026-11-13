@@ -327,6 +327,9 @@ struct Shared {
     /// DeviceContiguousSize calls that walked the page table (its only caller is the native storage binding).
     std::atomic<u64> native_storage_memo_calls{}, native_storage_memo_hits{}, native_storage_memo_misses{};
     std::atomic<u64> device_contiguous_walks{};
+    /// Inventory 7.9.37 (P3): storage resolutions (FindBuffer and ResolveMultiRangeStorage) given by the memo of their
+    /// position, and those computed while the memo was in use.
+    std::atomic<u64> storage_resolve_memo_hits{}, storage_resolve_memo_misses{};
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

@@ -14,10 +14,18 @@ struct Buffer : VideoCommon::BufferBase {
     VideoCommon::UsageTracker tracker;
     Buffer(DAddr addr, u64 size) : BufferBase(addr,size), tracker(size) {}
     std::vector<std::pair<u64,u64>> usages;   ///< Every MarkUsage, in call order (inventory 7.9.28)
+    bool IsSparseCompatible() const { return true; }
     void MarkUsage(u64 offset, u64 size) { call_order.push_back('U'); usages.emplace_back(offset,size); tracker.Track(offset,size); }
 };
+// Inventory 7.9.37 (P3): the fence mode FindBuffer and the memos read.
+namespace Settings {
+inline bool accurate_fences=false;
+inline bool IsGPUFenceBehaviorAccurate() { return accurate_fences; }
+}
 struct Runtime {
     int allocations=0, clears=0;
+    bool grouped=false;
+    bool UseGroupedStorage() const { return grouped; }
     u64 GetMaxStorageBufferRange() const { return u64{1}<<40; }
     u32 GetStorageBufferAlignment() const { return 256; }
     std::vector<BufferCopy> joins;
@@ -69,6 +77,8 @@ struct Binding {
     bool operator==(const Binding&) const = default;
 };
 inline constexpr Binding NULL_BINDING{};
+inline constexpr BufferId NULL_BUFFER_ID{};
+struct MultiRangeSegment { BufferId buffer_id; DAddr device_addr{}; u32 size{}; };
 struct FakeGpu {
     // Inventory 7.9.37: the address space, its map generation and a mapping the cases can change (with or without the
     // generation, the latter standing for a writer outside the protocol). `on_contiguous` runs inside the computation.
@@ -121,7 +131,44 @@ public:
     Binding ComputeNativeStorageBinding(GPUVAddr,bool,u64,const VideoCommon::NativeWriteReach&,VideoCommon::NativeStorageEffects&) const;
     void ApplyNativeStorageEffects(const VideoCommon::NativeStorageEffects&,u32) const;
     // Inventory 7.9.37: the channel is only an identity in the keys here.
-    struct Channel {} channel_a, channel_b;
+    struct Channel {
+        std::array<std::array<Binding,NUM_STORAGE_BUFFERS>,NUM_STAGES> storage_buffers{};
+        std::array<u32,NUM_STAGES> enabled_storage_buffers{}, written_storage_buffers{};
+        std::array<Binding,NUM_STORAGE_BUFFERS> compute_storage_buffers{};
+        u32 enabled_compute_storage_buffers{}, written_compute_storage_buffers{};
+    } channel_a, channel_b;
+    template <typename Func>
+    static void ForEachEnabledBit(u32 enabled_mask, Func&& func) {
+        for (u32 index = 0; enabled_mask != 0; ++index, enabled_mask >>= 1) {
+            const int disabled_bits = std::countr_zero(enabled_mask);
+            index += disabled_bits;
+            enabled_mask >>= disabled_bits;
+            func(index);
+        }
+    }
+    // P3: the real resolution and its memo over the real FindBuffer, ChangeRegister and the update loops.
+    u64 binding_epoch=1;
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey,BufferId>,NUM_STORAGE_BUFFERS>,NUM_STAGES+1> storage_resolve_memo{};
+    std::vector<MultiRangeSegment> graphics_segments, compute_segments;
+    int fence_waits=0;
+    void SynchronizeBufferWrites(Buffer&) { ++fence_waits; }
+    BufferId FindBuffer(DAddr,u32,bool);
+    // The real ResolveMultiRangeStorage needs the multi-range runtime and the virtual range cache; this one leaves
+    // what it leaves on a single range, or the segments a case asks for (a binding the memo must not keep).
+    u32 forced_segments=0;
+    void ResolveMultiRangeStorage(Binding& binding,bool,std::vector<MultiRangeSegment>&) {
+        binding.segment_first=0;
+        binding.segment_count=binding.segment_offset=binding.segment_size=0;
+        binding.segment_written=false;
+        binding.segment_count=forced_segments;
+    }
+    void ResolveStorageBinding(size_t,u32,Binding&,bool,std::vector<MultiRangeSegment>&);
+    void UpdateStorageBuffers(size_t);
+    void UpdateComputeStorageBuffers();
+    template <bool insert> void ChangeRegister(BufferId);
+    void Unregister(BufferId);
+    u64 total_used_memory=0;
+    struct { size_t next=0; size_t Insert(BufferId,u64) { return next++; } void Free(size_t) {} } lru_cache;
     Channel* channel_state=&channel_a;
     bool binding_memos_enabled=true;
     struct NativeStorageMemoValue { Binding binding; VideoCommon::NativeStorageEffects effects; };
@@ -141,11 +188,7 @@ public:
     OverlapResult ResolveOverlaps(DAddr,u32);
     BufferId CreateBuffer(DAddr,u32,bool=false);
     void JoinOverlap(BufferId,BufferId,bool);
-    void Register(BufferId id) {
-        auto& b=slot_buffers[id]; b.setLRUID(0);
-        for (DAddr a=b.CpuAddr(); a<b.CpuAddr()+b.SizeBytes(); a+=CACHING_PAGESIZE)
-            page_table[a>>CACHING_PAGEBITS]=id;
-    }
+    void Register(BufferId);
     // Inventory 7.9.25: SynchronizeStorageBinding is the real method; the synchronizations it asks for are recorded.
     u64 frame_tick=0;
     std::vector<std::pair<DAddr,u32>> synchronized;

@@ -274,6 +274,11 @@ public:
     void ResolveMultiRangeStorage(Binding& binding, bool is_written,
                                   std::vector<MultiRangeSegment>& pool);
 
+    /// Inventory 7.9.37 (P3): FindBuffer and ResolveMultiRangeStorage for one storage binding, from the memo of its
+    /// position (`memo_stage` NUM_STAGES: compute) when nothing they depend on changed.
+    void ResolveStorageBinding(size_t memo_stage, u32 index, Binding& binding, bool is_written,
+                               std::vector<MultiRangeSegment>& pool);
+
     /// Resolves segments whose buffer was deleted by a join later in the same update.
     void RefreshMultiRangeSegments(std::vector<MultiRangeSegment>& pool);
 
@@ -686,6 +691,14 @@ private:
                                   NUM_STORAGE_BUFFERS>,
                        NUM_STAGES + 1>
         native_storage_memo{};
+    /// Inventory 7.9.37 (P3): bumped whenever a buffer is registered or unregistered (ChangeRegister: creation, join,
+    /// deletion); a buffer id kept by a memo is valid only for the epoch it was found in.
+    u64 binding_epoch = 1;
+    /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
+    /// range (no segments). Row NUM_STAGES is compute.
+    std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>, NUM_STORAGE_BUFFERS>,
+               NUM_STAGES + 1>
+        storage_resolve_memo{};
     u64 minimum_memory = 0;
     u64 critical_memory = 0;
     BufferId inline_buffer_id;

@@ -54,6 +54,22 @@ struct NativeStorageMemoKey {
     bool operator==(const NativeStorageMemoKey&) const = default;
 };
 
+/// P3: the key of the resolution of a storage binding (BufferCache::ResolveStorageBinding). The epoch is the
+/// binding_epoch of the cache: looked up with the current one and stored with the one after the resolution (a buffer
+/// it created is part of what is kept).
+struct StorageResolveMemoKey {
+    const void* channel{};
+    size_t address_space{};
+    u64 generation{}; ///< read before the resolution
+    u64 epoch{};
+    DAddr device_addr{};
+    GPUVAddr gpu_addr{};
+    u32 size{};
+    bool is_written{};
+
+    bool operator==(const StorageResolveMemoKey&) const = default;
+};
+
 /// P2 (7.9-D19): everything a native storage binding does besides its result, recorded by the computation and applied
 /// by one function (BufferCache::ApplyNativeStorageEffects) on the computation and on a memo hit alike: the statistics
 /// native_ssbo_*, the clip counter and its limited warning, and for a null result its counter and warning.

@@ -1228,6 +1228,63 @@ void BufferCache<P>::ResolveMultiRangeStorage(Binding& binding, bool is_written,
     }
 }
 
+// Inventory 7.9.37 (P3). Own port of Frizti/Fritchii fritchii-v5.8.4 (4f5c531, buffer_cache.h ResolveStorageBinding and
+// StorageBindingMemo), with the map generation of P1 in place of map_serial and without the experiment key (the memo is
+// exact). What FindBuffer and ResolveMultiRangeStorage depend on: the buffer page table of this cache (binding_epoch),
+// the mapping (the generation, read before the lookup), the binding and is_written. Only a single range is kept. Off
+// with accurate GPU fences: there FindBuffer waits for the buffer's writes and a hit would skip the wait. Grouped
+// storage never gets here (the update returns before).
+template <class P>
+void BufferCache<P>::ResolveStorageBinding(size_t memo_stage, u32 index, Binding& binding, bool is_written,
+                                           std::vector<MultiRangeSegment>& pool) {
+    namespace BackStats = VideoCommon::BackStats;
+    auto& memo = storage_resolve_memo[memo_stage][index];
+    const bool use_memo = binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate();
+    VideoCommon::StorageResolveMemoKey key{
+        .channel = channel_state,
+        .address_space = gpu_memory->GetID(),
+        .generation = gpu_memory->CommandMapGeneration(),
+        .epoch = binding_epoch,
+        .device_addr = binding.device_addr,
+        .gpu_addr = binding.gpu_addr,
+        .size = binding.size,
+        .is_written = is_written,
+    };
+    const BufferId* const found = use_memo ? memo.Find(key) : nullptr;
+    const bool hit = found != nullptr;
+    const BufferId kept = hit ? *found : BufferId{};
+    if (use_memo && BackStats::Enabled()) {
+        BackStats::Add(hit ? BackStats::shared.storage_resolve_memo_hits : BackStats::shared.storage_resolve_memo_misses,
+                       1);
+    }
+    if (hit && !BackStats::VerifyBindingMemos()) {
+        // What ResolveMultiRangeStorage leaves on a single range.
+        binding.buffer_id = kept;
+        binding.segment_first = 0;
+        binding.segment_count = binding.segment_offset = binding.segment_size = 0;
+        binding.segment_written = false;
+        return;
+    }
+    binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+    ResolveMultiRangeStorage(binding, is_written, pool);
+    // 7.9-D24 (EDEN_BACK_THREAD_STATS=2): a hit is resolved again and compared; the resolution wins.
+    if (hit && (kept != binding.buffer_id || binding.segment_count != 0) &&
+        VideoCommon::NoteBindingMemoMismatch(VideoCommon::BindingMemoKind::StorageResolution)) {
+        LOG_ERROR(HW_GPU,
+                  "binding memo mismatch ({}), first one: position {}/{} device_addr={:#x} size={:#x} {}: kept buffer "
+                  "{}, resolved buffer {} with {} segments",
+                  VideoCommon::Name(VideoCommon::BindingMemoKind::StorageResolution), memo_stage, index,
+                  binding.device_addr, binding.size, is_written ? "written" : "read", kept.index,
+                  binding.buffer_id.index, binding.segment_count);
+    }
+    memo.Clear();
+    if (use_memo && binding.segment_count == 0) {
+        // The epoch after the lookup: a buffer it created is part of what the memo holds.
+        key.epoch = binding_epoch;
+        memo.Store(key, binding.buffer_id);
+    }
+}
+
 template <class P>
 bool BufferCache<P>::BindMultiRangeStorage(const Binding& binding, bool is_written,
                                            std::span<const MultiRangeSegment> pool) {
@@ -1678,10 +1735,8 @@ void BufferCache<P>::UpdateStorageBuffers(size_t stage) {
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
             if (runtime.UseGroupedStorage()) { binding.buffer_id = NULL_BUFFER_ID; return; }
         }
-        const BufferId buffer_id = FindBuffer(binding.device_addr, binding.size, false);
-        binding.buffer_id = buffer_id;
         const bool is_written = ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0;
-        ResolveMultiRangeStorage(binding, is_written, graphics_segments);
+        ResolveStorageBinding(stage, index, binding, is_written, graphics_segments);
     });
 }
 
@@ -1747,10 +1802,9 @@ void BufferCache<P>::UpdateComputeStorageBuffers() {
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
             if (runtime.UseGroupedStorage()) { binding.buffer_id = NULL_BUFFER_ID; return; }
         }
-        binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
         const bool is_written =
             ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
-        ResolveMultiRangeStorage(binding, is_written, compute_segments);
+        ResolveStorageBinding(NUM_STAGES, index, binding, is_written, compute_segments);
     });
 }
 
@@ -1981,6 +2035,8 @@ void BufferCache<P>::Unregister(BufferId buffer_id) {
 template <class P>
 template <bool insert>
 void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
+    // Inventory 7.9.37 (P3): every buffer id a binding memo kept is checked against this.
+    ++binding_epoch;
     Buffer& buffer = slot_buffers[buffer_id];
     const auto size = buffer.SizeBytes();
     const DAddr device_addr_begin = buffer.CpuAddr();

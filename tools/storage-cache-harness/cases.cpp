@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <deque>
 #include <functional>
@@ -16,6 +17,7 @@
 #include <boost/container/small_vector.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include "common/div_ceil.h"
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
@@ -809,11 +811,111 @@ TEST_CASE("Storage report carries the binding memo counters per draw", "[storage
     BS::shared.native_storage_memo_hits=600;
     BS::shared.native_storage_memo_misses=200;
     BS::shared.device_contiguous_walks=100;
+    BS::shared.storage_resolve_memo_hits=1000;
+    BS::shared.storage_resolve_memo_misses=40;
     ReportStorage(4,400);
     REQUIRE(report.find("native storage calls 2.00, hits 1.50, misses 0.50, DeviceContiguousSize walks 0.25")!=std::string::npos);
+    REQUIRE(report.find("storage resolution hits 2.50, misses 0.10")!=std::string::npos);
     REQUIRE(report.find("memo mismatches so far")!=std::string::npos);
     ReportStorage(4,400);
     REQUIRE(report.find("native storage calls 0.00, hits 0.00, misses 0.00, DeviceContiguousSize walks 0.00")!=std::string::npos);
+    REQUIRE(report.find("storage resolution hits 0.00, misses 0.00")!=std::string::npos);
     ReportStorage(4,0); // no draws: no division
     REQUIRE(report.find("native storage calls 0.00")!=std::string::npos);
+}
+
+TEST_CASE("The storage resolution memo keeps the buffer of a single range while nothing it depends on changes", "[storage-cache]") {
+    // Inventory 7.9.37 (P3, 7.9-D21): the real UpdateStorageBuffers/UpdateComputeStorageBuffers -> ResolveStorageBinding
+    // -> FindBuffer, with the real ChangeRegister behind the epoch. A miss is shown by the page table: a decoy buffer is
+    // put there without the epoch, and only a resolution that runs FindBuffer finds it.
+    namespace BS=VideoCommon::BackStats;
+    const bool verify=BS::VerifyBindingMemos();
+    BufferCache<int> cache;
+    BS::shared.storage_resolve_memo_hits=0;
+    BS::shared.storage_resolve_memo_misses=0;
+    const DAddr base=0x100000000ULL;
+    auto& channel=cache.channel_a;
+    channel.enabled_storage_buffers[1]=1U<<2;
+    Binding& binding=channel.storage_buffers[1][2];
+    binding.device_addr=base+0x100; binding.gpu_addr=0x5000100; binding.size=0x1000;
+    const auto update=[&] { binding.buffer_id={}; binding.segment_count=7; binding.segment_first=3; binding.segment_offset=1;
+                            binding.segment_size=9; binding.segment_written=true; cache.UpdateStorageBuffers(1); return binding.buffer_id; };
+    const BufferId first=update();
+    REQUIRE(first);
+    REQUIRE(cache.runtime.allocations==1);
+    const auto decoy=[&] {
+        const BufferId id=cache.slot_buffers.insert(cache.runtime,base,0x10000,false);
+        cache.page_table[base>>CACHING_PAGEBITS]=id; // outside ChangeRegister: no epoch
+        return id;
+    };
+    const BufferId fake=decoy();
+    // A hit: the kept buffer, and the segment fields as a single range leaves them.
+    const BufferId again=update();
+    REQUIRE(binding.segment_count==0);
+    REQUIRE(binding.segment_first==0);
+    REQUIRE(binding.segment_offset==0);
+    REQUIRE(binding.segment_size==0);
+    REQUIRE_FALSE(binding.segment_written);
+    const auto kind=static_cast<size_t>(VideoCommon::BindingMemoKind::StorageResolution);
+    if (verify) {
+        REQUIRE(again==fake); // the resolution wins and the difference is counted
+        REQUIRE(VideoCommon::binding_memo_mismatches[kind].load()>=1);
+        return;
+    }
+    REQUIRE(again==first);
+    // Each input it depends on makes the next resolution run FindBuffer (and find the decoy), then keep that.
+    const auto misses_once=[&](const char* what,auto&& change,auto&& undo) {
+        INFO(what);
+        cache.page_table[base>>CACHING_PAGEBITS]=first;
+        cache.storage_resolve_memo[1][2].Clear();
+        REQUIRE(update()==first); // a miss keeps the real buffer
+        cache.page_table[base>>CACHING_PAGEBITS]=fake;
+        REQUIRE(update()==first); // a hit does not look at the table
+        change();
+        REQUIRE(update()==fake);  // the change makes it look
+        undo();
+    };
+    const auto none=[] {};
+    misses_once("epoch",[&] { (void)cache.CreateBuffer(base+(u64{1}<<30),0x1000); },none);
+    misses_once("generation",[&] { Remap(cache,[] {}); },none);
+    misses_once("address space",[&] { cache.gpu.id=7; },none);
+    misses_once("is_written",[&] { channel.written_storage_buffers[1]^=1U<<2; },none);
+    misses_once("size",[&] { binding.size=0x800; },none);
+    misses_once("device address",[&] { binding.device_addr=base+0x200; },none);
+    misses_once("gpu address",[&] { binding.gpu_addr=0x5000200; },none);
+    cache.page_table[base>>CACHING_PAGEBITS]=first;
+    // Several ranges are never kept.
+    cache.storage_resolve_memo[1][2].Clear();
+    cache.forced_segments=2;
+    REQUIRE(update()==first);
+    REQUIRE(binding.segment_count==2);
+    cache.forced_segments=0;
+    cache.page_table[base>>CACHING_PAGEBITS]=fake;
+    REQUIRE(update()==fake);
+    // Accurate GPU fences: FindBuffer waits on every resolution, so the memo is off.
+    Settings::accurate_fences=true;
+    const int waits=cache.fence_waits;
+    (void)update();
+    (void)update();
+    Settings::accurate_fences=false;
+    REQUIRE(cache.fence_waits==waits+2);
+    // Grouped storage resolves elsewhere: no buffer here, memo untouched.
+    cache.runtime.grouped=true;
+    REQUIRE_FALSE(update());
+    cache.runtime.grouped=false;
+    // Compute has its own row.
+    channel.enabled_compute_storage_buffers=1U<<4;
+    Binding& compute=channel.compute_storage_buffers[4];
+    compute.device_addr=base+0x100; compute.gpu_addr=0x5000100; compute.size=0x1000;
+    cache.page_table[base>>CACHING_PAGEBITS]=first;
+    cache.UpdateComputeStorageBuffers();
+    REQUIRE(compute.buffer_id==first);
+    cache.page_table[base>>CACHING_PAGEBITS]=fake;
+    compute.buffer_id={};
+    cache.UpdateComputeStorageBuffers();
+    REQUIRE(compute.buffer_id==first);
+    if (BS::Enabled()) {
+        REQUIRE(BS::shared.storage_resolve_memo_hits.load()>=9);
+        REQUIRE(BS::shared.storage_resolve_memo_misses.load()>=10);
+    }
 }
