@@ -14078,6 +14078,31 @@ TEST_CASE("Native raw storage pointers do not inherit NVN descriptor spacing", "
     REQUIRE(program.info.storage_buffers_descriptors[0].cbuf_offset == pointer_offset);
 }
 
+TEST_CASE("Global accesses with no tracked storage buffer are counted for the program", "[native-shader][storage-untracked]") {
+    // S15-D40: the pass no longer logs per access; it counts in Info, and the pipeline cache names the program.
+    for (const u32 accesses : {0U, 1U, 3U}) {
+        Shader::ObjectPool<IR::Inst> pool;
+        IR::Block block{pool};
+        IR::IREmitter ir{block};
+        const auto tracked = ir.PackUint2x32(ir.CompositeConstruct(ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x168U)),
+                                                                   ir.GetCbuf(ir.Imm32(0U), ir.Imm32(0x16cU))));
+        (void)ir.LoadGlobal32(tracked);
+        for (u32 access = 0; access < accesses; ++access) {
+            // An address made from registers only: no constant buffer to track it to.
+            const auto untracked = ir.PackUint2x32(ir.CompositeConstruct(ir.GetReg(IR::Reg::R1), ir.GetReg(IR::Reg::R2)));
+            (void)ir.LoadGlobal32(untracked);
+        }
+        IR::Program program;
+        program.blocks = {&block};
+        program.post_order_blocks = {&block};
+        EmptyEnvironment env;
+        Shader::HostTranslateInfo host;
+        Shader::Optimization::GlobalMemoryToStorageBufferPass(env, program, host);
+        INFO("accesses=" << accesses);
+        REQUIRE(program.info.untracked_global_accesses == accesses);
+    }
+}
+
 TEST_CASE("Native pointer tracing rejects a nearer additive stride", "[native-shader]") {
     class PointerEnvironment final : public EmptyEnvironment {
     public:

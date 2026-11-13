@@ -1011,6 +1011,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             auto program_vb{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
             programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
         }
+        VideoCommon::NoteUntrackedGlobalAccesses(programs[index].info, key.unique_hashes[index]);
 
         if (device.GetDriverID() != VK_DRIVER_ID_NVIDIA_PROPRIETARY && Shader::Optimization::HasBrokenPattern(programs[index])) {
             LOG_WARNING(Render_Vulkan, "0x{:016x}: Skipping shader with known issues", key.unique_hashes[index]);
@@ -1460,6 +1461,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    VideoCommon::NoteUntrackedGlobalAccesses(program.info, key.unique_hash);
     // S15-D34: the dump above keeps the program if the translation crashes; this one rewrites it with the constant
     // buffer reads the translation made, which the environment of the first one lacks (54 of 89 in S15.61).
     if (Settings::values.dump_guest_shaders) {

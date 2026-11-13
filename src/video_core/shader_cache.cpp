@@ -13,8 +13,11 @@
 
 #include "common/assert.h"
 #include "common/cityhash.h"
+#include "common/log_budget.h"
+#include "common/logging.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/exception.h"
+#include "shader_recompiler/shader_info.h"
 #include "shader_recompiler/object_pool.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
@@ -29,6 +32,21 @@
 #include "video_core/texture_cache/util.h"
 
 namespace VideoCommon {
+
+void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash) {
+    if (info.untracked_global_accesses == 0) {
+        return;
+    }
+    static Common::LogBudget budget;
+    static std::atomic<u64> programs{};
+    const u64 programs_so_far{++programs};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_WARNING(Shader,
+                    "Storage buffer failed to track for {} global accesses of program {:016x}, using global memory "
+                    "fallbacks (programs in this game: {}; in the process: {})",
+                    info.untracked_global_accesses, unique_hash, note.total, programs_so_far);
+    }
+}
 
 void ShaderCache::InvalidateRegion(VAddr addr, size_t size) {
     std::scoped_lock lock{invalidation_mutex};

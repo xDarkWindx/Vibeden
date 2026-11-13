@@ -513,6 +513,7 @@ std::unique_ptr<GraphicsPipeline> ShaderCache::CreateGraphicsPipeline(
             total_storage_buffers += Shader::NumDescriptors(program_vb.info.storage_buffers_descriptors);
             programs[index] = MergeDualVertexPrograms(program_va, program_vb, env);
         }
+        VideoCommon::NoteUntrackedGlobalAccesses(programs[index].info, key.unique_hashes[index]);
 
         if (programs[index].info.requires_layer_emulation) {
             layer_source_program = &programs[index];
@@ -600,6 +601,7 @@ std::unique_ptr<ComputePipeline> ShaderCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    VideoCommon::NoteUntrackedGlobalAccesses(program.info, key.unique_hash);
     // S15-D34: again after the translation, with its constant buffer reads in the environment (as the Vulkan cache).
     if (Settings::values.dump_guest_shaders) {
         env.Dump(hash, key.unique_hash);

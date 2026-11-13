@@ -380,6 +380,9 @@ struct Info {
     bool uses_atomic_s32_max{};
     bool uses_int64_bit_atomics{};
     bool uses_global_memory{};
+    /// Global accesses no storage buffer was tracked for: they keep the global memory fallbacks. The pipeline caches
+    /// say it with the program's hash (S15-D40).
+    u32 untracked_global_accesses{};
     /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
     /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};

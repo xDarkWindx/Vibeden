@@ -5,7 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
-#include <atomic>
 #include <limits>
 #include <optional>
 #include <unordered_map>
@@ -15,7 +14,6 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
-#include "common/log_budget.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
 #include "shader_recompiler/frontend/ir/breadth_first_search.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
@@ -535,7 +533,7 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
             return result;
         }).storage_buffer;
         if (!storage_buffer) {
-            // If that also fails, use NVN fallbacks (said once per program, after the collection)
+            // If that also fails, use NVN fallbacks (counted for the program, S15-D40)
             ++info.untracked_accesses;
             info.global_write_left |= IsGlobalMemoryWrite(inst); // no pointer
             return;
@@ -1051,19 +1049,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program, con
             CollectStorageBuffers(*block, inst, info, env);
         }
     }
-    if (info.untracked_accesses != 0) {
-        // Smell-D4 (S15.60): it was one line per access, 3661 in one Ocarina game, with no limit. One line per program,
-        // with its count, under a budget that starts again with each game.
-        static Common::LogBudget budget;
-        static std::atomic<u64> programs{};
-        const u64 programs_so_far{++programs};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_WARNING(Shader,
-                        "Storage buffer failed to track for {} global accesses of this program, using global memory "
-                        "fallbacks (programs in this game: {}; in the process: {})",
-                        info.untracked_accesses, note.total, programs_so_far);
-        }
-    }
+    // S15-D40: the count goes to the program; the pipeline cache, which has its hash, says it (NoteUntrackedGlobalAccesses).
+    program.info.untracked_global_accesses = info.untracked_accesses;
     program.info.native_global_bounds |= info.native_runtime_bounds;
     const auto write_proofs{ProveWriteExtents(info, env, program)};
     size_t proof_index{};

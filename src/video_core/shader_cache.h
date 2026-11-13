@@ -24,6 +24,10 @@
 #include "video_core/mesh_state.h"
 #include "video_core/shader_environment.h"
 
+namespace Shader {
+struct Info;
+}
+
 namespace Tegra {
 class MemoryManager;
 }
@@ -33,6 +37,10 @@ struct ChannelState;
 }
 
 namespace VideoCommon {
+
+/// S15-D40: a program with global accesses no storage buffer was tracked for (Shader::Info::untracked_global_accesses)
+/// is said with its hash, under a log budget that starts again with each game.
+void NoteUntrackedGlobalAccesses(const Shader::Info& info, u64 unique_hash);
 
 class GenericEnvironment;
 
