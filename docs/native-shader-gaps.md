@@ -7212,6 +7212,25 @@ conversion`, ou seja, nenhum par sem conversor foi pedido.
 programas que leem o mapa de sombra pelo tradutor da referência e pelo nosso, IR contra IR. P5 do CQ2 não entra (0,04
 percurso por draw). O memo de uniform rende pouco aqui; fica, e o FE decide (7.9-D25).
 
+### S15.73 Com o cache de shaders apagado, as cunhas somem e parte da porta aparece; S15.72 corrigido (planejador, 2026-11-13; teste do usuário em `2fd0127`, mesmo código de `e05e3f1`)
+
+**O que o usuário viu (`anexo-cabana-cache-apagado-2fd0127.jpg`, na pasta `2026-11-13-noite-e05e3f1`):** sem cunhas; no vão
+da porta aparece a silhueta da porta de madeira, mas branca e estourada; mais plantas e objetos; 26 FPS no contador.
+
+**Por que a partida `073647` não mostrou isso (verificado no log dela):** ela carregou 1.458 pipelines do cache em disco. O
+cache guarda o programa **depois do lowering** (S15.71), então nenhuma correção de lowering chega a um programa guardado.
+
+**Retirado de S15.72:** as três retiradas de causa (`f3023d0`, `73ec512`, `bb3a0d2`). A rodada não as testava. O que tirou
+as cunhas não está isolado: é algo entre o que o cache guardava e o `dev` atual (lowering de `a95602c` em diante, o `SHR`, o
+`F2I`). Os números de velocidade e os contadores de S15.72 continuam valendo para aquela partida.
+
+**Correção de processo (mecânica, `CACHE_VERSION` 38 → 39 no Vulkan e 17 → 18 no OpenGL):** o cache antigo é descartado
+sozinho, e a constante passa a subir a cada mudança da saída do lowering (`AGENTS.md` 11). Sem isso, toda rodada depois de
+um commit de lowering dependia de o usuário lembrar de tirar o cache do lugar.
+
+**Aberto:** a porta estourada em branco (o draw existe; cor, luz ou textura erradas) e a sombra. As duas podem ser a mesma
+falta de luz e sombra: é o que a comparação de IR com a referência (em curso) procura.
+
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 
 **Pedido do usuário (2026-11-13):** "pegar e implementar todos os shaders que tem no Fritchii", sem patinar recusa por

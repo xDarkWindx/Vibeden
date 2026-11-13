@@ -573,4 +573,7 @@ de preencher; não invente campo, estado nem formato.
   para o branch padrão: em 2026-11-11 o planejador leu o `nx2` do Fritchii, concluiu que o fork não tratava um caso e
   desenhou do zero o que os commits `f93124a6` e `8921f9ba` da tag `fritchii-v5.7` já faziam, e que `docs/perf-ledger.md`
   6 já listava (itens 14 e 15). Antes de desenhar, procure o assunto na tabela do ledger e leia o diff na tag.
+- **O cache de shaders em disco guarda o programa depois do lowering nativo** (`native-shader-gaps.md` S15.73): uma
+  correção do lowering não chega a programa guardado, e uma rodada com o cache antigo não testa nada. Quem muda a saída do
+  lowering sobe o `CACHE_VERSION` de `vk_pipeline_cache.cpp` e de `gl_shader_cache.cpp` no mesmo commit.
 - **As políticas do Eden não valem aqui** (`git show 7c60cbf:docs/policies/Coding.md` para consulta).
