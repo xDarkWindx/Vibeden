@@ -7102,7 +7102,7 @@ aprovação é do plano: o contrato concreto do contexto e o diff do piloto aind
 **Rodou:** só leitura do plano, `LoweredProgram`, ferramenta de comparação e estruturas existentes.
 **Não rodou:** corpus, harness, mutação, MSVC ou jogo: não há implementação nova nesta peça. Próximos ids: S16-B1/D4.
 
-### S16.5 Relato: paridade de formas no zip (subagente codador, conferido só pelo planejador; 2026-11-13; `66e3bb32..da4fcc39`)
+### S16.6 Relato: paridade de formas no zip (subagente codador, conferido só pelo planejador; 2026-11-13; `66e3bb32..da4fcc39`)
 
 **Sem revisão do revisor (autorização do usuário, S15.69): pendente antes do `main`.** As formas entraram no `switch` atual
 (S15-D36); o P1a as move depois por movimento puro.
