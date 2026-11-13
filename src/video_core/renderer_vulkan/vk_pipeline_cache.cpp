@@ -81,7 +81,10 @@ using VideoCommon::GraphicsEnvironment;
 // 40: the ISBEWR data register and the other store data operands are shadowed (native-shader-gaps.md S16.21).
 // 41: storage buffers behind a pointer table (gpu-contract-inventory.md 7.9.42): more descriptors in the programs that
 // read one, so the pipelines of the caches written before it go.
-constexpr u32 CACHE_VERSION = 41;
+// 42: the native lowering refuses a SHFL lane register, a SUST data register or a multi-register operand that reaches
+// its reserve instead of reading its own state there (native-shader-gaps.md S16.28). No known program does; the bump
+// follows the rule that every change of the lowering's output drops the cached programs.
+constexpr u32 CACHE_VERSION = 42;
 constexpr size_t VULKAN_CACHE_FLUSH_PIPELINES = 128;
 constexpr size_t VULKAN_CACHE_FLUSH_MIN_SECONDS = 30;
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
