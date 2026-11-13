@@ -11,6 +11,7 @@
 #include <map>
 #include <chrono>
 #include <atomic>
+#include <bit>
 #include <algorithm>
 #include <set>
 #include <tuple>
@@ -632,7 +633,14 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
         }
     } catch (const Shader::Exception& exception) {
         note_outcome(WorkEvent::DrawException);
-        LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed: {}", exception.what());
+        // Smell-D3: once per draw while it lasts; the first 8 and then every power of two, with the count, like the
+        // native draw failure above (the exception itself stays: Smell-D10).
+        static std::atomic<u64> binding_failures{};
+        const u64 count{++binding_failures};
+        if (count <= 8 || std::has_single_bit(count)) {
+            LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed: {} (failed draws so far: {})",
+                      exception.what(), count);
+        }
         return;
     }
 
