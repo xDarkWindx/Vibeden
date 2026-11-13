@@ -23,6 +23,10 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   step 5), `mesh-state-harness` (`run.sh` and `mutants.py`; `video_core/mesh_state.h`, `mesh_draw.h` and `mesh_stats.h`, B4 steps 6 to 8).
 - `msvc-check`: approximation of the MSVC build with clang (`msvc-check/README.md`).
 - Investigation tools, not harnesses: `native-lowering-diff`, `native-s7-probe`, `native-texture-handle-probe` (S13). `native-lowering-diff/modes.sh` (S15.22): `hash.cpp` (lowered words of every program, this tree against another) and `cfg_cmp.cpp` (per-thread CFG and words, token mode against the forced no-op mode of the barriers; an observation of the corpus, not a proof). Os dumps de entrada ficam como zip em `native-lowering-diff/corpus/` (descompacte fora do repositório antes de rodar).
+- `native-ir-diff` (investigation tool, not a harness; S15.71 test 2): `run.sh <dump dir> <reference src>` translates the
+  same dumped programs (`.ash` with `.env`) with our shader_recompiler and a reference fork's (Fritchii
+  `fritchii-v5.8.4` API), normalizes the IR and groups where it differs, marking the known form-only differences;
+  descriptors compared too. A difference it lists is read on both sides before it is called a value difference.
 - `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis
   (`diagsession-json/README.md`); a diagnosis tool, not a harness.
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).
