@@ -44,6 +44,21 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   buffers (M17 vai mexer fundo); um canal único para degradação do backend SPIR-V (S16.16); `ConfigureImpl`
   (Smell-D10); `texture_cache.h` e `buffer_cache.h` por contrato; `BackStats::Report` (Smell-D11); o arquivo de testes
   (Smell-D12); `getenv` fora da L4 (Smell-D13). Blocos independentes, para um não prender os outros no build do usuário.
+- **Ordem do usuário (2026-11-13): "vá fazendo tudo aí até o próximo marco; acredito que tenha tudo pra testar; não
+  precisa de Bananza e Pokopia."** Sem perguntas e sem pedir dump novo. **Marco definido pelo planejador ("`dev`
+  unificado, classe da porta fechada, luz e sombra atacadas"), nesta ordem, um codador por vez, cada um no worktree
+  próprio, `dev` só avança por `--ff-only` depois da leitura:**
+  1. integrar a branch rebaseada (reestruturação + M15 + M17 fase 1 numa linha só);
+  2. registradores declarados com ponto único de leitura e o verificador de vazamento que decodifica a saída
+     (`native-shader-gaps.md` S16.20.2, guardas 1 e 2; fecha M15 e M18 por construção);
+  3. M16, a dobra de `IMul32` por 0/1 e a recomposição das metades (ambiente do céu), com a medida no zip;
+  4. sombra: a diferença de descritor em `CB0+0x520` nos 76 fragmentos (tabela de 1.025 aqui, uma textura com `shl 4`
+     na referência; S16.25), investigar na nuvem com o `native-ir-diff` e os caches de pipelines, e corrigir ou pôr
+     atrás de política;
+  5. o perfil dos testes tirado do `vulkaninfo` do usuário e o leitor do cache de pipelines.
+  **Fim do marco:** um commit do `dev` para o usuário compilar, com a lista do que olhar em `windows-pending.md`. Depois
+  dele: M17 fase 2, os contadores de ligação e o relatório de saúde (`architecture-plan.md` 12.5 D a F), a análise
+  ampla de refatoração.
 - **O `dev` em `daa290cd` compila no MSVC e a porta da cabana está certa (usuário, 2026-11-13, captura sem log;
   `docs/logs/2026-11-13-dev-daa290cd`).** Primeira compilação real de C-2, P-2a, CQ2, CQ4/CQ5, dos contadores de M3, de
   M15 e de M17 fase 1. O interior ficou escuro e contrastado como na referência; **não se sabe qual das duas correções
