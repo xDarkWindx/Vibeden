@@ -12,6 +12,7 @@
 #include "shader_recompiler/frontend/ampere/lowering/context.h"
 #include "shader_recompiler/frontend/ampere/lowering/shift.h"
 #include "shader_recompiler/frontend/ampere/lowering/uniform.h"
+#include "shader_recompiler/frontend/ampere/lowering/integer.h"
 
 namespace Shader::Ampere::Lowering {
 
@@ -35,6 +36,7 @@ constexpr HandlerTable MakeHandlerTable() {
     HandlerTable table;
     table.valid = table.valid && AddHandlers(table.handlers, ShiftHandlers);
     table.valid = table.valid && AddHandlers(table.handlers, UniformHandlers);
+    table.valid = table.valid && AddHandlers(table.handlers, IntegerHandlers);
     return table;
 }
 
