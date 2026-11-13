@@ -7715,6 +7715,10 @@ Cada ocorrência vira: recusa com motivo, ou aviso com `LogBudget` e contador na
 razão de ficar.
 
 | M3 | **Auditoria das degradações silenciosas do backend SPIR-V e do perfil** (itens 1 a 5 acima, fora do lowering) | `backend/spirv/*`, `vk_pipeline_cache.cpp` (montagem do `Profile`), `ir_opt/*` | motivada por S15.74 | `aberto`: corrida de levantamento depois da corrida B |
+| M11 | **O zip não tem nenhum programa nativo do FE nem do Pokopia** (4.773 arquivos do Ocarina, 65 do Bananza, 18 do Kirby, 23 do Mario Tennis). Toda prova "idêntico no zip" e toda medida "nunca ligado no zip" valem só para esses jogos. Duas formas do trabalho do FE (`DEPBAR` com a lista de scoreboard, `HFMA2 .RELU` com a condição negada) usam bits que a linha do Mesa não tem, e só a suíte as pegou | `docs/dumps/shaders.zip` | contagem por título (planejador); achado F1 da corrida E | `aberto`, **bloqueia a integração das recusas novas em modo de recusa**: pedir ao usuário dumps do FE, do Pokopia e do Bananza com o build do `dev` (que já grava os nativos aceitos, `8e52e87b`), e refazer as medidas; até lá, a regra entra em modo de aviso (corrida F) |
+| M12 | a flag de fonte uniforme (bit 91) segue sem conferência em `FFMA` `c23`/`e23`, `IMNMX` `c17`, `I2FP` `c45` e `SEL` `c07` | `lowering/float.h`, `integer.h` | corrida E (F4) | `aberto`: entra com as formas declaradas dessas famílias |
+| M13 | a lista de opcodes uniformes remapeados existe duas vezes (a cadeia `||` do motor e `RemappedOpcodes` em `dispatch.h`); divergência é pega com recusa ruidosa | `lower_to_maxwell.h`, `lowering/dispatch.h` | corrida E (F2) | `aberto`: limpeza na corrida F |
+| M14 | 24 casos de recusa da suíte agora param na regra de bit desconhecido antes da conferência própria da forma, que deixa de ser exercitada por eles | `src/tests/video_core/native_shader.cpp` | corrida E (instrumentação temporária do motor) | `aberto`: as palavras desses casos trocam para um bit que a linha conhece e a forma recusa, como foi feito no caso de task/mesh |
 | M4 | **Verificação de forma frouxa, com risco semântico** (bits da instrução nativa que o caso ignora sem exigir zero; uma instrução diferente seria baixada calada como esta) | `lowering/attribute.h` ALD `0x321`/AST `0x322` (bits 50-63, 72-73, 78, 80-90; se o 78 for `.O`, uma leitura de saída vira leitura de entrada), IPA `0x326` (24-31, 40-63, 72-75, 80, 84-90; se o 80 for `.SAT`, o clamp se perde), `0x957` (nenhum bit conferido); `memory.h` LDC `0xb82`; `warp.h` VOTEU `0x886` (o VOTE `0x806` confere tudo); `control_branch.h` EXIT `0x94d` (só 84-85 e 87-90); `texture_sample.h` TEX `0xb60` (80, 84-86, 91); `float.h` FADD (bit 76, que FMUL e FFMA recusam); `integer.h` SEL/FSEL `0x207`/`0x208` (nenhuma conferência), LEA `0x211`, LOP3 `0xc12`; `multiply.h` IMAD `0x624`, primeiro caminho (abs/neg do operando de cbuf); `bits.h` FLO/POPC; `predicate.h` ISETP (64-71 fora do `.EX`) | medido por sonda de bits da corrida C (troca cada bit de 12 a 104 em até 30 instâncias aceitas por opcode e acusa o que não muda a saída); a consequência de cada bit é deduzida | `aberto`, **sem erro vivo (medido na corrida D, S16.13):** nenhuma instância do zip tem bit ignorado ligado nas formas de risco (ALD, AST, IPA, LDC, VOTEU, EXIT, FADD, SEL/FSEL); as suspeitas caíram (o `.O` do ALD é o bit 79, que já é recusado; o bit 80 do IPA não é `.SAT`). Fecha com a regra de bit desconhecido da corrida E |
 | M5 | campos sem uso ignorados em quase toda forma (bits 92 e 96-104; 32-37 e 59-61 das formas de cbuf; Ra/Rc/destino sem uso em MOV, CS2R, S2R, BREV) | todas as famílias | medido pela mesma sonda; baixo risco | `aberto`: os bits 96 a 104 nunca vêm ligados no zip; fecha com a regra de bit desconhecido e as formas declaradas (corrida E) |
 | M6 | no modo sem barreira (mitigação S15.22), BSSY, BSYNC e BREAK só conferem o token: bits 20-90 ignorados, e no BREAK também a guarda e a condição | `lowering/control_branch.h`, `control_scope.h` | medido pela sonda | `aberto`: medido, os bits só são ignorados sob o modo sem barreira; a máscara de forma passa a ser a mesma nos dois modos (corrida E) |
@@ -7816,4 +7820,41 @@ modelamos passa a ser recusado com motivo, em vez de traduzido calado como outra
 fora do corpus (Pokopia, se for nativo) pode perder um draw que hoje "funciona" ignorando um bit; a linha de recusa diz
 qual, e reverter é um commit. Depois, as formas declaradas (máscara, valor, campos sem efeito e canônicos por subforma),
 família por família.
+
+### S16.14 Corrida E: recusa de bit desconhecido e formas declaradas (subagente codador, conferido pelo planejador; 2026-11-13; branch `refactor-lowering`, `8b218d4b..2274f331`)
+
+**Só na branch. Primeiras mudanças de comportamento da branch (`[FIX]`), todas com a prova igual à base:** nenhum programa do
+zip muda; mudam só instruções que o zip não tem.
+
+- **Passo 1 (`c1e19b69`):** o motor, antes da família e sobre a palavra crua, recusa o bit que a linha ISA do opcode não
+  explica ("native bit N not known for <linha>"), nos dois modos de barreira (fecha M6). Sete opcodes sem linha ganharam
+  máscara própria (`0x80d`, `0x34e`, `0x357`, `0x957`, `0x526`, `0x883`, `0x95c`); três formas ganharam bits conhecidos a
+  mais, com a evidência no código (`TLD4` bit 79; `DEPBAR` bits 32 a 37; `HFMA2` bit 90). O `IADD3` `0xa10` deixa de
+  aceitar os bits 92 a 95.
+- **Passo 2 (`b0c35366` a `2274f331`):** `FormBits` e `CanonicalField` (`context.h`), `CheckDeclaredForm` (`dispatch.h`).
+  Cada forma declarada diz os bits que decodifica, os sem efeito e os de valor fixo; o motor recusa o resto ("native bit N
+  not modelled by <forma>", "native field at N not canonical for <forma>"). O build falha se os papéis se sobrepõem ou
+  saem dos bits conhecidos. **Declaradas:** `ISETP`/`FSETP`; `FLO`, `POPC`, `MOV` de cbuf; `IMAD` de 32 bits; `FADD`,
+  `FMUL`; `SEL`, `FSEL`, `LEA`, `LOP3` `c12`/`a12`; `TEX`, `TLD4`, `TLD`; `DEPBAR`, `LDL`.
+  - **Campos sem efeito declarados, com o motivo:** `IMAD` bit 73 (o sinal não muda os 32 bits baixos); `TEX`/`TLD4`/`TLD` e
+    `LDL` 84 a 86 (prioridade de despejo do cache); `DEPBAR` 38 a 43 (a contagem; a espera é descartada ou vira `MEMBAR`).
+  - **Campos de valor fixo:** `ISETP` fora do `.EX`, 68 a 71 = `PT`; `LEA` simples, `Rc` = `RZ` e 87 a 90 = `!PT`; bit 91 = 1
+    nas formas de fonte uniforme (`c0c`, `c0b`, `d00`, `c12`).
+  - **Não declarado, de propósito:** `Rc` = `RZ` no `LOP3` (recusaria `LOP3` reais de três entradas).
+- **Faltam declarar:** atributos, warp, controle, meia precisão, matriz, shift, uniformes, e o resto de float, inteiro e
+  memória. Hoje ficam só com a regra do bit desconhecido.
+- **Testes:** `src/tests/video_core/native_lowering/form_bits.cpp`, 14 casos e 286 asserções; cada recusa nova tem uma palavra
+  real do zip com um bit trocado; uma mutação por família.
+- **Suíte:** 456 casos idênticos base contra topo. Quatro casos precisaram de ajuste **antes** da regra: dois usavam
+  palavras inventadas (corrigidas para as do zip, commits `tests:`), e dois eram formas reais do trabalho do FE que a regra
+  recusava por engano (viraram bits conhecidos a mais). Ver M14.
+- **Rodou (subagente):** prova igual à base depois de cada commit; `native-shader-harness`; `msvc-check` 0 achados em 16
+  arquivos; verificador de colisão 0. **Conferência do planejador (sonda):** `proof.sh` no topo, igual à base; contagem dos
+  títulos do zip (M11).
+
+**Decisão do planejador sobre o risco (M11):** as recusas novas **não vão ao `dev` em modo de recusa** enquanto o zip não
+tiver o FE e o Pokopia. A corrida F põe a escolha na L4 (`AGENTS.md` 4): política nova com os modos `refuse` (exato) e
+`warn` (baixa como antes, conta e avisa com a instrução, o bit e o programa), **padrão `warn`** até os quatro jogos de
+referência rodarem sem aviso; a linha `[Policy]` do log diz o modo. Assim a integração não pode tirar draw de nenhum jogo,
+e o próprio log das partidas passa a trazer a evidência que falta.
 
