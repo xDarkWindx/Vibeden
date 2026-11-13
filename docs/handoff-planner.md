@@ -59,6 +59,11 @@ Atualizado: 2026-11-13, manhã · `dev` no commit deste handoff · `main` em `8c
   **Fim do marco:** um commit do `dev` para o usuário compilar, com a lista do que olhar em `windows-pending.md`. Depois
   dele: M17 fase 2, os contadores de ligação e o relatório de saúde (`architecture-plan.md` 12.5 D a F), a análise
   ampla de refatoração.
+- **Folhagem no `dev` de `daa290cd` (usuário, 2026-11-13, relato): "ainda faltam algumas gramas e heras".** A fase 1 de
+  M17 trouxe parte; o que falta tem dois suspeitos já anotados: a fase 2 (os 4 computes de culling com array de
+  ponteiros, que na referência escondiam árvores e folhas) e a renderização condicional (no log `165754`, 37% dos draws
+  terminam em `condition false`; a referência tem correções para contagem de oclusão lida baixa, `f26ad432ae` e a
+  diferença do `xFritchx` em `vk_query_cache.cpp`). Conferir os dois no item 4 do marco.
 - **O `dev` em `daa290cd` compila no MSVC e a porta da cabana está certa (usuário, 2026-11-13, captura sem log;
   `docs/logs/2026-11-13-dev-daa290cd`).** Primeira compilação real de C-2, P-2a, CQ2, CQ4/CQ5, dos contadores de M3, de
   M15 e de M17 fase 1. O interior ficou escuro e contrastado como na referência; **não se sabe qual das duas correções
