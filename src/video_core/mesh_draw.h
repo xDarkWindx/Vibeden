@@ -32,7 +32,25 @@ struct Limits {
     std::uint32_t max_mesh_payload_and_output_memory_size{};
     std::uint32_t mesh_output_per_vertex_granularity{1};
     std::uint32_t mesh_output_per_primitive_granularity{1};
+    /// VkPhysicalDeviceSubgroupProperties::supportedStages: where the device runs subgroup operations (S15.74).
+    std::uint32_t subgroup_stages{};
 };
+
+/// S15.74: the two stages in VkPhysicalDeviceSubgroupProperties::supportedStages (VK_SHADER_STAGE_TASK_BIT_EXT and
+/// VK_SHADER_STAGE_MESH_BIT_EXT) and as numbers of Shader::Stage (Task, Mesh), the bit of each in
+/// Shader::Profile::supported_subgroup_stages. The Vulkan pipeline cache asserts that they match the real enumerators.
+inline constexpr std::uint32_t VkTaskStage = 0x40;
+inline constexpr std::uint32_t VkMeshStage = 0x80;
+inline constexpr std::uint32_t TaskStageNumber = 7;
+inline constexpr std::uint32_t MeshStageNumber = 8;
+
+/// The profile's subgroup stage bits of task and mesh programs. A task or mesh program reads its lane and votes across
+/// its warp like a compute one; without its bit the backend takes the stage as one without subgroups (the lane was
+/// the constant 0 for all 32 invocations: the Ocarina's mesh wedges). As Frizti/Fritchii fritchii-v5.8.4 4f5c531.
+[[nodiscard]] constexpr std::uint32_t ProfileSubgroupStages(std::uint32_t vk_supported_stages) {
+    return ((vk_supported_stages & VkTaskStage) != 0 ? 1U << TaskStageNumber : 0U) |
+           ((vk_supported_stages & VkMeshStage) != 0 ? 1U << MeshStageNumber : 0U);
+}
 
 /// One task or mesh program of a pipeline, as the translation and the emission left it.
 struct Program {
@@ -75,6 +93,7 @@ enum class PipelineRefusal : std::uint8_t {
     MeshPayloadAndShared,
     OutputMemory,
     PayloadAndOutput,
+    NoSubgroups,
     Count,
 };
 
@@ -101,6 +120,7 @@ enum class DrawRefusal : std::uint8_t {
         "mesh payload and shared memory above maxMeshPayloadAndSharedMemorySize",
         "mesh outputs above maxMeshOutputMemorySize",
         "mesh payload and outputs above maxMeshPayloadAndOutputMemorySize",
+        "task/mesh program on a device without subgroup operations in that stage",
     };
     return names[static_cast<std::size_t>(refusal)];
 }
@@ -127,6 +147,11 @@ enum class DrawRefusal : std::uint8_t {
         return PipelineRefusal::NoExtension;
     }
     for (const Program& program : programs) {
+        // S15.74: the lanes of a task or mesh program are the invocations of one subgroup; a device that has none in
+        // the stage would run every invocation as lane 0.
+        if ((limits.subgroup_stages & (program.task ? VkTaskStage : VkMeshStage)) == 0) {
+            return PipelineRefusal::NoSubgroups;
+        }
         if (program.task) {
             if (program.workgroup_size > limits.max_task_workgroup_size) {
                 return PipelineRefusal::TaskWorkgroupSize;

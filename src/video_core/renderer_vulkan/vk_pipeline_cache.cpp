@@ -436,11 +436,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         subgroup_stage_bit(VK_SHADER_STAGE_GEOMETRY_BIT, Shader::Stage::Geometry) |
         subgroup_stage_bit(VK_SHADER_STAGE_FRAGMENT_BIT, Shader::Stage::Fragment) |
         subgroup_stage_bit(VK_SHADER_STAGE_COMPUTE_BIT, Shader::Stage::Compute) |
-        // S15.72 (Frizti/Fritchii fritchii-v5.8.4 4f5c531): task and mesh programs read their lane and vote across the
+        // S15.74 (Frizti/Fritchii fritchii-v5.8.4 4f5c531): task and mesh programs read their lane and vote across the
         // warp like compute ones. Without these two bits the backend emitted the lane as the constant 0 for all 32
         // invocations, so a mesh program wrote only the vertices of lane 0 (the Ocarina's wedges).
-        subgroup_stage_bit(VK_SHADER_STAGE_TASK_BIT_EXT, Shader::Stage::Task) |
-        subgroup_stage_bit(VK_SHADER_STAGE_MESH_BIT_EXT, Shader::Stage::Mesh)};
+        VideoCommon::MeshDraw::ProfileSubgroupStages(subgroup_stages)};
+    static_assert(VideoCommon::MeshDraw::VkTaskStage == VK_SHADER_STAGE_TASK_BIT_EXT);
+    static_assert(VideoCommon::MeshDraw::VkMeshStage == VK_SHADER_STAGE_MESH_BIT_EXT);
+    static_assert(VideoCommon::MeshDraw::TaskStageNumber == static_cast<u32>(Shader::Stage::Task));
+    static_assert(VideoCommon::MeshDraw::MeshStageNumber == static_cast<u32>(Shader::Stage::Mesh));
     if (driver_id == VK_DRIVER_ID_MESA_TURNIP) {
         supported_subgroup_stages &= ~(1u << static_cast<u32>(Shader::Stage::Geometry));
     }

@@ -6,6 +6,7 @@
 
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/exception.h"
 
 namespace Shader::Backend::SPIRV {
 namespace {
@@ -14,7 +15,15 @@ Id SubgroupScope(EmitContext& ctx) {
 }
 
 bool StageSupportsSubgroups(EmitContext& ctx) {
-    return ctx.profile.SupportsSubgroupStage(ctx.stage);
+    const bool supported{ctx.profile.SupportsSubgroupStage(ctx.stage)};
+    // S15.74: the single-lane forms below are for a stage that runs one lane (a vertex or a fragment). A task or mesh
+    // program has 32 lanes that write by their number: without subgroups in its stage it cannot be emitted, and before
+    // this refusal it was, with every invocation as lane 0.
+    if (!supported && (ctx.stage == Stage::Task || ctx.stage == Stage::Mesh)) {
+        throw NotImplementedException("Lane operation in a {} program without subgroup operations in that stage",
+                                      ctx.stage == Stage::Task ? "task" : "mesh");
+    }
+    return supported;
 }
 
 Id GetThreadId(EmitContext& ctx) {

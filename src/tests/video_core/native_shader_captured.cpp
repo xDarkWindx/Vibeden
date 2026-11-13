@@ -505,6 +505,10 @@ TEST_CASE("Dumped task and mesh programs translate and emit with their environme
                 profile.max_subgroup_size = 32;
                 profile.support_vote = true;
                 profile.support_descriptor_aliasing = true;
+                // S15.74: as the Vulkan profile on a device with subgroups in both stages; without them a lane
+                // operation of a task or mesh program is refused.
+                profile.supported_subgroup_stages |= (1U << static_cast<u32>(Shader::Stage::Task)) |
+                                                     (1U << static_cast<u32>(Shader::Stage::Mesh));
                 Shader::RuntimeInfo runtime;
                 Shader::Backend::Bindings bindings;
                 const auto binary = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -32,6 +33,7 @@ constexpr Limits Device() {
     limits.max_mesh_payload_and_output_memory_size = 48128;
     limits.mesh_output_per_vertex_granularity = 32;
     limits.mesh_output_per_primitive_granularity = 32;
+    limits.subgroup_stages = 0xff;
     return limits;
 }
 
@@ -53,6 +55,34 @@ PipelineRefusal Check(const std::function<void(Limits&, Program&, Program&)>& ch
     return CheckPipeline(limits, programs);
 }
 } // Anonymous namespace
+
+TEST_CASE("Task and mesh stages enter the profile's subgroup stages when the device has them", "[mesh-state][mesh-draw]") {
+    // S15.74: without these bits the backend emitted every invocation of a task or mesh program as lane 0.
+    using namespace VideoCommon::MeshDraw;
+    REQUIRE(ProfileSubgroupStages(0) == 0);
+    REQUIRE(ProfileSubgroupStages(VkTaskStage) == 1U << TaskStageNumber);
+    REQUIRE(ProfileSubgroupStages(VkMeshStage) == 1U << MeshStageNumber);
+    REQUIRE(ProfileSubgroupStages(0xff) == ((1U << TaskStageNumber) | (1U << MeshStageNumber)));
+    // The bits of the other stages are the caller's: vertex to compute alone give nothing here.
+    REQUIRE(ProfileSubgroupStages(0x3f) == 0);
+    // Past the seven stages a default profile has (0x7f), so they are not on by accident.
+    REQUIRE((ProfileSubgroupStages(0xff) & 0x7f) == 0);
+}
+
+TEST_CASE("A task or mesh program is refused on a device without subgroups in its stage", "[mesh-state][mesh-draw]") {
+    using namespace VideoCommon::MeshDraw;
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.subgroup_stages = VkTaskStage | VkMeshStage; }) ==
+            PipelineRefusal::None);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.subgroup_stages = VkMeshStage; }) == PipelineRefusal::NoSubgroups);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.subgroup_stages = VkTaskStage; }) == PipelineRefusal::NoSubgroups);
+    REQUIRE(Check([](Limits& l, Program&, Program&) { l.subgroup_stages = 0x3f; }) == PipelineRefusal::NoSubgroups);
+    // A mesh program without a task needs only its own stage.
+    Limits limits{Device()};
+    limits.subgroup_stages = VkMeshStage;
+    const std::array mesh_only{Mesh()};
+    REQUIRE(CheckPipeline(limits, mesh_only) == PipelineRefusal::None);
+    REQUIRE(std::string_view{Name(PipelineRefusal::NoSubgroups)}.find("subgroup") != std::string_view::npos);
+}
 
 TEST_CASE("Task and mesh pipelines past a device limit are refused by reason", "[mesh-state][mesh-draw]") {
     REQUIRE(CheckPipeline(Device(), {}) == PipelineRefusal::None);

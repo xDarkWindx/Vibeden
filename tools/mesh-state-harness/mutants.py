@@ -45,6 +45,18 @@ MUTANTS = {
     'quad topology not counted': ('mesh_stats.h', 'if (launch.quad_topology) {', 'if (false) {'),
     'report keeps the counts': ('mesh_stats.h', 'return counter.exchange(0, std::memory_order_relaxed);',
                                 'return counter.load(std::memory_order_relaxed);'),
+    'task and mesh out of the subgroup stages (S15.74)': ('mesh_draw.h',
+        "return ((vk_supported_stages & VkTaskStage) != 0 ? 1U << TaskStageNumber : 0U) |\n"
+        "           ((vk_supported_stages & VkMeshStage) != 0 ? 1U << MeshStageNumber : 0U);",
+        'return 0U * vk_supported_stages;'),
+    'mesh stage bit taken for the task one (S15.74)': ('mesh_draw.h',
+        '((vk_supported_stages & VkMeshStage) != 0 ? 1U << MeshStageNumber : 0U);',
+        '((vk_supported_stages & VkTaskStage) != 0 ? 1U << MeshStageNumber : 0U);'),
+    'no subgroups not refused (S15.74)': ('mesh_draw.h',
+        'if ((limits.subgroup_stages & (program.task ? VkTaskStage : VkMeshStage)) == 0) {', 'if (false) {'),
+    'subgroup refusal looks at the task stage only (S15.74)': ('mesh_draw.h',
+        'if ((limits.subgroup_stages & (program.task ? VkTaskStage : VkMeshStage)) == 0) {',
+        'if ((limits.subgroup_stages & VkTaskStage) == 0) {'),
     'refused pipeline counted as built': ('mesh_stats.h', 'if (refusal == MeshDraw::PipelineRefusal::None) {',
                                           'if (true) {'),
 }

@@ -135,7 +135,11 @@ struct MeshProgram {
         return ir.LocalInvocationIdX();
     }
 
-    std::vector<u32> Emit(const Shader::RuntimeInfo& runtime_info = {}) {
+    /// The subgroup stage bits of Shader::Stage::Task and Mesh, as the Vulkan profile has them on a device with both.
+    static constexpr u32 TaskAndMeshSubgroups{(1U << static_cast<u32>(Shader::Stage::Task)) |
+                                              (1U << static_cast<u32>(Shader::Stage::Mesh))};
+
+    std::vector<u32> Emit(const Shader::RuntimeInfo& runtime_info = {}, u32 subgroup_stages = 0) {
         ir.Epilogue();
         program.blocks = {&block};
         program.post_order_blocks = {&block};
@@ -143,6 +147,7 @@ struct MeshProgram {
         program.syntax_list.push_back({{}, IR::AbstractSyntaxNode::Type::Return});
         Shader::Profile profile{};
         profile.supported_spirv = 0x00010600;
+        profile.supported_subgroup_stages |= subgroup_stages;
         Shader::Backend::Bindings bindings;
         return Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, program, bindings);
     }
@@ -357,6 +362,50 @@ TEST_CASE("Constant stage buffer addresses index directly and clamp past their r
     other.program.mesh.vertex_lines.assign(std::begin(PositionLines), std::end(PositionLines));
     other.ir.IsbeWriteMapU32(other.ir.Imm32(7), other.ir.Imm32(1));
     REQUIRE_THROWS_AS(other.Emit(), Shader::NotImplementedException);
+}
+
+TEST_CASE("The lane of a task or mesh program is its subgroup invocation, never a constant", "[native-mesh-spirv]") {
+    // S15.74: the Ocarina's mesh programs write the vertices of their own lane. With the stage out of the profile's
+    // subgroup stages the backend emitted the lane as the constant 0, so every invocation wrote the vertices of lane 0.
+    for (const Shader::Stage stage : {Shader::Stage::Task, Shader::Stage::Mesh}) {
+        const auto emit = [&](u32 subgroup_stages) {
+            MeshProgram mesh{stage};
+            mesh.program.info.uses_subgroup_invocation_id = true;
+            if (stage == Shader::Stage::Mesh) {
+                mesh.program.mesh.vertex_lines.assign(std::begin(PositionLines), std::end(PositionLines));
+                mesh.ir.IsbeWriteMapU32(mesh.ir.Imm32(3), mesh.ir.Imm32(0));
+            }
+            mesh.ir.IsbeWriteAttribute(mesh.ir.Imm32(8), mesh.ir.LaneId());
+            return mesh.Emit({}, subgroup_stages);
+        };
+        // Without subgroups in the stage the program is refused, not emitted with one lane.
+        const auto refused = [&] {
+            try {
+                emit(0);
+            } catch (const Shader::NotImplementedException&) {
+                return true;
+            }
+            return false;
+        };
+        REQUIRE(refused());
+        const auto code{emit(MeshProgram::TaskAndMeshSubgroups)};
+        Save(code, stage == Shader::Stage::Task ? "task_lane" : "mesh_lane");
+        const auto insts{Parse(code)};
+        u32 lane_variable{};
+        for (const SpvInst& inst : insts) {
+            if (inst.op == spv::Op::OpDecorate && inst.operands.size() == 3 &&
+                inst.operands[1] == static_cast<u32>(spv::Decoration::BuiltIn) &&
+                inst.operands[2] == static_cast<u32>(spv::BuiltIn::SubgroupLocalInvocationId)) {
+                lane_variable = inst.operands[0];
+            }
+        }
+        REQUIRE(lane_variable != 0);
+        // The value written is the load of that builtin.
+        const auto loads{std::ranges::count_if(insts, [&](const SpvInst& inst) {
+            return inst.op == spv::Op::OpLoad && inst.operands.at(2) == lane_variable;
+        })};
+        REQUIRE(loads == 1);
+    }
 }
 
 TEST_CASE("Mesh read of the workgroup index loads nothing", "[native-mesh-spirv]") {

@@ -1504,11 +1504,13 @@ void Device::RemoveUnsuitableExtensions() {
             .max_mesh_payload_and_output_memory_size = mesh.maxMeshPayloadAndOutputMemorySize,
             .mesh_output_per_vertex_granularity = mesh.meshOutputPerVertexGranularity,
             .mesh_output_per_primitive_granularity = mesh.meshOutputPerPrimitiveGranularity,
+            .subgroup_stages = properties.subgroup_properties.supportedStages,
         };
         LOG_INFO(Render_Vulkan,
                  "Task and mesh shaders: {}; workgroup task {} mesh {}, payload {}, shared task {} mesh {}, "
                  "outputs {} vertices {} primitives, groups task {} mesh {}; payload and shared task {} mesh {}, "
-                 "output memory {}, payload and output {}, granularity {} vertices {} primitives",
+                 "output memory {}, payload and output {}, granularity {} vertices {} primitives; subgroup operations "
+                 "in task {} mesh {}",
                  extensions.mesh_shader ? "on" : (amd_mesh_driver ? "off (AMD driver)" : "off (not supported)"),
                  mesh_limits.max_task_workgroup_size, mesh_limits.max_mesh_workgroup_size,
                  mesh_limits.max_task_payload_size, mesh_limits.max_task_shared_memory_size,
@@ -1517,7 +1519,9 @@ void Device::RemoveUnsuitableExtensions() {
                  mesh_limits.max_mesh_workgroup_count, mesh_limits.max_task_payload_and_shared_memory_size,
                  mesh_limits.max_mesh_payload_and_shared_memory_size, mesh_limits.max_mesh_output_memory_size,
                  mesh_limits.max_mesh_payload_and_output_memory_size, mesh_limits.mesh_output_per_vertex_granularity,
-                 mesh_limits.mesh_output_per_primitive_granularity);
+                 mesh_limits.mesh_output_per_primitive_granularity,
+                 (mesh_limits.subgroup_stages & VideoCommon::MeshDraw::VkTaskStage) != 0 ? "yes" : "no",
+                 (mesh_limits.subgroup_stages & VideoCommon::MeshDraw::VkMeshStage) != 0 ? "yes" : "no");
     }
 
     // VK_EXT_vertex_input_dynamic_state
