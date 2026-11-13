@@ -19,10 +19,10 @@ namespace Shader::Ampere::Lowering {
 inline Outcome LowerShiftRegister(Context& ctx) {
     // 0xc19 takes the shift from a uniform register (S15.38: the Ocarina's mesh programs, behind their ISBERD;
     // the form as Frizti/Fritchii fritchii-v5.8.4 4f5c531 accepts it, with the uniform bank bit in words[2]).
-    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8);
+    const u32 low = ctx.Reg(24), high = ctx.Reg(64);
     const u32 shift = ctx.opcode == 0xa19   ? ctx.Materialize(2, 0, ScratchB, false, false)
                       : ctx.opcode == 0xc19 ? ctx.UniformRegister(ctx.insn.Bits(32, 8))
-                                            : ctx.insn.Bits(32, 8);
+                                            : ctx.Reg(32);
     const bool right = ctx.insn.Bits(76, 1) != 0, high_result = ctx.insn.Bits(80, 1) != 0;
     // SHF.R.U64 Rd, Ra, Rb, Rc: the low word of the funnel, shift in a register (S15.58 item 2; Fritchii 4f5c531).
     // A shift of 64 or more gives 0 here. That is an assumption (S15-D38): the immediate form's note says the
@@ -49,7 +49,7 @@ inline Outcome LowerShiftLeftImmediateWord(Context& ctx) {
         return ctx.Fail("native immediate-word left shift mode");
     ctx.MovImm(ScratchB, ctx.insn.words[1]);
     ctx.Emit(ctx.Base(MaxwellOp::ShlRegister) | (u64{ScratchB} << 8) |
-         (u64{ctx.insn.Bits(64, 8)} << 20) | (u64{ctx.insn.Bits(75, 1)} << 39));
+         (u64{ctx.Reg(64)} << 20) | (u64{ctx.insn.Bits(75, 1)} << 39));
     return Outcome::Lowered;
 }
 
@@ -61,29 +61,29 @@ inline Outcome LowerShiftImmediate(Context& ctx) {
         // SHF.R.U64 low word of the funnel (Rc:Ra) >> imm (S15.38: the Ocarina's mesh programs; ported from
         // Frizti/Fritchii fritchii-v5.8.4 4f5c531). The translator reads bits 20-38 as the immediate, so the
         // U64 clamp (bit 38) would turn every shift into 63; shifts up to 32 need no clamp.
-        ctx.Emit(ctx.Base(MaxwellOp::ShfRightImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.words[1]} << 20) |
-             (u64{ctx.insn.Bits(64, 8)} << 39));
+        ctx.Emit(ctx.Base(MaxwellOp::ShfRightImmediate) | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.words[1]} << 20) |
+             (u64{ctx.Reg(64)} << 39));
         return Outcome::Lowered;
     }
-    if (!ctx.insn.Bits(80, 1) && ctx.insn.Bits(76, 1) && ctx.insn.Bits(64, 8) == 255 &&
+    if (!ctx.insn.Bits(80, 1) && ctx.insn.Bits(76, 1) && ctx.Reg(64) == 255 &&
         ctx.insn.Bits(73, 2) == 3 && !ctx.insn.Bits(75, 1) && ctx.insn.words[1] <= 32) {
-        ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.words[1]} << 20));
+        ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.words[1]} << 20));
         return Outcome::Lowered;
     }
-    if (!ctx.insn.Bits(80, 1) && !ctx.insn.Bits(76, 1) && ctx.insn.Bits(64, 8) == 255 &&
+    if (!ctx.insn.Bits(80, 1) && !ctx.insn.Bits(76, 1) && ctx.Reg(64) == 255 &&
         ctx.insn.Bits(73, 2) == 3 && !ctx.insn.Bits(75, 1) && ctx.insn.words[1] <= 32) {
         if (ctx.insn.words[1] == 32) {
             ctx.MovImm(static_cast<u32>(ctx.dest), 0);
         } else {
             const u64 operation = ctx.insn.Bits(76, 1)
                 ? MaxwellOp::ShrImmediate : MaxwellOp::ShlImmediate;
-            ctx.Emit(ctx.Base(operation) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+            ctx.Emit(ctx.Base(operation) | (u64{ctx.Reg(24)} << 8) |
                  (u64{ctx.insn.words[1]} << 20));
         }
         return Outcome::Lowered;
     }
     if ((ctx.insn.Bits(73, 2) != 3 && !is_signed) || ctx.insn.Bits(75, 1) || !ctx.insn.Bits(80, 1) || ctx.insn.words[1] > 32) return ctx.Fail("native funnel-shift mode");
-    const u32 low = ctx.insn.Bits(24, 8), high = ctx.insn.Bits(64, 8), shift = ctx.insn.words[1];
+    const u32 low = ctx.Reg(24), high = ctx.Reg(64), shift = ctx.insn.words[1];
     if (ctx.insn.Bits(76, 1)) {
         if (low != 255) return ctx.Fail("native nonzero low right-shift word");
         ctx.Emit(ctx.Base(MaxwellOp::ShrImmediate) | (u64{high} << 8) | (u64{shift} << 20) |
@@ -167,15 +167,22 @@ inline Outcome LowerUniformShiftLeftImmediateWord(Context& ctx) {
 // Register operands (lowering/operands.h), as the register shadowing had them: Rd, Ra at 24, Rc at 64.
 inline constexpr RegisterOperand ShiftImmediateRegisters[]{Dst(16), Src(24), Src(64)};
 
+// SHF: Rd, the low word Ra at 24, the high word Rc at 64, and the shift Rb at 32 in the register form (0xa19 reads it
+// from a constant buffer, 0xc19 from a uniform register); 0x419 reads Rc at 64 and requires Ra = RZ (a form check,
+// not a read). The uniform USHF forms name only uniform registers, which they map themselves.
+inline constexpr RegisterOperand ShiftRegisterRegisters[]{Dst(16), Src(24), Src(32), Src(64)};
+inline constexpr RegisterOperand ShiftConstantRegisters[]{Dst(16), Src(24), Src(64)};
+inline constexpr RegisterOperand ShiftImmediateWordRegisters[]{Dst(16), Src(64)};
+
 inline constexpr std::array ShiftHandlers{
-    HandlerEntry{0x219, &LowerShiftRegister},
-    HandlerEntry{0xa19, &LowerShiftRegister},
-    HandlerEntry{0xc19, &LowerShiftRegister},
-    HandlerEntry{0x419, &LowerShiftLeftImmediateWord},
+    HandlerEntry{.opcode = 0x219, .handler = &LowerShiftRegister, .registers = Declare(ShiftRegisterRegisters)},
+    HandlerEntry{.opcode = 0xa19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
+    HandlerEntry{.opcode = 0xc19, .handler = &LowerShiftRegister, .registers = Declare(ShiftConstantRegisters)},
+    HandlerEntry{.opcode = 0x419, .handler = &LowerShiftLeftImmediateWord, .registers = Declare(ShiftImmediateWordRegisters)},
     HandlerEntry{.opcode = 0x819, .handler = &LowerShiftImmediate, .registers = Declare(ShiftImmediateRegisters, Shadow::Borrow)},
-    HandlerEntry{0x299, &LowerUniformShiftRegister},
-    HandlerEntry{0x899, &LowerUniformShift},
-    HandlerEntry{0x499, &LowerUniformShiftLeftImmediateWord},
+    HandlerEntry{.opcode = 0x299, .handler = &LowerUniformShiftRegister, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x899, .handler = &LowerUniformShift, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x499, .handler = &LowerUniformShiftLeftImmediateWord, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering
