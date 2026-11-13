@@ -8342,3 +8342,48 @@ agora para o que o usuário descreve fora da cabana ("parece que o cara tem sens
 quantos programas mudam de descritores de storage; (2) M17 começa por classificar no zip a forma do endereço dos 2.982
 acessos não rastreados (ponteiro carregado, array de cbuf com deslocamento calculado, outro) e segue para desenho curto.
 
+#### S16.20.2 Causa raiz de M15 e o que fecha a classe (planejador, 2026-11-13; pergunta do usuário; verificado no código, nada implementado)
+
+**Causa raiz, no código.** O lowering guarda o próprio estado em registradores altos (rascunhos, predicados salvos, banco
+uniforme) e se protege de um programa nativo que use esses números com a "sombra" (`requires_shadow` e
+`PrepareRegisterPressure`). O conhecimento de **quais bits de cada opcode são um registrador** existe em três lugares
+escritos à mão, que precisam concordar: (1) o laço de `requires_shadow`, com as posições fixas 16, 24, 32 e 64 e, para os
+bits 32 a 39, a regra "só em forma de registrador, mais uma lista de exceções"; (2) o `switch` de
+`PrepareRegisterPressure`; (3) o código de cada opcode, que lê `insn.Bits(32, 8)` por conta própria. O `ISBEWR` lê um
+registrador nos bits 32 a 39 em (3), e não estava em (1) nem em (2). **E o padrão de (1) para o que não conhece é
+"não é registrador", que aceita calado** (o padrão 1 de S16.9).
+
+**Causa raiz, na verificação (por que nada pegou).** Os três verificadores que existiam têm o mesmo ponto cego, cada um
+declarado no próprio cabeçalho:
+- `tools/native-lowering-diff/run.sh` compara só **aceitação** entre o nosso lowering e o da referência ("acceptance is
+  not correctness"): os dois aceitam estes programas;
+- `tools/native-ir-diff` parte do `.ash`, que **já é a saída do nosso lowering**: diferença de lowering não aparece;
+- o verificador de colisão de rascunho da branch (`native_lowering/scratch_collision.h`) toma como operandos nativos "os
+  campos que a conferência de sombra do próprio lowering lê": **herda a lista que estava errada**, e a pseudo-instrução do
+  mesh (`0xefc0`) não está na tabela dele ("checked for nothing");
+- e a paridade de formas de S16.6 deixou de fora "as linhas do `register_pressure.h` da referência que o zip não
+  exercita", medindo exercício por recusa; o zip exercitava (10 programas), só que aceitos.
+
+**O que fecha a classe "registrador nativo que cai calado no estado do lowering"** (três camadas; a primeira sozinha já
+torna o defeito ruidoso):
+1. **Um ponto único de leitura (por construção; branch `refactor-lowering`, corrida própria com a prova de saída
+   idêntica).** Cada forma declara os seus operandos de registrador (bit, quantidade, leitura ou escrita) uma vez, na
+   tabela; a conferência de sombra e o remapeamento saem dessa declaração; e o código da forma só lê registrador nativo
+   por um acessor do contexto, que **recusa** se o registrador, depois da sombra, ainda está na reserva. Esquecer um
+   opcode deixa de dar valor errado e passa a dar recusa com motivo.
+2. **Um verificador de vazamento independente das listas (ferramenta de teste, na nuvem).** Para cada instrução aceita
+   do zip e dos casos de teste, troca-se cada campo de 8 bits candidato por dois registradores reservados diferentes e
+   decodificam-se as palavras Maxwell emitidas: se um operando de registrador da saída acompanha a troca, o registrador
+   nativo chegou sem sombra. Não usa a lista do lowering; precisa da pseudo-instrução `0xefc0` na tabela de decodificação.
+   Teria pego a porta.
+3. **Uma passada de paridade de sombra contra a referência** (uma vez, sobre os 1.420 nativos): em quais instruções ela
+   aplica a sombra e nós não. Com o porte de M15 trazendo a lista inteira dela, serve de conferência do porte.
+
+**Limite, dito:** isso garante esta classe. Não garante "nenhum defeito parecido" em geral: forma baixada com semântica
+errada, perfil do dispositivo e ligação de buffers são outras classes, com as suas guardas (recusa de bit desconhecido,
+`native_form_bits`; recusa de estágio sem subgrupo; contadores de S16.16; M16 e M17 abertos). E o zip não tem programa
+nativo do FE nem do Pokopia (M11): o verificador cobre as formas que existem nele e nos casos de teste.
+
+**Ordem:** (2) logo depois do porte de M15, porque roda já e confere o porte; (3) junto; (1) na branch, como a próxima
+corrida da reestruturação.
+
