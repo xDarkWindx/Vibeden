@@ -35,7 +35,7 @@ inline Outcome LowerLoadConstantIndexed(Context& ctx) {
     if ((width != 0 && width != 2 && width != 4 && width != 5) || (mode != 0 && mode != 2) || ctx.insn.Bits(91, 1) ||
         ctx.insn.Bits(54, 5) >= 18 ||
         (width == 5 && ((ctx.dest & 1) || ctx.dest >= 254))) return ctx.Fail("native indexed constant load mode");
-    ctx.Emit(ctx.Base(MaxwellOp::Ldc) | (u64{ctx.insn.Bits(24, 8)} << 8) |
+    ctx.Emit(ctx.Base(MaxwellOp::Ldc) | (u64{ctx.Reg(24)} << 8) |
          (u64{ctx.insn.Bits(38, 16)} << 20) | (u64{ctx.insn.Bits(54, 5)} << 36) | (u64{mode} << 44) | (u64{width} << 48));
     return Outcome::Lowered;
 }
@@ -66,17 +66,17 @@ inline Outcome LowerSharedMemory(Context& ctx) {
     const u32 uniform_source = ctx.opcode == 0x988 ? ctx.insn.Bits(64, 8) : ctx.insn.Bits(32, 8);
     const bool uniform_address = ((ctx.opcode == 0x984 && ctx.insn.words[2] == 0x08000800) ||
         (ctx.opcode == 0x988 && (ctx.insn.words[2] & ~0xffU) == 0x08000800)) &&
-        ctx.insn.Bits(24, 8) == 255 && ctx.UniformRegister(uniform_source) != ~0U;
+        ctx.Reg(24) == 255 && ctx.UniformRegister(uniform_source) != ~0U;
     if (!uniform_address && (ctx.opcode == 0x988 || width > 6 || ctx.insn.words[2] != ((width << 9) | (stride << 14)) ||
         (ctx.opcode == 0x984 && ctx.insn.Bits(32, 8))))
         return ctx.Fail("native shared memory addressing mode");
-    u32 address = uniform_address ? ctx.UniformRegister(uniform_source) : ctx.insn.Bits(24, 8);
+    u32 address = uniform_address ? ctx.UniformRegister(uniform_source) : ctx.Reg(24);
     if (stride && address != 255) {
         ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchA |
             (u64{address} << 8) | (u64{stride + 1} << 20));
         address = ScratchA;
     }
-    u32 data = (ctx.opcode == 0x388 || ctx.opcode == 0x988) ? ctx.insn.Bits(32, 8) : static_cast<u32>(ctx.dest);
+    u32 data = (ctx.opcode == 0x388 || ctx.opcode == 0x988) ? ctx.Reg(32) : static_cast<u32>(ctx.dest);
     const u32 count = width == 5 ? 2U : width == 6 ? 4U : 1U;
     if ((ctx.opcode == 0x388 || ctx.opcode == 0x988) && data == 255 && count > 1) {
         if (address == ScratchA) {
@@ -96,7 +96,7 @@ inline Outcome LowerSharedMemory(Context& ctx) {
 
 /// 0x381, 0x981: LDG.E of 8 to 128 bits with scalar or uniform address words.
 inline Outcome LowerGlobalLoad(Context& ctx) {
-    u32 address = ctx.insn.Bits(24, 8);
+    u32 address = ctx.Reg(24);
     // Sizes as Maxwell's: U8, S8, U16, S16, 32, 64, 128.
     const u32 size = ctx.insn.Bits(73, 3);
     u32 load_predicate = 0;
@@ -149,8 +149,8 @@ inline Outcome LowerGlobalLoad(Context& ctx) {
 
 /// 0x386, 0x986: Global stores retain consecutive words and their 64-bit address.
 inline Outcome LowerGlobalStore(Context& ctx) {
-    const u32 data = ctx.insn.Bits(32, 8);
-    u32 address = ctx.insn.Bits(24, 8);
+    const u32 data = ctx.Reg(32);
+    u32 address = ctx.Reg(24);
     bool extended = ctx.insn.Bits(72, 1) != 0;
     const u32 width = ctx.insn.Bits(73, 3);
     const bool sized_store = ctx.opcode == 0x986 &&
@@ -207,20 +207,20 @@ inline Outcome LowerGlobalStore(Context& ctx) {
 /// 0x387, 0x983: Scalar local spills with register-relative byte offsets.
 inline Outcome LowerLocalMemory(Context& ctx) {
     const bool store = ctx.opcode == 0x387;
-    const u32 data = store ? ctx.insn.Bits(32, 8) : static_cast<u32>(ctx.dest);
+    const u32 data = store ? ctx.Reg(32) : static_cast<u32>(ctx.dest);
     if ((store && ctx.insn.Bits(16, 8)) || (!store && ctx.insn.Bits(32, 8)) ||
         (data >= ctx.program.reserved_register && data != 255) ||
         (ctx.insn.Bits(40, 24) & 3) ||
         (ctx.insn.words[2] != 0x00100800U && (store || ctx.insn.words[2] != 0x00300800U)))
         return ctx.Fail("native local scalar spill mode");
     ctx.Emit((store ? MaxwellOp::Stl : MaxwellOp::Ldl) | ctx.predicate |
-         data | (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
+         data | (u64{ctx.Reg(24)} << 8) | (u64{ctx.insn.Bits(40, 24)} << 20) | (u64{4} << 48));
     return Outcome::Lowered;
 }
 
 /// 0xfae: LDGSTS.E.BYPASS.128, completed synchronously with zero fill.
 inline Outcome LowerGlobalToSharedCopy(Context& ctx) {
-    const u32 global_address = ctx.insn.Bits(24, 8), shared_address = ctx.insn.Bits(16, 8);
+    const u32 global_address = ctx.Reg(24), shared_address = ctx.Reg(16);
     const u32 descriptor = ctx.insn.Bits(64, 6);
     if (ctx.native_predicate != 7 || (global_address & 1) || global_address + 2 > ctx.program.reserved_register ||
         descriptor >= 63 || (descriptor & 1) || (ctx.insn.words[1] & 0xf000U) ||
@@ -284,7 +284,7 @@ inline Outcome LowerGlobalReduction(Context& ctx) {
     if (!red_supported)
         return ctx.Fail("native global reduction mode");
     const u32 red_flags = ctx.insn.words[2] & ~0x0e00U; // everything but the type
-    u32 address = ctx.insn.Bits(24, 8);
+    u32 address = ctx.Reg(24);
     // Bits 40-63 are a signed byte offset added to the address; Maxwell RED keeps 20 signed bits of it.
     const s32 red_offset = static_cast<s32>(ctx.insn.Bits(40, 24) << 8) >> 8;
     if (red_offset < -0x80000 || red_offset > 0x7ffff)
@@ -300,7 +300,7 @@ inline Outcome LowerGlobalReduction(Context& ctx) {
                (address & 1)) {
         return ctx.Fail("native global reduction mode");
     }
-    ctx.Emit(MaxwellOp::Red | ctx.predicate | ctx.insn.Bits(32, 8) |
+    ctx.Emit(MaxwellOp::Red | ctx.predicate | ctx.Reg(32) |
         (u64{address} << 8) | (u64{red_type} << 20) | (u64{red_operation} << 23) |
         (u64{static_cast<u32>(red_offset) & 0xfffffU} << 28) | (u64{1} << 48));
     return Outcome::Lowered;
@@ -316,7 +316,7 @@ inline Outcome LowerSharedAtomicIncrement(Context& ctx) {
     if (ctx.dest != 255 || (ctx.insn.words[1] & 0xffU) || (ctx.insn.words[2] & ~0xc000U) != 0x0d00003f ||
         (offset & 3) || (offset && stride))
         return ctx.Fail("native shared increment mode");
-    u32 address = ctx.insn.Bits(24, 8);
+    u32 address = ctx.Reg(24);
     if (stride && address != 255) {
         ctx.Emit(MaxwellOp::ShlImmediate | ctx.predicate | ScratchB | (u64{address} << 8) |
             (u64{stride + 1} << 20));
@@ -336,7 +336,7 @@ inline Outcome LowerSharedAtomic(Context& ctx) {
         ctx.insn.words[2] != (operation << 23) || (offset & 3))
         return ctx.Fail("native shared atomic mode");
     ctx.Emit(MaxwellOp::Atoms | ctx.predicate | ctx.dest |
-        (u64{ctx.insn.Bits(24, 8)} << 8) | (u64{ctx.insn.Bits(32, 8)} << 20) |
+        (u64{ctx.Reg(24)} << 8) | (u64{ctx.Reg(32)} << 20) |
         (u64{offset >> 2} << 30) | (u64{operation} << 52));
     return Outcome::Lowered;
 }
@@ -346,7 +346,7 @@ inline Outcome LowerGlobalAtomicAddRegister(Context& ctx) {
     // SM70 encoding: address 24..31 with the .E bit at 72, data 32..39, immediate offset 40..63,
     // type 73..75, ordering 76..79, no predicate output (81..83 = PT), operation 87..90 and no
     // uniform-register addressing (bit 91). Only a zero offset and the captured ADD U32 form pass.
-    const u32 address = ctx.insn.Bits(24, 8), data = ctx.insn.Bits(32, 8);
+    const u32 address = ctx.Reg(24), data = ctx.Reg(32);
     if (address >= 254 || (address & 1) || data == 255 || ctx.insn.Bits(40, 24) ||
         ctx.insn.words[2] != 0x001ee100)
         return ctx.Fail("native global register atomic mode");
@@ -362,7 +362,7 @@ inline Outcome LowerGlobalAtomicAddUniform(Context& ctx) {
         (ctx.insn.words[2] & ~0x3fU) != 0x081ee140 || address == ~0U || (address & 1))
         return ctx.Fail("native global atomic mode");
     ctx.Emit(MaxwellOp::Atom | ctx.predicate | ctx.dest | (u64{address} << 8) |
-        (u64{ctx.insn.Bits(32, 8)} << 20) | (u64{1} << 48));
+        (u64{ctx.Reg(32)} << 20) | (u64{1} << 48));
     return Outcome::Lowered;
 }
 
@@ -393,6 +393,10 @@ inline constexpr std::array ScoreboardWaitForms{
 inline constexpr std::array LocalLoadForms{
     FormBits{"LDL", {}, {}, RowBitsWithout(0x983, {{84, 3}}), BitMask({{84, 3}})}};
 
+/// LDC's destination: a pair for B64 (bits 73-75 == 5).
+inline u32 ConstantLoadCount(const Instruction& insn) {
+    return insn.Bits(73, 3) == 5 ? 2 : 1;
+}
 /// RED's data: a pair for the 64-bit types (bits 73-75 == 2 or 5).
 inline u32 ReductionDataCount(const Instruction& insn) {
     return insn.Bits(73, 3) == 2 || insn.Bits(73, 3) == 5 ? 2 : 1;
@@ -414,32 +418,44 @@ inline constexpr RegisterOperand GlobalAtomicRegisters[]{Dst(16), Src(32)};
 // lowering refuses).
 inline constexpr RegisterOperand ReductionRegisters[]{Src(24, &AddressPairCount), Src(32, &ReductionDataCount)};
 
+// The other memory forms: LDC writes Rd (a pair for B64) and reads its index Ra; STG through a register address writes
+// nothing and reads its data at 32 and its address at 24, a pair with .E (bit 72); LDGSTS reads its shared address at 16
+// (not a destination) and its global address pair at 24; ATOMS writes Rd and reads Ra and Rb (the increment form, Ra
+// only); ATOMG through a register pair writes Rd and reads the pair and its data. The uniform loads, the copy commit, the
+// scoreboard wait and the barriers name no vector register.
+inline constexpr RegisterOperand ConstantLoadRegisters[]{Dst(16, &ConstantLoadCount), Src(24)};
+inline constexpr RegisterOperand GlobalStoreRegisterAddressRegisters[]{Src(32, &MemoryWidthCount), Src(24, &AddressPairCount)};
+inline constexpr RegisterOperand GlobalToSharedCopyRegisters[]{Src(16), Src(24, 2)};
+inline constexpr RegisterOperand SharedIncrementRegisters[]{Src(24)};
+inline constexpr RegisterOperand SharedAtomicRegisters[]{Dst(16), Src(24), Src(32)};
+inline constexpr RegisterOperand GlobalAtomicRegisterRegisters[]{Dst(16), Src(24, 2), Src(32)};
+
 inline constexpr std::array MemoryHandlers{
-    HandlerEntry{0xb82, &LowerLoadConstantIndexed},
-    HandlerEntry{0xab9, &LowerUniformLoadConstant},
-    HandlerEntry{0xabb, &LowerUniformLoadConstant},
+    HandlerEntry{.opcode = 0xb82, .handler = &LowerLoadConstantIndexed, .registers = Declare(ConstantLoadRegisters)},
+    HandlerEntry{.opcode = 0xab9, .handler = &LowerUniformLoadConstant, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0xabb, .handler = &LowerUniformLoadConstant, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x388, .handler = &LowerSharedMemory, .registers = Declare(SharedStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x984, .handler = &LowerSharedMemory, .registers = Declare(SharedLoadRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x988, .handler = &LowerSharedMemory, .registers = Declare(SharedStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x381, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadPairRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x981, .handler = &LowerGlobalLoad, .registers = Declare(GlobalLoadRegisters, Shadow::Borrow)},
-    HandlerEntry{0x386, &LowerGlobalStore},
+    HandlerEntry{.opcode = 0x386, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisterAddressRegisters)},
     HandlerEntry{.opcode = 0x986, .handler = &LowerGlobalStore, .registers = Declare(GlobalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x387, .handler = &LowerLocalMemory, .registers = Declare(LocalStoreRegisters, Shadow::Borrow)},
     HandlerEntry{.opcode = 0x983, .handler = &LowerLocalMemory, .forms = LocalLoadForms, .registers = Declare(LocalLoadRegisters, Shadow::Borrow)},
-    HandlerEntry{0xfae, &LowerGlobalToSharedCopy},
-    HandlerEntry{0x9af, &LowerCopyCommit},
+    HandlerEntry{.opcode = 0xfae, .handler = &LowerGlobalToSharedCopy, .registers = Declare(GlobalToSharedCopyRegisters)},
+    HandlerEntry{.opcode = 0x9af, .handler = &LowerCopyCommit, .registers = NoRegisters},
     // Bits 32-37 (the list of further scoreboards, DEPBAR.LE SB0, 0x0, {1,2,3}) are unknown to the DEPBAR row; the
     // form accepts the one word 0x800e there (since 0b1ba0db, the Fire Emblem work; the suite's multi-scoreboard case).
     HandlerEntry{.opcode = 0x91a, .handler = &LowerScoreboardWait, .extra_known = {0, 0x0000003fU, 0, 0},
-                 .forms = ScoreboardWaitForms},
+                 .forms = ScoreboardWaitForms, .registers = NoRegisters},
     HandlerEntry{.opcode = 0x98e, .handler = &LowerGlobalReduction, .registers = Declare(ReductionRegisters, Shadow::Borrow)},
-    HandlerEntry{0xf8c, &LowerSharedAtomicIncrement},
-    HandlerEntry{0x38c, &LowerSharedAtomic},
-    HandlerEntry{0x3a8, &LowerGlobalAtomicAddRegister},
+    HandlerEntry{.opcode = 0xf8c, .handler = &LowerSharedAtomicIncrement, .registers = Declare(SharedIncrementRegisters)},
+    HandlerEntry{.opcode = 0x38c, .handler = &LowerSharedAtomic, .registers = Declare(SharedAtomicRegisters)},
+    HandlerEntry{.opcode = 0x3a8, .handler = &LowerGlobalAtomicAddRegister, .registers = Declare(GlobalAtomicRegisterRegisters)},
     HandlerEntry{.opcode = 0x9a8, .handler = &LowerGlobalAtomicAddUniform, .registers = Declare(GlobalAtomicRegisters, Shadow::Borrow)},
-    HandlerEntry{0x992, &LowerMemoryBarrier},
-    HandlerEntry{0x9ab, &LowerErrorBarrier},
+    HandlerEntry{.opcode = 0x992, .handler = &LowerMemoryBarrier, .registers = NoRegisters},
+    HandlerEntry{.opcode = 0x9ab, .handler = &LowerErrorBarrier, .registers = NoRegisters},
 };
 
 } // namespace Shader::Ampere::Lowering
