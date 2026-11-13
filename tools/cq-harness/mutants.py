@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Mutation check of CQ4 (common/page_filtered_range_set.h), docs/perf-ledger.md 9.2, on the shared executor
-(tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure kills a mutant; anything else is exit 2.
+"""Mutation check of CQ4 (common/page_filtered_range_set.h) and CQ5 (video_core/engines/front_method_class.h),
+docs/perf-ledger.md 9.2, on the shared executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure
+kills a mutant; anything else is exit 2.
 
 Usage: python3 -I tools/cq-harness/mutants.py [mutation-name...]"""
 import os
 from pathlib import Path
+import subprocess
 import sys
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -45,17 +47,37 @@ CQ4 = {
                               ""),
 }
 
+CQ5_REL = "video_core/engines/front_method_class.h"
+CQ5 = {
+    "cq5-wrong-outside-entry": ("    MAXWELL3D_REG_INDEX(falcon[4]),", "    MAXWELL3D_REG_INDEX(falcon[5]),"),
+    "cq5-wrong-instance-entry": ("    MAXWELL3D_REG_INDEX(vertex_array_instance_subsequent),\n};",
+                                 "    MAXWELL3D_REG_INDEX(vertex_array_instance_first) + 2,\n};"),
+    "cq5-const-buffer-words-short": ("for (std::uint32_t i = 0; i < 16; ++i)", "for (std::uint32_t i = 0; i < 15; ++i)"),
+}
+
+
 def run(argv):
-    known = set(CQ4)
+    known = set(CQ4) | set(CQ5)
     unknown = set(argv) - known
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         return 2
     picked4 = [a for a in argv if a in CQ4]
+    picked5 = [a for a in argv if a in CQ5]
     if not argv or picked4:
         code = header_mutants.main(ROOT, ROOT / "src" / CQ4_REL, CQ4_REL,
                                    ROOT / "src/tests/common/page_filtered_range_set.cpp", "[page-filtered-range-set]",
                                    CQ4, OUT / "cq4", "cq4 mutants", picked4)
+        if code != 0:
+            return code
+    if not argv or picked5:
+        fmt_inc = subprocess.run(["sh", str(HERE / "fmt.sh")], check=True, capture_output=True,
+                                 text=True).stdout.strip()
+        code = header_mutants.main(ROOT, ROOT / "src" / CQ5_REL, CQ5_REL,
+                                   ROOT / "src/tests/video_core/front_method_class.cpp", "[front-method-class]",
+                                   CQ5, OUT / "cq5", "cq5 mutants", picked5,
+                                   warnings=["-Wall", "-Wextra", "-Wno-attributes", "-Wno-unused-parameter"],
+                                   extra_includes=[fmt_inc], compile_args=["-O1", "-DFMT_HEADER_ONLY"])
         if code != 0:
             return code
     return 0

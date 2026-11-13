@@ -16,6 +16,7 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/engines/front_method_class.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
@@ -766,39 +767,10 @@ void Maxwell3D::SetHLEReplacementAttributeType(u32 bank, u32 offset,
 
 namespace {
 
-// Executable methods ProcessMethodCall handles itself; the rest go to the draw manager.
+// Executable methods ProcessMethodCall handles itself; the rest go to the draw manager. CQ5: a table lookup (the
+// switch it replaced is the oracle of src/tests/video_core/front_method_class.cpp). method < Regs::NUM_REGS.
 bool FrontHandledOutsideDrawManager(u32 method) {
-    constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
-    if (method >= cb_data && method < cb_data + 16) {
-        return true;
-    }
-    switch (method) {
-    case NativeRootTables::SelectorMethod:
-    case NativeRootTables::LoadMethod:
-    case MAXWELL3D_REG_INDEX(wait_for_idle):
-    case MAXWELL3D_REG_INDEX(shadow_ram_control):
-    case MAXWELL3D_REG_INDEX(load_mme.instruction_ptr):
-    case MAXWELL3D_REG_INDEX(load_mme.instruction):
-    case MAXWELL3D_REG_INDEX(load_mme.start_address):
-    case MAXWELL3D_REG_INDEX(falcon[4]):
-    case MAXWELL3D_REG_INDEX(bind_groups[0].raw_config):
-    case MAXWELL3D_REG_INDEX(bind_groups[1].raw_config):
-    case MAXWELL3D_REG_INDEX(bind_groups[2].raw_config):
-    case MAXWELL3D_REG_INDEX(bind_groups[3].raw_config):
-    case MAXWELL3D_REG_INDEX(bind_groups[4].raw_config):
-    case MAXWELL3D_REG_INDEX(report_semaphore.query):
-    case MAXWELL3D_REG_INDEX(render_enable.mode):
-    case MAXWELL3D_REG_INDEX(clear_report_value):
-    case MAXWELL3D_REG_INDEX(sync_info):
-    case MAXWELL3D_REG_INDEX(launch_dma):
-    case MAXWELL3D_REG_INDEX(inline_data):
-    case MAXWELL3D_REG_INDEX(fragment_barrier):
-    case MAXWELL3D_REG_INDEX(invalidate_texture_data_cache):
-    case MAXWELL3D_REG_INDEX(tiled_cache_barrier):
-        return true;
-    default:
-        return false;
-    }
+    return (FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) != 0;
 }
 
 } // Anonymous namespace
@@ -854,7 +826,8 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     } else if (fs.control == Regs::ShadowRamControl::Replay) {
         value = fs.shadow[method];
     }
-    const bool instance_loop = DrawManager::IsInstanceLoopMethod(method);
+    // CQ5: one table read for the method class (the guard above keeps it inside the table).
+    const bool instance_loop = (FrontMethodClass::Of(method) & FrontMethodClass::InstanceLoop) != 0;
     if (!execution_mask[method]) {
         // Nothing would change on the back: the register holds the value already and the shadow
         // RAM (tracked by default) too. Only dirty flags would be set, for state that is equal.

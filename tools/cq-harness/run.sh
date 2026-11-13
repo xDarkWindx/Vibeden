@@ -2,13 +2,15 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Cloud run of the cases of the hot path items of docs/perf-ledger.md 9.2, the same Catch2 files the emulator's test
-# target builds:
-#  - CQ4: src/tests/common/page_filtered_range_set.cpp against the REAL common/page_filtered_range_set.h and
-#    common/range_sets.inc (Boost.ICL): the page map against the plain range set.
+# Cloud run of the cases of the hot path items CQ4 and CQ5 (docs/perf-ledger.md 9.2), the same Catch2 files the
+# emulator's test target builds:
+#  - src/tests/common/page_filtered_range_set.cpp against the REAL common/page_filtered_range_set.h and
+#    common/range_sets.inc (Boost.ICL): the page map against the plain range set;
+#  - src/tests/video_core/front_method_class.cpp against the REAL video_core/engines/front_method_class.h and
+#    maxwell_3d.h: the method class table against the frozen switches it replaced.
 # -O2 and ASan+UBSan, in the declared order and in random order with the seeds 11 and 12. It does NOT cover the wiring:
-# the buffer cache's calls (IsRegionGpuModified, the writers of gpu_modified_ranges).
-# Needs Catch2 3, libboost-dev and Python 3 for mutants.py.
+# the buffer cache's calls (IsRegionGpuModified, the writers of gpu_modified_ranges) and Maxwell3D::FrontWrite.
+# Needs Catch2 3, libboost-dev, curl (fmt 12 headers, see fmt.sh) and Python 3 for mutants.py.
 #
 # Usage: sh tools/cq-harness/run.sh
 set -eu
@@ -17,15 +19,24 @@ root=$(cd "$here/../.." && pwd)
 out=${CQ_OUT:-"${TMPDIR:-/tmp}/cq-harness"}
 mkdir -p "${out:?}"
 CXX=${CXX:-g++}
+fmt_inc=$(sh "$here/fmt.sh")
 libs="-lCatch2Main -lCatch2"
+# maxwell_3d.h is not warning-clean under g++ (-Wattributes in macro.h, unused parameters in result.h): the table's
+# file builds with warnings on but not as errors.
 pfr="$root/src/tests/common/page_filtered_range_set.cpp"
-rm -f -- "$out"/pfr "$out"/pfr-asan
+fmc="$root/src/tests/video_core/front_method_class.cpp"
+rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan
 echo "== build: -O2"
 $CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" -O2 "$pfr" $libs -o "$out/pfr"
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
+    "$fmc" $libs -o "$out/fmc"
 echo "== build: -fsanitize=address,undefined"
 san="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS"
 $CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" $san "$pfr" $libs -o "$out/pfr-asan"
-for bin in pfr pfr-asan; do
+$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
+    "$fmc" $libs -o "$out/fmc-asan"
+total=0
+for bin in pfr pfr-asan fmc fmc-asan; do
     echo "== run: $bin, declared order"
     "$out/$bin"
     for seed in 11 12; do
@@ -33,7 +44,7 @@ for bin in pfr pfr-asan; do
         "$out/$bin" --order rand --rng-seed "$seed"
     done
 done
-for bin in pfr; do
+for bin in pfr fmc; do
     n=$("$out/$bin" --list-tests --verbosity quiet | grep -c . || true)
     echo "== cases in $bin: $n listed"
     [ "$n" -gt 0 ] || { echo "FAIL: no case listed in $bin" >&2; exit 1; }

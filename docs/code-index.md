@@ -138,6 +138,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/query_publication.cpp` | 7.5.13: the publication sections of the query cache (video_core/query_cache/query_publication.h, the code |
 | `src/tests/video_core/query_segments.cpp` | testes dos segmentos de oclusão (7.5, `query-segments-harness`) |
 | `src/tests/video_core/query_segments_cases.h` | Scenarios of the occlusion packet (inventory 7.5.47) shared by the CPU test (query_segments.cpp) and the harness that |
+| `src/tests/video_core/front_method_class.cpp` | CQ5: a tabela de classe de método contra os dois `switch` que ela substituiu, congelados ali (`[front-method-class]`; `cq-harness`) |
 | `src/tests/video_core/register_write_stats.cpp` | D3 (docs/ocarina-walk-design.md 9.3) against the real video_core/register_write_stats.h. |
 | `src/tests/video_core/staging_invalidate.cpp` | Inventory 7.7.4/7.7.5: the immutable invalidation descriptor and InvalidateForRead are the production |
 | `src/tests/video_core/upload_reorder.cpp` | T4.2: the upload reordering against the usage tracker (docs/t4-coherence-fix-plan.md, 10.5 and 10.5.13). |
@@ -173,6 +174,12 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/shader_dump_env.h` | S15-D33: o ambiente de um programa dumpado (`<id>_<hash>_<estágio>.env`: endereço inicial, deslocamento, memórias, workgroup, leituras de cbuf), escrito pelo `DumpImpl` e lido pelo caso `[.native-shader-captured]`; puro |
 | `src/video_core/staging_invalidate.h` | Immutable CPU-visibility descriptor of a download staging allocation (inventory 7.7.4/7.7.5). |
 | `src/video_core/work_outcomes.h` | These are observations of existing exits, not instructions to execute or retry work. |
+
+### `src/video_core/engines/`
+
+| Arquivo | O que é |
+| --- | --- |
+| `src/video_core/engines/front_method_class.h` | CQ5 (docs/perf-ledger.md 9.2): a classe de cada método 3D (laço de instância; executável tratado fora do gerenciador de draws) numa tabela `constexpr` de um byte, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 
 ### `src/video_core/host_shaders/`
 
@@ -228,7 +235,7 @@ Uma linha por ferramenta; o que cada uma cobre e como rodar está no `README.md`
 | `diagsession-json` | converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis (`diagsession-json/README.md`); a diagnosis tool, not a harness. | `tools/diagsession-json/diagsession_json.py`, `tools/diagsession-json/test_diagsession_json.py` |
 | `code-index` | confere que este índice lista todo arquivo nosso de `src/` e `tools/` e nada que sumiu (`--check`); `--skeleton` dá as linhas que faltam | `tools/code-index/code_index.py` |
 | `bc-encoder-harness` | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia para a imagem BC nem scheduler de produção | `tools/bc-encoder-harness/gpu.cpp` |
-| `cq-harness` | itens do caminho quente de `docs/perf-ledger.md` 9.2: CQ4, `common/page_filtered_range_set.h` real contra o `RangeSet` puro (oráculo diferencial, mapa exato por página, consultas à árvore no `Subtract`); não cobre a fiação no cache de buffers | `tools/cq-harness/mutants.py`, `tools/cq-harness/run.sh` |
+| `cq-harness` | itens do caminho quente de `docs/perf-ledger.md` 9.2: CQ4, `common/page_filtered_range_set.h` real contra o `RangeSet` puro (oráculo diferencial, mapa exato por página, consultas à árvore no `Subtract`); CQ5, `video_core/engines/front_method_class.h` real contra os `switch` congelados (`fmt.sh` traz os cabeçalhos do fmt 12 que o `maxwell_3d.h` pede); não cobre a fiação no cache de buffers nem no `FrontWrite` | `tools/cq-harness/fmt.sh`, `tools/cq-harness/mutants.py`, `tools/cq-harness/run.sh` |
 | `clear-cover-harness` | cabeçalhos puros de 7.10: `texture_cache/clear_cover.h` (o clear cobre a imagem; faixa contida) e `texture_cache/discarded_ranges.h` (conjunto de intervalos dos descartes, função de cobertura, consulta da cópia publicada | `tools/clear-cover-harness/mutants.py`, `tools/clear-cover-harness/mutants.sh`, `tools/clear-cover-harness/run.sh` |
 | `command-list-harness` | diagnóstico `EDEN_LIST_DIAG=cmd` (A3/A4) | `tools/command-list-harness/fakes/common/settings.h`, `tools/command-list-harness/fakes/core/core.h`, `tools/command-list-harness/fakes/video_core/control/channel_state.h`, `tools/command-list-harness/fakes/video_core/engines/kepler_compute.h`, `tools/command-list-harness/fakes/video_core/engines/maxwell_3d.h`, `tools/command-list-harness/fakes/video_core/gpu.h`, `tools/command-list-harness/fakes/video_core/guest_memory.h`, `tools/command-list-harness/fakes/video_core/memory_manager.h`, `tools/command-list-harness/fakes/video_core/rasterizer_interface.h`, `tools/command-list-harness/integration.cpp`, `tools/command-list-harness/mutants.py`, `tools/command-list-harness/run.sh`, `tools/command-list-harness/extract.py` |
 | `common` | shared pieces of the harnesses (the mutation executor). | `tools/common/catch2_executor.py`, `tools/common/catch2_executor_controls.cpp`, `tools/common/header_mutants.py` |

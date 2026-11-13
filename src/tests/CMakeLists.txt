@@ -77,6 +77,7 @@ add_executable(tests
     video_core/alias_cover.cpp
     video_core/depth_color_conversion.cpp
     video_core/register_write_stats.cpp
+    video_core/front_method_class.cpp
     input_common/calibration_configuration_job.cpp
 )
 
