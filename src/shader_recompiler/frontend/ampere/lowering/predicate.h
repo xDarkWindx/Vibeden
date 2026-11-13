@@ -156,7 +156,7 @@ inline Outcome LowerPredicateLogic(Context& ctx) {
         u32 reg[3], neg[3];
         bool is_uniform[3];
         for (u32 k = 0; k < 3; ++k) {
-            is_uniform[k] = (false || (k == 2 && ctx.insn.Bits(67, 1))) && (fields[k] & 7) != 7;
+            is_uniform[k] = k == 2 && ctx.insn.Bits(67, 1) && (fields[k] & 7) != 7;
             neg[k] = fields[k] >> 3;
             reg[k] = is_uniform[k] ? 6 - (fields[k] & 7) : (fields[k] & 7);
         }
@@ -206,17 +206,15 @@ inline Outcome LowerPredicateLogic(Context& ctx) {
         }
         // A loaded uniform predicate must not overwrite a real predicate that is still read.
         if (load_mask & regular_mask) return ctx.Fail("native predicate LUT truth table");
-        const u32 dest_position = false ? 6 - target : target;
+        const u32 dest_position = target;
         const u32 dest_mask = 1U << dest_position;
-        // The PLOP3 destination is a live output; the UPLOP3 destination is only a staging slot.
-        const u32 save_mask = false ? (load_mask | dest_mask) : (load_mask & ~dest_mask);
+        // The PLOP3 destination is a live output, so it is not restored.
+        const u32 save_mask = load_mask & ~dest_mask;
         if (save_mask) ctx.Emit(MaxwellOp::P2RImmediatePt | ScratchD | (u64{255} << 8) | (u64{save_mask} << 20));
         if (load_mask) ctx.Emit(MaxwellOp::R2PImmediatePt | (u64{UniformPredicates} << 8) | (u64{load_mask} << 20));
-        ctx.Emit(MaxwellOp::PSetp | (false ? (u64{7} << 16) : ctx.predicate) |
+        ctx.Emit(MaxwellOp::PSetp | ctx.predicate |
              (u64{dest_position} << 3) | 7 | (slot_bits[0] << 12) | (u64{chosen_ops % 3} << 24) |
              (slot_bits[1] << 29) | (slot_bits[2] << 39) | (u64{chosen_ops / 3} << 45));
-        if (false)
-            ctx.Emit(MaxwellOp::P2RImmediatePt | UniformPredicates | (u64{UniformPredicates} << 8) | (u64{dest_mask} << 20));
         if (save_mask) ctx.Emit(MaxwellOp::R2PImmediatePt | (u64{ScratchD} << 8) | (u64{save_mask} << 20));
         return Outcome::Lowered;
     }
