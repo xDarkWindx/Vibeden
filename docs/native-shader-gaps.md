@@ -31,7 +31,7 @@ S10, S11, S12). Estados: `handoff-template.md` 2. O que falta rodar no Windows: 
 | S13.47 | view de cor num descritor de comparação da tabela em buffer (política `buffer_table_depth_on_color`) e contagem por motivo das views nulas | `encerrado`; aprovado no parecer S13.50 (`88ccf5f`, `b9867e4`; relato S13.48); Windows feito (S13.49): `bind` não muda a imagem, contadores em zero; padrão continua `null` | S13.50, S13.49, S13.48, S13.47, S13.46 |
 | S12 | formas novas dos jogos de 2026-11-09 | `aprovado`; concessão do `CSMTEST` declarada; fora dele: barreira `0x942` e ISBERD de task/mesh | S12 a S12.5 |
 | S14 | recusas do dump do Ocarina de 2026-11-12 (27 `FSWZADD` `0xeb`, 13 `BREAK`, 8 `AST`, 6 `ISBERD`, 3 `ATOMS.POPC` com offset) | `aberto`; só leitura, nenhum pedido ainda | S14 |
-| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. | S15.39 a S15.63 |
+| S15 | famílias nativas do Ocarina e B4 task/mesh | A1/A2, B1, B2a/B2b, B3 e B5 `aprovado` nos pareceres anteriores; B4 passos 1 a 8 `aprovado` (S15.60; S15-B5/B6 fechados). Computes `aprovado` no delta de S15-B7, S15-I3 corrigido; lote mecânico `aprovado` (S15.53). S15.56: efeitos independentes `aprovado`; parser de `.env` `aprovado` no delta (S15-B8 fechado, S15.62). Imagem, custo das mitigações e recusas da rodada seguem S15.58/S15.59 e `windows-pending.md`; Smell-D4 decidido em S15.57. Lote S15.59 (S15.61, `030b118..1026d31`): itens 1, 2, 5 e 6 `aprovado` (S15.62; falta Windows); item 3: desenho curto `aprovado` na forma A, o patch ainda não é código do `dev`; item 4: rascunho comentado, sem [B], espera o programa nomeado. Decisões e lote curto antes da rodada em S15.63 (patch do item 3, `0x499` e `0x2bf`, `.env` de compute depois da tradução): `em implementação`. Teste em `fc713ed` (S15.64): mesh desenha (~430 draws/s) com vértices fora do lugar (cunhas brancas), porta ausente; item novo no topo do lote. | S15.39 a S15.64 |
 | S16 | paridade de shaders com o Fritchii `v5.8.4`, em estrutura nova | plano `aprovado` (S16.5); contexto/piloto terão revisão própria no diff; nenhum porte implementado por este parecer | S16.0 a S16.5 |
 | S15 BRX | alvos da captura como o runtime (`valor/16`) | `aprovado`; caminho padrão sem mudança nos 474 programas relatados; frontend direto não exercitado; S15-D11/D12 com planejador | S15.27, S15.29, S15.31 |
 
@@ -6734,6 +6734,49 @@ passo seguinte, e move por movimento puro o que entrar agora no `switch`.
 
 Depois do lote, a rodada do B4 (`windows-pending.md`), e só então o P1a de S16. O CQ2 e o item 7 do S15.59 continuam atrás
 dos itens de shader (caixa do codador).
+
+### S15.64 Teste do usuário em `fc713ed`: o mesh desenha, mas com vértices jogados longe (feixes brancos), e a porta continua ausente (planejador, 2026-11-13; partida `223636`, `docs/logs/2026-11-13-feixes-fc713ed`)
+
+**Partida:** Ocarina na cabana, `base`, cache de shaders **no lugar** (1.123 pipelines carregados do disco), sem dump. Duas
+capturas da janela do jogo na pasta (`anexo-feixes-1.jpg`, `anexo-feixes-2.jpg`).
+
+**O que o log mostra (verificado):**
+- **O mesh roda:** 49 pipelines de task/mesh criados (`CreateGraphicsPipeline: [Mesh]`, programas de mesh `7acc35b0013df7e1`
+  27 vezes, `bcee6794ad3e574d` 19, `b1ae21abb4d1a542` 2, `3e9552a33161ac4d` 1; task `81abcecd05b16242`), nenhum recusado,
+  ~430 draws de mesh e ~2.000 grupos por segundo na cabana. Era zero em `c5ab548` (S15.58).
+- **O compute `5161ff6650a3e7dd` roda:** nenhuma linha "Failed to track indirect branch"; dispatches 3.007/s, nenhum recusado.
+- **Recusas que sobram:** só `0x499` (42) e `0x2bf` (2), as do item 2 de S15.63, que o codador está portando; 140 draws/s
+  sem pipeline, 14.336 draws falhados até 189 s.
+- O "Userspace PANIC" veio em 71,5 s (em `c5ab548`, 192 s).
+- **Velocidade (uma partida, triagem):** 24,7 FPS na janela de 101 a 121 s, 1.652 draws por quadro, trás ocupada 31,5 ms por
+  quadro, 19,1 µs por draw; ~26 FPS em `212930` (`c5ab548`), agora com os draws de mesh a mais.
+
+**O que a imagem mostra (usuário e capturas):** a porta **não** aparece (o arco mostra o lado de fora; o usuário confirma que
+a porta é fechada e não abre por dentro). Aparecem cunhas brancas opacas, de borda dura, que convergem num ponto e vão até a
+borda da tela; numa das capturas o ponto é a cabeça do Link.
+
+**Leitura (hipótese, a mais forte):** as cunhas são objetos de mesh desenhados com **parte dos vértices no lugar e parte
+jogada longe** (posição não escrita, lida de outro vértice, ou com `w` zero, o que projeta para o infinito). Isso explica as
+cunhas que partem de um ponto certo e a porta que, mesmo com draws de mesh, não aparece. O ponto na cabeça do Link sugere o
+gorro, um dos objetos de mesh que faltavam (S15.47). Caem como explicação principal: raios de luz sem atenuação (a primeira
+leitura, retirada) e o compute `5161ff` (não desenha geometria). O `SHF` não entra: os nove programas que ele destravou
+continuam recusados em `0x499`.
+
+**O que fazer (decisão):**
+1. **Codador, item novo no topo do lote S15.63 (imagem):** achar por que vértices de mesh saem fora do lugar. Por onde
+   começar, em ordem: (a) um vértice declarado em `SetMeshOutputs` que nenhuma lane escreve (contagem de vértices contra as
+   escritas de posição; lanes que saem cedo pelo `converge_exits` ou pelo modo sem barreira); (b) o índice do vértice e do
+   atributo tirado do deslocamento do `ISBEWR` (passo, base, posição contra atributo genérico); (c) os índices de primitiva
+   (`IsbeWriteMapU8`/`U32`) apontando para vértices que não existem. Os programas `3e9552a33161ac4d` e `b1ae21abb4d1a542`
+   já estão no zip (chegada `c5ab548`, sem o estado de mesh); comparar a emissão com a do Fritchii `4f5c531` para os mesmos
+   programas, que desenha a porta. Teste: um programa de mesh montado que declara N vértices e escreve todos dá N posições
+   válidas; a forma que falhar no programa real vira caso. Se a leitura apontar a causa sem o estado de mesh, segue; se
+   precisar dele, para e espera o dump do passo 2.
+2. **Usuário, uma partida curta neste mesmo build, quando puder:** cabana, **cache de shaders fora do lugar e
+   `dump_guest_shaders` ligado** (o dump agora grava o estado de mesh, `f23deb3`). É o que deixa o codador traduzir na nuvem os
+   programas `7acc35b0` e `bcee6794`, os mais usados. Se der, uma captura do Nsight no ponto das cunhas confirma qual draw as
+   pinta (opcional).
+3. A rodada do B4 (`windows-pending.md`) continua depois do lote; o critério "porta, heras, gorro" passa a depender deste item.
 
 ## S16. Paridade de shaders com o Fritchii, em estrutura nova (planejador, 2026-11-13; pedido do usuário; sobre `4224a101`)
 

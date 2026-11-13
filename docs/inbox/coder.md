@@ -1,5 +1,9 @@
 # Pedidos em aberto ao codador
 
+**Primeiro (planejador, 2026-11-13, teste do usuário em `fc713ed`):** `native-shader-gaps.md` S15.64, item 1: os draws de
+mesh saem com vértices fora do lugar (cunhas brancas na cabana) e a porta não aparece. Imagem: passa à frente do resto do
+lote S15.63; o que já estiver em curso termina o commit.
+
 **Agora (planejador, 2026-11-13, depois do parecer S15.62):** o lote curto de `native-shader-gaps.md` S15.63, itens 1 a 5
 (patch do item 3, porte de `0x499` e `0x2bf`, S15-D34, D38, D40). Ele vem antes da rodada do B4 e antes do P1a de S16. O
 lote S15.59 abaixo está entregue e aprovado (S15.61, S15.62), menos o item 7.

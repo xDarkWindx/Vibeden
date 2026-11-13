@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 7959 KiB em 14 pastas, 33 partidas.
+- Total guardado: 8640 KiB em 15 pastas, 34 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -25,6 +25,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091731` | `8dc7044` | `Main` `ext0`: `EDEN_BACK_THREAD_STATS=1; EDEN_NATIVE_SSBO_MARK_EXTENT=0` | — | 77 | 887 | 19.9 | 799 | 1.6 (8) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `91606ebf` | 43 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
+| Ocarina | `2026-11-13-feixes-fc713ed` | `223636` | `fc713ed` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 190 | 4340 | 26.7 | 510 | 1.2 (43) | 46 | 44 | `native-shader-gaps.md` S15.64 | `83c40754` | 316 |
 | Ocarina | `2026-11-13-b4-c5ab548` | `212449` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 328 | 5259 | 32.7 | 407 | 2.6 (52) | 80 | 89 | `native-shader-gaps.md` S15.58 | `1e31e9aa` | 399 |
 | Ocarina | `2026-11-13-b4-c5ab548` | `202015` | `8e5cd7c` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 140 | 3286 | 32.3 | 415 | 1.4 (32) | 61 | 79 | `native-shader-gaps.md` S15.58 | `3f581edf` | 280 |
 | Ocarina | `2026-11-12-saida-cabana-23e3908` | `084755` | `23e3908` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 115 | 3023 | 29.6 | 404 | 3.6 (30) | 122 | 87 | `perf-ledger.md` 2, "Parado na saída da cabana" | `813c66dd` | 204 |
@@ -68,6 +69,8 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-13-feixes-fc713ed` | `anexo-feixes-2.jpg` | jpg | `native-shader-gaps.md` S15.64 | `9f9e0298` | 134 |
+| `2026-11-13-feixes-fc713ed` | `anexo-feixes-1.jpg` | jpg | `native-shader-gaps.md` S15.64 | `0dcea246` | 151 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-vibeden-0edacc7.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `1c826c3e` | 220 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `86739479` | 218 |
 | `2026-11-12-porta-0edacc7` | `anexo-porta-fritchii-v5.8.4-no-mesh.jpg` | jpg | `native-shader-gaps.md` S15.47; `ocarina-walk-design.md` 37; `perf-ledger.md` 2, "Porta da cabana em `0edacc7`" | `2472b4af` | 194 |
